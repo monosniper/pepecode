@@ -356,7 +356,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Completion, At::Handle | At::View | At::Paint) => {
             (completion::served, completion::typed)
         }
-        (Part::Completion, At::Changed | At::Input) => (completion::offered, |h| h.key("Down")),
+        (Part::Completion, At::Changed) => (completion::offered, |h| h.key("b")),
+        (Part::Completion, At::Input) => (completion::offered, |h| h.key("Down")),
         (Part::Completion, At::Under) => (completion::offered, completion::over_list),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),

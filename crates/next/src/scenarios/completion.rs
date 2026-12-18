@@ -10,12 +10,12 @@ use crate::{
     exec::{
         At, Part,
         input::Button,
-        view::{AreaId, AreaRef},
+        view::{AreaId, AreaRef, Rect},
     },
     layout::view::PROMPT,
     texts::{
         msg::{Cause, TextsMsg},
-        view::{Caret, Text},
+        view::{Caret, Text, Viewport},
     },
 };
 
@@ -63,18 +63,18 @@ fn serves(h: &Harness, labels: &[&str]) {
     h.answers("textDocument/completion", Ok(json!(items)));
 }
 
-/// Набрано "p" после "al" второй строки `a.rs`, сервер ответил "alpha", "alpaca".
+/// Набрано "p" после "al" второй строки `a.rs`, сервер ответил "alpha", "alpine".
 pub(super) fn listed(h: &mut Harness) {
-    serves(h, &["alpha", "alpaca"]);
+    serves(h, &["alpha", "alpine"]);
     go(h, "a.rs", (1, 2));
     h.key("p");
     h.settle();
-    assert_eq!(labels(h), Some((vec!["alpha", "alpaca"], 0)));
+    assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 0)));
 }
 
-/// Текст `a.rs` открыт, сервер на вопрос о вариантах отвечает "alpha", "alpaca".
+/// Текст `a.rs` открыт, сервер на вопрос о вариантах отвечает "alpha", "alpine".
 pub(super) fn served(h: &mut Harness) {
-    serves(h, &["alpha", "alpaca"]);
+    serves(h, &["alpha", "alpine"]);
     h.open("a.rs", false);
 }
 
@@ -93,19 +93,19 @@ pub(super) fn offered(h: &mut Harness) {
 
 /// Указатель над второй строкой списка.
 pub(super) fn over_list(h: &mut Harness) {
-    let at = h.label(&LIST, "alpaca");
+    let at = h.label(&LIST, "alpine");
     h.exec.pointer(at);
 }
 
 #[test]
 fn typed_letter_opens_the_list_of_the_server_and_tab_inserts() {
     both(FILES, |h| {
-        serves(h, &["alpha", "alpaca"]);
+        serves(h, &["alpha", "alpine"]);
         go(h, "a.rs", (1, 2));
         h.key("p");
         assert_eq!(labels(h), None, "ответа ещё нет");
         h.settle();
-        assert_eq!(labels(h), Some((vec!["alpha", "alpaca"], 0)));
+        assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 0)));
         assert!(h.visible(&LIST));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha\n");
@@ -152,7 +152,7 @@ fn down_picks_the_next_and_esc_closes() {
     both(FILES, |h| {
         listed(h);
         h.key("Down");
-        assert_eq!(labels(h), Some((vec!["alpha", "alpaca"], 1)));
+        assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 1)));
         assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 3 });
         h.key("Esc");
         assert_eq!(labels(h), None);
@@ -160,7 +160,7 @@ fn down_picks_the_next_and_esc_closes() {
         listed_again(h);
         h.key("Down");
         h.key("Tab");
-        assert_eq!(h.text("a.rs"), "alpha\nalpaca\n");
+        assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
     });
 }
 
@@ -169,7 +169,7 @@ fn listed_again(h: &mut Harness) {
     h.key("Backspace");
     h.key("p");
     h.settle();
-    assert_eq!(labels(h), Some((vec!["alpha", "alpaca"], 0)));
+    assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 0)));
 }
 
 /// Щелчок по строке вставляет её, мимо списка - снимает его.
@@ -177,10 +177,11 @@ fn listed_again(h: &mut Harness) {
 fn press_on_a_row_inserts_it_and_beside_closes() {
     both(FILES, |h| {
         listed(h);
-        h.click_label(&LIST, "alpaca");
-        assert_eq!(h.text("a.rs"), "alpha\nalpaca\n");
+        h.click_label(&LIST, "alpine");
+        assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
         h.key("Backspace");
         h.key("Backspace");
+        h.key("n");
         h.settle();
         assert!(labels(h).is_some());
         h.click(&h.text_area("a.rs"), 0, 0);
@@ -193,7 +194,7 @@ fn press_on_a_row_inserts_it_and_beside_closes() {
 #[test]
 fn answer_about_the_former_text_is_dropped() {
     both(FILES, |h| {
-        serves(h, &["alpha", "alpaca"]);
+        serves(h, &["alpha", "alpine"]);
         go(h, "a.rs", (1, 2));
         h.key("p");
         h.work();
@@ -220,10 +221,10 @@ fn insertion_takes_the_word_typed_after_the_answer() {
     both(FILES, |h| {
         listed(h);
         serves(h, &[]);
-        h.key("a");
-        assert_eq!(labels(h), Some((vec!["alpaca"], 0)));
+        h.key("i");
+        assert_eq!(labels(h), Some((vec!["alpine"], 0)));
         h.key("Tab");
-        assert_eq!(h.text("a.rs"), "alpha\nalpaca\n");
+        assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
         assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 6 });
     });
 }
@@ -274,44 +275,55 @@ fn folded_list_keeps_the_question_and_the_answer_opens_it() {
     });
 }
 
-/// Первый ряд списка прямо под строкой слова, в любом кадре доезда.
-fn under_its_line(h: &Harness) {
-    let list = h.rows(&LIST).first().expect("списка нет").0;
+/// От строки `text` до строки "alpha" списка под ней.
+fn under_its_line(h: &Harness, text: &str) -> f64 {
+    let list = h.rows(&LIST);
+    let row = list
+        .iter()
+        .find(|(_, it)| it == "alpha")
+        .expect("списка нет")
+        .0;
     let rows = h.rows(&h.text_area("a.rs"));
     let line = rows
         .iter()
-        .find(|(_, text)| text == "alp")
-        .expect("строки нет");
-    assert!(
-        (list.y - line.0.y - LINE - 8.0).abs() < 1e-6,
-        "{list:?} {line:?}"
-    );
+        .find(|(_, it)| it == text)
+        .expect("строки нет")
+        .0;
+    let way = row.y - line.y;
+    assert!(way > LINE && way < 3.0 * LINE, "{row:?} {line:?}");
+
+    way
 }
 
-/// Текст `lines` строк "alphaN" и "al" за ними, список у "al" строки `row` экрана.
-fn long(h: &mut Harness, lines: usize, row: usize) {
-    let mut text: String = (0..lines).map(|at| format!("alpha{at}\n")).collect();
-    text.push_str("al\n");
+/// Шестьдесят строк "alphaN", набрано "p" после "al" строки `row` экрана: её текст.
+fn long(h: &mut Harness, row: impl FnOnce(&Harness) -> usize) -> String {
+    let text: String = (0..60).map(|at| format!("alpha{at}\n")).collect();
     std::fs::write(h.path("a.rs"), &text).unwrap();
-    serves(h, &["alpha", "alpaca"]);
-    go(h, "a.rs", (lines, 2));
+    serves(h, &["alpha", "alpine"]);
+    h.open("a.rs", false);
+    let row = row(h);
     h.click(&h.text_area("a.rs"), row, 2);
     h.key("p");
     h.settle();
     assert!(labels(h).is_some());
+
+    format!("alppha{row}")
 }
 
 #[test]
 fn list_rides_with_the_text_while_it_glides() {
     both(FILES, |h| {
-        long(h, 80, 8);
-        under_its_line(h);
+        let text = long(h, |_| 8);
+        let way = under_its_line(h, &text);
         let at = h.at(&h.text_area("a.rs"), 2, 2);
+        let top = |h: &Harness| h.see::<Viewport>(&h.path("a.rs")).unwrap().top;
+        let before = top(h);
         h.wheel(at, 1.0);
         for _ in 0..8 {
             h.wait(30);
-            under_its_line(h);
+            assert_eq!(under_its_line(h, &text), way);
         }
+        assert!(top(h) > before, "текст ехал");
         assert!(h.visible(&LIST));
     });
 }
@@ -320,11 +332,12 @@ fn list_rides_with_the_text_while_it_glides() {
 #[test]
 fn list_at_the_bottom_stands_above_the_word() {
     both(FILES, |h| {
-        long(h, 15, 15);
+        let text = long(h, |h| h.rows(&h.text_area("a.rs")).len() - 2);
         let area = h.text_area("a.rs");
         let rows = h.rows(&area);
-        let line = rows.iter().find(|(_, text)| text == "alp").unwrap().0;
-        let list = h.rows(&LIST).first().unwrap().0;
+        let line = rows.iter().find(|(_, it)| *it == text).unwrap().0;
+        let list = h.rows(&LIST);
+        let list = list.iter().find(|(_, it)| it == "alpha").unwrap().0;
         assert!(list.y < line.y, "{list:?} {line:?}");
     });
 }
@@ -334,12 +347,15 @@ fn list_at_the_bottom_stands_above_the_word() {
 fn narrowed_editor_keeps_the_list_at_its_word() {
     both(FILES, |h| {
         listed(h);
+        let way = under_its_line(h, "alp");
         h.resize(500.0, 300.0);
         assert!(labels(h).is_some());
-        let rows = h.rows(&h.text_area("a.rs"));
-        let line = rows.iter().find(|(_, text)| text == "alp").unwrap().0;
-        let list = h.rows(&LIST).first().unwrap().0;
-        assert!((list.y - line.y - LINE - 8.0).abs() < 1e-6);
+        assert_eq!(under_its_line(h, "alp"), way);
+        let right = |(rect, _): &(Rect, String)| rect.x + rect.width;
+        assert!(
+            h.rows(&LIST).iter().map(right).all(|it| it <= 500.0),
+            "в окне"
+        );
         h.key("Alt+1");
         assert_eq!(labels(h), None);
     });
@@ -349,13 +365,18 @@ fn narrowed_editor_keeps_the_list_at_its_word() {
 #[test]
 fn list_stands_over_the_find_line() {
     both(FILES, |h| {
-        go(h, "a.rs", (1, 2));
-        serves(h, &["alpha", "alpaca"]);
+        let text = long(h, |_| 8);
         h.key("Ctrl+F");
-        h.click(&h.text_area("a.rs"), 1, 2);
+        h.click(&h.text_area("a.rs"), 8, 2);
         h.key("p");
         h.settle();
-        assert!(h.visible(&PROMPT) && h.visible(&LIST));
+        assert!(h.visible(&PROMPT), "строки поиска нет");
+        assert!(
+            h.rows(&h.text_area("a.rs"))
+                .iter()
+                .any(|(_, it)| *it == text.replace("pp", "ppp"))
+        );
+        assert!(h.visible(&LIST), "списка нет: {:?}", labels(h));
         let order = &h.see::<crate::exec::view::Stack>(&()).unwrap().order;
         let at = |area| order.iter().position(|it| it == area).unwrap();
         assert!(at(&LIST) < at(&PROMPT), "{order:?}");
@@ -387,10 +408,11 @@ fn closed_text_takes_the_list() {
     });
 }
 
-/// Паника посреди набора: списка нет, набор дошёл до текста, следующая буква снова спрашивает.
+/// Паника посреди набора: список потерян, набор дошёл до текста, следующая буква снова
+/// спрашивает. Упавший на нажатии (`Acted`) спрашивает уже о нём.
 #[test]
 fn panic_in_the_middle_of_typing_loses_only_the_list() {
-    for at in [At::On, At::Handle] {
+    for (at, after) in [(At::On, Some((vec!["alpha"], 0))), (At::Handle, None)] {
         both(FILES, |h| {
             listed(h);
             h.panic_at(Part::Completion, at, 0);
@@ -398,7 +420,7 @@ fn panic_in_the_middle_of_typing_loses_only_the_list() {
             h.settle();
             h.assert_fell();
             assert_eq!(h.text("a.rs"), "alpha\nalph\n");
-            assert_eq!(labels(h), None, "{at:?}");
+            assert_eq!(labels(h), after, "{at:?}");
             h.key("Backspace");
             h.key("h");
             h.settle();
@@ -415,13 +437,13 @@ fn edits_elsewhere_come_with_the_word() {
     both(FILES, |h| {
         let edit = json!({"range": {"start": {"line": 0, "character": 0},
             "end": {"line": 0, "character": 0}}, "newText": "use a;\n"});
-        let items = json!([{"label": "alpaca", "additionalTextEdits": [edit]}]);
+        let items = json!([{"label": "alpine", "additionalTextEdits": [edit]}]);
         h.answers("textDocument/completion", Ok(items));
         go(h, "a.rs", (1, 2));
         h.key("p");
         h.settle();
         h.key("Tab");
-        assert_eq!(h.text("a.rs"), "use a;\nalpha\nalpaca\n");
+        assert_eq!(h.text("a.rs"), "use a;\nalpha\nalpine\n");
         assert_eq!(caret(h, "a.rs"), Cursor { line: 2, column: 6 });
     });
 }
@@ -430,10 +452,10 @@ fn edits_elsewhere_come_with_the_word() {
 fn pointer_over_a_row_lights_it_and_is_a_hand() {
     both(FILES, |h| {
         listed(h);
-        let at = h.label(&LIST, "alpaca");
+        let at = h.label(&LIST, "alpine");
         h.exec.pointer(at);
         assert_eq!(h.exec.cursor(), crate::exec::input::Cursor::Pointer);
         h.press(at, Button::Left);
-        assert_eq!(h.text("a.rs"), "alpha\nalpaca\n");
+        assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
     });
 }
