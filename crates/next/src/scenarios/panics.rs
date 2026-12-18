@@ -197,7 +197,13 @@ fn other_project(h: &mut Harness) {
 /// Проект стал репозиторием, редактор ещё не знает.
 fn unborn(h: &mut Harness) {
     text(h);
-    super::vcs::git(h, &["init", "-q", "-b", "trunk"]);
+    for arguments in [
+        &["init", "-q", "-b", "trunk"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "н"],
+    ] {
+        super::vcs::git(h, arguments);
+    }
 }
 
 /// Окно получило фокус: git проекта найден.
@@ -378,7 +384,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             h.focus_window(true);
             h.wait(400);
         }),
-        (Part::Vcs, At::Input | At::Under | At::Paint) => return Err(NO_AREA),
+        (Part::Vcs, At::Paint) => (repo, |h| {
+            h.open("a.rs", false);
+            h.key("Ctrl+Alt+A");
+            h.settle();
+        }),
+        (Part::Vcs, At::Input | At::Under) => return Err("колонка авторов ввода не берёт"),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),

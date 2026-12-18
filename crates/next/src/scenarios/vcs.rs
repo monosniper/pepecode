@@ -14,7 +14,7 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        Part,
+        Part, place_of,
         view::{AreaId, AreaRef},
     },
     files::view::TREE,
@@ -387,12 +387,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         h.open("a.txt", false);
         h.work();
         let text = h.text_area("a.txt");
-        let left = |h: &Harness| {
-            h.rows(&text)
-                .iter()
-                .find(|(_, it)| it == "один")
-                .map(|(at, _)| at.x)
-        };
+        let left = |h: &Harness| place_of(&h.exec, &text).map(|it| it.x);
         let before = left(h).unwrap();
         h.key("Ctrl+Alt+A");
         h.work();

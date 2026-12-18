@@ -758,6 +758,7 @@ impl Component for Vcs {
             VcsMsg::Jump(step) => self.jump(step, cx),
             VcsMsg::Needed(reply) => self.needed(reply, cx),
         }
+        self.columns(cx);
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
