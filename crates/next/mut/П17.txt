@@ -156,3 +156,8 @@
 @ texts/pointer.rs
 -                if jump && !add {
 +                if false {
+
+# 17.30 над ссылкой указатель текстовый
+@ texts/pointer.rs
+-            true => Pointer::Pointer,
++            true => Pointer::Text,

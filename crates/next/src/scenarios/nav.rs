@@ -1,6 +1,7 @@
 //! Переходы: определение, реализации, использования, список мест; ссылка под Ctrl; пространство
 //! имён PHP; иерархия типов и знаки у методов.
 
+use crate::exec::input::Cursor as Pointer;
 use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
 use std::time::Duration;
 
@@ -282,6 +283,31 @@ fn word_under_ctrl_with_a_definition_is_a_link_until_ctrl_goes() {
         h.point("a.rs", 0, 1);
         h.settle();
         assert_eq!(link(h, "a.rs"), None, "определения нет");
+    });
+}
+
+/// Над ссылкой под Ctrl указатель - рука, как у main; без ссылки - текстовый.
+#[test]
+fn pointer_over_a_link_is_a_hand() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
+        h.point("a.rs", 1, 6);
+        h.settle();
+        assert_eq!(h.exec.cursor(), Pointer::Text, "без Ctrl");
+        h.hold("Ctrl");
+        h.settle();
+        assert_eq!(link(h, "a.rs"), Some((1, 4, 8)));
+        assert_eq!(h.exec.cursor(), Pointer::Pointer, "ссылка под указателем");
+        h.point("a.rs", 1, 12);
+        h.settle();
+        assert_eq!(h.exec.cursor(), Pointer::Text, "мимо ссылки");
+        h.point("a.rs", 1, 6);
+        h.settle();
+        assert_eq!(h.exec.cursor(), Pointer::Pointer);
+        h.hold("");
+        h.settle();
+        assert_eq!(h.exec.cursor(), Pointer::Text, "Ctrl отпущен");
     });
 }
 

@@ -234,9 +234,19 @@ impl Texts {
             };
         }
         let spot = open.locate(at, place, now, seen);
+        // Над ссылкой, которую показал переход, - рука.
+        let linked = decor.link.is_some_and(|(line, start, end)| {
+            let letter = open.letter(at, place, now, seen);
+
+            letter.line == line && (start..end).contains(&letter.column)
+        });
+        let cursor = match linked {
+            true => Pointer::Pointer,
+            false => Pointer::Text,
+        };
 
         Under {
-            cursor: Pointer::Text,
+            cursor,
             spot: (spot.line, spot.column),
             ..text
         }
