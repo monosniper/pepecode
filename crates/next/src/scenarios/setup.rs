@@ -385,3 +385,14 @@ fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
         assert_eq!(h.text("a.txt"), "Zодин\n");
     });
 }
+
+/// Ctrl+Tab при одной вкладке: показывать нечего, а экран закрыт, как main.
+#[test]
+fn ctrl_tab_closes_the_screen_even_with_one_tab() {
+    both(&[("a.txt", "один\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+Comma");
+        h.key("Ctrl+Tab");
+        assert_eq!(screen(h), None);
+    });
+}

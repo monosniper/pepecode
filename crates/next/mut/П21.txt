@@ -1,7 +1,7 @@
-# 21.01 две записи настроек теряют значение: ответ ранней записи применён поверх поздней
-@ config/mod.rs
--            Reply::Answered(Ok(_)) if number < self.stores.1 => {}
-+
+# 21.01 две записи настроек теряют значение: запись вне полосы записи, второй вопрос того же места снимает первый
+@ disk/mod.rs
+-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
++                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
 
 # 21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
 @ setup/keys.rs

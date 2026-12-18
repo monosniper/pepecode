@@ -117,9 +117,6 @@ pub struct Config {
     applies: u64,
     /// Вкладка файла настроек.
     tab: Option<Tab>,
-    /// Номер последней отданной записи значений и последней применённой: записи идут по
-    /// порядку, текст поздней содержит значения ранних.
-    stores: (u64, u64),
 }
 
 feeds! { Config {
@@ -197,7 +194,6 @@ impl Default for Config {
             applied: String::new(),
             applies: 0,
             tab: None,
-            stores: (0, 0),
         }
     }
 }
@@ -247,21 +243,16 @@ impl Config {
         let Some(file) = self.file.clone() else {
             return cx.to(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
-        self.stores.0 += 1;
-        let number = self.stores.0;
-        cx.ask::<Disk>(Values { file, values }, STORE, move |said| {
-            ConfigMsg::Stored(number, said)
-        });
+        // Записи идут полосой записи по одной и с `keep`: вопрос того же места прежний не снимает,
+        // ответы приходят по порядку, текст поздней содержит значения ранних.
+        cx.ask::<Disk>(Values { file, values }, STORE, ConfigMsg::Stored);
     }
 
     /// Ответ записи: новый текст файла применяется, открытая вкладка файла сверяется с диском;
     /// отказ - в строке статуса.
-    fn stored(&mut self, number: u64, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
+    fn stored(&mut self, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
         match said {
-            // Ответ ранней записи после поздней: её значения уже в тексте поздней.
-            Reply::Answered(Ok(_)) if number < self.stores.1 => {}
             Reply::Answered(Ok(text)) => {
-                self.stores.1 = number;
                 self.apply(text, cx);
                 if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
                     cx.to(DiskMsg::Recheck(file));
@@ -421,7 +412,7 @@ impl Component for Config {
                 }
             }
             ConfigMsg::Store(values) => self.store(values, cx),
-            ConfigMsg::Stored(number, said) => self.stored(number, said, cx),
+            ConfigMsg::Stored(said) => self.stored(said, cx),
             ConfigMsg::OpenFile => self.open_file(cx),
             ConfigMsg::OpenCheck(path) => self.open_check(&path, cx),
             ConfigMsg::AddCheck => self.add_check(cx),
@@ -452,7 +443,6 @@ impl Component for Config {
             home: self.home.take(),
             applies: self.applies,
             tab: self.tab,
-            stores: self.stores,
             ..Config::default()
         };
         self.reread(cx);
