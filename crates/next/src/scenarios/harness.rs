@@ -33,6 +33,7 @@ use pepe_lib::{
         self,
         archive::{self, Format, Listing},
         kind::ViewKind,
+        pdf::Document,
     },
 };
 use pepe_ui::{
@@ -184,6 +185,8 @@ struct State {
     browsed: Vec<String>,
     /// Файлы, отданные программе системы.
     played: Vec<PathBuf>,
+    /// Нарисованные страницы PDF: номер и ширина.
+    pages: Vec<(usize, usize)>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -620,6 +623,23 @@ impl World for Fake {
         Ok(())
     }
 
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    /// Подложная страница: квадрат цвета по номеру.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        let _ = document;
+        self.state().pages.push((page, width));
+
+        Some(Picture {
+            width,
+            height: width,
+            pixels: vec![0x0010_2030 + page as u32; width * width],
+            frames: Vec::new(),
+        })
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -886,6 +906,7 @@ impl Harness {
             heard: Vec::new(),
             browsed: Vec::new(),
             played: Vec::new(),
+            pages: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1755,6 +1776,11 @@ impl Harness {
     /// Файлы, отданные программе системы, с прошлого вызова.
     pub fn played(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.world.state().played)
+    }
+
+    /// Нарисованные страницы PDF (номер и ширина) с прошлого вызова.
+    pub fn pages(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.world.state().pages)
     }
 
     /// Страницы, открытые браузером с прошлого вызова.

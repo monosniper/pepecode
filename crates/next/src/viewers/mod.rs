@@ -1,9 +1,11 @@
 //! Просмотрщики: вид вкладки не текста - картинка с анимацией, кадр видео с проигрывателем,
-//! архив с распаковкой; надписи хода и отказов, перечитывание сменившегося на диске. Вид едет
-//! за открытым текстом (`TextView.opened`): переименование его не сбрасывает.
+//! PDF со страницами и миниатюрами, архив с распаковкой; надписи хода и отказов, перечитывание
+//! сменившегося на диске. Вид едет за открытым текстом (`TextView.opened`): переименование его
+//! не сбрасывает.
 
 pub mod msg;
 mod paint;
+mod pdf;
 pub mod view;
 
 use std::{
@@ -18,6 +20,7 @@ use pepe_lib::{
     viewers::{
         archive::{self, Format, Listing},
         kind::ViewKind,
+        pdf::ARROW,
         zoom::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
     },
 };
@@ -33,7 +36,9 @@ use crate::{
     exec::{
         Component, Cx, Due, Family, Frames, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
         input::{Button, Grab, Input, K, Source, Under},
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Point, Project, Rect, Sign},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, PlaceId, Point, Project, Rect, Sign,
+        },
         work::{Answer, Lane, Query, Slot},
     },
     need::{
@@ -46,10 +51,12 @@ use crate::{
     world::DiskStamp,
 };
 use msg::{Retry, ViewersMsg};
+use pdf::{Book, frame_in};
 use view::{ACTS, Viewed, ViewedView, view_area};
 
 const FRAME_DEADLINE: &str = "кадр анимации";
 const GLIDE_DEADLINE: &str = "доезд списка архива";
+const PAGES_DEADLINE: &str = "доезд страниц PDF";
 
 /// Чтение вида файла: повторное снимает прежнее.
 fn reading(path: &Path) -> Slot {
@@ -101,9 +108,11 @@ enum Shows {
     Picture(Shot),
     /// Кадр видео готовится (`None`) или не получен.
     Frame(Option<String>),
-    /// Картинка не прочиталась.
+    /// Картинка или PDF не прочитались.
     Broken(String),
     Archive(Packed),
+    /// PDF разбирается (`None`) или открыт: в коробке - он в разы крупнее остальных.
+    Pdf(Option<Box<Book>>),
 }
 
 /// Вид вкладки.
@@ -131,7 +140,7 @@ feeds! { Viewers {
 } }
 
 impl View<Viewed> for Sheet {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> ViewedView {
+    fn view(&self, path: &PathBuf, _: &mut Reader) -> ViewedView {
         let note = |error, title: Label, detail: &str| ViewedView::Note {
             error,
             title: t(title).into(),
@@ -141,7 +150,26 @@ impl View<Viewed> for Sheet {
             Shows::Reading => ViewedView::Reading,
             Shows::Frame(None) => note(false, Label::GettingFrame, ""),
             Shows::Frame(Some(error)) => note(true, Label::FrameFailed, error),
-            Shows::Broken(error) => note(true, Label::PictureUnreadable, error),
+            Shows::Broken(error) => note(true, unreadable(path), error),
+            Shows::Pdf(None) => ViewedView::Pdf {
+                pages: None,
+                current: 0,
+                top: 0.0,
+                strip: 0.0,
+                drawn: Vec::new(),
+                thumbs: Vec::new(),
+            },
+            Shows::Pdf(Some(book)) => {
+                let (drawn, thumbs) = book.pictures();
+                ViewedView::Pdf {
+                    pages: Some(book.pages.len()),
+                    current: book.current,
+                    top: book.sight.top(),
+                    strip: book.strip.top(),
+                    drawn,
+                    thumbs,
+                }
+            }
             Shows::Picture(shot) => ViewedView::Picture {
                 size: (shot.picture.width, shot.picture.height),
                 frames: shot.picture.frames.len(),
@@ -182,6 +210,14 @@ fn room(path: &Path, seen: &Seen) -> Option<Rect> {
     paint::pane(path, seen)
 }
 
+/// Заголовок отказа чтения вида файла `path`.
+fn unreadable(path: &Path) -> Label {
+    match ViewKind::of(path) {
+        ViewKind::Pdf => Label::PdfUnreadable,
+        _ => Label::PictureUnreadable,
+    }
+}
+
 /// Чтение вида.
 impl Viewers {
     /// Вид файла `path` текста `text` читается: картинка и архив - с нуля, у видео до кадра на
@@ -198,9 +234,10 @@ impl Viewers {
                 unpacking: false,
                 target: None,
             }),
-            ViewKind::Text | ViewKind::Pdf => return,
+            ViewKind::Pdf => Shows::Pdf(None),
+            ViewKind::Text => return,
         };
-        let keeps = matches!(kind, ViewKind::Picture | ViewKind::Video);
+        let keeps = matches!(kind, ViewKind::Picture | ViewKind::Video | ViewKind::Pdf);
         match self.sheets.get_mut(&path.to_owned(), cx) {
             Some(sheet) => {
                 sheet.disk = disk;
@@ -246,7 +283,15 @@ impl Viewers {
                     answer,
                 });
             }
-            ViewKind::Text | ViewKind::Pdf => {}
+            ViewKind::Pdf => {
+                let query = Query::new(Lane::Reads, move |world| world.pdf(&owned));
+                let path = path.to_owned();
+                cx.query(query.at(slot), move |answer| ViewersMsg::Opened {
+                    path: path.clone(),
+                    answer,
+                });
+            }
+            ViewKind::Text => {}
         }
     }
 
@@ -298,12 +343,15 @@ impl Viewers {
             return;
         }
         cx.cancel(reading(from));
+        if let Some(book) = self.book_mut(from, cx) {
+            book.forget_requests(from, cx);
+        }
         let Some(sheet) = self.sheets.rename(from, to.clone(), cx) else {
             return;
         };
         // Ответы идут по прежнему имени: недочитанное читается под новым.
         let loading = match &mut sheet.shows {
-            Shows::Reading | Shows::Frame(None) => true,
+            Shows::Reading | Shows::Frame(None) | Shows::Pdf(None) => true,
             Shows::Archive(packed) => {
                 packed.unpacking = false;
                 packed.listing.is_none()
@@ -315,6 +363,7 @@ impl Viewers {
             Some((_, disk)) => sheet.disk = disk,
             None => {}
         }
+        self.settle(&to, cx);
     }
 
     /// Вид закрытой вкладки забыт, его чтение снято.
@@ -388,6 +437,71 @@ impl Viewers {
             let purpose = Purpose::Archive(extension);
             self.lacking(path, (vec![program], purpose), Retry::Reread, cx);
         }
+    }
+
+    /// PDF разобран: встаёт с начала; отказ - надпись и строка статуса.
+    fn opened(
+        &mut self,
+        path: &PathBuf,
+        answer: Answer<Result<(pepe_lib::viewers::pdf::Document, Vec<(f32, f32)>), String>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(sheet) = self.sheets.get_mut(path, cx) else {
+            return;
+        };
+        match pdf::opened(path, answer) {
+            Ok(book) => sheet.shows = Shows::Pdf(Some(Box::new(book))),
+            Err(error) => {
+                sheet.shows = Shows::Broken(error.clone());
+                cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+            }
+        }
+        self.settle(path, cx);
+    }
+
+    /// Страница или миниатюра нарисована; вида нет - отброшена.
+    fn paged(
+        &mut self,
+        path: &PathBuf,
+        job: msg::Job,
+        answer: Answer<Option<Picture>>,
+        cx: &mut Cx<Self>,
+    ) {
+        let picture = match answer {
+            Answer::Fresh(picture) | Answer::Cached(picture) => picture,
+            Answer::Failed => None,
+        };
+        if let Some((book, picture)) = self.book_mut(path, cx).zip(picture) {
+            book.paged(job, picture);
+        }
+    }
+
+    fn book_mut(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&mut Book> {
+        let shows = &self.sheets.get(path)?.shows;
+        if !matches!(shows, Shows::Pdf(Some(_))) {
+            return None;
+        }
+        match &mut self.sheets.get_mut(path, cx)?.shows {
+            Shows::Pdf(Some(book)) => Some(book),
+            _ => None,
+        }
+    }
+
+    /// PDF файла `path` на экране: страница посередине, подъезд полосы, просьбы видимого.
+    fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let frame = room(path, &cx.seen()).map(|rect| frame_in(rect, &cx.seen()));
+        if let Some((book, frame)) = frame.and_then(|frame| Some((self.book_mut(path, cx)?, frame)))
+        {
+            book.settle(path, frame, cx);
+        }
+    }
+
+    /// Открытые PDF.
+    fn books(&self) -> Vec<PathBuf> {
+        (self.sheets.iter())
+            .filter(|(_, sheet)| matches!(sheet.shows, Shows::Pdf(Some(_))))
+            .map(|(path, _)| path.clone())
+            .collect()
     }
 
     fn packed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) -> Option<&mut Packed> {
@@ -583,6 +697,15 @@ impl Viewers {
         if act == K::ArchiveUnpack {
             return self.unpack(path, cx);
         }
+        if let Some(rect) = room(path, &cx.seen()) {
+            let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+            let page = (frame.view / frame.line).max(1) as f64;
+            let lines = scroll_lines(Some(act), ARROW, page);
+            if let Some((book, lines)) = self.book_mut(path, cx).zip(lines) {
+                book.push(lines, frame, now);
+                return self.settle(path, cx);
+            }
+        }
         let (now, page) = (cx.now, archive_page(path, &cx.seen()));
         let Some(packed) = self.packed(path, cx) else {
             return;
@@ -616,7 +739,16 @@ impl Viewers {
                 }
             }
             ViewSpot::Unpack => self.unpack(path, cx),
-            ViewSpot::Thumb(_) => {}
+            ViewSpot::Thumb(page) => {
+                let Some(rect) = room(path, &cx.seen()) else {
+                    return;
+                };
+                let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+                if let Some(book) = self.book_mut(path, cx) {
+                    book.to_page(page, frame, now);
+                    self.settle(path, cx);
+                }
+            }
         }
     }
 
@@ -652,12 +784,19 @@ impl Viewers {
                     packed.sight.wheel(wheel, line, rows, now);
                 }
             }
+            Some(Shows::Pdf(Some(_))) => {
+                let frame = frame_in(rect, &seen);
+                if let Some(book) = self.book_mut(path, cx) {
+                    book.wheel((at.x - rect.x, wheel), (frame, line), now);
+                    self.settle(path, cx);
+                }
+            }
             _ => {}
         }
     }
 }
 
-type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
+pub(crate) type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Строк списка архива в месте его вида.
 fn archive_page(path: &Path, seen: &Seen) -> usize {
@@ -668,7 +807,13 @@ fn archive_page(path: &Path, seen: &Seen) -> usize {
 
 impl Component for Viewers {
     const PART: Part = Part::Viewers;
-    const WATCHES: &'static [Family] = &[Family::Text];
+    const WATCHES: &'static [Family] = &[
+        Family::Text,
+        Family::Place,
+        Family::Islands,
+        Family::Window,
+        Family::Style,
+    ];
     type Msg = ViewersMsg;
     type Event = crate::exec::Never;
 
@@ -678,6 +823,8 @@ impl Component for Viewers {
             ViewersMsg::Framed { path, answer } => self.framed(&path, answer, cx),
             ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
             ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
+            ViewersMsg::Opened { path, answer } => self.opened(&path, answer, cx),
+            ViewersMsg::Paged { path, job, answer } => self.paged(&path, job, answer, cx),
             ViewersMsg::Played { path, answer } => {
                 if let Err(error) = picked(&path, answer) {
                     cx.to(StatusMsg::Fail(error));
@@ -691,9 +838,39 @@ impl Component for Viewers {
         }
     }
 
+    /// Текст сменился - вид за ним; место вида или вид окна сменились - видимое у PDF.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        if let KeyRef::Text(path) = key {
-            self.follow(path, cx);
+        match key {
+            KeyRef::Text(path) => self.follow(path, cx),
+            KeyRef::Place(PlaceId {
+                area:
+                    AreaRef {
+                        part: Part::Viewers,
+                        area: AreaId::View(path),
+                    },
+                ..
+            }) => self.settle(path, cx),
+            KeyRef::Islands(()) | KeyRef::Window(()) | KeyRef::Style(()) => {
+                for path in self.books() {
+                    self.settle(&path, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    /// Шаг доезда страниц PDF на экране.
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        let now = cx.now;
+        let seen = cx.seen();
+        let due = |path: &PathBuf| {
+            room(path, &seen).is_some()
+                && matches!(&self.sheets.get(path).map(|sheet| &sheet.shows),
+                    Some(Shows::Pdf(Some(book))) if book.due(now).is_some_and(|at| at <= now))
+        };
+        let paths: Vec<PathBuf> = self.books().into_iter().filter(due).collect();
+        for path in paths {
+            self.settle(&path, cx);
         }
     }
 
@@ -720,14 +897,14 @@ impl Component for Viewers {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
         let AreaId::View(path) = area else {
             return None;
         };
         let sheet = self.sheets.get(path)?;
         let place = seen.place(&view_area(path.clone()))?.1.rect;
 
-        Some(sheet.under(path, (place, at), seen))
+        Some(sheet.under(path, (place, at, now), seen))
     }
 
     fn paint(
@@ -746,8 +923,8 @@ impl Component for Viewers {
         }
     }
 
-    /// Смена кадра анимации - только у вида активной панели, доезд списка архива - у вида на
-    /// экране.
+    /// Смена кадра анимации - только у вида активной панели, доезд списка архива и страниц PDF -
+    /// у вида на экране.
     fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
         let shown = self
             .sheets
@@ -765,6 +942,11 @@ impl Component for Viewers {
                 at,
                 frames: Frames::Until,
                 why: GLIDE_DEADLINE,
+            }),
+            Shows::Pdf(Some(book)) => book.due(now).map(|at| Due {
+                at,
+                frames: Frames::Until,
+                why: PAGES_DEADLINE,
             }),
             _ => None,
         };

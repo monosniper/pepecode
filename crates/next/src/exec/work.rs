@@ -34,6 +34,8 @@ pub enum Lane {
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
+    /// Рисование страниц PDF: свежие просьбы первыми, чтения файлов не ждут.
+    Pages,
 }
 
 /// Процесс полосы; строит только `Sub`.
@@ -45,6 +47,7 @@ impl Lane {
     fn limit(self) -> usize {
         match self {
             Lane::Reads | Lane::Highlight => 4,
+            Lane::Pages => 2,
             // Установка длится минутами и остальных не держит, снятые поиски бросаются с полпути.
             Lane::Tools | Lane::Files | Lane::Search => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
@@ -54,7 +57,7 @@ impl Lane {
     /// Новое идёт первым, а повторный запрос вытесняет только стоящий в очереди: начатому дают
     /// кончиться, и его ответ доходит. Два запроса одного места сразу не идут.
     fn newest_first(self) -> bool {
-        matches!(self, Lane::Highlight)
+        matches!(self, Lane::Highlight | Lane::Pages)
     }
 }
 
@@ -73,17 +76,29 @@ pub enum Answer<V> {
 pub struct Slot {
     pub name: &'static str,
     pub path: Option<PathBuf>,
+    /// Номер места у файла: страница.
+    pub index: usize,
 }
 
 impl Slot {
     pub const fn new(name: &'static str) -> Self {
-        Slot { name, path: None }
+        Slot {
+            name,
+            path: None,
+            index: 0,
+        }
     }
 
     pub fn of(name: &'static str, path: &Path) -> Self {
+        Self::at(name, path, 0)
+    }
+
+    /// Место номер `index` у файла `path`.
+    pub fn at(name: &'static str, path: &Path, index: usize) -> Self {
         Slot {
             name,
             path: Some(path.to_owned()),
+            index,
         }
     }
 }
@@ -382,7 +397,12 @@ impl Caches {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
             Lane::Search => self.found.touch(touch),
-            Lane::Reads | Lane::Writes | Lane::Files | Lane::Tools | Lane::Clipboard => {}
+            Lane::Reads
+            | Lane::Writes
+            | Lane::Files
+            | Lane::Tools
+            | Lane::Clipboard
+            | Lane::Pages => {}
         }
     }
 }

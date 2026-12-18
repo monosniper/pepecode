@@ -535,3 +535,408 @@ fn broken_picture_is_drawn_as_its_notice() {
         assert!(drawn.iter().any(|it| it == "bad.png"), "{drawn:?}");
     });
 }
+
+/// PDF из `pages` страниц 140 на 40 пунктов с чёрным квадратом.
+fn pdf(pages: usize) -> Vec<u8> {
+    let content = "0 0 0 rg 0 0 20 20 re f";
+    let kids: Vec<String> = (0..pages).map(|at| format!("{} 0 R", 3 + 2 * at)).collect();
+    let mut objects = vec![
+        "<< /Type /Catalog /Pages 2 0 R >>".to_owned(),
+        format!(
+            "<< /Type /Pages /Kids [{}] /Count {pages} >>",
+            kids.join(" ")
+        ),
+    ];
+    for at in 0..pages {
+        objects.push(format!(
+            "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 140 40] /Contents {} 0 R >>",
+            4 + 2 * at
+        ));
+        objects.push(format!(
+            "<< /Length {} >>\nstream\n{content}\nendstream",
+            content.len()
+        ));
+    }
+    let mut file = String::from("%PDF-1.4\n");
+    let mut offsets = Vec::new();
+    for (index, object) in objects.iter().enumerate() {
+        offsets.push(file.len());
+        file += &format!("{} 0 obj\n{object}\nendobj\n", index + 1);
+    }
+    let table = file.len();
+    file += &format!("xref\n0 {}\n0000000000 65535 f \n", objects.len() + 1);
+    for offset in offsets {
+        file += &format!("{offset:010} 00000 n \n");
+    }
+    file += &format!(
+        "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{table}\n%%EOF\n",
+        objects.len() + 1
+    );
+
+    file.into_bytes()
+}
+
+const PDFS: &[(&str, &str)] = &[("a.txt", "a\n"), ("bad.pdf", "не PDF")];
+
+/// Документ из 30 страниц - `a.pdf`, из двух - `b.pdf`.
+fn books(h: &Harness) {
+    std::fs::write(h.path("a.pdf"), pdf(30)).unwrap();
+    std::fs::write(h.path("b.pdf"), pdf(2)).unwrap();
+}
+
+/// Опубликованное о PDF `name`: страниц, страница посередине, верх страниц и полосы.
+fn book(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
+    match viewed(h, name)? {
+        ViewedView::Pdf {
+            pages,
+            current,
+            top,
+            strip,
+            ..
+        } => Some((pages, current, top, strip)),
+        _ => None,
+    }
+}
+
+/// Нарисованные страницы (номер и ширина) и миниатюры PDF `name`.
+fn sheets(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
+    match viewed(h, name) {
+        Some(ViewedView::Pdf { drawn, thumbs, .. }) => (drawn, thumbs),
+        other => panic!("{other:?}"),
+    }
+}
+
+/// Место вида файла `name`.
+fn view_rect(h: &Harness, name: &str) -> crate::exec::view::Rect {
+    let area = view_area(h.path(name));
+
+    h.exec.seen().place(&area).expect("место вида").1.rect
+}
+
+/// Середина номера миниатюры `number` в нарисованном виде файла `name`: номера, кроме
+/// текущего, приглушены, и `rows` их не видит.
+fn thumb(h: &Harness, name: &str, number: usize) -> Point {
+    let area = view_area(h.path(name));
+    let list = h.exec.drawn(&area).next().expect("вид нарисован");
+    let texts = list.texts();
+    let found = texts.iter().find(|it| it.text == number.to_string());
+    let found = found.unwrap_or_else(|| panic!("{number}: {texts:?}"));
+
+    Point {
+        x: f64::from(found.left + found.width / 2.0),
+        y: f64::from(found.top) + 10.0,
+    }
+}
+
+/// Ширины страниц и миниатюр в нарисованном виде файла `name`.
+fn page_widths(h: &Harness, name: &str) -> Vec<usize> {
+    let area = view_area(h.path(name));
+    let list = h.exec.drawn(&area).next().expect("вид нарисован");
+
+    list.items()
+        .iter()
+        .filter_map(|item| match item {
+            Item::Page { picture, .. } => Some(picture.width),
+            _ => None,
+        })
+        .collect()
+}
+
+/// PDF открывается с первой страницы: рисуются только видимые страницы и миниатюры; в полосе
+/// над видом - число страниц и текущая, она же - в строке статуса.
+#[test]
+fn pdf_opens_and_draws_only_what_is_seen() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let (pages, current, _, _) = book(h, "a.pdf").unwrap();
+        assert_eq!(pages, Some(30));
+        assert!(current < 3, "страница посередине видимого: {current}");
+        let shown = format!("стр. {} из 30", current + 1);
+        let (drawn, thumbs) = sheets(h, "a.pdf");
+        assert!(!drawn.is_empty() && drawn.len() < 10, "{drawn:?}");
+        assert!(drawn.iter().all(|(page, _)| *page < 10), "{drawn:?}");
+        assert!(thumbs.contains(&0) && thumbs.len() < 30, "{thumbs:?}");
+        let asked = h.pages();
+        assert_eq!(asked.len(), drawn.len() + thumbs.len(), "{asked:?}");
+        let words = words(h, "a.pdf");
+        let pages = pepe_ui::text::Phrase::Count(pepe_ui::text::CountNoun::Pages, 30).to_string();
+        for word in ["a.pdf", pages.as_str(), shown.as_str()] {
+            assert!(words.iter().any(|it| it == word), "{word}: {words:?}");
+        }
+        thumb(h, "a.pdf", 1);
+        let status = h.rows(&crate::status::view::STATUS);
+        assert!(status.iter().any(|(_, text)| *text == shown), "{status:?}");
+        assert!(page_widths(h, "a.pdf").len() == drawn.len() + thumbs.len());
+    });
+}
+
+/// Клавиши листают страницы с доездом: место встаёт сразу, страница посередине и видимое
+/// меняются сроком, пока страницы едут; далёкие забыты.
+#[test]
+fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.pages();
+        let first = book(h, "a.pdf").unwrap().1;
+        for _ in 0..3 {
+            h.key("PageDown");
+        }
+        let (_, current, top, _) = book(h, "a.pdf").unwrap();
+        assert!(top > 0.0, "место встало сразу");
+        assert_eq!(current, first, "страница посередине - по нарисованному");
+        assert!(h.exec.sleep_until().is_some(), "доезд - сроком");
+        h.wait(30);
+        h.settle();
+        let middle = book(h, "a.pdf").unwrap().1;
+        h.wait(2000);
+        h.settle();
+        let last = book(h, "a.pdf").unwrap().1;
+        assert!(
+            first < middle && middle < last,
+            "посреди доезда: {first} {middle} {last}"
+        );
+        h.key("End");
+        h.wait(2000);
+        h.settle();
+        let end = book(h, "a.pdf").unwrap().1;
+        assert!((27..30).contains(&end), "посередине у конца: {end}");
+        assert_eq!(h.exec.sleep_until(), None, "доехали");
+        let (drawn, thumbs) = sheets(h, "a.pdf");
+        assert!(drawn.iter().all(|(page, _)| *page >= 20), "{drawn:?}");
+        assert!(drawn.iter().any(|(page, _)| *page == 29), "{drawn:?}");
+        assert!(thumbs.contains(&end), "полоса подъехала: {thumbs:?}");
+        assert!(book(h, "a.pdf").unwrap().3 > 0.0);
+        h.key("Home");
+        h.wait(2000);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").unwrap().1, first);
+        let words = words(h, "a.pdf");
+        let shown = format!("стр. {} из 30", first + 1);
+        assert!(words.contains(&shown), "{words:?}");
+    });
+}
+
+/// Колесо листает ту часть, над которой указатель: страницы или полосу миниатюр.
+#[test]
+fn wheel_scrolls_the_part_under_the_pointer() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let first = book(h, "a.pdf").unwrap().1;
+        let rect = view_rect(h, "a.pdf");
+        let strip = Point {
+            x: rect.x + rect.width - 20.0,
+            y: rect.y + rect.height / 2.0,
+        };
+        h.wheel(strip, 3.0);
+        h.wait(1000);
+        h.settle();
+        let (_, current, top, strip_top) = book(h, "a.pdf").unwrap();
+        assert_eq!((current, top), (first, 0.0), "страницы стоят");
+        assert!(strip_top > 0.0, "полоса уехала");
+        let pages = Point {
+            x: rect.x + 40.0,
+            y: rect.y + rect.height / 2.0,
+        };
+        h.wheel(pages, 3.0);
+        h.wait(1000);
+        h.settle();
+        assert!(book(h, "a.pdf").unwrap().2 > 0.0, "страницы уехали");
+    });
+}
+
+/// Миниатюра: рука и подсветка под указателем, нажатие ставит страницы на её страницу сразу.
+#[test]
+fn thumb_press_goes_to_its_page() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let third = thumb(h, "a.pdf", 3);
+        let quiet = items(h, "a.pdf");
+        h.exec.pointer(third);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        let thumb = Source::View(ViewSpot::Thumb(2));
+        assert_eq!(hot, Some((view_area(h.path("a.pdf")), thumb)));
+        assert_eq!(
+            items(h, "a.pdf"),
+            quiet,
+            "кольцо ярче - то же число примитивов"
+        );
+        h.press(third, Button::Left);
+        h.settle();
+        let (_, current, top, _) = book(h, "a.pdf").unwrap();
+        assert!(top > 0.0 && current >= 2, "{current} {top}");
+        h.wait(1000);
+        assert_eq!(book(h, "a.pdf").unwrap().1, current, "без доезда");
+        let words = words(h, "a.pdf");
+        let shown = format!("стр. {} из 30", current + 1);
+        assert!(words.contains(&shown), "{words:?}");
+        let rect = view_rect(h, "a.pdf");
+        h.exec.pointer(Point {
+            x: rect.x + 40.0,
+            y: rect.y + 40.0,
+        });
+        assert_eq!(h.exec.cursor(), Cursor::Default, "над страницами - стрелка");
+    });
+}
+
+/// Сменилась ширина страниц: страница прежней ширины не рисуется, а просится заново.
+#[test]
+fn page_of_the_previous_width_is_asked_again() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let (before, _) = sheets(h, "a.pdf");
+        let width = before[0].1;
+        h.pages();
+        h.resize(1000.0, 500.0);
+        let drawn = page_widths(h, "a.pdf");
+        assert!(!drawn.contains(&width), "прежняя ширина: {drawn:?}");
+        h.settle();
+        let (after, _) = sheets(h, "a.pdf");
+        assert!(after[0].1 > width, "{after:?}");
+        assert!(h.pages().iter().any(|(_, it)| *it == after[0].1));
+        assert!(page_widths(h, "a.pdf").contains(&after[0].1));
+    });
+}
+
+/// Не PDF - надпись с причиной и отказ в строке статуса.
+#[test]
+fn broken_pdf_says_why() {
+    both(PDFS, |h| {
+        h.open("bad.pdf", false);
+        let (error, title, _) = note(h, "bad.pdf").expect("надпись");
+        assert!(error);
+        assert_eq!(title, t(Label::PdfUnreadable));
+        let words = words(h, "bad.pdf");
+        assert!(
+            words.iter().any(|it| it == t(Label::PdfUnreadable)),
+            "{words:?}"
+        );
+        let (said, tone) = h.notice().expect("отказ");
+        assert!(said.starts_with(&h.path("bad.pdf").display().to_string()));
+        assert_eq!(tone, Tone::Error);
+    });
+}
+
+/// Сменившийся на диске PDF читается заново: по слежке и по фокусу окна.
+#[test]
+fn changed_pdf_is_read_again() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        std::fs::write(h.path("a.pdf"), pdf(5)).unwrap();
+        h.watched(&["a.pdf"]);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(5), "по слежке");
+        std::fs::write(h.path("a.pdf"), pdf(7)).unwrap();
+        h.focus_window(false);
+        h.focus_window(true);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(7), "по фокусу");
+    });
+}
+
+/// Переименованный PDF стоит на той же странице, страницы просятся под новым именем.
+#[test]
+fn rename_keeps_the_page() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let third = thumb(h, "a.pdf", 3);
+        h.press(third, Button::Left);
+        h.settle();
+        let before = book(h, "a.pdf").unwrap();
+        h.rename("a.pdf", "c.pdf");
+        h.settle();
+        assert_eq!(viewed(h, "a.pdf"), None);
+        let after = book(h, "c.pdf").expect("вид переехал");
+        assert_eq!((after.1, after.2), (before.1, before.2));
+        let (drawn, thumbs) = sheets(h, "c.pdf");
+        assert!(drawn.iter().any(|(page, _)| *page == 2), "{drawn:?}");
+        assert!(!thumbs.is_empty(), "миниатюры спрошены заново");
+    });
+}
+
+/// Скрытая вкладка PDF ничего не просит и срока не даёт; показанная - просит.
+#[test]
+fn hidden_pdf_asks_nothing() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.open("a.txt", false);
+        h.pages();
+        h.wheel(Point { x: 300.0, y: 300.0 }, 3.0);
+        h.settle();
+        assert_eq!(h.pages(), [], "не на экране");
+        std::fs::write(h.path("a.pdf"), pdf(3)).unwrap();
+        h.watched(&["a.pdf"]);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(3));
+        assert_eq!(h.pages(), [], "перечитанный тоже");
+        h.open("a.pdf", false);
+        assert!(!h.pages().is_empty(), "показан - просит");
+    });
+}
+
+/// В другой панели колесо листает PDF, а миниатюры не нажимаются и руки не дают.
+#[test]
+fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let first = book(h, "a.pdf").unwrap().1;
+        h.open("a.txt", true);
+        let third = thumb(h, "a.pdf", 3);
+        h.exec.pointer(third);
+        assert_eq!(h.exec.cursor(), Cursor::Default);
+        let rect = view_rect(h, "a.pdf");
+        h.wheel(
+            Point {
+                x: rect.x + 40.0,
+                y: rect.y + rect.height / 2.0,
+            },
+            3.0,
+        );
+        h.wait(1000);
+        h.settle();
+        assert!(book(h, "a.pdf").unwrap().2 > 0.0, "колесо листает");
+        assert_eq!(book(h, "a.pdf").unwrap().1 > first, true);
+    });
+}
+
+/// Нажатие на миниатюру другой панели только выбирает панель: кнопки другой панели молчат
+/// (`set_hits_muted` main).
+#[test]
+#[ignore = "вопрос В-p19pdf-1: исполнитель после выбора панели спрашивает under заново, и нажатие достаётся миниатюре"]
+fn other_pane_thumb_press_only_picks_the_pane() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.open("a.txt", true);
+        let third = thumb(h, "a.pdf", 3);
+        h.press(third, Button::Left);
+        h.settle();
+        assert_eq!(book(h, "a.pdf").unwrap().2, 0.0, "страницы стоят");
+    });
+}
+
+/// Закрытый PDF забыт: страницы, ответ на которые пришёл после закрытия, отброшены.
+#[test]
+fn closed_pdf_drops_late_pages() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.key("PageDown");
+        let started = h.start();
+        h.close("a.pdf");
+        h.finish(started);
+        h.settle();
+        assert_eq!(viewed(h, "a.pdf"), None);
+        h.open("b.pdf", false);
+        assert_eq!(book(h, "b.pdf").and_then(|it| it.0), Some(2));
+    });
+}

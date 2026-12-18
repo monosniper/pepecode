@@ -18,6 +18,7 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, Format, Listing},
+        pdf::Document,
     },
 };
 use pepe_ui::picture::Picture;
@@ -201,6 +202,14 @@ impl World for Edge {
 
     fn play(&self, path: &Path) -> Result<(), String> {
         platform::open(path.as_os_str())
+    }
+
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        document.page(page, width)
     }
 
     fn stop(&self, id: SubId) {

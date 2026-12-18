@@ -125,7 +125,8 @@ const SEARCHES: [(&str, &str); 5] = [
 /// Имя работы в итогах; уведомления серверам языков не показываются.
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
-        (Lane::Server(_), _) => None,
+        // Страницы PDF рисует поток его чтения: у main это не работа.
+        (Lane::Server(_) | Lane::Pages, _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),

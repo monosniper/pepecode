@@ -32,7 +32,10 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     needs::{Installed, Missing},
 };
-use pepe_lib::viewers::archive::{Format, Listing};
+use pepe_lib::viewers::{
+    archive::{Format, Listing},
+    pdf::Document,
+};
 pub use pepe_lib::{
     files::Bin,
     files::disk::save::Stamp as DiskStamp,
@@ -144,6 +147,10 @@ pub trait World: Bin + Send + Sync {
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
     fn play(&self, path: &Path) -> Result<(), String>;
+    /// Документ PDF и размеры его страниц в пунктах.
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
+    /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::viewers::archive::Listing;
+use pepe_lib::viewers::{archive::Listing, pdf::Document};
 use pepe_ui::picture::Picture;
 
 use crate::{exec::Reply, exec::work::Answer, need::msg::Answer as Needed};
@@ -40,10 +40,30 @@ pub enum ViewersMsg {
         path: PathBuf,
         answer: Answer<Result<(), String>>,
     },
+    /// PDF разобран: документ и размеры страниц в пунктах.
+    Opened {
+        path: PathBuf,
+        answer: Answer<Result<(Document, Vec<(f32, f32)>), String>>,
+    },
+    /// Страница или миниатюра PDF нарисована; `None` - не нарисовать.
+    Paged {
+        path: PathBuf,
+        job: Job,
+        answer: Answer<Option<Picture>>,
+    },
     /// Ответ `Need` о недостающей программе.
     Needed {
         path: PathBuf,
         retry: Retry,
         reply: Reply<Needed>,
     },
+}
+
+/// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
+/// миниатюр (`thumb`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
+pub struct Job {
+    pub page: usize,
+    pub width: usize,
+    pub thumb: bool,
 }

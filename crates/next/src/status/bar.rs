@@ -21,6 +21,7 @@ use crate::{
     search::view::Prompt,
     servers::view::Served,
     texts::view::{Caret, CaretView, Text, TextView, decor, facing},
+    viewers::view::{Viewed, ViewedView},
 };
 
 /// Место нажимаемого в строке: края, верх и высота.
@@ -122,8 +123,26 @@ impl About {
 
         Some(match text.supported {
             true => about.text(text, caret, seen),
-            false => about,
+            false => about.viewed(file, seen),
         })
+    }
+
+    /// Место во вкладке не текста: страница PDF.
+    fn viewed(self, file: &std::path::PathBuf, seen: &Seen) -> About {
+        let position = match seen.see::<Viewed>(file) {
+            Some(ViewedView::Pdf {
+                pages: Some(pages),
+                current,
+                ..
+            }) => Phrase::PageOf {
+                page: current + 1,
+                pages: *pages,
+            }
+            .to_string(),
+            _ => String::new(),
+        };
+
+        About { position, ..self }
     }
 
     fn text(self, text: &TextView, caret: &CaretView, seen: &Seen) -> About {

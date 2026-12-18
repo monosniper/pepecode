@@ -504,7 +504,7 @@ impl Pen<'_> {
                 height: tall,
                 lift: Elevation::Sheet,
             });
-            let ring = (left - hair) as f32;
+            let ring = left.saturating_sub(hair) as f32;
             let outer = (ring, (left + wide + hair) as f32);
             self.out
                 .fill(outer, y as i32 - hair as i32, tall + 2 * hair, hair_color);
