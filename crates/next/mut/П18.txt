@@ -169,3 +169,79 @@
 @ vcs/branches.rs
 -        let picked = at.or(first).unwrap_or(0);
 +        let picked = at.unwrap_or(0);
+
+# 18.32 шаг снятой работы с ходом доходит до хозяина
+@ exec/work.rs
+-            Arrival::Step(id, msg) => self.table.contains_key(&id).then_some(msg),
++            Arrival::Step(_, msg) => Some(msg),
+
+# 18.33 подготовка просмотра шагов не отдаёт
+@ vcs/branches.rs
+-            world.prepare(root.as_deref(), &target, step)
++            world.prepare(root.as_deref(), &target, &|_| drop(step))
+
+# 18.34 окошко шагов остаётся после готовности просмотра
+@ vcs/branches.rs
+-        self.steps.remove(&(), cx);
++        drop(cx.now);
+
+# 18.35 знак идущего шага не вращается
+@ vcs/steps.rs
+-    let sign = SPINNER[(spent.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
++    let sign = SPINNER[0];
+
+# 18.36 ссылка на запрос не открывает просмотр
+@ vcs/link.rs
+-            Some(review) => self.view(Target::Review(review), cx),
++            Some(review) => drop(review),
+
+# 18.37 нажатие мимо закрывает строку ссылки
+@ vcs/link.rs
+-            ..AreaView::plain(AreaKind::Line { dismiss: false })
++            ..AreaView::plain(AreaKind::Line { dismiss: true })
+
+# 18.38 при строке ссылки в строке статуса остаётся путь
+@ status/bar.rs
+-            Some(_) => {
+-                let problems = about.problems;
+-
+-                (
+-                    About {
+-                        problems,
+-                        ..About::default()
+-                    },
+-                    None,
+-                    None,
+-                )
+-            }
++            Some(_) => (about, None, None),
+
+# 18.39 повторное Ctrl+Shift+M не закрывает строку ссылки
+@ vcs/link.rs
+-            K::CommonCancel | K::GitReview => _ = self.link.remove(&(), cx),
++            K::CommonCancel => _ = self.link.remove(&(), cx),
+
+# 18.40 сегмента "Изменения" без списка нет
+@ files/panel.rs
+-    seen.ids::<Segment>().find_map(|part| seen.see::<Segment>(part))
++    seen.ids::<Segment>().find_map(|_| None)
+
+# 18.41 нажатие сегмента без списка ничего не делает
+@ files/mod.rs
+-                    cx.act(Act::Key(act), Source::Head(spot), PANEL);
++                    drop(act);
+
+# 18.42 место протяжки колонки - только в ней
+@ vcs/mod.rs
+-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => Under {
++            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => Under {
+
+# 18.43 место колонки без половины протяжки над текстом
+@ vcs/mod.rs
+-        Rect::new(text.x - width, text.y, width + grip, text.height).into()
++        Rect::new(text.x - width, text.y, width + grip - grip, text.height).into()
+
+# 18.44 колонка рисуется и над текстом
+@ vcs/mod.rs
+-        let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
++        let area = Rect::new(rect.x, rect.y, rect.width - grip + grip, rect.height).area();
