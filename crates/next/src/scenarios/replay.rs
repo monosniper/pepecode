@@ -44,7 +44,6 @@ const ALL: &str = "*";
 /// свои строки.
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("настройки"), "П21", "экрана настроек нет"),
-    (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
@@ -671,6 +670,7 @@ impl Player {
         seen.push(("перенос".into(), h.wrapped().to_string()));
         seen.push(("дерево".into(), h.tree_words()));
         seen.push(("панель".into(), h.panel_words()));
+        seen.push(("подсказка".into(), h.signed()));
         seen.push(("работа".into(), h.sign()));
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));

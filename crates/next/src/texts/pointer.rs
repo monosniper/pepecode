@@ -27,6 +27,7 @@ use crate::{
         input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
         view::{Origin, Point, Rect},
     },
+    hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
     widget::{bar, scroll::Bar},
@@ -78,10 +79,15 @@ impl Sheet<'_> {
         let signed = || decor.method_sign(line).is_some() || contract();
         let fold = (first && fold_at(self, decor, line).is_some())
             .then_some((Source::Fold(line), (right - FOLD * ui, right)));
+        let documented = || (decor.docs.binary_search_by_key(&line, |block| block.head)).is_ok();
+        let doc = (first && documented()).then_some((Source::Doc(line), (sign, sign + MARK * ui)));
         let sign = (first && signed()).then_some((Source::Sign(line), (sign, sign + MARK * ui)));
         let more = folded_more(self.editor, line).filter(|_| row.last);
         let plate = more.map(|more| (Source::Plate(line), self.plate(&row, &more)));
-        let mut marks = [fold, sign, plate].into_iter().flatten();
+        // Оформленный блок нажимается весь.
+        let tall = documented() && self.editor.is_tall(line);
+        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
+        let mut marks = [fold, doc, sign, block, plate].into_iter().flatten();
         let (source, edges) = marks.find(|(_, (left, right))| (*left..*right).contains(&x))?;
 
         Some((source, edges, row))
@@ -221,6 +227,7 @@ impl Texts {
                 self.thumb(path, Some(at), cx);
             }
             Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            Source::Doc(line) => cx.to(HintsMsg::ToggleDoc(path.clone(), line)),
             Source::Text => self.press_text(path, at, clicks, cx),
             _ => {}
         }
@@ -292,6 +299,8 @@ impl Texts {
             (K::CaretSelectNext, true),
             (K::CaretSelectEvery, true),
             (K::CaretSingle, open.many()),
+            (K::DocsRaw, self.docs_raw(path) == Some(false)),
+            (K::DocsRendered, self.docs_raw(path) == Some(true)),
             (K::ViewWrap, true),
         ];
         let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);

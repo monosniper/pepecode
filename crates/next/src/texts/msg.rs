@@ -1,6 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Command, Cursor, Encoding};
+use pepe_ui::draw::DocBlock;
 
 use crate::{
     exec::work::Answer,
@@ -117,6 +118,24 @@ pub enum TextsMsg {
     Wrap,
     /// Буфер обмена прочитан для первой из ждущих вставок.
     Pasted(Pasted),
+    /// Докблоки текста `revision` и что с ними сделать.
+    Blocks {
+        path: PathBuf,
+        revision: u64,
+        blocks: Arc<Vec<DocBlock>>,
+        shape: Shape,
+    },
+}
+
+/// Что сделать с докблоками.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// Разложить оформленные; после открытия (`start`) - все, кроме блока под курсором.
+    Lay { start: bool },
+    /// Блок с первой строкой: оформленный - текстом, текстовый - оформленным.
+    Toggle(usize),
+    /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Lay` следом.
+    Raw(bool),
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
@@ -146,8 +165,6 @@ pub enum TextsEvent {
     Ran { path: PathBuf, did: Did },
     /// Текст просят записать.
     Saving,
-    /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
-    Pointed(Option<(PathBuf, (usize, usize))>),
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.
     Jumped {
         path: PathBuf,

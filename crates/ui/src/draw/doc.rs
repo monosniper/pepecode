@@ -98,7 +98,7 @@ pub fn paint(
 }
 
 /// Кусок описания от левого края строки `left` в ряду с верхом `row` и высотой `line`.
-fn piece(
+pub(crate) fn piece(
     out: &mut Display,
     (look, fonts): (&Look, &Fonts),
     piece: &Piece,

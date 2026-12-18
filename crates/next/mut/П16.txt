@@ -1,0 +1,90 @@
+# 16.01 снятие подсказки по приходу `changed`: любой текст или вид снимает её
+@ hints/mod.rs
+-                    word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
++                    (Some(word.revision), word.scroll) != (revision, scroll)
+
+# 16.02 сдвиг `left` не в виде: подсказку снимает только прокрутка вниз
+@ hints/mod.rs
+-    Some((view.top.to_bits(), view.left.to_bits()))
++    Some((view.top.to_bits(), 0))
+
+# 16.03 высота докблока от прошлого масштаба: размер кода раскладку не будит
+@ hints/docs.rs
+-                scale.code.to_bits(),
++                0,
+
+# 16.04 высота докблока от прошлой ширины
+@ hints/docs.rs
+-                place.rect.area().width,
++                0,
+
+# 16.05 вопрос о слове сразу, без паузы указателя
+@ hints/mod.rs
+-        self.due = word.as_ref().map(|_| cx.now + REST);
++        self.due = word.as_ref().map(|_| cx.now);
+
+# 16.06 карточка подсказку не держит
+@ hints/mod.rs
+-        if word.is_none() && over && self.tip.get(&()).is_some() {
++        if word.is_none() && over && self.tip.get(&()).is_none() {
+
+# 16.07 Ctrl подсказку не снимает
+@ hints/mod.rs
+-        if seen.held(Mods::CTRL) {
++        if seen.held(Mods::CTRL) && seen.held(Mods::SUPER) {
+
+# 16.08 подсказка параметров о прежнем месте показана
+@ hints/mod.rs
+-        if Self::spot(cx).as_ref() != Some(&spot) {
++        if Self::spot(cx).is_none() {
+
+# 16.09 отказ сервера подсказку параметров не гасит
+@ hints/mod.rs
+             Told::Refused(_) => {
+-                self.sign.remove(&(), cx);
++                cx.cancel(SIGNING);
+
+# 16.10 сдвиг курсора видимую подсказку параметров не спрашивает
+@ hints/mod.rs
+-            KeyRef::Caret(path) => self.moved(path, cx),
++            KeyRef::Caret(_) => {}
+
+# 16.11 одна перегрузка забирает стрелки у текста
+@ hints/mod.rs
+-        const ONE: &[K] = &[K::CommonCancel];
++        const ONE: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
+
+# 16.12 подсказки в коде не едут за правками
+@ hints/inlays.rs
+-            inlay.at = Cursor { line, column };
++            inlay.at = Cursor { line, column: column.min(inlay.at.column) };
+
+# 16.13 ответ о прежнем тексте ставится
+@ hints/inlays.rs
+-            .filter(|text| text.revision() == said.revision);
++            .filter(|text| text.revision() >= said.revision);
+
+# 16.14 докблоки файлов проекта оформляются
+@ hints/docs.rs
+-            if !Self::documented(&path, cx) {
++            if Self::documented(&path, cx) && path.as_os_str().is_empty() {
+
+# 16.15 щелчок по оформленному блоку его не переключает
+@ texts/pointer.rs
+-        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
++        let block = tall.then_some((Source::Text, (gutter, f32::INFINITY)));
+
+# 16.16 возврат к оформленным докблокам их не раскладывает
+@ hints/docs.rs
+-        (docs.raw, docs.started, docs.laid) = (raw, false, None);
++        (docs.raw, docs.started, docs.laid) = (raw, true, None);
+
+# 16.17 подсказки в коде не доходят до текста
+@ texts/mod.rs
+-            KeyRef::Inlaid(path) => self.inlays(path, cx),
++            KeyRef::Inlaid(_) => {}
+
+# 16.18 выключенные подсказки в коде остаются
+@ hints/mod.rs
+-                    self.inlays_switched(cx);
++                    self.ask_inlays(cx);

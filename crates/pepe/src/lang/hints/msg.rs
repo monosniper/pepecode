@@ -6,9 +6,8 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_core::Cursor;
 
 use crate::app::ask::{Message, Ticket};
-use crate::lang::syntax::Span;
 use crate::lsp::msg::WordSpan;
-use pepe_lib::lsp::Call;
+use pepe_lib::{hints::hover::InfoLine, lsp::Call};
 
 /// Сообщение подсказкам.
 #[derive(Debug)]
@@ -50,14 +49,6 @@ impl Message for HintsMsg {
     fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
         Some(HintsMsg::Answered(ticket, answer))
     }
-}
-
-/// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
-#[derive(Debug, Clone)]
-pub struct InfoLine {
-    pub(crate) text: String,
-    pub(crate) colors: Vec<Span>,
-    pub(crate) code: bool,
 }
 
 /// Подсказка о слове `word` файла `file`: её строки.

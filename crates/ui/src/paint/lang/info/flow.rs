@@ -9,9 +9,9 @@ use crate::{
 };
 
 /// Строка кода подсказки: текст и участки подсветки в байтах этого текста.
-pub(super) struct CodeLine {
-    pub(super) text: String,
-    pub(super) colors: Vec<Span>,
+pub(crate) struct CodeLine {
+    pub(crate) text: String,
+    pub(crate) colors: Vec<Span>,
 }
 
 /// Цвета описания: обычный и полужирный текст, подложка кода в строке.
@@ -100,7 +100,7 @@ impl Setter<'_> {
 
     /// Переносит `text` начертанием `face` по словам на строки не шире `room`: ширины слов
     /// измерены; слово шире строки переносится по символам.
-    pub(super) fn wrap_measured(
+    pub(crate) fn wrap_measured(
         &mut self,
         face: Face,
         text: &str,
@@ -176,7 +176,7 @@ impl Setter<'_> {
 
     /// Строка кода `row`, перенесённая по пробелам и запятым на строки не шире `room`; у
     /// продолжения отступ `HANG` пробелов сверх отступа строки. Цвета идут за кусками.
-    pub(super) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
+    pub(crate) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
         let text = row.text;
         let cell = self.measure(Face::Mono, "x", scale).max(1.0);
         let columns = ((room / cell).floor() as usize).max(HANG + 8);

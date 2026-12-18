@@ -46,6 +46,8 @@ pub enum Source {
     Plate(usize),
     /// Знак реализаций у строки.
     Sign(usize),
+    /// Знак докблока с первой строкой и сам оформленный блок.
+    Doc(usize),
     MenuButton,
     CloseButton,
     Minimize,

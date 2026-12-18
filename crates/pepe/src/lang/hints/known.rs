@@ -14,11 +14,12 @@ use pepe_core::{Cursor, Inlay, Snapshot};
 use crate::app::{Cx, Fx};
 use crate::editor::texts::msg::{Held, Shape, TextsMsg};
 use crate::lang::{
-    hints::{Asked, Hints, docs::Docs, inlays::Inlays, inlays::inlay},
+    hints::{Asked, Hints, docs::Docs, inlays::Inlays},
     syntax::{Language, follow},
 };
 use crate::lsp::msg::Kind;
 use crate::paint::DocBlock;
+use pepe_lib::hints::inlays::inlay;
 
 /// Что известно о тексте файла для подсказок.
 #[derive(Debug, Default)]

@@ -8,6 +8,7 @@ pub mod chat;
 pub mod config;
 pub mod editor;
 pub mod files;
+pub mod hints;
 pub mod keymap;
 pub mod lang;
 pub mod lsp;

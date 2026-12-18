@@ -72,6 +72,15 @@ impl Key for Wraps {
     type Value = bool;
 }
 
+/// Показываются ли подсказки в коде.
+pub struct InlayHints;
+
+impl Key for InlayHints {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = bool;
+}
+
 /// Команды программ из настроек.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolsView {

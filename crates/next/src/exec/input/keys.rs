@@ -183,9 +183,15 @@ impl Table<'_> {
                 }
             }
             Context::Question if ctrl => Reading::Past,
-            Context::Editor | Context::Signature | Context::Peek => {
-                reading(self.find(&self.lineage(context)))
+            // Стрелки подсказки параметров - с любыми модификаторами, кроме курсора выше и ниже.
+            Context::Signature => {
+                let own = own().filter(|_| {
+                    let caret = self.find(&self.lineage(Context::Editor));
+                    !matches!(caret, Some(K::CaretAddAbove | K::CaretAddBelow))
+                });
+                reading(own.or_else(|| self.find(&self.lineage(context))))
             }
+            Context::Editor | Context::Peek => reading(self.find(&self.lineage(context))),
             _ => reading(own()),
         }
     }

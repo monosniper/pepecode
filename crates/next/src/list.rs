@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use pepe_core::Snapshot;
-use pepe_lib::editor::tabs::{CloseAction, PathForm};
+use pepe_lib::{
+    editor::tabs::{CloseAction, PathForm},
+    lsp::Call,
+};
 
 pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
@@ -16,6 +19,7 @@ use crate::{
     },
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
+    hints::msg::HintsMsg,
     history::msg::HistoryMsg,
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
@@ -93,6 +97,7 @@ macro_rules! families {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            InlayHints: inlay_hints = crate::config::view::InlayHints;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
@@ -106,6 +111,7 @@ macro_rules! families {
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
+            Pointed: pointed = crate::texts::view::Pointed;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
@@ -117,6 +123,8 @@ macro_rules! families {
             Naming: naming = crate::file_ops::view::Naming;
             Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;
+            Inlaid: inlaid = crate::hints::view::Inlaid;
+            Signed: signed = crate::hints::view::Signed;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
@@ -160,6 +168,8 @@ pub enum AreaId {
     /// Окошко стоящего вопроса.
     Standing(StandingId),
     Tip,
+    /// Подсказка параметров у курсора.
+    Signature,
     /// Подсказка места под указателем.
     Label,
     /// Файл открывается: клавиши правки ждут.
@@ -230,16 +240,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 pub(crate) const LATER: &[(u8, &[K])] = &[
     (10, &[K::CompletionInsert]),
     (
-        16,
-        &[
-            K::CodeSignature,
-            K::SignaturePrev,
-            K::SignatureNext,
-            K::DocsRaw,
-            K::DocsRendered,
-        ],
-    ),
-    (
         17,
         &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
     ),
@@ -293,6 +293,9 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
 
     Some(match key {
         K::FileSave => PanesMsg::SaveShown.into(),
+        K::CodeSignature => HintsMsg::Signature(Call::Invoked).into(),
+        K::DocsRaw => HintsMsg::Docs { raw: true }.into(),
+        K::DocsRendered => HintsMsg::Docs { raw: false }.into(),
         K::TabsClose => close(CloseAction::This),
         K::TabsCloseOthers => close(CloseAction::Others),
         K::TabsCloseRight => close(CloseAction::Right),

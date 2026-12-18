@@ -1,6 +1,7 @@
 //! Открытые тексты: правки, курсор, перенос, прокрутка.
 
 mod clip;
+mod docs;
 mod grid;
 mod journal;
 pub mod msg;
@@ -29,6 +30,7 @@ use pepe_ui::{
     text::{Phrase, Text as Label},
 };
 
+use crate::hints::view::Inlaid;
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
@@ -54,7 +56,7 @@ use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
-use view::{Caret, Journal, Text, Viewport, decor, peeked};
+use view::{Caret, Journal, Pointed, Text, Viewport, decor, peeked};
 
 use crate::widget::zoom::Zoom;
 
@@ -82,7 +84,13 @@ pub struct Texts {
     blinks: Option<Instant>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
+    pointed: Tracked<Pointing>,
+    /// Тексты с докблоками: показаны ли они исходным текстом.
+    docs: HashMap<PathBuf, bool>,
 }
+
+/// Место текста под указателем.
+struct Pointing((PathBuf, (usize, usize)));
 
 /// Слой клавиш, пока файл открывается.
 struct Waits;
@@ -105,7 +113,14 @@ feeds! { Texts {
         Area(OPENING),
         Place(PlaceId { area: OPENING, by: OPENING }),
     }
+    pointed: Pointing[id: ()] => { Pointed(id) }
 } }
+
+impl View<Pointed> for Pointing {
+    fn view(&self, (): &(), _: &mut Reader) -> (PathBuf, (usize, usize)) {
+        self.0.clone()
+    }
+}
 
 const OPENING: AreaRef = AreaRef {
     part: Part::Texts,
@@ -253,6 +268,25 @@ impl Texts {
                 let path = path.clone();
                 cx.emit(TextsEvent::Ran { path, did });
             }
+        }
+    }
+
+    /// Подсказки в коде, опубликованные о нынешнем тексте; нет их - без подсказок.
+    fn inlays(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let Some(revision) = self
+            .open
+            .get(path)
+            .map(|it| it.editor().buffer().revision())
+        else {
+            return;
+        };
+        let list = match cx.see::<Inlaid>(path) {
+            Some(inlaid) if inlaid.revision != revision => return,
+            Some(inlaid) => inlaid.list.to_vec(),
+            None => Vec::new(),
+        };
+        if let Some(open) = self.open.get_mut(path, cx) {
+            open.apply(Command::Inlays(list));
         }
     }
 
@@ -555,6 +589,7 @@ impl Component for Texts {
         Family::Shown,
         Family::Window,
         Family::Stack,
+        Family::Inlaid,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -620,6 +655,12 @@ impl Component for Texts {
             }
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            TextsMsg::Blocks {
+                path,
+                revision,
+                blocks,
+                shape,
+            } => self.blocks((path, revision), blocks, shape, cx),
         }
     }
 
@@ -675,6 +716,7 @@ impl Component for Texts {
                 }
             }
             KeyRef::Writing(path) => self.save_again(path, cx),
+            KeyRef::Inlaid(path) => self.inlays(path, cx),
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
                 let foreign =
@@ -741,15 +783,20 @@ impl Component for Texts {
                 let at = self.open.get(path).filter(|_| over).and_then(|open| {
                     Some(open.sign(at, Self::place(path, cx)?, cx.now, &cx.seen()))
                 });
-                let at = at.map(|at| (path.clone(), (at.line, at.column)));
-                cx.emit(TextsEvent::Pointed(at));
+                match at {
+                    Some(at) => {
+                        let at = (path.clone(), (at.line, at.column));
+                        self.pointed.insert((), Pointing(at), cx);
+                    }
+                    None => _ = self.pointed.remove(&(), cx),
+                }
             }
             Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
             Input::Leave(source) => {
                 if source == Source::Scrollbar {
                     self.hover_bar(path, false, cx);
                 }
-                cx.emit(TextsEvent::Pointed(None));
+                self.pointed.remove(&(), cx);
             }
             Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
                 let line = cx.look().line() as f64;

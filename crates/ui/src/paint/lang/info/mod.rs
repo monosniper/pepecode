@@ -13,8 +13,7 @@ use crate::{
 
 mod flow;
 
-use flow::CodeLine;
-pub(crate) use flow::{InfoColors, Piece, Setter};
+pub(crate) use flow::{CodeLine, InfoColors, Piece, Setter};
 
 /// Строка подсказки: текст, цвета подсветки и код ли это. Текст описания - разметка Markdown.
 pub struct InfoRow<'a> {
@@ -25,18 +24,18 @@ pub struct InfoRow<'a> {
 
 /// Подсказка при масштабе 1 (`pc-hovercard`): наибольшая ширина описания, наименьшая ширина,
 /// поля, высота строки замечания, отступ от слова, поле до краёв редактора.
-const WIDTH: f32 = 580.0;
-const NARROW: f32 = 280.0;
-const PAD: (f32, f32) = (8.0, 12.0);
-const DIAG_LINE: f32 = 20.0;
-const AWAY: f32 = 4.0;
-const MARGIN: f32 = 8.0;
+pub(crate) const WIDTH: f32 = 580.0;
+pub(crate) const NARROW: f32 = 280.0;
+pub(crate) const PAD: (f32, f32) = (8.0, 12.0);
+pub(crate) const DIAG_LINE: f32 = 20.0;
+pub(crate) const AWAY: f32 = 4.0;
+pub(crate) const MARGIN: f32 = 8.0;
 /// Отступ продолжения перенесённой строки кода, в пробелах.
 const HANG: usize = 4;
 /// Отступ пункта списка на уровень вложенности.
 const ITEM: f32 = 16.0;
 /// Больше стольких строк подсказка не показывает.
-const LINES: usize = 24;
+pub(crate) const LINES: usize = 24;
 
 /// Вид куска описания.
 #[derive(Clone, Debug, PartialEq)]
@@ -79,7 +78,7 @@ impl InfoStyle {
 }
 
 /// Описание подсказки.
-const CARD: InfoStyle = InfoStyle {
+pub(crate) const CARD: InfoStyle = InfoStyle {
     body: Face::Body,
     strong: Face::Strong,
     code: Face::Mono,

@@ -1,10 +1,89 @@
-//! Плашка-подсказка и граница между частями окна.
+//! Плашка-подсказка, подсказка параметров и граница между частями окна.
+
+use std::ops::Range;
 
 use super::{Area, Display, Elevation, Face, Fonts, Look, pen::Pen};
 use crate::paint::{
     BorderDrag, Rect,
     kit::{CHIP, CHIP_GAP, CHIP_PAD, anchor_by},
 };
+
+/// Подсказка параметров: подпись кодом, текущий параметр в ней (символы подписи) и
+/// приглушённая подпись справа (номер перегрузки).
+#[derive(Clone, Debug)]
+pub struct Signature<'a> {
+    pub label: &'a str,
+    pub active: Option<Range<usize>>,
+    pub hint: &'a str,
+}
+
+impl Signature<'_> {
+    fn space(&self, look: &Look) -> f32 {
+        match self.hint {
+            "" => 0.0,
+            _ => CHIP_GAP * look.scale.ui,
+        }
+    }
+
+    /// Место над строкой, низ которой - точка `at` (от угла области `area`), а не влезает - под
+    /// ней: строку набора не закрывает.
+    pub fn rect(&self, at: (f64, f64), area: Area, look: &Look, fonts: &Fonts) -> Rect {
+        let scale = look.scale;
+        let (pad, gap) = (CHIP_PAD * scale.ui, CHIP_GAP * scale.ui);
+        let wide = fonts.width(Face::Mono, self.label, scale)
+            + self.space(look)
+            + fonts.width(Face::Caption, self.hint, scale);
+        let (width, height) = ((wide + 2.0 * pad).round(), scale.size(CHIP));
+        let line = look.line() as i32;
+        let above = at.1 as i32 - line - gap as i32 - height as i32;
+        let top = match above >= 0 {
+            true => above,
+            false => at.1 as i32 + gap as i32,
+        };
+        let room = area.width as f32 - width;
+
+        Rect {
+            left: (at.0 as f32)
+                .min(room - pad)
+                .max(pad.min(room).max(0.0))
+                .round(),
+            top,
+            width,
+            height,
+        }
+    }
+
+    /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное приглушённо.
+    pub fn paint(&self, out: &mut Display, look: &Look, fonts: &Fonts, rect: Rect) {
+        let (scale, theme) = (look.scale, &look.theme);
+        let pad = CHIP_PAD * scale.ui;
+        Pen { out, look, fonts }.float(rect, Elevation::Chip);
+        let label = self.label;
+        let byte = |at: usize| {
+            label
+                .char_indices()
+                .nth(at)
+                .map_or(label.len(), |(at, _)| at)
+        };
+        let (start, end) =
+            (self.active.clone()).map_or((0, 0), |it| (byte(it.start), byte(it.end)));
+        let parts = [
+            (&label[..start], theme.dim),
+            (&label[start..end], theme.text),
+            (&label[end..], theme.dim),
+        ];
+        let mut x = rect.left + pad;
+        let y = scale.centered(Face::Mono, rect.top, rect.height);
+        for (part, color) in parts.into_iter().filter(|(part, _)| !part.is_empty()) {
+            let line = fonts.lay(Face::Mono, part, scale);
+            out.text(&line, (x, y), color);
+            x += line.width();
+        }
+        let y = scale.centered(Face::Caption, rect.top, rect.height);
+        let line = fonts.lay(Face::Caption, self.hint, scale);
+        out.text(&line, (x + self.space(look), y), theme.dim);
+    }
+}
 
 /// Плашка-подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
 #[derive(Clone, Copy, Debug)]
