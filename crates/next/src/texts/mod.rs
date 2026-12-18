@@ -37,7 +37,7 @@ use crate::{
         input::{Act, Button, Context, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Origin, Place, PlaceId,
-            PlaceView, Point, Project, Rect, Sign, Stack, Standing, Window,
+            PlaceView, Point, Project, Rect, Sign, Stack, StackView, Standing, Window,
         },
         work::{Answer, Lane, Query, Slot},
     },
@@ -150,10 +150,11 @@ fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
 
         return typed.then_some(Typed { path, over: true });
     }
+    // Затемнение окошка поиска по проекту; экран настроек текст под собой не прячет.
     let veils = |area: &AreaRef| {
         let view = seen.see::<Area>(area);
 
-        view.is_some_and(|view| view.kind == AreaKind::Veil)
+        area.area == AreaId::Veil && view.is_some_and(|view| view.kind == AreaKind::Veil)
     };
     if seen.see::<Stack>(&())?.order.iter().any(veils) {
         return None;
@@ -654,7 +655,13 @@ impl Component for Texts {
             KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
             KeyRef::Stack(()) => {
                 let stack = cx.see::<Stack>(&());
-                let away = stack.is_some_and(|stack| *stack.ground() != EDITOR);
+                // Экран настроек наверху - клавиши не у текста, хоть и вернутся к нему.
+                let veiled = |stack: &StackView| {
+                    let top = cx.see::<Area>(&stack.top);
+
+                    top.is_some_and(|view| view.kind == AreaKind::Veil)
+                };
+                let away = stack.is_some_and(|stack| *stack.ground() != EDITOR || veiled(stack));
                 if std::mem::replace(&mut self.away, away) && !away {
                     self.blinks = Some(cx.now);
                 }

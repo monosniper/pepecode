@@ -7,7 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::pen::FinderSpot;
+use pepe_ui::draw::pen::{FinderSpot, FormSpot};
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use pepe_ui::paint::HeadSpot;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -90,6 +90,8 @@ pub enum Source {
     Footer,
     /// Кнопка полоски спрятанной панели файлов.
     Rail,
+    /// Место экрана настроек.
+    Form(FormSpot),
 }
 
 /// Подсказка места под указателем.

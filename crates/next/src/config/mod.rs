@@ -117,6 +117,9 @@ pub struct Config {
     applies: u64,
     /// Вкладка файла настроек.
     tab: Option<Tab>,
+    /// Номер последней отданной записи значений и последней применённой: записи идут по
+    /// порядку, текст поздней содержит значения ранних.
+    stores: (u64, u64),
 }
 
 feeds! { Config {
@@ -194,6 +197,7 @@ impl Default for Config {
             applied: String::new(),
             applies: 0,
             tab: None,
+            stores: (0, 0),
         }
     }
 }
@@ -243,14 +247,21 @@ impl Config {
         let Some(file) = self.file.clone() else {
             return cx.to(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
-        cx.ask::<Disk>(Values { file, values }, STORE, ConfigMsg::Stored);
+        self.stores.0 += 1;
+        let number = self.stores.0;
+        cx.ask::<Disk>(Values { file, values }, STORE, move |said| {
+            ConfigMsg::Stored(number, said)
+        });
     }
 
     /// Ответ записи: новый текст файла применяется, открытая вкладка файла сверяется с диском;
     /// отказ - в строке статуса.
-    fn stored(&mut self, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
+    fn stored(&mut self, number: u64, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
         match said {
+            // Ответ ранней записи после поздней: её значения уже в тексте поздней.
+            Reply::Answered(Ok(_)) if number < self.stores.1 => {}
             Reply::Answered(Ok(text)) => {
+                self.stores.1 = number;
                 self.apply(text, cx);
                 if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
                     cx.to(DiskMsg::Recheck(file));
@@ -403,19 +414,14 @@ impl Component for Config {
             }
             ConfigMsg::CodeSize { step } => self.code_size(step, cx),
             ConfigMsg::Settings(settings) => self.replace(*settings, cx),
-            ConfigMsg::File { file, home } => {
-                let shown = match (&file, &home) {
-                    (Some(file), Some(home)) => shorten_home(file, home),
-                    (Some(file), None) => file.display().to_string(),
-                    (None, _) => String::new(),
-                };
+            ConfigMsg::File { file, home, shown } => {
                 (self.file, self.home) = (file, home);
                 if let Some(taste) = self.taste.get_mut(&(), cx) {
                     taste.shown = shown.into();
                 }
             }
             ConfigMsg::Store(values) => self.store(values, cx),
-            ConfigMsg::Stored(said) => self.stored(said, cx),
+            ConfigMsg::Stored(number, said) => self.stored(number, said, cx),
             ConfigMsg::OpenFile => self.open_file(cx),
             ConfigMsg::OpenCheck(path) => self.open_check(&path, cx),
             ConfigMsg::AddCheck => self.add_check(cx),
@@ -446,6 +452,7 @@ impl Component for Config {
             home: self.home.take(),
             applies: self.applies,
             tab: self.tab,
+            stores: self.stores,
             ..Config::default()
         };
         self.reread(cx);

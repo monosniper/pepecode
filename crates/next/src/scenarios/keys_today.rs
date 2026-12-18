@@ -29,6 +29,7 @@ use crate::{
         msg::{Anchor, Ask, Item, Listing, Picked},
         view::Listed,
     },
+    setup::view::Screen,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
@@ -46,6 +47,13 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "",
         &[K::FileSave],
         "работа",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "настройки",
+        &[K::FileSave],
+        "запись файлов",
         13,
         "неправленый текст не пишется",
     ),
@@ -202,6 +210,10 @@ const PAGES: &[K] = &[
     K::CaretPageDownSelect,
 ];
 
+/// Экран настроек у эталона - без окна: страница в строку, проверка окружения не кончается
+/// (раздел без строк). Ход страниц и раздел - в сценариях `scenarios/setup.rs` и записях.
+const WINDOWLESS: &[K] = &[K::ListPageUp, K::ListPageDown, K::FocusPrev];
+
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
 const PROJECT: &[K] = &[K::FindProject, K::ReplaceProject, K::FindFile];
 
@@ -231,7 +243,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 11] = [
+const STATES: [State; 12] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -292,6 +304,14 @@ const STATES: [State; 11] = [
         &[&[Context::Question], &[Context::Editor, Context::Global]],
     ),
     ("меню текста", text_menu, &[&[Context::Menu]]),
+    (
+        "настройки",
+        |h| {
+            editor(h);
+            h.key("Ctrl+Comma");
+        },
+        &[&[Context::Settings], &[Context::Global]],
+    ),
     (
         "меню проектов",
         |h| {
@@ -397,6 +417,10 @@ fn observed(h: &Harness, was: &str) -> Fields {
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
         ("работа".into(), h.sign()),
+        (
+            "настройки".into(),
+            format!("{:?}", h.see::<Screen>(&()).map(|it| it.at)),
+        ),
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
@@ -422,6 +446,11 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     for work in h.exec.take_works() {
         let name = match work.lane() {
             Lane::Writes if work.name() == Some("settings") => "запись настроек",
+            Lane::Tools => match work.name() {
+                Some("connections") => "подключения",
+                Some("survey") => "проверка окружения",
+                name => panic!("{name:?}: работы нет в эталоне"),
+            },
             Lane::Writes => "запись файлов",
             Lane::Clipboard => "чтение буфера",
             Lane::Server(_) => continue,
@@ -502,6 +531,13 @@ fn check(name: &str) {
                 assert_eq!(was, Fields::new());
                 continue;
             }
+            if name == "настройки" && act.is_some_and(|act| WINDOWLESS.contains(&act)) {
+                for field in ["настройки", "работа", "проверка окружения"]
+                {
+                    now.remove(field);
+                    was.remove(field);
+                }
+            }
             if act.is_some_and(|act| PROJECT.contains(&act)) && !project {
                 assert_eq!(was, Fields::new());
                 continue;
@@ -572,6 +608,7 @@ states! {
     window_today = "окошко";
     question_today = "вопрос о файле";
     text_menu_today = "меню текста";
+    settings_today = "настройки";
     projects_menu_today = "меню проектов";
     tree_today = "дерево";
     listing_today = "список найденного";

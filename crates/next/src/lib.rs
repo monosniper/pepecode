@@ -24,6 +24,7 @@ pub mod popup;
 mod scenarios;
 pub mod search;
 pub mod servers;
+pub mod setup;
 pub mod status;
 pub mod texts;
 pub mod widget;

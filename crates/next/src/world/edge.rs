@@ -183,6 +183,10 @@ impl World for Edge {
         platform::open(OsStr::new(address))
     }
 
+    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String {
+        pepe_lib::vcs::connections::connectors(root, gitlab)
+    }
+
     fn stop(&self, id: SubId) {
         self.watching.stop(id);
         self.serving.stop(id);

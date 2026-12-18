@@ -20,6 +20,7 @@ use crate::{
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
+    setup::msg::SetupMsg,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -41,6 +42,7 @@ macro_rules! components {
             Hints: hints = crate::hints::Hints;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
+            Setup: setup = crate::setup::Setup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
@@ -131,6 +133,7 @@ macro_rules! families {
             Running: running = crate::servers::view::Running;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            Screen: screen = crate::setup::view::Screen;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -157,6 +160,10 @@ pub enum AreaId {
     Ghost,
     Text(PathBuf),
     Prompt,
+    /// Экран настроек.
+    Setup,
+    /// Поле экрана настроек: поиск вкладки "Клавиши", узел GitLab.
+    SetupField,
     /// Затемнение под окошком поиска по проекту.
     Veil,
     Modal,
@@ -214,7 +221,6 @@ pub enum Sign {
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
-    (21, &[Sign::Connecting]),
     (22, &[Sign::Chatting]),
     (23, &[Sign::Choosing]),
 ];
@@ -267,7 +273,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         ],
     ),
     (20, &[K::ViewPreview]),
-    (21, &[K::SettingsOpen, K::SettingsConnections]),
     (23, &[K::ProjectOpen]),
 ];
 
@@ -327,6 +332,11 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
+        K::SettingsOpen | K::SettingsConnections => {
+            let connections = key == K::SettingsConnections;
+
+            SetupMsg::Toggle { connections }.into()
+        }
         _ => return None,
     })
 }

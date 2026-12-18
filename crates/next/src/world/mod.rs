@@ -137,6 +137,8 @@ pub trait World: Bin + Send + Sync {
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.
     fn browse(&self, address: &str) -> Result<(), String>;
+    /// Отчёт о подключениях: git, GitHub, GitLab узла `gitlab`, ключи SSH; `root` - проект.
+    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

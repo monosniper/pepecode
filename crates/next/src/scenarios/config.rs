@@ -154,3 +154,13 @@ fn reset_after_panic_config_rereads_the_file() {
         assert_eq!(theme(h), "forest");
     });
 }
+
+/// Только что открытая вкладка файла настроек не применяет его текст.
+#[test]
+fn opened_settings_tab_is_not_applied() {
+    both(&[], |h| {
+        written(h, "theme = forest\n");
+        open_file(h);
+        assert_eq!(theme(h), settings::Settings::default().theme_name);
+    });
+}

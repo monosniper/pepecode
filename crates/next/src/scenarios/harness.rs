@@ -567,6 +567,12 @@ impl World for Fake {
         Ok(())
     }
 
+    fn connections(&self, _: Option<&Path>, gitlab: &str) -> String {
+        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+
+        format!("git: есть\nGitLab {gitlab}: нет ключа")
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -779,8 +785,10 @@ impl Harness {
         }
         h.exec.start();
         h.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        let file = h.settings_file();
         h.exec.send(ConfigMsg::File {
-            file: Some(h.settings_file()),
+            shown: file.display().to_string(),
+            file: Some(file),
             home: None,
         });
         h.settle();
@@ -1173,6 +1181,14 @@ impl Harness {
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
+            // Поле узла GitLab у main - тоже строка.
+            let screen = self.see::<crate::setup::view::Screen>(&());
+            let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
+                let label = t(Label::AskGitlab);
+
+                format!("{label} {text:?} [false, false, false] замена в фокусе false")
+            });
+            let naming = naming.or(gitlab);
 
             return [
                 ("строка", naming.unwrap_or_default()),
