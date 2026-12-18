@@ -304,6 +304,26 @@ fn replace_all_is_one_undo_step_and_says_how_many() {
     });
 }
 
+/// Текст правили, а найденное ещё прежнее: замена всех ждёт нового поиска.
+#[test]
+fn replace_all_waits_for_the_search_of_the_edited_text() {
+    both(&[("a.txt", "foo\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+R");
+        h.type_in("bar");
+        h.key("Tab");
+        h.type_in("foo");
+        h.work();
+        h.below("a.txt");
+        h.type_in("foo ");
+        h.click_label(&PROMPT, t(Label::ReplaceAll));
+        assert_eq!(h.text("a.txt"), "foo foo\n");
+        h.work();
+        h.click_label(&PROMPT, t(Label::ReplaceAll));
+        assert_eq!(h.text("a.txt"), "bar bar\n");
+    });
+}
+
 /// Под вопросом о диске текст не правится: отказанная замена не сходит за сделанную.
 #[test]
 fn refused_replace_says_nothing_and_moves_nothing() {
@@ -836,6 +856,48 @@ fn press_past_the_window_closes_it_and_works_below() {
     });
 }
 
+/// Список опустел: предпросмотр остаётся с прежним файлом.
+#[test]
+fn preview_stays_while_the_list_is_empty() {
+    both(PROJECT, |h| {
+        h.open("c.txt", false);
+        h.grep("foo");
+        h.work();
+        assert_eq!(peek(h).as_deref(), Some("a.txt"));
+        h.type_in("zzz");
+        h.wait(120);
+        h.work();
+        assert_eq!(picked(h).0, 0);
+        assert_eq!(peek(h).as_deref(), Some("a.txt"));
+        assert_ne!(h.text("a.txt"), "<закрыт>");
+    });
+}
+
+/// Под затемнением окошка указатель - стрелка и над текстом.
+#[test]
+fn no_hover_below_the_window() {
+    let long = "shown\n".repeat(60);
+    both(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
+        h.open("c.txt", false);
+        let pane = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
+        let low = Point {
+            x: pane.x + 40.0,
+            y: pane.y + pane.height - 2.0 * harness::LINE,
+        };
+        h.exec.pointer(low);
+        assert_ne!(h.exec.cursor(), Pointer::Default, "над текстом без окошка");
+        h.grep("foo");
+        h.work();
+        h.exec.pointer(low);
+        assert_eq!(h.exec.cursor(), Pointer::Default);
+        let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        assert!(
+            over.as_ref().is_none_or(|(area, _)| area.part != Part::Texts),
+            "{over:?}"
+        );
+    });
+}
+
 #[test]
 fn near_name_is_searched_by_enter_but_not_by_its_holding() {
     both(&[("a.txt", "needle\n"), ("c.txt", "shown\n")], |h| {
@@ -1064,6 +1126,25 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
     });
 }
 
+/// Файл без искомого открыли и правят, пока замена готовится: он ни при чём, итог без отказов.
+#[test]
+fn file_without_matches_edited_meanwhile_is_not_refused() {
+    let mut files = SWAPS.to_vec();
+    files.push(("other.txt", "nothing\n"));
+    both(&files, |h| {
+        swapping(h);
+        swap(h);
+        let planned = h.start();
+        h.open("other.txt", false);
+        h.click(&h.text_area("other.txt"), 0, 0);
+        h.key("y");
+        h.finish(planned);
+        h.settle();
+        assert_eq!(h.notice(), Some((&*done(5, 3), Tone::Done)));
+        assert_eq!(h.on_disk("other.txt"), "nothing\n");
+    });
+}
+
 /// Файл открыли, но не правят, пока его замена ждёт записи: заменён на диске, текст - с него.
 #[test]
 fn file_opened_before_its_turn_takes_the_replaced_text() {
@@ -1099,6 +1180,10 @@ fn every_refusal_of_a_write_is_told_and_harms_nothing() {
         h.settle();
         let (text, tone) = h.notice().unwrap();
         assert!(text.contains("closed.txt") && tone == Tone::Error, "{text}");
+        assert!(
+            text.starts_with(&done(1, 1)),
+            "итог после упавшей записи: {text}"
+        );
         assert_eq!(h.on_disk("closed.txt"), "id3 §\n");
         assert_eq!(h.on_disk("skipped.txt"), "n5\n");
         assert_eq!(h.see::<Working>(&()).unwrap().len(), 0);
@@ -1246,6 +1331,26 @@ fn fallen_search_closes_its_line_and_opens_again() {
         });
         assert!(fell > 0, "{at:?}");
     }
+}
+
+/// Переключатели переживают падение `Search`, открыта строка или закрыта.
+#[test]
+fn switches_survive_a_fallen_search() {
+    both(FOO, |h| {
+        h.open("a.txt", false);
+        find(h, "foo");
+        h.key("Alt+C");
+        h.exec.fell(Part::Search);
+        h.settle();
+        h.key("Ctrl+F");
+        assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
+        h.key("Alt+W");
+        h.key("Esc");
+        h.exec.fell(Part::Search);
+        h.settle();
+        h.key("Ctrl+F");
+        assert_eq!(h.prompt().unwrap().switches, [true, true, false]);
+    });
 }
 
 /// Предпросмотр и вкладка того же файла под затемнением рисуются оба.

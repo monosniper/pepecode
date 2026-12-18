@@ -39,10 +39,12 @@ macro_rules! components {
             Servers: servers = crate::servers::Servers;
             Need: need = crate::need::Need;
             Hints: hints = crate::hints::Hints;
+            Completion: completion = crate::completion::Completion;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
+            Viewers: viewers = crate::viewers::Viewers;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -117,6 +119,7 @@ macro_rules! families {
             Naming: naming = crate::file_ops::view::Naming;
             Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;
+            Offer: offer = crate::completion::view::Offer;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
@@ -127,6 +130,7 @@ macro_rules! families {
             Running: running = crate::servers::view::Running;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            Viewed: viewed = crate::viewers::view::Viewed;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -157,6 +161,8 @@ pub enum AreaId {
     Veil,
     Modal,
     Menu,
+    /// Список дополнения.
+    Completion,
     /// Окошко стоящего вопроса.
     Standing(StandingId),
     Tip,
@@ -176,6 +182,8 @@ pub enum AreaId {
     Rail,
     /// Поле имени в строке дерева.
     Name,
+    /// Вид вкладки не текста.
+    View(PathBuf),
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -210,7 +218,6 @@ pub enum Sign {
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (13, &[Sign::SavingSettings]),
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
-    (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
     (22, &[Sign::Chatting]),
     (23, &[Sign::Choosing]),
@@ -228,7 +235,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
-    (10, &[K::CompletionInsert]),
     (
         16,
         &[
@@ -252,15 +258,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
             K::GitCheckout,
             K::GitReview,
             K::GitBlame,
-        ],
-    ),
-    (
-        19,
-        &[
-            K::ViewZoomIn,
-            K::ViewZoomOut,
-            K::ViewZoomToggle,
-            K::ArchiveUnpack,
         ],
     ),
     (20, &[K::ViewPreview]),

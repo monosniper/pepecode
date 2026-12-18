@@ -14,6 +14,9 @@ struct Ready {
     /// Номер установки грамматик, с которой наборы готовились.
     installed: u64,
     free: Vec<Grammars>,
+    /// Сколько наборов приготовлено с нуля.
+    #[cfg(test)]
+    made: usize,
 }
 
 impl Highlighting {
@@ -28,8 +31,12 @@ impl Highlighting {
             if ready.installed < installed {
                 *ready = Ready {
                     installed,
-                    free: Vec::new(),
+                    ..Ready::default()
                 };
+            }
+            #[cfg(test)]
+            {
+                ready.made += usize::from(ready.free.is_empty());
             }
 
             (ready.free.pop().unwrap_or_default(), ready.installed)
@@ -42,6 +49,12 @@ impl Highlighting {
         }
 
         parsed
+    }
+
+    /// Сколько наборов приготовлено с нуля с последней установки.
+    #[cfg(test)]
+    pub fn made(&self) -> usize {
+        self.ready().made
     }
 }
 

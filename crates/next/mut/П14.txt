@@ -82,6 +82,7 @@
 +        if then != Then::Stay {
 
 # 14.14 отказанная замена сходит за сделанную
+= отказ правки бывает только под вопросом о диске, а вопрос не пропускает к строке ни нажатий, ни клавиш замены: отказанной замены не бывает
 @ search/find.rs
 -        if now.is_some_and(|text| text.revision() != revision) {
 +        if now.is_some_and(|text| text.revision() >= revision) {
@@ -115,6 +116,7 @@
 +                        wheel: true,
 
 # 14.20 под затемнением есть наведение
+= наведение, пропущенное окошком, текст под затемнением не берёт: курсор - стрелка, наведённого нет (сценарий no_hover_below_the_window)
 @ search/paint.rs
 -                    return Err(Past {
 -                        press: true,
@@ -161,6 +163,7 @@
 
 # 14.27 выбранное в предпросмотре закрыто вместе с ним
 @ search/grep.rs
+-        let at = Some(at.into());
 -        cx.to(TextsMsg::Open { path, at, how });
 -        cx.to(SearchMsg::Cancel);
 +        cx.to(SearchMsg::Cancel);

@@ -175,6 +175,7 @@
  }
 
 # 1.32 итог чтения без записи открывает
+= итог чтения без ожидания не приходит: снятие ожидания снимает и чтение, падение Texts снимает его работы
 @ texts/mod.rs
 -let Some(opening) = self.opening.remove(&path) else {
 -return;
@@ -288,6 +289,7 @@
 +word.path == *path && (None, None) != (revision, viewport)
 
 # 1.60 нет кадра после паники в рисовании
+= после падения в рисовании опубликованное меняется и без сброса отметки кадра: кадр рисуется заново (сценарий panic_in_paint_without_news_gives_a_whole_frame, и указателем без клавиши)
 @ exec/mod.rs
  self.fall(area.part, Torn::default());
 -self.painted = None;
@@ -886,7 +888,7 @@
 # 4.06 отказ чтения оставляет ожидание взятого
 @ disk/mod.rs
 -if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
-+let gone = matches!(answer, Answer::Fresh(Check::Gone | Check::Unread(_)));
++let gone = matches!(answer, Answer::Fresh(Check::Gone | Check::Unread { .. }));
 +let waited = asked.taking;
 +if !gone {
 +asked.taking = None;
@@ -912,7 +914,7 @@
 -_ => self.check(&path, cx),
 -}
 -}
-+Check::Gone | Check::Unread(_) => {}
++Check::Gone | Check::Unread { .. } => {}
 +_ => self.check(&path, cx),
 +}
 +}
@@ -1002,6 +1004,7 @@
 +|_: &PathBuf, _: &mut _| root.is_none();
 
 # 5.09 клавиши уходят в правую панель, которой нет
+= выбор панели зовут только Side, который сам смотрит, что панелей две, и нажатие в полосе, которая есть только у живой панели
 @ panes/sides.rs
 -self.right = right && !self.alone();
 +self.right = right;

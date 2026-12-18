@@ -10,16 +10,16 @@ use crate::paint::{
 /// Высота полосы над просмотром (`size-head`).
 pub(crate) const VIEW_BAR: f32 = 36.0;
 /// Поля полосы слева и справа, промежуток между её пунктами.
-const BAR_LEFT: f32 = 12.0;
-const BAR_RIGHT: f32 = 6.0;
-const BAR_GAP: f32 = 4.0;
+pub(crate) const BAR_LEFT: f32 = 12.0;
+pub(crate) const BAR_RIGHT: f32 = 6.0;
+pub(crate) const BAR_GAP: f32 = 4.0;
 /// Высота кнопки полосы (`pc-btn-sm`).
-const BUTTON: f32 = 24.0;
+pub(crate) const BUTTON: f32 = 24.0;
 /// Пилюля сведений: отступ от угла просмотра.
-const PILL_AT: f32 = 12.0;
+pub(crate) const PILL_AT: f32 = 12.0;
 /// Надпись посреди просмотра: промежутки до заголовка и до пояснения.
-const BADGE_GAP: f32 = 12.0;
-const DETAIL_GAP: f32 = 4.0;
+pub(crate) const BADGE_GAP: f32 = 12.0;
+pub(crate) const DETAIL_GAP: f32 = 4.0;
 
 /// Полоса над просмотром: имя файла, сведения через точку, подпись справа и кнопки
 /// (значок и подпись).

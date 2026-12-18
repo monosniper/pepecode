@@ -689,3 +689,49 @@ fn press_in_a_question_about_a_file_returns_the_choice() {
         );
     });
 }
+
+/// Меню у курсора стоит в своём тексте: у правого края левой панели в правую не заходит.
+#[test]
+fn menu_at_the_caret_stays_in_its_text() {
+    let long = format!("{}\n", "x".repeat(300));
+    both(&[("a.rs", long.as_str()), ("b.rs", "b\n")], |h| {
+        h.open("a.rs", false);
+        h.open("b.rs", true);
+        h.click(&h.text_area("a.rs"), 0, 0);
+        h.key("End");
+        h.key("Alt+Enter");
+        assert!(h.popup(AreaId::Menu));
+        let menu = crate::exec::place_of(&h.exec, &MENU).unwrap();
+        let text = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
+        assert!(
+            menu.x + menu.width <= text.x + text.width,
+            "{menu:?} {text:?}"
+        );
+    });
+}
+
+/// Нажатие мимо вопроса о файле до текста и вкладок под ним не доходит.
+#[test]
+fn press_past_a_question_does_not_reach_the_text() {
+    both(&[ONE[0], ("b.rs", "b\n")], |h| {
+        h.open("b.rs", false);
+        h.open("a.rs", false);
+        h.key("x");
+        h.change_on_disk("a.rs", "чужое\n");
+        let area = h.question("a.rs");
+        assert!(h.visible(&area));
+        let caret = |h: &Harness| {
+            h.see::<crate::texts::view::Caret>(&h.path("a.rs"))
+                .unwrap()
+                .cursor
+        };
+        let before = caret(h);
+        let at = h.at(&h.text_area("a.rs"), 2, 2);
+        h.press(at, Button::Left);
+        assert_eq!(caret(h), before);
+        assert!(h.visible(&area));
+        let tab = h.tab("b.rs");
+        h.press(tab, Button::Left);
+        assert!(h.visible(&area), "вкладка под вопросом не нажимается: {}", h.tabs());
+    });
+}

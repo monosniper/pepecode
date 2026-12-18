@@ -50,6 +50,7 @@ fn strays(act: K, mods: Mods) -> bool {
     match act {
         K::CodeSizeReset | K::PaneLeft | K::PaneRight => shift,
         K::ViewWrap => ctrl || shift,
+        K::ViewZoomToggle => shift,
         K::CaretSelectNext | K::CaretDropLast | K::FindCase | K::FindWord | K::FindRegex => ctrl,
         _ => false,
     }
@@ -177,9 +178,11 @@ impl Table<'_> {
                 // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
                 let shift = context == Context::Tree && self.held(Mods::SHIFT);
                 let text = |act: &K| shift && matches!(act, K::EditCopy | K::EditCut);
+                // Сочетание с лишним модификатором - не действие звена: оно идёт ниже, к тексту.
+                let stray = |act: &K| self.stroke.is_some_and(|it| strays(*act, it.mods));
                 match global.filter(window) {
                     Some(act) => Reading::Window(act),
-                    None => reading(own().filter(|act| !text(act))),
+                    None => reading(own().filter(|act| !text(act) && !stray(act))),
                 }
             }
             Context::Question if ctrl => Reading::Past,

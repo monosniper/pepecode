@@ -9,16 +9,16 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 /// Поля карточки и таблицы от краёв просмотра (`space-4`), промежуток между ними (`space-3`).
-const MARGIN: f32 = 16.0;
-const BETWEEN: f32 = 12.0;
+pub(crate) const MARGIN: f32 = 16.0;
+pub(crate) const BETWEEN: f32 = 12.0;
 /// Карточка: поля, скругление (`radius-lg`).
-const CARD_PAD: f32 = 12.0;
-const RADIUS: f32 = 10.0;
+pub(crate) const CARD_PAD: f32 = 12.0;
+pub(crate) const RADIUS: f32 = 10.0;
 /// Высота кнопки распаковки.
-const BUTTON: f32 = 28.0;
+pub(crate) const BUTTON: f32 = 28.0;
 /// Поля строк таблицы и промежуток значка и имени.
-const CELL_PAD: f32 = 12.0;
-const ICON_GAP: f32 = 6.0;
+pub(crate) const CELL_PAD: f32 = 12.0;
+pub(crate) const ICON_GAP: f32 = 6.0;
 
 /// Что рисуется во вкладке архива.
 pub struct ArchiveSheet<'a> {
@@ -36,12 +36,12 @@ pub struct ArchiveSheet<'a> {
 }
 
 /// Высота карточки при масштабе `scale`.
-fn card_height(scale: f32) -> usize {
+pub(crate) fn card_height(scale: f32) -> usize {
     2 * size(CARD_PAD, scale) + size(BADGE, scale)
 }
 
 /// Верх строк таблицы: под карточкой и шапкой таблицы.
-fn list_top(scale: f32) -> usize {
+pub(crate) fn list_top(scale: f32) -> usize {
     size(MARGIN, scale) + card_height(scale) + size(BETWEEN, scale) + row_height(scale)
 }
 

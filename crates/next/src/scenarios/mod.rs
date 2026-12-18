@@ -2,6 +2,7 @@
 
 mod acceptance;
 mod colors;
+mod completion;
 mod cost;
 mod drawing;
 mod files;
@@ -28,4 +29,5 @@ mod status;
 mod tabs;
 mod texts;
 mod typing;
+mod viewers;
 mod windows;

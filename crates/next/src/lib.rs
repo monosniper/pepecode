@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate pepe_lib;
 
+pub mod completion;
 pub mod config;
 pub mod disk;
 pub mod exec;
@@ -26,6 +27,7 @@ pub mod search;
 pub mod servers;
 pub mod status;
 pub mod texts;
+pub mod viewers;
 pub mod widget;
 // Край: файлы, часы, процессы и потоки живут здесь.
 #[expect(clippy::disallowed_methods, clippy::disallowed_types)]

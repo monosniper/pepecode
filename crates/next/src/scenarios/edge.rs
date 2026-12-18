@@ -32,7 +32,7 @@ use crate::{
     disk::view::Writing,
     exec::{
         Exec,
-        input::Cursor,
+        input::{Cursor, Mods},
         view::{Standing, Window, WindowView},
     },
     hints::view::Hover,
@@ -414,8 +414,21 @@ fn window_closes_after_the_started_write() {
     rig.until("выход", Exec::closed);
     assert!(rig.turn(Duration::ZERO).exit);
     assert!(!rig.cycle.exec.crashed());
-    rig.cycle.end();
+    let rig = ended(rig);
     assert_eq!(rig.on_disk("a.txt"), "!раз");
+}
+
+/// Цикл кончился за `LIMIT`; не кончился - он ждёт работ, которых никто не кончит.
+fn ended(rig: Rig) -> Rig {
+    let (done, end) = mpsc::channel();
+    std::thread::spawn(move || {
+        let mut rig = rig;
+        rig.cycle.end();
+        let _ = done.send(rig);
+    });
+
+    end.recv_timeout(LIMIT)
+        .expect("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
 }
 
 fn rescued(rig: &Rig) -> Vec<String> {
@@ -431,7 +444,7 @@ fn lost_window_waits_for_the_write_and_rescues_the_rest() {
     rig.type_in("!");
     rig.key("Ctrl+S");
     rig.type_in("?");
-    rig.cycle.end();
+    let rig = ended(rig);
     assert_eq!(rig.on_disk("a.txt"), "!раз");
     assert_eq!(rescued(&rig), ["!?раз"]);
 }
@@ -568,6 +581,10 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
 
     let held = |mods: ModifiersState| WindowEvent::ModifiersChanged(mods.into());
     rig.event(held(ModifiersState::SUPER));
+    assert!(
+        rig.cycle.exec.seen().held(Mods::SUPER),
+        "зажатое - исполнителю"
+    );
     let typed = |rig: &Rig, text: &str| {
         let mut pressed: Pressed = press::text(text);
         pressed.mods = rig.cycle.mods();

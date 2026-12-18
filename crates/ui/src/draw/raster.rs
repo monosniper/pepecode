@@ -7,9 +7,10 @@ use super::{
     display::{Item, Tint},
 };
 use crate::paint::{
-    Canvas, Rect,
+    Canvas, ImageView, Rect,
     glyphs::draw_glyphs,
     kit::{Rasters, Shadows, dark, scrim, squiggle},
+    viewers::image::Scaled,
 };
 
 /// Растры глифов и значков, маски теней; всё остальное рисуется заново.
@@ -17,6 +18,8 @@ pub struct Raster {
     glyphs: SwashCache,
     icons: Rasters,
     shadows: Shadows,
+    /// Последняя нарисованная картинка в масштабе: смена кадра анимации рисует в тот же буфер.
+    scaled: Scaled,
 }
 
 impl Default for Raster {
@@ -25,6 +28,7 @@ impl Default for Raster {
             glyphs: SwashCache::new(),
             icons: Rasters::default(),
             shadows: Shadows::default(),
+            scaled: Scaled::default(),
         }
     }
 }
@@ -170,6 +174,21 @@ impl Raster {
                     width,
                     at,
                 } => canvas.stamp((pixels, width), at),
+                Item::Zoomed {
+                    ref picture,
+                    zoom,
+                    frame,
+                    room,
+                } => {
+                    let shot = ImageView {
+                        picture,
+                        zoom,
+                        frame,
+                        video: false,
+                    };
+                    let pixels = self.scaled.render(shot, room, look.theme.inset);
+                    canvas.blit((pixels, room.0), room.1, 0, 0);
+                }
             }
         }
     }

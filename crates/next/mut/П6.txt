@@ -268,7 +268,7 @@
 @ widget/list.rs
      pub fn mark(&mut self, row: usize) {
          self.picked = row;
-+        self.at = row as f64;
++        self.sight.at = row as f64;
      }
 
 # 6.49 клавиша мимо текста снимает сообщение строки статуса

@@ -498,3 +498,24 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
         assert_eq!(h.top("a.txt"), top);
     });
 }
+
+/// Отпускание правой кнопки посреди протяжки левой её не кончает.
+#[test]
+fn release_of_the_right_button_does_not_end_the_left_drag() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let area = h.text_area("a.txt");
+        let (from, mid, to) = (h.at(&area, 0, 0), h.at(&area, 0, 3), h.at(&area, 0, 8));
+        h.exec.pointer(from);
+        h.exec.press(from, Button::Left);
+        h.exec.pointer(mid);
+        h.exec.release(mid, Button::Right);
+        h.exec.pointer(to);
+        h.exec.release(to, Button::Left);
+        let caret = h
+            .see::<crate::texts::view::Caret>(&h.path("a.txt"))
+            .unwrap();
+        let end = caret.selection.map(|(_, end)| end.column);
+        assert_eq!(end, Some(8));
+    });
+}

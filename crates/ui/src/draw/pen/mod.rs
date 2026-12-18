@@ -13,6 +13,7 @@ mod modal;
 mod popup;
 mod surface;
 mod tabs;
+mod viewer;
 
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
@@ -28,6 +29,7 @@ pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visi
 pub use modal::ModalPlace;
 pub use popup::PopupPlace;
 pub use tabs::{Tab, tab_cross};
+pub use viewer::{ViewSpot, zoom_off};
 
 pub use crate::paint::kit::{Frame, anchor_by};
 

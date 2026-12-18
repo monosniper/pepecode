@@ -3,6 +3,7 @@
 use pepe_core::Cursor;
 
 use super::{
+    completion,
     harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
 };
@@ -325,6 +326,20 @@ fn carrying(h: &mut Harness) {
     h.settle();
 }
 
+/// Открыта картинка.
+fn picture(h: &mut Harness) {
+    std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
+    h.open("a.png", false);
+    h.settle();
+}
+
+/// Открыто видео: кадр даёт подложный ffmpeg.
+fn video(h: &mut Harness) {
+    std::fs::write(h.path("clip.mp4"), "кадр").unwrap();
+    h.open("clip.mp4", false);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -352,8 +367,23 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Servers | Part::Hints, At::Handle) => (edited, pointing),
         (Part::Search, At::Handle) => (text, search),
         (Part::Popup, At::Handle) => (edited, quitting),
+        (Part::Completion, At::Handle | At::View | At::Paint) => {
+            (completion::served, completion::typed)
+        }
+        (Part::Completion, At::Changed) => (completion::offered, |h| h.key("b")),
+        (Part::Completion, At::Input) => (completion::offered, |h| h.key("Down")),
+        (Part::Completion, At::Under) => (completion::offered, completion::over_list),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
+        (Part::Viewers, At::Handle | At::Changed | At::View) => (nothing, video),
+        (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("Equal")),
+        (Part::Viewers, At::Under) => (picture, |h| {
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
+        (Part::Viewers, At::Deadline) => {
+            return Err("срок кадра и доезда - только кадры, доставки у него нет");
+        }
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
@@ -649,6 +679,29 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
         assert!(h.see::<Prompt>(&()).is_none(), "сброшен");
         assert!(!h.visible(&PROMPT));
         sane(h, "xalpha\n");
+    });
+}
+
+/// Паника в рисовании, после которой опубликовано то же, что было: следующий кадр всё равно целый.
+#[test]
+fn panic_in_paint_without_news_gives_a_whole_frame() {
+    use crate::layout::view::{EDGES, FRAME, LABEL, RIM};
+    both(FILES, |h| {
+        text(h);
+        let count =
+            |h: &Harness| [FRAME, RIM, LABEL, EDGES].map(|area| h.exec.drawn(&area).count());
+        let before = count(h);
+        assert_ne!(before, [0; 4]);
+        h.panic_at(Part::Layout, At::Paint, 0);
+        h.key("Right");
+        h.assert_fell();
+        assert_eq!(count(h), before);
+        // Сбой уже сказан, а указатель клавишей не считается: падение ничего нового не публикует.
+        h.panic_at(Part::Layout, At::Paint, 0);
+        let tab = h.tab("a.rs");
+        h.exec.pointer(tab);
+        h.assert_fell();
+        assert_eq!(count(h), before);
     });
 }
 

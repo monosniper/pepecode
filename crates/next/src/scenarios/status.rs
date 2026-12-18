@@ -453,6 +453,27 @@ fn closing_that_waits_for_a_save_is_told_over_everything() {
     });
 }
 
+/// Нажатие мышью и колесо отменяют отложенное закрытие окна, как и клавиша.
+#[test]
+fn press_or_wheel_cancels_the_closing_that_waits() {
+    for wheel in [false, true] {
+        both(&[("a.txt", "раз\n")], |h| {
+            h.open("a.txt", false);
+            h.key("x");
+            h.key("Ctrl+S");
+            h.exec.close_requested();
+            assert!(h.see::<Quitting>(&()).is_some());
+            let at = h.at(&h.text_area("a.txt"), 0, 1);
+            match wheel {
+                true => h.wheel(at, 1.0),
+                false => h.press(at, crate::exec::input::Button::Left),
+            }
+            h.settle();
+            assert!(!h.exec.closed(), "колесо: {wheel}");
+        });
+    }
+}
+
 /// Сбой компонента или кода вне их: сообщение, нажатие по нему открывает журнал.
 #[test]
 fn failure_leads_to_the_journal() {
@@ -693,6 +714,7 @@ fn every_sign_is_lit_or_awaited() {
         Sign::Referencing,
         Sign::CheckingEnvironment,
         Sign::Installing,
+        Sign::ReadingVideoFrame,
     ];
     let awaited = UNLIT.iter().flat_map(|(_, signs)| signs.iter().copied());
     let mut known: Vec<String> = lit

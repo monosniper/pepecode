@@ -23,6 +23,7 @@ use pepe_lib::{
     },
     infra::util::moved,
     keymap::{Gesture, edit},
+    viewers::kind::ViewKind,
 };
 use pepe_ui::{
     draw::{Display, Look},
@@ -49,6 +50,7 @@ use crate::{
     },
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
+    viewers::view::view_area,
 };
 use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
@@ -69,6 +71,8 @@ const SCROLL_DEADLINE: &str = "прокрутка и полоса";
 #[derive(Default)]
 pub struct Texts {
     open: Tracked<Open>,
+    /// Тексты, вместо которых во вкладке вид: им место текста.
+    covers: Tracked<Cover>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
     /// Есть, пока читается хоть один.
@@ -87,6 +91,26 @@ pub struct Texts {
 /// Слой клавиш, пока файл открывается.
 struct Waits;
 
+/// Вид вкладки не текста стоит на месте текста.
+struct Cover;
+
+impl View<Place> for Cover {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+        let place = seen.place(&text_area(path.clone()));
+
+        place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
+    }
+}
+
+impl Texts {
+    /// Вид вместо текста `path` - у не текста.
+    fn cover(&mut self, path: &Path, cx: &mut Cx<Self>) {
+        if !ViewKind::of(path).edits_text() {
+            self.covers.insert(path.to_owned(), Cover, cx);
+        }
+    }
+}
+
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
     at: Option<Aim>,
@@ -100,6 +124,10 @@ feeds! { Texts {
         Caret(path),
         Journal(path),
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
+    }
+    covers: Cover[path: PathBuf] => {
+        Place(PlaceId { area: AreaRef { part: Part::Viewers, area: AreaId::View(path) }, .. })
+            = PlaceId { area: view_area(path.clone()), by: text_area(path) },
     }
     waits: Waits[id: ()] => {
         Area(OPENING),
@@ -226,9 +254,10 @@ impl Texts {
         }
     }
 
-    /// Под вопросом о диске ли текст: он не правится.
+    /// Текст не правится: он под вопросом о диске или вместо него во вкладке вид.
     fn held(path: &Path, cx: &Cx<Self>) -> bool {
         (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+            || !ViewKind::of(path).edits_text()
     }
 
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
@@ -446,6 +475,7 @@ impl Texts {
         let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
         open.wraps = self.wraps.remove(&path);
         self.open.insert(path.clone(), open, cx);
+        self.cover(&path, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
     }
@@ -489,6 +519,8 @@ impl Texts {
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
         for (from, to) in moves.collect::<Vec<_>>() {
+            self.covers.remove(&from, cx);
+            self.cover(&to, cx);
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
             }
@@ -513,6 +545,7 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
+            self.covers.remove(path, cx);
             if let Some(wraps) = self.open.remove(path, cx).and_then(|open| open.wraps) {
                 self.wraps.insert(path.clone(), wraps);
             }
@@ -787,7 +820,11 @@ impl Component for Texts {
         let AreaId::Text(path) = area else {
             return;
         };
-        if let Some(open) = self.open.get(path) {
+        if let Some(open) = self
+            .open
+            .get(path)
+            .filter(|_| ViewKind::of(path).edits_text())
+        {
             let over = |place: &PlaceView| place.over && place.at(now) == rect;
             let here = Typed {
                 path,
@@ -829,6 +866,7 @@ impl Component for Texts {
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open: std::mem::take(&mut self.open),
+            covers: std::mem::take(&mut self.covers),
             wraps: std::mem::take(&mut self.wraps),
             ..Texts::default()
         };

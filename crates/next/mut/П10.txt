@@ -1,0 +1,121 @@
+# 10.01 нажатие не доходит до текста: список берёт набор сам
+@ completion/mod.rs
+ context: Context::Completion,
+-                text: false,
++                text: true,
+
+# 10.02 список не двигается с доездом
+@ popup/view.rs
+-        Some(Beneath::Seen(at, slide)) => (at, slide),
++        Some(Beneath::Seen(at, _)) => (at, Slide::default()),
+
+# 10.03 поздний ответ о прежнем тексте показан
+@ completion/mod.rs
+-            Told::Cached(said) | Told::Fresh(said) if said.revision == text.revision() => {
++            Told::Cached(said) | Told::Fresh(said) => {
+
+# 10.04 вставка в правленый мимо списка текст по прежнему месту слова
+@ completion/mod.rs
+-            .filter(|_| text.revision() == open.revision)
+
+# 10.06 слово не сужает, а снимает список
+@ completion/mod.rs
+-                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(word) {
++                if act != Some(K::EditBackspace) {
+
+# 10.07 Backspace снимает список
+@ completion/mod.rs
+-                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(word) {
++                if !text.as_deref().is_some_and(word) {
+
+# 10.08 прочая клавиша оставляет список
+@ completion/mod.rs
+-                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(word) {
++                if act == Some(K::CommonCancel) {
+
+# 10.09 закрытый список не снимает вопрос: ответ открывает его снова
+@ completion/mod.rs
+     fn close(&mut self, cx: &mut Cx<Self>) {
+-        cx.cancel(ASKED);
+         self.open.remove(&(), cx);
+
+# 10.10 свёрнутый пустой список снимает и вопрос
+@ completion/mod.rs
+         if items.is_empty() {
+-            self.open.remove(&(), cx);
++            self.close(cx);
+
+# 10.11 пока ответа нет, список не сужается, а снят
+@ completion/mod.rs
+-                .map(|open| std::mem::take(&mut open.completing.items))
++                .map(|_| Vec::new())
+
+# 10.12 без языка список не из слов файла, а пуст
+@ completion/mod.rs
+-            false => words::words(&text.snapshot, at.line, &prefix, &mut self.phrasing),
++            false => Vec::new(),
+
+# 10.13 Tab вставляет первую строку, а не выбранную
+@ completion/mod.rs
+-            K::CompletionInsert => self.insert(picked, cx),
++            K::CompletionInsert => self.insert(0, cx),
+
+# 10.14 курсор после вставки остаётся в начале слова
+@ completion/mod.rs
+-        cx.to(place(from, false));
++        let _ = from;
+
+# 10.15 правка вставки не узнана: курсор не ставится
+@ completion/mod.rs
+-        if first.is_none_or(|change| change.from != revision) {
++        if first.is_some() {
+
+# 10.16 список встаёт под окошком
+@ completion/mod.rs
+-        if covered(cx) {
++        if false && covered(cx) {
+
+# 10.17 окошко над открытым списком его не снимает
+@ completion/mod.rs
+-            KeyRef::Listed(()) | KeyRef::Dialog(AreaId::Modal) => covered(cx),
++            KeyRef::Listed(()) | KeyRef::Dialog(AreaId::Modal) => false,
+
+# 10.18 закрытый текст оставляет список
+@ completion/mod.rs
+-            KeyRef::Text(path) => *path == open.completing.file && cx.see::<Text>(path).is_none(),
++            KeyRef::Text(_) => false,
+
+# 10.19 нажатие мимо списка его не снимает
+@ completion/mod.rs
+-            Input::Close => self.close(cx),
++            Input::Close => {}
+
+# 10.20 щелчок по строке не вставляет
+@ completion/mod.rs
+-            } => self.insert(row, cx),
++            } => {}
+
+# 10.21 Esc не снимает список
+@ completion/mod.rs
+-            K::CommonCancel => self.close(cx),
++            K::CommonCancel => {}
+
+# 10.22 Down не шагает по строкам
+@ completion/mod.rs
+-                Some(row) => return open.list.choose(row, open.rows(), now),
++                Some(_) => return,
+
+# 10.23 строка под указателем не рука
+@ completion/mod.rs
+-            cursor: Pointer::Pointer,
++            cursor: Pointer::Default,
+
+# 10.24 правки сервера в других местах не вставляются
+@ completion/mod.rs
+-            command: Command::Replace(all),
++            command: Command::Replace(all.into_iter().take(1).collect()),
+
+# 10.25 сброс оставляет список
+@ completion/mod.rs
+-        *self = Completion::default();
++        self.inserting = None;

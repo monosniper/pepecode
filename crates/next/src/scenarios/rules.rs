@@ -1706,3 +1706,34 @@ fn lost_watch_events_are_a_full_check() {
         assert_eq!(h.see::<Note>(&()).map(|note| note.changes), Some(1));
     });
 }
+
+/// Ждущее окошко встаёт на место снятого: открытое меню закрыто, а не остаётся над ним.
+#[test]
+fn waiting_window_closes_the_open_menu() {
+    both(FILES, |h| {
+        edited(h);
+        h.exec.send(WitnessMsg::Window);
+        h.close("a.rs");
+        h.menu_button();
+        assert!(h.popup(AreaId::Menu), "меню рамки открыто и над окошком");
+        h.exec.send(WitnessMsg::CloseWindow);
+        assert!(h.title().is_some(), "вопрос о правках показан");
+        assert!(!h.popup(AreaId::Menu));
+    });
+}
+
+/// Закрытое нажатием мимо меню сдвинуло область: клавиши - тому, что под точкой после него.
+#[test]
+fn keys_go_to_what_is_under_the_press_after_the_menu_closes() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("Alt+1");
+        assert_ne!(h.focus(), h.text_area("a.rs"));
+        h.exec.send(WitnessMsg::Drawer);
+        h.menu_button();
+        assert!(h.popup(AreaId::Menu));
+        h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
+        assert!(!h.popup(AreaId::Menu));
+        assert_eq!(h.focus(), h.text_area("a.rs"));
+    });
+}

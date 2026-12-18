@@ -312,6 +312,68 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
     });
 }
 
+/// Место броска - по рядам без несомой вкладки; отпущенная доезжает от точки броска.
+#[test]
+fn drop_slot_is_counted_without_the_carried_tab() {
+    both(ABC, |h| {
+        opened(h, &["a.txt", "b.txt", "c.txt"]);
+        let (rect, _) = h
+            .rows(&strip(false))
+            .into_iter()
+            .find(|(_, name)| name == "b.txt")
+            .unwrap();
+        let to = Point {
+            x: rect.x + rect.width,
+            y: rect.y + rect.height / 2.0,
+        };
+        carry(h, "a.txt", to);
+        h.wait(1000);
+        let flying = place(h, &GHOST);
+        h.exec.release(to, Button::Left);
+        assert_eq!(h.tabs(), "!b.txt c.txt *a.txt|");
+        assert!(
+            (place(h, &GHOST).x - flying.x).abs() < 1.0,
+            "доезжает от точки броска"
+        );
+        assert!(h.exec.moving());
+        h.wait(1000);
+        assert!(!h.visible(&GHOST));
+        assert_eq!(drawn(h, false), ["b.txt", "c.txt", "a.txt"]);
+    });
+}
+
+/// Колесо над полосой панели без клавиш не листает и полосу с клавишами.
+#[test]
+fn wheel_over_the_other_strip_leaves_the_own_rows() {
+    both(&many(), |h| {
+        opened(h, &MANY[..17]);
+        h.open(MANY[17], true);
+        h.click(&h.text_area(MANY[16]), 0, 0);
+        assert!(h.tabs().starts_with('!'), "{}", h.tabs());
+        let before = tops(h);
+        assert!(before[0] > 0, "{before:?}");
+        let band = place(h, &strip(true));
+        let at = Point {
+            x: band.x + 30.0,
+            y: band.y + 10.0,
+        };
+        h.wheel(at, -1.0);
+        assert_eq!(tops(h), before);
+    });
+}
+
+/// Ctrl+2 при одной панели клавиш не уводит.
+#[test]
+fn keys_stay_when_there_is_no_right_panel() {
+    both(ABC, |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+2");
+        h.key("x");
+        assert_eq!(h.text("a.txt"), "xа\nб\n");
+        assert_eq!(h.tabs(), "!*a.txt|");
+    });
+}
+
 #[test]
 fn cancelled_tab_goes_back_home() {
     both(ABC, |h| {
@@ -399,6 +461,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         h.settle();
         assert!(!h.visible(&GHOST));
         h.exec.pointer(Point { x: 600.0, y: 250.0 });
+        assert_ne!(h.exec.cursor(), Cursor::Grabbing, "нести нечего");
         h.exec.release(Point { x: 600.0, y: 250.0 }, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt|");
         h.wait(1000);

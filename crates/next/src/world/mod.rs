@@ -32,12 +32,13 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     needs::{Installed, Missing},
 };
+use pepe_lib::viewers::archive::{Format, Listing};
 pub use pepe_lib::{
     files::Bin,
     files::disk::save::Stamp as DiskStamp,
     lang::syntax::{Language, ParseResult, Request},
 };
-use pepe_ui::syntax::Colors;
+use pepe_ui::{picture::Picture, syntax::Colors};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -132,6 +133,17 @@ pub trait World: Bin + Send + Sync {
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.
     fn browse(&self, address: &str) -> Result<(), String>;
+
+    /// Картинка файла.
+    fn picture(&self, path: &Path) -> Result<Picture, String>;
+    /// Кадр-превью видео и строка сведений о нём ("2:35 · h264"); ffprobe и ffmpeg.
+    fn video(&self, path: &Path) -> Result<(Picture, String), String>;
+    /// Содержимое архива и имя места, куда ляжет распаковка.
+    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String);
+    /// Распаковка архива рядом с ним: место распакованного и имя места следующей распаковки.
+    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
+    /// Открывает файл программой системы.
+    fn play(&self, path: &Path) -> Result<(), String>;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

@@ -29,18 +29,25 @@ use pepe_lib::{
     },
     platform::environment,
     search::files::listed,
+    viewers::{
+        self,
+        archive::{self, Format, Listing},
+        kind::ViewKind,
+    },
 };
 use pepe_ui::{
     draw::{Display, Raster},
     keys::{Act, KeyName, Mods, Stroke},
     paint::{Focus, Tone, row_height},
-    text::{Text as Label, t},
+    picture::Picture,
+    text::{Phrase, Text as Label, t},
 };
 use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
+    completion::view::Offer,
     config::{
         msg::ConfigMsg,
         view::{Language, Tools, Wraps},
@@ -78,6 +85,8 @@ use crate::{
 };
 
 pub const LINE: f64 = 20.0;
+/// Кругов работы до тишины больше этого не бывает.
+const ROUNDS: usize = 5000;
 /// Высота середины заголовка: в ней его кнопки.
 pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
@@ -173,6 +182,8 @@ struct State {
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
+    /// Файлы, отданные программе системы.
+    played: Vec<PathBuf>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -304,7 +315,7 @@ impl World for Fake {
         drop(state);
         let stamp = stamp(&fs::metadata(path)?);
 
-        Ok((Buffer::open_in(path, wanted)?, stamp))
+        Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
@@ -338,6 +349,14 @@ impl World for Fake {
             return Err("грамматики нет".into());
         }
         drop(state);
+
+        // Разборов разом - не больше потоков сценариев; лишний набор готовится долго, и разбор
+        // падает до него.
+        let made = HIGHLIGHTING.made();
+        assert!(
+            made <= 64,
+            "наборов грамматик приготовлено {made}: разобравший свой не вернул"
+        );
 
         HIGHLIGHTING.parse(request, 0)
     }
@@ -547,6 +566,56 @@ impl World for Fake {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         self.state().browsed.push(address.to_owned());
+
+        Ok(())
+    }
+
+    fn picture(&self, path: &Path) -> Result<Picture, String> {
+        assert!(!path.ends_with("упадёт.png"), "чтение картинки упало");
+
+        viewers::picture::open(path)
+    }
+
+    /// Подложные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
+    fn video(&self, path: &Path) -> Result<(Picture, String), String> {
+        let absent = self.state().absent.clone();
+        if let Some(name) = ["ffprobe", "ffmpeg"]
+            .iter()
+            .find(|it| absent.iter().any(|a| a == *it))
+        {
+            let error = format!("{name}: не найден");
+            return Err(Phrase::NeedPackage {
+                error: &error,
+                package: "ffmpeg",
+            }
+            .to_string());
+        }
+        if fs::read_to_string(path).map_err(|error| error.to_string())? == "битое" {
+            return Err(t(Label::FfmpegNoFrame).into());
+        }
+        let frame = Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_0000, 0xffff_ffff],
+            frames: Vec::new(),
+        };
+
+        Ok((frame, "0:01 · h264".into()))
+    }
+
+    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String) {
+        (archive::list(path, format), archive::target_name(path))
+    }
+
+    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
+        let target = archive::target(path);
+        let done = archive::extract(path, format, &target).map(|()| target);
+
+        (done, archive::target_name(path))
+    }
+
+    fn play(&self, path: &Path) -> Result<(), String> {
+        self.state().played.push(path.to_owned());
 
         Ok(())
     }
@@ -816,6 +885,7 @@ impl Harness {
             replies: Vec::new(),
             heard: Vec::new(),
             browsed: Vec::new(),
+            played: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1006,16 +1076,25 @@ impl Harness {
         text_area(self.path(name))
     }
 
-    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`.
+    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет за
+    /// `ROUNDS` кругов - работа порождает сама себя.
     pub fn work(&mut self) {
-        loop {
-            let finished = self.start();
+        let mut last = Vec::new();
+        for _ in 0..ROUNDS {
+            let works = self.exec.take_works();
+            let names: Vec<_> = works.iter().map(|it| (it.lane(), it.name())).collect();
+            let finished: Vec<_> = works
+                .into_iter()
+                .map(|work| work.run(&*self.world))
+                .collect();
             let idle = finished.is_empty();
             self.finish(finished);
             if !self.exec.arrive() && idle {
                 return;
             }
+            last = names;
         }
+        panic!("работа не стихает за {ROUNDS} кругов, последние: {last:?}");
     }
 
     /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.
@@ -1673,6 +1752,11 @@ impl Harness {
         self.world.state().surveys
     }
 
+    /// Файлы, отданные программе системы, с прошлого вызова.
+    pub fn played(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().played)
+    }
+
     /// Страницы, открытые браузером с прошлого вызова.
     pub fn browsed(&self) -> Vec<String> {
         std::mem::take(&mut self.world.state().browsed)
@@ -1818,6 +1902,14 @@ impl Harness {
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
         });
+        // У main список дополнения - тоже меню, набранное идёт в текст, а не в его фильтр.
+        let completion = self.see::<Offer>(&()).map(|offer| {
+            let first = offer.rows.first().map_or("", |row| &row.label);
+            let (count, at) = (offer.rows.len(), offer.picked);
+
+            format!("{first:?} из {count} строк, выбрана {at}, фильтр \"\"")
+        });
+        let menu = menu.or(completion);
         let modal = self.see::<Dialog>(&AreaId::Modal).map(|dialog| {
             let checks: Vec<bool> = dialog.checks.iter().map(|(.., on)| *on).collect();
 

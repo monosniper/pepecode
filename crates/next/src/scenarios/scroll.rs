@@ -171,6 +171,29 @@ fn typing_stops_the_glide_and_shows_the_caret_at_once() {
     });
 }
 
+/// Набор и любая команда тексту останавливают доезд там, где он нарисован, и когда курсор виден.
+#[test]
+fn typing_stops_the_glide_where_it_is_drawn() {
+    both(&[("a.rs", &lines())], |h| {
+        h.open("a.rs", false);
+        h.click(&h.text_area("a.rs"), 5, 0);
+        h.wheel(over(h, "a.rs"), 1.0);
+        h.wait(16);
+        let at = drawn(h, "a.rs");
+        assert!(at > 0.0 && at < 3.0, "{at}");
+        h.key("x");
+        h.wait(1000);
+        near(drawn(h, "a.rs"), at);
+        // Команда, которая курсора не показывает, доезд тоже прерывает.
+        h.wheel(over(h, "a.rs"), 1.0);
+        h.wait(16);
+        let at = drawn(h, "a.rs");
+        h.key("Ctrl+A");
+        h.wait(1000);
+        near(drawn(h, "a.rs"), at);
+    });
+}
+
 /// Рядов на экране `page`, курсор - в последнем ряду перенесённой строки.
 #[test]
 fn caret_in_a_wrapped_line_is_shown_by_its_row() {
