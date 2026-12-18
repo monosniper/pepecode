@@ -105,6 +105,12 @@ pub enum Item {
         frame: usize,
         room: (usize, usize),
     },
+    /// Картинка, уменьшенная до `size` на фоне `background` темы, левым верхним углом в `at`.
+    Shrunk {
+        picture: Arc<Picture>,
+        size: (usize, usize),
+        at: (usize, i64),
+    },
 }
 
 /// Цвета подсветки строки: участки в байтах строки файла и байт, с которого начинается

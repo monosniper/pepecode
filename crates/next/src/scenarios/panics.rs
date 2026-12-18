@@ -400,6 +400,21 @@ fn video(h: &mut Harness) {
     h.settle();
 }
 
+/// Открыт Markdown с разобранным предпросмотром.
+fn markdown(h: &mut Harness) {
+    std::fs::write(h.path("a.md"), "# Заголовок\n\nтекст\n").unwrap();
+    h.open("a.md", false);
+    h.settle();
+}
+
+/// Нажатие в текст предпросмотра.
+fn into_preview(h: &mut Harness) {
+    let area = crate::preview::view::preview_area(h.path("a.md"));
+    let at = h.label(&area, "Заголовок");
+    h.press(at, Button::Left);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -439,6 +454,15 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("Equal")),
         (Part::Viewers, At::Under) => (picture, |h| {
             h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
+        (Part::Preview, At::Handle) => (markdown, |h| h.key("Ctrl+Shift+V")),
+        (Part::Preview, At::Changed | At::View | At::Paint) => (markdown, letter),
+        (Part::Preview, At::Input) => (markdown, into_preview),
+        (Part::Preview, At::Under) => (markdown, |h| {
+            let area = crate::preview::view::preview_area(h.path("a.md"));
+            let at = h.label(&area, "текст");
+            h.exec.pointer(at);
             h.settle();
         }),
         (Part::Viewers, At::Deadline) => {

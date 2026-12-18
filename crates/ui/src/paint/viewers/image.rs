@@ -31,7 +31,7 @@ pub(crate) const FIT: &str = t(Text::Fit);
 /// Кнопка проигрывания: диаметр.
 pub(crate) const PLAY: f32 = 64.0;
 /// Непрозрачность приглушения последней удачной картинки SVG под ошибкой разбора.
-const MUTED: u32 = 0xc0;
+pub(crate) const MUTED: u32 = 0xc0;
 
 /// Масштаб картинки и её точка (в пикселях картинки), стоящая в середине области.
 #[derive(Clone, Copy, Debug, PartialEq)]

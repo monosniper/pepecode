@@ -25,6 +25,7 @@ use crate::{
     nav::msg::NavMsg,
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
+    preview::msg::PreviewMsg,
     search::msg::SearchMsg,
     texts::{msg::TextsMsg, view::Text},
     vcs::msg::VcsMsg,
@@ -42,6 +43,7 @@ macro_rules! components {
             Disk: disk = crate::disk::Disk;
             Files: files = crate::files::Files;
             FileOps: file_ops = crate::file_ops::FileOps;
+            Preview: preview = crate::preview::Preview;
             Parse: parse = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
             Diag: diag = crate::diag::Diag;
@@ -157,6 +159,9 @@ macro_rules! families {
             Heading: heading = crate::vcs::view::Heading;
             Authors: authors = crate::vcs::view::Authors;
             Preparing: preparing = crate::vcs::view::Preparing;
+            Aside: aside = crate::preview::view::Aside;
+            Previewed: previewed = crate::preview::view::Previewed;
+            Chosen: chosen = crate::preview::view::Chosen;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -214,6 +219,8 @@ pub enum AreaId {
     View(PathBuf),
     /// Колонка авторов строк слева от текста.
     Blame(PathBuf),
+    /// Предпросмотр справа от текста.
+    Preview(PathBuf),
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -263,7 +270,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
-    (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
     (23, &[K::ProjectOpen]),
 ];
@@ -349,6 +355,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         }
         K::CodeNextChange => VcsMsg::Jump(1).into(),
         K::CodePrevChange => VcsMsg::Jump(-1).into(),
+        K::ViewPreview => PreviewMsg::Toggle.into(),
         _ => return None,
     })
 }

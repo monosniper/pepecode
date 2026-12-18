@@ -2,7 +2,7 @@
 
 pub(crate) mod archive;
 pub(crate) mod image;
-pub(super) mod markdown;
+pub(crate) mod markdown;
 pub(super) mod pdf;
-pub(super) mod table;
+pub(crate) mod table;
 pub(crate) mod viewer;

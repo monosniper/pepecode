@@ -27,7 +27,7 @@ use pepe_ui::{
         self, Display, Look,
         pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
     },
-    paint::{Island, flag_of},
+    paint::{self, Island, flag_of},
     text::Phrase,
 };
 
@@ -48,6 +48,7 @@ use crate::{
         Popup,
         msg::{Anchor, Ask, Item, Listing, Picked},
     },
+    preview::view::Aside,
     search::view::searching,
     status::msg::StatusMsg,
     texts::{
@@ -172,8 +173,17 @@ impl View<Islands> for Sides {
 
             (side == 0 || column.width > 0).then_some(island)
         };
+        let mut islands = [0, 1].map(island);
+        // Предпросмотр справа от текста активной панели.
+        let active = usize::from(self.right);
+        let aside = seen.see::<Aside>(&()).cloned().flatten();
+        let place = aside.zip(islands[active]).map(|(aside, island)| {
+            let (cut, place, gap) = paint::aside(island, aside.share, aside.apart, look.scale.ui);
+            islands[active] = Some(cut);
+            (place, gap)
+        });
 
-        IslandsView([0, 1].map(island))
+        IslandsView(islands, place)
     }
 }
 

@@ -40,8 +40,8 @@ pub use cosmic_text::fontdb::Database as FontBase;
 pub use decor::{Start, TextDecorations};
 pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{
-    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, halves, layout, pane_gap, panel_gap,
-    panel_width, room,
+    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, SPACE, aside, halves, layout, pane_gap,
+    panel_gap, panel_width, room,
 };
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{
@@ -162,10 +162,21 @@ pub enum Face {
     DocCode,
     /// Подсказка в коде на плашке: 85% кегля кода; следует за размером кода.
     Inlay,
+    /// Текст предпросмотра Markdown (`ui-prose`: Onest 14/22).
+    Prose,
+    /// Жирное в тексте предпросмотра (Onest 14/22, 600).
+    ProseStrong,
+    /// Код в строке предпросмотра (JetBrains Mono 12, строка 22).
+    ProseCode,
+    /// Заголовки предпросмотра первого и второго уровня (`ui-title-l`, `ui-subheading`).
+    Heading1,
+    Heading2,
+    /// Шапка таблицы предпросмотра (Onest 12/18, 560).
+    TableHead,
 }
 
 impl Face {
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Code,
         Self::Plain,
         Self::Body,
@@ -182,6 +193,12 @@ impl Face {
         Self::DocStrong,
         Self::DocCode,
         Self::Inlay,
+        Self::Prose,
+        Self::ProseStrong,
+        Self::ProseCode,
+        Self::Heading1,
+        Self::Heading2,
+        Self::TableHead,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -212,6 +229,12 @@ impl Face {
                 FONT_SIZE,
                 400,
             ),
+            Self::Prose => ("Onest", 14.0, 22.0, 400),
+            Self::ProseStrong => ("Onest", 14.0, 22.0, 600),
+            Self::ProseCode => ("JetBrains Mono", 12.0, 22.0, 400),
+            Self::Heading1 => ("Onest", 22.0, 28.0, 600),
+            Self::Heading2 => ("Onest", 18.0, 26.0, 600),
+            Self::TableHead => ("Onest", 12.0, 18.0, 560),
         }
     }
 

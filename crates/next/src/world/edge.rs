@@ -25,6 +25,8 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, Format, Listing},
+        preview::{self, Preview},
+        preview_images::Images,
     },
 };
 use pepe_ui::{picture::Picture, text::Phrase};
@@ -258,6 +260,12 @@ impl World for Edge {
 
     fn inspect(&self, job: Job) -> CheckResults {
         checks::inspect_job(job)
+    }
+
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+        let preview = preview::parse(path, text, &mut images);
+
+        (preview, images)
     }
 
     fn stop(&self, id: SubId) {

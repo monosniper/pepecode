@@ -38,6 +38,7 @@ pub use pepe_lib::platform::{
 };
 pub use pepe_lib::vcs::branch_review::Target;
 use pepe_lib::viewers::archive::{Format, Listing};
+use pepe_lib::viewers::{preview::Preview, preview_images::Images};
 pub use pepe_lib::{
     files::Bin,
     files::disk::save::Stamp as DiskStamp,
@@ -173,6 +174,9 @@ pub trait World: Bin + Send + Sync {
     /// Ещё одно окно редактора с проектом `root`, просмотр от `base` с подписью `label`; ждёт
     /// его конца, итог - отказ словами.
     fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String>;
+    /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
+    /// кэш `images`, он возвращается следующему разбору.
+    fn preview(&self, path: &Path, text: &str, images: Images) -> (Preview, Images);
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

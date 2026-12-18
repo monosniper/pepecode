@@ -58,9 +58,13 @@ impl Key for Tabs {
 }
 
 /// Острова левой и правой панели: полоса вкладок, лист, текст; правого нет, пока в нём ничего не
-/// показано.
+/// показано. Второе - место предпросмотра справа от текста активной панели и зазор перед ним в
+/// этом месте.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct IslandsView(pub [Option<Island>; 2]);
+pub struct IslandsView(
+    pub [Option<Island>; 2],
+    pub Option<(pepe_ui::draw::Area, usize)>,
+);
 
 impl IslandsView {
     /// Листы островов.

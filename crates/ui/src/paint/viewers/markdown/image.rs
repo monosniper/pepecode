@@ -17,21 +17,21 @@ use crate::{
 };
 
 /// Заглушка: высота, поля, промежуток после значка, радиус - при масштабе 1.
-const STAND: f32 = 36.0;
-const STAND_PAD: f32 = 12.0;
-const STAND_GAP: f32 = 8.0;
-const STAND_RADIUS: f32 = 6.0;
+pub(crate) const STAND: f32 = 36.0;
+pub(crate) const STAND_PAD: f32 = 12.0;
+pub(crate) const STAND_GAP: f32 = 8.0;
+pub(crate) const STAND_RADIUS: f32 = 6.0;
 
 /// Растры картинок, уменьшенные до их места в документе на фоне: картинка, ширина, высота и
 /// цвет фона. Живут между раскладками: правка текста не уменьшает картинки заново.
 #[derive(Default)]
-pub(super) struct ScaledImages(Vec<(Arc<Picture>, Key, Vec<u32>)>);
+pub(crate) struct ScaledImages(Vec<(Arc<Picture>, Key, Vec<u32>)>);
 
 /// Ширина, высота и цвет фона уменьшенного растра.
-type Key = (usize, usize, u32);
+pub(crate) type Key = (usize, usize, u32);
 
 impl ScaledImages {
-    fn get(&mut self, picture: &Arc<Picture>, key: Key) -> &[u32] {
+    pub(crate) fn get(&mut self, picture: &Arc<Picture>, key: Key) -> &[u32] {
         let same = |(known, ..): &(Arc<Picture>, _, _)| Arc::ptr_eq(known, picture);
         if let Some(at) = (self.0.iter()).position(|entry| same(entry) && entry.1 == key) {
             return &self.0[at].2;
