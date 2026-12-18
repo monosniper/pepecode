@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{Area, Elevation, Icon, Line, Size};
-use crate::{syntax::Span, theme::ROMAN};
+use crate::{paint::Zoom, picture::Picture, syntax::Span, theme::ROMAN};
 
 /// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]
@@ -96,6 +96,14 @@ pub enum Item {
         pixels: Arc<[u32]>,
         width: usize,
         at: (usize, usize),
+    },
+    /// Кадр `frame` картинки в масштабе `zoom` на всё место `room` от угла области: ближайшим
+    /// пикселем на подложке `inset` темы.
+    Zoomed {
+        picture: Arc<Picture>,
+        zoom: Zoom,
+        frame: usize,
+        room: (usize, usize),
     },
 }
 

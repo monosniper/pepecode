@@ -3,6 +3,7 @@
 //! за открытым текстом (`TextView.opened`): переименование его не сбрасывает.
 
 pub mod msg;
+mod paint;
 pub mod view;
 
 use std::{
@@ -21,7 +22,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::pen::ViewSpot,
+    draw::{Display, Look, pen::ViewSpot},
     keys::Context,
     paint::{Zoom, ZoomButton, archive_rows},
     picture::Picture,
@@ -176,11 +177,9 @@ impl View<Area> for Sheet {
     }
 }
 
-/// Место вида файла `path`; нет места - вид не на экране.
+/// Место вида файла `path` под полосой; нет места - вид не на экране.
 fn room(path: &Path, seen: &Seen) -> Option<Rect> {
-    let place = seen.place(&view_area(path.to_owned()))?;
-
-    Some(place.1.rect).filter(|rect| !rect.is_empty())
+    paint::pane(path, seen)
 }
 
 /// Чтение вида.
@@ -540,10 +539,8 @@ impl Viewers {
 
     /// Видео открывает программа системы.
     fn play(&mut self, path: &Path, cx: &mut Cx<Self>) {
-        let playable = self.sheets.get(&path.to_owned()).is_some_and(|sheet| {
-            matches!(&sheet.shows, Shows::Picture(shot) if shot.video.is_some())
-                || ViewKind::of(path) == ViewKind::Video
-        });
+        let playable =
+            (self.sheets.get(&path.to_owned())).is_some_and(|sheet| sheet.playable(path));
         if !playable {
             return;
         }
@@ -722,33 +719,47 @@ impl Component for Viewers {
         }
     }
 
-    fn under(&self, area: &AreaId, _: Point, _: Instant, _: &Seen) -> Option<Under> {
+    fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
         let AreaId::View(path) = area else {
             return None;
         };
-        let source = match &self.sheets.get(path)?.shows {
-            Shows::Picture(_) => Source::View(ViewSpot::Picture),
-            _ => Source::Nowhere,
-        };
+        let sheet = self.sheets.get(path)?;
+        let place = seen.place(&view_area(path.clone()))?.1.rect;
 
-        Some(Under {
-            source,
-            ..Under::default()
-        })
+        Some(sheet.under(path, (place, at), seen))
     }
 
-    /// Смена кадра анимации и доезд списка архива - только у вида на экране.
+    fn paint(
+        &self,
+        area: &AreaId,
+        rect: Rect,
+        now: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
+        if let AreaId::View(path) = area
+            && let Some(sheet) = self.sheets.get(path)
+        {
+            sheet.paint(path, (rect, now), (look, seen), out);
+        }
+    }
+
+    /// Смена кадра анимации - только у вида активной панели, доезд списка архива - у вида на
+    /// экране.
     fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
         let shown = self
             .sheets
             .iter()
             .filter(|(path, _)| room(path, seen).is_some());
-        let due = |(_, sheet): (&PathBuf, &Sheet)| match &sheet.shows {
-            Shows::Picture(shot) => shot.frame(now).map(|(_, at)| Due {
-                at,
-                frames: Frames::Once,
-                why: FRAME_DEADLINE,
-            }),
+        let due = |(path, sheet): (&PathBuf, &Sheet)| match &sheet.shows {
+            Shows::Picture(shot) if paint::active(path, seen) => {
+                shot.frame(now).map(|(_, at)| Due {
+                    at,
+                    frames: Frames::Once,
+                    why: FRAME_DEADLINE,
+                })
+            }
             Shows::Archive(packed) => packed.sight.due(now).map(|at| Due {
                 at,
                 frames: Frames::Until,

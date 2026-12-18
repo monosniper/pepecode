@@ -23,7 +23,7 @@ pub(crate) mod lang;
 pub mod measure;
 pub(crate) mod search;
 mod vcs;
-mod viewers;
+pub(crate) mod viewers;
 
 pub use chrome::form::{
     Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,

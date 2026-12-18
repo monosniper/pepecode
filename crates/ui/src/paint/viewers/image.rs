@@ -12,24 +12,24 @@ use crate::picture::Picture;
 use crate::text::{Text, t};
 
 /// Кнопки масштаба по порядку.
-const ZOOM_BUTTONS: [ZoomButton; 4] = [
+pub(crate) const ZOOM_BUTTONS: [ZoomButton; 4] = [
     ZoomButton::Out,
     ZoomButton::Toggle,
     ZoomButton::In,
     ZoomButton::Fit,
 ];
 /// Панель масштаба (`vw-dock`): высота, отступ снизу, поля, промежуток между кнопками.
-const DOCK: f32 = 36.0;
-const DOCK_BOTTOM: f32 = 16.0;
-const DOCK_PAD: f32 = 4.0;
-const DOCK_GAP: f32 = 2.0;
+pub(crate) const DOCK: f32 = 36.0;
+pub(crate) const DOCK_BOTTOM: f32 = 16.0;
+pub(crate) const DOCK_PAD: f32 = 4.0;
+pub(crate) const DOCK_GAP: f32 = 2.0;
 /// Кнопка-значок 24, поле процентов 52x28, черта с полями 4.
-const DOCK_BUTTON: f32 = 24.0;
-const PERCENT: (f32, f32) = (52.0, 28.0);
-const RULE: f32 = 9.0;
-const FIT: &str = t(Text::Fit);
+pub(crate) const DOCK_BUTTON: f32 = 24.0;
+pub(crate) const PERCENT: (f32, f32) = (52.0, 28.0);
+pub(crate) const RULE: f32 = 9.0;
+pub(crate) const FIT: &str = t(Text::Fit);
 /// Кнопка проигрывания: диаметр.
-const PLAY: f32 = 64.0;
+pub(crate) const PLAY: f32 = 64.0;
 /// Непрозрачность приглушения последней удачной картинки SVG под ошибкой разбора.
 const MUTED: u32 = 0xc0;
 
@@ -56,7 +56,7 @@ type ColumnsKey = (usize, usize, u32, u64);
 /// Нарисованная область картинки. Буфер и таблица колонок живут между кадрами анимации: смена
 /// кадра перерисовывает пиксели в тот же буфер.
 #[derive(Default)]
-pub(in crate::paint) struct Scaled {
+pub(crate) struct Scaled {
     /// Картинка, нарисованная в `pixels`; закрытая вкладка её отпускает.
     of: Weak<Picture>,
     key: Option<Key>,
@@ -67,8 +67,68 @@ pub(in crate::paint) struct Scaled {
 
 impl Scaled {
     /// Картинка сменилась: область рисуется заново.
-    pub(in crate::paint) fn reset(&mut self) {
+    pub(crate) fn reset(&mut self) {
         (self.key, self.columns) = (None, None);
+    }
+
+    /// Точки области `room` с картинкой `shot` ближайшим пикселем на подложке `inset`; сама
+    /// картинка и её размер - не пустые.
+    pub(crate) fn render(&mut self, shot: ImageView, room: (usize, usize), inset: u32) -> &[u32] {
+        let picture = shot.picture;
+        let drawn = Arc::downgrade(picture);
+        if !self.of.ptr_eq(&drawn) {
+            self.reset();
+            self.of = drawn;
+        }
+        let size = (picture.width, picture.height);
+        let zoom = shot.zoom;
+        let frame = shot.frame.min(picture.frames.len().saturating_sub(1));
+        let shown = match frame {
+            0 => &picture.pixels,
+            _ => &picture.frames[frame].0,
+        };
+        let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
+        let key = (room, zoom.scale.to_bits(), center, frame);
+        if self.key != Some(key) {
+            self.key = Some(key);
+            let pixels = &mut self.pixels;
+            pixels.clear();
+            pixels.resize(room.0 * room.1, inset);
+            let step = 1.0 / f64::from(zoom.scale);
+            let left = zoom.center.0 - room.0 as f64 / 2.0 * step;
+            let top = zoom.center.1 - room.1 as f64 / 2.0 * step;
+            let wanted = (room.0, size.0, zoom.scale.to_bits(), center.0);
+            if self
+                .columns
+                .as_ref()
+                .is_none_or(|(known, _)| *known != wanted)
+            {
+                let columns = (0..room.0).map(|x| {
+                    let source = left + (x as f64 + 0.5) * step;
+                    (source >= 0.0 && source < size.0 as f64).then_some(source as usize)
+                });
+                self.columns = Some((wanted, columns.collect()));
+            }
+            let columns = self
+                .columns
+                .as_ref()
+                .map_or(&[][..], |(_, columns)| columns);
+            for (y, row) in pixels.chunks_exact_mut(room.0).enumerate() {
+                let source = top + (y as f64 + 0.5) * step;
+                if source < 0.0 || source >= size.1 as f64 {
+                    continue;
+                }
+                let line = &shown[source as usize * size.0..][..size.0];
+                for (target, column) in row.iter_mut().zip(columns) {
+                    if let Some(column) = column {
+                        let pixel = line[*column];
+                        *target = blend(inset, pixel & 0xff_ffff, pixel >> 24);
+                    }
+                }
+            }
+        }
+
+        &self.pixels
     }
 }
 
@@ -234,7 +294,7 @@ impl Painter {
 
     /// Рисует картинку в области высотой `height` по `shot` ближайшим пикселем на `inset`
     /// с чертой вокруг, кнопку проигрывания у кадра видео и панель масштаба.
-    pub(in crate::paint) fn image(
+    pub(crate) fn image(
         &mut self,
         canvas: &mut Canvas,
         scale: f32,
@@ -286,66 +346,16 @@ impl Painter {
     /// Картинка по `shot` в области высотой `height` с тенью и чертой вокруг; `false` -
     /// рисовать некуда или нечего.
     fn picture(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: ImageView) -> bool {
-        let picture = shot.picture;
-        let drawn = Arc::downgrade(picture);
-        if !self.scaled.of.ptr_eq(&drawn) {
-            self.scaled.reset();
-            self.scaled.of = drawn;
-        }
         let theme = self.theme;
+        let picture = shot.picture;
         let room = (canvas.area.width, height);
         let size = (picture.width, picture.height);
         if room.0 == 0 || height == 0 || size.0 == 0 || size.1 == 0 {
             return false;
         }
         let zoom = shot.zoom;
-        let frame = shot.frame.min(picture.frames.len().saturating_sub(1));
-        let shown = match frame {
-            0 => &picture.pixels,
-            _ => &picture.frames[frame].0,
-        };
-        let center = (zoom.center.0.to_bits(), zoom.center.1.to_bits());
-        let key = (room, zoom.scale.to_bits(), center, frame);
-        let scaled = &mut self.scaled;
-        if scaled.key != Some(key) {
-            scaled.key = Some(key);
-            let pixels = &mut scaled.pixels;
-            pixels.clear();
-            pixels.resize(room.0 * room.1, theme.inset);
-            let step = 1.0 / f64::from(zoom.scale);
-            let left = zoom.center.0 - room.0 as f64 / 2.0 * step;
-            let top = zoom.center.1 - room.1 as f64 / 2.0 * step;
-            let wanted = (room.0, size.0, zoom.scale.to_bits(), center.0);
-            if scaled
-                .columns
-                .as_ref()
-                .is_none_or(|(known, _)| *known != wanted)
-            {
-                let columns = (0..room.0).map(|x| {
-                    let source = left + (x as f64 + 0.5) * step;
-                    (source >= 0.0 && source < size.0 as f64).then_some(source as usize)
-                });
-                scaled.columns = Some((wanted, columns.collect()));
-            }
-            let columns = scaled
-                .columns
-                .as_ref()
-                .map_or(&[][..], |(_, columns)| columns);
-            for (y, row) in pixels.chunks_exact_mut(room.0).enumerate() {
-                let source = top + (y as f64 + 0.5) * step;
-                if source < 0.0 || source >= size.1 as f64 {
-                    continue;
-                }
-                let line = &shown[source as usize * size.0..][..size.0];
-                for (target, column) in row.iter_mut().zip(columns) {
-                    if let Some(column) = column {
-                        let pixel = line[*column];
-                        *target = blend(theme.inset, pixel & 0xff_ffff, pixel >> 24);
-                    }
-                }
-            }
-        }
-        canvas.blit((&self.scaled.pixels, room.0), room.1, 0, 0);
+        let pixels = self.scaled.render(shot, room, theme.inset);
+        canvas.blit((pixels, room.0), room.1, 0, 0);
         let whole = Rect {
             left: 0.0,
             top: 0,

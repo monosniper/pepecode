@@ -1,17 +1,22 @@
 //! Просмотрщики: картинка, анимация, кадр видео подложным ffmpeg, архив, отказы, перечитывание,
 //! переименование и закрытие вкладки.
 
-use pepe_lib::keymap::pressed::press;
+use pepe_lib::{infra::util::size, keymap::pressed::press};
 use pepe_ui::{
-    paint::{Tone, Zoom},
+    draw::pen::ViewSpot,
+    paint::{Tone, Zoom, ZoomButton},
     text::{Text as Label, t},
 };
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{At, Part, view::Sign},
+    exec::{
+        At, Part,
+        input::{Button, Cursor, Source},
+        view::{Hot, Point, Sign},
+    },
     need::msg::NeedMsg,
-    viewers::view::{Viewed, ViewedView},
+    viewers::view::{Viewed, ViewedView, view_area},
 };
 
 /// Картинка 4 на 2.
@@ -339,5 +344,133 @@ fn closed_archive_is_not_unpacked() {
         h.close("a.7z");
         h.settle();
         assert!(!h.path("a").exists());
+    });
+}
+
+/// Подписи вида файла `name` по порядку рисования.
+fn words(h: &Harness, name: &str) -> Vec<String> {
+    let rows = h.rows(&view_area(h.path(name)));
+
+    rows.into_iter().map(|(_, text)| text).collect()
+}
+
+/// Середина подписи `text` вида файла `name`.
+fn spot(h: &Harness, name: &str, text: &str) -> Point {
+    h.label(&view_area(h.path(name)), text)
+}
+
+/// Вид картинки: полоса с именем, пилюля сведений, панель масштаба; под кнопкой - рука, над
+/// картинкой - хватка; нажатия на кнопки масштабируют.
+#[test]
+fn picture_is_drawn_with_its_bar_pill_and_dock() {
+    both(FILES, |h| {
+        binary(h);
+        h.open("a.png", false);
+        let pill = format!("4 × 2 · PNG · {}", size(PNG.len() as u64));
+        let drawn = words(h, "a.png");
+        for word in ["a.png", pill.as_str(), "100%", t(Label::Fit)] {
+            assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
+        }
+        assert!(!drawn.iter().any(|it| it == t(Label::OpenInPlayer)));
+        let fit = spot(h, "a.png", t(Label::Fit));
+        h.exec.pointer(fit);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        let fit_source = Source::View(ViewSpot::Zoom(ZoomButton::Fit));
+        assert_eq!(hot, Some((view_area(h.path("a.png")), fit_source)));
+        h.exec.pointer(Point {
+            x: fit.x,
+            y: fit.y - 100.0,
+        });
+        assert_eq!(h.exec.cursor(), Cursor::Grab, "над картинкой - хватка");
+        let percent = spot(h, "a.png", "100%");
+        h.press(percent, Button::Left);
+        let zoomed = zoom(h, "a.png").expect("масштаб задан");
+        assert!(words(h, "a.png").contains(&format!("{:.0}%", zoomed.scale * 100.0)));
+        h.press(fit, Button::Left);
+        assert_eq!(zoom(h, "a.png"), None, "вписана");
+    });
+}
+
+/// Кадр видео: кнопка проигрывателя в полосе и посреди кадра отдают файл программе системы.
+#[test]
+fn video_frame_plays_from_its_buttons() {
+    both(FILES, |h| {
+        h.open("clip.mp4", false);
+        let pill = format!("2 × 1 · 0:01 · h264 · {}", size("кадр".len() as u64));
+        let drawn = words(h, "clip.mp4");
+        for word in ["clip.mp4", pill.as_str(), t(Label::OpenInPlayer)] {
+            assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
+        }
+        assert!(
+            !drawn.iter().any(|it| it == t(Label::Fit)),
+            "у кадра нет масштаба"
+        );
+        let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
+        h.exec.pointer(player);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        h.press(player, Button::Left);
+        h.settle();
+        assert_eq!(h.played(), [h.path("clip.mp4")]);
+        let area = view_area(h.path("clip.mp4"));
+        let place = h.exec.seen().place(&area).expect("место вида").1.rect;
+        let middle = Point {
+            x: place.x + place.width / 2.0,
+            y: place.y + place.height / 2.0 + 15.0,
+        };
+        h.exec.pointer(middle);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer, "кнопка посреди кадра");
+        h.press(middle, Button::Left);
+        h.settle();
+        assert_eq!(h.played(), [h.path("clip.mp4")]);
+    });
+}
+
+/// Архив: карточка, таблица файлов, кнопка распаковки; на время распаковки кнопка отключена.
+#[test]
+fn archive_is_drawn_and_unpacks_from_its_button() {
+    both(FILES, |h| {
+        binary(h);
+        h.open("a.zip", false);
+        let Some(ViewedView::Archive { button, .. }) = viewed(h, "a.zip") else {
+            panic!("{:?}", viewed(h, "a.zip"));
+        };
+        let drawn = words(h, "a.zip");
+        for word in ["a.zip", "a.txt", "b/", "c.txt", button.as_str()] {
+            assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
+        }
+        let unpack = spot(h, "a.zip", &button);
+        h.exec.pointer(unpack);
+        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        h.press(unpack, Button::Left);
+        let busy = matches!(
+            viewed(h, "a.zip"),
+            Some(ViewedView::Archive {
+                unpacking: true,
+                ..
+            })
+        );
+        assert!(busy, "распаковка идёт");
+        h.exec.pointer(Point {
+            x: unpack.x + 1.0,
+            y: unpack.y,
+        });
+        assert_eq!(h.exec.cursor(), Cursor::Default, "отключена");
+        h.settle();
+        assert!(h.path("a").join("b/c.txt").exists(), "распаковано");
+    });
+}
+
+/// Отказ чтения - надпись посреди вида с причиной.
+#[test]
+fn broken_picture_is_drawn_as_its_notice() {
+    both(FILES, |h| {
+        h.open("bad.png", false);
+        let drawn = words(h, "bad.png");
+        assert!(
+            drawn.iter().any(|it| it == t(Label::PictureUnreadable)),
+            "{drawn:?}"
+        );
+        assert!(drawn.iter().any(|it| it == "bad.png"), "{drawn:?}");
     });
 }

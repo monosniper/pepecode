@@ -178,6 +178,8 @@ struct State {
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
+    /// Файлы, отданные программе системы.
+    played: Vec<PathBuf>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -600,7 +602,9 @@ impl World for Fake {
         (done, archive::target_name(path))
     }
 
-    fn play(&self, _: &Path) -> Result<(), String> {
+    fn play(&self, path: &Path) -> Result<(), String> {
+        self.state().played.push(path.to_owned());
+
         Ok(())
     }
 
@@ -869,6 +873,7 @@ impl Harness {
             replies: Vec::new(),
             heard: Vec::new(),
             browsed: Vec::new(),
+            played: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1724,6 +1729,11 @@ impl Harness {
     /// Сколько раз проверено окружение.
     pub fn surveys(&self) -> usize {
         self.world.state().surveys
+    }
+
+    /// Файлы, отданные программе системы, с прошлого вызова.
+    pub fn played(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().played)
     }
 
     /// Страницы, открытые браузером с прошлого вызова.
