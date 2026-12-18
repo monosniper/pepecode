@@ -1,0 +1,70 @@
+# 21.01 две записи настроек теряют значение: ответ ранней записи применён поверх поздней
+@ config/mod.rs
+-            Reply::Answered(Ok(_)) if number < self.stores.1 => {}
++
+
+# 21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
+@ setup/keys.rs
+-        cx.to(ConfigMsg::Store(tab::reset_all(facts(&sees))));
++
+
+# 21.03 поле GitLab теряется при закрытии экрана
+@ setup/mod.rs
+     fn close(&mut self, cx: &mut Cx<Self>) {
+-        self.submit_gitlab(cx);
++
+
+# 21.04 поле GitLab теряется при Esc
+@ setup/keys.rs
+-                return self.submit_gitlab(cx);
++                return;
+
+# 21.05 раздел "Окружение" без прокрутки к строке
+@ setup/mod.rs
+-                self.reveal(row, cx);
++
+
+# 21.06 вкладка файла настроек применяется уже при открытии
+@ config/mod.rs
+-        if !fresh && !now.dirty && was != Some(now) {
++        if !now.dirty && was != Some(now) {
+
+# 21.07 записанное значение не сверяет открытую вкладку файла
+@ config/mod.rs
+-                    cx.to(DiskMsg::Recheck(file));
++
+
+# 21.08 сброс Config не перечитывает файл
+@ config/mod.rs
+-        self.reread(cx);
++
+
+# 21.09 экран закрывается любым changed о проекте, а не сменой проекта
+@ setup/mod.rs
+-                    .is_some_and(|open| open.project != project)
++                    .is_some()
+
+# 21.10 показ другой вкладки не закрывает экран
+@ setup/mod.rs
+-                    && Some(&shown) != under.as_ref()
++                    && false
+
+# 21.11 Ctrl+Tab под экраном не закрывает его
+@ setup/mod.rs
+-    K::TabsNext,
++
+
+# 21.12 экран настроек прячет текст под собой, как окошко поиска: перенос не доходит
+@ texts/mod.rs
+-        area.area == AreaId::Veil && view.is_some_and(|view| view.kind == AreaKind::Veil)
++        view.is_some_and(|view| view.kind == AreaKind::Veil)
+
+# 21.13 Ctrl+W и Ctrl+F под экраном настроек работают
+@ exec/input/keys.rs
+-                    Some(act) if context == Context::Settings && SETTINGS_SILENT.contains(&act) => {
++                    Some(act) if false && SETTINGS_SILENT.contains(&act) => {
+
+# 21.14 копия с Shift под экраном настроек уходит тексту
+@ exec/input/keys.rs
+-            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
++            Some(act @ K::EditCopy) if shift => Next::Text(act),
