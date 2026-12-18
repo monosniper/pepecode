@@ -9,9 +9,11 @@ mod find;
 mod finder;
 mod key_chip;
 mod list;
+mod markdown;
 mod modal;
 mod popup;
 mod surface;
+mod table;
 mod tabs;
 mod viewer;
 
@@ -26,8 +28,10 @@ pub use find::{FindPlace, FindSpot};
 pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
+pub use markdown::{AsideSpot, Document, Pointed};
 pub use modal::ModalPlace;
 pub use popup::PopupPlace;
+pub use table::TableText;
 pub use tabs::{Tab, tab_cross};
 pub use viewer::{ViewSpot, zoom_off};
 

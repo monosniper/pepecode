@@ -10,7 +10,7 @@ use crate::paint::{
     Canvas, ImageView, Rect,
     glyphs::draw_glyphs,
     kit::{Rasters, Shadows, dark, scrim, squiggle},
-    viewers::image::Scaled,
+    viewers::{image::Scaled, markdown::image::ScaledImages},
 };
 
 /// Растры глифов и значков, маски теней; всё остальное рисуется заново.
@@ -20,6 +20,9 @@ pub struct Raster {
     shadows: Shadows,
     /// Последняя нарисованная картинка в масштабе: смена кадра анимации рисует в тот же буфер.
     scaled: Scaled,
+    /// Уменьшенные картинки предпросмотра: живут между кадрами.
+    // ponytail: по одному размеру на картинку без вытеснения; вытеснять по кадру, если память станет мешать.
+    shrunk: ScaledImages,
 }
 
 impl Default for Raster {
@@ -29,6 +32,7 @@ impl Default for Raster {
             icons: Rasters::default(),
             shadows: Shadows::default(),
             scaled: Scaled::default(),
+            shrunk: ScaledImages::default(),
         }
     }
 }
@@ -188,6 +192,15 @@ impl Raster {
                     };
                     let pixels = self.scaled.render(shot, room, look.theme.inset);
                     canvas.blit((pixels, room.0), room.1, 0, 0);
+                }
+                Item::Shrunk {
+                    ref picture,
+                    size,
+                    at,
+                } => {
+                    let key = (size.0, size.1, look.theme.background);
+                    let pixels = self.shrunk.get(picture, key);
+                    canvas.blit((pixels, size.0), size.1, at.0, at.1);
                 }
             }
         }

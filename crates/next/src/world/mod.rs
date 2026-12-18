@@ -33,6 +33,7 @@ pub use pepe_lib::platform::{
     needs::{Installed, Missing},
 };
 use pepe_lib::viewers::archive::{Format, Listing};
+use pepe_lib::viewers::{preview::Preview, preview_images::Images};
 pub use pepe_lib::{
     files::Bin,
     files::disk::save::Stamp as DiskStamp,
@@ -144,6 +145,9 @@ pub trait World: Bin + Send + Sync {
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
     fn play(&self, path: &Path) -> Result<(), String>;
+    /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
+    /// кэш `images`, он возвращается следующему разбору.
+    fn preview(&self, path: &Path, text: &str, images: Images) -> (Preview, Images);
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

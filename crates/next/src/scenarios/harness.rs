@@ -33,6 +33,8 @@ use pepe_lib::{
         self,
         archive::{self, Format, Listing},
         kind::ViewKind,
+        preview::{self, Preview},
+        preview_images::Images,
     },
 };
 use pepe_ui::{
@@ -70,6 +72,7 @@ use crate::{
     layout::view::{PROMPT, Split},
     panes::view::{Shown, Tabs, strip, text_area},
     popup::view::{Dialog, Listed},
+    preview::view::Aside,
     search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
@@ -618,6 +621,13 @@ impl World for Fake {
         self.state().played.push(path.to_owned());
 
         Ok(())
+    }
+
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+        assert!(!text.contains("упадёт"), "разбор предпросмотра упал");
+        let preview = preview::parse(path, text, &mut images);
+
+        (preview, images)
     }
 
     fn withdraw(&self, _: SubId, request: RequestId) {
@@ -1322,7 +1332,12 @@ impl Harness {
 
     /// Предпросмотра справа ещё нет (П20).
     pub fn panel_words(&self) -> String {
-        format!("{} false", self.see::<Split>(&()).expect("раскладка").panel)
+        let previewed = self.see::<Aside>(&()).is_some_and(Option::is_some);
+
+        format!(
+            "{} {previewed}",
+            self.see::<Split>(&()).expect("раскладка").panel
+        )
     }
 
     /// Точка строки дерева с путём `name` от корня.

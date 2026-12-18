@@ -18,6 +18,8 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, Format, Listing},
+        preview::{self, Preview},
+        preview_images::Images,
     },
 };
 use pepe_ui::picture::Picture;
@@ -201,6 +203,12 @@ impl World for Edge {
 
     fn play(&self, path: &Path) -> Result<(), String> {
         platform::open(path.as_os_str())
+    }
+
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+        let preview = preview::parse(path, text, &mut images);
+
+        (preview, images)
     }
 
     fn stop(&self, id: SubId) {

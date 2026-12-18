@@ -19,6 +19,7 @@ use crate::{
     history::msg::HistoryMsg,
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
+    preview::msg::PreviewMsg,
     search::msg::SearchMsg,
     texts::{msg::TextsMsg, view::Text},
 };
@@ -45,6 +46,7 @@ macro_rules! components {
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
+            Preview: preview = crate::preview::Preview;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -131,6 +133,7 @@ macro_rules! families {
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
             Viewed: viewed = crate::viewers::view::Viewed;
+            Aside: aside = crate::preview::view::Aside;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -184,6 +187,8 @@ pub enum AreaId {
     Name,
     /// Вид вкладки не текста.
     View(PathBuf),
+    /// Предпросмотр справа от текста.
+    Preview(PathBuf),
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -260,7 +265,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
             K::GitBlame,
         ],
     ),
-    (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
     (23, &[K::ProjectOpen]),
 ];
@@ -322,6 +326,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
+        K::ViewPreview => PreviewMsg::Toggle.into(),
         _ => return None,
     })
 }

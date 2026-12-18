@@ -494,6 +494,7 @@ impl View<Viewport> for Open {
             across: self.across.glide(),
             rows: sheet.rows(area.height),
             grid: sheet.grid,
+            total: self.editor.rows(),
         }
     }
 }

@@ -7,7 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::pen::{FinderSpot, ViewSpot};
+use pepe_ui::draw::pen::{AsideSpot, FinderSpot, ViewSpot};
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use pepe_ui::paint::HeadSpot;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -92,6 +92,8 @@ pub enum Source {
     Rail,
     /// Место вида вкладки не текста.
     View(ViewSpot),
+    /// Место предпросмотра справа.
+    Aside(AsideSpot),
 }
 
 /// Подсказка места под указателем.

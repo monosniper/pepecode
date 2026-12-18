@@ -16,6 +16,7 @@ mod panics;
 mod places;
 mod pointer;
 mod popup;
+mod preview;
 pub mod probes;
 mod races;
 mod replay;

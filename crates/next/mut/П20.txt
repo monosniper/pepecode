@@ -1,0 +1,93 @@
+# 20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - оверлей в цепочке клавиш при любом фокусе
+@ preview/mod.rs
+-            ..AreaView::plain(AreaKind::Pane)
++            ..AreaView::plain(AreaKind::Overlay { dismiss: false, passes: true })
+@ preview/mod.rs
+-        if gone {
++        if gone && false {
+# 20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
+@ preview/mod.rs
+             shot.ready = Some(keep_last(shot.ready.as_ref(), ready));
+         }
+-        self.ask(cx);
+-    }
++    }
+# 20.03 картинка вне проекта: путь файла для картинок - от корня проекта
+@ preview/mod.rs
+         let seen = cx.seen();
++        let root = seen.see::<crate::exec::view::Project>(&()).cloned().unwrap_or_default();
+         let Some(path) = shown(&seen).filter(|_| board.on) else {
+@ preview/mod.rs
+-        let owned = path.clone();
++        let owned = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
+# 20.04 предпросмотр и под окошком поиска по проекту
+@ preview/mod.rs
+-        if !has || !self.on || grepping {
++        if !has || !self.on {
+# 20.05 предпросмотр у текста левой панели, а не активной
+@ preview/mod.rs
+-        let path = seen.see::<Shown>(&())?.active()?.clone();
++        let path = seen.see::<Shown>(&())?.shown[0].clone()?;
+# 20.06 текст разбирается один раз: правка не разбирается
+@ preview/mod.rs
+-        if shot.asked == Some(revision) || parsing {
++        if shot.asked.is_some() || parsing {
+# 20.07 крупный файл разбирается
+@ preview/mod.rs
+-        if snapshot.len_bytes() > LIMIT {
++        if snapshot.len_bytes() > LIMIT * 1000 {
+# 20.08 двойное нажатие - не слово
+@ preview/mod.rs
+-                2 => laid.document.word(spot),
++                2 => (spot, spot),
+# 20.09 протяжка от ссылки её открывает
+@ preview/mod.rs
+         if chosen.from != spot {
+-            chosen.link = None;
++            chosen.dragging = true;
+# 20.10 нажатие в пустой документ оставляет клавиши предпросмотру
+@ preview/mod.rs
+             board.chosen = None;
+-            return cx.focus(EDITOR);
++            return;
+# 20.11 клавиши ушли - выделение остаётся
+@ preview/mod.rs
+-        if gone {
++        if gone && false {
+# 20.12 пустое выделение затирает буфер
+@ preview/mod.rs
+-        if let Some(text) = text.filter(|text| !text.is_empty()) {
++        if let Some(text) = text {
+# 20.13 доля места без пределов
+@ preview/mod.rs
+-        board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
++        board.share = (share as f32).clamp(SHARE_MIN, 1.0);
+# 20.14 двойной щелчок по границе не возвращает долю
+@ preview/mod.rs
+-            AsideSpot::Grip if clicks > 1 => {
++            AsideSpot::Grip if clicks > 9 => {
+# 20.15 колесо над SVG не масштабирует
+@ preview/mod.rs
+-            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
++            let _ = (at, lines);
+# 20.16 таблица - не отдельным островом
+@ preview/mod.rs
+-        let apart = preview::is_table(&path);
++        let apart = false;
+# 20.17 доля прокрутки - по видимым рядам, а не по всем
+@ preview/paint.rs
+-    let rows = (view.total.saturating_sub(1)).max(1) as f32;
++    let rows = (view.rows.len().saturating_sub(1)).max(1) as f32;
+# 20.18 сброс включает выключенный предпросмотр
+@ preview/mod.rs
+             (board.parsing, board.images, board.chosen) = (false, Images::default(), None);
++            board.on = true;
+# 20.19 ответ о не спрошенной ревизии ставит предпросмотр
+= спрошенная ревизия меняется только без идущего разбора, ответ всегда о ней; закрытый текст ответ не находит: проверка - запас, как `parsed` main
+@ preview/mod.rs
+-        if let (true, Some(ready)) = (asked, ready) {
+-            let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
++        if let (_, Some(ready)) = (asked, ready) {
++            let Some(shot) = self.shots.get_mut(&path, cx) else {
++                return self.ask(cx);
++            };

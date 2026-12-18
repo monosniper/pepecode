@@ -128,6 +128,8 @@ pub struct ViewportView {
     pub across: Option<Glide>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
+    /// Рядов во всём тексте.
+    pub total: usize,
 }
 
 impl ViewportView {

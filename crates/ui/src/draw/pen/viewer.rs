@@ -13,8 +13,8 @@ use crate::{
         viewers::{
             archive::{self, BETWEEN, CARD_PAD, CELL_PAD, ICON_GAP, MARGIN, RADIUS, card_height},
             image::{
-                DOCK, DOCK_BOTTOM, DOCK_BUTTON, DOCK_GAP, DOCK_PAD, FIT, PERCENT, PLAY, RULE,
-                ZOOM_BUTTONS,
+                DOCK, DOCK_BOTTOM, DOCK_BUTTON, DOCK_GAP, DOCK_PAD, FIT, MUTED, PERCENT, PLAY,
+                RULE, ZOOM_BUTTONS,
             },
             viewer::{
                 BADGE_GAP, BAR_GAP, BAR_LEFT, BAR_RIGHT, BUTTON, DETAIL_GAP, PILL_AT, VIEW_BAR,
@@ -244,6 +244,43 @@ impl Pen<'_> {
             true => self.play_button(room, lit == Some(ViewSpot::Play)),
             false => self.zoom_dock(room, shot.zoom.scale, lit),
         }
+    }
+
+    /// SVG в предпросмотре в месте `room`: последняя удачная картинка `shot` с панелью масштаба;
+    /// при ошибке разбора `error` картинка приглушена, поверх - надпись с местом ошибки.
+    pub fn svg(
+        &mut self,
+        room: (usize, usize),
+        (shot, error): (Option<ImageView>, Option<&str>),
+        lit: Option<ViewSpot>,
+    ) {
+        let theme = self.look.theme;
+        let (width, height) = room;
+        self.out.fill((0.0, width as f32), 0, height, theme.inset);
+        let drawn = shot.filter(|&shot| self.picture(room, shot));
+        match (error, drawn) {
+            (Some(error), _) => {
+                self.out.push(Item::Veil {
+                    edges: (0, width),
+                    top: 0,
+                    height,
+                    color: theme.inset,
+                    alpha: MUTED,
+                });
+                let notice = Notice {
+                    sign: Icon::Image,
+                    error: true,
+                    title: t(Text::SvgNotParsed).into(),
+                    detail: error.into(),
+                };
+                self.notice(room, &notice);
+            }
+            (None, Some(shot)) => self.zoom_dock(room, shot.zoom.scale, lit),
+            (None, None) => {}
+        }
+        // Черта между текстом и предпросмотром.
+        let hair = self.look.scale.ui.max(1.0);
+        self.out.fill((0.0, hair), 0, height, theme.hair);
     }
 
     /// Картинка с тенью и чертой; `false` - рисовать некуда или нечего.
@@ -585,6 +622,36 @@ mod tests {
                     );
                 }
             }
+        }
+    }
+
+    #[test]
+    fn svg_with_its_dock_or_error_is_drawn_as_by_the_painter() {
+        let picture = Arc::new(Picture {
+            width: 4,
+            height: 2,
+            pixels: [0xffff_0000, 0x8000_00ff, 0xff00_ff00, 0x0000_0000].repeat(2),
+            frames: Vec::new(),
+        });
+        let shot = ImageView {
+            picture: &picture,
+            zoom: Zoom {
+                scale: 30.0,
+                center: (2.0, 1.0),
+            },
+            frame: 0,
+            video: false,
+        };
+        for (shot, error) in [
+            (Some(shot), None),
+            (Some(shot), Some("строка 2: нет >")),
+            (None, Some("строка 1")),
+        ] {
+            same_in(
+                SIZE,
+                |painter, canvas, ui| painter.svg(canvas, ui, shot, error),
+                |pen| pen.svg(SIZE, (shot, error), None),
+            );
         }
     }
 

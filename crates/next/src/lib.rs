@@ -19,6 +19,7 @@ pub mod need;
 pub mod panes;
 pub mod parse;
 pub mod popup;
+pub mod preview;
 // Край сценариев - настоящие файлы, часы и потоки.
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
