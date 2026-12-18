@@ -1,6 +1,7 @@
 //! Открытые тексты: правки, курсор, перенос, прокрутка.
 
 mod clip;
+mod docs;
 mod grid;
 mod journal;
 pub mod msg;
@@ -30,6 +31,7 @@ use pepe_ui::{
     text::{Phrase, Text as Label},
 };
 
+use crate::hints::view::Inlaid;
 use crate::{
     diag::msg::DiagMsg,
     disk::{msg::DiskEvent, view::Writing},
@@ -56,7 +58,7 @@ use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, Over, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
-use view::{Caret, Journal, Text, Viewport, decor, peeked};
+use view::{Caret, Journal, Pointed, Text, Viewport, decor, peeked};
 
 use crate::widget::zoom::Zoom;
 
@@ -86,7 +88,13 @@ pub struct Texts {
     blinks: Option<Instant>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
+    pointed: Tracked<Pointing>,
+    /// Тексты с докблоками: показаны ли они исходным текстом.
+    docs: HashMap<PathBuf, bool>,
 }
+
+/// Место текста под указателем.
+struct Pointing((PathBuf, (usize, usize)));
 
 /// Слой клавиш, пока файл открывается.
 struct Waits;
@@ -133,7 +141,14 @@ feeds! { Texts {
         Area(OPENING),
         Place(PlaceId { area: OPENING, by: OPENING }),
     }
+    pointed: Pointing[id: ()] => { Pointed(id) }
 } }
+
+impl View<Pointed> for Pointing {
+    fn view(&self, (): &(), _: &mut Reader) -> (PathBuf, (usize, usize)) {
+        self.0.clone()
+    }
+}
 
 const OPENING: AreaRef = AreaRef {
     part: Part::Texts,
@@ -282,6 +297,25 @@ impl Texts {
                 let path = path.clone();
                 cx.emit(TextsEvent::Ran { path, did });
             }
+        }
+    }
+
+    /// Подсказки в коде, опубликованные о нынешнем тексте; нет их - без подсказок.
+    fn inlays(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let Some(revision) = self
+            .open
+            .get(path)
+            .map(|it| it.editor().buffer().revision())
+        else {
+            return;
+        };
+        let list = match cx.see::<Inlaid>(path) {
+            Some(inlaid) if inlaid.revision != revision => return,
+            Some(inlaid) => inlaid.list.to_vec(),
+            None => Vec::new(),
+        };
+        if let Some(open) = self.open.get_mut(path, cx) {
+            open.apply(Command::Inlays(list));
         }
     }
 
@@ -588,6 +622,7 @@ impl Component for Texts {
         Family::Shown,
         Family::Window,
         Family::Stack,
+        Family::Inlaid,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -653,6 +688,12 @@ impl Component for Texts {
             }
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            TextsMsg::Blocks {
+                path,
+                revision,
+                blocks,
+                shape,
+            } => self.blocks((path, revision), blocks, shape, cx),
         }
     }
 
@@ -708,6 +749,7 @@ impl Component for Texts {
                 }
             }
             KeyRef::Writing(path) => self.save_again(path, cx),
+            KeyRef::Inlaid(path) => self.inlays(path, cx),
             KeyRef::Project(()) => {
                 let root = cx.see::<Project>(&());
                 let foreign =
@@ -772,8 +814,13 @@ impl Component for Texts {
                     Some(Source::Mark(line)) => Some(line),
                     _ => None,
                 };
-                let pointed = sign.map(|spot| (path.clone(), (spot.line, spot.column)));
-                cx.emit(TextsEvent::Pointed(pointed));
+                match sign {
+                    Some(sign) => {
+                        let at = (path.clone(), (sign.line, sign.column));
+                        self.pointed.insert((), Pointing(at), cx);
+                    }
+                    None => _ = self.pointed.remove(&(), cx),
+                }
                 let path = path.clone();
                 cx.emit(TextsEvent::Over(Some(Over {
                     path,
@@ -788,7 +835,7 @@ impl Component for Texts {
                 if matches!(source, Source::Scrollbar | Source::Mark(_)) {
                     self.hover_bar(path, false, cx);
                 }
-                cx.emit(TextsEvent::Pointed(None));
+                self.pointed.remove(&(), cx);
                 cx.emit(TextsEvent::Over(None));
             }
             Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {

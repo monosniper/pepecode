@@ -12,6 +12,7 @@ mod drawing;
 mod files;
 mod focus;
 pub mod harness;
+mod hints;
 mod history;
 mod hover;
 mod keys_today;

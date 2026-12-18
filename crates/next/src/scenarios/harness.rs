@@ -66,7 +66,7 @@ use crate::{
     },
     file_ops::view::Naming,
     files::view::{Folders, LineView, TREE, Tree},
-    hints::view::Hover,
+    hints::view::{Hover, Signed},
     layout::view::{PROMPT, Split},
     panes::view::{Shown, Tabs, strip, text_area},
     popup::{
@@ -707,6 +707,8 @@ fn scene(command: &str) -> Box<Settings> {
     settings.servers[Language::Python.module()].command = command.into();
     let on = [Language::Rust, Language::Python].map(Language::module);
     settings.languages = std::array::from_fn(|module| on.contains(&module));
+    // Подложной сервер ставит подсказку в начало каждого текста: она сдвигала бы точки сценариев.
+    settings.inlays = false;
 
     settings
 }
@@ -1090,6 +1092,8 @@ impl Harness {
     /// Настройки по умолчанию с правкой `change`.
     pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
         let mut settings = Box::new(Settings::default());
+        // Подсказки в коде в сценариях выключены, как в `scene`.
+        settings.inlays = false;
         change(&mut settings);
         self.exec.send(ConfigMsg::Settings(settings));
         self.settle();
@@ -1587,10 +1591,11 @@ impl Harness {
         self.exec.wheel(at, delta, phase);
     }
 
-    /// Указатель над местом текста.
+    /// Указатель над местом текста и постоял там, сколько ждёт подсказка о слове.
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
         self.exec.pointer(at);
+        self.pass(pepe_lib::hints::hover::REST);
     }
 
     pub fn close_button(&mut self) {
@@ -2024,6 +2029,14 @@ impl Harness {
         let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
 
         Some((&notice.text, notice.tone))
+    }
+
+    /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки, как `observed` main.
+    pub fn signed(&self) -> String {
+        let shown = self.see::<Shown>(&()).and_then(|shown| shown.active());
+        let signed = self.see::<Signed>(&()).filter(|it| Some(&it.path) == shown);
+
+        signed.map_or(String::new(), |it| format!("{} {}", it.label, it.hint))
     }
 
     pub fn hint(&self) -> Option<String> {

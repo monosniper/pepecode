@@ -24,6 +24,7 @@ use crate::{
     },
     files::view::TREE,
     guard::msg::GuardMsg,
+    hints::view::Signed,
     list::{LATER, home},
     panes::view::Shown,
     popup::{
@@ -102,7 +103,21 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "навсегда: у main в сцене дополнения первый знак работы - проверка окружения, вопрос серверу под ним не виден",
     ),
     (
+        "перегрузки",
+        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
+        "работа",
+        17,
+        "навсегда: у main в сцене перегрузок первый знак работы - проверка окружения, вопрос серверу под ним не виден",
+    ),
+    (
         "дополнение",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "перегрузки",
         &[K::FileSave],
         "запись файлов",
         13,
@@ -256,7 +271,7 @@ const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
 const READING: &[&str] = &["поиск по проекту", "выбор файла"];
 
 /// Состояния, у которых эталон снят сценой main: проект - один `a.php`.
-const SCENES: &[&str] = &["дополнение"];
+const SCENES: &[&str] = &["дополнение", "перегрузки"];
 
 type Fields = BTreeMap<String, String>;
 
@@ -272,7 +287,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 14] = [
+const STATES: [State; 15] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -375,6 +390,11 @@ const STATES: [State; 14] = [
     ),
     ("картинка", |h| viewing(h, "pic.png", PNG), VIEWER_READS),
     ("архив", |h| viewing(h, "arc.zip", ZIP), VIEWER_READS),
+    (
+        "перегрузки",
+        overloads,
+        &[&[Context::Signature, Context::Editor, Context::Global]],
+    ),
 ];
 
 /// Клавиши у вида вкладки не текста: PARTS и LATER - по контексту текста под ним.
@@ -411,27 +431,48 @@ fn text_menu(h: &mut Harness) {
     h.press(at, Button::Right);
 }
 
-/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
-/// затем Backspace и ответ на него - текст снова как в файле.
-fn completion(h: &mut Harness) {
+/// Сервер PHP в `a.php`: курсор - на (1, `column`).
+fn php(h: &mut Harness, column: usize) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.servers[module].command = "intelephense --stdio".into();
         settings.languages[module] = true;
     });
-    let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
-    h.answers("textDocument/completion", Ok(items));
+    h.greeting(Some(serde_json::json!({"result": {"capabilities": {
+        "signatureHelpProvider": {"triggerCharacters": ["("]},
+        "completionProvider": {},
+    }}})));
     h.open("a.php", false);
-    let (path, at) = (h.path("a.php"), (1, 2).into());
+    let (path, at) = (h.path("a.php"), (1, column).into());
     h.exec.send(TextsMsg::Go {
         path,
         at,
         cause: Cause::Quiet,
     });
+}
+
+/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
+/// затем Backspace и ответ на него - текст снова как в файле.
+fn completion(h: &mut Harness) {
+    let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
+    h.answers("textDocument/completion", Ok(items));
+    php(h, 2);
     h.key("r");
     h.settle();
     h.key("Backspace");
     h.settle();
+}
+
+/// Подсказка параметров с двумя перегрузками у курсора: ответ сервера на Ctrl+P.
+fn overloads(h: &mut Harness) {
+    let signature = |label: &str| serde_json::json!({"label": label});
+    let help = serde_json::json!({"signatures": [signature("baz(a)"), signature("baz(a, b)")]});
+    h.answers("textDocument/signatureHelp", Ok(help));
+    php(h, 4);
+    h.settle();
+    h.key("Ctrl+P");
+    h.settle();
+    assert!(h.see::<Signed>(&()).is_some(), "подсказка параметров");
 }
 
 fn editor(h: &mut Harness) {
@@ -491,6 +532,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
         ("распаковка".into(), format!("{:?}", unpacking(h, active))),
+        ("подсказка".into(), h.signed()),
     ]);
     fields.extend(popups);
 
@@ -506,7 +548,8 @@ fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
 }
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
-fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
+/// `highlight` - разбор текста считается потоком "подсветка".
+fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(stroke));
     let note = h.see::<Note>(&());
@@ -520,8 +563,10 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
         let name = match (work.lane(), work.name()) {
+            (Lane::Server(_), _) => continue,
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
-            (Lane::Server(_) | Lane::Highlight, _) => continue,
+            (Lane::Highlight, _) if !highlight => continue,
+            (Lane::Highlight, _) => Some("подсветка"),
             (Lane::Writes, _) => Some("запись файлов"),
             (Lane::Clipboard, _) => Some("чтение буфера"),
             (Lane::Files, Some("unpack")) => Some("распаковка"),
@@ -593,7 +638,7 @@ fn check(name: &str) {
             let dirs: &[&str] = if scene { &[] } else { &["src"] };
             let mut h = Harness::with_dirs(files, dirs, false);
             build(&mut h);
-            let mut now = outcome(&mut h, stroke);
+            let mut now = outcome(&mut h, stroke, name != "дополнение");
             // У main в прочих состояниях проекта нет, а с ним - и дерева.
             let project = *reads == TREE_READS || READING.contains(&name) || scene;
             if !project {
@@ -607,7 +652,8 @@ fn check(name: &str) {
                 act.filter(|act| !(ctrl && SWITCHES.contains(act)))
             };
             let act = reads.iter().find_map(|chain| read(chain));
-            if act.is_some_and(|act| PAGES.contains(&act)) {
+            // У сцены main окно есть, и страница листается.
+            if act.is_some_and(|act| PAGES.contains(&act)) && !scene {
                 assert_eq!(was, Fields::new());
                 continue;
             }
@@ -689,14 +735,17 @@ states! {
     completion_today = "дополнение";
     picture_today = "картинка";
     archive_today = "архив";
+    overloads_today = "перегрузки";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
 #[test]
 fn every_act_has_one_owner() {
-    /// Действия, которые берут окошки, меню и список дополнения.
+    /// Действия, которые берут окошки, меню, список дополнения и подсказка параметров.
     const POPUP: &[K] = &[
         K::CompletionInsert,
+        K::SignaturePrev,
+        K::SignatureNext,
         K::ChoicePrev,
         K::ChoiceNext,
         K::FocusNext,

@@ -259,6 +259,8 @@ pub(crate) fn decor(path: &PathBuf, seen: &Seen) -> TextDecorations {
 
 pub struct Text;
 pub struct Viewport;
+/// Место текста под свободным указателем: файл, строка, символ.
+pub struct Pointed;
 pub struct Caret;
 pub struct Journal;
 
@@ -278,6 +280,12 @@ impl Key for Caret {
     type Pub = One<super::Texts>;
     type Id = PathBuf;
     type Value = CaretView;
+}
+
+impl Key for Pointed {
+    type Pub = One<super::Texts>;
+    type Id = ();
+    type Value = (PathBuf, (usize, usize));
 }
 
 impl Key for Journal {

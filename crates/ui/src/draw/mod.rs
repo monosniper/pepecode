@@ -7,11 +7,12 @@ mod display;
 pub mod doc;
 mod float;
 mod fonts;
+pub mod info;
 pub mod pen;
 mod raster;
 
 pub use display::{Display, Item, Shown, Tint};
-pub use float::{Chip, splitter};
+pub use float::{Chip, Signature, splitter};
 pub use fonts::{Fonts, Line};
 pub use raster::Raster;
 

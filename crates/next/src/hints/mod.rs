@@ -1,51 +1,101 @@
-//! Подсказка о слове под указателем.
+//! Подсказки: о слове под указателем, параметры у курсора, подсказки в коде.
 
+mod docs;
+mod inlays;
 pub mod msg;
 pub mod view;
 
-use std::{path::PathBuf, time::Instant};
+use std::{
+    collections::{BTreeMap, BTreeSet},
+    path::PathBuf,
+    sync::Arc,
+    time::Instant,
+};
 
-use lsp_types::{HoverContents, MarkedString};
-use pepe_core::Cursor;
-use pepe_ui::draw::{Display, Face, Look};
+use pepe_lib::{
+    hints::{
+        hover::{InfoLine, REST, lines, markdown},
+        signature::Help,
+    },
+    lang::syntax::Language,
+    lsp::Call,
+};
+use pepe_ui::{
+    draw::{Display, Look, Signature, info::Card, pen::Pen},
+    keys::Act as K,
+    paint::InfoRow,
+    text::Phrase,
+};
 
 use crate::{
+    config::view::{InlayHints, LanguagesView, ToolsView},
     exec::{
-        Action, Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply, Seen,
-        Tracked, View, feeds,
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Rect},
-        work::Slot,
+        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply,
+        Seen, Tracked, View, feeds,
+        input::{Button, Context, Cursor as Pointer, Input, Mods, Source, Under},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
+        },
+        work::{Answer, Lane, Query, Slot},
     },
+    panes::view::text_area,
     servers::{
         Servers,
-        msg::{Kind, Question, Told},
+        msg::{Kind, Question, Told, Why},
     },
+    status::msg::StatusMsg,
     texts::{
-        msg::TextsEvent,
-        view::{Beneath, Text, Viewport, beneath},
+        msg::{Did, TextsEvent},
+        view::{Beneath, Caret, Decor, Pointed, Text, Viewport, beneath, facing},
     },
     world::Found,
 };
-use msg::{HintsMsg, Word};
-use view::{Hover, HoverView};
+use docs::Docs;
+use inlays::Known;
+use msg::{HintsMsg, Spot, Word};
+use view::{Hover, HoverView, Inlaid, InlaidView, Signed, SignedView};
 
 /// Место вопроса о слове.
 const ASKED: Slot = Slot::new("hover");
+/// Место вопроса о параметрах.
+const SIGNING: Slot = Slot::new("signature");
+
+const HOVER_DEADLINE: &str = "подсказка у слова";
 
 const TIP: AreaRef = AreaRef {
     part: Part::Hints,
     area: AreaId::Tip,
 };
 
+const SIGN: AreaRef = AreaRef {
+    part: Part::Hints,
+    area: AreaId::Signature,
+};
+
 #[derive(Default)]
 pub struct Hints {
-    /// Слово под указателем.
+    /// Слово под указателем и когда спросить о нём.
     word: Option<Word>,
+    due: Option<Instant>,
     tip: Tracked<Tip>,
+    sign: Tracked<Sign>,
+    /// Подсказки в коде включены: по нынешней настройке.
+    inlays_on: Option<bool>,
+    inlaid: Tracked<Known>,
+    asking: BTreeMap<PathBuf, inlays::Asking>,
+    /// Серверы и языки настроек, при которых языки без сервера найдены.
+    served: Option<(Option<ToolsView>, Option<LanguagesView>)>,
+    docs: Tracked<Docs>,
+    /// Языки без сервера: о подсказках в коде их текстов не спрашивают до смены настроек.
+    unserved: BTreeSet<Language>,
 }
 
-struct Tip {
-    view: HoverView,
+struct Tip(HoverView);
+
+/// Подсказка параметров: место, о котором ответ, и сигнатуры.
+struct Sign {
+    spot: Spot,
+    help: Help,
 }
 
 feeds! { Hints {
@@ -54,11 +104,24 @@ feeds! { Hints {
         Area(TIP),
         Place(PlaceId { area: TIP, by: TIP }),
     }
+    sign: Sign[id: ()] => {
+        Signed(id),
+        Area(SIGN),
+        Place(PlaceId { area: SIGN, by: SIGN }),
+    }
+    inlaid: Known[path: PathBuf] => { Inlaid(path) }
+    docs: Docs[id: (Part, PathBuf)] => { Decor(id) }
 } }
+
+impl View<Inlaid> for Known {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> InlaidView {
+        self.view()
+    }
+}
 
 impl View<Hover> for Tip {
     fn view(&self, (): &(), _: &mut Reader) -> HoverView {
-        self.view.clone()
+        self.0.clone()
     }
 }
 
@@ -68,62 +131,198 @@ impl View<Area> for Tip {
     }
 }
 
+/// Строки карточки.
+fn rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
+    lines
+        .iter()
+        .map(|line| InfoRow {
+            text: line.text.as_str(),
+            colors: line.colors.as_slice(),
+            code: line.code,
+        })
+        .collect()
+}
+
+/// Прямоугольник в окне из места `rect` от угла `corner`.
+fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
+    let (x, y) = (f64::from(rect.left), f64::from(rect.top));
+
+    Rect::new(
+        corner.0 + x,
+        corner.1 + y,
+        rect.width.into(),
+        rect.height as f64,
+    )
+}
+
 impl View<Place> for Tip {
-    /// Под словом, пока оно видно. Прокрутка подсказку снимает: с текстом она не едет.
+    /// Под словом, а не влезает - над ним, пока оно видно. Прокрутка подсказку снимает: с текстом
+    /// она не едет.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let Some(Beneath::Seen(at, _)) = beneath(&self.view.path, self.view.at, seen) else {
+        let HoverView {
+            path, at, lines, ..
+        } = &self.0;
+        let Some(Beneath::Seen(at, _)) = beneath(path, *at, seen) else {
             return PlaceView::default();
         };
-        let look = seen.look();
-        let width = seen.fonts().width(Face::Code, &self.view.text, look.scale);
+        let Some((_, room)) = seen.place(&text_area(path.clone())) else {
+            return PlaceView::default();
+        };
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let room = room.rect;
+        let area = room.area();
+        let found = Card::lay(&rows(lines), None, area.width, (look.scale, fonts));
+        let Some(card) = found else {
+            return PlaceView::default();
+        };
+        let within = pepe_ui::draw::Area {
+            left: 0,
+            top: 0,
+            ..area
+        };
+        let rect = card.rect((at.x - room.x, at.y - room.y), within, look);
 
-        Rect::new(at.x, at.y, width.into(), look.line() as f64).into()
+        placed(rect, (room.x, room.y)).into()
     }
 }
 
-/// Текст подсказки: разметка, строка или строки подряд.
-fn told(found: &Found) -> Option<String> {
-    let part = |marked: &MarkedString| match marked {
-        MarkedString::String(text) => text.clone(),
-        MarkedString::LanguageString(code) => code.value.clone(),
-    };
-    let Found::Info(Some(hover)) = found else {
-        return None;
-    };
+impl View<Signed> for Sign {
+    fn view(&self, (): &(), _: &mut Reader) -> SignedView {
+        sign_view(self)
+    }
+}
 
-    Some(match &hover.contents {
-        HoverContents::Markup(markup) => markup.value.clone(),
-        HoverContents::Scalar(marked) => part(marked),
-        HoverContents::Array(parts) => parts.iter().map(part).collect::<Vec<_>>().join("\n\n"),
-    })
+impl View<Area> for Sign {
+    /// Esc гасит подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        const ONE: &[K] = &[K::CommonCancel];
+        const MANY: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
+        let acts = match self.help.list.len() > 1 {
+            true => MANY,
+            false => ONE,
+        };
+
+        AreaView {
+            keys: Some(Keys {
+                context: Context::Signature,
+                text: false,
+                passing: false,
+            }),
+            acts,
+            ..AreaView::plain(AreaKind::Overlay {
+                dismiss: false,
+                passes: true,
+            })
+        }
+    }
+}
+
+impl View<Place> for Sign {
+    /// Над строкой места, о котором ответ, у текста с клавишами; едет с текстом.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        let path = &self.spot.path;
+        if facing(&seen.seen()) != Some(path) {
+            return PlaceView::default();
+        }
+        let at = (self.spot.at.line, self.spot.at.column);
+        let Some(Beneath::Seen(at, slide)) = beneath(path, at, seen) else {
+            return PlaceView::default();
+        };
+        let Some((_, room)) = seen.place(&text_area(path.clone())) else {
+            return PlaceView::default();
+        };
+        let view = View::<Signed>::view(self, &(), seen);
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let room = room.rect;
+        let within = pepe_ui::draw::Area {
+            left: 0,
+            top: 0,
+            ..room.area()
+        };
+        let tip = signature(&view);
+        let rect = tip.rect((at.x - room.x, at.y - room.y), within, look, fonts);
+
+        PlaceView {
+            slide,
+            ..placed(rect, (room.x, room.y)).into()
+        }
+    }
+}
+
+fn signature(view: &SignedView) -> Signature<'_> {
+    Signature {
+        label: &view.label,
+        active: view.active.clone(),
+        hint: &view.hint,
+    }
+}
+
+/// Верх и левый край видимого текста: прокрутка вниз и вбок снимает подсказку о слове.
+fn scroll(seen: &Seen, path: &PathBuf) -> Option<(u64, u64)> {
+    let view = seen.see::<Viewport>(path)?;
+
+    Some((view.top.to_bits(), view.left.to_bits()))
 }
 
 impl Hints {
-    /// Слово под указателем другое: подсказка прежнего снята, о новом - вопрос.
-    fn point(&mut self, at: Option<&(PathBuf, (usize, usize))>, cx: &mut Cx<Self>) {
-        let word = at.and_then(|(path, (line, column))| {
-            let text = cx.see::<Text>(path)?;
-            let (start, _) = text.snapshot.word_at(*line, *column)?;
-            Some(Word {
-                path: path.clone(),
-                revision: text.revision(),
-                viewport: cx.seen().version::<Viewport>(path),
-                line: *line,
-                column: start,
-            })
-        });
+    /// Слово под свободным указателем в поддержанном тексте с клавишами; без Ctrl.
+    fn pointed(cx: &Cx<Self>) -> Option<Word> {
+        let seen = cx.seen();
+        if seen.held(Mods::CTRL) {
+            return None;
+        }
+        let (path, (line, column)) = seen.see::<Pointed>(&())?;
+        let text = seen.see::<Text>(path).filter(|text| text.supported)?;
+        if facing(&seen) != Some(path) {
+            return None;
+        }
+        let (start, _) = text.snapshot.word_at(*line, *column)?;
+
+        Some(Word {
+            path: path.clone(),
+            revision: text.revision(),
+            scroll: scroll(&seen, path),
+            line: *line,
+            column: start,
+        })
+    }
+
+    /// Слово под указателем другое: подсказка прежнего снята, о новом спросят по сроку. Над
+    /// карточкой видимой подсказки - ничего.
+    fn point(&mut self, cx: &mut Cx<Self>) {
+        let word = Self::pointed(cx);
         if word == self.word {
             return;
         }
-        let Some(word) = word else {
-            return self.clear(cx);
-        };
+        let over = cx.seen().hot(&TIP).is_some();
+        if word.is_none() && over && self.tip.get(&()).is_some() {
+            return;
+        }
+        self.clear(cx);
+        self.due = word.as_ref().map(|_| cx.now + REST);
+        self.word = word;
+    }
+
+    fn clear(&mut self, cx: &mut Cx<Self>) {
+        cx.cancel(ASKED);
+        (self.word, self.due) = (None, None);
         self.tip.remove(&(), cx);
-        self.word = Some(word.clone());
+    }
+
+    /// Указатель постоял на слове: вопрос о нём серверу, прочитавшему проект; текст без языка не
+    /// спрашивается.
+    fn ask_hover(&mut self, cx: &mut Cx<Self>) {
+        let Some(word) = self.word.clone() else {
+            return;
+        };
+        let language = cx.see::<Text>(&word.path).and_then(|text| text.parsed_as());
+        if language.is_none() {
+            return;
+        }
         let question = Question {
             path: word.path.clone(),
             revision: word.revision,
-            kind: Kind::Info(Cursor {
+            kind: Kind::Info(pepe_core::Cursor {
                 line: word.line,
                 column: word.column,
             }),
@@ -133,86 +332,394 @@ impl Hints {
         });
     }
 
-    fn clear(&mut self, cx: &mut Cx<Self>) {
-        cx.cancel(ASKED);
-        self.word = None;
-        self.tip.remove(&(), cx);
+    /// Ответ о слове, которое сейчас под указателем: строки подсказки из разметки.
+    fn answered(&mut self, word: Word, reply: Reply<Told>, cx: &mut Cx<Self>) {
+        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
+            return;
+        };
+        let Found::Info(Some(hover)) = &*said.found else {
+            return;
+        };
+        if self.word.as_ref() != Some(&word) || said.revision != word.revision {
+            return;
+        }
+        let text = markdown(hover.contents.clone());
+        if text.trim().is_empty() {
+            return;
+        }
+        let language = cx.see::<Text>(&word.path).and_then(|text| text.language);
+        let lines: Arc<[InfoLine]> = lines(&text, language).into();
+        if lines.is_empty() {
+            return;
+        }
+        let view = HoverView {
+            path: word.path,
+            at: (word.line, word.column),
+            text,
+            lines,
+        };
+        self.tip.insert((), Tip(view), cx);
+    }
+}
+
+impl Hints {
+    /// Курсор текста с клавишами без выделения, поддержанного и с языком.
+    fn spot(cx: &Cx<Self>) -> Option<Spot> {
+        let seen = cx.seen();
+        let path = facing(&seen)?;
+        let text = seen.see::<Text>(path).filter(|text| text.supported)?;
+        text.parsed_as()?;
+        let caret = seen
+            .see::<Caret>(path)
+            .filter(|it| it.selection.is_none())?;
+
+        Some(Spot {
+            path: path.clone(),
+            revision: text.revision(),
+            at: caret.cursor,
+        })
+    }
+
+    /// Вопрос о параметрах у курсора; спросить не о чем - подсказка гаснет.
+    fn ask_signature(&mut self, call: Call, cx: &mut Cx<Self>) {
+        let Some(spot) = Self::spot(cx) else {
+            cx.cancel(SIGNING);
+            self.sign.remove(&(), cx);
+
+            return;
+        };
+        let question = Question {
+            path: spot.path.clone(),
+            revision: spot.revision,
+            kind: Kind::Signature(call, spot.at),
+        };
+        cx.ask::<Servers>(question, SIGNING, move |answer| {
+            HintsMsg::Signed(spot.clone(), answer)
+        });
+    }
+
+    /// Ответ о параметрах у нынешнего курсора: подсказка, без вызова - никакой; отказ гасит её.
+    fn signed(&mut self, spot: Spot, reply: Reply<Told>, cx: &mut Cx<Self>) {
+        let Reply::Answered(told) = reply else {
+            return;
+        };
+        let help = match told {
+            Told::Cached(said) | Told::Fresh(said) => match &*said.found {
+                Found::Signature(help) => help.clone(),
+                _ => return,
+            },
+            Told::Refused(Why::NotTrigger) => return,
+            Told::Refused(_) => {
+                self.sign.remove(&(), cx);
+
+                return;
+            }
+        };
+        if Self::spot(cx).as_ref() != Some(&spot) {
+            return;
+        }
+        match help.and_then(Help::of) {
+            Some(help) => _ = self.sign.insert((), Sign { spot, help }, cx),
+            None => _ = self.sign.remove(&(), cx),
+        }
+    }
+
+    /// Набор в тексте: видимая подсказка его файла спрашивается заново, иначе знак набора в
+    /// тексте с языком спрашивает её.
+    fn ran(&mut self, path: &std::path::PathBuf, did: &Did, cx: &mut Cx<Self>) {
+        let shown = self.sign.get(&()).is_some_and(|it| it.spot.path == *path);
+        let Did::Typed(typed) = did else {
+            return;
+        };
+        let language = cx.see::<Text>(path).and_then(|text| text.language);
+        match typed.chars().last().filter(|_| language.is_some()) {
+            _ if shown => self.ask_signature(Call::Moved, cx),
+            Some(last) => self.ask_signature(Call::Typed(last), cx),
+            None => {}
+        }
+    }
+
+    /// Курсор или текст видимой подсказки сменились: она спрашивается заново; текста нет - гаснет.
+    fn moved(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
+        let Some(shown) = self.sign.get(&()).filter(|it| it.spot.path == *path) else {
+            return;
+        };
+        if cx.see::<Text>(path).is_none() {
+            cx.cancel(SIGNING);
+            self.sign.remove(&(), cx);
+
+            return;
+        }
+        let spot = shown.spot.clone();
+        let revision = cx.see::<Text>(path).map(|text| text.revision());
+        let cursor = cx.see::<Caret>(path).map(|caret| caret.cursor);
+        if (revision, cursor) != (Some(spot.revision), Some(spot.at)) {
+            self.ask_signature(Call::Moved, cx);
+        }
+    }
+
+    fn turn(&mut self, step: isize, cx: &mut Cx<Self>) {
+        if let Some(sign) = self.sign.get_mut(&(), cx) {
+            sign.help.next_overload(step);
+        }
+    }
+}
+
+impl Hints {
+    /// Ссылки карточки в окне и их адреса.
+    fn links(&self, seen: &Seen) -> Vec<(pepe_ui::draw::Rect, String)> {
+        let id = PlaceId { area: TIP, by: TIP };
+        let (Some(tip), Some(place)) = (self.tip.get(&()), seen.see::<Place>(&id)) else {
+            return Vec::new();
+        };
+        let Some((_, room)) = seen.place(&text_area(tip.0.path.clone())) else {
+            return Vec::new();
+        };
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let lines = rows(&tip.0.lines);
+        let card = Card::lay(&lines, None, room.rect.area().width, (look.scale, fonts));
+        let rect = pepe_ui::draw::Rect {
+            left: place.rect.x as f32,
+            top: place.rect.y as i32,
+            width: place.rect.width as f32,
+            height: place.rect.height as usize,
+        };
+
+        card.map_or(Vec::new(), |card| card.links(rect, look, fonts))
     }
 }
 
 impl Component for Hints {
     const PART: Part = Part::Hints;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Viewport];
+    const WATCHES: &'static [Family] = &[
+        Family::Text,
+        Family::Viewport,
+        Family::Caret,
+        Family::Pointed,
+        Family::Held,
+        Family::Shown,
+        Family::Served,
+        Family::InlayHints,
+        Family::Tools,
+        Family::Languages,
+        Family::Place,
+        Family::Style,
+        Family::Project,
+    ];
     type Msg = HintsMsg;
     type Event = crate::exec::Never;
 
-    /// Ответ - только о слове, которое сейчас под указателем.
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
-        let HintsMsg::Answered(word, answer) = msg;
-        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = answer else {
-            return;
-        };
-        if self.word.as_ref() != Some(&word) {
-            return;
-        }
-        match told(&said.found) {
-            Some(text) => {
-                let (path, at) = (word.path, (word.line, word.column));
-                let view = HoverView { path, at, text };
-                self.tip.insert((), Tip { view }, cx);
+        match msg {
+            HintsMsg::Answered(word, reply) => self.answered(word, reply, cx),
+            HintsMsg::Signature(call) => self.ask_signature(call, cx),
+            HintsMsg::Signed(spot, reply) => self.signed(spot, reply, cx),
+            HintsMsg::Inlaid(asked, reply) => self.inlays_answered(asked, reply, cx),
+            HintsMsg::ToggleDoc(path, line) => self.toggle_doc(path, line, cx),
+            HintsMsg::Docs { raw } => self.docs_raw(raw, cx),
+            HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
+                cx.to(StatusMsg::Show(Phrase::Opening(&url).to_string()));
             }
-            None => _ = self.tip.remove(&(), cx),
+            HintsMsg::Browsed(_, Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
+                cx.to(StatusMsg::Fail(error));
+            }
+            HintsMsg::Browsed(_, Answer::Failed) => {}
         }
     }
 
-    /// Клавиша снимает и подсказку, и вопрос.
+    /// Клавиша снимает подсказку о слове и вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Texts(TextsEvent::Pointed(at)) => self.point(at.as_ref(), cx),
             Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
+            Event::Texts(TextsEvent::Ran { path, did }) => self.ran(path, did, cx),
             _ => {}
         }
     }
 
-    /// Правка, прокрутка и закрытие снимают и подсказку, и вопрос.
+    /// Правка и прокрутка снимают подсказку о слове и вопрос о нём (вид сменился и без прокрутки:
+    /// цвета, перенос - нет); указатель и Ctrl меняют слово.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        let (KeyRef::Text(path) | KeyRef::Viewport(path)) = key else {
-            return;
-        };
-        let revision = cx.see::<Text>(path).map(|text| text.revision());
-        let viewport = cx.seen().version::<Viewport>(path);
-        let stale = |word: &Word| {
-            word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
-        };
-        if self.word.as_ref().is_some_and(stale) {
-            self.clear(cx);
+        match key {
+            KeyRef::Pointed(()) | KeyRef::Held(()) => self.point(cx),
+            KeyRef::Text(path) | KeyRef::Viewport(path) => {
+                let revision = cx.see::<Text>(path).map(|text| text.revision());
+                let scroll = scroll(&cx.seen(), path);
+                let stale = |word: &Word| {
+                    word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
+                };
+                if self.word.as_ref().is_some_and(stale) {
+                    self.clear(cx);
+                }
+                if matches!(key, KeyRef::Text(_)) {
+                    self.moved(path, cx);
+                    self.inlays_follow(path, cx);
+                    self.lay_docs(cx);
+                }
+                self.ask_inlays(cx);
+            }
+            KeyRef::Caret(path) => self.moved(path, cx),
+            KeyRef::Shown(()) => {
+                self.ask_inlays(cx);
+                self.lay_docs(cx);
+            }
+            KeyRef::Served(_) => self.ask_inlays(cx),
+            KeyRef::Place(PlaceId {
+                area:
+                    AreaRef {
+                        part: Part::Texts,
+                        area: AreaId::Text(_),
+                    },
+                ..
+            })
+            | KeyRef::Style(())
+            | KeyRef::Project(()) => self.lay_docs(cx),
+            KeyRef::InlayHints(()) => {
+                let on = cx.see::<InlayHints>(&()).copied();
+                if std::mem::replace(&mut self.inlays_on, on) != on {
+                    self.inlays_switched(cx);
+                }
+            }
+            KeyRef::Tools(()) | KeyRef::Languages(()) => self.served_again(cx),
+            _ => {}
         }
+    }
+
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        match (area, input) {
+            (AreaId::Tip, Input::Leave(_)) => self.point(cx),
+            (
+                AreaId::Tip,
+                Input::Pointer {
+                    button: Button::Left,
+                    source: Source::Row(index),
+                    ..
+                },
+            ) => {
+                let links = self.links(&cx.seen());
+                if let Some((_, url)) = links.into_iter().nth(index) {
+                    let address = url.clone();
+                    let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
+                    cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
+                }
+            }
+            (AreaId::Signature, Input::Act(K::CommonCancel, _)) => {
+                cx.cancel(SIGNING);
+                self.sign.remove(&(), cx);
+            }
+            (AreaId::Signature, Input::Act(K::SignaturePrev, _)) => self.turn(-1, cx),
+            (AreaId::Signature, Input::Act(K::SignatureNext, _)) => self.turn(1, cx),
+            _ => {}
+        }
+    }
+
+    /// Карточка и подсказка параметров указатель держат: под ними нажимаются только ссылки.
+    fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+        if *area == AreaId::Signature {
+            return Some(Under::default());
+        }
+        let x = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
+        let y = |rect: &pepe_ui::draw::Rect| rect.top..rect.top + rect.height as i32;
+        let link = self.links(seen).into_iter().position(|(rect, _)| {
+            x(&rect).contains(&(at.x as f32)) && y(&rect).contains(&(at.y as i32))
+        });
+
+        Some(match link {
+            Some(index) => Under {
+                source: Source::Row(index),
+                cursor: Pointer::Pointer,
+                ..Under::default()
+            },
+            None => Under::default(),
+        })
     }
 
     fn paint(
         &self,
-        _: &AreaId,
+        area: &AreaId,
         rect: Rect,
         _: Instant,
         look: &Look,
         seen: &Seen,
         out: &mut Display,
     ) {
-        if let Some(tip) = self.tip.get(&()) {
-            let line = seen.fonts().lay(Face::Code, &tip.view.text, look.scale);
-            out.part(rect.area(), |out| {
-                out.fill(
-                    (0.0, rect.width as f32),
-                    0,
-                    rect.area().height,
-                    look.theme.raised,
-                );
-                out.text(&line, (0.0, 0), look.theme.text);
-            });
+        let path = match area {
+            AreaId::Tip => self.tip.get(&()).map(|tip| &tip.0.path),
+            AreaId::Signature => self.sign.get(&()).map(|sign| &sign.spot.path),
+            _ => None,
+        };
+        let Some((_, room)) = path.and_then(|path| seen.place(&text_area(path.clone()))) else {
+            return;
+        };
+        let (room, fonts) = (room.rect, seen.fonts());
+        let at = pepe_ui::draw::Rect {
+            left: (rect.x - room.x) as f32,
+            top: (rect.y - room.y) as i32,
+            width: rect.width as f32,
+            height: rect.height as usize,
+        };
+        let mut pen = Pen { out, look, fonts };
+        pen.part(room.area(), |pen| match area {
+            AreaId::Tip => {
+                let Some(tip) = self.tip.get(&()) else {
+                    return;
+                };
+                let width = room.area().width;
+                let lines = rows(&tip.0.lines);
+                if let Some(card) = Card::lay(&lines, None, width, (look.scale, fonts)) {
+                    card.paint(pen, at, false);
+                }
+            }
+            _ => {
+                let Some(sign) = self.sign.get(&()) else {
+                    return;
+                };
+                let view = sign_view(sign);
+                signature(&view).paint(pen.out, look, fonts, at);
+            }
+        });
+    }
+
+    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
+        Some(Due {
+            at: self.due?,
+            frames: Frames::No,
+            why: HOVER_DEADLINE,
+        })
+    }
+
+    fn deadline(&mut self, cx: &mut Cx<Self>) {
+        if self.due.take_if(|at| *at <= cx.now).is_some() {
+            self.ask_hover(cx);
         }
     }
 
+    /// Подсказки и вопросы гаснут; слово под указателем - по опубликованному заново. Подсказки в
+    /// коде и вид докблоков остаются, о подсказках спросят снова.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Hints::default();
+        *self = Hints {
+            inlays_on: self.inlays_on,
+            inlaid: std::mem::take(&mut self.inlaid),
+            served: self.served.take(),
+            docs: std::mem::take(&mut self.docs),
+            ..Hints::default()
+        };
+    }
+}
+
+fn sign_view(sign: &Sign) -> SignedView {
+    let (label, active) = sign.help.shown();
+    let count = sign.help.list.len();
+    let hint = match count > 1 {
+        true => Phrase::Overload(sign.help.chosen + 1, count).to_string(),
+        false => String::new(),
+    };
+
+    SignedView {
+        path: sign.spot.path.clone(),
+        at: sign.spot.at,
+        label: label.to_owned(),
+        active,
+        hint,
+        overloads: count > 1,
     }
 }

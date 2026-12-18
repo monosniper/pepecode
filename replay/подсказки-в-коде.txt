@@ -1,0 +1,24 @@
+# Подсказки в коде: ответ сервера, едут за правкой до нового ответа после паузы набора.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    server.typescript = tsls --stdio
+файл a.ts
+    function f(a: number, b: number) {}
+    f(1, 2);
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"textDocumentSync": 2, "inlayHintProvider": true}}
+    textDocument/inlayHint [{"position": {"line": 1, "character": 2}, "label": "a:", "kind": 2}, {"position": {"line": 1, "character": 5}, "label": "b:", "kind": 2}]
+---
+работа
+сервер
+кадр подсказки
+клавиша Down
+набрать "x"
+кадр едут
+время 300
+работа
+сервер
+кадр заново

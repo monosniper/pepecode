@@ -22,8 +22,8 @@ use pepe_ui::{
     text::Phrase,
 };
 use view::{
-    ChangedFolders, Checks, ChecksView, Keymap, Language, Languages, LanguagesView, Style, Tools,
-    ToolsView, Wraps,
+    ChangedFolders, Checks, ChecksView, InlayHints, Keymap, Language, Languages, LanguagesView,
+    Style, Tools, ToolsView, Wraps,
 };
 
 struct Modules {
@@ -93,7 +93,13 @@ feeds! { Config {
     commands: Commands[id: ()] => { Tools(id) }
     checking: Checking[id: ()] => { Checks(id) }
     modules: Modules[id: ()] => { Languages(id) }
-    taste: Taste[id: ()] => { Style(id), Wraps(id), Keymap(id), ChangedFolders(id) }
+    taste: Taste[id: ()] => {
+        Style(id),
+        Wraps(id),
+        Keymap(id),
+        ChangedFolders(id),
+        InlayHints(id),
+    }
 } }
 
 impl View<Tools> for Commands {
@@ -138,6 +144,12 @@ impl View<Wraps> for Taste {
 impl View<ChangedFolders> for Taste {
     fn view(&self, (): &(), _: &mut Reader) -> bool {
         self.settings.changed_folders
+    }
+}
+
+impl View<InlayHints> for Taste {
+    fn view(&self, (): &(), _: &mut Reader) -> bool {
+        self.settings.inlays
     }
 }
 

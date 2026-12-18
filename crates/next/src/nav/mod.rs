@@ -41,10 +41,7 @@ use crate::{
         msg::{Kind, Question, Told},
     },
     status::msg::StatusMsg,
-    texts::{
-        msg::TextsEvent,
-        view::{Beneath, Caret, Decor, Text, Viewport, beneath},
-    },
+    texts::view::{Beneath, Caret, Decor, Pointed, Text, Viewport, beneath},
     world::Found,
 };
 use marks::Signs;
@@ -87,6 +84,9 @@ pub struct Nav {
     root: Option<PathBuf>,
     /// Место текста под указателем.
     pointed: Option<(PathBuf, (usize, usize))>,
+    /// Последнее прочитанное `Pointed`: место под указателем, уехавшее с прокруткой, не
+    /// возвращается, пока указатель не сдвинется.
+    heard: Option<(PathBuf, (usize, usize))>,
     /// Верх и сдвиг вбок текста под указателем, когда он встал на это место.
     scrolled: (f64, f64),
     /// Слово под указателем с Ctrl, о котором спросили: текст, ревизия, строка и начало.
@@ -359,6 +359,7 @@ impl Component for Nav {
     const WATCHES: &'static [Family] = &[
         Family::Text,
         Family::Viewport,
+        Family::Pointed,
         Family::Outline,
         Family::Served,
         Family::Held,
@@ -388,7 +389,6 @@ impl Component for Nav {
     /// Клавиша, кнопка и колесо гасят подсказку о переходе.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Texts(TextsEvent::Pointed(at)) => self.pointed(at.as_ref(), cx),
             Event::Exec(ExecEvent::Acted(_)) => _ = self.tip.remove(&(), cx),
             Event::Disk(DiskEvent::Changed { paths, all, .. }) => {
                 self.disk_changed(paths, *all, cx);
@@ -402,6 +402,13 @@ impl Component for Nav {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         self.rooted(cx);
         match key {
+            KeyRef::Pointed(()) => {
+                let at = cx.see::<Pointed>(&()).cloned();
+                if at != self.heard {
+                    self.heard.clone_from(&at);
+                    self.pointed(at.as_ref(), cx);
+                }
+            }
             KeyRef::Text(path) => {
                 self.follow(path, cx);
                 // Слово под указателем могло смениться.

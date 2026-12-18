@@ -6,6 +6,7 @@ use std::path::PathBuf;
 use pepe_core::Snapshot;
 use pepe_lib::{
     editor::tabs::{CloseAction, PathForm},
+    lsp::Call,
     lsp::Places,
 };
 
@@ -19,6 +20,7 @@ use crate::{
     },
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
+    hints::msg::HintsMsg,
     history::msg::HistoryMsg,
     nav::msg::NavMsg,
     panes::msg::PanesMsg,
@@ -106,6 +108,7 @@ macro_rules! families {
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
             ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
+            InlayHints: inlay_hints = crate::config::view::InlayHints;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
@@ -120,6 +123,7 @@ macro_rules! families {
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
+            Pointed: pointed = crate::texts::view::Pointed;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
@@ -136,6 +140,8 @@ macro_rules! families {
             Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;
             Offer: offer = crate::completion::view::Offer;
+            Inlaid: inlaid = crate::hints::view::Inlaid;
+            Signed: signed = crate::hints::view::Signed;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
@@ -186,6 +192,8 @@ pub enum AreaId {
     /// Окошко стоящего вопроса.
     Standing(StandingId),
     Tip,
+    /// Подсказка параметров у курсора.
+    Signature,
     /// Подсказка места под указателем.
     Label,
     /// Файл открывается: клавиши правки ждут.
@@ -255,16 +263,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
-    (
-        16,
-        &[
-            K::CodeSignature,
-            K::SignaturePrev,
-            K::SignatureNext,
-            K::DocsRaw,
-            K::DocsRendered,
-        ],
-    ),
     (20, &[K::ViewPreview]),
     (21, &[K::SettingsOpen, K::SettingsConnections]),
     (23, &[K::ProjectOpen]),
@@ -307,6 +305,9 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
 
     Some(match key {
         K::FileSave => PanesMsg::SaveShown.into(),
+        K::CodeSignature => HintsMsg::Signature(Call::Invoked).into(),
+        K::DocsRaw => HintsMsg::Docs { raw: true }.into(),
+        K::DocsRendered => HintsMsg::Docs { raw: false }.into(),
         K::TabsClose => close(CloseAction::This),
         K::TabsCloseOthers => close(CloseAction::Others),
         K::TabsCloseRight => close(CloseAction::Right),

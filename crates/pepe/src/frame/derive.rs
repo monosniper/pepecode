@@ -229,7 +229,7 @@ pub(crate) fn crumbs(parts: &Parts, index: usize) -> Option<Vec<String>> {
     let known = crate::app::component::Has::<crate::lang::hints::Hints>::part(parts)
         .symbols(editor.buffer().path());
     let names = known.map_or_else(Vec::new, |(_, symbols)| {
-        (crate::lang::hints::crumbs::path(symbols, editor.cursor()).into_iter())
+        (pepe_lib::hints::crumbs::path(symbols, editor.cursor()).into_iter())
             .map(|symbol| symbol.name.clone())
             .collect()
     });
