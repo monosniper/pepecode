@@ -44,13 +44,6 @@ const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     (
         "",
-        &[K::CodeSizeReset],
-        "работа",
-        21,
-        "файл настроек не пишется",
-    ),
-    (
-        "",
         &[K::FileSave],
         "работа",
         13,
@@ -78,7 +71,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
         "редактор",
         &[K::FileSave],
@@ -218,7 +210,12 @@ const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
 
 /// Состояния, в которых у эталона не кончилось чтение проекта: под его знаком прочих не видно;
 /// так же и у дерева, когда из него зовут поиск.
-const READING: &[&str] = &["поиск по проекту", "выбор файла"];
+const READING: &[&str] = &[
+    "поиск по проекту",
+    "выбор файла",
+    "дерево",
+    "список найденного",
+];
 
 type Fields = BTreeMap<String, String>;
 
@@ -424,6 +421,7 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
         let name = match work.lane() {
+            Lane::Writes if work.name() == Some("settings") => "запись настроек",
             Lane::Writes => "запись файлов",
             Lane::Clipboard => "чтение буфера",
             Lane::Server(_) => continue,

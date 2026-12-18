@@ -588,7 +588,7 @@ fn read(
     encoding: Option<pepe_core::Encoding>,
 ) -> TextsMsg {
     let created = template.map_or(Ok(()), |template| {
-        crate::editor::tabs::create(&path, &template)
+        pepe_lib::editor::tabs::create(&path, &template)
     });
     let known = stamp(&path);
     let read = created

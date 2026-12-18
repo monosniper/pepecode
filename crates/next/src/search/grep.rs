@@ -502,6 +502,7 @@ impl Search {
             show: true,
             peek: false,
             cause: Cause::Chosen,
+            template: None,
         };
         let at = Some(at.into());
         cx.to(TextsMsg::Open { path, at, how });

@@ -414,9 +414,10 @@ impl Texts {
             return;
         }
         self.wait(cx);
-        let file = path.clone();
+        let (file, template) = (path.clone(), how.template);
         let read = Query::new(Lane::Reads, move |world| {
-            let read = world.read(&file, None);
+            let created = template.map_or(Ok(()), |template| world.create(&file, template));
+            let read = created.and_then(|()| world.read(&file, None));
 
             read.map_err(|error| format!("{}: {error}", file.display()))
         });
@@ -460,6 +461,7 @@ impl Texts {
             show,
             cause,
             peek,
+            ..
         } = how;
         // Предпросмотр клавиш не уводит.
         let cause = if peek { Cause::Quiet } else { cause };

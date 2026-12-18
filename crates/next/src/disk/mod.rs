@@ -662,6 +662,7 @@ impl Component for Disk {
                 });
             }
             DiskMsg::Withdrawn(_) => {}
+            DiskMsg::Recheck(path) => self.check(&path, cx),
         }
     }
 

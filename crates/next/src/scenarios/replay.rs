@@ -48,12 +48,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
     (ALL, Field("авторы"), "П18", "git нет"),
     (ALL, Field("распаковка"), "П19", "архивов нет"),
     (ALL, Job("состояния файлов"), "П18", "git нет"),
-    (
-        ALL,
-        Job("запись настроек"),
-        "П21",
-        "файл настроек не пишется",
-    ),
     (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
         "текст-меню",
@@ -90,12 +84,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Till("начало"),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "указатель-ползунок",
-        What::Place([210, 476, 310, 500]),
-        "П21",
-        "знака записи настроек нет",
     ),
     (
         "язык-markdown",
@@ -136,6 +124,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Tools, Some("server")) => Some("сервер языка"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
+        (Lane::Writes, Some("settings")) => Some("запись настроек"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Clipboard, _) => Some("чтение буфера"),
@@ -323,6 +312,13 @@ impl Player {
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
         harness.exec.send(ConfigMsg::Settings(Box::new(settings)));
+        let file = harness.settings_file();
+        fs::create_dir_all(file.parent().expect("каталог настроек")).expect("каталог настроек");
+        fs::write(&file, &record.settings).expect("файл настроек записи");
+        harness.exec.send(ConfigMsg::File {
+            file: Some(file),
+            home: None,
+        });
         let mut fonts = FontBase::new();
         for path in FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");

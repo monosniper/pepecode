@@ -93,6 +93,10 @@ impl World for Edge {
         store::read(path, wanted)
     }
 
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        pepe_lib::editor::tabs::create(path, text)
+    }
+
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         save::write(snapshot)
     }

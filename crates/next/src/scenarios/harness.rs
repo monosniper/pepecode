@@ -322,6 +322,13 @@ impl World for Fake {
         fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
     }
 
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        if self.state().no_writes {
+            return Err(io::Error::other("нет прав"));
+        }
+        pepe_lib::editor::tabs::create(path, text)
+    }
+
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         if self.state().no_writes {
@@ -772,9 +779,21 @@ impl Harness {
         }
         h.exec.start();
         h.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        h.exec.send(ConfigMsg::File {
+            file: Some(h.settings_file()),
+            home: None,
+        });
         h.settle();
 
         h
+    }
+
+    /// Файл настроек сценария: рядом с проектом, не в нём.
+    pub fn settings_file(&self) -> PathBuf {
+        self.world
+            .dir
+            .with_extension("config")
+            .join("settings.conf")
     }
 
     /// Окно ещё не открыто.

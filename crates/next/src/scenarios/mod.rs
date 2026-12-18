@@ -2,6 +2,7 @@
 
 mod acceptance;
 mod colors;
+mod config;
 mod cost;
 mod disk;
 mod drawing;

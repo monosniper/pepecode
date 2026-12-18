@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::Path, sync::Arc};
 
-use pepe_lib::{keymap::Bindings, lsp::registry::Custom};
+use pepe_lib::{config::settings::Settings, keymap::Bindings, lsp::registry::Custom};
 use pepe_ui::draw::Look;
 
 use crate::exec::{Key, One};
@@ -70,6 +70,37 @@ impl Key for Wraps {
     type Pub = One<super::Config>;
     type Id = ();
     type Value = bool;
+}
+
+/// Подсвечиваются ли папки с изменениями в git.
+pub struct ChangedFolders;
+
+impl Key for ChangedFolders {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = bool;
+}
+
+/// Действующие настройки целиком и путь их файла для показа (дом - `~`): экран настроек.
+#[derive(Clone, Debug)]
+pub struct TuningView {
+    pub settings: Arc<Settings>,
+    pub file: Arc<str>,
+}
+
+/// Сравнивается по месту: новые настройки - всегда новое значение.
+impl PartialEq for TuningView {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.settings, &other.settings) && self.file == other.file
+    }
+}
+
+pub struct Tuning;
+
+impl Key for Tuning {
+    type Pub = One<super::Config>;
+    type Id = ();
+    type Value = TuningView;
 }
 
 /// Команды программ из настроек.

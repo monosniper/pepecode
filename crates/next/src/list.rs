@@ -95,6 +95,8 @@ macro_rules! families {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
+            ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
+            Tuning: tuning = crate::config::view::Tuning;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;

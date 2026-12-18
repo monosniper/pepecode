@@ -66,8 +66,10 @@ fn main() -> ExitCode {
         log!("{problem}");
     }
     let journal = state.as_ref().map(|state| state.join("pepe.log"));
+    let home = pepe_lib::platform::home();
     let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
+        exec.send(ConfigMsg::File { file, home });
         if let Some(problem) = problems.into_iter().next() {
             exec.send(StatusMsg::Show(problem));
         }

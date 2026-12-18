@@ -355,11 +355,17 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
 
-        (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
+        (Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
         (Part::Search, At::Changed) => (text, search),
         (
-            Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
+            Part::Config
+            | Part::Panes
+            | Part::Texts
+            | Part::Need
+            | Part::Servers
+            | Part::Parse
+            | Part::Status,
             At::Changed,
         ) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
