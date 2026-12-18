@@ -718,6 +718,26 @@ fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
     });
 }
 
+/// Страницы, которые ушли с экрана раньше, чем их нарисовали, не рисуются.
+#[test]
+fn pages_gone_from_sight_are_not_drawn() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        h.pages();
+        h.key("End");
+        h.wait(30);
+        h.key("Home");
+        h.wait(30);
+        h.settle();
+        let drawn = h.pages();
+        assert!(drawn.iter().all(|(page, _)| *page < 20), "{drawn:?}");
+        let (pages, thumbs) = sheets(h, "a.pdf");
+        assert!(pages.iter().all(|(page, _)| *page < 10), "{pages:?}");
+        assert!(thumbs.iter().all(|page| *page < 20), "{thumbs:?}");
+    });
+}
+
 /// Колесо листает ту часть, над которой указатель: страницы или полосу миниатюр.
 #[test]
 fn wheel_scrolls_the_part_under_the_pointer() {
@@ -803,6 +823,21 @@ fn page_of_the_previous_width_is_asked_again() {
     });
 }
 
+/// Сменился размер кода: ширина страниц - по ширине знака кода, они просятся заново.
+#[test]
+fn code_size_asks_pages_again() {
+    both(PDFS, |h| {
+        books(h);
+        h.open("a.pdf", false);
+        let width = sheets(h, "a.pdf").0[0].1;
+        h.configure(|settings| settings.code_size = Some(26.0));
+        h.settle();
+        let (after, _) = sheets(h, "a.pdf");
+        assert!(after[0].1 < width, "{after:?}");
+        assert!(page_widths(h, "a.pdf").contains(&after[0].1));
+    });
+}
+
 /// Не PDF - надпись с причиной и отказ в строке статуса.
 #[test]
 fn broken_pdf_says_why() {
@@ -847,8 +882,8 @@ fn rename_keeps_the_page() {
         books(h);
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
+        // Страницы у третьей спрошены, ответы придут под прежним именем.
         h.press(third, Button::Left);
-        h.settle();
         let before = book(h, "a.pdf").unwrap();
         h.rename("a.pdf", "c.pdf");
         h.settle();
@@ -856,8 +891,11 @@ fn rename_keeps_the_page() {
         let after = book(h, "c.pdf").expect("вид переехал");
         assert_eq!((after.1, after.2), (before.1, before.2));
         let (drawn, thumbs) = sheets(h, "c.pdf");
-        assert!(drawn.iter().any(|(page, _)| *page == 2), "{drawn:?}");
-        assert!(!thumbs.is_empty(), "миниатюры спрошены заново");
+        assert!(drawn.iter().any(|(page, _)| *page == after.1), "{drawn:?}");
+        assert!(
+            thumbs.contains(&after.1),
+            "миниатюры спрошены заново: {thumbs:?}"
+        );
     });
 }
 
@@ -904,7 +942,7 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
         h.wait(1000);
         h.settle();
         assert!(book(h, "a.pdf").unwrap().2 > 0.0, "колесо листает");
-        assert_eq!(book(h, "a.pdf").unwrap().1 > first, true);
+        assert!(book(h, "a.pdf").unwrap().1 > first);
     });
 }
 

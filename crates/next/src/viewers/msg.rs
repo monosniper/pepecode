@@ -43,7 +43,7 @@ pub enum ViewersMsg {
     /// PDF разобран: документ и размеры страниц в пунктах.
     Opened {
         path: PathBuf,
-        answer: Answer<Result<(Document, Vec<(f32, f32)>), String>>,
+        answer: Answer<Opened>,
     },
     /// Страница или миниатюра PDF нарисована; `None` - не нарисовать.
     Paged {
@@ -58,6 +58,9 @@ pub enum ViewersMsg {
         reply: Reply<Needed>,
     },
 }
+
+/// Разобранный PDF и размеры его страниц в пунктах либо отказ словами.
+pub type Opened = Result<(Document, Vec<(f32, f32)>), String>;
 
 /// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
 /// миниатюр (`thumb`).

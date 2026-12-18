@@ -4,7 +4,7 @@
 
 use std::{
     collections::{BTreeSet, HashMap},
-    path::{Path, PathBuf},
+    path::Path,
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -18,7 +18,7 @@ use pepe_ui::{
     picture::Picture,
 };
 
-use super::msg::{Job, ViewersMsg};
+use super::msg::{Job, Opened, ViewersMsg};
 use crate::{
     exec::{
         Cx, Seen,
@@ -162,7 +162,7 @@ impl Book {
     }
 
     /// Страницы встают на начало страницы `page`, без доезда.
-    pub(super) fn to_page(&mut self, page: usize, frame: Frame, now: Instant) {
+    pub(super) fn go_to(&mut self, page: usize, frame: Frame, now: Instant) {
         let placed = self.placed(frame);
         let Some(&(top, _)) = placed.get(page) else {
             return;
@@ -250,11 +250,10 @@ impl Book {
             cx.cancel(job.slot(from));
         }
         self.thumbs.clear();
-        self.followed = None;
     }
 
     /// Шаг в `now` и просьбы нарисовать видимое: ненужное снимается, недостающее просится.
-    pub(super) fn settle(&mut self, path: &PathBuf, frame: Frame, cx: &mut Cx<super::Viewers>) {
+    pub(super) fn settle(&mut self, path: &Path, frame: Frame, cx: &mut Cx<super::Viewers>) {
         let wanted = self.step(frame, cx.now);
         let dropped: Vec<Job> = (self.asked.iter())
             .filter(|job| !wanted.contains(job))
@@ -275,7 +274,7 @@ impl Book {
             let draw =
                 move |world: &dyn crate::world::World| world.page(&document, job.page, job.width);
             let query = Query::new(Lane::Pages, draw).at(job.slot(path));
-            let path = path.clone();
+            let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::Paged {
                 path: path.clone(),
                 job,
@@ -353,10 +352,7 @@ impl Book {
 }
 
 /// Итог разбора: упавшая работа - "не прочитан".
-pub(super) fn opened(
-    path: &Path,
-    answer: Answer<Result<(Document, Vec<(f32, f32)>), String>>,
-) -> Result<Book, String> {
+pub(super) fn opened(path: &Path, answer: Answer<Opened>) -> Result<Book, String> {
     let (document, pages) = super::picked(path, answer)?;
 
     Ok(Book::new(document, pages))

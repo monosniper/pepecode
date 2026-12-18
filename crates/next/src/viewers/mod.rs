@@ -440,12 +440,7 @@ impl Viewers {
     }
 
     /// PDF разобран: встаёт с начала; отказ - надпись и строка статуса.
-    fn opened(
-        &mut self,
-        path: &PathBuf,
-        answer: Answer<Result<(pepe_lib::viewers::pdf::Document, Vec<(f32, f32)>), String>>,
-        cx: &mut Cx<Self>,
-    ) {
+    fn opened(&mut self, path: &PathBuf, answer: Answer<msg::Opened>, cx: &mut Cx<Self>) {
         let Some(sheet) = self.sheets.get_mut(path, cx) else {
             return;
         };
@@ -745,7 +740,7 @@ impl Viewers {
                 };
                 let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
                 if let Some(book) = self.book_mut(path, cx) {
-                    book.to_page(page, frame, now);
+                    book.go_to(page, frame, now);
                     self.settle(path, cx);
                 }
             }
@@ -796,7 +791,7 @@ impl Viewers {
     }
 }
 
-pub(crate) type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
+type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Строк списка архива в месте его вида.
 fn archive_page(path: &Path, seen: &Seen) -> usize {
@@ -807,13 +802,7 @@ fn archive_page(path: &Path, seen: &Seen) -> usize {
 
 impl Component for Viewers {
     const PART: Part = Part::Viewers;
-    const WATCHES: &'static [Family] = &[
-        Family::Text,
-        Family::Place,
-        Family::Islands,
-        Family::Window,
-        Family::Style,
-    ];
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Place, Family::Style];
     type Msg = ViewersMsg;
     type Event = crate::exec::Never;
 
@@ -838,7 +827,8 @@ impl Component for Viewers {
         }
     }
 
-    /// Текст сменился - вид за ним; место вида или вид окна сменились - видимое у PDF.
+    /// Текст сменился - вид за ним; место вида или размеры вида (масштаб, размер кода)
+    /// сменились - видимое у PDF.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Text(path) => self.follow(path, cx),
@@ -850,7 +840,7 @@ impl Component for Viewers {
                     },
                 ..
             }) => self.settle(path, cx),
-            KeyRef::Islands(()) | KeyRef::Window(()) | KeyRef::Style(()) => {
+            KeyRef::Style(()) => {
                 for path in self.books() {
                     self.settle(&path, cx);
                 }
