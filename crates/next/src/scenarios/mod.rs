@@ -4,6 +4,7 @@ mod acceptance;
 mod colors;
 mod cost;
 mod disk;
+mod disk_review;
 mod drawing;
 mod files;
 mod focus;
