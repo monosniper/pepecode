@@ -1,7 +1,8 @@
 # 18.01 авторы прежней ревизии: ответ о тексте до правок не сдвинут
 @ vcs/mod.rs
+-        let mut kept = Arc::default();
 -        git::shift(&mut kept, &mut lines.blame, &moves, count);
-+        let _ = (&mut kept, &moves, count);
++        let _ = (&moves, count);
 
 # 18.02 авторы не едут за правками текста
 @ vcs/mod.rs
@@ -14,6 +15,7 @@
 +        if shown.is_none() {
 
 # 18.04 вопрос о git - на каждую весть о ветках
+= отказ на вопрос о программе `Need` помнит сам: окошко второй раз не встаёт, лишняя только проверка
 @ vcs/mod.rs
 -        if std::mem::replace(&mut self.need_asked, true) {
 +        if false {
