@@ -356,6 +356,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         let said = Phrase::Opening(&"https://example.org").to_string();
         assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(said));
         let to = at(h, "a.md", " и словом.", 0.5);
+        h.pass(std::time::Duration::from_secs(1));
         h.exec.press(link, Button::Left);
         h.exec.pointer(to);
         h.exec.release(to, Button::Left);

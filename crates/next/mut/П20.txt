@@ -7,7 +7,7 @@
 +        if gone && false {
 # 20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
 @ preview/mod.rs
-             shot.ready = Some(keep_last(shot.ready.as_ref(), ready));
+             shot.revision = Some(revision);
          }
 -        self.ask(cx);
 -    }
@@ -22,8 +22,8 @@
 +        let owned = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
 # 20.04 предпросмотр и под окошком поиска по проекту
 @ preview/mod.rs
--        if !has || !self.on || grepping {
-+        if !has || !self.on {
+-        if !has || !self.on || grepping || seen.see::<Text>(&path).is_none() {
++        if !has || !self.on || seen.see::<Text>(&path).is_none() {
 # 20.05 предпросмотр у текста левой панели, а не активной
 @ preview/mod.rs
 -        let path = seen.see::<Shown>(&())?.active()?.clone();
