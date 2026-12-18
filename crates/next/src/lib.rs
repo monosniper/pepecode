@@ -4,6 +4,7 @@
 #[macro_use]
 extern crate pepe_lib;
 
+pub mod completion;
 pub mod config;
 pub mod disk;
 pub mod exec;

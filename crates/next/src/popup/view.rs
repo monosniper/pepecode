@@ -1,15 +1,22 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_ui::{
-    draw::Look,
+    draw::{self, Area as Field, Look, pen::PopupPlace},
     paint::{Check, Dialog as Drawn, Focus, PopRow, PopupKind, PopupView, Role, Sign as Mark},
 };
 
 use super::{
     menu::USAGES,
-    msg::{Item, Sign},
+    msg::{Anchor, Item, Sign},
 };
-use crate::exec::{Key, One, view::AreaId};
+use crate::{
+    exec::{
+        Key, One, Reader, Seen,
+        view::{AreaId, Pinned, PlaceView, Rect, Slide, Window},
+    },
+    panes::view::text_area,
+    texts::view::{Beneath, beneath},
+};
 
 /// Окошко вопроса.
 #[derive(Clone, Debug, PartialEq)]
@@ -90,6 +97,24 @@ pub struct PlacesView {
     pub name: String,
     pub counter: String,
     pub hidden: Option<u8>,
+}
+
+/// Список, который кладёт и рисует `PopupPlace`: меню и дополнение.
+pub(crate) trait Lists {
+    /// Список у точки `at` с нарисованным верхом `scrolled`.
+    fn with<R>(&self, at: ((f64, f64), f64), look: &Look, using: impl FnOnce(&PopupView) -> R)
+    -> R;
+}
+
+impl Lists for MenuView {
+    fn with<R>(
+        &self,
+        at: ((f64, f64), f64),
+        look: &Look,
+        using: impl FnOnce(&PopupView) -> R,
+    ) -> R {
+        MenuView::with(self, at, look, using)
+    }
 }
 
 impl MenuView {
@@ -191,4 +216,88 @@ impl Key for Listed {
     type Pub = One<super::Popup>;
     type Id = ();
     type Value = MenuView;
+}
+
+/// Окно целиком.
+pub(super) fn window(seen: &Seen) -> Field {
+    let window = seen.see::<Window>(&());
+
+    let window = window.map_or(Rect::default(), |it| {
+        Rect::new(0.0, 0.0, it.width, it.height)
+    });
+
+    window.area()
+}
+
+pub(super) fn spot(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
+    let (left, top) = (f64::from(rect.left), f64::from(rect.top));
+
+    Rect::new(x + left, y + top, f64::from(rect.width), rect.height as f64)
+}
+
+/// Область, в которой стоит меню: у места текста - его, иначе всё окно.
+fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
+    match anchor {
+        Anchor::Point(_) => Some(window(seen)),
+        Anchor::Text(path, _) => {
+            let (_, place) = seen.place(&text_area(path.clone()))?;
+
+            Some(place.rect.area())
+        }
+    }
+}
+
+/// Место списка `view` у якоря `anchor`: под своим местом текста и едет с ним; место за краем -
+/// у края текста.
+pub(crate) fn place_list(anchor: &Anchor, view: &impl Lists, seen: &mut Reader) -> PlaceView {
+    let (at, slide) = match anchor {
+        Anchor::Point(at) => {
+            seen.see::<Window>(&());
+            (*at, Slide::default())
+        }
+        Anchor::Text(path, at) => match beneath(path, *at, seen) {
+            Some(Beneath::Seen(at, slide)) => (at, slide),
+            Some(Beneath::Beyond(at)) => (at, Slide::default()),
+            None => return PlaceView::default(),
+        },
+    };
+    let Some(room) = room(anchor, &seen.seen()) else {
+        return PlaceView::default();
+    };
+    let by = (seen.look(), seen.fonts());
+    let corner = (room.left as f64, room.top as f64);
+    let at = (at.x - corner.0, at.y - corner.1);
+    let place = view.with((at, 0.0), by.0, |it| PopupPlace::new(by, it, room));
+
+    let mut rect = spot(place.rect, corner);
+    rect.y += at.1.fract();
+    let last = (corner.0 + room.width as f64 - rect.width).max(corner.0);
+
+    PlaceView {
+        slide,
+        pinned: Some(Pinned {
+            left: corner.0 + at.0,
+            within: (corner.0, last),
+        }),
+        ..rect.into()
+    }
+}
+
+/// Список `view` у якоря `anchor` с нарисованным верхом `scrolled` и его место `rect` в окне.
+pub(crate) fn lay_list<R>(
+    (anchor, view): (&Anchor, &impl Lists),
+    (rect, scrolled): (Rect, f64),
+    (look, seen): (&Look, &Seen),
+    using: impl FnOnce(&pepe_ui::paint::PopupView, PopupPlace, Field) -> R,
+) -> Option<R> {
+    let room = room(anchor, seen)?;
+    let at = (rect.x - room.left as f64, rect.y - room.top as f64);
+
+    Some(view.with((at, scrolled), look, |list| {
+        let mut place = PopupPlace::new((look, seen.fonts()), list, room);
+        place.rect.left = at.0 as f32;
+        place.rect.top = (at.1 - 0.5).ceil() as i32;
+
+        using(list, place, room)
+    }))
 }

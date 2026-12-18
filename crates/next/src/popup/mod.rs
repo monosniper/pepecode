@@ -10,7 +10,7 @@ use std::{collections::VecDeque, path::Path, time::Instant};
 
 use pepe_ui::{
     draw::{
-        self, Area as Field, Display, Look,
+        Area as Field, Display, Look,
         pen::{Pen, PopupPlace},
     },
     keys::{Act as K, Mods},
@@ -24,18 +24,17 @@ use crate::{
         Service, Tracked, View, feeds,
         input::{Act, Button, Context, Cursor, Grab, Input, Source, Tip, TipText, Under, offers},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Hot, Keys, Pinned, Place, PlaceId,
-            PlaceView, Point, Project, Rect, Slide, Standing, StandingId, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Hot, Keys, Place, PlaceId, PlaceView,
+            Point, Project, Rect, Standing, StandingId, Window,
         },
     },
-    panes::view::{Shown, text_area},
-    texts::view::{Beneath, beneath},
+    panes::view::Shown,
     widget::measured,
 };
 use menu::{Kind, Menu, USAGES};
 use modal::Dialogue;
-use msg::{Anchor, Ask, Picked, PopupMsg, Question};
-use view::{Dialog, DialogView, Listed, MenuView};
+use msg::{Ask, Picked, PopupMsg, Question};
+use view::{Dialog, DialogView, Listed, MenuView, lay_list, place_list, spot, window};
 
 /// Открытое или ждущее окошко вопроса.
 struct Modal {
@@ -108,23 +107,6 @@ fn overlay(context: Context, acts: &'static [K], (dismiss, passes): (bool, bool)
         acts,
         ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
     }
-}
-
-/// Окно целиком.
-fn window(seen: &Seen) -> Field {
-    let window = seen.see::<Window>(&());
-
-    let window = window.map_or(Rect::default(), |it| {
-        Rect::new(0.0, 0.0, it.width, it.height)
-    });
-
-    window.area()
-}
-
-fn spot(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
-    let (left, top) = (f64::from(rect.left), f64::from(rect.top));
-
-    Rect::new(x + left, y + top, f64::from(rect.width), rect.height as f64)
 }
 
 /// Место окошка `view` в окне.
@@ -200,53 +182,11 @@ impl View<Area> for Menu {
     }
 }
 
-/// Область, в которой стоит меню: у места текста - его, иначе всё окно.
-fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
-    match anchor {
-        Anchor::Point(_) => Some(window(seen)),
-        Anchor::Text(path, _) => {
-            let (_, place) = seen.place(&text_area(path.clone()))?;
-
-            Some(place.rect.area())
-        }
-    }
-}
-
 impl View<Place> for Menu {
-    /// Под своим местом текста и едет с ним; место за краем - у края текста.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let (at, slide) = match &self.anchor {
-            Anchor::Point(at) => {
-                seen.see::<Window>(&());
-                (*at, Slide::default())
-            }
-            Anchor::Text(path, at) => match beneath(path, *at, seen) {
-                Some(Beneath::Seen(at, slide)) => (at, slide),
-                Some(Beneath::Beyond(at)) => (at, Slide::default()),
-                None => return PlaceView::default(),
-            },
-        };
-        let Some(room) = room(&self.anchor, &seen.seen()) else {
-            return PlaceView::default();
-        };
         let view = View::<Listed>::view(self, &(), seen);
-        let by = (seen.look(), seen.fonts());
-        let corner = (room.left as f64, room.top as f64);
-        let at = (at.x - corner.0, at.y - corner.1);
-        let place = view.with((at, 0.0), by.0, |it| PopupPlace::new(by, it, room));
 
-        let mut rect = spot(place.rect, corner);
-        rect.y += at.1.fract();
-        let last = (corner.0 + room.width as f64 - rect.width).max(corner.0);
-
-        PlaceView {
-            slide,
-            pinned: Some(Pinned {
-                left: corner.0 + at.0,
-                within: (corner.0, last),
-            }),
-            ..rect.into()
-        }
+        place_list(&self.anchor, &view, seen)
     }
 }
 
@@ -509,16 +449,13 @@ impl Popup {
         using: impl FnOnce(&pepe_ui::paint::PopupView, PopupPlace, Field) -> R,
     ) -> Option<R> {
         let (menu, view) = (self.menu.get(&())?, seen.see::<Listed>(&())?);
-        let room = room(&menu.anchor, seen)?;
-        let at = (rect.x - room.left as f64, rect.y - room.top as f64);
 
-        Some(view.with((at, menu.drawn(now)), look, |list| {
-            let mut place = PopupPlace::new((look, seen.fonts()), list, room);
-            place.rect.left = at.0 as f32;
-            place.rect.top = (at.1 - 0.5).ceil() as i32;
-
-            using(list, place, room)
-        }))
+        lay_list(
+            (&menu.anchor, view),
+            (rect, menu.drawn(now)),
+            (look, seen),
+            using,
+        )
     }
 }
 

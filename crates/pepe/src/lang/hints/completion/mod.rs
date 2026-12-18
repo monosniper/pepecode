@@ -4,13 +4,13 @@
 
 use std::path::PathBuf;
 
-use lsp_types::CompletionItemKind as K;
-use pepe_core::{Change, Command, Cursor, Snapshot, is_word};
+use pepe_core::{Change, Command, Cursor, Snapshot};
 
 use pepe_lib::lang::hints::completion::{
     Completing, Item,
     insert::{Insertion, insertion},
     server, shifted,
+    typed::{kind_of, narrow, summary, trigger, typing},
     words::{self, PHRASE, PhraseCache},
 };
 
@@ -24,7 +24,7 @@ use crate::editor::texts::msg::{Caret, CaretCause, Doc, ScrollAfter, TextsMsg};
 use crate::lang::hints::{Asked, Hints};
 use crate::lang::syntax::Language;
 use crate::lsp::msg::{Cancelled, Kind, ServersAnswer, ServersMsg, Why};
-use crate::text::{CountNoun, Phrase, Text, t};
+use crate::text::{Text, t};
 
 /// Ждущий вопрос о вариантах, свой список у `Popup`, вставка до своей правки, кэш фраз и слов.
 #[derive(Debug, Default)]
@@ -257,61 +257,6 @@ impl Completion {
     }
 }
 
-/// Буква вида варианта, вид подсветки её цвета и что он для сводки.
-fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, CountNoun) {
-    use crate::lang::syntax::Class;
-    match item.kind {
-        _ if item.phrase => ('s', Some(Class::String), CountNoun::Phrases),
-        Some(K::METHOD | K::FUNCTION | K::CONSTRUCTOR) => {
-            ('m', Some(Class::Function), CountNoun::Methods)
-        }
-        Some(K::FIELD | K::PROPERTY) => ('p', Some(Class::Property), CountNoun::Properties),
-        Some(K::CLASS | K::INTERFACE | K::ENUM | K::STRUCT) => {
-            ('t', Some(Class::Type), CountNoun::Classes)
-        }
-        Some(K::ENUM_MEMBER | K::CONSTANT) => ('c', Some(Class::Constant), CountNoun::Constants),
-        Some(K::KEYWORD) => ('k', Some(Class::Keyword), CountNoun::Keywords),
-        Some(K::VARIABLE) => ('v', None, CountNoun::Variables),
-        _ => ('w', None, CountNoun::Words),
-    }
-}
-
-/// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
-fn summary(items: &[Item]) -> String {
-    let mut counts: Vec<(CountNoun, usize)> = Vec::new();
-    for counted in items.iter().map(|item| kind_of(item).2) {
-        match counts.iter_mut().find(|(known, _)| *known == counted) {
-            Some((_, count)) => *count += 1,
-            None => counts.push((counted, 1)),
-        }
-    }
-    let parts: Vec<String> = (counts.into_iter())
-        .map(|(counted, count)| Phrase::Count(counted, count).to_string())
-        .collect();
-
-    parts.join(" · ")
-}
-
-/// Строка до курсора `cursor` текста `text`, колонка начала набираемого слова и набранное
-/// начало слова.
-fn typing(text: &Snapshot, cursor: Cursor) -> (String, usize, String) {
-    let before: String = text.line(cursor.line).chars().take(cursor.column).collect();
-    let start = cursor.column - word_before(&before);
-    let prefix = before.chars().skip(start).collect();
-
-    (before, start, prefix)
-}
-
-/// Оставляет варианты, подходящие к набранному `prefix`, кроме уже набранного целиком
-/// и фраз: фразы ищутся заново.
-fn narrow(items: &mut Vec<Item>, prefix: &str) {
-    items.retain(|item| {
-        !item.phrase
-            && matches(&item.filter, prefix)
-            && item.filter.trim_start_matches('$') != prefix
-    });
-}
-
 fn place(cursor: Cursor, select: bool) -> Command {
     Command::Place { cursor, select }
 }
@@ -332,37 +277,6 @@ fn rows(items: &[Item], theme: &crate::theme::Theme) -> Vec<crate::chrome::popup
             }
         })
         .collect()
-}
-
-/// Длина в символах слова, которое стоит перед курсором (текст строки до него - `before`).
-fn word_before(before: &str) -> usize {
-    before
-        .chars()
-        .rev()
-        .take_while(|&sign| is_word(sign))
-        .count()
-}
-
-/// Открывает ли набранный текст `typed` обращение к члену: `->`, `::`, а при `dot` и точка
-/// после имени или скобки.
-fn trigger(before: &str, typed: &str, dot: bool) -> bool {
-    let name = |sign: char| sign.is_alphabetic() || sign == '_' || sign == ')';
-    let member = before.ends_with("->") || before.ends_with("::");
-    let dotted = dot
-        && before
-            .strip_suffix('.')
-            .is_some_and(|head| head.ends_with(name));
-
-    !typed.contains(|sign: char| sign.is_alphanumeric()) && (member || dotted)
-}
-
-/// Подходит ли вариант к набранному (общий нечёткий поиск), если совпадение начинается
-/// с первой буквы варианта.
-fn matches(filter: &str, prefix: &str) -> bool {
-    let filter = filter.trim_start_matches('$');
-
-    pepe_lib::search::fuzzy::find(prefix, filter)
-        .is_some_and(|found| found.marks.first().is_none_or(|&(from, _)| from == 0))
 }
 
 #[cfg(test)]
@@ -502,62 +416,6 @@ mod tests {
                 assert!(acted);
             });
         }
-    }
-
-    #[test]
-    fn typed_letters_match_in_order_from_the_first() {
-        assert!(matches("public", "pub"));
-        assert!(matches("CollectionsService", "colser"));
-        assert!(!matches("ReturnTag", "tag"));
-        assert!(matches("anything", ""));
-    }
-
-    #[test]
-    fn open_list_narrows_by_the_typed_word() {
-        let mut found = words_of(&["getAccount", "getAccountId", "setName", "get"]);
-        narrow(&mut found, "getAcc");
-        let labels: Vec<&str> = found.iter().map(|item| item.label.as_str()).collect();
-        assert_eq!(labels, ["getAccount", "getAccountId"]);
-        narrow(&mut found, "getAccount");
-        assert_eq!(found.len(), 1);
-        assert_eq!(found[0].label, "getAccountId");
-    }
-
-    fn words_of(labels: &[&str]) -> Vec<Item> {
-        (labels.iter())
-            .map(|label| Item {
-                label: label.to_string(),
-                hint: String::new(),
-                filter: label.to_string(),
-                text: label.to_string(),
-                caret: None,
-                from: None,
-                keyword: false,
-                phrase: false,
-                kind: None,
-                edits: Vec::new(),
-            })
-            .collect()
-    }
-
-    #[test]
-    fn narrowing_drops_phrases_by_kind_not_by_hint() {
-        let mut items = words_of(&["foreach", "format"]);
-        items[0].phrase = true;
-        items[1].hint = PHRASE.into();
-        narrow(&mut items, "fo");
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].label, "format");
-    }
-
-    #[test]
-    fn member_access_opens_the_list() {
-        assert!(trigger("$this->", ">", false));
-        assert!(trigger("Foo::", ":", false));
-        assert!(trigger("user.", ".", true));
-        assert!(!trigger("user.", ".", false));
-        assert!(!trigger("1.", ".", true));
-        assert!(!trigger("$a -", "-", false));
     }
 
     #[test]
