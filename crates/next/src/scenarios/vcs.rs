@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_ui::{
-    draw::USUAL,
+    draw::{Item, USUAL},
     text::{Text as Words, t},
 };
 
@@ -428,9 +428,22 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             area: AreaId::Blame(h.path("a.txt")),
         };
         assert_eq!(words(h, &column).len(), 4, "автор и дата у каждой строки");
+        let parts = h.exec.drawn(&column).flat_map(|it| it.items());
+        let rights: Vec<usize> = parts
+            .filter_map(|it| match it {
+                Item::Part(area) => Some(area.left + area.width),
+                _ => None,
+            })
+            .collect();
+        let text_left = left(h).unwrap() as usize;
+        assert!(
+            !rights.is_empty() && rights.iter().all(|&right| right <= text_left),
+            "над текстом колонка не рисуется: {rights:?} {text_left}"
+        );
         let edge = place_of(&h.exec, &column).unwrap();
+        // Место протяжки - и над текстом, на 3 точки правее края колонки.
         let grip = Point {
-            x: edge.x + edge.width - 1.0,
+            x: left(h).unwrap() + 2.0,
             y: edge.y + 10.0,
         };
         h.exec.press(grip, Button::Left);
@@ -440,10 +453,20 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         };
         h.exec.pointer(to);
         h.exec.release(to, Button::Left);
-        assert_eq!(left(h).unwrap() - before, 209.0, "колонку дотянули");
-        let edge = place_of(&h.exec, &column).unwrap();
+        assert_eq!(left(h).unwrap() - before, 212.0, "колонку дотянули");
+        let outside = Point {
+            x: left(h).unwrap() + 4.0,
+            ..grip
+        };
+        h.exec.press(outside, Button::Left);
+        h.exec.pointer(Point {
+            x: outside.x + 50.0,
+            ..outside
+        });
+        h.exec.release(outside, Button::Left);
+        assert_eq!(left(h).unwrap() - before, 212.0, "дальше 3 точек - текст");
         let grip = Point {
-            x: edge.x + edge.width - 1.0,
+            x: left(h).unwrap() - 3.0,
             ..grip
         };
         h.exec.press(grip, Button::Left);
@@ -484,6 +507,44 @@ fn the_review_window_lists_its_changed_files_in_the_panel() {
         h.click_label(&listed, "M  b.txt");
         h.work();
         assert_eq!(shown(h), Some(h.path("b.txt")), "нажатие открывает");
+    });
+}
+
+#[test]
+fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
+    both_reviewing(&[("b.txt", "в\n")], |h| {
+        let panel = |h: &Harness| words(h, &crate::files::view::PANEL);
+        // Счёт - цифрами приглушённым цветом: `words` их не видит.
+        let drawn = h.exec.drawn(&crate::files::view::PANEL).next().unwrap();
+        let shown: Vec<String> = drawn.texts().iter().map(|it| it.text.to_owned()).collect();
+        let at = shown.iter().position(|it| it == t(Words::Changes));
+        let count = at.and_then(|at| shown.get(at + 1));
+        assert_eq!(count.map(String::as_str), Some("1"), "{shown:?}");
+        let listed = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Listing,
+        };
+        assert!(words(h, &listed).is_empty(), "список - по просьбе");
+        h.click_label(&crate::files::view::PANEL, t(Words::Changes));
+        h.work();
+        assert_eq!(words(h, &listed), ["M  b.txt"], "сегмент открывает список");
+        h.click_label(&crate::files::view::PANEL, t(Words::Files));
+        assert!(
+            words(h, &listed).is_empty(),
+            "сегмент \"Файлы\" - снова дерево"
+        );
+        assert!(
+            panel(h).contains(&t(Words::Changes).to_owned()),
+            "сегмент остался"
+        );
+    });
+}
+
+#[test]
+fn a_project_window_has_no_changes_segment() {
+    both_repo(FILES, |h| {
+        let shown = words(h, &crate::files::view::PANEL);
+        assert!(!shown.contains(&t(Words::Changes).to_owned()), "{shown:?}");
     });
 }
 

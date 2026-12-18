@@ -558,7 +558,13 @@ impl Files {
             }
             HeadSpot::Hide => cx.to(LayoutMsg::FlipPanel),
             HeadSpot::Segment(0) => self.close_list(cx),
-            HeadSpot::Segment(_) => {}
+            HeadSpot::Segment(_) => {
+                let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+                let act = panel::segment(lists, &cx.seen()).map(|it| it.act);
+                if let Some(act) = act {
+                    cx.act(Act::Key(act), Source::Head(spot), PANEL);
+                }
+            }
         }
     }
 

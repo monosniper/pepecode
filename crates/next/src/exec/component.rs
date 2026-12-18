@@ -11,7 +11,8 @@ use super::{
     tracked::Publishes,
     view::{AreaId, AreaRef, Point, Rect, StandingId},
     work::{
-        Answer, Asked, Lane, Opening, Query, RequestId, Slot, Start, Stream, Sub, Touch, WorkOp,
+        Answer, Asked, Lane, Opening, Query, RequestId, Slot, Start, StepTo, Stream, Sub, Touch,
+        WorkOp,
     },
 };
 use crate::world::{Clip, Pasted, World};
@@ -344,6 +345,21 @@ impl<'a, C: Component> Cx<'a, C> {
         let reply = Arc::new(move |answer| reply(answer).into());
         let (id, owner) = (RequestId(self.out.number()), C::PART);
         let start = Start::new(query, reply);
+        self.out.works.push(WorkOp::Start { id, owner, start });
+    }
+
+    /// Запрос работы с ходом (`Query::stepped`): номера шагов - сообщениями `step` до ответа.
+    pub fn query_stepped<V: Send + 'static>(
+        &mut self,
+        query: Query<V>,
+        step: impl Fn(usize) -> C::Msg + Send + Sync + 'static,
+        reply: impl Fn(Answer<V>) -> C::Msg + Send + Sync + 'static,
+    ) {
+        fuse::tick();
+        let reply = Arc::new(move |answer| reply(answer).into());
+        let step: StepTo = Arc::new(move |number| step(number).into());
+        let (id, owner) = (RequestId(self.out.number()), C::PART);
+        let start = Start::stepped(query, Some(step), reply);
         self.out.works.push(WorkOp::Start { id, owner, start });
     }
 

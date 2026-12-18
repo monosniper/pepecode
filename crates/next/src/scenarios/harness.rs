@@ -1178,6 +1178,12 @@ impl Harness {
         if let Some(words) = self.branches() {
             return [("строка", words), ("список", String::new())];
         }
+        if let Some(asking) = crate::status::view::asking(&self.exec.seen()) {
+            let (label, text) = (&asking.label, &asking.text);
+            let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
+
+            return [("строка", words), ("список", was.into())];
+        }
         let Some(line) = self.prompt() else {
             // Поле имени в дереве у main - такая же строка.
             let naming = self.see::<Naming>(&()).map(|naming| {

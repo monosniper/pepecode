@@ -132,6 +132,7 @@ type Renewal<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
 type Wait<V> = Box<dyn FnOnce() -> V + Send>;
 type Ahead<V> = Box<dyn FnOnce(&dyn World) -> Wait<V>>;
 type Asking<V> = Box<dyn FnOnce(&dyn World, Later<V>) + Send>;
+type Stepping<V> = Box<dyn FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send>;
 
 enum Job<V> {
     /// Ответ - итог работы.
@@ -142,6 +143,8 @@ enum Job<V> {
     Ahead(Ahead<V>),
     /// Работа - отправка, ответ придёт позже.
     Sent(Asking<V>),
+    /// Ответ - итог работы, номера шагов по ходу приходят хозяину раньше него.
+    Stepped(Stepping<V>),
 }
 
 /// Сохранённый ответ - спросившему и работе - и запоминание свежего.
@@ -187,6 +190,15 @@ impl<V> Query<V> {
             alive,
             ..Self::with(lane, job)
         }
+    }
+
+    /// Работа с ходом: номер каждого начатого шага она отдаёт в `step`, номера приходят хозяину
+    /// сообщениями до ответа (`Cx::query_stepped`); у снятой работы - не приходят.
+    pub fn stepped(
+        lane: Lane,
+        run: impl FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send + 'static,
+    ) -> Self {
+        Self::with(lane, Job::Stepped(Box::new(run)))
     }
 
     /// Вопрос процессу подписки `sub`.
@@ -444,6 +456,8 @@ impl Cached for GitSaid {
 }
 
 type ReplyTo<V> = Arc<dyn Fn(Answer<V>) -> Msg + Send + Sync>;
+/// Шаг работы с ходом - сообщение хозяину.
+pub(super) type StepTo = Arc<dyn Fn(usize) -> Msg + Send + Sync>;
 /// Итог работы на потоке исполнителя: сообщение хозяину.
 type Finish = Box<dyn FnOnce(&mut Caches) -> Option<Msg> + Send>;
 
@@ -472,6 +486,15 @@ pub struct Start {
 
 impl Start {
     pub(super) fn new<V: Send + 'static>(query: Query<V>, reply: ReplyTo<V>) -> Self {
+        Self::stepped(query, None, reply)
+    }
+
+    /// Запрос, шаги которого приходят хозяину сообщениями `step`.
+    pub(super) fn stepped<V: Send + 'static>(
+        query: Query<V>,
+        step: Option<StepTo>,
+        reply: ReplyTo<V>,
+    ) -> Self {
         let Query {
             lane,
             alive,
@@ -507,6 +530,16 @@ impl Start {
 
                     Box::new(move |_| Done::Answer(finish(wait())))
                 }
+                Job::Stepped(job) => Box::new(move |world| {
+                    let step = |number| {
+                        if let Some(step) = &step {
+                            // Исполнителя нет: слушать некому.
+                            let _ = sender.send(Arrival::Step(id, step(number)));
+                        }
+                    };
+
+                    Done::Answer(finish(job(world, &step)))
+                }),
                 Job::Sent(send) => Box::new(move |world| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
@@ -580,6 +613,8 @@ pub(super) enum Arrival {
     Item(SubId, Msg),
     /// Ответ на отправленный вопрос.
     Reply(RequestId, Finish),
+    /// Шаг работы с ходом: сообщение хозяину, пока работа не снята и не кончена.
+    Step(RequestId, Msg),
 }
 
 /// Подписка: живёт, пока живо значение.
@@ -1046,6 +1081,7 @@ impl Works {
     pub(super) fn arrived(&mut self, arrival: Arrival) -> Option<Msg> {
         match arrival {
             Arrival::Item(id, msg) => self.subs.contains_key(&id).then_some(msg),
+            Arrival::Step(id, msg) => self.table.contains_key(&id).then_some(msg),
             Arrival::Reply(id, finish) => {
                 self.table.remove(&id)?;
 

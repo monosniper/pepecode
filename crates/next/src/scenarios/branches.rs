@@ -14,15 +14,27 @@ use super::{
 use crate::{
     exec::{
         Part,
+        input::Button,
         view::{AreaId, AreaRef},
     },
     layout::view::FRAME,
+    status::view::{Asking, STATUS},
     texts::view::Decor,
 };
+
+use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
 
 const LINE: AreaRef = AreaRef {
     part: Part::Vcs,
     area: AreaId::Prompt,
+};
+const LINK: AreaRef = AreaRef {
+    part: Part::Vcs,
+    area: AreaId::Status,
+};
+const STEPS: AreaRef = AreaRef {
+    part: Part::Vcs,
+    area: AreaId::Tip,
 };
 const FILES: &[(&str, &str)] = &[("a.txt", "один\n")];
 
@@ -190,12 +202,158 @@ fn branches_of_origin_come_from_the_server() {
 }
 
 #[test]
-#[ignore = "В-p18-2"]
 fn a_review_link_is_asked_in_the_status_line() {
     both_repo(FILES, |h| {
+        h.open("a.txt", false);
         h.key("Ctrl+Shift+M");
         h.type_in("не ссылка");
+        let label = format!("{}: ", t(Words::AskReview));
+        let status = words(h, &STATUS);
+        assert!(status.contains(&label), "подпись: {status:?}");
+        assert!(status.contains(&"не ссылка".to_owned()), "поле: {status:?}");
+        assert!(
+            !status.contains(&"a.txt".to_owned()),
+            "пути нет: {status:?}"
+        );
         h.key("Enter");
+        assert!(words(h, &LINK).is_empty() && !asking(h), "Enter закрывает");
         assert_eq!(h.notice().map(|it| it.0), Some(t(Words::NotReviewLink)));
+        h.key("Ctrl+Shift+M");
+        assert!(asking(h));
+        h.key("Ctrl+Shift+M");
+        assert!(!asking(h), "повторное сочетание закрывает");
+        h.key("Ctrl+Shift+M");
+        h.key("Esc");
+        assert!(!asking(h), "Esc закрывает");
+        h.key("Ctrl+Shift+M");
+        h.key("Ctrl+Shift+G");
+        h.work();
+        assert!(!asking(h) && open(h), "окошко веток вместо строки");
+        h.key("Esc");
+        h.key("Ctrl+Shift+M");
+        h.type_in("https://github.com/o/r/pull/7");
+        h.key("Ctrl+A");
+        h.key("Ctrl+X");
+        h.work();
+        assert_eq!(
+            h.see::<Asking>(&Part::Vcs).map(|it| it.text.as_str()),
+            Some("")
+        );
+        h.key("Ctrl+V");
+        h.work();
+        h.key("Enter");
+        h.work();
+        let prepared = calls(h);
+        assert!(
+            prepared
+                .iter()
+                .any(|it| it.starts_with("prepare Review(") && it.contains("number: 7")),
+            "{prepared:?}"
+        );
+    });
+}
+
+#[test]
+fn a_press_in_the_text_keeps_the_link_line() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+Shift+M");
+        let at = h.at(&h.text_area("a.txt"), 0, 1);
+        h.press(at, Button::Left);
+        assert!(asking(h), "строка на месте строки статуса остаётся");
+    });
+}
+
+#[test]
+fn without_a_project_there_is_no_link_line() {
+    let mut h = Harness::new(&[], false);
+    h.exec.project(PathBuf::new());
+    h.settle();
+    h.key("Ctrl+Shift+M");
+    assert!(!asking(&h));
+}
+
+/// Строка ссылки в строке статуса открыта.
+fn asking(h: &Harness) -> bool {
+    h.see::<Asking>(&Part::Vcs).is_some()
+}
+
+/// Строка шага `index` окошка шагов.
+fn step(shown: &[String], index: usize) -> String {
+    let name = STEP_NAMES[index];
+    let row = shown
+        .iter()
+        .find(|it| it.ends_with(name) || it.ends_with(&format!("{name}…")));
+
+    row.cloned().unwrap_or_default()
+}
+
+#[test]
+fn steps_of_a_review_are_shown_while_it_is_prepared() {
+    both_repo(FILES, |h| {
+        let dir = PathBuf::from("/просмотр");
+        h.git(|git| git.prepared = Some(Ok((dir.clone(), Some("abc".into()), "x".into()))));
+        h.key("Ctrl+Shift+B");
+        h.work();
+        h.type_in("feature/x");
+        h.key("Enter");
+        let steps = |h: &Harness| words(h, &STEPS);
+        let first = steps(h);
+        assert_eq!(first.len(), 6, "пять шагов и секунды: {first:?}");
+        assert_eq!(
+            step(&first, 0),
+            format!("| {}…", STEP_NAMES[0]),
+            "{first:?}"
+        );
+        assert_eq!(step(&first, 1), format!("  {}", STEP_NAMES[1]), "{first:?}");
+        let seconds = Phrase::Seconds(&0).to_string();
+        assert!(first.contains(&seconds), "{first:?}");
+        // Мир отдал шаг 1, работа ещё не кончена.
+        let done = h.start();
+        while h.exec.arrive() {}
+        let second = steps(h);
+        assert_eq!(
+            step(&second, 0),
+            format!("+ {}", STEP_NAMES[0]),
+            "{second:?}"
+        );
+        assert_eq!(
+            step(&second, 1),
+            format!("| {}…", STEP_NAMES[1]),
+            "{second:?}"
+        );
+        h.wait(130);
+        assert_eq!(
+            step(&steps(h), 1),
+            format!("/ {}…", STEP_NAMES[1]),
+            "знак вращается"
+        );
+        h.finish(done);
+        h.work();
+        assert!(steps(h).is_empty(), "просмотр готов - окошка нет");
+    });
+}
+
+#[test]
+fn steps_of_a_replaced_review_do_not_come() {
+    both_repo(FILES, |h| {
+        // Без `work`: шаг первого просмотра ещё не дошёл, когда второй его сменил.
+        let view = |h: &mut Harness, name: &str| {
+            h.key("Ctrl+Shift+B");
+            h.type_in(name);
+            h.key("Enter");
+        };
+        view(h, "x");
+        let done = h.start();
+        view(h, "y");
+        while h.exec.arrive() {}
+        let shown = words(h, &STEPS);
+        assert_eq!(
+            step(&shown, 0),
+            format!("| {}…", STEP_NAMES[0]),
+            "{shown:?}"
+        );
+        h.finish(done);
+        h.work();
     });
 }

@@ -68,3 +68,12 @@ impl Key for Authors {
 pub fn authors_width(authors: AuthorsView, ui: f32, room: usize) -> usize {
     ((authors.width * ui) as usize).min(room / 2)
 }
+
+/// Идущий шаг подготовки окна просмотра (`branch_review::STEPS`); нет - она не идёт.
+pub struct Preparing;
+
+impl Key for Preparing {
+    type Pub = One<super::Vcs>;
+    type Id = ();
+    type Value = usize;
+}

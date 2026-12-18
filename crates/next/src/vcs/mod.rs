@@ -3,7 +3,9 @@
 
 mod branches;
 mod changes;
+mod link;
 pub mod msg;
+mod steps;
 pub mod view;
 
 use std::{
@@ -34,21 +36,21 @@ use crate::{
     exec::{
         Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen, Tracked,
         View, feeds,
-        input::{Button, Cursor as Pointer, Grab, Input, Source, Under},
+        input::{Button, Cursor as Pointer, Grab, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point, Project,
             Rect, Window,
         },
         work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
-    files::view::Listing,
+    files::view::{Listing, Segment, SegmentView},
     layout::view::Rooms,
     need::{
         Need,
         msg::{Answer as Needed, Purpose, Question},
     },
     panes::view::{Shown, text_area},
-    status::msg::StatusMsg,
+    status::{msg::StatusMsg, view::Asking},
     texts::{
         msg::{Aim, Cause, TextsMsg},
         view::{Caret, Decor, Journal, Text, Viewport},
@@ -57,13 +59,18 @@ use crate::{
 };
 use branches::{Branches, LINE};
 use changes::Changes;
+use link::{LINK, Link};
 use msg::{Heads, VcsMsg};
-use view::{Authors, AuthorsView, Heading, HeadingView, NamePaint, NamePaintView, authors_width};
+use steps::{STEPS_AREA, Steps};
+use view::{
+    Authors, AuthorsView, Heading, HeadingView, NamePaint, NamePaintView, Preparing, authors_width,
+};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
 const GLIDE_DEADLINE: &str = "доезд списка";
+const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
 const STATUSES: Slot = Slot::new("status");
 const HEADS: Slot = Slot::new("heads");
@@ -118,13 +125,19 @@ pub struct Vcs {
     served: bool,
     /// Идёт чтение веток с сервера.
     branching: bool,
-    /// Сколько окошек веток открыто за всё время.
+    /// Сколько окошек веток и строк ссылки открыто за всё время.
     opened: u64,
     changes: Tracked<Changes>,
     /// Файлы просмотра просили показать списком.
     listing: bool,
     /// Ширина колонки авторов, которую дотянули; `None` - обычная.
     authors: Option<f32>,
+    /// Идущий шаг подготовки окна просмотра.
+    steps: Tracked<Steps>,
+    /// Строка ссылки на запрос в строке статуса.
+    link: Tracked<Link>,
+    /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
+    segment: Tracked<SegmentView>,
 }
 
 feeds! { Vcs {
@@ -142,6 +155,17 @@ feeds! { Vcs {
         Listing(Part::Vcs),
         Area(AreaRef { part: Part::Vcs, area: AreaId::Listing }),
     }
+    link: Link[id: ()] => {
+        Asking(Part::Vcs),
+        Area(LINK),
+        Place(PlaceId { area: LINK, by: LINK }),
+    }
+    steps: Steps[id: ()] => {
+        Preparing(id),
+        Area(STEPS_AREA),
+        Place(PlaceId { area: STEPS_AREA, by: STEPS_AREA }),
+    }
+    segment: SegmentView[id: ()] => { Segment(Part::Vcs) }
     heading: HeadingView[id: ()] => { Heading(id) }
     names: NamePaintView[id: Part] => { NamePaint(id) }
     lines: Lines[path: PathBuf] => { Decor((Part::Vcs, path)) }
@@ -149,6 +173,12 @@ feeds! { Vcs {
 
 impl View<Heading> for HeadingView {
     fn view(&self, (): &(), _: &mut Reader) -> HeadingView {
+        self.clone()
+    }
+}
+
+impl View<Segment> for SegmentView {
+    fn view(&self, (): &(), _: &mut Reader) -> SegmentView {
         self.clone()
     }
 }
@@ -190,7 +220,8 @@ impl View<Decor> for Lines {
 const AUTHORS: f32 = 160.0;
 const AUTHORS_MIN: f32 = 80.0;
 const AUTHORS_MAX: f32 = 600.0;
-/// Ширина места протяжки у правого края колонки при масштабе 1: половина зазора между листами.
+/// Место протяжки при масштабе 1 - по столько по обе стороны правого края колонки: половина
+/// зазора между листами. Место колонки берёт и его половину над текстом.
 const GRIP: f32 = 3.0;
 
 /// Колонка авторов строк показанного текста: её ширина при масштабе 1.
@@ -203,7 +234,8 @@ fn column_area(path: PathBuf) -> AreaRef {
     }
 }
 
-/// Место колонки ставит себе она сама - слева от текста, который `Panes` для неё подвинул.
+/// Место колонки ставит себе она сама - слева от текста, который `Panes` для неё подвинул, и
+/// половина места протяжки над текстом.
 fn column_place(path: PathBuf) -> PlaceId {
     let area = column_area(path);
 
@@ -239,9 +271,11 @@ impl View<Place> for Column {
             return PlaceView::default();
         };
         let authors = AuthorsView { width: self.0 };
-        let width = authors_width(authors, seen.look().scale.ui, room) as f64;
+        let ui = seen.look().scale.ui;
+        let width = authors_width(authors, ui, room) as f64;
+        let grip = f64::from(GRIP * ui);
 
-        Rect::new(text.x - width, text.y, width, text.height).into()
+        Rect::new(text.x - width, text.y, width + grip, text.height).into()
     }
 }
 
@@ -321,6 +355,16 @@ impl Vcs {
     fn reviewed(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
         let listed = heard(answer);
         let listed = git::statuses(&listed);
+        if let Some(Review { label: Some(_), .. }) = &self.review {
+            let segment = SegmentView {
+                label: Words::Changes,
+                count: listed.len(),
+                act: K::GitReview,
+            };
+            if self.segment.get(&()) != Some(&segment) {
+                self.segment.insert((), segment, cx);
+            }
+        }
         if std::mem::take(&mut self.listing) {
             let rows = (listed.iter())
                 .map(|(status, file)| (format!("{status}  {file}"), self.root.join(file)));
@@ -774,12 +818,12 @@ impl Vcs {
         }
     }
 
-    /// Место протяжки у правого края колонки.
+    /// Место протяжки по обе стороны правого края колонки.
     fn column_under(path: &Path, at: Point, seen: &Seen) -> Under {
         let place = seen.place(&column_area(path.to_owned()));
         let grip = f64::from(GRIP * seen.look().scale.ui);
         match place {
-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => Under {
+            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => Under {
                 source: Source::Grip,
                 cursor: Pointer::EwResize,
                 ..Under::default()
@@ -830,14 +874,21 @@ impl Component for Vcs {
             } => self.diffed(path, revision, answer, cx),
             VcsMsg::Jump(step) => self.jump(step, cx),
             VcsMsg::Needed(reply) => self.needed(reply, cx),
+            VcsMsg::Changes if self.review.is_none() => self.ask_link(cx),
             VcsMsg::Changes => {
-                self.listing = self.review.is_some();
+                self.listing = true;
                 self.review_files(cx);
             }
+            VcsMsg::Linked(number, pasted) => self.linked(number, pasted, cx),
             VcsMsg::Ask { origin, checkout } => self.ask_branch(origin, checkout, cx),
             VcsMsg::Known(answer) => self.known(answer, cx),
             VcsMsg::Served(answer) => self.served(answer, cx),
             VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
+            VcsMsg::Step(step) => {
+                if let Some(steps) = self.steps.get_mut(&(), cx) {
+                    steps.0 = step;
+                }
+            }
             VcsMsg::Prepared(answer) => self.prepared(answer, cx),
             VcsMsg::Launched(answer) => self.launched(answer, cx),
             VcsMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
@@ -867,6 +918,7 @@ impl Component for Vcs {
         match (area, input) {
             (AreaId::Prompt, input) => self.branch_input(input, cx),
             (AreaId::Listing, input) => self.change_input(input, cx),
+            (AreaId::Status, input) => self.link_input(input, cx),
             (
                 AreaId::Blame(_),
                 Input::Pointer {
@@ -891,6 +943,7 @@ impl Component for Vcs {
         match area {
             AreaId::Prompt => self.branch_under(at, now, seen),
             AreaId::Listing => Some(self.change_under(at, now, seen)),
+            AreaId::Status => self.link_under(at, seen),
             AreaId::Blame(path) => Some(Self::column_under(path, at, seen)),
             _ => None,
         }
@@ -910,6 +963,7 @@ impl Component for Vcs {
             match area {
                 AreaId::Prompt => self.branch_paint(now, (look, seen), out),
                 AreaId::Listing => self.change_paint(now, (look, seen), out),
+                AreaId::Tip => self.steps_paint(rect, now, (look, seen), out),
                 _ => {}
             }
             return;
@@ -927,9 +981,10 @@ impl Component for Vcs {
             look,
             fonts: seen.fonts(),
         };
-        pen.part(rect.area(), |pen| {
-            pen.authors(rect.area(), look.line(), blames, rows);
-        });
+        // Над текстом - только место протяжки.
+        let grip = f64::from(GRIP * look.scale.ui);
+        let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
+        pen.part(area, |pen| pen.authors(area, look.line(), blames, rows));
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
@@ -957,8 +1012,9 @@ impl Component for Vcs {
         }
     }
 
-    /// Вопрос о состояниях файлов; список окошка веток едет - кадры.
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+    /// Вопрос о состояниях файлов; список окошка веток едет и знак шага подготовки вращается -
+    /// кадры.
+    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
         let glide = self.branch_due(now).or(self.change_due(now));
         let glide = glide.map(|at| Due {
             at,
@@ -970,8 +1026,18 @@ impl Component for Vcs {
             frames: Frames::No,
             why: STATUS_DEADLINE,
         });
+        let steps = self.steps_due(now, seen).map(|at| Due {
+            at,
+            frames: Frames::Once,
+            why: STEPS_DEADLINE,
+        });
 
-        glide.or(status)
+        glide.or_else(|| {
+            [status, steps]
+                .into_iter()
+                .flatten()
+                .min_by_key(|due| due.at)
+        })
     }
 
     /// Ветки, корень, сведения о строках, состояния и слежка остаются; отложенный вопрос и окошко
@@ -982,6 +1048,7 @@ impl Component for Vcs {
             review: self.review.take(),
             heads: std::mem::take(&mut self.heads),
             heading: std::mem::take(&mut self.heading),
+            segment: std::mem::take(&mut self.segment),
             names: std::mem::take(&mut self.names),
             lines: std::mem::take(&mut self.lines),
             columns: std::mem::take(&mut self.columns),
@@ -993,6 +1060,7 @@ impl Component for Vcs {
             origins: std::mem::take(&mut self.origins),
             opened: self.opened,
             authors: self.authors,
+            steps: std::mem::take(&mut self.steps),
             ..Vcs::default()
         };
         self.status_soon(cx);

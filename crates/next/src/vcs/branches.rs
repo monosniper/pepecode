@@ -503,13 +503,16 @@ impl Vcs {
             return cx.to(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         let root = self.has_project().then(|| self.root.clone());
-        let query = Query::new(Lane::Git, move |world| {
-            world.prepare(root.as_deref(), &target, &|_| {})
+        let query = Query::stepped(Lane::Git, move |world, step| {
+            world.prepare(root.as_deref(), &target, step)
         });
-        cx.query(query.sign(Sign::Viewing).at(VIEW), VcsMsg::Prepared);
+        self.steps.insert((), super::Steps(0), cx);
+        let query = query.sign(Sign::Viewing).at(VIEW);
+        cx.query_stepped(query, VcsMsg::Step, VcsMsg::Prepared);
     }
 
     pub(super) fn prepared(&mut self, answer: Answer<crate::world::Prepared>, cx: &mut Cx<Self>) {
+        self.steps.remove(&(), cx);
         let prepared = match answer {
             Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
             Answer::Failed => Err(pepe_lib::infra::guard::NOTICE.to_owned()),

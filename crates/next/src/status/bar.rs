@@ -3,14 +3,15 @@
 use pepe_lib::infra::{guard::NOTICE, util::relative};
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        Area, Display, Face, Fonts, Icon, Input, Item, Look, Size,
         code::{FILL_ACTIVE, FILL_HOVER},
+        pen::{FieldLook, Pen, status_field},
     },
     paint::{Status as Sizes, Tone},
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::view::{NoticeView, STATUS};
+use super::view::{AskingView, NoticeView, STATUS, asking};
 use crate::{
     config::view::Language,
     exec::{
@@ -48,6 +49,8 @@ pub(super) struct Bar<'a> {
     job: Option<(ActivityView, usize)>,
     /// Место строки под указателем.
     hot: Option<Source>,
+    /// Строка ввода на месте сообщения.
+    asking: Option<&'a AskingView>,
     look: &'a Look,
     fonts: &'a Fonts,
 }
@@ -163,11 +166,31 @@ impl<'a> Bar<'a> {
         job: Option<(ActivityView, usize)>,
         seen: &Seen<'a>,
     ) -> Self {
+        let about = About::shown(seen).unwrap_or_default();
+        let asking = asking(seen);
+        // При строке ввода - только счётчики замечаний, подпись и поле.
+        let (about, notice, job) = match asking {
+            Some(_) => {
+                let problems = about.problems;
+
+                (
+                    About {
+                        problems,
+                        ..About::default()
+                    },
+                    None,
+                    None,
+                )
+            }
+            None => (about, notice, job),
+        };
+
         Bar {
             area,
-            about: About::shown(seen).unwrap_or_default(),
+            about,
             notice,
             job,
+            asking,
             hot: seen.hot(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
@@ -248,8 +271,25 @@ impl<'a> Bar<'a> {
         if let Some((lit, turn)) = self.job {
             self.job(out, lit, turn, left);
         }
+        let encoding = self.items(out);
+        if let Some(asking) = self.asking {
+            let label = format!("{}: ", asking.label);
+            self.write(out, Face::Caption, &label, left, theme.muted);
+            let (look, fonts) = (self.look, self.fonts);
+            let input = Input {
+                text: &asking.text,
+                caret: asking.caret,
+                selection: asking.selection,
+            };
+            let focus = FieldLook {
+                focus: true,
+                ..FieldLook::default()
+            };
+            let spot = status_field((look, fonts), width, &label);
+            Pen { out, look, fonts }.field(spot, input, focus);
+        }
 
-        [link, self.items(out)]
+        [link, encoding]
     }
 
     /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.

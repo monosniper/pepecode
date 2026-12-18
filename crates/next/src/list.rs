@@ -114,6 +114,7 @@ macro_rules! families {
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
             Listing: listing = crate::files::view::Listing;
+            Segment: segment = crate::files::view::Segment;
             Folders: folders = crate::files::view::Folders;
             Tree: tree = crate::files::view::Tree;
             NamePlace: name_place = crate::files::view::NamePlace;
@@ -130,9 +131,11 @@ macro_rules! families {
             Running: running = crate::servers::view::Running;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            Asking: asking = crate::status::view::Asking;
             Heading: heading = crate::vcs::view::Heading;
             NamePaint: name_paint = crate::vcs::view::NamePaint;
             Authors: authors = crate::vcs::view::Authors;
+            Preparing: preparing = crate::vcs::view::Preparing;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
