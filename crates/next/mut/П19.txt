@@ -68,3 +68,53 @@
 @ exec/input/keys.rs
 -                    None => reading(own().filter(|act| !text(act) && !stray(act))),
 +                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
+
+# 19.12 полоса над видом встаёт на место текста, а не на отступ листа
+@ viewers/paint.rs
+-    let top = sheet.map_or(area.top, |sheet| sheet.top);
++    let top = sheet.map_or(area.top, |_| area.top);
+
+# 19.13 кнопки вида другой панели нажимаются
+@ viewers/paint.rs
+-        if !active(path, seen) {
++        if !active(path, seen) && path.exists() && !path.exists() {
+
+# 19.14 отключённая кнопка распаковки даёт руку
+@ viewers/paint.rs
+-            None | Some((_, true)) => (Source::Nowhere, Cursor::Default),
++            None => (Source::Nowhere, Cursor::Default),
+
+# 19.15 кнопка проигрывателя в полосе не находится
+@ viewers/paint.rs
+-                return button.map(|_| (ViewSpot::Player, false));
++                return button.and(None);
+
+# 19.16 над картинкой рука, а не хватка
+@ viewers/paint.rs
+-            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Grab),
++            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Pointer),
+
+# 19.17 анимация идёт в другой панели
+@ viewers/mod.rs
+-            Shows::Picture(shot) if paint::active(path, seen) => {
++            Shows::Picture(shot) if paint::active(path, seen) || path.exists() => {
+
+# 19.18 кадр анимации не меняется
+@ viewers/paint.rs
+-                        true => shot.frame(now).map_or(0, |(frame, _)| frame),
++                        true => shot.frame(now).map_or(0, |_| 0),
+
+# 19.19 кнопка проигрывания посреди кадра не нажимается
+@ viewers/paint.rs
+-                    Some(match play.contains(at) {
++                    Some(match play.contains(at) && false {
+
+# 19.20 нажатие на кнопку масштаба - протяжка картинки
+@ viewers/paint.rs
+-                        Some((button, _)) => (ViewSpot::Zoom(button), zoom_off(button, zoom)),
++                        Some((_, _)) => (ViewSpot::Picture, false),
+
+# 19.21 подсветка кнопки вида не по наведению
+@ viewers/paint.rs
+-            Some(Source::View(spot)) if active => Some(spot),
++            Some(Source::View(_)) if active => None,

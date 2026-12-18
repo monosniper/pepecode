@@ -32,6 +32,7 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, Format, Listing},
+        kind::ViewKind,
     },
 };
 use pepe_ui::{
@@ -311,7 +312,7 @@ impl World for Fake {
         drop(state);
         let stamp = stamp(&fs::metadata(path)?);
 
-        Ok((Buffer::open_in(path, wanted)?, stamp))
+        Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {

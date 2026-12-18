@@ -3,7 +3,7 @@
 
 use pepe_lib::{infra::util::size, keymap::pressed::press};
 use pepe_ui::{
-    draw::pen::ViewSpot,
+    draw::{Item, pen::ViewSpot},
     paint::{Tone, Zoom, ZoomButton},
     text::{Text as Label, t},
 };
@@ -322,16 +322,49 @@ fn rename_keeps_the_zoom() {
     });
 }
 
-/// Анимация идёт сроком, пока картинка на экране; у скрытой вкладки срока нет.
+/// Кадр анимации в нарисованном виде файла `name`.
+fn drawn_frame(h: &Harness, name: &str) -> Option<usize> {
+    let area = view_area(h.path(name));
+    let list = h.exec.drawn(&area).next()?;
+
+    list.items().iter().find_map(|item| match item {
+        Item::Zoomed { frame, .. } => Some(*frame),
+        _ => None,
+    })
+}
+
+/// Анимация идёт сроком, пока картинка на экране в активной панели; у скрытой вкладки и в
+/// другой панели срока нет, там стоит первый кадр.
 #[test]
 fn animation_runs_only_on_screen() {
     both(FILES, |h| {
         binary(h);
         h.open("a.gif", false);
+        assert_eq!(drawn_frame(h, "a.gif"), Some(0));
         let soon = h.exec.sleep_until();
         assert!(soon.is_some(), "кадр сменится сроком");
+        h.wait(60);
+        assert_eq!(drawn_frame(h, "a.gif"), Some(1), "второй кадр");
+        h.open("a.txt", true);
+        assert_eq!(h.exec.sleep_until(), None, "в другой панели срока нет");
+        assert_eq!(drawn_frame(h, "a.gif"), Some(0));
         h.open("a.txt", false);
         assert_eq!(h.exec.sleep_until(), None, "у скрытой вкладки срока нет");
+    });
+}
+
+/// Кнопки вида другой панели не подсвечиваются и руки не дают.
+#[test]
+fn other_pane_view_has_no_buttons() {
+    both(FILES, |h| {
+        binary(h);
+        h.open("a.png", false);
+        h.open("a.txt", true);
+        let fit = spot(h, "a.png", t(Label::Fit));
+        h.exec.pointer(fit);
+        assert_eq!(h.exec.cursor(), Cursor::Default);
+        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        assert!(!matches!(hot, Some((_, Source::View(_)))), "{hot:?}");
     });
 }
 
@@ -354,6 +387,16 @@ fn words(h: &Harness, name: &str) -> Vec<String> {
     rows.into_iter().map(|(_, text)| text).collect()
 }
 
+/// Сколько примитивов в нарисованном виде файла `name`.
+fn items(h: &Harness, name: &str) -> usize {
+    let area = view_area(h.path(name));
+
+    h.exec
+        .drawn(&area)
+        .next()
+        .map_or(0, |list| list.items().len())
+}
+
 /// Середина подписи `text` вида файла `name`.
 fn spot(h: &Harness, name: &str, text: &str) -> Point {
     h.label(&view_area(h.path(name)), text)
@@ -372,9 +415,27 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
             assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
         }
         assert!(!drawn.iter().any(|it| it == t(Label::OpenInPlayer)));
+        let area = view_area(h.path("a.png"));
+        let place = h.exec.seen().place(&area).expect("место вида").1.rect;
+        let rows = h.rows(&area);
+        let name = rows
+            .iter()
+            .find(|(_, text)| text == "a.png")
+            .expect("имя")
+            .0;
+        assert!(
+            name.y < place.y + 5.0,
+            "полоса - на отступе листа над текстом"
+        );
         let fit = spot(h, "a.png", t(Label::Fit));
+        let quiet = items(h, "a.png");
         h.exec.pointer(fit);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(
+            items(h, "a.png"),
+            quiet + 1,
+            "подложка кнопки под указателем"
+        );
         let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
         let fit_source = Source::View(ViewSpot::Zoom(ZoomButton::Fit));
         assert_eq!(hot, Some((view_area(h.path("a.png")), fit_source)));
