@@ -16,8 +16,7 @@
 
 # 10.04 вставка в правленый мимо списка текст по прежнему месту слова
 @ completion/mod.rs
--        let Some(item) = completing.items.get(item).filter(|_| text.revision() == open.revision)
-+        let Some(item) = completing.items.get(item)
+-            .filter(|_| text.revision() == open.revision)
 
 # 10.05 вставка по курсору, с которым открыт список, а не по нынешнему
 @ completion/mod.rs
