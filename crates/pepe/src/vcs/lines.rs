@@ -14,7 +14,7 @@ use crate::{
     chrome::notice::msg::NoticeMsg,
     editor::texts::msg::{Doc, Held, TextsMsg},
     infra::{answers::Key, process::LOCAL},
-    lang::syntax::follow::{self, moved_line},
+    lang::syntax::follow,
     text::{Text, t},
     vcs::{
         Lines, Vcs,
@@ -33,24 +33,7 @@ impl Lines {
 
     /// Строки после правок `moves`; `lines` - число строк после них.
     fn shift(&mut self, moves: &[pepe_core::Change], lines: usize) {
-        if moves.is_empty() {
-            return;
-        }
-        let line = |line| moved_line(line, moves);
-        let mut changes: Vec<usize> = (self.changes.iter()).filter_map(|&at| line(at)).collect();
-        changes.dedup();
-        self.changes = Arc::new(changes);
-        if let Some(blame) = self.blame.as_mut().filter(|blame| !blame.is_empty()) {
-            let mut moved = vec![None; lines];
-            for (at, author) in blame.iter().enumerate() {
-                if let Some(slot) = line(at).and_then(|at| moved.get_mut(at))
-                    && slot.is_none()
-                {
-                    slot.clone_from(author);
-                }
-            }
-            *blame = Arc::new(moved);
-        }
+        git::shift(&mut self.changes, &mut self.blame, moves, lines);
     }
 }
 

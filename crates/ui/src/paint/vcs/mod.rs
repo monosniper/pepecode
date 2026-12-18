@@ -2,4 +2,4 @@
 
 pub(super) mod blame;
 pub(super) mod branches;
-pub(super) mod names;
+pub(crate) mod names;

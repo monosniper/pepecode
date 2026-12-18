@@ -1,0 +1,48 @@
+use std::{path::PathBuf, sync::Arc};
+
+use pepe_ui::{draw::Names, git_status::GitStatuses};
+
+use crate::exec::{Key, Many, One, Part, Seen};
+
+/// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeadingView {
+    pub branch: String,
+    /// Окно просмотра: ветку не сменить.
+    pub review: bool,
+}
+
+pub struct Heading;
+
+impl Key for Heading {
+    type Pub = One<super::Vcs>;
+    type Id = ();
+    type Value = HeadingView;
+}
+
+/// Что красит имена файлов: состояния в git.
+#[derive(Clone, Debug, PartialEq)]
+pub struct NamePaintView {
+    pub root: PathBuf,
+    pub statuses: Arc<GitStatuses>,
+    /// Папки с изменениями внутри - цветом изменённого.
+    pub folders: bool,
+}
+
+/// Цвет имён файлов от знающего: id - кто.
+pub struct NamePaint;
+
+impl Key for NamePaint {
+    type Pub = Many;
+    type Id = Part;
+    type Value = NamePaintView;
+}
+
+/// Чем красить имена файлов; `None` - красить некому.
+pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
+    let paint = seen
+        .ids::<NamePaint>()
+        .find_map(|id| seen.see::<NamePaint>(id))?;
+
+    Some((paint.root.as_path(), &*paint.statuses, paint.folders))
+}

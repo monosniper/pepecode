@@ -53,6 +53,7 @@ use crate::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
+    vcs::view::names,
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
@@ -505,7 +506,12 @@ impl Panes {
     }
 
     /// Вкладка `path` для рисования на месте `rect`.
-    fn drawn<'a>(path: &Path, name: &'a str, rect: pepe_ui::paint::Rect, seen: &Seen) -> Drawn<'a> {
+    fn drawn<'a>(
+        path: &'a Path,
+        name: &'a str,
+        rect: pepe_ui::paint::Rect,
+        seen: &Seen<'a>,
+    ) -> Drawn<'a> {
         let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
 
         Drawn {
@@ -513,6 +519,7 @@ impl Panes {
             rect,
             dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
+            tint: names(seen).map(|names| (path, names)),
             shown: false,
             lit: false,
             closing: false,

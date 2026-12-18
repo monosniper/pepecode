@@ -21,6 +21,7 @@ use crate::{
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
     texts::{msg::TextsMsg, view::Text},
+    vcs::msg::VcsMsg,
 };
 
 /// Компоненты: имя, поле исполнителя, тип.
@@ -43,6 +44,7 @@ macro_rules! components {
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
+            Vcs: vcs = crate::vcs::Vcs;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -127,6 +129,8 @@ macro_rules! families {
             Running: running = crate::servers::view::Running;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            Heading: heading = crate::vcs::view::Heading;
+            NamePaint: name_paint = crate::vcs::view::NamePaint;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -251,7 +255,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
             K::GitBranches,
             K::GitCheckout,
             K::GitReview,
-            K::GitBlame,
         ],
     ),
     (
@@ -325,6 +328,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::ViewWrap => TextsMsg::Wrap.into(),
         K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
+        K::GitBlame => VcsMsg::Blame.into(),
         _ => return None,
     })
 }

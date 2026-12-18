@@ -194,6 +194,23 @@ fn other_project(h: &mut Harness) {
     h.exec.project(root);
 }
 
+/// Проект стал репозиторием, редактор ещё не знает.
+fn unborn(h: &mut Harness) {
+    text(h);
+    super::vcs::git(h, &["init", "-q", "-b", "trunk"]);
+}
+
+/// Окно получило фокус: git проекта найден.
+fn found(h: &mut Harness) {
+    h.focus_window(true);
+    h.settle();
+}
+
+fn repo(h: &mut Harness) {
+    unborn(h);
+    found(h);
+}
+
 fn two_sides(h: &mut Harness) {
     h.open("a.rs", false);
     h.open("b.rs", true);
@@ -354,6 +371,14 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
+        (Part::Vcs, At::Handle | At::View | At::Subscribed) => (unborn, found),
+        (Part::Vcs, At::Changed) => (nothing, opening),
+        (Part::Vcs, At::Deadline) => (repo, |h| {
+            h.focus_window(false);
+            h.focus_window(true);
+            h.wait(400);
+        }),
+        (Part::Vcs, At::Input | At::Under | At::Paint) => return Err(NO_AREA),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),

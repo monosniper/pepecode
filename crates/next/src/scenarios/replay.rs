@@ -153,6 +153,12 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "undo" => "отмена",
             other => panic!("работы `{other}` нет"),
         }),
+        (Lane::Git, name) => Some(match name.expect("у git есть место") {
+            "blame" => "авторы строк",
+            "status" => "состояния файлов",
+            "heads" => "текущая ветка",
+            other => panic!("работы git `{other}` нет"),
+        }),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);

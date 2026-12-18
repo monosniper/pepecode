@@ -13,7 +13,7 @@ use super::{
     component::{Step, withdrawn},
 };
 pub use crate::list::Sign;
-use crate::world::{FileColors, Grepped, Pasted, ServerReply, World};
+use crate::world::{FileColors, GitSaid, Grepped, Pasted, ServerReply, World};
 
 /// Очередь работ.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -34,6 +34,8 @@ pub enum Lane {
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
     Server(Process),
+    /// Команды git проекта.
+    Git,
 }
 
 /// Процесс полосы; строит только `Sub`.
@@ -46,7 +48,8 @@ impl Lane {
         match self {
             Lane::Reads | Lane::Highlight => 4,
             // Установка длится минутами и остальных не держит, снятые поиски бросаются с полпути.
-            Lane::Tools | Lane::Files | Lane::Search => 16,
+            // Ветки с сервера читаются минутами и авторов строк не держат.
+            Lane::Tools | Lane::Files | Lane::Search | Lane::Git => 16,
             Lane::Writes | Lane::Clipboard | Lane::Server(_) => 1,
         }
     }
@@ -374,6 +377,7 @@ pub struct Caches {
     server: BTreeMap<SubId, Memory<ServerReply>>,
     colors: Memory<FileColors>,
     found: Memory<Grepped>,
+    git: Memory<GitSaid>,
 }
 
 impl Caches {
@@ -382,6 +386,7 @@ impl Caches {
             Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
             Lane::Highlight => self.colors.touch(touch),
             Lane::Search => self.found.touch(touch),
+            Lane::Git => self.git.touch(touch),
             Lane::Reads | Lane::Writes | Lane::Files | Lane::Tools | Lane::Clipboard => {}
         }
     }
@@ -425,6 +430,16 @@ impl Cached for Grepped {
 
     fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
         (lane == Lane::Search).then_some(&mut caches.found)
+    }
+}
+
+impl Cached for GitSaid {
+    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
+        (lane == Lane::Git).then_some(&mut caches.git)
+    }
+
+    fn lasts(&self) -> bool {
+        self.0.is_some()
     }
 }
 

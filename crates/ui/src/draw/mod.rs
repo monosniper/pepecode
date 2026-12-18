@@ -16,8 +16,8 @@ pub use fonts::{Fonts, Line};
 pub use raster::Raster;
 
 pub use crate::paint::{
-    Area, ChipLook, DocBlock, Elevation, Face, FieldSpot, FontBase, Icon, Input, MethodSign, Rect,
-    Size, Start, TextDecorations, file_icon,
+    Area, ChipLook, DocBlock, Elevation, Face, FieldSpot, FontBase, Icon, Input, MethodSign, Names,
+    Rect, Size, Start, TextDecorations, file_icon, name_color,
 };
 use crate::{keys::Labels, paint::blend, theme::Theme};
 

@@ -1,11 +1,13 @@
 //! Настоящий край: часы, диск, слежка и процессы этой машины.
 
 use std::{
+    env,
     ffi::{OsStr, OsString},
     io,
     path::{Path, PathBuf},
+    process::Command,
     sync::{Mutex, MutexGuard, PoisonError},
-    time::Instant,
+    time::{Duration, Instant},
 };
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
@@ -15,13 +17,18 @@ use pepe_lib::{
     lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
     search::files::listed,
+    vcs::{
+        branch_review::{self, NETWORK},
+        git,
+    },
 };
+use pepe_ui::text::Phrase;
 use serde_json::Value;
 
 use super::{
     Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
-    Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World, board::Board, project,
-    serve::Serving, store, watch::Watching,
+    Prepared, Request, Requirement, ServerSignal, Start, Swap, Target, Wake, Watched, World,
+    board::Board, project, serve::Serving, store, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -173,6 +180,48 @@ impl World for Edge {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         platform::open(OsStr::new(address))
+    }
+
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+        git::run(dir, arguments, limit)
+    }
+
+    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
+        let run = |arguments: &[&str]| process::call("git", arguments, Some(root), None, NETWORK);
+        let tracked = format!("origin/{name}");
+        let done = match remote {
+            true => {
+                let reference = format!("+refs/heads/{name}:refs/remotes/origin/{name}");
+
+                run(&["fetch", "--no-tags", "origin", &reference])
+                    .and_then(|_| run(&["checkout", "-b", name, "--track", &tracked]))
+            }
+            false => run(&["checkout", name]),
+        };
+
+        done.map(drop)
+    }
+
+    fn prepare(&self, root: Option<&Path>, target: &Target, step: &dyn Fn(usize)) -> Prepared {
+        branch_review::prepare(root, target, step)
+    }
+
+    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+        // Команда - из запуска этого окна: путь к своему файлу пропадает после пересборки.
+        let command = env::args_os().next().unwrap_or_default();
+        // Подпись - третьим аргументом: без ревизии она встала бы на её место.
+        let label = label.filter(|_| base.is_some());
+        let run = Command::new(command)
+            .arg(root)
+            .args(base)
+            .args(label)
+            .spawn();
+
+        match run.and_then(|mut window| window.wait()) {
+            Ok(status) if status.success() => Ok(()),
+            Ok(status) => Err(Phrase::SecondWindowFailed(&status).to_string()),
+            Err(error) => Err(Phrase::WindowNotOpened(&error).to_string()),
+        }
     }
 
     fn stop(&self, id: SubId) {

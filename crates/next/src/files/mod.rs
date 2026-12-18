@@ -49,6 +49,7 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
+    vcs::view::names,
     widget::list::step,
 };
 use carry::{Carried, Held};
@@ -923,8 +924,9 @@ impl Component for Files {
                     _ => None,
                 };
                 let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn(now));
+                let names = names(seen);
                 pen.part(area, |pen| {
-                    pen.tree(area, (&shelf.tree, top), edit, marks, lit)
+                    pen.tree(area, (&shelf.tree, top, names), edit, marks, lit)
                 });
             }
             _ => {}

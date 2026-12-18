@@ -194,6 +194,7 @@ struct State {
     binned: usize,
     no_bin: bool,
     bin_falls: bool,
+    git: super::vcs::Git,
 }
 
 pub struct Fake {
@@ -551,6 +552,33 @@ impl World for Fake {
         Ok(())
     }
 
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+        let state = &mut self.state();
+        let absent = state.absent.iter().any(|name| name == "git");
+
+        state.git.run(absent, dir, arguments, limit)
+    }
+
+    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
+        self.state().git.checkout(root, name, remote)
+    }
+
+    fn prepare(
+        &self,
+        _: Option<&Path>,
+        target: &crate::world::Target,
+        step: &dyn Fn(usize),
+    ) -> crate::world::Prepared {
+        let prepared = self.state().git.prepare(target);
+        step(1);
+
+        prepared
+    }
+
+    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+        self.state().git.launch(root, base, label)
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -761,11 +789,16 @@ impl Harness {
         for dir in dirs {
             fs::create_dir(h.path(dir)).unwrap();
         }
-        h.exec.start();
-        h.exec.send(ConfigMsg::Settings(scene("pylsp")));
-        h.settle();
+        h.begin();
 
         h
+    }
+
+    /// Окно открыто, настройки пришли.
+    pub fn begin(&mut self) {
+        self.exec.start();
+        self.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        self.settle();
     }
 
     /// Окно ещё не открыто.
@@ -829,6 +862,7 @@ impl Harness {
             binned: 0,
             no_bin: false,
             bin_falls: false,
+            git: super::vcs::Git::default(),
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -903,7 +937,10 @@ impl Harness {
             .copied()
             .collect();
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
+        let git = seen.see::<Project>(&()).map(|root| root.join(".git"));
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
+        heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
         let root = seen.see::<Project>(&()).into_iter();
         let shown = root.chain(seen.see::<Folders>(&()).unwrap());
