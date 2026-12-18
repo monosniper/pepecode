@@ -367,6 +367,8 @@ fn authors_of_an_earlier_revision_are_moved_to_the_text() {
         h.key("Enter");
         h.work();
         assert_eq!(note(h, "a.txt").map(|(line, _)| line), Some(1));
+        h.key("Up");
+        assert_eq!(note(h, "a.txt"), None, "новая строка - без автора");
     });
 }
 
