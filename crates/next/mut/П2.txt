@@ -286,8 +286,8 @@
 
 # 1.59 changed у Hints не повторяем
 @ hints/mod.rs
--word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
-+word.path == *path && (None, None) != (revision, viewport)
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
++word.path == *path && (None, None) != (revision, scroll)
 
 # 1.60 нет кадра после паники в рисовании
 = после падения в рисовании опубликованное меняется и без сброса отметки кадра: кадр рисуется заново (сценарий panic_in_paint_without_news_gives_a_whole_frame, и указателем без клавиши)
@@ -784,14 +784,14 @@
 
 # 3.53 прокрутка не снимает вопрос о слове
 @ hints/mod.rs
--word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
 +word.path == *path && Some(word.revision) != revision
 
 # 3.54 ответ не сверяется со словом под указателем
 = вопрос о прежнем слове отменён тем же местом, его ответ не приходит
 @ hints/mod.rs
--if self.word.as_ref() != Some(&word) {
-+if false {
+-if self.word.as_ref() != Some(&word) || said.revision != word.revision {
++if said.revision != word.revision {
 
 # 3.58 предпросмотр закрыт раньше, чем файл выбран
 @ search/grep.rs
@@ -1098,8 +1098,9 @@
 
 # 6.06 потерянные события слежки забыты
 @ disk/mod.rs
--DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
+-DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
 +DiskMsg::Seen(Watched::Lost) => {}
++DiskMsg::Sweep => self.sweep(cx),
 
 # 6.07 брошенное кругом исчезновение никому не сказано
 @ exec/mod.rs

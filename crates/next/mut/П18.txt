@@ -81,8 +81,8 @@
 
 # 18.15 цвет имени в дереве не по состоянию git
 @ files/mod.rs
--                    pen.tree(area, (&shelf.tree, top, names), edit, marks, lit)
-+                    pen.tree(area, (&shelf.tree, top, None), edit, marks, lit)
+-                        (&shelf.tree, top, names, view::flagged(seen)),
++                        (&shelf.tree, top, None, view::flagged(seen)),
 
 # 18.16 заголовок без ветки
 @ layout/mod.rs

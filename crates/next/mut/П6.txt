@@ -190,14 +190,14 @@
 +            Some(Pinned { .. }) => self.rect.x + across,
 
 # 6.33 меню теряет долю точки своего места
-@ popup/mod.rs
--        rect.y += at.1.fract();
-+        rect.y += 0.0;
+@ popup/view.rs
+-    rect.y += at.1.fract();
++    rect.y += 0.0;
 
 # 6.34 меню рисуется без доезда
 @ popup/mod.rs
--        Some(view.with((at, menu.drawn(now)), look, |list| {
-+        Some(view.with((at, view.top), look, |list| {
+-            (rect, menu.drawn(now)),
++            (rect, view.top),
 
 # 6.35 меню не просит кадров доезда
 @ popup/mod.rs
