@@ -704,7 +704,6 @@ fn shown_path_of_the_former_project_is_dropped() {
 
 /// Другой проект, пока клавиши у дерева: новое дерево знает, что они у него.
 #[test]
-#[ignore = "ошибка: Files::reopen ставит дерево нового проекта без клавиш, а они остаются у панели"]
 fn tree_of_another_project_keeps_the_keys() {
     both(FILES, |h| {
         key(h, "Alt+1");
