@@ -99,6 +99,7 @@
 +            Some(_) => {}
 
 # 17.19 строение прежнего текста ставит знаки
+= знаки строения о прежней ревизии сдвигаются по журналу до нынешней (`resolve`), пока журнал её помнит
 @ nav/marks.rs
 -        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision;
 +        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision + 1;

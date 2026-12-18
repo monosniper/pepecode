@@ -1,0 +1,36 @@
+# Иерархия типов: у метода наследника знак вверх по ответам сервера о строении, родителях и
+# наследниках; знак едет за правкой.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+файл a.ts
+    class A extends B {
+        run() {}
+    }
+файл b.ts
+    class B {
+        run() {}
+    }
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"textDocumentSync": 2, "documentSymbolProvider": true, "typeHierarchyProvider": true}}
+    textDocument/documentSymbol [{"name": "A", "kind": 5, "range": {"start": {"line": 0, "character": 0}, "end": {"line": 2, "character": 1}}, "selectionRange": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "children": [{"name": "run", "kind": 6, "range": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 12}}, "selectionRange": {"start": {"line": 1, "character": 4}, "end": {"line": 1, "character": 7}}}]}]
+    textDocument/prepareTypeHierarchy [{"name": "A", "kind": 5, "uri": "file://<проект>/a.ts", "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "selectionRange": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}}]
+    typeHierarchy/supertypes [{"name": "B", "kind": 5, "uri": "file://<проект>/b.ts", "range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}, "selectionRange": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 7}}}]
+    typeHierarchy/subtypes []
+---
+работа
+сервер
+работа
+сервер
+работа
+сервер
+работа
+сервер
+работа
+кадр знак
+клавиша Enter
+кадр едет

@@ -1,0 +1,36 @@
+# Переход к определению: несколько мест - список у курсора со строками кода закрытого файла и их
+# цветами, выбор - переход; знак "ищу" в строке статуса.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+файл a.ts
+    import { beta } from "./b";
+    const x = beta(1);
+файл b.ts
+    export function alpha() {}
+
+    export function beta(n: number) {}
+    export const gamma = () => beta(2);
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"definitionProvider": true}}
+    textDocument/definition [{"uri": "file://<проект>/b.ts", "range": {"start": {"line": 2, "character": 16}, "end": {"line": 2, "character": 20}}}, {"uri": "file://<проект>/b.ts", "range": {"start": {"line": 3, "character": 31}, "end": {"line": 3, "character": 35}}}]
+---
+клавиша Down
+клавиша End
+клавиша Left
+клавиша Left
+клавиша Left
+клавиша Left
+клавиша Ctrl+B
+работа
+сервер
+работа
+кадр список
+клавиша Down
+клавиша Enter
+работа
+кадр выбрано
