@@ -37,8 +37,12 @@ pub use pepe_lib::platform::{
     needs::{Installed, Missing},
 };
 pub use pepe_lib::vcs::branch_review::Target;
-use pepe_lib::viewers::archive::{Format, Listing};
-use pepe_lib::viewers::{preview::Preview, preview_images::Images};
+use pepe_lib::viewers::{
+    archive::{Format, Listing},
+    pdf::Document,
+    preview::Preview,
+    preview_images::Images,
+};
 pub use pepe_lib::{
     files::Bin,
     files::disk::save::Stamp as DiskStamp,
@@ -177,6 +181,10 @@ pub trait World: Bin + Send + Sync {
     /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
     /// кэш `images`, он возвращается следующему разбору.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (Preview, Images);
+    /// Документ PDF и размеры его страниц в пунктах.
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
+    /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

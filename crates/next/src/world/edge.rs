@@ -25,6 +25,7 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, Format, Listing},
+        pdf::Document,
         preview::{self, Preview},
         preview_images::Images,
     },
@@ -266,6 +267,14 @@ impl World for Edge {
         let preview = preview::parse(path, text, &mut images);
 
         (preview, images)
+    }
+
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        document.page(page, width)
     }
 
     fn stop(&self, id: SubId) {

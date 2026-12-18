@@ -33,6 +33,7 @@ use pepe_lib::{
         self,
         archive::{self, Format, Listing},
         kind::ViewKind,
+        pdf::Document,
         preview::{self, Preview},
         preview_images::Images,
     },
@@ -197,6 +198,8 @@ struct State {
     played: Vec<PathBuf>,
     /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` падает.
     inspected: usize,
+    /// Нарисованные страницы PDF: номер и ширина.
+    pages: Vec<(usize, usize)>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -695,6 +698,23 @@ impl World for Fake {
         (preview, images)
     }
 
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    /// Подложная страница: квадрат цвета по номеру.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        let _ = document;
+        self.state().pages.push((page, width));
+
+        Some(Picture {
+            width,
+            height: width,
+            pixels: vec![0x0010_2030 + page as u32; width * width],
+            frames: Vec::new(),
+        })
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -970,6 +990,7 @@ impl Harness {
             browsed: Vec::new(),
             played: Vec::new(),
             inspected: 0,
+            pages: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1926,6 +1947,11 @@ impl Harness {
     /// Файлы, отданные программе системы, с прошлого вызова.
     pub fn played(&self) -> Vec<PathBuf> {
         std::mem::take(&mut self.world.state().played)
+    }
+
+    /// Нарисованные страницы PDF (номер и ширина) с прошлого вызова.
+    pub fn pages(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.world.state().pages)
     }
 
     /// Страницы, открытые браузером с прошлого вызова.
