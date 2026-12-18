@@ -7,6 +7,7 @@ use super::harness::both;
 use crate::{
     disk::msg::DiskMsg,
     exec::{At, Part},
+    texts::view::Text,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("ro/b.rs", "beta\n")];
@@ -153,4 +154,24 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
             );
         });
     }
+}
+
+/// Файл открытого текста стал не текстом: текст на месте и правится, об этом сказано.
+#[test]
+fn file_that_is_no_longer_text_keeps_the_text() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        std::fs::write(h.path("a.rs"), [0u8, 159, 146, 150, 0, 255, 0, 1]).unwrap();
+        h.watched(&["a.rs"]);
+        h.settle();
+        let text = h.see::<Text>(&h.path("a.rs")).unwrap();
+        assert!(text.supported, "текст заменён не текстом");
+        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
+        let said = h
+            .notice()
+            .map(|(text, _)| text.to_owned())
+            .unwrap_or_default();
+        assert!(said.contains("a.rs"), "{said}");
+        assert_eq!(h.questions(), 0);
+    });
 }

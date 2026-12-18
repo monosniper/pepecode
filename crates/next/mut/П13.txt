@@ -212,6 +212,7 @@
 +            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
 
 # 13.r18 не узнать отметку перед записью - пишется
+= отметку не узнать - нет прав на каталог, и запись тут же отказывает сама
 @ disk/mod.rs
 -                Some((_, Err(error))) => return Written::Failed(error.to_string()),
 +                Some((_, Err(error))) => drop(error),
