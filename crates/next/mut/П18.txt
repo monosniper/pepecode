@@ -69,8 +69,8 @@
 
 # 18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
 @ vcs/mod.rs
--        let statuses = (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-+        let statuses = (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
+-            (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
++            (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
 
 # 18.14 цвет имени во вкладке не по состоянию git
 @ panes/mod.rs
