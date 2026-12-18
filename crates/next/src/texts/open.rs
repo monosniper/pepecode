@@ -23,7 +23,7 @@ use crate::{
     exec::{
         Cx, Reader, Seen, View,
         input::{Context, K},
-        view::{Area, AreaKind, AreaView, Keys, Place, PlaceView, Point, Rect},
+        view::{Area, AreaKind, AreaView, Keys, Point, Rect},
     },
     panes::view::text_area,
     viewers::view::view_area,
@@ -514,18 +514,6 @@ impl View<Caret> for Open {
 impl View<Journal> for Open {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> JournalView {
         JournalView(self.journal.clone())
-    }
-}
-
-/// Вид вкладки не текста стоит на месте текста и берёт клавиши.
-impl View<Place> for Open {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        if ViewKind::of(path).edits_text() {
-            return PlaceView::default();
-        }
-        let place = seen.place(&text_area(path.clone()));
-
-        place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
     }
 }
 

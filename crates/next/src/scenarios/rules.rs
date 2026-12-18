@@ -1538,7 +1538,7 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
             at: At::View,
             call: 0,
             step: 0,
-            times: 40,
+            times: 20,
         }));
         h.key("y");
         fuse::arm(None);

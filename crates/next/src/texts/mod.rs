@@ -71,6 +71,8 @@ const SCROLL_DEADLINE: &str = "прокрутка и полоса";
 #[derive(Default)]
 pub struct Texts {
     open: Tracked<Open>,
+    /// Тексты, вместо которых во вкладке вид: им место текста.
+    covers: Tracked<Cover>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
     /// Есть, пока читается хоть один.
@@ -89,6 +91,26 @@ pub struct Texts {
 /// Слой клавиш, пока файл открывается.
 struct Waits;
 
+/// Вид вкладки не текста стоит на месте текста.
+struct Cover;
+
+impl View<Place> for Cover {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+        let place = seen.place(&text_area(path.clone()));
+
+        place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
+    }
+}
+
+impl Texts {
+    /// Вид вместо текста `path` - у не текста.
+    fn cover(&mut self, path: &Path, cx: &mut Cx<Self>) {
+        if !ViewKind::of(path).edits_text() {
+            self.covers.insert(path.to_owned(), Cover, cx);
+        }
+    }
+}
+
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
     at: Option<Aim>,
@@ -102,6 +124,8 @@ feeds! { Texts {
         Caret(path),
         Journal(path),
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
+    }
+    covers: Cover[path: PathBuf] => {
         Place(PlaceId { area: AreaRef { part: Part::Viewers, area: AreaId::View(path) }, .. })
             = PlaceId { area: view_area(path.clone()), by: text_area(path) },
     }
@@ -451,6 +475,7 @@ impl Texts {
         let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
         open.wraps = self.wraps.remove(&path);
         self.open.insert(path.clone(), open, cx);
+        self.cover(&path, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
     }
@@ -494,6 +519,8 @@ impl Texts {
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
         for (from, to) in moves.collect::<Vec<_>>() {
+            self.covers.remove(&from, cx);
+            self.cover(&to, cx);
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
             }
@@ -518,6 +545,7 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
+            self.covers.remove(path, cx);
             if let Some(wraps) = self.open.remove(path, cx).and_then(|open| open.wraps) {
                 self.wraps.insert(path.clone(), wraps);
             }
@@ -838,6 +866,7 @@ impl Component for Texts {
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open: std::mem::take(&mut self.open),
+            covers: std::mem::take(&mut self.covers),
             wraps: std::mem::take(&mut self.wraps),
             ..Texts::default()
         };
