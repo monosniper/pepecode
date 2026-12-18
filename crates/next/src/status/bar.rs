@@ -192,6 +192,17 @@ impl<'a> Bar<'a> {
         })
     }
 
+    /// Левый верхний угол места `source` в окне.
+    pub(super) fn corner(&self, source: Source) -> Option<Point> {
+        let places = self.draw(&mut Display::default());
+        let (_, (left, _), (top, _)) = places.into_iter().flatten().find(|it| it.0 == source)?;
+
+        Some(Point {
+            x: self.area.left as f64 + f64::from(left),
+            y: self.area.top as f64 + f64::from(top),
+        })
+    }
+
     /// Строка `text` с левого края `left`; итог - её ширина.
     fn write(&self, out: &mut Display, face: Face, text: &str, left: f32, color: u32) -> f32 {
         let (scale, height) = (self.look.scale, self.area.height);

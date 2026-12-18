@@ -439,7 +439,7 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 }
 
 /// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.
-fn whole(h: &mut Harness, name: &str) {
+pub(super) fn whole(h: &mut Harness, name: &str) {
     h.settle();
     h.wait(20_000);
     h.check();

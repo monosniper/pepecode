@@ -3,6 +3,7 @@
 mod acceptance;
 mod colors;
 mod cost;
+mod disk;
 mod drawing;
 mod files;
 mod focus;

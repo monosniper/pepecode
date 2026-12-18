@@ -58,6 +58,8 @@ macro_rules! services {
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
             Need = crate::need::Need;
+            Disk = crate::disk::Disk;
+            Guard = crate::guard::Guard;
         }
     };
 }
@@ -208,7 +210,6 @@ pub enum Sign {
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
 pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
-    (13, &[Sign::SavingSettings]),
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
@@ -271,7 +272,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
 /// Места, чьё нажатие ждёт своей задачи: её номер.
 pub(crate) fn later_place(source: Source) -> Option<u8> {
     match source {
-        Source::Encoding => Some(13),
         Source::Sign(_) => Some(17),
         _ => None,
     }

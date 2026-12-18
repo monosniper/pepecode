@@ -90,6 +90,9 @@ pub trait World: Bin + Send + Sync {
     fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)>;
     /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
+    /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
+    /// или отказ словами.
+    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
     /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше

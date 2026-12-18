@@ -97,6 +97,10 @@ impl World for Edge {
         save::write(snapshot)
     }
 
+    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+        save::write_settings(file, values)
+    }
+
     fn rescue(&self, root: &Path, text: &Snapshot) {
         store::rescue(self.state.as_deref(), root, text);
     }

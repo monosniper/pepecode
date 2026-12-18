@@ -434,7 +434,7 @@ fn same_text_written_by_another_clears_the_mark_and_keeps_the_history() {
 }
 
 /// Русский текст в cp1251.
-fn cp1251(text: &str) -> Vec<u8> {
+pub(super) fn cp1251(text: &str) -> Vec<u8> {
     let byte = |sign: char| match sign {
         'А'..='я' => (sign as u32 - 'А' as u32 + 0xC0) as u8,
         _ => sign as u8,

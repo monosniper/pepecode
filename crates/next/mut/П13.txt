@@ -1,0 +1,112 @@
+# 13.01 отказ одного файла закрывает окно
+@ guard/mod.rs
+-            if waiting.keys().all(|path| is_written(path, cx)) {
+-                self.quitting.remove(&(), cx);
++            if waiting.keys().any(|path| is_written(path, cx)) {
++                self.quitting.remove(&(), cx);
+
+# 13.02 настройки пишутся мимо полосы
+@ disk/mod.rs
+-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
++                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
+
+# 13.03 сверка стенограммы
+@ disk/mod.rs
+-        if self.writing_now.get(path).is_some() || self.live.contains(path) {
++        if self.writing_now.get(path).is_some() {
+
+# 13.04 знак вне кодировки не проверяется до записи
+@ disk/mod.rs
+-            if let Some(sign) = snapshot.unencodable() {
+-                return Written::Unencodable(sign);
+-            }
++
+
+# 13.05 о знаке вне кодировки не спрашивают
+@ disk/mod.rs
+-                self.unencodable(path.clone(), sign, cx);
++
+
+# 13.06 "Сохранить в UTF-8" не пишет
+@ disk/encoding.rs
+     cx.to(TextsMsg::Encode { path, encoding });
+-    cx.to(TextsMsg::Save { paths, over: false });
++    drop(paths);
+
+# 13.07 перечитанное в кодировке кладётся поверх набранного
+@ disk/encoding.rs
+-        let Some(text) = cx.see::<Text>(&path).filter(|text| text.revision() == revision) else {
++        let Some(text) = cx.see::<Text>(&path) else {
+
+# 13.08 перечитать с правками - без вопроса
+@ disk/encoding.rs
+-        if !text.dirty {
++        if text.dirty || !text.dirty {
+
+# 13.09 перечитать в кодировке, в которой байты не читаются
+@ disk/encoding.rs
+-    if buffer.encoding().without_bom() != encoding {
++    if buffer.encoding().without_bom() != encoding && false {
+
+# 13.10 меню кодировки: пункты перепутаны
+@ disk/encoding.rs
+-            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item == 0, cx),
++            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item != 0, cx),
+
+# 13.11 нажатие кодировки не доходит до Disk
+@ status/mod.rs
+-                cx.to(DiskMsg::Encoding { at });
++                drop(at);
+
+# 13.12 копии проверок - перемены
+@ disk/mod.rs
+-            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
++            is_temporary(name)
+
+# 13.13 сброс Disk забывает стенограммы
+@ disk/mod.rs
+-            live: std::mem::take(&mut self.live),
++
+
+# 13.14 смена проекта не ждёт записи
+@ guard/mod.rs
+-                        cx.to(TextsMsg::Save { paths, over: false });
+-                        self.settle(cx);
++                        cx.to(TextsMsg::Save { paths, over: false });
++                        self.left(true, cx);
+
+# 13.15 отказ записи не отменяет смену проекта
+@ guard/mod.rs
+                 self.closing.clear();
+-                self.leave_failed(cx);
++
+
+# 13.16 смена проекта с правками - без вопроса
+@ guard/mod.rs
+-        if dirty.is_empty() {
++        if dirty.is_empty() || true {
+
+# 13.17 "не сохранять" при смене проекта - отказ
+@ guard/mod.rs
+-                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
++                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(false, cx),
+
+# 13.18 вопрос о смене проекта не снят, когда правки записаны
+@ guard/mod.rs
+-            if asked.keys().all(|path| !is_dirty(path, cx)) {
++            if asked.keys().all(|path| !is_dirty(path, cx)) && false {
+
+# 13.19 знак записи настроек не горит
+@ disk/mod.rs
+-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
++                let query = Query::new(Lane::Writes, write);
+
+# 13.20 отказ записи настроек не доходит
+@ disk/mod.rs
+-                    Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
++                    Answer::Cached(_) | Answer::Failed => Ok(String::new()),
+
+# 13.21 перечитанное то же - перечитывается заново
+@ disk/encoding.rs
+-        if buffer.same_as(&text.snapshot) {
++        if buffer.same_as(&text.snapshot) && false {
