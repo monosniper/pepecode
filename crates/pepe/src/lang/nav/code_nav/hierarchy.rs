@@ -106,6 +106,7 @@ pub(crate) mod tests {
     use crate::lang::nav::msg::NavMsg;
     use crate::lsp::language_servers::PendingRequest;
     use crate::lsp::language_servers::tests::{servers, serving};
+    use pepe_lib::nav::hierarchy::TypeKey;
     use serde_json::json;
 
     fn nav(app: &App) -> &crate::lang::nav::Nav {
