@@ -23,6 +23,7 @@ use pepe_lib::{
     },
     infra::util::moved,
     keymap::{Gesture, edit},
+    viewers::kind::ViewKind,
 };
 use pepe_ui::{
     draw::{Display, Look},
@@ -49,6 +50,7 @@ use crate::{
     },
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
+    viewers::view::view_area,
 };
 use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
@@ -100,6 +102,8 @@ feeds! { Texts {
         Caret(path),
         Journal(path),
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
+        Place(PlaceId { area: AreaRef { part: Part::Viewers, area: AreaId::View(path) }, .. })
+            = PlaceId { area: view_area(path.clone()), by: text_area(path) },
     }
     waits: Waits[id: ()] => {
         Area(OPENING),
@@ -226,9 +230,10 @@ impl Texts {
         }
     }
 
-    /// Под вопросом о диске ли текст: он не правится.
+    /// Текст не правится: он под вопросом о диске или вместо него во вкладке вид.
     fn held(path: &Path, cx: &Cx<Self>) -> bool {
         (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+            || !ViewKind::of(path).edits_text()
     }
 
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
@@ -787,7 +792,11 @@ impl Component for Texts {
         let AreaId::Text(path) = area else {
             return;
         };
-        if let Some(open) = self.open.get(path) {
+        if let Some(open) = self
+            .open
+            .get(path)
+            .filter(|_| ViewKind::of(path).edits_text())
+        {
             let over = |place: &PlaceView| place.over && place.at(now) == rect;
             let here = Typed {
                 path,

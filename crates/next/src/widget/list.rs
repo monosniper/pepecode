@@ -2,7 +2,10 @@
 
 use std::time::Instant;
 
-use pepe_lib::editor::{list::pick, scroll::wheel_of};
+use pepe_lib::editor::{
+    list::pick,
+    scroll::{WheelInput, wheel_of},
+};
 use pepe_ui::{draw::pen::visible_rows, keys::Act};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -102,6 +105,13 @@ impl Sight {
         let to = self.scroll.drawn(self.at, now) + path;
         self.stop(now);
         self.at = to.clamp(0.0, rows.last());
+    }
+
+    /// Шаг клавишей на `lines` строк: с доездом, как щелчок колеса.
+    pub fn push(&mut self, lines: f64, rows: Rows, now: Instant) {
+        self.at += self
+            .scroll
+            .wheel(WheelInput::Push(lines), self.span(rows), now);
     }
 
     /// Доезд прерван на нарисованном.

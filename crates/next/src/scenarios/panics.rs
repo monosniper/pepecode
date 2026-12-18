@@ -325,6 +325,20 @@ fn carrying(h: &mut Harness) {
     h.settle();
 }
 
+/// Открыта картинка.
+fn picture(h: &mut Harness) {
+    std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
+    h.open("a.png", false);
+    h.settle();
+}
+
+/// Открыто видео: кадр даёт подложный ffmpeg.
+fn video(h: &mut Harness) {
+    std::fs::write(h.path("clip.mp4"), "кадр").unwrap();
+    h.open("clip.mp4", false);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -354,6 +368,15 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
+        (Part::Viewers, At::Handle | At::Changed | At::View) => (nothing, video),
+        (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("=")),
+        (Part::Viewers, At::Under) => (picture, |h| {
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
+        (Part::Viewers, At::Deadline) => {
+            return Err("срок кадра и доезда - только кадры, доставки у него нет");
+        }
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),

@@ -7,8 +7,8 @@ use std::{
 
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
-    infra::util::{WHOLE, regular},
     session::{projects::session_name, rescue_files},
+    viewers::kind::ViewKind,
 };
 
 use super::DiskStamp;
@@ -30,9 +30,8 @@ pub(super) fn stamp(path: &Path) -> io::Result<Option<DiskStamp>> {
 
 pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
-    regular(path, WHOLE)?;
 
-    Ok((Buffer::open_in(path, wanted)?, stamp))
+    Ok((ViewKind::read(path, wanted)?, stamp))
 }
 
 /// Каталог восстановления проекта `root` в каталоге состояния `state`.

@@ -155,7 +155,7 @@ pub enum SearchToggle {
 }
 
 /// Кнопка масштаба картинки.
-#[derive(Clone, Copy, Debug, PartialEq)]
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum ZoomButton {
     /// Мельче.
     Out,

@@ -12,13 +12,11 @@ mod preview_selection;
 mod state;
 pub(crate) mod view;
 
+pub(crate) use pepe_lib::viewers::kind::{ViewKind, format_of};
+pub(crate) use pepe_lib::viewers::zoom::zoom_in;
 pub(crate) use state::Viewers;
 
-use std::{
-    path::{Path, PathBuf},
-    sync::Arc,
-    time::Instant,
-};
+use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use crate::paint::{BarButton, Icon, Zoom};
 use crate::viewers::{archive_viewer::ArchiveView, pdf_viewer::PdfView};
@@ -65,30 +63,12 @@ impl PictureView {
     }
 }
 
-/// Масштаб картинки `picture` в области `room`: заданный `zoom` или вписанный целиком в
-/// пределах масштаба.
-pub(crate) fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize)) -> Zoom {
-    let size = (picture.width, picture.height);
-
-    zoom.unwrap_or(Zoom {
-        scale: crate::paint::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
-        center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
-    })
-}
-
 /// Подписи полосы над просмотром.
 pub(crate) struct BarTexts {
     pub(crate) name: String,
     pub(crate) details: Vec<String>,
     pub(crate) aside: String,
     pub(crate) actions: Vec<(BarButton, Icon, &'static str)>,
-}
-
-/// Расширение файла `path` прописными: "PNG".
-pub(crate) fn format_of(path: &Path) -> String {
-    (path.extension())
-        .map(|extension| extension.to_string_lossy().to_uppercase())
-        .unwrap_or_default()
 }
 
 impl View {
@@ -125,49 +105,6 @@ impl View {
             View::Archive(view) => Some(view),
             _ => None,
         }
-    }
-}
-
-/// Чем файл показывается во вкладке: по расширению.
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum ViewKind {
-    Text,
-    Picture,
-    Video,
-    Pdf,
-    Archive(pepe_lib::viewers::archive::Format),
-}
-
-impl ViewKind {
-    pub(crate) fn of(path: &Path) -> Self {
-        if let Some(format) = pepe_lib::viewers::archive::format(path) {
-            return Self::Archive(format);
-        }
-        match () {
-            _ if pepe_lib::viewers::pdf::is_pdf(path) => Self::Pdf,
-            _ if pepe_lib::viewers::video::is_video(path) => Self::Video,
-            _ if pepe_lib::viewers::picture::is_picture(path) => Self::Picture,
-            _ => Self::Text,
-        }
-    }
-
-    /// Читает файл `path` для вкладки: текст - только у текстового вида, в кодировке `wanted`,
-    /// если байты в ней читаются (`Buffer::open_in`).
-    pub(crate) fn read(
-        path: &Path,
-        wanted: Option<pepe_core::Encoding>,
-    ) -> std::io::Result<pepe_core::Buffer> {
-        crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
-        match Self::of(path) {
-            Self::Text => pepe_core::Buffer::open_in(path, wanted),
-            _ => Ok(pepe_core::Buffer::opaque(path)),
-        }
-    }
-
-    /// Текст вкладки показан и правится: у PDF и архива на его месте страницы и список,
-    /// у картинки и видео текста нет.
-    pub(crate) fn edits_text(self) -> bool {
-        self == Self::Text
     }
 }
 
@@ -224,6 +161,8 @@ impl Viewers {
 
 #[cfg(test)]
 mod tests {
+    use std::path::Path;
+
     use super::*;
     use crate::paint;
 

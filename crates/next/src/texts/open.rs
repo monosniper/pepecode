@@ -6,6 +6,7 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 use pepe_lib::{
     editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
     keymap::Gesture,
+    viewers::kind::ViewKind,
 };
 use pepe_ui::paint::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -22,9 +23,10 @@ use crate::{
     exec::{
         Cx, Reader, Seen, View,
         input::{Context, K},
-        view::{Area, AreaKind, AreaView, Keys, Point, Rect},
+        view::{Area, AreaKind, AreaView, Keys, Place, PlaceView, Point, Rect},
     },
     panes::view::text_area,
+    viewers::view::view_area,
     widget::scroll::{Bar, Scroll, Span},
     world::DiskStamp,
 };
@@ -515,9 +517,23 @@ impl View<Journal> for Open {
     }
 }
 
+/// Вид вкладки не текста стоит на месте текста и берёт клавиши.
+impl View<Place> for Open {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+        if ViewKind::of(path).edits_text() {
+            return PlaceView::default();
+        }
+        let place = seen.place(&text_area(path.clone()));
+
+        place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
+    }
+}
+
 impl View<Area> for Open {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AreaView {
+    fn view(&self, path: &PathBuf, _: &mut Reader) -> AreaView {
+        let view = !ViewKind::of(path).edits_text();
         AreaView {
+            active: view.then(|| view_area(path.clone())),
             keys: Some(Keys {
                 context: Context::Editor,
                 text: true,
