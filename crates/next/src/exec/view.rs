@@ -424,3 +424,18 @@ impl Key for Stack {
     type Id = ();
     type Value = StackView;
 }
+
+#[cfg(test)]
+mod tests {
+    use super::Rect;
+
+    /// Половина точки - вверх и влево, как сдвиг рядов текста.
+    #[test]
+    fn half_point_goes_up() {
+        let area = Rect::new(2.5, 10.5, 4.5, 2.0).area();
+        assert_eq!(
+            (area.left, area.top, area.width, area.height),
+            (2, 10, 4, 2)
+        );
+    }
+}

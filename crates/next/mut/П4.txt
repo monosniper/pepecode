@@ -15,7 +15,7 @@
 -&& let Some(open) = self.opened_by(act, under.source)
 -{
 +let act = under.act(button);
-+self.press_past(&area);
++let _ = self.press_past(&area, button);
 +if let Some(act) = act
 +&& let Some(open) = self.opened_by(act, under.source)
 +{

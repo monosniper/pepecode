@@ -1,11 +1,7 @@
 # 11.01 просьба прочитать уходит, когда до неё дошёл поток
 @ exec/work.rs
--                    let wait = ask(world);
--
--                    Box::new(move |_| Done::Answer(finish(wait())))
-+                    let _ = world;
-+
-+                    Box::new(move |world| Done::Answer(finish(ask(world)())))
+-        Self::with(Lane::Clipboard, Job::Ahead(Box::new(|world| world.paste())))
++        Self::with(Lane::Clipboard, Job::Here(Box::new(|world| world.paste()())))
 
 # 11.02 ошибка буфера заменена "занят"
 @ texts/clip.rs

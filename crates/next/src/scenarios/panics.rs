@@ -652,6 +652,25 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
     });
 }
 
+/// Паника в рисовании, после которой опубликовано то же, что было: следующий кадр всё равно целый.
+#[test]
+fn panic_in_paint_without_news_gives_a_whole_frame() {
+    use crate::layout::view::{EDGES, FRAME, LABEL, RIM};
+    both(FILES, |h| {
+        text(h);
+        let count =
+            |h: &Harness| [FRAME, RIM, LABEL, EDGES].map(|area| h.exec.drawn(&area).count());
+        let before = count(h);
+        assert_ne!(before, [0; 4]);
+        for _ in 0..2 {
+            h.panic_at(Part::Layout, At::Paint, 0);
+            h.key("Right");
+            h.assert_fell();
+            assert_eq!(count(h), before);
+        }
+    });
+}
+
 #[test]
 fn panic_of_the_popup_is_a_refusal_for_the_asker() {
     let fell = sweep(

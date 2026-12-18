@@ -136,6 +136,68 @@ fn empty_clipboard_pastes_nothing_and_says_nothing() {
     });
 }
 
+/// Строка, скопированная без выделения, и то же выделенное следом: вставка - по последней копии.
+#[test]
+fn copied_selection_like_the_copied_line_pastes_as_text() {
+    both(&[("a.txt", "ab\ncd\n")], |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+C");
+        // Скопированная строка выделена: копия её же - выделенного.
+        h.key("Ctrl+C");
+        h.click(&h.text_area("a.txt"), 1, 1);
+        h.key("Ctrl+V");
+        h.work();
+        assert_eq!(h.text("a.txt"), "ab\ncabd\n");
+    });
+}
+
+/// Правая кнопка при нескольких курсорах их не сводит.
+#[test]
+fn menu_keeps_several_carets() {
+    both(ONE, |h| {
+        h.open("a.txt", false);
+        h.key("Ctrl+Alt+Down");
+        let before = carets(h, "a.txt");
+        assert!(before.contains(' '), "{before}");
+        let at = h.at(&h.text_area("a.txt"), 3, 2);
+        h.press(at, Button::Right);
+        assert!(h.popup(AreaId::Menu));
+        assert_eq!(carets(h, "a.txt"), before);
+    });
+}
+
+/// Под вопросом о диске меню текста не открывается, и из панели без клавиш.
+#[test]
+fn no_menu_under_a_disk_question() {
+    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.open("b.txt", true);
+        h.change_on_disk("a.txt", "чужое\n");
+        assert_eq!(h.questions(), 1);
+        let at = h.at(&h.text_area("a.txt"), 0, 1);
+        h.press(at, Button::Right);
+        assert!(!h.popup(AreaId::Menu));
+    });
+}
+
+/// Вставка, которую ждали до падения `Texts`, после него места не занимает.
+#[test]
+fn paste_asked_before_a_fall_is_forgotten() {
+    both(ONE, |h| {
+        h.open("a.txt", false);
+        h.foreign("чужое");
+        h.key("Ctrl+V");
+        h.exec.fell(Part::Texts);
+        h.settle();
+        assert_eq!(h.text("a.txt"), ONE[0].1);
+        h.click(&h.text_area("a.txt"), 2, 0);
+        h.key("Ctrl+V");
+        h.work();
+        assert_eq!(h.text("a.txt"), "один\nдва\nчужоетри\nчетыре");
+    });
+}
+
 #[test]
 fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
     both(ONE, |h| {

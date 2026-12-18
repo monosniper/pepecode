@@ -78,6 +78,8 @@ use crate::{
 };
 
 pub const LINE: f64 = 20.0;
+/// Кругов работы до тишины больше этого не бывает.
+const ROUNDS: usize = 5000;
 /// Высота середины заголовка: в ней его кнопки.
 pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
@@ -339,7 +341,15 @@ impl World for Fake {
         }
         drop(state);
 
-        HIGHLIGHTING.parse(request, 0)
+        let parsed = HIGHLIGHTING.parse(request, 0);
+        // Разборов разом - не больше потоков сценариев.
+        let made = HIGHLIGHTING.made();
+        assert!(
+            made <= 64,
+            "наборов грамматик приготовлено {made}: разобравший свой не вернул"
+        );
+
+        parsed
     }
 
     fn copy(&self, clip: Clip) {
@@ -1006,16 +1016,25 @@ impl Harness {
         text_area(self.path(name))
     }
 
-    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`.
+    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет за
+    /// `ROUNDS` кругов - работа порождает сама себя.
     pub fn work(&mut self) {
-        loop {
-            let finished = self.start();
+        let mut last = Vec::new();
+        for _ in 0..ROUNDS {
+            let works = self.exec.take_works();
+            let names: Vec<_> = works.iter().map(|it| (it.lane(), it.name())).collect();
+            let finished: Vec<_> = works
+                .into_iter()
+                .map(|work| work.run(&*self.world))
+                .collect();
             let idle = finished.is_empty();
             self.finish(finished);
             if !self.exec.arrive() && idle {
                 return;
             }
+            last = names;
         }
+        panic!("работа не стихает за {ROUNDS} кругов, последние: {last:?}");
     }
 
     /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.

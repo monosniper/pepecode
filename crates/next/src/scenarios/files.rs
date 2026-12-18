@@ -408,6 +408,10 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
         assert_eq!(drawn(h), tree);
         // Вернувшийся курсор виден сразу, сколько бы его ни было: мигание - сначала.
         h.focus_window(true);
+        assert!(
+            h.exec.sleep_until().is_none(),
+            "клавиши у дерева - мигать нечему"
+        );
         let lit = drawn(h);
         h.wait(700);
         key(h, "Esc");
@@ -644,6 +648,70 @@ fn name_field_rolls_with_the_tree() {
         assert_ne!(h.exec.cursor(), Cursor::Text);
         h.type_in("x");
         assert_eq!(h.see::<Naming>(&()).unwrap().text, "x");
+    });
+}
+
+/// Поле, уехавшее за шапку, там не нажать.
+#[test]
+fn name_field_under_the_head_is_not_pressed() {
+    long(|h| {
+        at(h, "f14");
+        h.key("Shift+F6");
+        let tree = place_of(&h.exec, &TREE).unwrap();
+        let field = place_of(&h.exec, &NAME).unwrap();
+        let over = Point {
+            x: 100.0,
+            y: field.y + 80.0,
+        };
+        let mid = |h: &Harness| {
+            let it = place_of(&h.exec, &NAME).unwrap();
+
+            Point {
+                x: it.x + 5.0,
+                y: it.y + it.height / 2.0,
+            }
+        };
+        let mut by = -6.0;
+        for _ in 0..200 {
+            let y = mid(h).y;
+            if y < tree.y {
+                break;
+            }
+            h.touch(over, Some((0.0, by)));
+            h.wait(3000);
+            if mid(h).y > y {
+                by = -by;
+            }
+        }
+        let at = mid(h);
+        assert!(at.y < tree.y && at.y > 0.0, "{at:?} {tree:?}");
+        h.exec.pointer(at);
+        assert_ne!(h.exec.cursor(), Cursor::Text);
+    });
+}
+
+/// Показ в дереве прежнего проекта не доходит до дерева нового.
+#[test]
+fn shown_path_of_the_former_project_is_dropped() {
+    both(FILES, |h| {
+        h.exec.send(LayoutMsg::FlipPanel);
+        h.exec.send(FilesMsg::Show(h.path("src/in/d.txt")));
+        h.exec.project(h.path("src"));
+        h.settle();
+        assert_eq!(h.tree(), ["in>", "c.txt"]);
+    });
+}
+
+/// Другой проект, пока клавиши у дерева: новое дерево знает, что они у него.
+#[test]
+#[ignore = "ошибка: Files::reopen ставит дерево нового проекта без клавиш, а они остаются у панели"]
+fn tree_of_another_project_keeps_the_keys() {
+    both(FILES, |h| {
+        key(h, "Alt+1");
+        assert!(h.see::<Tree>(&()).unwrap().keys);
+        h.exec.project(h.path("src"));
+        h.settle();
+        assert!(h.see::<Tree>(&()).unwrap().keys);
     });
 }
 
@@ -969,6 +1037,7 @@ fn taken_places_are_asked_about_one_by_one_or_at_once() {
     both(FILES, |h| {
         collide(h);
         key(h, "Esc");
+        assert!(h.title().is_none(), "о втором не спрошено");
         assert_eq!(names(h, ""), ["a.txt", "b.txt", "src"], "отменён весь");
         assert_eq!(h.on_disk("src/a.txt"), "прежний");
     });
@@ -1214,6 +1283,9 @@ fn carried_rows_land_in_the_folder_under_the_pointer() {
         h.carry("b.txt", out);
         h.settle();
         assert!(exists(h, "b.txt"));
+        h.carry("src/in", out);
+        h.settle();
+        assert!(exists(h, "src/in") && !exists(h, "in"), "и вложенное");
     });
 }
 
