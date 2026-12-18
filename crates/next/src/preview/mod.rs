@@ -136,9 +136,9 @@ impl View<Aside> for Board {
             .see::<Prompt>(&())
             .is_some_and(|it| it.kind == Kind::Grep);
         let path = seen.see::<Shown>(&())?.active()?.clone();
-        let opened = seen.see::<Text>(&path).is_some();
-        let has = preview::has(&path) && ViewKind::of(&path).edits_text() && opened;
-        if !has || !self.on || grepping {
+        // Текст читается только у файла с предпросмотром: правка прочих вид не пересчитывает.
+        let has = preview::has(&path) && ViewKind::of(&path).edits_text();
+        if !has || !self.on || grepping || seen.see::<Text>(&path).is_none() {
             return None;
         }
         let apart = preview::is_table(&path);
