@@ -60,9 +60,9 @@
 +                let _ = &sheet.shows;
 
 # 19.10 анимация идёт у скрытой вкладки
-@ viewers/mod.rs
--            .filter(|(path, _)| room(path, seen).is_some());
-+            .filter(|(path, _)| room(path, seen).is_some() || path.exists());
+@ viewers/paint.rs
+-        .is_some_and(|it| it.as_path() == path)
++        .is_some_and(|_| seen.see::<Text>(&path.to_owned()).is_some())
 
 # 19.11 Shift+0 у вида - масштаб, а не набор тексту
 @ exec/input/keys.rs

@@ -545,7 +545,7 @@ mod tests {
         let picture = Arc::new(Picture {
             width: 4,
             height: 2,
-            pixels: vec![0xffff_0000, 0x8000_00ff, 0xff00_ff00, 0x0000_0000].repeat(2),
+            pixels: [0xffff_0000, 0x8000_00ff, 0xff00_ff00, 0x0000_0000].repeat(2),
             frames: Vec::new(),
         });
         let zooms = [
