@@ -35,8 +35,7 @@
 
 # 13.07 перечитанное в кодировке кладётся поверх набранного
 @ disk/encoding.rs
--        let Some(text) = cx.see::<Text>(&path).filter(|text| text.revision() == revision) else {
-+        let Some(text) = cx.see::<Text>(&path) else {
+-            .filter(|text| text.revision() == revision)
 
 # 13.08 перечитать с правками - без вопроса
 @ disk/encoding.rs
@@ -85,6 +84,7 @@
 @ guard/mod.rs
 -        if dirty.is_empty() {
 +        if dirty.is_empty() || true {
+ return cx.answer(asker, Reply::Answered(true));
 
 # 13.17 "не сохранять" при смене проекта - отказ
 @ guard/mod.rs
