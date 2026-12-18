@@ -19,10 +19,10 @@ pub use layout::form_area;
 use layout::{frame, plan};
 
 mod card;
-mod control;
-mod keys;
-mod keys_popup;
-mod layout;
+pub(crate) mod control;
+pub(crate) mod keys;
+pub(crate) mod keys_popup;
+pub(crate) mod layout;
 mod row;
 
 /// Чем управляет строка экрана.
@@ -133,41 +133,41 @@ pub struct Form<'a, A> {
 /// 68, шапка 36, поля содержимого 24/32, колонка строк не шире 760, строка 32 с полями 12,
 /// пункт сетки 28 шириной 240-340 через 12 и 2, не больше 4 в ряду, промежуток групп 24,
 /// карточки тем 134x158 и стилей 181x148 через 12.
-const NAV: f32 = 272.0;
+pub(crate) const NAV: f32 = 272.0;
 /// Модалка не больше 1100x760, поля до края окна 24.
-const MODAL: (f32, f32) = (1100.0, 760.0);
-const MODAL_MARGIN: f32 = 24.0;
-const NAV_PAD: f32 = 12.0;
-const NAV_ROW: f32 = 24.0;
-const NAV_TOP: f32 = 46.0;
-const FOOT: f32 = 68.0;
-const HEAD: f32 = 36.0;
-const BODY_TOP: f32 = 24.0;
-const BODY_SIDE: f32 = 32.0;
+pub(crate) const MODAL: (f32, f32) = (1100.0, 760.0);
+pub(crate) const MODAL_MARGIN: f32 = 24.0;
+pub(crate) const NAV_PAD: f32 = 12.0;
+pub(crate) const NAV_ROW: f32 = 24.0;
+pub(crate) const NAV_TOP: f32 = 46.0;
+pub(crate) const FOOT: f32 = 68.0;
+pub(crate) const HEAD: f32 = 36.0;
+pub(crate) const BODY_TOP: f32 = 24.0;
+pub(crate) const BODY_SIDE: f32 = 32.0;
 /// Поле под закреплёнными строками раздела до черты.
-const PINNED_GAP: f32 = 12.0;
-const COLUMN: f32 = 760.0;
+pub(crate) const PINNED_GAP: f32 = 12.0;
+pub(crate) const COLUMN: f32 = 760.0;
 /// Высота строки настроек при масштабе 1.
 pub const ROW: f32 = 32.0;
-const ROW_PAD: f32 = 12.0;
-const TILE: f32 = 28.0;
-const TILE_WIDTH: (f32, f32) = (240.0, 340.0);
-const TILE_GAP: (f32, f32) = (12.0, 2.0);
-const TILES: usize = 4;
-const GROUP_GAP: f32 = 24.0;
-const GROUP_HEAD: f32 = 26.0;
-const NOTE: f32 = 20.0;
-const THEME_CARD: (f32, f32) = (134.0, 158.0);
-const STYLE_CARD: (f32, f32) = (181.0, 148.0);
-const CARD_GAP: f32 = 12.0;
+pub(crate) const ROW_PAD: f32 = 12.0;
+pub(crate) const TILE: f32 = 28.0;
+pub(crate) const TILE_WIDTH: (f32, f32) = (240.0, 340.0);
+pub(crate) const TILE_GAP: (f32, f32) = (12.0, 2.0);
+pub(crate) const TILES: usize = 4;
+pub(crate) const GROUP_GAP: f32 = 24.0;
+pub(crate) const GROUP_HEAD: f32 = 26.0;
+pub(crate) const NOTE: f32 = 20.0;
+pub(crate) const THEME_CARD: (f32, f32) = (134.0, 158.0);
+pub(crate) const STYLE_CARD: (f32, f32) = (181.0, 148.0);
+pub(crate) const CARD_GAP: f32 = 12.0;
 /// Высота контрола в строке (`control-sm`), переключатель 28x16, поле не уже 120, значение с кнопками 100.
-const CONTROL: f32 = 24.0;
-const SWITCH: (f32, f32) = (28.0, 16.0);
-const VALUE_MIN: f32 = 120.0;
-const STEPPER: f32 = 100.0;
-const CONTROL_PAD: f32 = 12.0;
+pub(crate) const CONTROL: f32 = 24.0;
+pub(crate) const SWITCH: (f32, f32) = (28.0, 16.0);
+pub(crate) const VALUE_MIN: f32 = 120.0;
+pub(crate) const STEPPER: f32 = 100.0;
+pub(crate) const CONTROL_PAD: f32 = 12.0;
 /// Волосяная черта (`line-hair`): доля текста поверх фона.
-const HAIR: u32 = 0x17;
+pub(crate) const HAIR: u32 = 0x17;
 
 /// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её часть:
 /// по ним ограничивается сдвиг.
@@ -480,7 +480,7 @@ impl Painter {
 }
 
 /// Высота закреплённых строк `head` с полем сверху и `PINNED_GAP` снизу; без них - 0.
-fn pinned_height<A>(head: &[Field<A>], column: f32, scale: f32) -> f32 {
+pub(crate) fn pinned_height<A>(head: &[Field<A>], column: f32, scale: f32) -> f32 {
     match head.is_empty() {
         true => 0.0,
         false => plan(head, column, scale).1 - (BODY_TOP - PINNED_GAP) * scale,

@@ -114,7 +114,7 @@ pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
-fn on_frame(theme: &Theme, alpha: u32) -> u32 {
+pub(crate) fn on_frame(theme: &Theme, alpha: u32) -> u32 {
     blend(theme.chrome, theme.text, alpha)
 }
 

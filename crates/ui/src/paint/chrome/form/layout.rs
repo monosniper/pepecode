@@ -8,24 +8,24 @@ use crate::paint::kit::Area;
 
 /// Место части экрана: где строка раздела и что в ней.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(super) struct RowPlacement {
+pub(crate) struct RowPlacement {
     /// Сдвиг от левого края содержимого.
-    pub(super) left: f32,
-    pub(super) width: f32,
-    pub(super) top: f32,
-    pub(super) height: f32,
+    pub(crate) left: f32,
+    pub(crate) width: f32,
+    pub(crate) top: f32,
+    pub(crate) height: f32,
     /// Строка в рамке: первая и последняя в своей рамке.
-    pub(super) framed: Option<(bool, bool)>,
+    pub(crate) framed: Option<(bool, bool)>,
 }
 
 /// Части экрана в области шириной `width`.
 #[derive(Clone, Copy)]
-pub(super) struct Frame {
-    pub(super) nav: f32,
+pub(crate) struct Frame {
+    pub(crate) nav: f32,
     /// Левый край и ширина содержимого, верх содержимого (под шапкой).
-    pub(super) left: f32,
-    pub(super) column: f32,
-    pub(super) body: f32,
+    pub(crate) left: f32,
+    pub(crate) column: f32,
+    pub(crate) body: f32,
 }
 
 /// Место модалки настроек в окне размером `width` на `height`: посередине.
@@ -42,7 +42,7 @@ pub fn form_area((width, height): (usize, usize), scale: f32) -> Area {
     }
 }
 
-pub(super) fn frame(width: usize, scale: f32) -> Frame {
+pub(crate) fn frame(width: usize, scale: f32) -> Frame {
     let nav = (NAV * scale).min(width as f32 * 0.35);
     let side = BODY_SIDE * scale;
     let column = (width as f32 - nav - 2.0 * side).max(0.0);
@@ -55,7 +55,7 @@ pub(super) fn frame(width: usize, scale: f32) -> Frame {
     }
 }
 
-fn framed(control: &Control) -> bool {
+pub(crate) fn framed(control: &Control) -> bool {
     !matches!(
         control,
         Control::Group | Control::Note | Control::Cards(..) | Control::Tile(_)
@@ -63,7 +63,7 @@ fn framed(control: &Control) -> bool {
 }
 
 /// Колонок сетки пунктов и ширина пункта в содержимом шириной `column`.
-pub(super) fn tiles(column: f32, scale: f32) -> (usize, f32) {
+pub(crate) fn tiles(column: f32, scale: f32) -> (usize, f32) {
     let (least, most) = (TILE_WIDTH.0 * scale, TILE_WIDTH.1 * scale);
     let gap = TILE_GAP.0 * scale;
     let per = (((column + gap) / (least + gap)).floor() as usize).clamp(1, TILES);
@@ -73,7 +73,7 @@ pub(super) fn tiles(column: f32, scale: f32) -> (usize, f32) {
 }
 
 /// Карточек в ряду и размер карточки для колонки шириной `column`.
-pub(super) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
+pub(crate) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
     let (width, height) = match cards.first().is_some_and(|card| card.code) {
         true => STYLE_CARD,
         false => THEME_CARD,
@@ -85,7 +85,7 @@ pub(super) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32
 }
 
 /// Места строк `rows` в содержимом шириной `column` от его верха и высота всего содержимого.
-pub(super) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<RowPlacement>, f32) {
+pub(crate) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<RowPlacement>, f32) {
     let mut top = BODY_TOP * scale;
     let mut placed = Vec::with_capacity(rows.len());
     let (per, tile) = tiles(column, scale);

@@ -1,0 +1,159 @@
+//! Карточка темы (превью с панелью и полосами кода) или стиля подсветки (образец кода).
+
+use crate::{
+    draw::{Area, Face, Icon, Size, pen::Pen},
+    paint::{Card, Rect, blend, chrome::form::HAIR},
+};
+
+/// Карточка `card` в месте `(x, y, width, height)`: выбрана, под указателем, в кольце фокуса.
+pub(super) fn card(
+    pen: &mut Pen,
+    card: &Card,
+    (x, y, width, height): (f32, f32, f32, f32),
+    (chosen, hovered, focus): (bool, bool, bool),
+) {
+    let theme = pen.look.theme;
+    let (ui, sc) = (pen.look.scale.ui, pen.look.scale);
+    let radius = 10.0 * ui;
+    let top = y.round() as i32;
+    let ring = ui.max(1.0);
+    let (edge, thick) = match (chosen, hovered) {
+        (true, _) => (theme.accent, 2.0 * ring),
+        (false, true) => (theme.dim, ring),
+        (false, false) => (blend(theme.background, theme.text, 0x26), ring),
+    };
+    if focus {
+        let tall = if card.code { height } else { 96.0 * ui };
+        let rect = Rect {
+            left: x,
+            top,
+            width,
+            height: tall as usize,
+        };
+        pen.focus_ring(rect, radius, theme.background);
+    }
+    let caption_height = 28.0 * ui;
+    match card.code {
+        true => {
+            pen.ringed(
+                (x, x + width),
+                (top, height as usize),
+                (radius, thick),
+                (edge, theme.background),
+            );
+            let code_height = (height - caption_height - thick) as usize;
+            let inner = (x + thick, x + width - thick);
+            pen.out.round(
+                inner,
+                (top + thick as i32, code_height),
+                radius - thick,
+                card.background,
+            );
+            pen.out.fill(
+                inner,
+                top + thick as i32 + (code_height / 2) as i32,
+                code_height - code_height / 2,
+                card.background,
+            );
+            let clip = Area {
+                left: x as usize,
+                top: top.max(0) as usize,
+                width: (width - thick) as usize,
+                height: code_height,
+            };
+            let line = sc.size(16.0);
+            pen.part(clip, |pen| {
+                for (number, pieces) in card.sample.iter().enumerate() {
+                    let mut at = 12.0 * ui;
+                    let row_top = (12.0 * ui) as i32 + (number * line) as i32;
+                    for (text, color) in pieces {
+                        at += pen.write(Face::Small, text, (at, row_top), *color);
+                    }
+                }
+            });
+            let line_top = top + (height - caption_height) as i32;
+            pen.out.fill(
+                inner,
+                line_top,
+                sc.size(1.0),
+                blend(theme.background, theme.text, HAIR),
+            );
+            let text_top = sc.centered(Face::Caption, line_top, caption_height as usize);
+            pen.write(
+                Face::Caption,
+                &card.name,
+                (x + 12.0 * ui, text_top),
+                theme.text,
+            );
+            let note = pen.width(Face::Caption, &card.note);
+            pen.write(
+                Face::Caption,
+                &card.note,
+                (x + width - 12.0 * ui - note, text_top),
+                theme.dim,
+            );
+        }
+        false => {
+            let preview = (96.0 * ui) as usize;
+            pen.ringed(
+                (x, x + width),
+                (top, preview),
+                (radius, thick),
+                (edge, card.background),
+            );
+            let inner = (x + thick, x + width - thick);
+            let panel = width * 0.3;
+            pen.out.fill(
+                (inner.0 + 6.0 * ui, x + panel),
+                top + (16.0 * ui) as i32,
+                preview - (16.0 * ui + thick) as usize,
+                card.chrome,
+            );
+            let bar = sc.size(3.0);
+            for line in 0..5 {
+                let y = top + (22.0 * ui) as i32 + (line * sc.size(8.0)) as i32;
+                let length = [0.6, 0.45, 0.7, 0.5, 0.4][line];
+                pen.out.fill(
+                    (x + 12.0 * ui, x + 12.0 * ui + (panel - 18.0 * ui) * length),
+                    y,
+                    bar,
+                    blend(card.chrome, card.text, 0x60),
+                );
+            }
+            for (line, pieces) in card.sample.iter().enumerate() {
+                let y = top + (22.0 * ui) as i32 + (line * sc.size(8.0)) as i32;
+                let mut at = x + panel + 8.0 * ui;
+                for (text, color) in pieces {
+                    let length = text.chars().count() as f32 * 3.2 * ui;
+                    if at + length > x + width - 8.0 * ui {
+                        break;
+                    }
+                    pen.out.fill((at, at + length), y, bar, *color);
+                    at += length + 3.0 * ui;
+                }
+            }
+            let caption_top = top + preview as i32 + (8.0 * ui) as i32;
+            let mut at = x + 2.0 * ui;
+            if chosen {
+                let sign_top = sc.icon_top(Size::S16, caption_top, sc.line(Face::Body));
+                pen.out
+                    .icon(Icon::Check, Size::S16, (at, sign_top), theme.accent);
+                at += sc.icon(Size::S16) + 4.0 * ui;
+            }
+            let color = if hovered || chosen {
+                theme.text
+            } else {
+                theme.muted
+            };
+            pen.write(Face::Body, &card.name, (at, caption_top), color);
+            let note = pen.width(Face::Caption, &card.note);
+            let note_top = caption_top + ui as i32;
+            pen.write(
+                Face::Caption,
+                &card.note,
+                (x + width - 2.0 * ui - note, note_top),
+                theme.dim,
+            );
+        }
+    }
+}
