@@ -29,12 +29,18 @@ use pepe_lib::{
     },
     platform::environment,
     search::files::listed,
+    viewers::{
+        self,
+        archive::{self, Format, Listing},
+        kind::ViewKind,
+    },
 };
 use pepe_ui::{
     draw::{Display, Raster},
     keys::{Act, KeyName, Mods, Stroke},
     paint::{Focus, Tone, row_height},
-    text::{Text as Label, t},
+    picture::Picture,
+    text::{Phrase, Text as Label, t},
 };
 use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -176,6 +182,8 @@ struct State {
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
+    /// Файлы, отданные программе системы.
+    played: Vec<PathBuf>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -307,7 +315,7 @@ impl World for Fake {
         drop(state);
         let stamp = stamp(&fs::metadata(path)?);
 
-        Ok((Buffer::open_in(path, wanted)?, stamp))
+        Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
@@ -558,6 +566,56 @@ impl World for Fake {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         self.state().browsed.push(address.to_owned());
+
+        Ok(())
+    }
+
+    fn picture(&self, path: &Path) -> Result<Picture, String> {
+        assert!(!path.ends_with("упадёт.png"), "чтение картинки упало");
+
+        viewers::picture::open(path)
+    }
+
+    /// Подложные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
+    fn video(&self, path: &Path) -> Result<(Picture, String), String> {
+        let absent = self.state().absent.clone();
+        if let Some(name) = ["ffprobe", "ffmpeg"]
+            .iter()
+            .find(|it| absent.iter().any(|a| a == *it))
+        {
+            let error = format!("{name}: не найден");
+            return Err(Phrase::NeedPackage {
+                error: &error,
+                package: "ffmpeg",
+            }
+            .to_string());
+        }
+        if fs::read_to_string(path).map_err(|error| error.to_string())? == "битое" {
+            return Err(t(Label::FfmpegNoFrame).into());
+        }
+        let frame = Picture {
+            width: 2,
+            height: 1,
+            pixels: vec![0xff00_0000, 0xffff_ffff],
+            frames: Vec::new(),
+        };
+
+        Ok((frame, "0:01 · h264".into()))
+    }
+
+    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String) {
+        (archive::list(path, format), archive::target_name(path))
+    }
+
+    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
+        let target = archive::target(path);
+        let done = archive::extract(path, format, &target).map(|()| target);
+
+        (done, archive::target_name(path))
+    }
+
+    fn play(&self, path: &Path) -> Result<(), String> {
+        self.state().played.push(path.to_owned());
 
         Ok(())
     }
@@ -827,6 +885,7 @@ impl Harness {
             replies: Vec::new(),
             heard: Vec::new(),
             browsed: Vec::new(),
+            played: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1691,6 +1750,11 @@ impl Harness {
     /// Сколько раз проверено окружение.
     pub fn surveys(&self) -> usize {
         self.world.state().surveys
+    }
+
+    /// Файлы, отданные программе системы, с прошлого вызова.
+    pub fn played(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().played)
     }
 
     /// Страницы, открытые браузером с прошлого вызова.

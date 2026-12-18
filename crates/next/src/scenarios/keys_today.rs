@@ -34,6 +34,7 @@ use crate::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
     },
+    viewers::view::{Viewed, ViewedView},
 };
 
 const TODAY: &str = include_str!("../../../pepe/src/keymap/today.txt");
@@ -110,6 +111,20 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ),
     (
         "поиск по проекту",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "картинка",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "архив",
         &[K::FileSave],
         "запись файлов",
         13,
@@ -245,7 +260,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 12] = [
+const STATES: [State; 14] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -346,7 +361,28 @@ const STATES: [State; 12] = [
         completion,
         &[&[Context::Completion], &[Context::Editor, Context::Global]],
     ),
+    ("картинка", |h| viewing(h, "pic.png", PNG), VIEWER_READS),
+    ("архив", |h| viewing(h, "arc.zip", ZIP), VIEWER_READS),
 ];
+
+/// Клавиши у вида вкладки не текста: PARTS и LATER - по контексту текста под ним.
+const VIEWER_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
+
+/// Картинка 1 на 1 и архив из 40 файлов `fN.txt`, как у эталона.
+const PNG: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x02, 0x00, 0x00, 0x00, 0x90, 0x77, 0x53,
+    0xde, 0x00, 0x00, 0x00, 0x0c, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0x60, 0x00,
+    0x00, 0x00, 0x04, 0x00, 0x01, 0xf6, 0x17, 0x38, 0x55, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4e,
+    0x44, 0xae, 0x42, 0x60, 0x82,
+];
+const ZIP: &[u8] = include_bytes!("arc.zip");
+
+/// Файл вида открыт и прочитан.
+fn viewing(h: &mut Harness, name: &str, bytes: &[u8]) {
+    std::fs::write(h.path(name), bytes).unwrap();
+    h.open(name, false);
+}
 
 fn project(name: &str) -> Item {
     Item {
@@ -442,10 +478,19 @@ fn observed(h: &Harness, was: &str) -> Fields {
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
+        ("распаковка".into(), format!("{:?}", unpacking(h, active))),
     ]);
     fields.extend(popups);
 
     fields
+}
+
+/// Идёт ли распаковка архива показанной вкладки; не архив - `None`.
+fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
+    match h.see::<Viewed>(active?)? {
+        ViewedView::Archive { unpacking, .. } => Some(*unpacking),
+        _ => None,
+    }
 }
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
@@ -465,6 +510,7 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
         let name = match work.lane() {
             Lane::Writes => "запись файлов",
             Lane::Clipboard => "чтение буфера",
+            Lane::Files if work.name() == Some("unpack") => "распаковка",
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
             Lane::Server(_) | Lane::Highlight => continue,
             Lane::Search => match work.name() {
@@ -598,8 +644,9 @@ fn check(name: &str) {
 }
 
 macro_rules! states {
-    ($($test:ident = $name:literal;)*) => {
+    ($($(#[$on:meta])* $test:ident = $name:literal;)*) => {
         $(#[test]
+        $(#[$on])*
         fn $test() {
             check($name);
         })*
@@ -625,6 +672,8 @@ states! {
     tree_today = "дерево";
     listing_today = "список найденного";
     completion_today = "дополнение";
+    picture_today = "картинка";
+    archive_today = "архив";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
@@ -655,7 +704,8 @@ fn every_act_has_one_owner() {
     let tree = h.see::<Area>(&TREE).expect("дерево").acts;
     for &act in K::ALL {
         let home = home(Act::Key(act), Source::Keyboard, EDITOR).is_some();
-        let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act));
+        let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act))
+            || crate::viewers::view::ACTS.contains(&act);
         let owned = [acts, tree, POPUP].iter().any(|of| of.contains(&act)) || home || finds;
         assert!(owned != later(act).is_some(), "{act:?}");
     }

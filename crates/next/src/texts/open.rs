@@ -6,6 +6,7 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 use pepe_lib::{
     editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
     keymap::Gesture,
+    viewers::kind::ViewKind,
 };
 use pepe_ui::paint::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -25,6 +26,7 @@ use crate::{
         view::{Area, AreaKind, AreaView, Keys, Point, Rect},
     },
     panes::view::text_area,
+    viewers::view::view_area,
     widget::scroll::{Bar, Scroll, Span},
     world::DiskStamp,
 };
@@ -516,8 +518,10 @@ impl View<Journal> for Open {
 }
 
 impl View<Area> for Open {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AreaView {
+    fn view(&self, path: &PathBuf, _: &mut Reader) -> AreaView {
+        let view = !ViewKind::of(path).edits_text();
         AreaView {
+            active: view.then(|| view_area(path.clone())),
             keys: Some(Keys {
                 context: Context::Editor,
                 text: true,

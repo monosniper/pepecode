@@ -15,7 +15,12 @@ use pepe_lib::{
     lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
     search::files::listed,
+    viewers::{
+        self,
+        archive::{self, Format, Listing},
+    },
 };
+use pepe_ui::picture::Picture;
 use serde_json::Value;
 
 use super::{
@@ -173,6 +178,29 @@ impl World for Edge {
 
     fn browse(&self, address: &str) -> Result<(), String> {
         platform::open(OsStr::new(address))
+    }
+
+    fn picture(&self, path: &Path) -> Result<Picture, String> {
+        viewers::picture::open(path)
+    }
+
+    fn video(&self, path: &Path) -> Result<(Picture, String), String> {
+        viewers::video::open(path)
+    }
+
+    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String) {
+        (archive::list(path, format), archive::target_name(path))
+    }
+
+    fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String) {
+        let target = archive::target(path);
+        let done = archive::extract(path, format, &target).map(|()| target);
+
+        (done, archive::target_name(path))
+    }
+
+    fn play(&self, path: &Path) -> Result<(), String> {
+        platform::open(path.as_os_str())
     }
 
     fn stop(&self, id: SubId) {

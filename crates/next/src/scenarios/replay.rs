@@ -676,6 +676,11 @@ impl Player {
         jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
+        // Корень проекта в сказанном - `<проект>`, как у main.
+        let dir = root.display().to_string();
+        for (_, value) in &mut seen {
+            *value = value.replace(dir.trim_end_matches('/'), "<проект>");
+        }
 
         seen
     }

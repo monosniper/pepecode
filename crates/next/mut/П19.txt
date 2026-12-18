@@ -1,0 +1,120 @@
+# 19.01 ответ о картинке закрытой вкладки ставит вид
+= чтение закрытой снято по месту (`forget`), снятый запрос не доставляется: проверка - запас
+@ viewers/mod.rs
+-        let Some(sheet) = self.sheets.get_mut(path, cx) else {
+-            return;
+-        };
+-        match picked(path, answer) {
+-            Ok(picture) => sheet.shows = Shows::Picture(Shot::new(picture, None, cx.now)),
++        if self.sheets.get(path).is_none() {
++            let sheet = Sheet { opened: 0, disk: None, shows: Shows::Reading, pan: None };
++            self.sheets.insert(path.clone(), sheet, cx);
++        }
++        let Some(sheet) = self.sheets.get_mut(path, cx) else {
++            return;
++        };
++        match picked(path, answer) {
++            Ok(picture) => sheet.shows = Shows::Picture(Shot::new(picture, None, cx.now)),
+
+# 19.02 сменившийся на диске файл не перечитывается
+@ viewers/mod.rs
+-            if sheet.disk != text.disk {
++            if false {
+
+# 19.03 переименование читает вид заново: масштаб и место сброшены
+@ viewers/mod.rs
+-            Some(from) => self.moved(&from, path.clone(), cx),
++            Some(from) => {
++                self.forget(&from, cx);
++                self.read(path, stamp, cx);
++            }
+
+# 19.04 кадр видео готовится без знака работы
+@ viewers/mod.rs
+-                let query = query.at(slot).sign(Sign::ReadingVideoFrame);
++                let query = query.at(slot);
+
+# 19.05 без ffmpeg о нём не спрашивают
+@ viewers/mod.rs
+-        self.lacking(path, (programs, Purpose::Video), Retry::Reread, cx);
++        let _ = (programs, Retry::Reread);
+
+# 19.06 поставленная программа не перечитывает вид
+@ viewers/mod.rs
+-            (Retry::Reread, Needed::Installed) => {
++            (Retry::Reread, Needed::Dropped) => {
+
+# 19.07 архив без программы молчит о ней
+@ viewers/mod.rs
+-            self.lacking(path, (vec![program], purpose), Retry::Reread, cx);
++            let _ = (program, purpose);
+
+# 19.08 текст под новым именем не узнан: вид читается заново, прежний висит
+@ viewers/mod.rs
+-                .and_then(|sheet| renamed(sheet.opened, &seen));
++                .and_then(|_| None::<PathBuf>);
+
+# 19.09 картинка, ставшая негодной, остаётся прежней
+@ viewers/mod.rs
+-                sheet.shows = Shows::Broken(error.clone());
++                let _ = &sheet.shows;
+
+# 19.10 анимация идёт у скрытой вкладки
+@ viewers/paint.rs
+-        .is_some_and(|it| it.as_path() == path)
++        .is_some_and(|_| seen.see::<Text>(&path.to_owned()).is_some())
+
+# 19.11 Shift+0 у вида - масштаб, а не набор тексту
+@ exec/input/keys.rs
+-                    None => reading(own().filter(|act| !text(act) && !stray(act))),
++                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
+
+# 19.12 полоса над видом встаёт на место текста, а не на отступ листа
+@ viewers/paint.rs
+-    let top = sheet.map_or(area.top, |sheet| sheet.top);
++    let top = sheet.map_or(area.top, |_| area.top);
+
+# 19.13 кнопки вида другой панели нажимаются
+@ viewers/paint.rs
+-        if !active(path, seen) {
++        if !active(path, seen) && path.exists() && !path.exists() {
+
+# 19.14 отключённая кнопка распаковки даёт руку
+@ viewers/paint.rs
+-            None | Some((_, true)) => (Source::Nowhere, Cursor::Default),
++            None => (Source::Nowhere, Cursor::Default),
+
+# 19.15 кнопка проигрывателя в полосе не находится
+@ viewers/paint.rs
+-                return button.map(|_| (ViewSpot::Player, false));
++                return button.and(None);
+
+# 19.16 над картинкой рука, а не хватка
+@ viewers/paint.rs
+-            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Grab),
++            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Pointer),
+
+# 19.17 анимация идёт в другой панели
+@ viewers/mod.rs
+-            Shows::Picture(shot) if paint::active(path, seen) => {
++            Shows::Picture(shot) if paint::active(path, seen) || path.exists() => {
+
+# 19.18 кадр анимации не меняется
+@ viewers/paint.rs
+-                        true => shot.frame(now).map_or(0, |(frame, _)| frame),
++                        true => shot.frame(now).map_or(0, |_| 0),
+
+# 19.19 кнопка проигрывания посреди кадра не нажимается
+@ viewers/paint.rs
+-                    Some(match play.contains(at) {
++                    Some(match play.contains(at) && false {
+
+# 19.20 нажатие на кнопку масштаба - протяжка картинки
+@ viewers/paint.rs
+-                        Some((button, _)) => (ViewSpot::Zoom(button), zoom_off(button, zoom)),
++                        Some((_, _)) => (ViewSpot::Picture, false),
+
+# 19.21 подсветка кнопки вида не по наведению
+@ viewers/paint.rs
+-            Some(Source::View(spot)) if active => Some(spot),
++            Some(Source::View(_)) if active => None,

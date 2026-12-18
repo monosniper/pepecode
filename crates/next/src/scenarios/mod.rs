@@ -29,4 +29,5 @@ mod status;
 mod tabs;
 mod texts;
 mod typing;
+mod viewers;
 mod windows;
