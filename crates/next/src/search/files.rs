@@ -254,8 +254,8 @@ impl Search {
         let how = How {
             aside,
             show: true,
-            peek: false,
             cause: Cause::Chosen,
+            ..How::default()
         };
         let at = at.map(|at| (at.line, at.column).into());
         cx.to(TextsMsg::Open { path, at, how });

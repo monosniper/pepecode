@@ -164,3 +164,16 @@ pub(super) fn script(home: &Path, title: &str) -> Result<PathBuf, String> {
         .map(|()| script.clone())
         .map_err(|error| format!("{}: {error}", script.display()))
 }
+
+/// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
+pub(crate) fn saved(home: &Path) -> Vec<(PathBuf, String)> {
+    let files = fs::read_dir(home).into_iter().flatten().flatten();
+    let mut chats: Vec<_> = files
+        .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))
+        .collect();
+    chats.sort_by(|one, other| other.cmp(one));
+
+    (chats.into_iter())
+        .filter_map(|(_, path)| Some((path.clone(), chat::first_line(&path)?)))
+        .collect()
+}

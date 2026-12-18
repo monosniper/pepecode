@@ -253,6 +253,8 @@ fn permission_request_is_shown_until_answered() {
             h.see::<Permit>(&()).unwrap().as_deref(),
             Some(line.as_str())
         );
+        let status = h.rows(&crate::status::view::STATUS);
+        assert!(status.iter().any(|(_, it)| *it == line), "{status:?}");
         h.exec.send(TalkMsg::Permit(true));
         h.settle();
         assert_eq!(h.see::<Permit>(&()).unwrap(), &None);
@@ -336,5 +338,96 @@ fn no_claude_no_line() {
         h.key("Esc");
         h.settle();
         assert!(!h.visible(&LINE));
+    });
+}
+
+/// Сохранённые чаты - списком в панели файлов, свежие сверху, подпись - первая реплика; Enter
+/// открывает выбранный, список остаётся; Esc его закрывает.
+#[test]
+fn saved_chats_are_listed_and_opened() {
+    both(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let (old, new) = (home.join("старый.md"), home.join("новый.md"));
+        std::fs::write(&old, "# Claude: /p\n\n> раньше\n").unwrap();
+        std::fs::write(&new, "# Claude: /p\n\n> сейчас\n").unwrap();
+        let earlier = std::time::SystemTime::now() - std::time::Duration::from_secs(60);
+        std::fs::File::options()
+            .write(true)
+            .open(&old)
+            .unwrap()
+            .set_modified(earlier)
+            .unwrap();
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        let area = crate::files::view::listing(Part::Talk);
+        assert!(h.visible(&area));
+        assert_eq!(h.see::<Stack>(&()).unwrap().focus, area, "клавиши - списку");
+        let rows: Vec<String> = h.rows(&area).into_iter().map(|(_, it)| it).collect();
+        assert_eq!(rows, ["сейчас", "раньше"]);
+        h.key("Down");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.tabs(), "!*старый.md|");
+        assert!(h.visible(&area), "список остаётся");
+        h.click(&area, 0, 0);
+        h.settle();
+        assert_eq!(h.tabs(), "!старый.md *новый.md|");
+        h.key("Esc");
+        h.settle();
+        assert!(!h.visible(&area));
+    });
+}
+
+/// Сохранённых чатов нет: так и сказано; без проекта списка нет.
+#[test]
+fn no_saved_chats_are_told() {
+    both(FILES, |h| {
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        assert_eq!(h.notice(), Some((t(Words::NoSavedChats), Tone::Plain)));
+        assert!(!h.visible(&crate::files::view::listing(Part::Talk)));
+    });
+}
+
+/// Показанная стенограмма, у которой виден конец, идёт за дописанным; прокрученная вверх стоит.
+#[test]
+fn shown_script_follows_its_end() {
+    both(FILES, |h| {
+        chatting(h);
+        let script = script(1);
+        let top = |h: &Harness| {
+            let viewport = h.see::<crate::texts::view::Viewport>(&script);
+
+            viewport.map_or(0.0, |it| it.top)
+        };
+        let many: String = (0..60).map(|line| format!("строка {line}\n")).collect();
+        h.claude(&script, said(&many));
+        let followed = top(h);
+        assert!(followed > 0.0, "конец виден");
+        h.key("Ctrl+Home");
+        h.settle();
+        assert_eq!(top(h), 0.0);
+        h.claude(&script, said(&many));
+        assert_eq!(top(h), 0.0, "прокрученная вверх стоит");
+    });
+}
+
+/// Чат открытой из списка стенограммы работает в каталоге её первой строки, а не проекта.
+#[test]
+fn chat_works_in_the_folder_of_its_first_line() {
+    both(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        let saved = home.join("сессия.md");
+        std::fs::write(&saved, "# Claude: /где-то\n\n> раньше\n").unwrap();
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        h.key("Enter");
+        h.settle();
+        tell(h, "дальше");
+        let start = h.chatted().pop().expect("чат запущен");
+        assert_eq!(start.root, PathBuf::from("/где-то"));
+        assert_eq!((start.session.as_str(), start.script), ("сессия", saved));
     });
 }

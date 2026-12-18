@@ -468,13 +468,19 @@ impl Texts {
         let How {
             aside,
             show,
+            stay,
             cause,
             peek,
         } = how;
         // Предпросмотр клавиш не уводит.
         let cause = if peek { Cause::Quiet } else { cause };
         self.jump(&path, (at, peek), cause, cx);
-        cx.to(PanesMsg::Put { path, aside, show });
+        cx.to(PanesMsg::Put {
+            path,
+            aside,
+            show,
+            stay,
+        });
     }
 
     /// Предпросмотра у файла нет: открытое только ради него закрыто, чтение отменено.

@@ -40,6 +40,8 @@ pub struct How {
     pub aside: bool,
     /// Показать вкладку.
     pub show: bool,
+    /// Клавиши остаются, где были: открыто из списка в панели.
+    pub stay: bool,
     /// Только ради предпросмотра: закроется вместе с ним.
     pub peek: bool,
     pub cause: Cause,

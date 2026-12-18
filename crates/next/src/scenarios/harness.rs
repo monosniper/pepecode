@@ -616,6 +616,10 @@ impl World for Fake {
         }
     }
 
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        world::saved(home)
+    }
+
     fn stop(&self, id: SubId) {
         let mut state = self.state();
         assert!(

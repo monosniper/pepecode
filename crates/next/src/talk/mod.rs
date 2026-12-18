@@ -2,6 +2,7 @@
 //! кнопок у чатов нет, как в main: вход - `TalkMsg::Ask`.
 
 mod line;
+mod list;
 pub mod msg;
 pub mod view;
 
@@ -26,14 +27,17 @@ use crate::{
     config::view::Tools,
     disk::msg::DiskMsg,
     exec::{
-        Component, Cx, Event, Family, KeyRef, Part, Reader, Reply, Seen, Tracked, View, feeds,
+        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen, Tracked,
+        View, feeds,
         input::{Button, Grab, Input, K, Source, Under},
         view::{
-            Activity, ActivityView, Area, AreaId, Held, Place, PlaceId, Point, Project, Rect, Sign,
+            Activity, ActivityView, Area, AreaId, AreaRef, Held, Place, PlaceId, Point, Project,
+            Rect, Sign,
         },
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
     },
     file_ops::msg::FileOpsEvent,
+    files::view::Listing,
     need::{
         Need,
         msg::{self as need, Purpose, Question},
@@ -48,12 +52,15 @@ use crate::{
     world::{ChatSignal, ChatStart, Pasted, World},
 };
 use line::{Line, SEND};
+use list::Listed;
 use msg::TalkMsg;
 use view::{LINE, Permit};
 
 pub struct Talk {
     chats: Tracked<Chats>,
     line: Tracked<Line>,
+    /// Сохранённые чаты списком в панели.
+    listed: Tracked<Listed>,
     /// Новые чаты, ждущие открытия своей стенограммы: каталог и первое сообщение.
     waiting: BTreeMap<PathBuf, (PathBuf, String)>,
     /// Сколько строк и чатов открыто за всё время: прочитанное из буфера и сказанное процессом -
@@ -66,6 +73,7 @@ impl Default for Talk {
         Talk {
             chats: Tracked::starting([((), Chats::default())]),
             line: Tracked::default(),
+            listed: Tracked::default(),
             waiting: BTreeMap::new(),
             opened: 0,
         }
@@ -101,6 +109,10 @@ feeds! { Talk {
     line: Line[id: ()] => {
         Area(LINE),
         Place(PlaceId { area: LINE, by: LINE }),
+    }
+    listed: Listed[id: ()] => {
+        Listing(Part::Talk),
+        Area(AreaRef { part: Part::Talk, area: AreaId::Listing }),
     }
 } }
 
@@ -448,6 +460,102 @@ impl Talk {
     }
 }
 
+/// Сохранённые чаты.
+impl Talk {
+    /// Сохранённые чаты читаются, свежие сверху; без проекта - ничего.
+    fn list(&mut self, cx: &mut Cx<Self>) {
+        let (Some(home), Some(_)) = (chat::home(), cx.see::<Project>(&())) else {
+            return;
+        };
+        let read = Query::new(Lane::Reads, move |world| world.chats(&home));
+        cx.query(read.sign(Sign::Searching), TalkMsg::Chats);
+    }
+
+    /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов.
+    fn listed(&mut self, answer: Answer<Vec<(PathBuf, String)>>, cx: &mut Cx<Self>) {
+        let chats = match answer {
+            Answer::Cached(chats) | Answer::Fresh(chats) => chats,
+            Answer::Failed => Vec::new(),
+        };
+        if chats.is_empty() {
+            return cx.to(StatusMsg::Show(t(Words::NoSavedChats).into()));
+        }
+        let rows = chats
+            .into_iter()
+            .map(|(path, first)| (first, path))
+            .collect();
+        let listed = Listed {
+            rows,
+            list: crate::widget::list::List::new(0),
+        };
+        self.listed.insert((), listed, cx);
+    }
+
+    /// Выбранная стенограмма открыта, с `aside` - в соседней панели; список остаётся.
+    fn pick(&mut self, aside: bool, cx: &mut Cx<Self>) {
+        let listed = self.listed.get(&());
+        let Some((_, path)) = listed.and_then(|it| it.rows.get(it.list.picked())) else {
+            return;
+        };
+        let how = How {
+            show: true,
+            aside,
+            stay: true,
+            ..How::default()
+        };
+        cx.to(TextsMsg::Open {
+            path: path.clone(),
+            at: None,
+            how,
+        });
+    }
+
+    fn list_act(&mut self, act: K, cx: &mut Cx<Self>) {
+        let (area, now) = (list::area(&cx.seen()), cx.now);
+        let look = cx.look();
+        match act {
+            K::CommonCancel => _ = self.listed.remove(&(), cx),
+            K::ListAccept | K::ListOpenAside => self.pick(act == K::ListOpenAside, cx),
+            _ => {
+                let Some(listed) = self.listed.get_mut(&(), cx) else {
+                    return;
+                };
+                let rows = listed.shape(area, look);
+                if let Some(row) = listed.list.step(act, rows, true, |_| false) {
+                    listed.list.choose(row, rows, now);
+                }
+            }
+        }
+    }
+
+    fn list_input(&mut self, input: Input, cx: &mut Cx<Self>) {
+        match input {
+            Input::Act(act, _) => self.list_act(act, cx),
+            Input::Pointer {
+                button: Button::Left,
+                source: Source::Row(row),
+                ..
+            } => {
+                let held = cx.see::<Held>(&());
+                let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
+                if let Some(listed) = self.listed.get_mut(&(), cx) {
+                    listed.list.mark(row);
+                    self.pick(shift, cx);
+                }
+            }
+            Input::Wheel { delta, phase, .. } => {
+                let (area, now, look) = (list::area(&cx.seen()), cx.now, cx.look());
+                let line = look.line() as f64;
+                if let Some(listed) = self.listed.get_mut(&(), cx) {
+                    let rows = listed.shape(area, look);
+                    listed.list.wheel((delta, phase), line, rows, now);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 impl Component for Talk {
     const PART: Part = Part::Talk;
     const WATCHES: &'static [Family] = &[Family::Text];
@@ -471,6 +579,8 @@ impl Component for Talk {
             TalkMsg::Made { root, text, answer } => self.made((root, text), answer, cx),
             TalkMsg::Said(number, signal) => self.said(number, signal, cx),
             TalkMsg::Permit(allowed) => self.permit(allowed, cx),
+            TalkMsg::List => self.list(cx),
+            TalkMsg::Chats(answer) => self.listed(answer, cx),
         }
     }
 
@@ -486,7 +596,10 @@ impl Component for Talk {
         }
     }
 
-    fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
+    fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
+        if *area == AreaId::Listing {
+            return self.list_input(input, cx);
+        }
         match input {
             Input::Act(act, _) => self.act(act, cx),
             Input::Text(text) => {
@@ -530,14 +643,43 @@ impl Component for Talk {
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
-        Some(self.line.get(&())?.under(at, seen))
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        match area {
+            AreaId::Listing => Some(self.listed.get(&())?.under(at, now, seen)),
+            _ => Some(self.line.get(&())?.under(at, seen)),
+        }
     }
 
-    fn paint(&self, _: &AreaId, _: Rect, _: Instant, look: &Look, seen: &Seen, out: &mut Display) {
-        if let Some(line) = self.line.get(&()) {
-            line.paint((look, seen), out);
+    fn paint(
+        &self,
+        area: &AreaId,
+        _: Rect,
+        now: Instant,
+        look: &Look,
+        seen: &Seen,
+        out: &mut Display,
+    ) {
+        match area {
+            AreaId::Listing => {
+                if let Some(listed) = self.listed.get(&()) {
+                    listed.paint(now, (look, seen), out);
+                }
+            }
+            _ => {
+                if let Some(line) = self.line.get(&()) {
+                    line.paint((look, seen), out);
+                }
+            }
         }
+    }
+
+    /// Список едет - кадры.
+    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+        Some(Due {
+            at: self.listed.get(&())?.list.due(now)?,
+            frames: Frames::Until,
+            why: "доезд списка чатов",
+        })
     }
 
     /// Чаты гаснут с процессами, строка закрыта, ждавшие забыты.

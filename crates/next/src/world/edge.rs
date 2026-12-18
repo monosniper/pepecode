@@ -183,6 +183,10 @@ impl World for Edge {
         self.chatting.permit(chat, id, input);
     }
 
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        chat::saved(home)
+    }
+
     fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String> {
         registry::provide(entry)
     }

@@ -8,11 +8,13 @@ use crate::{exec::Reply, popup::msg::Picked};
 #[derive(Debug)]
 pub enum PanesMsg {
     /// Вкладка открытого текста: в панели клавиш или соседней (`aside`); уже стоящая остаётся
-    /// на месте, а с `aside` из панели клавиш переезжает.
+    /// на месте, а с `aside` из панели клавиш переезжает. Показанная берёт клавиши, если не
+    /// `stay`.
     Put {
         path: PathBuf,
         aside: bool,
         show: bool,
+        stay: bool,
     },
     /// Закрыть вкладки панели с клавишами: какие - относительно показанной.
     Close(CloseAction),

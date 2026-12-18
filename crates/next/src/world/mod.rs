@@ -45,6 +45,8 @@ use serde_json::Value;
 #[cfg(test)]
 pub(crate) use board::Board;
 pub use board::{Clip, Pasted, Pasting};
+#[cfg(test)]
+pub(crate) use chat::saved;
 pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
@@ -156,6 +158,8 @@ pub trait World: Bin + Send + Sync {
     fn say(&self, chat: SubId, text: &str);
     /// Ответ на запрос разрешения `id`: при согласии - входные данные вызова.
     fn permit(&self, chat: SubId, id: &str, input: Option<Value>);
+    /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
     /// Команда сервера записи `entry`: найденного или поставленного.
     fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String>;

@@ -3,7 +3,6 @@
 
 use std::{
     fs,
-    io::{BufRead, BufReader, Read},
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -27,7 +26,7 @@ use crate::search::prompt::{
     msg::{Hit, PromptAnswer, PromptKind, PromptMsg},
 };
 use crate::text::{Text, t};
-use pepe_lib::chat::{self, Chat, ChatUpdate, Launch};
+use pepe_lib::chat::{self, Chat, ChatUpdate, Launch, first_line};
 use pepe_lib::platform::needs::Purpose;
 
 impl Talk {
@@ -353,16 +352,6 @@ fn saved(home: &Path) -> Vec<Hit> {
         .collect()
 }
 
-/// Предел начала стенограммы, где ищется первая реплика, байт.
-const HEAD: u64 = 64 << 10;
-
-/// Первая реплика стенограммы `path`: строка `> ` в первых `HEAD` байтах.
-fn first_line(path: &Path) -> Option<String> {
-    let head = BufReader::new(fs::File::open(path).ok()?.take(HEAD));
-
-    (head.lines().map_while(Result::ok)).find_map(|line| line.strip_prefix("> ").map(str::to_owned))
-}
-
 impl Component for Talk {
     const PART: Part = Part::Talk;
     type Msg = TalkMsg;
@@ -526,16 +515,5 @@ mod tests {
         let scene = plain(claude, &["pepe-nonexistent-claude"]);
         let trace = scenario!(C31, scene: scene, steps: failed).trace();
         assert!(trace.contains("- reply(Talk, \"Launched\")\n  - to(Talk, Notice, \"Fail\")"));
-    }
-
-    #[test]
-    fn first_line_is_looked_for_only_near_the_start() {
-        let place = crate::infra::util::TempDir::new("chathead");
-        let script = place.join("a.md");
-        fs::write(&script, "# Claude: a\n\n> привет\n").unwrap();
-        assert_eq!(first_line(&script).as_deref(), Some("привет"));
-        let far = format!("{}\n> поздно\n", "x".repeat(HEAD as usize));
-        fs::write(&script, far).unwrap();
-        assert_eq!(first_line(&script), None);
     }
 }
