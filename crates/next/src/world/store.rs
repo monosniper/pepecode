@@ -7,8 +7,12 @@ use std::{
 
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
-    infra::util::{WHOLE, regular},
-    session::{projects::session_name, rescue_files},
+    files::disk::save,
+    infra::util::{STATE, WHOLE, read_regular, regular},
+    session::{
+        projects::session_name,
+        rescue_files::{self, RescuedFile},
+    },
 };
 
 use super::DiskStamp;
@@ -40,7 +44,7 @@ fn recovery(state: &Path, root: &Path) -> PathBuf {
     state.join("recovery").join(session_name(root))
 }
 
-pub(super) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
+pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
     let saved = match state {
         Some(state) => rescue_files::write(&recovery(state, root), text.path(), &text.text()),
         None => Err(io::ErrorKind::NotFound.into()),
@@ -51,10 +55,71 @@ pub(super) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
     }
 }
 
+/// Спасённое проекта `root`.
+pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
+    state.map_or_else(Vec::new, |state| rescue_files::read(&recovery(state, root)))
+}
+
+/// Спасённое проекта `root` о файлах `paths` убрано; `None` - всё.
+pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, paths: Option<&[PathBuf]>) {
+    let Some(state) = state else {
+        return;
+    };
+    let dir = recovery(state, root);
+    match paths {
+        Some(paths) => rescue_files::forget(&dir, paths),
+        None => rescue_files::forget_all(&dir),
+    }
+}
+
+/// Файл каталога состояния `name`.
+pub(crate) fn recall(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
+    read_regular(&state?.join(name), STATE).ok()
+}
+
+/// Файлы каталога состояния - заменой, каталоги на пути создаются; отказ - в журнал.
+pub(crate) fn keep(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
+    let Some(state) = state else {
+        return;
+    };
+    for (name, text) in files {
+        let file = state.join(name);
+        let written = file
+            .parent()
+            .map_or(Ok(()), fs::create_dir_all)
+            .and_then(|()| save::replace(&file, |writer| writer.write_all(text)));
+        if let Err(error) = written {
+            log!("не записан {}: {error}", file.display());
+        }
+    }
+}
+
+/// Окно, каким его закрыли: развёрнутое или размер.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(crate) enum Kept {
+    Maximized,
+    Size(u32, u32),
+}
+
+/// Окно из файла `window` каталога состояния.
+pub(crate) fn kept_window(state: Option<&Path>) -> Option<Kept> {
+    let kept = recall(state, Path::new(WINDOW))?;
+    let kept = String::from_utf8_lossy(&kept);
+    if kept.trim() == "maximized" {
+        return Some(Kept::Maximized);
+    }
+    let (width, height) = kept.trim().split_once(' ')?;
+
+    Some(Kept::Size(width.parse().ok()?, height.parse().ok()?))
+}
+
+/// Файл окна в каталоге состояния.
+pub(crate) const WINDOW: &str = "window";
+
 #[cfg(test)]
 mod tests {
     use pepe_core::{Command, Editor};
-    use pepe_lib::{files::disk::save, infra::util::TempDir, platform::set_mode};
+    use pepe_lib::{infra::util::TempDir, platform::set_mode};
 
     use super::*;
 

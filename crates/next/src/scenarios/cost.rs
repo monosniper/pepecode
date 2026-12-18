@@ -88,6 +88,7 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         KeyRef::Viewport(path.clone()),
         KeyRef::Caret(path.clone()),
         KeyRef::Journal(path.clone()),
+        KeyRef::Kept(path.clone()),
         KeyRef::Problems(path.clone()),
         area,
     ];
@@ -133,7 +134,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         // Нажатие остановило доезд, полоса погасла - ждать нечего.
         h.wait(1000);
         h.wait(200);
-        assert!(h.exec.sleep_until().is_none());
+        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
     });
 }
 

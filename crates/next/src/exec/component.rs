@@ -169,6 +169,8 @@ pub(super) enum Step {
         msg: Msg,
     },
     Exit,
+    /// Открыт другой проект.
+    Project(std::path::PathBuf),
 }
 
 /// Что доставка сделала: тронутое, работа, шаги.
@@ -332,6 +334,13 @@ impl<'a, C: Component> Cx<'a, C> {
     pub fn exit(&mut self) {
         fuse::tick();
         self.out.steps.push(Step::Exit);
+    }
+
+    /// Открыт проект `root`: корень публикует исполнитель, просит один `Session`, когда `Guard`
+    /// согласился.
+    pub fn project(&mut self, root: std::path::PathBuf) {
+        fuse::tick();
+        self.out.steps.push(Step::Project(root));
     }
 
     /// Запрос полосе: сохранённый ответ, если полоса его помнит, затем свежий или отказ.

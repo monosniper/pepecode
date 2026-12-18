@@ -384,6 +384,10 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Input) => (edited, quitting),
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
+        (Part::Session, At::Deadline) => (text, |h| {
+            h.key("x");
+            h.wait(2100);
+        }),
         (Part::Servers, At::Deadline) => (edited, pause),
         (Part::Search, At::Deadline) => (text, grep),
         (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
@@ -434,6 +438,15 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Disk, At::Subscribed) => (text, other_project),
         (Part::Servers, At::Subscribed) => (nothing, opening),
         (_, At::Subscribed) => return Err("подписок нет"),
+        (Part::Session, At::Handle) => (text, |h| {
+            let root = h.path("другой");
+            std::fs::create_dir_all(&root).unwrap();
+            h.exec.send(crate::session::msg::SessionMsg::Open(root));
+            h.settle();
+        }),
+        (Part::Session, At::Changed) => (two_sides, other_project),
+        (Part::Session, At::Input | At::Under | At::Paint) => return Err(NO_AREA),
+        (Part::Session, At::View) => return Err("видов нет"),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
 }

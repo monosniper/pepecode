@@ -147,6 +147,7 @@ fn window_button_works_over_an_open_menu() {
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
         h.close_button();
+        h.settle();
         assert!(h.exec.closed());
     });
 }

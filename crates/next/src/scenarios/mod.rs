@@ -25,6 +25,7 @@ mod rules;
 mod scroll;
 mod search;
 mod servers;
+mod session;
 mod status;
 mod tabs;
 mod texts;

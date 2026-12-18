@@ -23,6 +23,7 @@ use pepe_lib::{
     },
     infra::util::moved,
     keymap::{Gesture, edit},
+    session::places::Placement,
 };
 use pepe_ui::{
     draw::{Display, Look},
@@ -54,7 +55,7 @@ use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
-use view::{Caret, Journal, Text, Viewport, decor, peeked};
+use view::{Caret, Journal, Kept, Text, Viewport, decor, peeked};
 
 use crate::widget::zoom::Zoom;
 
@@ -82,6 +83,8 @@ pub struct Texts {
     blinks: Option<Instant>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
+    /// Проект, файлы которого открыты.
+    root: Option<PathBuf>,
 }
 
 /// Слой клавиш, пока файл открывается.
@@ -91,6 +94,8 @@ struct Waits;
 struct Opening {
     at: Option<Aim>,
     how: How,
+    /// Спасённый после сбоя текст: встанет вместо прочитанного.
+    rescued: Option<String>,
 }
 
 feeds! { Texts {
@@ -99,6 +104,7 @@ feeds! { Texts {
         Viewport(path),
         Caret(path),
         Journal(path),
+        Kept(path),
         Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
     }
     waits: Waits[id: ()] => {
@@ -403,16 +409,16 @@ impl Texts {
         if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
             return;
         }
+        let rescued = None;
         if self.open.get(&path).is_some() {
-            return self.show(path, Opening { at, how }, cx);
+            return self.show(path, Opening { at, how, rescued }, cx);
         }
-        if self
-            .opening
-            .insert(path.clone(), Opening { at, how })
-            .is_some()
-        {
+        if let Some(opening) = self.opening.get_mut(&path) {
+            (opening.at, opening.how) = (at, how);
             return;
         }
+        self.opening
+            .insert(path.clone(), Opening { at, how, rescued });
         self.wait(cx);
         let file = path.clone();
         let read = Query::new(Lane::Reads, move |world| {
@@ -445,13 +451,35 @@ impl Texts {
         };
         let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
         open.wraps = self.wraps.remove(&path);
+        if let Some(text) = &opening.rescued {
+            open.replace(text);
+        }
         self.open.insert(path.clone(), open, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
     }
 
+    /// Спасённый после сбоя текст файла `path`: открытому - вместо его текста, остальной
+    /// открывается с ним, без истории переходов.
+    fn rescued(&mut self, path: PathBuf, text: String, cx: &mut Cx<Self>) {
+        if let Some(open) = self.open.get_mut(&path, cx) {
+            open.stop(cx.now);
+            open.replace(&text);
+            return self.lay(&path, cx);
+        }
+        let how = How {
+            show: true,
+            cause: Cause::Quiet,
+            ..How::default()
+        };
+        self.read(path.clone(), None, how, cx);
+        if let Some(opening) = self.opening.get_mut(&path) {
+            opening.rescued = Some(text);
+        }
+    }
+
     /// Открытый файл - на место в нём и во вкладку.
-    fn show(&mut self, path: PathBuf, Opening { at, how }: Opening, cx: &mut Cx<Self>) {
+    fn show(&mut self, path: PathBuf, Opening { at, how, .. }: Opening, cx: &mut Cx<Self>) {
         if let Some(open) = self.open.get_mut(&path, cx) {
             open.temporary &= how.peek;
         }
@@ -513,9 +541,19 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
-            if let Some(wraps) = self.open.remove(path, cx).and_then(|open| open.wraps) {
+            let Some(open) = self.open.remove(path, cx) else {
+                continue;
+            };
+            if let Some(wraps) = open.wraps {
                 self.wraps.insert(path.clone(), wraps);
             }
+            let (path, placement) = (path.clone(), Placement::of(open.editor()));
+            let root = self.root.clone().unwrap_or_default();
+            cx.emit(TextsEvent::Closed {
+                path,
+                placement,
+                root,
+            });
         }
         self.wait(cx);
     }
@@ -620,6 +658,7 @@ impl Component for Texts {
             }
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
         }
     }
 
@@ -683,6 +722,14 @@ impl Component for Texts {
                     cx.cancel(opening_slot(&path));
                 }
                 self.wait(cx);
+                // Проект сменился: тексты прежнего закрыты, о правках уже спросил `Guard`.
+                let root = root.cloned().unwrap_or_default();
+                if self.root.as_ref().is_some_and(|was| *was != root) {
+                    let paths: Vec<PathBuf> =
+                        self.open.iter().map(|(path, _)| path.clone()).collect();
+                    self.drop_all(&paths, cx);
+                }
+                self.root = Some(root);
             }
             _ => {}
         }
@@ -830,6 +877,7 @@ impl Component for Texts {
         *self = Texts {
             open: std::mem::take(&mut self.open),
             wraps: std::mem::take(&mut self.wraps),
+            root: self.root.take(),
             ..Texts::default()
         };
         self.stop(None, cx);

@@ -1,6 +1,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Command, Cursor, Encoding};
+use pepe_lib::session::places::Placement;
 
 use crate::{
     exec::work::Answer,
@@ -117,6 +118,8 @@ pub enum TextsMsg {
     Wrap,
     /// Буфер обмена прочитан для первой из ждущих вставок.
     Pasted(Pasted),
+    /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
+    Rescued { path: PathBuf, text: String },
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
@@ -155,5 +158,11 @@ pub enum TextsEvent {
         /// Место, к которому просили.
         to: Option<Cursor>,
         cause: Cause,
+    },
+    /// Текст проекта `root` закрыт; место в нём, если его стоит помнить.
+    Closed {
+        path: PathBuf,
+        placement: Option<Placement>,
+        root: PathBuf,
     },
 }

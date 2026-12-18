@@ -43,6 +43,7 @@ macro_rules! components {
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
+            Session: session = crate::session::Session;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -108,6 +109,7 @@ macro_rules! families {
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
+            Kept: kept = crate::texts::view::Kept;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;

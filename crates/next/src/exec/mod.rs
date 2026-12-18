@@ -260,11 +260,18 @@ impl Exec {
 
     /// Когда проснуться; пока что-то едет - сразу.
     pub fn sleep_until(&mut self) -> Option<Instant> {
+        self.sleep_but(None)
+    }
+
+    /// Когда проснуться, не считая сроков компонента `but`.
+    pub fn sleep_but(&mut self, but: Option<Part>) -> Option<Instant> {
         let now = self.now;
         loop {
             let pointing = self.pointing.due();
-            let due = Part::ALL.iter().filter_map(|&part| self.due(part));
+            let parts = Part::ALL.iter().filter(|&&part| Some(part) != but);
+            let due: Vec<Due> = parts.filter_map(|&part| self.due(part)).collect();
             let next = due
+                .into_iter()
                 .map(|due| match due.frames {
                     Frames::Until => now,
                     Frames::Once | Frames::No => due.at,
@@ -553,6 +560,9 @@ impl Exec {
                 }
             }
             Step::Exit => self.leaving = true,
+            Step::Project(root) => {
+                self.publish([], vec![(KeyRef::Project(()), Value::Project(root))]);
+            }
         }
     }
 

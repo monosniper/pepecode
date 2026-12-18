@@ -18,6 +18,7 @@ use pepe_ui::text::{Text, t};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
+    dpi::PhysicalSize,
     event::{ElementState, WindowEvent},
     event_loop::{ActiveEventLoop, ControlFlow, EventLoop, OwnedDisplayHandle},
     platform::wayland::WindowAttributesExtWayland,
@@ -25,7 +26,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use super::{Edge, Wake, cycle::Cycle};
+use super::{Edge, Wake, cycle::Cycle, store::Kept};
 use crate::exec::{Exec, WindowOp, view::WindowView};
 
 type Failure = Box<dyn Error>;
@@ -88,6 +89,14 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
             .with_name("pepe-next", "pepe-next")
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
+        // Окно встаёт таким, каким его закрыли.
+        let attributes = match self.edge.kept_window() {
+            Some(Kept::Maximized) => attributes.with_maximized(true),
+            Some(Kept::Size(width, height)) => {
+                attributes.with_inner_size(PhysicalSize::new(width, height))
+            }
+            None => attributes,
+        };
         let window = event_loop.create_window(attributes)?;
         let size = window.inner_size();
         let view = WindowView {

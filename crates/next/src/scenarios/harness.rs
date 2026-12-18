@@ -72,8 +72,8 @@ use crate::{
     },
     world::{
         self, Board, Change, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing,
-        Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched,
-        World,
+        Note, ParseResult, Pasting, Request, Requirement, RescuedFile, ServerSignal, Start, Swap,
+        Watched, World, store,
     },
 };
 
@@ -194,6 +194,11 @@ struct State {
     binned: usize,
     no_bin: bool,
     bin_falls: bool,
+    /// Каталог, который выберут в окошке системы.
+    chosen: Option<PathBuf>,
+    /// Чтение и запись каталога состояния падают.
+    recall_falls: bool,
+    keep_falls: bool,
 }
 
 pub struct Fake {
@@ -317,9 +322,37 @@ impl World for Fake {
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
-        let dir = self.saved.join(root.file_name().unwrap());
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
+        store::rescue(Some(&self.saved), root, text);
+    }
+
+    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+        store::rescued(Some(&self.saved), root)
+    }
+
+    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
+        store::forget_rescued(Some(&self.saved), root, paths);
+    }
+
+    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
+        assert!(!self.state().recall_falls, "чтение состояния упало");
+        store::recall(Some(&self.saved), name)
+    }
+
+    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
+        assert!(!self.state().keep_falls, "запись состояния упала");
+        store::keep(Some(&self.saved), files);
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        self.state().chosen.clone()
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
@@ -770,11 +803,16 @@ impl Harness {
         for dir in dirs {
             fs::create_dir(h.path(dir)).unwrap();
         }
-        h.exec.start();
-        h.exec.send(ConfigMsg::Settings(scene("pylsp")));
-        h.settle();
+        h.begin();
 
         h
+    }
+
+    /// Окно открыто с настройками сценариев.
+    pub fn begin(&mut self) {
+        self.exec.start();
+        self.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        self.settle();
     }
 
     /// Окно ещё не открыто.
@@ -838,6 +876,9 @@ impl Harness {
             binned: 0,
             no_bin: false,
             bin_falls: false,
+            chosen: None,
+            recall_falls: false,
+            keep_falls: false,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
@@ -1531,11 +1572,26 @@ impl Harness {
     }
 
     /// Текст файла в каталоге восстановления.
+    /// Спасённый текст файла `name` в каталоге восстановления любого проекта.
     pub fn rescued(&self, name: &str) -> Option<String> {
-        let root = self.see::<Project>(&())?;
-        let dir = self.world.saved.join(root.file_name()?);
+        let path = self.path(name);
+        let projects = fs::read_dir(self.world.saved.join("recovery")).ok()?;
+        let mut found = projects
+            .flatten()
+            .flat_map(|dir| pepe_lib::session::rescue_files::read(&dir.path()));
 
-        fs::read_to_string(dir.join(name)).ok()
+        found.find(|file| file.path == path).map(|file| file.text)
+    }
+
+    /// Файл каталога состояния, путь от него.
+    pub fn state_file(&self, name: &str) -> PathBuf {
+        self.world.saved.join(name)
+    }
+
+    /// Чтение (`recall`) или запись каталога состояния падают.
+    pub fn state_falls(&self, recall: bool, keep: bool) {
+        let mut state = self.world.state();
+        (state.recall_falls, state.keep_falls) = (recall, keep);
     }
 
     pub fn on_disk(&self, name: &str) -> String {

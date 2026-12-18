@@ -20,8 +20,8 @@ use serde_json::Value;
 
 use super::{
     Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing, Note, ParseResult, Pasting,
-    Request, Requirement, ServerSignal, Start, Swap, Wake, Watched, World, board::Board, project,
-    serve::Serving, store, watch::Watching,
+    Request, Requirement, RescuedFile, ServerSignal, Start, Swap, Wake, Watched, World,
+    board::Board, project, serve::Serving, store, watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -58,6 +58,11 @@ impl Edge {
     /// Буфер обмена для окна: дисплей и остановка.
     pub(super) fn clipboard(&self) -> Link {
         self.board().link()
+    }
+
+    /// Окно, каким его закрыли.
+    pub(super) fn kept_window(&self) -> Option<store::Kept> {
+        store::kept_window(self.state.as_deref())
     }
 
     /// Окно закрыто: процессы редактора не переживают.
@@ -103,6 +108,34 @@ impl World for Edge {
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
         store::rescue(self.state.as_deref(), root, text);
+    }
+
+    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+        store::rescued(self.state.as_deref(), root)
+    }
+
+    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
+        store::forget_rescued(self.state.as_deref(), root, paths);
+    }
+
+    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
+        store::recall(self.state.as_deref(), name)
+    }
+
+    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
+        store::keep(self.state.as_deref(), files);
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        platform::home()
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        platform::choose_folder()
     }
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
