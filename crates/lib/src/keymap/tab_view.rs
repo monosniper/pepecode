@@ -3,18 +3,18 @@
 
 use pepe_ui::keys::{Act, Context, Mods};
 
-use super::keys::{self, ERRORS, Facts, Heard, KeysTab, Line, Verdict};
-use crate::paint::{
+use super::tab::{self as keys, ERRORS, Facts, Heard, KeysTab, Line, Typed, Verdict};
+use pepe_ui::paint::{
     ChipLook, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeysView, Verdict as Shown,
     VerdictTone,
 };
-use crate::text::{Phrase, Text, t};
+use pepe_ui::text::{Phrase, Text, t};
 
 /// Где действуют сочетания группы: контексты её действий по порядку, а с общими - "везде".
 fn group_contexts(group: pepe_ui::keys::Group) -> String {
     let mut contexts: Vec<Context> = Vec::new();
     let rows =
-        (pepe_lib::keymap::DEFAULTS.iter()).filter(|row| !row.fixed && row.act.group() == group);
+        (crate::keymap::DEFAULTS.iter()).filter(|row| !row.fixed && row.act.group() == group);
     for &context in rows.flat_map(|row| row.contexts) {
         if !contexts.contains(&context) {
             contexts.push(context);
@@ -40,9 +40,9 @@ fn chip(label: String, tip: Option<String>) -> KeyChipView {
     }
 }
 
-impl KeysTab {
+impl<F: Typed> KeysTab<F> {
     /// Вид вкладки; `held` - зажатые сейчас модификаторы (для записи).
-    pub(crate) fn view(&self, facts: Facts, held: Mods) -> KeysView {
+    pub fn view(&self, facts: Facts, held: Mods) -> KeysView {
         let lines = self.lines(facts);
         let picked = self.picked(&lines);
         let keymap = facts.keymap;
@@ -84,11 +84,11 @@ impl KeysTab {
         let search = match self.by_press() {
             Some(pressed) => KeySearch::Press(pressed.map(|stroke| stroke.to_string())),
             None => {
-                let field = self.field();
+                let field = self.field().input();
                 KeySearch::Text {
-                    text: field.text.clone(),
-                    caret: self.popup().is_none().then_some(field.caret),
-                    selection: field.selection(),
+                    text: field.text.to_owned(),
+                    caret: self.popup().is_none().then_some(field.caret).flatten(),
+                    selection: field.selection,
                 }
             }
         };
@@ -194,7 +194,7 @@ impl KeysTab {
 
 /// Номер места записи для плашки `chip` строки действия `act`: плашка занятого умолчания - новое
 /// сочетание.
-pub(crate) fn slot(keymap: &pepe_lib::keymap::Bindings, act: Act, chip: usize) -> usize {
+pub fn slot(keymap: &crate::keymap::Bindings, act: Act, chip: usize) -> usize {
     let now = keymap.strokes(act);
     let shown = keys::Marks::new(keymap).chips(act);
 

@@ -30,8 +30,7 @@ pub(crate) const THEMES: [(&str, &str); 5] = [
     (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
 ];
 
-pub(crate) mod keys;
-pub(crate) mod keys_view;
+pub(crate) use pepe_lib::keymap::{tab as keys, tab_view as keys_view};
 pub(crate) mod rows;
 pub(crate) mod sections;
 

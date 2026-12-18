@@ -1,9 +1,12 @@
 //! Раскладка: умолчания и переопределения пользователя, поиск действия по сочетанию,
-//! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`pressed`).
+//! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`pressed`); вкладка
+//! "Клавиши" экрана настроек (`tab`, её вид - `tab_view`).
 
 mod defaults;
 mod edit;
 pub mod pressed;
+pub mod tab;
+pub mod tab_view;
 
 pub use defaults::{
     Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
