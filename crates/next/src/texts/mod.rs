@@ -31,14 +31,15 @@ use pepe_ui::{
 };
 
 use crate::{
+    diag::msg::DiagMsg,
     disk::{msg::DiskEvent, view::Writing},
     exec::{
         Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Seen, Tracked, View,
         feeds,
-        input::{Act, Button, Context, Input, K, Source, Under},
+        input::{Button, Context, Input, K, Source, Under},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Origin, Place, PlaceId,
-            PlaceView, Point, Project, Rect, Sign, Stack, Standing, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Place, PlaceId, PlaceView,
+            Point, Project, Rect, Sign, Stack, Standing, Window,
         },
         work::{Answer, Lane, Query, Slot},
     },
@@ -48,12 +49,11 @@ use crate::{
         msg::PanesMsg,
         view::{Shown, text_area},
     },
-    popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
     viewers::view::view_area,
 };
 use clip::Spot;
-use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
+use msg::{Aim, Cause, Did, How, Loaded, Over, TextsEvent, TextsMsg};
 use open::{Again, Follow, Open, Room};
 use paint::Pane;
 use view::{Caret, Journal, Text, Viewport, decor, peeked};
@@ -728,20 +728,7 @@ impl Component for Texts {
         match input {
             Input::Text(text) => self.typed(path, Command::Type(text), Follow::Reveal, cx),
             Input::Act(K::FileSave, _) => self.save(path, false, cx),
-            Input::Act(act @ K::CodeFixes, source) => {
-                let act = Act::Key(act);
-                let Some(open) = self.open.get(path) else {
-                    return;
-                };
-                let cursor = open.editor().cursor();
-                cx.to(PopupMsg::Menu {
-                    origin: Origin { act, source },
-                    at: text_area(path.clone()),
-                    anchor: Anchor::Text(path.clone(), (cursor.line, cursor.column)),
-                    acts: vec![K::EditUndo, K::FindInFile],
-                    on: Vec::new(),
-                });
-            }
+            Input::Act(K::CodeFixes, _) => cx.to(DiagMsg::Fixes { path: path.clone() }),
             Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
                 self.copy(path, act == K::EditCut, cx);
             }
@@ -770,19 +757,39 @@ impl Component for Texts {
                 ..
             } => self.thumb(path, None, cx),
             Input::Moved { at } => {
-                let over = cx.seen().hot(&text_area(path.clone())) == Some(Source::Text);
-                let at = self.open.get(path).filter(|_| over).and_then(|open| {
-                    Some(open.sign(at, Self::place(path, cx)?, cx.now, &cx.seen()))
-                });
-                let at = at.map(|at| (path.clone(), (at.line, at.column)));
-                cx.emit(TextsEvent::Pointed(at));
+                let hot = cx.seen().hot(&text_area(path.clone()));
+                let open = self.open.get(path).filter(|_| hot == Some(Source::Text));
+                let place = Self::place(path, cx);
+                let (sign, letter) = match open.zip(place) {
+                    Some((open, place)) => {
+                        let seen = cx.seen();
+                        let sign = open.sign(at, place, cx.now, &seen);
+                        (Some(sign), Some(open.letter(at, place, cx.now, &seen)))
+                    }
+                    None => (None, None),
+                };
+                let mark = match hot {
+                    Some(Source::Mark(line)) => Some(line),
+                    _ => None,
+                };
+                let pointed = sign.map(|spot| (path.clone(), (spot.line, spot.column)));
+                cx.emit(TextsEvent::Pointed(pointed));
+                let path = path.clone();
+                cx.emit(TextsEvent::Over(Some(Over {
+                    path,
+                    at,
+                    spot: letter,
+                    mark,
+                })));
             }
-            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+            // Отметка у полосы - часть полосы.
+            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
             Input::Leave(source) => {
-                if source == Source::Scrollbar {
+                if matches!(source, Source::Scrollbar | Source::Mark(_)) {
                     self.hover_bar(path, false, cx);
                 }
                 cx.emit(TextsEvent::Pointed(None));
+                cx.emit(TextsEvent::Over(None));
             }
             Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
                 let line = cx.look().line() as f64;

@@ -2,11 +2,11 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Change, Cursor};
+use pepe_core::Change;
 use pepe_lib::lang::{
     diag::Problem,
     semantic_tokens::Token,
-    syntax::follow::{moved, shift_token},
+    syntax::follow::{moved_span, shift_token},
 };
 use pepe_ui::draw::TextDecorations;
 
@@ -72,16 +72,12 @@ impl Held {
                 continue;
             };
             spots.retain_mut(|(start, end, _)| {
-                let at = |at: Cursor| {
-                    let ((line, column), kept) =
-                        moved((at.line, at.column), &moves, |spot| spot.utf16);
+                let span = moved_span((*start, *end), &moves, |spot| spot.utf16);
+                if let Some(span) = span {
+                    (*start, *end) = span;
+                }
 
-                    (Cursor { line, column }, kept)
-                };
-                let (first, kept) = at(*start);
-                (*start, *end) = (first, at(*end).0);
-
-                kept
+                span.is_some()
             });
         }
     }

@@ -1,0 +1,41 @@
+# Замечания: сервер подчёркивает места и отмечает строки у полосы, подсказка под указателем и у
+# отметки, нажатие по отметке, Alt+Enter и выбор исправления; своя проверка после затихшего набора.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+    check.todo = grep -Hn TODO
+    check.todo.files = ts
+программы git curl
+файл a.ts
+    const a = 1;
+    b();
+    // конец
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"textDocumentSync": 2, "codeActionProvider": true}}
+    textDocument/codeAction [{"title": "Объявить b", "kind": "quickfix", "edit": {"changes": {"file://<проект>/a.ts": [{"range": {"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 0}}, "newText": "function b() {}\n"}]}}}]
+---
+сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "severity": 1, "message": "Нет b"}, {"range": {"start": {"line": 2, "character": 3}, "end": {"line": 2, "character": 8}}, "severity": 2, "message": "Слово"}]}}
+кадр подчёркнуто
+указатель 893 115
+кадр подсказка-отметки
+щелчок 893 115
+кадр к-замечанию
+указатель 377 110
+кадр подсказка
+щелчок 377 110
+клавиша Alt+Enter
+работа
+сервер
+кадр исправления
+клавиша Enter
+сервер
+кадр исправлено
+клавиша Ctrl+End
+набрать "// TODO"
+время 1000
+работа
+кадр проверено

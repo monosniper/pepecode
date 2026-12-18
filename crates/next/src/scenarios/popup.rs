@@ -699,7 +699,7 @@ fn menu_at_the_caret_stays_in_its_text() {
         h.open("b.rs", true);
         h.click(&h.text_area("a.rs"), 0, 0);
         h.key("End");
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         assert!(h.popup(AreaId::Menu));
         let menu = crate::exec::place_of(&h.exec, &MENU).unwrap();
         let text = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();

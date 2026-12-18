@@ -25,6 +25,8 @@ pub struct Tab<'a> {
     pub outside: bool,
     /// Путь файла и чем красить имена; без них - только чужой проекту файл.
     pub tint: Option<(&'a Path, Names<'a>)>,
+    /// Замечания к файлу: есть ли среди них ошибка.
+    pub flagged: Option<bool>,
     /// Показана в своей панели.
     pub shown: bool,
     /// Под указателем.
@@ -157,7 +159,12 @@ impl Pen<'_> {
             None => color,
         };
         let at = (left, scale.centered(Face::Body, top, height));
-        self.write(Face::Body, tab.name, at, color);
+        let named = self.write(Face::Body, tab.name, at, color);
+        // Имя файла с замечаниями подчёркнуто волной.
+        if let Some(error) = tab.flagged {
+            let bottom = at.1 + scale.line(Face::Body) as i32;
+            self.wave((left, left + named), bottom, error);
+        }
     }
 }
 
@@ -198,6 +205,7 @@ mod tests {
             dirty: at == 1,
             outside,
             tint: None,
+            flagged: None,
             shown: at == shown,
             lit: lit.is_some_and(|(it, _)| it == at),
             closing: lit == Some((at, true)),

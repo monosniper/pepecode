@@ -56,11 +56,11 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::{Act as Action, Button},
+        input::{self, Act as Action, Button},
         place_of,
         view::{
-            Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing,
-            Window, WindowView,
+            Area, AreaId, AreaRef, EDITOR, Origin, Place, PlaceId, Point, Project, Rect, Stack,
+            Standing, Window, WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
@@ -69,18 +69,21 @@ use crate::{
     hints::view::Hover,
     layout::view::{PROMPT, Split},
     panes::view::{Shown, Tabs, strip, text_area},
-    popup::view::{Dialog, Listed},
+    popup::{
+        msg::{Anchor, PopupMsg},
+        view::{Dialog, Listed},
+    },
     search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
-        view::{Text, Viewport, peeked},
+        view::{Caret, Text, Viewport, peeked},
     },
     world::{
-        self, Board, Change, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing,
-        Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched,
-        World,
+        self, Board, Change, CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed,
+        Job, Missing, Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap,
+        Watched, World,
     },
 };
 
@@ -184,6 +187,8 @@ struct State {
     browsed: Vec<String>,
     /// Файлы, отданные программе системы.
     played: Vec<PathBuf>,
+    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` падает.
+    inspected: usize,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -657,6 +662,22 @@ impl World for Fake {
         self.state().git.launch(root, base, label)
     }
 
+    fn inspect(&self, mut job: Job) -> CheckResults {
+        let fall = |target: &world::CheckTarget| target.path.ends_with("упадёт.rs");
+        assert!(!job.targets.iter().any(fall), "проверка упала");
+        let mut state = self.state();
+        state.inspected += 1;
+        // Обвязка main в записях процессов не запускает: проверки молчат.
+        if state.recorded.is_some() {
+            job.checks
+                .iter_mut()
+                .for_each(|check| check.command = "true".into());
+        }
+        drop(state);
+
+        pepe_lib::lang::diag::checks::inspect_job(job)
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -928,6 +949,7 @@ impl Harness {
             heard: Vec::new(),
             browsed: Vec::new(),
             played: Vec::new(),
+            inspected: 0,
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -1571,6 +1593,49 @@ impl Harness {
             },
             Button::Left,
         );
+    }
+
+    /// Сколько заданий своих проверок прогнано.
+    pub fn inspected(&self) -> usize {
+        self.world.state().inspected
+    }
+
+    /// Середина отметки замечаний строки `line` текста `name` без свёрток и переноса.
+    pub fn problem_mark(&self, name: &str, line: usize) -> Point {
+        let place = place_of(&self.exec, &self.text_area(name)).unwrap();
+        let rows = self
+            .see::<Text>(&self.path(name))
+            .unwrap()
+            .snapshot
+            .line_count();
+        let seen = self.exec.seen();
+        let look = seen.look();
+        let height = place.area().height;
+        let top = pepe_ui::paint::mark_at((line, rows), (height, look.line()), look.scale.ui);
+        let thick = look.scale.size(pepe_ui::paint::MARK_THICK) as f64;
+
+        Point {
+            x: place.x + place.width - 1.0,
+            y: place.y + f64::from(top) + thick / 2.0,
+        }
+    }
+
+    /// Меню из двух действий у курсора текста `name`: открыто не кнопкой меню.
+    pub fn menu_at_caret(&mut self, name: &str) {
+        let path = self.path(name);
+        let caret = self.see::<Caret>(&path).unwrap().cursor;
+        let origin = Origin {
+            act: input::Act::Key(Act::CodeFixes),
+            source: input::Source::Keyboard,
+        };
+        self.exec.send(PopupMsg::Menu {
+            origin,
+            at: text_area(path.clone()),
+            anchor: Anchor::Text(path, (caret.line, caret.column)),
+            acts: vec![Act::EditUndo, Act::FindInFile],
+            on: Vec::new(),
+        });
+        self.settle();
     }
 
     pub fn menu_button(&mut self) {

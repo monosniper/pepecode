@@ -31,6 +31,7 @@ use pepe_ui::{
     text::{Text as Words, t},
 };
 
+use crate::files::view::{NamePaint, NamePaintView};
 use crate::{
     disk::msg::{DiskEvent, DiskMsg},
     exec::{
@@ -62,9 +63,7 @@ use changes::Changes;
 use link::{LINK, Link};
 use msg::{Heads, VcsMsg};
 use steps::{STEPS_AREA, Steps};
-use view::{
-    Authors, AuthorsView, Heading, HeadingView, NamePaint, NamePaintView, Preparing, authors_width,
-};
+use view::{Authors, AuthorsView, Heading, HeadingView, Preparing, authors_width};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
@@ -373,7 +372,7 @@ impl Vcs {
         }
         let statuses =
             (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-        let paint = NamePaintView {
+        let paint = NamePaintView::Git {
             root: self.root.clone(),
             statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
         };
@@ -497,7 +496,7 @@ impl Vcs {
             return;
         }
         let statuses = Arc::new(GitStatuses::new(&self.root, parse(&heard(answer))));
-        let paint = NamePaintView {
+        let paint = NamePaintView::Git {
             root: self.root.clone(),
             statuses,
         };

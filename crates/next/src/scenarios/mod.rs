@@ -5,6 +5,7 @@ mod branches;
 mod colors;
 mod completion;
 mod cost;
+mod diag;
 mod disk;
 mod disk_review;
 mod drawing;

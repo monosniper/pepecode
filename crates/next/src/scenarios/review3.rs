@@ -137,7 +137,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
         let over = h.at(&h.text_area("a.txt"), 5, 5);
         h.wheel(over, 10.0);
         h.wait(3000);
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.txt");
         let menu = AreaRef {
             part: Part::Popup,
             area: AreaId::Menu,
@@ -382,7 +382,7 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
         h.click(&h.text_area("a.txt"), 5, 1);
         h.wheel(over, -1000.0);
         h.wait(3000);
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.txt");
         let menu = AreaRef::new(Part::Popup, AreaId::Menu);
         let (text, place) = (
             place_of(&h.exec, &h.text_area("a.txt")).unwrap(),

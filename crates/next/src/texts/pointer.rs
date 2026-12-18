@@ -22,6 +22,7 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
+    diag::msg::DiagMsg,
     exec::{
         Cx, Seen,
         input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
@@ -112,6 +113,33 @@ impl Open {
         x < 0.0 || locate(at) == locate(Point { x: place.x, ..at })
     }
 
+    /// Строка отметки замечаний у полосы под точкой `at` области `place`: ошибки поверх
+    /// предупреждений, нижние строки поверх верхних.
+    fn problem_mark(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+        seen: &Seen,
+    ) -> Option<usize> {
+        let (editor, area) = (self.editor(), place.area());
+        let point = ((at.x - place.x) as f32, (at.y - place.y) as i32);
+        let hit = |line: usize| {
+            let row = (editor.row_of(line), editor.rows());
+
+            bar::on_mark(seen.look(), (area.width, area.height), row, point)
+        };
+        let level = |error: bool| {
+            let starts = decor.starts.iter().rev();
+
+            starts.filter(move |start| start.error == error)
+        };
+
+        (level(true).chain(level(false)))
+            .map(|start| start.line)
+            .find(|&line| hit(line))
+    }
+
     /// Полоса прокрутки области `place`.
     fn scrollbar(&self, place: Rect, seen: &Seen) -> Bar {
         Bar {
@@ -171,14 +199,15 @@ impl Texts {
         let width = place.area().width;
         let bar = open.scrollbar(place, seen).thumb(open.corner(now).1);
         let x = (at.x - place.x) as f32;
-        if !place_over(seen, path)
-            && bar.is_some()
-            && x >= bar::left(width, seen.look().scale) as f32
-        {
+        let decor = decor(path, seen);
+        let over = place_over(seen, path);
+        if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
+            return hand(Source::Mark(line));
+        }
+        if !over && bar.is_some() && x >= bar::left(width, seen.look().scale) as f32 {
             return hand(Source::Scrollbar);
         }
         let sheet = open.sheet(place, now, seen);
-        let decor = decor(path, seen);
         if let Some((source, (left, right), row)) = sheet.mark(&decor, at, place) {
             let sign = decor.method_sign(row.line);
             let tip = sign
@@ -221,6 +250,10 @@ impl Texts {
                 self.thumb(path, Some(at), cx);
             }
             Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            Source::Mark(line) => cx.to(DiagMsg::Mark {
+                path: path.clone(),
+                line,
+            }),
             Source::Text => self.press_text(path, at, clicks, cx),
             _ => {}
         }

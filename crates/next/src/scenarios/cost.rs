@@ -91,12 +91,18 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         KeyRef::Problems(path.clone()),
         area,
     ];
+    // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
+    // файлу с замечаниями, а не по открытому тексту).
+    let marks = [
+        KeyRef::Decor((Part::Diag, path.clone())),
+        KeyRef::NamePaint(Part::Diag),
+    ];
     let recomputed: BTreeSet<&KeyRef> = counts
         .views
         .keys()
         .filter(|key| key.part() != Some(Part::Echo) && key.part() != Some(Part::Witness))
         .collect();
-    assert_eq!(recomputed, own.iter().collect());
+    assert_eq!(recomputed, own.iter().chain(&marks).collect());
     assert!(own.iter().all(|key| counts.views[key] == 1));
     assert!(h.see::<Viewport>(&path).unwrap().rows.len() <= 20);
     assert_eq!(

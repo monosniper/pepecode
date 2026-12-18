@@ -6,6 +6,7 @@ extern crate pepe_lib;
 
 pub mod completion;
 pub mod config;
+pub mod diag;
 pub mod disk;
 pub mod exec;
 pub mod file_ops;

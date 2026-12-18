@@ -84,6 +84,18 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "git нет",
     ),
     (
+        "замечания",
+        What::Place([360, 114, 668, 179]),
+        "П16",
+        "подсказку замечания рисует окошко подсказки о слове (В-p15-2)",
+    ),
+    (
+        "замечания",
+        What::Place([592, 113, 894, 178]),
+        "П16",
+        "подсказку замечания рисует окошко подсказки о слове (В-p15-2)",
+    ),
+    (
         "язык-markdown",
         Field("панель"),
         "П20",
@@ -146,6 +158,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Tools, Some("server")) => Some("сервер языка"),
         // Окно просмотра в main - не работа, а просьба окну.
         (Lane::Tools, Some("launch")) => None,
+        (Lane::Tools, Some("checks")) => Some("проверки"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, _) => Some("запись файлов"),
@@ -222,6 +235,7 @@ fn part(name: &str) -> Part {
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
         "серверы" => Part::Servers,
+        "проверки" => Part::Diag,
         "настройки" => Part::Config,
         "меню" => Part::Popup,
         "разбор" => Part::Parse,

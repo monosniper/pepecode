@@ -6,6 +6,8 @@ use std::{collections::HashSet, path::PathBuf};
 use pepe_core::Cursor;
 
 pub mod checks;
+pub mod fixes;
+pub mod marks;
 
 /// Начало имени копии правленого текста рядом с файлом: слежка за диском её пропускает.
 pub const COPY: &str = ".pepe-check-";

@@ -2,7 +2,7 @@
 
 use pepe_ui::{
     draw::{Display, Item, Look, Scale},
-    paint::{self, CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK},
+    paint::{self, CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
 };
 
 /// Что отмечено у полосы.
@@ -69,4 +69,22 @@ pub fn mark(
     };
     let top = paint::mark_at(row, (height, look.line()), ui);
     out.fill(edges, top, look.scale.size(MARK_THICK), color);
+}
+
+/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний ряда `row` из
+/// `rows`: отметка ловит указатель на полосу шире себя.
+pub fn on_mark(
+    look: &Look,
+    (width, height): (usize, usize),
+    row: (usize, usize),
+    (x, y): (f32, i32),
+) -> bool {
+    let ui = look.scale.ui;
+    let top = paint::mark_at(row, (height, look.line()), ui);
+    let reach = look.scale.size(MARK_REACH) as i32;
+    let thick = look.scale.size(MARK_THICK) as i32;
+
+    x >= width as f32 - PROBLEM_MARK * ui
+        && x < width as f32
+        && (top - reach..top + thick + reach).contains(&y)
 }

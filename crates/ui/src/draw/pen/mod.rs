@@ -36,7 +36,7 @@ pub use viewer::{ViewSpot, zoom_off};
 
 pub use crate::paint::kit::{Frame, anchor_by};
 
-use super::{Display, Face, Fonts, Icon, Look, Size};
+use super::{Display, Face, Fonts, Icon, Item, Look, Size};
 
 /// Куда рисуют, под какой вид и чем мерят.
 pub struct Pen<'a> {
@@ -63,6 +63,18 @@ impl Pen<'_> {
         self.out.text(&line, at, color);
 
         line.width()
+    }
+
+    /// Волна замечаний под текстом от края до края над нижним краем `bottom`: ошибка - красная,
+    /// предупреждение - жёлтая.
+    pub fn wave(&mut self, edges: (f32, f32), bottom: i32, error: bool) {
+        let theme = &self.look.theme;
+        let color = if error { theme.error } else { theme.warning };
+        self.out.push(Item::Wave {
+            edges,
+            bottom,
+            color,
+        });
     }
 
     /// Значок посередине полосы с верхом `top` и высотой `height`.

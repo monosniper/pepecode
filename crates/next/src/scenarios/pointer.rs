@@ -816,7 +816,7 @@ fn wheel_with_shift_goes_sideways() {
 fn button_never_closes_what_another_opened() {
     both(&[("a.rs", "fn a() {}\n")], |h| {
         h.open("a.rs", false);
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         assert!(h.popup(AreaId::Menu));
         h.menu_button();
         assert!(h.popup(AreaId::Menu), "своё");
@@ -894,7 +894,7 @@ fn press_in_the_title_closes_the_menu_and_moves_the_window() {
 fn other_buttons_leave_the_text_alone() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.txt");
         let spot = cell(h, "a.txt", 2, 2);
         for button in [Button::Middle, Button::Back, Button::Forward] {
             h.tap(spot, button, 2);
