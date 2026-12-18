@@ -476,7 +476,8 @@ fn pieces_do_not_outrun_the_shown_text() {
     both(&files, |h| {
         h.open("f00.rs", false);
         h.parsed();
-        h.key("x");
+        // Пробел: дополнение не спрашивает сервер, правка ждёт паузы набора.
+        h.key(" ");
         for name in &names[1..] {
             tint(h, name, false);
         }
