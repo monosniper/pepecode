@@ -50,10 +50,20 @@
 
 # 19.08 текст под новым именем не узнан: вид читается заново, прежний висит
 @ viewers/mod.rs
--        let moved = self.sheets.get(path).and_then(|sheet| renamed(sheet.opened, &seen));
-+        let moved: Option<PathBuf> = None;
+-                .and_then(|sheet| renamed(sheet.opened, &seen));
++                .and_then(|_| None::<PathBuf>);
 
 # 19.09 картинка, ставшая негодной, остаётся прежней
 @ viewers/mod.rs
 -                sheet.shows = Shows::Broken(error.clone());
 +                let _ = &sheet.shows;
+
+# 19.10 анимация идёт у скрытой вкладки
+@ viewers/mod.rs
+-            .filter(|(path, _)| room(path, seen).is_some());
++            .filter(|(path, _)| room(path, seen).is_some() || path.exists());
+
+# 19.11 Shift+0 у вида - масштаб, а не набор тексту
+@ exec/input/keys.rs
+-                    None => reading(own().filter(|act| !text(act) && !stray(act))),
++                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
