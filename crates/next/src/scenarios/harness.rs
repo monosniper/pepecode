@@ -341,15 +341,15 @@ impl World for Fake {
         }
         drop(state);
 
-        let parsed = HIGHLIGHTING.parse(request, 0);
-        // Разборов разом - не больше потоков сценариев.
+        // Разборов разом - не больше потоков сценариев; лишний набор готовится долго, и разбор
+        // падает до него.
         let made = HIGHLIGHTING.made();
         assert!(
             made <= 64,
             "наборов грамматик приготовлено {made}: разобравший свой не вернул"
         );
 
-        parsed
+        HIGHLIGHTING.parse(request, 0)
     }
 
     fn copy(&self, clip: Clip) {

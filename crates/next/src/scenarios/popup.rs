@@ -710,10 +710,11 @@ fn menu_at_the_caret_stays_in_its_text() {
     });
 }
 
-/// Нажатие мимо вопроса о файле до текста под ним не доходит.
+/// Нажатие мимо вопроса о файле до текста и вкладок под ним не доходит.
 #[test]
 fn press_past_a_question_does_not_reach_the_text() {
-    both(ONE, |h| {
+    both(&[ONE[0], ("b.rs", "b\n")], |h| {
+        h.open("b.rs", false);
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "чужое\n");
@@ -729,5 +730,8 @@ fn press_past_a_question_does_not_reach_the_text() {
         h.press(at, Button::Left);
         assert_eq!(caret(h), before);
         assert!(h.visible(&area));
+        let tab = h.tab("b.rs");
+        h.press(tab, Button::Left);
+        assert!(h.visible(&area), "вкладка под вопросом не нажимается: {}", h.tabs());
     });
 }

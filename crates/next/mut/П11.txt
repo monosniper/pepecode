@@ -115,6 +115,7 @@
 +        if !selected {
 
 # 11.24 меню под вопросом о диске
+= нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
 @ texts/pointer.rs
 -        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
 +        if !open.editor().buffer().is_supported() {

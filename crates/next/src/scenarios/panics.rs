@@ -662,12 +662,16 @@ fn panic_in_paint_without_news_gives_a_whole_frame() {
             |h: &Harness| [FRAME, RIM, LABEL, EDGES].map(|area| h.exec.drawn(&area).count());
         let before = count(h);
         assert_ne!(before, [0; 4]);
-        for _ in 0..2 {
-            h.panic_at(Part::Layout, At::Paint, 0);
-            h.key("Right");
-            h.assert_fell();
-            assert_eq!(count(h), before);
-        }
+        h.panic_at(Part::Layout, At::Paint, 0);
+        h.key("Right");
+        h.assert_fell();
+        assert_eq!(count(h), before);
+        // Сбой уже сказан, а указатель клавишей не считается: падение ничего нового не публикует.
+        h.panic_at(Part::Layout, At::Paint, 0);
+        let tab = h.tab("a.rs");
+        h.exec.pointer(tab);
+        h.assert_fell();
+        assert_eq!(count(h), before);
     });
 }
 
