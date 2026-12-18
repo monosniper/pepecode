@@ -126,3 +126,18 @@
 @ nav/mod.rs
 -            NavMsg::Tip(text) => self.tip(text, cx),
 +            NavMsg::Tip(_) => {}
+
+# 15.25 строки замечания нет в карточке подсказки
+@ hints/mod.rs
+-    let said = fault.map(|fault| (fault.text.as_str(), fault.error));
++    let said = None;
+
+# 15.26 замечание без подсказки о слове окошка не открывает
+@ hints/mod.rs
+-        let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
++        let said = self.tip.get(&()).is_some();
+
+# 15.27 окошко подсказки стоит и над открытым меню
+@ hints/mod.rs
+-        let shown = said && !menu;
++        let shown = said || menu;

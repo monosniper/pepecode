@@ -21,14 +21,16 @@ use pepe_lib::{
     lsp::Call,
 };
 use pepe_ui::{
-    draw::{Display, Look, Signature, info::Card, pen::Pen},
+    draw::{Display, Fonts, Look, Signature, info::Card, pen::Pen},
     keys::Act as K,
     paint::InfoRow,
     text::Phrase,
 };
 
 use crate::{
+    completion::view::Offer,
     config::view::{InlayHints, LanguagesView, ToolsView},
+    diag::view::{Fault, FaultView},
     exec::{
         Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply,
         Seen, Tracked, View, feeds,
@@ -39,6 +41,7 @@ use crate::{
         work::{Answer, Lane, Query, Slot},
     },
     panes::view::text_area,
+    popup::view::Listed,
     servers::{
         Servers,
         msg::{Kind, Question, Told, Why},
@@ -78,6 +81,8 @@ pub struct Hints {
     word: Option<Word>,
     due: Option<Instant>,
     tip: Tracked<Tip>,
+    /// Окошко подсказки: есть подсказка о слове или замечание под указателем, меню закрыто.
+    card: Tracked<Board>,
     sign: Tracked<Sign>,
     /// Подсказки в коде включены: по нынешней настройке.
     inlays_on: Option<bool>,
@@ -92,6 +97,10 @@ pub struct Hints {
 
 struct Tip(HoverView);
 
+/// Окошко подсказки о слове и замечания под указателем, одно на обоих, как у main: строка
+/// замечания - первой в карточке; без подсказки - одна она у указателя.
+struct Board;
+
 /// Подсказка параметров: место, о котором ответ, и сигнатуры.
 struct Sign {
     spot: Spot,
@@ -99,8 +108,8 @@ struct Sign {
 }
 
 feeds! { Hints {
-    tip: Tip[id: ()] => {
-        Hover(id),
+    tip: Tip[id: ()] => { Hover(id) }
+    card: Board[id: ()] => {
         Area(TIP),
         Place(PlaceId { area: TIP, by: TIP }),
     }
@@ -125,10 +134,43 @@ impl View<Hover> for Tip {
     }
 }
 
-impl View<Area> for Tip {
+impl View<Area> for Board {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         AreaView::plain(AreaKind::Tip)
     }
+}
+
+/// Карточка окошка в месте текста `room`: строки подсказки о слове `hover` и строка замечания
+/// `fault`; ошибка ли замечание.
+fn card(
+    (hover, fault): (Option<&HoverView>, Option<&FaultView>),
+    room: Rect,
+    (look, fonts): (&Look, &Fonts),
+) -> Option<(Card, bool)> {
+    let lines = hover.map(|hover| rows(&hover.lines)).unwrap_or_default();
+    let said = fault.map(|fault| (fault.text.as_str(), fault.error));
+    let card = Card::lay(&lines, said, room.area().width, (look.scale, fonts))?;
+
+    Some((card, fault.is_some_and(|fault| fault.error)))
+}
+
+/// Текст, у которого стоит окошко: подсказки о слове, без неё - замечания.
+fn card_path<'a>(
+    hover: Option<&'a HoverView>,
+    fault: Option<&'a FaultView>,
+) -> Option<&'a PathBuf> {
+    hover
+        .map(|hover| &hover.path)
+        .or(fault.map(|fault| &fault.path))
+}
+
+/// Окошко в нарисованном кадре: карточка, место текста и ошибка ли замечание.
+fn drawn_card(seen: &Seen) -> Option<(Card, Rect, bool)> {
+    let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
+    let (_, room) = seen.place(&text_area(card_path(hover, fault)?.clone()))?;
+    let (card, error) = card((hover, fault), room.rect, (seen.look(), seen.fonts()))?;
+
+    Some((card, room.rect, error))
 }
 
 /// Строки карточки.
@@ -155,32 +197,34 @@ fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
     )
 }
 
-impl View<Place> for Tip {
-    /// Под словом, а не влезает - над ним, пока оно видно. Прокрутка подсказку снимает: с текстом
-    /// она не едет.
+impl View<Place> for Board {
+    /// Под словом, а не влезает - над ним. Прокрутка подсказку снимает: с текстом она не едет.
     fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let HoverView {
-            path, at, lines, ..
-        } = &self.0;
-        let Some(Beneath::Seen(at, _)) = beneath(path, *at, seen) else {
+        let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
+        let at = match (hover, fault) {
+            (Some(hover), _) => match beneath(&hover.path, hover.at, seen) {
+                Some(Beneath::Seen(at, _)) => at,
+                _ => return PlaceView::default(),
+            },
+            (None, Some(fault)) => fault.at,
+            (None, None) => return PlaceView::default(),
+        };
+        let Some(path) = card_path(hover, fault) else {
             return PlaceView::default();
         };
         let Some((_, room)) = seen.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
-        let (look, fonts) = (seen.look(), seen.fonts());
         let room = room.rect;
-        let area = room.area();
-        let found = Card::lay(&rows(lines), None, area.width, (look.scale, fonts));
-        let Some(card) = found else {
+        let Some((card, _)) = card((hover, fault), room, (seen.look(), seen.fonts())) else {
             return PlaceView::default();
         };
         let within = pepe_ui::draw::Area {
             left: 0,
             top: 0,
-            ..area
+            ..room.area()
         };
-        let rect = card.rect((at.x - room.x, at.y - room.y), within, look);
+        let rect = card.rect((at.x - room.x, at.y - room.y), within, seen.look());
 
         placed(rect, (room.x, room.y)).into()
     }
@@ -295,7 +339,7 @@ impl Hints {
             return;
         }
         let over = cx.seen().hot(&TIP).is_some();
-        if word.is_none() && over && self.tip.get(&()).is_some() {
+        if word.is_none() && over && self.card.get(&()).is_some() {
             return;
         }
         self.clear(cx);
@@ -307,6 +351,20 @@ impl Hints {
         cx.cancel(ASKED);
         (self.word, self.due) = (None, None);
         self.tip.remove(&(), cx);
+        self.board(cx);
+    }
+
+    /// Окошко есть, пока есть подсказка о слове или замечание под указателем и не открыто меню
+    /// или список дополнения (у main это тоже меню).
+    fn board(&mut self, cx: &mut Cx<Self>) {
+        let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
+        let menu = cx.see::<Listed>(&()).is_some() || cx.see::<Offer>(&()).is_some();
+        let shown = said && !menu;
+        match (shown, self.card.get(&()).is_some()) {
+            (true, false) => _ = self.card.insert((), Board, cx),
+            (false, true) => _ = self.card.remove(&(), cx),
+            _ => {}
+        }
     }
 
     /// Указатель постоял на слове: вопрос о нём серверу, прочитавшему проект; текст без языка не
@@ -359,6 +417,7 @@ impl Hints {
             lines,
         };
         self.tip.insert((), Tip(view), cx);
+        self.board(cx);
     }
 }
 
@@ -469,15 +528,11 @@ impl Hints {
     /// Ссылки карточки в окне и их адреса.
     fn links(&self, seen: &Seen) -> Vec<(pepe_ui::draw::Rect, String)> {
         let id = PlaceId { area: TIP, by: TIP };
-        let (Some(tip), Some(place)) = (self.tip.get(&()), seen.see::<Place>(&id)) else {
-            return Vec::new();
-        };
-        let Some((_, room)) = seen.place(&text_area(tip.0.path.clone())) else {
+        let (Some(_), Some(place)) = (self.card.get(&()), seen.see::<Place>(&id)) else {
             return Vec::new();
         };
         let (look, fonts) = (seen.look(), seen.fonts());
-        let lines = rows(&tip.0.lines);
-        let card = Card::lay(&lines, None, room.rect.area().width, (look.scale, fonts));
+        let card = drawn_card(seen).map(|(card, ..)| card);
         let rect = pepe_ui::draw::Rect {
             left: place.rect.x as f32,
             top: place.rect.y as i32,
@@ -505,6 +560,9 @@ impl Component for Hints {
         Family::Place,
         Family::Style,
         Family::Project,
+        Family::Fault,
+        Family::Listed,
+        Family::Offer,
     ];
     type Msg = HintsMsg;
     type Event = crate::exec::Never;
@@ -541,6 +599,7 @@ impl Component for Hints {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Pointed(()) | KeyRef::Held(()) => self.point(cx),
+            KeyRef::Fault(()) | KeyRef::Listed(()) | KeyRef::Offer(()) => self.board(cx),
             KeyRef::Text(path) | KeyRef::Viewport(path) => {
                 let revision = cx.see::<Text>(path).map(|text| text.revision());
                 let scroll = scroll(&cx.seen(), path);
@@ -642,8 +701,9 @@ impl Component for Hints {
         seen: &Seen,
         out: &mut Display,
     ) {
+        let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
         let path = match area {
-            AreaId::Tip => self.tip.get(&()).map(|tip| &tip.0.path),
+            AreaId::Tip => card_path(hover, fault),
             AreaId::Signature => self.sign.get(&()).map(|sign| &sign.spot.path),
             _ => None,
         };
@@ -660,13 +720,8 @@ impl Component for Hints {
         let mut pen = Pen { out, look, fonts };
         pen.part(room.area(), |pen| match area {
             AreaId::Tip => {
-                let Some(tip) = self.tip.get(&()) else {
-                    return;
-                };
-                let width = room.area().width;
-                let lines = rows(&tip.0.lines);
-                if let Some(card) = Card::lay(&lines, None, width, (look.scale, fonts)) {
-                    card.paint(pen, at, false);
+                if let Some((card, error)) = card((hover, fault), room, (look, fonts)) {
+                    card.paint(pen, at, error);
                 }
             }
             _ => {

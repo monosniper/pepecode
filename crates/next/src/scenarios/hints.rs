@@ -4,7 +4,7 @@ use pepe_lib::hints::hover::REST;
 use serde_json::json;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{Harness, both};
+use super::harness::{self, Harness, both};
 use crate::{
     config::view::Language,
     exec::{
@@ -16,8 +16,9 @@ use crate::{
     popup::view::Listed,
     texts::{
         msg::{Cause, TextsMsg},
-        view::Viewport,
+        view::{Text, Viewport},
     },
+    world::ServerSignal,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha beta\ngamma\n"), ("b.rs", "b\n")];
@@ -445,5 +446,67 @@ fn link_of_the_card_opens_the_page() {
         h.settle();
         assert_eq!(h.browsed(), ["https://x.y"]);
         assert!(h.hint().is_some(), "карточка на месте");
+    });
+}
+
+/// Строки, нарисованные окошком подсказки.
+fn card_lines(h: &Harness) -> Vec<String> {
+    let drawn = h.exec.drawn(&TIP).flat_map(harness::lines);
+
+    drawn.map(|(_, text)| text).collect()
+}
+
+/// Замечания сервера о нынешнем тексте `a.rs`: ошибка на каждом слове строк 0 и 1.
+fn faults(h: &mut Harness) {
+    let path = h.path("a.rs");
+    let revision = h.see::<Text>(&path).map(|text| text.revision());
+    let problem = |line: usize, end: usize, message: &str| pepe_lib::diag::Problem {
+        start: pepe_core::Cursor { line, column: 0 },
+        end: pepe_core::Cursor { line, column: end },
+        error: true,
+        message: message.into(),
+        code: None,
+    };
+    let problems = vec![problem(0, 5, "нет alpha"), problem(1, 5, "нет gamma")];
+    h.signal(|| ServerSignal::Problems {
+        path: path.clone(),
+        revision,
+        problems: problems.clone(),
+    });
+    while h.exec.arrive() {}
+}
+
+/// Замечание под указателем рисует окошко подсказки о слове, одно на обоих, как main: без
+/// подсказки - одной своей строкой, с ней - первой строкой той же карточки; при открытом меню
+/// окошка нет.
+#[test]
+fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
+    both(FILES, |h| {
+        h.answers("textDocument/hover", Ok(json!(null)));
+        h.open("a.rs", false);
+        faults(h);
+        h.point("a.rs", 0, 1);
+        h.settle();
+        assert_eq!(h.hint(), None, "подсказки о слове нет");
+        assert_eq!(card_lines(h), ["нет alpha"]);
+        assert!(card(h).is_some());
+        // Карточка у alpha лежит над gamma и держит указатель: сначала - слово без замечания.
+        h.point("a.rs", 0, 7);
+        h.settle();
+        assert!(card(h).is_none(), "{:?}", card_lines(h));
+        h.answers("textDocument/hover", Ok(json!({"contents": "про слово"})));
+        h.point("a.rs", 1, 1);
+        h.settle();
+        assert!(h.hint().is_some());
+        let lines = card_lines(h);
+        assert_eq!(
+            lines.first().map(String::as_str),
+            Some("нет gamma"),
+            "{lines:?}"
+        );
+        assert!(lines.iter().any(|line| line.contains("слово")), "{lines:?}");
+        h.menu_at_caret("a.rs");
+        assert!(card(h).is_none(), "при меню окошка нет");
+        assert!(card_lines(h).is_empty());
     });
 }
