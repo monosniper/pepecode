@@ -759,6 +759,18 @@ impl Exec {
         self.works.subs()
     }
 
+    /// Ближайший срок компонентов и указателя, кадры доезда не в счёт: так шагает время обвязка
+    /// main.
+    pub fn next_due(&mut self) -> Option<Instant> {
+        let pointing = self.pointing.due();
+        let due: Vec<Due> = Part::ALL
+            .iter()
+            .filter_map(|&part| self.due(part))
+            .collect();
+
+        due.into_iter().map(|due| due.at).chain(pointing).min()
+    }
+
     /// Каждый компонент ещё раз получает `changed` по всем живым экземплярам; `true` -
     /// опубликованное не сменилось.
     pub fn repeats(&mut self, parts: &[Part]) -> bool {

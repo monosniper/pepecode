@@ -270,13 +270,16 @@ impl Panes {
             self.tabs.insert(path.clone(), tab, cx);
             added.push(path.clone());
         }
+        // Вкладки сеанса встают перед показанной: ряды - снова к ней.
+        let mut regrouped = false;
         if let Some(order) = &self.order
             && !added.is_empty()
             && let Some(sides) = self.sides.get_mut(&(), cx)
         {
             sides.regroup(order, &added);
+            regrouped = true;
         }
-        if shown(self) != before {
+        if shown(self) != before || regrouped {
             cx.to(PanesMsg::Reveal);
         }
     }

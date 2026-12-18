@@ -292,9 +292,10 @@ fn session_of_the_previous_root_read_late_is_dropped() {
             places,
             ..Default::default()
         }));
+        // Сеанс нового корня ещё не прочитан, а прежний дочитан.
         h.exec.send(SessionMsg::Open(other));
-        h.settle();
         h.exec.send(SessionMsg::Read { root, answer });
+        h.settle();
         h.key("F9");
         due(h);
         assert!(!session(h).unwrap_or_default().contains("place"));
@@ -630,10 +631,14 @@ fn second_folder_choice_waits_for_the_first() {
             choosing.count()
         };
         assert_eq!(signs(&h), 1);
+        let first = h.start();
+        assert_eq!(first.len(), 1);
         h.key("Ctrl+O");
-        let works = h.start();
-        assert_eq!(works.len(), 1, "второго окошка нет");
-        h.finish(works);
+        assert!(
+            h.start().is_empty(),
+            "второго окошка, пока открыто первое, нет"
+        );
+        h.finish(first);
         h.settle();
         assert_eq!(signs(&h), 0);
     }
@@ -703,4 +708,59 @@ fn welcome_survives_its_panics() {
             );
         }
     }
+}
+
+#[test]
+fn rescued_stays_when_the_write_fails() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.no_writes(true);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        h.no_writes(false);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.rescued("a.rs"), None);
+    }
+}
+
+#[test]
+fn session_is_not_written_over_before_it_is_read() {
+    for reversed in [false, true] {
+        let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+        let mut h = Harness::unstarted(PROJECT, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let text = text.replace("<проект>", root.to_str().unwrap());
+        fs::write(&file, &text).unwrap();
+        h.exec.start();
+        h.key("Right");
+        h.tick(Duration::from_secs(3));
+        h.exec.wake();
+        // Чтение ещё не исполнено, а срок записи пришёл: пишется только окно.
+        let works = h.start();
+        h.finish(works);
+        h.settle();
+        assert!(fs::read_to_string(&file).unwrap().contains("tab "));
+    }
+}
+
+#[test]
+fn places_survive_a_panic_of_the_session() {
+    both(PROJECT, |h| {
+        h.open("c.rs", false);
+        h.key("Down");
+        h.close("c.rs");
+        h.settle();
+        h.exec.fell(Part::Session);
+        h.settle();
+        h.open("c.rs", false);
+        let c = h.path("c.rs");
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        assert_eq!(caret.line, 1);
+    });
 }

@@ -8,6 +8,7 @@ use pepe_lib::{
     config::settings,
     keymap::pressed::{Pressed, press},
     lsp::registry,
+    session::projects::session_name,
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
@@ -31,10 +32,7 @@ use crate::{
     },
     panes::view::Shown,
     popup::msg::Ask,
-    texts::{
-        msg::{Cause, How, TextsMsg},
-        view::{Caret, Text, peeked},
-    },
+    texts::view::{Caret, Text, peeked},
 };
 
 /// Все записи.
@@ -54,7 +52,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П21",
         "файл настроек не пишется",
     ),
-    (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
     (
         "текст-меню",
         What::Place([412, 109, 530, 168]),
@@ -67,17 +64,12 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П18",
         "git нет",
     ),
+    ("меню", What::Place([412, 100, 699, 111]), "П18", "git нет"),
     (
         "язык-markdown",
         Field("панель"),
         "П20",
         "предпросмотра справа нет",
-    ),
-    (
-        "меню",
-        Till("начало"),
-        "П23",
-        "меню проекта, дерева и вкладок нет",
     ),
     (
         "подсказка-сервера",
@@ -129,13 +121,30 @@ const SEARCHES: [(&str, &str); 5] = [
     ("swap", "замена по проекту"),
 ];
 
+/// Работы `Session`: их места - имена потоков main.
+const SESSION: &[&str] = &[
+    "поиск спасённого",
+    "чтение сеанса",
+    "список недавних",
+    "недавние проекты",
+    "запись сеанса",
+    "восстановление",
+    "фоновая работа",
+];
+
 /// Имя работы в итогах; уведомления серверам языков не показываются.
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
         (Lane::Server(_), _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
+        (Lane::Tools, Some(name)) if SESSION.contains(&name) => {
+            SESSION.iter().find(|it| **it == name).copied()
+        }
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
+        (Lane::Writes, Some(name)) if SESSION.contains(&name) => {
+            SESSION.iter().find(|it| **it == name).copied()
+        }
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Clipboard, _) => Some("чтение буфера"),
@@ -301,6 +310,12 @@ impl Player {
         let address = address.trim_matches('"').to_owned();
         let placed = |said: &str| said.replace("<проект>", &address);
         let title = crate::world::title(&root);
+        let session = record
+            .session
+            .replace("<проект>", root.to_str().expect("путь"));
+        let state = root.with_extension("state").join("sessions");
+        fs::create_dir_all(&state).expect("каталог сеансов");
+        fs::write(state.join(session_name(&root)), session).expect("файл сеанса");
         let mut harness = Harness::of(root, window, false);
         let servers = record.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
@@ -342,31 +357,12 @@ impl Player {
         // До первого движения main считает указатель в углу окна.
         player.harness.exec.pointer(Point::default());
         player.take();
-        player.open(&record.session);
         player.work();
         player.harness.release();
         player.take();
         player.work();
 
         player
-    }
-
-    /// Файлы прошлого сеанса: ухода в истории нет.
-    fn open(&mut self, session: &str) {
-        for line in session.lines() {
-            let Some(("tab" | "shown", name)) = line.split_once(" <проект>/") else {
-                panic!("строки сеанса `{line}` исполнить нечем");
-            };
-            let how = How {
-                show: true,
-                cause: Cause::Quiet,
-                ..How::default()
-            };
-            let (path, at) = (self.harness.path(name), None);
-            self.harness.exec.send(TextsMsg::Open { path, at, how });
-            self.take();
-            self.work();
-        }
     }
 
     /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается, как у
@@ -428,7 +424,7 @@ impl Player {
     fn wait(&mut self, time: Duration) {
         let h = &mut self.harness;
         let end = h.exec.now() + time;
-        while let Some(at) = h.exec.sleep_until().filter(|at| *at <= end)
+        while let Some(at) = h.exec.next_due().filter(|at| *at <= end)
             && at > h.exec.now()
         {
             h.pass(at - h.exec.now());

@@ -12,7 +12,7 @@ use crate::{
     exec::{
         Msg, Seen,
         input::{Act, K, Source},
-        view::{AreaRef, Origin, StandingId},
+        view::{AreaRef, Origin, Point, StandingId},
     },
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
@@ -281,13 +281,29 @@ pub(crate) fn later_place(source: Source) -> Option<u8> {
     }
 }
 
+/// Дом действия, нажатого указателем в точке окна `point`: о точке знает только меню проекта,
+/// оно встаёт под заголовком у неё.
+pub(crate) fn pointed(act: Act, source: Source, point: Point, at: AreaRef) -> Option<Msg> {
+    match act {
+        Act::MainMenu => {
+            let origin = Origin { act, source };
+            let at = Some(point);
+
+            Some(SessionMsg::Menu { origin, at }.into())
+        }
+        act => home(act, source, at),
+    }
+}
+
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области, и у ждущих в `LATER`.
 pub(crate) fn home(act: Act, source: Source, _at: AreaRef) -> Option<Msg> {
     let origin = Origin { act, source };
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu => return Some(SessionMsg::Menu(origin).into()),
+        Act::MainMenu => {
+            return Some(SessionMsg::Menu { origin, at: None }.into());
+        }
         Act::Menu => return None,
         Act::Key(key) => key,
     };

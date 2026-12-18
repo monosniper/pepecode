@@ -4,7 +4,11 @@ use pepe_core::Encoding;
 use pepe_lib::session::places::Placement;
 
 use crate::{
-    exec::{Reply, view::Origin, work::Answer},
+    exec::{
+        Reply,
+        view::{Origin, Point},
+        work::Answer,
+    },
     popup::msg::Picked,
     world::RescuedFile,
 };
@@ -39,8 +43,8 @@ pub enum SessionMsg {
     Chosen(Answer<Option<PathBuf>>),
     /// Второе окно кончилось.
     Launched(Answer<Result<(), String>>),
-    /// Меню проекта: недавние проекты и выбор папки.
-    Menu(Origin),
+    /// Меню проекта: недавние проекты и выбор папки; `at` - точка нажатия кнопки.
+    Menu { origin: Origin, at: Option<Point> },
     /// Ответ меню проекта.
     Projects(Reply<Picked>),
     /// Ответ меню недавнего проекта `root` стартового экрана.

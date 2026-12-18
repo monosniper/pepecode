@@ -196,8 +196,6 @@ impl View<Area> for Welcome {
             }),
             take: true,
             acts: WELCOME_ACTS,
-            // Удержание Delete не убирает проект за проектом.
-            once: &[K::RecentForget],
             ..AreaView::plain(AreaKind::Pane)
         }
     }
@@ -648,11 +646,13 @@ impl Session {
         (rows, roots)
     }
 
-    /// Меню проекта под кнопкой проекта: недавние открываются в этом окне, выбранная папка - в
-    /// новом.
-    fn project_menu(&mut self, origin: Origin, cx: &mut Cx<Self>) {
+    /// Меню проекта под заголовком у точки нажатия, без неё - у кнопки проекта: недавние
+    /// открываются в этом окне, выбранная папка - в новом.
+    fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();
-        let anchor = Anchor::Point(under_project(&cx.seen()).unwrap_or_default());
+        let mut under = under_project(&cx.seen()).unwrap_or_default();
+        under.x = at.map_or(under.x, |at| at.x);
+        let anchor = Anchor::Point(under);
         let listing = Listing {
             origin: Some(origin),
             anchor,
@@ -873,7 +873,7 @@ impl Component for Session {
                     cx.to(StatusMsg::Fail(error));
                 }
             }
-            SessionMsg::Menu(origin) => self.project_menu(origin, cx),
+            SessionMsg::Menu { origin, at } => self.project_menu(origin, at, cx),
             SessionMsg::Projects(reply) => self.projects(reply, cx),
             SessionMsg::Recalled { root, reply } => match reply {
                 Reply::Answered(Picked::Item { .. }) => self.forget(&root, cx),
