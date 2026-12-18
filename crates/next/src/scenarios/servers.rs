@@ -476,9 +476,10 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
 fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
     both(FILES, |h| {
         text(h);
-        h.key("x");
+        // Пробелы: текст серверу досылает только свой вопрос, не дополнение.
+        h.key(" ");
         ask(h, "a.rs", Kind::Inlays(0..2));
-        h.key("y");
+        h.key(" ");
         h.settle();
         assert_eq!(told(h), []);
         h.wait(300);
@@ -493,7 +494,7 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
         assert_eq!(heard[0]["range"]["end"], json!({"line": 2, "character": 0}));
 
         // Текст уже у сервера - ждать нечего, хотя пауза набора ещё идёт.
-        h.key("z");
+        h.key(" ");
         ask(h, "a.rs", Kind::Complete(at(0, 0)));
         ask(h, "a.rs", Kind::Inlays(0..1));
         h.settle();
@@ -518,7 +519,7 @@ fn hierarchy_does_not_send_the_text() {
         h.greeting(Some(able_to(json!({"typeHierarchyProvider": true}))));
         text(h);
         h.notes();
-        h.key("x");
+        h.key(" ");
         let range =
             json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
         let item = json!({"name": "А", "kind": 5, "uri": "file:///b.rs", "range": range, "selectionRange": range});
@@ -762,7 +763,7 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
     both(&[("a.rs", "😀 раз\nдва\n")], |h| {
         text(h);
         h.key("Right");
-        for key in ["x", "Enter", "y", "Backspace", "Down", "z"] {
+        for key in [" ", "Enter", " ", "Backspace", "Down", " "] {
             h.key(key);
         }
         h.wait(300);
