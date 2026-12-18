@@ -18,12 +18,6 @@
 @ completion/mod.rs
 -            .filter(|_| text.revision() == open.revision)
 
-# 10.05 вставка по курсору, с которым открыт список, а не по нынешнему
-@ completion/mod.rs
--        let Some(insertion) = insertion(&text.snapshot, caret.cursor, completing, item) else {
-+        let cursor = Cursor { line: completing.line, column: completing.start + 3 };
-+        let Some(insertion) = insertion(&text.snapshot, cursor, completing, item) else {
-
 # 10.06 слово не сужает, а снимает список
 @ completion/mod.rs
 -                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(word) {
