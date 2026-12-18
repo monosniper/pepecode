@@ -97,7 +97,7 @@ impl Disk {
             false => (encoding, Encoding::writable().collect()),
         };
         let item = |encoding: &Encoding| Item {
-            text: encoding.name().into(),
+            text: encoding.name(),
             sign: (*encoding == now).then_some(Sign::Check),
             ..Item::default()
         };

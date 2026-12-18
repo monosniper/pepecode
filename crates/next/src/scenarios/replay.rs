@@ -112,11 +112,12 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
 ];
 
 /// Имена работ: места запросов и то, что пишет main.
-const JOBS: [(&str, &str); 4] = [
+const JOBS: [(&str, &str); 5] = [
     ("dir", "чтение каталога"),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
     ("take", "перечитать файл"),
+    ("reread", "перечитать файл"),
 ];
 
 /// То же у полосы поиска.
@@ -682,6 +683,12 @@ impl Player {
         jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
+        // Пути - от корня проекта, как пишет main.
+        let address = root.display().to_string();
+        let address = address.trim_end_matches('/');
+        for (_, value) in &mut seen {
+            *value = value.replace(address, "<проект>");
+        }
 
         seen
     }

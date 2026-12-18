@@ -34,6 +34,7 @@
 +    drop(paths);
 
 # 13.07 перечитанное в кодировке кладётся поверх набранного
+= `Reload` о прежней ревизии отбрасывает `Texts`, а `Saved` с тем же содержимым верен и для нынешнего
 @ disk/encoding.rs
 -            .filter(|text| text.revision() == revision)
 

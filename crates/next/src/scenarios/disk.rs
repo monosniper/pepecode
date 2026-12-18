@@ -546,12 +546,22 @@ fn reread_of_the_same_keeps_the_undo() {
     });
 }
 
+/// Сброс `Disk` стенограммы идущих чатов помнит.
 #[test]
-fn zz_where_is_the_encoding() {
-    both(&[("a.txt", "один\nдва\n")], |h| {
-        h.resize(900.0, 500.0);
-        h.open("a.txt", false);
-        h.settle();
-        println!("ГДЕ {:?}", h.rows(&STATUS));
+fn transcript_stays_live_after_the_reset_of_the_disk() {
+    both(&[("chat.md", "раз\n")], |h| {
+        h.open("chat.md", false);
+        let path = h.path("chat.md");
+        h.exec.send(DiskMsg::Live { path, live: true });
+        h.panic_at(crate::exec::Part::Disk, crate::exec::At::Handle, 0);
+        let other = h.path("другой.md");
+        h.exec.send(DiskMsg::Live {
+            path: other,
+            live: true,
+        });
+        h.assert_fell();
+        h.wait(1000);
+        h.change_on_disk("chat.md", "два\n");
+        assert_eq!(h.text("chat.md"), "раз\n");
     });
 }
