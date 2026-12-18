@@ -310,6 +310,10 @@ fn rename_keeps_the_zoom() {
         h.rename("a.png", "b.png");
         h.settle();
         assert_eq!(zoom(h, "b.png"), zoomed);
+        // Новое имя раньше прежнего: о нём говорят первым.
+        h.rename("b.png", "0.png");
+        h.settle();
+        assert_eq!(zoom(h, "0.png"), zoomed);
     });
 }
 
