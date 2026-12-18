@@ -16,7 +16,7 @@ use crate::{
     popup::view::Listed,
     texts::{
         msg::{Cause, TextsMsg},
-        view::{Text, Viewport},
+        view::{Caret, Text, Viewport},
     },
     world::ServerSignal,
 };
@@ -187,6 +187,22 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
     });
 }
 
+/// Одна перегрузка: стрелки - курсору текста, подсказка их не берёт.
+#[test]
+fn one_overload_leaves_the_arrows_to_the_text() {
+    both(&[("a.php", "<?php f\n\n")], |h| {
+        php(h, 7);
+        let help = json!({"signatures": [{"label": "f($a)"}]});
+        h.answers("textDocument/signatureHelp", Ok(help));
+        h.key("Ctrl+P");
+        h.settle();
+        assert_eq!(h.signed(), "f($a) ", "без счёта перегрузок");
+        h.key("Down");
+        let caret = h.see::<Caret>(&h.path("a.php")).unwrap().cursor;
+        assert_eq!(caret.line, 1, "стрелка - тексту");
+    });
+}
+
 #[test]
 fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
     both(PHP, |h| {
@@ -231,6 +247,14 @@ fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
         h.open("a.rs", false);
         h.settle();
         assert_eq!(inlays(h, "a.rs"), [(0, 0, "17 байт".into())]);
+        let area = h.text_area("a.rs");
+        let drawn: Vec<String> = (h.exec.drawn(&area).flat_map(harness::lines))
+            .map(|(_, text)| text)
+            .collect();
+        assert!(
+            drawn.iter().any(|text| text.contains("17")),
+            "в тексте: {drawn:?}"
+        );
         h.key("Right");
         h.type_in("xy");
         assert_eq!(inlays(h, "a.rs"), [(0, 0, "17 байт".into())], "до правки");

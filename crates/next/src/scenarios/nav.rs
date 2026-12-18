@@ -184,10 +184,16 @@ fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
         assert!(!told(h));
         h.key("Ctrl+B");
         h.settle();
-        h.point("a.rs", 0, 1);
-        h.point("a.rs", 0, 1);
+        // Без покоя указателя: подсказка гаснет от него, а не по сроку.
+        let mut point = |h: &mut Harness, row, cell| {
+            let at = h.at(&h.text_area("a.rs"), row, cell);
+            h.exec.pointer(at);
+            h.settle();
+        };
+        point(h, 0, 1);
+        point(h, 0, 1);
         assert!(told(h), "первое место указателя");
-        h.point("a.rs", 2, 0);
+        point(h, 2, 0);
         assert!(!told(h), "указатель ушёл");
     });
 }
