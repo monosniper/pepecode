@@ -1,4 +1,4 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Command, Cursor, Encoding};
 use pepe_lib::session::places::Placement;
@@ -120,6 +120,21 @@ pub enum TextsMsg {
     Pasted(Pasted),
     /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
     Rescued { path: PathBuf, text: String },
+    /// Вкладки прошлого сеанса.
+    Resume(Resume),
+}
+
+/// Вкладки прошлого сеанса: ряды панелей, показанное в активной и в другой, доля панелей,
+/// кодировки и перенос.
+#[derive(Debug, Default)]
+pub struct Resume {
+    pub tabs: Vec<PathBuf>,
+    pub sides: Vec<PathBuf>,
+    pub shown: Option<PathBuf>,
+    pub other: Option<PathBuf>,
+    pub share: Option<f32>,
+    pub encodings: HashMap<PathBuf, Encoding>,
+    pub wraps: Vec<(PathBuf, bool)>,
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.

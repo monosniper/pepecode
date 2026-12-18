@@ -13,7 +13,11 @@ pub enum PanesMsg {
         path: PathBuf,
         aside: bool,
         show: bool,
+        /// Читаемых больше нет: порядок прошлого сеанса больше не нужен.
+        settled: bool,
     },
+    /// Вкладки прошлого сеанса встанут по его порядку, как только откроются их тексты.
+    Resume(Order),
     /// Закрыть вкладки панели с клавишами: какие - относительно показанной.
     Close(CloseAction),
     /// Записать показанное в активной панели.
@@ -30,6 +34,14 @@ pub enum PanesMsg {
     Picked { opened: u64, answer: Reply<Picked> },
     /// Показ сменился: ряды полосы прокручиваются к показанной вкладке.
     Reveal,
+}
+
+/// Порядок вкладок прошлого сеанса: ряды панелей, показанное в активной и в другой.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Order {
+    pub rows: [Vec<PathBuf>; 2],
+    pub shown: Option<PathBuf>,
+    pub other: Option<PathBuf>,
 }
 
 #[derive(Debug)]

@@ -229,6 +229,12 @@ impl Component for Layout {
             }
             LayoutMsg::FlipPanel => self.resize(cx, |sizes| sizes.hidden = !sizes.hidden),
             LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.hidden = false),
+            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.hidden = true),
+            LayoutMsg::Share(share) => {
+                self.resize(cx, |sizes| {
+                    sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
+                });
+            }
         }
     }
 

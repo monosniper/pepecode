@@ -194,6 +194,8 @@ struct State {
     binned: usize,
     no_bin: bool,
     bin_falls: bool,
+    /// Прочитанные файлы по порядку.
+    read: Vec<PathBuf>,
     /// Каталог, который выберут в окошке системы.
     chosen: Option<PathBuf>,
     /// Чтение и запись каталога состояния падают.
@@ -300,6 +302,7 @@ impl World for Fake {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
+        state.read.push(path.to_owned());
         if std::mem::take(&mut state.vanish) {
             fs::remove_file(path)?;
         }
@@ -876,6 +879,7 @@ impl Harness {
             binned: 0,
             no_bin: false,
             bin_falls: false,
+            read: Vec::new(),
             chosen: None,
             recall_falls: false,
             keep_falls: false,
@@ -1635,6 +1639,11 @@ impl Harness {
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
         self.world.state().reads
+    }
+
+    /// Прочитанные файлы по порядку с прошлого вызова.
+    pub fn read_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().read)
     }
 
     /// Грамматики языка нет, пока её не поставят.

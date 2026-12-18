@@ -119,7 +119,8 @@ fn taken_for_the_former_question_leaves_the_new_one() {
         h.change_on_disk("a.rs", "два три\n");
         assert_eq!(h.questions(), 1);
         h.finish(taken);
-        assert_eq!((h.questions(), h.text("a.rs")), (1, "yраз\n".into()));
+        // Курсор - на месте прошлого закрытия, как в main.
+        assert_eq!((h.questions(), h.text("a.rs")), (1, "рyаз\n".into()));
     });
 }
 
@@ -206,7 +207,7 @@ fn taken_from_disk_for_the_former_opening_is_dropped() {
         h.finish(taken);
         assert_eq!(
             (h.text("a.rs"), h.dirty("a.rs")),
-            ("yс диска\n".into(), true)
+            ("сy диска\n".into(), true)
         );
     });
 }

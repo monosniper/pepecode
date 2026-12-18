@@ -1,4 +1,7 @@
-use std::path::PathBuf;
+use std::{collections::HashMap, path::PathBuf};
+
+use pepe_core::Encoding;
+use pepe_lib::session::places::Placement;
 
 use crate::{
     exec::{Reply, work::Answer},
@@ -14,10 +17,10 @@ pub enum SessionMsg {
     Open(PathBuf),
     /// Ответ `Guard`, можно ли сменить проект на `root`.
     Left { root: PathBuf, reply: Reply<bool> },
-    /// Прочитан файл сеанса проекта `root`.
+    /// Прочитан сеанс проекта `root`.
     Read {
         root: PathBuf,
-        answer: Answer<Option<Vec<u8>>>,
+        answer: Answer<Box<Resume>>,
     },
     /// Прочитан список недавних проектов: каталог и его подпись.
     Recent(Answer<Vec<(PathBuf, String)>>),
@@ -30,4 +33,26 @@ pub enum SessionMsg {
     Restore(Reply<Picked>),
     /// Работа каталога состояния кончилась.
     Kept,
+}
+
+/// Прочитанный сеанс проекта.
+#[derive(Debug, Default)]
+pub struct Resume {
+    /// Раскрытые каталоги.
+    pub dirs: Vec<PathBuf>,
+    /// Вкладки левой (при одной панели - единственной) и правой панели, которые есть на диске.
+    pub tabs: Vec<PathBuf>,
+    pub sides: Vec<PathBuf>,
+    /// Показанное в активной панели и в другой.
+    pub shown: Option<PathBuf>,
+    pub other: Option<PathBuf>,
+    /// Доля левой панели.
+    pub share: Option<f32>,
+    /// Панель файлов спрятана в полоску.
+    pub hidden: bool,
+    pub encodings: HashMap<PathBuf, Encoding>,
+    /// Перенос строк файлов, у которых его переключали.
+    pub wraps: Vec<(PathBuf, bool)>,
+    /// Места файлов, давние - первыми.
+    pub places: Vec<(PathBuf, Placement)>,
 }

@@ -446,7 +446,11 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         }),
         (Part::Session, At::Changed) => (two_sides, other_project),
         (Part::Session, At::Input | At::Under | At::Paint) => return Err(NO_AREA),
-        (Part::Session, At::View) => return Err("видов нет"),
+        (Part::Session, At::View) => (text, |h| {
+            h.key("End");
+            h.close("a.rs");
+            h.settle();
+        }),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
 }

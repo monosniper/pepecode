@@ -267,6 +267,11 @@ impl Open {
     }
 
     /// Команда тексту; правка - в журнал.
+    /// Курсоры, прокрутка и свёртки - как в месте `placement`.
+    pub(super) fn put(&mut self, placement: &Placement) {
+        placement.put(&mut self.editor);
+    }
+
     /// Весь текст - другой, курсор - в начало; не текст не трогается.
     pub(super) fn replace(&mut self, text: &str) {
         if !self.editor.buffer().is_supported() {

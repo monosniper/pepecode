@@ -110,6 +110,7 @@ macro_rules! families {
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
             Kept: kept = crate::texts::view::Kept;
+            Closed: closed = crate::session::view::Closed;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;

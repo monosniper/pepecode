@@ -3,6 +3,7 @@
 //! сбоя и забывание спасённого после записи.
 
 pub mod msg;
+pub mod view;
 
 use std::{
     path::{Path, PathBuf},
@@ -12,8 +13,9 @@ use std::{
 use pepe_core::Encoding;
 use pepe_lib::{
     infra::{dirs::shorten_home, util::moved},
+    platform::os_str,
     session::{
-        places::{Placement, entry, place_entry, places},
+        places::{Placement, encodings, entry, place_entry, places, wraps},
         projects::{parse, promote, session_name},
     },
 };
@@ -22,26 +24,29 @@ use pepe_ui::text::{Phrase, Text as Label, t};
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reply, Seen, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
+        Tracked, View, feeds,
         view::{Project, Window, WindowView},
         work::{Answer, Lane, Query, Slot},
     },
     file_ops::msg::FileOpsEvent,
-    files::view::Folders,
+    files::{msg::FilesMsg, view::Folders},
     guard::{Guard, msg::Leave},
-    layout::view::Split,
+    layout::{msg::LayoutMsg, view::Split},
     panes::view::{Shown, Tabs},
     popup::{
         Popup,
         msg::{Ask, Choice, Picked, Question, Size},
     },
     texts::{
+        self,
         msg::{TextsEvent, TextsMsg},
         view::{Kept, Text},
     },
     world::{RescuedFile, store::WINDOW},
 };
-use msg::SessionMsg;
+use msg::{Resume, SessionMsg};
+use view::Closed;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
@@ -75,13 +80,29 @@ pub struct Session {
     window: Option<WindowView>,
     /// Недавние проекты: каталог и его подпись.
     recent: Vec<(PathBuf, String)>,
-    /// Места закрытых файлов проекта, давние - первыми.
-    places: Vec<(PathBuf, Placement)>,
+    /// Места закрытых файлов проекта.
+    places: Tracked<Spot>,
+    /// Счёт мест: давнее - меньше.
+    aged: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
     found: Vec<RescuedFile>,
 }
 
-feeds! { Session {} }
+/// Место закрытого файла и когда его запомнили.
+struct Spot {
+    placement: Placement,
+    age: u64,
+}
+
+feeds! { Session {
+    places: Spot[path: PathBuf] => { Closed(path) }
+} }
+
+impl View<Closed> for Spot {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> Placement {
+        self.placement.clone()
+    }
+}
 
 /// Что после записи окна и сеанса.
 enum After {
@@ -185,8 +206,13 @@ impl Session {
     fn text(&self, seen: &Seen) -> Vec<u8> {
         let mut text = layout_part(seen);
         let open = |path: &PathBuf| seen.see::<Text>(path).is_some();
-        let closed = self.places.iter().filter(|(path, _)| !open(path));
-        text.extend(closed.flat_map(|(path, placement)| place_entry(path, placement)));
+        let mut closed: Vec<_> = self.places.iter().filter(|(path, _)| !open(path)).collect();
+        closed.sort_by_key(|(_, spot)| spot.age);
+        text.extend(
+            closed
+                .into_iter()
+                .flat_map(|(path, spot)| place_entry(path, &spot.placement)),
+        );
         text.extend(texts_part(seen));
 
         text
@@ -222,7 +248,7 @@ impl Session {
         }
         self.root = Some(root.clone());
         (self.read, self.found) = (false, Vec::new());
-        self.places.clear();
+        self.forget_places(cx);
         cx.cancel(RESCUE);
         if first {
             cx.query(Query::new(Lane::Tools, recent), SessionMsg::Recent);
@@ -242,8 +268,12 @@ impl Session {
             world.keep(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
         };
         cx.query(Query::new(Lane::Writes, promoted), |_| SessionMsg::Kept);
-        let file = session_file(&root);
-        let read = Query::new(Lane::Tools, move |world| world.recall(&file));
+        let file = (session_file(&root), root.clone());
+        let read = Query::new(Lane::Tools, move |world| {
+            let text = world.recall(&file.0).unwrap_or_default();
+
+            Box::new(resume(&text, world))
+        });
         cx.query(read, move |answer| SessionMsg::Read {
             root: root.clone(),
             answer,
@@ -251,33 +281,92 @@ impl Session {
     }
 
     /// Прочитан сеанс проекта `root`: о прежнем корне - отброшен; поток упал - сеанс пустой.
-    fn read(&mut self, root: PathBuf, answer: Answer<Option<Vec<u8>>>) {
+    /// Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`.
+    fn read(&mut self, root: PathBuf, answer: Answer<Box<Resume>>, cx: &mut Cx<Self>) {
         if self.project() != Some(&root) || self.read {
             return;
         }
         self.read = true;
-        let text = match answer {
-            Answer::Fresh(text) | Answer::Cached(text) => text.unwrap_or_default(),
-            Answer::Failed => Vec::new(),
+        let resume = match answer {
+            Answer::Fresh(resume) | Answer::Cached(resume) => *resume,
+            Answer::Failed => Resume::default(),
         };
-        self.resume_places(places(&text));
+        let Resume {
+            dirs,
+            tabs,
+            sides,
+            shown,
+            other,
+            share,
+            hidden,
+            encodings,
+            wraps,
+            places,
+        } = resume;
+        self.resume_places(places, cx);
+        if !dirs.is_empty() {
+            cx.to(FilesMsg::Resume(dirs));
+        }
+        let shown_panel = cx.see::<Split>(&()).is_some_and(|split| split.panel != 0.0);
+        if hidden && shown_panel {
+            cx.to(LayoutMsg::HidePanel);
+        }
+        cx.to(TextsMsg::Resume(texts::msg::Resume {
+            tabs,
+            sides,
+            shown,
+            other,
+            share,
+            encodings,
+            wraps,
+        }));
     }
 
     /// Места прошлого сеанса - давнее мест, запомненных до его прочтения.
-    fn resume_places(&mut self, mut read: Vec<(PathBuf, Placement)>) {
-        read.retain(|(path, _)| !self.places.iter().any(|(kept, _)| kept == path));
-        read.append(&mut self.places);
-        self.places = read;
-        let over = self.places.len().saturating_sub(PLACES);
-        self.places.drain(..over);
+    fn resume_places(&mut self, read: Vec<(PathBuf, Placement)>, cx: &mut Cx<Self>) {
+        let first = self.places.iter().map(|(_, spot)| spot.age).min();
+        let before = first.unwrap_or(self.aged + 1);
+        let fresh: Vec<_> = (read.into_iter())
+            .filter(|(path, _)| self.places.get(path).is_none())
+            .collect();
+        let count = fresh.len() as u64;
+        for (at, (path, placement)) in fresh.into_iter().enumerate() {
+            let age = (before + at as u64).saturating_sub(count);
+            self.places.insert(path, Spot { placement, age }, cx);
+        }
+        self.trim(cx);
     }
 
     /// Место закрытого файла `path` - последним; `None` - место забыто.
-    fn remember(&mut self, path: &Path, placement: Option<Placement>) {
-        self.places.retain(|(kept, _)| kept != path);
-        (self.places).extend(placement.map(|placement| (path.to_owned(), placement)));
-        let over = self.places.len().saturating_sub(PLACES);
-        self.places.drain(..over);
+    fn remember(&mut self, path: &Path, placement: Option<Placement>, cx: &mut Cx<Self>) {
+        self.places.remove(&path.to_owned(), cx);
+        if let Some(placement) = placement {
+            self.aged += 1;
+            let age = self.aged;
+            self.places
+                .insert(path.to_owned(), Spot { placement, age }, cx);
+        }
+        self.trim(cx);
+    }
+
+    /// Самые давние места сверх предела забыты.
+    fn trim(&mut self, cx: &mut Cx<Self>) {
+        let over = self.places.iter().count().saturating_sub(PLACES);
+        let mut ages: Vec<(u64, PathBuf)> = (self.places.iter())
+            .map(|(path, spot)| (spot.age, path.clone()))
+            .collect();
+        ages.sort();
+        for (_, path) in ages.into_iter().take(over) {
+            self.places.remove(&path, cx);
+        }
+    }
+
+    /// Места другого проекта забыты.
+    fn forget_places(&mut self, cx: &mut Cx<Self>) {
+        let paths: Vec<PathBuf> = self.places.iter().map(|(path, _)| path.clone()).collect();
+        for path in paths {
+            self.places.remove(&path, cx);
+        }
     }
 
     /// Найдено спасённое для проекта `root`: вопрос, восстановить ли.
@@ -338,6 +427,37 @@ impl Session {
     }
 }
 
+/// Сеанс из текста его файла; файлы, которых с прошлого сеанса не стало, не открываются.
+fn resume(text: &[u8], world: &dyn crate::world::World) -> Resume {
+    let lines = || text.split(|&byte| byte == b'\n');
+    let of = |kind: &str| {
+        let paths =
+            lines().filter_map(|line| line.strip_prefix(kind.as_bytes())?.strip_prefix(b" "));
+
+        paths
+            .map(|path| PathBuf::from(os_str(path)))
+            .collect::<Vec<_>>()
+    };
+    let file = |path: &PathBuf| matches!(world.stamp(path), Ok(Some(_))) && !world.is_dir(path);
+    let exist = |kind| of(kind).into_iter().filter(file).collect();
+    let share = (lines())
+        .filter_map(|line| std::str::from_utf8(line.strip_prefix(b"share ")?).ok())
+        .find_map(|share| share.trim().parse().ok());
+
+    Resume {
+        dirs: of("dir"),
+        tabs: exist("tab"),
+        sides: exist("side"),
+        shown: of("shown").pop(),
+        other: of("other").pop(),
+        share,
+        hidden: lines().any(|line| line == b"hidden"),
+        encodings: encodings(text),
+        wraps: wraps(text),
+        places: places(text),
+    }
+}
+
 /// Недавние проекты, которые есть на диске, с подписью от домашнего каталога.
 fn recent(world: &dyn crate::world::World) -> Vec<(PathBuf, String)> {
     let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
@@ -374,7 +494,7 @@ impl Component for Session {
                     self.keep(After::Leave(root), cx);
                 }
             }
-            SessionMsg::Read { root, answer } => self.read(root, answer),
+            SessionMsg::Read { root, answer } => self.read(root, answer, cx),
             SessionMsg::Recent(answer) => {
                 if let Answer::Fresh(recent) | Answer::Cached(recent) = answer {
                     self.recent = recent;
@@ -397,7 +517,7 @@ impl Component for Session {
                 root,
             }) => {
                 if self.root.as_ref() == Some(root) {
-                    self.remember(path, placement.clone());
+                    self.remember(path, placement.clone(), cx);
                 }
             }
             Event::Disk(DiskEvent::Written {
@@ -410,10 +530,11 @@ impl Component for Session {
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
-                for (path, _) in &mut self.places {
-                    if let Some(to) = moved(path, old, new) {
-                        *path = to;
-                    }
+                let paths: Vec<(PathBuf, PathBuf)> = (self.places.iter())
+                    .filter_map(|(path, _)| Some((path.clone(), moved(path, old, new)?)))
+                    .collect();
+                for (path, to) in paths {
+                    self.places.rename(&path, to, cx);
                 }
             }
             _ => {}
@@ -459,6 +580,7 @@ impl Component for Session {
             window: self.window,
             recent: std::mem::take(&mut self.recent),
             places: std::mem::take(&mut self.places),
+            aged: self.aged,
             ..Session::default()
         };
     }

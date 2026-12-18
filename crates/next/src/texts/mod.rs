@@ -15,7 +15,7 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Command, Cursor, Motion};
+use pepe_core::{Command, Cursor, Encoding, Motion};
 use pepe_lib::{
     editor::{
         blink::{caret, turn},
@@ -44,11 +44,13 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     guard::msg::GuardMsg,
+    layout::msg::LayoutMsg,
     panes::{
-        msg::PanesMsg,
+        msg::{Order, PanesMsg},
         view::{Shown, text_area},
     },
     popup::msg::{Anchor, PopupMsg},
+    session::view::Closed,
     status::msg::StatusMsg,
 };
 use clip::Spot;
@@ -85,6 +87,8 @@ pub struct Texts {
     away: bool,
     /// Проект, файлы которого открыты.
     root: Option<PathBuf>,
+    /// Кодировки файлов из прошлого сеанса: в них они и читаются.
+    encodings: HashMap<PathBuf, Encoding>,
 }
 
 /// Слой клавиш, пока файл открывается.
@@ -420,9 +424,9 @@ impl Texts {
         self.opening
             .insert(path.clone(), Opening { at, how, rescued });
         self.wait(cx);
-        let file = path.clone();
+        let (file, wanted) = (path.clone(), self.encodings.get(&path).copied());
         let read = Query::new(Lane::Reads, move |world| {
-            let read = world.read(&file, None);
+            let read = world.read(&file, wanted);
 
             read.map_err(|error| format!("{}: {error}", file.display()))
         });
@@ -454,9 +458,59 @@ impl Texts {
         if let Some(text) = &opening.rescued {
             open.replace(text);
         }
+        // Место прошлого закрытия; цель перехода важнее его курсора.
+        if let Some(placement) = cx.see::<Closed>(&path) {
+            open.put(placement);
+        }
         self.open.insert(path.clone(), open, cx);
         self.lay(&path, cx);
         self.show(path, opening, cx);
+    }
+
+    /// Вкладки прошлого сеанса: окно пустое - раскладка панелей, показанное и доля сеанса, иначе
+    /// только порядок; кодировки и перенос - свои. Файлы открываются без истории переходов,
+    /// показанный - первым: его чтение не ждёт остальных.
+    fn resume(&mut self, resume: msg::Resume, cx: &mut Cx<Self>) {
+        let msg::Resume {
+            tabs,
+            sides,
+            shown,
+            other,
+            share,
+            encodings,
+            wraps,
+        } = resume;
+        let all: Vec<PathBuf> = tabs.iter().chain(&sides).cloned().collect();
+        let empty = self.open.iter().next().is_none() && self.opening.is_empty();
+        let order = match empty {
+            true => Order {
+                rows: [tabs, sides],
+                shown,
+                other,
+            },
+            false => Order {
+                rows: [all.clone(), Vec::new()],
+                ..Order::default()
+            },
+        };
+        if !all.is_empty() {
+            if let Some(share) = share.filter(|_| empty) {
+                cx.to(LayoutMsg::Share(share));
+            }
+            cx.to(PanesMsg::Resume(order.clone()));
+        }
+        self.encodings = encodings;
+        self.wraps.extend(wraps);
+        let how = How {
+            cause: Cause::Quiet,
+            ..How::default()
+        };
+        let first = [&order.shown, &order.other].into_iter().flatten();
+        let first: Vec<PathBuf> = first.filter(|path| all.contains(path)).cloned().collect();
+        let rest = all.into_iter().filter(|path| !first.contains(path));
+        for path in first.clone().into_iter().chain(rest) {
+            self.read(path, None, how, cx);
+        }
     }
 
     /// Спасённый после сбоя текст файла `path`: открытому - вместо его текста, остальной
@@ -492,7 +546,13 @@ impl Texts {
         // Предпросмотр клавиш не уводит.
         let cause = if peek { Cause::Quiet } else { cause };
         self.jump(&path, (at, peek), cause, cx);
-        cx.to(PanesMsg::Put { path, aside, show });
+        let settled = self.opening.is_empty();
+        cx.to(PanesMsg::Put {
+            path,
+            aside,
+            show,
+            settled,
+        });
     }
 
     /// Предпросмотра у файла нет: открытое только ради него закрыто, чтение отменено.
@@ -659,6 +719,7 @@ impl Component for Texts {
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
+            TextsMsg::Resume(resume) => self.resume(resume, cx),
         }
     }
 
@@ -878,6 +939,7 @@ impl Component for Texts {
             open: std::mem::take(&mut self.open),
             wraps: std::mem::take(&mut self.wraps),
             root: self.root.take(),
+            encodings: std::mem::take(&mut self.encodings),
             ..Texts::default()
         };
         self.stop(None, cx);

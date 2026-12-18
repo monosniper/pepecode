@@ -287,7 +287,11 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         let a = h.path("a.rs").display().to_string();
         fs::write(&file, format!("place 0.0-0.3;0.0;0;0; {a}\n")).unwrap();
         let other = other(h);
-        let answer = crate::exec::work::Answer::Fresh(Some(fs::read(&file).unwrap()));
+        let places = places(&fs::read(&file).unwrap());
+        let answer = crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::Resume {
+            places,
+            ..Default::default()
+        }));
         h.exec.send(SessionMsg::Open(other));
         h.settle();
         h.exec.send(SessionMsg::Read { root, answer });
@@ -346,4 +350,156 @@ fn fallen_read_of_the_session_reads_an_empty_one() {
         due(&mut h);
         assert!(session(&h).is_some(), "сеанс пишется поверх");
     }
+}
+
+/// Окно проекта `files`, у которого есть файл сеанса `text` (`<проект>` - корень).
+fn resumed(files: &[(&str, &str)], text: &str, reversed: bool) -> Harness {
+    let mut h = Harness::unstarted(files, reversed);
+    let root = h.see::<Project>(&()).unwrap().clone();
+    let text = text.replace("<проект>", root.to_str().unwrap());
+    let file = h.state_file("sessions").join(session_name(&root));
+    fs::create_dir_all(file.parent().unwrap()).unwrap();
+    fs::write(file, text).unwrap();
+    h.begin();
+
+    h
+}
+
+const PROJECT: &[(&str, &str)] = &[
+    ("a.rs", "alpha\n"),
+    ("b.rs", "beta\n"),
+    ("c.rs", "строка 1\nстрока 2\nстрока 3\n"),
+    ("sub/d.rs", "delta\n"),
+    ("w.txt", "\u{0}"),
+];
+
+/// Сеанс, записанный main: каталог, две панели, доля, спрятанная панель файлов, кодировка,
+/// перенос, место и файл, которого уже нет.
+const MAIN: &str = "dir <проект>/sub
+tab <проект>/a.rs
+tab <проект>/c.rs
+tab <проект>/нет.rs
+side <проект>/b.rs
+shown <проект>/c.rs
+other <проект>/b.rs
+share 0.3
+hidden
+place 2.3-2.3;1.0;0;0; <проект>/c.rs
+encoding windows-1251 <проект>/a.rs
+wrap on <проект>/c.rs
+";
+
+#[test]
+fn session_written_by_main_is_read() {
+    for reversed in [false, true] {
+        let mut h = resumed(PROJECT, MAIN, reversed);
+        h.settle();
+        assert_eq!(h.tabs(), "!a.rs *c.rs|*b.rs");
+        let split = h.see::<crate::layout::view::Split>(&()).unwrap();
+        assert_eq!((split.panel, split.share), (0.0, 0.3));
+        let c = h.path("c.rs");
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        assert_eq!((caret.line, caret.column), (2, 3));
+        assert_eq!(
+            h.see::<crate::texts::view::Text>(&c).unwrap().wraps,
+            Some(true)
+        );
+        let a = h.see::<crate::texts::view::Text>(&h.path("a.rs")).unwrap();
+        assert_eq!(a.snapshot.encoding().name(), "windows-1251");
+        let open = h.see::<crate::files::view::Folders>(&()).unwrap();
+        assert!(open.contains(&h.path("sub")), "{open:?}");
+        h.check();
+    }
+}
+
+#[test]
+fn shown_file_of_the_session_is_read_first() {
+    for reversed in [false, true] {
+        let text = "tab <проект>/a.rs\ntab <проект>/b.rs\ntab <проект>/c.rs\nshown <проект>/c.rs\n";
+        let mut h = resumed(PROJECT, text, reversed);
+        h.settle();
+        let read = h.read_files();
+        assert_eq!(read.first(), Some(&h.path("c.rs")), "{read:?}");
+        assert_eq!(h.tabs(), "!a.rs b.rs *c.rs|");
+    }
+}
+
+#[test]
+fn session_read_into_an_open_window_keeps_its_layout() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(PROJECT, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        let a = h.path("a.rs").display().to_string();
+        let b = h.path("b.rs").display().to_string();
+        fs::write(file, format!("tab {a}\nside {b}\nshown {a}\nshare 0.2\n")).unwrap();
+        h.exec.start();
+        h.open("c.rs", false);
+        h.settle();
+        assert_eq!(h.tabs(), "!a.rs b.rs *c.rs|");
+        let split = h.see::<crate::layout::view::Split>(&()).unwrap();
+        assert_ne!(split.share, 0.2);
+    }
+}
+
+#[test]
+fn written_session_is_read_back_the_same() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(PROJECT, reversed);
+        h.open("a.rs", false);
+        h.open("c.rs", false);
+        h.open("b.rs", true);
+        h.click(&h.text_area("c.rs"), 1, 2);
+        h.key("Alt+Z");
+        h.close_button();
+        h.settle();
+        assert!(h.exec.closed());
+        let text = session(&h).unwrap();
+        let dir = h.path("");
+        let mut again = Harness::of(
+            dir.components().collect(),
+            super::harness::window(super::harness::WIDTH, super::harness::HEIGHT),
+            reversed,
+        );
+        again.begin();
+        assert_eq!(again.tabs(), h.tabs(), "{text}");
+        let c = again.path("c.rs");
+        let caret = again.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        assert_eq!(caret.line, 1, "{text}");
+        let wraps = again.see::<crate::texts::view::Text>(&c).unwrap().wraps;
+        assert_eq!(wraps, h.see::<crate::texts::view::Text>(&c).unwrap().wraps);
+        again.close_button();
+        again.settle();
+        assert_eq!(session(&again).unwrap(), text, "записанное тем же текстом");
+    }
+}
+
+#[test]
+fn place_of_a_closed_file_comes_back_when_it_is_opened() {
+    both(PROJECT, |h| {
+        h.open("c.rs", false);
+        h.key("Down");
+        h.key("Down");
+        h.key("End");
+        h.close("c.rs");
+        h.settle();
+        h.open("c.rs", false);
+        let c = h.path("c.rs");
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        assert_eq!((caret.line, caret.column), (2, 8));
+        // Цель перехода важнее места.
+        h.close("c.rs");
+        h.settle();
+        let (path, at) = (c.clone(), Some((1, 0).into()));
+        let how = crate::texts::msg::How {
+            show: true,
+            ..Default::default()
+        };
+        h.exec
+            .send(crate::texts::msg::TextsMsg::Open { path, at, how });
+        h.settle();
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        assert_eq!((caret.line, caret.column), (1, 0));
+    });
 }
