@@ -11,6 +11,7 @@ use crate::paint::{
 };
 use crate::text::{Text, t};
 
+pub use cards::{style_cards, theme_cards};
 pub use keys::{
     KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
 };
@@ -19,6 +20,7 @@ pub use layout::form_area;
 use layout::{frame, plan};
 
 mod card;
+mod cards;
 pub(crate) mod control;
 pub(crate) mod keys;
 pub(crate) mod keys_popup;

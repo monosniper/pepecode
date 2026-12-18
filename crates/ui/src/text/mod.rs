@@ -252,6 +252,8 @@ pub enum Text {
     AskCheckout,
     AskReview,
     AskGitlab,
+    /// Группа строк узла GitLab на экране настроек.
+    GitlabGroup,
     NotReviewLink,
     ReadingFileList,
     FileNameHint,
