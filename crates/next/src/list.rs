@@ -274,12 +274,9 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
     (23, &[K::ProjectOpen]),
 ];
 
-/// Места, чьё нажатие ждёт своей задачи: её номер.
-pub(crate) fn later_place(source: Source) -> Option<u8> {
-    match source {
-        Source::Sign(_) => Some(17),
-        _ => None,
-    }
+/// Места, чьё нажатие ждёт своей задачи: её номер. Ждущих сейчас нет.
+pub(crate) fn later_place(_: Source) -> Option<u8> {
+    None
 }
 
 /// Переход: у знака текста - его цели, иначе - по действию.

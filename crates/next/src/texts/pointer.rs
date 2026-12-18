@@ -256,6 +256,8 @@ impl Texts {
                 self.thumb(path, Some(at), cx);
             }
             Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            // Знак у метода или интерфейса - переходу.
+            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
             Source::Mark(line) => cx.to(DiagMsg::Mark {
                 path: path.clone(),
                 line,
@@ -297,6 +299,14 @@ impl Texts {
                     };
                     let (path, at) = (path.clone(), Some((line, cursor.column).into()));
                     cx.to(TextsMsg::Open { path, at, how });
+                }
+                // Ctrl+щелчок - переход по ссылке или к определению.
+                if jump && !add {
+                    cx.act(
+                        Act::Key(K::CodeDefinition),
+                        Source::Text,
+                        text_area(path.clone()),
+                    );
                 }
             }
             2 => {

@@ -146,3 +146,13 @@
 @ nav/mod.rs
 -            return cx.query(browse, NavMsg::Browsed);
 +            return drop(browse);
+
+# 17.28 нажатие знака у метода не ведёт к переходу
+@ texts/pointer.rs
+-            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
++            Source::Sign(_) => {}
+
+# 17.29 Ctrl+щелчок только ставит курсор
+@ texts/pointer.rs
+-                if jump && !add {
++                if false {

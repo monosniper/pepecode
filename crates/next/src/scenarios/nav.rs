@@ -1,6 +1,7 @@
 //! Переходы: определение, реализации, использования, список мест; ссылка под Ctrl; пространство
 //! имён PHP; иерархия типов и знаки у методов.
 
+use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
 use std::time::Duration;
 
 use pepe_core::Cursor;
@@ -427,7 +428,6 @@ fn sign_leads_to_the_parent_method_moved_by_edits() {
 
 /// Нажатие знака у метода мышью ведёт туда же.
 #[test]
-#[ignore = "В-p17-1"]
 fn press_on_the_sign_leads_to_the_parent_method() {
     both(TYPES, |h| {
         hierarchy(h);
@@ -435,7 +435,8 @@ fn press_on_the_sign_leads_to_the_parent_method() {
         h.settle();
         let area = h.text_area("h/a.rs");
         let mut sign = h.at(&area, 2, 0);
-        sign.x -= 20.0;
+        // Середина знака: левее места сворачивания и полосы git.
+        sign.x -= f64::from(TEXT_PAD + FOLD + GIT + MARK / 2.0);
         h.press(sign, crate::exec::input::Button::Left);
         h.settle();
         assert_eq!(shown(h), ("b.rs".into(), at(1, 7)));
@@ -444,7 +445,6 @@ fn press_on_the_sign_leads_to_the_parent_method() {
 
 /// Ctrl+щелчок по слову - переход к определению.
 #[test]
-#[ignore = "В-p17-1"]
 fn ctrl_click_goes_to_the_definition() {
     both(FILES, |h| {
         h.open("a.rs", false);
