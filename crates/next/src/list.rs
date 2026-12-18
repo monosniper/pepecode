@@ -43,6 +43,7 @@ macro_rules! components {
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
+            Talk: talk = crate::talk::Talk;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -129,6 +130,7 @@ macro_rules! families {
             Running: running = crate::servers::view::Running;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
+            Permit: permit = crate::talk::view::Permit;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -213,7 +215,6 @@ pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
     (18, &[Sign::Branching, Sign::Viewing, Sign::Switching]),
     (19, &[Sign::ReadingVideoFrame]),
     (21, &[Sign::Connecting]),
-    (22, &[Sign::Chatting]),
     (23, &[Sign::Choosing]),
 ];
 

@@ -5,6 +5,7 @@ use pepe_core::Cursor;
 use super::{
     harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
+    talk,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -354,6 +355,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Handle) => (edited, quitting),
         (Part::Guard, At::Handle) => (edited, closing),
         (Part::Status, At::Handle) => (failing, speaking),
+        (Part::Talk, At::Handle) => (text, talk::ask),
+        (Part::Talk, At::Changed) => (talk::chatting, |h| h.key("Ctrl+W")),
+        (Part::Talk, At::Input) => (talk_line, |h| h.type_in("да")),
+        (Part::Talk, At::View | At::Paint) => (text, talk::ask),
+        (Part::Talk, At::Under) => (talk_line, over_talk),
+        (Part::Talk, At::Subscribed) => (text, |h| talk::tell(h, "да")),
 
         (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
@@ -436,6 +443,19 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (_, At::Subscribed) => return Err("подписок нет"),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
+}
+
+fn talk_line(h: &mut Harness) {
+    text(h);
+    talk::ask(h);
+}
+
+fn over_talk(h: &mut Harness) {
+    h.exec.pointer(Point {
+        x: 300.0,
+        y: super::harness::HEIGHT - 10.0,
+    });
+    h.settle();
 }
 
 /// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.

@@ -27,6 +27,7 @@ mod search;
 mod servers;
 mod status;
 mod tabs;
+mod talk;
 mod texts;
 mod typing;
 mod windows;

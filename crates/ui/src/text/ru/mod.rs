@@ -377,6 +377,7 @@ done
         Text::NoChangedLines => "в этом файле нет изменённых строк",
         Text::ChatEnded => "чат Claude завершился: следующее сообщение в его вкладке запустит его заново",
         Text::NoSavedChats => "сохранённых чатов нет",
+        Text::ClaudeLabel => "Claude: ",
         Text::NoHome => "не задан HOME",
         Text::EmptyClaudeCommand => "команда claude пуста",
         Text::ClaudeNoPipes => "у claude нет каналов ввода и вывода",

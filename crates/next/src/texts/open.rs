@@ -220,6 +220,19 @@ impl Open {
         self.shift((0.0, rows));
     }
 
+    /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; доезд не
+    /// прерван.
+    pub(super) fn append(&mut self, text: String, room: Option<Room>, now: Instant) {
+        let (last, top) = (self.rows_span().last, self.editor.top());
+        self.under_way(Command::Append(text), now);
+        if let Some(Room { page, .. }) = room
+            && last < top + page
+        {
+            let grown = self.rows_span().last;
+            self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
+        }
+    }
+
     /// Место текста: перенос по ширине, отложенный показ курсора.
     pub(super) fn lay(&mut self, room: Room, now: Instant) {
         if self.editor.wrap_width() != room.wrap {

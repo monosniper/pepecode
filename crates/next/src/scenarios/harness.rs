@@ -71,9 +71,9 @@ use crate::{
         view::{Text, Viewport, peeked},
     },
     world::{
-        self, Board, Change, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing,
-        Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched,
-        World,
+        self, Board, Change, ChatSignal, ChatStart, ChatUpdate, Clip, DiskStamp, Grep, Grepped,
+        Highlighting, Installed, Missing, Note, ParseResult, Pasting, Request, Requirement,
+        ServerSignal, Start, Swap, Watched, World,
     },
 };
 
@@ -125,9 +125,22 @@ struct Held {
     send: Box<dyn FnOnce() + Send>,
 }
 
+/// Процесс чата: запуск, сказанное ему, ответы на запросы разрешений.
+struct Chat {
+    start: ChatStart,
+    feed: Feed<ChatSignal>,
+    said: Vec<String>,
+    permits: Vec<(String, bool)>,
+}
+
 struct State {
     now: Instant,
     watches: BTreeMap<SubId, (PathBuf, Feed<Watched>)>,
+    chats: BTreeMap<SubId, Chat>,
+    /// Номер последней сессии чата.
+    sessions: u64,
+    /// Запуски чатов по порядку.
+    chatted: Vec<ChatStart>,
     services: BTreeMap<SubId, Server>,
     held: Vec<Held>,
     /// Снятые вопросы, ответ на которые ещё держался.
@@ -567,10 +580,48 @@ impl World for Fake {
         state.withdrawn += before - state.held.len();
     }
 
+    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+        let mut state = self.state();
+        state.sessions += 1;
+        let script = home.join(format!("{}.md", state.sessions));
+        fs::create_dir_all(home).unwrap();
+        if !script.exists() {
+            fs::write(&script, title).unwrap();
+        }
+
+        Ok(script)
+    }
+
+    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+        let mut state = self.state();
+        state.chatted.push(start.clone());
+        let chat = Chat {
+            start,
+            feed,
+            said: Vec::new(),
+            permits: Vec::new(),
+        };
+        state.chats.insert(chat.feed.id(), chat);
+    }
+
+    fn say(&self, chat: SubId, text: &str) {
+        if let Some(chat) = self.state().chats.get_mut(&chat) {
+            chat.said.push(text.to_owned());
+        }
+    }
+
+    fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+        if let Some(chat) = self.state().chats.get_mut(&chat) {
+            chat.permits.push((id.to_owned(), input.is_some()));
+        }
+    }
+
     fn stop(&self, id: SubId) {
         let mut state = self.state();
         assert!(
-            state.services.remove(&id).is_some() | state.watches.remove(&id).is_some(),
+            state.services.remove(&id).is_some()
+                | state.watches.remove(&id).is_some()
+                | state.chats.remove(&id).is_some(),
             "погашено неоткрытое"
         );
     }
@@ -796,9 +847,14 @@ impl Harness {
     /// Окно `window` проекта `dir`, ещё не открытое.
     pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
         fuse::arm(None);
+        // Стенограммы чатов потока теста - заново.
+        pepe_lib::chat::fresh();
         let state = State {
             now: Instant::now(),
             watches: BTreeMap::new(),
+            chats: BTreeMap::new(),
+            sessions: 0,
+            chatted: Vec::new(),
             services: BTreeMap::new(),
             held: Vec::new(),
             withdrawn: 0,
@@ -909,6 +965,7 @@ impl Harness {
             .watches
             .keys()
             .chain(state.services.keys())
+            .chain(state.chats.keys())
             .copied()
             .collect();
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
@@ -1715,6 +1772,56 @@ impl Harness {
     pub fn other_command(&mut self, command: &str) {
         self.world.state().deferred.remove(&Language::Python);
         self.exec.send(ConfigMsg::Settings(scene(command)));
+    }
+
+    /// Запуски чатов по порядку.
+    pub fn chatted(&self) -> Vec<ChatStart> {
+        self.world.state().chatted.clone()
+    }
+
+    /// Стенограммы идущих чатов.
+    pub fn chats(&self) -> Vec<PathBuf> {
+        let state = self.world.state();
+
+        state
+            .chats
+            .values()
+            .map(|it| it.start.script.clone())
+            .collect()
+    }
+
+    /// Что сказано чату стенограммы `script` и ответы на его запросы разрешений.
+    pub fn told(&self, script: &Path) -> (Vec<String>, Vec<(String, bool)>) {
+        let state = self.world.state();
+        let chat = state.chats.values().find(|it| it.start.script == script);
+
+        chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
+    }
+
+    /// Процесс чата стенограммы `script` говорит; дописанное он, как край, сначала пишет в
+    /// файл.
+    pub fn claude(&mut self, script: &Path, signal: ChatSignal) {
+        if let ChatSignal::Update(ChatUpdate::Appended(text)) = &signal {
+            self.claude_wrote(script, text);
+        }
+        self.claude_said(script, signal);
+    }
+
+    /// Край чата дописал `text` в файл стенограммы; сказать об этом ещё не успел.
+    pub fn claude_wrote(&self, script: &Path, text: &str) {
+        let mut file = fs::OpenOptions::new().append(true).open(script).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    }
+
+    /// Процесс чата стенограммы `script` говорит, сказанное доставлено.
+    pub fn claude_said(&mut self, script: &Path, signal: ChatSignal) {
+        let feed = {
+            let state = self.world.state();
+            let chat = state.chats.values().find(|it| it.start.script == script);
+            chat.expect("чат идёт").feed.clone()
+        };
+        feed.send(signal);
+        self.settle();
     }
 
     /// Все серверы говорят сами.

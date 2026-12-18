@@ -11,6 +11,7 @@ mod key_chip;
 mod list;
 mod modal;
 mod popup;
+mod status;
 mod surface;
 mod tabs;
 

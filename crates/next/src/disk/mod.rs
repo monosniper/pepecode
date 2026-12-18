@@ -651,6 +651,7 @@ impl Component for Disk {
                 revision,
                 answer,
             } => self.reread_done(path, revision, answer, cx),
+            DiskMsg::Recheck(path) => self.check(&path, cx),
             DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
             DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
             DiskMsg::Settings(Settings { file, values }, asker) => {
@@ -665,13 +666,17 @@ impl Component for Disk {
         }
     }
 
-    /// Сброшенный `Texts` мог не получить итог: полная сверка.
+    /// Сброшенный `Texts` мог не получить итог: полная сверка. Стенограммы чатов сброшенного
+    /// `Talk` снова сверяются с диском.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Exec(ExecEvent::Failed(Part::Texts)) = event else {
-            return;
-        };
-        self.sweep = Some(cx.now);
-        self.forget_taking(cx);
+        match event {
+            Event::Exec(ExecEvent::Failed(Part::Texts)) => {
+                self.sweep = Some(cx.now);
+                self.forget_taking(cx);
+            }
+            Event::Exec(ExecEvent::Failed(Part::Talk)) => self.live.clear(),
+            _ => {}
+        }
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {

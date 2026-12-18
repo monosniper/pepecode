@@ -70,6 +70,8 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<Result<(Buffer, DiskStamp), String>>,
     },
+    /// Сверить открытый файл: его сменил чат.
+    Recheck(PathBuf),
     /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
     /// не сверяется - вкладка полнее файла.
     Live {

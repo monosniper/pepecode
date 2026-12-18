@@ -49,6 +49,7 @@ use crate::{
     },
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
+    talk::view::is_script,
 };
 use clip::Spot;
 use msg::{Aim, Cause, Did, How, Loaded, TextsEvent, TextsMsg};
@@ -226,9 +227,18 @@ impl Texts {
         }
     }
 
-    /// Под вопросом о диске ли текст: он не правится.
+    /// Под вопросом о диске ли текст или это стенограмма чата: он не правится.
     fn held(path: &Path, cx: &Cx<Self>) -> bool {
-        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some() || is_script(path)
+    }
+
+    /// Текст дописан в конец: показанный, у которого был виден конец, идёт за ним.
+    fn append(&mut self, path: &PathBuf, text: String, cx: &mut Cx<Self>) {
+        let shown = cx.see::<Shown>(&()).and_then(|it| it.active()) == Some(path);
+        let room = self.room(path, cx).filter(|_| shown);
+        if let Some(open) = self.open.get_mut(path, cx) {
+            open.append(text, room, cx.now);
+        }
     }
 
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
@@ -620,6 +630,7 @@ impl Component for Texts {
             }
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),
+            TextsMsg::Append { path, text } => self.append(&path, text, cx),
         }
     }
 

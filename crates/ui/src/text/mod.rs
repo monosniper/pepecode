@@ -278,6 +278,8 @@ pub enum Text {
     NoChangedLines,
     ChatEnded,
     NoSavedChats,
+    /// Подпись строки сообщения Claude.
+    ClaudeLabel,
     NoHome,
     EmptyClaudeCommand,
     ClaudeNoPipes,
