@@ -4,7 +4,10 @@
 use std::path::PathBuf;
 
 use pepe_core::Snapshot;
-use pepe_lib::editor::tabs::{CloseAction, PathForm};
+use pepe_lib::{
+    editor::tabs::{CloseAction, PathForm},
+    lsp::Places,
+};
 
 pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
@@ -17,6 +20,7 @@ use crate::{
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
     history::msg::HistoryMsg,
+    nav::msg::NavMsg,
     panes::msg::PanesMsg,
     popup::msg::PopupMsg,
     search::msg::SearchMsg,
@@ -39,6 +43,7 @@ macro_rules! components {
             Servers: servers = crate::servers::Servers;
             Need: need = crate::need::Need;
             Hints: hints = crate::hints::Hints;
+            Nav: nav = crate::nav::Nav;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
@@ -240,10 +245,6 @@ pub(crate) const LATER: &[(u8, &[K])] = &[
         ],
     ),
     (
-        17,
-        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
-    ),
-    (
         18,
         &[
             K::CodeNextChange,
@@ -277,9 +278,22 @@ pub(crate) fn later_place(source: Source) -> Option<u8> {
     }
 }
 
+/// Переход: у знака текста - его цели, иначе - по действию.
+fn nav(key: K, source: Source, at: AreaRef) -> Option<Msg> {
+    Some(match (key, source, at.area) {
+        (_, Source::Sign(line), AreaId::Text(path)) => NavMsg::Sign { path, line }.into(),
+        (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation).into(),
+        (K::CodeUsages, ..) => NavMsg::Define(Places::References).into(),
+        _ => NavMsg::Follow.into(),
+    })
+}
+
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области, и у ждущих в `LATER`.
 pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
+    if let Act::Key(key @ (K::CodeDefinition | K::CodeImplementation | K::CodeUsages)) = act {
+        return nav(key, source, at);
+    }
     let origin = Origin { act, source };
     let menu = |origin| PopupMsg::menu(origin, at);
     let key = match act {

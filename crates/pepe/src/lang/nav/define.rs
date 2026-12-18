@@ -20,13 +20,14 @@ use crate::chrome::popup::{
     msg::{Anchor, MenuView, PopupMsg},
 };
 use crate::editor::texts::msg::{Aim, How, TextsMsg};
-use crate::lang::nav::msg::{NavMsg, PlaceLine};
+use crate::lang::nav::msg::NavMsg;
 use crate::lang::parse::msg::ParseMsg;
 use crate::lsp::language_servers::{Places, Servers};
 use crate::lsp::msg::ServersAnswer;
 use crate::lsp::msg::{Kind, PlacesQuery, Question, ServersMsg, Spot};
 use crate::text::{Phrase, Text, t};
-use pepe_lib::lang::nav::code_nav::links::link_at;
+use pepe_lib::nav::links::link_at;
+use pepe_lib::nav::places::PlaceLine;
 
 impl Nav {
     /// Переход (C10 шаги 1, 2, 8; C14 шаг 8).
@@ -131,7 +132,9 @@ impl Nav {
         let Some(namespace) = namespace else {
             return self.define(Places::Definition, None, None, fx);
         };
-        let dir = (cx.root.as_deref()).and_then(|root| namespace_dir(root, &path, &namespace));
+        let read = |file: &Path| crate::infra::util::read_text(file).ok();
+        let dir = (cx.root.as_deref())
+            .and_then(|root| namespace_dir((root, &path, &namespace), read, Path::is_dir));
         match dir {
             Some(dir) => fx.to(crate::files::msg::FilesMsg::ShowInTree(dir)),
             None => self.tip(NOTHING.into(), cx, fx),
@@ -350,7 +353,9 @@ impl Nav {
         };
         let job = move || NavMsg::PlaceLines {
             id,
-            lines: read_lines(&places, known, name),
+            lines: read_lines(&places, known, name, |file| {
+                crate::infra::util::read_text(file).ok()
+            }),
         };
         fx.background("строки мест", job, lost);
 

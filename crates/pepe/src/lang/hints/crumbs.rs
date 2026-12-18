@@ -13,8 +13,9 @@ use pepe_core::{Cursor, Snapshot};
 use crate::app::Fx;
 use crate::editor::texts::msg::TextsMsg;
 use crate::lang::hints::{Asked, Hints};
-use crate::lang::nav::msg::{NavMsg, Type};
+use crate::lang::nav::msg::NavMsg;
 use crate::lsp::msg::Kind;
+use pepe_lib::nav::hierarchy::Type;
 
 /// Часть структуры файла: имя и место от начала до конца (в символах).
 #[derive(Clone, Debug, PartialEq)]

@@ -119,6 +119,9 @@ fn server_of(start: &Start) -> Language {
     Language::TABLE[module.expect("команду дал подложный край")].0
 }
 
+/// Ответ сервера по параметрам вопроса.
+type Computed = Box<dyn Fn(&Value) -> Value + Send>;
+
 /// Ответ сервера, посчитанный и ещё не посланный.
 struct Held {
     id: RequestId,
@@ -170,6 +173,8 @@ struct State {
     abilities: Option<Value>,
     /// Ответы сервера из сценария: метод и ответ или слова отказа.
     replies: Vec<(String, Result<Value, String>)>,
+    /// Ответы сервера из сценария, посчитанные по параметрам вопроса.
+    computed: Vec<(String, Computed)>,
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
@@ -484,8 +489,10 @@ impl World for Fake {
         let mut state = self.state();
         state.asked += usize::from(method == HoverRequest::METHOD);
         state.heard.push((method.into(), params.clone()));
+        let computed = state.computed.iter().find(|(on, _)| on == method);
         let scripted = state.replies.iter().find(|(on, _)| on == method);
         let said = match scripted {
+            _ if computed.is_some() => Ok(computed.map(|(_, reply)| reply(&params)).unwrap()),
             Some((_, said)) => said.clone(),
             None if state.recorded.is_some() => match state.recorded(server, method) {
                 Some(said) => Ok(said),
@@ -814,6 +821,7 @@ impl Harness {
             provided: Vec::new(),
             abilities: Some(able()),
             replies: Vec::new(),
+            computed: Vec::new(),
             heard: Vec::new(),
             browsed: Vec::new(),
             recorded: None,
@@ -1751,6 +1759,13 @@ impl Harness {
         let replies = &mut self.world.state().replies;
         replies.retain(|(on, _)| on != method);
         replies.push((method.into(), said.map_err(Into::into)));
+    }
+
+    /// На вопрос `method` сервер отвечает тем, что `reply` считает по параметрам.
+    pub fn answers_with(&self, method: &str, reply: impl Fn(&Value) -> Value + Send + 'static) {
+        let computed = &mut self.world.state().computed;
+        computed.retain(|(on, _)| on != method);
+        computed.push((method.into(), Box::new(reply)));
     }
 
     /// Вопросы серверам методом `method` с прошлого вызова.
