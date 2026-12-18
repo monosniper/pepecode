@@ -2,6 +2,7 @@
 
 mod acceptance;
 mod colors;
+mod completion;
 mod cost;
 mod drawing;
 mod files;

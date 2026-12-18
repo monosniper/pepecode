@@ -15,6 +15,7 @@ use super::{
     probes::{Note, WitnessMsg},
 };
 use crate::{
+    config::view::Language,
     exec::{
         Reply,
         input::{Act, Button, Source},
@@ -81,6 +82,13 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
         "редактор",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "дополнение",
         &[K::FileSave],
         "запись файлов",
         13,
@@ -220,6 +228,9 @@ const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
 /// так же и у дерева, когда из него зовут поиск.
 const READING: &[&str] = &["поиск по проекту", "выбор файла"];
 
+/// Состояния, у которых эталон снят сценой main: проект - один `a.php`.
+const SCENES: &[&str] = &["дополнение"];
+
 type Fields = BTreeMap<String, String>;
 
 /// Строит окно в состоянии; что в нём читает нажатие - контексты по порядку.
@@ -234,7 +245,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 11] = [
+const STATES: [State; 12] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -330,6 +341,11 @@ const STATES: [State; 11] = [
         },
         TREE_READS,
     ),
+    (
+        "дополнение",
+        completion,
+        &[&[Context::Completion], &[Context::Editor, Context::Global]],
+    ),
 ];
 
 fn project(name: &str) -> Item {
@@ -345,6 +361,29 @@ fn text_menu(h: &mut Harness) {
     editor(h);
     let at = h.at(&h.text_area("a.txt"), 1, 4);
     h.press(at, Button::Right);
+}
+
+/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
+/// затем Backspace и ответ на него - текст снова как в файле.
+fn completion(h: &mut Harness) {
+    let module = Language::Php.module();
+    h.configure(|settings| {
+        settings.servers[module].command = "intelephense --stdio".into();
+        settings.languages[module] = true;
+    });
+    let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
+    h.answers("textDocument/completion", Ok(items));
+    h.open("a.php", false);
+    let (path, at) = (h.path("a.php"), (1, 2).into());
+    h.exec.send(TextsMsg::Go {
+        path,
+        at,
+        cause: Cause::Quiet,
+    });
+    h.key("r");
+    h.settle();
+    h.key("Backspace");
+    h.settle();
 }
 
 fn editor(h: &mut Harness) {
@@ -426,7 +465,8 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
         let name = match work.lane() {
             Lane::Writes => "запись файлов",
             Lane::Clipboard => "чтение буфера",
-            Lane::Server(_) => continue,
+            // Разбор PHP состояния "дополнение": у main его в эталоне нет.
+            Lane::Server(_) | Lane::Highlight => continue,
             Lane::Search => match work.name() {
                 Some("find") => "поиск в файле",
                 Some("walk") => "индекс файлов",
@@ -471,7 +511,12 @@ fn later(act: K) -> Option<u8> {
 fn check(name: &str) {
     let keys = Bindings::default();
     let (mut differ, mut waited) = (Vec::new(), BTreeMap::<u8, usize>::new());
-    let files = [("a.txt", TEXT), ("b.txt", "b\n")];
+    // Дополнение main строит сценой: в проекте один `a.php`.
+    let scene = SCENES.contains(&name);
+    let files: &[(&str, &str)] = match scene {
+        true => &[("a.php", TEXT)],
+        false => &[("a.txt", TEXT), ("b.txt", "b\n")],
+    };
     let state = STATES.iter().find(|(of, ..)| *of == name);
     let (_, build, reads) = state.expect("состояние");
     {
@@ -484,11 +529,12 @@ fn check(name: &str) {
         assert!(today.len() > 90, "{name}");
         let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
         for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
-            let mut h = Harness::with_dirs(&files, &["src"], false);
+            let dirs: &[&str] = if scene { &[] } else { &["src"] };
+            let mut h = Harness::with_dirs(files, dirs, false);
             build(&mut h);
             let mut now = outcome(&mut h, stroke);
             // У main в прочих состояниях проекта нет, а с ним - и дерева.
-            let project = *reads == TREE_READS || READING.contains(&name);
+            let project = *reads == TREE_READS || READING.contains(&name) || scene;
             if !project {
                 now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
             }
@@ -510,7 +556,8 @@ fn check(name: &str) {
             }
             if let Some(task) = act.and_then(later) {
                 *waited.entry(task).or_default() += 1;
-                was.clear();
+                // Нажатие мимо списка дополнения снимает его и тогда, когда действие ждёт.
+                was.retain(|field, _| scene && field == "меню");
             }
             for (at, acts, field, task, _) in PARTS {
                 let of = acts.is_empty() || act.is_some_and(|act| acts.contains(&act));
@@ -577,13 +624,15 @@ states! {
     projects_menu_today = "меню проектов";
     tree_today = "дерево";
     listing_today = "список найденного";
+    completion_today = "дополнение";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
 #[test]
 fn every_act_has_one_owner() {
-    /// Действия, которые берут окошки и меню.
+    /// Действия, которые берут окошки, меню и список дополнения.
     const POPUP: &[K] = &[
+        K::CompletionInsert,
         K::ChoicePrev,
         K::ChoiceNext,
         K::FocusNext,

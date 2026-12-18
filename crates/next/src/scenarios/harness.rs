@@ -41,6 +41,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
+    completion::view::Offer,
     config::{
         msg::ConfigMsg,
         view::{Language, Tools, Wraps},
@@ -1837,6 +1838,14 @@ impl Harness {
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
         });
+        // У main список дополнения - тоже меню, набранное идёт в текст, а не в его фильтр.
+        let completion = self.see::<Offer>(&()).map(|offer| {
+            let first = offer.rows.first().map_or("", |row| &row.label);
+            let (count, at) = (offer.rows.len(), offer.picked);
+
+            format!("{first:?} из {count} строк, выбрана {at}, фильтр \"\"")
+        });
+        let menu = menu.or(completion);
         let modal = self.see::<Dialog>(&AreaId::Modal).map(|dialog| {
             let checks: Vec<bool> = dialog.checks.iter().map(|(.., on)| *on).collect();
 

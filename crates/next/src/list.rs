@@ -39,6 +39,7 @@ macro_rules! components {
             Servers: servers = crate::servers::Servers;
             Need: need = crate::need::Need;
             Hints: hints = crate::hints::Hints;
+            Completion: completion = crate::completion::Completion;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
             Status: status = crate::status::Status;
@@ -117,6 +118,7 @@ macro_rules! families {
             Naming: naming = crate::file_ops::view::Naming;
             Clip: clip = crate::file_ops::view::Clip;
             Hover: hover = crate::hints::view::Hover;
+            Offer: offer = crate::completion::view::Offer;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
@@ -157,6 +159,8 @@ pub enum AreaId {
     Veil,
     Modal,
     Menu,
+    /// Список дополнения.
+    Completion,
     /// Окошко стоящего вопроса.
     Standing(StandingId),
     Tip,
@@ -228,7 +232,6 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
 pub(crate) const LATER: &[(u8, &[K])] = &[
-    (10, &[K::CompletionInsert]),
     (
         16,
         &[

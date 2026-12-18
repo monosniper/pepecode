@@ -7,6 +7,7 @@ use pepe_core::{Cursor, is_word};
 
 pub mod insert;
 pub mod server;
+pub mod typed;
 pub mod words;
 
 /// Вариант дополнения.
