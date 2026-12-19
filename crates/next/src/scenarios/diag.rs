@@ -288,9 +288,11 @@ fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
 /// на слове - у указателя.
 #[test]
 fn tip_stands_under_the_start_of_the_pointed_word() {
-    both(&[("a.rs", "fn a() {\n    beta();\n}\n")], |h| {
+    both(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
+        // Подсказки о слове нет: окошко - одно замечание.
+        h.answers_with("textDocument/hover", |_| Value::Null);
         h.open("a.rs", false);
-        say(h, "a.rs", &[problem(1, (0, 10), "не найдено beta")]);
+        say(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
         let card = |h: &Harness| {
             let tip = AreaRef {
                 part: Part::Hints,
@@ -309,6 +311,15 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
             "{under_word:?} {start:?}"
         );
         assert!(under_word.y > pointer.y);
+        // Другое слово того же замечания: окошко - под его началом.
+        let gamma = h.at(&area, 1, 9);
+        h.point("a.rs", 1, 11);
+        h.settle();
+        let under_gamma = card(h).expect("окошко");
+        assert!(
+            under_gamma.x <= gamma.x && gamma.x - under_gamma.x < 8.0,
+            "{under_gamma:?} {gamma:?}"
+        );
         // Тот же текст окошко не двигает, как main: сперва указатель уходит с замечания.
         h.point("a.rs", 2, 0);
         h.settle();
