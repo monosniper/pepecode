@@ -109,6 +109,7 @@ impl Vcs {
             show: true,
             peek: false,
             cause: Cause::Jump,
+            template: None,
         };
         let path = path.clone();
         cx.to(TextsMsg::Open {

@@ -21,17 +21,8 @@ pub(crate) const KEYS: usize = 1;
 pub(crate) const LANGUAGES: usize = 2;
 pub(crate) const CONNECTIONS: usize = 3;
 pub(crate) const ENVIRONMENT: usize = 5;
-/// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
-pub(crate) const THEMES: [(&str, &str); 5] = [
-    (t(Text::ThemeGraphite), t(Text::ThemeDark)),
-    (t(Text::ThemePaper), t(Text::ThemeLight)),
-    (t(Text::ThemeMidnight), t(Text::ThemeForOled)),
-    (t(Text::ThemeSand), t(Text::ThemeWarm)),
-    (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
-];
 
-pub(crate) mod keys;
-pub(crate) mod keys_view;
+pub(crate) use pepe_lib::keymap::{tab as keys, tab_view as keys_view};
 pub(crate) mod rows;
 pub(crate) mod sections;
 

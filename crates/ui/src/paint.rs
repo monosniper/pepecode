@@ -28,7 +28,7 @@ pub(crate) mod viewers;
 pub use chrome::form::{
     Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,
     KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, form_extent,
-    form_shift, form_span, keys_extent, keys_span,
+    form_shift, form_span, keys_extent, keys_span, style_cards, theme_cards,
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
@@ -115,7 +115,7 @@ pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
-fn on_frame(theme: &Theme, alpha: u32) -> u32 {
+pub(crate) fn on_frame(theme: &Theme, alpha: u32) -> u32 {
     blend(theme.chrome, theme.text, alpha)
 }
 

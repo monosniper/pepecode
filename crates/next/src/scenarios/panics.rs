@@ -490,11 +490,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Nav, At::Deadline) => (text, told_out),
         (Part::Nav, At::View | At::Paint) => (text, told),
 
-        (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
+        (Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
         (Part::Search, At::Changed) => (text, search),
         (
-            Part::Panes
+            Part::Config
+            | Part::Panes
             | Part::Texts
             | Part::Need
             | Part::Servers
@@ -604,8 +605,36 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             h.close("a.rs");
             h.settle();
         }),
+        (Part::Setup, At::Handle) => (text, settings),
+        (Part::Setup, At::Changed) => (settings, |h| {
+            h.resize(700.0, 380.0);
+            h.settle();
+        }),
+        (Part::Setup, At::Input) => (settings, |h| {
+            h.key("Down");
+            h.settle();
+        }),
+        (Part::Setup, At::View) => (settings, |h| {
+            h.key("Tab");
+            h.settle();
+        }),
+        (Part::Setup, At::Under) => (settings, |h| {
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
+        (Part::Setup, At::Paint) => (settings, |h| {
+            h.key("Down");
+            h.settle();
+        }),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
+}
+
+/// Экран настроек над текстом.
+fn settings(h: &mut Harness) {
+    text(h);
+    h.key("Ctrl+Comma");
+    h.settle();
 }
 
 /// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.

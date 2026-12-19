@@ -113,6 +113,10 @@ impl World for Edge {
         store::read(path, wanted)
     }
 
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        pepe_lib::editor::tabs::create(path, text)
+    }
+
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         save::write(snapshot)
     }
@@ -308,6 +312,10 @@ impl World for Edge {
 
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
         document.page(page, width)
+    }
+
+    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String {
+        pepe_lib::vcs::connections::connectors(root, gitlab)
     }
 
     fn stop(&self, id: SubId) {

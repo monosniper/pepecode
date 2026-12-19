@@ -41,7 +41,6 @@ const ALL: &str = "*";
 /// Чего нет: запись, что именно, задача плана, причина. Задача, которая это делает, убирает
 /// свои строки.
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
-    (ALL, Field("настройки"), "П21", "экрана настроек нет"),
     (
         ALL,
         Field("авторы"),
@@ -60,12 +59,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         Field("список"),
         "П18",
         "навсегда: строки окошка веток - внутри `Vcs`, не публикуются; сверяются точками кадров, они совпали во всех кадрах записи",
-    ),
-    (
-        ALL,
-        Job("запись настроек"),
-        "П21",
-        "файл настроек не пишется",
     ),
     (
         "подсказка-у-слова",
@@ -97,12 +90,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         What::Place([592, 113, 894, 178]),
         "П15",
         "окошко замечания то же, но у main на 3 точки левее и 6 ниже: точка якоря main не разобрана",
-    ),
-    (
-        "указатель-ползунок",
-        What::Place([210, 476, 310, 500]),
-        "П21",
-        "знака записи настроек нет",
     ),
 ];
 
@@ -149,11 +136,13 @@ fn job(taken: &Taken) -> Option<&'static str> {
         (Lane::Tools, Some(name)) if SESSION.contains(&name) => {
             SESSION.iter().find(|it| **it == name).copied()
         }
+        (Lane::Tools, Some("connections")) => Some("подключения"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
         (Lane::Writes, Some(name)) if SESSION.contains(&name) => {
             SESSION.iter().find(|it| **it == name).copied()
         }
+        (Lane::Writes, Some("settings")) => Some("запись настроек"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, Some("preview")) => Some("предпросмотр"),
         (Lane::Highlight, _) => Some("подсветка"),
@@ -231,6 +220,7 @@ fn part(name: &str) -> Part {
         "серверы" => Part::Servers,
         "проверки" => Part::Diag,
         "настройки" => Part::Config,
+        "экран настроек" => Part::Setup,
         "меню" => Part::Popup,
         "разбор" => Part::Parse,
         "диск" => Part::Disk,
@@ -364,6 +354,19 @@ impl Player {
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
         harness.exec.send(ConfigMsg::Settings(Box::new(settings)));
+        let file = harness.settings_file();
+        fs::create_dir_all(file.parent().expect("каталог настроек")).expect("каталог настроек");
+        fs::write(&file, &record.settings).expect("файл настроек записи");
+        // Путь файла на экране - как у main: файл настроек этого окружения, не сцены.
+        let home = pepe_lib::platform::home().unwrap_or_default();
+        let shown = settings::path().map_or_else(String::new, |path| {
+            pepe_lib::infra::dirs::shorten_home(&path, &home)
+        });
+        harness.exec.send(ConfigMsg::File {
+            file: Some(file),
+            home: None,
+            shown,
+        });
         let mut fonts = FontBase::new();
         for path in FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
@@ -599,9 +602,8 @@ impl Player {
                 h.said(&said);
                 while h.exec.arrive() {}
             }
-            Step::Work(Some(_)) | Step::Lost(_) => {
-                panic!("шаг исполнить нечем: {step:?}")
-            }
+            Step::Work(Some(name)) => self.work_on(name),
+            Step::Lost(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take();
@@ -613,6 +615,26 @@ impl Player {
     fn changed(&mut self, names: &[(&str, bool)]) {
         self.harness.watched_as(names);
         while self.harness.exec.arrive() {}
+    }
+
+    /// Работа с именем `name` по порядку, пока её не станет; прочая ждёт.
+    fn work_on(&mut self, name: &str) {
+        loop {
+            let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.jobs)
+                .into_iter()
+                .partition(|work| job(work) == Some(name));
+            self.jobs = rest;
+            let idle = named.is_empty();
+            for work in named {
+                let done = work.run(&*self.harness.world);
+                self.harness.exec.done(done);
+            }
+            let arrived = self.harness.exec.arrive();
+            self.take();
+            if idle && !arrived {
+                return;
+            }
+        }
     }
 
     /// Вся работа по порядку, пока не кончится.
@@ -703,6 +725,8 @@ impl Player {
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
+        let screen = h.see::<crate::setup::view::Screen>(&()).map(|it| it.at);
+        seen.push(("настройки".into(), format!("{screen:?}")));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
         seen.push(("дерево".into(), h.tree_words()));

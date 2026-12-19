@@ -2,15 +2,16 @@
 
 use pepe_ui::keys::Act;
 
-use super::{CHECKS, CONNECTIONS, LANGUAGES, RowAction, THEMES, VIEW, at_ends, rows::script};
+use super::{CHECKS, CONNECTIONS, LANGUAGES, RowAction, VIEW, at_ends, rows::script};
 use crate::{
-    lang::syntax::{Class, Language},
+    lang::syntax::Language,
     lsp::language_servers::Servers,
     paint::{self, Control, Field},
     text::{Phrase, Text, t},
-    theme::{self, Theme},
+    theme,
 };
 use pepe_lib::config::settings::Settings;
+use pepe_ui::paint::theme_cards;
 
 /// Чужое, что показывают строки: подписи клавиш, состояние серверов, набранный адрес GitLab.
 /// Действия строк от него не зависят: `Setup` берёт их без чужого.
@@ -125,47 +126,6 @@ fn view(
             RowAction::ChangedFolders,
         ),
     ]
-}
-
-/// Карточки тем: имя, пояснение и образец кода в цветах темы.
-fn theme_cards() -> Vec<paint::Card> {
-    theme::NAMES
-        .iter()
-        .zip(THEMES)
-        .filter_map(|(name, (title, kind))| {
-            let theme = Theme::named(name)?;
-            let color = |class: Class| theme.syntax[class.index()];
-
-            Some(paint::Card {
-                name: title.to_owned(),
-                note: kind.to_owned(),
-                background: theme.background,
-                chrome: theme.chrome,
-                text: theme.text,
-                sample: vec![
-                    vec![
-                        ("public", color(Class::Keyword)),
-                        ("function", color(Class::Keyword)),
-                        ("logout", color(Class::Function)),
-                    ],
-                    vec![
-                        ("$ttl", theme.text),
-                        ("=", theme.dim),
-                        ("config", color(Class::Function)),
-                    ],
-                    vec![
-                        ("// TTL", color(Class::Comment)),
-                        (t(Text::SampleFrom), color(Class::Comment)),
-                    ],
-                    vec![
-                        ("return", color(Class::Keyword)),
-                        ("'ok'", color(Class::String)),
-                    ],
-                ],
-                code: false,
-            })
-        })
-        .collect()
 }
 
 fn languages(

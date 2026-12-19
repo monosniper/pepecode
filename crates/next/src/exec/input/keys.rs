@@ -83,6 +83,9 @@ fn layer(context: Context) -> usize {
         .unwrap_or(ORDER.len())
 }
 
+/// Сочетания окна, которые экран настроек берёт молча: вкладку и поиск под ним не трогают.
+const SETTINGS_SILENT: &[K] = &[K::TabsClose, K::FindInFile, K::ReplaceInFile];
+
 /// Чем экран с клавишами отказывает правке текста под ним и что он пропускает молча.
 fn refusal(context: Context) -> Option<(Text, &'static [K])> {
     match context {
@@ -181,6 +184,9 @@ impl Table<'_> {
                 // Сочетание с лишним модификатором - не действие звена: оно идёт ниже, к тексту.
                 let stray = |act: &K| self.stroke.is_some_and(|it| strays(*act, it.mods));
                 match global.filter(window) {
+                    Some(act) if context == Context::Settings && SETTINGS_SILENT.contains(&act) => {
+                        Reading::Own(act)
+                    }
                     Some(act) => Reading::Window(act),
                     None => reading(own().filter(|act| !text(act) && !stray(act))),
                 }
@@ -229,7 +235,7 @@ impl Table<'_> {
         let letter = (self.stroke).is_some_and(|it| matches!(it.key, KeyName::Letter(_)));
         match self.find(&[Context::Editor]) {
             Some(act) if EDITS.contains(&act) => Next::Refuse(text),
-            Some(act @ K::EditCopy) if shift => Next::Text(act),
+            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
             Some(act) if silent.contains(&act) => Next::Stop,
             Some(act @ K::ViewWrap) if !ctrl && !shift => Next::Text(act),
             Some(

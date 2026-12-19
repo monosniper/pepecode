@@ -5,38 +5,38 @@
 
 use pepe_ui::keys::{Act, Context, Group, KeyName, Mods, Stroke};
 
-use crate::editor::input_field::Field;
-use crate::text::{Phrase, Text, t};
-use pepe_lib::keymap::{self, Bindings, Refusal};
-use pepe_lib::search::fuzzy;
+use crate::editor::input_field;
+use crate::keymap::{self, Bindings, Refusal};
+use crate::search::fuzzy;
+use pepe_ui::text::{Phrase, Text, t};
 
 /// Сегменты списка: все, изменённые, с ошибками в файле.
-pub(crate) const ALL: usize = 0;
-pub(crate) const CHANGED: usize = 1;
-pub(crate) const ERRORS: usize = 2;
+pub const ALL: usize = 0;
+pub const CHANGED: usize = 1;
+pub const ERRORS: usize = 2;
 
 /// Строки файла настроек к записи: ключ и значение, `None` - удалить строку.
-pub(crate) type Values = Vec<(String, Option<String>)>;
+pub type Values = Vec<(String, Option<String>)>;
 
-pub(crate) const ESC: Stroke = Stroke::new(Mods::NONE, KeyName::Esc);
-pub(crate) const ENTER: Stroke = Stroke::new(Mods::NONE, KeyName::Enter);
+pub const ESC: Stroke = Stroke::new(Mods::NONE, KeyName::Esc);
+pub const ENTER: Stroke = Stroke::new(Mods::NONE, KeyName::Enter);
 
 /// Что знает вкладка о раскладке: она сама и ошибки строк `key.*` по действиям.
 #[derive(Clone, Copy)]
-pub(crate) struct Facts<'a> {
-    pub(crate) keymap: &'a Bindings,
-    pub(crate) problems: &'a [(Act, String)],
+pub struct Facts<'a> {
+    pub keymap: &'a Bindings,
+    pub problems: &'a [(Act, String)],
 }
 
 /// Строка списка: группа или действие с совпавшими с поиском буквами имени.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Line {
+pub enum Line {
     Group(Group),
     Act(Act, Vec<usize>),
 }
 
 impl Line {
-    pub(crate) fn act(&self) -> Option<Act> {
+    pub fn act(&self) -> Option<Act> {
         match self {
             Line::Act(act, _) => Some(*act),
             Line::Group(_) => None,
@@ -46,7 +46,7 @@ impl Line {
 
 /// Что услышала запись.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Heard {
+pub enum Heard {
     Nothing,
     /// Клавиша без сочетания: мультимедиа, неопознанная.
     Unknown,
@@ -55,7 +55,7 @@ pub(crate) enum Heard {
 
 /// Итог записанного сочетания.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Verdict {
+pub enum Verdict {
     /// Ждёт нажатия.
     Waiting,
     Unknown,
@@ -74,7 +74,7 @@ pub(crate) enum Verdict {
 impl Verdict {
     /// Итог, по которому основная кнопка что-то делает: назначает, заменяет или записывает
     /// заново.
-    pub(crate) fn decided(&self) -> bool {
+    pub fn decided(&self) -> bool {
         matches!(
             self,
             Verdict::Free(_) | Verdict::Overlap(_) | Verdict::Collision(_) | Verdict::Forbidden(_)
@@ -85,27 +85,43 @@ impl Verdict {
 /// Запись сочетания: место (номер плашки действия, длина списка - новое), что услышано,
 /// сброс ли это действия (умолчание столкнулось с отданным другому).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Record {
-    pub(crate) slot: usize,
-    pub(crate) heard: Heard,
-    pub(crate) reset: bool,
+pub struct Record {
+    pub slot: usize,
+    pub heard: Heard,
+    pub reset: bool,
 }
 
 /// Всплывающая поверхность записи у плашки строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) struct Popup {
-    pub(crate) act: Act,
+pub struct Popup {
+    pub act: Act,
     /// Плашка списка, у которой поверхность; `None` - у "+" строки.
-    pub(crate) chip: Option<usize>,
+    pub chip: Option<usize>,
     /// Выбранная клавишами плашка; длина списка - "+".
-    pub(crate) focus: usize,
-    pub(crate) record: Option<Record>,
+    pub focus: usize,
+    pub record: Option<Record>,
 }
 
-/// Состояние вкладки "Клавиши".
+/// Поле поиска вкладки: пустое и что в нём набрано.
+pub trait Typed {
+    fn empty() -> Self;
+    fn input(&self) -> pepe_ui::paint::Input<'_>;
+}
+
+impl Typed for input_field::Field {
+    fn empty() -> Self {
+        input_field::Field::new(String::new())
+    }
+
+    fn input(&self) -> pepe_ui::paint::Input<'_> {
+        input_field::Field::input(self)
+    }
+}
+
+/// Состояние вкладки "Клавиши"; `F` - поле поиска.
 #[derive(Debug)]
-pub(crate) struct KeysTab {
-    field: Field,
+pub struct KeysTab<F = input_field::Field> {
+    field: F,
     picked: Option<Act>,
     segment: usize,
     /// Поиск по нажатию: нажатое сочетание, `Some(None)` - ждёт нажатия.
@@ -113,10 +129,10 @@ pub(crate) struct KeysTab {
     popup: Option<Popup>,
 }
 
-impl Default for KeysTab {
+impl<F: Typed> Default for KeysTab<F> {
     fn default() -> Self {
         Self {
-            field: Field::new(String::new()),
+            field: F::empty(),
             picked: None,
             segment: ALL,
             by_press: None,
@@ -133,7 +149,7 @@ fn row(act: Act) -> Option<&'static keymap::Binding> {
 }
 
 /// Строка файла настроек для сочетаний `strokes` действия `act`: равные умолчанию удаляют её.
-pub(crate) fn value(act: Act, strokes: &[Stroke]) -> (String, Option<String>) {
+pub fn value(act: Act, strokes: &[Stroke]) -> (String, Option<String>) {
     let default = row(act).is_some_and(|row| row.strokes == strokes);
 
     (
@@ -156,7 +172,7 @@ fn above(near: Context, far: Context, stroke: Stroke) -> bool {
 }
 
 /// Итог сочетания `stroke`, записанного действию `act` на место `slot`.
-pub(crate) fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verdict {
+pub fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verdict {
     let Some(row) = row(act) else {
         return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
     };
@@ -222,14 +238,14 @@ pub(crate) fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) 
 
 /// Что нужно плашкам строк, один раз на список: таблица раскладки и перекрытия сверх
 /// задуманных умолчаниями.
-pub(crate) struct Marks<'a> {
+pub struct Marks<'a> {
     keymap: &'a Bindings,
     table: Vec<keymap::Bound>,
     overlaps: Vec<(Context, Stroke, Act, Act)>,
 }
 
 impl<'a> Marks<'a> {
-    pub(crate) fn new(keymap: &'a Bindings) -> Self {
+    pub fn new(keymap: &'a Bindings) -> Self {
         let designed = Bindings::default().overlaps();
         let overlaps = (keymap.overlaps().into_iter())
             .filter(|overlap| !designed.contains(overlap))
@@ -244,7 +260,7 @@ impl<'a> Marks<'a> {
 
     /// Плашки действия: сочетания и подсказка у перекрытого или занятого. У неизменённого
     /// действия - все умолчания, отданные другому - с подсказкой "занято".
-    pub(crate) fn chips(&self, act: Act) -> Vec<(Stroke, Option<String>)> {
+    pub fn chips(&self, act: Act) -> Vec<(Stroke, Option<String>)> {
         let now = keymap::strokes_in(&self.table, act);
         let shown = match (self.keymap.changed(act), row(act)) {
             (false, Some(row)) => row.strokes.to_vec(),
@@ -275,40 +291,40 @@ impl<'a> Marks<'a> {
     }
 }
 
-impl KeysTab {
-    pub(crate) fn field(&self) -> &Field {
+impl<F: Typed> KeysTab<F> {
+    pub fn field(&self) -> &F {
         &self.field
     }
 
-    pub(in crate::chrome) fn field_mut(&mut self) -> &mut Field {
+    pub fn field_mut(&mut self) -> &mut F {
         &mut self.field
     }
 
-    pub(crate) fn segment(&self) -> usize {
+    pub fn segment(&self) -> usize {
         self.segment
     }
 
-    pub(crate) fn popup(&self) -> Option<&Popup> {
+    pub fn popup(&self) -> Option<&Popup> {
         self.popup.as_ref()
     }
 
-    pub(crate) fn by_press(&self) -> Option<Option<Stroke>> {
+    pub fn by_press(&self) -> Option<Option<Stroke>> {
         self.by_press
     }
 
     /// Идёт запись сочетания.
-    pub(crate) fn recording(&self) -> bool {
+    pub fn recording(&self) -> bool {
         self.popup.is_some_and(|popup| popup.record.is_some())
     }
 
     /// Вкладка забирает все нажатия: идёт запись или поиск по нажатию.
-    pub(crate) fn capturing(&self) -> bool {
+    pub fn capturing(&self) -> bool {
         self.recording() || self.by_press.is_some()
     }
 
     /// Строки списка: действия по поиску, сегменту и поиску по нажатию, группы с ними.
-    pub(crate) fn lines(&self, facts: Facts) -> Vec<Line> {
-        let typed = self.field.text.trim();
+    pub fn lines(&self, facts: Facts) -> Vec<Line> {
+        let typed = self.field.input().text.trim();
         let query = fuzzy::Query::new(typed);
         let by_label = typed.contains('+');
         let typed = typed.to_lowercase();
@@ -353,7 +369,7 @@ impl KeysTab {
     }
 
     /// Выбранная строка в `lines`: выбранное действие, а без него - первое.
-    pub(crate) fn picked(&self, lines: &[Line]) -> Option<usize> {
+    pub fn picked(&self, lines: &[Line]) -> Option<usize> {
         let at = |act: Act| lines.iter().position(|line| line.act() == Some(act));
 
         self.picked
@@ -362,24 +378,24 @@ impl KeysTab {
     }
 
     /// Выбирает строку `line` списка `lines`.
-    pub(crate) fn pick(&mut self, lines: &[Line], line: usize) {
+    pub fn pick(&mut self, lines: &[Line], line: usize) {
         if let Some(act) = lines.get(line).and_then(Line::act) {
             self.picked = Some(act);
         }
     }
 
     /// Поиск изменился: выбрано первое найденное.
-    pub(crate) fn searched(&mut self) {
+    pub fn searched(&mut self) {
         self.picked = None;
     }
 
-    pub(crate) fn set_segment(&mut self, segment: usize) {
+    pub fn set_segment(&mut self, segment: usize) {
         self.segment = segment;
         self.picked = None;
     }
 
     /// Переключатель поиска по нажатию: включает (ждёт нажатия) или выключает.
-    pub(crate) fn toggle_press(&mut self) {
+    pub fn toggle_press(&mut self) {
         self.by_press = match self.by_press {
             Some(_) => None,
             None => Some(None),
@@ -389,7 +405,7 @@ impl KeysTab {
     }
 
     /// Поиск по нажатию услышал сочетание (`None` - клавишу без сочетания: не ищется).
-    pub(crate) fn press_heard(&mut self, stroke: Option<Stroke>) {
+    pub fn press_heard(&mut self, stroke: Option<Stroke>) {
         if let (Some(stroke), Some(_)) = (stroke, self.by_press) {
             self.by_press = Some(Some(stroke));
             self.picked = None;
@@ -398,7 +414,7 @@ impl KeysTab {
 
     /// Открывает поверхность действия `act` у плашки `chip` (`None` - у "+"): с записью на месте
     /// `record` или без неё. Повторное открытие у того же места закрывает поверхность.
-    pub(crate) fn open(&mut self, act: Act, chip: Option<usize>, record: Option<usize>) {
+    pub fn open(&mut self, act: Act, chip: Option<usize>, record: Option<usize>) {
         let again = self.popup.take();
         if again.is_some_and(|popup| (popup.act, popup.chip) == (act, chip)) {
             return;
@@ -418,7 +434,7 @@ impl KeysTab {
 
     /// Сброс действия упёрся в сочетание `stroke`, отданное другому: поверхность с итогом
     /// столкновения у "+" строки.
-    pub(crate) fn reset_collides(&mut self, act: Act, slot: usize, stroke: Stroke) {
+    pub fn reset_collides(&mut self, act: Act, slot: usize, stroke: Stroke) {
         self.picked = Some(act);
         self.popup = Some(Popup {
             act,
@@ -432,12 +448,12 @@ impl KeysTab {
         });
     }
 
-    pub(crate) fn close_popup(&mut self) {
+    pub fn close_popup(&mut self) {
         self.popup = None;
     }
 
     /// Запись на месте выбранной плашки (на "+" - новое сочетание).
-    pub(crate) fn record_focused(&mut self) {
+    pub fn record_focused(&mut self) {
         if let Some(popup) = &mut self.popup {
             popup.record = Some(Record {
                 slot: popup.focus,
@@ -448,7 +464,7 @@ impl KeysTab {
     }
 
     /// Запись на месте `slot` в открытой поверхности.
-    pub(crate) fn record_at(&mut self, slot: usize) {
+    pub fn record_at(&mut self, slot: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = slot;
         }
@@ -456,28 +472,28 @@ impl KeysTab {
     }
 
     /// Запись отменена: плашки без изменений, поверхность остаётся.
-    pub(crate) fn stop_recording(&mut self) {
+    pub fn stop_recording(&mut self) {
         if let Some(popup) = &mut self.popup {
             popup.record = None;
         }
     }
 
     /// Запись услышала нажатие.
-    pub(crate) fn hear(&mut self, heard: Heard) {
+    pub fn hear(&mut self, heard: Heard) {
         if let Some(record) = self.popup.as_mut().and_then(|popup| popup.record.as_mut()) {
             (record.heard, record.reset) = (heard, false);
         }
     }
 
     /// Выбор клавишами плашки в поверхности на шаг `step`; `count` - плашек у действия.
-    pub(crate) fn focus_step(&mut self, step: isize, count: usize) {
+    pub fn focus_step(&mut self, step: isize, count: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = popup.focus.saturating_add_signed(step).min(count);
         }
     }
 
     /// Итог идущей записи.
-    pub(crate) fn verdict(&self, keymap: &Bindings) -> Option<Verdict> {
+    pub fn verdict(&self, keymap: &Bindings) -> Option<Verdict> {
         let popup = self.popup?;
         let record = popup.record?;
 
@@ -490,7 +506,7 @@ impl KeysTab {
 
     /// Основная кнопка поверхности: назначить (заменить) записанное. Возвращает значения для
     /// файла настроек и сообщение о снятом с другого действия; запрет начинает запись заново.
-    pub(crate) fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
+    pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;
         let record = popup.record?;
         let Heard::Stroke(stroke) = record.heard else {
@@ -536,13 +552,13 @@ impl KeysTab {
     }
 
     /// Вкладку покидают: поверхность и поиск по нажатию закрываются, поиск очищается.
-    pub(crate) fn leave(&mut self) {
+    pub fn leave(&mut self) {
         *self = KeysTab::default();
     }
 }
 
 /// Значения файла настроек без сочетания номер `at` у действия `act`.
-pub(crate) fn without(keymap: &Bindings, act: Act, at: usize) -> Values {
+pub fn without(keymap: &Bindings, act: Act, at: usize) -> Values {
     let mut strokes = keymap.strokes(act);
     if at < strokes.len() {
         strokes.remove(at);
@@ -553,7 +569,7 @@ pub(crate) fn without(keymap: &Bindings, act: Act, at: usize) -> Values {
 
 /// Сброс действия `act`: строка файла удаляется; если его умолчание отдано другому изменённому
 /// действию - `Err` с этим сочетанием.
-pub(crate) fn reset(keymap: &Bindings, act: Act) -> Result<Values, Stroke> {
+pub fn reset(keymap: &Bindings, act: Act) -> Result<Values, Stroke> {
     let Some(row) = row(act) else {
         return Ok(Vec::new());
     };
@@ -573,7 +589,7 @@ pub(crate) fn reset(keymap: &Bindings, act: Act) -> Result<Values, Stroke> {
 }
 
 /// Сброс всех: строки изменённых действий и действий с ошибками удаляются.
-pub(crate) fn reset_all(facts: Facts) -> Values {
+pub fn reset_all(facts: Facts) -> Values {
     let wrong = |act: &Act| facts.problems.iter().any(|(bad, _)| bad == act);
 
     (Act::ALL.iter())
@@ -583,7 +599,7 @@ pub(crate) fn reset_all(facts: Facts) -> Values {
 }
 
 /// Сколько действий изменено.
-pub(crate) fn changed(keymap: &Bindings) -> usize {
+pub fn changed(keymap: &Bindings) -> usize {
     (Act::ALL.iter())
         .filter(|act| keymap.changed(**act))
         .count()
@@ -592,7 +608,7 @@ pub(crate) fn changed(keymap: &Bindings) -> usize {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_lib::config::settings::parse;
+    use crate::config::settings::parse;
     use pepe_ui::keys::KeyName::*;
 
     fn ctrl(letter: u8) -> Stroke {
@@ -608,7 +624,7 @@ mod tests {
     #[test]
     fn list_follows_the_search_the_press_and_the_segment() {
         let keymap = Bindings::default();
-        let mut tab = KeysTab::default();
+        let mut tab: KeysTab = KeysTab::default();
         let all = acts(&tab, &keymap, &[]);
         assert!(all.contains(&Act::EditDuplicate) && !all.contains(&Act::ListUp));
         assert!(all.iter().all(|act| act.group() != Group::Fixed));
@@ -692,7 +708,7 @@ mod tests {
     #[test]
     fn confirm_writes_the_lines_and_replace_takes_the_stroke_away() {
         let keymap = Bindings::default();
-        let mut tab = KeysTab::default();
+        let mut tab: KeysTab = KeysTab::default();
         tab.open(Act::CodeSignature, None, Some(1));
         assert!(tab.recording() && tab.capturing());
         assert_eq!(tab.confirm(&keymap), None);

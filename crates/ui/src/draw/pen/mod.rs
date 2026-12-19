@@ -9,6 +9,7 @@ mod field;
 mod files;
 mod find;
 mod finder;
+mod form;
 mod key_chip;
 mod list;
 mod markdown;
@@ -30,6 +31,7 @@ pub use files::{
 };
 pub use find::{FindPlace, FindSpot};
 pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
+pub use form::{FormPlace, FormSpot};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
 pub use markdown::{AsideSpot, Document, Pointed};

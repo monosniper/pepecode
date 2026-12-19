@@ -8,7 +8,7 @@ use crate::paint::{
 };
 
 /// Края контрола строки `row` в колонке с правым краем `right` (поля строки уже вычтены).
-pub(super) fn control_edges(
+pub(crate) fn control_edges(
     painter: &mut Painter,
     control: &Control,
     right: f32,
@@ -36,7 +36,7 @@ pub(super) fn control_edges(
 }
 
 /// Края сегментов от левого края `left`.
-pub(super) fn segment_edges(
+pub(crate) fn segment_edges(
     painter: &mut Painter,
     items: &[String],
     left: f32,
@@ -54,7 +54,7 @@ pub(super) fn segment_edges(
 }
 
 /// Поле значения между краями `from` и `to` с верхом `top`.
-pub(super) fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> FieldSpot {
+pub(crate) fn value_spot((from, to, top): (f32, f32, i32), scale: f32, under: u32) -> FieldSpot {
     let pad = CONTROL_PAD * scale;
 
     FieldSpot {

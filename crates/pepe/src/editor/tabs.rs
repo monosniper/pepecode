@@ -1,10 +1,6 @@
-//! Вкладки: место новой вкладки среди вкладок прошлого сеанса, файл настроек по образцу.
+//! Вкладки: место новой вкладки среди вкладок прошлого сеанса.
 
-use std::{
-    fs::{self, OpenOptions},
-    io::{self, Write},
-    path::{Path, PathBuf},
-};
+use std::path::{Path, PathBuf};
 
 /// Место новой вкладки `path`: вкладка сеанса `order` встаёт перед первой открытой вкладкой
 /// сеанса, стоящей в нём дальше неё; остальные - в конец.
@@ -24,18 +20,6 @@ pub(crate) fn slot<'a>(
     }
 
     count
-}
-
-/// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
-pub(crate) fn create(path: &Path, text: &str) -> io::Result<()> {
-    if let Some(directory) = path.parent() {
-        fs::create_dir_all(directory)?;
-    }
-    match OpenOptions::new().write(true).create_new(true).open(path) {
-        Ok(mut file) => file.write_all(text.as_bytes()),
-        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
-        Err(error) => Err(error),
-    }
 }
 
 #[cfg(test)]

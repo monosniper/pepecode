@@ -1,6 +1,6 @@
 //! Обвязка окна: строка статуса, заголовок, модальное окошко, настройки, стартовый экран.
 
-pub(super) mod form;
+pub(crate) mod form;
 pub(crate) mod modal;
 pub(super) mod status;
 pub(super) mod title;

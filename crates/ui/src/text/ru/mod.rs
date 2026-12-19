@@ -351,6 +351,7 @@ done
         Text::AskCheckout => "Переключить ветку",
         Text::AskReview => "Ссылка на merge request или pull request (Ctrl+V)",
         Text::AskGitlab => "Узел GitLab, например git.example.ru",
+        Text::GitlabGroup => "GitLab",
         Text::NotReviewLink => "не похоже на ссылку merge request или pull request",
         Text::ReadingFileList => "читаю список файлов…",
         Text::FileNameHint => "имя файла или его части: SesLoTe",

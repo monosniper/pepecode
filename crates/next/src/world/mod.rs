@@ -107,6 +107,8 @@ pub trait World: Bin + Send + Sync {
     /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
     /// чтения; файла нет - `NotFound`.
     fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)>;
+    /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
+    fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
     /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
@@ -200,6 +202,8 @@ pub trait World: Bin + Send + Sync {
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
     /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
+    /// Отчёт о подключениях: git, GitHub, GitLab узла `gitlab`, ключи SSH; `root` - проект.
+    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
     fn stop(&self, id: SubId);

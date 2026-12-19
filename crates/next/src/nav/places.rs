@@ -250,6 +250,7 @@ impl Nav {
             show: true,
             peek: false,
             cause: Cause::Jump,
+            template: None,
         };
         let at = Some(Aim {
             at,

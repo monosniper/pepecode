@@ -29,6 +29,7 @@ mod scenarios;
 pub mod search;
 pub mod servers;
 pub mod session;
+pub mod setup;
 pub mod status;
 pub mod texts;
 pub mod vcs;

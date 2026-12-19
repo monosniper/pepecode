@@ -27,6 +27,7 @@ use crate::{
     preview::msg::PreviewMsg,
     search::msg::SearchMsg,
     session::msg::SessionMsg,
+    setup::msg::SetupMsg,
     texts::{msg::TextsMsg, view::Text},
     vcs::msg::VcsMsg,
 };
@@ -53,6 +54,7 @@ macro_rules! components {
             Nav: nav = crate::nav::Nav;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
+            Setup: setup = crate::setup::Setup;
             Status: status = crate::status::Status;
             Guard: guard = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
@@ -112,6 +114,7 @@ macro_rules! families {
             Wraps: wraps = crate::config::view::Wraps;
             ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
             InlayHints: inlay_hints = crate::config::view::InlayHints;
+            Tuning: tuning = crate::config::view::Tuning;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;
             Favicon: favicon = crate::layout::view::Favicon;
@@ -166,6 +169,7 @@ macro_rules! families {
             Aside: aside = crate::preview::view::Aside;
             Previewed: previewed = crate::preview::view::Previewed;
             Chosen: chosen = crate::preview::view::Chosen;
+            Screen: screen = crate::setup::view::Screen;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -192,6 +196,10 @@ pub enum AreaId {
     Ghost,
     Text(PathBuf),
     Prompt,
+    /// Экран настроек.
+    Setup,
+    /// Поле экрана настроек: поиск вкладки "Клавиши", узел GitLab.
+    SetupField,
     /// Затемнение под окошком поиска по проекту.
     Veil,
     Modal,
@@ -258,7 +266,7 @@ pub enum Sign {
 
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
-pub(crate) const UNLIT: &[(u8, &[Sign])] = &[(21, &[Sign::Connecting]), (22, &[Sign::Chatting])];
+pub(crate) const UNLIT: &[(u8, &[Sign])] = &[(22, &[Sign::Chatting])];
 
 /// Тексты с несохранёнными правками.
 pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> {
@@ -271,7 +279,7 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 }
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
-pub(crate) const LATER: &[(u8, &[K])] = &[(21, &[K::SettingsOpen, K::SettingsConnections])];
+pub(crate) const LATER: &[(u8, &[K])] = &[];
 
 /// Места, чьё нажатие ждёт своей задачи: её номер. Ждущих сейчас нет.
 pub(crate) fn later_place(_: Source) -> Option<u8> {
@@ -368,6 +376,11 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::CodeNextChange => VcsMsg::Jump(1).into(),
         K::CodePrevChange => VcsMsg::Jump(-1).into(),
         K::ViewPreview => PreviewMsg::Toggle.into(),
+        K::SettingsOpen | K::SettingsConnections => {
+            let connections = key == K::SettingsConnections;
+
+            SetupMsg::Toggle { connections }.into()
+        }
         _ => return None,
     })
 }

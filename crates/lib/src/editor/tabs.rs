@@ -1,6 +1,10 @@
 //! Вкладки редактора: ряды и их прокрутка, пункты меню вкладки, виды копируемого пути.
 
-use std::path::Path;
+use std::{
+    fs::{self, OpenOptions},
+    io::{self, Write},
+    path::Path,
+};
 
 use pepe_ui::{
     keys::Act,
@@ -137,6 +141,18 @@ impl TabAction {
             Self::All => Some(CloseAction::All),
             Self::Carry | Self::Path(_) => None,
         }
+    }
+}
+
+/// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
+pub fn create(path: &Path, text: &str) -> io::Result<()> {
+    if let Some(directory) = path.parent() {
+        fs::create_dir_all(directory)?;
+    }
+    match OpenOptions::new().write(true).create_new(true).open(path) {
+        Ok(mut file) => file.write_all(text.as_bytes()),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
     }
 }
 

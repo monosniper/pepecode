@@ -1,11 +1,8 @@
 //! Строки разделов настроек с нынешними значениями: темы и стили карточками, языки и их
 //! серверы, подключения.
 
-use crate::text::{Text, t};
-use crate::{
-    paint::{self},
-    theme::{self, Theme},
-};
+use crate::theme::Theme;
+use pepe_ui::paint::style_cards;
 
 /// Путь к файлу кода проверки в её команде: первое слово с расширением скрипта.
 pub(crate) fn script(command: &str) -> Option<String> {
@@ -15,63 +12,6 @@ pub(crate) fn script(command: &str) -> Option<String> {
         .split_whitespace()
         .find(|word| scripts.iter().any(|extension| word.ends_with(extension)))
         .map(str::to_owned)
-}
-
-/// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
-pub(crate) fn style_cards(base: Theme) -> Vec<paint::Card> {
-    let cards = theme::STYLES.iter().map(|(name, style)| {
-        let styled = base.styled(style);
-        let color = |scope| {
-            crate::lang::syntax::Class::of(scope)
-                .map_or(styled.text, |class| styled.syntax[class.index()])
-        };
-        let (keyword, function, punct, variable, comment, string) = (
-            color("keyword"),
-            color("function"),
-            color("punctuation"),
-            color("variable"),
-            color("comment"),
-            color("string"),
-        );
-        let sample = vec![
-            vec![
-                ("public ", keyword),
-                ("function ", keyword),
-                ("logout", function),
-                ("(", punct),
-                ("$s", variable),
-                (")", punct),
-            ],
-            vec![("{", punct)],
-            vec![(t(Text::SampleComment), comment)],
-            vec![
-                ("    $ttl", variable),
-                (" = ", punct),
-                ("config", function),
-                ("(", punct),
-                ("'session'", string),
-                (");", punct),
-            ],
-            vec![("}", punct)],
-        ];
-        let note = match *name {
-            "theme" => "PepeCode",
-            "idea" => "IDEA",
-            _ => "Helix",
-        };
-
-        paint::Card {
-            name: theme::label(style).to_owned(),
-            note: note.to_owned(),
-            background: base.background,
-            chrome: base.chrome,
-            text: base.text,
-            sample,
-            code: true,
-        }
-    });
-
-    cards.collect()
 }
 
 impl crate::chrome::setup::Setup {

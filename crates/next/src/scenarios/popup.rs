@@ -575,6 +575,7 @@ fn message_outlives_what_goes_to_a_menu_or_a_window() {
 
 /// Серая строка: закрывает меню, действие не делается, причина сказана.
 #[test]
+#[ignore = "вопрос: ждущих действий в LATER не осталось (П18, П21, П23 сделаны) - серой строке нечего показать; механизм убрать или держать до П24"]
 fn grey_row_does_nothing_but_says_why() {
     both(ONE, |h| {
         h.open("a.rs", false);

@@ -386,6 +386,13 @@ impl World for Fake {
         self.state().chosen.clone()
     }
 
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        if self.state().no_writes {
+            return Err(io::Error::other("нет прав"));
+        }
+        pepe_lib::editor::tabs::create(path, text)
+    }
+
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
@@ -753,6 +760,12 @@ impl World for Fake {
         })
     }
 
+    fn connections(&self, _: Option<&Path>, gitlab: &str) -> String {
+        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+
+        format!("git: есть\nGitLab {gitlab}: нет ключа")
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -970,11 +983,25 @@ impl Harness {
         h
     }
 
-    /// Окно открыто, настройки пришли.
+    /// Окно открыто, настройки и их файл пришли.
     pub fn begin(&mut self) {
         self.exec.start();
         self.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        let file = self.settings_file();
+        self.exec.send(ConfigMsg::File {
+            shown: file.display().to_string(),
+            file: Some(file),
+            home: None,
+        });
         self.settle();
+    }
+
+    /// Файл настроек сценария: рядом с проектом, не в нём.
+    pub fn settings_file(&self) -> PathBuf {
+        self.world
+            .dir
+            .with_extension("config")
+            .join("settings.conf")
     }
 
     /// Окно ещё не открыто.
@@ -1398,6 +1425,14 @@ impl Harness {
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
+            // Поле узла GitLab у main - тоже строка.
+            let screen = self.see::<crate::setup::view::Screen>(&());
+            let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
+                let label = t(Label::AskGitlab);
+
+                format!("{label} {text:?} [false, false, false] замена в фокусе false")
+            });
+            let naming = naming.or(gitlab);
 
             return [
                 ("строка", naming.unwrap_or_default()),

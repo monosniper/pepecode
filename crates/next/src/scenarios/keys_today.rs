@@ -26,6 +26,7 @@ use crate::{
     panes::view::Shown,
     popup::{msg::Picked, view::Listed},
     session::msg::SessionMsg,
+    setup::view::Screen,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
@@ -42,15 +43,15 @@ const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     (
         "",
-        &[K::CodeSizeReset],
-        "работа",
-        21,
-        "файл настроек не пишется",
-    ),
-    (
-        "",
         &[K::FileSave],
         "работа",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "настройки",
+        &[K::FileSave],
+        "запись файлов",
         13,
         "неправленый текст не пишется",
     ),
@@ -64,16 +65,9 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     (
         "меню проектов",
         &[K::ListAccept, K::ListOpenAside],
-        "текущая ветка",
-        18,
-        "git нет",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
         "состояния файлов",
         18,
-        "git нет",
+        "навсегда: main спрашивает git о состояниях и у каталога без репозитория, next - только у репозитория (decisions.md, p18)",
     ),
     (
         "дерево",
@@ -96,7 +90,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
         "редактор",
         &[K::FileSave],
@@ -212,6 +205,10 @@ const WELCOME_KEYS: &[K] = &[
     K::RecentForget,
 ];
 
+/// Экран настроек у эталона - без окна: страница в строку, проверка окружения не кончается
+/// (раздел без строк). Ход страниц и раздел - в сценариях `scenarios/setup.rs` и записях.
+const WINDOWLESS: &[K] = &[K::ListPageUp, K::ListPageDown, K::FocusPrev];
+
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
 const PROJECT: &[K] = &[
     K::FindProject,
@@ -227,7 +224,12 @@ const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
 
 /// Состояния, в которых у эталона не кончилось чтение проекта: под его знаком прочих не видно;
 /// так же и у дерева, когда из него зовут поиск.
-const READING: &[&str] = &["поиск по проекту", "выбор файла"];
+const READING: &[&str] = &[
+    "поиск по проекту",
+    "выбор файла",
+    "дерево",
+    "список найденного",
+];
 
 /// Состояния, у которых эталон снят сценой main: проект - один `a.php`.
 const SCENES: &[&str] = &["дополнение", "перегрузки"];
@@ -249,7 +251,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 16] = [
+const STATES: [State; 17] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -310,6 +312,14 @@ const STATES: [State; 16] = [
         &[&[Context::Question], &[Context::Editor, Context::Global]],
     ),
     ("меню текста", text_menu, &[&[Context::Menu]]),
+    (
+        "настройки",
+        |h| {
+            editor(h);
+            h.key("Ctrl+Comma");
+        },
+        &[&[Context::Settings], &[Context::Global]],
+    ),
     (
         "меню проектов",
         |h| {
@@ -487,6 +497,10 @@ fn observed(h: &Harness, was: &str) -> Fields {
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
         ("работа".into(), h.sign()),
+        (
+            "настройки".into(),
+            format!("{:?}", h.see::<Screen>(&()).map(|it| it.at)),
+        ),
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
@@ -532,12 +546,15 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
             (Lane::Highlight, _) if !highlight => continue,
             (Lane::Highlight, _) => Some("подсветка"),
+            (Lane::Writes, Some("settings")) => Some("запись настроек"),
             (Lane::Writes, _) => Some("запись файлов"),
             (Lane::Reads, Some("dir")) => Some("чтение каталога"),
             (
                 Lane::Tools,
                 Some(name @ ("фоновая работа" | "поиск спасённого" | "чтение сеанса")),
             ) => Some(name),
+            (Lane::Tools, Some("connections")) => Some("подключения"),
+            (Lane::Tools, Some("survey")) => Some("проверка окружения"),
             (Lane::Clipboard, _) => Some("чтение буфера"),
             (Lane::Files, Some("unpack")) => Some("распаковка"),
             (Lane::Search, Some("find")) => Some("поиск в файле"),
@@ -632,6 +649,13 @@ fn check(name: &str) {
                 assert_eq!(was, Fields::new());
                 continue;
             }
+            if name == "настройки" && act.is_some_and(|act| WINDOWLESS.contains(&act)) {
+                for field in ["настройки", "работа", "проверка окружения"]
+                {
+                    now.remove(field);
+                    was.remove(field);
+                }
+            }
             if act.is_some_and(|act| PROJECT.contains(&act)) && !project {
                 assert_eq!(was, Fields::new());
                 continue;
@@ -658,7 +682,8 @@ fn check(name: &str) {
             // Выбор папки зажигает свой знак - под знаком чтения проекта эталона его не видно.
             let under = |act: K| PROJECT.contains(&act) || act == K::ProjectOpen;
             let reading = READING.contains(&name) || switch || project && act.is_some_and(under);
-            let hidden = |field: &str| field == "работа" && reading;
+            // У сцены main знак работы занят своим: другие в эталоне не видны.
+            let hidden = |field: &str| field == "работа" && (reading || scene);
             let now = now.into_iter();
             let now: Fields = now
                 .filter(|(field, _)| !waits(field) && !hidden(field))
@@ -705,6 +730,7 @@ states! {
     window_today = "окошко";
     question_today = "вопрос о файле";
     text_menu_today = "меню текста";
+    settings_today = "настройки";
     projects_menu_today = "меню проектов";
     tree_today = "дерево";
     welcome_today = "старт";

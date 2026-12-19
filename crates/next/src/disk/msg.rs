@@ -82,6 +82,8 @@ pub enum DiskMsg {
     /// файла или отказ словами.
     Settings(Settings, Asker<super::Disk>),
     Withdrawn(AskId),
+    /// Сверить открытый файл с диском: его записали мимо текста (файл настроек).
+    Recheck(PathBuf),
 }
 
 /// Значения файла настроек `file`.
