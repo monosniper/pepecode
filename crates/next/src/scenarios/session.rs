@@ -1007,3 +1007,42 @@ fn project_left_and_reopened_at_once_reads_its_kept_session() {
         assert!(h.tabs().contains("a.rs"), "{}", h.tabs());
     }
 }
+
+/// Паника `Session` в любом месте записи по сроку: записанным не считается то, что не ушло в
+/// полосу записи, - сеанс с открытой вкладкой записан на выходе.
+#[test]
+#[ignore = "ошибка: keep запоминает written до cx.query; паника между ними - запись не ушла, а следующие сроки и выход считают её сделанной и сеанс не пишут; так же в main"]
+fn panic_while_the_session_is_kept_does_not_count_it_written() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    for reversed in [false, true] {
+        for step in 0..12 {
+            let mut h = Harness::new(FILES, reversed);
+            let root = h.see::<Project>(&()).unwrap().clone();
+            h.open("a.rs", false);
+            h.settle();
+            h.key("F9");
+            fuse::arm(Some(Bomb {
+                part: Part::Session,
+                at: At::Deadline,
+                call: 0,
+                step,
+                times: 1,
+            }));
+            due(&mut h);
+            let blown = fuse::armed().is_none();
+            fuse::arm(None);
+            h.close_button();
+            h.settle();
+            assert!(h.exec.closed());
+            let a = h.path("a.rs").display().to_string();
+            let kept = session_of(&h, &root).unwrap_or_default();
+            assert!(
+                kept.contains(&format!("tab {a}\n")),
+                "шаг {step}, паника {blown}: {kept:?}"
+            );
+        }
+    }
+}
