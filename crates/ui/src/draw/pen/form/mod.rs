@@ -92,7 +92,7 @@ impl FormPlace {
         let body = frame.body as usize;
         if let Body::Keys(view) = form.body
             && let Some(spot) =
-                keys::popup_under(pen, (frame, width, height), view, form.scroll, at)
+                keys::popup::popup_under(pen, (frame, width, height), view, form.scroll, at)
         {
             return spot.map(|spot| FormSpot::Spot(Spot::Keys(spot)));
         }

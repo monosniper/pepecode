@@ -1,17 +1,15 @@
 //! Вид вкладки не текста: полоса над ним, надпись посреди, картинка с панелью масштаба или
-//! кнопкой проигрывания, архив с карточкой и таблицей; места их кнопок.
+//! кнопкой проигрывания; места их кнопок. Архив и PDF - в подмодулях.
 
 use std::sync::Arc;
 
-use super::{Fill, Ghost, Pen, Solid, visible_rows};
+use super::{Ghost, Pen};
 use crate::{
     draw::{Area, Chip, Elevation, Face, Icon, Item, Size},
     paint::{
-        ArchiveSheet, ImageView, Notice, PdfPages, PdfStrip, Rect, ViewBar, Zoom, ZoomButton,
+        ImageView, Notice, Rect, ViewBar, Zoom, ZoomButton,
         kit::BADGE,
-        row_height,
         viewers::{
-            archive::{self, BETWEEN, CARD_PAD, CELL_PAD, ICON_GAP, MARGIN, RADIUS, card_height},
             image::{
                 DOCK, DOCK_BOTTOM, DOCK_BUTTON, DOCK_GAP, DOCK_PAD, FIT, MUTED, PERCENT, PLAY,
                 RULE, ZOOM_BUTTONS,
@@ -21,8 +19,11 @@ use crate::{
             },
         },
     },
-    text::{Phrase, Text, t},
+    text::{Text, t},
 };
+
+mod archive;
+mod pdf;
 
 /// Место вида под нажатием.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -404,256 +405,12 @@ pub fn zoom_off(button: ZoomButton, zoom: f32) -> bool {
     }
 }
 
-/// Архив.
-impl Pen<'_> {
-    /// Кнопка распаковки с подписью `label` в месте шириной `width`: справа в карточке.
-    pub fn unpack_place(&self, width: usize, label: &str) -> Rect {
-        let scale = self.look.scale;
-        let wide = self.solid_width(archive::BUTTON, (None, label, None));
-        let right = width as f32 - self.ui(MARGIN + CARD_PAD);
-        let tall = scale.size(archive::BUTTON);
-        let card = card_height(scale.ui);
-
-        Rect {
-            left: right - wide,
-            top: (scale.size(MARGIN) + (card - tall) / 2) as i32,
-            width: wide,
-            height: tall,
-        }
-    }
-
-    /// Архив `sheet` во всё место `(width, height)`; кнопка распаковки под указателем - `lit`.
-    pub fn archive(&mut self, (width, height): (usize, usize), sheet: ArchiveSheet, lit: bool) {
-        let (scale, theme) = (self.look.scale, &self.look.theme);
-        let (background, strong, hair) = (theme.background, theme.strong, theme.hair);
-        let (dim, text, muted) = (theme.dim, theme.text, theme.muted);
-        self.out.fill((0.0, width as f32), 0, height, background);
-        let margin = self.ui(MARGIN);
-        let (left, right) = (margin, width as f32 - margin);
-        let ring = scale.size(1.0);
-        let radius = self.ui(RADIUS);
-        let card = card_height(scale.ui);
-        let top = scale.size(MARGIN) as i32;
-        let framed = |pen: &mut Pen, top: i32, tall: usize, color| {
-            let ring = (radius, ring as f32);
-            pen.ringed((left, right), (top, tall), ring, (color, background));
-        };
-        framed(self, top, card, strong);
-        let badge = scale.size(BADGE);
-        let x = left + self.ui(16.0);
-        let badge_top = top + scale.size(CARD_PAD) as i32;
-        self.icon_badge((x, badge_top), (Icon::Archive, dim));
-        let x = x + badge as f32 + self.ui(12.0);
-        let lines = scale.line(Face::Strong) + scale.size(2.0) + scale.line(Face::Small);
-        let y = badge_top + (badge as i32 - lines as i32) / 2;
-        self.write(Face::Strong, sheet.name, (x, y), text);
-        let y = y + (scale.line(Face::Strong) + scale.size(2.0)) as i32;
-        self.write(Face::Small, sheet.summary, (x, y), muted);
-        let solid = Solid {
-            rect: self.unpack_place(width, sheet.button),
-            kind: Fill::Primary,
-            surface: background,
-            lit: lit && !sheet.busy,
-            disabled: sheet.busy,
-            focus: false,
-            sign: None,
-            label: sheet.button,
-            key: None,
-        };
-        self.solid(solid);
-        let table = top + (card + scale.size(BETWEEN)) as i32;
-        let bottom = height as i32 - scale.size(MARGIN) as i32;
-        if bottom <= table {
-            return;
-        }
-        framed(self, table, (bottom - table) as usize, hair);
-        let row = row_height(scale.ui);
-        let pad = self.ui(CELL_PAD);
-        let head = scale.centered(Face::Label, table, row);
-        self.write(Face::Label, t(Text::Name), (left + pad, head), dim);
-        let size_right = right - pad;
-        let at = (size_right - self.width(Face::Label, t(Text::Size)), head);
-        self.write(Face::Label, t(Text::Size), at, dim);
-        let rule = table + row as i32;
-        let edges = (left + ring as f32, right - ring as f32);
-        self.out.fill(edges, rule, ring, hair);
-        let from = (rule + ring as i32).max(0) as usize;
-        let rows = (bottom as usize).saturating_sub(from + ring);
-        let part = Area {
-            left: left as usize + ring,
-            top: from,
-            width: (right - left) as usize,
-            height: rows,
-        };
-        self.part(part, |pen| {
-            if let Some(notice) = sheet.notice {
-                return pen.notice((part.width, part.height), notice);
-            }
-            let pad = pad - ring as f32;
-            let size_right = size_right - left - ring as f32;
-            for (index, y) in visible_rows(sheet.top, row, rows, sheet.entries.len()) {
-                let (path, shown) = &sheet.entries[index];
-                let (folder, name) = match path.rfind('/') {
-                    Some(at) => path.split_at(at + 1),
-                    None => ("", path.as_str()),
-                };
-                let (sign, color) = pen.file_icon(name, dim);
-                pen.icon(sign, Size::S16, (pad, y, row), color);
-                let mut x = pad + scale.icon(Size::S16) + pen.ui(ICON_GAP);
-                let text_top = scale.centered(Face::Body, y, row);
-                x += pen.write(Face::Body, folder, (x, text_top), dim);
-                pen.write(Face::Body, name, (x, text_top), text);
-                let at = (
-                    size_right - pen.width(Face::Small, shown),
-                    scale.centered(Face::Small, y, row),
-                );
-                pen.write(Face::Small, shown, at, muted);
-            }
-        });
-    }
-}
-
-/// PDF.
-impl Pen<'_> {
-    /// Страницы `pages` во всё место `(width, height)` на `inset` с чертой вокруг каждой.
-    /// Страница без картинки нужной ширины - белый лист с номером, пока она рисуется.
-    pub fn pdf(&mut self, (width, height): (usize, usize), pages: PdfPages) {
-        let PdfPages {
-            placed,
-            drawn,
-            left,
-            width: wide,
-            top,
-        } = pages;
-        let (scale, theme) = (self.look.scale, &self.look.theme);
-        let (inset, hair_color) = (theme.inset, theme.hair);
-        self.out.fill((0.0, width as f32), 0, height, inset);
-        let top = top.round() as i64;
-        let hair = scale.size(1.0);
-        for (page, &(at, tall)) in placed.iter().enumerate() {
-            let y = at as i64 - top;
-            if y + tall as i64 <= 0 || y >= height as i64 {
-                continue;
-            }
-            self.out.push(Item::Shadow {
-                edges: (left as f32, (left + wide) as f32),
-                top: y as i32,
-                height: tall,
-                lift: Elevation::Sheet,
-            });
-            let ring = left.saturating_sub(hair) as f32;
-            let outer = (ring, (left + wide + hair) as f32);
-            self.out
-                .fill(outer, y as i32 - hair as i32, tall + 2 * hair, hair_color);
-            let picture = drawn.get(&page).filter(|(drawn, _)| *drawn == wide);
-            let Some((_, picture)) = picture else {
-                let sheet = (left as f32, (left + wide) as f32);
-                self.out.fill(sheet, y as i32, tall, 0xffffff);
-                let label = Phrase::Page(page + 1).to_string();
-                let x = left as f32 + (wide as f32 - self.width(Face::Small, &label)) / 2.0;
-                let middle = scale.centered(Face::Small, y as i32, tall);
-                self.write(Face::Small, &label, (x, middle), 0x808080);
-                continue;
-            };
-            self.out.push(Item::Page {
-                picture: Arc::clone(picture),
-                rows: picture.height.min(tall),
-                at: (left, y),
-            });
-        }
-    }
-
-    /// Места миниатюр полосы `strip`, которые видны в месте высотой `height` шириной `width`:
-    /// страница и место с номером под ней.
-    pub fn thumb_places(
-        &self,
-        (width, height): (usize, usize),
-        strip: &PdfStrip,
-    ) -> Vec<(usize, Rect)> {
-        let scale = self.look.scale;
-        let label = scale.line(Face::Small);
-        let gap = scale.size(4.0);
-        let top = strip.top.round() as i64;
-        let left = strip.left as f32;
-        (strip.placed.iter().enumerate())
-            .filter_map(|(page, &(at, tall))| {
-                let y = at as i64 - top;
-                let hidden = y + (tall + gap + label) as i64 <= 0 || y >= height as i64;
-                let place = Rect {
-                    left,
-                    top: y as i32,
-                    width: width as f32 - left,
-                    height: tall + gap + label,
-                };
-                (!hidden).then_some((page, place))
-            })
-            .collect()
-    }
-
-    /// Полоса миниатюр `strip` до правого края места `(width, height)` на фоне острова с чертой
-    /// слева: у каждой миниатюры черта, у текущей страницы - кольцо 2 `accent`, под указателем
-    /// (`lit`) - черта ярче; номер под миниатюрой.
-    pub fn pdf_strip(
-        &mut self,
-        (width, height): (usize, usize),
-        strip: PdfStrip,
-        lit: Option<usize>,
-    ) {
-        let (scale, theme) = (self.look.scale, &self.look.theme);
-        let (background, hair_color) = (theme.background, theme.hair);
-        let (accent, dim, text) = (theme.accent, theme.dim, theme.text);
-        let gap = scale.size(4.0);
-        let places = self.thumb_places((width, height), &strip);
-        let PdfStrip {
-            placed,
-            thumbs,
-            left,
-            width: wide,
-            pad,
-            current,
-            ..
-        } = strip;
-        self.out
-            .fill((left as f32, width as f32), 0, height, background);
-        let hair = scale.size(1.0);
-        self.out
-            .fill((left as f32, (left + hair) as f32), 0, height, hair_color);
-        let x = left + pad;
-        for (page, place) in places {
-            let (y, tall) = (i64::from(place.top), placed[page].1);
-            let (ring, color) = match (page == current, lit == Some(page)) {
-                (true, _) => (scale.size(2.0), accent),
-                (false, true) => (hair, dim),
-                _ => (hair, hair_color),
-            };
-            let edges = ((x - ring) as f32, (x + wide + ring) as f32);
-            self.out
-                .fill(edges, y as i32 - ring as i32, tall + 2 * ring, color);
-            match thumbs.get(&page) {
-                Some(picture) => self.out.push(Item::Page {
-                    picture: Arc::clone(picture),
-                    rows: picture.height.min(tall),
-                    at: (x, y),
-                }),
-                None => self
-                    .out
-                    .fill((x as f32, (x + wide) as f32), y as i32, tall, 0xffffff),
-            }
-            let number = (page + 1).to_string();
-            let middle = x as f32 + (wide as f32 - self.width(Face::Small, &number)) / 2.0;
-            let color = if page == current { text } else { dim };
-            let at = (middle, (y + (tall + gap) as i64) as i32);
-            self.write(Face::Small, &number, at, color);
-        }
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::{
         draw::pen::tests::same_in,
-        paint::{BarButton, Painter, Target},
+        paint::{ArchiveSheet, BarButton, Painter, PdfPages, PdfStrip, Target},
         picture::Picture,
     };
 

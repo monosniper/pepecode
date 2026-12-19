@@ -6,9 +6,12 @@
 use pepe_ui::keys::{Act, Context, Group, KeyName, Mods, Stroke};
 
 use crate::editor::input_field;
-use crate::keymap::{self, Bindings, Refusal};
+use crate::keymap::{self, Bindings};
 use crate::search::fuzzy;
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::text::Phrase;
+
+mod verdict;
+pub use verdict::verdict;
 
 /// Сегменты списка: все, изменённые, с ошибками в файле.
 pub const ALL: usize = 0;
@@ -156,84 +159,6 @@ pub fn value(act: Act, strokes: &[Stroke]) -> (String, Option<String>) {
         format!("key.{}", act.id()),
         (!default).then(|| keymap::write(strokes)),
     )
-}
-
-/// Лежит ли контекст `far` выше `near` по вложенности для сочетания `stroke`.
-fn above(near: Context, far: Context, stroke: Stroke) -> bool {
-    let mut context = keymap::parent(near, stroke);
-    while let Some(up) = context {
-        if up == far {
-            return true;
-        }
-        context = keymap::parent(up, stroke);
-    }
-
-    false
-}
-
-/// Итог сочетания `stroke`, записанного действию `act` на место `slot`.
-pub fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verdict {
-    let Some(row) = row(act) else {
-        return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
-    };
-    let mut strokes = keymap.strokes(act);
-    if strokes.contains(&stroke) {
-        return Verdict::Same;
-    }
-    match strokes.get_mut(slot) {
-        Some(place) => *place = stroke,
-        None => strokes.push(stroke),
-    }
-    match keymap.clone().set(act, strokes) {
-        Err(Refusal::Locked(stroke, context)) => {
-            let locked = Phrase::LockedStroke {
-                stroke: &stroke,
-                context: &context.name(),
-            };
-            return Verdict::Forbidden(locked.to_string());
-        }
-        Err(Refusal::Types(..)) => return Verdict::Forbidden(t(Text::TypesText).into()),
-        Err(Refusal::Collision { first, .. }) => return Verdict::Collision(first),
-        Err(Refusal::Fixed(act)) => {
-            return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
-        }
-        Ok(()) => {}
-    }
-    let table = keymap.table();
-    let others: Vec<_> = (table.iter())
-        .filter(|bound| bound.stroke == stroke && bound.act != act)
-        .collect();
-    if let Some(bound) = (others.iter()).find(|bound| row.contexts.contains(&bound.context)) {
-        return Verdict::Collision(bound.act);
-    }
-    for bound in &others {
-        for &context in row.contexts {
-            let (near, other) = (context.name(), bound.act.name());
-            if above(context, bound.context, stroke) {
-                let here = Phrase::WorksHere {
-                    context: &near,
-                    act: &other,
-                };
-                return Verdict::Overlap(here.to_string());
-            }
-            if above(bound.context, context, stroke) {
-                let there = Phrase::WorksThere {
-                    context: &bound.context.name(),
-                    act: &other,
-                };
-                return Verdict::Overlap(there.to_string());
-            }
-        }
-    }
-    let neighbor = others.first().map(|bound| {
-        Phrase::NeighborHas {
-            context: &bound.context.name(),
-            act: &bound.act.name(),
-        }
-        .to_string()
-    });
-
-    Verdict::Free(neighbor)
 }
 
 /// Что нужно плашкам строк, один раз на список: таблица раскладки и перекрытия сверх
