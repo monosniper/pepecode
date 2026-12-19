@@ -422,9 +422,6 @@ impl Preview {
             AsideSpot::Text | AsideSpot::Link => {
                 self.select(path, (at, clicks, spot == AsideSpot::Link), cx)
             }
-            AsideSpot::Grip if clicks > 1 => {
-                self.board.get_mut(&(), cx).expect("одна доска").share = SHARE;
-            }
             AsideSpot::Grip => cx.grab(Grab::Hold),
             AsideSpot::Zoom(button) => {
                 let op = match button {

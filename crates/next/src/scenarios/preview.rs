@@ -497,7 +497,7 @@ fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
 
 /// Границу тянут: доля места меняется в пределах, двойной щелчок её возвращает.
 #[test]
-fn grip_pulls_the_share_and_double_press_resets_it() {
+fn grip_pulls_the_share_and_double_press_keeps_it() {
     both(FILES, |h| {
         h.open("a.md", false);
         let preview = place(h, &area(h, "a.md"));
@@ -534,7 +534,7 @@ fn grip_pulls_the_share_and_double_press_resets_it() {
         };
         h.pass(std::time::Duration::from_secs(1));
         h.tap(grip, Button::Left, 2);
-        assert_eq!(share(h), 0.5);
+        assert_eq!(share(h), 0.85, "у main двойного нажатия на границе предпросмотра нет");
         // Граница, как у main: и половина зазора над текстом, и над полосой вкладок.
         let drawn = drawn(h);
         for at in [

@@ -479,46 +479,6 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         assert!(words(h, &column).is_empty());
     });
 }
-
-/// Двойное нажатие на край колонки авторов возвращает ширину 160.
-#[test]
-#[ignore = "вопрос fixa-5: в main двойное нажатие на край колонки авторов ширину не возвращает - LayoutMsg::ResetSize шлётся только для панели файлов (app/route/pointer.rs:173), BlameGrip только начинает протяжку (:164)"]
-fn double_press_on_the_authors_edge_resets_the_width() {
-    both_repo(FILES, |h| {
-        h.open("a.txt", false);
-        h.work();
-        let text = h.text_area("a.txt");
-        let left = |h: &Harness| place_of(&h.exec, &text).map(|it| it.x);
-        let before = left(h).unwrap();
-        h.key("Ctrl+Alt+A");
-        h.work();
-        let column = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Blame(h.path("a.txt")),
-        };
-        let edge = place_of(&h.exec, &column).unwrap();
-        let grip = Point {
-            x: left(h).unwrap() + 2.0,
-            y: edge.y + 10.0,
-        };
-        h.exec.press(grip, Button::Left);
-        let to = Point {
-            x: grip.x + 50.0,
-            ..grip
-        };
-        h.exec.pointer(to);
-        h.exec.release(to, Button::Left);
-        assert_eq!(left(h).unwrap() - before, 212.0);
-        h.pass(std::time::Duration::from_secs(1));
-        let grip = Point {
-            x: left(h).unwrap() - 1.0,
-            ..grip
-        };
-        h.tap(grip, Button::Left, 2);
-        assert_eq!(left(h).unwrap() - before, 160.0, "ширина по умолчанию");
-    });
-}
-
 /// Колесо над шапкой и подвалом панели листает показанный в ней список, как над ним самим
 /// (`WheelTarget::Panel` main).
 #[test]

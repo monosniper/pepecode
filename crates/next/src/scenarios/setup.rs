@@ -396,32 +396,3 @@ fn ctrl_tab_closes_the_screen_even_with_one_tab() {
         assert_eq!(screen(h), None);
     });
 }
-
-/// Подсказки кнопок вкладки "Клавиши", как их объявляет Painter main: переключатель поиска по
-/// нажатию и "+" строки. У main на экране их нет (запись `настройки-наведение`): подсказка
-/// рисуется до окна настроек по местам, которых окно ещё не оставило.
-#[test]
-#[ignore = "вопрос fixb-4: переносить подсказки, которых main не показывает"]
-fn keys_tab_buttons_have_tips() {
-    use crate::exec::{input::TipText, view::Tip};
-    both(&[("a.txt", "один\n")], |h| {
-        h.resize(900.0, 500.0);
-        h.open("a.txt", false);
-        h.key("Ctrl+Comma");
-        h.key("Tab");
-        let tip = |h: &mut Harness, at: Point| {
-            h.exec.pointer(at);
-            h.see::<Tip>(&()).cloned().flatten().map(|tip| tip.text)
-        };
-        let by_press = TipText::Button {
-            name: t(Words::SearchByPress),
-            act: None,
-        };
-        assert_eq!(tip(h, Point { x: 814.0, y: 88.0 }), Some(by_press));
-        let add = TipText::Button {
-            name: t(Words::AddStroke),
-            act: None,
-        };
-        assert_eq!(tip(h, Point { x: 782.0, y: 222.0 }), Some(add));
-    });
-}
