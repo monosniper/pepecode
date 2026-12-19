@@ -2,9 +2,6 @@
 @ preview/mod.rs
 -            ..AreaView::plain(AreaKind::Pane)
 +            ..AreaView::plain(AreaKind::Overlay { dismiss: false, passes: true })
-@ preview/mod.rs
--        if gone {
-+        if gone && false {
 # 20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
 @ preview/mod.rs
              shot.revision = Some(revision);
@@ -48,12 +45,8 @@
 # 20.10 нажатие в пустой документ оставляет клавиши предпросмотру
 @ preview/mod.rs
              board.chosen = None;
--            return cx.focus(EDITOR);
+-            return cx.to(TextsMsg::Keys(path.clone()));
 +            return;
-# 20.11 клавиши ушли - выделение остаётся
-@ preview/mod.rs
--        if gone {
-+        if gone && false {
 # 20.12 пустое выделение затирает буфер
 @ preview/mod.rs
 -        if let Some(text) = text.filter(|text| !text.is_empty()) {
@@ -62,10 +55,6 @@
 @ preview/mod.rs
 -        board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
 +        board.share = (share as f32).clamp(SHARE_MIN, 1.0);
-# 20.14 двойной щелчок по границе не возвращает долю
-@ preview/mod.rs
--            AsideSpot::Grip if clicks > 1 => {
-+            AsideSpot::Grip if clicks > 9 => {
 # 20.15 колесо над SVG не масштабирует
 @ preview/mod.rs
 -            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);

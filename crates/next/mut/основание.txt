@@ -140,10 +140,7 @@
 -return;
 -};
  if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
- let pointer = button == Button::Left;
- self.push(Step::Focus { area, pointer });
- self.run();
- }
+@ exec/input/pointer.rs
  // Область с клавишами отвечает о точке иначе, чем без них.
 -let Some((area, under)) = self.hit(at, pressed) else {
 -return;

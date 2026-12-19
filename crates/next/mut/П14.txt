@@ -110,28 +110,21 @@
 
 # 14.19 колесо рядом с окошком файлов листает текст
 @ search/paint.rs
--                        hover: true,
--                        wheel: false,
-+                        hover: true,
+                         hover: true,
 +                        wheel: true,
+                         ..Past::default()
 
 # 14.20 под затемнением есть наведение
 = наведение, пропущенное окошком, текст под затемнением не берёт: курсор - стрелка, наведённого нет (сценарий no_hover_below_the_window)
 @ search/paint.rs
--                    return Err(Past {
--                        press: true,
--                        ..Past::default()
--                    });
-+                    return Err(Past {
-+                        press: true,
+                         right: true,
 +                        hover: true,
-+                        wheel: false,
-+                    });
+                         ..Past::default()
 
 # 14.21 нажатие мимо окошка - ему
 @ exec/input/pointer.rs
--        let pressed = |past: Past| past.press;
-+        let pressed = |past: Past| past.press && past.wheel;
+-        let pressed = |past: Past| past.press || button == Button::Right && past.right;
++        let pressed = |past: Past| past.press && past.wheel || button == Button::Right && past.right;
 
 # 14.22 поиск по проекту на каждую букву
 @ search/grep.rs
