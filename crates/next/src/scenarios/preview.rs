@@ -534,7 +534,11 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         };
         h.pass(std::time::Duration::from_secs(1));
         h.tap(grip, Button::Left, 2);
-        assert_eq!(share(h), 0.85, "у main двойного нажатия на границе предпросмотра нет");
+        assert_eq!(
+            share(h),
+            0.85,
+            "у main двойного нажатия на границе предпросмотра нет"
+        );
         // Граница, как у main: и половина зазора над текстом, и над полосой вкладок.
         let drawn = drawn(h);
         for at in [
