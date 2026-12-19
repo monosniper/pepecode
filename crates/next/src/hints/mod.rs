@@ -102,8 +102,9 @@ pub struct Hints {
 struct Tip(HoverView);
 
 /// Окошко подсказки о слове и замечания под указателем, одно на обоих, как у main: строка
-/// замечания - первой в карточке; без подсказки - одна она у указателя.
-struct Board;
+/// замечания - первой в карточке; без подсказки - одна она под началом слова под указателем, не
+/// на слове - у указателя. Внутри - то слово: файл и место его начала.
+struct Board(Option<(PathBuf, (usize, usize))>);
 
 /// Подсказка параметров: место, о котором ответ, и сигнатуры.
 struct Sign {
@@ -216,7 +217,13 @@ impl View<Place> for Board {
                 Some(Beneath::Seen(at, _)) => at,
                 _ => return PlaceView::default(),
             },
-            (None, Some(fault)) => fault.at,
+            (None, Some(fault)) => {
+                let word = self.0.as_ref().filter(|(path, _)| *path == fault.path);
+                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
+                    Some(Beneath::Seen(at, _)) => at,
+                    _ => fault.at,
+                }
+            }
             (None, None) => return PlaceView::default(),
         };
         let Some(path) = card_path(hover, fault) else {
@@ -355,6 +362,7 @@ impl Hints {
         self.clear(cx);
         self.due = word.as_ref().map(|_| cx.now + REST);
         self.word = word;
+        self.board(cx);
     }
 
     fn clear(&mut self, cx: &mut Cx<Self>) {
@@ -370,9 +378,11 @@ impl Hints {
         let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
         let menu = cx.see::<Listed>(&()).is_some() || cx.see::<Offer>(&()).is_some();
         let shown = said && !menu;
-        match (shown, self.card.get(&()).is_some()) {
-            (true, false) => _ = self.card.insert((), Board, cx),
-            (false, true) => _ = self.card.remove(&(), cx),
+        let word = (self.word.as_ref()).map(|word| (word.path.clone(), (word.line, word.column)));
+        match (shown, self.card.get(&())) {
+            (true, None) => _ = self.card.insert((), Board(word), cx),
+            (true, Some(board)) if board.0 != word => _ = self.card.insert((), Board(word), cx),
+            (false, Some(_)) => _ = self.card.remove(&(), cx),
             _ => {}
         }
     }

@@ -41,3 +41,12 @@
 @ status/bar.rs
 -                format!("{width}x{height}{video}{percent}")
 +                format!("{width}x{height}{percent}")
+
+# b3.01 окошко замечания - всегда у указателя
+@ hints/mod.rs
+-                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
++                match word.and_then(|(path, at)| beneath(path, *at, seen)).filter(|_| false) {
+
+# b3.02 окошко не узнаёт слово, на которое указатель перешёл при открытом окошке
+@ hints/mod.rs
+-            (true, Some(board)) if board.0 != word => _ = self.card.insert((), Board(word), cx),
