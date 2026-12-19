@@ -142,8 +142,8 @@ impl World for Edge {
         store::rescued(self.state.as_deref(), root)
     }
 
-    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
-        store::forget_rescued(self.state.as_deref(), root, paths);
+    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]) {
+        store::forget_rescued(self.state.as_deref(), root, files);
     }
 
     fn recall(&self, name: &Path) -> Option<Vec<u8>> {

@@ -47,20 +47,37 @@ pub fn read(dir: &Path) -> Vec<RescuedFile> {
     };
     let mut found: Vec<RescuedFile> = entries
         .flatten()
-        .filter_map(|entry| {
-            let saved = crate::infra::util::read_text(&entry.path()).ok()?;
-            let (path, rest) = saved.split_once('\n')?;
-            let (_, text) = rest.split_once('\n')?;
-
-            Some(RescuedFile {
-                path: PathBuf::from(path),
-                text: text.to_owned(),
-            })
-        })
+        .filter_map(|entry| read_one(&entry.path()))
         .collect();
     found.sort_by(|one, other| one.path.cmp(&other.path));
 
     found
+}
+
+/// Файл восстановления `saved`; нечитаемый - `None`.
+fn read_one(saved: &Path) -> Option<RescuedFile> {
+    let saved = crate::infra::util::read_text(saved).ok()?;
+    let (path, rest) = saved.split_once('\n')?;
+    let (_, text) = rest.split_once('\n')?;
+
+    Some(RescuedFile {
+        path: PathBuf::from(path),
+        text: text.to_owned(),
+    })
+}
+
+/// Убирает сохранённое о файлах `files`, только пока оно то же: спасённое позже остаётся.
+/// Каталог `dir`, оставшийся пустым, убирается.
+pub fn forget_same(dir: &Path, files: &[RescuedFile]) {
+    for file in files {
+        let saved = file_of(dir, &file.path);
+        if read_one(&saved).as_ref() == Some(file) {
+            // Убрано другим - и убирать нечего.
+            let _ = fs::remove_file(saved);
+        }
+    }
+    // Не пустой каталог остаётся.
+    let _ = fs::remove_dir(dir);
 }
 
 /// Убирает сохранённое о файлах `paths`.
@@ -98,6 +115,13 @@ mod tests {
         forget(&dir, std::slice::from_ref(&a));
         assert_eq!(read(&dir), [rescued(&b, "")]);
         forget_all(&dir);
+        assert!(!dir.exists());
+        // Забывается только то же спасённое; пустой каталог убран.
+        write(&dir, &a, "позже\n").unwrap();
+        write(&dir, &b, "").unwrap();
+        forget_same(&dir, &[rescued(&a, "новое\n"), rescued(&b, "")]);
+        assert_eq!(read(&dir), [rescued(&a, "позже\n")]);
+        forget_same(&dir, &[rescued(&a, "новое\n"), rescued(&a, "позже\n")]);
         assert!(!dir.exists());
         assert!(write(&dir, Path::new("/p/a\nb"), "x").is_err());
     }

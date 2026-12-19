@@ -544,18 +544,30 @@ impl Session {
                     cx.to(TextsMsg::Rescued { path, text });
                 }
             }
-            DISCARD => self.forget_rescued(None, cx),
+            DISCARD => self.forget_all_rescued(cx),
             _ => {}
         }
     }
 
-    /// Спасённое о файлах `paths` больше не нужно; `None` - всё спасённое проекта.
-    fn forget_rescued(&self, paths: Option<Vec<PathBuf>>, cx: &mut Cx<Self>) {
+    /// Спасённое `files` больше не нужно - если, когда до него дойдёт полоса записи, оно то же:
+    /// спасённое при сбое позже остаётся.
+    fn forget_rescued(&self, files: Vec<RescuedFile>, cx: &mut Cx<Self>) {
+        let Some(root) = self.project().cloned() else {
+            return;
+        };
+        let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
+        cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
+            SessionMsg::Kept
+        });
+    }
+
+    /// Всё спасённое проекта больше не нужно.
+    fn forget_all_rescued(&self, cx: &mut Cx<Self>) {
         let Some(root) = self.project().cloned() else {
             return;
         };
         let job = move |world: &dyn crate::world::World| {
-            world.forget_rescued(&root, paths.as_deref());
+            world.forget_rescued(&root, &world.rescued(&root));
         };
         cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
             SessionMsg::Kept
@@ -931,9 +943,11 @@ impl Component for Session {
                 path,
                 failure: None,
             }) => {
-                let clean = cx.see::<Text>(path).is_some_and(|text| !text.dirty);
-                if clean {
-                    self.forget_rescued(Some(vec![path.clone()]), cx);
+                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
+                if let Some(text) = clean {
+                    let path = path.clone();
+                    let text = text.snapshot.text();
+                    self.forget_rescued(vec![RescuedFile { path, text }], cx);
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {

@@ -14,7 +14,9 @@
 -            RESTORE => {
 -                for RescuedFile { path, text } in found {
 +            RESTORE => {
-+                self.forget_rescued(None, cx);
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
 +                for RescuedFile { path, text } in found {
 
 # 23.04 спасённое забыто и при отказе записи
@@ -30,8 +32,8 @@
 
 # 23.06 спасённое не забывается после записи (П2, В23)
 @ session/mod.rs
--                if clean {
-+                if clean && false {
+-                if let Some(text) = clean {
++                if let Some(text) = clean.filter(|_| false) {
 
 # 23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/mod.rs
@@ -133,7 +135,7 @@
 -            return;
 -        };
 +        let Reply::Answered(Picked::Option { option, .. }) = reply else {
-+            return self.forget_rescued(None, cx);
++            return self.forget_rescued(found, cx);
 +        };
 
 # 23.26 чтения каталога состояния - в пуле чтения файлов
@@ -154,13 +156,16 @@
 
 # 23.31 записанный файл забывает спасённое всех файлов проекта (проверяющий)
 @ session/mod.rs
--                    self.forget_rescued(Some(vec![path.clone()]), cx);
-+                    self.forget_rescued(None, cx);
+-                    self.forget_rescued(vec![RescuedFile { path, text }], cx);
++                    let _ = (path, text);
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
 
 # 23.32 спасённое забывается записью, после которой текст снова правлен (проверяющий)
 @ session/mod.rs
--                let clean = cx.see::<Text>(path).is_some_and(|text| !text.dirty);
-+                let clean = cx.see::<Text>(path).is_some();
+-                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
++                let clean = cx.see::<Text>(path);
 
 # 23.33 второй ответ чтения сеанса раздаётся снова (проверяющий)
 @ session/mod.rs
@@ -201,3 +206,9 @@
 @ session/mod.rs
 -            (self.written, self.touched) = (Vec::new(), true);
 +            self.written = Vec::new();
+
+# 23.44 забывание после записи стирает и спасённое при сбое позже (fixc)
+@ world/store.rs
+-        rescue_files::forget_same(&recovery(state, root), files);
++        let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
++        rescue_files::forget(&recovery(state, root), &paths);

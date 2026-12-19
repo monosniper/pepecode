@@ -373,8 +373,8 @@ impl World for Fake {
         store::rescued(Some(&self.saved), root)
     }
 
-    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
-        store::forget_rescued(Some(&self.saved), root, paths);
+    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]) {
+        store::forget_rescued(Some(&self.saved), root, files);
     }
 
     fn recall(&self, name: &Path) -> Option<Vec<u8>> {

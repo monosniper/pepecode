@@ -768,7 +768,6 @@ fn places_survive_a_panic_of_the_session() {
 /// Спасённое при сбое после записи файла: забывание прежнего спасённого, которое эта запись
 /// поставила в полосу записи, не стирает спасённое позже.
 #[test]
-#[ignore = "ошибка: забывание спасённого после записи ждёт в полосе записи и стирает спасённое при сбое после неё; на выходе после череды паник полоса дорабатывает, правки потеряны"]
 fn rescue_after_a_save_outlives_the_forget_of_that_save() {
     for reversed in [false, true] {
         let mut h = rescued(reversed);
@@ -955,6 +954,43 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
                     "вызов {call}, шаг {step}, паника {blown}: {} / {}",
                     h.tabs(),
                     fs::read_to_string(&file).unwrap()
+                );
+            }
+        }
+    }
+}
+
+/// Паника `Session` в любом месте раздачи прочитанного сеанса или до неё: сеанс читается снова,
+/// его вкладки открыты.
+#[test]
+fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    for reversed in [false, true] {
+        for call in 0..6 {
+            for step in 0..12 {
+                let mut h = Harness::unstarted(PROJECT, reversed);
+                let root = h.see::<Project>(&()).unwrap().clone();
+                let file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                fuse::arm(Some(Bomb {
+                    part: Part::Session,
+                    at: At::Handle,
+                    call,
+                    step,
+                    times: 1,
+                }));
+                h.begin();
+                fuse::arm(None);
+                h.settle();
+                assert!(
+                    h.tabs().contains("a.rs"),
+                    "вызов {call}, шаг {step}: {}",
+                    h.tabs()
                 );
             }
         }

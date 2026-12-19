@@ -60,15 +60,10 @@ pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
     state.map_or_else(Vec::new, |state| rescue_files::read(&recovery(state, root)))
 }
 
-/// Спасённое проекта `root` о файлах `paths` убрано; `None` - всё.
-pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, paths: Option<&[PathBuf]>) {
-    let Some(state) = state else {
-        return;
-    };
-    let dir = recovery(state, root);
-    match paths {
-        Some(paths) => rescue_files::forget(&dir, paths),
-        None => rescue_files::forget_all(&dir),
+/// Спасённое проекта `root` о файлах `files` убрано, если оно то же.
+pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[RescuedFile]) {
+    if let Some(state) = state {
+        rescue_files::forget_same(&recovery(state, root), files);
     }
 }
 
