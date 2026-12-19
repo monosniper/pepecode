@@ -13,6 +13,7 @@ JOURNAL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|d
 THREAD = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 # Код только для тестов; второе - у pepe-lib: его зовут и тесты pepe.
 TEST = ('#[cfg(test)]', '#[cfg(feature = "tests")]')
+TEST_MOD = re.compile(r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
 # Не код программы: каталог текстов, сборочный сценарий, инструмент замеров (feature measure).
 SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/paint/measure.rs',
         'crates/pepe/src/measure.rs')
@@ -99,21 +100,39 @@ def literals(src):
     return out
 
 
+def test_modules(root):
+    """Файлы модулей, подключённых под `#[cfg(test)] mod имя;`: весь файл - код тестов."""
+    found = set()
+    for base, _, files in os.walk(os.path.join(root, 'crates')):
+        for name in files:
+            if not name.endswith('.rs'):
+                continue
+            path = os.path.join(base, name)
+            stem = name[:-3]
+            here = base if stem in ('mod', 'lib', 'main') else os.path.join(base, stem)
+            with open(path, encoding='utf-8') as f:
+                for m in TEST_MOD.finditer(f.read()):
+                    found.add(os.path.join(here, m.group(1) + '.rs'))
+                    found.add(os.path.join(here, m.group(1), 'mod.rs'))
+    return found
+
+
 def main():
     root = sys.argv[1]
     found = 0
+    tests = test_modules(root)
     for base, _, files in os.walk(os.path.join(root, 'crates')):
         for name in sorted(files):
             if not name.endswith('.rs'):
                 continue
             path = os.path.join(base, name)
             rel = os.path.relpath(path, root)
-            if rel.startswith(SKIP):
+            if rel.startswith(SKIP) or path in tests:
                 continue
             with open(path, encoding='utf-8') as f:
                 src = THREAD.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), f.read())
                 for line, text in literals(src):
-                    print(f'{rel}:{line}: "{text}"')
+                    print(f'{rel}:{line}: "{text.replace(chr(10), chr(92) + "n")}"')
                     found += 1
     sys.exit(1 if found else 0)
 
