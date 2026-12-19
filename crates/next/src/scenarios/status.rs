@@ -721,6 +721,7 @@ fn every_sign_is_lit_or_awaited() {
         Sign::Switching,
         Sign::Choosing,
         Sign::Connecting,
+        Sign::Chatting,
     ];
     let awaited = UNLIT.iter().flat_map(|(_, signs)| signs.iter().copied());
     let mut known: Vec<String> = lit

@@ -37,6 +37,7 @@ mod session;
 mod setup;
 mod status;
 mod tabs;
+mod talk;
 mod texts;
 mod typing;
 mod vcs;

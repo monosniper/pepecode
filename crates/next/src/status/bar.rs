@@ -21,6 +21,7 @@ use crate::{
     },
     search::view::Prompt,
     servers::view::Served,
+    talk::view::Permit,
     texts::view::{Caret, CaretView, Text, TextView, decor, facing},
     viewers::view::{Viewed, ViewedView},
 };
@@ -48,6 +49,8 @@ pub(super) struct Bar<'a> {
     notice: Option<&'a NoticeView>,
     /// Знак работы и кадр его вращения.
     job: Option<(ActivityView, usize)>,
+    /// Запрос разрешения чата: следом за знаком.
+    asks: Option<&'a str>,
     /// Место строки под указателем.
     hot: Option<Source>,
     /// Строка ввода на месте сообщения.
@@ -210,6 +213,7 @@ impl<'a> Bar<'a> {
             notice,
             job,
             asking,
+            asks: seen.see::<Permit>(&()).and_then(Option::as_deref),
             hot: seen.hot(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
@@ -299,7 +303,10 @@ impl<'a> Bar<'a> {
             left += gap;
         }
         if let Some((lit, turn)) = self.job {
-            self.job(out, lit, turn, left);
+            left = self.job(out, lit, turn, left) + gap;
+        }
+        if let Some(asks) = self.asks {
+            self.write(out, Face::Caption, asks, left, theme.muted);
         }
         let encoding = self.items(out);
         if let Some(asking) = self.asking {
@@ -323,7 +330,8 @@ impl<'a> Bar<'a> {
     }
 
     /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.
-    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) {
+    /// Итог - правый край.
+    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) -> f32 {
         let (ui, muted) = (self.look.scale.ui, self.look.theme.muted);
         let (from, sweep) = match lit.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
@@ -342,9 +350,12 @@ impl<'a> Bar<'a> {
         }
         let left = left + 12.0 * ui + 6.0 * ui;
         let right = left + self.write(out, Face::Caption, label(lit.sign), left, muted);
-        if let Some(percent) = lit.percent {
-            let percent = format!("{percent}%");
-            self.write(out, Face::Small, &percent, right + 4.0 * ui, muted);
+        match lit.percent {
+            Some(percent) => {
+                let percent = format!("{percent}%");
+                right + 4.0 * ui + self.write(out, Face::Small, &percent, right + 4.0 * ui, muted)
+            }
+            None => right,
         }
     }
 

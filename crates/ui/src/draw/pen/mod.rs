@@ -15,6 +15,7 @@ mod list;
 mod markdown;
 mod modal;
 mod popup;
+mod status;
 mod surface;
 mod table;
 mod tabs;

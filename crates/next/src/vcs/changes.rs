@@ -107,9 +107,8 @@ impl Vcs {
         let how = How {
             aside,
             show: true,
-            peek: false,
             cause: Cause::Jump,
-            template: None,
+            ..How::default()
         };
         let path = path.clone();
         cx.to(TextsMsg::Open {

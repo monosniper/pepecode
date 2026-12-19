@@ -7,6 +7,7 @@ use super::{
     completion,
     harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
+    talk,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -489,6 +490,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         }
         (Part::Nav, At::Deadline) => (text, told_out),
         (Part::Nav, At::View | At::Paint) => (text, told),
+        (Part::Talk, At::Handle) => (text, talk::ask),
+        (Part::Talk, At::Changed) => (talk::chatting, |h| h.key("Ctrl+W")),
+        (Part::Talk, At::Input) => (talk_line, |h| h.type_in("да")),
+        (Part::Talk, At::View | At::Paint) => (text, talk::ask),
+        (Part::Talk, At::Under) => (talk_line, over_talk),
+        (Part::Talk, At::Subscribed) => (text, |h| talk::tell(h, "да")),
 
         (Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
@@ -634,6 +641,19 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
 fn settings(h: &mut Harness) {
     text(h);
     h.key("Ctrl+Comma");
+    h.settle();
+}
+
+fn talk_line(h: &mut Harness) {
+    text(h);
+    talk::ask(h);
+}
+
+fn over_talk(h: &mut Harness) {
+    h.exec.pointer(Point {
+        x: 300.0,
+        y: super::harness::HEIGHT - 10.0,
+    });
     h.settle();
 }
 

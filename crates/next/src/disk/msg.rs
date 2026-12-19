@@ -72,6 +72,8 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<Result<(Buffer, DiskStamp), String>>,
     },
+    /// Сверить открытый файл с диском: его записали мимо текста (чат, файл настроек).
+    Recheck(PathBuf),
     /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
     /// не сверяется - вкладка полнее файла.
     Live {
@@ -82,8 +84,6 @@ pub enum DiskMsg {
     /// файла или отказ словами.
     Settings(Settings, Asker<super::Disk>),
     Withdrawn(AskId),
-    /// Сверить открытый файл с диском: его записали мимо текста (файл настроек).
-    Recheck(PathBuf),
 }
 
 /// Значения файла настроек `file`.

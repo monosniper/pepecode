@@ -248,9 +248,8 @@ impl Nav {
         let how = How {
             aside,
             show: true,
-            peek: false,
             cause: Cause::Jump,
-            template: None,
+            ..How::default()
         };
         let at = Some(Aim {
             at,

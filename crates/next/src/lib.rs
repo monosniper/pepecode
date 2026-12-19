@@ -31,6 +31,7 @@ pub mod servers;
 pub mod session;
 pub mod setup;
 pub mod status;
+pub mod talk;
 pub mod texts;
 pub mod vcs;
 pub mod viewers;

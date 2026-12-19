@@ -227,6 +227,7 @@ fn part(name: &str) -> Part {
         "поиск" => Part::Search,
         "дерево" => Part::Files,
         "файлы" => Part::FileOps,
+        "чаты" => Part::Talk,
         _ => panic!("части `{name}` нет"),
     }
 }

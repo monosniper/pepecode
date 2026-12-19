@@ -1,6 +1,7 @@
 //! Край: часы, файлы и слежка, процессы серверов языка.
 
 mod board;
+mod chat;
 mod cycle;
 mod edge;
 mod first;
@@ -26,6 +27,7 @@ use std::{
 };
 
 use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
     checks::{Job, Target as CheckTarget},
@@ -55,6 +57,8 @@ use serde_json::Value;
 #[cfg(test)]
 pub(crate) use board::Board;
 pub use board::{Clip, Pasted, Pasting};
+#[cfg(test)]
+pub(crate) use chat::saved;
 pub use edge::Edge;
 pub use first::{Dirs, dirs};
 pub use grammars::Highlighting;
@@ -93,6 +97,24 @@ pub enum Watched {
     /// Часть событий потеряна: какие пути сменились, не узнать. Говорится один раз, а не каждой
     /// слежке: это обо всём.
     Lost,
+}
+
+/// Запуск чата: команда из настроек, каталог, в котором он работает, сессия и стенограмма, в
+/// которую дописывается сказанное.
+#[derive(Clone, Debug, PartialEq)]
+pub struct ChatStart {
+    pub command: String,
+    pub root: PathBuf,
+    pub session: String,
+    pub script: PathBuf,
+}
+
+/// Что сказал процесс чата; последним - `Update(ChatUpdate::Ended)`.
+#[derive(Debug)]
+pub enum ChatSignal {
+    /// Процесс запущен или не смог.
+    Launched(Result<(), String>),
+    Update(ChatUpdate),
 }
 
 /// Край; корзина - его же (`Bin`).
@@ -161,6 +183,18 @@ pub trait World: Bin + Send + Sync {
     );
     /// Ответ на вопрос не нужен; вопрос мог быть уже отвечен.
     fn withdraw(&self, server: SubId, request: RequestId);
+
+    /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка -
+    /// `title`.
+    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
+    /// Процесс чата; сказанное им дописывается и в файл стенограммы.
+    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>);
+    /// Сообщение пользователя чату.
+    fn say(&self, chat: SubId, text: &str);
+    /// Ответ на запрос разрешения `id`: при согласии - входные данные вызова.
+    fn permit(&self, chat: SubId, id: &str, input: Option<Value>);
+    /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
     /// Команда сервера записи `entry`: найденного или поставленного.
     fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String>;

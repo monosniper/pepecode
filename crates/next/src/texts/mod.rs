@@ -55,6 +55,7 @@ use crate::{
     },
     session::view::Closed,
     status::msg::StatusMsg,
+    talk::view::is_script,
     viewers::view::view_area,
 };
 use clip::Spot;
@@ -280,10 +281,21 @@ impl Texts {
         }
     }
 
-    /// Текст не правится: он под вопросом о диске или вместо него во вкладке вид.
+    /// Текст не правится: он под вопросом о диске, вместо него во вкладке вид или это
+    /// стенограмма чата.
     fn held(path: &Path, cx: &Cx<Self>) -> bool {
         (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
             || !ViewKind::of(path).edits_text()
+            || is_script(path)
+    }
+
+    /// Текст дописан в конец: показанный, у которого был виден конец, идёт за ним.
+    fn append(&mut self, path: &PathBuf, text: String, cx: &mut Cx<Self>) {
+        let shown = cx.see::<Shown>(&()).and_then(|it| it.active()) == Some(path);
+        let room = self.room(path, cx).filter(|_| shown);
+        if let Some(open) = self.open.get_mut(path, cx) {
+            open.append(text, room, cx.now);
+        }
     }
 
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
@@ -610,6 +622,7 @@ impl Texts {
         let How {
             aside,
             show,
+            stay,
             cause,
             peek,
             ..
@@ -622,6 +635,7 @@ impl Texts {
             path,
             aside,
             show,
+            stay,
             settled,
         });
     }
@@ -801,6 +815,7 @@ impl Component for Texts {
             } => self.blocks((path, revision), blocks, shape, cx),
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
             TextsMsg::Resume(resume) => self.resume(resume, cx),
+            TextsMsg::Append { path, text } => self.append(&path, text, cx),
         }
     }
 

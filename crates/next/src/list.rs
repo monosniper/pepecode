@@ -60,6 +60,7 @@ macro_rules! components {
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
+            Talk: talk = crate::talk::Talk;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -170,6 +171,7 @@ macro_rules! families {
             Previewed: previewed = crate::preview::view::Previewed;
             Chosen: chosen = crate::preview::view::Chosen;
             Screen: screen = crate::setup::view::Screen;
+            Permit: permit = crate::talk::view::Permit;
             #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
             #[cfg(test)] Note: note = crate::scenarios::probes::Note;
             #[cfg(test)] Has: has = crate::scenarios::probes::Has;
@@ -266,7 +268,7 @@ pub enum Sign {
 
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
-pub(crate) const UNLIT: &[(u8, &[Sign])] = &[(22, &[Sign::Chatting])];
+pub(crate) const UNLIT: &[(u8, &[Sign])] = &[];
 
 /// Тексты с несохранёнными правками.
 pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> {

@@ -350,7 +350,7 @@ impl Panes {
         }
     }
 
-    fn put(&mut self, path: PathBuf, aside: bool, show: bool, cx: &mut Cx<Self>) {
+    fn put(&mut self, path: PathBuf, aside: bool, (show, stay): (bool, bool), cx: &mut Cx<Self>) {
         let Some(placed) = self.tabs.get(&path).map(|tab| tab.placed) else {
             return;
         };
@@ -375,7 +375,9 @@ impl Panes {
         }
         if show {
             cx.to(PanesMsg::Reveal);
-            cx.focus(EDITOR);
+            if !stay {
+                cx.focus(EDITOR);
+            }
         }
     }
 
@@ -596,9 +598,10 @@ impl Component for Panes {
                 path,
                 aside,
                 show,
+                stay,
                 settled,
             } => {
-                self.put(path, aside, show, cx);
+                self.put(path, aside, (show, stay), cx);
                 if settled {
                     self.order = None;
                 }

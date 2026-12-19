@@ -34,9 +34,15 @@ use pepe_ui::{picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
-    CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Job, Missing, Note,
-    ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile, ServerSignal, Start, Swap,
-    Target, Wake, Watched, World, board::Board, project, serve::Serving, store, watch::Watching,
+    ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed,
+    Job, Missing, Note, ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile,
+    ServerSignal, Start, Swap, Target, Wake, Watched, World,
+    board::Board,
+    chat::{self, Chatting},
+    project,
+    serve::Serving,
+    store,
+    watch::Watching,
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
@@ -46,6 +52,7 @@ pub struct Edge {
     highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
+    chatting: Chatting,
     board: Mutex<Board>,
 }
 
@@ -55,7 +62,8 @@ impl Edge {
             state,
             highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
-            serving: Serving::new(wake),
+            serving: Serving::new(wake.clone()),
+            chatting: Chatting::new(wake),
             board: Mutex::default(),
         }
     }
@@ -83,6 +91,7 @@ impl Edge {
     /// Окно закрыто: процессы редактора не переживают.
     pub fn close(&self) {
         self.serving.close();
+        self.chatting.close();
     }
 }
 
@@ -211,6 +220,26 @@ impl World for Edge {
         self.serving.withdraw(server, request);
     }
 
+    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+        chat::script(home, title)
+    }
+
+    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+        self.chatting.chat(start, feed);
+    }
+
+    fn say(&self, chat: SubId, text: &str) {
+        self.chatting.say(chat, text);
+    }
+
+    fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+        self.chatting.permit(chat, id, input);
+    }
+
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        chat::saved(home)
+    }
+
     fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String> {
         registry::provide(entry)
     }
@@ -321,5 +350,6 @@ impl World for Edge {
     fn stop(&self, id: SubId) {
         self.watching.stop(id);
         self.serving.stop(id);
+        self.chatting.stop(id);
     }
 }
