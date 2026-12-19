@@ -453,6 +453,27 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
     });
 }
 
+/// Кнопка масштаба картинки другой панели нажатием только выбирает панель; следующее нажатие -
+/// уже кнопке.
+#[test]
+fn other_pane_zoom_button_press_only_picks_the_pane() {
+    both(FILES, |h| {
+        binary(h);
+        h.open("a.png", false);
+        h.open("a.txt", true);
+        let percent = spot(h, "a.png", "100%");
+        h.press(percent, Button::Left);
+        assert_eq!(h.focus(), view_area(h.path("a.png")), "панель выбрана");
+        assert_eq!(zoom(h, "a.png"), None, "масштаб прежний");
+        h.pass(std::time::Duration::from_secs(1));
+        h.press(percent, Button::Left);
+        assert!(
+            zoom(h, "a.png").is_some(),
+            "кнопка активной панели нажимается"
+        );
+    });
+}
+
 /// Кадр видео: кнопка проигрывателя в полосе и посреди кадра отдают файл программе системы.
 #[test]
 fn video_frame_plays_from_its_buttons() {
@@ -970,7 +991,6 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
 /// Нажатие на миниатюру другой панели только выбирает панель: кнопки другой панели молчат
 /// (`set_hits_muted` main).
 #[test]
-#[ignore = "вопрос В-p19pdf-1: исполнитель после выбора панели спрашивает under заново, и нажатие достаётся миниатюре"]
 fn other_pane_thumb_press_only_picks_the_pane() {
     both(PDFS, |h| {
         books(h);

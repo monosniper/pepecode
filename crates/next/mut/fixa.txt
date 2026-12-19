@@ -23,3 +23,9 @@
              board.chosen = None;
 -            return cx.to(TextsMsg::Keys(path.clone()));
 +            return;
+# fa.06 молчащее до выбора место после выбора панели нажимается
+@ exec/input/pointer.rs
+             if under.source == Source::Nowhere && self.leaf() != before {
+-                return;
++                log!("выбрана");
+             }

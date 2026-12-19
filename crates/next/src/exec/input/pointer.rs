@@ -368,9 +368,13 @@ impl Exec {
             return;
         };
         if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
-            let pointer = button == Button::Left;
+            let (pointer, before) = (button == Button::Left, self.leaf());
             self.push(Step::Focus { area, pointer });
             self.run();
+            // Место, которое молчало до выбора (кнопки другой панели), нажатие только выбирает.
+            if under.source == Source::Nowhere && self.leaf() != before {
+                return;
+            }
         }
         // Область с клавишами отвечает о точке иначе, чем без них.
         let Some((area, under)) = self.hit(at, pressed) else {
