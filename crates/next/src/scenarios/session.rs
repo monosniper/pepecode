@@ -298,7 +298,8 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         h.settle();
         h.key("F9");
         due(h);
-        assert!(!session(h).unwrap_or_default().contains("place"));
+        let kept = session(h).expect("сеанс нового корня прочитан и записан");
+        assert!(!kept.contains("place"), "{kept}");
     });
 }
 
