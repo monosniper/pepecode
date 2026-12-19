@@ -851,7 +851,11 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
         h.key("Esc");
         assert!(h.prompt().is_some(), "правая кнопка");
         let before = caret(h, "c.txt").0;
-        h.press(edge, Button::Left);
+        let corner = Point {
+            x: pane.x + 4.0,
+            y: pane.y + pane.height - 6.0,
+        };
+        h.press(corner, Button::Left);
         assert!(h.prompt().is_none());
         assert_eq!(
             (h.focus(), caret(h, "c.txt").0),
