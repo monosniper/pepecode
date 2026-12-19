@@ -50,3 +50,28 @@
 # b3.02 окошко не узнаёт слово, на которое указатель перешёл при открытом окошке
 @ hints/mod.rs
 -            (true, Some(board)) if board.0 != word => _ = self.card.insert((), Board(word), cx),
+
+# b5.01 список чатов и под строкой со своим списком
+@ talk/mod.rs
+-        if crate::files::view::covered(&cx.seen()) {
++        if crate::files::view::covered(&cx.seen()) && false {
+
+# b5.02 строка файла по имени список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    open(&branches) || open(&name)
+
+# b5.03 окошко веток список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    (file && open(&crate::layout::view::PROMPT)) || open(&name)
+
+# b5.04 поле имени в дереве список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    (file && open(&crate::layout::view::PROMPT)) || open(&branches)
+
+# b5.05 любая строка поиска держит список чатов
+@ files/view.rs
+-    let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
++    let file = prompt.is_some();
