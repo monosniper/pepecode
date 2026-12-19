@@ -51,8 +51,8 @@
 
 # 23.10 сеанс прежнего корня, дочитанный после смены, раздаётся
 @ session/mod.rs
--        if self.project() != Some(&root) || self.read {
-+        if self.read {
+-        if self.project() != Some(&root) || self.read || self.handing {
++        if self.read || self.handing {
 
 # 23.11 сеанс пишется до прочтения прежнего
 @ session/mod.rs
@@ -164,7 +164,7 @@
 
 # 23.33 второй ответ чтения сеанса раздаётся снова (проверяющий)
 @ session/mod.rs
--        if self.project() != Some(&root) || self.read {
+-        if self.project() != Some(&root) || self.read || self.handing {
 +        if self.project() != Some(&root) {
 
 # 23.34 спрятанная панель файлов не пишется в сеанс (проверяющий)
@@ -181,3 +181,13 @@
 @ session/mod.rs
 -            text.extend(entry(&kind, path));
 +            let _ = (kind, path);
+
+# 23.40 сеанс прочитан до подтверждения раздачи: паника при возврате отбросила вкладки (fixc)
+@ session/mod.rs
+-        self.handing = true;
++        (self.read, self.handing) = (true, true);
+
+# 23.41 сброс Session не читает снова не розданный сеанс (fixc)
+@ session/mod.rs
+-        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
++        if let Some(root) = self.project().filter(|_| false).cloned() {

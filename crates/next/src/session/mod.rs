@@ -96,8 +96,11 @@ const RECENT: &str = "recent";
 pub struct Session {
     /// Проект, о котором сеанс: его места и его файл сеанса; `None` - корня ещё не видели.
     root: Option<PathBuf>,
-    /// Файл сеанса проекта прочитан: нынешний можно писать поверх.
+    /// Файл сеанса проекта прочитан и роздан: нынешний можно писать поверх.
     read: bool,
+    /// Прочитанный сеанс роздан, подтверждения `Handed` ещё нет: паника до него отбросила
+    /// розданное.
+    handing: bool,
     /// Записанное последним: файлы каталога состояния и их текст.
     written: Vec<(PathBuf, Vec<u8>)>,
     /// Время прошлой записи; `None` - действий ещё не было.
@@ -141,6 +144,7 @@ impl Default for Session {
         Session {
             root: None,
             read: false,
+            handing: false,
             written: Vec::new(),
             checked_at: None,
             touched: false,
@@ -360,7 +364,7 @@ impl Session {
             return;
         }
         self.root = Some(root.clone());
-        (self.read, self.found) = (false, Vec::new());
+        (self.read, self.handing, self.found) = (false, false, Vec::new());
         self.forget_places(cx);
         cx.cancel(RESCUE);
         cx.cancel(ASKED);
@@ -385,6 +389,11 @@ impl Session {
         cx.query(Query::new(Lane::Writes, promoted).at(RECENT_KEPT), |_| {
             SessionMsg::Kept
         });
+        self.read_session(root, cx);
+    }
+
+    /// Файл сеанса проекта `root` - читать.
+    fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
         let file = (session_file(&root), root.clone());
         let read = Query::new(Lane::Tools, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
@@ -399,12 +408,13 @@ impl Session {
     }
 
     /// Прочитан сеанс проекта `root`: о прежнем корне - отброшен; поток упал - сеанс пустой.
-    /// Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`.
+    /// Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`;
+    /// прочитанным он станет с `Handed`, который дойдёт только вместе с ними.
     fn read(&mut self, root: PathBuf, answer: Answer<Box<Resume>>, cx: &mut Cx<Self>) {
-        if self.project() != Some(&root) || self.read {
+        if self.project() != Some(&root) || self.read || self.handing {
             return;
         }
-        self.read = true;
+        self.handing = true;
         let resume = match answer {
             Answer::Fresh(resume) | Answer::Cached(resume) => *resume,
             Answer::Failed => Resume::default(),
@@ -438,6 +448,7 @@ impl Session {
             encodings,
             wraps,
         }));
+        cx.to(SessionMsg::Handed(root));
     }
 
     /// Места прошлого сеанса - давнее мест, запомненных до его прочтения.
@@ -847,6 +858,11 @@ impl Component for Session {
                 }
             }
             SessionMsg::Read { root, answer } => self.read(root, answer, cx),
+            SessionMsg::Handed(root) => {
+                if self.handing && self.project() == Some(&root) {
+                    (self.read, self.handing) = (true, false);
+                }
+            }
             SessionMsg::Recent(answer) => {
                 if let Answer::Fresh(recent) | Answer::Cached(recent) = answer
                     && let Some(start) = self.start.get_mut(&(), cx)
@@ -1035,8 +1051,13 @@ impl Component for Session {
         })
     }
 
-    /// Вопрос о спасённом снят исполнителем; остальное остаётся, как в main.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    /// Вопрос о спасённом снят исполнителем; остальное остаётся, как в main. Сеанс, ещё не
+    /// розданный, читается снова: чтение снято вместе с запросами, розданное до `Handed` -
+    /// отброшено паникой, а записанный поверх пустой сеанс затёр бы его вкладки.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
+        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
+            self.read_session(root, cx);
+        }
         *self = Session {
             root: self.root.take(),
             read: self.read,

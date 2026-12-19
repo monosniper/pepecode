@@ -922,7 +922,6 @@ fn rescue_without_a_project_is_asked_about_again() {
 /// Паника `Session` в любом месте раздачи прочитанного сеанса: вкладки прошлого сеанса либо
 /// открыты, либо остались в его файле - запись по сроку не затирает их пустым сеансом.
 #[test]
-#[ignore = "ошибка: паника Session после read = true до TextsMsg::Resume - вкладки не открыты, запись по сроку затирает файл сеанса пустым; main файл сохраняет"]
 fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
     use crate::exec::{
         At,

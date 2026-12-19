@@ -26,6 +26,8 @@ pub enum SessionMsg {
         root: PathBuf,
         answer: Answer<Box<Resume>>,
     },
+    /// Прочитанный сеанс проекта `root` роздан: заказы раздачи не отброшены паникой.
+    Handed(PathBuf),
     /// Прочитан список недавних проектов: каталог и его подпись.
     Recent(Answer<Vec<(PathBuf, String)>>),
     /// Найдено спасённое после сбоя для проекта `root`.
