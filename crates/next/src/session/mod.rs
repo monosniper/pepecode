@@ -6,6 +6,7 @@ pub mod msg;
 pub mod view;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -124,6 +125,9 @@ pub struct Session {
     aged: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
     found: Vec<RescuedFile>,
+    /// Восстановленное в этом окне спасённое: файл и его спасённый текст. Запись файла забывает
+    /// спасённое, равное записанному, а в окне, которое его восстановило, - и восстановленное.
+    restored: HashMap<PathBuf, String>,
 }
 
 /// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
@@ -159,6 +163,7 @@ impl Default for Session {
             places: Tracked::default(),
             aged: 0,
             found: Vec::new(),
+            restored: HashMap::new(),
         }
     }
 }
@@ -370,6 +375,7 @@ impl Session {
         }
         self.root = Some(root.clone());
         (self.read, self.handing, self.found) = (false, false, Vec::new());
+        self.restored.clear();
         self.forget_places(cx);
         cx.cancel(RESCUE);
         cx.cancel(ASKED);
@@ -542,6 +548,7 @@ impl Session {
         match option {
             RESTORE => {
                 for RescuedFile { path, text } in found {
+                    self.restored.insert(path.clone(), text.clone());
                     cx.to(TextsMsg::Rescued { path, text });
                 }
             }
@@ -914,7 +921,8 @@ impl Component for Session {
     }
 
     /// Действие - запись не раньше `KEEP`; место закрытого текста помнится; записанный без
-    /// правок текст спасённого больше не держит; файл переехал - его место тоже.
+    /// правок текст больше не держит ни спасённого, равного записанному, ни восстановленного
+    /// из него; файл переехал - его место тоже.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::Acted(_)) => self.touch(cx.now),
@@ -933,9 +941,13 @@ impl Component for Session {
             }) => {
                 let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
                 if let Some(text) = clean {
-                    let path = path.clone();
-                    let text = text.snapshot.text();
-                    self.forget_rescued(vec![RescuedFile { path, text }], cx);
+                    let restored = self.restored.remove(path);
+                    let texts = std::iter::once(text.snapshot.text()).chain(restored);
+                    let files = texts.map(|text| RescuedFile {
+                        path: path.clone(),
+                        text,
+                    });
+                    self.forget_rescued(files.collect(), cx);
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
@@ -1081,6 +1093,7 @@ impl Component for Session {
             welcome: std::mem::take(&mut self.welcome),
             places: std::mem::take(&mut self.places),
             aged: self.aged,
+            restored: std::mem::take(&mut self.restored),
             ..Session::default()
         };
     }

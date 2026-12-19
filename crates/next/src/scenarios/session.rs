@@ -830,7 +830,6 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
 /// Вопрос о спасённом снят сбросом окошка, файл правлен с диска и записан: спасённое не
 /// восстанавливали, запись его не содержит.
 #[test]
-#[ignore = "ошибка: чистая запись файла забывает спасённое, даже если его не восстанавливали (вопрос снят сбросом Popup); main теряет так же"]
 fn rescue_not_restored_outlives_a_write_of_the_file() {
     for reversed in [false, true] {
         let mut h = rescued(reversed);
@@ -999,7 +998,6 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
 /// Второе окно того же проекта записывает файл, о котором первое спасло правки при сбое:
 /// спасённое первым не забыто, пока о нём не спросили.
 #[test]
-#[ignore = "ошибка: запись файла во втором окне забывает спасённое первым окном до вопроса о нём; main теряет так же"]
 fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
     for reversed in [false, true] {
         let dir = Harness::folder(FILES);
@@ -1162,6 +1160,28 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
         h.settle();
         assert!(h.dirty("a.rs"));
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Восстановленный текст правлен и записан, в том числе после паники `Session`: спасённое
+/// забыто, хоть записанное с ним и не совпадает.
+#[test]
+fn restored_rescue_edited_before_its_write_is_forgotten() {
+    for reversed in [false, true] {
+        for fall in [false, true] {
+            let mut h = rescued(reversed);
+            h.key("Enter");
+            h.settle();
+            h.key("x");
+            if fall {
+                h.exec.fell(Part::Session);
+                h.settle();
+            }
+            h.key("Ctrl+S");
+            h.settle();
+            assert_eq!(h.on_disk("a.rs"), "xправка\n");
+            assert_eq!(h.rescued("a.rs"), None, "паника {fall}");
+        }
     }
 }
 

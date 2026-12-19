@@ -156,8 +156,8 @@
 
 # 23.31 записанный файл забывает спасённое всех файлов проекта (проверяющий)
 @ session/mod.rs
--                    self.forget_rescued(vec![RescuedFile { path, text }], cx);
-+                    let _ = (path, text);
+-                    self.forget_rescued(files.collect(), cx);
++                    let _ = files;
 +                let root = self.project().cloned().unwrap_or_default();
 +                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
 +                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
@@ -222,3 +222,12 @@
 +                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
 +                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
 +            }
+
+# 23.46 восстановленное, правленное до записи, не забывается записью (fixc)
+@ session/mod.rs
+-                    let restored = self.restored.remove(path);
++                    let restored = None::<String>;
+
+# 23.47 сброс Session забывает, что восстановлено (fixc)
+@ session/mod.rs
+-            restored: std::mem::take(&mut self.restored),
