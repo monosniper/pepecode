@@ -396,6 +396,20 @@ fn window_over_the_list_takes_it_off() {
     });
 }
 
+/// Ответ, пришедший под окошко, списка не открывает.
+#[test]
+fn answer_under_a_window_opens_no_list() {
+    both(FILES, |h| {
+        serves(h, &["alpha", "alpine"]);
+        go(h, "a.rs", (1, 2));
+        h.key("p");
+        h.quit();
+        assert!(h.title().is_some());
+        h.settle();
+        assert_eq!(labels(h), None);
+    });
+}
+
 /// Закрытый текст уносит список.
 #[test]
 fn closed_text_takes_the_list() {

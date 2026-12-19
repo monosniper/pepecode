@@ -1,12 +1,15 @@
 //! Ряды вкладок: сами вкладки, знак закрытия или точка правок, протягиваемая вкладка.
 
+use std::path::Path;
+
 use super::Pen;
 use crate::{
     draw::{Area, Elevation, Face, Icon, Item, Size},
     paint::{
-        FILL_HOVER, Rect, blend,
+        FILL_HOVER, Names, Rect, blend,
         editor::tabs::{CLOSE, TAB_LEFT, TAB_RIGHT},
         files::tree::GAP,
+        name_color,
     },
 };
 
@@ -20,6 +23,10 @@ pub struct Tab<'a> {
     pub dirty: bool,
     /// Файл не из проекта.
     pub outside: bool,
+    /// Путь файла и чем красить имена; без них - только чужой проекту файл.
+    pub tint: Option<(&'a Path, Names<'a>)>,
+    /// Замечания к файлу: есть ли среди них ошибка.
+    pub flagged: Option<bool>,
     /// Показана в своей панели.
     pub shown: bool,
     /// Под указателем.
@@ -146,12 +153,18 @@ impl Pen<'_> {
         let left = left + self.ui(TAB_LEFT);
         self.icon(sign, Size::S16, (left, top, height), tint);
         let left = left + scale.icon(Size::S16) + self.ui(GAP);
-        let color = match tab.outside {
-            true => blend(color, theme.foreign, 170),
-            false => color,
+        let color = match tab.tint {
+            Some((path, names)) => name_color(theme, names, (path, false), color),
+            None if tab.outside => blend(color, theme.foreign, 170),
+            None => color,
         };
         let at = (left, scale.centered(Face::Body, top, height));
-        self.write(Face::Body, tab.name, at, color);
+        let named = self.write(Face::Body, tab.name, at, color);
+        // Имя файла с замечаниями подчёркнуто волной.
+        if let Some(error) = tab.flagged {
+            let bottom = at.1 + scale.line(Face::Body) as i32;
+            self.wave((left, left + named), bottom, error);
+        }
     }
 }
 
@@ -191,6 +204,8 @@ mod tests {
             },
             dirty: at == 1,
             outside,
+            tint: None,
+            flagged: None,
             shown: at == shown,
             lit: lit.is_some_and(|(it, _)| it == at),
             closing: lit == Some((at, true)),

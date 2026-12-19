@@ -1,9 +1,11 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Command, Cursor, Encoding};
+use pepe_lib::session::places::Placement;
+use pepe_ui::draw::DocBlock;
 
 use crate::{
-    exec::work::Answer,
+    exec::{view::Point, work::Answer},
     world::{DiskStamp, Pasted},
 };
 
@@ -40,9 +42,13 @@ pub struct How {
     pub aside: bool,
     /// Показать вкладку.
     pub show: bool,
+    /// Клавиши остаются, где были: открыто из списка в панели.
+    pub stay: bool,
     /// Только ради предпросмотра: закроется вместе с ним.
     pub peek: bool,
     pub cause: Cause,
+    /// Файла нет - он создаётся с этим текстом.
+    pub template: Option<&'static str>,
 }
 
 /// Чем вызван переход: по причине история решает, писать ли уход с прежнего места.
@@ -117,6 +123,43 @@ pub enum TextsMsg {
     Wrap,
     /// Буфер обмена прочитан для первой из ждущих вставок.
     Pasted(Pasted),
+    /// Докблоки текста `revision` и что с ними сделать.
+    Blocks {
+        path: PathBuf,
+        revision: u64,
+        blocks: Arc<Vec<DocBlock>>,
+        shape: Shape,
+    },
+    /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
+    Rescued { path: PathBuf, text: String },
+    /// Вкладки прошлого сеанса.
+    Resume(Resume),
+    /// Дописать в конец: так пишет чат. Курсор, выделение и история правок - на местах.
+    Append { path: PathBuf, text: String },
+}
+
+/// Что сделать с докблоками.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Shape {
+    /// Разложить оформленные; после открытия (`start`) - все, кроме блока под курсором.
+    Lay { start: bool },
+    /// Блок с первой строкой: оформленный - текстом, текстовый - оформленным.
+    Toggle(usize),
+    /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Lay` следом.
+    Raw(bool),
+}
+
+/// Вкладки прошлого сеанса: ряды панелей, показанное в активной и в другой, доля панелей,
+/// кодировки и перенос.
+#[derive(Debug, Default)]
+pub struct Resume {
+    pub tabs: Vec<PathBuf>,
+    pub sides: Vec<PathBuf>,
+    pub shown: Option<PathBuf>,
+    pub other: Option<PathBuf>,
+    pub share: Option<f32>,
+    pub encodings: HashMap<PathBuf, Encoding>,
+    pub wraps: Vec<(PathBuf, bool)>,
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
@@ -140,14 +183,26 @@ impl From<&Command> for Did {
     }
 }
 
+/// Указатель над текстом.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Over {
+    pub path: PathBuf,
+    /// Точка окна.
+    pub at: Point,
+    /// Символ под ней в свободной зоне текста; за концом ряда - граница, как у курсора.
+    pub spot: Option<Cursor>,
+    /// Строка отметки замечаний у полосы под ней.
+    pub mark: Option<usize>,
+}
+
 #[derive(Debug)]
 pub enum TextsEvent {
     /// Команда тексту исполнена; отказанная - нет.
     Ran { path: PathBuf, did: Did },
     /// Текст просят записать.
     Saving,
-    /// Указатель сдвинулся над местом текста; `None` - ушёл с текста.
-    Pointed(Option<(PathBuf, (usize, usize))>),
+    /// Указатель сдвинулся над текстом; `None` - ушёл с него.
+    Over(Option<Over>),
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.
     Jumped {
         path: PathBuf,
@@ -155,5 +210,11 @@ pub enum TextsEvent {
         /// Место, к которому просили.
         to: Option<Cursor>,
         cause: Cause,
+    },
+    /// Текст проекта `root` закрыт; место в нём, если его стоит помнить.
+    Closed {
+        path: PathBuf,
+        placement: Option<Placement>,
+        root: PathBuf,
     },
 }

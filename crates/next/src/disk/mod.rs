@@ -1,5 +1,6 @@
 //! Файлы открытых текстов на диске: чужие перемены, запись, вопросы о перемене.
 
+mod encoding;
 pub mod msg;
 pub mod view;
 
@@ -12,15 +13,15 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_lib::infra::guard::NOTICE;
+use pepe_lib::{diag::COPY, files::disk::save::is_temporary, infra::guard::NOTICE};
 use pepe_ui::text::{Phrase, Text as Label, t};
 
 use crate::{
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
-        View, feeds,
+        AskId, Asker, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader,
+        Seen, Service, Tracked, View, feeds,
         input::Input,
-        view::{AreaId, Project, Sign, Standing, StandingView, Window},
+        view::{AreaId, Point, Project, Sign, Standing, StandingView, Window},
         work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
     },
     files::view::Folders,
@@ -31,7 +32,7 @@ use crate::{
     },
     world::{Change, DiskStamp, Swap, Watched, World},
 };
-use msg::{Check, DiskEvent, DiskMsg, Tally, Written};
+use msg::{Check, DiskEvent, DiskMsg, Settings, Tally, Written};
 use view::Writing;
 
 /// Сколько после записи файла его перемены считаются своими.
@@ -82,6 +83,10 @@ pub struct Disk {
     sweep: Option<Instant>,
     /// Клавиши были у окна.
     focused: bool,
+    /// Где встаёт меню кодировки: у неё в строке статуса.
+    anchor: Option<Point>,
+    /// Стенограммы идущих чатов.
+    live: BTreeSet<PathBuf>,
 }
 
 feeds! { Disk {
@@ -214,7 +219,7 @@ impl Disk {
         let Some(text) = cx.see::<Text>(path) else {
             return;
         };
-        if self.writing_now.get(path).is_some() {
+        if self.writing_now.get(path).is_some() || self.live.contains(path) {
             return;
         }
         let (known, unread) = (text.disk, self.unread.get(path).copied());
@@ -234,7 +239,11 @@ impl Disk {
     }
 
     /// Пути сменились: о чужих - событие; сверка открытых.
-    fn seen(&mut self, changes: Vec<Change>, cx: &mut Cx<Self>) {
+    fn seen(&mut self, mut changes: Vec<Change>, cx: &mut Cx<Self>) {
+        let transient = |name: &std::ffi::OsStr| {
+            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
+        };
+        changes.retain(|it| !it.path.file_name().is_some_and(transient));
         let now = cx.now;
         let recent = |own: &Own| now - own.at < OWN;
         self.own.retain(|_, own| recent(own) || own.last.is_some());
@@ -451,11 +460,15 @@ impl Disk {
 
                 matches!(check, Check::Ours { .. } | Check::Gone)
             };
-            let written = match known.map(|known| (known, world.stamp(&file))) {
-                Some((_, Err(error))) => Err(error),
+            match known.map(|known| (known, world.stamp(&file))) {
+                Some((_, Err(error))) => return Written::Failed(error.to_string()),
                 Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
-                _ => world.write(&snapshot),
-            };
+                _ => {}
+            }
+            if let Some(sign) = snapshot.unencodable() {
+                return Written::Unencodable(sign);
+            }
+            let written = world.write(&snapshot);
 
             written.map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
         });
@@ -493,6 +506,11 @@ impl Disk {
             }
             Answer::Fresh(Written::Refused) => {
                 Some(Phrase::ChangedOutside(&path.display()).to_string())
+            }
+            Answer::Fresh(Written::Unencodable(sign)) => {
+                self.unencodable(path.clone(), sign, cx);
+
+                Some(Phrase::Unencodable(&path.display(), sign).to_string())
             }
             Answer::Fresh(Written::Failed(error)) => {
                 let (path, error) = (&path.display(), &error);
@@ -597,7 +615,7 @@ impl Component for Disk {
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
             DiskMsg::Seen(Watched::Paths(paths)) => self.seen(paths, cx),
-            DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
+            DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
             DiskMsg::Checked {
                 path,
                 revision,
@@ -626,16 +644,39 @@ impl Component for Disk {
                 revision,
                 answer,
             } => self.taken(path, revision, answer, cx),
+            DiskMsg::Encoding { at } => self.encoding_menu(at, cx),
+            DiskMsg::Picked { path, pick, answer } => self.picked(path, pick, answer, cx),
+            DiskMsg::Reread {
+                path,
+                revision,
+                answer,
+            } => self.reread_done(path, revision, answer, cx),
+            DiskMsg::Recheck(path) => self.check(&path, cx),
+            DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
+            DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
+            DiskMsg::Settings(Settings { file, values }, asker) => {
+                let write = move |world: &dyn World| world.settings(&file, &values);
+                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
+                cx.relay(asker, query, |answer| match answer {
+                    Answer::Fresh(written) => written,
+                    Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
+                });
+            }
+            DiskMsg::Withdrawn(_) => {}
         }
     }
 
-    /// Сброшенный `Texts` мог не получить итог: полная сверка.
+    /// Сброшенный `Texts` мог не получить итог: полная сверка. Стенограммы чатов сброшенного
+    /// `Talk` снова сверяются с диском.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Exec(ExecEvent::Failed(Part::Texts)) = event else {
-            return;
-        };
-        self.sweep = Some(cx.now);
-        self.forget_taking(cx);
+        match event {
+            Event::Exec(ExecEvent::Failed(Part::Texts)) => {
+                self.sweep = Some(cx.now);
+                self.forget_taking(cx);
+            }
+            Event::Exec(ExecEvent::Failed(Part::Talk)) => self.live.clear(),
+            _ => {}
+        }
     }
 
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
@@ -726,8 +767,24 @@ impl Component for Disk {
             swapping: self.swapping.take(),
             sweep: Some(cx.now),
             focused: self.focused,
+            live: std::mem::take(&mut self.live),
             ..Disk::default()
         };
         self.forget_taking(cx);
+    }
+}
+
+/// Файл настроек пишется той же полосой, что тексты: запись вкладки файла и запись значений
+/// не затирают одна другую.
+impl Service for Disk {
+    type Question = Settings;
+    type Reply = Result<String, String>;
+
+    fn asked(settings: Settings, asker: Asker<Disk>) -> DiskMsg {
+        DiskMsg::Settings(settings, asker)
+    }
+
+    fn withdrawn(id: AskId) -> DiskMsg {
+        DiskMsg::Withdrawn(id)
     }
 }

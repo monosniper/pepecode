@@ -41,6 +41,8 @@ pub enum NeedMsg {
     Recheck,
     /// Строка нужного с этим номером - в буфер обмена: найденный путь или команда установки.
     Copy(usize),
+    /// Нажата строка раздела "Окружение" с этим номером среди `view::rows`.
+    Row(usize),
     Surveyed(work::Answer<Vec<Requirement>>),
     /// Нажат вариант окошка.
     Picked(Reply<Picked>),

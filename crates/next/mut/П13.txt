@@ -1,0 +1,229 @@
+# 13.01 отказ одного файла закрывает окно
+@ guard/mod.rs
+-            if waiting.keys().all(|path| is_written(path, cx)) {
+-                self.quitting.remove(&(), cx);
++            if waiting.keys().any(|path| is_written(path, cx)) {
++                self.quitting.remove(&(), cx);
+
+# 13.02 настройки пишутся мимо полосы
+@ disk/mod.rs
+-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
++                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
+
+# 13.03 сверка стенограммы
+@ disk/mod.rs
+-        if self.writing_now.get(path).is_some() || self.live.contains(path) {
++        if self.writing_now.get(path).is_some() {
+
+# 13.04 знак вне кодировки не проверяется до записи
+@ disk/mod.rs
+-            if let Some(sign) = snapshot.unencodable() {
+-                return Written::Unencodable(sign);
+-            }
++
+
+# 13.05 о знаке вне кодировки не спрашивают
+@ disk/mod.rs
+-                self.unencodable(path.clone(), sign, cx);
++
+
+# 13.06 "Сохранить в UTF-8" не пишет
+@ disk/encoding.rs
+     cx.to(TextsMsg::Encode { path, encoding });
+-    cx.to(TextsMsg::Save { paths, over: false });
++    drop(paths);
+
+# 13.07 перечитанное в кодировке кладётся поверх набранного
+= `Reload` о прежней ревизии отбрасывает `Texts`, а `Saved` с тем же содержимым верен и для нынешнего
+@ disk/encoding.rs
+-            .filter(|text| text.revision() == revision)
+
+# 13.08 перечитать с правками - без вопроса
+@ disk/encoding.rs
+-        if !text.dirty {
++        if text.dirty || !text.dirty {
+
+# 13.09 перечитать в кодировке, в которой байты не читаются
+@ disk/encoding.rs
+-    if buffer.encoding().without_bom() != encoding {
++    if buffer.encoding().without_bom() != encoding && false {
+
+# 13.10 меню кодировки: пункты перепутаны
+@ disk/encoding.rs
+-            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item == 0, cx),
++            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item != 0, cx),
+
+# 13.11 нажатие кодировки не доходит до Disk
+@ status/mod.rs
+-                cx.to(DiskMsg::Encoding { at });
++                drop(at);
+
+# 13.12 копии проверок - перемены
+@ disk/mod.rs
+-            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
++            is_temporary(name)
+
+# 13.13 сброс Disk забывает стенограммы
+@ disk/mod.rs
+-            live: std::mem::take(&mut self.live),
++
+
+# 13.14 смена проекта не ждёт записи
+@ guard/mod.rs
+-                        cx.to(TextsMsg::Save { paths, over: false });
+-                        self.settle(cx);
++                        cx.to(TextsMsg::Save { paths, over: false });
++                        self.left(true, cx);
+
+# 13.15 отказ записи не отменяет смену проекта
+@ guard/mod.rs
+                 self.closing.clear();
+-                self.leave_failed(cx);
++
+
+# 13.16 смена проекта с правками - без вопроса
+@ guard/mod.rs
+-        if dirty.is_empty() {
++        if dirty.is_empty() || true {
+ return cx.answer(asker, Reply::Answered(true));
+
+# 13.17 "не сохранять" при смене проекта - отказ
+@ guard/mod.rs
+-                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
++                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(false, cx),
+
+# 13.18 вопрос о смене проекта не снят, когда правки записаны
+@ guard/mod.rs
+-            if asked.keys().all(|path| !is_dirty(path, cx)) {
++            if asked.keys().all(|path| !is_dirty(path, cx)) && false {
+
+# 13.19 знак записи настроек не горит
+@ disk/mod.rs
+-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
++                let query = Query::new(Lane::Writes, write);
+
+# 13.20 отказ записи настроек не доходит
+@ disk/mod.rs
+-                    Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
++                    Answer::Cached(_) | Answer::Failed => Ok(String::new()),
+
+# 13.21 перечитанное то же - перечитывается заново
+@ disk/encoding.rs
+-        if buffer.same_as(&text.snapshot) {
++        if buffer.same_as(&text.snapshot) && false {
+
+# 13.r01 вопрос не узнаёт нынешнюю отметку файла (файл удалён и вернулся прежним)
+@ disk/mod.rs
+-        if let Some(asked) = self.asked.get_mut(&path, cx) {
+-            asked.seen = seen;
+-        }
++
+
+# 13.r02 запись не узнаёт свою прежнюю запись на диске
+@ disk/mod.rs
+-                Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
++                Some((known, Ok(Some(now)))) if now != known && !ours() && false => return Written::Refused,
++                Some((known, Ok(Some(now)))) if now != known => return Written::Refused,
+
+# 13.r03 сверка не узнаёт свою прежнюю запись
+@ disk/mod.rs
+-        [now].into_iter().chain(own.filter(of(text))).collect()
++        [now].into_iter().chain(own.filter(|_| false)).collect()
+
+# 13.r04 просьба записать ещё раз не пишет
+@ texts/mod.rs
+-                None if open.editor().is_dirty() => open.write(again.over, cx),
++                None if false => open.write(again.over, cx),
+
+# 13.r05 на диске то же, что в правленом тексте, - вопрос
+@ disk/mod.rs
+-            Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
++            Check::Other { .. } | Check::Ours { .. } if text.dirty => self.ask(path, seen, cx),
+
+# 13.r06 свои записи - чужие перемены
+@ disk/mod.rs
+-        let foreign = |it: &&Change| !self.own.get(&it.path).is_some_and(recent);
++        let foreign = |_: &&Change| true;
+
+# 13.r07 итог сверки во время записи не отброшен
+@ disk/mod.rs
+         let Some(text) = cx.see::<Text>(&path) else {
+             return;
+         };
+-        if self.writing_now.get(&path).is_some() {
+-            return;
+-        }
+-        let seen = match &check {
++        let seen = match &check {
+
+# 13.r08 вкладка закрывается после записи, хотя набрано ещё
+@ guard/mod.rs
+-        self.closing
+-            .retain(|path, known| revision(path, cx) == Some(*known));
++
+
+# 13.r09 действие пользователя не отменяет отложенный выход
+@ guard/mod.rs
+             Event::Exec(ExecEvent::Acted(_)) => {
+-                self.quitting.remove(&(), cx);
+                 self.leave_failed(cx);
+
+# 13.r10 прочитанное кладётся поверх набранного за время сверки (Disk)
+@ disk/mod.rs
+-            Check::Other { buffer, stamp } if text.revision() == asked => {
++            Check::Other { buffer, stamp } if text.revision() == asked || true => {
+
+# 13.r11 прочитанное кладётся поверх набранного (Texts)
+@ texts/mod.rs
+-                let same = |open: &Open| open.editor().buffer().revision() == revision;
++                let same = |_: &Open| true;
+
+# 13.r12 нечитаемый файл - удалён
+@ disk/mod.rs
+-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
++        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return Check::Gone,
+
+# 13.r13 сброс Texts не сверяет тексты с диском
+@ disk/mod.rs
+-        self.sweep = Some(cx.now);
+-        self.forget_taking(cx);
++        self.forget_taking(cx);
+
+# 13.r14 итог записи: событие раньше конца записи и у удавшейся
+@ disk/mod.rs
+-            cx.to(ended);
+-            cx.emit(DiskEvent::Written { path, failure });
++            cx.emit(DiskEvent::Written { path, failure });
++            cx.to(ended);
+
+# 13.r15 каталоги открытых текстов не слышны
+@ disk/mod.rs
+-            .chain(parents)
++            .chain(parents.filter(|_| false))
+
+# 13.r16 фокус окна не сверяет
+@ disk/mod.rs
+-                if focused && !was {
++                if focused && !was && false {
+
+# 13.r17 в файле больше не текст - текст заменён
+@ disk/mod.rs
+-            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
++            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
+
+# 13.r18 не узнать отметку перед записью - пишется
+= отметку не узнать - нет прав на каталог, и запись тут же отказывает сама
+@ disk/mod.rs
+-                Some((_, Err(error))) => return Written::Failed(error.to_string()),
++                Some((_, Err(error))) => drop(error),
+
+# 13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
+@ guard/mod.rs
+-        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
++        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx) && false;
+
+# 13.r20 вопрос о выходе не снимается, когда всё записано
+@ guard/mod.rs
+-            self.asked = None;
+-            cx.cancel(ASKED);
++

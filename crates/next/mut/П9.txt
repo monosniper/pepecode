@@ -193,8 +193,8 @@
 
 # 9.36 замечания не едут за правкой
 @ servers/known.rs
--                (*start, *end) = (first, at(*end).0);
-+                let _ = (first, end);
+-                    (*start, *end) = span;
++                    let _ = span;
 
 # 9.37 замечания закрытого висят
 @ servers/mod.rs

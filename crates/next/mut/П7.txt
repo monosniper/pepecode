@@ -41,8 +41,8 @@
 
 # 7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
--source: Source::Notice,
-+source: Source::Encoding,
+-        if source != Source::Notice {
++        if source != Source::Encoding {
 
 # 7.10 вид чужого процесса не показан
 @ status/view.rs
@@ -177,8 +177,9 @@
 
 # 7.38 отменённое закрытие остаётся в строке
 @ guard/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(_)) => {}
+ Event::Exec(ExecEvent::Acted(_)) => {
+-self.quitting.remove(&(), cx);
+ self.leave_failed(cx);
 
 # 7.39 каталог, появившийся при подписке на предка, не слушается
 @ world/watch.rs

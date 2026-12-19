@@ -1,0 +1,26 @@
+# Подсказка о слове: после паузы указателя, код и описание; клавиша гасит её.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+файл a.ts
+    const word = "abc";
+    word.length;
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"hoverProvider": true}}
+    textDocument/hover {"contents": {"kind": "markdown", "value": "```typescript\nconst word: string\n```\nСлово **из трёх** букв, см. `length`.\n\n- первая\n- вторая"}}
+---
+работа
+сервер
+указатель 430 90
+время 200
+кадр рано
+время 400
+сервер
+работа
+кадр подсказка
+клавиша Right
+кадр погасла

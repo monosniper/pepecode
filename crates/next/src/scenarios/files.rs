@@ -399,7 +399,10 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
         key(h, "Alt+1");
         let tree = drawn(h);
         assert_ne!(tree, own);
-        assert!(h.exec.sleep_until().is_none(), "мигать нечему");
+        assert!(
+            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
+            "мигать нечему"
+        );
         assert!(keys(h));
         key(h, "Ctrl+F");
         assert!(keys(h), "строка поиска клавиши вернёт");
@@ -409,7 +412,7 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
         // Вернувшийся курсор виден сразу, сколько бы его ни было: мигание - сначала.
         h.focus_window(true);
         assert!(
-            h.exec.sleep_until().is_none(),
+            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
             "клавиши у дерева - мигать нечему"
         );
         let lit = drawn(h);
@@ -704,7 +707,6 @@ fn shown_path_of_the_former_project_is_dropped() {
 
 /// Другой проект, пока клавиши у дерева: новое дерево знает, что они у него.
 #[test]
-#[ignore = "ошибка: Files::reopen ставит дерево нового проекта без клавиш, а они остаются у панели"]
 fn tree_of_another_project_keeps_the_keys() {
     both(FILES, |h| {
         key(h, "Alt+1");

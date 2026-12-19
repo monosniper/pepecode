@@ -1,6 +1,6 @@
 //! Панель файлов: шапка, подвал, полоска спрятанной панели, дерево с полем имени, список.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use pepe_core::{Tree, is_outside_project};
 
@@ -8,14 +8,16 @@ use super::{FieldLook, Ghost, Mark, Pen, Row, Surface, visible_rows};
 use crate::{
     draw::{Area, Display, Face, Fonts, Icon, Look, Scale, Size},
     paint::{
-        FIELD_PAD, FieldSpot, HEAD, Head, HeadSpot, INLINE, Rect, TreeEdit, TreeMarks, blend,
+        FIELD_PAD, FieldSpot, HEAD, Head, HeadSpot, INLINE, Names, Rect, TreeEdit, TreeMarks,
+        blend,
         editor::layout::SPACE,
         files::tree::{
             BUTTON, GAP, HAIR, ICON, NAME_RIGHT, RowContent,
             head::{SEGMENT_PAD, SETTINGS},
         },
+        flag_of,
         kit::Frame,
-        row_height,
+        name_color, row_height,
     },
 };
 
@@ -316,11 +318,12 @@ impl Pen<'_> {
         }
     }
 
-    /// Дерево в `area` с места `top` в строках; поле имени `edit` стоит в своей строке.
+    /// Дерево в `area` с места `top` в строках; поле имени `edit` стоит в своей строке; имена
+    /// файлов с замечаниями `flagged` (по порядку путей) и папок над ними подчёркнуты волной.
     pub fn tree(
         &mut self,
         area: Area,
-        (tree, top): (&Tree, f64),
+        (tree, top, names, flagged): (&Tree, f64, Option<Names>, &[(PathBuf, bool)]),
         edit: Option<TreeEdit>,
         marks: TreeMarks,
         lit: Option<TreeLit>,
@@ -406,18 +409,22 @@ impl Pen<'_> {
                 self.tree_field((width, depth, top), edit, lit);
                 continue;
             }
-            // Цвета git - с П18, волна замечаний - с П15.
-            let color = match () {
+            let color = match names {
                 _ if marks.cut.iter().any(|path| node.path.starts_with(path)) => theme.dim,
-                _ if is_outside_project(&node.path, tree.root()) => {
+                Some(names) => name_color(theme, names, (&node.path, node.dir), theme.text),
+                None if is_outside_project(&node.path, tree.root()) => {
                     blend(theme.text, theme.foreign, 170)
                 }
-                _ => theme.text,
+                None => theme.text,
             };
             let end = place.1 - self.ui(NAME_RIGHT);
             let name = self.fonts.fit(Face::Body, &name, end - text_left, scale);
             let y = scale.centered(Face::Body, top, row_height);
             self.out.text(&name, (text_left, y), color);
+            if let Some(error) = flag_of(flagged, &node.path, node.dir) {
+                let bottom = y + scale.line(Face::Body) as i32;
+                self.wave((text_left, text_left + name.width()), bottom, error);
+            }
         }
     }
 
@@ -514,7 +521,7 @@ mod tests {
                 painter.hover(hover);
                 painter.tree(canvas, ui, (&tree, edit), marks);
             },
-            |pen| pen.tree(area(), (&tree, tree.top()), edit, marks, lit),
+            |pen| pen.tree(area(), (&tree, tree.top(), None, &[]), edit, marks, lit),
         );
     }
 

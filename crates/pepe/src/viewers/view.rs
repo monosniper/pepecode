@@ -5,37 +5,14 @@ use std::path::Path;
 
 use crate::{
     infra::util::{folder, name, size},
-    paint::{self, Area, BarButton, Icon, Notice, Zoom},
+    paint::{self, BarButton, Icon, Notice, Zoom},
     text::{CountNoun, Phrase, Text, t},
     viewers::{
-        BarTexts, PictureView, View, ViewKind, Viewers,
-        archive_viewer::ArchiveView,
-        format_of,
-        pdf_viewer::{Frame, PAGE_GAP, PdfView, STRIP, THUMB, THUMB_GAP, WIDEST},
+        BarTexts, PictureView, View, ViewKind, Viewers, archive_viewer::ArchiveView, format_of,
+        pdf_viewer::PdfView,
     },
 };
 use pepe_lib::viewers::preview::Preview;
-
-/// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
-pub(crate) fn pdf_frame(area: Area, scale: f32, cell: f32) -> Frame {
-    let line = paint::line_height(scale);
-    let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
-    let pad = column.saturating_sub(thumb) / 2;
-    let strip = area.width.saturating_sub(column);
-    let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
-
-    Frame {
-        left: strip.saturating_sub(width) / 2,
-        width,
-        gap: (PAGE_GAP * scale) as usize,
-        thumb_gap: (THUMB_GAP * scale) as usize,
-        view: area.height,
-        line,
-        strip,
-        thumb,
-        pad,
-    }
-}
 
 /// Надпись посреди вкладки `path` без текста: ход и отказы вида, у нетекстового файла - его
 /// формат и размер `bytes` по отметке диска.

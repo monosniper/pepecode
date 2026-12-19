@@ -463,6 +463,7 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
         h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
         assert!(!h.exec.closed());
         h.close_button();
+        h.settle();
         assert!(h.exec.closed());
     });
 }

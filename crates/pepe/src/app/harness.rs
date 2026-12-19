@@ -1004,7 +1004,7 @@ mod bench {
                     fs::write(&path, text).expect("файл обстановки");
                 }
                 if scene.git {
-                    init_git(&dir);
+                    pepe_replay::init_git(&dir);
                 }
                 self.project = Some(dir);
             }
@@ -1803,25 +1803,6 @@ mod bench {
             one.get(at),
             other.get(at)
         )
-    }
-
-    /// `git init` и коммит всех файлов каталога.
-    fn init_git(dir: &Path) {
-        let git = |args: &[&str]| {
-            // Один и тот же коммит в обоих проходах: время правки строк - в сводке `Vcs`.
-            let done = std::process::Command::new("git")
-                .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
-                .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
-                .args(["-c", "user.name=pepe", "-c", "user.email=pepe@localhost"])
-                .args(args)
-                .current_dir(dir)
-                .output()
-                .expect("git");
-            assert!(done.status.success(), "git {args:?}: {done:?}");
-        };
-        git(&["init", "-q", "-b", "main"]);
-        git(&["add", "-A"]);
-        git(&["commit", "-qm", "обстановка"]);
     }
 
     /// Поток проверки окружения `Need`.

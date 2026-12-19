@@ -109,8 +109,8 @@
 # 11.2 подсказка наведения встаёт и у места за краем
 = слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
 @ hints/mod.rs
--        let Some(Beneath::Seen(at, _)) = beneath(&self.view.path, self.view.at, seen) else {
-+        let Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) = beneath(&self.view.path, self.view.at, seen) else {
+-                Some(Beneath::Seen(at, _)) => at,
++                Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) => at,
 
 # 8.1 память разбора не стареет
 @ exec/work.rs
@@ -180,7 +180,7 @@
 +            if shown.is_none() {
 
 # r.6 меню у текста ограничено окном, а не текстом
-@ popup/mod.rs
+@ popup/view.rs
 -            let (_, place) = seen.place(&text_area(path.clone()))?;
 -
 -            Some(place.rect.area())
@@ -200,8 +200,8 @@
 
 # r.9 нажатие отложенного закрытия окна не отменяет
 @ guard/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => _ = self.quitting.remove(&(), cx),
+-            Event::Exec(ExecEvent::Acted(_)) => {
++            Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => {
 
 # r.10 зажатые модификаторы от окна до исполнителя не доходят
 @ world/cycle.rs

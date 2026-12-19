@@ -1,0 +1,148 @@
+# 23.01 сеанс прежнего проекта пишется под новым
+@ session/mod.rs
+-        if let Some(root) = self.project().filter(|_| self.read) {
++        let target = match &after { After::Leave(new) => Some(new), _ => None };
++        if let Some(root) = target.or(self.project()).filter(|_| self.read) {
+
+# 23.02 выход не ждёт записи
+@ exec/mod.rs
+-        (self.leaving || self.exiting) && !self.works.keeping()
++        self.leaving || self.exiting
+
+# 23.03 спасённое забыто до записи файла
+@ session/mod.rs
+-            RESTORE => {
+-                for RescuedFile { path, text } in found {
++            RESTORE => {
++                self.forget_rescued(None, cx);
++                for RescuedFile { path, text } in found {
+
+# 23.04 спасённое забыто и при отказе записи
+= отказ записи оставляет правки, а забывается спасённое только текста без них
+@ session/mod.rs
+-                failure: None,
++                ..
+
+# 23.05 смена проекта без вопроса
+@ session/mod.rs
+-            SessionMsg::Open(root) => self.open(root, cx),
++            SessionMsg::Open(root) => self.keep(After::Leave(root), cx),
+
+# 23.06 спасённое не забывается после записи (П2, В23)
+@ session/mod.rs
+-                if clean {
++                if clean && false {
+
+# 23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
+@ texts/mod.rs
+-        for path in first.clone().into_iter().chain(rest) {
++        let _ = first;
++        for path in rest.chain(order.shown.clone()).chain(order.other.clone()) {
+
+# 23.08 тексты прежнего проекта остаются открытыми
+@ texts/mod.rs
+-                if self.root.as_ref().is_some_and(|was| *was != root) {
++                if false {
+
+# 23.09 места текстов прежнего проекта - в новом
+@ session/mod.rs
+-                if self.root.as_ref() == Some(root) {
++                if self.root.as_ref() == Some(root) || true {
+
+# 23.10 сеанс прежнего корня, дочитанный после смены, раздаётся
+@ session/mod.rs
+-        if self.project() != Some(&root) || self.read {
++        if self.read {
+
+# 23.11 сеанс пишется до прочтения прежнего
+@ session/mod.rs
+-        if let Some(root) = self.project().filter(|_| self.read) {
++        if let Some(root) = self.project() {
+
+# 23.12 окно, сменившее только размер, не пишется
+@ session/mod.rs
+-                if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
++                if false && was.as_ref().map(size) != window.as_ref().map(size) {
+
+# 23.13 первое окно считается переменой: запись без действий
+@ session/mod.rs
+-                if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
++                if was.as_ref().map(size) != window.as_ref().map(size) {
+
+# 23.14 то же записанное пишется снова
+= запись того же текста видна только числом работ полосы записи
+@ session/mod.rs
+-        if files != self.written {
++        if files != self.written || true {
+
+# 23.15 вкладки прошлого сеанса - не по его порядку
+@ panes/mod.rs
+-            sides.regroup(order, &added);
+-            regrouped = true;
++            let _ = (order, &added, sides);
+
+# 23.16 сеанс раскладывает окно с открытыми текстами
+@ texts/mod.rs
+-        let empty = self.open.iter().next().is_none() && self.opening.is_empty();
++        let empty = true;
+
+# 23.17 кодировка из сеанса не читается
+@ texts/mod.rs
+ let (file, wanted, template) = (
+ path.clone(),
+-self.encodings.get(&path).copied(),
++None,
+
+# 23.18 место закрытого файла не встаёт
+@ texts/mod.rs
+-            open.put(placement);
++            let _ = placement;
+
+# 23.20 второе окошко выбора папки
+@ session/mod.rs
+-        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) {
++        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) && false {
+
+# 23.21 выбранная папка с открытым проектом открывается в этом окне
+@ session/mod.rs
+-                    Some(_) => {
+-                        let launch =
+-                            Query::new(Lane::Tools, move |world| world.launch(&root, None, None));
+-                        cx.query(launch.at(LAUNCH), SessionMsg::Launched);
+-                    }
++                    Some(_) => self.open(root, cx),
+
+# 23.22 меню проекта не следит за недавними
+@ session/mod.rs
+-        if self.menu.is_some() {
++        if self.menu.is_some() && false {
+
+# 23.23 сброс Session забывает места закрытых
+@ session/mod.rs
+-            places: std::mem::take(&mut self.places),
++            places: Tracked::default(),
+
+# 23.24 Guard закрывает окно сам, сеанс не пишется
+@ guard/mod.rs
+-            return cx.to(SessionMsg::Exit);
++            return cx.exit();
+
+# 23.25 неответ о спасённом его выбрасывает
+@ session/mod.rs
+-        let Reply::Answered(Picked::Option { option, .. }) = reply else {
+-            return;
+-        };
++        let Reply::Answered(Picked::Option { option, .. }) = reply else {
++            return self.forget_rescued(None, cx);
++        };
+
+# 23.26 чтения каталога состояния - в пуле чтения файлов
+@ session/mod.rs
+-        let read = Query::new(Lane::Tools, move |world| {
++        let read = Query::new(Lane::Reads, move |world| {
+
+# 23.27 открытый проект убирается из недавних
+= меню проекта открытого проекта не показывает, а стартовый экран бывает только без проекта
+@ session/mod.rs
+-        if self.project().is_some_and(|open| open == root) {
++        if false {

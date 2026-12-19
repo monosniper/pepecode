@@ -88,15 +88,23 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         KeyRef::Viewport(path.clone()),
         KeyRef::Caret(path.clone()),
         KeyRef::Journal(path.clone()),
+        KeyRef::Kept(path.clone()),
         KeyRef::Problems(path.clone()),
         area,
+    ];
+    // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
+    // файлу с замечаниями, а не по открытому тексту); знаки переходов этого текста.
+    let marks = [
+        KeyRef::Decor((Part::Diag, path.clone())),
+        KeyRef::NamePaint(Part::Diag),
+        KeyRef::Decor((Part::Nav, path.clone())),
     ];
     let recomputed: BTreeSet<&KeyRef> = counts
         .views
         .keys()
         .filter(|key| key.part() != Some(Part::Echo) && key.part() != Some(Part::Witness))
         .collect();
-    assert_eq!(recomputed, own.iter().collect());
+    assert_eq!(recomputed, own.iter().chain(&marks).collect());
     assert!(own.iter().all(|key| counts.views[key] == 1));
     assert!(h.see::<Viewport>(&path).unwrap().rows.len() <= 20);
     assert_eq!(
@@ -133,7 +141,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         // Нажатие остановило доезд, полоса погасла - ждать нечего.
         h.wait(1000);
         h.wait(200);
-        assert!(h.exec.sleep_until().is_none());
+        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
     });
 }
 

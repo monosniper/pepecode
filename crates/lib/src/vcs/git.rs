@@ -267,6 +267,34 @@ pub fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize>
     }
 }
 
+/// Изменённые строки `changes` и авторы строк `blame` после правок `moves`; `lines` - число
+/// строк после них.
+pub fn shift(
+    changes: &mut Arc<Vec<usize>>,
+    blame: &mut Option<Arc<Blames>>,
+    moves: &[pepe_core::Change],
+    lines: usize,
+) {
+    if moves.is_empty() {
+        return;
+    }
+    let line = |line| crate::lang::syntax::follow::moved_line(line, moves);
+    let mut moved_changes: Vec<usize> = (changes.iter()).filter_map(|&at| line(at)).collect();
+    moved_changes.dedup();
+    *changes = Arc::new(moved_changes);
+    if let Some(blame) = blame.as_mut().filter(|blame| !blame.is_empty()) {
+        let mut moved = vec![None; lines];
+        for (at, author) in blame.iter().enumerate() {
+            if let Some(slot) = line(at).and_then(|at| moved.get_mut(at))
+                && slot.is_none()
+            {
+                slot.clone_from(author);
+            }
+        }
+        *blame = Arc::new(moved);
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -145,7 +145,7 @@ fn menu_at_the_caret(h: &mut Harness) {
     h.wait(1000);
     h.click(&h.text_area("a.rs"), 5, 0);
     h.key("x");
-    h.key("Alt+Enter");
+    h.menu_at_caret("a.rs");
     assert!(h.popup(AreaId::Menu));
 }
 
@@ -182,7 +182,7 @@ fn menu_keeps_to_its_line_to_a_point() {
         // 61,5 точки: ряды и окошко округляются в одну сторону.
         h.touch(at, Some((0.0, -41.0)));
         h.click(&h.text_area("a.rs"), 8, 0);
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         let together = |h: &Harness| {
             let menu = h.rows(&MENU)[0].0.y;
             let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;

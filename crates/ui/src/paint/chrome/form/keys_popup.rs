@@ -16,19 +16,19 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 /// Ширина, поля, высота строки имени, ряда плашек, итога и пояснения, кнопок; промежутки.
-const WIDTH: f32 = 360.0;
-const PAD: f32 = 12.0;
-const NAME: f32 = 20.0;
-const CHIPS: f32 = 32.0;
-const VERDICT: f32 = 20.0;
-const NOTE: f32 = 16.0;
-const BUTTON: f32 = 28.0;
-const VERDICT_GAP: f32 = 8.0;
-const BUTTONS_GAP: f32 = 12.0;
-const CHIP_GAP: f32 = 6.0;
-const ADD: f32 = 24.0;
+pub(crate) const WIDTH: f32 = 360.0;
+pub(crate) const PAD: f32 = 12.0;
+pub(crate) const NAME: f32 = 20.0;
+pub(crate) const CHIPS: f32 = 32.0;
+pub(crate) const VERDICT: f32 = 20.0;
+pub(crate) const NOTE: f32 = 16.0;
+pub(crate) const BUTTON: f32 = 28.0;
+pub(crate) const VERDICT_GAP: f32 = 8.0;
+pub(crate) const BUTTONS_GAP: f32 = 12.0;
+pub(crate) const CHIP_GAP: f32 = 6.0;
+pub(crate) const ADD: f32 = 24.0;
 /// Промежуток между значком итога и текстом.
-const SIGN_GAP: f32 = 8.0;
+pub(crate) const SIGN_GAP: f32 = 8.0;
 
 /// Всплывающая поверхность записи.
 pub struct KeyPopup {

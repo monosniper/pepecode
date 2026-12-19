@@ -12,11 +12,11 @@ use crate::text::{Text, t};
 
 /// Окошко при масштабе 1 (доска "Ветки"): ширина, строка набора, строка списка, шапка группы,
 /// наибольшее число видимых строк, отступ списка от краёв.
-const WIDTH: f32 = 420.0;
-const QUERY: f32 = 40.0;
-const ROW: f32 = 24.0;
+pub(crate) const WIDTH: f32 = 420.0;
+pub(crate) const QUERY: f32 = 40.0;
+pub(crate) const ROW: f32 = 24.0;
 const ROWS: usize = 16;
-const INSET: f32 = 4.0;
+pub(crate) const INSET: f32 = 4.0;
 
 /// Сколько строк из `count` видно в окошке веток на холсте высотой `height`.
 pub fn branches_rows(scale: f32, height: usize, count: usize) -> usize {

@@ -27,7 +27,7 @@ use pepe_ui::{
         self, Display, Look,
         pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
     },
-    paint::Island,
+    paint::{self, Island, flag_of},
     text::Phrase,
 };
 
@@ -42,21 +42,24 @@ use crate::{
         },
         work::Slot,
     },
+    files::view::flagged,
     layout::view::{Favicon, Rooms},
     popup::{
         Popup,
         msg::{Anchor, Ask, Item, Listing, Picked},
     },
+    preview::view::Aside,
     search::view::searching,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
+    vcs::view::{Authors, authors_width, names},
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
-use msg::{PanesEvent, PanesMsg};
+use msg::{Order, PanesEvent, PanesMsg};
 use sides::Sides;
 use strip::{Strip, page};
 use view::{Islands, IslandsView, Landing, Shown, ShownView, Tabs, TabsView, strip, text_area};
@@ -101,6 +104,8 @@ pub struct Panes {
     ghost: Tracked<Ghost>,
     held: Option<Held>,
     wheel: Whole,
+    /// Порядок вкладок прошлого сеанса, пока его тексты читаются.
+    order: Option<Order>,
 }
 
 feeds! { Panes {
@@ -157,11 +162,30 @@ impl View<Islands> for Sides {
                 ..editor
             };
             let rows = page(&self.rows[side], column.width, look, fonts);
+            let mut island = Island::new(area, look.scale.ui, rows);
+            // Колонка авторов строк показанного - слева от текста.
+            let authors = self.shown[side]
+                .as_ref()
+                .and_then(|it| seen.see::<Authors>(it));
+            if let Some(authors) = authors {
+                let width = authors_width(*authors, look.scale.ui, column.width);
+                island.text.left += width;
+                island.text.width -= width;
+            }
 
-            (side == 0 || column.width > 0).then(|| Island::new(area, look.scale.ui, rows))
+            (side == 0 || column.width > 0).then_some(island)
         };
+        let mut islands = [0, 1].map(island);
+        // Предпросмотр справа от текста активной панели.
+        let active = usize::from(self.right);
+        let aside = seen.see::<Aside>(&()).cloned().flatten();
+        let place = aside.zip(islands[active]).map(|(aside, island)| {
+            let (cut, place, gap) = paint::aside(island, aside.share, aside.apart, look.scale.ui);
+            islands[active] = Some(cut);
+            (place, gap)
+        });
 
-        IslandsView([0, 1].map(island))
+        IslandsView(islands, place)
     }
 }
 
@@ -211,6 +235,7 @@ impl Default for Panes {
             ghost: Tracked::default(),
             held: None,
             wheel: Whole::default(),
+            order: None,
         }
     }
 }
@@ -252,6 +277,7 @@ impl Panes {
                 }
             }
         }
+        let mut added = Vec::new();
         for (opened, path) in texts {
             if self.tabs.get(path).is_some() {
                 continue;
@@ -259,9 +285,23 @@ impl Panes {
             if let Some(sides) = self.sides.get_mut(&(), cx) {
                 sides.add(path.clone());
             }
-            self.tabs.insert(path.clone(), Tab::new(opened), cx);
+            let mut tab = Tab::new(opened);
+            // Вкладку прошлого сеанса ставит его порядок.
+            tab.placed =
+                (self.order.iter()).any(|order| order.rows.iter().flatten().any(|it| it == path));
+            self.tabs.insert(path.clone(), tab, cx);
+            added.push(path.clone());
         }
-        if shown(self) != before {
+        // Вкладки сеанса встают перед показанной: ряды - снова к ней.
+        let mut regrouped = false;
+        if let Some(order) = &self.order
+            && !added.is_empty()
+            && let Some(sides) = self.sides.get_mut(&(), cx)
+        {
+            sides.regroup(order, &added);
+            regrouped = true;
+        }
+        if shown(self) != before || regrouped {
             cx.to(PanesMsg::Reveal);
         }
     }
@@ -310,7 +350,7 @@ impl Panes {
         }
     }
 
-    fn put(&mut self, path: PathBuf, aside: bool, show: bool, cx: &mut Cx<Self>) {
+    fn put(&mut self, path: PathBuf, aside: bool, (show, stay): (bool, bool), cx: &mut Cx<Self>) {
         let Some(placed) = self.tabs.get(&path).map(|tab| tab.placed) else {
             return;
         };
@@ -335,7 +375,9 @@ impl Panes {
         }
         if show {
             cx.to(PanesMsg::Reveal);
-            cx.focus(EDITOR);
+            if !stay {
+                cx.focus(EDITOR);
+            }
         }
     }
 
@@ -505,7 +547,12 @@ impl Panes {
     }
 
     /// Вкладка `path` для рисования на месте `rect`.
-    fn drawn<'a>(path: &Path, name: &'a str, rect: pepe_ui::paint::Rect, seen: &Seen) -> Drawn<'a> {
+    fn drawn<'a>(
+        path: &'a Path,
+        name: &'a str,
+        rect: pepe_ui::paint::Rect,
+        seen: &Seen<'a>,
+    ) -> Drawn<'a> {
         let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
 
         Drawn {
@@ -513,6 +560,8 @@ impl Panes {
             rect,
             dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
+            tint: names(seen).map(|names| (path, names)),
+            flagged: flag_of(flagged(seen), path, false),
             shown: false,
             lit: false,
             closing: false,
@@ -545,7 +594,19 @@ impl Component for Panes {
 
     fn handle(&mut self, msg: PanesMsg, cx: &mut Cx<Self>) {
         match msg {
-            PanesMsg::Put { path, aside, show } => self.put(path, aside, show, cx),
+            PanesMsg::Put {
+                path,
+                aside,
+                show,
+                stay,
+                settled,
+            } => {
+                self.put(path, aside, (show, stay), cx);
+                if settled {
+                    self.order = None;
+                }
+            }
+            PanesMsg::Resume(order) => self.order = Some(order),
             PanesMsg::Close(action) => {
                 if let Some(path) = self.shown() {
                     self.close(&path, action, cx);

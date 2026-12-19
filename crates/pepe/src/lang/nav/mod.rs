@@ -25,7 +25,7 @@ use crate::lang::{
 use crate::lsp::language_servers::{Places, Servers};
 use crate::lsp::msg::{Kind, Question, ServersMsg, Spot};
 use crate::viewers::ViewKind;
-use pepe_lib::lang::nav::code_nav::links::link_at;
+use pepe_lib::nav::links::link_at;
 
 pub(crate) mod code_nav;
 mod define;
@@ -109,22 +109,10 @@ impl Nav {
     /// (C14 шаг 7): их типы (у открытых текстов типы - из текста) и вся иерархия забываются;
     /// было что - знаки всех текстов заново.
     fn disk_changed(&mut self, paths: &[PathBuf], lost: bool, fx: &mut Fx<Self>) {
-        let known = &mut self.defs.hierarchy;
-        let declared: Vec<PathBuf> = match lost {
-            true => known.files.keys().cloned().collect(),
-            false => paths.to_vec(),
-        };
-        let stale = (declared.iter())
-            .filter(|path| !self.docs.contains_key(*path))
-            .filter(|path| known.files.remove(*path).is_some())
-            .count();
-        if stale == 0 {
-            return;
+        let open = |path: &Path| self.docs.contains_key(path);
+        if self.defs.hierarchy.forget_changed(paths, lost, open) {
+            self.resolve_all(fx);
         }
-        known.items.clear();
-        known.supers.clear();
-        known.subs.clear();
-        self.resolve_all(fx);
     }
 
     /// Корень проекта - копия `Cx.root`; проект сменился - иерархия прежнего забыта.

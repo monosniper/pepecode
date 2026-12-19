@@ -29,6 +29,11 @@ impl Head<'_> {
         Title::places(&mut measure, scale.ui, self.heading)
     }
 
+    /// Края кнопок проекта и ветки от левого края заголовка.
+    pub(super) fn places_of(&self) -> [(f32, f32); 2] {
+        self.places()
+    }
+
     /// Кнопка под точкой области.
     pub(super) fn under(&self, (x, y): (f32, f32)) -> Option<Button> {
         let (ui, height) = (self.look.scale.ui, self.area.height);
@@ -70,6 +75,11 @@ impl Head<'_> {
                 self.project(project.0, favicon, out);
             }
             if branch.1 > branch.0 {
+                if hot == Some(Source::Branch) {
+                    let place = Title::button(height, self.look.scale.ui);
+                    let radius = 6.0 * self.look.scale.ui;
+                    out.round(branch, place, radius, self.look.on_frame(FILL_HOVER));
+                }
                 self.branch(branch.0, out);
             }
             self.window(hot, out);

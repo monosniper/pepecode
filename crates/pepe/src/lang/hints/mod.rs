@@ -19,7 +19,7 @@ use crate::lang::{
     hints::{
         completion::Completion,
         crumbs::FileSymbols,
-        hover::{HoverState, lines, markdown},
+        hover::HoverState,
         known::Known,
         msg::{HintsMsg, Info},
         signature::SignatureAnchor,
@@ -29,8 +29,11 @@ use crate::lang::{
 use crate::lsp::language_servers::Servers;
 use crate::lsp::msg::{Kind, Question, ServersAnswer, ServersMsg, Why, WordSpan};
 use crate::viewers::ViewKind;
-use pepe_lib::lang::hints::docblock;
 use pepe_lib::lsp::Call;
+use pepe_lib::{
+    hints::hover::{lines, markdown},
+    lang::hints::docblock,
+};
 
 pub(crate) mod completion;
 pub(crate) mod crumbs;

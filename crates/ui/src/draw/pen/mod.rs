@@ -1,39 +1,51 @@
 //! Общие элементы интерфейса списком примитивов: поверхности, кнопки, клавиши, строки списков,
 //! поле ввода. Состояние - под указателем ли, выбрано ли - говорит владелец области.
 
+mod blame;
+mod branches;
 mod button;
 mod empty;
 mod field;
 mod files;
 mod find;
 mod finder;
+mod form;
 mod key_chip;
 mod list;
+mod markdown;
 mod modal;
 mod popup;
+mod status;
 mod surface;
+mod table;
 mod tabs;
 mod viewer;
+mod welcome;
 
+pub use branches::{BranchesPlace, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use empty::EmptyPlace;
-pub use field::{FieldLook, field_at};
+pub use field::{FieldLook, field_at, status_field};
 pub use files::{
     HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
     tree_rows,
 };
 pub use find::{FindPlace, FindSpot};
 pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
+pub use form::{FormPlace, FormSpot};
 pub use key_chip::{KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
+pub use markdown::{AsideSpot, Document, Pointed};
 pub use modal::ModalPlace;
 pub use popup::PopupPlace;
+pub use table::TableText;
 pub use tabs::{Tab, tab_cross};
 pub use viewer::{ViewSpot, zoom_off};
+pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
 
 pub use crate::paint::kit::{Frame, anchor_by};
 
-use super::{Display, Face, Fonts, Icon, Look, Size};
+use super::{Display, Face, Fonts, Icon, Item, Look, Size};
 
 /// Куда рисуют, под какой вид и чем мерят.
 pub struct Pen<'a> {
@@ -60,6 +72,18 @@ impl Pen<'_> {
         self.out.text(&line, at, color);
 
         line.width()
+    }
+
+    /// Волна замечаний под текстом от края до края над нижним краем `bottom`: ошибка - красная,
+    /// предупреждение - жёлтая.
+    pub fn wave(&mut self, edges: (f32, f32), bottom: i32, error: bool) {
+        let theme = &self.look.theme;
+        let color = if error { theme.error } else { theme.warning };
+        self.out.push(Item::Wave {
+            edges,
+            bottom,
+            color,
+        });
     }
 
     /// Значок посередине полосы с верхом `top` и высотой `height`.

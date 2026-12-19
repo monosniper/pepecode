@@ -24,7 +24,7 @@ use crate::lang::{
     syntax::{Language, follow},
 };
 use crate::viewers::ViewKind;
-use pepe_lib::lang::diag::checks::Target;
+use pepe_lib::diag::checks::Target;
 
 pub(crate) mod checks;
 mod fixes;

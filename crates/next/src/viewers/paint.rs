@@ -1,5 +1,5 @@
 //! Рисование вида и места его кнопок: полоса над видом, картинка с панелью масштаба или кнопкой
-//! проигрывания, надписи, архив.
+//! проигрывания, надписи, страницы PDF с миниатюрами, архив.
 
 use std::{path::Path, time::Instant};
 
@@ -16,7 +16,7 @@ use pepe_ui::{
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::{Packed, Sheet, Shot, Shows, view::view_area};
+use super::{Packed, Sheet, Shot, Shows, pdf::frame_in, unreadable, view::view_area};
 use crate::{
     exec::{
         Seen,
@@ -60,20 +60,35 @@ pub(super) fn pane(path: &Path, seen: &Seen) -> Option<Rect> {
 struct Bar {
     name: String,
     details: Vec<String>,
+    aside: String,
     actions: Vec<(BarButton, Icon, &'static str)>,
 }
 
 impl Bar {
+    /// Имя, папка, у PDF - число страниц, объём и текущая страница, у видео - кнопка плеера.
     fn new(path: &Path, sheet: &Sheet, seen: &Seen) -> Bar {
         let root = seen.see::<Project>(&()).cloned().unwrap_or_default();
         let actions = match sheet.playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(Label::OpenInPlayer))],
             false => Vec::new(),
         };
+        let mut details = vec![folder(path, &root)];
+        let mut aside = String::new();
+        if let Shows::Pdf(Some(book)) = &sheet.shows {
+            let count = book.pages.len();
+            details.push(Phrase::Count(CountNoun::Pages, count).to_string());
+            details.extend(bytes(path, seen).map(size));
+            aside = Phrase::PageOf {
+                page: book.current + 1,
+                pages: count,
+            }
+            .to_string();
+        }
 
         Bar {
             name: name(path),
-            details: vec![folder(path, &root)],
+            details,
+            aside,
             actions,
         }
     }
@@ -83,7 +98,7 @@ impl Bar {
         let bar = ViewBar {
             name: &self.name,
             details: &details,
-            aside: "",
+            aside: &self.aside,
             actions: &self.actions,
         };
         let lit = lit.then_some(0);
@@ -140,8 +155,8 @@ fn pill(path: &Path, shot: &Shot, bytes: Option<u64>) -> String {
     facts.join(" · ")
 }
 
-/// Надпись посреди вида: ход и отказы.
-fn note(shows: &Shows) -> Option<Notice> {
+/// Надпись посреди вида файла `path`: ход и отказы.
+fn note(path: &Path, shows: &Shows) -> Option<Notice> {
     let notice = |error, title: Label, detail: &str| Notice {
         sign: Icon::Film,
         error,
@@ -152,7 +167,7 @@ fn note(shows: &Shows) -> Option<Notice> {
     match shows {
         Shows::Frame(None) => Some(notice(false, Label::GettingFrame, "")),
         Shows::Frame(Some(error)) => Some(notice(true, Label::FrameFailed, error)),
-        Shows::Broken(error) => Some(notice(true, Label::PictureUnreadable, error)),
+        Shows::Broken(error) => Some(notice(true, unreadable(path), error)),
         _ => None,
     }
 }
@@ -262,8 +277,16 @@ impl Sheet {
                     };
                     pen.archive(room, sheet, lit == Some(ViewSpot::Unpack));
                 }
+                Shows::Pdf(Some(book)) => {
+                    let thumb = match lit {
+                        Some(ViewSpot::Thumb(page)) => Some(page),
+                        _ => None,
+                    };
+                    let frame = frame_in(area.into(), seen);
+                    book.paint((room, frame), (now, thumb), pen);
+                }
                 shows => {
-                    if let Some(notice) = note(shows) {
+                    if let Some(notice) = note(path, shows) {
                         pen.notice(room, &notice);
                     }
                 }
@@ -271,9 +294,14 @@ impl Sheet {
         });
     }
 
-    /// Что под точкой `at` вида в месте текста `rect`: кнопки полосы, проигрывания, масштаба,
-    /// распаковки, сама картинка.
-    pub(super) fn under(&self, path: &Path, (rect, at): (Rect, Point), seen: &Seen) -> Under {
+    /// Что под точкой `at` вида в месте текста `rect` в `now`: кнопки полосы, проигрывания,
+    /// масштаба, распаковки, миниатюры PDF, сама картинка.
+    pub(super) fn under(
+        &self,
+        path: &Path,
+        (rect, at, now): (Rect, Point, Instant),
+        seen: &Seen,
+    ) -> Under {
         // Кнопки другой панели не нажимаются и не подсвечиваются.
         if !active(path, seen) {
             return Under::default();
@@ -318,6 +346,11 @@ impl Sheet {
                     place
                         .contains(at)
                         .then_some((ViewSpot::Unpack, packed.unpacking))
+                }
+                Shows::Pdf(Some(book)) => {
+                    let frame = frame_in(area.into(), seen);
+                    let page = book.thumb_at((room, frame), (at, now), pen);
+                    page.map(|page| (ViewSpot::Thumb(page), false))
                 }
                 _ => None,
             }

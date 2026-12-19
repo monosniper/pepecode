@@ -20,9 +20,9 @@ use lsp_types::{
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
+    diag::Problem,
     files::{Bin, file_ops},
     keymap::pressed::{Pressed, press},
-    lang::diag::Problem,
     lsp::{
         self,
         registry::{self, Entry},
@@ -33,6 +33,9 @@ use pepe_lib::{
         self,
         archive::{self, Format, Listing},
         kind::ViewKind,
+        pdf::Document,
+        preview::{self, Preview},
+        preview_images::Images,
     },
 };
 use pepe_ui::{
@@ -56,31 +59,35 @@ use crate::{
     exec::{
         At, Exec, Part, Stored,
         fuse::{self, Bomb},
-        input::Button,
+        input::{self, Act as Action, Button},
         place_of,
         view::{
-            AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Standing, Window,
-            WindowView,
+            Area, AreaId, AreaRef, EDITOR, Origin, Place, PlaceId, Point, Project, Rect, Stack,
+            Standing, Window, WindowView,
         },
         work::{Feed, Finished, Later, RequestId, SubId},
     },
     file_ops::view::Naming,
     files::view::{Folders, LineView, TREE, Tree},
-    hints::view::Hover,
+    hints::view::{Hover, Signed},
     layout::view::{PROMPT, Split},
     panes::view::{Shown, Tabs, strip, text_area},
-    popup::view::{Dialog, Listed},
+    popup::{
+        msg::{Anchor, PopupMsg},
+        view::{Dialog, Listed},
+    },
+    preview::view::Aside,
     search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     texts::{
         msg::{How, TextsMsg},
-        view::{Text, Viewport, peeked},
+        view::{Caret, Text, Viewport, peeked},
     },
     world::{
-        self, Board, Change, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed, Missing,
-        Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap, Watched,
-        World,
+        self, Board, Change, ChatSignal, ChatStart, ChatUpdate, CheckResults, Clip, DiskStamp,
+        Grep, Grepped, Highlighting, Installed, Job, Missing, Note, ParseResult, Pasting, Request,
+        Requirement, RescuedFile, ServerSignal, Start, Swap, Watched, World, store,
     },
 };
 
@@ -128,15 +135,31 @@ fn server_of(start: &Start) -> Language {
     Language::TABLE[module.expect("команду дал подложный край")].0
 }
 
+/// Ответ сервера по параметрам вопроса.
+type Computed = Box<dyn Fn(&Value) -> Value + Send>;
+
 /// Ответ сервера, посчитанный и ещё не посланный.
 struct Held {
     id: RequestId,
     send: Box<dyn FnOnce() + Send>,
 }
 
+/// Процесс чата: запуск, сказанное ему, ответы на запросы разрешений.
+struct Chat {
+    start: ChatStart,
+    feed: Feed<ChatSignal>,
+    said: Vec<String>,
+    permits: Vec<(String, bool)>,
+}
+
 struct State {
     now: Instant,
     watches: BTreeMap<SubId, (PathBuf, Feed<Watched>)>,
+    chats: BTreeMap<SubId, Chat>,
+    /// Номер последней сессии чата.
+    sessions: u64,
+    /// Запуски чатов по порядку.
+    chatted: Vec<ChatStart>,
     services: BTreeMap<SubId, Server>,
     held: Vec<Held>,
     /// Снятые вопросы, ответ на которые ещё держался.
@@ -179,11 +202,17 @@ struct State {
     abilities: Option<Value>,
     /// Ответы сервера из сценария: метод и ответ или слова отказа.
     replies: Vec<(String, Result<Value, String>)>,
+    /// Ответы сервера из сценария, посчитанные по параметрам вопроса.
+    computed: Vec<(String, Computed)>,
     /// Вопросы серверам: метод и параметры.
     heard: Vec<(String, Value)>,
     browsed: Vec<String>,
     /// Файлы, отданные программе системы.
     played: Vec<PathBuf>,
+    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` падает.
+    inspected: usize,
+    /// Нарисованные страницы PDF: номер и ширина.
+    pages: Vec<(usize, usize)>,
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
@@ -205,6 +234,14 @@ struct State {
     binned: usize,
     no_bin: bool,
     bin_falls: bool,
+    git: super::vcs::Git,
+    /// Прочитанные файлы по порядку.
+    read: Vec<PathBuf>,
+    /// Каталог, который выберут в окошке системы.
+    chosen: Option<PathBuf>,
+    /// Чтение и запись каталога состояния падают.
+    recall_falls: bool,
+    keep_falls: bool,
 }
 
 pub struct Fake {
@@ -306,6 +343,7 @@ impl World for Fake {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
+        state.read.push(path.to_owned());
         if std::mem::take(&mut state.vanish) {
             fs::remove_file(path)?;
         }
@@ -318,15 +356,61 @@ impl World for Fake {
         Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
+    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+        assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
+        if self.state().no_writes {
+            return Err("нет прав".into());
+        }
+
+        pepe_lib::files::disk::save::write_settings(file, values)
+    }
+
     fn rescue(&self, root: &Path, text: &Snapshot) {
-        let dir = self.saved.join(root.file_name().unwrap());
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
+        store::rescue(Some(&self.saved), root, text);
+    }
+
+    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+        store::rescued(Some(&self.saved), root)
+    }
+
+    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
+        store::forget_rescued(Some(&self.saved), root, paths);
+    }
+
+    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
+        assert!(!self.state().recall_falls, "чтение состояния упало");
+        store::recall(Some(&self.saved), name)
+    }
+
+    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
+        assert!(!self.state().keep_falls, "запись состояния упала");
+        store::keep(Some(&self.saved), files);
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        self.state().chosen.clone()
+    }
+
+    fn create(&self, path: &Path, text: &str) -> io::Result<()> {
+        if self.state().no_writes {
+            return Err(io::Error::other("нет прав"));
+        }
+        pepe_lib::editor::tabs::create(path, text)
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
-        if self.state().no_writes {
+        // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
+        let barred = snapshot.path().to_string_lossy().contains("нельзя");
+        if self.state().no_writes || barred {
             return Err(io::Error::other("нет прав"));
         }
         let file = fs::File::create(snapshot.path())?;
@@ -503,8 +587,10 @@ impl World for Fake {
         let mut state = self.state();
         state.asked += usize::from(method == HoverRequest::METHOD);
         state.heard.push((method.into(), params.clone()));
+        let computed = state.computed.iter().find(|(on, _)| on == method);
         let scripted = state.replies.iter().find(|(on, _)| on == method);
         let said = match scripted {
+            _ if computed.is_some() => Ok(computed.map(|(_, reply)| reply(&params)).unwrap()),
             Some((_, said)) => said.clone(),
             None if state.recorded.is_some() => match state.recorded(server, method) {
                 Some(said) => Ok(said),
@@ -620,6 +706,79 @@ impl World for Fake {
         Ok(())
     }
 
+    fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
+        let state = &mut self.state();
+        let absent = state.absent.iter().any(|name| name == "git");
+
+        state.git.run(absent, dir, arguments, limit)
+    }
+
+    fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
+        self.state().git.checkout(root, name, remote)
+    }
+
+    fn prepare(
+        &self,
+        _: Option<&Path>,
+        target: &crate::world::Target,
+        step: &dyn Fn(usize),
+    ) -> crate::world::Prepared {
+        let prepared = self.state().git.prepare(target);
+        step(1);
+
+        prepared
+    }
+
+    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+        self.state().git.launch(root, base, label)
+    }
+
+    fn inspect(&self, mut job: Job) -> CheckResults {
+        let fall = |target: &world::CheckTarget| target.path.ends_with("упадёт.rs");
+        assert!(!job.targets.iter().any(fall), "проверка упала");
+        let mut state = self.state();
+        state.inspected += 1;
+        // Обвязка main в записях процессов не запускает: проверки молчат.
+        if state.recorded.is_some() {
+            job.checks
+                .iter_mut()
+                .for_each(|check| check.command = "true".into());
+        }
+        drop(state);
+
+        pepe_lib::diag::checks::inspect_job(job)
+    }
+
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+        assert!(!text.contains("упадёт"), "разбор предпросмотра упал");
+        let preview = preview::parse(path, text, &mut images);
+
+        (preview, images)
+    }
+
+    fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
+        Document::open(path)
+    }
+
+    /// Подложная страница: квадрат цвета по номеру.
+    fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
+        let _ = document;
+        self.state().pages.push((page, width));
+
+        Some(Picture {
+            width,
+            height: width,
+            pixels: vec![0x0010_2030 + page as u32; width * width],
+            frames: Vec::new(),
+        })
+    }
+
+    fn connections(&self, _: Option<&Path>, gitlab: &str) -> String {
+        assert!(gitlab != "упадёт", "отчёт о подключениях упал");
+
+        format!("git: есть\nGitLab {gitlab}: нет ключа")
+    }
+
     fn withdraw(&self, _: SubId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
@@ -627,10 +786,52 @@ impl World for Fake {
         state.withdrawn += before - state.held.len();
     }
 
+    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+        let mut state = self.state();
+        state.sessions += 1;
+        let script = home.join(format!("{}.md", state.sessions));
+        fs::create_dir_all(home).unwrap();
+        if !script.exists() {
+            fs::write(&script, title).unwrap();
+        }
+
+        Ok(script)
+    }
+
+    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+        let mut state = self.state();
+        state.chatted.push(start.clone());
+        let chat = Chat {
+            start,
+            feed,
+            said: Vec::new(),
+            permits: Vec::new(),
+        };
+        state.chats.insert(chat.feed.id(), chat);
+    }
+
+    fn say(&self, chat: SubId, text: &str) {
+        if let Some(chat) = self.state().chats.get_mut(&chat) {
+            chat.said.push(text.to_owned());
+        }
+    }
+
+    fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+        if let Some(chat) = self.state().chats.get_mut(&chat) {
+            chat.permits.push((id.to_owned(), input.is_some()));
+        }
+    }
+
+    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        world::saved(home)
+    }
+
     fn stop(&self, id: SubId) {
         let mut state = self.state();
         assert!(
-            state.services.remove(&id).is_some() | state.watches.remove(&id).is_some(),
+            state.services.remove(&id).is_some()
+                | state.watches.remove(&id).is_some()
+                | state.chats.remove(&id).is_some(),
             "погашено неоткрытое"
         );
     }
@@ -642,6 +843,8 @@ fn scene(command: &str) -> Box<Settings> {
     settings.servers[Language::Python.module()].command = command.into();
     let on = [Language::Rust, Language::Python].map(Language::module);
     settings.languages = std::array::from_fn(|module| on.contains(&module));
+    // Подложной сервер ставит подсказку в начало каждого текста: она сдвигала бы точки сценариев.
+    settings.inlays = false;
 
     settings
 }
@@ -830,15 +1033,39 @@ impl Harness {
         for dir in dirs {
             fs::create_dir(h.path(dir)).unwrap();
         }
-        h.exec.start();
-        h.exec.send(ConfigMsg::Settings(scene("pylsp")));
-        h.settle();
+        h.begin();
 
         h
     }
 
+    /// Окно открыто, настройки и их файл пришли.
+    pub fn begin(&mut self) {
+        self.exec.start();
+        self.exec.send(ConfigMsg::Settings(scene("pylsp")));
+        let file = self.settings_file();
+        self.exec.send(ConfigMsg::File {
+            shown: file.display().to_string(),
+            file: Some(file),
+            home: None,
+        });
+        self.settle();
+    }
+
+    /// Файл настроек сценария: рядом с проектом, не в нём.
+    pub fn settings_file(&self) -> PathBuf {
+        self.world
+            .dir
+            .with_extension("config")
+            .join("settings.conf")
+    }
+
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
+        Harness::of(Harness::folder(files), window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Свой каталог сценария с файлами `files`; каталог состояния - рядом, `.state`.
+    pub fn folder(files: &[(&str, &str)]) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
@@ -850,15 +1077,25 @@ impl Harness {
             fs::write(path, text).unwrap();
         }
 
-        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+        dir
     }
 
     /// Окно `window` проекта `dir`, ещё не открытое.
     pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        Harness::rooted(dir.clone(), dir, window, reversed)
+    }
+
+    /// Окно `window` с корнем проекта `root`, каталог сценария - `dir`.
+    pub fn rooted(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         fuse::arm(None);
+        // Стенограммы чатов потока теста - заново.
+        pepe_lib::chat::fresh();
         let state = State {
             now: Instant::now(),
             watches: BTreeMap::new(),
+            chats: BTreeMap::new(),
+            sessions: 0,
+            chatted: Vec::new(),
             services: BTreeMap::new(),
             held: Vec::new(),
             withdrawn: 0,
@@ -883,9 +1120,12 @@ impl Harness {
             provided: Vec::new(),
             abilities: Some(able()),
             replies: Vec::new(),
+            computed: Vec::new(),
             heard: Vec::new(),
             browsed: Vec::new(),
             played: Vec::new(),
+            inspected: 0,
+            pages: Vec::new(),
             recorded: None,
             mark: "",
             board: Board::default(),
@@ -899,13 +1139,18 @@ impl Harness {
             binned: 0,
             no_bin: false,
             bin_falls: false,
+            git: super::vcs::Git::default(),
+            read: Vec::new(),
+            chosen: None,
+            recall_falls: false,
+            keep_falls: false,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
             saved: dir.with_extension("state"),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, window, reversed);
+        let exec = Exec::new(world.clone(), root, window, reversed);
 
         Harness {
             exec,
@@ -970,12 +1215,18 @@ impl Harness {
             .watches
             .keys()
             .chain(state.services.keys())
+            .chain(state.chats.keys())
             .copied()
             .collect();
         assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
+        let git = seen.see::<Project>(&()).map(|root| root.join(".git"));
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
+        heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
+        // Без проекта слушать нечего.
         let root = seen.see::<Project>(&()).into_iter();
+        let root = root.filter(|root| !root.as_os_str().is_empty());
         let shown = root.chain(seen.see::<Folders>(&()).unwrap());
         let shown = shown.map(PathBuf::as_path);
         let shown: BTreeSet<&Path> = shown
@@ -1014,6 +1265,8 @@ impl Harness {
     /// Настройки по умолчанию с правкой `change`.
     pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
         let mut settings = Box::new(Settings::default());
+        // Подсказки в коде в сценариях выключены, как в `scene`.
+        settings.inlays = false;
         change(&mut settings);
         self.exec.send(ConfigMsg::Settings(settings));
         self.settle();
@@ -1217,6 +1470,15 @@ impl Harness {
     /// Слова строки ввода и её списка, какими их пишет `App::observed`; `was` - прежние слова
     /// списка: main помнит его и после закрытия строки.
     pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
+        if let Some(words) = self.branches() {
+            return [("строка", words), ("список", String::new())];
+        }
+        if let Some(asking) = crate::status::view::asking(&self.exec.seen()) {
+            let (label, text) = (&asking.label, &asking.text);
+            let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
+
+            return [("строка", words), ("список", was.into())];
+        }
         let Some(line) = self.prompt() else {
             // Поле имени в дереве у main - такая же строка.
             let naming = self.see::<Naming>(&()).map(|naming| {
@@ -1224,6 +1486,14 @@ impl Harness {
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
+            // Поле узла GitLab у main - тоже строка.
+            let screen = self.see::<crate::setup::view::Screen>(&());
+            let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
+                let label = t(Label::AskGitlab);
+
+                format!("{label} {text:?} [false, false, false] замена в фокусе false")
+            });
+            let naming = naming.or(gitlab);
 
             return [
                 ("строка", naming.unwrap_or_default()),
@@ -1246,6 +1516,29 @@ impl Harness {
         });
 
         [("строка", words), ("список", listed.unwrap_or(was.into()))]
+    }
+
+    /// Окошко веток словами строки ввода main: вид и набранное; без git веток в нём нет.
+    fn branches(&self) -> Option<String> {
+        let line = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Prompt,
+        };
+        let origin = self.see::<Area>(&line)?.origin.as_ref()?;
+        let label = match origin.act {
+            Action::Key(Act::GitBranches) => Label::AskBranch,
+            _ => Label::AskCheckout,
+        };
+        // Поле - первая надпись окошка; пустое показывает подсказку.
+        let typed = self.rows(&line).into_iter().next().map(|(_, text)| text);
+        let typed = typed
+            .filter(|it| it != t(Label::Branch))
+            .unwrap_or_default();
+
+        Some(format!(
+            "{} {typed:?} [false, false, false] замена в фокусе false",
+            t(label)
+        ))
     }
 
     /// Обходов проекта и поисков по нему с прошлого вызова.
@@ -1322,7 +1615,12 @@ impl Harness {
 
     /// Предпросмотра справа ещё нет (П20).
     pub fn panel_words(&self) -> String {
-        format!("{} false", self.see::<Split>(&()).expect("раскладка").panel)
+        let previewed = self.see::<Aside>(&()).is_some_and(Option::is_some);
+
+        format!(
+            "{} {previewed}",
+            self.see::<Split>(&()).expect("раскладка").panel
+        )
     }
 
     /// Точка строки дерева с путём `name` от корня.
@@ -1479,10 +1777,11 @@ impl Harness {
         self.exec.wheel(at, delta, phase);
     }
 
-    /// Указатель над местом текста.
+    /// Указатель над местом текста и постоял там, сколько ждёт подсказка о слове.
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
         self.exec.pointer(at);
+        self.pass(pepe_lib::hints::hover::REST);
     }
 
     pub fn close_button(&mut self) {
@@ -1493,6 +1792,49 @@ impl Harness {
             },
             Button::Left,
         );
+    }
+
+    /// Сколько заданий своих проверок прогнано.
+    pub fn inspected(&self) -> usize {
+        self.world.state().inspected
+    }
+
+    /// Середина отметки замечаний строки `line` текста `name` без свёрток и переноса.
+    pub fn problem_mark(&self, name: &str, line: usize) -> Point {
+        let place = place_of(&self.exec, &self.text_area(name)).unwrap();
+        let rows = self
+            .see::<Text>(&self.path(name))
+            .unwrap()
+            .snapshot
+            .line_count();
+        let seen = self.exec.seen();
+        let look = seen.look();
+        let height = place.area().height;
+        let top = pepe_ui::paint::mark_at((line, rows), (height, look.line()), look.scale.ui);
+        let thick = look.scale.size(pepe_ui::paint::MARK_THICK) as f64;
+
+        Point {
+            x: place.x + place.width - 1.0,
+            y: place.y + f64::from(top) + thick / 2.0,
+        }
+    }
+
+    /// Меню из двух действий у курсора текста `name`: открыто не кнопкой меню.
+    pub fn menu_at_caret(&mut self, name: &str) {
+        let path = self.path(name);
+        let caret = self.see::<Caret>(&path).unwrap().cursor;
+        let origin = Origin {
+            act: input::Act::Key(Act::CodeFixes),
+            source: input::Source::Keyboard,
+        };
+        self.exec.send(PopupMsg::Menu {
+            origin,
+            at: text_area(path.clone()),
+            anchor: Anchor::Text(path, (caret.line, caret.column)),
+            acts: vec![Act::EditUndo, Act::FindInFile],
+            on: Vec::new(),
+        });
+        self.settle();
     }
 
     pub fn menu_button(&mut self) {
@@ -1601,11 +1943,41 @@ impl Harness {
     }
 
     /// Текст файла в каталоге восстановления.
+    /// Спасённый текст файла `name` в каталоге восстановления любого проекта.
     pub fn rescued(&self, name: &str) -> Option<String> {
-        let root = self.see::<Project>(&())?;
-        let dir = self.world.saved.join(root.file_name()?);
+        let path = self.path(name);
+        let projects = fs::read_dir(self.world.saved.join("recovery")).ok()?;
+        let mut found = projects
+            .flatten()
+            .flat_map(|dir| pepe_lib::session::rescue_files::read(&dir.path()));
 
-        fs::read_to_string(dir.join(name)).ok()
+        found.find(|file| file.path == path).map(|file| file.text)
+    }
+
+    /// Файл каталога состояния, путь от него.
+    pub fn state_file(&self, name: &str) -> PathBuf {
+        self.world.saved.join(name)
+    }
+
+    /// Каталог, который выберут в окошке системы.
+    pub fn choose_folder(&self, chosen: Option<PathBuf>) {
+        self.world.state().chosen = chosen;
+    }
+
+    /// Проекты открытых вторых окон с прошлого вызова.
+    pub fn launched(&self) -> Vec<PathBuf> {
+        let launches = std::mem::take(&mut self.world.state().git.launches);
+        let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
+            assert_eq!((base, label), (None, None), "окно без просмотра ветки");
+            root
+        };
+        launches.into_iter().map(root).collect()
+    }
+
+    /// Чтение (`recall`) или запись каталога состояния падают.
+    pub fn state_falls(&self, recall: bool, keep: bool) {
+        let mut state = self.world.state();
+        (state.recall_falls, state.keep_falls) = (recall, keep);
     }
 
     pub fn on_disk(&self, name: &str) -> String {
@@ -1649,6 +2021,11 @@ impl Harness {
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
         self.world.state().reads
+    }
+
+    /// Прочитанные файлы по порядку с прошлого вызова.
+    pub fn read_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().read)
     }
 
     /// Грамматики языка нет, пока её не поставят.
@@ -1757,6 +2134,11 @@ impl Harness {
         std::mem::take(&mut self.world.state().played)
     }
 
+    /// Нарисованные страницы PDF (номер и ширина) с прошлого вызова.
+    pub fn pages(&self) -> Vec<(usize, usize)> {
+        std::mem::take(&mut self.world.state().pages)
+    }
+
     /// Страницы, открытые браузером с прошлого вызова.
     pub fn browsed(&self) -> Vec<String> {
         std::mem::take(&mut self.world.state().browsed)
@@ -1790,6 +2172,56 @@ impl Harness {
     pub fn other_command(&mut self, command: &str) {
         self.world.state().deferred.remove(&Language::Python);
         self.exec.send(ConfigMsg::Settings(scene(command)));
+    }
+
+    /// Запуски чатов по порядку.
+    pub fn chatted(&self) -> Vec<ChatStart> {
+        self.world.state().chatted.clone()
+    }
+
+    /// Стенограммы идущих чатов.
+    pub fn chats(&self) -> Vec<PathBuf> {
+        let state = self.world.state();
+
+        state
+            .chats
+            .values()
+            .map(|it| it.start.script.clone())
+            .collect()
+    }
+
+    /// Что сказано чату стенограммы `script` и ответы на его запросы разрешений.
+    pub fn told(&self, script: &Path) -> (Vec<String>, Vec<(String, bool)>) {
+        let state = self.world.state();
+        let chat = state.chats.values().find(|it| it.start.script == script);
+
+        chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
+    }
+
+    /// Процесс чата стенограммы `script` говорит; дописанное он, как край, сначала пишет в
+    /// файл.
+    pub fn claude(&mut self, script: &Path, signal: ChatSignal) {
+        if let ChatSignal::Update(ChatUpdate::Appended(text)) = &signal {
+            self.claude_wrote(script, text);
+        }
+        self.claude_said(script, signal);
+    }
+
+    /// Край чата дописал `text` в файл стенограммы; сказать об этом ещё не успел.
+    pub fn claude_wrote(&self, script: &Path, text: &str) {
+        let mut file = fs::OpenOptions::new().append(true).open(script).unwrap();
+        std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
+    }
+
+    /// Процесс чата стенограммы `script` говорит, сказанное доставлено.
+    pub fn claude_said(&mut self, script: &Path, signal: ChatSignal) {
+        let feed = {
+            let state = self.world.state();
+            let chat = state.chats.values().find(|it| it.start.script == script);
+            chat.expect("чат идёт").feed.clone()
+        };
+        feed.send(signal);
+        self.settle();
     }
 
     /// Все серверы говорят сами.
@@ -1837,6 +2269,13 @@ impl Harness {
         replies.push((method.into(), said.map_err(Into::into)));
     }
 
+    /// На вопрос `method` сервер отвечает тем, что `reply` считает по параметрам.
+    pub fn answers_with(&self, method: &str, reply: impl Fn(&Value) -> Value + Send + 'static) {
+        let computed = &mut self.world.state().computed;
+        computed.retain(|(on, _)| on != method);
+        computed.push((method.into(), Box::new(reply)));
+    }
+
     /// Вопросы серверам методом `method` с прошлого вызова.
     pub fn heard(&self, method: &str) -> Vec<Value> {
         let heard = &mut self.world.state().heard;
@@ -1857,10 +2296,23 @@ impl Harness {
     }
 
     /// Сообщение строки статуса.
+    /// Подложной git: команды по порядку и запущенные окна.
+    pub fn git<R>(&self, read: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
+        read(&mut self.world.state().git)
+    }
+
     pub fn notice(&self) -> Option<(&str, Tone)> {
         let notice = self.see::<Notice>(&()).unwrap().as_ref()?;
 
         Some((&notice.text, notice.tone))
+    }
+
+    /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки, как `observed` main.
+    pub fn signed(&self) -> String {
+        let shown = self.see::<Shown>(&()).and_then(|shown| shown.active());
+        let signed = self.see::<Signed>(&()).filter(|it| Some(&it.path) == shown);
+
+        signed.map_or(String::new(), |it| format!("{} {}", it.label, it.hint))
     }
 
     pub fn hint(&self) -> Option<String> {

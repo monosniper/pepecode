@@ -3,8 +3,8 @@
 
 use std::{
     ffi::OsString,
-    fmt,
-    io::{Read, Write},
+    fmt, fs,
+    io::{BufRead, BufReader, Read, Write},
     path::{Path, PathBuf},
     process::{Child, ChildStderr, ChildStdin, ChildStdout, Command, Stdio},
     sync::{
@@ -300,6 +300,16 @@ mod bench {
     }
 }
 
+/// Предел начала стенограммы, где ищется первая реплика, байт.
+pub const HEAD: u64 = 64 << 10;
+
+/// Первая реплика стенограммы `path`: строка `> ` в первых `HEAD` байтах.
+pub fn first_line(path: &Path) -> Option<String> {
+    let head = BufReader::new(fs::File::open(path).ok()?.take(HEAD));
+
+    (head.lines().map_while(Result::ok)).find_map(|line| line.strip_prefix("> ").map(str::to_owned))
+}
+
 /// Текст для стенограммы и событие для окна из события `claude`. `open` - набирается ли
 /// текст ответа: строка стенограммы тогда не закончена.
 pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
@@ -501,6 +511,17 @@ mod tests {
             tool_summary(&json!("я".repeat(BRIEF + 5))).chars().count(),
             BRIEF + 1
         );
+    }
+
+    #[test]
+    fn first_line_is_looked_for_only_near_the_start() {
+        let place = crate::infra::util::TempDir::new("chathead");
+        let script = place.join("a.md");
+        fs::write(&script, "# Claude: a\n\n> привет\n").unwrap();
+        assert_eq!(first_line(&script).as_deref(), Some("привет"));
+        let far = format!("{}\n> поздно\n", "x".repeat(HEAD as usize));
+        fs::write(&script, far).unwrap();
+        assert_eq!(first_line(&script), None);
     }
 
     #[test]

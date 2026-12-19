@@ -467,6 +467,10 @@ fn third_panic_outside_components_closes_the_window() {
 fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     let h = Harness::new(&[("a.txt", &lines())], false);
     let mut rig = faked(&h, "a.txt");
+    // Чтение каталога проекта, начатое вместе с чтением файла, могло ещё не дойти.
+    rig.until("начатое кончено", |exec| {
+        crate::status::view::lit(&exec.seen()).is_none()
+    });
     rig.cycle.frame();
     let asks = rig.cycle.rest();
     assert_eq!((asks.until, asks.redraw), (None, false));
@@ -701,4 +705,50 @@ fn server_dead_at_once_is_not_raised_again() {
         exec.subs().len() < 2
     });
     assert_eq!(rig.on_disk("starts").lines().count(), 1);
+}
+
+/// Настоящий процесс чата: подложной claude говорит одно событие текста и выходит; сказанное
+/// дописано и во вкладку, и в файл стенограммы, конец чата - в строке статуса.
+#[test]
+fn chat_process_writes_its_script() {
+    let home = TempDir::new("edge-chat-claude");
+    let fake = home.join("claude.sh");
+    let event =
+        r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Привет"}}}"#;
+    fs::write(&fake, format!("printf '%s\\n' '{event}'\n")).unwrap();
+    let command = format!("sh {}", fake.display());
+    let settings = move |_: &Rig| {
+        let mut settings = plainly();
+        settings.claude = command.clone();
+        settings
+    };
+    let world = |state, wake| -> Arc<dyn World> { Arc::new(Edge::new(Some(state), wake)) };
+    let mut rig = opened("edge-chat", ("a.txt", "раз"), settings, world);
+    rig.cycle.exec.send(crate::talk::msg::TalkMsg::Ask);
+    rig.until("строка сообщения", |exec| {
+        exec.see::<crate::exec::view::Stack>(&())
+            .is_some_and(|it| it.focus == crate::talk::view::LINE)
+    });
+    rig.type_in("да");
+    rig.key("Enter");
+    let script = pepe_lib::chat::home().unwrap().join("1.md");
+    let said = |exec: &Exec| {
+        let text = exec.see::<Text>(&script);
+
+        text.map(|it| it.snapshot.text())
+    };
+    rig.until("сказанное во вкладке", |exec| {
+        said(exec).is_some_and(|it| it.ends_with("Привет"))
+    });
+    rig.until("чат кончился", |exec| {
+        let notice = exec.see::<crate::status::view::Notice>(&());
+        let ended = pepe_ui::text::t(pepe_ui::text::Text::ChatEnded);
+
+        notice
+            .and_then(Option::as_ref)
+            .is_some_and(|it| it.text == ended)
+    });
+    let file = fs::read_to_string(&script).unwrap();
+    assert_eq!(Some(file), said(&rig.cycle.exec));
+    let _ = fs::remove_dir_all(pepe_lib::chat::home().unwrap());
 }

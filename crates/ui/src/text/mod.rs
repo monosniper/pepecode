@@ -252,6 +252,8 @@ pub enum Text {
     AskCheckout,
     AskReview,
     AskGitlab,
+    /// Группа строк узла GitLab на экране настроек.
+    GitlabGroup,
     NotReviewLink,
     ReadingFileList,
     FileNameHint,
@@ -278,6 +280,8 @@ pub enum Text {
     NoChangedLines,
     ChatEnded,
     NoSavedChats,
+    /// Подпись строки сообщения Claude.
+    ClaudeLabel,
     NoHome,
     EmptyClaudeCommand,
     ClaudeNoPipes,

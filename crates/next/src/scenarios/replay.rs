@@ -8,10 +8,11 @@ use pepe_lib::{
     config::settings,
     keymap::pressed::{Pressed, press},
     lsp::registry,
+    session::projects::session_name,
 };
 use pepe_replay::{
     Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step, Wait,
-    What::{self, Field, Job, Step as Till},
+    What::{self, Field, Job},
 };
 use pepe_ui::paint::{FONT_SIZE, FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -31,10 +32,7 @@ use crate::{
     },
     panes::view::Shown,
     popup::msg::Ask,
-    texts::{
-        msg::{Cause, How, TextsMsg},
-        view::{Caret, Text, peeked},
-    },
+    texts::view::{Caret, Text, peeked},
 };
 
 /// Все записи.
@@ -43,18 +41,37 @@ const ALL: &str = "*";
 /// Чего нет: запись, что именно, задача плана, причина. Задача, которая это делает, убирает
 /// свои строки.
 const WAITS: &[(&str, What<&str>, &str, &str)] = &[
-    (ALL, Field("настройки"), "П21", "экрана настроек нет"),
-    (ALL, Field("подсказка"), "П16", "подписи вызова нет"),
-    (ALL, Field("авторы"), "П18", "git нет"),
-    (ALL, Field("распаковка"), "П19", "архивов нет"),
-    (ALL, Job("состояния файлов"), "П18", "git нет"),
     (
         ALL,
-        Job("запись настроек"),
-        "П21",
-        "файл настроек не пишется",
+        Field("авторы"),
+        "П18",
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
     ),
-    (ALL, Job("запись сеанса"), "П23", "сеанса нет"),
+    (ALL, Field("распаковка"), "П19", "архивов нет"),
+    (
+        ALL,
+        Job("состояния файлов"),
+        "П18",
+        "навсегда: main спрашивает git о состояниях и у каталога без репозитория, next - только у репозитория (decisions.md, p18)",
+    ),
+    (
+        "git-ветки",
+        Field("список"),
+        "П18",
+        "навсегда: строки окошка веток - внутри `Vcs`, не публикуются; сверяются точками кадров, они совпали во всех кадрах записи",
+    ),
+    (
+        "подсказка-у-слова",
+        Job("подсказка"),
+        "П16",
+        "навсегда: строки подсказки раскладываются в ответе - ответ из памяти виден сразу, у main это поток",
+    ),
+    (
+        "указатель-ползунок",
+        Job("запись настроек"),
+        "П23",
+        "навсегда: запись сеанса и запись настроек - одна полоса записи по порядку, у main - два потока; настройки пишутся следом за сеансом",
+    ),
     (
         "текст-меню",
         What::Place([412, 109, 530, 168]),
@@ -67,50 +84,30 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "П18",
         "git нет",
     ),
+    ("меню", What::Place([412, 100, 699, 111]), "П18", "git нет"),
     (
-        "язык-markdown",
-        Field("панель"),
-        "П20",
-        "предпросмотра справа нет",
+        "замечания",
+        What::Place([360, 105, 668, 179]),
+        "П15",
+        "окошко замечания то же, но у main на 3 точки левее и 6 ниже: точка якоря main не разобрана",
     ),
     (
-        "меню",
-        Till("начало"),
-        "П23",
-        "меню проекта, дерева и вкладок нет",
-    ),
-    (
-        "текст-прокрутка-с-переносом",
-        Till("начало"),
-        "П20",
-        "предпросмотра справа нет",
-    ),
-    (
-        "указатель-ползунок",
-        What::Place([210, 476, 310, 500]),
-        "П21",
-        "знака записи настроек нет",
-    ),
-    (
-        "язык-markdown",
-        Job("предпросмотр"),
-        "П20",
-        "предпросмотра справа нет",
-    ),
-    (
-        "язык-markdown",
-        What::Place([577, 74, 900, 576]),
-        "П20",
-        "предпросмотра справа нет",
+        "замечания",
+        What::Place([592, 113, 894, 178]),
+        "П15",
+        "окошко замечания то же, но у main на 3 точки левее и 6 ниже: точка якоря main не разобрана",
     ),
 ];
 
 /// Имена работ: места запросов и то, что пишет main.
-const JOBS: [(&str, &str); 4] = [
+const JOBS: [(&str, &str); 7] = [
     ("dir", "чтение каталога"),
     ("open", "открытие файла"),
     ("check", "сверка с диском"),
     ("take", "перечитать файл"),
+    ("reread", "перечитать файл"),
+    ("place lines", "строки мест"),
+    ("namespace", "пространство имён"),
 ];
 
 /// То же у полосы поиска.
@@ -122,14 +119,38 @@ const SEARCHES: [(&str, &str); 5] = [
     ("swap", "замена по проекту"),
 ];
 
+/// Работы `Session`: их места - имена потоков main.
+const SESSION: &[&str] = &[
+    "поиск спасённого",
+    "чтение сеанса",
+    "список недавних",
+    "недавние проекты",
+    "запись сеанса",
+    "восстановление",
+    "фоновая работа",
+];
+
 /// Имя работы в итогах; уведомления серверам языков не показываются.
 fn job(taken: &Taken) -> Option<&'static str> {
     match (taken.lane(), taken.name()) {
-        (Lane::Server(_), _) => None,
+        // Страницы PDF рисует поток его чтения: у main это не работа.
+        (Lane::Server(_) | Lane::Pages, _) => None,
         (Lane::Tools, Some("server")) => Some("сервер языка"),
+        // Окно просмотра в main - не работа, а просьба окну.
+        (Lane::Tools, Some("launch")) => None,
+        (Lane::Tools, Some("checks")) => Some("проверки"),
+        (Lane::Tools, Some(name)) if SESSION.contains(&name) => {
+            SESSION.iter().find(|it| **it == name).copied()
+        }
+        (Lane::Tools, Some("connections")) => Some("подключения"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
+        (Lane::Writes, Some(name)) if SESSION.contains(&name) => {
+            SESSION.iter().find(|it| **it == name).copied()
+        }
+        (Lane::Writes, Some("settings")) => Some("запись настроек"),
         (Lane::Writes, _) => Some("запись файлов"),
+        (Lane::Highlight, Some("preview")) => Some("предпросмотр"),
         (Lane::Highlight, _) => Some("подсветка"),
         (Lane::Clipboard, _) => Some("чтение буфера"),
         (Lane::Search, name) => {
@@ -146,6 +167,19 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "trash" => "корзина",
             "undo" => "отмена",
             other => panic!("работы `{other}` нет"),
+        }),
+        (Lane::Git, name) => Some(match name.expect("у git есть место") {
+            "blame" => "авторы строк",
+            "status" => "состояния файлов",
+            "heads" => "текущая ветка",
+            "reviewed" => "файлы просмотра",
+            "diff" => "изменённые строки",
+            "known" => "ветки",
+            // Ветки с сервера в main - та же работа, что известные локально.
+            "served" => return None,
+            "switch" => "переход на ветку",
+            "view" => "просмотр ветки",
+            other => panic!("работы git `{other}` нет"),
         }),
         (Lane::Reads, name) => {
             let name = name.expect("у чтения есть место");
@@ -190,13 +224,16 @@ fn part(name: &str) -> Part {
         "раскладка" => Part::Layout,
         "подсказки" => Part::Hints,
         "серверы" => Part::Servers,
+        "проверки" => Part::Diag,
         "настройки" => Part::Config,
+        "экран настроек" => Part::Setup,
         "меню" => Part::Popup,
         "разбор" => Part::Parse,
         "диск" => Part::Disk,
         "поиск" => Part::Search,
         "дерево" => Part::Files,
         "файлы" => Part::FileOps,
+        "чаты" => Part::Talk,
         _ => panic!("части `{name}` нет"),
     }
 }
@@ -275,13 +312,15 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 
 impl Player {
     fn new(record: &Record, place: &Path) -> Player {
-        assert!(!record.git, "git нет");
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
             let file = root.join(name);
             fs::create_dir_all(file.parent().expect("каталог")).expect("каталог");
             fs::write(file, text).expect("файл проекта");
+        }
+        if record.git {
+            pepe_replay::init_git(&root);
         }
         let window = WindowView {
             width: record.width.into(),
@@ -294,6 +333,12 @@ impl Player {
         let address = address.trim_matches('"').to_owned();
         let placed = |said: &str| said.replace("<проект>", &address);
         let title = crate::world::title(&root);
+        let session = record
+            .session
+            .replace("<проект>", root.to_str().expect("путь"));
+        let state = root.with_extension("state").join("sessions");
+        fs::create_dir_all(&state).expect("каталог сеансов");
+        fs::write(state.join(session_name(&root)), session).expect("файл сеанса");
         let mut harness = Harness::of(root, window, false);
         let servers = record.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
@@ -316,6 +361,19 @@ impl Player {
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
         harness.exec.send(ConfigMsg::Settings(Box::new(settings)));
+        let file = harness.settings_file();
+        fs::create_dir_all(file.parent().expect("каталог настроек")).expect("каталог настроек");
+        fs::write(&file, &record.settings).expect("файл настроек записи");
+        // Путь файла на экране - как у main: файл настроек этого окружения, не сцены.
+        let home = pepe_lib::platform::home().unwrap_or_default();
+        let shown = settings::path().map_or_else(String::new, |path| {
+            pepe_lib::infra::dirs::shorten_home(&path, &home)
+        });
+        harness.exec.send(ConfigMsg::File {
+            file: Some(file),
+            home: None,
+            shown,
+        });
         let mut fonts = FontBase::new();
         for path in FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
@@ -335,7 +393,6 @@ impl Player {
         // До первого движения main считает указатель в углу окна.
         player.harness.exec.pointer(Point::default());
         player.take();
-        player.open(&record.session);
         player.work();
         player.harness.release();
         player.take();
@@ -344,31 +401,26 @@ impl Player {
         player
     }
 
-    /// Файлы прошлого сеанса: ухода в истории нет.
-    fn open(&mut self, session: &str) {
-        for line in session.lines() {
-            let Some(("tab" | "shown", name)) = line.split_once(" <проект>/") else {
-                panic!("строки сеанса `{line}` исполнить нечем");
-            };
-            let how = How {
-                show: true,
-                cause: Cause::Quiet,
-                ..How::default()
-            };
-            let (path, at) = (self.harness.path(name), None);
-            self.harness.exec.send(TextsMsg::Open { path, at, how });
-            self.take();
-            self.work();
-        }
-    }
-
     /// Взятые работы ждут шага; проверка окружения без программ в записи не кончается, как у
     /// main.
     fn take(&mut self) {
-        let taken = self.harness.exec.take_works().into_iter();
-        let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
-
-        self.jobs.extend(taken.filter(|work| !idle(work)));
+        loop {
+            let taken = self.harness.exec.take_works();
+            let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
+            // Уведомления и вопросы серверу языка у main уходят сразу, а не потоком.
+            let (sent, jobs): (Vec<Taken>, Vec<Taken>) = (taken.into_iter())
+                .filter(|work| !idle(work))
+                .partition(|work| matches!(work.lane(), Lane::Server(_)));
+            self.jobs.extend(jobs);
+            if sent.is_empty() {
+                return;
+            }
+            for work in sent {
+                let done = work.run(&*self.harness.world);
+                self.harness.exec.done(done);
+            }
+            while self.harness.exec.arrive() {}
+        }
     }
 
     fn window(&self) -> WindowView {
@@ -421,7 +473,7 @@ impl Player {
     fn wait(&mut self, time: Duration) {
         let h = &mut self.harness;
         let end = h.exec.now() + time;
-        while let Some(at) = h.exec.sleep_until().filter(|at| *at <= end)
+        while let Some(at) = h.exec.next_due().filter(|at| *at <= end)
             && at > h.exec.now()
         {
             h.pass(at - h.exec.now());
@@ -557,9 +609,8 @@ impl Player {
                 h.said(&said);
                 while h.exec.arrive() {}
             }
-            Step::Work(Some(_)) | Step::Lost(_) => {
-                panic!("шаг исполнить нечем: {step:?}")
-            }
+            Step::Work(Some(name)) => self.work_on(name),
+            Step::Lost(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take();
@@ -571,6 +622,26 @@ impl Player {
     fn changed(&mut self, names: &[(&str, bool)]) {
         self.harness.watched_as(names);
         while self.harness.exec.arrive() {}
+    }
+
+    /// Работа с именем `name` по порядку, пока её не станет; прочая ждёт.
+    fn work_on(&mut self, name: &str) {
+        loop {
+            let (named, rest): (Vec<_>, Vec<_>) = std::mem::take(&mut self.jobs)
+                .into_iter()
+                .partition(|work| job(work) == Some(name));
+            self.jobs = rest;
+            let idle = named.is_empty();
+            for work in named {
+                let done = work.run(&*self.harness.world);
+                self.harness.exec.done(done);
+            }
+            let arrived = self.harness.exec.arrive();
+            self.take();
+            if idle && !arrived {
+                return;
+            }
+        }
     }
 
     /// Вся работа по порядку, пока не кончится.
@@ -661,10 +732,13 @@ impl Player {
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
+        let screen = h.see::<crate::setup::view::Screen>(&()).map(|it| it.at);
+        seen.push(("настройки".into(), format!("{screen:?}")));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
         seen.push(("дерево".into(), h.tree_words()));
         seen.push(("панель".into(), h.panel_words()));
+        seen.push(("подсказка".into(), h.signed()));
         seen.push(("работа".into(), h.sign()));
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));

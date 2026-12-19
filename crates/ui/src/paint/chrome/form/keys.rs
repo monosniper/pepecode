@@ -20,16 +20,16 @@ use crate::paint::{
 use crate::text::{Text, t};
 
 /// Поле поиска и переключатель рядом, их промежуток; промежуток до сегментов; поля значка в поле.
-const SEARCH: f32 = 32.0;
-const SEARCH_GAP: f32 = 8.0;
-const SEGMENTS_GAP: f32 = 12.0;
-const SEARCH_PAD: f32 = 10.0;
+pub(crate) const SEARCH: f32 = 32.0;
+pub(crate) const SEARCH_GAP: f32 = 8.0;
+pub(crate) const SEGMENTS_GAP: f32 = 12.0;
+pub(crate) const SEARCH_PAD: f32 = 10.0;
 /// Промежуток между плашками строки и место под две кнопки строки (24 и 4).
-const CHIP_GAP: f32 = 6.0;
-const BUTTON: f32 = 24.0;
-const BUTTONS: f32 = 2.0 * BUTTON + 4.0;
+pub(crate) const CHIP_GAP: f32 = 6.0;
+pub(crate) const BUTTON: f32 = 24.0;
+pub(crate) const BUTTONS: f32 = 2.0 * BUTTON + 4.0;
 /// Верх надписи пустого списка.
-const EMPTY_TOP: f32 = 48.0;
+pub(crate) const EMPTY_TOP: f32 = 48.0;
 
 /// Вкладка "Клавиши" для отрисовки.
 pub struct KeysView {
@@ -136,12 +136,12 @@ fn spot(spot: KeySpot) -> Target {
 }
 
 /// Высота закреплённого верха вкладки с полем сверху и `PINNED_GAP` снизу.
-fn pinned(scale: f32) -> f32 {
+pub(crate) fn pinned(scale: f32) -> f32 {
     (BODY_TOP + SEARCH + SEGMENTS_GAP + CONTROL + PINNED_GAP) * scale
 }
 
 /// Верх и высота каждой строки списка от верха колонки и высота всей колонки с полем снизу.
-fn plan(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
+pub(crate) fn plan(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
     let mut y = 0.0;
     let places = view.lines.iter().map(|line| {
         let (gap, tall) = match line {
@@ -163,7 +163,7 @@ fn plan(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
 }
 
 /// Левый край и ширина колонки вкладки.
-fn column(frame: Frame, scale: f32) -> (f32, f32) {
+pub(crate) fn column(frame: Frame, scale: f32) -> (f32, f32) {
     (frame.left, frame.column.min(COLUMN * scale))
 }
 

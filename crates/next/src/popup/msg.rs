@@ -150,19 +150,6 @@ pub enum Picked {
     Filter(usize),
 }
 
-impl PopupMsg {
-    /// Меню у области `at` под заголовком окна: пункты владельца ещё нет (П23).
-    pub fn menu(origin: Origin, at: AreaRef) -> Self {
-        PopupMsg::Menu {
-            origin,
-            at,
-            anchor: Anchor::Point(Point { x: 0.0, y: 40.0 }),
-            acts: vec![K::EditUndo, K::FindInFile],
-            on: Vec::new(),
-        }
-    }
-}
-
 #[derive(Debug)]
 pub enum PopupMsg {
     Ask(Ask, Asker<super::Popup>),

@@ -181,6 +181,7 @@ fn click_takes_the_near_edge_and_hover_takes_the_sign() {
         let mut at = h.at(&area, 0, 0);
         at.x += cell / 2.0;
         h.exec.pointer(at);
+        h.pass(pepe_lib::hints::hover::REST);
         h.settle();
         assert!(h.hint().unwrap().starts_with('a'));
         h.press(at, Button::Left);

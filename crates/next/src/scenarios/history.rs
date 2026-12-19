@@ -277,8 +277,11 @@ fn another_project_has_its_own_history() {
         std::fs::create_dir_all(&other).unwrap();
         h.exec.project(other);
         h.settle();
+        // Тексты прежнего проекта закрыты, а истории у нового нет: шаг назад - никуда.
         h.key("Alt+Left");
-        assert_eq!(here(h), at("a.txt", 3));
+        h.settle();
+        let shown = h.see::<crate::panes::view::Shown>(&()).unwrap();
+        assert_eq!(shown.active(), None);
         h.exec.project(root);
         h.settle();
     });

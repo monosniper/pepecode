@@ -377,6 +377,8 @@ impl Pane<'_> {
             return;
         };
         let tall = self.doc(row.line);
+        // Знак и оформленный блок под указателем - на подложке, знак - цветом текста.
+        let lit = self.hot == Some(Source::Doc(row.line));
         if let Some(block) = tall {
             doc::paint(
                 out,
@@ -384,13 +386,24 @@ impl Pane<'_> {
                 (self.editor(), block),
                 (area, row.top),
                 (grid.gutter, grid.shift),
+                lit,
             );
         }
         debug_assert_eq!(docs[at].head, row.line);
+        let (theme, ui) = (&look.theme, look.scale.ui);
+        let column = self.signs();
+        let color = match lit {
+            true => {
+                let edges = (column, column + MARK * ui);
+                out.round(edges, (row.top, grid.line), 4.0 * ui, theme.active);
+                theme.text
+            }
+            false => theme.dim,
+        };
         let icon = tall.map_or(Icon::Book, |_| Icon::Code);
-        let left = self.signs() + (MARK * look.scale.ui - look.scale.icon(Size::S12)) / 2.0;
+        let left = column + (MARK * ui - look.scale.icon(Size::S12)) / 2.0;
         let top = look.scale.icon_top(Size::S12, row.top, grid.line);
-        out.icon(icon, Size::S12, (left, top), look.theme.dim);
+        out.icon(icon, Size::S12, (left, top), color);
     }
 
     /// Подпись после конца строки, укороченная до полосы прокрутки; при месте меньше `NOTE_MIN`

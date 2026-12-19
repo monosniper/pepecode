@@ -6,6 +6,7 @@ use pepe_core::{Buffer, Command, Cursor, Editor};
 use pepe_lib::{
     editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
     keymap::Gesture,
+    session::places::Placement,
     viewers::kind::ViewKind,
 };
 use pepe_ui::paint::cursor_column;
@@ -15,7 +16,7 @@ use super::{
     Texts,
     grid::Sheet,
     journal::Chain,
-    view::{Caret, CaretView, Journal, JournalView, Text, TextView, Viewport, ViewportView},
+    view::{Caret, CaretView, Journal, JournalView, Kept, Text, TextView, Viewport, ViewportView},
 };
 use crate::{
     config::view::{Languages, Wraps},
@@ -222,6 +223,19 @@ impl Open {
         self.shift((0.0, rows));
     }
 
+    /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; доезд не
+    /// прерван.
+    pub(super) fn append(&mut self, text: String, room: Option<Room>, now: Instant) {
+        let (last, top) = (self.rows_span().last, self.editor.top());
+        self.under_way(Command::Append(text), now);
+        if let Some(Room { page, .. }) = room
+            && last < top + page
+        {
+            let grown = self.rows_span().last;
+            self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
+        }
+    }
+
     /// Место текста: перенос по ширине, отложенный показ курсора.
     pub(super) fn lay(&mut self, room: Room, now: Instant) {
         if self.editor.wrap_width() != room.wrap {
@@ -268,6 +282,23 @@ impl Open {
     }
 
     /// Команда тексту; правка - в журнал.
+    /// Курсоры, прокрутка и свёртки - как в месте `placement`.
+    pub(super) fn put(&mut self, placement: &Placement) {
+        placement.put(&mut self.editor);
+    }
+
+    /// Весь текст - другой, курсор - в начало; не текст не трогается.
+    pub(super) fn replace(&mut self, text: &str) {
+        if !self.editor.buffer().is_supported() {
+            return;
+        }
+        self.apply(Command::SelectAll);
+        self.apply(Command::Insert(text.into()));
+        let cursor = Cursor { line: 0, column: 0 };
+        let select = false;
+        self.apply(Command::Place { cursor, select });
+    }
+
     pub(super) fn apply(&mut self, command: Command) {
         let before = self.editor.buffer().revision();
         self.editor.apply(command);
@@ -421,6 +452,11 @@ impl Open {
         self.sheet(place, now, seen).sign(at, place)
     }
 
+    /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
+    pub(super) fn letter(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+        self.sheet(place, now, seen).letter(at, place)
+    }
+
     /// Сколько текста видно в области `place`.
     pub(super) fn room(&self, place: Rect, seen: &Seen) -> Room {
         let corner = (self.editor.left(), self.editor.top());
@@ -494,6 +530,7 @@ impl View<Viewport> for Open {
             across: self.across.glide(),
             rows: sheet.rows(area.height),
             grid: sheet.grid,
+            total: self.editor.rows(),
         }
     }
 }
@@ -508,6 +545,12 @@ impl View<Caret> for Open {
             selected: self.editor.selected_len(),
             indent: self.editor.indent_unit(),
         }
+    }
+}
+
+impl View<Kept> for Open {
+    fn view(&self, _: &PathBuf, _: &mut Reader) -> Option<Placement> {
+        Placement::of(&self.editor)
     }
 }
 

@@ -9,7 +9,7 @@ use crate::paint::{
 };
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
-pub(crate) const SPACE: f32 = 6.0;
+pub const SPACE: f32 = 6.0;
 /// Отступ над первой строкой текста на листе редактора.
 const SHEET_TOP: f32 = 6.0;
 /// Скругление нижних углов листа редактора (`radius-sheet`).
@@ -151,6 +151,37 @@ impl Island {
             text: below(tabs + pad),
         }
     }
+}
+
+/// Остров с предпросмотром справа долей `share` места текста, как в `layout` и `with_island`:
+/// остров без него, место предпросмотра и зазор перед предпросмотром в этом месте. Отдельный
+/// остров (`apart`, таблица) - во всю высоту острова; остров уже на его ширину и зазор.
+pub fn aside(island: Island, share: f32, apart: bool, scale: f32) -> (Island, Area, usize) {
+    let text = island.text;
+    let aside = (text.width as f32 * share.clamp(0.0, 1.0)) as usize;
+    let editor = text.width - aside;
+    let mut cut = island;
+    if !apart {
+        cut.text.width = editor;
+        let place = Area {
+            left: text.left + editor,
+            width: aside,
+            ..text
+        };
+        return (cut, place, 0);
+    }
+    let gap = crate::paint::size(SPACE, scale).min(editor);
+    cut.tabs.width -= aside + gap;
+    cut.sheet.width -= aside + gap;
+    cut.text.width = editor - gap;
+    let place = Area {
+        left: cut.sheet.left + cut.sheet.width,
+        top: island.tabs.top,
+        width: gap + aside,
+        height: island.sheet.top + island.sheet.height - island.tabs.top,
+    };
+
+    (cut, place, gap)
 }
 
 /// Делит место под редактор шириной `room` между двумя островами: ширина левого, левый край и
@@ -488,6 +519,24 @@ mod tests {
         assert_eq!(island.tabs.width, island.sheet.width);
         assert_eq!(island.pane.width + island.blame.width, island.sheet.width);
         assert_eq!(panel_width(278.0 + 9.0, 1.0), 278.0);
+    }
+
+    #[test]
+    fn aside_cuts_the_island_as_the_layout_does() {
+        for (share, apart) in [(0.5, false), (0.3, true), (0.85, true)] {
+            let laid = layout(1000, 562, 1.5, 0.0, false, 1, 0.0, share, None);
+            let laid = if apart { laid.with_island(1.5) } else { laid };
+            let island = Island::new(laid.own, 1.5, 1);
+            let (cut, place, gap) = aside(island, share, apart, 1.5);
+            assert_eq!((cut.tabs, cut.sheet), (laid.tabs, laid.sheet));
+            assert_eq!(cut.text.width, laid.pane.width);
+            assert_eq!(place.left + gap, laid.preview.left);
+            assert_eq!(place.width - gap, laid.preview.width);
+            assert_eq!(
+                (place.top, place.height),
+                (laid.preview.top, laid.preview.height)
+            );
+        }
     }
 
     #[test]

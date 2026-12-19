@@ -13,7 +13,7 @@ use crate::{
         stack,
         view::{Area, AreaKind, AreaRef, Hot, HotView, Point, Stack, TipView},
     },
-    list::later_place,
+    list::{later_place, pointed},
 };
 
 /// Наибольшее время между нажатиями двойного щелчка.
@@ -353,7 +353,10 @@ impl Exec {
         let passes = self.press_past(&area, button);
         if self.framed(&area) {
             return match act {
-                Some(act) => self.push_home(act, under.source, self.leaf()),
+                Some(act) => match pointed(act, under.source, at, self.leaf()) {
+                    Some(msg) => self.push(Step::Msg(msg)),
+                    None => self.push_home(act, under.source, self.leaf()),
+                },
                 None => self.deliver_press((area, under), at, button),
             };
         }

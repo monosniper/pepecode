@@ -1,11 +1,13 @@
 //! Паника в любом месте любого вызова кода компонента.
 
 use pepe_core::Cursor;
+use pepe_lib::config::settings::Check;
 
 use super::{
     completion,
     harness::{CLOSE, Harness, both, owners},
     probes::{Has, Note, WitnessMsg},
+    talk,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -62,6 +64,30 @@ fn edited(h: &mut Harness) {
 
 fn letter(h: &mut Harness) {
     h.key("x");
+    h.settle();
+}
+
+/// Своя проверка файлов `.rs`, показан `a.rs`.
+fn checking(h: &mut Harness) {
+    h.configure(|settings| {
+        settings.checks.push(Check {
+            name: "lint".into(),
+            command: "true".into(),
+            extensions: vec!["rs".into()],
+            enabled: true,
+        });
+    });
+    text(h);
+}
+
+/// Набор затих.
+fn quiet(h: &mut Harness) {
+    letter(h);
+    h.wait(1000);
+}
+
+fn fixing(h: &mut Harness) {
+    h.key("Alt+Enter");
     h.settle();
 }
 
@@ -154,6 +180,18 @@ fn pointing(h: &mut Harness) {
     h.settle();
 }
 
+/// Ctrl+B: определения нет - подсказка у курсора.
+fn told(h: &mut Harness) {
+    h.key("Ctrl+B");
+    h.settle();
+}
+
+/// Подсказка о переходе погасла сроком.
+fn told_out(h: &mut Harness) {
+    told(h);
+    h.wait(2000);
+}
+
 fn hinted(h: &mut Harness) {
     text(h);
     pointing(h);
@@ -193,6 +231,29 @@ fn other_project(h: &mut Harness) {
     let root = h.path("другой");
     std::fs::create_dir_all(&root).unwrap();
     h.exec.project(root);
+}
+
+/// Проект стал репозиторием, редактор ещё не знает.
+fn unborn(h: &mut Harness) {
+    text(h);
+    for arguments in [
+        &["init", "-q", "-b", "trunk"][..],
+        &["add", "-A"],
+        &["commit", "-qm", "н"],
+    ] {
+        super::vcs::git(h, arguments);
+    }
+}
+
+/// Окно получило фокус: git проекта найден.
+fn found(h: &mut Harness) {
+    h.focus_window(true);
+    h.settle();
+}
+
+fn repo(h: &mut Harness) {
+    unborn(h);
+    found(h);
 }
 
 fn two_sides(h: &mut Harness) {
@@ -340,6 +401,21 @@ fn video(h: &mut Harness) {
     h.settle();
 }
 
+/// Открыт Markdown с разобранным предпросмотром.
+fn markdown(h: &mut Harness) {
+    std::fs::write(h.path("a.md"), "# Заголовок\n\nтекст\n").unwrap();
+    h.open("a.md", false);
+    h.settle();
+}
+
+/// Нажатие в текст предпросмотра.
+fn into_preview(h: &mut Harness) {
+    let area = crate::preview::view::preview_area(h.path("a.md"));
+    let at = h.label(&area, "Заголовок");
+    h.press(at, Button::Left);
+    h.settle();
+}
+
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
 fn way(part: Part, at: At) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
@@ -381,15 +457,58 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             h.exec.pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
+        (Part::Preview, At::Handle) => (markdown, |h| h.key("Ctrl+Shift+V")),
+        (Part::Preview, At::Changed | At::View | At::Paint) => (markdown, letter),
+        (Part::Preview, At::Input) => (markdown, into_preview),
+        (Part::Preview, At::Under) => (markdown, |h| {
+            let area = crate::preview::view::preview_area(h.path("a.md"));
+            let at = h.label(&area, "текст");
+            h.exec.pointer(at);
+            h.settle();
+        }),
         (Part::Viewers, At::Deadline) => {
             return Err("срок кадра и доезда - только кадры, доставки у него нет");
         }
+        (Part::Vcs, At::Handle | At::View | At::Subscribed) => (unborn, found),
+        (Part::Vcs, At::Changed) => (nothing, opening),
+        (Part::Vcs, At::Deadline) => (repo, |h| {
+            h.focus_window(false);
+            h.focus_window(true);
+            h.wait(400);
+        }),
+        (Part::Vcs, At::Paint) => (repo, |h| {
+            h.open("a.rs", false);
+            h.key("Ctrl+Alt+A");
+            h.settle();
+        }),
+        (Part::Vcs, At::Input | At::Under) => return Err("колонка авторов ввода не берёт"),
+        (Part::Diag, At::Handle) => (text, fixing),
+        (Part::Nav, At::Handle) => (text, told),
+        (Part::Nav, At::Changed) => (nothing, opening),
+        (Part::Nav, At::Input | At::Under) => {
+            return Err("подсказка о переходе указателя не берёт");
+        }
+        (Part::Nav, At::Deadline) => (text, told_out),
+        (Part::Nav, At::View | At::Paint) => (text, told),
+        (Part::Talk, At::Handle) => (text, talk::ask),
+        (Part::Talk, At::Changed) => (talk::chatting, |h| h.key("Ctrl+W")),
+        (Part::Talk, At::Input) => (talk_line, |h| h.type_in("да")),
+        (Part::Talk, At::View | At::Paint) => (text, talk::ask),
+        (Part::Talk, At::Under) => (talk_line, over_talk),
+        (Part::Talk, At::Subscribed) => (text, |h| talk::tell(h, "да")),
 
-        (Part::Config | Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
+        (Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
         (Part::Guard, At::Changed) => (edited, closing),
         (Part::Search, At::Changed) => (text, search),
         (
-            Part::Panes | Part::Texts | Part::Need | Part::Servers | Part::Parse | Part::Status,
+            Part::Config
+            | Part::Panes
+            | Part::Texts
+            | Part::Need
+            | Part::Servers
+            | Part::Parse
+            | Part::Status
+            | Part::Diag,
             At::Changed,
         ) => (nothing, opening),
         (Part::Disk, At::Changed) => (held, dropping),
@@ -398,7 +517,13 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Changed) => (edited, foreign),
 
         (
-            Part::Config | Part::Need | Part::Servers | Part::Guard | Part::Parse | Part::History,
+            Part::Config
+            | Part::Need
+            | Part::Servers
+            | Part::Guard
+            | Part::Parse
+            | Part::History
+            | Part::Diag,
             At::Input,
         ) => {
             return Err(NO_AREA);
@@ -414,7 +539,12 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Popup, At::Input) => (edited, quitting),
 
         (Part::Disk, At::Deadline) => (fallen_disk, pause),
+        (Part::Session, At::Deadline) => (text, |h| {
+            h.key("x");
+            h.wait(2100);
+        }),
         (Part::Servers, At::Deadline) => (edited, pause),
+        (Part::Diag, At::Deadline) => (checking, quiet),
         (Part::Search, At::Deadline) => (text, grep),
         (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
         (Part::Texts, At::Deadline) => {
@@ -429,7 +559,9 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Guard, At::View) => (edited, quitting_after_save),
         (Part::Config, At::View) => (text, language),
         (Part::Layout, At::View) => (text, resize),
-        (Part::Panes | Part::Texts | Part::Servers | Part::Parse, At::View) => (nothing, opening),
+        (Part::Panes | Part::Texts | Part::Servers | Part::Parse | Part::Diag, At::View) => {
+            (nothing, opening)
+        }
         (Part::Disk, At::View) => (edited, foreign),
         (Part::Need, At::View) => (nothing, recheck),
         (Part::Hints, At::View) => (text, pointing),
@@ -443,7 +575,8 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
             | Part::Servers
             | Part::Guard
             | Part::Parse
-            | Part::History,
+            | Part::History
+            | Part::Diag,
             At::Under | At::Paint,
         ) => {
             return Err(NO_AREA);
@@ -464,12 +597,68 @@ fn way(part: Part, at: At) -> Result<Way, &'static str> {
         (Part::Disk, At::Subscribed) => (text, other_project),
         (Part::Servers, At::Subscribed) => (nothing, opening),
         (_, At::Subscribed) => return Err("подписок нет"),
+        (Part::Session, At::Handle) => (text, |h| {
+            let root = h.path("другой");
+            std::fs::create_dir_all(&root).unwrap();
+            h.exec.send(crate::session::msg::SessionMsg::Open(root));
+            h.settle();
+        }),
+        (Part::Session, At::Changed) => (two_sides, other_project),
+        (Part::Session, At::Input | At::Under | At::Paint) => {
+            return Err("область - стартовый экран без проекта: его паники - в session.rs");
+        }
+        (Part::Session, At::View) => (text, |h| {
+            h.key("End");
+            h.close("a.rs");
+            h.settle();
+        }),
+        (Part::Setup, At::Handle) => (text, settings),
+        (Part::Setup, At::Changed) => (settings, |h| {
+            h.resize(700.0, 380.0);
+            h.settle();
+        }),
+        (Part::Setup, At::Input) => (settings, |h| {
+            h.key("Down");
+            h.settle();
+        }),
+        (Part::Setup, At::View) => (settings, |h| {
+            h.key("Tab");
+            h.settle();
+        }),
+        (Part::Setup, At::Under) => (settings, |h| {
+            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+            h.settle();
+        }),
+        (Part::Setup, At::Paint) => (settings, |h| {
+            h.key("Down");
+            h.settle();
+        }),
         (Part::Echo | Part::Witness, _) => return Err("пробный"),
     })
 }
 
+/// Экран настроек над текстом.
+fn settings(h: &mut Harness) {
+    text(h);
+    h.key("Ctrl+Comma");
+    h.settle();
+}
+
+fn talk_line(h: &mut Harness) {
+    text(h);
+    talk::ask(h);
+}
+
+fn over_talk(h: &mut Harness) {
+    h.exec.pointer(Point {
+        x: 300.0,
+        y: super::harness::HEIGHT - 10.0,
+    });
+    h.settle();
+}
+
 /// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.
-fn whole(h: &mut Harness, name: &str) {
+pub(super) fn whole(h: &mut Harness, name: &str) {
     h.settle();
     h.wait(20_000);
     h.check();

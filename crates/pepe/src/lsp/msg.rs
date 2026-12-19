@@ -13,7 +13,7 @@ use serde_json::Value;
 use crate::app::ask::{Asker, Message, Ticket};
 use crate::lang::{nav::code_nav::Step, syntax::Language};
 use crate::lsp::language_servers::{Places, Servers};
-use pepe_lib::lang::diag::Problem;
+use pepe_lib::diag::Problem;
 use pepe_lib::lsp::Call;
 
 /// Сообщение языковым серверам.

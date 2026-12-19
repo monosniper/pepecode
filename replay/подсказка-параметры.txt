@@ -1,0 +1,27 @@
+# Подсказка параметров: по знаку вызова, перегрузки стрелками, Esc гасит, Ctrl+P - снова.
+окно 900x500 масштаб 1
+настройки
+    theme = dark
+    inlay_hints = off
+    server.typescript = tsls --stdio
+файл a.ts
+    function f(a: number) {}
+    f
+сеанс
+    tab <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"signatureHelpProvider": {"triggerCharacters": ["("]}}}
+    textDocument/signatureHelp {"signatures": [{"label": "f(a: number)", "parameters": [{"label": "a: number"}]}, {"label": "f(a: number, b: string)", "parameters": [{"label": "a: number"}, {"label": "b: string"}]}], "activeParameter": 0}
+---
+клавиша Down
+клавиша End
+набрать "("
+сервер
+кадр подпись
+клавиша Down
+кадр перегрузка
+клавиша Esc
+кадр погасла
+клавиша Ctrl+P
+сервер
+кадр по-клавише

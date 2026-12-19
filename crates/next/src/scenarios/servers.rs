@@ -2,7 +2,7 @@
 
 use pepe_core::Cursor;
 use pepe_lib::{
-    lang::diag::Problem,
+    diag::Problem,
     lsp::{Call, Places, Progress},
 };
 use serde_json::{Value, json};
@@ -540,6 +540,8 @@ fn hierarchy_does_not_send_the_text() {
             ),
         ] {
             h.answers(method, Ok(json!([item])));
+            // Иерархию открытого текста спрашивает и `Nav`: его вопрос забран до просьбы.
+            h.heard(method);
             ask(h, "a.rs", Kind::Types(step));
             h.settle();
             assert_eq!(h.heard(method).len(), 1);

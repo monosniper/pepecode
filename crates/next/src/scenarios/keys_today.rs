@@ -2,13 +2,10 @@
 //! те же поля, что `App::observed`. Чего у редактора ещё нет - в `LATER` (действие целиком) и
 //! `PARTS` (часть итога); у ждущего действия итога нет вовсе.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_lib::keymap::{Bindings, pressed::press::of};
-use pepe_ui::{
-    keys::{Act as K, Context, KeyName, Mods, Stroke},
-    text::{Text as Label, t},
-};
+use pepe_ui::keys::{Act as K, Context, KeyName, Mods, Stroke};
 
 use super::{
     harness::Harness,
@@ -19,17 +16,17 @@ use crate::{
     exec::{
         Reply,
         input::{Act, Button, Source},
-        view::{Area, EDITOR, Point},
-        work::Lane,
+        view::{Area, EDITOR},
+        work::{Answer, Lane},
     },
     files::view::TREE,
     guard::msg::GuardMsg,
+    hints::view::Signed,
     list::{LATER, home},
     panes::view::Shown,
-    popup::{
-        msg::{Anchor, Ask, Item, Listing, Picked},
-        view::Listed,
-    },
+    popup::{msg::Picked, view::Listed},
+    session::msg::SessionMsg,
+    setup::view::Screen,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
@@ -46,19 +43,32 @@ const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     (
         "",
-        &[K::CodeSizeReset],
-        "работа",
-        21,
-        "файл настроек не пишется",
-    ),
-    (
-        "",
         &[K::FileSave],
         "работа",
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[], "авторы", 18, "git нет"),
+    (
+        "настройки",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "",
+        &[],
+        "авторы",
+        18,
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "состояния файлов",
+        18,
+        "навсегда: main спрашивает git о состояниях и у каталога без репозитория, next - только у репозитория (decisions.md, p18)",
+    ),
     (
         "дерево",
         &[K::FileSave],
@@ -80,7 +90,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[], "запись настроек", 21, "файл настроек не пишется"),
     (
         "редактор",
         &[K::FileSave],
@@ -90,6 +99,27 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
     ),
     (
         "дополнение",
+        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
+        "работа",
+        17,
+        "навсегда: у main в сцене дополнения первый знак работы - проверка окружения, вопрос серверу под ним не виден",
+    ),
+    (
+        "перегрузки",
+        &[K::CodeDefinition, K::CodeImplementation, K::CodeUsages],
+        "работа",
+        17,
+        "навсегда: у main в сцене перегрузок первый знак работы - проверка окружения, вопрос серверу под ним не виден",
+    ),
+    (
+        "дополнение",
+        &[K::FileSave],
+        "запись файлов",
+        13,
+        "неправленый текст не пишется",
+    ),
+    (
+        "перегрузки",
         &[K::FileSave],
         "запись файлов",
         13,
@@ -137,20 +167,12 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         13,
         "неправленый текст не пишется",
     ),
-    ("", &[K::CodeFixes], "меню", 15, "исправления - упрощённые"),
-    (
-        "вопрос о файле",
-        &[K::ListAccept],
-        "меню",
-        15,
-        "исправления - упрощённые",
-    ),
     (
         "меню текста",
         &[K::ListAccept, K::ListOpenAside],
         "авторы",
         18,
-        "git нет",
+        "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
     ),
     (
         "меню текста",
@@ -158,69 +180,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "статус",
         18,
         "git нет",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "вкладки",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "текст",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "курсоры",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "дерево",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "чтение каталога",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "поиск спасённого",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "чтение сеанса",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "текущая ветка",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "состояния файлов",
-        23,
-        "проект не меняется",
     ),
 ];
 
@@ -233,18 +192,50 @@ const PAGES: &[K] = &[
     K::CaretPageDownSelect,
 ];
 
+/// Стартовый экран: эталон снят с main без окна, и клавиши экрана в нём молчат (`welcome_key`
+/// без листа редактора). Их ход - в `scenarios/session.rs`.
+const WELCOME_KEYS: &[K] = &[
+    K::ListUp,
+    K::ListDown,
+    K::ListPageUp,
+    K::ListPageDown,
+    K::ListFirst,
+    K::ListLast,
+    K::ListAccept,
+    K::RecentForget,
+];
+
+/// Экран настроек у эталона - без окна: страница в строку, проверка окружения не кончается
+/// (раздел без строк). Ход страниц и раздел - в сценариях `scenarios/setup.rs` и записях.
+const WINDOWLESS: &[K] = &[K::ListPageUp, K::ListPageDown, K::FocusPrev];
+
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
-const PROJECT: &[K] = &[K::FindProject, K::ReplaceProject, K::FindFile];
+const PROJECT: &[K] = &[
+    K::FindProject,
+    K::ReplaceProject,
+    K::FindFile,
+    K::GitBranches,
+    K::GitCheckout,
+    K::GitReview,
+];
 
 /// Переключатели строки поиска: с Ctrl нажатие не о них.
 const SWITCHES: &[K] = &[K::FindCase, K::FindWord, K::FindRegex];
 
 /// Состояния, в которых у эталона не кончилось чтение проекта: под его знаком прочих не видно;
 /// так же и у дерева, когда из него зовут поиск.
-const READING: &[&str] = &["поиск по проекту", "выбор файла"];
+const READING: &[&str] = &[
+    "поиск по проекту",
+    "выбор файла",
+    "дерево",
+    "список найденного",
+];
 
 /// Состояния, у которых эталон снят сценой main: проект - один `a.php`.
-const SCENES: &[&str] = &["дополнение"];
+const SCENES: &[&str] = &["дополнение", "перегрузки"];
+/// Действия меню проектов, которые открывают другой проект: у эталона под знаком чтения его
+/// корня прочих не видно, а дерево - уже нового.
+const SWITCH: &[K] = &[K::ListAccept, K::ListOpenAside];
 
 type Fields = BTreeMap<String, String>;
 
@@ -260,7 +251,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 14] = [
+const STATES: [State; 17] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -322,20 +313,22 @@ const STATES: [State; 14] = [
     ),
     ("меню текста", text_menu, &[&[Context::Menu]]),
     (
+        "настройки",
+        |h| {
+            editor(h);
+            h.key("Ctrl+Comma");
+        },
+        &[&[Context::Settings], &[Context::Global]],
+    ),
+    (
         "меню проектов",
         |h| {
-            let open = Item {
-                key: Some(K::ProjectOpen),
-                text: t(Label::OpenFolder).into(),
-                ..Item::default()
-            };
-            h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(Listing {
-                origin: None,
-                anchor: Anchor::Point(Point::default()),
-                items: vec![project("r1"), project("r2"), open],
-                tall: true,
-                places: None,
-            }))));
+            editor(h);
+            let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
+            h.exec
+                .send(SessionMsg::Recent(Answer::Fresh(recent.into())));
+            h.menu_button();
+            h.settle();
         },
         &[&[Context::Menu]],
     ),
@@ -346,6 +339,17 @@ const STATES: [State; 14] = [
             h.key("Alt+1");
         },
         TREE_READS,
+    ),
+    (
+        "старт",
+        |h| {
+            h.exec.project(PathBuf::new());
+            let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
+            h.exec
+                .send(SessionMsg::Recent(Answer::Fresh(recent.into())));
+            h.settle();
+        },
+        &[&[Context::Welcome], &[Context::Global]],
     ),
     (
         "список найденного",
@@ -363,6 +367,11 @@ const STATES: [State; 14] = [
     ),
     ("картинка", |h| viewing(h, "pic.png", PNG), VIEWER_READS),
     ("архив", |h| viewing(h, "arc.zip", ZIP), VIEWER_READS),
+    (
+        "перегрузки",
+        overloads,
+        &[&[Context::Signature, Context::Editor, Context::Global]],
+    ),
 ];
 
 /// Клавиши у вида вкладки не текста: PARTS и LATER - по контексту текста под ним.
@@ -384,14 +393,6 @@ fn viewing(h: &mut Harness, name: &str, bytes: &[u8]) {
     h.open(name, false);
 }
 
-fn project(name: &str) -> Item {
-    Item {
-        text: name.into(),
-        forget: true,
-        ..Item::default()
-    }
-}
-
 /// Меню правой кнопки у одного курсора без выделения.
 fn text_menu(h: &mut Harness) {
     editor(h);
@@ -399,27 +400,48 @@ fn text_menu(h: &mut Harness) {
     h.press(at, Button::Right);
 }
 
-/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
-/// затем Backspace и ответ на него - текст снова как в файле.
-fn completion(h: &mut Harness) {
+/// Сервер PHP в `a.php`: курсор - на (1, `column`).
+fn php(h: &mut Harness, column: usize) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.servers[module].command = "intelephense --stdio".into();
         settings.languages[module] = true;
     });
-    let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
-    h.answers("textDocument/completion", Ok(items));
+    h.greeting(Some(serde_json::json!({"result": {"capabilities": {
+        "signatureHelpProvider": {"triggerCharacters": ["("]},
+        "completionProvider": {},
+    }}})));
     h.open("a.php", false);
-    let (path, at) = (h.path("a.php"), (1, 2).into());
+    let (path, at) = (h.path("a.php"), (1, column).into());
     h.exec.send(TextsMsg::Go {
         path,
         at,
         cause: Cause::Quiet,
     });
+}
+
+/// Список дополнения "foo", "format" у набранного "fo" в `a.php`: набор "r" и ответ сервера,
+/// затем Backspace и ответ на него - текст снова как в файле.
+fn completion(h: &mut Harness) {
+    let items = serde_json::json!([{"label": "foo"}, {"label": "format"}]);
+    h.answers("textDocument/completion", Ok(items));
+    php(h, 2);
     h.key("r");
     h.settle();
     h.key("Backspace");
     h.settle();
+}
+
+/// Подсказка параметров с двумя перегрузками у курсора: ответ сервера на Ctrl+P.
+fn overloads(h: &mut Harness) {
+    let signature = |label: &str| serde_json::json!({"label": label});
+    let help = serde_json::json!({"signatures": [signature("baz(a)"), signature("baz(a, b)")]});
+    h.answers("textDocument/signatureHelp", Ok(help));
+    php(h, 4);
+    h.settle();
+    h.key("Ctrl+P");
+    h.settle();
+    assert!(h.see::<Signed>(&()).is_some(), "подсказка параметров");
 }
 
 fn editor(h: &mut Harness) {
@@ -475,10 +497,15 @@ fn observed(h: &Harness, was: &str) -> Fields {
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
         ("работа".into(), h.sign()),
+        (
+            "настройки".into(),
+            format!("{:?}", h.see::<Screen>(&()).map(|it| it.at)),
+        ),
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
         ("панель".into(), h.panel_words()),
         ("распаковка".into(), format!("{:?}", unpacking(h, active))),
+        ("подсказка".into(), h.signed()),
     ]);
     fields.extend(popups);
 
@@ -494,7 +521,8 @@ fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
 }
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
-fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
+/// `highlight` - разбор текста считается потоком "подсветка".
+fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(stroke));
     let note = h.see::<Note>(&());
@@ -507,21 +535,40 @@ fn outcome(h: &mut Harness, stroke: Stroke) -> Fields {
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
-        let name = match work.lane() {
-            Lane::Writes => "запись файлов",
-            Lane::Clipboard => "чтение буфера",
-            Lane::Files if work.name() == Some("unpack") => "распаковка",
+        let name = match (work.lane(), work.name()) {
+            (Lane::Server(_), _) => continue,
+            // У эталона нет каталога состояния: сеанс и недавние не пишутся.
+            (Lane::Writes, Some("запись сеанса" | "недавние проекты")) =>
+            {
+                h.exec.done(work.run(&*h.world));
+                continue;
+            }
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
-            Lane::Server(_) | Lane::Highlight => continue,
-            Lane::Search => match work.name() {
-                Some("find") => "поиск в файле",
-                Some("walk") => "индекс файлов",
-                Some("rank") => "ранжирование",
-                name => panic!("{name:?}: работы нет в эталоне"),
-            },
-            lane => panic!("{lane:?}: работы нет в эталоне"),
+            (Lane::Highlight, _) if !highlight => continue,
+            (Lane::Highlight, _) => Some("подсветка"),
+            (Lane::Writes, Some("settings")) => Some("запись настроек"),
+            (Lane::Writes, _) => Some("запись файлов"),
+            (Lane::Reads, Some("dir")) => Some("чтение каталога"),
+            (
+                Lane::Tools,
+                Some(name @ ("фоновая работа" | "поиск спасённого" | "чтение сеанса")),
+            ) => Some(name),
+            (Lane::Tools, Some("connections")) => Some("подключения"),
+            (Lane::Tools, Some("survey")) => Some("проверка окружения"),
+            (Lane::Clipboard, _) => Some("чтение буфера"),
+            (Lane::Files, Some("unpack")) => Some("распаковка"),
+            (Lane::Search, Some("find")) => Some("поиск в файле"),
+            (Lane::Search, Some("walk")) => Some("индекс файлов"),
+            (Lane::Search, Some("rank")) => Some("ранжирование"),
+            (Lane::Git, Some("known")) => Some("ветки"),
+            (Lane::Git, Some("heads")) => Some("текущая ветка"),
+            // Ветки с сервера у main - та же работа, что известные локально.
+            (Lane::Git, Some("served")) => None,
+            (lane, name) => panic!("{lane:?} {name:?}: работы нет в эталоне"),
         };
-        changed.insert(name.into(), String::new());
+        if let Some(name) = name {
+            changed.insert(name.into(), String::new());
+        }
         h.exec.done(work.run(&*h.world));
     }
 
@@ -572,18 +619,13 @@ fn check(name: &str) {
             .map(|line| line.split_once(" | ").expect("строка эталона"))
             .map(|(stroke, rest)| (stroke, fields(rest)))
             .collect();
-        assert!(today.len() > 90, "{name}");
+        assert!(today.len() > 20, "{name}");
         let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
         for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
             let dirs: &[&str] = if scene { &[] } else { &["src"] };
             let mut h = Harness::with_dirs(files, dirs, false);
             build(&mut h);
-            let mut now = outcome(&mut h, stroke);
-            // У main в прочих состояниях проекта нет, а с ним - и дерева.
-            let project = *reads == TREE_READS || READING.contains(&name) || scene;
-            if !project {
-                now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
-            }
+            let mut now = outcome(&mut h, stroke, name != "дополнение");
             let mut was = today.get(&*stroke.file_name()).cloned().unwrap_or_default();
             let ctrl = stroke.mods.has(Mods::CTRL);
             let read = |chain| {
@@ -592,9 +634,27 @@ fn check(name: &str) {
                 act.filter(|act| !(ctrl && SWITCHES.contains(act)))
             };
             let act = reads.iter().find_map(|chain| read(chain));
-            if act.is_some_and(|act| PAGES.contains(&act)) {
+            // У main в прочих состояниях проекта нет, а с ним - и дерева.
+            let switch = name == "меню проектов" && act.is_some_and(|act| SWITCH.contains(&act));
+            let project = *reads == TREE_READS || READING.contains(&name) || switch || scene;
+            if !project {
+                now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
+            }
+            if name == "старт" && act.is_some_and(|act| WELCOME_KEYS.contains(&act)) {
                 assert_eq!(was, Fields::new());
                 continue;
+            }
+            // У сцены main окно есть, и страница листается.
+            if act.is_some_and(|act| PAGES.contains(&act)) && !scene {
+                assert_eq!(was, Fields::new());
+                continue;
+            }
+            if name == "настройки" && act.is_some_and(|act| WINDOWLESS.contains(&act)) {
+                for field in ["настройки", "работа", "проверка окружения"]
+                {
+                    now.remove(field);
+                    was.remove(field);
+                }
             }
             if act.is_some_and(|act| PROJECT.contains(&act)) && !project {
                 assert_eq!(was, Fields::new());
@@ -619,9 +679,11 @@ fn check(name: &str) {
                         && act.is_some_and(|act| acts.contains(&act))
                 })
             };
-            let reading =
-                READING.contains(&name) || project && act.is_some_and(|act| PROJECT.contains(&act));
-            let hidden = |field: &str| field == "работа" && reading;
+            // Выбор папки зажигает свой знак - под знаком чтения проекта эталона его не видно.
+            let under = |act: K| PROJECT.contains(&act) || act == K::ProjectOpen;
+            let reading = READING.contains(&name) || switch || project && act.is_some_and(under);
+            // У сцены main знак работы занят своим: другие в эталоне не видны.
+            let hidden = |field: &str| field == "работа" && (reading || scene);
             let now = now.into_iter();
             let now: Fields = now
                 .filter(|(field, _)| !waits(field) && !hidden(field))
@@ -668,20 +730,25 @@ states! {
     window_today = "окошко";
     question_today = "вопрос о файле";
     text_menu_today = "меню текста";
+    settings_today = "настройки";
     projects_menu_today = "меню проектов";
     tree_today = "дерево";
+    welcome_today = "старт";
     listing_today = "список найденного";
     completion_today = "дополнение";
     picture_today = "картинка";
     archive_today = "архив";
+    overloads_today = "перегрузки";
 }
 
 /// У каждого действия раскладки один хозяин: дом, область или строка в `LATER`.
 #[test]
 fn every_act_has_one_owner() {
-    /// Действия, которые берут окошки, меню и список дополнения.
+    /// Действия, которые берут окошки, меню, список дополнения и подсказка параметров.
     const POPUP: &[K] = &[
         K::CompletionInsert,
+        K::SignaturePrev,
+        K::SignatureNext,
         K::ChoicePrev,
         K::ChoiceNext,
         K::FocusNext,

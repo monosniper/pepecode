@@ -4,11 +4,9 @@
 
 use std::path::{Path, PathBuf};
 
-use lsp_types::{
-    CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
-    OneOf, TextDocumentEdit, TextEdit, Uri, WorkspaceEdit,
-};
+use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
 use pepe_core::{Command, Cursor};
+use pepe_lib::diag::fixes::{Fix, fixes, text_edits};
 
 use crate::app::{Fx, ask::Ticket};
 use crate::chrome::popup::msg::{Anchor, Item, MenuView, PopupAnswer, PopupMsg, RowSign};
@@ -23,13 +21,6 @@ use crate::lsp::{
 };
 use crate::text::{Text, t};
 use pepe_lib::lsp;
-
-/// Быстрое исправление: подпись и само действие сервера.
-#[derive(Debug)]
-pub(super) struct Fix {
-    title: String,
-    action: CodeAction,
-}
 
 /// Чего ждёт вопрос `Diag`.
 #[derive(Debug)]
@@ -197,63 +188,6 @@ fn nothing_to_fix(fx: &mut Fx<Diag>) {
     fx.to(NavMsg::Tip(t(Text::NothingToFix).into()));
 }
 
-/// Быстрые исправления из ответа сервера: действия вида `quickfix` и его подвидов, не отключённые
-/// сервером; команды без действия и прочие виды не показываются.
-fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
-    let fix = |action: CodeActionOrCommand| {
-        let CodeActionOrCommand::CodeAction(action) = action else {
-            return None;
-        };
-        let kind = action.kind.as_ref().map(CodeActionKind::as_str);
-        let quick = kind
-            .and_then(|kind| kind.strip_prefix(CodeActionKind::QUICKFIX.as_str()))
-            .is_some_and(|rest| rest.is_empty() || rest.starts_with('.'));
-
-        (quick && action.disabled.is_none()).then(|| Fix {
-            title: action.title.clone(),
-            action,
-        })
-    };
-
-    result.into_iter().filter_map(fix).collect()
-}
-
-/// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
-/// операциями): места в единицах UTF-16 и текст, в порядке сервера.
-fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> {
-    let changed = (edit.changes.as_ref()).and_then(|changes| changes.get(uri));
-    let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
-        Some(DocumentChanges::Edits(list)) => list.iter().collect(),
-        Some(DocumentChanges::Operations(list)) => (list.iter())
-            .filter_map(|operation| match operation {
-                DocumentChangeOperation::Edit(edit) => Some(edit),
-                DocumentChangeOperation::Op(_) => None,
-            })
-            .collect(),
-        None => Vec::new(),
-    };
-    let documents = (documents.into_iter())
-        .filter(|change| change.text_document.uri == *uri)
-        .flat_map(|change| &change.edits)
-        .map(|edit| match edit {
-            OneOf::Left(edit) => edit,
-            OneOf::Right(annotated) => &annotated.text_edit,
-        });
-    let one = |edit: &TextEdit| {
-        let range = edit.range;
-
-        (
-            lsp::point(range.start),
-            lsp::point(range.end),
-            edit.new_text.clone(),
-        )
-    };
-
-    (changed.into_iter().flatten().chain(documents))
-        .map(one)
-        .collect()
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -262,7 +196,7 @@ mod tests {
     use crate::lang::diag::msg::DiagMsg;
     use crate::lsp::language_servers::PendingRequest;
     use crate::lsp::language_servers::tests;
-    use pepe_lib::lang::diag::Problem;
+    use pepe_lib::diag::Problem;
     use serde_json::{Value, json};
 
     fn problem(code: &str) -> Value {
@@ -271,44 +205,10 @@ mod tests {
         json!({"range": {"start": at, "end": at}, "message": "m", "code": code})
     }
 
-    fn action(title: &str, kind: &str, code: &str, edits: Value) -> Value {
-        json!({"title": title, "kind": kind, "diagnostics": [problem(code)],
-               "edit": {"changes": {"file:///p/a.php": edits}}})
-    }
-
     fn insert(line: usize, text: &str) -> Value {
         let at = json!({"line": line, "character": 0});
 
         json!({"range": {"start": at, "end": at}, "newText": text})
-    }
-
-    fn actions(answer: Value) -> Vec<Fix> {
-        let parsed = lsp::parse::<lsp_types::request::CodeActionRequest>(answer).flatten();
-
-        fixes(parsed.unwrap_or_default())
-    }
-
-    /// Ответ - `CodeAction` и `Command` вперемешку: показываются все исправления вида
-    /// `quickfix` и его подвидов при любом коде замечания; команды, другие виды, действия без
-    /// вида и отключённые - нет.
-    #[test]
-    fn every_quick_fix_of_the_server_is_offered() {
-        let disabled = json!({"title": "Disabled", "kind": "quickfix",
-            "disabled": {"reason": "r"}});
-        let answer = json!([
-            action("Add import", "quickfix", "a", json!([])),
-            action("Make protected", "refactor.rewrite", "", json!([])),
-            action("Fix type", "quickfix", "b", json!([])),
-            {"title": "By command", "command": "server.do", "arguments": []},
-            action("Fix all", "source.fixAll", "", json!([])),
-            action("Remove unused", "quickfix.unused", "", json!([])),
-            action("Not a fix", "quickfixes", "", json!([])),
-            {"title": "No kind"},
-            disabled,
-        ]);
-        let titles: Vec<String> = actions(answer).into_iter().map(|it| it.title).collect();
-        assert_eq!(titles, ["Add import", "Fix type", "Remove unused"]);
-        assert!(actions(Value::Null).is_empty());
     }
 
     /// Контекст вопроса - все замечания серверов, накрывающие место (с кодом и без).
@@ -322,7 +222,7 @@ mod tests {
             end: at(87),
             error: false,
             message: "m".into(),
-            code: Some(pepe_lib::lang::diag::Code::Text("c".into())),
+            code: Some(pepe_lib::diag::Code::Text("c".into())),
         };
         let other = Problem {
             start: at(30),
@@ -343,39 +243,6 @@ mod tests {
         );
         assert!(diag.served_at(&file, at(61)).is_empty());
         assert_eq!(diag.served_at(&file, at(40)), [other], "замечание без кода");
-    }
-
-    /// Правки файла приходят в `changes`, в `documentChanges` списком `TextDocumentEdit`
-    /// (с `AnnotatedTextEdit`) или операциями; правки других файлов не применяются.
-    #[test]
-    fn workspace_edit_is_read_in_all_its_shapes() {
-        let uri: Uri = "file:///p/a.php".parse().unwrap();
-        let edits = |edit: Value| {
-            let edit: WorkspaceEdit = serde_json::from_value(edit).unwrap();
-            let lines = text_edits(&edit, &uri).into_iter();
-
-            lines
-                .map(|(start, _, text)| (start.line, text))
-                .collect::<Vec<_>>()
-        };
-        let document = |uri: &str| json!({"uri": uri, "version": null});
-        let annotated = json!({"range": insert(2, "")["range"], "newText": "b",
-            "annotationId": "import"});
-        let listed = json!({"documentChanges": [
-            {"textDocument": document("file:///p/a.php"), "edits": [insert(1, "a"), annotated]},
-            {"textDocument": document("file:///p/other.php"), "edits": [insert(0, "x")]},
-        ], "changeAnnotations": {"import": {"label": "use"}}});
-        assert_eq!(edits(listed), [(1, "a".into()), (2, "b".into())]);
-        let operations = json!({"documentChanges": [
-            {"kind": "create", "uri": "file:///p/new.php"},
-            {"textDocument": document("file:///p/a.php"), "edits": [insert(3, "c")]},
-            {"kind": "rename", "oldUri": "file:///p/x.php", "newUri": "file:///p/y.php"},
-        ]});
-        assert_eq!(edits(operations), [(3, "c".into())]);
-        let changes = json!({"changes": {"file:///p/a.php": [insert(4, "d")],
-            "file:///p/other.php": [insert(0, "x")]}});
-        assert_eq!(edits(changes), [(4, "d".into())]);
-        assert!(edits(json!({})).is_empty());
     }
 
     /// Показан `text` в `a.php`, курсор на `at`; сервер PHP готов и отдаёт исправления.

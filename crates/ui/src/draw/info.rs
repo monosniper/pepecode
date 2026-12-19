@@ -1,0 +1,272 @@
+//! Карточка подсказки о слове под указателем: замечание, код на утопленной подложке во всю
+//! ширину карточки, описание по разметке Markdown.
+
+use super::{Face, Fonts, Icon, Look as View, Rect, Scale, Size, Tint, pen::Pen};
+use crate::paint::{
+    Area, Elevation, FILL_ACTIVE, blend,
+    kit::anchor_by,
+    lang::info::{
+        AWAY, CARD, CodeLine, DIAG_LINE, InfoColors, InfoRow, LINES, Look, MARGIN, NARROW, PAD,
+        Piece, Setter, WIDTH,
+    },
+};
+
+/// Часть карточки: замечание (перенесённые строки), код или описание (строки из кусков).
+enum Part {
+    Diag(Vec<String>),
+    Code(Vec<CodeLine>),
+    Doc(Vec<Vec<Piece>>),
+}
+
+/// Разложенная карточка: части, ширина и высота.
+pub struct Card {
+    parts: Vec<Part>,
+    pub width: f32,
+    pub height: usize,
+}
+
+impl Card {
+    /// Карточка строк `rows` и замечания `error` (текст и ошибка ли это) в области шириной
+    /// `room`: описание и замечание - до 580, код - по самой длинной строке до края области.
+    /// Пустая - `None`.
+    pub fn lay(
+        rows: &[InfoRow],
+        error: Option<(&str, bool)>,
+        room: usize,
+        (scale, fonts): (Scale, &Fonts),
+    ) -> Option<Card> {
+        let ui = scale.ui;
+        let mut width = |face, text: &str, _| fonts.width(face, text, scale);
+        let mut setter = Setter(&mut width);
+        let measure = |face, text: &str| fonts.width(face, text, scale);
+        let pad_x = PAD.1 * ui;
+        let icon = 24.0 * ui;
+        let most = (room as f32 - 2.0 * MARGIN * ui).max(1.0);
+        let mut widest = error.map_or(0.0, |(text, _)| measure(Face::Body, text) + icon);
+        for row in rows {
+            let width = match row.code {
+                true => measure(Face::Mono, row.text),
+                false => measure(Face::Body, row.text).min(WIDTH * ui),
+            };
+            widest = widest.max(width);
+        }
+        let width = (widest + 2.0 * pad_x).clamp((NARROW * ui).min(most), most);
+        let room = width - 2.0 * pad_x;
+        let mut parts: Vec<Part> = Vec::new();
+        if let Some((text, _)) = error {
+            let lines = setter.wrap_measured(Face::Body, text, room - icon, ui);
+            parts.push(Part::Diag(lines));
+        }
+        let mut doc = String::new();
+        let flush = |setter: &mut Setter, doc: &mut String, parts: &mut Vec<Part>| {
+            if !doc.trim().is_empty() {
+                parts.push(Part::Doc(setter.lay_doc(doc, room, ui)));
+            }
+            doc.clear();
+        };
+        for row in rows {
+            match (row.code, parts.last_mut()) {
+                (false, _) => {
+                    doc.push_str(row.text);
+                    doc.push('\n');
+                }
+                (true, last) => {
+                    let lines = setter.wrap_code(row, room, ui);
+                    match (doc.trim().is_empty(), last) {
+                        (true, Some(Part::Code(code))) => code.extend(lines),
+                        _ => {
+                            flush(&mut setter, &mut doc, &mut parts);
+                            parts.push(Part::Code(lines));
+                        }
+                    }
+                }
+            }
+        }
+        flush(&mut setter, &mut doc, &mut parts);
+        // Пустые строки в конце описания не нужны; всё вместе - не больше `LINES` строк.
+        let mut left_lines = LINES;
+        for part in &mut parts {
+            let lines = match part {
+                Part::Diag(lines) => {
+                    lines.truncate(left_lines);
+                    lines.len()
+                }
+                Part::Doc(lines) => {
+                    while lines.last().is_some_and(Vec::is_empty) {
+                        lines.pop();
+                    }
+                    lines.truncate(left_lines);
+                    lines.len()
+                }
+                Part::Code(code) => {
+                    code.truncate(left_lines);
+                    code.len()
+                }
+            };
+            left_lines -= lines;
+        }
+        parts.retain(|part| match part {
+            Part::Diag(lines) => !lines.is_empty(),
+            Part::Doc(lines) => !lines.is_empty(),
+            Part::Code(code) => !code.is_empty(),
+        });
+        let card = Card {
+            parts,
+            width,
+            height: 0,
+        };
+        let height = (card.parts.iter()).map(|part| card.tall(part, scale)).sum();
+
+        (height > 0).then_some(Card { height, ..card })
+    }
+
+    /// Высота части.
+    fn tall(&self, part: &Part, scale: Scale) -> usize {
+        let pad = 2 * (PAD.0 * scale.ui) as usize;
+        match part {
+            Part::Diag(lines) => pad + lines.len() * scale.size(DIAG_LINE) + scale.size(1.0),
+            Part::Code(code) => pad + code.len() * scale.line(Face::Mono),
+            Part::Doc(lines) => pad + lines.len() * scale.line(Face::Body) + scale.size(4.0),
+        }
+    }
+
+    /// Место под словом, левый нижний угол которого - `at` (от угла области `area`), а если снизу
+    /// не хватает места - над ним.
+    pub fn rect(&self, at: (f64, f64), area: Area, look: &View) -> Rect {
+        let ui = look.scale.ui;
+        let away = ((AWAY * ui) as i32, MARGIN * ui);
+
+        anchor_by(look.line(), at, (self.width, self.height), area, away)
+    }
+
+    /// Ссылки описания на месте `rect`: прямоугольник текста ссылки и адрес.
+    pub fn links(&self, rect: Rect, look: &View, fonts: &Fonts) -> Vec<(Rect, String)> {
+        let scale = look.scale;
+        let (pad_y, pad_x) = (PAD.0 * scale.ui, PAD.1 * scale.ui);
+        let body = scale.line(Face::Body);
+        let mut top = rect.top;
+        let mut found = Vec::new();
+        for part in &self.parts {
+            if let Part::Doc(lines) = part {
+                for (index, pieces) in lines.iter().enumerate() {
+                    let row = top + pad_y as i32 + (index * body) as i32;
+                    for piece in pieces {
+                        let Look::Link(url) = &piece.look else {
+                            continue;
+                        };
+                        let width = fonts.width(piece.face, piece.text.trim_end(), scale);
+                        let left = rect.left + pad_x + piece.x;
+                        let spot = Rect {
+                            left,
+                            top: row,
+                            width,
+                            height: body,
+                        };
+                        found.push((spot, url.clone()));
+                    }
+                }
+            }
+            top += self.tall(part, scale) as i32;
+        }
+
+        found
+    }
+
+    /// Рисует карточку на месте `rect`; `error` - ошибка ли замечание.
+    pub fn paint(&self, pen: &mut Pen, rect: Rect, error: bool) {
+        let (look, fonts) = (pen.look, pen.fonts);
+        let (theme, scale) = (&look.theme, look.scale);
+        let ui = scale.ui;
+        let (pad_y, pad_x) = (PAD.0 * ui, PAD.1 * ui);
+        let icon = 24.0 * ui;
+        let (diag, mono, body) = (
+            scale.size(DIAG_LINE),
+            scale.line(Face::Mono),
+            scale.line(Face::Body),
+        );
+        pen.float(rect, Elevation::Low);
+        let Rect { left, top, .. } = rect;
+        let mut y = top;
+        let x = left + pad_x;
+        let count = self.parts.len();
+        for (place, part) in self.parts.iter().enumerate() {
+            let part_top = y;
+            let part_height = self.tall(part, scale);
+            match part {
+                Part::Diag(lines) => {
+                    let (sign, color) = match error {
+                        false => (Icon::Warning, theme.warning),
+                        true => (Icon::Error, theme.error),
+                    };
+                    let row_top = part_top + pad_y as i32;
+                    let sign_top = scale.icon_top(Size::S16, row_top, diag);
+                    pen.out.icon(sign, Size::S16, (x, sign_top), color);
+                    for (index, text) in lines.iter().enumerate() {
+                        let row = row_top + (index * diag) as i32;
+                        let top = scale.centered(Face::Body, row, diag);
+                        pen.write(Face::Body, text, (x + icon, top), theme.text);
+                    }
+                    // Черта под замечанием отделяет его от кода и описания ниже.
+                    if place + 1 < count {
+                        let ring = scale.size(1.0);
+                        let rule = part_top + (part_height - ring) as i32;
+                        let hair = pen.raised_hair();
+                        pen.out.fill((left, rect.right()), rule, ring, hair);
+                    }
+                }
+                Part::Code(code) => {
+                    // Код - во всю ширину карточки, у края карточки скруглён по ней.
+                    let radius = Elevation::Low.radius() * ui;
+                    let edges = (left, rect.right());
+                    pen.out
+                        .round(edges, (part_top, part_height), radius, theme.inset);
+                    let corner = (radius.ceil() as usize).min(part_height / 2);
+                    if place > 0 {
+                        pen.out.fill(edges, part_top, corner, theme.inset);
+                    }
+                    if place + 1 < count {
+                        let bottom = part_top + (part_height - corner) as i32;
+                        pen.out.fill(edges, bottom, corner, theme.inset);
+                    }
+                    let clip = Area {
+                        left: 0,
+                        top: 0,
+                        width: (rect.right() - pad_x).max(0.0) as usize,
+                        height: usize::MAX,
+                    };
+                    pen.out.part(clip, |out| {
+                        for (index, row) in code.iter().enumerate() {
+                            let top = part_top + pad_y as i32 + (index * mono) as i32;
+                            let line = fonts.lay(Face::Mono, &row.text, scale);
+                            let tint = Tint {
+                                spans: row.colors.as_slice().into(),
+                                base: 0,
+                            };
+                            out.code(&line, (x, top), theme.text, Some(tint));
+                        }
+                    });
+                }
+                Part::Doc(lines) => {
+                    let ink = InfoColors {
+                        plain: theme.muted,
+                        strong: theme.text,
+                        fill: blend(theme.raised, theme.text, FILL_ACTIVE),
+                    };
+                    for (index, pieces) in lines.iter().enumerate() {
+                        let row = part_top + pad_y as i32 + (index * body) as i32;
+                        for it in pieces {
+                            super::doc::piece(
+                                pen.out,
+                                (look, fonts),
+                                it,
+                                (x, row, body),
+                                (CARD, ink),
+                            );
+                        }
+                    }
+                }
+            }
+            y += part_height as i32;
+        }
+    }
+}

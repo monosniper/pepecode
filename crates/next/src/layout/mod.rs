@@ -15,7 +15,9 @@ use pepe_ui::{
 
 use crate::exec::{
     Component, Cx, Family, Part, Reader, Seen, Tracked, View, WindowOp, feeds,
-    input::{Act, Button as Finger, Cursor, Grab, Input, ResizeDirection, Source, TipText, Under},
+    input::{
+        Act, Button as Finger, Cursor, Grab, Input, K, ResizeDirection, Source, TipText, Under,
+    },
     view::{
         Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
         Project, ROOT, Rect, Tip, Window,
@@ -25,6 +27,7 @@ use crate::{
     files::view::{PANEL, RAIL},
     panes::view::{Islands, Landing, Shown},
     status::view::STATUS,
+    vcs::view::Heading as Branch,
 };
 use msg::LayoutMsg;
 use title::Head;
@@ -229,6 +232,12 @@ impl Component for Layout {
             }
             LayoutMsg::FlipPanel => self.resize(cx, |sizes| sizes.hidden = !sizes.hidden),
             LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.hidden = false),
+            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.hidden = true),
+            LayoutMsg::Share(share) => {
+                self.resize(cx, |sizes| {
+                    sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
+                });
+            }
         }
     }
 
@@ -277,10 +286,14 @@ impl Component for Layout {
             }
             AreaId::Frame => {
                 let name = project(seen);
-                let button = head(&name, seen)?.under((at.x as f32, at.y as f32));
+                let head = head(&name, seen)?;
+                let button = head.under((at.x as f32, at.y as f32));
 
                 Some(match button {
                     Some(Button::Project) => hand(Some(Act::MainMenu), Source::MenuButton),
+                    Some(Button::Branch) if head.heading.checkout => {
+                        hand(Some(Act::Key(K::GitCheckout)), Source::Branch)
+                    }
                     Some(Button::Close) => hand(Some(Act::Quit), Source::CloseButton),
                     Some(Button::Minimize) => hand(None, Source::Minimize),
                     Some(Button::Maximize) => hand(None, Source::Maximize),
@@ -520,15 +533,29 @@ fn project(seen: &Seen) -> String {
     name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
+/// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
+fn under_project(seen: &Seen) -> Option<Point> {
+    let name = project(seen);
+    let head = head(&name, seen)?;
+    let [(left, _), _] = head.places_of();
+    let (_, place) = seen.place(&FRAME)?;
+
+    Some(Point {
+        x: place.rect.x + f64::from(left),
+        y: place.rect.y + place.rect.height,
+    })
+}
+
 /// Заголовок с именем проекта `project`; окна нет - нет и его.
 fn head<'a>(project: &'a str, seen: &Seen<'a>) -> Option<Head<'a>> {
     let (_, place) = seen.place(&FRAME)?;
+    let branch = seen.see::<Branch>(&()).filter(|_| !project.is_empty());
 
     Some(Head {
         heading: Heading {
             project,
-            branch: "",
-            checkout: true,
+            branch: branch.map_or("", |it| it.branch.as_str()),
+            checkout: branch.is_none_or(|it| !it.review),
         },
         maximized: seen.see::<Window>(&())?.maximized,
         area: place.rect.area(),

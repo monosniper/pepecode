@@ -7,7 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::pen::{FinderSpot, ViewSpot};
+use pepe_ui::draw::pen::{AsideSpot, FinderSpot, FormSpot, ViewSpot};
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use pepe_ui::paint::HeadSpot;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -46,7 +46,13 @@ pub enum Source {
     Plate(usize),
     /// Знак реализаций у строки.
     Sign(usize),
+    /// Отметка замечаний строки у полосы прокрутки.
+    Mark(usize),
+    /// Знак докблока с первой строкой и сам оформленный блок.
+    Doc(usize),
     MenuButton,
+    /// Кнопка ветки в заголовке.
+    Branch,
     CloseButton,
     Minimize,
     Maximize,
@@ -92,6 +98,10 @@ pub enum Source {
     Rail,
     /// Место вида вкладки не текста.
     View(ViewSpot),
+    /// Место предпросмотра справа.
+    Aside(AsideSpot),
+    /// Место экрана настроек.
+    Form(FormSpot),
 }
 
 /// Подсказка места под указателем.

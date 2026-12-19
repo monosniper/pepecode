@@ -434,7 +434,7 @@ fn same_text_written_by_another_clears_the_mark_and_keeps_the_history() {
 }
 
 /// Русский текст в cp1251.
-fn cp1251(text: &str) -> Vec<u8> {
+pub(super) fn cp1251(text: &str) -> Vec<u8> {
     let byte = |sign: char| match sign {
         'А'..='я' => (sign as u32 - 'А' as u32 + 0xC0) as u8,
         _ => sign as u8,
@@ -1548,7 +1548,6 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
 }
 
 #[test]
-#[ignore = "П23: забывает Session"]
 fn rescued_is_forgotten_after_the_write() {
     both(FILES, |h| {
         edited(h);
@@ -1559,13 +1558,14 @@ fn rescued_is_forgotten_after_the_write() {
     });
 }
 
-/// Корень сменился, правленый текст прежнего проекта открыт: спасён и он.
+/// Смену проекта спросили, правленый текст ещё открыт: спасён под своим проектом.
 #[test]
-fn text_outside_the_project_is_rescued() {
+fn text_of_the_project_being_left_is_rescued() {
     both(FILES, |h| {
         edited(h);
         fs::create_dir(h.path("другой")).unwrap();
-        h.exec.project(h.path("другой"));
+        h.exec
+            .send(crate::session::msg::SessionMsg::Open(h.path("другой")));
         h.settle();
         fall(h, Part::Hints);
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));

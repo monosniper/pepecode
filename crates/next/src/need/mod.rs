@@ -351,6 +351,14 @@ impl Component for Need {
             NeedMsg::Withdrawn(id) => self.withdrawn(id, cx),
             NeedMsg::Survey if self.needs().is_some() => {}
             NeedMsg::Survey | NeedMsg::Recheck => self.check(cx),
+            NeedMsg::Row(row) => {
+                let rows = view::rows(self.needs().map(|needs| &needs[..]));
+                match rows.get(row).map(|row| row.act) {
+                    Some(view::Row::Recheck) => self.check(cx),
+                    Some(view::Row::Copy(need)) => self.handle(NeedMsg::Copy(need), cx),
+                    _ => {}
+                }
+            }
             NeedMsg::Copy(row) => {
                 let Some(need) = self.needs().and_then(|needs| needs.get(row)) else {
                     return;

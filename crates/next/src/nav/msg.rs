@@ -1,0 +1,68 @@
+use std::path::PathBuf;
+
+use pepe_core::Cursor;
+
+use pepe_lib::{
+    lsp::Places,
+    nav::{hierarchy::Step, places::PlaceLine},
+};
+
+use crate::{
+    exec::{Reply, work::Answer},
+    parse::msg::FileTint,
+    popup::msg::Picked,
+    servers::msg::Told,
+};
+
+/// Слово под указателем с Ctrl, о котором спросили: файл, ревизия, строка, начало и конец.
+#[derive(Clone, Debug, PartialEq)]
+pub struct Word {
+    pub path: PathBuf,
+    pub revision: u64,
+    pub line: usize,
+    pub start: usize,
+    pub end: usize,
+}
+
+/// Вопрос о местах: номер, вид, место вопроса и текст, о котором спросили.
+#[derive(Clone, Debug)]
+pub struct Asked {
+    pub(super) serial: u64,
+    pub(super) method: Places,
+    pub(super) from: Cursor,
+    pub(super) path: PathBuf,
+    pub(super) revision: u64,
+}
+
+#[derive(Debug)]
+pub enum NavMsg {
+    /// Ctrl+B: ссылка под курсором - браузеру, пространство имён PHP - дереву, иначе определение.
+    Follow,
+    /// Подсказка у курсора показанного текста от другого владельца ("исправлять нечего").
+    Tip(String),
+    /// Места вида у курсора показанного текста.
+    Define(Places),
+    /// Нажат знак у строки текста: у метода - его родители или наследники, у интерфейса - его
+    /// реализации.
+    Sign { path: PathBuf, line: usize },
+    /// Ответ серверов о местах.
+    Placed(Asked, Reply<Told>),
+    /// Ответ о слове под указателем с Ctrl.
+    Target(Word, Reply<Told>),
+    /// Ответ о шаге иерархии типов.
+    Typed(Step, Reply<Told>),
+    /// Выбор в списке мест `id`.
+    Picked(u64, Reply<Picked>),
+    /// Строки кода мест списка `id`.
+    Lines(u64, Answer<Vec<PlaceLine>>),
+    /// Цвета строк файла для списка `id`.
+    Tinted {
+        id: u64,
+        path: PathBuf,
+        reply: Reply<FileTint>,
+    },
+    /// Каталог пространства имён PHP найден или его нет.
+    Namespace(Answer<Option<PathBuf>>),
+    /// Ссылку не открыть: почему.
+    Browsed(Answer<Result<(), String>>),
+}

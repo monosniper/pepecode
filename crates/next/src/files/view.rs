@@ -1,10 +1,10 @@
-use std::{collections::BTreeSet, path::PathBuf};
+use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use pepe_core::Node;
-use pepe_ui::text::Text;
+use pepe_ui::{git_status::GitStatuses, keys::Act, text::Text};
 
 use crate::exec::{
-    Key, Many, One, Part,
+    Key, Many, One, Part, Seen,
     view::{AreaId, AreaRef, PlaceView},
 };
 
@@ -47,6 +47,24 @@ impl Key for Listing {
     type Pub = Many;
     type Id = Part;
     type Value = ListingView;
+}
+
+/// Сегмент шапки владельца `Part` без списка на месте дерева: нажатие - действие `act`, оно
+/// открывает список. Пока какой-нибудь список показан, сегментов нет.
+#[derive(Clone, Debug, PartialEq)]
+pub struct SegmentView {
+    pub label: Text,
+    /// Сколько строк будет в списке.
+    pub count: usize,
+    pub act: Act,
+}
+
+pub struct Segment;
+
+impl Key for Segment {
+    type Pub = Many;
+    type Id = Part;
+    type Value = SegmentView;
 }
 
 /// Раскрытые в дереве каталоги.
@@ -113,4 +131,38 @@ impl Key for NamePlace {
     type Pub = One<super::Files>;
     type Id = ();
     type Value = Option<PlaceView>;
+}
+
+/// Как красить имена файлов во вкладках, дереве и списках: что знает о файлах публикующий.
+#[derive(Clone, Debug, PartialEq)]
+pub enum NamePaintView {
+    /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: волна под именем.
+    Problems(Arc<[(PathBuf, bool)]>),
+    /// Состояния файлов в git проекта `root`: цвет имени.
+    Git {
+        root: PathBuf,
+        statuses: Arc<GitStatuses>,
+    },
+}
+
+/// Цвет имён файлов от знающего: id - кто.
+pub struct NamePaint;
+
+impl Key for NamePaint {
+    type Pub = Many;
+    type Id = Part;
+    type Value = NamePaintView;
+}
+
+/// Файлы с замечаниями по порядку путей: волна под именем.
+pub fn flagged<'a>(seen: &Seen<'a>) -> &'a [(PathBuf, bool)] {
+    let painted = seen
+        .ids::<NamePaint>()
+        .filter_map(|id| seen.see::<NamePaint>(id));
+    let mut problems = painted.filter_map(|paint| match paint {
+        NamePaintView::Problems(list) => Some(&**list),
+        NamePaintView::Git { .. } => None,
+    });
+
+    problems.next().unwrap_or(&[])
 }

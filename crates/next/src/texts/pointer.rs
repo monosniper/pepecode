@@ -22,11 +22,13 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
+    diag::msg::DiagMsg,
     exec::{
         Cx, Seen,
         input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
         view::{Origin, Point, Rect},
     },
+    hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
     widget::{bar, scroll::Bar},
@@ -78,10 +80,15 @@ impl Sheet<'_> {
         let signed = || decor.method_sign(line).is_some() || contract();
         let fold = (first && fold_at(self, decor, line).is_some())
             .then_some((Source::Fold(line), (right - FOLD * ui, right)));
+        let documented = || (decor.docs.binary_search_by_key(&line, |block| block.head)).is_ok();
+        let doc = (first && documented()).then_some((Source::Doc(line), (sign, sign + MARK * ui)));
         let sign = (first && signed()).then_some((Source::Sign(line), (sign, sign + MARK * ui)));
         let more = folded_more(self.editor, line).filter(|_| row.last);
         let plate = more.map(|more| (Source::Plate(line), self.plate(&row, &more)));
-        let mut marks = [fold, sign, plate].into_iter().flatten();
+        // Оформленный блок нажимается весь.
+        let tall = documented() && self.editor.is_tall(line);
+        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
+        let mut marks = [fold, doc, sign, block, plate].into_iter().flatten();
         let (source, edges) = marks.find(|(_, (left, right))| (*left..*right).contains(&x))?;
 
         Some((source, edges, row))
@@ -110,6 +117,33 @@ impl Open {
         let locate = |at| self.locate(inside(at, place), place, now, seen);
 
         x < 0.0 || locate(at) == locate(Point { x: place.x, ..at })
+    }
+
+    /// Строка отметки замечаний у полосы под точкой `at` области `place`: ошибки поверх
+    /// предупреждений, нижние строки поверх верхних.
+    fn problem_mark(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+        seen: &Seen,
+    ) -> Option<usize> {
+        let (editor, area) = (self.editor(), place.area());
+        let point = ((at.x - place.x) as f32, (at.y - place.y) as i32);
+        let hit = |line: usize| {
+            let row = (editor.row_of(line), editor.rows());
+
+            bar::on_mark(seen.look(), (area.width, area.height), row, point)
+        };
+        let level = |error: bool| {
+            let starts = decor.starts.iter().rev();
+
+            starts.filter(move |start| start.error == error)
+        };
+
+        (level(true).chain(level(false)))
+            .map(|start| start.line)
+            .find(|&line| hit(line))
     }
 
     /// Полоса прокрутки области `place`.
@@ -171,14 +205,15 @@ impl Texts {
         let width = place.area().width;
         let bar = open.scrollbar(place, seen).thumb(open.corner(now).1);
         let x = (at.x - place.x) as f32;
-        if !place_over(seen, path)
-            && bar.is_some()
-            && x >= bar::left(width, seen.look().scale) as f32
-        {
+        let decor = decor(path, seen);
+        let over = place_over(seen, path);
+        if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
+            return hand(Source::Mark(line));
+        }
+        if !over && bar.is_some() && x >= bar::left(width, seen.look().scale) as f32 {
             return hand(Source::Scrollbar);
         }
         let sheet = open.sheet(place, now, seen);
-        let decor = decor(path, seen);
         if let Some((source, (left, right), row)) = sheet.mark(&decor, at, place) {
             let sign = decor.method_sign(row.line);
             let tip = sign
@@ -199,9 +234,19 @@ impl Texts {
             };
         }
         let spot = open.locate(at, place, now, seen);
+        // Над ссылкой, которую показал переход, - рука.
+        let linked = decor.link.is_some_and(|(line, start, end)| {
+            let letter = open.letter(at, place, now, seen);
+
+            letter.line == line && (start..end).contains(&letter.column)
+        });
+        let cursor = match linked {
+            true => Pointer::Pointer,
+            false => Pointer::Text,
+        };
 
         Under {
-            cursor: Pointer::Text,
+            cursor,
             spot: (spot.line, spot.column),
             ..text
         }
@@ -221,6 +266,13 @@ impl Texts {
                 self.thumb(path, Some(at), cx);
             }
             Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            // Знак у метода или интерфейса - переходу.
+            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
+            Source::Mark(line) => cx.to(DiagMsg::Mark {
+                path: path.clone(),
+                line,
+            }),
+            Source::Doc(line) => cx.to(HintsMsg::ToggleDoc(path.clone(), line)),
             Source::Text => self.press_text(path, at, clicks, cx),
             _ => {}
         }
@@ -258,6 +310,14 @@ impl Texts {
                     let (path, at) = (path.clone(), Some((line, cursor.column).into()));
                     cx.to(TextsMsg::Open { path, at, how });
                 }
+                // Ctrl+щелчок - переход по ссылке или к определению.
+                if jump && !add {
+                    cx.act(
+                        Act::Key(K::CodeDefinition),
+                        Source::Text,
+                        text_area(path.clone()),
+                    );
+                }
             }
             2 => {
                 let word = Command::SelectWord(sheet.letter(at, place));
@@ -292,6 +352,8 @@ impl Texts {
             (K::CaretSelectNext, true),
             (K::CaretSelectEvery, true),
             (K::CaretSingle, open.many()),
+            (K::DocsRaw, self.docs_raw(path) == Some(false)),
+            (K::DocsRendered, self.docs_raw(path) == Some(true)),
             (K::ViewWrap, true),
         ];
         let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);

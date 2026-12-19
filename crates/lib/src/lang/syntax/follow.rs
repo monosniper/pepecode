@@ -48,6 +48,23 @@ pub fn moved(
         })
 }
 
+/// Место от `start` до `end` после правок `moves` в единицах `unit`; `None` - начало было внутри
+/// заменённого текста.
+pub fn moved_span(
+    (start, end): (pepe_core::Cursor, pepe_core::Cursor),
+    moves: &[pepe_core::Change],
+    unit: fn(&pepe_core::Spot) -> usize,
+) -> Option<(pepe_core::Cursor, pepe_core::Cursor)> {
+    let at = |at: pepe_core::Cursor| {
+        let ((line, column), kept) = moved((at.line, at.column), moves, unit);
+
+        (pepe_core::Cursor { line, column }, kept)
+    };
+    let ((start, kept), (end, _)) = (at(start), at(end));
+
+    kept.then_some((start, end))
+}
+
 /// Свёртки после правок `moves`; свёртка, чьё начало или конец строки заменены, снята.
 pub fn shift_folds(folds: &Folds, moves: &[pepe_core::Change]) -> Folds {
     let line = |line| moved_line(line, moves);

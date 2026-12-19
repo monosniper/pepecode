@@ -95,9 +95,9 @@
 +    matches!(error.kind(), NotFound) && !matches!(error.kind(), NotADirectory)
 
 # 3c.19 читается и не обычный файл
-@ world/store.rs
--    regular(path, WHOLE)?;
-+    let _ = regular(path, WHOLE);
+@ ../../lib/src/viewers/kind.rs
+-        crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
++        let _ = crate::infra::util::regular(path, crate::infra::util::WHOLE);
 
 # 3c.20 окно с клавишами тексты не сверяет
 @ disk/mod.rs

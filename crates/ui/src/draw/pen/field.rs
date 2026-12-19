@@ -2,10 +2,13 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face, Fonts, Icon, Scale, Size},
+    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
     paint::{
-        FieldSpot, Input, Rect,
-        kit::field::{CARET, stop},
+        FIELD_PAD, FieldSpot, INLINE, Input, Rect, STATUS, Status,
+        kit::{
+            Frame,
+            field::{CARET, stop},
+        },
     },
 };
 
@@ -35,6 +38,36 @@ pub fn field_at((fonts, scale): (&Fonts, Scale), spot: FieldSpot, input: Input, 
     (0..=input.text.chars().count())
         .min_by(|&a, &b| away(a).total_cmp(&away(b)))
         .unwrap_or(0)
+}
+
+/// Поле строки ввода на месте строки статуса шириной `width` после подписи `label`: до правого
+/// края, пунктов справа при строке ввода нет (`Painter::status_spot`).
+pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -> FieldSpot {
+    let scale = look.scale;
+    let (gap, pad, side) = (
+        Status::GAP * scale.ui,
+        FIELD_PAD * scale.ui,
+        Status::LEFT * scale.ui,
+    );
+    let left = side + fonts.width(Face::Caption, label, scale) + 2.0 * pad;
+    let right = width as f32 - side - gap - pad;
+    let room = (right - left).max(1.0);
+    let (height, inline) = (scale.size(STATUS), scale.size(INLINE));
+
+    FieldSpot {
+        rect: Rect {
+            left: left - pad,
+            top: (height as i32 - inline as i32) / 2,
+            width: room + 2.0 * pad,
+            height: inline,
+        },
+        text: (left, room),
+        face: Face::Mono,
+        frame: Some(Frame {
+            radius: 4.0,
+            under: look.theme.chrome,
+        }),
+    }
 }
 
 impl Pen<'_> {

@@ -3,14 +3,15 @@
 use pepe_lib::infra::{guard::NOTICE, util::relative};
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        Area, Display, Face, Fonts, Icon, Input, Item, Look, Size,
         code::{FILL_ACTIVE, FILL_HOVER},
+        pen::{FieldLook, Pen, status_field},
     },
     paint::{Status as Sizes, Tone},
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::view::{NoticeView, STATUS};
+use super::view::{AskingView, NoticeView, STATUS, asking};
 use crate::{
     config::view::Language,
     exec::{
@@ -20,7 +21,9 @@ use crate::{
     },
     search::view::Prompt,
     servers::view::Served,
+    talk::view::Permit,
     texts::view::{Caret, CaretView, Text, TextView, decor, facing},
+    viewers::view::{Viewed, ViewedView},
 };
 
 /// Место нажимаемого в строке: края, верх и высота.
@@ -46,8 +49,12 @@ pub(super) struct Bar<'a> {
     notice: Option<&'a NoticeView>,
     /// Знак работы и кадр его вращения.
     job: Option<(ActivityView, usize)>,
+    /// Запрос разрешения чата: следом за знаком.
+    asks: Option<&'a str>,
     /// Место строки под указателем.
     hot: Option<Source>,
+    /// Строка ввода на месте сообщения.
+    asking: Option<&'a AskingView>,
     look: &'a Look,
     fonts: &'a Fonts,
 }
@@ -122,8 +129,26 @@ impl About {
 
         Some(match text.supported {
             true => about.text(text, caret, seen),
-            false => about,
+            false => about.viewed(file, seen),
         })
+    }
+
+    /// Место во вкладке не текста: страница PDF.
+    fn viewed(self, file: &std::path::PathBuf, seen: &Seen) -> About {
+        let position = match seen.see::<Viewed>(file) {
+            Some(ViewedView::Pdf {
+                pages: Some(pages),
+                current,
+                ..
+            }) => Phrase::PageOf {
+                page: current + 1,
+                pages: *pages,
+            }
+            .to_string(),
+            _ => String::new(),
+        };
+
+        About { position, ..self }
     }
 
     fn text(self, text: &TextView, caret: &CaretView, seen: &Seen) -> About {
@@ -163,11 +188,32 @@ impl<'a> Bar<'a> {
         job: Option<(ActivityView, usize)>,
         seen: &Seen<'a>,
     ) -> Self {
+        let about = About::shown(seen).unwrap_or_default();
+        let asking = asking(seen);
+        // При строке ввода - только счётчики замечаний, подпись и поле.
+        let (about, notice, job) = match asking {
+            Some(_) => {
+                let problems = about.problems;
+
+                (
+                    About {
+                        problems,
+                        ..About::default()
+                    },
+                    None,
+                    None,
+                )
+            }
+            None => (about, notice, job),
+        };
+
         Bar {
             area,
-            about: About::shown(seen).unwrap_or_default(),
+            about,
             notice,
             job,
+            asking,
+            asks: seen.see::<Permit>(&()).and_then(Option::as_deref),
             hot: seen.hot(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
@@ -189,6 +235,17 @@ impl<'a> Bar<'a> {
             let down = f64::from(top)..f64::from(top) + height as f64;
 
             ((left..right).contains(&x) && down.contains(&y)).then_some(spot)
+        })
+    }
+
+    /// Левый верхний угол места `source` в окне.
+    pub(super) fn corner(&self, source: Source) -> Option<Point> {
+        let places = self.draw(&mut Display::default());
+        let (_, (left, _), (top, _)) = places.into_iter().flatten().find(|it| it.0 == source)?;
+
+        Some(Point {
+            x: self.area.left as f64 + f64::from(left),
+            y: self.area.top as f64 + f64::from(top),
         })
     }
 
@@ -246,14 +303,35 @@ impl<'a> Bar<'a> {
             left += gap;
         }
         if let Some((lit, turn)) = self.job {
-            self.job(out, lit, turn, left);
+            left = self.job(out, lit, turn, left) + gap;
+        }
+        if let Some(asks) = self.asks {
+            self.write(out, Face::Caption, asks, left, theme.muted);
+        }
+        let encoding = self.items(out);
+        if let Some(asking) = self.asking {
+            let label = format!("{}: ", asking.label);
+            self.write(out, Face::Caption, &label, left, theme.muted);
+            let (look, fonts) = (self.look, self.fonts);
+            let input = Input {
+                text: &asking.text,
+                caret: asking.caret,
+                selection: asking.selection,
+            };
+            let focus = FieldLook {
+                focus: true,
+                ..FieldLook::default()
+            };
+            let spot = status_field((look, fonts), width, &label);
+            Pen { out, look, fonts }.field(spot, input, focus);
         }
 
-        [link, self.items(out)]
+        [link, encoding]
     }
 
     /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.
-    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) {
+    /// Итог - правый край.
+    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) -> f32 {
         let (ui, muted) = (self.look.scale.ui, self.look.theme.muted);
         let (from, sweep) = match lit.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
@@ -272,9 +350,12 @@ impl<'a> Bar<'a> {
         }
         let left = left + 12.0 * ui + 6.0 * ui;
         let right = left + self.write(out, Face::Caption, label(lit.sign), left, muted);
-        if let Some(percent) = lit.percent {
-            let percent = format!("{percent}%");
-            self.write(out, Face::Small, &percent, right + 4.0 * ui, muted);
+        match lit.percent {
+            Some(percent) => {
+                let percent = format!("{percent}%");
+                right + 4.0 * ui + self.write(out, Face::Small, &percent, right + 4.0 * ui, muted)
+            }
+            None => right,
         }
     }
 

@@ -165,13 +165,12 @@
 
 # 1.31 читаемый файл читается снова
 @ texts/mod.rs
- if self
- .opening
- .insert(path.clone(), Opening { at, how })
- .is_some()
-+&& path.as_os_str().is_empty()
- {
- return;
+ if let Some(opening) = self.opening.get_mut(&path) {
+ (opening.at, opening.how) = (at, how);
+-return;
++if path.as_os_str().is_empty() {
++return;
++}
  }
 
 # 1.32 итог чтения без записи открывает
@@ -273,20 +272,21 @@
 
 # 1.57 действие не отменяет отложенное закрытие окна
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+Event::Exec(ExecEvent::Acted(_)) => {}
+ Event::Exec(ExecEvent::Acted(_)) => {
+-self.quitting.remove(&(), cx);
+ self.leave_failed(cx);
 
 # 1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
- wraps: std::mem::take(&mut self.wraps),
+ encodings: std::mem::take(&mut self.encodings),
 -..Texts::default()
 +opening: std::mem::take(&mut self.opening),
 +..Texts::default()
 
 # 1.59 changed у Hints не повторяем
 @ hints/mod.rs
--word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
-+word.path == *path && (None, None) != (revision, viewport)
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
++word.path == *path && (None, None) != (revision, scroll)
 
 # 1.60 нет кадра после паники в рисовании
 = после падения в рисовании опубликованное меняется и без сброса отметки кадра: кадр рисуется заново (сценарий panic_in_paint_without_news_gives_a_whole_frame, и указателем без клавиши)
@@ -746,11 +746,10 @@
 
 # 3.46 действие снимает и закрытие вкладок
 @ guard/mod.rs
--Event::Exec(ExecEvent::Acted(_)) => _ = self.quitting.remove(&(), cx),
-+Event::Exec(ExecEvent::Acted(_)) => {
-+self.quitting.remove(&(), cx);
+ Event::Exec(ExecEvent::Acted(_)) => {
+ self.quitting.remove(&(), cx);
 +self.closing.clear();
-+}
+ self.leave_failed(cx);
 
 # 3.47 вопрос без правок стоит
 @ guard/mod.rs
@@ -784,14 +783,14 @@
 
 # 3.53 прокрутка не снимает вопрос о слове
 @ hints/mod.rs
--word.path == *path && (Some(word.revision), word.viewport) != (revision, viewport)
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
 +word.path == *path && Some(word.revision) != revision
 
 # 3.54 ответ не сверяется со словом под указателем
 = вопрос о прежнем слове отменён тем же местом, его ответ не приходит
 @ hints/mod.rs
--if self.word.as_ref() != Some(&word) {
-+if false {
+-if self.word.as_ref() != Some(&word) || said.revision != word.revision {
++if said.revision != word.revision {
 
 # 3.58 предпросмотр закрыт раньше, чем файл выбран
 @ search/grep.rs
@@ -868,6 +867,7 @@
 @ guard/mod.rs
 -*asked = follow(std::mem::take(asked), cx);
 +asked.retain(|path, _| revision(path, cx).is_some());
+ let same = |path, known: &u64| revision(path, cx) == Some(*known);
 
 # 4.03 чистый текст пишется
 @ texts/mod.rs
@@ -1092,13 +1092,14 @@
 # 6.05 запись не глядя, когда не узнать, что на диске
 = где не взять отметку, там не создать и файла: отказ тот же
 @ disk/mod.rs
--Some((_, Err(error))) => Err(error),
+-Some((_, Err(error))) => return Written::Failed(error.to_string()),
  Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
 
 # 6.06 потерянные события слежки забыты
 @ disk/mod.rs
--DiskMsg::Seen(Watched::Lost) => self.sweep(cx),
+-DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
 +DiskMsg::Seen(Watched::Lost) => {}
++DiskMsg::Sweep => self.sweep(cx),
 
 # 6.07 брошенное кругом исчезновение никому не сказано
 @ exec/mod.rs

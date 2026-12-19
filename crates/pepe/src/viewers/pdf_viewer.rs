@@ -11,22 +11,9 @@ use crate::{
     editor::scroll::List,
     viewers::{msg::Job, pdf::Document},
 };
+use pepe_lib::viewers::pdf::{AROUND, THUMBS_AROUND, visible};
+pub(crate) use pepe_lib::viewers::pdf::{ARROW, Frame, PdfPart, part_at};
 use pepe_lib::viewers::picture::Picture;
-
-/// Наибольшая ширина страницы на экране, в пикселях.
-pub(crate) const WIDEST: f32 = 1400.0;
-/// Сколько страниц вокруг видимых остаются нарисованными.
-const AROUND: usize = 2;
-/// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
-pub(crate) const THUMB: f32 = 92.0;
-pub(crate) const STRIP: f32 = 172.0;
-/// Промежуток между страницами (`space-4`) и под номером миниатюры (`space-3`).
-pub(crate) const PAGE_GAP: f32 = 16.0;
-pub(crate) const THUMB_GAP: f32 = 16.0;
-/// Сколько миниатюр вокруг видимых в полосе остаются нарисованными.
-const THUMBS_AROUND: usize = 10;
-/// Строк прокрутки на нажатие стрелки.
-pub(crate) const ARROW: f64 = 3.0;
 
 /// Открытый PDF: документ, прокрутка в строках и нарисованные страницы (ширина и картинка).
 #[derive(Debug)]
@@ -202,46 +189,6 @@ impl PdfView {
     }
 }
 
-/// Листаемая часть вкладки PDF.
-#[derive(Clone, Copy, PartialEq, Debug)]
-pub(crate) enum PdfPart {
-    Pages,
-    /// Полоса миниатюр справа.
-    Strip,
-}
-
-/// Часть PDF в точке окна с левым краем `x`.
-pub(crate) fn part_at(x: f64, frame: Frame) -> PdfPart {
-    match x >= frame.strip as f64 {
-        true => PdfPart::Strip,
-        false => PdfPart::Pages,
-    }
-}
-
-/// Где стоят страницы: левый край и ширина страниц, промежуток, высота видимой части и
-/// строки; полоса миниатюр справа - её левый край, ширина миниатюр и отступ. В пикселях.
-#[derive(Clone, Copy)]
-pub(crate) struct Frame {
-    pub(crate) left: usize,
-    pub(crate) width: usize,
-    pub(crate) gap: usize,
-    pub(crate) view: usize,
-    pub(crate) line: usize,
-    pub(crate) strip: usize,
-    pub(crate) thumb: usize,
-    /// Отступ миниатюр от левого края полосы: они стоят посередине.
-    pub(crate) pad: usize,
-    /// Промежуток под номером миниатюры.
-    pub(crate) thumb_gap: usize,
-}
-
-impl Frame {
-    /// Промежуток между миниатюрами: под каждой - номер страницы.
-    pub(crate) fn thumb_gap(&self) -> usize {
-        self.line + self.thumb_gap
-    }
-}
-
 impl super::Viewers {
     /// PDF файла `path` открыт или нет; ошибка - текст для строки статуса.
     pub(crate) fn pdf_opened(
@@ -304,56 +251,4 @@ pub(crate) fn strip_size(view: &PdfView, frame: Frame) -> (usize, usize) {
         bottom.div_ceil(frame.line),
         (frame.view / frame.line).max(1),
     )
-}
-
-/// Страницы, которые видны в окне высотой `height` при прокрутке на `top` пикселей.
-pub(crate) fn visible(
-    placed: &[(usize, usize)],
-    top: f64,
-    height: usize,
-) -> std::ops::Range<usize> {
-    let bottom = top + height as f64;
-    let first = placed
-        .iter()
-        .position(|&(at, tall)| (at + tall) as f64 > top);
-    let Some(first) = first else {
-        return 0..0;
-    };
-    let last = placed[first..]
-        .iter()
-        .position(|&(at, _)| at as f64 >= bottom)
-        .map_or(placed.len(), |shift| first + shift);
-
-    first..last
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn wheel_scrolls_the_part_under_pointer() {
-        let frame = Frame {
-            left: 0,
-            width: 500,
-            gap: 8,
-            view: 600,
-            line: 20,
-            strip: 700,
-            thumb: 100,
-            pad: 10,
-            thumb_gap: 4,
-        };
-        assert_eq!(part_at(699.0, frame), PdfPart::Pages);
-        assert_eq!(part_at(700.0, frame), PdfPart::Strip);
-    }
-
-    #[test]
-    fn only_pages_in_the_window_are_visible() {
-        let placed = [(10, 100), (120, 100), (230, 100)];
-        assert_eq!(visible(&placed, 0.0, 50), 0..1);
-        assert_eq!(visible(&placed, 115.0, 50), 1..2);
-        assert_eq!(visible(&placed, 100.0, 200), 0..3);
-        assert_eq!(visible(&placed, 400.0, 50), 0..0);
-    }
 }

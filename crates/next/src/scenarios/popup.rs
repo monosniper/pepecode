@@ -575,18 +575,19 @@ fn message_outlives_what_goes_to_a_menu_or_a_window() {
 
 /// Серая строка: закрывает меню, действие не делается, причина сказана.
 #[test]
+#[ignore = "вопрос: ждущих действий в LATER не осталось (П18, П21, П23 сделаны) - серой строке нечего показать; механизм убрать или держать до П24"]
 fn grey_row_does_nothing_but_says_why() {
     both(ONE, |h| {
         h.open("a.rs", false);
         h.key("x");
-        // Правки файлов пишет задача П18: хозяина у действия нет.
-        acts(h, &[K::EditUndo, K::GitBlame], Source::Text);
+        // Настройки - задача П21: хозяина у действия нет.
+        acts(h, &[K::EditUndo, K::SettingsOpen], Source::Text);
         assert_eq!(menu(h).off, [false, true]);
         h.key("Down");
         h.key("Enter");
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(h.see::<Note>(&()).unwrap().refused, [Text::NotNow]);
-        acts(h, &[K::EditUndo, K::GitBlame], Source::Text);
+        acts(h, &[K::EditUndo, K::SettingsOpen], Source::Text);
         h.key("Enter");
         assert_eq!(h.text("a.rs"), ONE[0].1, "живая - делает");
     });
@@ -699,7 +700,7 @@ fn menu_at_the_caret_stays_in_its_text() {
         h.open("b.rs", true);
         h.click(&h.text_area("a.rs"), 0, 0);
         h.key("End");
-        h.key("Alt+Enter");
+        h.menu_at_caret("a.rs");
         assert!(h.popup(AreaId::Menu));
         let menu = crate::exec::place_of(&h.exec, &MENU).unwrap();
         let text = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();

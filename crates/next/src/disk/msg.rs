@@ -1,10 +1,11 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Snapshot};
+use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_ui::text::Phrase;
 
 use crate::{
-    exec::work::Answer,
+    exec::{AskId, Asker, Reply, view::Point, work::Answer},
+    popup::msg::Picked,
     status::msg::StatusMsg,
     world::{DiskStamp, Swap, Watched},
 };
@@ -13,6 +14,8 @@ use crate::{
 pub enum DiskMsg {
     /// От слежки.
     Seen(Watched),
+    /// Сменилось что угодно (ветка, поставлен git): событие обо всём и сверка открытых.
+    Sweep,
     /// Итог сверки текста `revision`.
     Checked {
         path: PathBuf,
@@ -43,13 +46,64 @@ pub enum DiskMsg {
         answer: Answer<Result<usize, String>>,
     },
     /// Итог записи `revision` текстом уже получен.
-    Ended { path: PathBuf, revision: u64 },
+    Ended {
+        path: PathBuf,
+        revision: u64,
+    },
     /// Прочитано с диска, чтобы взять вместо текста `revision`.
     Taken {
         path: PathBuf,
         revision: u64,
         answer: Answer<Check>,
     },
+    /// Нажата кодировка в строке статуса: меню встаёт у точки `at`.
+    Encoding {
+        at: Point,
+    },
+    /// Ответ меню кодировки или окошка о ней о тексте `path`.
+    Picked {
+        path: PathBuf,
+        pick: Pick,
+        answer: Reply<Picked>,
+    },
+    /// Прочитано в кодировке, выбранной для текста `revision`.
+    Reread {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<Result<(Buffer, DiskStamp), String>>,
+    },
+    /// Сверить открытый файл с диском: его записали мимо текста (чат, файл настроек).
+    Recheck(PathBuf),
+    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
+    /// не сверяется - вкладка полнее файла.
+    Live {
+        path: PathBuf,
+        live: bool,
+    },
+    /// Записать значения в файл настроек (`None` удаляет строки ключа); ответ - новый текст
+    /// файла или отказ словами.
+    Settings(Settings, Asker<super::Disk>),
+    Withdrawn(AskId),
+}
+
+/// Значения файла настроек `file`.
+#[derive(Debug)]
+pub struct Settings {
+    pub file: PathBuf,
+    pub values: Vec<(String, Option<String>)>,
+}
+
+/// О чём спрошено меню или окошко кодировки.
+#[derive(Clone, Debug)]
+pub enum Pick {
+    /// Перечитать или сохранить в другой.
+    Menu,
+    /// Кодировки `list` на выбор: текст перечитывается в выбранной (`reread`) или сохраняется.
+    Encodings { reread: bool, list: Vec<Encoding> },
+    /// Перечитать текст с правками в `encoding`: правки пропадут.
+    Reread(Encoding),
+    /// Знака нет в кодировке текста: сохранить ли в UTF-8.
+    Unencodable,
 }
 
 /// Что на диске против текста и его последней записи.
@@ -81,6 +135,8 @@ pub enum Written {
     Done(DiskStamp),
     /// Файл изменился на диске: не записан.
     Refused,
+    /// Знака нет в кодировке файла: не записан.
+    Unencodable(char),
     Failed(String),
 }
 

@@ -1,0 +1,137 @@
+//! Окошко шагов подготовки окна просмотра посреди редактора: пройденные, идущий со знаком и
+//! секундами, предстоящие. Только показывает ход работы: указателя не берёт.
+
+use std::time::{Duration, Instant};
+
+use pepe_lib::vcs::branch_review::STEPS;
+use pepe_ui::{
+    draw::{Display, Look, pen::Pen, pen::PopupPlace},
+    paint::{PopRow, PopupKind, PopupView, Sign as Mark},
+    text::Phrase,
+};
+
+use super::{Vcs, view::Preparing};
+use crate::{
+    exec::{
+        Part, Reader, Seen, View,
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Rect, Sign, Working},
+    },
+    panes::view::{Islands, Shown, pane},
+};
+
+pub(super) const STEPS_AREA: AreaRef = AreaRef {
+    part: Part::Vcs,
+    area: AreaId::Tip,
+};
+
+/// Кадры знака идущего шага и время одного кадра.
+const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
+pub(super) const SPIN: Duration = Duration::from_millis(120);
+
+/// Идущий шаг подготовки.
+pub(super) struct Steps(pub(super) usize);
+
+impl View<Preparing> for Steps {
+    fn view(&self, (): &(), _: &mut Reader) -> usize {
+        self.0
+    }
+}
+
+impl View<Area> for Steps {
+    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+        AreaView::plain(AreaKind::Tip)
+    }
+}
+
+impl View<Place> for Steps {
+    /// Место текста активной панели.
+    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+        seen.see::<Islands>(&());
+        seen.see::<Shown>(&());
+        let area = pane(&seen.seen());
+
+        Rect::new(
+            area.left as f64,
+            area.top as f64,
+            area.width as f64,
+            area.height as f64,
+        )
+        .into()
+    }
+}
+
+/// С какого времени готовится просмотр: по нему знак вращается и идут секунды.
+fn since(seen: &Seen) -> Option<Instant> {
+    let working = seen.see::<Working>(&())?;
+
+    (working.iter())
+        .find(|(sign, _)| *sign == Sign::Viewing)
+        .map(|&(_, since)| since)
+}
+
+/// Строки окошка в `now`: шаг и подсказка справа.
+fn rows(step: usize, since: Instant, now: Instant) -> Vec<(String, String)> {
+    let spent = now.saturating_duration_since(since);
+    let sign = SPINNER[(spent.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
+    let rows = STEPS
+        .iter()
+        .enumerate()
+        .map(|(index, text)| match index.cmp(&step) {
+            std::cmp::Ordering::Less => (format!("+ {text}"), String::new()),
+            std::cmp::Ordering::Equal => (
+                format!("{sign} {text}…"),
+                Phrase::Seconds(&spent.as_secs()).to_string(),
+            ),
+            std::cmp::Ordering::Greater => (format!("  {text}"), String::new()),
+        });
+
+    rows.collect()
+}
+
+impl Vcs {
+    pub(super) fn steps_paint(
+        &self,
+        rect: Rect,
+        now: Instant,
+        (look, seen): (&Look, &Seen),
+        out: &mut Display,
+    ) {
+        let (Some(Steps(step)), Some(since)) = (self.steps.get(&()), since(seen)) else {
+            return;
+        };
+        let rows = rows(*step, since, now);
+        let rows: Vec<_> = (rows.iter())
+            .map(|(text, hint)| PopRow {
+                text,
+                sub: "",
+                key: hint,
+                marks: (&[], &[]),
+                sign: Mark::None,
+                code: None,
+                forget: false,
+                off: false,
+            })
+            .collect();
+        let area = rect.area();
+        let view = PopupView {
+            at: (area.width as f64 * 0.25, area.height as f64 * 0.3),
+            scrolled: 0.0,
+            rows: &rows,
+            picked: *step,
+            look: PopupKind::Menu { tall: false },
+        };
+        let fonts = seen.fonts();
+        let place = PopupPlace::new((look, fonts), &view, area);
+        let mut pen = Pen { out, look, fonts };
+        pen.part(area, |pen| place.paint(pen, &view, None));
+    }
+
+    /// Следующий кадр знака идущего шага.
+    pub(super) fn steps_due(&self, now: Instant, seen: &Seen) -> Option<Instant> {
+        self.steps.get(&())?;
+        let since = since(seen)?;
+        let turns = now.saturating_duration_since(since).as_millis() / SPIN.as_millis();
+
+        Some(since + SPIN * (turns as u32 + 1))
+    }
+}

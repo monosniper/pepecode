@@ -3,7 +3,7 @@
 #[cfg(test)]
 mod tests {
     use pepe_core::Cursor;
-    use pepe_lib::lang::nav::code_nav::links::link_at;
+    use pepe_lib::nav::links::link_at;
 
     #[test]
     fn link_under_cursor_is_found_for_ctrl_b_and_ctrl_click() {

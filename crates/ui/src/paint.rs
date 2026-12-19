@@ -22,13 +22,13 @@ pub(crate) mod lang;
 #[cfg(feature = "measure")]
 pub mod measure;
 pub(crate) mod search;
-mod vcs;
+pub(crate) mod vcs;
 pub(crate) mod viewers;
 
 pub use chrome::form::{
     Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,
     KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, form_extent,
-    form_shift, form_span, keys_extent, keys_span,
+    form_shift, form_span, keys_extent, keys_span, style_cards, theme_cards,
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
@@ -40,13 +40,13 @@ pub use cosmic_text::fontdb::Database as FontBase;
 pub use decor::{Start, TextDecorations};
 pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{
-    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, halves, layout, pane_gap, panel_gap,
-    panel_width, room,
+    BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, SPACE, aside, halves, layout, pane_gap,
+    panel_gap, panel_width, room,
 };
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{
-    CARET_MARK_INSET, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at, thumb_columns,
-    thumb_path, thumb_scroll,
+    CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at,
+    thumb_columns, thumb_path, thumb_scroll,
 };
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, Sheet, cursor_column};
@@ -64,6 +64,7 @@ pub use lang::info::{InfoRow, Link};
 pub use search::findbar::FindView;
 pub use search::finder::{FileRow, FilesView, GrepRow, GrepView, files_rows, grep_rows};
 pub use vcs::branches::{BranchLine, BranchesView, branches_rows};
+pub use vcs::names::{Names, name_color};
 pub use viewers::archive::{ArchiveSheet, archive_rows};
 pub use viewers::image::{ImageView, Zoom, fit_zoom};
 pub use viewers::markdown::MarkdownSpot;
@@ -114,7 +115,7 @@ pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;
 
 /// Подложка на раме: `text` долей `alpha` поверх `chrome`.
-fn on_frame(theme: &Theme, alpha: u32) -> u32 {
+pub(crate) fn on_frame(theme: &Theme, alpha: u32) -> u32 {
     blend(theme.chrome, theme.text, alpha)
 }
 
@@ -161,10 +162,21 @@ pub enum Face {
     DocCode,
     /// Подсказка в коде на плашке: 85% кегля кода; следует за размером кода.
     Inlay,
+    /// Текст предпросмотра Markdown (`ui-prose`: Onest 14/22).
+    Prose,
+    /// Жирное в тексте предпросмотра (Onest 14/22, 600).
+    ProseStrong,
+    /// Код в строке предпросмотра (JetBrains Mono 12, строка 22).
+    ProseCode,
+    /// Заголовки предпросмотра первого и второго уровня (`ui-title-l`, `ui-subheading`).
+    Heading1,
+    Heading2,
+    /// Шапка таблицы предпросмотра (Onest 12/18, 560).
+    TableHead,
 }
 
 impl Face {
-    pub(crate) const ALL: [Self; 16] = [
+    pub(crate) const ALL: [Self; 22] = [
         Self::Code,
         Self::Plain,
         Self::Body,
@@ -181,6 +193,12 @@ impl Face {
         Self::DocStrong,
         Self::DocCode,
         Self::Inlay,
+        Self::Prose,
+        Self::ProseStrong,
+        Self::ProseCode,
+        Self::Heading1,
+        Self::Heading2,
+        Self::TableHead,
     ];
 
     /// Семейство, кегль и высота строки при масштабе 1, вес.
@@ -211,6 +229,12 @@ impl Face {
                 FONT_SIZE,
                 400,
             ),
+            Self::Prose => ("Onest", 14.0, 22.0, 400),
+            Self::ProseStrong => ("Onest", 14.0, 22.0, 600),
+            Self::ProseCode => ("JetBrains Mono", 12.0, 22.0, 400),
+            Self::Heading1 => ("Onest", 22.0, 28.0, 600),
+            Self::Heading2 => ("Onest", 18.0, 26.0, 600),
+            Self::TableHead => ("Onest", 12.0, 18.0, 560),
         }
     }
 
@@ -478,16 +502,7 @@ impl Painter {
     /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни
     /// предупреждения - жёлтый; у каталога (`dir`) - по файлам внутри. Без замечаний - `None`.
     fn squiggle_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
-        // Пути по порядку: файлы каталога идут подряд сразу за ним.
-        let first = self
-            .flagged
-            .partition_point(|(file, _)| file.as_path() < path);
-        let inside = self.flagged[first..]
-            .iter()
-            .take_while(|(file, _)| file == path || dir && file.starts_with(path));
-        let error = inside.fold(None, |worst: Option<bool>, &(_, error)| {
-            Some(worst.unwrap_or(false) || error)
-        })?;
+        let error = flag_of(&self.flagged, path, dir)?;
 
         Some(if error {
             self.theme.error
@@ -564,6 +579,24 @@ pub fn page(height: usize, scale: f32) -> usize {
 /// Высота строки кода.
 pub fn line_height(scale: f32) -> usize {
     Face::Code.line(scale)
+}
+
+/// Худшее замечание под именем `path` среди файлов с замечаниями `flagged` (по порядку путей):
+/// `true` - ошибка, `false` - одни предупреждения; у каталога (`dir`) - по файлам внутри.
+pub fn flag_of(
+    flagged: &[(std::path::PathBuf, bool)],
+    path: &std::path::Path,
+    dir: bool,
+) -> Option<bool> {
+    // Пути по порядку: файлы каталога идут подряд сразу за ним.
+    let first = flagged.partition_point(|(file, _)| file.as_path() < path);
+    let inside = flagged[first..]
+        .iter()
+        .take_while(|(file, _)| file == path || dir && file.starts_with(path));
+
+    inside.fold(None, |worst: Option<bool>, &(_, error)| {
+        Some(worst.unwrap_or(false) || error)
+    })
 }
 
 #[cfg(test)]
