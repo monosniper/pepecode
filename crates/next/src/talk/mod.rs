@@ -56,6 +56,8 @@ use list::Listed;
 use msg::TalkMsg;
 use view::{LINE, Permit};
 
+const GLIDE_DEADLINE: &str = "доезд списка чатов";
+
 pub struct Talk {
     chats: Tracked<Chats>,
     line: Tracked<Line>,
@@ -678,7 +680,7 @@ impl Component for Talk {
         Some(Due {
             at: self.listed.get(&())?.list.due(now)?,
             frames: Frames::Until,
-            why: "доезд списка чатов",
+            why: GLIDE_DEADLINE,
         })
     }
 

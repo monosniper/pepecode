@@ -50,6 +50,8 @@ use view::{SCREEN, Screen, ScreenView};
 
 use crate::list::AreaId;
 
+const GLIDE_DEADLINE: &str = "доезд колонки настроек";
+
 /// Отчёт о подключениях.
 const CONNECT: Slot = Slot::new("connections");
 
@@ -951,7 +953,7 @@ impl Component for Setup {
         Some(crate::exec::Due {
             at: due,
             frames: crate::exec::Frames::Until,
-            why: "доезд колонки настроек",
+            why: GLIDE_DEADLINE,
         })
     }
 

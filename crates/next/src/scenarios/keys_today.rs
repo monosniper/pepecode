@@ -538,8 +538,7 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
         let name = match (work.lane(), work.name()) {
             (Lane::Server(_), _) => continue,
             // У эталона нет каталога состояния: сеанс и недавние не пишутся.
-            (Lane::Writes, Some("запись сеанса" | "недавние проекты")) =>
-            {
+            (Lane::Writes, Some("kept" | "recent-kept")) => {
                 h.exec.done(work.run(&*h.world));
                 continue;
             }
@@ -549,10 +548,9 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
             (Lane::Writes, Some("settings")) => Some("запись настроек"),
             (Lane::Writes, _) => Some("запись файлов"),
             (Lane::Reads, Some("dir")) => Some("чтение каталога"),
-            (
-                Lane::Tools,
-                Some(name @ ("фоновая работа" | "поиск спасённого" | "чтение сеанса")),
-            ) => Some(name),
+            (Lane::Tools, Some(name @ ("choose" | "rescue" | "read"))) => {
+                super::replay::session_work(name)
+            }
             (Lane::Tools, Some("connections")) => Some("подключения"),
             (Lane::Tools, Some("survey")) => Some("проверка окружения"),
             (Lane::Clipboard, _) => Some("чтение буфера"),
