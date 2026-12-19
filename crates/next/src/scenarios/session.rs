@@ -1046,3 +1046,96 @@ fn panic_while_the_session_is_kept_does_not_count_it_written() {
         }
     }
 }
+
+/// Поиск спасённого прежнего проекта кончился после смены: в новом о нём не спрашивают.
+#[test]
+fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        rescue(h, "a.rs", "правка\n");
+        let found = rescue_files::read(&h.state_file("recovery").join(session_name(&root)));
+        h.exec.send(SessionMsg::Open(other(h)));
+        h.settle();
+        let answer = crate::exec::work::Answer::Fresh(found);
+        h.exec.send(SessionMsg::Rescued { root, answer });
+        h.settle();
+        assert_eq!(h.title(), None);
+    });
+}
+
+/// Записан один восстановленный файл: забыто спасённое только его.
+#[test]
+fn write_of_one_restored_file_keeps_the_rescue_of_another() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let dir = h.state_file("recovery").join(session_name(&root));
+        rescue_files::write(&dir, &h.path("a.rs"), "правка а\n").unwrap();
+        rescue_files::write(&dir, &h.path("b.rs"), "правка б\n").unwrap();
+        h.begin();
+        h.key("Enter");
+        h.settle();
+        h.open("a.rs", false);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "правка а\n");
+        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued("b.rs").as_deref(), Some("правка б\n"));
+    }
+}
+
+/// Текст правлен, пока шла запись: записанное его не содержит, спасённое остаётся.
+#[test]
+fn rescue_stays_when_the_text_is_edited_during_its_write() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        let works = h.start();
+        h.key("x");
+        h.finish(works);
+        h.settle();
+        assert!(h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Сеанс раздаётся один раз: повторный ответ чтения его вкладок не открывает.
+#[test]
+fn second_answer_of_the_session_read_is_dropped() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let answer = crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::Resume {
+            tabs: vec![h.path("b.rs")],
+            ..Default::default()
+        }));
+        h.exec.send(SessionMsg::Read { root, answer });
+        h.settle();
+        assert_eq!(h.tabs(), "!|");
+    });
+}
+
+/// Спрятанная панель файлов, доля двух панелей и кодировка текста - в записанном сеансе.
+#[test]
+fn hidden_panel_share_and_encoding_are_written() {
+    for reversed in [false, true] {
+        let text = "tab <проект>/a.rs\nside <проект>/b.rs\nshown <проект>/a.rs\n\
+                    other <проект>/b.rs\nshare 0.3\nencoding windows-1251 <проект>/a.rs\n";
+        let mut h = resumed(PROJECT, text, reversed);
+        h.settle();
+        h.key("Alt+1");
+        h.key("Alt+1");
+        h.settle();
+        assert_eq!(h.see::<crate::layout::view::Split>(&()).unwrap().panel, 0.0);
+        due(&mut h);
+        let kept = session(&h).unwrap();
+        let a = h.path("a.rs").display().to_string();
+        assert!(kept.contains("\nhidden\n"), "{kept}");
+        assert!(kept.contains("\nshare 0.3\n"), "{kept}");
+        assert!(
+            kept.contains(&format!("\nencoding windows-1251 {a}\n")),
+            "{kept}"
+        );
+    }
+}
