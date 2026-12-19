@@ -231,7 +231,7 @@
 
 # 4.46 действие без хозяина не названо
 @ list.rs
--(23, &[K::ProjectOpen]),
+-K::ProjectOpen => SessionMsg::Choose.into(),
 
 # 4.47 полоса прокрутки под указателем останавливает протяжку
 @ texts/pointer.rs

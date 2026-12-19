@@ -257,6 +257,8 @@
 
 # 12.46 доля без пределов
 @ layout/mod.rs
+ LayoutMsg::Share(share) => {
+ self.resize(cx, |sizes| {
 -sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
 +sizes.share = share
 

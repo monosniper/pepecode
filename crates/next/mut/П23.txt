@@ -88,8 +88,10 @@
 
 # 23.17 кодировка из сеанса не читается
 @ texts/mod.rs
--        let (file, wanted) = (path.clone(), self.encodings.get(&path).copied());
-+        let (file, wanted) = (path.clone(), None);
+ let (file, wanted, template) = (
+ path.clone(),
+-self.encodings.get(&path).copied(),
++None,
 
 # 23.18 место закрытого файла не встаёт
 @ texts/mod.rs
@@ -104,7 +106,8 @@
 # 23.21 выбранная папка с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
--                        let launch = Query::new(Lane::Tools, move |world| world.launch(&root));
+-                        let launch =
+-                            Query::new(Lane::Tools, move |world| world.launch(&root, None, None));
 -                        cx.query(launch.at(LAUNCH), SessionMsg::Launched);
 -                    }
 +                    Some(_) => self.open(root, cx),

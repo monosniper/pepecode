@@ -109,8 +109,8 @@
 # 11.2 подсказка наведения встаёт и у места за краем
 = слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
 @ hints/mod.rs
--        let Some(Beneath::Seen(at, _)) = beneath(path, *at, seen) else {
-+        let Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) = beneath(path, *at, seen) else {
+-                Some(Beneath::Seen(at, _)) => at,
++                Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) => at,
 
 # 8.1 память разбора не стареет
 @ exec/work.rs

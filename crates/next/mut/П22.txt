@@ -37,8 +37,9 @@
 
 # 22.07 стенограмма правится с клавиатуры
 @ texts/mod.rs
--        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some() || is_script(path)
-+        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some() || is_script(path) && false
+ || !ViewKind::of(path).edits_text()
+-|| is_script(path)
++|| is_script(path) && false
 
 # 22.08 показанная стенограмма не идёт за дописанным концом
 @ texts/open.rs

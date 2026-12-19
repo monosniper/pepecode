@@ -165,13 +165,12 @@
 
 # 1.31 читаемый файл читается снова
 @ texts/mod.rs
- if self
- .opening
- .insert(path.clone(), Opening { at, how })
- .is_some()
-+&& path.as_os_str().is_empty()
- {
- return;
+ if let Some(opening) = self.opening.get_mut(&path) {
+ (opening.at, opening.how) = (at, how);
+-return;
++if path.as_os_str().is_empty() {
++return;
++}
  }
 
 # 1.32 итог чтения без записи открывает
@@ -279,7 +278,7 @@
 
 # 1.58 след просьбы переживает сброс Texts
 @ texts/mod.rs
- wraps: std::mem::take(&mut self.wraps),
+ encodings: std::mem::take(&mut self.encodings),
 -..Texts::default()
 +opening: std::mem::take(&mut self.opening),
 +..Texts::default()

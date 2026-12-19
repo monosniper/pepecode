@@ -25,8 +25,8 @@
 
 # 16.06 карточка подсказку не держит
 @ hints/mod.rs
--        if word.is_none() && over && self.tip.get(&()).is_some() {
-+        if word.is_none() && over && self.tip.get(&()).is_none() {
+-        if word.is_none() && over && self.card.get(&()).is_some() {
++        if word.is_none() && over && self.card.get(&()).is_none() {
 
 # 16.07 Ctrl подсказку не снимает
 @ hints/mod.rs
