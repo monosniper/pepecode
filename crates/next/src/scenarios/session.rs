@@ -799,7 +799,6 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
 /// Спасённое при сбое после ответа "Отбросить": забывание отброшенного не стирает правки,
 /// спасённые позже.
 #[test]
-#[ignore = "ошибка: ответ Отбросить стирает каталог восстановления в полосе записи позже сбоя и уносит правки, спасённые этим сбоем"]
 fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
     both(FILES, |h| {
         h.open("a.rs", false);
@@ -1163,6 +1162,25 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
         h.settle();
         assert!(h.dirty("a.rs"));
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Текст правлен, пока шла запись, и спасён паникой до её итога: спасённое с правкой остаётся.
+#[test]
+fn rescue_of_the_edit_made_during_the_write_stays() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        let works = h.start();
+        h.key("x");
+        let text = h.text("a.rs");
+        h.exec.stumbled();
+        h.finish(works);
+        h.settle();
+        assert!(h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()));
     }
 }
 

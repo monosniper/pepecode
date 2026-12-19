@@ -532,7 +532,8 @@ impl Session {
         cx.ask::<Popup>(Ask::Question(question), ASKED, SessionMsg::Restore);
     }
 
-    /// Ответ о спасённом: восстановить - текст каждому файлу, отбросить - забыть всё спасённое.
+    /// Ответ о спасённом: восстановить - текст каждому файлу, отбросить - забыть то, о чём
+    /// спрашивали.
     fn restore(&mut self, reply: Reply<Picked>, cx: &mut Cx<Self>) {
         let found = std::mem::take(&mut self.found);
         let Reply::Answered(Picked::Option { option, .. }) = reply else {
@@ -544,7 +545,7 @@ impl Session {
                     cx.to(TextsMsg::Rescued { path, text });
                 }
             }
-            DISCARD => self.forget_all_rescued(cx),
+            DISCARD => self.forget_rescued(found, cx),
             _ => {}
         }
     }
@@ -556,19 +557,6 @@ impl Session {
             return;
         };
         let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
-        cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
-            SessionMsg::Kept
-        });
-    }
-
-    /// Всё спасённое проекта больше не нужно.
-    fn forget_all_rescued(&self, cx: &mut Cx<Self>) {
-        let Some(root) = self.project().cloned() else {
-            return;
-        };
-        let job = move |world: &dyn crate::world::World| {
-            world.forget_rescued(&root, &world.rescued(&root));
-        };
         cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
             SessionMsg::Kept
         });

@@ -212,3 +212,13 @@
 -        rescue_files::forget_same(&recovery(state, root), files);
 +        let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
 +        rescue_files::forget(&recovery(state, root), &paths);
+
+# 23.45 Отбросить забывает и спасённое, о котором не спрашивали (fixc)
+@ session/mod.rs
+-            DISCARD => self.forget_rescued(found, cx),
++            DISCARD => {
++                let _ = found;
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
++            }
