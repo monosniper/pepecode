@@ -42,9 +42,9 @@ fn aside(h: &Harness) -> Option<AsideView> {
 }
 
 fn place(h: &Harness, area: &AreaRef) -> Rect {
-    let id = PlaceId::own(area.clone());
+    let seen = h.exec.seen();
 
-    h.see::<Place>(&id).map_or(Rect::default(), |it| it.rect)
+    seen.place(area).map_or(Rect::default(), |(_, it)| it.rect)
 }
 
 /// Подписи, нарисованные в предпросмотре.
@@ -85,7 +85,7 @@ fn markdown_stands_right_of_the_text_and_toggles() {
         h.open("a.md", false);
         let text = place_of_text(h, "a.md");
         assert!(h.visible(&area(h, "a.md")));
-        let preview = place(h, &area(h, "a.md"));
+        let preview = drawn(h);
         assert_eq!(preview.x, text.x + text.width, "справа вплотную");
         assert!(words(h, "a.md").contains(&"Заголовок".to_owned()));
         h.key("Ctrl+Shift+V");
@@ -122,6 +122,9 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
         assert!(!h.visible(&area(h, "a.md")));
         h.key("Ctrl+1");
         assert!(h.visible(&area(h, "a.md")));
+        h.open("a.svg", true);
+        assert!(h.visible(&area(h, "a.svg")));
+        assert!(!h.visible(&area(h, "a.md")), "место - только у показанного");
         h.key("Ctrl+Shift+F");
         assert_eq!(aside(h), None, "окошко поиска по проекту");
     });
@@ -234,10 +237,18 @@ fn ctrl_c_copies_what_has_the_keys() {
         h.key("Alt+1");
         h.key("Ctrl+C");
         assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
+        assert!(
+            selected(h, "a.md").is_some(),
+            "выделение держится, как в main"
+        );
         h.key("Esc");
-        assert_ne!(h.focus(), area(h, "a.md"));
+        assert_eq!(h.focus(), area(h, "a.md"), "клавиши снова у предпросмотра");
         h.key("Ctrl+C");
-        assert_eq!(line(h), "# Заголовок", "клавиши у текста");
+        assert_eq!(
+            h.copied().as_deref(),
+            Some("словом"),
+            "копия того же выделения"
+        );
     });
 }
 
@@ -494,24 +505,73 @@ fn grip_pulls_the_share_and_double_press_resets_it() {
         h.pass(std::time::Duration::from_secs(1));
         h.tap(grip, Button::Left, 2);
         assert_eq!(share(h), 0.5);
+        // Граница, как у main: и половина зазора над текстом, и над полосой вкладок.
+        let drawn = drawn(h);
+        for at in [
+            Point {
+                x: drawn.x - 2.0,
+                ..grip
+            },
+            Point {
+                x: drawn.x + 1.0,
+                y: drawn.y - 10.0,
+            },
+        ] {
+            h.pass(std::time::Duration::from_secs(1));
+            h.exec.pointer(at);
+            assert_eq!(
+                h.exec.cursor(),
+                crate::exec::input::Cursor::EwResize,
+                "{at:?}"
+            );
+            h.exec.press(at, Button::Left);
+            h.exec.pointer(far);
+            h.exec.release(far, Button::Left);
+            h.settle();
+            assert_eq!(share(h), 0.85, "{at:?}");
+            h.pass(std::time::Duration::from_secs(1));
+            h.tap(grip, Button::Left, 2);
+        }
+        // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.
+        let above = Point {
+            x: drawn.x + drawn.width / 2.0,
+            y: drawn.y - 10.0,
+        };
+        h.exec.pointer(above);
+        assert_eq!(h.exec.seen().hot(&area(h, "a.md")), None);
     });
 }
 
-/// В-p20-1: набор после щелчка в предпросмотр правит текст под ним, как в main.
+/// Нарисованное место предпросмотра: без границы над текстом и над вкладками.
+fn drawn(h: &Harness) -> Rect {
+    let islands = h.see::<crate::panes::view::Islands>(&()).unwrap();
+
+    islands.1.map_or(Rect::default(), |(area, _)| area.into())
+}
+
+/// Набор после щелчка в предпросмотр правит текст под ним, как в main.
 #[test]
-#[ignore = "В-p20-1: предпросмотр - ребёнок корня, клавиш текста под ним нет"]
 fn typing_after_a_press_in_the_preview_edits_the_text() {
     both(FILES, |h| {
         h.open("a.md", false);
         h.press(at(h, "a.md", "Заголовок", 0.5), Button::Left);
+        assert_eq!(h.focus(), area(h, "a.md"));
         h.key("x");
         assert!(h.text("a.md").starts_with('x'));
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("a.md"), MD, "правка - тексту под предпросмотром");
+        assert_eq!(h.focus(), area(h, "a.md"));
+        h.click(&h.text_area("a.md"), 0, 1);
+        assert_eq!(
+            h.focus(),
+            h.text_area("a.md"),
+            "нажатие в текст - клавиши ему"
+        );
     });
 }
 
-/// В-p20-1: колесо над Markdown листает текст, предпросмотр едет за ним, как в main.
+/// Колесо над Markdown листает текст, предпросмотр едет за ним, как в main.
 #[test]
-#[ignore = "В-p20-1: колесо над предпросмотром до текста не доходит"]
 fn wheel_over_the_markdown_scrolls_the_text() {
     let long = format!("{MD}{}", "\nабзац\n".repeat(80));
     both(&[("a.md", &long)], |h| {
@@ -524,5 +584,18 @@ fn wheel_over_the_markdown_scrolls_the_text() {
         h.wheel(middle, 3.0);
         h.wait(1000);
         assert!(scrolled(h) > 0.0);
+    });
+    let long = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80));
+    both(&[("a.csv", &long)], |h| {
+        h.open("a.csv", false);
+        let preview = place(h, &area(h, "a.csv"));
+        let middle = Point {
+            x: preview.x + preview.width / 2.0,
+            y: preview.y + preview.height / 2.0,
+        };
+        h.wheel(middle, 3.0);
+        h.wait(1000);
+        let top = h.see::<Viewport>(&h.path("a.csv")).unwrap().top;
+        assert!(top > 0.0, "колесо над таблицей листает текст");
     });
 }

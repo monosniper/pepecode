@@ -48,8 +48,9 @@ use crate::{
     panes::view::Shown,
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
+    talk::msg::TalkMsg,
     texts::msg::{How, TextsMsg},
-    vcs::view::names,
+    vcs::{msg::VcsMsg, view::names},
     widget::list::step,
 };
 use carry::{Carried, Held};
@@ -464,6 +465,16 @@ impl Files {
         }
     }
 
+    /// Колесо над шапкой и подвалом при показанном списке - его владельцу, как над самим списком
+    /// (`WheelTarget::Panel` main).
+    fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
+        match self.panel.get(&()).and_then(|it| it.lists.last()) {
+            Some(Part::Vcs) => cx.to(VcsMsg::Wheel(wheel)),
+            Some(Part::Talk) => cx.to(TalkMsg::Wheel(wheel)),
+            _ => {}
+        }
+    }
+
     /// Показать в дереве `path`: панель показана, каталоги над ним раскрыты, строка выбрана и
     /// видна, как только появится, и без клавиш у панели.
     fn show(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
@@ -858,6 +869,9 @@ impl Component for Files {
             Input::Cancel(_) => _ = self.put_down(cx),
             Input::Wheel { delta, phase, .. } if *area != AreaId::Rail && !listed => {
                 self.wheel((delta, phase), cx);
+            }
+            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {
+                self.list_wheel((delta, phase), cx);
             }
             _ => {}
         }

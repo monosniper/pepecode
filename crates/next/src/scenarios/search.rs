@@ -817,8 +817,10 @@ fn rows_are_picked_by_one_press_and_opened_by_two() {
     });
 }
 
+/// Мимо окошка поиска по проекту, под затемнением: наведения и колеса нет, правая кнопка - меню
+/// текста под ним, окошко стоит; левая только закрывает окошко, текст не нажат (`Outside` main).
 #[test]
-fn press_past_the_window_closes_it_and_works_below() {
+fn press_past_the_window_closes_it_and_presses_nothing_below() {
     let long = "shown\n".repeat(60);
     both(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
         h.open("c.txt", false);
@@ -845,13 +847,19 @@ fn press_past_the_window_closes_it_and_works_below() {
         h.pass(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("c.txt")).unwrap().top, 0.0);
         h.press(edge, Button::Right);
+        assert!(h.popup(AreaId::Menu), "меню текста");
         h.key("Esc");
         assert!(h.prompt().is_some(), "правая кнопка");
-        h.press(edge, Button::Left);
+        let before = caret(h, "c.txt").0;
+        let corner = Point {
+            x: pane.x + 4.0,
+            y: pane.y + pane.height - 6.0,
+        };
+        h.press(corner, Button::Left);
         assert!(h.prompt().is_none());
         assert_eq!(
             (h.focus(), caret(h, "c.txt").0),
-            (h.text_area("c.txt"), (0, 5))
+            (h.text_area("c.txt"), before)
         );
     });
 }

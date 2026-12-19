@@ -145,6 +145,8 @@ pub struct Under {
 pub struct Past {
     /// Нажатие - мимо области: строку ввода оно закрывает.
     pub press: bool,
+    /// Нажатие правой кнопкой - мимо области, левой - ей.
+    pub right: bool,
     pub hover: bool,
     pub wheel: bool,
 }

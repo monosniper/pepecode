@@ -379,6 +379,39 @@ fn saved_chats_are_listed_and_opened() {
     });
 }
 
+/// Колесо над шапкой панели листает список чатов, как над ним самим.
+#[test]
+fn the_wheel_over_the_panel_head_scrolls_the_chats() {
+    both(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        for number in 0..40 {
+            let text = format!("# Claude: /p\n\n> реплика {number}\n");
+            std::fs::write(home.join(format!("{number}.md")), text).unwrap();
+        }
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        let area = crate::files::view::listing(Part::Talk);
+        let first = |h: &Harness| h.rows(&area).first().map(|(_, it)| it.clone());
+        let top = first(h);
+        assert!(top.is_some());
+        let panel = h
+            .exec
+            .seen()
+            .place(&crate::files::view::PANEL)
+            .unwrap()
+            .1
+            .rect;
+        let head = crate::exec::view::Point {
+            x: panel.x + 100.0,
+            y: panel.y + 5.0,
+        };
+        h.wheel(head, 3.0);
+        h.wait(1000);
+        assert_ne!(first(h), top);
+    });
+}
+
 /// Сохранённых чатов нет: так и сказано; без проекта списка нет.
 #[test]
 fn no_saved_chats_are_told() {

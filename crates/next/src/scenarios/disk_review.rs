@@ -181,6 +181,40 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
     }
 }
 
+/// Ctrl+S, во время записи Ctrl+Z до того, что на диске, затем Ctrl+W или Ctrl+Q: текст не тот,
+/// что пишется, - не сохранён. Без ответа не закрыто ничего, "Сохранить" дописывает нынешнее.
+#[test]
+fn undone_during_the_write_is_asked_about_on_close() {
+    for quit in [false, true] {
+        both(FILES, |h| {
+            h.open("a.rs", false);
+            h.key("x");
+            h.key("Ctrl+S");
+            let first = h.start();
+            h.key("Ctrl+Z");
+            assert_eq!(h.text("a.rs"), "alpha\n");
+            assert!(h.dirty("a.rs"), "на диск идёт другое");
+            match quit {
+                true => h.quit(),
+                false => h.key("Ctrl+W"),
+            }
+            h.finish(first);
+            h.settle();
+            assert!(!h.exec.closed());
+            assert_eq!(h.text("a.rs"), "alpha\n", "вкладка на месте");
+            assert!(h.title().is_some(), "о правках спрошено");
+            h.key("Enter");
+            h.settle();
+            h.wait(3000);
+            assert_eq!(h.on_disk("a.rs"), "alpha\n", "записано нынешнее");
+            match quit {
+                true => assert!(h.exec.closed()),
+                false => assert!(h.see::<Text>(&h.path("a.rs")).is_none()),
+            }
+        });
+    }
+}
+
 /// Файл открытого текста стал не текстом: текст на месте и правится, об этом сказано.
 #[test]
 fn file_that_is_no_longer_text_keeps_the_text() {

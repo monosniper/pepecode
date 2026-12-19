@@ -727,7 +727,7 @@ fn undone_while_written_is_written_again() {
         h.key("Ctrl+S");
         let first = h.start();
         h.key("Ctrl+Z");
-        assert!(!h.dirty("a.rs"));
+        assert!(h.dirty("a.rs"), "пишется не то, что в тексте");
         h.key("Ctrl+S");
         h.finish(first);
         h.settle();
