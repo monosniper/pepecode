@@ -54,6 +54,40 @@ pub fn session_name(root: &Path) -> OsString {
     crate::platform::os_string(name)
 }
 
+/// Сколько недавних проектов помнит редактор.
+pub const RECENT: usize = 20;
+
+/// Список недавних проектов без `root`.
+pub fn without(root: &Path, listed: &[u8]) -> Vec<u8> {
+    let mut kept = Vec::new();
+    for path in parse(listed).into_iter().filter(|path| path != root) {
+        kept.extend(crate::platform::bytes(path.as_os_str()));
+        kept.push(b'\n');
+    }
+
+    kept
+}
+
+/// Список недавних проектов с `root` на первом месте, не длиннее `RECENT`. Путь с переводом
+/// строки в список не попадает: он разбил бы его.
+pub fn promote(root: &Path, listed: &[u8]) -> Vec<u8> {
+    let root = crate::platform::bytes(root.as_os_str());
+    if root.contains(&b'\n') {
+        return listed.to_vec();
+    }
+    let rest = parse(listed)
+        .into_iter()
+        .filter(|path| crate::platform::bytes(path.as_os_str()) != root);
+    let mut promoted = root.to_vec();
+    for path in rest.take(RECENT - 1) {
+        promoted.push(b'\n');
+        promoted.extend(crate::platform::bytes(path.as_os_str()));
+    }
+    promoted.push(b'\n');
+
+    promoted
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -65,5 +99,25 @@ mod tests {
         let name = session_name(&deep);
         assert!(name.len() <= 255, "{}", name.len());
         assert_ne!(name, session_name(&deep.join("x")));
+    }
+
+    #[test]
+    fn opened_project_moves_to_the_top_of_the_recent_list() {
+        let listed = promote(Path::new("/a"), b"");
+        assert_eq!(listed, b"/a\n");
+        let listed = promote(Path::new("/b"), &listed);
+        assert_eq!(listed, b"/b\n/a\n");
+        assert_eq!(promote(Path::new("/a"), &listed), b"/a\n/b\n");
+        assert_eq!(parse(&listed), [Path::new("/b"), Path::new("/a")]);
+        // Путь с переводом строки не запоминается.
+        assert_eq!(promote(Path::new("/c\nd"), &listed), listed);
+
+        let mut listed = Vec::new();
+        for index in 0..RECENT + 5 {
+            listed = promote(Path::new(&format!("/p{index}")), &listed);
+        }
+        let recent = parse(&listed);
+        assert_eq!(recent.len(), RECENT);
+        assert_eq!(recent[0], Path::new(&format!("/p{}", RECENT + 4)));
     }
 }

@@ -16,7 +16,7 @@ use crate::{
     exec::{
         Msg, Seen,
         input::{Act, K, Source},
-        view::{AreaRef, Origin, StandingId},
+        view::{AreaRef, Origin, Point, StandingId},
     },
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
@@ -24,9 +24,9 @@ use crate::{
     history::msg::HistoryMsg,
     nav::msg::NavMsg,
     panes::msg::PanesMsg,
-    popup::msg::PopupMsg,
     preview::msg::PreviewMsg,
     search::msg::SearchMsg,
+    session::msg::SessionMsg,
     texts::{msg::TextsMsg, view::Text},
     vcs::msg::VcsMsg,
 };
@@ -57,6 +57,7 @@ macro_rules! components {
             Guard: guard = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
+            Session: session = crate::session::Session;
             #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
             #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
         }
@@ -126,6 +127,9 @@ macro_rules! families {
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
             Pointed: pointed = crate::texts::view::Pointed;
+            Kept: kept = crate::texts::view::Kept;
+            Closed: closed = crate::session::view::Closed;
+            Recent: recent = crate::session::view::Recent;
             Decor: decor = crate::texts::view::Decor;
             Writing: writing = crate::disk::view::Writing;
             Problems: problems = crate::servers::view::Problems;
@@ -221,6 +225,8 @@ pub enum AreaId {
     Blame(PathBuf),
     /// Предпросмотр справа от текста.
     Preview(PathBuf),
+    /// Стартовый экран.
+    Welcome,
 }
 
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
@@ -252,11 +258,7 @@ pub enum Sign {
 
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
-pub(crate) const UNLIT: &[(u8, &[Sign])] = &[
-    (21, &[Sign::Connecting]),
-    (22, &[Sign::Chatting]),
-    (23, &[Sign::Choosing]),
-];
+pub(crate) const UNLIT: &[(u8, &[Sign])] = &[(21, &[Sign::Connecting]), (22, &[Sign::Chatting])];
 
 /// Тексты с несохранёнными правками.
 pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> {
@@ -269,10 +271,7 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 }
 
 /// Действия, чьего хозяина ещё нет: номер задачи плана (П6, П8..), с которой он появится.
-pub(crate) const LATER: &[(u8, &[K])] = &[
-    (21, &[K::SettingsOpen, K::SettingsConnections]),
-    (23, &[K::ProjectOpen]),
-];
+pub(crate) const LATER: &[(u8, &[K])] = &[(21, &[K::SettingsOpen, K::SettingsConnections])];
 
 /// Места, чьё нажатие ждёт своей задачи: её номер. Ждущих сейчас нет.
 pub(crate) fn later_place(_: Source) -> Option<u8> {
@@ -289,6 +288,20 @@ fn nav(key: K, source: Source, at: AreaRef) -> Option<Msg> {
     })
 }
 
+/// Дом действия, нажатого указателем в точке окна `point`: о точке знает только меню проекта,
+/// оно встаёт под заголовком у неё.
+pub(crate) fn pointed(act: Act, source: Source, point: Point, at: AreaRef) -> Option<Msg> {
+    match act {
+        Act::MainMenu => {
+            let origin = Origin { act, source };
+            let at = Some(point);
+
+            Some(SessionMsg::Menu { origin, at }.into())
+        }
+        act => home(act, source, at),
+    }
+}
+
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области, и у ждущих в `LATER`.
 pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
@@ -296,10 +309,11 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         return nav(key, source, at);
     }
     let origin = Origin { act, source };
-    let menu = |origin| PopupMsg::menu(origin, at);
     let key = match act {
         Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu => return Some(menu(origin).into()),
+        Act::MainMenu => {
+            return Some(SessionMsg::Menu { origin, at: None }.into());
+        }
         Act::Menu => return None,
         Act::Key(key) => key,
     };
@@ -311,6 +325,7 @@ pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
         K::CodeSignature => HintsMsg::Signature(Call::Invoked).into(),
         K::DocsRaw => HintsMsg::Docs { raw: true }.into(),
         K::DocsRendered => HintsMsg::Docs { raw: false }.into(),
+        K::ProjectOpen => SessionMsg::Choose.into(),
         K::TabsClose => close(CloseAction::This),
         K::TabsCloseOthers => close(CloseAction::Others),
         K::TabsCloseRight => close(CloseAction::Right),

@@ -1,6 +1,7 @@
-use std::{path::PathBuf, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Buffer, Command, Cursor, Encoding};
+use pepe_lib::session::places::Placement;
 use pepe_ui::draw::DocBlock;
 
 use crate::{
@@ -125,6 +126,10 @@ pub enum TextsMsg {
         blocks: Arc<Vec<DocBlock>>,
         shape: Shape,
     },
+    /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
+    Rescued { path: PathBuf, text: String },
+    /// Вкладки прошлого сеанса.
+    Resume(Resume),
 }
 
 /// Что сделать с докблоками.
@@ -136,6 +141,19 @@ pub enum Shape {
     Toggle(usize),
     /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Lay` следом.
     Raw(bool),
+}
+
+/// Вкладки прошлого сеанса: ряды панелей, показанное в активной и в другой, доля панелей,
+/// кодировки и перенос.
+#[derive(Debug, Default)]
+pub struct Resume {
+    pub tabs: Vec<PathBuf>,
+    pub sides: Vec<PathBuf>,
+    pub shown: Option<PathBuf>,
+    pub other: Option<PathBuf>,
+    pub share: Option<f32>,
+    pub encodings: HashMap<PathBuf, Encoding>,
+    pub wraps: Vec<(PathBuf, bool)>,
 }
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
@@ -186,5 +204,11 @@ pub enum TextsEvent {
         /// Место, к которому просили.
         to: Option<Cursor>,
         cause: Cause,
+    },
+    /// Текст проекта `root` закрыт; место в нём, если его стоит помнить.
+    Closed {
+        path: PathBuf,
+        placement: Option<Placement>,
+        root: PathBuf,
     },
 }

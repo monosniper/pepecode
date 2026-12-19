@@ -5,6 +5,8 @@ use std::path::PathBuf;
 
 use pepe_lib::editor::tabs::CloseAction;
 
+use super::msg::Order;
+
 /// Куда бросят протягиваемую вкладку.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum Landing {
@@ -174,6 +176,37 @@ impl Sides {
         first.extend(last);
 
         first
+    }
+
+    /// Вкладки - по порядку прошлого сеанса `order`, вкладки не из него - за ними в своей панели;
+    /// показанное сеанса показано, когда его вкладка только что появилась (`added`).
+    pub(super) fn regroup(&mut self, order: &Order, added: &[PathBuf]) {
+        let present: Vec<PathBuf> = self.rows.iter().flatten().cloned().collect();
+        let listed = |path: &PathBuf| order.rows.iter().flatten().any(|it| it == path);
+        let mut rows: [Vec<PathBuf>; 2] = Default::default();
+        for (side, row) in rows.iter_mut().enumerate() {
+            let kept = order.rows[side]
+                .iter()
+                .filter(|path| present.contains(path));
+            row.extend(kept.cloned());
+            row.extend(self.rows[side].iter().filter(|path| !listed(path)).cloned());
+        }
+        self.rows = rows;
+        for (row, shown) in self.rows.iter().zip(&mut self.shown) {
+            if shown.as_ref().is_some_and(|shown| !row.contains(shown)) {
+                *shown = None;
+            }
+        }
+        self.settle();
+        let fresh = |path: &&PathBuf| added.contains(path);
+        if let Some(other) = order.other.as_ref().filter(fresh)
+            && let Some((side, _)) = self.find(other)
+        {
+            self.shown[side] = Some(other.clone());
+        }
+        if let Some(shown) = order.shown.as_ref().filter(fresh) {
+            self.show(shown);
+        }
     }
 
     fn swap(&mut self) {

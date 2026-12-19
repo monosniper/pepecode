@@ -1,6 +1,9 @@
 //! Места в файлах: курсоры, прокрутка и свёрнутое, их запись строками `place <место> <путь>`.
 
-use std::path::{Path, PathBuf};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+};
 
 use pepe_core::{Command, Cursor, Editor};
 
@@ -152,4 +155,32 @@ fn word(placement: &Placement) -> String {
         placement.left,
         folds.join(",")
     )
+}
+/// Кодировки вкладок из текста сеанса `text`: строки `encoding <имя с _ вместо пробела> <путь>`.
+pub fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
+    (text.split(|&byte| byte == b'\n'))
+        .filter_map(|line| {
+            let line = line.strip_prefix(b"encoding ")?;
+            let at = line.iter().position(|&byte| byte == b' ')?;
+            let name = std::str::from_utf8(&line[..at]).ok()?.replace('_', " ");
+            let path = PathBuf::from(crate::platform::os_str(&line[at + 1..]));
+
+            Some((path, pepe_core::Encoding::named(&name)?))
+        })
+        .collect()
+}
+
+/// Перенос строк вкладок из текста сеанса `text`: строки `wrap on <путь>` и `wrap off <путь>`.
+pub fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
+    (text.split(|&byte| byte == b'\n'))
+        .filter_map(|line| {
+            let line = line.strip_prefix(b"wrap ")?;
+            let (on, path) = match line.strip_prefix(b"on ") {
+                Some(path) => (true, path),
+                None => (false, line.strip_prefix(b"off ")?),
+            };
+
+            Some((PathBuf::from(crate::platform::os_str(path)), on))
+        })
+        .collect()
 }

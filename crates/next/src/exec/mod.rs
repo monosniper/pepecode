@@ -260,11 +260,18 @@ impl Exec {
 
     /// Когда проснуться; пока что-то едет - сразу.
     pub fn sleep_until(&mut self) -> Option<Instant> {
+        self.sleep_but(None)
+    }
+
+    /// Когда проснуться, не считая сроков компонента `but`.
+    pub fn sleep_but(&mut self, but: Option<Part>) -> Option<Instant> {
         let now = self.now;
         loop {
             let pointing = self.pointing.due();
-            let due = Part::ALL.iter().filter_map(|&part| self.due(part));
+            let parts = Part::ALL.iter().filter(|&&part| Some(part) != but);
+            let due: Vec<Due> = parts.filter_map(|&part| self.due(part)).collect();
             let next = due
+                .into_iter()
                 .map(|due| match due.frames {
                     Frames::Until => now,
                     Frames::Once | Frames::No => due.at,
@@ -553,6 +560,9 @@ impl Exec {
                 }
             }
             Step::Exit => self.leaving = true,
+            Step::Project(root) => {
+                self.publish([], vec![(KeyRef::Project(()), Value::Project(root))]);
+            }
         }
     }
 
@@ -747,6 +757,18 @@ impl Exec {
     /// Открытые у исполнителя подписки.
     pub fn subs(&self) -> Vec<work::SubId> {
         self.works.subs()
+    }
+
+    /// Ближайший срок компонентов и указателя, кадры доезда не в счёт: так шагает время обвязка
+    /// main.
+    pub fn next_due(&mut self) -> Option<Instant> {
+        let pointing = self.pointing.due();
+        let due: Vec<Due> = Part::ALL
+            .iter()
+            .filter_map(|&part| self.due(part))
+            .collect();
+
+        due.into_iter().map(|due| due.at).chain(pointing).min()
     }
 
     /// Каждый компонент ещё раз получает `changed` по всем живым экземплярам; `true` -

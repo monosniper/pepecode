@@ -232,6 +232,12 @@ impl Component for Layout {
             }
             LayoutMsg::FlipPanel => self.resize(cx, |sizes| sizes.hidden = !sizes.hidden),
             LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.hidden = false),
+            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.hidden = true),
+            LayoutMsg::Share(share) => {
+                self.resize(cx, |sizes| {
+                    sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
+                });
+            }
         }
     }
 
@@ -525,6 +531,19 @@ fn project(seen: &Seen) -> String {
     let name = seen.see::<Project>(&()).and_then(|root| root.file_name());
 
     name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
+}
+
+/// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
+fn under_project(seen: &Seen) -> Option<Point> {
+    let name = project(seen);
+    let head = head(&name, seen)?;
+    let [(left, _), _] = head.places_of();
+    let (_, place) = seen.place(&FRAME)?;
+
+    Some(Point {
+        x: place.rect.x + f64::from(left),
+        y: place.rect.y + place.rect.height,
+    })
 }
 
 /// Заголовок с именем проекта `project`; окна нет - нет и его.

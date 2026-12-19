@@ -7,6 +7,7 @@ use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_ui::text::{Text as Label, t};
 
+use crate::session::msg::SessionMsg;
 use crate::{
     disk::{msg::DiskEvent, view::Writing},
     exec::{
@@ -154,7 +155,7 @@ impl Guard {
         let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
         let dirty: Vec<PathBuf> = dirty.cloned().collect();
         if dirty.is_empty() {
-            return cx.exit();
+            return cx.to(SessionMsg::Exit);
         }
         let question = self.asked(true, dirty, cx);
         cx.ask::<Popup>(question, ASKED, GuardMsg::QuitAnswered);
@@ -239,7 +240,7 @@ impl Guard {
             *waiting = follow(std::mem::take(waiting), cx);
             if waiting.keys().all(|path| is_written(path, cx)) {
                 self.quitting.remove(&(), cx);
-                cx.exit();
+                cx.to(SessionMsg::Exit);
             }
         }
         if let Some(Leaving {
@@ -308,7 +309,7 @@ impl Component for Guard {
                         cx.to(TextsMsg::Save { paths, over });
                         self.settle(cx);
                     }
-                    Reply::Answered(Picked::Option { option: DROP, .. }) => cx.exit(),
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => cx.to(SessionMsg::Exit),
                     _ => {}
                 }
             }

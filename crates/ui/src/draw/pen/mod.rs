@@ -18,6 +18,7 @@ mod surface;
 mod table;
 mod tabs;
 mod viewer;
+mod welcome;
 
 pub use branches::{BranchesPlace, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
@@ -37,6 +38,7 @@ pub use popup::PopupPlace;
 pub use table::TableText;
 pub use tabs::{Tab, tab_cross};
 pub use viewer::{ViewSpot, zoom_off};
+pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
 
 pub use crate::paint::kit::{Frame, anchor_by};
 

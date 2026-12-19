@@ -3,6 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Change, Cursor, Snapshot};
+use pepe_lib::session::places::Placement;
 use pepe_ui::draw::{Line, TextDecorations};
 
 use super::journal::Chain;
@@ -265,6 +266,14 @@ pub struct Viewport;
 pub struct Pointed;
 pub struct Caret;
 pub struct Journal;
+/// Место в тексте для сеанса: курсоры, прокрутка, свёртки; `None` - помнить нечего.
+pub struct Kept;
+
+impl Key for Kept {
+    type Pub = One<super::Texts>;
+    type Id = PathBuf;
+    type Value = Option<Placement>;
+}
 
 impl Key for Text {
     type Pub = One<super::Texts>;

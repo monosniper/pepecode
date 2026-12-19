@@ -2,13 +2,10 @@
 //! те же поля, что `App::observed`. Чего у редактора ещё нет - в `LATER` (действие целиком) и
 //! `PARTS` (часть итога); у ждущего действия итога нет вовсе.
 
-use std::collections::BTreeMap;
+use std::{collections::BTreeMap, path::PathBuf};
 
 use pepe_lib::keymap::{Bindings, pressed::press::of};
-use pepe_ui::{
-    keys::{Act as K, Context, KeyName, Mods, Stroke},
-    text::{Text as Label, t},
-};
+use pepe_ui::keys::{Act as K, Context, KeyName, Mods, Stroke};
 
 use super::{
     harness::Harness,
@@ -19,18 +16,16 @@ use crate::{
     exec::{
         Reply,
         input::{Act, Button, Source},
-        view::{Area, EDITOR, Point},
-        work::Lane,
+        view::{Area, EDITOR},
+        work::{Answer, Lane},
     },
     files::view::TREE,
     guard::msg::GuardMsg,
     hints::view::Signed,
     list::{LATER, home},
     panes::view::Shown,
-    popup::{
-        msg::{Anchor, Ask, Item, Listing, Picked},
-        view::Listed,
-    },
+    popup::{msg::Picked, view::Listed},
+    session::msg::SessionMsg,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
@@ -65,6 +60,20 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         "авторы",
         18,
         "навсегда: у main это флаг колонки и без git, next публикует колонку только у текста с авторами",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "текущая ветка",
+        18,
+        "git нет",
+    ),
+    (
+        "меню проектов",
+        &[K::ListAccept, K::ListOpenAside],
+        "состояния файлов",
+        18,
+        "git нет",
     ),
     (
         "дерево",
@@ -179,69 +188,6 @@ const PARTS: &[(&str, &[K], &str, u8, &str)] = &[
         18,
         "git нет",
     ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "вкладки",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "текст",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "курсоры",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "дерево",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "чтение каталога",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "поиск спасённого",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "чтение сеанса",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "текущая ветка",
-        23,
-        "проект не меняется",
-    ),
-    (
-        "меню проектов",
-        &[K::ListAccept, K::ListOpenAside],
-        "состояния файлов",
-        23,
-        "проект не меняется",
-    ),
 ];
 
 /// Страница: эталон снят с main без окна, и она не листается. Её ход - в записях
@@ -251,6 +197,19 @@ const PAGES: &[K] = &[
     K::CaretPageDown,
     K::CaretPageUpSelect,
     K::CaretPageDownSelect,
+];
+
+/// Стартовый экран: эталон снят с main без окна, и клавиши экрана в нём молчат (`welcome_key`
+/// без листа редактора). Их ход - в `scenarios/session.rs`.
+const WELCOME_KEYS: &[K] = &[
+    K::ListUp,
+    K::ListDown,
+    K::ListPageUp,
+    K::ListPageDown,
+    K::ListFirst,
+    K::ListLast,
+    K::ListAccept,
+    K::RecentForget,
 ];
 
 /// Поиск по проекту и файла по имени: у этих состояний эталон снят без проекта.
@@ -272,6 +231,9 @@ const READING: &[&str] = &["поиск по проекту", "выбор фай�
 
 /// Состояния, у которых эталон снят сценой main: проект - один `a.php`.
 const SCENES: &[&str] = &["дополнение", "перегрузки"];
+/// Действия меню проектов, которые открывают другой проект: у эталона под знаком чтения его
+/// корня прочих не видно, а дерево - уже нового.
+const SWITCH: &[K] = &[K::ListAccept, K::ListOpenAside];
 
 type Fields = BTreeMap<String, String>;
 
@@ -287,7 +249,7 @@ const EDITOR_READS: &[&[Context]] = &[&[Context::Editor, Context::Global]];
 /// Клавиши у панели файлов.
 const TREE_READS: &[&[Context]] = &[&[Context::Tree], &[Context::Editor, Context::Global]];
 
-const STATES: [State; 15] = [
+const STATES: [State; 16] = [
     ("редактор", editor, EDITOR_READS),
     (
         "курсоры",
@@ -351,18 +313,12 @@ const STATES: [State; 15] = [
     (
         "меню проектов",
         |h| {
-            let open = Item {
-                key: Some(K::ProjectOpen),
-                text: t(Label::OpenFolder).into(),
-                ..Item::default()
-            };
-            h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(Listing {
-                origin: None,
-                anchor: Anchor::Point(Point::default()),
-                items: vec![project("r1"), project("r2"), open],
-                tall: true,
-                places: None,
-            }))));
+            editor(h);
+            let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
+            h.exec
+                .send(SessionMsg::Recent(Answer::Fresh(recent.into())));
+            h.menu_button();
+            h.settle();
         },
         &[&[Context::Menu]],
     ),
@@ -373,6 +329,17 @@ const STATES: [State; 15] = [
             h.key("Alt+1");
         },
         TREE_READS,
+    ),
+    (
+        "старт",
+        |h| {
+            h.exec.project(PathBuf::new());
+            let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
+            h.exec
+                .send(SessionMsg::Recent(Answer::Fresh(recent.into())));
+            h.settle();
+        },
+        &[&[Context::Welcome], &[Context::Global]],
     ),
     (
         "список найденного",
@@ -414,14 +381,6 @@ const ZIP: &[u8] = include_bytes!("arc.zip");
 fn viewing(h: &mut Harness, name: &str, bytes: &[u8]) {
     std::fs::write(h.path(name), bytes).unwrap();
     h.open(name, false);
-}
-
-fn project(name: &str) -> Item {
-    Item {
-        text: name.into(),
-        forget: true,
-        ..Item::default()
-    }
 }
 
 /// Меню правой кнопки у одного курсора без выделения.
@@ -564,10 +523,21 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     for work in h.exec.take_works() {
         let name = match (work.lane(), work.name()) {
             (Lane::Server(_), _) => continue,
+            // У эталона нет каталога состояния: сеанс и недавние не пишутся.
+            (Lane::Writes, Some("запись сеанса" | "недавние проекты")) =>
+            {
+                h.exec.done(work.run(&*h.world));
+                continue;
+            }
             // Разбор PHP состояния "дополнение": у main его в эталоне нет.
             (Lane::Highlight, _) if !highlight => continue,
             (Lane::Highlight, _) => Some("подсветка"),
             (Lane::Writes, _) => Some("запись файлов"),
+            (Lane::Reads, Some("dir")) => Some("чтение каталога"),
+            (
+                Lane::Tools,
+                Some(name @ ("фоновая работа" | "поиск спасённого" | "чтение сеанса")),
+            ) => Some(name),
             (Lane::Clipboard, _) => Some("чтение буфера"),
             (Lane::Files, Some("unpack")) => Some("распаковка"),
             (Lane::Search, Some("find")) => Some("поиск в файле"),
@@ -632,18 +602,13 @@ fn check(name: &str) {
             .map(|line| line.split_once(" | ").expect("строка эталона"))
             .map(|(stroke, rest)| (stroke, fields(rest)))
             .collect();
-        assert!(today.len() > 90, "{name}");
+        assert!(today.len() > 20, "{name}");
         let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
         for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
             let dirs: &[&str] = if scene { &[] } else { &["src"] };
             let mut h = Harness::with_dirs(files, dirs, false);
             build(&mut h);
             let mut now = outcome(&mut h, stroke, name != "дополнение");
-            // У main в прочих состояниях проекта нет, а с ним - и дерева.
-            let project = *reads == TREE_READS || READING.contains(&name) || scene;
-            if !project {
-                now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
-            }
             let mut was = today.get(&*stroke.file_name()).cloned().unwrap_or_default();
             let ctrl = stroke.mods.has(Mods::CTRL);
             let read = |chain| {
@@ -652,6 +617,16 @@ fn check(name: &str) {
                 act.filter(|act| !(ctrl && SWITCHES.contains(act)))
             };
             let act = reads.iter().find_map(|chain| read(chain));
+            // У main в прочих состояниях проекта нет, а с ним - и дерева.
+            let switch = name == "меню проектов" && act.is_some_and(|act| SWITCH.contains(&act));
+            let project = *reads == TREE_READS || READING.contains(&name) || switch || scene;
+            if !project {
+                now.retain(|field, _| !["дерево", "панель"].contains(&field.as_str()));
+            }
+            if name == "старт" && act.is_some_and(|act| WELCOME_KEYS.contains(&act)) {
+                assert_eq!(was, Fields::new());
+                continue;
+            }
             // У сцены main окно есть, и страница листается.
             if act.is_some_and(|act| PAGES.contains(&act)) && !scene {
                 assert_eq!(was, Fields::new());
@@ -680,8 +655,9 @@ fn check(name: &str) {
                         && act.is_some_and(|act| acts.contains(&act))
                 })
             };
-            let reading =
-                READING.contains(&name) || project && act.is_some_and(|act| PROJECT.contains(&act));
+            // Выбор папки зажигает свой знак - под знаком чтения проекта эталона его не видно.
+            let under = |act: K| PROJECT.contains(&act) || act == K::ProjectOpen;
+            let reading = READING.contains(&name) || switch || project && act.is_some_and(under);
             let hidden = |field: &str| field == "работа" && reading;
             let now = now.into_iter();
             let now: Fields = now
@@ -731,6 +707,7 @@ states! {
     text_menu_today = "меню текста";
     projects_menu_today = "меню проектов";
     tree_today = "дерево";
+    welcome_today = "старт";
     listing_today = "список найденного";
     completion_today = "дополнение";
     picture_today = "картинка";

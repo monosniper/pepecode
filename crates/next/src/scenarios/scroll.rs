@@ -143,7 +143,7 @@ fn wheel_rolls_the_shown_text_only() {
         let stopped = drawn(h, "a.rs");
         h.open("b.rs", false);
         assert!(
-            h.exec.sleep_until().is_none(),
+            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
             "скрытый текст не едет и полосы у него нет"
         );
         h.wheel(over(h, "b.rs"), 4.0);
@@ -260,7 +260,7 @@ fn reload_does_not_stop_the_glide() {
 fn bar_goes_out_after_the_scroll() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        assert!(h.exec.sleep_until().is_none());
+        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
         h.touch(over(h, "a.rs"), Some((0.0, -40.0)));
         let before = h.exec.frames();
         h.wait(900);
@@ -269,7 +269,7 @@ fn bar_goes_out_after_the_scroll() {
         assert_eq!(h.exec.frames() - before, 1, "гаснет");
         h.wait(200);
         assert_eq!(h.exec.frames() - before, 2, "погасла");
-        assert!(h.exec.sleep_until().is_none());
+        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
     });
 }
 

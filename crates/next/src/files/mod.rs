@@ -795,6 +795,10 @@ impl Component for Files {
             FilesMsg::Listed { dir, loud, answer } => self.listed(dir, loud, answer, cx),
             FilesMsg::Panel => self.flip(cx),
             FilesMsg::Show(path) => self.show(path, cx),
+            FilesMsg::Resume(dirs) => {
+                self.unfold.extend(dirs);
+                self.unfold(cx);
+            }
             FilesMsg::Done { changed, chosen } => {
                 self.reread(&changed, false, cx);
                 if !chosen.is_empty() {

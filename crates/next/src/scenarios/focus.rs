@@ -147,6 +147,7 @@ fn window_button_works_over_an_open_menu() {
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
         h.close_button();
+        h.settle();
         assert!(h.exec.closed());
     });
 }
@@ -284,15 +285,21 @@ fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
 fn menu_row_does_the_same_as_its_key() {
     both(TWO, |h| {
         h.open("a.rs", false);
-        h.key("x");
-        h.menu_button();
+        let wrapped = |h: &Harness| {
+            h.see::<crate::texts::view::Text>(&h.path("a.rs"))
+                .unwrap()
+                .wraps
+        };
+        let at = h.at(&h.text_area("a.rs"), 0, 0);
+        h.press(at, Button::Right);
         let menu = crate::exec::view::AreaRef::new(Part::Popup, AreaId::Menu);
-        h.click_label(&menu, "Отменить");
-        assert_eq!(h.text("a.rs"), "a\n");
-        h.menu_button();
-        h.key("Down");
-        h.key("Enter");
-        assert_eq!(h.focus(), PROMPT, "Найти");
+        h.click_label(&menu, "Переносить строки");
+        let once = wrapped(h);
+        assert!(once.is_some(), "перенос переключён");
+        h.key("Alt+Z");
+        assert_ne!(wrapped(h), once, "клавиша - то же действие");
+        h.key("Alt+Z");
+        assert_eq!(wrapped(h), once);
     });
 }
 

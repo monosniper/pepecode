@@ -29,6 +29,11 @@ impl Head<'_> {
         Title::places(&mut measure, scale.ui, self.heading)
     }
 
+    /// Края кнопок проекта и ветки от левого края заголовка.
+    pub(super) fn places_of(&self) -> [(f32, f32); 2] {
+        self.places()
+    }
+
     /// Кнопка под точкой области.
     pub(super) fn under(&self, (x, y): (f32, f32)) -> Option<Button> {
         let (ui, height) = (self.look.scale.ui, self.area.height);

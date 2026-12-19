@@ -87,3 +87,8 @@ pub const PROMPT: AreaRef = AreaRef {
     part: Part::Search,
     area: AreaId::Prompt,
 };
+
+/// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
+pub fn under_project(seen: &crate::exec::Seen) -> Option<crate::exec::view::Point> {
+    super::under_project(seen)
+}

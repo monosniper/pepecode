@@ -59,7 +59,7 @@ use crate::{
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
-use msg::{PanesEvent, PanesMsg};
+use msg::{Order, PanesEvent, PanesMsg};
 use sides::Sides;
 use strip::{Strip, page};
 use view::{Islands, IslandsView, Landing, Shown, ShownView, Tabs, TabsView, strip, text_area};
@@ -104,6 +104,8 @@ pub struct Panes {
     ghost: Tracked<Ghost>,
     held: Option<Held>,
     wheel: Whole,
+    /// Порядок вкладок прошлого сеанса, пока его тексты читаются.
+    order: Option<Order>,
 }
 
 feeds! { Panes {
@@ -233,6 +235,7 @@ impl Default for Panes {
             ghost: Tracked::default(),
             held: None,
             wheel: Whole::default(),
+            order: None,
         }
     }
 }
@@ -274,6 +277,7 @@ impl Panes {
                 }
             }
         }
+        let mut added = Vec::new();
         for (opened, path) in texts {
             if self.tabs.get(path).is_some() {
                 continue;
@@ -281,9 +285,23 @@ impl Panes {
             if let Some(sides) = self.sides.get_mut(&(), cx) {
                 sides.add(path.clone());
             }
-            self.tabs.insert(path.clone(), Tab::new(opened), cx);
+            let mut tab = Tab::new(opened);
+            // Вкладку прошлого сеанса ставит его порядок.
+            tab.placed =
+                (self.order.iter()).any(|order| order.rows.iter().flatten().any(|it| it == path));
+            self.tabs.insert(path.clone(), tab, cx);
+            added.push(path.clone());
         }
-        if shown(self) != before {
+        // Вкладки сеанса встают перед показанной: ряды - снова к ней.
+        let mut regrouped = false;
+        if let Some(order) = &self.order
+            && !added.is_empty()
+            && let Some(sides) = self.sides.get_mut(&(), cx)
+        {
+            sides.regroup(order, &added);
+            regrouped = true;
+        }
+        if shown(self) != before || regrouped {
             cx.to(PanesMsg::Reveal);
         }
     }
@@ -574,7 +592,18 @@ impl Component for Panes {
 
     fn handle(&mut self, msg: PanesMsg, cx: &mut Cx<Self>) {
         match msg {
-            PanesMsg::Put { path, aside, show } => self.put(path, aside, show, cx),
+            PanesMsg::Put {
+                path,
+                aside,
+                show,
+                settled,
+            } => {
+                self.put(path, aside, show, cx);
+                if settled {
+                    self.order = None;
+                }
+            }
+            PanesMsg::Resume(order) => self.order = Some(order),
             PanesMsg::Close(action) => {
                 if let Some(path) = self.shown() {
                     self.close(&path, action, cx);

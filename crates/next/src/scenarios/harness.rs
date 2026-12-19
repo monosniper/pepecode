@@ -86,8 +86,8 @@ use crate::{
     },
     world::{
         self, Board, Change, CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed,
-        Job, Missing, Note, ParseResult, Pasting, Request, Requirement, ServerSignal, Start, Swap,
-        Watched, World,
+        Job, Missing, Note, ParseResult, Pasting, Request, Requirement, RescuedFile, ServerSignal,
+        Start, Swap, Watched, World, store,
     },
 };
 
@@ -222,6 +222,13 @@ struct State {
     no_bin: bool,
     bin_falls: bool,
     git: super::vcs::Git,
+    /// Прочитанные файлы по порядку.
+    read: Vec<PathBuf>,
+    /// Каталог, который выберут в окошке системы.
+    chosen: Option<PathBuf>,
+    /// Чтение и запись каталога состояния падают.
+    recall_falls: bool,
+    keep_falls: bool,
 }
 
 pub struct Fake {
@@ -323,6 +330,7 @@ impl World for Fake {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
+        state.read.push(path.to_owned());
         if std::mem::take(&mut state.vanish) {
             fs::remove_file(path)?;
         }
@@ -345,9 +353,37 @@ impl World for Fake {
     }
 
     fn rescue(&self, root: &Path, text: &Snapshot) {
-        let dir = self.saved.join(root.file_name().unwrap());
-        fs::create_dir_all(&dir).unwrap();
-        fs::write(dir.join(text.path().file_name().unwrap()), text.text()).unwrap();
+        store::rescue(Some(&self.saved), root, text);
+    }
+
+    fn rescued(&self, root: &Path) -> Vec<RescuedFile> {
+        store::rescued(Some(&self.saved), root)
+    }
+
+    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
+        store::forget_rescued(Some(&self.saved), root, paths);
+    }
+
+    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
+        assert!(!self.state().recall_falls, "чтение состояния упало");
+        store::recall(Some(&self.saved), name)
+    }
+
+    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
+        assert!(!self.state().keep_falls, "запись состояния упала");
+        store::keep(Some(&self.saved), files);
+    }
+
+    fn is_dir(&self, path: &Path) -> bool {
+        path.is_dir()
+    }
+
+    fn home(&self) -> Option<PathBuf> {
+        None
+    }
+
+    fn choose_folder(&self) -> Option<PathBuf> {
+        self.state().chosen.clone()
     }
 
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
@@ -943,6 +979,11 @@ impl Harness {
 
     /// Окно ещё не открыто.
     pub fn unstarted(files: &[(&str, &str)], reversed: bool) -> Self {
+        Harness::of(Harness::folder(files), window(WIDTH, HEIGHT), reversed)
+    }
+
+    /// Свой каталог сценария с файлами `files`; каталог состояния - рядом, `.state`.
+    pub fn folder(files: &[(&str, &str)]) -> PathBuf {
         static NEXT: AtomicU64 = AtomicU64::new(0);
         let number = NEXT.fetch_add(1, Ordering::Relaxed);
         let name = format!("pepe-next-{}-{number}", std::process::id());
@@ -954,11 +995,16 @@ impl Harness {
             fs::write(path, text).unwrap();
         }
 
-        Harness::of(dir, window(WIDTH, HEIGHT), reversed)
+        dir
     }
 
     /// Окно `window` проекта `dir`, ещё не открытое.
     pub fn of(dir: PathBuf, window: WindowView, reversed: bool) -> Self {
+        Harness::rooted(dir.clone(), dir, window, reversed)
+    }
+
+    /// Окно `window` с корнем проекта `root`, каталог сценария - `dir`.
+    pub fn rooted(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
         fuse::arm(None);
         let state = State {
             now: Instant::now(),
@@ -1007,13 +1053,17 @@ impl Harness {
             no_bin: false,
             bin_falls: false,
             git: super::vcs::Git::default(),
+            read: Vec::new(),
+            chosen: None,
+            recall_falls: false,
+            keep_falls: false,
         };
         let world = Arc::new(Fake {
             dir: dir.clone(),
             saved: dir.with_extension("state"),
             state: Mutex::new(state),
         });
-        let exec = Exec::new(world.clone(), dir, window, reversed);
+        let exec = Exec::new(world.clone(), root, window, reversed);
 
         Harness {
             exec,
@@ -1086,7 +1136,9 @@ impl Harness {
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
+        // Без проекта слушать нечего.
         let root = seen.see::<Project>(&()).into_iter();
+        let root = root.filter(|root| !root.as_os_str().is_empty());
         let shown = root.chain(seen.see::<Folders>(&()).unwrap());
         let shown = shown.map(PathBuf::as_path);
         let shown: BTreeSet<&Path> = shown
@@ -1795,11 +1847,41 @@ impl Harness {
     }
 
     /// Текст файла в каталоге восстановления.
+    /// Спасённый текст файла `name` в каталоге восстановления любого проекта.
     pub fn rescued(&self, name: &str) -> Option<String> {
-        let root = self.see::<Project>(&())?;
-        let dir = self.world.saved.join(root.file_name()?);
+        let path = self.path(name);
+        let projects = fs::read_dir(self.world.saved.join("recovery")).ok()?;
+        let mut found = projects
+            .flatten()
+            .flat_map(|dir| pepe_lib::session::rescue_files::read(&dir.path()));
 
-        fs::read_to_string(dir.join(name)).ok()
+        found.find(|file| file.path == path).map(|file| file.text)
+    }
+
+    /// Файл каталога состояния, путь от него.
+    pub fn state_file(&self, name: &str) -> PathBuf {
+        self.world.saved.join(name)
+    }
+
+    /// Каталог, который выберут в окошке системы.
+    pub fn choose_folder(&self, chosen: Option<PathBuf>) {
+        self.world.state().chosen = chosen;
+    }
+
+    /// Проекты открытых вторых окон с прошлого вызова.
+    pub fn launched(&self) -> Vec<PathBuf> {
+        let launches = std::mem::take(&mut self.world.state().git.launches);
+        let root = |(root, base, label): (PathBuf, Option<String>, Option<String>)| {
+            assert_eq!((base, label), (None, None), "окно без просмотра ветки");
+            root
+        };
+        launches.into_iter().map(root).collect()
+    }
+
+    /// Чтение (`recall`) или запись каталога состояния падают.
+    pub fn state_falls(&self, recall: bool, keep: bool) {
+        let mut state = self.world.state();
+        (state.recall_falls, state.keep_falls) = (recall, keep);
     }
 
     pub fn on_disk(&self, name: &str) -> String {
@@ -1843,6 +1925,11 @@ impl Harness {
     /// Сколько раз прочитаны файлы.
     pub fn reads(&self) -> usize {
         self.world.state().reads
+    }
+
+    /// Прочитанные файлы по порядку с прошлого вызова.
+    pub fn read_files(&self) -> Vec<PathBuf> {
+        std::mem::take(&mut self.world.state().read)
     }
 
     /// Грамматики языка нет, пока её не поставят.

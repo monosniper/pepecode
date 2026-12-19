@@ -25,41 +25,12 @@ use crate::infra::util::{STATE, read_regular};
 use crate::layout::{Layout, msg::LayoutMsg};
 use crate::session::msg::{Resume, SessionMsg};
 use crate::text::Phrase;
-use pepe_lib::session::places::Placement;
 use pepe_lib::session::places::place_entry;
+use pepe_lib::session::places::{Placement, encodings, wraps};
 use pepe_lib::session::projects::session_name;
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
-
-/// Кодировки вкладок из текста сеанса `text`: строки `encoding <имя с _ вместо пробела> <путь>`.
-fn encodings(text: &[u8]) -> HashMap<PathBuf, pepe_core::Encoding> {
-    (text.split(|&byte| byte == b'\n'))
-        .filter_map(|line| {
-            let line = line.strip_prefix(b"encoding ")?;
-            let at = line.iter().position(|&byte| byte == b' ')?;
-            let name = std::str::from_utf8(&line[..at]).ok()?.replace('_', " ");
-            let path = PathBuf::from(crate::platform::os_str(&line[at + 1..]));
-
-            Some((path, pepe_core::Encoding::named(&name)?))
-        })
-        .collect()
-}
-
-/// Перенос строк вкладок из текста сеанса `text`: строки `wrap on <путь>` и `wrap off <путь>`.
-fn wraps(text: &[u8]) -> Vec<(PathBuf, bool)> {
-    (text.split(|&byte| byte == b'\n'))
-        .filter_map(|line| {
-            let line = line.strip_prefix(b"wrap ")?;
-            let (on, path) = match line.strip_prefix(b"on ") {
-                Some(path) => (true, path),
-                None => (false, line.strip_prefix(b"off ")?),
-            };
-
-            Some((PathBuf::from(crate::platform::os_str(path)), on))
-        })
-        .collect()
-}
 
 /// Прошлый сеанс проекта `root` из текста его файла; файлы, которых с прошлого сеанса не стало,
 /// не открываются.

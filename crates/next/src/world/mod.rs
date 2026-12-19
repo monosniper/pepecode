@@ -13,7 +13,7 @@ mod said;
 #[path = "../scenarios/edge.rs"]
 mod scenarios;
 mod serve;
-mod store;
+pub(crate) mod store;
 mod watch;
 mod window;
 
@@ -36,6 +36,7 @@ pub use pepe_lib::platform::{
     environment::Requirement,
     needs::{Installed, Missing},
 };
+pub use pepe_lib::session::rescue_files::RescuedFile;
 pub use pepe_lib::vcs::branch_review::Target;
 use pepe_lib::viewers::{
     archive::{Format, Listing},
@@ -113,6 +114,20 @@ pub trait World: Bin + Send + Sync {
     fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
+    /// Спасённое проекта `root`.
+    fn rescued(&self, root: &Path) -> Vec<RescuedFile>;
+    /// Спасённое проекта `root` о файлах `paths` больше не нужно; `None` - всё спасённое проекта.
+    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>);
+    /// Файл каталога состояния, путь от него; нет каталога или файла - `None`.
+    fn recall(&self, name: &Path) -> Option<Vec<u8>>;
+    /// Файлы каталога состояния, пути от него, - заменой; отказ - в журнал.
+    fn keep(&self, files: &[(PathBuf, Vec<u8>)]);
+    /// Есть ли каталог `path`.
+    fn is_dir(&self, path: &Path) -> bool;
+    /// Домашний каталог пользователя.
+    fn home(&self) -> Option<PathBuf>;
+    /// Каталог, выбранный пользователем в окошке системы; передумал - `None`.
+    fn choose_folder(&self) -> Option<PathBuf>;
     /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
