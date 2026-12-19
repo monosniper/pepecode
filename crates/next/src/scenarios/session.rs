@@ -1199,11 +1199,12 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             let mut h = rescued(reversed);
             h.key("Enter");
             h.settle();
-            h.key("x");
+            // Паника переписывает спасённое нынешним текстом: правка - после неё.
             if fall {
                 h.exec.fell(Part::Session);
                 h.settle();
             }
+            h.key("x");
             h.key("Ctrl+S");
             h.settle();
             assert_eq!(h.on_disk("a.rs"), "xправка\n");
