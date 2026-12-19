@@ -1,0 +1,28 @@
+# b1.01 полоса крошек место текста не поднимает
+@ panes/mod.rs
+-                island.text.height -= height;
+
+# b1.02 под окошком поиска по проекту полоса активной панели остаётся
+@ hints/crumbs.rs
+-            let sides = sides.filter(|(side, _)| !(grepping && *side == active));
++            let sides = sides.filter(|(side, _)| !(grepping && *side == active && false));
+
+# b1.03 полоса и у сервера без строения
+@ hints/crumbs.rs
+-    module.is_some_and(|module| seen.see::<Served>(&module).is_some_and(|it| it.symbols))
++    module.is_some_and(|module| seen.see::<Served>(&module).is_some())
+
+# b1.04 щелчок ведёт к следующей части
+@ hints/crumbs.rs
+-        let Some(start) = parts(read).get(index).map(|it| it.start) else {
++        let Some(start) = parts(read).get(index + 1).map(|it| it.start) else {
+
+# b1.05 полоса не под колонкой авторов
+@ hints/crumbs.rs
+-        let left = blame.map_or(text.x, |left| left.min(text.x));
++        let left = text.x;
+
+# b1.06 нажатие мимо части - тоже часть
+@ hints/crumbs.rs
+-            None => Under::default(),
++            None => Under { source: Source::Row(0), ..Under::default() },

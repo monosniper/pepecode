@@ -152,6 +152,7 @@ macro_rules! families {
             Offer: offer = crate::completion::view::Offer;
             Inlaid: inlaid = crate::hints::view::Inlaid;
             Signed: signed = crate::hints::view::Signed;
+            Crumbs: crumbs = crate::hints::view::Crumbs;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
             Listed: listed = crate::popup::view::Listed;
@@ -235,6 +236,8 @@ pub enum AreaId {
     Blame(PathBuf),
     /// Предпросмотр справа от текста.
     Preview(PathBuf),
+    /// Полоса крошек под текстом.
+    Crumbs(PathBuf),
     /// Стартовый экран.
     Welcome,
 }

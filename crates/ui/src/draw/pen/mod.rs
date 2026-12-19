@@ -4,6 +4,7 @@
 mod blame;
 mod branches;
 mod button;
+mod crumbs;
 mod empty;
 mod field;
 mod files;
@@ -24,6 +25,7 @@ mod welcome;
 
 pub use branches::{BranchesPlace, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
+pub use crumbs::{CRUMBS, crumb_spots};
 pub use empty::EmptyPlace;
 pub use field::{FieldLook, field_at, status_field};
 pub use files::{

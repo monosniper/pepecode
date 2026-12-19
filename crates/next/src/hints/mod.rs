@@ -1,5 +1,6 @@
 //! Подсказки: о слове под указателем, параметры у курсора, подсказки в коде.
 
+mod crumbs;
 mod docs;
 mod inlays;
 pub mod msg;
@@ -53,10 +54,11 @@ use crate::{
     },
     world::Found,
 };
+use crumbs::Bar;
 use docs::Docs;
 use inlays::Known;
 use msg::{HintsMsg, Spot, Word};
-use view::{Hover, HoverView, Inlaid, InlaidView, Signed, SignedView};
+use view::{Crumbs, Hover, HoverView, Inlaid, InlaidView, Signed, SignedView};
 
 /// Место вопроса о слове.
 const ASKED: Slot = Slot::new("hover");
@@ -93,6 +95,8 @@ pub struct Hints {
     docs: Tracked<Docs>,
     /// Языки без сервера: о подсказках в коде их текстов не спрашивают до смены настроек.
     unserved: BTreeSet<Language>,
+    /// Полосы крошек показанных текстов.
+    crumbs: Tracked<Bar>,
 }
 
 struct Tip(HoverView);
@@ -120,6 +124,12 @@ feeds! { Hints {
     }
     inlaid: Known[path: PathBuf] => { Inlaid(path) }
     docs: Docs[id: (Part, PathBuf)] => { Decor(id) }
+    crumbs: Bar[path: PathBuf] => {
+        Crumbs(path),
+        Area(AreaRef { part: Part::Hints, area: AreaId::Crumbs(path) }),
+        Place(PlaceId { area: AreaRef { part: Part::Hints, area: AreaId::Crumbs(path) }, .. })
+            = { let area = crumbs::bar_area(path); PlaceId { by: area.clone(), area } },
+    }
 } }
 
 impl View<Inlaid> for Known {
@@ -563,6 +573,8 @@ impl Component for Hints {
         Family::Fault,
         Family::Listed,
         Family::Offer,
+        Family::Outline,
+        Family::Prompt,
     ];
     type Msg = HintsMsg;
     type Event = crate::exec::Never;
@@ -597,6 +609,12 @@ impl Component for Hints {
     /// Правка и прокрутка снимают подсказку о слове и вопрос о нём (вид сменился и без прокрутки:
     /// цвета, перенос - нет); указатель и Ctrl меняют слово.
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+        if matches!(
+            key,
+            KeyRef::Text(_) | KeyRef::Shown(()) | KeyRef::Served(_) | KeyRef::Prompt(())
+        ) {
+            self.bars(cx);
+        }
         match key {
             KeyRef::Pointed(()) | KeyRef::Held(()) => self.point(cx),
             KeyRef::Fault(()) | KeyRef::Listed(()) | KeyRef::Offer(()) => self.board(cx),
@@ -661,6 +679,14 @@ impl Component for Hints {
                     cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
                 }
             }
+            (
+                AreaId::Crumbs(path),
+                Input::Pointer {
+                    button: Button::Left,
+                    source: Source::Row(index),
+                    ..
+                },
+            ) => Self::crumb(path, index, cx),
             (AreaId::Signature, Input::Act(K::CommonCancel, _)) => {
                 cx.cancel(SIGNING);
                 self.sign.remove(&(), cx);
@@ -673,8 +699,10 @@ impl Component for Hints {
 
     /// Карточка и подсказка параметров указатель держат: под ними нажимаются только ссылки.
     fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
-        if *area == AreaId::Signature {
-            return Some(Under::default());
+        match area {
+            AreaId::Signature => return Some(Under::default()),
+            AreaId::Crumbs(path) => return Some(Self::crumb_under(path, at, seen)),
+            _ => {}
         }
         let x = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
         let y = |rect: &pepe_ui::draw::Rect| rect.top..rect.top + rect.height as i32;
@@ -701,6 +729,9 @@ impl Component for Hints {
         seen: &Seen,
         out: &mut Display,
     ) {
+        if let AreaId::Crumbs(path) = area {
+            return Self::crumbs_paint(path, rect, (look, seen), out);
+        }
         let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
         let path = match area {
             AreaId::Tip => card_path(hover, fault),
