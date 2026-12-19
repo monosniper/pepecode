@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use winit::event::{MouseScrollDelta, TouchPhase};
+
 use crate::{
     exec::{Reply, work::Answer},
     need::msg as need,
@@ -28,4 +30,6 @@ pub enum TalkMsg {
     List,
     /// Сохранённые чаты прочитаны: стенограмма и первая реплика, свежие сверху.
     Chats(Answer<Vec<(PathBuf, String)>>),
+    /// Колесо над шапкой или подвалом панели файлов: листает список чатов, как над ним.
+    Wheel((MouseScrollDelta, TouchPhase)),
 }

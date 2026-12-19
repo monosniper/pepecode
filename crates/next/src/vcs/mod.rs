@@ -847,6 +847,7 @@ impl Component for Vcs {
 
     fn handle(&mut self, msg: VcsMsg, cx: &mut Cx<Self>) {
         match msg {
+            VcsMsg::Wheel(wheel) => self.change_wheel(wheel, cx),
             VcsMsg::Review { base, label } => {
                 self.review = Some(Review { base, label });
                 self.publish_heading(cx);

@@ -64,3 +64,11 @@
 @ exec/input/pointer.rs
 -        let pressed = |past: Past| past.press || button == Button::Right && past.right;
 +        let pressed = |past: Past| past.press || button == Button::Middle && past.right;
+# fa.15 колесо над шапкой и подвалом панели показанный список не листает
+@ files/mod.rs
+-            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {
++            Input::Wheel { delta, phase, .. } if *area == AreaId::Rail => {
+# fa.16 колесо над шапкой панели список чатов не листает
+@ files/mod.rs
+-            Some(Part::Talk) => cx.to(TalkMsg::Wheel(wheel)),
++            Some(Part::Talk) => drop(wheel),

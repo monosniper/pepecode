@@ -164,7 +164,11 @@ impl Vcs {
         }
     }
 
-    fn change_wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
+    pub(super) fn change_wheel(
+        &mut self,
+        wheel: (MouseScrollDelta, TouchPhase),
+        cx: &mut Cx<Self>,
+    ) {
         let (rows, now) = (self.rows(&cx.seen()), cx.now);
         let line = cx.look().line() as f64;
         if let Some(changes) = self.changes.get_mut(&(), cx) {

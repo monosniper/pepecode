@@ -1,5 +1,7 @@
 use std::path::PathBuf;
 
+use winit::event::{MouseScrollDelta, TouchPhase};
+
 use crate::{
     exec::{Reply, view::Origin, work::Answer},
     need::msg::Answer as Needed,
@@ -60,6 +62,8 @@ pub enum VcsMsg {
     Pasted(u64, Pasted),
     /// Прочитанное из буфера обмена - строке ссылки с этим номером.
     Linked(u64, Pasted),
+    /// Колесо над шапкой или подвалом панели файлов: листает список изменённых, как над ним.
+    Wheel((MouseScrollDelta, TouchPhase)),
 }
 
 /// Текущая ветка проекта (пустая - её нет), его локальные ветки по свежести и есть ли `.git`.
