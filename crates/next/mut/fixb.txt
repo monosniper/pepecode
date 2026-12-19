@@ -26,3 +26,18 @@
 @ hints/crumbs.rs
 -            None => Under::default(),
 +            None => Under { source: Source::Row(0), ..Under::default() },
+
+# b2.01 строка статуса картинки без масштаба
+@ status/bar.rs
+-                format!("{width}x{height}{video}{percent}")
++                format!("{width}x{height}{video}")
+
+# b2.02 масштаб в строке статуса - всегда вписанный
+@ viewers/mod.rs
+-                let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
++                let spot = room.map(|room| Spot::new(&shot.picture, None, room, (0.0, 0.0)));
+
+# b2.03 сведения о видео не в строке статуса
+@ status/bar.rs
+-                format!("{width}x{height}{video}{percent}")
++                format!("{width}x{height}{percent}")
