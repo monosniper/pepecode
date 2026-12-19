@@ -8,11 +8,11 @@ use crate::paint::{
 };
 
 /// Высота полосы крошек.
-pub(crate) const CRUMBS: f32 = 26.0;
+pub const CRUMBS: f32 = 26.0;
 /// Поле слева, поля надписи на кнопке части, высота кнопки.
-const LEFT: f32 = 8.0;
-const PAD: f32 = 4.0;
-const BUTTON: f32 = 20.0;
+pub(crate) const LEFT: f32 = 8.0;
+pub(crate) const PAD: f32 = 4.0;
+pub(crate) const BUTTON: f32 = 20.0;
 
 impl Painter {
     /// Рисует крошки `parts` (от внешней части к внутренней) во всю область `canvas`: черта

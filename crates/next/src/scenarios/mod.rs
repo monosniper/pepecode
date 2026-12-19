@@ -6,6 +6,7 @@ mod colors;
 mod completion;
 mod config;
 mod cost;
+mod crumbs;
 mod diag;
 mod disk;
 mod disk_review;

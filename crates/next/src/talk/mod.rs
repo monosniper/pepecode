@@ -473,7 +473,8 @@ impl Talk {
         cx.query(read.sign(Sign::Searching), TalkMsg::Chats);
     }
 
-    /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов.
+    /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов; при строке
+    /// со своим списком - ничего.
     fn listed(&mut self, answer: Answer<Vec<(PathBuf, String)>>, cx: &mut Cx<Self>) {
         let chats = match answer {
             Answer::Cached(chats) | Answer::Fresh(chats) => chats,
@@ -481,6 +482,9 @@ impl Talk {
         };
         if chats.is_empty() {
             return cx.to(StatusMsg::Show(t(Words::NoSavedChats).into()));
+        }
+        if crate::files::view::covered(&cx.seen()) {
+            return;
         }
         let rows = chats
             .into_iter()

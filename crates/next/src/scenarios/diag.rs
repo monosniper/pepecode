@@ -284,6 +284,58 @@ fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
     });
 }
 
+/// Окошко замечания без подсказки о слове стоит под началом слова под указателем, как main; не
+/// на слове - у указателя.
+#[test]
+fn tip_stands_under_the_start_of_the_pointed_word() {
+    both(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
+        // Подсказки о слове нет: окошко - одно замечание.
+        h.answers_with("textDocument/hover", |_| Value::Null);
+        h.open("a.rs", false);
+        say(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
+        let card = |h: &Harness| {
+            let tip = AreaRef {
+                part: Part::Hints,
+                area: AreaId::Tip,
+            };
+            crate::exec::place_of(&h.exec, &tip).filter(|it| !it.is_empty())
+        };
+        let area = h.text_area("a.rs");
+        let (start, pointer) = (h.at(&area, 1, 4), h.at(&area, 1, 7));
+        h.point("a.rs", 1, 7);
+        h.settle();
+        assert!(fault(h).is_some());
+        let under_word = card(h).expect("окошко");
+        assert!(
+            under_word.x <= start.x && start.x - under_word.x < 8.0,
+            "{under_word:?} {start:?}"
+        );
+        assert!(under_word.y > pointer.y);
+        // Другое слово того же замечания: окошко - под его началом.
+        let gamma = h.at(&area, 1, 9);
+        h.point("a.rs", 1, 11);
+        h.settle();
+        let under_gamma = card(h).expect("окошко");
+        assert!(
+            under_gamma.x <= gamma.x && gamma.x - under_gamma.x < 8.0,
+            "{under_gamma:?} {gamma:?}"
+        );
+        // Тот же текст окошко не двигает, как main: сперва указатель уходит с замечания.
+        h.point("a.rs", 2, 0);
+        h.settle();
+        assert!(fault(h).is_none());
+        let space = h.at(&area, 1, 1);
+        h.point("a.rs", 1, 1);
+        h.settle();
+        assert!(fault(h).is_some());
+        let at_pointer = card(h).expect("окошко");
+        assert!(
+            (at_pointer.x - space.x).abs() < 0.01,
+            "у указателя: {at_pointer:?} {space:?}"
+        );
+    });
+}
+
 #[test]
 fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() {
     let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();

@@ -64,3 +64,13 @@ impl Key for Inlaid {
     type Id = PathBuf;
     type Value = InlaidView;
 }
+
+/// Части строения у курсора показанного текста от внешней; экземпляр есть, пока у текста полоса
+/// крошек.
+pub struct Crumbs;
+
+impl Key for Crumbs {
+    type Pub = One<super::Hints>;
+    type Id = PathBuf;
+    type Value = Vec<String>;
+}

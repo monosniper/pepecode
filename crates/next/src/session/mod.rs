@@ -128,6 +128,8 @@ pub struct Session {
     /// Восстановленное в этом окне спасённое: файл и его спасённый текст. Запись файла забывает
     /// спасённое, равное записанному, а в окне, которое его восстановило, - и восстановленное.
     restored: HashMap<PathBuf, String>,
+    /// Окно просмотра ветки: сеанс проекта не читается и не пишется, как main.
+    review: bool,
 }
 
 /// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
@@ -164,6 +166,7 @@ impl Default for Session {
             aged: 0,
             found: Vec::new(),
             restored: HashMap::new(),
+            review: false,
         }
     }
 }
@@ -406,6 +409,9 @@ impl Session {
 
     /// Файл сеанса проекта `root` - читать.
     fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
+        if self.review {
+            return;
+        }
         let file = (session_file(&root), root.clone());
         let read = Query::new(Lane::Tools, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
@@ -670,12 +676,12 @@ impl Session {
         (rows, roots)
     }
 
-    /// Меню проекта под заголовком у точки нажатия, без неё - у кнопки проекта: недавние
+    /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна, как main: недавние
     /// открываются в этом окне, выбранная папка - в новом.
     fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();
         let mut under = under_project(&cx.seen()).unwrap_or_default();
-        under.x = at.map_or(under.x, |at| at.x);
+        under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
         let listing = Listing {
             origin: Some(origin),
@@ -918,6 +924,10 @@ impl Component for Session {
             SessionMsg::Restore(reply) => self.restore(reply, cx),
             SessionMsg::Kept => {}
             SessionMsg::Ordered => self.ordering = false,
+            SessionMsg::Review => {
+                self.review = true;
+                cx.cancel(READ);
+            }
         }
     }
 
@@ -1092,6 +1102,7 @@ impl Component for Session {
             places: std::mem::take(&mut self.places),
             aged: self.aged,
             restored: std::mem::take(&mut self.restored),
+            review: self.review,
             ..Session::default()
         };
         if let Some(root) = self.project().filter(|_| !self.read).cloned() {

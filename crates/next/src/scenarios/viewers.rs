@@ -303,6 +303,48 @@ fn keys_zoom_the_picture_and_unpack_the_archive() {
     });
 }
 
+/// Строка статуса у картинки - её размер и действующий масштаб, у кадра видео - и сведения о
+/// нём, как main.
+#[test]
+fn status_tells_the_size_and_the_zoom_of_a_picture() {
+    both(FILES, |h| {
+        binary(h);
+        let status = |h: &Harness| {
+            let rows = h.rows(&crate::status::view::STATUS);
+            let size = rows.into_iter().map(|(_, text)| text);
+
+            size.filter(|text| text.contains('x') && text.ends_with('%'))
+                .collect::<Vec<_>>()
+        };
+        h.open("a.png", false);
+        h.settle();
+        assert_eq!(
+            status(h),
+            ["4x2 · 100%"],
+            "вписанная мелкая - не крупнее себя"
+        );
+        h.key("Equal");
+        h.settle();
+        assert_eq!(status(h), ["4x2 · 125%"]);
+        h.key("Equal");
+        h.settle();
+        assert_eq!(status(h), ["4x2 · 156%"]);
+        h.exec.key(&press::pressed("0"));
+        h.settle();
+        assert_eq!(status(h), ["4x2 · 100%"]);
+        h.open("clip.mp4", false);
+        h.settle();
+        let video = status(h);
+        assert!(
+            video.len() == 1 && video[0].starts_with("2x1 · 0:01 · h264 · "),
+            "{video:?}"
+        );
+        h.open("a.txt", false);
+        h.settle();
+        assert!(status(h).is_empty(), "у текста - нет");
+    });
+}
+
 /// Переименованная картинка держит масштаб.
 #[test]
 fn rename_keeps_the_zoom() {

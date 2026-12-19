@@ -17,6 +17,7 @@ use pepe_next::{
     config::msg::ConfigMsg,
     layout::msg::LayoutMsg,
     servers::msg::ServersMsg,
+    session::msg::SessionMsg,
     status::msg::StatusMsg,
     texts::msg::{How, TextsMsg},
     vcs::msg::VcsMsg,
@@ -79,6 +80,7 @@ fn main() -> ExitCode {
         }
         if let Some(base) = launch.base {
             exec.send(ServersMsg::Review);
+            exec.send(SessionMsg::Review);
             let label = launch.label;
             exec.send(VcsMsg::Review { base, label });
         }

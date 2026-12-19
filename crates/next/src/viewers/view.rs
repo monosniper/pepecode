@@ -40,6 +40,8 @@ pub enum ViewedView {
         frames: usize,
         /// Заданный масштаб; `None` - вписана целиком.
         zoom: Option<Zoom>,
+        /// Действующий масштаб; `None` - вида нет на экране.
+        scale: Option<f32>,
         /// Сведения о видео, если это его кадр.
         video: Option<String>,
     },
