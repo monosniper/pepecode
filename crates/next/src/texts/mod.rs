@@ -67,6 +67,11 @@ use view::{Caret, Journal, Kept, Pointed, Text, Viewport, decor, peeked};
 
 use crate::widget::zoom::Zoom;
 
+/// Текст `path` не сохранён: правлен после записанного или пишется не он.
+fn unsaved(path: &PathBuf, open: &Open, cx: &Cx<Texts>) -> bool {
+    open.unsaved(cx.see::<Writing>(path).copied())
+}
+
 /// Место чтения открываемого файла.
 fn opening_slot(path: &Path) -> Slot {
     Slot::of("open", path)
@@ -718,7 +723,7 @@ impl Texts {
     /// путём, не замещается: оба остаются, и о перемене на диске каждого спросит `Disk`.
     fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved(path, old, new)?));
-        let kept = |to: &PathBuf| self.open.get(to).is_some_and(|it| it.editor().is_dirty());
+        let kept = |to: &PathBuf| self.open.get(to).is_some_and(|it| unsaved(to, it, cx));
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
         for (from, to) in moves.collect::<Vec<_>>() {
@@ -731,11 +736,7 @@ impl Texts {
     }
 
     fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
-        let dirty = |path: &PathBuf| {
-            let open = self.open.get(path);
-
-            open.is_some_and(|open| open.editor().is_dirty())
-        };
+        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
         let (dirty, clean): (Vec<_>, Vec<_>) = paths.into_iter().partition(dirty);
         self.drop_all(&clean, cx);
         if !dirty.is_empty() {

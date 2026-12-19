@@ -29,3 +29,11 @@
 -                return;
 +                log!("выбрана");
              }
+# fa.07 текст, не тот, что пишется, в опубликованном - сохранён
+@ texts/open.rs
+-            dirty: self.unsaved(seen.see::<Writing>(path).copied()),
++            dirty: self.unsaved(None),
+# fa.08 закрытие вкладки во время записи смотрит только на правки после записанного
+@ texts/mod.rs
+-        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
++        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| it.unsaved(None));

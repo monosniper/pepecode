@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     config::view::{Languages, Wraps},
-    disk::msg::DiskMsg,
+    disk::{msg::DiskMsg, view::Writing},
     exec::{
         Cx, Reader, Seen, View,
         input::{Context, K},
@@ -161,6 +161,13 @@ impl Open {
 
     pub(super) fn editor(&self) -> &Editor {
         &self.editor
+    }
+
+    /// Не сохранён: правлен после записанного или не то, что сейчас пишется (ревизия `writing`).
+    pub(super) fn unsaved(&self, writing: Option<u64>) -> bool {
+        let revision = self.editor.buffer().revision();
+
+        self.editor.is_dirty() || writing.is_some_and(|it| it != revision)
     }
 
     /// Ряды: верх и наибольший верх.
@@ -500,7 +507,7 @@ impl View<Text> for Open {
             loaded: self.loaded,
             state: self.editor.state(),
             temporary: self.temporary,
-            dirty: self.editor.is_dirty(),
+            dirty: self.unsaved(seen.see::<Writing>(path).copied()),
             disk: self.disk,
             language: seen
                 .see::<Languages>(&())
