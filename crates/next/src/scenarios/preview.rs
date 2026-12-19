@@ -85,7 +85,7 @@ fn markdown_stands_right_of_the_text_and_toggles() {
         h.open("a.md", false);
         let text = place_of_text(h, "a.md");
         assert!(h.visible(&area(h, "a.md")));
-        let preview = place(h, &area(h, "a.md"));
+        let preview = drawn(h);
         assert_eq!(preview.x, text.x + text.width, "справа вплотную");
         assert!(words(h, "a.md").contains(&"Заголовок".to_owned()));
         h.key("Ctrl+Shift+V");
@@ -234,10 +234,18 @@ fn ctrl_c_copies_what_has_the_keys() {
         h.key("Alt+1");
         h.key("Ctrl+C");
         assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
+        assert!(
+            selected(h, "a.md").is_some(),
+            "выделение держится, как в main"
+        );
         h.key("Esc");
         assert_eq!(h.focus(), area(h, "a.md"), "клавиши снова у предпросмотра");
         h.key("Ctrl+C");
-        assert_eq!(line(h), "# Заголовок", "выделения нет - копировать нечего");
+        assert_eq!(
+            h.copied().as_deref(),
+            Some("словом"),
+            "копия того же выделения"
+        );
     });
 }
 
@@ -494,7 +502,48 @@ fn grip_pulls_the_share_and_double_press_resets_it() {
         h.pass(std::time::Duration::from_secs(1));
         h.tap(grip, Button::Left, 2);
         assert_eq!(share(h), 0.5);
+        // Граница, как у main: и половина зазора над текстом, и над полосой вкладок.
+        let drawn = drawn(h);
+        for at in [
+            Point {
+                x: drawn.x - 2.0,
+                ..grip
+            },
+            Point {
+                x: drawn.x + 1.0,
+                y: drawn.y - 10.0,
+            },
+        ] {
+            h.pass(std::time::Duration::from_secs(1));
+            h.exec.pointer(at);
+            assert_eq!(
+                h.exec.cursor(),
+                crate::exec::input::Cursor::EwResize,
+                "{at:?}"
+            );
+            h.exec.press(at, Button::Left);
+            h.exec.pointer(far);
+            h.exec.release(far, Button::Left);
+            h.settle();
+            assert_eq!(share(h), 0.85, "{at:?}");
+            h.pass(std::time::Duration::from_secs(1));
+            h.tap(grip, Button::Left, 2);
+        }
+        // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.
+        let above = Point {
+            x: drawn.x + drawn.width / 2.0,
+            y: drawn.y - 10.0,
+        };
+        h.exec.pointer(above);
+        assert_eq!(h.exec.seen().hot(&area(h, "a.md")), None);
     });
+}
+
+/// Нарисованное место предпросмотра: без границы над текстом и над вкладками.
+fn drawn(h: &Harness) -> Rect {
+    let islands = h.see::<crate::panes::view::Islands>(&()).unwrap();
+
+    islands.1.map_or(Rect::default(), |(area, _)| area.into())
 }
 
 /// Набор после щелчка в предпросмотр правит текст под ним, как в main.

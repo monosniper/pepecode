@@ -28,10 +28,10 @@ use crate::{
     exec::{
         Component, Cx, Family, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
         input::{Button, Grab, Input, K, Source, Under},
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Point, Rect, Stack},
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Point, Rect},
         work::{Answer, Lane, Query, Slot},
     },
-    panes::view::Shown,
+    panes::view::{Shown, text_area},
     search::view::{Kind, Prompt},
     status::msg::StatusMsg,
     texts::{msg::TextsMsg, view::Text},
@@ -377,15 +377,16 @@ impl Preview {
         }
     }
 
-    /// Клавиши ушли из предпросмотра: выделение снято.
+    /// Текст выбрал себя, а не предпросмотр (нажатие в текст, как `leave` main): выделение снято.
+    /// Клавиши, ушедшие к дереву и вернувшиеся, его не снимают.
     fn left(&mut self, cx: &mut Cx<Self>) {
-        let focus = cx.seen().see::<Stack>(&()).map(|stack| stack.focus.clone());
         let board = self.board.get(&()).expect("одна доска");
-        let gone = board
-            .chosen
-            .as_ref()
-            .is_some_and(|it| focus != Some(preview_area(it.path.clone())));
-        if gone {
+        let Some(path) = board.chosen.as_ref().map(|it| it.path.clone()) else {
+            return;
+        };
+        let seen = cx.seen();
+        let text = seen.see::<Area>(&text_area(path.clone()));
+        if text.and_then(|it| it.active.as_ref()) != Some(&preview_area(path)) {
             self.board.get_mut(&(), cx).expect("одна доска").chosen = None;
         }
     }
@@ -492,7 +493,7 @@ type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 impl Component for Preview {
     const PART: Part = Part::Preview;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Stack];
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Area];
     type Msg = PreviewMsg;
     type Event = crate::exec::Never;
 
@@ -519,7 +520,7 @@ impl Component for Preview {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Text(path) => self.follow(path, cx),
-            KeyRef::Stack(()) => return self.left(cx),
+            KeyRef::Area(_) => return self.left(cx),
             _ => {}
         }
         self.ask(cx);
@@ -561,7 +562,7 @@ impl Component for Preview {
     fn paint(
         &self,
         area: &AreaId,
-        rect: Rect,
+        _: Rect,
         now: Instant,
         look: &Look,
         seen: &Seen,
@@ -576,7 +577,7 @@ impl Component for Preview {
         let chosen = (board.chosen.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
-        paint::paint(path, (shot, chosen), (rect, now), (look, seen), out);
+        paint::paint(path, (shot, chosen), now, (look, seen), out);
     }
 
     /// Разбор, протяжки и выделение забыты, готовое и масштаб остались: разбор показанного -

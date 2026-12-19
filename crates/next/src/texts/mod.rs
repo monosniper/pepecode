@@ -29,6 +29,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{Display, Look},
+    paint::SPACE,
     text::{Phrase, Text as Label},
 };
 
@@ -130,15 +131,24 @@ impl View<Place> for Cover {
 struct Side;
 
 impl View<Place> for Side {
+    /// Место предпросмотра с его границей, как `Zone::AsideGrip` main: от заголовка окна до
+    /// строки статуса, у Markdown - ещё половина зазора над текстом.
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
         let aside = seen.see::<Aside>(&()).cloned().flatten();
         let place = (seen.see::<Islands>(&()))
             .and_then(|islands| islands.1)
             .filter(|_| aside.is_some_and(|aside| aside.path == *path));
+        let (Some((area, gap)), Some((_, editor))) = (place, seen.place(&EDITOR)) else {
+            return PlaceView::default();
+        };
+        let (rect, editor) = (Rect::from(area), editor.rect);
+        let half = match gap {
+            0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
+            _ => 0.0,
+        };
+        let width = rect.width + half;
 
-        place
-            .map_or(Rect::default(), |(area, _)| area.into())
-            .into()
+        Rect::new(rect.x - half, editor.y, width, editor.height).into()
     }
 }
 

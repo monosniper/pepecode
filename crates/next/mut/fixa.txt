@@ -37,3 +37,19 @@
 @ texts/mod.rs
 -        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
 +        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| it.unsaved(None));
+# fa.09 выделение предпросмотра снимается с любой сменой областей
+@ preview/mod.rs
+-        if text.and_then(|it| it.active.as_ref()) != Some(&preview_area(path)) {
++        if text.is_some() || path.exists() {
+# fa.10 граница предпросмотра - только правая половина зазора
+@ texts/mod.rs
+-            0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
++            0 => f64::from(SPACE * seen.look().scale.ui) * 0.0,
+# fa.11 граница предпросмотра - только ниже полосы вкладок
+@ texts/mod.rs
+-        Rect::new(rect.x - half, editor.y, width, editor.height).into()
++        Rect::new(rect.x - half, rect.y, width, rect.height.min(editor.height)).into()
+# fa.12 место границы над вкладками берёт и то, что не граница
+@ preview/paint.rs
+-    if !rect.has(at) {
++    if !rect.has(at) && false {

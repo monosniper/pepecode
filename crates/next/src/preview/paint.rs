@@ -18,7 +18,7 @@ use super::{Shot, view::preview_area};
 use crate::{
     exec::{
         Seen,
-        input::{Cursor, Source, Under},
+        input::{Cursor, Past, Source, Under},
         view::{Point, Rect},
     },
     panes::view::{Islands, text_area},
@@ -26,12 +26,13 @@ use crate::{
     widget::measured,
 };
 
-/// Место предпросмотра `path` и зазор перед ним; нет места - не на экране.
+/// Место предпросмотра `path` без границы над текстом и зазор перед ним; нет места - не на
+/// экране.
 fn place(path: &Path, seen: &Seen) -> Option<(Rect, usize)> {
-    let rect = seen.place(&preview_area(path.to_owned()))?.1.rect;
-    let gap = seen.see::<Islands>(&())?.1.map_or(0, |(_, gap)| gap);
+    seen.place(&preview_area(path.to_owned()))?;
+    let (area, gap) = seen.see::<Islands>(&())?.1?;
 
-    Some((rect, gap))
+    Some((area.into(), gap))
 }
 
 /// Место картинки SVG `path`.
@@ -131,13 +132,24 @@ pub(super) fn under(
         cursor,
         ..Under::default()
     };
-    // Граница: зазор перед островом таблицы или край у текста.
+    // Граница во всю высоту: зазор перед островом таблицы или по половине зазора у текста.
     let grip = match gap {
         0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
         gap => gap as f64,
     };
     if at.x - rect.x < grip {
         return at_spot(AsideSpot::Grip, Cursor::EwResize);
+    }
+    if !rect.has(at) {
+        let past = Past {
+            press: true,
+            hover: true,
+            wheel: true,
+        };
+        return Under {
+            past,
+            ..Under::default()
+        };
     }
     match &shot.ready {
         Some(Ready::Markdown(_)) => {
@@ -181,11 +193,13 @@ pub(super) fn under(
 pub(super) fn paint(
     path: &PathBuf,
     (shot, chosen): (&Shot, Option<(MarkdownSpot, MarkdownSpot)>),
-    (rect, now): (Rect, Instant),
+    now: Instant,
     (look, seen): (&Look, &Seen),
     out: &mut Display,
 ) {
-    let gap = place(path, seen).map_or(0, |(_, gap)| gap);
+    let Some((rect, gap)) = place(path, seen) else {
+        return;
+    };
     let whole = rect.area();
     let area = draw::Area {
         left: whole.left + gap,
