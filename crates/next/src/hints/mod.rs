@@ -220,7 +220,7 @@ impl View<Place> for Board {
             (None, Some(fault)) => {
                 let word = self.0.as_ref().filter(|(path, _)| *path == fault.path);
                 match word.and_then(|(path, at)| beneath(path, *at, seen)) {
-                    Some(Beneath::Seen(at, _)) => at,
+                    Some(Beneath::Seen(start, _)) => start,
                     _ => fault.at,
                 }
             }
