@@ -119,16 +119,24 @@ const SEARCHES: [(&str, &str); 5] = [
     ("swap", "замена по проекту"),
 ];
 
-/// Работы `Session`: их места - имена потоков main.
-const SESSION: &[&str] = &[
-    "поиск спасённого",
-    "чтение сеанса",
-    "список недавних",
-    "недавние проекты",
-    "запись сеанса",
-    "восстановление",
-    "фоновая работа",
+/// Работы `Session`: место и имя потока main.
+pub const SESSION: &[(&str, &str)] = &[
+    ("rescue", "поиск спасённого"),
+    ("read", "чтение сеанса"),
+    ("recent", "список недавних"),
+    ("recent-kept", "недавние проекты"),
+    ("kept", "запись сеанса"),
+    ("forget", "восстановление"),
+    ("choose", "фоновая работа"),
 ];
+
+/// Имя потока main у работы `Session` с местом `name`.
+pub fn session_work(name: &str) -> Option<&'static str> {
+    SESSION
+        .iter()
+        .find(|(own, _)| *own == name)
+        .map(|(_, main)| *main)
+}
 
 /// Имя работы в итогах; уведомления серверам языков не показываются.
 fn job(taken: &Taken) -> Option<&'static str> {
@@ -139,15 +147,11 @@ fn job(taken: &Taken) -> Option<&'static str> {
         // Окно просмотра в main - не работа, а просьба окну.
         (Lane::Tools, Some("launch")) => None,
         (Lane::Tools, Some("checks")) => Some("проверки"),
-        (Lane::Tools, Some(name)) if SESSION.contains(&name) => {
-            SESSION.iter().find(|it| **it == name).copied()
-        }
+        (Lane::Tools, Some(name)) if session_work(name).is_some() => session_work(name),
         (Lane::Tools, Some("connections")) => Some("подключения"),
         (Lane::Tools, Some(_)) => Some("проверка окружения"),
         (Lane::Tools, None) => Some("установка"),
-        (Lane::Writes, Some(name)) if SESSION.contains(&name) => {
-            SESSION.iter().find(|it| **it == name).copied()
-        }
+        (Lane::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
         (Lane::Writes, Some("settings")) => Some("запись настроек"),
         (Lane::Writes, _) => Some("запись файлов"),
         (Lane::Highlight, Some("preview")) => Some("предпросмотр"),

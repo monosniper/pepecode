@@ -71,19 +71,19 @@ const KEEP: Duration = Duration::from_secs(2);
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
 
-const LEAVE: Slot = Slot::new("смена проекта");
-/// Места работ - имена потоков main.
-const CHOOSE: Slot = Slot::new("фоновая работа");
-const READ: Slot = Slot::new("чтение сеанса");
-const RECENT_LIST: Slot = Slot::new("список недавних");
-const RECENT_KEPT: Slot = Slot::new("недавние проекты");
-const KEPT: Slot = Slot::new("запись сеанса");
-const FORGET: Slot = Slot::new("восстановление");
-const LAUNCH: Slot = Slot::new("второе окно");
-const ASKED: Slot = Slot::new("вопрос о спасённом");
-const PROJECTS: Slot = Slot::new("меню проекта");
-const RECALLED: Slot = Slot::new("меню недавнего");
-const RESCUE: Slot = Slot::new("поиск спасённого");
+const LEAVE: Slot = Slot::new("leave");
+/// Места работ; в сверке с main - имена его потоков (`scenarios::replay::SESSION`).
+const CHOOSE: Slot = Slot::new("choose");
+const READ: Slot = Slot::new("read");
+const RECENT_LIST: Slot = Slot::new("recent");
+const RECENT_KEPT: Slot = Slot::new("recent-kept");
+const KEPT: Slot = Slot::new("kept");
+const FORGET: Slot = Slot::new("forget");
+const LAUNCH: Slot = Slot::new("launch-window");
+const ASKED: Slot = Slot::new("asked");
+const PROJECTS: Slot = Slot::new("projects");
+const RECALLED: Slot = Slot::new("recalled");
+const RESCUE: Slot = Slot::new("rescue");
 const KEEP_DEADLINE: &str = "запись сеанса";
 
 /// Кнопки окошка о спасённом.
