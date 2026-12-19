@@ -25,7 +25,7 @@ use pepe_lib::{
     infra::util::moved,
     keymap::{Gesture, edit},
     session::places::Placement,
-    viewers::kind::ViewKind,
+    viewers::{kind::ViewKind, preview},
 };
 use pepe_ui::{
     draw::{Display, Look},
@@ -51,8 +51,9 @@ use crate::{
     layout::msg::LayoutMsg,
     panes::{
         msg::{Order, PanesMsg},
-        view::{Shown, text_area},
+        view::{Islands, Shown, text_area},
     },
+    preview::view::{Aside, preview_area},
     session::view::Closed,
     status::msg::StatusMsg,
     talk::view::is_script,
@@ -79,6 +80,8 @@ pub struct Texts {
     open: Tracked<Open>,
     /// Тексты, вместо которых во вкладке вид: им место текста.
     covers: Tracked<Cover>,
+    /// Тексты с предпросмотром справа: им его место.
+    sides: Tracked<Side>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
     /// Есть, пока читается хоть один.
@@ -118,14 +121,67 @@ impl View<Place> for Cover {
     }
 }
 
+/// Предпросмотр справа от текста: место его даёт текст, пока предпросмотр стоит у него.
+struct Side;
+
+impl View<Place> for Side {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+        let aside = seen.see::<Aside>(&()).cloned().flatten();
+        let place = (seen.see::<Islands>(&()))
+            .and_then(|islands| islands.1)
+            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
+
+        place
+            .map_or(Rect::default(), |(area, _)| area.into())
+            .into()
+    }
+}
+
 impl Texts {
-    /// Вид вместо текста `path` - у не текста.
+    /// Вид вместо текста `path` - у не текста, место предпросмотра - у текста с ним.
     fn cover(&mut self, path: &Path, cx: &mut Cx<Self>) {
         if !ViewKind::of(path).edits_text() {
             self.covers.insert(path.to_owned(), Cover, cx);
+        } else if preview::has(path) {
+            self.sides.insert(path.to_owned(), Side, cx);
         }
     }
+
+    /// Текст `path` закрыт или переехал: места вида и предпросмотра у него нет.
+    fn uncover(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        self.covers.remove(path, cx);
+        self.sides.remove(path, cx);
+    }
+
+    /// Клавиши - тексту, а не его предпросмотру; `path` - только у этого текста, иначе у всех.
+    fn unside(&mut self, path: Option<&PathBuf>, cx: &mut Cx<Self>) {
+        let aside = |(it, open): (&PathBuf, &Open)| {
+            (open.aside && path.is_none_or(|path| path == it)).then(|| it.clone())
+        };
+        let paths: Vec<PathBuf> = self.open.iter().filter_map(aside).collect();
+        for path in paths {
+            if let Some(open) = self.open.get_mut(&path, cx) {
+                open.aside = false;
+            }
+        }
+    }
+
+    /// Колесо над текстом `path` или его предпросмотром: прокрутка, с Ctrl - размер кода.
+    fn wheel(&mut self, path: &PathBuf, (delta, phase): Wheel, cx: &mut Cx<Self>) {
+        if cx.seen().held(Gesture::CodeSize.mods()) {
+            let line = cx.look().line() as f64;
+            return Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
+        }
+        let place = Self::place(path, cx);
+        let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+            return;
+        };
+        open.wheel((delta, phase), place, &cx.seen(), cx.now);
+        self.stop(Some(path), cx);
+    }
 }
+
+type Wheel = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Куда поставить курсор прочитанного файла и как его показать.
 struct Opening {
@@ -147,6 +203,10 @@ feeds! { Texts {
     covers: Cover[path: PathBuf] => {
         Place(PlaceId { area: AreaRef { part: Part::Viewers, area: AreaId::View(path) }, .. })
             = PlaceId { area: view_area(path.clone()), by: text_area(path) },
+    }
+    sides: Side[path: PathBuf] => {
+        Place(PlaceId { area: AreaRef { part: Part::Preview, area: AreaId::Preview(path) }, .. })
+            = PlaceId { area: preview_area(path.clone()), by: text_area(path) },
     }
     waits: Waits[id: ()] => {
         Area(OPENING),
@@ -662,7 +722,7 @@ impl Texts {
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
         for (from, to) in moves.collect::<Vec<_>>() {
-            self.covers.remove(&from, cx);
+            self.uncover(&from, cx);
             self.cover(&to, cx);
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
@@ -688,7 +748,7 @@ impl Texts {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
-            self.covers.remove(path, cx);
+            self.uncover(path, cx);
             let Some(open) = self.open.remove(path, cx) else {
                 continue;
             };
@@ -816,6 +876,8 @@ impl Component for Texts {
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
             TextsMsg::Resume(resume) => self.resume(resume, cx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx),
+            TextsMsg::Scroll { path, wheel } => self.wheel(&path, wheel, cx),
+            TextsMsg::Keys(path) => self.unside(Some(&path), cx),
         }
     }
 
@@ -917,12 +979,20 @@ impl Component for Texts {
                     self.typed(path, command, follow, cx);
                 }
             }
+            Input::Activate(child) if child == preview_area(path.clone()) => {
+                if let Some(open) = self.open.get_mut(path, cx) {
+                    open.aside = true;
+                }
+            }
             Input::Pointer {
                 at,
                 button: Button::Left,
                 source,
                 clicks,
-            } => self.press(path, at, (source, clicks), cx),
+            } => {
+                self.unside(None, cx);
+                self.press(path, at, (source, clicks), cx);
+            }
             Input::Pointer {
                 at,
                 button: Button::Right,
@@ -974,18 +1044,7 @@ impl Component for Texts {
                 self.pointed.remove(&(), cx);
                 cx.emit(TextsEvent::Over(None));
             }
-            Input::Wheel { delta, phase, .. } if cx.seen().held(Gesture::CodeSize.mods()) => {
-                let line = cx.look().line() as f64;
-                Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
-            }
-            Input::Wheel { delta, phase, .. } => {
-                let place = Self::place(path, cx);
-                let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
-                    return;
-                };
-                open.wheel((delta, phase), place, &cx.seen(), cx.now);
-                self.stop(Some(path), cx);
-            }
+            Input::Wheel { delta, phase, .. } => self.wheel(path, (delta, phase), cx),
             Input::Pinch { delta, phase, .. } => Self::zoom(self.zoom.pinch(delta, phase), cx),
             _ => {}
         }
@@ -1057,6 +1116,7 @@ impl Component for Texts {
         *self = Texts {
             open: std::mem::take(&mut self.open),
             covers: std::mem::take(&mut self.covers),
+            sides: std::mem::take(&mut self.sides),
             wraps: std::mem::take(&mut self.wraps),
             root: self.root.take(),
             encodings: std::mem::take(&mut self.encodings),

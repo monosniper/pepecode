@@ -1,0 +1,25 @@
+# fa.01 нажатие в предпросмотр клавиш ему не отдаёт: текст не держит выбор ребёнка
+@ texts/mod.rs
+             Input::Activate(child) if child == preview_area(path.clone()) => {
+                 if let Some(open) = self.open.get_mut(path, cx) {
+-                    open.aside = true;
++                    open.aside = false;
+# fa.02 нажатие в текст клавиши у предпросмотра не забирает
+@ texts/mod.rs
+             } => {
+-                self.unside(None, cx);
+                 self.press(path, at, (source, clicks), cx);
+# fa.03 колесо над Markdown и таблицей текст не листает
+@ preview/mod.rs
+             let path = path.clone();
+-            return cx.to(TextsMsg::Scroll { path, wheel });
++            return drop((path, wheel));
+# fa.04 место предпросмотра у каждого текста с ним, а не у показанного
+@ texts/mod.rs
+-            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
++            .filter(|_| aside.is_some());
+# fa.05 нажатие мимо текста документа клавиши тексту не возвращает
+@ preview/mod.rs
+             board.chosen = None;
+-            return cx.to(TextsMsg::Keys(path.clone()));
++            return;

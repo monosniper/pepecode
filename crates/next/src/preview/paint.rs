@@ -18,7 +18,7 @@ use super::{Shot, view::preview_area};
 use crate::{
     exec::{
         Seen,
-        input::{Cursor, Past, Source, Under},
+        input::{Cursor, Source, Under},
         view::{Point, Rect},
     },
     panes::view::{Islands, text_area},
@@ -126,14 +126,9 @@ pub(super) fn under(
     let Some((rect, gap)) = place(path, seen) else {
         return Under::default();
     };
-    let wheel = Past {
-        wheel: !matches!(shot.ready, Some(Ready::Svg(_))),
-        ..Past::default()
-    };
     let at_spot = |source, cursor| Under {
         source: Source::Aside(source),
         cursor,
-        past: wheel,
         ..Under::default()
     };
     // Граница: зазор перед островом таблицы или край у текста.
@@ -177,10 +172,7 @@ pub(super) fn under(
                 None => at_spot(AsideSpot::Picture, Cursor::Grab),
             }
         }
-        _ => Under {
-            past: wheel,
-            ..Under::default()
-        },
+        _ => Under::default(),
     }
 }
 

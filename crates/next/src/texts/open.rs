@@ -27,6 +27,7 @@ use crate::{
         view::{Area, AreaKind, AreaView, Keys, Point, Rect},
     },
     panes::view::text_area,
+    preview::view::preview_area,
     viewers::view::view_area,
     widget::scroll::{Bar, Scroll, Span},
     world::DiskStamp,
@@ -102,6 +103,8 @@ pub(super) struct Open {
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
     pub(super) again: Option<Again>,
+    /// Клавиши у предпросмотра справа, а не у самого текста.
+    pub(super) aside: bool,
 }
 
 /// Видимых ячеек, целых рядов и ширина переноса (ноль - строки не переносятся).
@@ -152,6 +155,7 @@ impl Open {
             loaded: opened,
             temporary,
             again: None,
+            aside: false,
         }
     }
 
@@ -562,9 +566,12 @@ impl View<Journal> for Open {
 
 impl View<Area> for Open {
     fn view(&self, path: &PathBuf, _: &mut Reader) -> AreaView {
-        let view = !ViewKind::of(path).edits_text();
+        let active = match ViewKind::of(path).edits_text() {
+            false => Some(view_area(path.clone())),
+            true => self.aside.then(|| preview_area(path.clone())),
+        };
         AreaView {
-            active: view.then(|| view_area(path.clone())),
+            active,
             keys: Some(Keys {
                 context: Context::Editor,
                 text: true,

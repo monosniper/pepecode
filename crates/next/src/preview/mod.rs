@@ -28,16 +28,13 @@ use crate::{
     exec::{
         Component, Cx, Family, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
         input::{Button, Grab, Input, K, Source, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Place, PlaceId, PlaceView,
-            Point, Rect, Stack,
-        },
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Point, Rect, Stack},
         work::{Answer, Lane, Query, Slot},
     },
-    panes::view::{Islands, Shown},
+    panes::view::Shown,
     search::view::{Kind, Prompt},
     status::msg::StatusMsg,
-    texts::view::Text,
+    texts::{msg::TextsMsg, view::Text},
     world::Clip,
 };
 use msg::PreviewMsg;
@@ -111,8 +108,6 @@ feeds! { Preview {
     shots: Shot[path: PathBuf] => {
         Previewed(path),
         Area(AreaRef { part: Part::Preview, area: AreaId::Preview(path) }),
-        Place(PlaceId { area: AreaRef { part: Part::Preview, area: AreaId::Preview(path) }, .. })
-            = PlaceId::own(preview_area(path)),
     }
 } }
 
@@ -182,19 +177,6 @@ impl View<Area> for Shot {
             acts: ACTS,
             ..AreaView::plain(AreaKind::Pane)
         }
-    }
-}
-
-impl View<Place> for Shot {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let aside = seen.see::<Aside>(&()).cloned().flatten();
-        let place = (seen.see::<Islands>(&()))
-            .and_then(|islands| islands.1)
-            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
-
-        place
-            .map_or(Rect::default(), |(area, _)| area.into())
-            .into()
     }
 }
 
@@ -318,7 +300,7 @@ impl Preview {
         let board = self.board.get_mut(&(), cx).expect("одна доска");
         let Some((from, to, link)) = picked else {
             board.chosen = None;
-            return cx.focus(EDITOR);
+            return cx.to(TextsMsg::Keys(path.clone()));
         };
         board.chosen = Some(Selection {
             path: path.clone(),
@@ -486,8 +468,14 @@ impl Preview {
         board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
     }
 
-    /// Колесо над SVG - его масштаб вокруг точки `at`.
+    /// Колесо над SVG - его масштаб вокруг точки `at`, над прочим - прокрутка текста.
     fn wheel(&mut self, path: &PathBuf, (at, wheel): (Point, WheelOf), cx: &mut Cx<Self>) {
+        let svg = |it: &Shot| matches!(&it.ready, Some(Ready::Svg(svg)) if svg.picture.is_some());
+        let svg = self.shots.get(path).is_some_and(svg);
+        if !svg {
+            let path = path.clone();
+            return cx.to(TextsMsg::Scroll { path, wheel });
+        }
         let seen = cx.seen();
         let (Some(room), line) = (paint::room(path, &seen), seen.look().line() as f64) else {
             return;
