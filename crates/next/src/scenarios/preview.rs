@@ -122,6 +122,9 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
         assert!(!h.visible(&area(h, "a.md")));
         h.key("Ctrl+1");
         assert!(h.visible(&area(h, "a.md")));
+        h.open("a.svg", true);
+        assert!(h.visible(&area(h, "a.svg")));
+        assert!(!h.visible(&area(h, "a.md")), "место - только у показанного");
         h.key("Ctrl+Shift+F");
         assert_eq!(aside(h), None, "окошко поиска по проекту");
     });

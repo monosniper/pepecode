@@ -145,6 +145,7 @@ pub(super) fn under(
             press: true,
             hover: true,
             wheel: true,
+            ..Past::default()
         };
         return Under {
             past,

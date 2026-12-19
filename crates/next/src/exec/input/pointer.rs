@@ -340,7 +340,7 @@ impl Exec {
             self.lost();
             self.run();
         }
-        let pressed = |past: Past| past.press;
+        let pressed = |past: Past| past.press || button == Button::Right && past.right;
         let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };

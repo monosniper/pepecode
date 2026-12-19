@@ -53,3 +53,14 @@
 @ preview/paint.rs
 -    if !rect.has(at) {
 +    if !rect.has(at) && false {
+# fa.13 нажатие мимо окошка поиска по проекту срабатывает и в тексте под ним
+@ search/paint.rs
+-                    let act = Some(Act::Key(K::CommonCancel));
++                    let act = None;
+@ search/paint.rs
+-                        right: true,
++                        press: true,
+# fa.14 правая кнопка мимо окошка поиска по проекту до текста не доходит
+@ exec/input/pointer.rs
+-        let pressed = |past: Past| past.press || button == Button::Right && past.right;
++        let pressed = |past: Past| past.press || button == Button::Middle && past.right;
