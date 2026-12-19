@@ -101,3 +101,8 @@
 @ session/mod.rs
 -        under.x = at.map_or(0.0, |at| at.x);
 +        under.x = at.map_or(under.x, |at| at.x);
+
+# b7.01 клавиши у предпросмотра гасят черту показанной вкладки
+@ panes/mod.rs
+-    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
++    stack.is_none_or(|stack| *stack.ground() == EDITOR)

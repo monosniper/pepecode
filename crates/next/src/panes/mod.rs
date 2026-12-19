@@ -590,11 +590,12 @@ impl Panes {
     }
 }
 
-/// Клавиши - у редактора или у строки ввода, взявшей их у него, а не у панели рядом.
+/// Клавиши - у редактора, у предпросмотра рядом с текстом (у main выделение в нём клавиш у
+/// редактора не отнимает) или у строки ввода, взявшей их у них, а не у панели рядом.
 fn focused(seen: &Seen) -> bool {
     let stack = seen.see::<Stack>(&());
 
-    stack.is_none_or(|stack| *stack.ground() == EDITOR)
+    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
 }
 
 impl Component for Panes {

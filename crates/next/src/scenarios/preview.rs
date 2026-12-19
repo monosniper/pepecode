@@ -241,6 +241,36 @@ fn ctrl_c_copies_what_has_the_keys() {
     });
 }
 
+/// Клавиши у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса, как у main,
+/// где выделение в предпросмотре клавиш у редактора не берёт; у дерева - приглушённая.
+#[test]
+fn tab_line_stays_lit_while_the_preview_has_the_keys() {
+    both(FILES, |h| {
+        h.open("a.md", false);
+        let lit = |h: &Harness| {
+            let theme = h.exec.seen().look().theme;
+            let strip = crate::panes::view::strip(false);
+            let fills: Vec<u32> = h
+                .exec
+                .drawn(&strip)
+                .flat_map(|it| it.items().to_vec())
+                .filter_map(|it| match it {
+                    Item::Fill { color, .. } => Some(color),
+                    _ => None,
+                })
+                .collect();
+            (fills.contains(&theme.accent), fills.contains(&theme.dim))
+        };
+        assert_eq!(lit(h), (true, false), "клавиши у текста");
+        let word = at(h, "a.md", " и словом.", 0.6);
+        h.tap(word, Button::Left, 2);
+        assert_eq!(h.focus(), area(h, "a.md"));
+        assert_eq!(lit(h), (true, false), "клавиши у предпросмотра");
+        h.key("Alt+1");
+        assert_eq!(lit(h), (false, true), "клавиши у дерева");
+    });
+}
+
 /// Выделение - место в тексте документа, не точка: прокрутка текста его не сдвигает.
 #[test]
 fn selection_stays_while_the_text_scrolls() {
