@@ -39,9 +39,18 @@ pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer,
     Ok((ViewKind::read(path, wanted)?, stamp))
 }
 
-/// Каталог восстановления проекта `root` в каталоге состояния `state`.
+/// Имя каталога восстановления окна без проекта: у сеансов проектов имя начинается с `%`.
+const LOOSE: &str = "no-project";
+
+/// Каталог восстановления проекта `root` в каталоге состояния `state`; пустой корень - окно
+/// без проекта.
 fn recovery(state: &Path, root: &Path) -> PathBuf {
-    state.join("recovery").join(session_name(root))
+    let name = match root.as_os_str().is_empty() {
+        true => LOOSE.into(),
+        false => session_name(root),
+    };
+
+    state.join("recovery").join(name)
 }
 
 pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {

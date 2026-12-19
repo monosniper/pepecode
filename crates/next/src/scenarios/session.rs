@@ -884,7 +884,6 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
 
 /// Правки файла, открытого без проекта, спасённые при сбое, предлагаются в окне без проекта.
 #[test]
-#[ignore = "вопрос: без проекта правки при сбое не спасаются вовсе (как в main) - куда их класть и когда спрашивать"]
 fn rescue_without_a_project_is_asked_about_again() {
     for reversed in [false, true] {
         let dir = Harness::folder(FILES);
@@ -913,6 +912,33 @@ fn rescue_without_a_project_is_asked_about_again() {
         let mut again = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
         again.begin();
         assert!(again.title().is_some(), "вопрос о спасённом");
+    }
+}
+
+/// Спасённое окна без проекта восстанавливается на стартовом экране и забывается записью; в окне
+/// проекта о нём не спрашивают.
+#[test]
+fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let mut project = Harness::of(dir.clone(), window, reversed);
+        let lost = project.path("a.rs");
+        let loose = project.state_file("recovery").join("no-project");
+        rescue_files::write(&loose, &lost, "правка\n").unwrap();
+        project.begin();
+        assert_eq!(project.title(), None, "у проекта - не его спасённое");
+        let mut h = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
+        h.begin();
+        assert!(h.title().is_some(), "вопрос о спасённом");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "правка\n");
+        assert!(h.dirty("a.rs"));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "правка\n");
+        assert_eq!(h.rescued("a.rs"), None, "записан - забыт");
     }
 }
 

@@ -151,7 +151,7 @@
 
 # 23.30 спасённое другого проекта спрашивается в этом (проверяющий)
 @ session/mod.rs
--        if self.project() != Some(&root) || found.is_empty() {
+-        if self.root.as_ref() != Some(&root) || found.is_empty() {
 +        if found.is_empty() {
 
 # 23.31 записанный файл забывает спасённое всех файлов проекта (проверяющий)
@@ -231,3 +231,23 @@
 # 23.47 сброс Session забывает, что восстановлено (fixc)
 @ session/mod.rs
 -            restored: std::mem::take(&mut self.restored),
+
+# 23.48 спасённое окна без проекта ложится в сам каталог восстановления (fixc)
+@ world/store.rs
+-        true => LOOSE.into(),
++        true => session_name(root),
+
+# 23.49 без проекта спасённое не ищется (fixc)
+@ session/mod.rs
+ let (lost, file) = (root.clone(), root.clone());
++        if root.as_os_str().is_empty() { return; }
+
+# 23.50 о спасённом спрашивает только окно проекта (fixc)
+@ session/mod.rs
+-        if self.root.as_ref() != Some(&root) || found.is_empty() {
++        if self.project() != Some(&root) || found.is_empty() {
+
+# 23.51 без проекта записанное не забывает спасённого (fixc)
+@ session/mod.rs
+-        let Some(root) = self.root.clone() else {
++        let Some(root) = self.project().cloned() else {

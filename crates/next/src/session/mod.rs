@@ -366,7 +366,8 @@ impl Session {
         }
     }
 
-    /// Проект другой: места и прочитанность сеанса - о нём; спасённое, недавние и сеанс ищутся.
+    /// Проект другой: места и прочитанность сеанса - о нём; спасённое (и окна без проекта),
+    /// недавние и сеанс ищутся.
     fn opened(&mut self, cx: &mut Cx<Self>) {
         let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
         let first = self.root.is_none();
@@ -383,15 +384,15 @@ impl Session {
             let listed = Query::new(Lane::Tools, recent).at(RECENT_LIST);
             cx.query(listed, SessionMsg::Recent);
         }
-        if root.as_os_str().is_empty() {
-            return;
-        }
         let (lost, file) = (root.clone(), root.clone());
         let found = Query::new(Lane::Tools, move |world| world.rescued(&file)).at(RESCUE);
         cx.query(found, move |answer| SessionMsg::Rescued {
             root: lost.clone(),
             answer,
         });
+        if root.as_os_str().is_empty() {
+            return;
+        }
         let file = root.clone();
         let promoted = move |world: &dyn crate::world::World| {
             let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
@@ -509,12 +510,12 @@ impl Session {
         }
     }
 
-    /// Найдено спасённое для проекта `root`: вопрос, восстановить ли.
+    /// Найдено спасённое для проекта `root` (пустой - окна без проекта): вопрос, восстановить ли.
     fn found(&mut self, root: PathBuf, answer: Answer<Vec<RescuedFile>>, cx: &mut Cx<Self>) {
         let (Answer::Fresh(found) | Answer::Cached(found)) = answer else {
             return;
         };
-        if self.project() != Some(&root) || found.is_empty() {
+        if self.root.as_ref() != Some(&root) || found.is_empty() {
             return;
         }
         let names: Vec<String> = found
@@ -560,7 +561,7 @@ impl Session {
     /// Спасённое `files` больше не нужно - если, когда до него дойдёт полоса записи, оно то же:
     /// спасённое при сбое позже остаётся.
     fn forget_rescued(&self, files: Vec<RescuedFile>, cx: &mut Cx<Self>) {
-        let Some(root) = self.project().cloned() else {
+        let Some(root) = self.root.clone() else {
             return;
         };
         let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
