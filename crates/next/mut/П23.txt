@@ -199,13 +199,13 @@
 
 # 23.42 сброс Session считает записанной запись, заказ которой отброшен паникой (fixc)
 @ session/mod.rs
--        if self.ordering {
-+        if false {
+-            written: match self.ordering {
++            written: match false {
 
 # 23.43 запись, отброшенная паникой, ждёт выхода или нового действия (fixc)
 @ session/mod.rs
--            (self.written, self.touched) = (Vec::new(), true);
-+            self.written = Vec::new();
+-            touched: self.touched || self.ordering,
++            touched: self.touched,
 
 # 23.44 забывание после записи стирает и спасённое при сбое позже (fixc)
 @ world/store.rs

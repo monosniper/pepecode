@@ -1077,18 +1077,15 @@ impl Component for Session {
     /// отброшено паникой, а записанный поверх пустой сеанс затёр бы его вкладки. Запись без
     /// `Ordered` не ушла: записанным не считается ничего, срок - снова.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
-        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
-            self.read_session(root, cx);
-        }
-        if self.ordering {
-            (self.written, self.touched) = (Vec::new(), true);
-        }
         *self = Session {
             root: self.root.take(),
             read: self.read,
-            written: std::mem::take(&mut self.written),
+            written: match self.ordering {
+                true => Vec::new(),
+                false => std::mem::take(&mut self.written),
+            },
             checked_at: self.checked_at,
-            touched: self.touched,
+            touched: self.touched || self.ordering,
             window: self.window,
             start: std::mem::take(&mut self.start),
             welcome: std::mem::take(&mut self.welcome),
@@ -1097,5 +1094,8 @@ impl Component for Session {
             restored: std::mem::take(&mut self.restored),
             ..Session::default()
         };
+        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
+            self.read_session(root, cx);
+        }
     }
 }
