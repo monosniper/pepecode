@@ -1010,7 +1010,6 @@ fn project_left_and_reopened_at_once_reads_its_kept_session() {
 /// Паника `Session` в любом месте записи по сроку: записанным не считается то, что не ушло в
 /// полосу записи, - сеанс с открытой вкладкой записан на выходе.
 #[test]
-#[ignore = "ошибка: keep запоминает written до cx.query; паника между ними - запись не ушла, а следующие сроки и выход считают её сделанной и сеанс не пишут; так же в main"]
 fn panic_while_the_session_is_kept_does_not_count_it_written() {
     use crate::exec::{
         At,
@@ -1042,6 +1041,37 @@ fn panic_while_the_session_is_kept_does_not_count_it_written() {
                 kept.contains(&format!("tab {a}\n")),
                 "шаг {step}, паника {blown}: {kept:?}"
             );
+        }
+    }
+}
+
+/// Паника `Session` в любом месте записи по сроку: не ушедшая запись повторяется по следующему
+/// сроку, без выхода и новых действий.
+#[test]
+fn panic_while_the_session_is_kept_writes_it_on_the_next_deadline() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    for reversed in [false, true] {
+        for step in 0..12 {
+            let mut h = Harness::new(FILES, reversed);
+            h.open("a.rs", false);
+            h.settle();
+            h.key("F9");
+            fuse::arm(Some(Bomb {
+                part: Part::Session,
+                at: At::Deadline,
+                call: 0,
+                step,
+                times: 1,
+            }));
+            due(&mut h);
+            fuse::arm(None);
+            due(&mut h);
+            let a = h.path("a.rs").display().to_string();
+            let kept = session(&h).unwrap_or_default();
+            assert!(kept.contains(&format!("tab {a}\n")), "шаг {step}: {kept:?}");
         }
     }
 }

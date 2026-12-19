@@ -191,3 +191,13 @@
 @ session/mod.rs
 -        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
 +        if let Some(root) = self.project().filter(|_| false).cloned() {
+
+# 23.42 сброс Session считает записанной запись, заказ которой отброшен паникой (fixc)
+@ session/mod.rs
+-        if self.ordering {
++        if false {
+
+# 23.43 запись, отброшенная паникой, ждёт выхода или нового действия (fixc)
+@ session/mod.rs
+-            (self.written, self.touched) = (Vec::new(), true);
++            self.written = Vec::new();

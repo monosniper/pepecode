@@ -103,6 +103,9 @@ pub struct Session {
     handing: bool,
     /// Записанное последним: файлы каталога состояния и их текст.
     written: Vec<(PathBuf, Vec<u8>)>,
+    /// Запись окна и сеанса начата, подтверждения `Ordered` ещё нет: паника до него отбросила
+    /// заказ.
+    ordering: bool,
     /// Время прошлой записи; `None` - действий ещё не было.
     checked_at: Option<Instant>,
     /// С прошлой записи окно или сеанс могли измениться.
@@ -146,6 +149,7 @@ impl Default for Session {
             read: false,
             handing: false,
             written: Vec::new(),
+            ordering: false,
             checked_at: None,
             touched: false,
             window: None,
@@ -337,7 +341,7 @@ impl Session {
 
     /// Окно и сеанс (прочитанного проекта) - в полосу записи, если они другие, затем `after`.
     fn keep(&mut self, after: After, cx: &mut Cx<Self>) {
-        (self.checked_at, self.touched) = (Some(cx.now), false);
+        (self.checked_at, self.touched, self.ordering) = (Some(cx.now), false, true);
         let window = cx.see::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
@@ -349,6 +353,7 @@ impl Session {
             let job = move |world: &dyn crate::world::World| world.keep(&files);
             cx.query(Query::new(Lane::Writes, job).at(KEPT), |_| SessionMsg::Kept);
         }
+        cx.to(SessionMsg::Ordered);
         match after {
             After::Later => {}
             After::Exit => cx.exit(),
@@ -904,6 +909,7 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.found(root, answer, cx),
             SessionMsg::Restore(reply) => self.restore(reply, cx),
             SessionMsg::Kept => {}
+            SessionMsg::Ordered => self.ordering = false,
         }
     }
 
@@ -1053,10 +1059,14 @@ impl Component for Session {
 
     /// Вопрос о спасённом снят исполнителем; остальное остаётся, как в main. Сеанс, ещё не
     /// розданный, читается снова: чтение снято вместе с запросами, розданное до `Handed` -
-    /// отброшено паникой, а записанный поверх пустой сеанс затёр бы его вкладки.
+    /// отброшено паникой, а записанный поверх пустой сеанс затёр бы его вкладки. Запись без
+    /// `Ordered` не ушла: записанным не считается ничего, срок - снова.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         if let Some(root) = self.project().filter(|_| !self.read).cloned() {
             self.read_session(root, cx);
+        }
+        if self.ordering {
+            (self.written, self.touched) = (Vec::new(), true);
         }
         *self = Session {
             root: self.root.take(),
