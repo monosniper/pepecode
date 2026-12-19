@@ -390,6 +390,71 @@ encoding windows-1251 <проект>/a.rs
 wrap on <проект>/c.rs
 ";
 
+/// Окно просмотра ветки сеанс проекта не читает и не пишет, как main; окно пишет.
+#[test]
+fn review_window_neither_reads_nor_writes_the_session() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(PROJECT, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let text = MAIN.replace("<проект>", root.to_str().unwrap());
+        let file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &text).unwrap();
+        h.begin_review();
+        h.settle();
+        assert_eq!(h.tabs(), "!|", "сеанс не прочитан");
+        h.open("a.rs", false);
+        h.key("Right");
+        due(&mut h);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text, "сеанс не записан");
+        assert_eq!(state(&h, "window").as_deref(), Some("800 400"));
+        // Другой проект в окне просмотра - и после сброса `Session` его сеанс не читается.
+        h.exec.fell(Part::Session);
+        h.settle();
+        let other = other(&h);
+        fs::write(other.join("x.rs"), "x\n").unwrap();
+        let theirs = format!(
+            "tab {}\nshown {}\n",
+            other.join("x.rs").display(),
+            other.join("x.rs").display()
+        );
+        let file = h.state_file("sessions").join(session_name(&other));
+        fs::write(&file, &theirs).unwrap();
+        h.exec
+            .send(crate::session::msg::SessionMsg::Open(other.clone()));
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&other));
+        assert_eq!(h.tabs(), "!|", "сеанс другого проекта не прочитан");
+        h.check();
+    }
+}
+
+/// Меню проекта без точки нажатия - у левого края окна под заголовком, как main (точка 0).
+#[test]
+fn project_menu_without_a_point_stands_at_the_left_edge() {
+    both(FILES, |h| {
+        let origin = crate::exec::view::Origin {
+            act: crate::exec::input::Act::MainMenu,
+            source: crate::exec::input::Source::Keyboard,
+        };
+        h.exec
+            .send(crate::session::msg::SessionMsg::Menu { origin, at: None });
+        h.settle();
+        let menu = crate::exec::view::AreaRef {
+            part: Part::Popup,
+            area: crate::exec::view::AreaId::Menu,
+        };
+        let menu = crate::exec::place_of(&h.exec, &menu).expect("меню");
+        let head = crate::layout::view::under_project(&h.exec.seen()).unwrap();
+        assert!(head.x > 0.0, "кнопка проекта не у края: {head:?}");
+        assert_eq!(menu.y, head.y, "под заголовком");
+        assert!(
+            menu.x < head.x,
+            "у левого края окна, а не у кнопки: {menu:?} {head:?}"
+        );
+    });
+}
+
 #[test]
 fn session_written_by_main_is_read() {
     for reversed in [false, true] {

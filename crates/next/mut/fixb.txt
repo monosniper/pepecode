@@ -75,3 +75,29 @@
 @ files/view.rs
 -    let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
 +    let file = prompt.is_some();
+
+# b6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе снят, следующий - нет
+@ session/mod.rs
+-                self.review = true;
+                 cx.cancel(READ);
+
+# b6.02 окно просмотра читает сеанс нового проекта
+@ session/mod.rs
+-        if self.review {
+-            return;
+-        }
+         let file = (session_file(&root), root.clone());
+
+# b6.03 окно просмотра читает сеанс, о котором спросили до него
+@ session/mod.rs
+                 self.review = true;
+-                cx.cancel(READ);
+
+# b6.04 сброс забывает, что окно - просмотр
+@ session/mod.rs
+-            review: self.review,
+
+# b6.05 меню проекта без точки - у кнопки проекта
+@ session/mod.rs
+-        under.x = at.map_or(0.0, |at| at.x);
++        under.x = at.map_or(under.x, |at| at.x);

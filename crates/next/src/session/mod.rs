@@ -118,6 +118,8 @@ pub struct Session {
     aged: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
     found: Vec<RescuedFile>,
+    /// Окно просмотра ветки: сеанс проекта не читается и не пишется, как main.
+    review: bool,
 }
 
 /// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
@@ -151,6 +153,7 @@ impl Default for Session {
             places: Tracked::default(),
             aged: 0,
             found: Vec::new(),
+            review: false,
         }
     }
 }
@@ -385,6 +388,9 @@ impl Session {
         cx.query(Query::new(Lane::Writes, promoted).at(RECENT_KEPT), |_| {
             SessionMsg::Kept
         });
+        if self.review {
+            return;
+        }
         let file = (session_file(&root), root.clone());
         let read = Query::new(Lane::Tools, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
@@ -646,12 +652,12 @@ impl Session {
         (rows, roots)
     }
 
-    /// Меню проекта под заголовком у точки нажатия, без неё - у кнопки проекта: недавние
+    /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна, как main: недавние
     /// открываются в этом окне, выбранная папка - в новом.
     fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();
         let mut under = under_project(&cx.seen()).unwrap_or_default();
-        under.x = at.map_or(under.x, |at| at.x);
+        under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
         let listing = Listing {
             origin: Some(origin),
@@ -888,6 +894,10 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.found(root, answer, cx),
             SessionMsg::Restore(reply) => self.restore(reply, cx),
             SessionMsg::Kept => {}
+            SessionMsg::Review => {
+                self.review = true;
+                cx.cancel(READ);
+            }
         }
     }
 
@@ -1048,6 +1058,7 @@ impl Component for Session {
             welcome: std::mem::take(&mut self.welcome),
             places: std::mem::take(&mut self.places),
             aged: self.aged,
+            review: self.review,
             ..Session::default()
         };
     }

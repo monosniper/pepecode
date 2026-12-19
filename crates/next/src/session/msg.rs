@@ -49,6 +49,8 @@ pub enum SessionMsg {
     Projects(Reply<Picked>),
     /// Ответ меню недавнего проекта `root` стартового экрана.
     Recalled { root: PathBuf, reply: Reply<Picked> },
+    /// Окно - просмотр ветки: сеанс проекта не читается и не пишется.
+    Review,
 }
 
 /// Прочитанный сеанс проекта.
