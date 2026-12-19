@@ -764,3 +764,246 @@ fn places_survive_a_panic_of_the_session() {
         assert_eq!(caret.line, 1);
     });
 }
+
+/// Спасённое при сбое после записи файла: забывание прежнего спасённого, которое эта запись
+/// поставила в полосу записи, не стирает спасённое позже.
+#[test]
+#[ignore = "ошибка: забывание спасённого после записи ждёт в полосе записи и стирает спасённое при сбое после неё; на выходе после череды паник полоса дорабатывает, правки потеряны"]
+fn rescue_after_a_save_outlives_the_forget_of_that_save() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        // Запись исполнена и доставлена; забывание спасённого ещё в полосе.
+        let works = h.start();
+        h.finish(works);
+        assert!(!h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        h.key("x");
+        let text = h.text("a.rs");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        assert!(h.exec.crashed());
+        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()), "спасено");
+        h.settle();
+        assert!(h.exec.closed());
+        assert_eq!(
+            h.rescued("a.rs").as_deref(),
+            Some(text.as_str()),
+            "и не забыто"
+        );
+    }
+}
+
+/// Спасённое при сбое после ответа "Отбросить": забывание отброшенного не стирает правки,
+/// спасённые позже.
+#[test]
+#[ignore = "ошибка: ответ Отбросить стирает каталог восстановления в полосе записи позже сбоя и уносит правки, спасённые этим сбоем"]
+fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.settle();
+        rescue(h, "b.rs", "правка\n");
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
+            &h.state_file("recovery").join(session_name(&root)),
+        ));
+        h.exec.send(SessionMsg::Rescued { root, answer });
+        h.settle();
+        h.key("Left");
+        h.key("Enter");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        h.settle();
+        assert_eq!(
+            h.rescued("a.rs").as_deref(),
+            Some("xalpha\n"),
+            "и не забыто"
+        );
+        assert_eq!(h.rescued("b.rs"), None, "отброшенное забыто");
+    });
+}
+
+/// Вопрос о спасённом снят сбросом окошка, файл правлен с диска и записан: спасённое не
+/// восстанавливали, запись его не содержит.
+#[test]
+#[ignore = "ошибка: чистая запись файла забывает спасённое, даже если его не восстанавливали (вопрос снят сбросом Popup); main теряет так же"]
+fn rescue_not_restored_outlives_a_write_of_the_file() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.exec.fell(Part::Popup);
+        h.settle();
+        assert_eq!(h.title(), None);
+        assert_eq!(h.text("a.rs"), "<закрыт>");
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Под вопросом о смене проекта сочетания не правят текст: правки, о которых не спросили, под
+/// ним не появляются.
+#[test]
+fn shortcuts_under_the_leave_question_do_not_edit() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.key("x");
+        h.open("b.rs", false);
+        h.key("y");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert!(!h.dirty("b.rs"));
+        h.foreign("вставка ");
+        h.exec.send(SessionMsg::Open(other(h)));
+        h.settle();
+        for combo in [
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+D",
+            "Ctrl+Y",
+            "Alt+Up",
+            "Ctrl+Shift+K",
+        ] {
+            h.key(combo);
+            h.settle();
+            assert!(h.title().is_some(), "{combo}: вопрос о правках стоит");
+            assert_eq!(h.text("b.rs"), "beta\n", "{combo}");
+        }
+        h.key("Esc");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&root));
+        assert_eq!(h.text("a.rs"), "xalpha\n");
+    });
+}
+
+/// Правки файла, открытого без проекта, спасённые при сбое, предлагаются в окне без проекта.
+#[test]
+#[ignore = "вопрос: без проекта правки при сбое не спасаются вовсе (как в main) - куда их класть и когда спрашивать"]
+fn rescue_without_a_project_is_asked_about_again() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let open = |h: &mut Harness| {
+            h.exec.send(crate::texts::msg::TextsMsg::Open {
+                path: h.path("a.rs"),
+                at: None,
+                how: crate::texts::msg::How {
+                    show: true,
+                    ..Default::default()
+                },
+            });
+            h.settle();
+        };
+        let mut h = Harness::rooted(dir.clone(), std::path::PathBuf::new(), window, reversed);
+        h.begin();
+        open(&mut h);
+        h.key("x");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        h.settle();
+        assert!(h.exec.closed());
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        let mut again = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
+        again.begin();
+        assert!(again.title().is_some(), "вопрос о спасённом");
+    }
+}
+
+/// Паника `Session` в любом месте раздачи прочитанного сеанса: вкладки прошлого сеанса либо
+/// открыты, либо остались в его файле - запись по сроку не затирает их пустым сеансом.
+#[test]
+#[ignore = "ошибка: паника Session после read = true до TextsMsg::Resume - вкладки не открыты, запись по сроку затирает файл сеанса пустым; main файл сохраняет"]
+fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    for reversed in [false, true] {
+        for call in 0..6 {
+            for step in 0..12 {
+                let mut h = Harness::unstarted(PROJECT, reversed);
+                let root = h.see::<Project>(&()).unwrap().clone();
+                let file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                fuse::arm(Some(Bomb {
+                    part: Part::Session,
+                    at: At::Handle,
+                    call,
+                    step,
+                    times: 1,
+                }));
+                h.begin();
+                let blown = fuse::armed().is_none();
+                fuse::arm(None);
+                h.key("F9");
+                due(&mut h);
+                let open = h.tabs().contains("a.rs");
+                let kept = fs::read_to_string(&file).unwrap().contains("tab ");
+                assert!(
+                    open || kept,
+                    "вызов {call}, шаг {step}, паника {blown}: {} / {}",
+                    h.tabs(),
+                    fs::read_to_string(&file).unwrap()
+                );
+            }
+        }
+    }
+}
+
+/// Второе окно того же проекта записывает файл, о котором первое спасло правки при сбое:
+/// спасённое первым не забыто, пока о нём не спросили.
+#[test]
+#[ignore = "ошибка: запись файла во втором окне забывает спасённое первым окном до вопроса о нём; main теряет так же"]
+fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let mut second = Harness::of(dir.clone(), window, reversed);
+        second.begin();
+        second.open("a.rs", false);
+        second.settle();
+        let mut first = Harness::of(dir.clone(), window, reversed);
+        first.begin();
+        first.open("a.rs", false);
+        first.key("x");
+        for _ in 0..3 {
+            first.exec.stumbled();
+        }
+        first.settle();
+        assert!(first.exec.closed());
+        assert_eq!(first.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        second.key("y");
+        second.key("Ctrl+S");
+        second.settle();
+        assert_eq!(second.on_disk("a.rs"), "yalpha\n");
+        assert_eq!(second.rescued("a.rs").as_deref(), Some("xalpha\n"));
+    }
+}
+
+/// Туда и сразу обратно: сеанс проекта читается после того, как записан при уходе из него.
+#[test]
+fn project_left_and_reopened_at_once_reads_its_kept_session() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.settle();
+        h.exec.send(SessionMsg::Open(other(&h)));
+        h.exec.send(SessionMsg::Open(root.clone()));
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&root));
+        assert!(h.tabs().contains("a.rs"), "{}", h.tabs());
+    }
+}
