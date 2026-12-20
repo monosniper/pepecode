@@ -1,0 +1,160 @@
+//! Масштаб, протяжка, листание и действия вида.
+
+use super::pdf::frame_in;
+use super::{Sheet, Shows, Viewers, WheelOf, archive_page, room};
+use crate::{
+    exec::{
+        Cx,
+        input::{Grab, K},
+        view::Point,
+    },
+    widget::list::Rows,
+};
+use pepe_lib::{
+    editor::{list::scroll_lines, scroll::wheel_of},
+    viewers::{
+        pdf::ARROW,
+        zoom::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
+    },
+};
+use pepe_ui::{draw::base::ZoomButton, draw::pen::ViewSpot};
+use std::path::PathBuf;
+
+/// Масштаб, протяжка, листание.
+impl Viewers {
+    /// Масштаб картинки `path` после `op` в её месте.
+    fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
+        let Some(rect) = room(path, &cx.seen()) else {
+            return;
+        };
+        let Some(Sheet {
+            shows: Shows::Picture(shot),
+            ..
+        }) = self.sheets.get_mut(path, cx)
+        else {
+            return;
+        };
+        let room = (rect.width as usize, rect.height as usize);
+        shot.zoom = Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)).apply(op);
+    }
+
+    /// Клавиша вида: масштаб картинки, распаковка и листание архива.
+    pub(super) fn act(&mut self, path: &PathBuf, act: K, cx: &mut Cx<Self>) {
+        let picture = matches!(
+            self.sheets.get(path).map(|sheet| &sheet.shows),
+            Some(Shows::Picture(_))
+        );
+        if let Some(op) = zoom_key(act).filter(|_| picture) {
+            return self.zoom(path, op, cx);
+        }
+        if act == K::ArchiveUnpack {
+            return self.unpack(path, cx);
+        }
+        if let Some(rect) = room(path, &cx.seen()) {
+            let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+            let page = (frame.view / frame.line).max(1) as f64;
+            let lines = scroll_lines(Some(act), ARROW, page);
+            if let Some((book, lines)) = self.book_mut(path, cx).zip(lines) {
+                book.push(lines, frame, now);
+                return self.settle(path, cx);
+            }
+        }
+        let (now, page) = (cx.now, archive_page(path, &cx.seen()));
+        let Some(packed) = self.packed(path, cx) else {
+            return;
+        };
+        if let Some(lines) = scroll_lines(Some(act), 1.0, page as f64) {
+            let rows = Rows::Even {
+                count: packed.count(),
+                page,
+            };
+            packed.sight.push(lines, rows, now);
+        }
+    }
+
+    /// Нажатие левой кнопкой на место вида.
+    pub(super) fn press(
+        &mut self,
+        path: &PathBuf,
+        (spot, at): (ViewSpot, Point),
+        cx: &mut Cx<Self>,
+    ) {
+        match spot {
+            ViewSpot::Play | ViewSpot::Player => self.play(path, cx),
+            ViewSpot::Zoom(button) => {
+                let op = match button {
+                    ZoomButton::Out => ZoomOp::By(1.0 / STEP, None),
+                    ZoomButton::Toggle => ZoomOp::Toggle,
+                    ZoomButton::In => ZoomOp::By(STEP, None),
+                    ZoomButton::Fit => ZoomOp::Fit,
+                };
+                self.zoom(path, op, cx);
+            }
+            ViewSpot::Picture => {
+                if let Some(sheet) = self.sheets.get_mut(path, cx) {
+                    sheet.pan = Some(at);
+                    cx.grab(Grab::Hold);
+                }
+            }
+            ViewSpot::Unpack => self.unpack(path, cx),
+            ViewSpot::Thumb(page) => {
+                let Some(rect) = room(path, &cx.seen()) else {
+                    return;
+                };
+                let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+                if let Some(book) = self.book_mut(path, cx) {
+                    book.go_to(page, frame, now);
+                    self.settle(path, cx);
+                }
+            }
+        }
+    }
+
+    /// Протяжка картинки: середина идёт за указателем.
+    pub(super) fn pull(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
+        let from = (self.sheets.get_mut(path, cx)).and_then(|sheet| sheet.pan.replace(at));
+        if let Some(from) = from {
+            self.zoom(path, ZoomOp::Pan((at.x - from.x, at.y - from.y)), cx);
+        }
+    }
+
+    /// Колесо: картинка масштабируется вокруг точки `at`, архив листается.
+    pub(super) fn wheel(
+        &mut self,
+        path: &PathBuf,
+        (at, wheel): (Point, WheelOf),
+        cx: &mut Cx<Self>,
+    ) {
+        let seen = cx.seen();
+        let (Some(rect), line) = (room(path, &seen), seen.look().line() as f64) else {
+            return;
+        };
+        let (now, page) = (cx.now, archive_page(path, &seen));
+        match self.sheets.get(path).map(|sheet| &sheet.shows) {
+            Some(Shows::Picture(_)) => {
+                use pepe_lib::editor::scroll::WheelInput::{Drag, Push};
+                if let Push(lines) | Drag(lines) = wheel_of(wheel.0, wheel.1, line) {
+                    let at = (at.x - rect.x, at.y - rect.y);
+                    self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
+                }
+            }
+            Some(Shows::Archive(_)) => {
+                if let Some(packed) = self.packed(path, cx) {
+                    let rows = Rows::Even {
+                        count: packed.count(),
+                        page,
+                    };
+                    packed.sight.wheel(wheel, line, rows, now);
+                }
+            }
+            Some(Shows::Pdf(Some(_))) => {
+                let frame = frame_in(rect, &seen);
+                if let Some(book) = self.book_mut(path, cx) {
+                    book.wheel((at.x - rect.x, wheel), (frame, line), now);
+                    self.settle(path, cx);
+                }
+            }
+            _ => {}
+        }
+    }
+}
