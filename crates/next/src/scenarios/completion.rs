@@ -486,3 +486,15 @@ fn wheel_over_a_short_list_rolls_the_text() {
         assert!(top(h) > 0.0, "текст прокручен");
     });
 }
+
+/// Правая кнопка в текст закрывает список: открывается меню текста, как у main.
+#[test]
+fn right_press_in_the_text_closes_the_list() {
+    both(FILES, |h| {
+        long(h, |_| 2);
+        assert!(h.visible(&LIST));
+        let at = h.at(&h.text_area("a.rs"), 8, 3);
+        h.press(at, Button::Right);
+        assert!(!h.visible(&LIST), "список закрыт");
+    });
+}

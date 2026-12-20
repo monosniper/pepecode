@@ -93,6 +93,7 @@
 +        let closes = true || acts;
 
 # d19 правая кнопка меню не закрывает и там, где открывает своё
+= открытое ею меню заменяет прежнее, список дополнения закрывает сдвиг курсора
 @ exec/input/pointer.rs
 -        let closes = button == Button::Left || acts;
 +        let closes = button == Button::Left;
