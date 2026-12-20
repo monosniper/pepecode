@@ -466,7 +466,7 @@ impl Component for Completion {
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        let Event::Texts(TextsEvent::Ran { path, did }) = event else {
+        let Event::Texts(TextsEvent::Ran { path, did, .. }) = event else {
             return;
         };
         self.inserted(path, cx);

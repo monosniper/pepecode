@@ -13,9 +13,9 @@ use crate::{
         component::{Action, Part, Step},
         key::{KeyRef, Seen, Value},
         stack,
-        view::{Area, AreaKind, AreaRef, Hot, HotView, Point, Stack, TipView},
+        view::{Area, AreaKind, AreaRef, AreaView, Hot, HotView, Point, Stack, TipView},
     },
-    list::{later_place, pointed},
+    list::{AreaId, later_place, pointed},
 };
 
 /// Наибольшее время между нажатиями двойного щелчка.
@@ -451,16 +451,31 @@ impl Exec {
     }
 
     /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
-    /// Края окна выше оверлеев, но они мимо них и всё пропускают.
+    /// Края окна выше оверлеев, но они мимо них и всё пропускают; вопрос о файле пропускает к
+    /// строкам ввода, как у main.
     fn missed(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
         let (seen, rim) = (self.seen(), self.rim(area));
+        let kind = |it: &AreaRef| seen.see::<Area>(it).map(|view| view.kind);
+        let line = (stack::path(&seen, area).iter())
+            .any(|it| matches!(kind(it), Some(AreaKind::Line { .. })));
+        let question = |view: &AreaView| {
+            view.keys
+                .is_some_and(|keys| keys.context == Context::Question)
+        };
         let order = seen.see::<Stack>(&()).into_iter();
         let above = order
             .flat_map(|stack| &stack.order)
             .take_while(|it| rim || *it != area);
-        let overlay = |it: &AreaRef| match seen.see::<Area>(it)?.kind {
-            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes || rim))),
-            _ => None,
+        let overlay = |it: &AreaRef| {
+            let view = seen.see::<Area>(it)?;
+            match view.kind {
+                AreaKind::Overlay { dismiss, passes } => {
+                    let passes = passes || rim || line && question(view);
+
+                    Some((it.clone(), (dismiss, passes)))
+                }
+                _ => None,
+            }
         };
 
         above.filter_map(overlay).collect()
@@ -533,13 +548,15 @@ impl Exec {
         stack::path(&seen, area).iter().any(deaf)
     }
 
-    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт.
+    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт, как у main:
+    /// строки ссылки и сообщения - никому, строка поиска в тексте - кроме текста.
     fn kept(&self, area: &AreaRef) -> bool {
         let seen = self.seen();
-        let keeps = |it: &AreaRef| {
-            let kind = seen.see::<Area>(it).map(|view| view.kind);
-
-            matches!(kind, Some(AreaKind::Line { keeps: true, .. }))
+        let text = matches!(area.area, AreaId::Text(_));
+        let keeps = |it: &AreaRef| match seen.see::<Area>(it).map(|view| view.kind) {
+            Some(AreaKind::Line { keeps: true, .. }) => true,
+            Some(AreaKind::Line { dismiss: false, .. }) => !text,
+            _ => false,
         };
         let inside = stack::path(&seen, area);
 

@@ -170,7 +170,9 @@ impl Component for Status {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
-            Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving) if !self.fell => {
+            Event::Texts(TextsEvent::Ran { aimed: false, .. } | TextsEvent::Saving)
+                if !self.fell =>
+            {
                 self.hush(cx);
             }
             Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {

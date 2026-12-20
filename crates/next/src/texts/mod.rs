@@ -391,6 +391,17 @@ impl Texts {
 
     /// Команда тексту, доезд прерван. Текст под вопросом о диске не правится.
     fn run(&mut self, path: &PathBuf, command: Command, follow: Follow, cx: &mut Cx<Self>) {
+        self.run_as(path, command, (follow, false), cx);
+    }
+
+    /// Команда тексту; `aimed` - она ставит курсор на место перехода.
+    fn run_as(
+        &mut self,
+        path: &PathBuf,
+        command: Command,
+        (follow, aimed): (Follow, bool),
+        cx: &mut Cx<Self>,
+    ) {
         if command.changes_text() && Self::held(path, cx) {
             return cx.refuse(Label::EditNotEditable);
         }
@@ -409,7 +420,7 @@ impl Texts {
             // Предпросмотр ставит место сам: команды пользователя не было.
             if !matches!(follow, Follow::Third) {
                 let path = path.clone();
-                cx.emit(TextsEvent::Ran { path, did });
+                cx.emit(TextsEvent::Ran { path, did, aimed });
             }
         }
     }
@@ -528,10 +539,10 @@ impl Texts {
                     Follow::Third => follow,
                     _ => Follow::Stay,
                 };
-                self.run(path, place(cursor, false), start, cx);
-                self.run(path, place(end, true), follow, cx);
+                self.run_as(path, place(cursor, false), (start, true), cx);
+                self.run_as(path, place(end, true), (follow, true), cx);
             }
-            None => self.run(path, place(cursor, false), follow, cx),
+            None => self.run_as(path, place(cursor, false), (follow, true), cx),
         }
 
         Some(cursor)

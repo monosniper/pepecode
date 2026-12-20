@@ -412,3 +412,72 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
         .find(|entry| entry.what.starts_with("текст \"третий\" ") && entry.place[1] == 80.0);
     assert!(line.is_none(), "{line:?}");
 }
+
+/// Двойное нажатие на ветку при вопросе о файле - выбор ветки, как у main: вопрос о файле нажатия к
+/// строкам ввода пропускает.
+#[test]
+fn branch_chosen_under_the_disk_question() {
+    let (seen, _) = played("двойное-нажатие-в-окошке-веток-под-вопросом");
+    assert_eq!(seen["строка"], "");
+    let told = "есть несохранённые файлы";
+    assert!(seen["статус"].starts_with(told), "{}", seen["статус"]);
+}
+
+/// Переход назад ставит курсор на место перехода: строка статуса стоит, как у main.
+#[test]
+fn going_back_keeps_the_message() {
+    let (seen, _) = played("переход-назад-и-статус");
+    assert_eq!(seen["статус"], "правка не сделана: файл ещё открывается");
+}
+
+/// Нажатие в дерево клавиш у строки поиска не отнимает, как у main.
+#[test]
+fn period_after_a_tree_press_goes_to_the_find_line() {
+    let (seen, _) = played("точка-в-поиске-после-дерева");
+    assert!(
+        seen["строка"].starts_with(r#"Найти ".""#),
+        "{}",
+        seen["строка"]
+    );
+}
+
+/// Окошко закрытия вкладки - над вопросом о файле, как у main.
+#[test]
+fn closing_dialog_lies_over_the_disk_question() {
+    let (_, frame) = played("вопрос-о-диске-под-окошком");
+    let at = |text: &str| {
+        let what = format!("текст {text:?} ");
+        frame
+            .list
+            .iter()
+            .position(|entry| entry.what.starts_with(&what))
+    };
+    let question = at("Файл изменён на диске");
+    let dialog = at("Сохранить изменения перед закрытием?");
+    assert!(
+        question.is_some() && dialog > question,
+        "{question:?} {dialog:?}"
+    );
+}
+
+#[test]
+#[ignore = "ошибка: после прокрутки колесом и смены размера кода Ctrl+колесом верх текста на ряд другой, чем у main"]
+fn top_after_ctrl_wheel_sideways_over_a_scrolled_text() {
+    let (_, frame) = played("ctrl-колесо-вбок-после-прокрутки");
+    let seven = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"7\" "));
+    assert_eq!(seven.map(|entry| entry.place[1]), Some(103.0));
+}
+
+#[test]
+#[ignore = "ошибка: нажатие в полоске у правого края окна клавиш из дерева не забирает, у main - забирает"]
+fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
+    let (seen, _) = played("нажатие-у-края-после-протяжки-из-дерева");
+    assert!(
+        seen["дерево"].starts_with("клавиши false"),
+        "{}",
+        seen["дерево"]
+    );
+}
