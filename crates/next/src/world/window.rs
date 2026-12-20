@@ -152,7 +152,6 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
         surface.window().pre_present_notify();
         let mut buffer = surface.buffer_mut()?;
-        buffer.fill(0);
         let size = (size.width as usize, size.height as usize);
         cycle.exec.raster(&mut buffer, size);
         buffer.present()?;

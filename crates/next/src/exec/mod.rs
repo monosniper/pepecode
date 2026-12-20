@@ -353,8 +353,16 @@ impl Exec {
         self.now
     }
 
-    /// Кадр - в точки 0x00RRGGBB окна `size`.
+    /// Кадр - в точки 0x00RRGGBB окна `size` поверх прежних: корень окна закрашивает каждую
+    /// точку; кадр без него - по чистым.
     pub fn raster(&mut self, pixels: &mut [u32], size: (usize, usize)) {
+        if self
+            .frame
+            .first()
+            .is_none_or(|(area, _)| *area != view::ROOT)
+        {
+            pixels.fill(0);
+        }
         let seen = Seen {
             published: &self.published,
             fonts: &self.fonts,

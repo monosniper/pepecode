@@ -172,7 +172,6 @@ impl Rig {
 
     /// Кадр - в точки, как у окна.
     fn frame(&mut self) {
-        self.pixels.fill(0);
         self.bench.exec.raster(&mut self.pixels, self.size);
     }
 

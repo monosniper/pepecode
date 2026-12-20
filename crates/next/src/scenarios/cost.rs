@@ -186,3 +186,19 @@ fn window_backdrop_fills_each_point_once() {
         assert_eq!(filled, window.width * window.height);
     });
 }
+
+/// Окно перед кадром не чистится: корень закрашивает каждую точку, прежних точек не видно.
+#[test]
+fn frame_covers_the_window_without_a_clear() {
+    both(&[("a.rs", "текст\n")], |h| {
+        h.open("a.rs", false);
+        let root = crate::exec::view::ROOT;
+        let window = crate::exec::place_of(&h.exec, &root).unwrap();
+        let size = (window.width as usize, window.height as usize);
+        let mut clean = vec![0; size.0 * size.1];
+        h.exec.raster(&mut clean, size);
+        let mut stale = vec![0x00ab_cdef; size.0 * size.1];
+        h.exec.raster(&mut stale, size);
+        assert!(clean == stale, "прежние точки видны");
+    });
+}
