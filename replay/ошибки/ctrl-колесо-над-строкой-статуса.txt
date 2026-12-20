@@ -1,0 +1,25 @@
+# Случайный прогон, зёрна 25, 82, 83: Ctrl+колесо над строкой статуса и полосой заголовка.
+# У main - размер кода, как над текстом.
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+колесо 803 488 вверх 3 Ctrl
+колесо 56 19 вверх 1 Ctrl

@@ -1,0 +1,28 @@
+# Случайный прогон, зёрна 16, 19, 87, 145, 154: прокрутка колесом, затем набор.
+# У main полоса прокрутки после набора не видна.
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+колесо 322 150 вниз 1
+набрать "a"
+время 16
+время 16
+кадр к4

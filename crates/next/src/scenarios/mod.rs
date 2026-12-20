@@ -16,6 +16,7 @@ mod file_moves;
 mod files;
 mod focus;
 mod found;
+mod seeded;
 pub mod harness;
 mod hints;
 mod history;
