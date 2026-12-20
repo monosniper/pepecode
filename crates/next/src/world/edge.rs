@@ -6,7 +6,7 @@ use std::{
     io,
     path::{Path, PathBuf},
     process::Command,
-    sync::{Mutex, MutexGuard, PoisonError},
+    sync::{LazyLock, Mutex, MutexGuard, PoisonError},
     time::{Duration, Instant},
 };
 
@@ -46,10 +46,13 @@ use super::{
 };
 use crate::exec::work::{Feed, Later, RequestId, SubId};
 
+/// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
+/// раз за запуск, а не у каждого края.
+static HIGHLIGHTING: LazyLock<Highlighting> = LazyLock::new(Highlighting::default);
+
 pub struct Edge {
     /// Каталог состояния.
     state: Option<PathBuf>,
-    highlighting: Highlighting,
     watching: Watching,
     serving: Serving,
     chatting: Chatting,
@@ -60,7 +63,6 @@ impl Edge {
     pub fn new(state: Option<PathBuf>, wake: Wake) -> Self {
         Edge {
             state,
-            highlighting: Highlighting::default(),
             watching: Watching::new(wake.clone()),
             serving: Serving::new(wake.clone()),
             chatting: Chatting::new(wake),
@@ -167,7 +169,7 @@ impl World for Edge {
     }
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
-        self.highlighting.parse(request, installed)
+        HIGHLIGHTING.parse(request, installed)
     }
 
     fn copy(&self, clip: Clip) {
@@ -351,5 +353,32 @@ impl World for Edge {
         self.watching.stop(id);
         self.serving.stop(id);
         self.chatting.stop(id);
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::{path::Path, sync::Arc};
+
+    use pepe_core::Buffer;
+
+    use super::*;
+    use crate::world::Language;
+
+    /// Второй край не готовит грамматики заново.
+    #[test]
+    fn edges_share_prepared_grammars() {
+        let text = Buffer::opaque(Path::new("a.rs")).snapshot();
+        let request = Request {
+            language: Language::Rust,
+            text,
+        };
+        let wake: Wake = Arc::new(|| {});
+        for _ in 0..2 {
+            Edge::new(None, wake.clone())
+                .highlight(&request, 0)
+                .unwrap();
+        }
+        assert_eq!(HIGHLIGHTING.made(), 1);
     }
 }

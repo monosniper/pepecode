@@ -202,3 +202,39 @@ fn frame_covers_the_window_without_a_clear() {
         assert!(clean == stale, "прежние точки видны");
     });
 }
+
+/// Нажатие в тексте с замечаниями сервера: их отметки сводятся заново один раз - после текста и
+/// сдвинутых за ним мест, а не за каждым из них.
+#[test]
+fn key_press_merges_problem_marks_once() {
+    let text = "строка\n".repeat(1000);
+    both(&[("a.rs", &text)], |h| {
+        h.open("a.rs", false);
+        h.problems("a.rs", &(0..100).map(|at| at * 10).collect::<Vec<_>>());
+        h.settle();
+        let path = h.path("a.rs");
+        let marks = KeyRef::Decor((Part::Diag, path.clone()));
+        for stroke in ["x", "y", "Enter", "Backspace"] {
+            h.exec.counts = Default::default();
+            h.key(stroke);
+            h.settle();
+            let counts = &h.exec.counts.views;
+            assert_eq!(counts.get(&marks), Some(&1), "{stroke}: {counts:?}");
+        }
+        assert_eq!(h.noted("a.rs").len(), 100);
+    });
+}
+
+/// Нажатие в тексте без замечаний их отметок не сводит.
+#[test]
+fn key_press_without_problems_leaves_their_marks_alone() {
+    both(&[("a.rs", "строка\n")], |h| {
+        h.open("a.rs", false);
+        h.settle();
+        let marks = KeyRef::Decor((Part::Diag, h.path("a.rs")));
+        h.exec.counts = Default::default();
+        h.key("x");
+        h.settle();
+        assert!(!h.exec.counts.views.contains_key(&marks));
+    });
+}
