@@ -151,6 +151,31 @@ fn named(label: &str, target: &str) -> String {
     }
 }
 
+/// Место имени кода `target` из ссылки докблока в его строках `lines`: номер строки и символ,
+/// с которого начинается последняя часть имени (`make` у `Builder::make()`), - о ней
+/// спрашивают определение.
+pub fn reference_at<S: AsRef<str>>(
+    lines: impl Iterator<Item = S>,
+    target: &str,
+) -> Option<(usize, usize)> {
+    let name = target.trim_end_matches("()");
+    let last = name
+        .rfind(['\\', ':', '.', '#', '>'])
+        .map_or(0, |at| at + 1);
+    let word = |sign: char| sign.is_alphanumeric() || matches!(sign, '_' | '\\' | '$');
+    for (index, line) in lines.enumerate() {
+        let line = line.as_ref();
+        let found = (line.match_indices(name))
+            .map(|(at, _)| at)
+            .find(|&at| !line[..at].ends_with(word));
+        if let Some(at) = found {
+            return Some((index, line[..at + last].chars().count()));
+        }
+    }
+
+    None
+}
+
 /// Встроенные теги `{@link X}`, `{@see X}` и строчная разметка HTML - в Markdown.
 fn inline(text: &str) -> String {
     let mut out = String::new();
@@ -540,5 +565,19 @@ mod tests {
     fn only_multiline_docblocks_after_an_indent_are_found() {
         let text = "<?php\n/** @var int */\n$a = 1; /**\n */\n  /**\n   * x\n   */\n/**/\nfn();\n";
         assert_eq!(find(text.lines()), [(4, 6)]);
+    }
+
+    #[test]
+    fn code_references_are_found_back_in_the_source() {
+        // Имя ищется целым словом, место - у последней части имени.
+        let lines = ["/**", " * QueryBuilder::make() и Builder::make()", " */"];
+        let at = |target| reference_at(lines.iter(), target);
+        assert_eq!(at("Builder::make()"), Some((1, 35)));
+        assert_eq!(at("QueryBuilder::make()"), Some((1, 17)));
+        assert_eq!(at("\\App\\Builder"), None);
+        assert_eq!(
+            reference_at(["@see \\App\\Builder"].iter(), "\\App\\Builder"),
+            Some((0, 10))
+        );
     }
 }

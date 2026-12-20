@@ -10,6 +10,7 @@ use pepe_lib::{editor::commands::drag_speed, keymap::Gesture};
 use pepe_ui::draw::{
     TextDecorations,
     code::{FOLD, GIT, MARK, PLATE_PAD, TEXT_PAD, fold_badge_right, folded_more, folded_span},
+    doc,
 };
 
 use super::{
@@ -67,6 +68,10 @@ impl Sheet<'_> {
     ) -> Option<(Source, Edges, Row)> {
         let (x, down) = ((at.x - place.x) as f32, at.y - place.y);
         let row = self.row_under(down)?;
+        // Ссылки оформленного блока - поверх него.
+        if let Some((index, _, edges)) = self.link(decor, at, place) {
+            return Some((Source::Link(row.line, index), edges, row));
+        }
         let (ui, gutter, line) = (self.look.scale.ui, self.grid.gutter, row.line);
         let first = row.piece == 0;
         let right = gutter - TEXT_PAD * ui;
@@ -92,6 +97,41 @@ impl Sheet<'_> {
         let (source, edges) = marks.find(|(_, (left, right))| (*left..*right).contains(&x))?;
 
         Some((source, edges, row))
+    }
+
+    /// Ссылка оформленного докблока под точкой `at` области `place`: номер в блоке, адрес и края.
+    pub(super) fn link(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+    ) -> Option<(usize, String, Edges)> {
+        let (x, y) = ((at.x - place.x) as f32, (at.y - place.y) as i32);
+        let row = self.row_under(at.y - place.y)?;
+        if !self.editor.is_tall(row.line) {
+            return None;
+        }
+        let docs = &decor.docs;
+        let block = &docs[docs
+            .binary_search_by_key(&row.line, |block| block.head)
+            .ok()?];
+        let top = row.top - (row.piece * self.grid.line) as i32;
+        let links = doc::links(
+            (self.look, self.fonts),
+            (self.editor, block),
+            (place.area(), top),
+            (self.grid.gutter, self.grid.shift),
+        );
+
+        links
+            .into_iter()
+            .enumerate()
+            .find_map(|(index, (rect, url))| {
+                let across = rect.left..rect.left + rect.width;
+                let down = rect.top..rect.top + rect.height as i32;
+                let edges = (rect.left, rect.left + rect.width);
+                (across.contains(&x) && down.contains(&y)).then_some((index, url, edges))
+            })
     }
 
     /// Подсказка подписи после конца строки, если точка на ней.
@@ -306,8 +346,26 @@ impl Texts {
                 line,
             }),
             Source::Doc(line) => cx.to(HintsMsg::ToggleDoc(path.clone(), line)),
+            Source::Link(line, _) => self.press_link(path, line, at, cx),
             Source::Text => self.press_text(path, at, clicks, cx),
             _ => {}
+        }
+    }
+
+    /// Нажата ссылка оформленного докблока с первой строкой `line` в точке `at`: адрес -
+    /// подсказкам.
+    fn press_link(&self, path: &PathBuf, line: usize, at: Point, cx: &mut Cx<Self>) {
+        let (seen, now) = (cx.seen(), cx.now);
+        let (Some(open), Some((_, place))) =
+            (self.open.get(path), seen.place(&text_area(path.clone())))
+        else {
+            return;
+        };
+        let place = place.at(now);
+        let sheet = open.sheet(place, now, &seen);
+        if let Some((_, url, _)) = sheet.link(&decor(path, &seen), at, place) {
+            let path = path.clone();
+            cx.to(HintsMsg::Link { path, line, url });
         }
     }
 

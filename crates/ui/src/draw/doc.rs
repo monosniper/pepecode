@@ -2,7 +2,7 @@
 
 use pepe_core::Editor;
 
-use super::{Area, Display, DocBlock, Face, Fonts, Item, Look, Scale};
+use super::{Area, Display, DocBlock, Face, Fonts, Item, Look, Rect, Scale};
 use crate::{
     draw::base::{
         blend,
@@ -45,6 +45,52 @@ pub fn rows(
     laid.lines(scale.line(Face::Code), scale.ui)
 }
 
+/// Блок `block` с верхом `top` в области шириной `width`, считая от края текста: левый край
+/// блока, ширина текста, верх первого ряда текста и раскладка.
+fn sheet(
+    (look, fonts): (&Look, &Fonts),
+    (editor, block): (&Editor, &DocBlock),
+    (width, top): (usize, i32),
+    shift: f32,
+) -> (f32, f32, f32, BlockLayout) {
+    let ui = look.scale.ui;
+    let height = editor.rows_of(block.head) * look.line();
+    let (indent, room, laid) = lay(editor, block, width, (look.scale, fonts));
+    let spare = (height as f32 - laid.height(ui)).max(0.0) / 2.0;
+    let origin = top as f32 + spare + (MARGIN + INSET + HEAD) * ui;
+
+    (indent - shift, room, origin, laid)
+}
+
+/// Ссылки оформленного блока `block` с верхом `top` в области `area`: место текста ссылки в
+/// области и адрес.
+pub fn links(
+    (look, fonts): (&Look, &Fonts),
+    (editor, block): (&Editor, &DocBlock),
+    (area, top): (Area, i32),
+    (gutter, shift): (f32, f32),
+) -> Vec<(Rect, String)> {
+    let (left, _, origin, laid) = sheet((look, fonts), (editor, block), (area.width, top), shift);
+    let x = gutter as usize as f32 + left + LEFT * look.scale.ui;
+    let mut found = Vec::new();
+    for (from, tall, pieces) in &laid.rows {
+        for piece in pieces {
+            let PieceLook::Link(url) = &piece.look else {
+                continue;
+            };
+            let rect = Rect {
+                left: x + piece.x,
+                top: (origin + from) as i32,
+                width: fonts.width(piece.face, piece.text.trim_end(), look.scale),
+                height: *tall,
+            };
+            found.push((rect, url.clone()));
+        }
+    }
+
+    found
+}
+
 /// Оформленный блок `block` поверх своих рядов с верхом `top` в области `area`: фон, линия слева
 /// цветом комментария, текст посередине рядов.
 pub fn paint(
@@ -65,7 +111,8 @@ pub fn paint(
     let height = editor.rows_of(block.head) * line;
     let below = top + line as i32;
     out.fill((0.0, gutter), below, height - line, theme.background);
-    let (indent, room, laid) = lay(editor, block, area.width, (look.scale, fonts));
+    let (left, room, origin, laid) =
+        sheet((look, fonts), (editor, block), (area.width, top), shift);
     let sheet = Area {
         left: gutter as usize,
         top: 0,
@@ -73,7 +120,6 @@ pub fn paint(
     };
     out.part(sheet, |out| {
         out.fill((0.0, area.width as f32), top, height, theme.background);
-        let left = indent - shift;
         let margin = look.scale.size(MARGIN);
         let (filled, tall) = (top + margin as i32, height.saturating_sub(2 * margin));
         // Блок под указателем - на подложке.
@@ -84,8 +130,6 @@ pub fn paint(
         }
         let guide = blend(theme.background, comment, GUIDE_SHARE);
         out.fill((left, left + GUIDE * ui), filled, tall, guide);
-        let spare = (height as f32 - laid.height(ui)).max(0.0) / 2.0;
-        let origin = top as f32 + spare + (MARGIN + INSET + HEAD) * ui;
         let x = left + LEFT * ui;
         let ring = look.scale.size(1.0);
         for &(from, to) in &laid.boxes {

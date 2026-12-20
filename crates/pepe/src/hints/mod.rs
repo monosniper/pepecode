@@ -262,6 +262,15 @@ impl Hints {
     }
 }
 
+impl Hints {
+    /// Адрес `url` - браузеру.
+    fn browse(url: String, cx: &mut Cx<Self>) {
+        let address = url.clone();
+        let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
+        cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
+    }
+}
+
 impl Component for Hints {
     const PART: Part = Part::Hints;
     const WATCHES: &'static [Family] = &[
@@ -294,6 +303,7 @@ impl Component for Hints {
             HintsMsg::Signed(spot, reply) => self.signed(spot, reply, cx),
             HintsMsg::Inlaid(asked, reply) => self.inlays_answered(asked, reply, cx),
             HintsMsg::ToggleDoc(path, line) => self.toggle_doc(path, line, cx),
+            HintsMsg::Link { path, line, url } => self.link(&path, line, url, cx),
             HintsMsg::Docs { raw } => self.docs_raw(raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
                 cx.to(StatusMsg::Show(Phrase::Opening(&url).to_string()));
@@ -382,9 +392,7 @@ impl Component for Hints {
             ) => {
                 let links = self.links(&cx.seen());
                 if let Some((_, url)) = links.into_iter().nth(index) {
-                    let address = url.clone();
-                    let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
-                    cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
+                    Self::browse(url, cx);
                 }
             }
             (

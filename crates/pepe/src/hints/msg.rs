@@ -38,6 +38,12 @@ pub enum HintsMsg {
     Inlaid((PathBuf, Range<usize>, Language), Reply<Told>),
     /// Щелчок по докблоку текста с первой строкой или по его знаку.
     ToggleDoc(PathBuf, usize),
+    /// Щелчок по ссылке оформленного докблока текста с первой строкой `line`.
+    Link {
+        path: PathBuf,
+        line: usize,
+        url: String,
+    },
     /// Все докблоки текста с клавишами - исходным текстом при `raw`, иначе оформленными.
     Docs {
         raw: bool,
