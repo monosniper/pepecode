@@ -9,7 +9,7 @@
 +cx.query(query, move |answer| DiskMsg::Written {
 
 # 7.03 знак переживает сброс хозяина
-@ exec/work.rs
+@ exec/work/works.rs
 -        self.drop_requests(|it| it.owner == part && !it.keep, world);
 +        self.drop_requests(|it| it.owner == part && !it.keep && it.sign.is_none(), world);
 
@@ -58,7 +58,7 @@
 +    ours.chain(others).max_by_key(|it| it.since)
 
 # 7.12 вид один знак на работу, а не на вид работ
-@ exec/work.rs
+@ exec/work/works.rs
 -            if !signs.iter().any(|(known, _)| *known == sign) {
 +            if true {
 

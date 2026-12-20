@@ -6,7 +6,7 @@
 +            self.publish(std::mem::take(&mut out.touched), Vec::new());
 
 # 1.02 работы сброшенного не отменяются
-@ exec/work.rs
+@ exec/work/works.rs
 -self.drop_requests(|it| it.owner == part && !it.keep, world);
 +let _ = world;
 
@@ -29,7 +29,7 @@
 +let _ = (area, source);
 
 # 1.06 повтор с тем же местом не отменяет прежний
-@ exec/work.rs
+@ exec/work/works.rs
 -self.vacate(owner, slot, going, world, steps);
 +let _ = (slot, going);
 
@@ -44,12 +44,12 @@
 +            let _ = family;
 
 # 1.09 вопросы упавшего и к нему не снимаются
-@ exec/work.rs
+@ exec/work/works.rs
 -            .extract_if(.., |_, it| it.owner == part || it.service == part);
 +            .extract_if(.., |_, _| false);
 
 # 1.10 перемена не двигает версию полосы
-@ exec/work.rs
+@ exec/work/cache.rs
 -                *self.files.entry(path).or_default() += 1;
 -                self.project += 1;
 +                self.files.entry(path).or_default();
@@ -76,7 +76,7 @@
 +let opens = torn.opens.into_iter().take(0).map(WorkOp::Open);
 
 # 1.15 открывается и мёртвый Sub
-@ exec/work.rs
+@ exec/work/works.rs
 -                if open.alive.strong_count() > 0 {
 +                if open.alive.strong_count() < 9 {
 
@@ -105,7 +105,7 @@
              return Put::Listed;
 
 # 1.20 вопрос с тем же местом не снимает прежний у службы
-@ exec/work.rs
+@ exec/work/works.rs
 -            .extract_if(.., |_, it| it.owner == owner && it.slot == *slot);
 +            .extract_if(.., |_, _| false);
 
@@ -117,7 +117,7 @@
 +{
 
 # 1.22 серверу не говорят, что ответ не нужен
-@ exec/work.rs
+@ exec/work/works.rs
 -                && request.sent
 +                && false
 
@@ -303,12 +303,12 @@
 +if panics >= PANICS + 9 || !whole {
 
 # 1.62 передача снятого вопроса ставит работу
-@ exec/work.rs
+@ exec/work/works.rs
 -                    start.slot = Some(asked.slot);
 +                    start.slot = None;
 
 # 1.63 полоса процесса занята до ответа
-@ exec/work.rs
+@ exec/work/works.rs
 -        if let Some(queue) = self.lanes.get_mut(&done.lane) {
 +        if let (Some(queue), false) = (
 +            self.lanes.get_mut(&done.lane),
@@ -366,7 +366,7 @@
 +                    let _ = (memory, key);
 
 # 1.72 отмена места не снимает работу
-@ exec/work.rs
+@ exec/work/works.rs
 -self.vacate(owner, &slot, |_| false, world, steps);
 +let _ = (owner, slot);
 
@@ -422,7 +422,7 @@
 +over,
 
 # 2.09 запросам в погасшую полосу нет отказа
-@ exec/work.rs
+@ exec/work/works.rs
 -            steps.extend(gone.map(|(_, it)| Step::Msg((it.lost)())));
 +            gone.for_each(drop);
 
@@ -433,7 +433,7 @@
 +                {
 
 # 2.11 отменённая работа остаётся в очереди
-@ exec/work.rs
+@ exec/work/works.rs
 -                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id)));
 +                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id) || true));
 
@@ -466,7 +466,7 @@
 -};
 
 # 2.18 серверу не сказано, что ответ на уходящий вопрос не нужен
-@ exec/work.rs
+@ exec/work/works.rs
 -                    (None, Lane::Server(Process(server))) => world.withdraw(server, id),
 +
 
@@ -624,7 +624,7 @@
 +let _ = below;
 
 # 3.25 сброс снимает и начатую запись
-@ exec/work.rs
+@ exec/work/works.rs
 -self.drop_requests(|it| it.owner == part && !it.keep, world);
 +self.drop_requests(|it| it.owner == part, world);
 
@@ -844,7 +844,7 @@
 +_ => {}
 
 # 3.68 подписка, чьё значение не дошло до поля, видна краю
-@ exec/work.rs
+@ exec/work/works.rs
 -if open.alive.strong_count() > 0 {
 +if open.alive.strong_count() < 9 {
 
@@ -968,7 +968,7 @@
 +let _ = own;
 
 # 5.02 упавшая работа записи молчит: запись не кончается
-@ exec/work.rs
+@ exec/work/works.rs
 -None => Some((self.table.remove(&id)?.lost)()),
 +None => {
 +self.table.remove(&id);

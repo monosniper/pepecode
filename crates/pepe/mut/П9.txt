@@ -124,7 +124,7 @@
 +        if let Some(lit) = work(Sign::Indexing, true).or(wanted.filter(|_| false)) {
 
 # 9.24 отказ сервера запомнен ответом
-@ exec/work.rs
+@ exec/work/cache.rs
 -        self.0.is_ok()
 +        true
 

@@ -1,5 +1,5 @@
 # 5.01 полоса разбора: старое первым
-@ exec/work.rs
+@ exec/work/works.rs
 -true => waiting.push_front(item),
 +true => waiting.push_back(item),
 
@@ -28,12 +28,12 @@
 +known.shift(&[], text.revision());
 
 # 5.07 начатый разбор отменён новым вопросом
-@ exec/work.rs
+@ exec/work/works.rs
 -let going = |it: &Request| it.taken && it.lane == lane && lane.newest_first();
 +let going = |it: &Request| it.taken && it.lane == lane && false;
 
 # 5.08 два разбора одного текста сразу
-@ exec/work.rs
+@ exec/work/works.rs
 -.any(|it| it.taken && place(it) == place(request))
 +.any(|it| it.taken && false && place(it) == place(request))
 

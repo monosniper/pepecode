@@ -6,7 +6,7 @@
          }
 
 # 6.2 несомое при потере захвата кладётся, а не возвращается
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -            true => self.cancel_grab(),
 -            false => self.lost(),
 +            _ => self.lost(),
@@ -113,12 +113,12 @@
 +                Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) => at,
 
 # 8.1 память разбора не стареет
-@ exec/work.rs
+@ exec/work/cache.rs
 -            Lane::Highlight => self.colors.touch(touch),
 +            Lane::Highlight => {}
 
 # 9.1 отмена снимает работу, которая меняет мир
-@ exec/work.rs
+@ exec/work/works.rs
 -            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.keep && !but(it),
 +            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
 
@@ -186,7 +186,7 @@
 +            Some(window(seen))
 
 # r.7 вернулись к месту нажатия - нести перестали
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -        held.moved |= held.grab != Grab::Carry || path > far;
 +        held.moved = held.grab != Grab::Carry || path > far;
 
