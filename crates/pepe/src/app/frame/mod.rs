@@ -31,7 +31,7 @@ impl App {
     }
 
     /// Кадр в память `frame` под окно теста (`harness::window`) тем же путём, что в окно.
-    #[cfg(test)]
+    #[cfg(any(test, feature = "measure"))]
     pub(crate) fn draw_to(&mut self, frame: &mut Vec<u32>) -> crate::app::Outcome {
         self.compose(Some(frame))
     }

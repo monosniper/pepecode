@@ -60,6 +60,8 @@ pepe-lib = { path = ".", features = ["tests"] }
 # Помощники тестов (`TempDir`, нажатия, сухие потоки), буфер обмена в памяти и вкомпилированные
 # грамматики: тесты этого крейта и `pepe`.
 [features]
+# Нажатия без окна для инструмента замеров (`--measure`).
+measure = []
 tests = [
     "dep:tree-sitter-bash",
     "dep:tree-sitter-c",

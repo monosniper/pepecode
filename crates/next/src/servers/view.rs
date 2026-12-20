@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::DocumentSymbolResponse;
 use pepe_core::Cursor;
-use pepe_lib::{diag::Problem, lsp::Program};
+use pepe_lib::{diag::Problem, hints::crumbs::Symbol, lsp::Program};
 
 use crate::exec::{Key, One};
 
@@ -105,6 +105,8 @@ impl Key for Running {
 pub struct OutlineView {
     pub revision: u64,
     pub symbols: Arc<DocumentSymbolResponse>,
+    /// Оно же плоским списком, места - в символах текста, каким он был при ответе.
+    pub found: Arc<Vec<Symbol>>,
 }
 
 impl PartialEq for OutlineView {

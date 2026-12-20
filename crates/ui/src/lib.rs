@@ -8,6 +8,8 @@ pub mod draw;
 pub mod git_status;
 pub mod keys;
 pub mod markdown;
+#[cfg(feature = "measure")]
+pub mod measure;
 pub mod paint;
 pub mod picture;
 pub mod semantic;

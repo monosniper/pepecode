@@ -4,6 +4,8 @@
 
 #[cfg(test)]
 pub(crate) use bench::*;
+#[cfg(all(feature = "measure", not(test)))]
+pub(crate) use timing::{rows, screen};
 
 #[cfg(test)]
 mod bench {
@@ -2700,5 +2702,276 @@ mod bench {
             let want = ("\"<проект>/a.txt\"".into(), "3".into(), "true".into());
             assert_eq!(found, [want]);
         }
+    }
+}
+
+/// Замеры окном без дисплея (`pepe --measure`): запуск до первого кадра с текстом, прокрутка
+/// колесом с доездом, набор и дополнение - нажатие и кадр. Потоки и часы настоящие; тот же сценарий у
+/// `pepe-next --measure` даёт им пороги.
+#[cfg(all(feature = "measure", not(test)))]
+mod timing {
+    use std::{
+        cell::Cell,
+        path::Path,
+        sync::mpsc::{self, Receiver},
+        time::{Duration, Instant},
+    };
+
+    use pepe_lib::{config::settings::Settings, keymap::pressed::press};
+    use pepe_ui::measure::{self, By, Measure, Sample, time};
+    use winit::event::{MouseScrollDelta, TouchPhase};
+
+    use crate::app::component::{Has, Screen};
+    use crate::app::{App, Event, Proxy};
+    use crate::editor::Texts;
+    use crate::editor::texts::msg::{How, On, ScrollAfter, TextsMsg};
+    use crate::files::msg::FilesMsg;
+    use crate::infra::proxy::EventLoopClosed;
+
+    thread_local! {
+        /// Окно замера без дисплея.
+        static SCREEN: Cell<Option<Screen>> = const { Cell::new(None) };
+    }
+
+    /// Окно замера; без замера - `None`. Без дисплея окна нет, кадр - под это.
+    pub(crate) fn screen() -> Option<Screen> {
+        SCREEN.get()
+    }
+
+    /// Запуски, нажатия и шаги колеса на замер.
+    const LAUNCHES: usize = 20;
+    const KEYS: usize = 300;
+    const NOTCHES: usize = 30;
+    /// Сколько после шага колеса идут кадры доезда и через сколько друг за другом.
+    const GLIDE: Duration = Duration::from_millis(250);
+    const FRAME: Duration = Duration::from_millis(8);
+    /// Тишина: столько без событий потоков.
+    const QUIET: Duration = Duration::from_millis(30);
+    /// Дольше этого первого кадра не ждут.
+    const PATIENCE: Duration = Duration::from_secs(20);
+
+    /// Окно без дисплея с проектом в каталоге замера.
+    struct Rig {
+        app: App,
+        events: Receiver<Event>,
+        pixels: Vec<u32>,
+    }
+
+    impl Rig {
+        fn new(sample: &Sample) -> Self {
+            SCREEN.set(Some(Screen {
+                width: sample.size.0 as u32,
+                height: sample.size.1 as u32,
+                factor: 1.0,
+                maximized: false,
+            }));
+            let (sender, events) = mpsc::channel();
+            let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
+            let state = Some(sample.state.clone());
+            let mut app = App::new(Settings::default(), None, state, proxy, (None, None));
+            app.send(FilesMsg::OpenProject(sample.root.clone()));
+            app.project(crate::session::msg::SessionMsg::Recall);
+
+            Rig {
+                app,
+                events,
+                pixels: Vec::new(),
+            }
+        }
+
+        fn open(&mut self, path: &Path) {
+            let how = How::default();
+            let path = path.to_owned();
+            self.app.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
+        }
+
+        fn shown(&self, path: &Path) -> bool {
+            let texts = Has::<Texts>::part(&self.app.parts);
+
+            texts
+                .shown()
+                .is_some_and(|editor| editor.buffer().path() == path)
+        }
+
+        /// События потоков, пока `done` ложно; `false` - не дождались.
+        fn until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
+            let started = Instant::now();
+            while !done(self) {
+                let Some(left) = PATIENCE.checked_sub(started.elapsed()) else {
+                    return false;
+                };
+                match self.events.recv_timeout(left) {
+                    Ok(event) => self.app.on_user_event(event),
+                    Err(_) => return false,
+                }
+                self.app.deadlines(Instant::now());
+            }
+
+            true
+        }
+
+        /// События потоков и сроки, пока они идут.
+        fn settle(&mut self) {
+            while let Ok(event) = self.events.recv_timeout(QUIET) {
+                self.app.on_user_event(event);
+            }
+            self.app.deadlines(Instant::now());
+            self.frame();
+        }
+
+        fn frame(&mut self) {
+            self.app
+                .draw_to(&mut self.pixels)
+                .expect("кадр без дисплея");
+        }
+    }
+
+    /// Запуск до первого кадра с текстом, прокрутка колесом, набор.
+    pub(crate) fn rows() -> Vec<Measure> {
+        let mut rows = Vec::new();
+        rows.extend(launch());
+        rows.extend(scroll());
+        rows.extend(typing());
+        rows.extend(completion());
+        SCREEN.set(None);
+
+        rows
+    }
+
+    /// Окно, проект и файл - до первого кадра, в котором файл показан.
+    fn launch() -> Option<Measure> {
+        let sample = measure::launch();
+        let mut times = Vec::new();
+        for _ in 0..LAUNCHES {
+            let mut shown = true;
+            times.push(time(|| {
+                let mut rig = Rig::new(&sample);
+                rig.open(&sample.file);
+                shown = rig.until(|rig| rig.shown(&sample.file));
+                rig.frame();
+            }));
+            if !shown {
+                println!("запуск: файл не показан за {PATIENCE:?}");
+                return None;
+            }
+        }
+
+        Some(sample.measure("запуск до первого кадра", times, By::P99))
+    }
+
+    /// Шаги колеса вниз над текстом и кадры доезда после каждого.
+    fn scroll() -> Option<Measure> {
+        let sample = measure::scroll(false);
+        let mut rig = Rig::new(&sample);
+        rig.open(&sample.file);
+        if !rig.until(|rig| rig.shown(&sample.file)) {
+            return None;
+        }
+        rig.settle();
+        rig.app.pointer(sample.over);
+        let mut times = Vec::new();
+        for _ in 0..NOTCHES {
+            times.push(time(|| {
+                rig.app
+                    .roll(MouseScrollDelta::LineDelta(0.0, -3.0), TouchPhase::Moved);
+                rig.frame();
+            }));
+            let began = Instant::now();
+            while began.elapsed() < GLIDE {
+                std::thread::sleep(FRAME);
+                times.push(time(|| {
+                    rig.app.deadlines(Instant::now());
+                    rig.frame();
+                }));
+                while let Ok(event) = rig.events.try_recv() {
+                    rig.app.on_user_event(event);
+                }
+            }
+            rig.settle();
+        }
+
+        Some(sample.measure("прокрутка колесом, кадр", times, By::P99))
+    }
+
+    /// Буква в середине текста: нажатие и кадр; итоги потоков - между нажатиями.
+    fn typing() -> Option<Measure> {
+        let sample = measure::scroll(true);
+        let mut rig = Rig::new(&sample);
+        rig.open(&sample.file);
+        if !rig.until(|rig| rig.shown(&sample.file)) {
+            return None;
+        }
+        rig.settle();
+        for stroke in sample.reach {
+            rig.app.key(&press::pressed(stroke));
+        }
+        rig.settle();
+        let mut times = Vec::new();
+        for _ in 0..KEYS {
+            times.push(time(|| {
+                rig.app.key(&press::text("x"));
+                rig.frame();
+            }));
+            rig.settle();
+        }
+
+        Some(sample.measure("набор буквы, нажатие и кадр", times, By::P99))
+    }
+
+    /// Набор в середине класса PHP в 50 тыс. строк: каждое набранное - с новой строки, первая буква
+    /// и следующие, по 50 раз; время - нажатие буквы и кадр.
+    fn completion() -> Vec<Measure> {
+        let sample = measure::completion();
+        let mut rig = Rig::new(&sample);
+        rig.open(&sample.file);
+        if !rig.until(|rig| rig.shown(&sample.file)) {
+            return Vec::new();
+        }
+        rig.settle();
+        let texts = Has::<Texts>::part(&rig.app.parts);
+        let lines = texts
+            .shown()
+            .map_or(0, |editor| editor.buffer().line_count());
+        let cursor = pepe_core::Cursor {
+            line: lines / 2,
+            column: 0,
+        };
+        let (on, scroll) = (On::Shown, ScrollAfter::Reveal);
+        let select = false;
+        let command = pepe_core::Command::Place { cursor, select };
+        rig.app.send(TextsMsg::Apply {
+            on,
+            command,
+            scroll,
+        });
+        rig.settle();
+        let (mut first, mut next) = (Vec::new(), Vec::new());
+        let typed = measure::COMPLETED.iter();
+        for typed in typed.flat_map(|typed| std::iter::repeat_n(typed, 50)) {
+            for stroke in measure::NEW_LINE {
+                rig.app.key(&press::pressed(stroke));
+            }
+            rig.settle();
+            for (index, letter) in typed.chars().enumerate() {
+                let spent = time(|| {
+                    rig.app.key(&press::text(&letter.to_string()));
+                    rig.frame();
+                });
+                rig.settle();
+                match index {
+                    0 => first.push(spent),
+                    _ => next.push(spent),
+                }
+            }
+        }
+
+        vec![
+            sample.measure("дополнение, первая буква в строке", first, By::P99),
+            sample.measure("дополнение, следующие буквы", next, By::P99),
+        ]
     }
 }

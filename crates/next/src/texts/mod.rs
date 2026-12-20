@@ -1094,6 +1094,7 @@ impl Component for Texts {
             let area = text_area(path.clone());
             let pane = Pane {
                 sheet: open.sheet(rect, now, seen),
+                rows: open.laid(path, rect, now, seen),
                 decor: &decor(path, seen),
                 caret: typed
                     && written(&here, seen)

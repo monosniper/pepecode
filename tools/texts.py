@@ -11,12 +11,13 @@ CYR = re.compile('[А-Яа-яЁё]')
 JOURNAL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn|spawn_lasting|worker|background|stream|legacy)\(')
 # Имя потока или срока в постоянной `..._THREAD`, `..._DEADLINE` - тоже журнал.
 THREAD = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
-# Код только для тестов; второе - у pepe-lib: его зовут и тесты pepe.
-TEST = ('#[cfg(test)]', '#[cfg(feature = "tests")]')
+# Код только для тестов; второе - у pepe-lib: его зовут и тесты pepe; третье - замеры окном без
+# дисплея в обвязке pepe (`pepe --measure`).
+TEST = ('#[cfg(test)]', '#[cfg(feature = "tests")]', '#[cfg(all(feature = "measure", not(test)))]')
 TEST_MOD = re.compile(r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
 # Не код программы: каталог текстов, сборочный сценарий, инструмент замеров (feature measure).
 SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/paint/measure.rs',
-        'crates/pepe/src/measure.rs')
+        'crates/ui/src/measure.rs', 'crates/pepe/src/measure.rs', 'crates/next/src/measure/')
 
 
 def literals(src):

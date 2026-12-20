@@ -1,73 +1,38 @@
 //! Инструмент замеров времени (`pepe --measure`, feature `measure`, вне набора тестов): кадр
-//! редактора, поднятые поверхности, перенос строк, дополнение, ранжирование файлов, грамматики.
+//! редактора, поднятые поверхности, перенос строк, дополнение, ранжирование файлов, грамматики;
+//! окном без дисплея (`app::timing`) - запуск до первого кадра, прокрутка колесом, набор.
 //! Печатает таблицу "замер - p50/p99 - порог - итог"; код выхода 1 при превышении порога.
+//! `PEPE_MEASURE=frames,live` - только эти группы.
 
 use std::{cell::RefCell, process::ExitCode};
 
 use pepe_core::{Command, Cursor};
-use pepe_ui::paint::measure::{BUDGET, By, Measure, editor, floats, frames, time};
+use pepe_ui::measure::{
+    self, BUDGET, By, COMPLETED, GRAMMAR, Measure, RANK, RANKED, WRAP, php_class, time, wrap_text,
+};
+use pepe_ui::paint::measure::{editor, floats, frames};
 
+use crate::app::harness as app;
 use crate::lang::syntax::{Language, snippet_colors};
 use pepe_lib::lang::hints::completion::words::{PhraseCache, phrases, words};
 use pepe_lib::search::files::FILES;
 use pepe_lib::search::fuzzy::rank;
 
-/// Включение переноса и смена ширины на 300 тыс. строк, мс: одиночное действие.
-const WRAP: f64 = 150.0;
-/// Ранжирование файлов на букву, мс: идёт в фоновом потоке.
-const RANK: f64 = 50.0;
-/// Загрузка грамматики и первая подсветка, мс: один раз за запуск, в фоновом потоке.
-const GRAMMAR: f64 = 300.0;
-
 pub fn run() -> ExitCode {
-    println!(
-        "{:<52} {:>9} {:>9} {:>11}  итог",
-        "замер", "p50, мс", "p99, мс", "порог, мс"
-    );
-    let mut fits = true;
-    let mut print = |rows: Vec<Measure>| {
-        for row in rows {
-            let (by, fit) = (
-                if matches!(row.by, By::P50) {
-                    "p50"
-                } else {
-                    "p99"
-                },
-                row.fits(),
-            );
-            let verdict = if fit { "ок" } else { "превышение" };
-            let limit = format!("{by} < {}", row.limit);
-            println!(
-                "{:<52} {:>9.2} {:>9.2} {limit:>11}  {verdict}",
-                row.name, row.p50, row.p99
-            );
-            fits &= fit;
-        }
-    };
-    print(frames());
-    print(floats());
-    print(wrap());
-    print(completion());
-    print(ranking());
-    print(grammars());
-
-    if fits {
-        ExitCode::SUCCESS
-    } else {
-        ExitCode::FAILURE
-    }
+    measure::run(&[
+        ("frames", frames),
+        ("floats", floats),
+        ("wrap", wrap),
+        ("completion", completion),
+        ("ranking", ranking),
+        ("grammars", grammars),
+        ("live", app::rows),
+    ])
 }
 
 /// Перенос строк на файле в 300 тыс. строк, каждая десятая - длинная.
 fn wrap() -> Vec<Measure> {
-    let mut text = String::new();
-    for index in 0..300_000 {
-        match index % 10 {
-            0 => text.push_str(&"    $value = call($argument, 'строка', 42); ".repeat(5)),
-            _ => text.push_str("    $short = line($index);"),
-        }
-        text.push('\n');
-    }
+    let text = wrap_text();
     let mut editor = editor(&text);
     let (mut on, mut off) = (Vec::new(), Vec::new());
     for _ in 0..10 {
@@ -132,8 +97,10 @@ fn completion() -> Vec<Measure> {
         cursor,
         select: false,
     });
-    let tabs = [editor];
-    let typed = ["pu", "pub", "publ", "pf", "prf", "re"];
+    let snapshot = editor.buffer().snapshot();
+    let (path, line) = (editor.buffer().path().to_owned(), cursor.line);
+    let texts = [&snapshot];
+    let typed = COMPLETED;
     let measure = |name: &str, work: &dyn Fn(&str)| {
         let times = (typed.iter())
             .flat_map(|prefix| std::iter::repeat_n(prefix, 50))
@@ -141,14 +108,16 @@ fn completion() -> Vec<Measure> {
             .collect();
         Measure::of(format!("дополнение, {name}"), times, BUDGET, By::P99)
     };
+    // Найденное для того же набранного помнится целиком: каждый замер ищет заново.
     let phrase = |phrasing: &mut PhraseCache, prefix: &str| {
         let before = format!("    {prefix}");
-        std::hint::black_box(phrases(&tabs, 0, phrasing, &before, prefix));
+        let key = (path.clone(), snapshot.revision(), line, prefix.to_owned());
+        phrasing.last = None;
+        std::hint::black_box(phrases((&texts, &path, line), phrasing, key, &before));
     };
     let warm = RefCell::new(PhraseCache::default());
     phrase(&mut warm.borrow_mut(), "pu");
-    let near = RefCell::new(None);
-    words(&tabs[0], "pu", &mut near.borrow_mut());
+    words(&snapshot, line, "pu", &mut warm.borrow_mut());
 
     vec![
         measure(
@@ -163,27 +132,14 @@ fn completion() -> Vec<Measure> {
         measure(
             "слова, первая буква в строке",
             &|prefix| {
-                std::hint::black_box(words(&tabs[0], prefix, &mut None));
+                let cold = &mut PhraseCache::default();
+                std::hint::black_box(words(&snapshot, line, prefix, cold));
             },
         ),
         measure("слова, следующие буквы", &|prefix| {
-            std::hint::black_box(words(&tabs[0], prefix, &mut near.borrow_mut()));
+            std::hint::black_box(words(&snapshot, line, prefix, &mut warm.borrow_mut()));
         }),
     ]
-}
-
-/// Класс PHP в `lines` строк: методы с телами.
-fn php_class(lines: usize) -> String {
-    let mut text = String::from("<?php\n\nclass Service\n{\n");
-    for index in 0..lines / 6 {
-        text.push_str(&format!(
-            "    public function call{index}($argument)\n    {{\n        \
-             return $this->repository->find($argument, {index});\n    }}\n\n"
-        ));
-    }
-    text.push_str("}\n");
-
-    text
 }
 
 /// Ранжирование файлов на каждую букву набора: файлы проекта `PEPE_RANK_PROJECT` (git ls-files),
@@ -197,15 +153,7 @@ fn ranking() -> Vec<Measure> {
     let names: Vec<String> = (String::from_utf8_lossy(&listed.stdout).lines())
         .map(String::from)
         .collect();
-    // Набор по буквам, как в строке ввода; последние два - без совпадений и с опечаткой.
-    let typed = [
-        "AccountService",
-        "acsrv",
-        "controller.php",
-        "qqzzxxw",
-        "Acountsrevice",
-    ];
-
+    let typed = RANKED;
     (typed.iter())
         .map(|typed| {
             let times = (1..=typed.chars().count())

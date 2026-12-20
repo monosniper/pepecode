@@ -16,7 +16,9 @@ use super::{
     Texts,
     grid::Sheet,
     journal::Chain,
-    view::{Caret, CaretView, Journal, JournalView, Kept, Text, TextView, Viewport, ViewportView},
+    view::{
+        Caret, CaretView, Journal, JournalView, Kept, Row, Text, TextView, Viewport, ViewportView,
+    },
 };
 use crate::{
     config::view::{Languages, Wraps},
@@ -483,6 +485,26 @@ impl Open {
                 false => 0,
             },
         }
+    }
+
+    /// Ряды, опубликованные видом `Viewport` текста `path`, если в `now` они те же, что
+    /// раскладка в области `rect`: место того же размера, текст не едет, вид - о нынешнем угле.
+    pub(super) fn laid<'a>(
+        &self,
+        path: &PathBuf,
+        rect: Rect,
+        now: Instant,
+        seen: &Seen<'a>,
+    ) -> Option<&'a [Row]> {
+        let corner = (self.editor.left(), self.editor.top());
+        let (_, place) = seen.place(&text_area(path.clone()))?;
+        let (area, drawn) = (place.rect.area(), rect.area());
+        let view = seen.see::<Viewport>(path)?;
+        let same = (area.width, area.height) == (drawn.width, drawn.height)
+            && self.corner(now) == corner
+            && (view.left, view.top) == corner;
+
+        same.then_some(&view.rows[..])
     }
 
     /// Текст, нарисованный в `now`.
