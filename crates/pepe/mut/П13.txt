@@ -132,7 +132,7 @@
 +        [now].into_iter().chain(own.filter(|_| false)).collect()
 
 # 13.r04 просьба записать ещё раз не пишет
-@ texts/mod.rs
+@ texts/files.rs
 -                None if open.editor().is_dirty() => open.write(again.over, cx),
 +                None if false => open.write(again.over, cx),
 

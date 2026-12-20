@@ -1,5 +1,5 @@
 # 7.01 чтение файла без знака
-@ texts/mod.rs
+@ texts/files.rs
 -let read = read.at(opening_slot(&path)).sign(Sign::Opening);
 +let read = read.at(opening_slot(&path));
 
@@ -14,7 +14,7 @@
 +        self.drop_requests(|it| it.owner == part && !it.keep && it.sign.is_none(), world);
 
 # 7.04 знак горит до конца работы, а не до отмены
-@ texts/mod.rs
+@ texts/files.rs
              if self.opening.remove(path).is_some() {
 -                cx.cancel(opening_slot(path));
              }
@@ -25,7 +25,7 @@
 +                    let _ = path;
 
 # 7.07 переход не объявлен
-@ texts/mod.rs
+@ texts/edit.rs
 -cx.emit(TextsEvent::Jumped {
 -path: path.clone(),
 -from,
@@ -131,12 +131,12 @@
 +link = Some((Source::Notice, (start, left), (0, height)));
 
 # 7.27 файл не открылся молча
-@ texts/mod.rs
+@ texts/files.rs
 -            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
 +            Answer::Fresh(Err(_)) => return,
 
 # 7.28 упавшее чтение файла молчит
-@ texts/mod.rs
+@ texts/files.rs
 -                return cx.to(StatusMsg::Fail(failed));
 +                let _ = failed;
 +                return;

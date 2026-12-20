@@ -103,7 +103,7 @@
 +            Answer::Failed => return,
 
 # 15.20 волна не рисуется во вкладках
-@ panes/mod.rs
+@ panes/band.rs
 -            flagged: flag_of(flagged(seen), path, false),
 +            flagged: None,
 
@@ -128,7 +128,7 @@
 +            NavMsg::Tip(_) => {}
 
 # 15.25 строки замечания нет в карточке подсказки
-@ hints/mod.rs
+@ hints/card.rs
 -    let said = fault.map(|fault| (fault.text.as_str(), fault.error));
 +    let said = None;
 

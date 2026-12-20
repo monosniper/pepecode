@@ -36,7 +36,7 @@
 +                if let Some(text) = clean.filter(|_| false) {
 
 # 23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
-@ texts/mod.rs
+@ texts/files.rs
 -        for path in first.clone().into_iter().chain(rest) {
 +        let _ = first;
 +        for path in rest.chain(order.shown.clone()).chain(order.other.clone()) {
@@ -84,19 +84,19 @@
 +            let _ = (order, &added, sides);
 
 # 23.16 сеанс раскладывает окно с открытыми текстами
-@ texts/mod.rs
+@ texts/files.rs
 -        let empty = self.open.iter().next().is_none() && self.opening.is_empty();
 +        let empty = true;
 
 # 23.17 кодировка из сеанса не читается
-@ texts/mod.rs
+@ texts/files.rs
  let (file, wanted, template) = (
  path.clone(),
 -self.encodings.get(&path).copied(),
 +None,
 
 # 23.18 место закрытого файла не встаёт
-@ texts/mod.rs
+@ texts/files.rs
 -            open.put(placement);
 +            let _ = placement;
 

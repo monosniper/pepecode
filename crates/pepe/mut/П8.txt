@@ -67,7 +67,7 @@
 +        self.watch.clear();
 
 # 8.14 правленый текст замещён переехавшим
-@ texts/mod.rs
+@ texts/files.rs
 -        let moves = moves.filter(|(_, to)| !kept(to));
 
 # 8.15 в корзину закрываются и правленые
@@ -259,7 +259,7 @@
 -            shelf: std::mem::take(&mut self.shelf),
 
 # 8.51 курсор в тексте рисуется, когда клавиши у дерева
-@ texts/mod.rs
+@ texts/edit.rs
 -    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
 +    typed.over || stack.is_some() || typed.over
 

@@ -15,7 +15,7 @@
 -            return cx.to(TextsMsg::Scroll { path, wheel });
 +            return drop((path, wheel));
 # fa.04 место предпросмотра у каждого текста с ним, а не у показанного
-@ texts/mod.rs
+@ texts/places.rs
 -            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
 +            .filter(|_| aside.is_some());
 # fa.05 нажатие мимо текста документа клавиши тексту не возвращает
@@ -34,7 +34,7 @@
 -            dirty: self.unsaved(seen.see::<Writing>(path).copied()),
 +            dirty: self.unsaved(None),
 # fa.08 закрытие вкладки во время записи смотрит только на правки после записанного
-@ texts/mod.rs
+@ texts/files.rs
 -        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
 +        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| it.unsaved(None));
 # fa.09 выделение предпросмотра снимается с любой сменой областей
@@ -42,11 +42,11 @@
 -        if text.and_then(|it| it.active.as_ref()) != Some(&preview_area(path)) {
 +        if text.is_some() || path.exists() {
 # fa.10 граница предпросмотра - только правая половина зазора
-@ texts/mod.rs
+@ texts/places.rs
 -            0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
 +            0 => f64::from(SPACE * seen.look().scale.ui) * 0.0,
 # fa.11 граница предпросмотра - только ниже полосы вкладок
-@ texts/mod.rs
+@ texts/places.rs
 -        Rect::new(rect.x - half, editor.y, width, editor.height).into()
 +        Rect::new(rect.x - half, rect.y, width, rect.height.min(editor.height)).into()
 # fa.12 место границы над вкладками берёт и то, что не граница

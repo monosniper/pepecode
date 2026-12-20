@@ -163,7 +163,7 @@
 +        let _ = (path, at, how);
 
 # 14.28 предпросмотр ставит найденное в середину
-@ texts/mod.rs
+@ texts/edit.rs
 -                true => Follow::Third,
 -                false => Follow::Land { center },
 +                _ => Follow::Land { center: center || peek },

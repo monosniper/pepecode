@@ -164,7 +164,7 @@
 +if let Some(area) = stack::path(&seen, &self.leaf()).into_iter().find(takes) {
 
 # 1.31 читаемый файл читается снова
-@ texts/mod.rs
+@ texts/files.rs
  if let Some(opening) = self.opening.get_mut(&path) {
  (opening.at, opening.how) = (at, how);
 -return;
@@ -175,7 +175,7 @@
 
 # 1.32 итог чтения без записи открывает
 = итог чтения без ожидания не приходит: снятие ожидания снимает и чтение, падение Texts снимает его работы
-@ texts/mod.rs
+@ texts/files.rs
 -let Some(opening) = self.opening.remove(&path) else {
 -return;
 -};
@@ -200,7 +200,7 @@
 +                let own = |open: &Open| open.owns(revision) || true;
 
 # 1.36 под вопросом о диске текст правится
-@ texts/mod.rs
+@ texts/edit.rs
 -if command.changes_text() && Self::held(path, cx) {
 +if command.changes_text() && Self::held(path, cx) && false {
 
@@ -210,7 +210,7 @@
 +        if self.full.len() > CHUNKS {
 
 # 1.40 доезд другого текста не прерван
-@ texts/mod.rs
+@ texts/places.rs
 -                self.stop(Some(path), cx);
              }
 
@@ -244,7 +244,7 @@
  let seen = match &check {
 
 # 1.46 вторая запись не ждёт первой
-@ texts/mod.rs
+@ texts/files.rs
 -let during = cx.seen().version::<Writing>(path);
 +let during: Option<u64> = None;
 
@@ -417,7 +417,7 @@
 +    
 
 # 2.07 вторая просьба "поверх" за время записи теряет "поверх"
-@ texts/mod.rs
+@ texts/files.rs
 -over: over || open.again.is_some_and(|again| again.over),
 +over,
 
@@ -497,7 +497,7 @@
 +Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => return Written::Refused,
 
 # 3.04 просьба записать ещё раз забыта
-@ texts/mod.rs
+@ texts/files.rs
 -None if open.editor().is_dirty() => open.write(again.over, cx),
 +None if again.over && false => open.write(again.over, cx),
 
@@ -526,35 +526,35 @@
 +})
 
 # 3.09 правка не снимает отметку временного
-@ texts/mod.rs
+@ texts/edit.rs
 -open.temporary &= open.editor().buffer().revision() == before;
 +let _ = before;
 
 # 3.10 временный не закрывается никогда
-@ texts/mod.rs
+@ texts/files.rs
 -if cx.ids::<Place>().find(peeked).is_none() {
 +if cx.ids::<Place>().find(peeked).is_none() && path.as_os_str().is_empty() {
 
 # 3.11 чтение для предпросмотра не отменяется
-@ texts/mod.rs
+@ texts/files.rs
 -let opening = self.opening.get(path).is_some_and(|it| it.how.peek);
 +let opening = false;
 
 # 3.12 отметка временного ставится и открытому
-@ texts/mod.rs
+@ texts/files.rs
 -        if how.peek && self.open.get(&path).is_some() {
 +        if how.peek && self.open.get(&path).is_some_and(|it| it.temporary) {
-@ texts/mod.rs
+@ texts/files.rs
 -open.temporary &= how.peek;
 +open.temporary = how.peek;
 
 # 3.13 обычное открытие не снимает отметку временного
-@ texts/mod.rs
+@ texts/files.rs
 -open.temporary &= how.peek;
 +let _ = &open;
 
 # 3.14 предпросмотр отменяет обычное открытие читаемого
-@ texts/mod.rs
+@ texts/files.rs
 -        if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
 +        if how.peek && self.opening.get(&path).is_some_and(|it| it.how.aside) {
 
@@ -800,7 +800,7 @@
 +        cx.to(TextsMsg::Open { path, at, how });
 
 # 3.60 переименованный пишется под прежним именем
-@ texts/mod.rs
+@ texts/files.rs
 -open.apply(Command::Retarget(to));
 +let _ = (open, to);
 
@@ -826,12 +826,12 @@
 +if self.rows[0].is_empty() && self.rows[1].is_empty() {
 
 # 3.65 курсор открытого файла не ставится на место
-@ texts/mod.rs
+@ texts/edit.rs
 -        let to = aim.and_then(|aim| {
 +        let to = aim.filter(|_| peek).and_then(|aim| {
 
 # 3.66 просьба записать ещё раз снята до того, как следующая запись видна
-@ texts/mod.rs
+@ texts/files.rs
 -None if open.editor().is_dirty() => open.write(again.over, cx),
 +None if open.editor().is_dirty() => {
 +open.again = None;
@@ -839,7 +839,7 @@
 +}
 
 # 3.67 просьба записать ещё раз не снимается никогда
-@ texts/mod.rs
+@ texts/files.rs
 -_ => open.again = None,
 +_ => {}
 
@@ -870,17 +870,17 @@
  let same = |path, known: &u64| revision(path, cx) == Some(*known);
 
 # 4.03 чистый текст пишется
-@ texts/mod.rs
+@ texts/files.rs
 -if during.is_none() && open.editor().is_dirty() {
 +if during.is_none() {
 
 # 4.04 чистый текст пишется ещё раз
-@ texts/mod.rs
+@ texts/files.rs
 -None if open.editor().is_dirty() => open.write(again.over, cx),
 +None => open.write(again.over, cx),
 
 # 4.05 просьба о чистом тексте посреди записи забыта
-@ texts/mod.rs
+@ texts/files.rs
 -open.again = during.map(|during| Again {
 +let dirty = open.editor().is_dirty();
 +open.again = during.filter(|_| dirty).map(|during| Again {

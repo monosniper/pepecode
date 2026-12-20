@@ -82,12 +82,12 @@
 +let command = match lines {
 
 # 11.17 перенос переключается у всех
-@ texts/mod.rs
+@ texts/edit.rs
 -open.wraps = Some(!open.wrapped(&cx.seen()));
 +open.wraps = Some(true);
 
 # 11.18 перенос закрытого забыт
-@ texts/mod.rs
+@ texts/files.rs
 -                self.wraps.insert(path.clone(), wraps);
 +                let _ = wraps;
 
@@ -131,12 +131,12 @@
 +let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap).filter(|_| false);
 
 # 11.27 переход к видимой строке стоит на месте
-@ texts/mod.rs
+@ texts/edit.rs
 -                false => Follow::Land { center },
 +                false => Follow::Land { center: center && false },
 
 # 11.28 шаг поиска всегда ставит строку в середину
-@ texts/mod.rs
+@ texts/edit.rs
 -                false => Follow::Land { center },
 +                false => Follow::Land { center: center || !peek },
 
@@ -146,7 +146,7 @@
 +                self.unseen = Some(Follow::Reveal)
 
 # 11.30 колонки сервера приняты за символы
-@ texts/mod.rs
+@ texts/edit.rs
 -            true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
 +            true => Cursor { line: at.line.min(buffer.line_count()), ..at },
 

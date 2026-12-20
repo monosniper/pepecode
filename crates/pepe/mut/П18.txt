@@ -75,7 +75,7 @@
 +            (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
 
 # 18.14 цвет имени во вкладке не по состоянию git
-@ panes/mod.rs
+@ panes/band.rs
 -            tint: names(seen).map(|names| (path, names)),
 +            tint: None,
 
@@ -96,7 +96,7 @@
 +        if found {
 
 # 18.18 колонка авторов текста не двигает
-@ panes/mod.rs
+@ panes/places.rs
 -                island.text.left += width;
 -                island.text.width -= width;
 +                let _ = width;
