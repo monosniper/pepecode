@@ -16,8 +16,8 @@ THREAD = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 TEST = ('#[cfg(test)]', '#[cfg(feature = "tests")]', '#[cfg(all(feature = "measure", not(test)))]')
 TEST_MOD = re.compile(r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
 # Не код программы: каталог текстов, сборочный сценарий, инструмент замеров (feature measure).
-SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/paint/measure.rs',
-        'crates/ui/src/measure.rs', 'crates/pepe/src/measure.rs', 'crates/pepe/src/measure/')
+SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/measure.rs',
+        'crates/pepe/src/measure/')
 
 
 def literals(src):
