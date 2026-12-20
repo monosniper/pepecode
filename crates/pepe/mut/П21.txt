@@ -20,7 +20,7 @@
 +                return;
 
 # 21.05 раздел "Окружение" без прокрутки к строке
-@ setup/mod.rs
+@ setup/input.rs
 -                self.reveal(row, cx);
 +
 
