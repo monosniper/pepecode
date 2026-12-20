@@ -20,8 +20,8 @@
 
 # d05 колесо рамки, статуса, окошек - тому, что под точкой
 @ exec/input/pointer.rs
--        Some(match under.past.text {
-+        Some(match under.past.text && false {
+-        Some(match under.past.text || self.barred(&area) {
++        Some(match self.barred(&area) {
 
 # d06 короткое меню колесо берёт себе
 @ popup/mod.rs
