@@ -44,26 +44,6 @@
 -if again || !armed.contains(dir) {
 +if !armed.contains(dir) {
 
-# 3c.10 каталоги - рабочего редактора
-@ world/first.rs
--const NAME: &str = "pepe";
-+const NAME: &str = "pepe";
-
-# 3c.11 копия идёт в каталоги рабочего редактора
-@ world/first.rs
--    for (from, path) in files(from).into_iter().zip(files(own)) {
-+    for (from, path) in files(own).into_iter().zip(files(from)) {
-
-# 3c.12 каждый запуск - первый
-@ world/first.rs
--    if own.config.exists() {
-+    if own.state.join("recent").exists() {
-
-# 3c.13 каталог настроек без настроек не создаётся
-@ world/first.rs
--    if let Err(error) = std::fs::create_dir_all(&own.config) {
-+    if let Err(error) = std::fs::create_dir_all(&own.state) {
-
 # 3c.14 потерянные события молчат
 @ world/watch.rs
 -            lost || changes.iter().any(above)
