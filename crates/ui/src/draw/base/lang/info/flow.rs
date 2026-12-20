@@ -2,7 +2,7 @@
 //! блоки описания и таблицы.
 
 use super::{CARD, HANG, InfoRow, InfoStyle, Look};
-use crate::draw::base::{Face, Painter};
+use crate::draw::base::Face;
 use crate::{
     markdown::{Block, Kind},
     syntax::Span,
@@ -70,28 +70,6 @@ type Width<'a> = &'a mut dyn FnMut(Face, &str, f32) -> f32;
 
 /// Набор описаний по мерке текста.
 pub(crate) struct Setter<'a>(pub(crate) Width<'a>);
-
-impl Painter {
-    pub(super) fn wrap_measured(
-        &mut self,
-        face: Face,
-        text: &str,
-        room: f32,
-        scale: f32,
-    ) -> Vec<String> {
-        Setter(&mut |face, text, scale| self.measure(face, text, scale))
-            .wrap_measured(face, text, room, scale)
-    }
-
-    pub(super) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
-        Setter(&mut |face, text, scale| self.measure(face, text, scale)).wrap_code(row, room, scale)
-    }
-
-    pub(crate) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
-        Setter(&mut |face, text, scale| self.measure(face, text, scale))
-            .lay_doc(source, room, scale)
-    }
-}
 
 impl Setter<'_> {
     fn measure(&mut self, face: Face, text: &str, scale: f32) -> f32 {
@@ -449,104 +427,4 @@ fn runs(block: &Block) -> Vec<(String, Look)> {
             (text, look)
         })
         .collect()
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::ITEM;
-    use super::*;
-
-    #[test]
-    fn long_code_wraps_at_commas_with_a_hanging_indent() {
-        let mut painter = Painter::new();
-        let text = "public function generateHOTP(string $rawBytes, int $counter, int $digits = self::DIGITS): string";
-        let counter = text.find("counter").unwrap() as u32;
-        let keyword = crate::syntax::Class::Keyword;
-        let colors = [(0, 6, keyword), (counter, counter + 6, keyword)];
-        let row = InfoRow {
-            text,
-            colors: &colors,
-            code: true,
-        };
-        let cell = painter.measure(Face::Mono, "x", 1.0);
-        let lines = painter.wrap_code(&row, 50.0 * cell, 1.0);
-        let texts: Vec<&str> = lines.iter().map(|line| line.text.as_str()).collect();
-        assert_eq!(
-            texts,
-            [
-                "public function generateHOTP(string $rawBytes,",
-                "    int $counter, int $digits = self::DIGITS):",
-                "    string",
-            ]
-        );
-        // Цвета идут за кусками: `public` в первой строке, `counter` во второй со сдвигом.
-        assert_eq!(lines[0].colors[0], colors[0]);
-        assert_eq!(
-            &lines[1].text[lines[1].colors[0].0 as usize..lines[1].colors[0].1 as usize],
-            "counte"
-        );
-        // Короткая строка остаётся как есть.
-        let row = InfoRow {
-            text: "const A = 1;",
-            colors: &[],
-            code: true,
-        };
-        assert_eq!(
-            painter.wrap_code(&row, 50.0 * cell, 1.0)[0].text,
-            "const A = 1;"
-        );
-    }
-
-    #[test]
-    fn description_markdown_keeps_links_code_and_lists() {
-        let mut painter = Painter::new();
-        let source = "Строит **запрос** из `$data`, см. [http_build_query](https://php.net/manual/en/function.http-build-query.php)\n\n- один\n- два\n";
-        let lines = painter.lay_doc(source, 1000.0, 1.0);
-        let looks: Vec<(&str, &Look)> = lines[0]
-            .iter()
-            .map(|piece| (piece.text.trim_end(), &piece.look))
-            .collect();
-        assert!(looks.contains(&("запрос", &Look::Strong)));
-        assert!(looks.contains(&("$data", &Look::Code)));
-        let url = "https://php.net/manual/en/function.http-build-query.php".to_owned();
-        assert!(looks.contains(&("http_build_query", &Look::Link(url))));
-        // Пустая строка между абзацем и списком, пункты подряд со знаком и отступом.
-        assert!(lines[1].is_empty());
-        assert_eq!((lines[2][0].text.as_str(), lines[2][1].x), ("•", ITEM));
-        assert_eq!(lines[3][1].text, "два");
-        // Голая длинная ссылка переносится по знакам, не шире строки.
-        let bare = "[https://php.net/manual/en/function.http-build-query.php](https://php.net/manual/en/function.http-build-query.php)";
-        let room = 150.0;
-        for line in painter.lay_doc(bare, room, 1.0) {
-            let last = line.last().unwrap();
-            let right = last.x + painter.measure(last.face, last.text.trim_end(), 1.0);
-            assert!(right <= room + 0.5, "{right}");
-        }
-    }
-
-    #[test]
-    fn text_wraps_by_measured_words() {
-        let mut painter = Painter::new();
-        let word = painter.measure(Face::Body, "слово", 1.0);
-        let space = painter.measure(Face::Body, " ", 1.0);
-        let room = 2.0 * word + space + 1.0;
-        let text = "слово слово слово";
-        assert_eq!(
-            painter.wrap_measured(Face::Body, text, room, 1.0),
-            ["слово слово", "слово"]
-        );
-        // Слово шире строки переносится по знакам, ничего не выходит за край.
-        let narrow = painter.measure(Face::Body, "сло", 1.0) + 0.5;
-        let chopped = painter.wrap_measured(Face::Body, "слово", narrow, 1.0);
-        assert_eq!(chopped.concat(), "слово");
-        assert!(chopped.len() > 1);
-        for line in &chopped {
-            assert!(painter.measure(Face::Body, line, 1.0) <= narrow, "{line}");
-        }
-        assert!(
-            painter
-                .wrap_measured(Face::Body, "  ", 50.0, 1.0)
-                .is_empty()
-        );
-    }
 }

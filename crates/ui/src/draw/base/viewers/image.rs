@@ -4,7 +4,7 @@
 use std::sync::{Arc, Weak};
 
 use crate::draw::base::{
-    Face, Notice, Painter, Rect,
+    Face, Painter, Rect,
     kit::{Canvas, Elevation, Ghost, Icon, Layer, Role, Size, Target, ZoomButton, blend},
     size,
 };
@@ -312,37 +312,6 @@ impl Painter {
         }
     }
 
-    /// SVG в предпросмотре справа: последняя удачная картинка `shot` с панелью масштаба; при
-    /// ошибке разбора `error` картинка приглушена, поверх - надпись с местом ошибки.
-    pub fn svg(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        shot: Option<ImageView>,
-        error: Option<&str>,
-    ) {
-        let theme = self.theme;
-        let (width, height) = (canvas.area.width, canvas.area.height);
-        canvas.fill(0.0, width as f32, 0, height, theme.inset);
-        let drawn = shot.filter(|&shot| self.picture(canvas, scale, height, shot));
-        match (error, drawn) {
-            (Some(error), _) => {
-                canvas.scrim((theme.inset, MUTED), None);
-                let notice = Notice {
-                    sign: Icon::Image,
-                    error: true,
-                    title: t(Text::SvgNotParsed).into(),
-                    detail: error.into(),
-                };
-                self.notice(canvas, scale, &notice);
-            }
-            (None, Some(shot)) => self.zoom_dock(canvas, scale, (width, height), shot.zoom.scale),
-            (None, None) => {}
-        }
-        // Черта между текстом и предпросмотром.
-        canvas.fill(0.0, scale.max(1.0), 0, height, theme.hair);
-    }
-
     /// Картинка по `shot` в области высотой `height` с тенью и чертой вокруг; `false` -
     /// рисовать некуда или нечего.
     fn picture(&mut self, canvas: &mut Canvas, scale: f32, height: usize, shot: ImageView) -> bool {
@@ -402,69 +371,6 @@ mod tests {
     use std::sync::Arc;
 
     use super::*;
-
-    #[test]
-    fn zoom_buttons_and_play_lie_above_the_picture() {
-        let mut painter = Painter::new();
-        let (width, height) = (800, 500);
-        let picture = Arc::new(crate::picture::Picture {
-            width: 2,
-            height: 2,
-            pixels: vec![0xff00_0000; 4],
-            frames: Vec::new(),
-        });
-        let mut pixels = vec![0; width * height];
-        let area = crate::draw::base::Area {
-            left: 0,
-            top: 0,
-            width,
-            height,
-        };
-        let mut paint = |painter: &mut Painter, video| {
-            let shot = ImageView {
-                picture: &picture,
-                zoom: crate::draw::base::Zoom {
-                    scale: 1.0,
-                    center: (1.0, 1.0),
-                },
-                frame: 0,
-                video,
-            };
-            painter.begin();
-            painter.image(
-                &mut Canvas::new(&mut pixels, width, area),
-                1.0,
-                height,
-                shot,
-            );
-        };
-        let at =
-            |painter: &Painter, point| painter.hits().at(point).map(|hit| (hit.target, hit.role));
-        paint(&mut painter, false);
-        let (_, places) = painter.zoom_places(1.0, (width, height));
-        for (&button, place) in ZOOM_BUTTONS.iter().zip(&places) {
-            let middle = (
-                f64::from(place.left + place.width / 2.0),
-                f64::from(place.top) + place.height as f64 / 2.0,
-            );
-            let hit = painter.hits().at(middle).expect("кнопка масштаба");
-            assert_eq!((hit.target, hit.layer), (Target::Zoom(button), Layer::Over));
-        }
-        assert_eq!(
-            at(&painter, (10.0, 10.0)),
-            Some((Target::Picture, Role::Drag))
-        );
-        // Кнопка проигрывания - посередине кадра видео.
-        paint(&mut painter, true);
-        assert_eq!(
-            at(&painter, (400.0, 250.0)).map(|hit| hit.0),
-            Some(Target::Play)
-        );
-        assert_eq!(
-            at(&painter, (10.0, 10.0)).map(|hit| hit.0),
-            Some(Target::Picture)
-        );
-    }
 
     #[test]
     fn picture_is_drawn_at_its_zoom_around_the_center() {

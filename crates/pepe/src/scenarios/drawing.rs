@@ -1,21 +1,12 @@
-//! Кадр окна: заголовок, острова, текст, курсор, полоса - точка в точку с `Painter` main на его
-//! раскладке; кадры, которых никто не просил.
+//! Кадр окна: заголовок, острова, текст, курсор, полоса; кадры, которых никто не просил.
 
 use std::time::Duration;
 
-use pepe_core::{Buffer, Command, Cursor, Editor, Tree};
-use pepe_lib::{
-    editor::{
-        blink::BLINK,
-        scroll::{BAR_FADE, BAR_HOLD},
-    },
-    files::file_ops,
+use pepe_lib::editor::{
+    blink::BLINK,
+    scroll::{BAR_FADE, BAR_HOLD},
 };
 use pepe_ui::{
-    draw::base::{
-        Area, Canvas, Head, Heading, Layout, Painter, PaneSplit, Status, TreeMarks, footer_height,
-        layout,
-    },
     draw::{Item, TextDecorations},
     picture::Picture,
     theme::Theme,
@@ -40,7 +31,6 @@ use crate::{
 };
 
 const SIZE: (usize, usize) = (900, 600);
-const PANEL: f32 = 272.0;
 
 fn long() -> String {
     (0..200)
@@ -63,13 +53,6 @@ fn frame(h: &mut Harness) -> Vec<u32> {
     points
 }
 
-/// Раскладка main с одной панелью или с двумя.
-fn parts(scale: f32, sides: bool, right: bool) -> Layout {
-    let halves = sides.then_some(PaneSplit { share: 0.5, right });
-
-    layout(SIZE.0, SIZE.1, scale, PANEL, true, 1, 0.0, 0.0, halves)
-}
-
 fn picture() -> Picture {
     let pixels = (0..64 * 64u32).map(|at| ((at % 256) << 24) | (at * 977 % 0xff_ffff));
 
@@ -78,186 +61,6 @@ fn picture() -> Picture {
         height: 64,
         pixels: pixels.collect(),
         frames: Vec::new(),
-    }
-}
-
-/// Строка статуса main; части, которых нет у `status`, пусты.
-pub fn line<'a>(items: &'a [String], position: &'a str) -> Status<'a> {
-    Status {
-        path: "",
-        problems: (0, 0),
-        text: "",
-        notice: None,
-        notice_link: false,
-        job: None,
-        input: None,
-        items,
-        encoding: None,
-        served: false,
-        position,
-    }
-}
-
-/// Кадр main: рама, тексты левой и правой панели (клавиши у правой, если она есть), заголовок.
-fn painted(h: &Harness, scale: f32, theme: Theme, editors: &[&Editor], bar: u32) -> Vec<u32> {
-    let mut points = vec![theme.chrome; SIZE.0 * SIZE.1];
-    let mut painter = Painter::new();
-    painter.set_theme(theme);
-    painter.favicon(picture());
-    let (sides, none) = (editors.len() > 1, TextDecorations::default());
-    let own = parts(scale, sides, sides);
-    let other = sides.then(|| parts(scale, true, false));
-    let mut canvas = |area: Area, draw: &mut dyn FnMut(&mut Canvas)| {
-        draw(&mut Canvas::new(&mut points, SIZE.0, area));
-    };
-    let editor = editors[editors.len() - 1];
-    canvas(own.pane, &mut |canvas| {
-        painter.pane(canvas, scale, (Some(editor), &none, None, None), true);
-        if bar > 0 {
-            painter.bar(canvas, scale, editor, bar);
-        }
-        painter.marks(canvas, scale, editor, &none);
-    });
-    if let Some(other) = &other {
-        canvas(other.pane, &mut |canvas| {
-            painter.other_pane(canvas, scale, (Some(editors[0]), &none, None, None));
-        });
-    }
-    let root = h.path("");
-    painter.names(&root, Default::default(), false);
-    let mut tree = Tree::new(root.clone());
-    tree.list(&root, file_ops::read(&root).unwrap());
-    let marks = TreeMarks {
-        shown: Some(editor.buffer().path()),
-        found: None,
-        focused: false,
-        drop: None,
-        cut: &[],
-    };
-    let segments = [("Файлы".to_owned(), None)];
-    let head = Head {
-        segments: &segments,
-        on: 0,
-        add: true,
-    };
-    canvas(own.panel, &mut |canvas| painter.header(canvas, scale, head));
-    canvas(own.panel, &mut |canvas| painter.footer(canvas, scale));
-    let side = footer_height(scale);
-    let inner = Area {
-        top: own.panel.top + side,
-        height: own.panel.height - 2 * side,
-        ..own.panel
-    };
-    canvas(inner, &mut |canvas| {
-        painter.tree(canvas, scale, (&tree, None), marks)
-    });
-    let strips = std::iter::once((&own, editor, true));
-    for (layout, editor, own) in strips.chain(other.iter().map(|other| (other, editors[0], false)))
-    {
-        canvas(layout.tabs, &mut |canvas| {
-            let moved = (&[][..], None);
-            painter.tabs(canvas, scale, &[editor], (0, 0, 0), own, moved, None);
-        });
-    }
-    let project = root.file_name().unwrap().to_string_lossy().into_owned();
-    let at = editor.cursor();
-    let items = ["UTF-8".to_owned(), "LF · 4".to_owned()];
-    let position = format!("{}:{}", at.line + 1, editor.cell_column(at) + 1);
-    let name = editor
-        .buffer()
-        .path()
-        .file_name()
-        .unwrap()
-        .to_string_lossy();
-    let status = Status {
-        path: &name,
-        encoding: Some(0),
-        ..line(&items, &position)
-    };
-    canvas(own.status, &mut |canvas| {
-        painter.status(canvas, scale, &status);
-    });
-    let heading = Heading {
-        project: &project,
-        branch: "",
-        checkout: true,
-    };
-    canvas(own.title, &mut |canvas| {
-        painter.title(canvas, scale, heading, scale == 1.5)
-    });
-    let all = Area {
-        left: 0,
-        top: 0,
-        width: SIZE.0,
-        height: SIZE.1,
-    };
-    canvas(all, &mut |canvas| {
-        painter.draw_island_frame(canvas, scale, &own, other.as_ref());
-    });
-
-    points
-}
-
-pub fn same(ours: &[u32], theirs: &[u32], name: &str) {
-    let off: Vec<(usize, usize)> = (0..ours.len())
-        .filter(|&at| ours[at] != theirs[at])
-        .map(|at| (at % SIZE.0, at / SIZE.0))
-        .collect();
-    let (xs, ys) = (off.iter().map(|it| it.0), off.iter().map(|it| it.1));
-    assert!(
-        off.is_empty(),
-        "{name}: разошлось {}, x {:?}..{:?}, y {:?}..{:?}",
-        off.len(),
-        xs.clone().min(),
-        xs.max(),
-        ys.clone().min(),
-        ys.max(),
-    );
-}
-
-/// Редактор main с тем же файлом, верхом и курсором.
-fn twin(h: &Harness, name: &str, cursor: Cursor) -> Editor {
-    let view = h.see::<Viewport>(&h.path(name)).unwrap();
-    let mut editor = Editor::new(Buffer::open(&h.path(name)).unwrap());
-    let select = false;
-    editor.apply(Command::Place { cursor, select });
-    editor.apply(Command::Scroll(view.top));
-
-    editor
-}
-
-#[test]
-fn window_is_drawn_as_before_at_every_scale_and_theme() {
-    for (scale, theme) in [(1.0, "dark"), (1.5, "light"), (2.0, "dark")] {
-        both(
-            &[("a.txt", &long()), ("b.txt", "короткий\n")],
-            |h| {
-                let theme = Theme::named(theme).unwrap();
-                h.configure(|settings| settings.theme = theme);
-                h.exec.send(LayoutMsg::Favicon(picture()));
-                h.exec.window(sized(scale));
-                h.open("a.txt", false);
-                let cursor = Cursor { line: 2, column: 4 };
-                h.click(&h.text_area("a.txt"), 2, 4);
-                let a = twin(h, "a.txt", cursor);
-                let theirs = painted(h, scale as f32, theme, &[&a], 0);
-                same(&frame(h), &theirs, "одна панель");
-
-                let at = h.at(&h.text_area("a.txt"), 3, 3);
-                h.wheel(at, 7.0);
-                h.wait(600);
-                let a = twin(h, "a.txt", cursor);
-                let theirs = painted(h, scale as f32, theme, &[&a], 255);
-                same(&frame(h), &theirs, "прокручено, полоса видна");
-
-                h.open("b.txt", true);
-                h.wait(3000);
-                let b = twin(h, "b.txt", Cursor { line: 0, column: 0 });
-                let a = twin(h, "a.txt", cursor);
-                let theirs = painted(h, scale as f32, theme, &[&a, &b], 0);
-                same(&frame(h), &theirs, "две панели");
-            },
-        );
     }
 }
 

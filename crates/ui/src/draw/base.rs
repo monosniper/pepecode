@@ -28,8 +28,8 @@ pub(crate) mod viewers;
 
 pub use chrome::form::{
     Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeySpot,
-    KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, form_extent,
-    form_shift, form_span, keys_extent, keys_span, style_cards, theme_cards,
+    KeysView, Part, ROW as FORM_ROW, Spot, Verdict, VerdictTone, form_area, form_extent, form_span,
+    keys_extent, keys_span, style_cards, theme_cards,
 };
 pub use chrome::modal::{Check, Dialog, Focus, ModalSpot, Role};
 pub use chrome::status::{Job, Status, Tone};
@@ -39,26 +39,24 @@ pub use chrome::welcome::welcome_fit;
 /// База шрифтов системы: приложение собирает её в фоне и отдаёт `Painter::system_fonts`.
 pub use cosmic_text::fontdb::Database as FontBase;
 pub use decor::{Start, TextDecorations};
-pub(crate) use editor::crumbs::CRUMBS;
 pub use editor::layout::{
     BorderDrag, Island, Layout, PaneSplit, SHEET_RADIUS, SPACE, aside, halves, layout, pane_gap,
     panel_gap, panel_width, room,
 };
 pub use editor::popup::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
 pub use editor::scrollbar::{
-    CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb, thumb_at,
-    thumb_columns, thumb_path, thumb_scroll,
+    CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK, bar_left, mark_at, thumb_at,
+    thumb_columns, thumb_path,
 };
 pub use editor::tabs::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width};
 pub use editor::text::{MethodSign, Sheet, cursor_column};
 use editor::text::{Row, rows_from};
 pub use face::Face;
-pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height, tree_page};
-pub(crate) use glyphs::Font;
-use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_font, shape_with};
+pub use files::tree::{Head, HeadSpot, TreeEdit, TreeMarks, footer_height, row_height};
+use glyphs::{draw, draw_slanted, draw_tinted, shape, shape_with};
 pub use kit::{
     Area, BarButton, Canvas, ChipLook, Elevation, EmptyItem, FieldSpot, FindButton, Hits, Icon,
-    Input, PointerHit, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
+    Input, SearchToggle, Size, Target, Tip, WelcomeSpot, Zone, ZoomButton, file_icon,
 };
 pub(crate) use kit::{Layer, blend, squiggle};
 pub use lang::doc::DocBlock;
@@ -71,7 +69,6 @@ pub use viewers::archive::{ArchiveSheet, archive_rows};
 pub use viewers::image::{ImageView, Zoom, fit_zoom};
 pub use viewers::markdown::MarkdownSpot;
 pub use viewers::pdf::{PdfPages, PdfStrip};
-pub(crate) use viewers::viewer::VIEW_BAR;
 pub use viewers::viewer::{Notice, ViewBar};
 
 /// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
@@ -289,80 +286,6 @@ impl Painter {
         }
     }
 
-    /// Клавиши у правой (`right`) или левой панели: её разложенные строки становятся основными.
-    pub fn side(&mut self, right: bool) {
-        if std::mem::replace(&mut self.rows_right, right) != right {
-            self.swap_other();
-        }
-    }
-
-    /// Рисует другую панель редактора: без курсора, подсветки под указателем и со своими
-    /// разложенными строками.
-    pub fn other_pane(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        parts: (
-            Option<&Editor>,
-            &TextDecorations,
-            Option<ImageView>,
-            Option<&Notice>,
-        ),
-    ) {
-        let hover = std::mem::replace(&mut self.hover, Target::Nothing);
-        self.swap_other();
-        let sheet = self.grid.drawing(Sheet::Other);
-        self.mute = true;
-        self.pane(canvas, scale, parts, false);
-        self.mute = false;
-        // Над текстом указатель текстовый, как в панели с клавишами.
-        if parts.0.is_some_and(|editor| editor.buffer().is_supported()) {
-            self.zone(canvas, Zone::Other, kit::Role::Text);
-        }
-        self.grid.drawing(sheet);
-        self.swap_other();
-        self.hover = hover;
-    }
-
-    fn swap_other(&mut self) {
-        std::mem::swap(&mut self.rows, &mut self.grid.other.0);
-        std::mem::swap(&mut self.rows_for, &mut self.grid.other.1);
-    }
-
-    /// Рисуемое дальше не оставляет мест в карте кадра (`true`): оно о другой панели.
-    pub fn set_hits_muted(&mut self, mute: bool) {
-        self.mute = mute;
-    }
-
-    /// Задаёт нажимаемое место под указателем: оно рисуется подсвеченным.
-    pub fn hover(&mut self, hover: Target) {
-        self.hover = hover;
-    }
-
-    /// Задаёт значок приложения в заголовке окна.
-    pub fn favicon(&mut self, picture: Picture) {
-        (self.favicon, self.favicon_scaled, self.logo_scaled) = (Some(picture), None, None);
-    }
-
-    /// Задаёт файлы с замечаниями и есть ли среди них ошибка.
-    pub fn flagged(&mut self, flagged: Arc<Vec<(std::path::PathBuf, bool)>>) {
-        self.flagged = flagged;
-    }
-
-    /// Задаёт корень проекта `root` и состояния его файлов в git для цвета имён; `folders` -
-    /// красить папки с изменениями внутри.
-    pub fn names(
-        &mut self,
-        root: &std::path::Path,
-        statuses: Arc<crate::git_status::GitStatuses>,
-        folders: bool,
-    ) {
-        if self.names.0 != root {
-            self.names.0 = root.to_owned();
-        }
-        (self.names.1, self.names.2) = (statuses, folders);
-    }
-
     /// Цвет волны под именем `path` по худшему замечанию: ошибка - красный, одни
     /// предупреждения - жёлтый; у каталога (`dir`) - по файлам внутри. Без замечаний - `None`.
     fn squiggle_color(&self, path: &std::path::Path, dir: bool) -> Option<u32> {
@@ -375,42 +298,6 @@ impl Painter {
         })
     }
 
-    /// Меняет цвета интерфейса.
-    pub fn set_theme(&mut self, theme: Theme) {
-        // Прозрачные места картинки смешаны с фоном прежней темы.
-        self.scaled.reset();
-        self.theme = theme;
-    }
-
-    /// Задаёт подписи сочетаний действий.
-    pub fn set_keys(&mut self, keys: crate::keys::Labels) {
-        self.keys = keys;
-    }
-
-    /// Забывает разложенные строки: показан другой файл.
-    pub fn forget_rows(&mut self) {
-        self.rows.clear();
-    }
-
-    /// Задаёт размер кода `zoom` к размеру шрифта интерфейса: код, его ячейка и строка
-    /// раскладываются заново, интерфейс не меняется.
-    pub fn set_code_zoom(&mut self, zoom: f32) {
-        if !code_zoom::set(zoom) {
-            return;
-        }
-        self.rows.clear();
-        self.cell = (f32::NAN, 0.0);
-        for face in [
-            Face::Code,
-            Face::Doc,
-            Face::DocStrong,
-            Face::DocCode,
-            Face::Inlay,
-        ] {
-            self.labels.forget(face);
-        }
-    }
-
     /// Ширина символа в пикселях.
     pub fn cell_width(&mut self, scale: f32) -> f32 {
         if self.cell.0 != scale {
@@ -419,25 +306,6 @@ impl Painter {
 
         self.cell.1
     }
-
-    /// Сколько символов помещается правее номеров строк в редакторе шириной `width`, не меньше
-    /// одного.
-    pub fn text_columns(&mut self, width: usize, scale: f32, editor: &Editor) -> f64 {
-        let cell = self.cell_width(scale);
-
-        text_columns(width, scale, cell, editor)
-    }
-}
-
-/// То же при ширине символа `cell`: без шрифтов, по готовой мерке.
-pub fn text_columns(width: usize, scale: f32, cell: f32, editor: &Editor) -> f64 {
-    let gutter = editor::text::gutter_width(editor::text::digits(editor), scale, cell);
-    f64::from((width as f32 - gutter) / cell).max(1.0)
-}
-
-/// Число строк текста, целиком помещающихся в кадр высотой `height`, не меньше одной.
-pub fn page(height: usize, scale: f32) -> usize {
-    (height / line_height(scale)).max(1)
 }
 
 /// Высота строки кода.
@@ -522,31 +390,6 @@ pub(super) mod tests {
         let body = shape_with(&mut painter.fonts, "Настройки", 1.0, Face::Body).width;
         let strong = shape_with(&mut painter.fonts, "Настройки", 1.0, Face::Strong).width;
         assert!(strong > body);
-    }
-
-    #[test]
-    fn wave_takes_the_color_of_the_worst_problem() {
-        let mut painter = Painter::new();
-        let path = std::path::PathBuf::from;
-        painter.flagged(Arc::new(vec![
-            (path("/p/a/x.php"), false),
-            (path("/p/a/y.php"), true),
-            (path("/p/b/z.php"), false),
-        ]));
-        let color = |file: &str, dir| painter.squiggle_color(std::path::Path::new(file), dir);
-        let theme = painter.theme;
-        assert_eq!(color("/p/a/x.php", false), Some(theme.warning));
-        assert_eq!(color("/p/a/y.php", false), Some(theme.error));
-        assert_eq!(color("/p/a", true), Some(theme.error));
-        assert_eq!(color("/p/b", true), Some(theme.warning));
-        assert_eq!(color("/p/c.php", false), None);
-        assert_eq!(color("/p/a/x", true), None);
-    }
-
-    #[test]
-    fn page_counts_whole_text_rows() {
-        assert_eq!(page(1013, 1.0), 50);
-        assert_eq!(page(10, 1.0), 1);
     }
 
     #[test]

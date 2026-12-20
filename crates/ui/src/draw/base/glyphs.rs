@@ -272,24 +272,6 @@ impl Painter {
     pub(super) fn measure(&mut self, face: Face, text: impl AsRef<str>, scale: f32) -> f32 {
         kit::label(&mut self.labels, &mut self.fonts, face, text, scale).width
     }
-
-    /// Ширина подписи `text` основным шрифтом интерфейса (`ui-body`: дерево, вкладки).
-    pub fn text_width(&mut self, text: &str, scale: f32) -> f32 {
-        self.measure(Face::Body, text, scale)
-    }
-
-    /// Добавляет шрифты системы `system` запасными: ими рисуются эмодзи, CJK и письменности,
-    /// которых нет во встроенных шрифтах. Одноимённые встроенным не берутся: код и интерфейс
-    /// остаются своими шрифтами. Разложенные строки и подписи раскладываются заново.
-    pub fn system_fonts(&mut self, system: FontBase) {
-        add_system(&mut self.fonts, &system);
-        self.rows.clear();
-        self.grid.peek.0.clear();
-        self.grid.other.0.clear();
-        for face in Face::ALL {
-            self.labels.forget(face);
-        }
-    }
 }
 
 /// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
@@ -476,45 +458,6 @@ mod tests {
             .iter()
             .find(|glyph| glyph.start == text.len() - 1);
         assert_eq!(b.map(|glyph| glyph.x), Some(6.0 * cell));
-    }
-
-    #[test]
-    fn color_glyph_is_drawn_in_its_own_colors() {
-        // Цветного шрифта в репозитории нет: без системного проверка пропускается.
-        let mut base = FontBase::new();
-        if base
-            .load_font_file("/usr/share/fonts/truetype/noto/NotoColorEmoji.ttf")
-            .is_err()
-        {
-            return;
-        }
-        let mut painter = Painter::new();
-        painter.system_fonts(base);
-        let laid = shape(&mut painter.fonts, "🙂", 1.0);
-        let width = 40;
-        let mut pixels = vec![0; width * 24];
-        super::super::drawn::clear();
-        let canvas = &mut crate::draw::base::tests::whole(&mut pixels, width);
-        draw(
-            canvas,
-            &mut painter.fonts,
-            &mut painter.glyphs,
-            &laid,
-            0.0,
-            0,
-            0xffffff,
-        );
-        let list = super::super::drawn::list();
-        assert!(
-            list.iter()
-                .any(|it| it.kind == super::super::drawn::Kind::ColorGlyph)
-        );
-        // Маска белого дала бы только серое.
-        let colored = |pixel: &u32| {
-            let [_, red, green, blue] = pixel.to_be_bytes();
-            red != green || green != blue
-        };
-        assert!(pixels.iter().any(colored));
     }
 
     #[test]

@@ -93,20 +93,6 @@ pub enum Target {
 }
 
 /// Место стартового экрана.
-impl Target {
-    /// Место строки ввода и её списков: поле, строка списка, предпросмотр, кнопки окошка поиска.
-    pub fn of_prompt(self) -> bool {
-        matches!(
-            self,
-            Target::Field(_)
-                | Target::Line(_)
-                | Target::Peek
-                | Target::Find(_)
-                | Target::Switch(_)
-                | Target::Check(_)
-        )
-    }
-}
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WelcomeSpot {

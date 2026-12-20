@@ -2,8 +2,8 @@
 //! сведений в углу и надпись посреди просмотра (нетекстовый файл, ход и ошибки загрузки).
 
 use crate::draw::base::{
-    Face, Painter, Rect,
-    kit::{BADGE, BarButton, Canvas, Ghost, Icon, Role, Target},
+    Face, Painter,
+    kit::{BADGE, BarButton, Canvas, Icon},
     size,
 };
 
@@ -40,118 +40,6 @@ pub struct Notice {
 }
 
 impl Painter {
-    /// Места кнопок полосы шириной `width`: справа налево от правого поля.
-    fn bar_places(&mut self, scale: f32, width: usize, bar: &ViewBar) -> Vec<Rect> {
-        let height = size(VIEW_BAR, scale);
-        let tall = size(BUTTON, scale);
-        let top = (height as i32 - tall as i32) / 2;
-        let mut right = width as f32 - BAR_RIGHT * scale;
-        let mut places: Vec<_> = (bar.actions.iter().rev())
-            .map(|&(_, _, label)| {
-                let wide = self.labeled_width(Face::Caption, label, scale);
-                right -= wide;
-                let place = Rect {
-                    left: right,
-                    top,
-                    width: wide,
-                    height: tall,
-                };
-                right -= BAR_GAP * scale;
-                place
-            })
-            .collect();
-        places.reverse();
-
-        places
-    }
-
-    /// Рисует полосу `bar` во всю область `canvas`: черта снизу, кнопки с подсветкой.
-    /// В карте попаданий: кнопки - `Target::Bar` (`Button`).
-    pub fn view_bar(&mut self, canvas: &mut Canvas, scale: f32, bar: &ViewBar) {
-        let theme = self.theme;
-        let (width, height) = (canvas.area.width, canvas.area.height);
-        canvas.fill(0.0, width as f32, 0, height, theme.background);
-        let hair = size(1.0, scale);
-        canvas.fill(0.0, width as f32, (height - hair) as i32, hair, theme.hair);
-        let places = self.bar_places(scale, width, bar);
-        let limit = places.first().map_or(width as f32, |place| place.left) - BAR_GAP * scale;
-        let gap = BAR_GAP * scale;
-        let mut left = BAR_LEFT * scale;
-        let top = |face: Face| face.centered(0, height, scale);
-        left += self.write(
-            canvas,
-            scale,
-            Face::Strong,
-            bar.name,
-            (left, top(Face::Strong)),
-            theme.text,
-        );
-        for fact in bar.details.iter().filter(|fact| !fact.is_empty()) {
-            let dot = self.measure(Face::Caption, "·", scale);
-            let wide = self.measure(Face::Small, fact, scale);
-            if left + 2.0 * gap + dot + wide > limit {
-                break;
-            }
-            left += gap;
-            left += self.write(
-                canvas,
-                scale,
-                Face::Caption,
-                "·",
-                (left, top(Face::Caption)),
-                theme.dim,
-            );
-            left += gap;
-            left += self.write(
-                canvas,
-                scale,
-                Face::Small,
-                fact,
-                (left, top(Face::Small)),
-                theme.muted,
-            );
-        }
-        if !bar.aside.is_empty() {
-            let wide = self.measure(Face::Small, bar.aside, scale);
-            let x = limit - wide;
-            if x > left + gap {
-                self.write(
-                    canvas,
-                    scale,
-                    Face::Small,
-                    bar.aside,
-                    (x, top(Face::Small)),
-                    theme.dim,
-                );
-            }
-        }
-        for (place, &(button, sign, label)) in places.iter().zip(bar.actions) {
-            let ghost = Ghost {
-                rect: *place,
-                radius: 4.0,
-                surface: theme.background,
-                target: Target::Bar(button),
-                role: Role::Button,
-                disabled: false,
-            };
-            self.labeled_button(
-                canvas,
-                scale,
-                (sign, label, Face::Caption),
-                ghost,
-                theme.text,
-            );
-        }
-    }
-
-    /// Пилюля сведений `text` в левом верхнем углу просмотра.
-    pub fn view_pill(&mut self, canvas: &mut Canvas, scale: f32, text: &str) {
-        if !text.is_empty() {
-            let at = (PILL_AT * scale, size(PILL_AT, scale) as i32);
-            self.chip(canvas, scale, at, (Face::Small, text), "");
-        }
-    }
-
     /// Надпись `notice` посреди области `canvas`: значок на плашке, заголовок и пояснение.
     pub(crate) fn notice(&mut self, canvas: &mut Canvas, scale: f32, notice: &Notice) {
         let theme = self.theme;
@@ -208,39 +96,5 @@ mod tests {
         let inner = (18..38).flat_map(|y| (18..38).map(move |x| y * width + x));
         assert!(inner.into_iter().any(|at| pixels[at] != theme.hover));
         assert_eq!(pixels[50 * width + 28], 0);
-    }
-
-    #[test]
-    fn bar_buttons_are_hit_where_they_are_drawn_from_the_right() {
-        let mut painter = Painter::new();
-        let actions = [(BarButton::Player, Icon::External, "Открыть в плеере")];
-        let bar = ViewBar {
-            name: "clip.mp4",
-            details: &["docs"],
-            aside: "",
-            actions: &actions,
-        };
-        let places = painter.bar_places(1.0, 800, &bar);
-        let place = places[0];
-        assert!((place.right() - 794.0).abs() < 0.5);
-        let middle = (
-            f64::from(place.left + place.width / 2.0),
-            f64::from(place.top) + 12.0,
-        );
-        let mut pixels = vec![0; 800 * 36];
-        let mut canvas = crate::draw::base::tests::whole(&mut pixels, 800);
-        painter.view_bar(&mut canvas, 1.0, &bar);
-        let at = |point| painter.hits().at(point).map(|hit| hit.target);
-        assert_eq!(at(middle), Some(Target::Bar(BarButton::Player)));
-        assert_eq!(at((20.0, 18.0)), None);
-        painter.view_pill(&mut canvas, 1.0, "1 × 1 · PNG");
-        let notice = Notice {
-            sign: Icon::File,
-            error: false,
-            title: "двоичный файл".into(),
-            detail: "WOFF2 · 15.5 КБ".into(),
-        };
-        painter.notice(&mut canvas, 1.0, &notice);
-        assert!(pixels.iter().any(|&pixel| pixel != pixels[0]));
     }
 }

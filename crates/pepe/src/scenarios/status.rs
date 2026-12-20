@@ -4,15 +4,13 @@ use std::{fs, sync::Arc, time::Duration};
 
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
-    draw::base::{Canvas, Job, Painter, STATUS as HEIGHT_OF, Status, Tone, size},
-    draw::{Area, TextDecorations},
+    draw::TextDecorations,
+    draw::base::Tone,
     text::{Text as Label, t},
-    theme::Theme,
 };
 
 use super::{
-    drawing::{line, same},
-    harness::{HEIGHT, Harness, WIDTH, both, window},
+    harness::{HEIGHT, Harness, both},
     probes::WitnessMsg,
 };
 use crate::{
@@ -20,8 +18,7 @@ use crate::{
     exec::{
         At, Part,
         input::Cursor,
-        place_of,
-        view::{ActivityView, Point, Sign, WindowView, Working},
+        view::{ActivityView, Point, Sign, Working},
     },
     guard::view::Quitting,
     list::UNLIT,
@@ -627,78 +624,6 @@ fn line_of_a_file_without_text_is_its_path() {
     });
 }
 
-/// Строка со всем сразу - точка в точку с `Painter`.
-#[test]
-fn line_is_drawn_as_before() {
-    for (scale, theme) in [(1.0, "dark"), (1.5, "light"), (2.0, "dark")] {
-        for (tone, percent) in [
-            (Tone::Plain, None),
-            (Tone::Error, Some(42)),
-            (Tone::Done, Some(100)),
-        ] {
-            both(&[("a.rs", "имя\n")], |h| {
-                let theme = Theme::named(theme).unwrap();
-                h.configure(|settings| settings.theme = theme);
-                h.exec.window(WindowView {
-                    scale,
-                    ..window(2.0 * WIDTH, HEIGHT)
-                });
-                h.open("a.rs", false);
-                h.servers_ready();
-                while h.exec.arrive() {}
-                let problems = Arc::new(vec![(0, 0, 1, true), (0, 1, 2, false)]);
-                let decor = TextDecorations {
-                    problems,
-                    ..TextDecorations::default()
-                };
-                let path = h.path("a.rs");
-                h.exec.send(WitnessMsg::Decor(path, Box::new(decor)));
-                let busy = ActivityView {
-                    sign: Sign::Chatting,
-                    since: h.exec.now(),
-                    percent,
-                };
-                h.exec.send(WitnessMsg::Busy(Some(busy)));
-                h.pass(SPIN * 5);
-                h.exec.send(match tone {
-                    Tone::Plain => StatusMsg::Show("сказано".into()),
-                    Tone::Error => StatusMsg::Fail("сказано".into()),
-                    Tone::Done => StatusMsg::Done("сказано".into()),
-                });
-
-                let place = place_of(&h.exec, &STATUS).unwrap().area();
-                let (width, scale) = (2 * WIDTH as usize, scale as f32);
-                assert_eq!(place.height, size(HEIGHT_OF, scale));
-                let mut points = vec![0; width * HEIGHT as usize];
-                h.exec.raster(&mut points, (width, HEIGHT as usize));
-                let ours = &points[place.top * width..];
-                let items = ["Rust · rust", "UTF-8", "LF · 4"].map(String::from);
-                let status = Status {
-                    path: "a.rs",
-                    problems: (1, 1),
-                    notice: Some(("сказано", tone)),
-                    job: Some(Job {
-                        label: "Claude",
-                        percent,
-                        turn: 5,
-                    }),
-                    encoding: Some(1),
-                    served: true,
-                    ..line(&items, "1:1")
-                };
-                let mut theirs = vec![0; width * place.height];
-                let area = Area { top: 0, ..place };
-                let mut painter = Painter::new();
-                painter.set_theme(theme);
-                let mut canvas = Canvas::new(&mut theirs, width, area);
-                painter.status(&mut canvas, scale, &status);
-                same(ours, &theirs, &format!("{tone:?} {scale}"));
-            });
-        }
-    }
-}
-
-/// Каждый знак зажигает работа или ждёт своей задачи.
 #[test]
 fn every_sign_is_lit_or_awaited() {
     let lit = [

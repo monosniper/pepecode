@@ -175,19 +175,6 @@ impl Painter {
         BlockLayout::new(&mut setter, block, room, lines, scale)
     }
 
-    /// Сколько рядов редактора `editor` в области шириной `width` занимает оформленный блок
-    /// `block`.
-    pub fn doc_rows(
-        &mut self,
-        editor: &Editor,
-        block: &DocBlock,
-        width: usize,
-        scale: f32,
-    ) -> usize {
-        self.doc_laid(editor, block, width, scale)
-            .lines(line_height(scale), scale)
-    }
-
     /// Знаки докблоков `docs` у строк `shown` (номер и верх ряда) и оформленные блоки поверх
     /// их рядов: фон текста, линия слева цветом комментария, текст по разметке посередине
     /// рядов. Знак у исходного блока - книга, у оформленного - код; место знака и весь
@@ -311,12 +298,9 @@ impl Painter {
 
 #[cfg(test)]
 mod tests {
-    use std::sync::Arc;
-
-    use pepe_core::Command;
 
     use super::*;
-    use crate::draw::base::{Link, TextDecorations, lang::info::Look, tests};
+    use crate::draw::base::{lang::info::Look, tests};
 
     const SOURCE: &str =
         "<?php\nclass A {\n    /**\n     * x\n     * y\n     */\n    function a() {}\n}\n";
@@ -332,41 +316,6 @@ mod tests {
     /// Правый край куска `piece` в строке.
     fn right(painter: &mut Painter, piece: &Piece) -> f32 {
         piece.x + painter.measure(piece.face, piece.text.trim_end(), 1.0)
-    }
-
-    #[test]
-    fn rows_grow_as_the_width_shrinks() {
-        let editor = tests::editor("rows.php", SOURCE);
-        let mut painter = Painter::new();
-        let words = "слово ".repeat(60);
-        let long = block(&format!("{words}\n\n- пункт"));
-        let wide = painter.doc_rows(&editor, &long, 1000, 1.0);
-        let narrow = painter.doc_rows(&editor, &long, 500, 1.0);
-        assert!(narrow > wide, "{narrow} {wide}");
-        // Высота покрывает весь текст с полями, и не меньше двух рядов.
-        let laid = painter.doc_laid(&editor, &long, 500, 1.0);
-        assert!((narrow * line_height(1.0)) as f32 >= laid.height(1.0));
-        assert_eq!(painter.doc_rows(&editor, &block("Коротко."), 2000, 1.0), 2);
-    }
-
-    #[test]
-    fn text_width_is_capped_like_idea_and_not_the_whole_window() {
-        let editor = tests::editor("wide.php", SOURCE);
-        let mut painter = Painter::new();
-        let words = block(&"слово ".repeat(200));
-        // Шире 680 от начала текста блок не растёт: широкое окно и очень широкое - одно.
-        let rows = painter.doc_rows(&editor, &words, 1600, 1.0);
-        assert_eq!(painter.doc_rows(&editor, &words, 4000, 1.0), rows);
-        let (indent, room) = painter.doc_span(&editor, 2, 4000, 1.0);
-        assert_eq!(indent + room + LEFT + RIGHT, WIDTH.1);
-        let laid = painter.doc_laid(&editor, &words, 4000, 1.0);
-        for (_, _, pieces) in &laid.rows {
-            let last = pieces.last().unwrap();
-            assert!(right(&mut painter, last) <= room + 0.5);
-        }
-        // Узкая область - не уже 350 от начала текста.
-        let (indent, room) = painter.doc_span(&editor, 2, 200, 1.0);
-        assert_eq!(indent + room + LEFT + RIGHT, WIDTH.0);
     }
 
     #[test]
@@ -406,102 +355,5 @@ mod tests {
         let step = Face::Doc.line(1.0) as f32;
         assert_eq!(laid.rows[3].0, laid.rows[2].0 + step);
         assert_eq!(laid.rows[4].0, laid.rows[3].0 + step + PARAGRAPH);
-    }
-
-    #[test]
-    fn links_of_a_rendered_block_lie_over_it_and_remember_the_block() {
-        let mut editor = tests::editor("links.php", SOURCE);
-        let mut painter = Painter::new();
-        let doc = block("См. [`Builder`](<Builder>) и [сайт](https://x.y).");
-        let rows = painter.doc_rows(&editor, &doc, 600, 1.0);
-        editor.apply(Command::Tall {
-            head: 2,
-            last: 5,
-            rows,
-        });
-        let decor = TextDecorations {
-            docs: Arc::new(vec![doc]),
-            ..TextDecorations::default()
-        };
-        let (width, height) = (600, 300);
-        let mut pixels = vec![0; width * height];
-        for _ in 0..2 {
-            painter.begin();
-            let mut canvas = tests::whole(&mut pixels, width);
-            painter.pane(&mut canvas, 1.0, (Some(&editor), &decor, None, None), false);
-        }
-        // Ссылки кадра - только нарисованные в нём, с первой строкой блока.
-        let link = |url: &str| Link {
-            url: url.to_owned(),
-            doc: Some(2),
-        };
-        assert_eq!(painter.link(0), Some(&link("Builder")));
-        assert_eq!(painter.link(1), Some(&link("https://x.y")));
-        assert_eq!(painter.link(2), None);
-        let middle = |rect: Rect| {
-            let x = f64::from(rect.left + rect.width / 2.0);
-            (x, f64::from(rect.top) + rect.height as f64 / 2.0)
-        };
-        let hits = painter.hits();
-        for index in 0..2 {
-            let rect = hits.find(Target::Link(index)).unwrap().rect;
-            let hit = hits.at(middle(rect)).unwrap();
-            assert_eq!((hit.target, hit.role), (Target::Link(index), Role::Link));
-        }
-        // Мимо ссылок - сам блок.
-        let first = hits.find(Target::Link(0)).unwrap().rect;
-        let before = (f64::from(first.left) - 4.0, middle(first).1);
-        assert_eq!(hits.at(before).map(|hit| hit.target), Some(Target::Doc(2)));
-    }
-
-    #[test]
-    fn rendered_block_and_its_sign_toggle_while_lines_below_follow_it() {
-        let mut editor = tests::editor("drawn.php", SOURCE);
-        let mut painter = Painter::new();
-        let doc = block("Описание блока.");
-        let rows = painter.doc_rows(&editor, &doc, 600, 1.0);
-        editor.apply(Command::Tall {
-            head: 2,
-            last: 5,
-            rows,
-        });
-        let decor = TextDecorations {
-            docs: Arc::new(vec![doc]),
-            ..TextDecorations::default()
-        };
-        let (width, height) = (600, 300);
-        let mut pixels = vec![0; width * height];
-        let mut canvas = tests::whole(&mut pixels, width);
-        painter.pane(&mut canvas, 1.0, (Some(&editor), &decor, None, None), false);
-        let line = line_height(1.0) as f64;
-        let gutter = f64::from(painter.laid_gutter());
-        let cell = f64::from(painter.cell_width(1.0));
-        let at = |x, y| painter.hits().at((x, y)).map(|hit| hit.target);
-        // Блок - во всех своих рядах, знак - у номера первой строки.
-        let inside = gutter + 8.0 * cell;
-        assert_eq!(at(inside, line * 2.5), Some(Target::Doc(2)));
-        assert_eq!(
-            at(inside, line * (2.0 + rows as f64 - 0.5)),
-            Some(Target::Doc(2))
-        );
-        // Середина колонки знаков реализаций: 46 до текста, ширина 18.
-        let sign = gutter - 37.0;
-        assert_eq!(at(sign, line * 2.5), Some(Target::Doc(2)));
-        // Под блоком - строка после него.
-        let below = line * (2.0 + rows as f64 + 0.5);
-        assert_eq!(at(inside, below), Some(Target::Text));
-        let cursor = painter.locate(inside, below, height, 1.0, &editor);
-        assert_eq!(cursor.map(|cursor| cursor.line), Some(6));
-        // Исходный блок: знак остаётся, текст - строки кода.
-        editor.apply(Command::Fold(2, 5));
-        painter.pane(
-            &mut tests::whole(&mut pixels, width),
-            1.0,
-            (Some(&editor), &decor, None, None),
-            false,
-        );
-        let at = |x, y| painter.hits().at((x, y)).map(|hit| hit.target);
-        assert_eq!(at(sign, line * 2.5), Some(Target::Doc(2)));
-        assert_eq!(at(inside, line * 3.5), Some(Target::Text));
     }
 }

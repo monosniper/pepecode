@@ -302,72 +302,7 @@ fn stop(stops: &[f32], index: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        draw::base::tests::editor,
-        draw::pen::tests::same_in,
-        markdown::{ImageRaster, blocks, blocks_with},
-        picture::Picture,
-    };
-
-    const EVERY: &str = "# Заголовок\n\n## Второй\n\nАбзац с **жирным**, *курсивом* и `кодом`, \
-                         [ссылкой](https://example.org) и ~~зачёркнутым~~.\n\n\
-                         - пункт\n  - вложенный\n1. первый\n2. второй\n\n- [x] сделано\n- [ ] нет\n\n\
-                         ```rust\nfn main() {}\n```\n\n> цитата\n\n| a | **b** |\n|---|---|\n| 1 | 2 |\n\n\
-                         ---\n\n### Третий\n\nконец\n";
-
-    /// Документ по `text` рисуется точка в точку как `Painter::markdown` на прокрутке `top`
-    /// текста и с выделением `chosen`.
-    fn same_as_painter(text: &'static str, top: f64, chosen: Option<(MarkdownSpot, MarkdownSpot)>) {
-        let size = (420, 300);
-        let mut load = |src: &str| {
-            let picture = Picture {
-                width: 30,
-                height: 20,
-                pixels: vec![0x80ff_0000; 600],
-                frames: Vec::new(),
-            };
-            (src == "a.png").then(|| ImageRaster {
-                picture: Arc::new(picture),
-                natural: (30, 20),
-            })
-        };
-        let found = Arc::new(blocks_with(text, &mut load));
-        let mut text_editor = editor("a.md", text);
-        text_editor.apply(pepe_core::Command::Scroll(top));
-        let rows = (text_editor.rows().saturating_sub(1)).max(1) as f32;
-        let share = (top as f32 / rows).clamp(0.0, 1.0);
-        same_in(
-            size,
-            |painter, canvas, ui| {
-                painter.markdown(canvas, ui, (&text_editor, chosen), &found);
-            },
-            |pen| {
-                let document = pen.markdown_layout(&found, size.0);
-                let shift = document.shift(size.1, share);
-                pen.markdown(size, &document, shift, chosen);
-            },
-        );
-    }
-
-    #[test]
-    fn every_kind_of_block_is_drawn_as_by_the_painter() {
-        same_as_painter(EVERY, 0.0, None);
-        same_as_painter(EVERY, 9.0, None);
-        let chosen = (
-            MarkdownSpot {
-                block: 0,
-                offset: 3,
-            },
-            MarkdownSpot {
-                block: 7,
-                offset: 2,
-            },
-        );
-        same_as_painter(EVERY, 0.0, Some(chosen));
-        let pictures =
-            "до\n\n![a](a.png)\n\n![Схема](missing.png)\n\n![](https://e.org/l.png)\n\nпосле\n";
-        same_as_painter(pictures, 0.0, None);
-    }
+    use crate::markdown::blocks;
 
     #[test]
     fn spot_word_paragraph_and_text_follow_the_painter() {

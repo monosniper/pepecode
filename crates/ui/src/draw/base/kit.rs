@@ -39,16 +39,15 @@ pub(crate) use field::FieldState;
 pub use field::{FieldSpot, Frame, Input};
 pub use float::Elevation;
 pub use float::anchor_by;
-pub(crate) use float::{HAIR, Shadows, TOPLIGHT, anchor, dark, scrim};
+pub(crate) use float::{HAIR, Shadows, TOPLIGHT, dark, scrim};
 pub(crate) use hits::Role;
 pub use hits::{
-    BarButton, EmptyItem, FindButton, Hits, PointerHit, SearchToggle, Target, Tip, WelcomeSpot,
-    Zone, ZoomButton,
+    BarButton, EmptyItem, FindButton, Hits, SearchToggle, Target, Tip, WelcomeSpot, Zone,
+    ZoomButton,
 };
 pub(crate) use hits::{Layer, TipWait};
 pub(crate) use icons::{BADGE, Rasters, kind};
 pub use icons::{Icon, Size, file as file_icon};
-pub(crate) use key_chip::KeyChip;
 pub use key_chip::{ChipLook, KEY_CHIP};
 pub(crate) use labels::{Labels, label};
 pub use list::{FOOT, ListSurface, Mark, NOTHING, ROW_BUTTON_ROOM, visible_rows};

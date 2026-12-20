@@ -60,9 +60,4 @@ impl Painter {
             false => self.measure(Face::Small, &key, scale) + 2.0 * KBD_PAD * scale,
         }
     }
-
-    /// Подпись сочетания действия `act` из раскладки; пустая - сочетания нет.
-    pub fn key(&self, act: Act) -> &str {
-        self.keys.get(act)
-    }
 }

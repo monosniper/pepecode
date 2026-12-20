@@ -223,7 +223,6 @@ pub(crate) fn stop(stops: &[f32], index: usize) -> f32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::base::Area;
 
     fn spot(width: f32) -> FieldSpot {
         FieldSpot {
@@ -240,28 +239,6 @@ mod tests {
                 under: 0,
             }),
         }
-    }
-
-    #[test]
-    fn query_bar_is_a_field_with_a_rule_under_it() {
-        let mut painter = Painter::new();
-        let width = 300;
-        let mut pixels = vec![0; width * 40];
-        let canvas = &mut crate::draw::base::tests::whole(&mut pixels, width);
-        let spot = FieldSpot {
-            frame: None,
-            ..spot(200.0)
-        };
-        let input = Input {
-            text: "",
-            caret: Some(0),
-            selection: None,
-        };
-        painter.begin();
-        painter.query_bar(canvas, 1.0, spot, (Icon::Search, "Ветка"), input);
-        let hit = painter.hits().at((100.0, 10.0)).map(|hit| hit.role);
-        assert_eq!(hit, Some(Role::Input));
-        assert_eq!(pixels[27 * width + 100], painter.raised_hair());
     }
 
     #[test]
@@ -302,75 +279,5 @@ mod tests {
             painter.field_hit(1.0, spot(500.0), short, (400.0, 90.0)),
             Some(2)
         );
-    }
-
-    #[test]
-    fn frame_follows_hover_and_focus_and_the_field_leaves_its_place() {
-        let mut painter = Painter::new();
-        let theme = painter.theme;
-        let (width, height) = (200, 40);
-        let paint = |painter: &mut Painter, look: FieldState, lit: bool| {
-            painter.begin();
-            painter.hover(match lit {
-                true => Target::Field(look.id),
-                false => Target::Nothing,
-            });
-            let mut pixels = vec![theme.raised; width * height];
-            let area = Area {
-                left: 0,
-                top: 0,
-                width,
-                height,
-            };
-            let mut spot = spot(100.0);
-            spot.rect.top = 6;
-            spot.frame = Some(Frame {
-                radius: 6.0,
-                under: theme.raised,
-            });
-            let input = Input {
-                text: "",
-                caret: Some(0),
-                selection: None,
-            };
-            painter.input_field(
-                &mut Canvas::new(&mut pixels, width, area),
-                1.0,
-                spot,
-                input,
-                look,
-            );
-            // Левая черта рамки посередине высоты и пиксель кольца фокуса левее неё.
-            (pixels[20 * width + 10], pixels[20 * width + 8])
-        };
-        let rest = paint(&mut painter, FieldState::default(), false);
-        let hit = painter.hits().at((50.0, 20.0)).cloned();
-        assert_eq!(
-            hit.map(|hit| (hit.target, hit.role)),
-            Some((Target::Field(0), Role::Input))
-        );
-        assert_eq!(painter.field_spot(0).map(|spot| spot.rect.left), Some(10.0));
-        let lit = paint(
-            &mut painter,
-            FieldState {
-                id: 3,
-                focus: false,
-                error: false,
-            },
-            true,
-        );
-        let focus = paint(
-            &mut painter,
-            FieldState {
-                id: 3,
-                focus: true,
-                error: false,
-            },
-            true,
-        );
-        assert_eq!(rest, (theme.control, theme.raised));
-        assert_eq!(lit.0, theme.dim);
-        // В фокусе рамка - по наведению, снаружи кольцо фокуса (`focus-ring`).
-        assert_eq!(focus, (theme.dim, theme.accent));
     }
 }

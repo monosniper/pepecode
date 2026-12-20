@@ -142,14 +142,11 @@ impl Pen<'_> {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::same;
+
     use super::*;
     use crate::{
         draw::USUAL,
-        draw::base::{
-            Painter, Target,
-            kit::{FieldState, Frame},
-        },
+        draw::base::{Painter, kit::Frame},
     };
 
     fn spot(width: f32, framed: bool) -> FieldSpot {
@@ -174,45 +171,6 @@ mod tests {
             text,
             caret: Some(caret),
             selection,
-        }
-    }
-
-    #[test]
-    fn field_is_drawn_as_by_the_painter() {
-        let long = "длинная строка поиска, которой не хватает ширины поля";
-        let texts = [
-            input("", 0, None),
-            input("поиск", 2, Some((1, 4))),
-            input(long, 53, Some((30, 53))),
-            input(long, 0, None),
-        ];
-        for text in texts {
-            for bits in 0..8 {
-                let (focus, lit, error) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-                let spot = spot(200.0, true);
-                let state = FieldState {
-                    id: 0,
-                    focus,
-                    error,
-                };
-                same(
-                    |painter, canvas, ui| {
-                        let own = if lit {
-                            Target::Field(0)
-                        } else {
-                            Target::Nothing
-                        };
-                        painter.hover(own);
-                        painter.input_field(canvas, ui, spot, text, state);
-                    },
-                    |pen| pen.field(spot, text, FieldLook { focus, lit, error }),
-                );
-            }
-            let (spot, sign) = (spot(200.0, false), (Icon::Search, "Найти"));
-            same(
-                |painter, canvas, ui| painter.query_bar(canvas, ui, spot, sign, text),
-                |pen| pen.query_bar(spot, sign, text),
-            );
         }
     }
 

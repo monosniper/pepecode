@@ -1,8 +1,8 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
 //! поиска по проекту, подложка открытого окошка, место окошка у точки.
 
-use super::{Area, Canvas, Target, blend, canvas::ShadowMask, hits::Role};
-use crate::draw::base::{FILL_ACTIVE, FILL_HOVER, Painter, Rect, size};
+use super::{Area, Canvas, blend, canvas::ShadowMask};
+use crate::draw::base::{FILL_HOVER, Painter, Rect, size};
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -59,24 +59,6 @@ const LIGHT_SHADOW: u32 = 0x2a2014;
 const SCRIM: (u32, u32) = (0x8c, 0x47);
 /// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
 const SHADOWS: usize = 4;
-
-/// Место окошка `width` на `height` у точки `at` в области `area`: под точкой через `away`,
-/// а если не влезает - над строкой с точкой; левый край у точки, не ближе `margin` к краям.
-pub(crate) fn anchor(
-    scale: f32,
-    at: (f64, f64),
-    place: (f32, usize),
-    area: Area,
-    space: (i32, f32),
-) -> Rect {
-    anchor_by(
-        crate::draw::base::line_height(scale),
-        at,
-        place,
-        area,
-        space,
-    )
-}
 
 /// То же при строке с точкой высотой `line`.
 pub fn anchor_by(
@@ -183,11 +165,6 @@ impl Painter {
         self.on_raised(FILL_HOVER)
     }
 
-    /// Нажатая или включённая кнопка на поднятой поверхности (`fill-active`).
-    pub(crate) fn raised_active(&self) -> u32 {
-        self.on_raised(FILL_ACTIVE)
-    }
-
     /// Волосяная черта на поднятой поверхности (`line-hair`).
     pub(crate) fn raised_hair(&self) -> u32 {
         self.on_raised(HAIR)
@@ -231,35 +208,12 @@ impl Painter {
         let dark = self.dark();
         self.shadows.draw(canvas, scale, (rect, lift), dark);
     }
-
-    /// Подложка открытого окошка `rect`: весь холст в карте кадра - `outside`, вокруг окошка
-    /// затемнение.
-    pub(crate) fn backdrop(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        rect: Rect,
-        outside: Target,
-    ) {
-        self.hit(canvas, canvas.whole(), outside, Role::Area);
-        self.scrim(canvas, scale, Some((rect, Elevation::High)));
-    }
-
-    /// Затемняет область `canvas`, кроме окна `hole` возвышения `lift` (`bg-scrim`).
-    pub(crate) fn scrim(&self, canvas: &mut Canvas, scale: f32, hole: Option<(Rect, Elevation)>) {
-        let alpha = scrim(self.theme.background);
-        let hole = hole.map(|(rect, lift)| {
-            let shape = (rect.left, rect.right());
-            (shape, rect.top, rect.height, lift.radius_of(rect, scale))
-        });
-        canvas.scrim((0, alpha), hole);
-    }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::base::{Area, Target};
+    use crate::draw::base::Area;
 
     #[test]
     fn shadow_darkens_around_the_shape_and_scrim_spares_the_hole() {
@@ -290,45 +244,5 @@ mod tests {
         assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
         // Угол дыры скруглён: его самый край затемнён.
         assert!(at(&pixels, 20, 20) & 0xff < 0xff);
-    }
-
-    #[test]
-    fn anchor_puts_the_window_below_the_point_or_above_its_line() {
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: 400,
-            height: 300,
-        };
-        let line = crate::draw::base::line_height(1.0) as i32;
-        let below = anchor(1.0, (390.0, 100.0), (100.0, 50), area, (4, 8.0));
-        assert_eq!((below.left, below.top), (292.0, 104));
-        let above = anchor(1.0, (0.0, 280.0), (100.0, 50), area, (4, 8.0));
-        assert_eq!((above.left, above.top), (8.0, 280 - line - 50 - 4));
-        // Шире области: у левого края.
-        let wide = anchor(1.0, (50.0, 0.0), (500.0, 50), area, (0, 0.0));
-        assert_eq!((wide.left, wide.top), (0.0, 0));
-    }
-
-    #[test]
-    fn backdrop_takes_the_whole_canvas_and_darkens_around_the_window() {
-        let mut painter = Painter::new();
-        let width = 100;
-        let mut pixels = vec![0xffffff_u32; width * 100];
-        let rect = Rect {
-            left: 30.0,
-            top: 30,
-            width: 40.0,
-            height: 40,
-        };
-        painter.begin();
-        let canvas = &mut crate::draw::base::tests::whole(&mut pixels, width);
-        painter.backdrop(canvas, 1.0, rect, Target::Info);
-        assert_eq!(
-            painter.hits().at((2.0, 2.0)).map(|hit| hit.target),
-            Some(Target::Info)
-        );
-        assert_eq!(pixels[50 * width + 50], 0xffffff);
-        assert!(pixels[2 * width + 2] & 0xff < 0xff);
     }
 }

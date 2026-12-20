@@ -352,6 +352,3 @@ impl Moved for FieldSpot {
         self
     }
 }
-
-#[cfg(test)]
-mod tests;

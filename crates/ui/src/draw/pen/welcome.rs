@@ -182,59 +182,7 @@ impl WelcomePlace {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::same_in;
     use super::*;
-    use crate::draw::base::{Target, WelcomeSpot};
-
-    #[test]
-    fn welcome_is_drawn_as_by_the_painter() {
-        let picture = || Picture {
-            width: 64,
-            height: 64,
-            pixels: (0..64 * 64u32)
-                .map(|at| at.wrapping_mul(0x0103_0705) | 0x4000_0000)
-                .collect(),
-            frames: Vec::new(),
-        };
-        let icon = picture();
-        let recent: Vec<(PathBuf, String)> = (0..3)
-            .map(|index| (format!("/p/проект {index}").into(), format!("~/{index}")))
-            .collect();
-        let size = (900, 600);
-        let area = Area {
-            left: 0,
-            top: 0,
-            width: size.0,
-            height: size.1,
-        };
-        for (hover, hot, picked) in [
-            (Target::Nothing, None, 0),
-            (Target::Welcome(WelcomeSpot::Open), Some(Spot::Open), 2),
-            (
-                Target::Welcome(WelcomeSpot::Recent(1)),
-                Some(Spot::Recent(1)),
-                0,
-            ),
-            (
-                Target::Welcome(WelcomeSpot::Forget(2)),
-                Some(Spot::Forget(2)),
-                1,
-            ),
-        ] {
-            same_in(
-                size,
-                |painter, canvas, ui| {
-                    painter.favicon(picture());
-                    painter.hover(hover);
-                    painter.welcome(canvas, ui, &recent, picked);
-                },
-                |pen| {
-                    let place = WelcomePlace::new(pen, area, recent.len());
-                    place.paint(pen, (&recent, picked), hot, Some(&icon));
-                },
-            );
-        }
-    }
 
     #[test]
     fn parts_of_the_welcome_are_found_by_a_point() {

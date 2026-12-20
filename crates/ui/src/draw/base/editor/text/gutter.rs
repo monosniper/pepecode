@@ -155,11 +155,6 @@ pub(crate) fn margin(
 }
 
 impl Painter {
-    /// Левый край текста в редакторе `editor`.
-    pub fn gutter(&mut self, editor: &Editor, scale: f32) -> f32 {
-        gutter_width(digits(editor), scale, self.cell_width(scale))
-    }
-
     /// Левый край текста, при котором разложены строки.
     pub(crate) fn laid_gutter(&self) -> f32 {
         let (_, scale, digits, cell) = self.rows_for;

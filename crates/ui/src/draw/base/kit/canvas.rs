@@ -112,30 +112,6 @@ impl<'a> Canvas<'a> {
         &mut self.pixels[start..start + self.area.width]
     }
 
-    /// Весь холст от его левого верхнего угла.
-    pub(crate) fn whole(&self) -> crate::draw::base::Rect {
-        crate::draw::base::Rect {
-            left: 0.0,
-            top: 0,
-            width: self.area.width as f32,
-            height: self.area.height,
-        }
-    }
-
-    /// Прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом `fill` в
-    /// рамке толщиной в пиксель цветом `border`.
-    pub(crate) fn framed(
-        &mut self,
-        (left, right): (f32, f32),
-        top: i32,
-        height: usize,
-        border: u32,
-        fill: u32,
-    ) {
-        self.fill(left - 1.0, right + 1.0, top - 1, height + 2, border);
-        self.fill(left, right, top, height, fill);
-    }
-
     /// Скруглённый прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом
     /// `fill` в кольце толщиной `ring` цветом `edge`.
     pub(crate) fn ringed(
