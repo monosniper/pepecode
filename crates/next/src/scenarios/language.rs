@@ -275,6 +275,18 @@ fn caret_stands_after_the_inserted_lines() {
     });
 }
 
+/// Нажатие в дерево мимо списка дополнения закрывает список и доходит до строки, как у main: глуха
+/// панель только под меню.
+#[test]
+fn press_on_the_tree_past_the_completion_reaches_the_row() {
+    both(COMPLETED, |h| {
+        completing(h, json!({"label": "alpha"}));
+        h.press(h.row("a.rs"), Button::Left);
+        assert!(h.see::<crate::completion::view::Offer>(&()).is_none());
+        assert_eq!(h.tree(), ["a.rs*"]);
+    });
+}
+
 /// Как бы ни закрылся список - Esc, окошко поверх, щелчок мимо, правый щелчок по тексту, - ждущий
 /// вопрос о вариантах снят.
 #[test]

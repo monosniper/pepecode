@@ -76,6 +76,7 @@ impl View<Area> for Link {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: false,
                 keeps: true,
+                high: false,
             })
         }
     }

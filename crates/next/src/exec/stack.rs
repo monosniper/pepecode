@@ -78,7 +78,7 @@ pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaR
 const COVER: usize = 1;
 const LINE: usize = 2;
 const FRAME: usize = 3;
-const RIM: usize = 8;
+const RIM: usize = 9;
 
 /// Уровень области в порядке поверх. Рамка окна - под затемнением и оверлеями: у main окошко и
 /// экран настроек закрывают и её.
@@ -90,9 +90,10 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
     match view.kind {
         AreaKind::Rim => RIM,
         AreaKind::Frame => FRAME,
-        AreaKind::Tip => 7,
-        AreaKind::Overlay { .. } if menu => 5,
-        AreaKind::Overlay { .. } => 6,
+        AreaKind::Tip => 8,
+        AreaKind::Overlay { .. } if menu => 6,
+        AreaKind::Overlay { .. } => 7,
+        AreaKind::Line { high: true, .. } => 5,
         AreaKind::Veil => 4,
         AreaKind::Line { .. } => LINE,
         AreaKind::Cover => COVER,

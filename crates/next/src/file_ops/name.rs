@@ -94,6 +94,7 @@ impl View<Area> for Name {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: true,
                 keeps: false,
+                high: false,
             })
         }
     }

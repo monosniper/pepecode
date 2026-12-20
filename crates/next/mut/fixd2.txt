@@ -75,3 +75,13 @@
 @ popup/view.rs
 -        Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),
 +        Anchor::Over(..) => Some(window(seen)),
+
+# e16 клавиша рвёт счёт нажатий и вне текста
+@ exec/input/pointer.rs
+-        let torn = std::mem::take(&mut self.keyed) && source == Source::Text;
++        let torn = std::mem::take(&mut self.keyed);
+
+# e17 окошко веток - под экраном настроек
+@ vcs/branches.rs
+-                high: true,
++                high: false,

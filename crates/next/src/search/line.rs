@@ -252,6 +252,7 @@ impl View<Area> for Line {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: self.kind() != Kind::Find,
                 keeps: false,
+                high: false,
             })
         }
     }

@@ -49,6 +49,7 @@ impl View<AreaKey> for Line {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: false,
                 keeps: true,
+                high: false,
             })
         }
     }

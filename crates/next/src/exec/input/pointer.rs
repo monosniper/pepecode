@@ -52,6 +52,8 @@ pub(in crate::exec) struct Pointing {
     pub(in crate::exec) cursor: Cursor,
     last: Option<(Instant, Spot)>,
     clicks: usize,
+    /// После прошлого нажатия была клавиша.
+    keyed: bool,
     /// Нажатое левой кнопкой: может захватить указатель.
     pressed: Option<(AreaRef, Source, Point)>,
     grabbed: Option<Grabbed>,
@@ -61,19 +63,20 @@ pub(in crate::exec) struct Pointing {
 }
 
 impl Pointing {
-    /// Которое нажатие подряд в место `spot`.
-    fn clicked(&mut self, now: Instant, spot: Spot) -> usize {
-        let again =
-            (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
+    /// Которое нажатие подряд в место `spot` с `source`: клавиша между нажатиями рвёт счёт только
+    /// в тексте, как у main.
+    fn clicked(&mut self, now: Instant, spot: Spot, source: Source) -> usize {
+        let torn = std::mem::take(&mut self.keyed) && source == Source::Text;
+        let again = !torn
+            && (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
         self.clicks = if again { self.clicks + 1 } else { 1 };
         self.last = Some((now, spot));
 
         self.clicks
     }
 
-    /// Клавиша между нажатиями: следующее - первое.
     pub(super) fn keyed(&mut self) {
-        self.last = None;
+        self.keyed = true;
     }
 
     /// Нажатое несут: Esc это отменяет.
@@ -406,7 +409,7 @@ impl Exec {
         if let Some(task) = later_place(source) {
             log!("нажатие в {source:?} - с задачей П{task}");
         }
-        let clicks = self.pointing.clicked(self.now, (area.clone(), under.spot));
+        let clicks = (self.pointing).clicked(self.now, (area.clone(), under.spot), source);
         if button == Button::Left {
             self.pointing.pressed = Some((area.clone(), source, at));
         }

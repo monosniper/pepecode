@@ -546,6 +546,7 @@ impl View<Area> for Line {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: false,
                 keeps: false,
+                high: false,
             })
         }
     }

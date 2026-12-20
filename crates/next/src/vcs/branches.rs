@@ -110,6 +110,7 @@ impl View<Area> for Branches {
             ..AreaView::plain(AreaKind::Line {
                 dismiss: true,
                 keeps: false,
+                high: true,
             })
         }
     }
