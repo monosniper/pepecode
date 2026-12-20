@@ -70,7 +70,7 @@ impl Session {
         (rows, roots)
     }
 
-    /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна, как main: недавние
+    /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна: недавние
     /// открываются в этом окне, выбранная папка - в новом.
     pub(super) fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();

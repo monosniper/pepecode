@@ -66,7 +66,7 @@ pub(in crate::exec) struct Pointing {
 
 impl Pointing {
     /// Которое нажатие подряд в место `spot` с `source`: клавиша между нажатиями рвёт счёт только
-    /// в тексте, как у main.
+    /// в тексте.
     fn clicked(&mut self, now: Instant, spot: Spot, source: Source) -> usize {
         let torn = std::mem::take(&mut self.keyed) && source == Source::Text;
         let again = !torn
@@ -230,7 +230,7 @@ impl Exec {
         None
     }
 
-    /// Кому колесо в точке `at`; под окошком, которое не пропускает нажатий, - тексту, как у main:
+    /// Кому колесо в точке `at`; под окошком, которое не пропускает нажатий, - тексту:
     /// затемнение вокруг окошка само не листается.
     fn rolled(&mut self, at: Point) -> Option<AreaRef> {
         let (area, under) = self.hit(at, |past| past.wheel)?;
@@ -339,7 +339,7 @@ impl Exec {
 
     /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
     /// Края окна выше оверлеев, но они мимо них и всё пропускают; вопрос о файле пропускает к
-    /// строкам ввода, как у main.
+    /// строкам ввода.
     fn missed(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
         let (seen, rim) = (self.seen(), self.rim(area));
         let kind = |it: &AreaRef| seen.see::<Area>(it).map(|view| view.kind);
@@ -395,7 +395,7 @@ impl Exec {
 
     /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
     /// закрыт, строки ввода - только левой кнопкой; правая закрывает, только если что-то
-    /// открывает (`acts`), как у main; мимо меню в глухую к нему область - только закрывает.
+    /// открывает (`acts`); мимо меню в глухую к нему область - только закрывает.
     /// `false` - нажатие дальше не идёт.
     fn press_past(&mut self, area: &AreaRef, button: Button, acts: bool) -> bool {
         let missed = self.missed(area);
@@ -435,7 +435,7 @@ impl Exec {
         stack::path(&seen, area).iter().any(deaf)
     }
 
-    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт, как у main:
+    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт:
     /// строки ссылки и сообщения - никому, строка поиска в тексте - кроме текста.
     fn kept(&self, area: &AreaRef) -> bool {
         let seen = self.seen();

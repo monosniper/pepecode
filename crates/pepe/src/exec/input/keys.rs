@@ -249,7 +249,7 @@ impl Table<'_> {
 }
 
 /// Enter строки ввода, которого она не берёт (Alt+Enter, Shift+Enter, с лишними модификаторами),
-/// - её ввод, как у main.
+/// - её ввод.
 fn accepted(reading: Reading, context: Context, view: &AreaView) -> Reading {
     let line = matches!(context, Context::Prompt | Context::PromptList);
     let enter = |act: &K| matches!(act, K::FindSelectFound | K::ListOpenAside);

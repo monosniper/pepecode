@@ -767,8 +767,7 @@ impl Exec {
         self.works.subs()
     }
 
-    /// Ближайший срок компонентов и указателя, кадры доезда не в счёт: так шагает время обвязка
-    /// main.
+    /// Ближайший срок компонентов и указателя, кадры доезда не в счёт.
     pub fn next_due(&mut self) -> Option<Instant> {
         let pointing = self.pointing.due();
         let due: Vec<Due> = Part::ALL

@@ -284,7 +284,7 @@ impl Setup {
                     project,
                 };
                 self.open.insert((), open, cx);
-                // Клавиши под экраном и после него - у редактора, как main.
+                // Клавиши под экраном и после него - у редактора.
                 cx.focus(crate::exec::view::EDITOR);
             }
         }
@@ -396,7 +396,7 @@ impl Component for Setup {
                 }
             }
             // Показ другой вкладки и смена проекта закрывают экран; закрытие вкладки под ним - нет,
-            // он остаётся над соседней, как у main.
+            // он остаётся над соседней.
             KeyRef::Shown(()) => {
                 let shown = cx.see::<Shown>(&()).and_then(|it| it.active().cloned());
                 let under = self.open.get(&()).map(|open| open.under.clone());
@@ -551,7 +551,7 @@ impl Component for Setup {
     }
 
     /// Экран закрыт, вкладка "Клавиши" покинута, отчёт о подключениях не ждётся; сдвиг, карточки
-    /// и последний отчёт остаются, как main.
+    /// и последний отчёт остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Setup {
             shift: self.shift,

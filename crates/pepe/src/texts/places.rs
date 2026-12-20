@@ -41,8 +41,8 @@ impl View<Place> for Cover {
 pub(super) struct Side;
 
 impl View<Place> for Side {
-    /// Место предпросмотра с его границей, как `Zone::AsideGrip` main: от заголовка окна до
-    /// строки статуса, у Markdown - ещё половина зазора над текстом.
+    /// Место предпросмотра с его границей: от заголовка окна до строки статуса, у Markdown - ещё
+    /// половина зазора над текстом.
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
         let aside = seen.see::<Aside>(&()).cloned().flatten();
         let place = (seen.see::<Islands>(&()))

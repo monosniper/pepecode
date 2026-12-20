@@ -144,7 +144,7 @@ impl Texts {
         Some((caret(focused, elapsed), start + turn(elapsed)))
     }
 
-    /// Строки текста `path`, видимые целиком с его верха, как их считает main.
+    /// Строки текста `path`, видимые целиком с его верха.
     fn sight(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<Range<usize>> {
         let editor = self.open.get(path)?.editor();
         let height = Self::place(path, cx)?.height as usize;
@@ -248,7 +248,7 @@ impl Component for Texts {
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
                     open.reload(buffer, stamp, cx.now);
-                    // Перечитанный текст мигание начинает заново, как у main.
+                    // Перечитанный текст мигание начинает заново.
                     self.blinks = Some(cx.now);
                 }
             }

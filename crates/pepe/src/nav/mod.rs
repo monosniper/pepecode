@@ -177,7 +177,7 @@ impl Nav {
         }
         #[expect(
             clippy::disallowed_methods,
-            reason = "пространство имён PHP - по имени файла и при выключенном языке, как main"
+            reason = "пространство имён PHP - по имени файла и при выключенном языке"
         )]
         let php = Language::of(&path) == Some(Language::Php);
         let line = text.snapshot.line(cursor.line);

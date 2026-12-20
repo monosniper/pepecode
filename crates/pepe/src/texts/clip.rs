@@ -36,7 +36,7 @@ impl Spot {
 impl Texts {
     /// Выделенное или строки курсоров - в буфер обмена; `cut` - и из текста. Скопированная строка
     /// единственного курсора выделяется, кроме как под экраном настроек: там текст курсоров не
-    /// двигает, как у main.
+    /// двигает.
     pub(super) fn copy(&mut self, path: &PathBuf, cut: bool, cx: &mut Cx<Self>) {
         if cut && Self::held(path, cx) {
             return cx.refuse(Label::CutNotEditable);

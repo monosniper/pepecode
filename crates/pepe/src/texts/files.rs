@@ -90,7 +90,7 @@ impl Texts {
         if self.open.get(&path).is_some() {
             return self.show(path, Opening { at, how, rescued }, cx);
         }
-        // Клавиши - редактору сразу, а не когда файл прочтут, как в main.
+        // Клавиши - редактору сразу, а не когда файл прочтут.
         if how.show && !how.stay && !how.peek {
             cx.focus(EDITOR);
         }

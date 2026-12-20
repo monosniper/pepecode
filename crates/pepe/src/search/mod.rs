@@ -256,7 +256,7 @@ impl Search {
         };
         let (number, before) = (line.number, line.query.text().to_owned());
         let edited = edit(line.typing(), number, cx) == Outcome::Edited;
-        // Файлы ранжируются на каждую правку, как в main.
+        // Файлы ранжируются на каждую правку.
         if line.query.text() != before || edited && matches!(line.of, Of::File(_)) {
             self.retyped(cx);
         }
@@ -415,7 +415,7 @@ impl Component for Search {
                 cause: Cause::Chosen,
                 ..
             }) if self.grep().is_some() && self.peeked.get(path).is_some() => self.close(cx),
-            // Список файлов - заново, только если файлы появились или пропали, как у main.
+            // Список файлов - заново, только если файлы появились или пропали.
             Event::Disk(DiskEvent::Changed { moved, .. }) => {
                 self.outdate(cx);
                 if !moved.is_empty() {

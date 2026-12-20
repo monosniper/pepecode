@@ -300,7 +300,7 @@ impl Search {
             }
             Of::Grep(grep) => {
                 let place = GrepPlace::new(pen, area, line.with.is_some());
-                // Мимо окошка под затемнением левая кнопка только закрывает его (`Outside` main),
+                // Мимо окошка под затемнением левая кнопка только закрывает его,
                 // правая - меню того, что под ним.
                 if !place.rect.contains(point) {
                     let act = Some(Act::Key(K::CommonCancel));

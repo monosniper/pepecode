@@ -299,8 +299,8 @@ impl Panes {
         cx.focus(EDITOR);
     }
 
-    /// Вкладки `path` больше нет: вести нечего; отпущенная вкладка, которая ещё летит на место,
-    /// встаёт на него сразу, как у main.
+    /// Вкладки `path` нет: вести нечего; отпущенная вкладка, которая ещё летит на место, встаёт на
+    /// него сразу.
     pub(super) fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self.held.take_if(|held| held.path == *path).is_some() {
             cx.let_go();

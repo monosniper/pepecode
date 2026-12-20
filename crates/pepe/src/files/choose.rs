@@ -179,8 +179,7 @@ impl Files {
         }
     }
 
-    /// Колесо над шапкой и подвалом при показанном списке - его владельцу, как над самим списком
-    /// (`WheelTarget::Panel` main).
+    /// Колесо над шапкой и подвалом при показанном списке - его владельцу, как над самим списком.
     pub(super) fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
             Some(Part::Vcs) => cx.to(VcsMsg::Wheel(wheel)),

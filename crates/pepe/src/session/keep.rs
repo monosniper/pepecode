@@ -100,7 +100,7 @@ impl Session {
         self.checked_at.filter(|_| self.touched).map(|at| at + KEEP)
     }
 
-    /// Текст сеанса: части по порядку main, места закрытых - до мест открытых.
+    /// Текст сеанса: части в постоянном порядке, места закрытых - до мест открытых.
     fn text(&self, seen: &Seen) -> Vec<u8> {
         let mut text = layout_part(seen);
         let open = |path: &PathBuf| seen.see::<Text>(path).is_some();

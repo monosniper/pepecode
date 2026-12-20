@@ -165,7 +165,7 @@ impl View<Viewed> for Sheet {
                 }
             }
             Shows::Picture(shot) => {
-                // Действующий масштаб - по месту под полосой, как спот main.
+                // Действующий масштаб - по месту под полосой.
                 seen.see::<crate::panes::view::Islands>(&());
                 seen.place(&view_area(path.clone()));
                 let room = room(path, &seen.seen());

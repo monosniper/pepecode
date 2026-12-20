@@ -80,8 +80,8 @@ const LINE: usize = 2;
 const FRAME: usize = 3;
 const RIM: usize = 10;
 
-/// Уровень области в порядке поверх. Рамка окна - под затемнением и оверлеями: у main окошко и
-/// экран настроек закрывают и её.
+/// Уровень области в порядке поверх. Рамка окна - под затемнением и оверлеями: окошко и экран
+/// настроек закрывают и её.
 fn level(seen: &Seen, area: &AreaRef) -> usize {
     let Some(view) = seen.see::<Area>(area) else {
         return 0;
@@ -92,7 +92,7 @@ fn level(seen: &Seen, area: &AreaRef) -> usize {
         AreaKind::Frame => FRAME,
         AreaKind::Tip => 9,
         AreaKind::Overlay { .. } if context == Some(Context::Menu) => 6,
-        // Окошко - над вопросом о файле, как у main.
+        // Окошко - над вопросом о файле.
         AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
         AreaKind::Overlay { .. } => 7,
         AreaKind::Line { high: true, .. } => 5,

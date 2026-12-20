@@ -271,7 +271,7 @@ impl Vcs {
         let (rows, now, number) = (self.page(cx), cx.now, open.number);
         match act {
             K::CommonCancel => _ = self.branches.remove(&(), cx),
-            // Окошко другого вида открыло это действие: прежнее место открытия забыто, как у main.
+            // Окошко другого вида открыло это действие: прежнее место открытия забыто.
             K::GitBranches | K::GitCheckout => {
                 let origin = Origin {
                     act: Act::Key(act),

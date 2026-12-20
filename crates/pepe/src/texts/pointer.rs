@@ -221,7 +221,7 @@ impl Texts {
             };
         }
         // Нажатия по полосе и знакам считаются не в месте текста: нажатие в текст после них -
-        // первое, как у main.
+        // первое.
         let hand = |source| Under {
             source,
             cursor: Pointer::Pointer,

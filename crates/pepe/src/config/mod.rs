@@ -470,7 +470,7 @@ impl Component for Config {
     }
 
     /// Настройки, файл и вкладка остаются; применённый текст забыт: файл перечитывается и
-    /// применяется заново, как main.
+    /// применяется заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Config {
             commands: std::mem::take(&mut self.commands),
