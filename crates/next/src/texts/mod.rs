@@ -903,6 +903,7 @@ impl Component for Texts {
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
             TextsMsg::Resume(resume) => self.resume(resume, cx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx),
+            TextsMsg::Menu { path, at } => self.menu(&path, at, Source::Around, cx),
             TextsMsg::Scroll { path, wheel } => self.wheel(&path, wheel, cx),
             TextsMsg::Keys(path) => self.unside(Some(&path), cx),
         }

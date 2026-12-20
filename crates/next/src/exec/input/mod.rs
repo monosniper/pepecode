@@ -52,6 +52,8 @@ pub enum Source {
     Doc(usize),
     /// Подпись после конца строки.
     Note(usize),
+    /// Поле редактора вокруг текста.
+    Around,
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,

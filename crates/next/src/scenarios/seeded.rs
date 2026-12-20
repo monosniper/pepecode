@@ -39,7 +39,6 @@ fn minimize_over_the_settings_closes_them() {
 }
 
 #[test]
-#[ignore = "ошибка: правая кнопка мимо меню закрывает его, у main меню остаётся"]
 fn right_press_past_a_menu_keeps_it() {
     let (seen, _) = played("правая-кнопка-мимо-меню");
     assert_eq!(
@@ -49,7 +48,6 @@ fn right_press_past_a_menu_keeps_it() {
 }
 
 #[test]
-#[ignore = "ошибка: Enter с Ctrl+Alt+Shift+Super в строке ввода не исполняет её, у main исполняет"]
 fn enter_with_all_modifiers_runs_the_prompt() {
     let (seen, _) = played("enter-с-модификаторами-в-строке");
     let told = "не похоже на ссылку merge request или pull request";
@@ -58,7 +56,6 @@ fn enter_with_all_modifiers_runs_the_prompt() {
 }
 
 #[test]
-#[ignore = "ошибка: правая кнопка на верхнем поле области текста меню текста не открывает, у main открывает"]
 fn right_press_over_the_text_top_opens_its_menu() {
     let (seen, _) = played("правая-кнопка-над-верхом-текста");
     assert!(
@@ -69,7 +66,7 @@ fn right_press_over_the_text_top_opens_its_menu() {
 }
 
 #[test]
-#[ignore = "ошибка: каталог с новым файлом, записанным снаружи, в дереве не цветом нового файла, у main - им"]
+#[ignore = "вопрос: настоящий main за свёрнутым каталогом не следит (inotify не рекурсивен) и о d/new.txt не узнаёт; перемену даёт подложной край обвязки main, который сообщает о любом пути. Чинить обвязку main или считать запись неверной?"]
 fn directory_of_a_new_outside_file_is_coloured_new() {
     let (_, frame) = played("новый-файл-снаружи-в-дереве");
     let directory = frame
@@ -89,7 +86,6 @@ fn ctrl_wheel_past_the_text_sizes_the_code() {
 }
 
 #[test]
-#[ignore = "ошибка: после прокрутки колесом и набора полоса прокрутки видна, у main - нет"]
 fn typing_after_the_wheel_takes_the_scrollbar_off() {
     let (_, frame) = played("полоса-после-набора");
     // Середина полосы: у main - фон текста.

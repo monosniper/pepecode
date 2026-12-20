@@ -488,6 +488,20 @@ impl Panes {
         cx.focus(EDITOR);
     }
 
+    /// Правая кнопка на поле редактора в точке `at`: клавиши - панели под ней, меню - её текста.
+    fn around(&mut self, at: Point, cx: &mut Cx<Self>) {
+        let right = cx.see::<Rooms>(&()).is_some_and(|rooms| {
+            let column = rooms.columns[1];
+
+            column.width > 0 && at.x >= column.left as f64
+        });
+        self.go(cx, |sides| sides.select(right));
+        cx.focus(EDITOR);
+        if let Some(path) = self.shown() {
+            cx.to(TextsMsg::Menu { path, at });
+        }
+    }
+
     fn menu(&self, path: &PathBuf, right: bool, (at, source): (Point, Source), cx: &mut Cx<Self>) {
         let Some(opened) = self.tabs.get(path).map(|tab| tab.opened) else {
             return;
@@ -677,6 +691,15 @@ impl Component for Panes {
                     at, button, source, ..
                 },
             ) => self.press(*right, (at, source), button, cx),
+            (
+                AreaId::Editor,
+                Input::Pointer {
+                    at,
+                    button: Button::Right,
+                    source: Source::Around,
+                    ..
+                },
+            ) => self.around(at, cx),
             (AreaId::Strip { .. }, Input::Drag { at, .. }) => self.pull(at, cx),
             (AreaId::Strip { .. }, Input::Drop { .. }) => self.release(false, cx),
             (AreaId::Strip { .. }, Input::Cancel(_)) => self.release(true, cx),
@@ -753,8 +776,13 @@ impl Component for Panes {
                     look,
                     fonts,
                 };
+                // Поле вокруг текста: правая кнопка - меню показанного текста, как у main.
                 let Some((area, place)) = self.empty(&pen, seen) else {
-                    return Some(Under::default());
+                    return Some(Under {
+                        menu: Some(Act::Menu),
+                        source: Source::Around,
+                        ..Under::default()
+                    });
                 };
                 let at = (at.x - area.left as f64, at.y - area.top as f64);
 

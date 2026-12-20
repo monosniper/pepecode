@@ -360,7 +360,7 @@ impl Exec {
         {
             return self.push(Step::Input(open, Input::Close));
         }
-        let passes = self.press_past(&area, button);
+        let passes = self.press_past(&area, button, act.is_some());
         if !passes {
             return;
         }
@@ -486,11 +486,15 @@ impl Exec {
     }
 
     /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
-    /// закрыт, строки ввода - только левой кнопкой; `false` - нажатие дальше не идёт.
-    fn press_past(&mut self, area: &AreaRef, button: Button) -> bool {
+    /// закрыт, строки ввода - только левой кнопкой; правая закрывает, только если что-то
+    /// открывает (`acts`), как у main. `false` - нажатие дальше не идёт.
+    fn press_past(&mut self, area: &AreaRef, button: Button, acts: bool) -> bool {
         let missed = self.missed(area);
         let passes = missed.iter().all(|(_, (_, passes))| *passes);
-        let dismissed = missed.into_iter().filter(|(_, (dismiss, _))| *dismiss);
+        let closes = button == Button::Left || acts;
+        let dismissed = missed
+            .into_iter()
+            .filter(|(_, (dismiss, _))| *dismiss && closes);
         let mut closing: Vec<_> = dismissed.map(|(area, _)| area).collect();
         if passes && button == Button::Left {
             closing.extend(self.lines_past(area));

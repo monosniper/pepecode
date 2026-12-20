@@ -86,3 +86,49 @@
 @ exec/input/pointer.rs
 -            .take_while(|it| rim || *it != area);
 +            .take_while(|it| *it != area);
+
+# d18 правая кнопка закрывает меню и там, где своего не открывает
+@ exec/input/pointer.rs
+-        let closes = button == Button::Left || acts;
++        let closes = true || acts;
+
+# d19 правая кнопка меню не закрывает и там, где открывает своё
+@ exec/input/pointer.rs
+-        let closes = button == Button::Left || acts;
++        let closes = button == Button::Left;
+
+# d20 поле вокруг текста меню не даёт
+@ panes/mod.rs
+-                        menu: Some(Act::Menu),
+-                        source: Source::Around,
++                        source: Source::Around,
+
+# d21 правая кнопка на поле ставит курсор
+@ texts/pointer.rs
+-        if !selected && !open.many() && source != Source::Around {
++        if !selected && !open.many() {
+
+# d22 правая кнопка на поле другой панели - меню текста с клавишами
+@ panes/mod.rs
+-            column.width > 0 && at.x >= column.left as f64
++            column.width > 0 && at.x >= column.left as f64 && false
+
+# d23 Enter с лишними модификаторами в строке - ничего
+@ exec/input/keys.rs
+-            let reading = accepted(table.read(keys.context), keys.context, view);
++            let reading = table.read(keys.context);
+
+# d24 Shift+Enter у строки, которая его берёт, - тоже ввод
+@ exec/input/keys.rs
+-        Reading::Own(act) if line && enter(&act) && !view.acts.contains(&act) => {
++        Reading::Own(act) if line && enter(&act) => {
+
+# d25 доезд, прерванный до первого шага, показывает полосу
+@ widget/scroll.rs
+-                false => self.before,
++                false => Some(now),
+
+# d26 прерванный доезд полосы не показывает вовсе
+@ widget/scroll.rs
+-                true => Some(now),
++                true => self.before,

@@ -357,8 +357,8 @@ impl Texts {
         }
     }
 
-    /// Правая кнопка нажата у точки `at`: одинокий курсор без выделения встаёт под неё, и
-    /// открывается меню действий. Не у текста и под вопросом о диске меню нет.
+    /// Правая кнопка нажата у точки `at`: одинокий курсор без выделения встаёт под неё, если она над
+    /// текстом, и открывается меню действий. Не у текста и под вопросом о диске меню нет.
     pub(super) fn menu(&mut self, path: &PathBuf, at: Point, source: Source, cx: &mut Cx<Self>) {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
@@ -367,7 +367,7 @@ impl Texts {
             return;
         }
         let selected = open.editor().has_selection();
-        if !selected && !open.many() {
+        if !selected && !open.many() && source != Source::Around {
             let (cursor, select) = (open.locate(at, place, cx.now, &cx.seen()), false);
             self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
         }

@@ -248,6 +248,19 @@ impl Table<'_> {
     }
 }
 
+/// Enter строки ввода, которого она не берёт (Alt+Enter, Shift+Enter, с лишними модификаторами),
+/// - её ввод, как у main.
+fn accepted(reading: Reading, context: Context, view: &AreaView) -> Reading {
+    let line = matches!(context, Context::Prompt | Context::PromptList);
+    let enter = |act: &K| matches!(act, K::FindSelectFound | K::ListOpenAside);
+    match reading {
+        Reading::Own(act) if line && enter(&act) && !view.acts.contains(&act) => {
+            Reading::Own(K::ListAccept)
+        }
+        reading => reading,
+    }
+}
+
 /// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих знаков.
 fn typed(press: &Pressed, context: Context) -> Option<&str> {
     let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
@@ -365,7 +378,7 @@ impl Exec {
             let Some(keys) = view.keys else {
                 continue;
             };
-            let reading = table.read(keys.context);
+            let reading = accepted(table.read(keys.context), keys.context, view);
             let to = |input| Step::Input(area.clone(), input);
             let text = typed(press, keys.context);
             step = match (&reading, text) {
