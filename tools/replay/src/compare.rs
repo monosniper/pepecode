@@ -196,7 +196,7 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
         verdict.fails("записей нет".into());
     }
     let end = match verdict.same {
-        true => "совпало",
+        true => "СОВПАЛО",
         false => "РАЗОШЛОСЬ",
     };
     let told = format!("{end}: записей {records}, кадров {frames}");
@@ -693,7 +693,7 @@ mod tests {
         let (told, same) = verdict(&frame(), &frame(), "");
         assert_eq!(
             (told.as_str(), same),
-            ("совпало: записей 1, кадров 1", true)
+            ("СОВПАЛО: записей 1, кадров 1", true)
         );
     }
 
