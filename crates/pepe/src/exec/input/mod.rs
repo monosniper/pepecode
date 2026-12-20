@@ -141,6 +141,8 @@ pub struct Under {
     pub past: Past,
     /// Нажатие клавиш области не отдаёт: кнопка.
     pub still: bool,
+    /// Левое нажатие мимо открытого меню сюда только закрывает меню.
+    pub deaf_under_menu: bool,
     pub tip: Option<Tip>,
 }
 
@@ -169,6 +171,7 @@ impl Default for Under {
             beyond: false,
             past: Past::default(),
             still: false,
+            deaf_under_menu: false,
             tip: None,
         }
     }

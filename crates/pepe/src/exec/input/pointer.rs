@@ -256,7 +256,7 @@ impl Exec {
         {
             return self.push(Step::Input(open, Input::Close));
         }
-        let passes = self.press_past(&area, button, act.is_some());
+        let passes = self.press_past((&area, &under), button, act.is_some());
         if !passes {
             return;
         }
@@ -393,15 +393,21 @@ impl Exec {
             .collect()
     }
 
-    /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
-    /// закрыт, строки ввода - только левой кнопкой; правая закрывает, только если что-то
-    /// открывает (`acts`); мимо меню в глухую к нему область - только закрывает.
-    /// `false` - нажатие дальше не идёт.
-    fn press_past(&mut self, area: &AreaRef, button: Button, acts: bool) -> bool {
+    /// Нажатие кнопки `button` в `area` в точку `under` мимо того, что открыто: кто
+    /// закрывается нажатием мимо, закрыт, строки ввода - только левой кнопкой; правая
+    /// закрывает, только если что-то открывает (`acts`); мимо меню в глухую к нему область или
+    /// точку - только закрывает. `false` - нажатие дальше не идёт.
+    fn press_past(
+        &mut self,
+        (area, under): (&AreaRef, &Under),
+        button: Button,
+        acts: bool,
+    ) -> bool {
         let missed = self.missed(area);
         let passes = missed.iter().all(|(_, (_, passes))| *passes);
         let menu = missed.iter().any(|(it, _)| self.menu(it));
-        let deaf = menu && button == Button::Left && self.deaf_under_menu(area);
+        let deaf = under.deaf_under_menu || self.deaf_under_menu(area);
+        let deaf = menu && button == Button::Left && deaf;
         let closes = button == Button::Left || acts;
         let dismissed = missed
             .into_iter()
