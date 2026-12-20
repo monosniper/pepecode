@@ -34,7 +34,7 @@ pub use chrome::status::{Job, Status, Tone};
 pub use chrome::title::title_height;
 pub use chrome::title::{Button, Heading, Title};
 pub use chrome::welcome::welcome_fit;
-/// База шрифтов системы: приложение собирает её в фоне и отдаёт `Painter::system_fonts`.
+/// База шрифтов системы: приложение собирает её в фоне.
 pub use cosmic_text::fontdb::Database as FontBase;
 pub use decor::{Start, TextDecorations};
 pub use editor::layout::{

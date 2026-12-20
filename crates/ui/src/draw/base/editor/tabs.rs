@@ -43,7 +43,7 @@ pub fn tab_row_top(row: usize, scale: f32) -> usize {
     tabs_height(scale, row)
 }
 
-/// Ширина вкладки с именем файла шириной `name` (`Painter::text_width`): отступы, значок типа,
+/// Ширина вкладки с именем файла шириной `name`: отступы, значок типа,
 /// место знака закрытия.
 pub fn tab_width(name: f32, scale: f32) -> f32 {
     name + (TAB_LEFT + 2.0 * GAP + CLOSE + TAB_RIGHT) * scale + Size::S16.width(scale)

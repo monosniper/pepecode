@@ -76,7 +76,7 @@ pub fn paint(
         let left = indent - shift;
         let margin = look.scale.size(MARGIN);
         let (filled, tall) = (top + margin as i32, height.saturating_sub(2 * margin));
-        // Блок под указателем - на подложке, как у `Painter`.
+        // Блок под указателем - на подложке.
         if lit {
             let (arc, right) = (ARC * ui, left + room + (LEFT + RIGHT) * ui);
             out.fill((left, right - arc), filled, tall, theme.hover);

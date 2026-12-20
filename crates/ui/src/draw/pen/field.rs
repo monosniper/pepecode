@@ -41,7 +41,7 @@ pub fn field_at((fonts, scale): (&Fonts, Scale), spot: FieldSpot, input: Input, 
 }
 
 /// Поле строки ввода на месте строки статуса шириной `width` после подписи `label`: до правого
-/// края, пунктов справа при строке ввода нет (`Painter::status_spot`).
+/// края, пунктов справа при строке ввода нет.
 pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -> FieldSpot {
     let scale = look.scale;
     let (gap, pad, side) = (

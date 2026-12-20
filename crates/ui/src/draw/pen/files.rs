@@ -46,7 +46,7 @@ impl HeadPlace {
             if let Some(count) = count {
                 width += GAP * ui + fonts.width(Face::Small, &count.to_string(), scale);
             }
-            // Ширина - разность краёв, как её считает `Painter`.
+            // Ширина - разность краёв.
             let right = left + width;
             let place = button(left, right - left);
             left += width + 2.0 * ui;
