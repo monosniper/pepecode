@@ -22,6 +22,7 @@ pub mod title;
 /// База шрифтов системы: приложение собирает её в фоне.
 pub use cosmic_text::fontdb::Database as FontBase;
 
+pub use canvas::blend;
 pub use code::decor::{Start, TextDecorations};
 pub use code::gutter::MethodSign;
 pub use display::{Display, Item, Shown, Tint};
@@ -35,7 +36,6 @@ pub use pen::{ChipLook, FieldSpot, Input, Names, name_color};
 pub use raster::Raster;
 
 use crate::{keys::Labels, theme::Theme};
-use canvas::blend;
 
 /// Масштаб интерфейса (масштаб окна на размер шрифта из настроек) и размер кода к размеру шрифта
 /// интерфейса.
@@ -111,3 +111,5 @@ pub static USUAL: Look = Look {
 pub const FILL_HOVER: u32 = 0x0d;
 pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;
+/// Волосяная черта (`line-hair`): доля `text` из 255 поверх подложки.
+pub const HAIR: u32 = 0x17;

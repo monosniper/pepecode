@@ -10,7 +10,10 @@ use std::sync::Arc;
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face, Icon, Item, Rect, Size, pen::markdown::select::MarkdownSpot},
+    draw::{
+        Area, Face, Icon, Item, Rect, Size,
+        pen::{field::stop, markdown::select::MarkdownSpot},
+    },
     markdown::{Block, Image, Kind, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
@@ -281,15 +284,6 @@ fn caption(block: &Block, image: &Image) -> String {
             .to_owned(),
         alt => alt.to_owned(),
     }
-}
-
-/// Граница символа `index` по границам `stops` разложенного куска; за концом - его конец.
-fn stop(stops: &[f32], index: usize) -> f32 {
-    stops
-        .get(index)
-        .or(stops.last())
-        .copied()
-        .unwrap_or_default()
 }
 
 /// Поля документа (`.md`: 8 32 24 24), отступ пункта и цитаты, поля кода, ячейки и строки

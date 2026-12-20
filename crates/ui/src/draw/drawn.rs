@@ -80,8 +80,3 @@ pub fn clear() {
 pub fn list() -> Vec<Drawn> {
     LIST.with(|list| list.borrow().clone())
 }
-
-/// Смешение цветов, как у отрисовки: `over` долей `alpha` из 255 поверх `under`.
-pub fn blend(under: u32, over: u32, alpha: u32) -> u32 {
-    crate::draw::canvas::blend(under, over, alpha)
-}

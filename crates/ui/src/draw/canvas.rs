@@ -457,7 +457,7 @@ impl RoundedRect {
 }
 
 /// Смешивает цвета 0x00RRGGBB; `alpha` от 0 (`under`) до 255 (`over`).
-pub(crate) fn blend(under: u32, over: u32, alpha: u32) -> u32 {
+pub fn blend(under: u32, over: u32, alpha: u32) -> u32 {
     // Вес от 0 до 256, чтобы делить сдвигом; красный и синий считаются одним умножением.
     let alpha = alpha + (alpha >> 7);
     let mix = |mask: u32| (((under & mask) * (256 - alpha) + (over & mask) * alpha) >> 8) & mask;

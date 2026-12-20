@@ -1,9 +1,8 @@
 //! Поднятые поверхности, затемнение под окошком, кольцо фокуса, плашка кода.
 
 use super::Pen;
-use crate::draw::float::HAIR;
 use crate::draw::{
-    Elevation, FILL_ACTIVE, FILL_HOVER, Face, Icon, Item, Rect,
+    Elevation, FILL_ACTIVE, FILL_HOVER, Face, HAIR, Icon, Item, Rect,
     canvas::blend,
     file_icon,
     float::{TOPLIGHT, dark},

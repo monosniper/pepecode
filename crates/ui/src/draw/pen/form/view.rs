@@ -153,8 +153,6 @@ pub(crate) const SWITCH: (f32, f32) = (28.0, 16.0);
 pub(crate) const VALUE_MIN: f32 = 120.0;
 pub(crate) const STEPPER: f32 = 100.0;
 pub(crate) const CONTROL_PAD: f32 = 12.0;
-/// Волосяная черта (`line-hair`): доля текста поверх фона.
-pub(crate) const HAIR: u32 = 0x17;
 
 /// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её часть:
 /// по ним ограничивается сдвиг.

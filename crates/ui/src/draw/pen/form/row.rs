@@ -1,9 +1,8 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки, строки с контролом в рамке.
 
 use super::{FormSpot, Rows, shown};
-use crate::draw::pen::form::view::HAIR;
 use crate::draw::{
-    FILL_HOVER, Face, FieldSpot, Icon, Input, Rect, Size,
+    FILL_HOVER, Face, FieldSpot, HAIR, Icon, Input, Rect, Size,
     canvas::blend,
     pen::{
         FieldLook, Pen,

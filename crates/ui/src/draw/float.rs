@@ -237,9 +237,8 @@ impl Elevation {
     }
 }
 
-/// Доли поверх `raised`: верхний свет (`shadow-toplight`), черта (`line-hair`).
+/// Доля поверх `raised`: верхний свет (`shadow-toplight`).
 pub(crate) const TOPLIGHT: u32 = 0x21;
-pub(crate) const HAIR: u32 = 0x17;
 
 /// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
 const LIGHT_SHADOW: u32 = 0x2a2014;

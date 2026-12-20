@@ -1,10 +1,10 @@
 //! Выделение в документе: место под точкой, ссылка, слово и абзац, текст между двумя местами.
 
-use super::{Document, Line, Plate, TextRun, stop};
+use super::{Document, Line, Plate, TextRun};
 use crate::{
     draw::{
         Face,
-        pen::{Pen, markdown::CODE_PAD},
+        pen::{Pen, field::stop, markdown::CODE_PAD},
     },
     markdown::Kind,
 };

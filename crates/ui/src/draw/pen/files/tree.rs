@@ -44,8 +44,6 @@ pub(crate) const NAME_RIGHT: f32 = 8.0;
 pub(crate) const BUTTON: f32 = 24.0;
 /// Полоска спрятанной панели файлов у левого края окна.
 pub(in crate::draw) const RAIL: f32 = 30.0;
-/// Волосяная черта на раме (`line-hair`): доля `text` из 255.
-pub(crate) const HAIR: u32 = 0x17;
 
 /// Высота строки дерева, списка и шапки панели (`size-row`).
 pub fn row_height(scale: f32) -> usize {

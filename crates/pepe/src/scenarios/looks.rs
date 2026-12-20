@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pepe_lib::lsp;
 use pepe_ui::{
-    draw::{Display, Icon, Item, Scale, USUAL, drawn::blend},
+    draw::{Display, Icon, Item, Scale, USUAL, blend},
     text::Phrase,
 };
 use serde_json::{Value, json};

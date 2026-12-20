@@ -2,14 +2,13 @@
 
 pub(crate) mod tree;
 
-use crate::draw::pen::files::tree::HAIR;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Tree, is_outside_project};
 
 use super::{FieldLook, Ghost, Mark, Pen, Row, Surface, visible_rows};
 use crate::draw::{
-    Area, Display, Face, FieldSpot, Fonts, Icon, Look, Names, Rect, Scale, Size,
+    Area, Display, Face, FieldSpot, Fonts, HAIR, Icon, Look, Names, Rect, Scale, Size,
     canvas::blend,
     layout::SPACE,
     name_color,

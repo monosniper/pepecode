@@ -1,9 +1,8 @@
 //! Карточка темы (превью с панелью и полосами кода) или стиля подсветки (образец кода).
 
-use crate::draw::pen::form::view::HAIR;
 use crate::{
     draw::{
-        Area, Face, Icon, Rect, Size,
+        Area, Face, HAIR, Icon, Rect, Size,
         canvas::blend,
         pen::{Pen, form::view::Card},
     },
