@@ -1074,3 +1074,18 @@ fn right_press_around_the_other_text_opens_its_menu() {
         assert!(h.popup(AreaId::Menu), "меню её текста");
     });
 }
+
+/// Правая кнопка при выделенном курсор не двигает: меню - о выделенном, как у main.
+#[test]
+fn right_press_keeps_the_selection() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let area = h.text_area("a.txt");
+        let word = h.at(&area, 0, 1);
+        h.tap(word, Button::Left, 2);
+        let chosen = selected(h, "a.txt");
+        assert!(chosen.is_some());
+        h.press(h.at(&area, 2, 2), Button::Right);
+        assert_eq!(selected(h, "a.txt"), chosen);
+    });
+}

@@ -599,3 +599,18 @@ fn wider_numbers_wrap_the_text_anew() {
         }
     });
 }
+
+/// Доезд прерван набором на ходу: полоса видна и гаснет с этого времени.
+#[test]
+fn glide_stopped_on_its_way_leaves_the_bar() {
+    both(&[("a.txt", &long())], |h| {
+        h.exec.window(sized(1.0));
+        h.open("a.txt", false);
+        h.wait(3000);
+        let at = h.at(&h.text_area("a.txt"), 3, 3);
+        h.wheel(at, 1.0);
+        h.wait(40);
+        h.key("x");
+        assert!(h.exec.sleep_until().is_some(), "полоса видна и угаснет");
+    });
+}

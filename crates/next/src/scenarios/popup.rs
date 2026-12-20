@@ -740,3 +740,18 @@ fn press_past_a_question_does_not_reach_the_text() {
         );
     });
 }
+
+/// Край окна - поверх меню у края: указатель у края - край, как у main.
+#[test]
+fn window_edge_lies_over_a_menu_at_the_edge() {
+    use crate::exec::input::ResizeDirection;
+    both(ONE, |h| {
+        let mut listing = listing(projects());
+        listing.anchor = Anchor::Point(at(WIDTH - 5.0, HEIGHT - 5.0));
+        ask(h, Ask::Menu(listing));
+        let place = crate::exec::place_of(&h.exec, &MENU).unwrap();
+        let edge = at(WIDTH - 1.0, place.y + place.height / 2.0);
+        h.exec.pointer(edge);
+        assert_eq!(h.exec.cursor(), Cursor::from(ResizeDirection::East));
+    });
+}
