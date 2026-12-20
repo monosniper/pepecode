@@ -310,7 +310,28 @@ fn file_link_opens_the_settings_tab_and_closes_the_screen() {
     });
 }
 
-/// Под экраном: перенос строк доходит до текста, закрытие вкладки и копия с Shift - молча.
+/// Вкладка под экраном закрылась - экран остаётся над соседней; показ другой вкладки закрывает его,
+/// как у main.
+#[test]
+fn closing_the_tab_under_the_screen_keeps_it() {
+    let files = [("a.txt", "а\n"), ("b.txt", "б\n"), ("c.txt", "в\n")];
+    both(&files, |h| {
+        for (name, _) in files {
+            h.open(name, false);
+        }
+        h.key("Ctrl+Comma");
+        assert!(screen(h).is_some());
+        let close = pepe_lib::editor::tabs::CloseAction::This;
+        h.exec.send(crate::panes::msg::PanesMsg::Close(close));
+        h.settle();
+        assert!(screen(h).is_some(), "экран над соседней");
+        h.exec.send(crate::panes::msg::PanesMsg::Cycle(1));
+        h.settle();
+        assert_eq!(screen(h), None);
+    });
+}
+
+/// Под экраном: перенос строк доходит до текста, закрытие вкладки - молча, копия с Shift - копия.
 #[test]
 fn keys_under_the_screen_go_as_in_main() {
     both(&[("a.txt", "один два\n")], |h| {
@@ -334,8 +355,9 @@ fn keys_under_the_screen_go_as_in_main() {
             .unwrap()
             .carets
             .clone();
+        // Ctrl+Shift+C - копия строки текста под экраном, курсор стоит, как у main.
         assert_eq!(now, carets);
-        assert_eq!(h.copied(), None);
+        assert!(h.copied().is_some());
     });
 }
 

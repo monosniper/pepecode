@@ -91,7 +91,11 @@ impl View<Area> for Name {
             }),
             take: true,
             acts: ACTS,
-            ..AreaView::plain(AreaKind::Line { dismiss: true })
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: true,
+                keeps: false,
+                high: false,
+            })
         }
     }
 }

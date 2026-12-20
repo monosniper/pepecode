@@ -282,19 +282,21 @@ fn esc_in_the_tree_scrolls_to_the_chosen() {
     });
 }
 
-/// Нажатие мимо меню закрывает его и делает своё: строка выбрана.
+/// Левое нажатие в дерево мимо меню только закрывает меню: строка не выбрана и не открыта, как у
+/// main (панель под меню нажатий не берёт).
 #[test]
 fn press_past_a_menu_selects_the_row() {
     both(FILES, |h| {
         h.press(h.row("b.txt"), Button::Right);
         assert!(h.see::<Listed>(&()).is_some());
+        let (tree, was) = (h.tree(), shown(h));
         let at = h.row("a.txt");
         h.exec.press(at, Button::Left);
         assert!(h.see::<Listed>(&()).is_none());
-        assert_eq!(h.tree(), ["src>", "a.txt*", "b.txt"]);
+        assert_eq!(h.tree(), tree);
         h.exec.release(at, Button::Left);
         h.settle();
-        assert_eq!(shown(h).as_deref(), Some("a.txt"));
+        assert_eq!(shown(h), was);
         // Правой кнопкой в ту же строку меню закрывается, в другую - переезжает к ней.
         h.press(at, Button::Right);
         let beside = Point {
@@ -307,6 +309,31 @@ fn press_past_a_menu_selects_the_row() {
         h.press(h.row("src"), Button::Right);
         assert!(h.see::<Listed>(&()).is_some());
         assert_eq!(h.tree()[0], "src>*");
+    });
+}
+
+/// Нажатие в полоску спрятанной панели мимо меню только закрывает меню, как у main; без меню -
+/// возвращает панель.
+#[test]
+fn press_on_the_rail_past_a_menu_only_closes_it() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        key(h, "Alt+1");
+        key(h, "Alt+1");
+        assert_eq!(split(h), 0.0);
+        let text = h.text_area("a.txt");
+        h.press(h.at(&text, 0, 0), Button::Right);
+        assert!(h.see::<Listed>(&()).is_some());
+        let rail = place_of(&h.exec, &RAIL).unwrap();
+        let files = Point {
+            x: rail.x + rail.width / 2.0,
+            y: rail.y + 18.0,
+        };
+        h.press(files, Button::Left);
+        assert!(h.see::<Listed>(&()).is_none());
+        assert_eq!(split(h), 0.0);
+        h.press(files, Button::Left);
+        assert!(split(h) > 0.0);
     });
 }
 

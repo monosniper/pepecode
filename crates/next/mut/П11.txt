@@ -68,13 +68,13 @@
 
 # 11.14 скопированная строка не выделяется
 @ texts/clip.rs
--(false, true) if lone => self.select_line(path, line, cx),
-+(false, true) if lone && line == usize::MAX => self.select_line(path, line, cx),
+-(false, true) if lone && cx.see::<Screen>(&()).is_none() => {
++(false, true) if lone && line == usize::MAX => {
 
 # 11.15 строки нескольких курсоров после копии сводятся к одному
 @ texts/clip.rs
--(false, true) if lone => self.select_line(path, line, cx),
-+(false, true) if lone || !lone => self.select_line(path, line, cx),
+-(false, true) if lone && cx.see::<Screen>(&()).is_none() => {
++(false, true) if cx.see::<Screen>(&()).is_none() => {
 
 # 11.16 строка вставляется поверх выделенного целиком
 @ texts/clip.rs

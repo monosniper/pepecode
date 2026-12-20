@@ -611,7 +611,7 @@ impl Component for Hints {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
-            Event::Texts(TextsEvent::Ran { path, did }) => self.ran(path, did, cx),
+            Event::Texts(TextsEvent::Ran { path, did, .. }) => self.ran(path, did, cx),
             _ => {}
         }
     }

@@ -36,7 +36,9 @@
 
 # 7.08 сообщение переживает команду тексту
 @ status/mod.rs
- Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving) if !self.fell => {
+ Event::Texts(TextsEvent::Ran { aimed: false, .. } | TextsEvent::Saving)
+ if !self.fell =>
+ {
 -self.hush(cx);
 
 # 7.09 нажатие по сообщению журнала не открывает

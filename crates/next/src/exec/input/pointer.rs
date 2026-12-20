@@ -4,16 +4,18 @@ use std::time::{Duration, Instant};
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Act, Button, Cursor, Grab, Input, K, Past, Source, Under, keys::giver, tips::TipWait};
+use super::{
+    Act, Button, Context, Cursor, Grab, Input, K, Past, Source, Under, keys::giver, tips::TipWait,
+};
 use crate::{
     exec::{
         Exec,
         component::{Action, Part, Step},
         key::{KeyRef, Seen, Value},
         stack,
-        view::{Area, AreaKind, AreaRef, Hot, HotView, Point, Stack, TipView},
+        view::{Area, AreaKind, AreaRef, AreaView, Hot, HotView, Point, Stack, TipView},
     },
-    list::{later_place, pointed},
+    list::{AreaId, later_place, pointed},
 };
 
 /// Наибольшее время между нажатиями двойного щелчка.
@@ -50,6 +52,8 @@ pub(in crate::exec) struct Pointing {
     pub(in crate::exec) cursor: Cursor,
     last: Option<(Instant, Spot)>,
     clicks: usize,
+    /// После прошлого нажатия была клавиша.
+    keyed: bool,
     /// Нажатое левой кнопкой: может захватить указатель.
     pressed: Option<(AreaRef, Source, Point)>,
     grabbed: Option<Grabbed>,
@@ -59,19 +63,20 @@ pub(in crate::exec) struct Pointing {
 }
 
 impl Pointing {
-    /// Которое нажатие подряд в место `spot`.
-    fn clicked(&mut self, now: Instant, spot: Spot) -> usize {
-        let again =
-            (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
+    /// Которое нажатие подряд в место `spot` с `source`: клавиша между нажатиями рвёт счёт только
+    /// в тексте, как у main.
+    fn clicked(&mut self, now: Instant, spot: Spot, source: Source) -> usize {
+        let torn = std::mem::take(&mut self.keyed) && source == Source::Text;
+        let again = !torn
+            && (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
         self.clicks = if again { self.clicks + 1 } else { 1 };
         self.last = Some((now, spot));
 
         self.clicks
     }
 
-    /// Клавиша между нажатиями: следующее - первое.
     pub(super) fn keyed(&mut self) {
-        self.last = None;
+        self.keyed = true;
     }
 
     /// Нажатое несут: Esc это отменяет.
@@ -378,7 +383,7 @@ impl Exec {
         let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
-        if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
+        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
             let (pointer, before) = (button == Button::Left, self.leaf());
             self.push(Step::Focus { area, pointer });
             self.run();
@@ -404,7 +409,7 @@ impl Exec {
         if let Some(task) = later_place(source) {
             log!("нажатие в {source:?} - с задачей П{task}");
         }
-        let clicks = self.pointing.clicked(self.now, (area.clone(), under.spot));
+        let clicks = (self.pointing).clicked(self.now, (area.clone(), under.spot), source);
         if button == Button::Left {
             self.pointing.pressed = Some((area.clone(), source, at));
         }
@@ -446,16 +451,31 @@ impl Exec {
     }
 
     /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
-    /// Края окна выше оверлеев, но они мимо них и всё пропускают.
+    /// Края окна выше оверлеев, но они мимо них и всё пропускают; вопрос о файле пропускает к
+    /// строкам ввода, как у main.
     fn missed(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
         let (seen, rim) = (self.seen(), self.rim(area));
+        let kind = |it: &AreaRef| seen.see::<Area>(it).map(|view| view.kind);
+        let line = (stack::path(&seen, area).iter())
+            .any(|it| matches!(kind(it), Some(AreaKind::Line { .. })));
+        let question = |view: &AreaView| {
+            view.keys
+                .is_some_and(|keys| keys.context == Context::Question)
+        };
         let order = seen.see::<Stack>(&()).into_iter();
         let above = order
             .flat_map(|stack| &stack.order)
             .take_while(|it| rim || *it != area);
-        let overlay = |it: &AreaRef| match seen.see::<Area>(it)?.kind {
-            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes || rim))),
-            _ => None,
+        let overlay = |it: &AreaRef| {
+            let view = seen.see::<Area>(it)?;
+            match view.kind {
+                AreaKind::Overlay { dismiss, passes } => {
+                    let passes = passes || rim || line && question(view);
+
+                    Some((it.clone(), (dismiss, passes)))
+                }
+                _ => None,
+            }
         };
 
         above.filter_map(overlay).collect()
@@ -475,7 +495,7 @@ impl Exec {
             return Vec::new();
         }
         let closes = |it: &&AreaRef| {
-            kind(it) == Some(AreaKind::Line { dismiss: true }) && !path.contains(it)
+            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. })) && !path.contains(it)
         };
         let order = seen.see::<Stack>(&()).into_iter();
 
@@ -488,10 +508,13 @@ impl Exec {
 
     /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
     /// закрыт, строки ввода - только левой кнопкой; правая закрывает, только если что-то
-    /// открывает (`acts`), как у main. `false` - нажатие дальше не идёт.
+    /// открывает (`acts`), как у main; мимо меню в глухую к нему область - только закрывает.
+    /// `false` - нажатие дальше не идёт.
     fn press_past(&mut self, area: &AreaRef, button: Button, acts: bool) -> bool {
         let missed = self.missed(area);
         let passes = missed.iter().all(|(_, (_, passes))| *passes);
+        let menu = missed.iter().any(|(it, _)| self.menu(it));
+        let deaf = menu && button == Button::Left && self.deaf_under_menu(area);
         let closes = button == Button::Left || acts;
         let dismissed = missed
             .into_iter()
@@ -505,7 +528,39 @@ impl Exec {
             self.run();
         }
 
-        passes
+        passes && !deaf
+    }
+
+    fn menu(&self, area: &AreaRef) -> bool {
+        let view = self.see::<Area>(area);
+
+        view.is_some_and(|view| view.keys.is_some_and(|keys| keys.context == Context::Menu))
+    }
+
+    /// Область или её предок не берёт левых нажатий мимо меню.
+    fn deaf_under_menu(&self, area: &AreaRef) -> bool {
+        let seen = self.seen();
+        let deaf = |it: &AreaRef| {
+            seen.see::<Area>(it)
+                .is_some_and(|view| view.deaf_under_menu)
+        };
+
+        stack::path(&seen, area).iter().any(deaf)
+    }
+
+    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт, как у main:
+    /// строки ссылки и сообщения - никому, строка поиска в тексте - кроме текста.
+    fn kept(&self, area: &AreaRef) -> bool {
+        let seen = self.seen();
+        let text = matches!(area.area, AreaId::Text(_));
+        let keeps = |it: &AreaRef| match seen.see::<Area>(it).map(|view| view.kind) {
+            Some(AreaKind::Line { keeps: true, .. }) => true,
+            Some(AreaKind::Line { dismiss: false, .. }) => !text,
+            _ => false,
+        };
+        let inside = stack::path(&seen, area);
+
+        (stack::path(&seen, &self.leaf()).iter()).any(|it| keeps(it) && !inside.contains(it))
     }
 
     /// Область дерева фокуса, которую выбирает нажатие в `area`: она сама или предок.

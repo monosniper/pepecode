@@ -67,6 +67,8 @@ pub enum Size {
 pub enum Anchor {
     /// Точка окна.
     Point(Point),
+    /// Точка окна над областью: меню не выходит из её места, как меню текста у main.
+    Over(AreaRef, Point),
     /// Место текста: меню в его области и едет с ним.
     Text(PathBuf, (usize, usize)),
 }

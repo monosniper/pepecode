@@ -74,13 +74,13 @@
 
 # d15 края окна под окошком и меню
 @ exec/stack.rs
--const RIM: usize = 8;
+-const RIM: usize = 10;
 +const RIM: usize = 3;
 
 # d16 края окна держит окошко
 @ exec/input/pointer.rs
--            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes || rim))),
-+            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes))),
+-                    let passes = passes || rim || line && question(view);
++                    let passes = passes || line && question(view);
 
 # d17 нажатие у края окна меню не закрывает
 @ exec/input/pointer.rs

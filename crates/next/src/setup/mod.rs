@@ -37,7 +37,7 @@ use crate::{
         msg::NeedMsg,
         view::{self as need, Environment},
     },
-    panes::view::Shown,
+    panes::view::{Shown, Tabs},
     servers::view::Served,
     widget::{
         field::Field,
@@ -814,14 +814,26 @@ impl Component for Setup {
                     self.card_styles(&settings);
                 }
             }
-            // Показ другой вкладки и смена проекта закрывают экран.
+            // Показ другой вкладки и смена проекта закрывают экран; закрытие вкладки под ним - нет,
+            // он остаётся над соседней, как у main.
             KeyRef::Shown(()) => {
                 let shown = cx.see::<Shown>(&()).and_then(|it| it.active().cloned());
                 let under = self.open.get(&()).map(|open| open.under.clone());
+                let tabs = cx.see::<Tabs>(&());
+                let open = |path: &PathBuf| {
+                    tabs.is_some_and(|it| it.rows.iter().flatten().any(|tab| tab == path))
+                };
                 if let (Some(shown), Some(under)) = (shown, under)
                     && Some(&shown) != under.as_ref()
                 {
-                    self.close(cx);
+                    match under.as_ref().is_none_or(open) {
+                        true => self.close(cx),
+                        false => {
+                            if let Some(open) = self.open.get_mut(&(), cx) {
+                                open.under = Some(shown);
+                            }
+                        }
+                    }
                 }
             }
             KeyRef::Project(()) => {

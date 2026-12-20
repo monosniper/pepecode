@@ -100,8 +100,8 @@
 
 # 14.17 кнопка отнимает клавиши
 @ exec/input/pointer.rs
--        if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
-+        if let Some(area) = self.takes_keys(&area) {
+-        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
++        if let Some(area) = (self.takes_keys(&area)).filter(|it| !self.kept(it)) {
 
 # 14.18 колесо над окошком поиска в тексте - ему
 @ search/paint.rs

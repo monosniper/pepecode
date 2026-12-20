@@ -8,6 +8,7 @@ use pepe_ui::text::{Phrase, Text as Label};
 use super::{Texts, msg::TextsMsg, open::Follow, typed};
 use crate::{
     exec::Cx,
+    setup::view::Screen,
     status::msg::StatusMsg,
     world::{Clip, Pasted},
 };
@@ -34,7 +35,8 @@ impl Spot {
 
 impl Texts {
     /// Выделенное или строки курсоров - в буфер обмена; `cut` - и из текста. Скопированная строка
-    /// единственного курсора выделяется.
+    /// единственного курсора выделяется, кроме как под экраном настроек: там текст курсоров не
+    /// двигает, как у main.
     pub(super) fn copy(&mut self, path: &PathBuf, cut: bool, cx: &mut Cx<Self>) {
         if cut && Self::held(path, cx) {
             return cx.refuse(Label::CutNotEditable);
@@ -53,7 +55,9 @@ impl Texts {
                 let nothing = Command::Insert(String::new());
                 self.typed(path, nothing, Follow::Reveal, cx);
             }
-            (false, true) if lone => self.select_line(path, line, cx),
+            (false, true) if lone && cx.see::<Screen>(&()).is_none() => {
+                self.select_line(path, line, cx);
+            }
             (false, _) => {}
         }
     }

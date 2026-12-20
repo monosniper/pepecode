@@ -415,9 +415,12 @@ impl Component for Search {
                 cause: Cause::Chosen,
                 ..
             }) if self.grep().is_some() && self.peeked.get(path).is_some() => self.close(cx),
-            Event::Disk(DiskEvent::Changed { .. }) => {
+            // Список файлов - заново, только если файлы появились или пропали, как у main.
+            Event::Disk(DiskEvent::Changed { moved, .. }) => {
                 self.outdate(cx);
-                self.files_moved(cx);
+                if !moved.is_empty() {
+                    self.files_moved(cx);
+                }
             }
             Event::Disk(DiskEvent::Swapped) => self.swapped(cx),
             Event::FileOps(FileOpsEvent::Moved { .. }) => self.files_moved(cx),

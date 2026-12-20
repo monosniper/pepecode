@@ -209,8 +209,13 @@ pub struct Over {
 
 #[derive(Debug)]
 pub enum TextsEvent {
-    /// Команда тексту исполнена; отказанная - нет.
-    Ran { path: PathBuf, did: Did },
+    /// Команда тексту исполнена; отказанная - нет. `aimed` - курсор на месте перехода: строка
+    /// статуса стоит, как у main.
+    Ran {
+        path: PathBuf,
+        did: Did,
+        aimed: bool,
+    },
     /// Текст просят записать.
     Saving,
     /// Указатель сдвинулся над текстом; `None` - ушёл с него.

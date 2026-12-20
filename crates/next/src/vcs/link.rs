@@ -73,7 +73,11 @@ impl View<Area> for Link {
             }),
             take: true,
             acts: ACTS,
-            ..AreaView::plain(AreaKind::Line { dismiss: false })
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: false,
+                keeps: true,
+                high: false,
+            })
         }
     }
 }

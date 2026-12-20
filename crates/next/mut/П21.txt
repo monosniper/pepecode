@@ -64,7 +64,7 @@
 -                    Some(act) if context == Context::Settings && SETTINGS_SILENT.contains(&act) => {
 +                    Some(act) if false && SETTINGS_SILENT.contains(&act) => {
 
-# 21.14 копия с Shift под экраном настроек уходит тексту
+# 21.14 копия с Shift под экраном настроек молчит
 @ exec/input/keys.rs
--            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
-+            Some(act @ K::EditCopy) if shift => Next::Text(act),
+-            Some(act @ K::EditCopy) if shift => Next::Text(act),
++            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),

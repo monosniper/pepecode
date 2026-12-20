@@ -246,8 +246,9 @@ fn message_lives_until_the_next_act() {
     });
 }
 
+/// Переход ставит курсор на место, не командой: строка статуса стоит, как у main (`Texts::aim`).
 #[test]
-fn jump_clears_the_message() {
+fn jump_keeps_the_message() {
     both(
         &[("a.txt", "раз\nдва\n"), ("b.txt", "раз\nдва\n")],
         |h| {
@@ -259,7 +260,7 @@ fn jump_clears_the_message() {
                 at,
                 cause: Cause::Quiet,
             });
-            assert_eq!(h.notice(), None);
+            assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
 
             show(h, "сказано");
             h.ask_open("b.txt", false);
@@ -271,7 +272,7 @@ fn jump_clears_the_message() {
                 at: Some((1, 0).into()),
                 how,
             });
-            assert_eq!(h.notice(), None);
+            assert!(h.notice().is_some());
         },
     );
 }
