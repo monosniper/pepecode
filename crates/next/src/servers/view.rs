@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::DocumentSymbolResponse;
-use pepe_core::Cursor;
+use pepe_core::{Cursor, Snapshot};
 use pepe_lib::{diag::Problem, hints::crumbs::Symbol, lsp::Program};
 
 use crate::exec::{Key, One};
@@ -25,13 +25,31 @@ impl PartialEq for Noted {
 
 /// Замечания серверов к файлу, открытому или нет: у открытого места едут за правками. Позиции в
 /// строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного текста.
-#[derive(Clone, Debug, PartialEq)]
-pub struct ProblemsView(pub(super) Vec<Noted>);
+#[derive(Clone, Debug)]
+pub struct ProblemsView {
+    pub(super) noted: Vec<Noted>,
+    /// Открытый текст, к которому места; у закрытого файла - нет.
+    pub(super) text: Option<Snapshot>,
+}
+
+/// Текст сравнивается по ревизии.
+impl PartialEq for ProblemsView {
+    fn eq(&self, other: &Self) -> bool {
+        let revision = |view: &Self| view.text.as_ref().map(Snapshot::revision);
+
+        self.noted == other.noted && revision(self) == revision(other)
+    }
+}
 
 impl ProblemsView {
+    /// Открытый текст, к которому места замечаний.
+    pub fn text(&self) -> Option<&Snapshot> {
+        self.text.as_ref()
+    }
+
     /// Начало, конец и замечание.
     pub fn iter(&self) -> impl Iterator<Item = (Cursor, Cursor, &Problem)> {
-        self.0.iter().flat_map(|noted| {
+        self.noted.iter().flat_map(|noted| {
             let spots = noted.spots.iter();
 
             spots.map(|&(start, end, at)| (start, end, &noted.all[at]))

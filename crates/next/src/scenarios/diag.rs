@@ -19,7 +19,10 @@ use crate::{
     },
     files::view::{NamePaint, NamePaintView, TREE},
     panes::view::strip,
-    texts::view::{Caret, Decor, Text},
+    texts::{
+        msg::TextsMsg,
+        view::{Caret, Decor, Text},
+    },
     world::ServerSignal,
 };
 
@@ -140,6 +143,30 @@ fn problems_follow_the_edits() {
         h.key("Enter");
         assert_eq!(underlined(h, "a.rs"), [(2, 4, 5, true)]);
         h.key("Ctrl+Z");
+        assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
+    });
+}
+
+/// Замечания о прежнем открытии текста: журнал нынешнего их ревизию не помнит - мест нет, а не
+/// прежние места.
+#[test]
+fn problems_about_a_closed_opening_wait_for_fresh_ones() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        let path = h.path("a.rs");
+        let old = h.see::<Text>(&path).map(|text| text.revision());
+        h.exec.send(TextsMsg::Drop {
+            paths: vec![path.clone()],
+        });
+        h.open("a.rs", false);
+        h.signal(|| ServerSignal::Problems {
+            path: path.clone(),
+            revision: old,
+            problems: vec![problem(1, (4, 5), "не найдено b")],
+        });
+        while h.exec.arrive() {}
+        assert!(underlined(h, "a.rs").is_empty());
+        say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
     });
 }
