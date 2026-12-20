@@ -343,7 +343,6 @@ fn search_field_takes_its_keys_and_alt_1_keeps_the_tab() {
 
 /// Ctrl+V на вкладке: текст буфера - в поле поиска, список по нему.
 #[test]
-#[ignore = "ошибка: вставленное из буфера встаёт в поле поиска, но экран не перерисован: поле и список прежние до следующей клавиши, а должно сразу"]
 fn paste_goes_into_the_search_field() {
     both(FILES, |h| {
         keyed(h);

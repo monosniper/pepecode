@@ -179,6 +179,7 @@ impl View<Screen> for Open {
         ScreenView {
             at: (self.section, self.row),
             gitlab: self.gitlab.as_ref().map(|field| field.text().to_owned()),
+            keys: self.keys.field().text().to_owned(),
         }
     }
 }
