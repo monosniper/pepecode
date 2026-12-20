@@ -8,11 +8,12 @@ use pepe_lib::keymap::{
     tab_view::slot,
 };
 use pepe_ui::{
-    draw::base::{KeySpot, KeysView},
+    draw::pen::{KeySpot, KeysView},
     keys::{Act as K, KeyName, Mods, Stroke},
     text::{Phrase, Text, t},
 };
 
+use super::msg::SetupMsg;
 use super::{
     Open, Sees, Setup,
     rows::{KEYS, SECTIONS},
@@ -28,8 +29,6 @@ use crate::{
     widget::field::{self, Field, Outcome},
     world::Pasted,
 };
-
-use super::msg::SetupMsg;
 
 /// Окошко сброса всех сочетаний.
 const RESET: Slot = Slot::new("reset keys");
@@ -81,7 +80,7 @@ impl Typed for Field {
         Field::new("")
     }
 
-    fn input(&self) -> pepe_ui::draw::base::Input<'_> {
+    fn input(&self) -> pepe_ui::draw::Input<'_> {
         Field::input(self)
     }
 }
@@ -182,7 +181,7 @@ impl Setup {
         let (_, visible, _) = self.extent(open, sees);
         let ui = f64::from(sees.look.scale.ui);
 
-        (visible / (f64::from(pepe_ui::draw::base::FORM_ROW) * ui)).max(1.0) as usize
+        (visible / (f64::from(pepe_ui::draw::pen::FORM_ROW) * ui)).max(1.0) as usize
     }
 
     /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,

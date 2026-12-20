@@ -4,8 +4,7 @@ use std::{fs, sync::Arc, time::Duration};
 
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
-    draw::TextDecorations,
-    draw::base::Tone,
+    draw::{TextDecorations, pen::Tone},
     text::{Text as Label, t},
 };
 

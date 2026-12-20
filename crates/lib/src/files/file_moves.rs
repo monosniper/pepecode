@@ -7,7 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::base::{Target, Zone};
+use pepe_ui::draw::hits::{Target, Zone};
+
 use crate::files::{
     Bin,
     file_undo::{Step, mark},

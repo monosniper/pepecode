@@ -136,7 +136,7 @@ impl Setup {
     /// Колонка раздела: высота, видимая часть, места строк.
     pub(super) fn extent(&self, open: &Open, sees: &Sees) -> (f64, f64, Vec<(f64, f64)>) {
         let (area, ui) = (
-            pepe_ui::draw::base::form_area(
+            pepe_ui::draw::pen::form_area(
                 {
                     let room = window(&sees.seen);
                     (room.width, room.height)
@@ -147,20 +147,18 @@ impl Setup {
         );
         if open.section == KEYS {
             let view = keys::view(open, sees);
-            let (total, visible) = pepe_ui::draw::base::keys_extent(ui, &view, area);
+            let (total, visible) = pepe_ui::draw::pen::keys_extent(ui, &view, area);
             let spans = (0..view.lines.len())
-                .map(|line| pepe_ui::draw::base::keys_span(ui, &view, line).unwrap_or_default())
+                .map(|line| pepe_ui::draw::pen::keys_span(ui, &view, line).unwrap_or_default())
                 .map(|(from, to)| (f64::from(from), f64::from(to)))
                 .collect();
 
             return (f64::from(total), f64::from(visible), spans);
         }
         let rows = self.rows(open.section, sees, &BARE);
-        let (total, visible) = pepe_ui::draw::base::form_extent(ui, (&rows, 0), area);
+        let (total, visible) = pepe_ui::draw::pen::form_extent(ui, (&rows, 0), area);
         let spans = (0..rows.len())
-            .map(|row| {
-                pepe_ui::draw::base::form_span(ui, (&rows, 0, row), area).unwrap_or_default()
-            })
+            .map(|row| pepe_ui::draw::pen::form_span(ui, (&rows, 0, row), area).unwrap_or_default())
             .map(|(from, to)| (f64::from(from), f64::from(to)))
             .collect();
 
@@ -194,9 +192,9 @@ impl Setup {
     pub(super) fn page(&self, sees: &Sees) -> usize {
         let room = window(&sees.seen);
         let ui = sees.look.scale.ui;
-        let area = pepe_ui::draw::base::form_area((room.width, room.height), ui);
-        let (_, view) = pepe_ui::draw::base::form_extent::<()>(ui, (&[], 0), area);
+        let area = pepe_ui::draw::pen::form_area((room.width, room.height), ui);
+        let (_, view) = pepe_ui::draw::pen::form_extent::<()>(ui, (&[], 0), area);
 
-        (view / (pepe_ui::draw::base::FORM_ROW * ui)).max(1.0) as usize
+        (view / (pepe_ui::draw::pen::FORM_ROW * ui)).max(1.0) as usize
     }
 }

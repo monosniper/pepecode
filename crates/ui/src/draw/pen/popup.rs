@@ -1,17 +1,20 @@
 //! Всплывающий список у точки: меню, места в файлах, дополнение. Место частей и строка под
 //! указателем - по той же раскладке, по которой он нарисован.
 
+pub(crate) mod view;
+
 use super::{Ghost, Mark, NOTHING, Pen, ROW_BUTTON_ROOM, Row, Surface, anchor_by, visible_rows};
 use crate::{
-    draw::base::{
-        POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign,
-        editor::popup::{
-            BADGE, COMPLETION, FILTER, GAP, HEAD, INSET, KEY_GAP, MENU_MIN, PAD, PLACES, ROW, TALL,
-            USAGES,
+    draw::{
+        Area, Elevation, Face, Fonts, Icon, Look, Rect,
+        pen::{
+            list::FOOT,
+            popup::view::{
+                BADGE, COMPLETION, FILTER, GAP, HEAD, INSET, KEY_GAP, MENU_MIN, PAD, PLACES,
+                POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, ROW, Sign, TALL, USAGES,
+            },
         },
-        kit::FOOT,
     },
-    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect},
     keys::Act,
     syntax::Class,
     text::{Text, t},

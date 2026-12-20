@@ -4,8 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use pepe_lib::{popup::label, search::fuzzy::find};
 use pepe_ui::{
-    draw::Icon,
-    draw::base::POPUP_ROWS,
+    draw::{Icon, pen::POPUP_ROWS},
     keys::Act as K,
     text::{Phrase, Text, t},
 };

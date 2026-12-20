@@ -2,7 +2,6 @@
 //! Позиции - номера символов.
 
 use pepe_core::is_word;
-
 use pepe_ui::keys::{Act, Mods};
 
 use crate::search::fuzzy::byte;
@@ -77,8 +76,8 @@ impl Field {
     }
 
     /// Поле для отрисовки.
-    pub fn input(&self) -> pepe_ui::draw::base::Input<'_> {
-        pepe_ui::draw::base::Input {
+    pub fn input(&self) -> pepe_ui::draw::Input<'_> {
+        pepe_ui::draw::Input {
             text: &self.text,
             caret: Some(self.caret),
             selection: self.selection(),

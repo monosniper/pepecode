@@ -5,7 +5,10 @@ use std::{path::Path, sync::Arc};
 
 use pepe_core::Encoding;
 use pepe_ui::{
-    draw::base::Role::{self, Danger, Primary, Secondary},
+    draw::pen::{
+        Role,
+        Role::{Danger, Primary, Secondary},
+    },
     keys::Act as K,
     text::{Phrase, Text, t},
 };

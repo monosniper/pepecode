@@ -2,25 +2,24 @@
 //! раздела, строки раздела или вкладка "Клавиши" (`keys`). Что под точкой - по той же
 //! раскладке, по которой оно нарисовано.
 
-mod card;
-mod keys;
-mod row;
+pub(crate) mod card;
+pub(crate) mod keys;
+pub(crate) mod layout;
+pub(crate) mod row;
+pub(crate) mod view;
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::base::{
-        FILL_HOVER, FILL_SELECTED, Rect, Spot,
-        chrome::{
+    draw::{
+        Area, Elevation, FILL_HOVER, FILL_SELECTED, Face, FieldSpot, Icon, Item, Look, Rect, Size,
+        pen::{
             form::{
-                Body, FOOT, Field, Form, NAV_PAD, NAV_ROW, NAV_TOP, form_area,
-                layout::{Frame, RowPlacement, frame},
-                pinned_height,
+                layout::{Frame, RowPlacement, form_area, frame},
+                view::{Body, FOOT, Field, Form, NAV_PAD, NAV_ROW, NAV_TOP, Spot, pinned_height},
             },
             modal::moved,
         },
-        on_frame,
     },
-    draw::{Area, Elevation, Face, FieldSpot, Icon, Item, Look, Size},
     text::{Text, t},
 };
 
@@ -230,8 +229,8 @@ impl FormPlace {
             let place = (pad - 6.0 * ui, frame.nav - pad + 6.0 * ui);
             let chosen = index == form.section;
             let fill = match () {
-                _ if chosen => Some(on_frame(&theme, FILL_SELECTED)),
-                _ if hover == Some(Spot::Section(index)) => Some(on_frame(&theme, FILL_HOVER)),
+                _ if chosen => Some(pen.look.on_frame(FILL_SELECTED)),
+                _ if hover == Some(Spot::Section(index)) => Some(pen.look.on_frame(FILL_HOVER)),
                 _ => None,
             };
             if let Some(fill) = fill {

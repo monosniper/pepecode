@@ -1,5 +1,10 @@
 //! Меню и действия над выбранным: создание, пути, закрытие списка.
 
+use std::path::PathBuf;
+
+use pepe_lib::editor::tabs::PathForm;
+use pepe_ui::{draw::pen::HeadSpot, text::Phrase};
+
 use super::panel;
 use super::shelf::Shelf;
 use super::view::{PANEL, TREE, listing};
@@ -15,9 +20,6 @@ use crate::{
     popup::msg::{Anchor, PopupMsg},
     status::msg::StatusMsg,
 };
-use pepe_lib::editor::tabs::PathForm;
-use pepe_ui::{draw::base::HeadSpot, text::Phrase};
-use std::path::PathBuf;
 
 /// Меню и действия над выбранным.
 impl Files {

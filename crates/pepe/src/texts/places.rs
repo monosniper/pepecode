@@ -7,7 +7,7 @@ use pepe_lib::{
     keymap::Gesture,
     viewers::{kind::ViewKind, preview},
 };
-use pepe_ui::draw::base::SPACE;
+use pepe_ui::draw::layout::SPACE;
 
 use super::{Texts, open::Open, view::Pointed};
 use crate::{

@@ -2,7 +2,7 @@
 //! указателя, перетаскивание - сдвиг, кнопки; у картинки во вкладке - ещё клавиши `+`, `-`,
 //! `0`.
 
-use pepe_ui::{draw::base::Zoom, keys::Act};
+use pepe_ui::{draw::pen::Zoom, keys::Act};
 
 use crate::viewers::picture::Picture;
 
@@ -128,7 +128,7 @@ pub fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize)) -> Z
     let size = (picture.width, picture.height);
 
     zoom.unwrap_or(Zoom {
-        scale: pepe_ui::draw::base::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
+        scale: pepe_ui::draw::pen::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
         center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
     })
 }

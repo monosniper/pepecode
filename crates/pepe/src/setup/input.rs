@@ -220,7 +220,7 @@ impl Setup {
             return;
         };
         let (total, view, spans) = self.extent(open, &sees);
-        let line = f64::from(pepe_ui::draw::base::line_height(sees.look.scale.ui) as u32);
+        let line = f64::from(pepe_ui::draw::line_height(sees.look.scale.ui) as u32);
         let now = cx.now;
         if let Some(open) = self.open.get_mut(&(), cx) {
             let rows = Rows::Uneven {

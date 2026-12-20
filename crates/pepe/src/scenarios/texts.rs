@@ -2,7 +2,7 @@
 
 use pepe_core::{Cursor, Encoding};
 use pepe_ui::{
-    draw::base::Tone,
+    draw::pen::Tone,
     keys::Act as K,
     text::{Phrase, Text as Label, t},
 };

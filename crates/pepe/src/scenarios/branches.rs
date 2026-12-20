@@ -2,8 +2,9 @@
 
 use std::{path::PathBuf, process::Command};
 
+use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
 use pepe_ui::{
-    draw::base::Tone,
+    draw::pen::Tone,
     text::{Phrase, Text as Words, t},
 };
 
@@ -22,8 +23,6 @@ use crate::{
     texts::view::Decor,
     vcs::view::Preparing,
 };
-
-use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
 
 const LINE: AreaRef = AreaRef {
     part: Part::Vcs,

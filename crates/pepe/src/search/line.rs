@@ -3,7 +3,10 @@
 use std::sync::Arc;
 
 use pepe_core::{BadPattern, Flags, Query};
-use pepe_ui::{draw::Input, draw::base::SearchToggle, text::Phrase};
+use pepe_ui::{
+    draw::{Input, hits::SearchToggle},
+    text::Phrase,
+};
 
 use super::{
     Find,

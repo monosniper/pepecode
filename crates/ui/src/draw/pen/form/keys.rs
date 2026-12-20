@@ -1,32 +1,33 @@
 //! Вкладка "Клавиши": закреплённый верх (поле поиска, поиск по нажатию, сегменты, "Сбросить
 //! все"), действия группами с плашками и кнопками строки, всплывающая поверхность записи.
 
+pub(crate) mod view;
+
 use super::{
     FormSpot,
     row::{control_edges, paint_control, segment_edges},
 };
 use crate::{
-    draw::base::{
-        FILL_HOVER, FILL_SELECTED, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, Part, Rect, Spot,
-        blend,
-        chrome::form::{
-            BODY_TOP, CONTROL, Control, ROW, ROW_PAD,
-            keys::{
-                BUTTON, BUTTONS, CHIP_GAP, EMPTY_TOP, SEARCH, SEARCH_GAP, SEARCH_PAD, SEGMENTS_GAP,
-                column, pinned, plan,
-            },
-            layout::Frame,
-        },
-        kit::{ChipLook, Frame as FieldFrame, Input},
-    },
     draw::{
-        Area, Face, FieldSpot, Icon, Size,
-        pen::{FieldLook, Ghost, KEY_CHIP, KeyChip, Pen},
+        Area, ChipLook, FILL_HOVER, FILL_SELECTED, Face, FieldSpot, Icon, Input, Rect, Size,
+        canvas::blend,
+        pen::{
+            FieldLook, Ghost, KEY_CHIP, KeyChip, Pen,
+            field::Frame as FieldFrame,
+            form::{
+                keys::view::{
+                    BUTTON, BUTTONS, CHIP_GAP, EMPTY_TOP, KeyLine, KeyRow, KeySearch, KeySpot,
+                    KeysView, SEARCH, SEARCH_GAP, SEARCH_PAD, SEGMENTS_GAP, column, pinned, plan,
+                },
+                layout::Frame,
+                view::{BODY_TOP, CONTROL, Control, Part, ROW, ROW_PAD, Spot},
+            },
+        },
     },
     text::{Text, t},
 };
 
-pub(super) mod popup;
+pub(crate) mod popup;
 
 use popup::{anchor, paint_popup};
 

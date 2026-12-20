@@ -1,0 +1,57 @@
+//! Места на холсте: прямоугольник с дробными краями, область кадра в пикселях, размер при
+//! масштабе.
+
+/// Прямоугольник на холсте: левый край и ширина в пикселях (дробные - для сглаживания), верх
+/// и высота в строках пикселей. Одно и то же место берут и отрисовка, и попадание указателя.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Rect {
+    pub left: f32,
+    pub top: i32,
+    pub width: f32,
+    pub height: usize,
+}
+
+impl Rect {
+    pub fn right(&self) -> f32 {
+        self.left + self.width
+    }
+
+    /// Лежит ли точка внутри: левый и верхний края - внутри, правый и нижний - снаружи.
+    pub fn contains(&self, (x, y): (f64, f64)) -> bool {
+        x >= f64::from(self.left)
+            && x < f64::from(self.right())
+            && y >= f64::from(self.top)
+            && y < f64::from(self.top) + self.height as f64
+    }
+}
+
+/// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
+pub fn size(pixels: f32, scale: f32) -> usize {
+    ((pixels * scale).round() as usize).max(1)
+}
+
+/// Прямоугольник кадра, в пикселях.
+#[derive(Clone, Copy, Debug, Default, PartialEq)]
+pub struct Area {
+    pub left: usize,
+    pub top: usize,
+    pub width: usize,
+    pub height: usize,
+}
+
+impl Area {
+    pub fn right(&self) -> usize {
+        self.left + self.width
+    }
+}
+
+impl From<Area> for Rect {
+    fn from(area: Area) -> Self {
+        Rect {
+            left: area.left as f32,
+            top: area.top as i32,
+            width: area.width as f32,
+            height: area.height,
+        }
+    }
+}

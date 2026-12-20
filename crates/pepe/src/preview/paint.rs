@@ -6,11 +6,11 @@ use std::{
 };
 
 use pepe_lib::viewers::{preview::Preview as Ready, zoom::zoom_in};
-use pepe_ui::{
-    draw::base::{ImageView, MarkdownSpot, SPACE},
-    draw::{
-        self, Display, Look,
-        pen::{AsideSpot, Document, Pen, Pointed, TableText, ViewSpot, zoom_off},
+use pepe_ui::draw::{
+    self, Display, Look,
+    layout::SPACE,
+    pen::{
+        AsideSpot, Document, ImageView, MarkdownSpot, Pen, Pointed, TableText, ViewSpot, zoom_off,
     },
 };
 

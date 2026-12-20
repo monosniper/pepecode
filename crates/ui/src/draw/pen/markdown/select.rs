@@ -1,9 +1,11 @@
 //! Выделение в документе: место под точкой, ссылка, слово и абзац, текст между двумя местами.
 
-use super::{Document, Line, Plate, TextRun, stop};
+use super::{Document, Line, Plate, TextRun};
 use crate::{
-    draw::base::{Face, MarkdownSpot, viewers::markdown::CODE_PAD},
-    draw::pen::Pen,
+    draw::{
+        Face,
+        pen::{Pen, field::stop, markdown::CODE_PAD},
+    },
     markdown::Kind,
 };
 
@@ -227,4 +229,12 @@ impl Document {
 
         text
     }
+}
+
+/// Место в тексте предпросмотра: блок и символ в его тексте (знаки пунктов в текст не входят).
+/// Не зависит от ширины и прокрутки: переживает новую раскладку.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, PartialOrd, Ord)]
+pub struct MarkdownSpot {
+    pub block: usize,
+    pub offset: usize,
 }

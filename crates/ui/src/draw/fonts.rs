@@ -1,5 +1,9 @@
 //! Мерка текста и разложенные строки.
 
+mod code_zoom;
+pub(crate) mod face;
+pub(crate) mod glyphs;
+
 use std::{
     cell::RefCell,
     collections::HashMap,
@@ -10,11 +14,9 @@ use std::{
 use cosmic_text::FontSystem;
 
 use super::{Face, FontBase, Scale};
-use crate::draw::base::{
-    LaidOutLines,
-    editor::text::inlay::place,
-    glyphs::{add_system, shape_at},
-    own_fonts,
+use crate::draw::{
+    code::inlay::place,
+    fonts::glyphs::{LaidOutLines, add_system, own_fonts, shape_at},
 };
 
 /// Сколько разложенных строк помнится; больше - уходят не нужные с прошлого кадра.

@@ -8,6 +8,7 @@ pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
+use msg::PreviewMsg;
 use pepe_lib::{
     editor::scroll::wheel_of,
     viewers::{
@@ -18,11 +19,15 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::base::{MarkdownSpot, Zoom, ZoomButton},
-    draw::{Display, Look, pen::AsideSpot},
+    draw::{
+        Display, Look,
+        hits::ZoomButton,
+        pen::{AsideSpot, MarkdownSpot, Zoom},
+    },
     keys::Context,
     text::Phrase,
 };
+use view::{ACTS, Aside, AsideView, Chosen, Previewed, PreviewedView, preview_area};
 
 use crate::{
     exec::{
@@ -37,8 +42,6 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
     world::Clip,
 };
-use msg::PreviewMsg;
-use view::{ACTS, Aside, AsideView, Chosen, Previewed, PreviewedView, preview_area};
 
 /// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
 /// ближайшие к краям.

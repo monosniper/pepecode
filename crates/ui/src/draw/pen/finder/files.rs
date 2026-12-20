@@ -5,11 +5,13 @@ use super::{
     FinderSpot, Strip, foot, mark,
 };
 use crate::{
-    draw::base::{
-        FileRow, FilesView, Rect, files_rows,
-        search::finder::{FILES_TOP, FILES_WIDTH, LIST_PAD, NAME_ROW, QUERY, ROW_GAP, TALL},
+    draw::{
+        Area, Elevation, Face, FieldSpot, Icon, Rect,
+        pen::finder::{
+            FILES_TOP, FILES_WIDTH, FileRow, FilesView, LIST_PAD, NAME_ROW, QUERY, ROW_GAP, TALL,
+            files_rows,
+        },
     },
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
     keys::Act,
     text::{Text, t},
 };

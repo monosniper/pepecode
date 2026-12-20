@@ -1,8 +1,8 @@
 //! Полоса прокрутки: место, рисование и отметки у неё.
 
-use pepe_ui::{
-    draw::base::{self, CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
-    draw::{Display, Item, Look, Scale},
+use pepe_ui::draw::{
+    Display, Item, Look, Scale,
+    scrollbar::{CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
 };
 
 /// Что отмечено у полосы.
@@ -14,7 +14,7 @@ pub enum Mark {
 
 /// Левый край полосы в области шириной `width`.
 pub fn left(width: usize, scale: Scale) -> usize {
-    base::bar_left(width, scale.ui)
+    pepe_ui::draw::scrollbar::bar_left(width, scale.ui)
 }
 
 /// Черта у левого края полосы и ползунок `thumb` (верх и длина) посередине неё в области `width`
@@ -36,7 +36,7 @@ pub fn paint(
         alpha,
     });
     out.push(Item::Pill {
-        edges: base::thumb_columns(width, look.scale.ui),
+        edges: pepe_ui::draw::scrollbar::thumb_columns(width, look.scale.ui),
         top,
         height: bottom - top,
         color: look.theme.thumb,
@@ -67,7 +67,7 @@ pub fn mark(
             ((right - PROBLEM_MARK * ui, right), color)
         }
     };
-    let top = base::mark_at(row, (height, look.line()), ui);
+    let top = pepe_ui::draw::scrollbar::mark_at(row, (height, look.line()), ui);
     out.fill(edges, top, look.scale.size(MARK_THICK), color);
 }
 
@@ -80,7 +80,7 @@ pub fn on_mark(
     (x, y): (f32, i32),
 ) -> bool {
     let ui = look.scale.ui;
-    let top = base::mark_at(row, (height, look.line()), ui);
+    let top = pepe_ui::draw::scrollbar::mark_at(row, (height, look.line()), ui);
     let reach = look.scale.size(MARK_REACH) as i32;
     let thick = look.scale.size(MARK_THICK) as i32;
 

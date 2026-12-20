@@ -8,7 +8,7 @@ use pepe_lib::{
     keymap::Gesture,
     session::places::Placement,
 };
-use pepe_ui::draw::base::cursor_column;
+use pepe_ui::draw::code::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{

@@ -23,8 +23,8 @@ pub fn choose_folder() -> Option<PathBuf> {
 
 /// Шрифты системы - каталоги шрифтов ОС по правилам `fontdb`: читает заголовки всех файлов
 /// шрифтов, вызывать не из UI-потока.
-pub fn system_fonts() -> pepe_ui::draw::base::FontBase {
-    let mut fonts = pepe_ui::draw::base::FontBase::new();
+pub fn system_fonts() -> pepe_ui::draw::FontBase {
+    let mut fonts = pepe_ui::draw::FontBase::new();
     fonts.load_system_fonts();
 
     fonts

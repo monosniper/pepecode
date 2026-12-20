@@ -1,14 +1,16 @@
 //! Вид вкладки "Клавиши" для отрисовки (`KeysView`): поле поиска, сегменты, строки действий
 //! с плашками, всплывающая поверхность записи с итогом и кнопками.
 
+use pepe_ui::draw::{
+    ChipLook,
+    pen::{
+        KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeysView, Verdict as Shown, VerdictTone,
+    },
+};
 use pepe_ui::keys::{Act, Context, Mods};
+use pepe_ui::text::{Phrase, Text, t};
 
 use super::tab::{self as keys, ERRORS, Facts, Heard, KeysTab, Line, Typed, Verdict};
-use pepe_ui::draw::base::{
-    ChipLook, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeysView, Verdict as Shown,
-    VerdictTone,
-};
-use pepe_ui::text::{Phrase, Text, t};
 
 /// Где действуют сочетания группы: контексты её действий по порядку, а с общими - "везде".
 fn group_contexts(group: pepe_ui::keys::Group) -> String {

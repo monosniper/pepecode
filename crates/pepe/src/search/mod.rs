@@ -12,17 +12,23 @@ pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
+use files::{Files, RANK, WALK};
+use find::{Find, Found};
+use grep::{Grep, Peeked, Veil};
+use line::{Line, Of};
+use msg::{SearchMsg, Then};
 use pepe_core::Flags;
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
-    draw::base::{FindButton, SearchToggle},
     draw::{
         Display, FieldSpot, Fonts, Look, Scale,
+        hits::{FindButton, SearchToggle},
         pen::{FindSpot, FinderSpot},
     },
     keys::Mods,
     text::Phrase,
 };
+use view::Prompt;
 
 use crate::{
     disk::msg::DiskEvent,
@@ -41,12 +47,6 @@ use crate::{
     widget::field::{Field, Outcome},
     world::Pasted,
 };
-use files::{Files, RANK, WALK};
-use find::{Find, Found};
-use grep::{Grep, Peeked, Veil};
-use line::{Line, Of};
-use msg::{SearchMsg, Then};
-use view::Prompt;
 
 #[cfg(test)]
 pub(crate) use line::ACTS;

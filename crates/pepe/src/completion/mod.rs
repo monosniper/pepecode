@@ -6,6 +6,7 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+use msg::CompletionMsg;
 use pepe_core::{Command, Cursor, Snapshot, is_word};
 use pepe_lib::{
     lang::{
@@ -21,14 +22,14 @@ use pepe_lib::{
     search::fuzzy::{byte, find},
 };
 use pepe_ui::{
-    draw::base::{POPUP_ROWS, PopupSpot, PopupView},
     draw::{
         Area as Field, Display, Look,
-        pen::{Pen, PopupPlace},
+        pen::{POPUP_ROWS, Pen, PopupPlace, PopupSpot, PopupView},
     },
     keys::Act as K,
     text::Text as Label,
 };
+use view::{Offer, OfferView, Row};
 
 use crate::{
     exec::{
@@ -57,8 +58,6 @@ use crate::{
     },
     world::Found,
 };
-use msg::CompletionMsg;
-use view::{Offer, OfferView, Row};
 
 /// Место вопроса о вариантах.
 const ASKED: Slot = Slot::new("complete");

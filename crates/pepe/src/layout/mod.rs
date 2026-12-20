@@ -7,11 +7,19 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+use chips::{borders, label};
+use msg::LayoutMsg;
 use pepe_ui::{
-    draw::base::{self, Button, Heading, PaneSplit},
-    draw::{self, Display, Item, Look, code::FILL_SELECTED},
+    draw::{
+        self, Display, Item, Look,
+        code::FILL_SELECTED,
+        layout::PaneSplit,
+        title::{Button, Heading},
+    },
     picture::Picture,
 };
+use title::Head;
+use view::{EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Rooms, RoomsView, Split, SplitView};
 
 use crate::exec::{
     Component, Cx, Family, Part, Reader, Seen, Tracked, View, WindowOp, feeds,
@@ -27,10 +35,6 @@ use crate::{
     status::view::STATUS,
     vcs::view::Heading as Branch,
 };
-use chips::{borders, label};
-use msg::LayoutMsg;
-use title::Head;
-use view::{EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Rooms, RoomsView, Split, SplitView};
 
 /// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
 /// наименьшая.
@@ -118,7 +122,7 @@ impl View<Rooms> for Sizes {
         let shown = seen.see::<Shown>(&());
         let (share, right) = (split.share, false);
         let halves = shown.is_some_and(|it| it.shown[1].is_some());
-        let layout = base::layout(
+        let layout = pepe_ui::draw::layout::layout(
             window.width as usize,
             window.height as usize,
             seen.look().scale.ui,
@@ -141,7 +145,10 @@ impl View<Rooms> for Sizes {
             panel: layout.panel,
             rail: layout.rail,
             columns: [layout.own, layout.other],
-            gaps: [gap(base::panel_gap(&layout)), gap(base::pane_gap(&layout))],
+            gaps: [
+                gap(pepe_ui::draw::layout::panel_gap(&layout)),
+                gap(pepe_ui::draw::layout::pane_gap(&layout)),
+            ],
         }
     }
 }
@@ -159,12 +166,12 @@ impl View<Place> for Slot {
         };
         let scale = seen.look().scale;
         let (width, height) = (window.width, window.height);
-        let head = base::title_height(scale.ui) as f64;
+        let head = pepe_ui::draw::title::title_height(scale.ui) as f64;
         let rooms = seen.see::<Rooms>(&()).copied().unwrap_or_default();
         let [own, other] = rooms.columns;
         let right = if other.width > 0 { other } else { own };
         let (left, room) = (own.left as f64, (right.right() - own.left) as f64);
-        let status = (scale.size(base::STATUS) as f64).min((height - head).max(0.0));
+        let status = (scale.size(pepe_ui::draw::pen::STATUS) as f64).min((height - head).max(0.0));
         // Между заголовком и строкой статуса.
         let middle = (height - head - status).max(0.0);
         let rect = match area {
@@ -309,7 +316,7 @@ impl Component for Layout {
                         alpha: FILL_SELECTED,
                     });
                 }
-                let radius = base::SHEET_RADIUS * look.scale.ui;
+                let radius = pepe_ui::draw::layout::SHEET_RADIUS * look.scale.ui;
                 for sheet in sheets(seen) {
                     let (left, right) = (sheet.left as f32, sheet.right() as f32);
                     let bottom = (sheet.top + sheet.height) as f32 - radius;
@@ -419,7 +426,7 @@ impl Layout {
     fn pull_panel(&mut self, x: f64, cx: &mut Cx<Self>) {
         let scale = cx.look().scale.ui;
         let half = cx.see::<Window>(&()).map_or(0.0, |it| it.width as f32) / scale / 2.0;
-        let width = base::panel_width(x, scale);
+        let width = pepe_ui::draw::layout::panel_width(x, scale);
         self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
     }
 

@@ -6,9 +6,9 @@ use pepe_lib::{
     editor::tabs::{tab_row, tab_top},
     infra::util::name,
 };
-use pepe_ui::{
-    draw::base::{Rect, TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
-    draw::{Area, Face, Fonts, Look},
+use pepe_ui::draw::{
+    Area, Face, Fonts, Look, Rect,
+    pen::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
 };
 
 use crate::exec::view::Point;

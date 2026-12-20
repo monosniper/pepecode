@@ -7,14 +7,14 @@ use std::time::Instant;
 
 use pepe_lib::{infra::process::LOCAL, vcs::branch_review::NETWORK};
 use pepe_ui::{
-    draw::base::{BranchLine, BranchesView},
     draw::{
         Area as Board, Display, FieldSpot, Look,
-        pen::{BranchSpot, FindSpot, FinderSpot, Pen},
+        pen::{BranchLine, BranchSpot, BranchesView, FindSpot, FinderSpot, Pen},
     },
     keys::Mods,
     text::{Phrase, Text as Words, t},
 };
+use rows::{board, rows, said};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{Vcs, msg::VcsMsg, view::Heading};
@@ -38,7 +38,6 @@ use crate::{
     },
     world::{GitSaid, Pasted, Target},
 };
-use rows::{board, rows, said};
 
 /// Область окошка веток.
 pub(super) const LINE: AreaRef = AreaRef {

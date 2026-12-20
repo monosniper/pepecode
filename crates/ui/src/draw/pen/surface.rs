@@ -1,12 +1,12 @@
 //! Поднятые поверхности, затемнение под окошком, кольцо фокуса, плашка кода.
 
 use super::Pen;
-use crate::{
-    draw::base::{
-        FILL_ACTIVE, FILL_HOVER, Rect, blend,
-        kit::{HAIR, TOPLIGHT, dark, file_icon, focus_ring::FOCUS, kind},
-    },
-    draw::{Elevation, Face, Icon, Item},
+use crate::draw::{
+    Elevation, FILL_ACTIVE, FILL_HOVER, Face, HAIR, Icon, Item, Rect,
+    canvas::blend,
+    file_icon,
+    float::{TOPLIGHT, dark},
+    icons::kind,
 };
 
 impl Pen<'_> {
@@ -105,3 +105,6 @@ impl Pen<'_> {
         }
     }
 }
+
+/// Кольцо фокуса от края элемента: зазор 1 и кольцо 2.
+pub(crate) const FOCUS: f32 = 3.0;

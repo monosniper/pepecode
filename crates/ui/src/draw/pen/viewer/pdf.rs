@@ -1,10 +1,11 @@
 //! PDF: страницы и полоса миниатюр.
 
+use std::collections::HashMap;
 use std::sync::Arc;
 
 use crate::{
-    draw::base::{PdfPages, PdfStrip, Rect},
-    draw::{Elevation, Face, Item, pen::Pen},
+    draw::{Elevation, Face, Item, Rect, pen::Pen},
+    picture::Picture,
     text::Phrase,
 };
 
@@ -140,4 +141,31 @@ impl Pen<'_> {
             self.write(Face::Small, &number, at, color);
         }
     }
+}
+
+/// Страницы PDF для отрисовки.
+pub struct PdfPages<'a> {
+    /// Верх и высота каждой страницы в пикселях.
+    pub placed: &'a [(usize, usize)],
+    /// Нарисованные страницы: ширина, в которую нарисована, и картинка.
+    pub drawn: &'a HashMap<usize, (usize, Arc<Picture>)>,
+    /// Левый край и ширина страниц.
+    pub left: usize,
+    pub width: usize,
+    /// Прокрутка в пикселях.
+    pub top: f64,
+}
+
+/// Полоса миниатюр PDF для отрисовки.
+pub struct PdfStrip<'a> {
+    /// Верх и высота каждой миниатюры в пикселях.
+    pub placed: &'a [(usize, usize)],
+    pub thumbs: &'a HashMap<usize, Arc<Picture>>,
+    /// Левый край полосы, ширина миниатюр и отступ до них.
+    pub left: usize,
+    pub width: usize,
+    pub pad: usize,
+    /// Прокрутка в пикселях.
+    pub top: f64,
+    pub current: usize,
 }

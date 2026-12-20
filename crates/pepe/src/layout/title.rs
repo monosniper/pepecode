@@ -1,10 +1,10 @@
 //! Заголовок окна: кнопки проекта и ветки слева, кнопки окна справа.
 
 use pepe_ui::{
-    draw::base::{Button, Heading, Title},
     draw::{
         Area, Display, Face, Fonts, Icon, Item, Look, Size,
         code::{FILL_ACTIVE, FILL_HOVER},
+        title::{Button, Heading, Title},
     },
     picture::{Picture, shrink},
 };

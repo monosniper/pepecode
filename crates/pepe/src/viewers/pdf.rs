@@ -13,8 +13,7 @@ use pepe_lib::viewers::pdf::{
     AROUND, Document, Frame, PdfPart, THUMBS_AROUND, layout, part_at, pdf_frame, visible,
 };
 use pepe_ui::{
-    draw::base::{PdfPages, PdfStrip},
-    draw::pen::Pen,
+    draw::pen::{PdfPages, PdfStrip, Pen},
     picture::Picture,
 };
 

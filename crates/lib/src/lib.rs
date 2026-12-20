@@ -21,4 +21,4 @@ pub mod session;
 pub mod vcs;
 pub mod viewers;
 
-use pepe_ui::{draw::base, markdown, text, theme};
+use pepe_ui::{markdown, text, theme};

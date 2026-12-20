@@ -16,6 +16,8 @@ use std::{
     time::Instant,
 };
 
+use msg::{Retry, ViewersMsg};
+use pdf::Book;
 use pepe_lib::{
     infra::util::relative,
     viewers::{
@@ -25,12 +27,15 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::base::{Zoom, archive_rows},
-    draw::{Display, Look},
+    draw::{
+        Display, Look,
+        pen::{Zoom, archive_rows},
+    },
     keys::Context,
     picture::Picture,
     text::{Phrase, Text as Label, t},
 };
+use view::{ACTS, Viewed, ViewedView, view_area};
 
 use crate::{
     exec::{
@@ -44,9 +49,6 @@ use crate::{
     widget::list::Sight,
     world::DiskStamp,
 };
-use msg::{Retry, ViewersMsg};
-use pdf::Book;
-use view::{ACTS, Viewed, ViewedView, view_area};
 
 const FRAME_DEADLINE: &str = "кадр анимации";
 const GLIDE_DEADLINE: &str = "доезд списка архива";

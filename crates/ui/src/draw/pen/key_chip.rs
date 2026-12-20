@@ -1,15 +1,7 @@
 //! Плашка сочетания вкладки "Клавиши".
 
 use super::Pen;
-use crate::{
-    draw::base::{
-        ChipLook, FILL_HOVER, Rect, blend,
-        kit::key_chip::{CROSS, CROSS_GAP, CROSS_PAD, PAD, RADIUS, SIGN_GAP},
-    },
-    draw::{Face, Icon, Size},
-};
-
-pub use crate::draw::base::kit::KEY_CHIP;
+use crate::draw::{FILL_HOVER, Face, Icon, Rect, Size, canvas::blend};
 
 /// Плашка: подпись, вид, левый край и верх, поверхность под ней.
 #[derive(Clone, Copy)]
@@ -116,4 +108,30 @@ impl KeyChip<'_> {
             pen.icon(Icon::X, Size::S12, (x, top, rect.height), color);
         }
     }
+}
+
+/// Высота плашки, её поля и скругление при масштабе 1.
+pub const KEY_CHIP: f32 = 24.0;
+pub(crate) const PAD: f32 = 8.0;
+pub(crate) const RADIUS: f32 = 4.0;
+/// Место крестика справа, промежуток до него и поле за ним.
+pub(crate) const CROSS: f32 = 16.0;
+pub(crate) const CROSS_GAP: f32 = 4.0;
+pub(crate) const CROSS_PAD: f32 = 4.0;
+/// Промежуток между значком предупреждения и подписью.
+pub(crate) const SIGN_GAP: f32 = 4.0;
+
+/// Вид плашки сочетания.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ChipLook {
+    /// Покой: фон и рамка поля; под указателем - подложка наведения и крестик.
+    Rest,
+    /// Выбрана клавишами: кольцо фокуса и крестик.
+    Focus,
+    /// Идёт запись: рамка `accent`, подпись `dim`.
+    Record,
+    /// Неизменяемая: подпись `disabled`, не нажимается.
+    Fixed,
+    /// Перекрыта или занята: подпись `dim`, слева `warning`, подсказка с причиной.
+    Warned,
 }

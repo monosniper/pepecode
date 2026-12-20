@@ -1,5 +1,16 @@
 //! Масштаб, протяжка, листание и действия вида.
 
+use std::path::PathBuf;
+
+use pepe_lib::{
+    editor::{list::scroll_lines, scroll::wheel_of},
+    viewers::{
+        pdf::ARROW,
+        zoom::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
+    },
+};
+use pepe_ui::draw::{hits::ZoomButton, pen::ViewSpot};
+
 use super::pdf::frame_in;
 use super::{Sheet, Shows, Viewers, WheelOf, archive_page, room};
 use crate::{
@@ -10,15 +21,6 @@ use crate::{
     },
     widget::list::Rows,
 };
-use pepe_lib::{
-    editor::{list::scroll_lines, scroll::wheel_of},
-    viewers::{
-        pdf::ARROW,
-        zoom::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
-    },
-};
-use pepe_ui::{draw::base::ZoomButton, draw::pen::ViewSpot};
-use std::path::PathBuf;
 
 /// Масштаб, протяжка, листание.
 impl Viewers {

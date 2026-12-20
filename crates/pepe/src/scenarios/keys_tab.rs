@@ -13,8 +13,7 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::base::{KeySpot, Spot},
-    draw::pen::FormSpot,
+    draw::pen::{FormSpot, KeySpot, Spot},
     keys::Act as K,
     text::{Phrase, Text as Words, t},
 };

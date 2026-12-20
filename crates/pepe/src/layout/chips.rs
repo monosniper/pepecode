@@ -1,8 +1,7 @@
 //! Ярлыки раскладки: ширина у тянущейся границы, подсказка места.
 
 use pepe_ui::{
-    draw::base::BorderDrag,
-    draw::{Chip, Display, Face, Look, splitter},
+    draw::{Chip, Display, Face, Look, layout::BorderDrag, splitter},
     text::{Phrase, Text, t},
 };
 

@@ -2,16 +2,9 @@
 
 use super::Pen;
 use crate::{
-    draw::base::{
-        FILL_ACTIVE, FILL_HOVER, Rect, blend,
-        kit::button::{GAP, LABELED_PAD, LARGE, SOLID_PAD, SOLID_RADIUS},
-        kit::kbd::{KBD, KBD_ON, KBD_PAD},
-    },
-    draw::{Face, Icon, Size},
+    draw::{FILL_ACTIVE, FILL_HOVER, Face, Icon, Rect, Size, canvas::blend},
     keys::Act,
 };
-
-pub use crate::draw::base::kit::{CHECK, Fill};
 
 /// Кнопка без рамки: место, скругление при масштабе 1, цвет поверхности под ней.
 #[derive(Clone, Copy)]
@@ -213,3 +206,31 @@ impl Pen<'_> {
         }
     }
 }
+
+/// Промежуток между значком, надписью и клавишей на кнопке (`space-1-5`).
+pub(crate) const GAP: f32 = 6.0;
+/// Поля кнопки "значок и подпись".
+pub(crate) const LABELED_PAD: f32 = 8.0;
+/// Кнопка с заливкой: скругление (`radius-md`), высота большой (`pc-btn-lg`), поля обычной и
+/// большой.
+pub(crate) const SOLID_RADIUS: f32 = 6.0;
+pub(crate) const LARGE: f32 = 32.0;
+pub(crate) const SOLID_PAD: (f32, f32) = (12.0, 16.0);
+/// Сторона флажка при масштабе 1.
+pub const CHECK: f32 = 16.0;
+
+/// Вид кнопки с заливкой.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Fill {
+    /// Основная (`pc-btn-primary`): заливка `primary`, под указателем `primary-hover`.
+    Primary,
+    /// Вторичная (`pc-btn-secondary`): цвет поверхности в рамке `line-control`, под указателем
+    /// `fill-hover`.
+    Secondary,
+}
+
+/// Высота клавиши-подсказки, её поля и скругление (`Kbd`).
+pub(crate) const KBD: f32 = 18.0;
+pub(crate) const KBD_PAD: f32 = 4.0;
+/// Доля цвета надписи в клавише на основной кнопке (`opacity: .7`).
+pub(crate) const KBD_ON: u32 = 0xb3;

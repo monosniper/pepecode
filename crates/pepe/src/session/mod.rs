@@ -13,6 +13,9 @@ use std::{
     time::{Duration, Instant},
 };
 
+use choose::recent;
+use keep::After;
+use msg::{Resume, SessionMsg};
 use pepe_core::Encoding;
 use pepe_lib::{
     editor::list::pick,
@@ -24,13 +27,13 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::base::POPUP_ROWS,
     draw::{
         Display, Look,
-        pen::{Pen, WelcomePlace, WelcomeSpot},
+        pen::{POPUP_ROWS, Pen, WelcomePlace, WelcomeSpot},
     },
     text::{Phrase, Text as Label, t},
 };
+use view::{Closed, Recent, RecentView, WELCOME};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -66,10 +69,6 @@ use crate::{
     },
     world::{RescuedFile, store::WINDOW},
 };
-use choose::recent;
-use keep::After;
-use msg::{Resume, SessionMsg};
-use view::{Closed, Recent, RecentView, WELCOME};
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
 const KEEP: Duration = Duration::from_secs(2);
