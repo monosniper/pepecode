@@ -8,7 +8,7 @@ use std::{
 use crate::keymap;
 use crate::lsp::registry::{Custom, Install};
 use crate::text::{Phrase, Text, t};
-use crate::{lang::syntax::Language, paint::FONT_SIZE, theme::Theme};
+use crate::{base::FONT_SIZE, lang::syntax::Language, theme::Theme};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
 /// Пределы размера кода, до которых его меняет Ctrl+колесо.

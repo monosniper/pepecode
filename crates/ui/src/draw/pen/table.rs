@@ -3,11 +3,11 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face},
-    paint::{
+    draw::base::{
         size,
         viewers::table::{CARET_BAR, CELL_PAD, ISLAND_PAD, ISLAND_RADIUS, ROW, column_of},
     },
+    draw::{Area, Face},
     syntax::Class,
     table::{NARROW, Shape, cells},
 };
@@ -193,7 +193,7 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{draw::pen::tests::same_in, paint::tests::editor};
+    use crate::{draw::base::tests::editor, draw::pen::tests::same_in};
 
     #[test]
     fn table_is_drawn_as_by_the_painter() {

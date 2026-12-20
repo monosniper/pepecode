@@ -1,8 +1,8 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_ui::{
+    draw::base::{Check, Dialog as Drawn, Focus, PopRow, PopupKind, PopupView, Role, Sign as Mark},
     draw::{self, Area as Field, Look, pen::PopupPlace},
-    paint::{Check, Dialog as Drawn, Focus, PopRow, PopupKind, PopupView, Role, Sign as Mark},
 };
 
 use super::{
@@ -293,7 +293,7 @@ pub(crate) fn lay_list<R>(
     (anchor, view): (&Anchor, &impl Lists),
     (rect, scrolled): (Rect, f64),
     (look, seen): (&Look, &Seen),
-    using: impl FnOnce(&pepe_ui::paint::PopupView, PopupPlace, Field) -> R,
+    using: impl FnOnce(&pepe_ui::draw::base::PopupView, PopupPlace, Field) -> R,
 ) -> Option<R> {
     let room = room(anchor, seen)?;
     let at = (rect.x - room.left as f64, rect.y - room.top as f64);

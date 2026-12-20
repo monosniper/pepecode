@@ -3,7 +3,7 @@
 use std::{path::PathBuf, process::Command};
 
 use pepe_ui::{
-    paint::Tone,
+    draw::base::Tone,
     text::{Phrase, Text as Words, t},
 };
 

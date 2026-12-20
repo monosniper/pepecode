@@ -1,12 +1,12 @@
 //! Панель файлов и полоска вместо спрятанной: что на месте дерева, шапка, подвал.
 
 use pepe_ui::{
+    draw::base::{Head, HeadSpot, footer_height},
     draw::{
         self,
         pen::{HeadPlace, Pen, rail_buttons, setup_button},
     },
     keys::Act as K,
-    paint::{Head, HeadSpot, footer_height},
     text::{Text, t},
 };
 

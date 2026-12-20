@@ -9,7 +9,7 @@ use pepe_lib::{
     session::places::Placement,
     viewers::kind::ViewKind,
 };
-use pepe_ui::paint::cursor_column;
+use pepe_ui::draw::base::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{

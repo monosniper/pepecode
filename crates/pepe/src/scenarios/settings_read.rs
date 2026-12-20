@@ -4,9 +4,9 @@
 use std::{fs, path::PathBuf};
 
 use pepe_ui::{
+    draw::base::{KeySpot, Spot},
     draw::{Icon, USUAL, pen::FormSpot},
     keys::{Act as K, Context, Group},
-    paint::{KeySpot, Spot},
     text::{Phrase, Text as Words, t},
 };
 

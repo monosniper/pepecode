@@ -7,11 +7,11 @@ use std::{
 
 use pepe_lib::viewers::{preview::Preview as Ready, zoom::zoom_in};
 use pepe_ui::{
+    draw::base::{ImageView, MarkdownSpot, SPACE},
     draw::{
         self, Display, Look,
         pen::{AsideSpot, Document, Pen, Pointed, TableText, ViewSpot, zoom_off},
     },
-    paint::{ImageView, MarkdownSpot, SPACE},
 };
 
 use super::{Shot, view::preview_area};

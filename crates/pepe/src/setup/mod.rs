@@ -13,12 +13,14 @@ use pepe_lib::{
     config::settings::Settings, editor::list::nearest_selectable, keymap::tab::KeysTab,
 };
 use pepe_ui::{
+    draw::base::{
+        Body, Card, Field as Row, Form, Input as Typed, KeysView, Part, Spot, style_cards,
+    },
     draw::{
         Area as Room, Display, FieldSpot, Look,
         pen::{FormPlace, FormSpot, Pen},
     },
     keys::Act as K,
-    paint::{Body, Card, Field as Row, Form, Input as Typed, KeysView, Part, Spot, style_cards},
     theme::Theme,
 };
 
@@ -365,7 +367,7 @@ impl Setup {
     /// Колонка раздела: высота, видимая часть, места строк.
     fn extent(&self, open: &Open, sees: &Sees) -> (f64, f64, Vec<(f64, f64)>) {
         let (area, ui) = (
-            pepe_ui::paint::form_area(
+            pepe_ui::draw::base::form_area(
                 {
                     let room = window(&sees.seen);
                     (room.width, room.height)
@@ -376,18 +378,20 @@ impl Setup {
         );
         if open.section == KEYS {
             let view = keys::view(open, sees);
-            let (total, visible) = pepe_ui::paint::keys_extent(ui, &view, area);
+            let (total, visible) = pepe_ui::draw::base::keys_extent(ui, &view, area);
             let spans = (0..view.lines.len())
-                .map(|line| pepe_ui::paint::keys_span(ui, &view, line).unwrap_or_default())
+                .map(|line| pepe_ui::draw::base::keys_span(ui, &view, line).unwrap_or_default())
                 .map(|(from, to)| (f64::from(from), f64::from(to)))
                 .collect();
 
             return (f64::from(total), f64::from(visible), spans);
         }
         let rows = self.rows(open.section, sees, &BARE);
-        let (total, visible) = pepe_ui::paint::form_extent(ui, (&rows, 0), area);
+        let (total, visible) = pepe_ui::draw::base::form_extent(ui, (&rows, 0), area);
         let spans = (0..rows.len())
-            .map(|row| pepe_ui::paint::form_span(ui, (&rows, 0, row), area).unwrap_or_default())
+            .map(|row| {
+                pepe_ui::draw::base::form_span(ui, (&rows, 0, row), area).unwrap_or_default()
+            })
             .map(|(from, to)| (f64::from(from), f64::from(to)))
             .collect();
 
@@ -421,10 +425,10 @@ impl Setup {
     fn page(&self, sees: &Sees) -> usize {
         let room = window(&sees.seen);
         let ui = sees.look.scale.ui;
-        let area = pepe_ui::paint::form_area((room.width, room.height), ui);
-        let (_, view) = pepe_ui::paint::form_extent::<()>(ui, (&[], 0), area);
+        let area = pepe_ui::draw::base::form_area((room.width, room.height), ui);
+        let (_, view) = pepe_ui::draw::base::form_extent::<()>(ui, (&[], 0), area);
 
-        (view / (pepe_ui::paint::FORM_ROW * ui)).max(1.0) as usize
+        (view / (pepe_ui::draw::base::FORM_ROW * ui)).max(1.0) as usize
     }
 
     /// Ctrl+, : показан - закрыть, иначе открыть на разделе 0 или "Подключения".
@@ -763,7 +767,7 @@ impl Setup {
             return;
         };
         let (total, view, spans) = self.extent(open, &sees);
-        let line = f64::from(pepe_ui::paint::line_height(sees.look.scale.ui) as u32);
+        let line = f64::from(pepe_ui::draw::base::line_height(sees.look.scale.ui) as u32);
         let now = cx.now;
         if let Some(open) = self.open.get_mut(&(), cx) {
             let rows = Rows::Uneven {

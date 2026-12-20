@@ -7,8 +7,8 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use pepe_ui::{
+    draw::base::{self, BorderDrag, Button, Heading, PaneSplit},
     draw::{self, Chip, Display, Face, Item, Look, code::FILL_SELECTED, splitter},
-    paint::{self, BorderDrag, Button, Heading, PaneSplit},
     picture::Picture,
     text::{Phrase, Text, t},
 };
@@ -119,7 +119,7 @@ impl View<Rooms> for Sizes {
         let shown = seen.see::<Shown>(&());
         let (share, right) = (split.share, false);
         let halves = shown.is_some_and(|it| it.shown[1].is_some());
-        let layout = paint::layout(
+        let layout = base::layout(
             window.width as usize,
             window.height as usize,
             seen.look().scale.ui,
@@ -142,10 +142,7 @@ impl View<Rooms> for Sizes {
             panel: layout.panel,
             rail: layout.rail,
             columns: [layout.own, layout.other],
-            gaps: [
-                gap(paint::panel_gap(&layout)),
-                gap(paint::pane_gap(&layout)),
-            ],
+            gaps: [gap(base::panel_gap(&layout)), gap(base::pane_gap(&layout))],
         }
     }
 }
@@ -163,12 +160,12 @@ impl View<Place> for Slot {
         };
         let scale = seen.look().scale;
         let (width, height) = (window.width, window.height);
-        let head = paint::title_height(scale.ui) as f64;
+        let head = base::title_height(scale.ui) as f64;
         let rooms = seen.see::<Rooms>(&()).copied().unwrap_or_default();
         let [own, other] = rooms.columns;
         let right = if other.width > 0 { other } else { own };
         let (left, room) = (own.left as f64, (right.right() - own.left) as f64);
-        let status = (scale.size(paint::STATUS) as f64).min((height - head).max(0.0));
+        let status = (scale.size(base::STATUS) as f64).min((height - head).max(0.0));
         // Между заголовком и строкой статуса.
         let middle = (height - head - status).max(0.0);
         let rect = match area {
@@ -313,7 +310,7 @@ impl Component for Layout {
                         alpha: FILL_SELECTED,
                     });
                 }
-                let radius = paint::SHEET_RADIUS * look.scale.ui;
+                let radius = base::SHEET_RADIUS * look.scale.ui;
                 for sheet in sheets(seen) {
                     let (left, right) = (sheet.left as f32, sheet.right() as f32);
                     let bottom = (sheet.top + sheet.height) as f32 - radius;
@@ -423,7 +420,7 @@ impl Layout {
     fn pull_panel(&mut self, x: f64, cx: &mut Cx<Self>) {
         let scale = cx.look().scale.ui;
         let half = cx.see::<Window>(&()).map_or(0.0, |it| it.width as f32) / scale / 2.0;
-        let width = paint::panel_width(x, scale);
+        let width = base::panel_width(x, scale);
         self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
     }
 

@@ -10,7 +10,6 @@ pub mod keys;
 pub mod markdown;
 #[cfg(feature = "measure")]
 pub mod measure;
-pub mod paint;
 pub mod picture;
 pub mod semantic;
 pub mod syntax;

@@ -2,15 +2,15 @@
 
 use super::{FieldLook, Fill, Ghost, Pen, Solid};
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
-    keys::Act,
-    paint::{
+    draw::base::{
         FindButton, FindView, Rect, SearchToggle,
         search::{
             findbar::{AWAY, BUTTON, BUTTONS, GAP, HEIGHT, LEFT, RIGHT, TOP, WIDEST, WIDTH},
             switches::{GAP as SWITCH_GAP, SIDE, SWITCHES, switches_width},
         },
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon},
+    keys::Act,
     text::{Phrase, Text, t},
 };
 
@@ -311,8 +311,8 @@ pub(super) mod tests {
     use super::super::tests::{SIZE, same};
     use super::*;
     use crate::{
+        draw::base::{Target, kit::Layer},
         draw::{Display, Fonts, Input, Look},
-        paint::{Target, kit::Layer},
     };
 
     pub(in super::super) const AREA: Area = Area {
@@ -389,8 +389,8 @@ pub(super) mod tests {
         let (look, fonts) = (Look::clone(&crate::draw::USUAL), Fonts::new());
         for (.., view) in views() {
             let (mut painter, mut pixels) =
-                (crate::paint::Painter::new(), vec![0; SIZE.0 * SIZE.1]);
-            let canvas = &mut crate::paint::tests::whole(&mut pixels, SIZE.0);
+                (crate::draw::base::Painter::new(), vec![0; SIZE.0 * SIZE.1]);
+            let canvas = &mut crate::draw::base::tests::whole(&mut pixels, SIZE.0);
             let out = &mut Display::default();
             let pen = Pen {
                 out,

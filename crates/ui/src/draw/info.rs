@@ -2,7 +2,7 @@
 //! ширину карточки, описание по разметке Markdown.
 
 use super::{Face, Fonts, Icon, Look as View, Rect, Scale, Size, Tint, pen::Pen};
-use crate::paint::{
+use crate::draw::base::{
     Area, Elevation, FILL_ACTIVE, blend,
     kit::anchor_by,
     lang::info::{

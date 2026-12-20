@@ -2,7 +2,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_ui::{
     draw::Look,
-    paint::{PopRow, PopupKind, PopupView, Sign},
+    draw::base::{PopRow, PopupKind, PopupView, Sign},
     syntax::Class,
 };
 

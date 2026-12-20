@@ -4,13 +4,13 @@ use std::path::Path;
 
 use super::Pen;
 use crate::{
-    draw::{Area, Elevation, Face, Icon, Item, Size},
-    paint::{
+    draw::base::{
         FILL_HOVER, Names, Rect, blend,
         editor::tabs::{CLOSE, TAB_LEFT, TAB_RIGHT},
         files::tree::GAP,
         name_color,
     },
+    draw::{Area, Elevation, Face, Icon, Item, Size},
 };
 
 /// Вкладка на своём месте в полосе.
@@ -174,7 +174,7 @@ mod tests {
 
     use super::super::tests::{SIZE, same};
     use super::*;
-    use crate::paint::{Target, tab_places, tab_row_top, tab_width, tests};
+    use crate::draw::base::{Target, tab_places, tab_row_top, tab_width, tests};
 
     const NAMES: [&str; 5] = ["a.rs", "b.txt", "длинное имя.toml", "c.php", "d"];
 

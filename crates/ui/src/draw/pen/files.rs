@@ -6,8 +6,7 @@ use pepe_core::{Tree, is_outside_project};
 
 use super::{FieldLook, Ghost, Mark, Pen, Row, Surface, visible_rows};
 use crate::{
-    draw::{Area, Display, Face, Fonts, Icon, Look, Scale, Size},
-    paint::{
+    draw::base::{
         FIELD_PAD, FieldSpot, HEAD, Head, HeadSpot, INLINE, Names, Rect, TreeEdit, TreeMarks,
         blend,
         editor::layout::SPACE,
@@ -19,6 +18,7 @@ use crate::{
         kit::Frame,
         name_color, row_height,
     },
+    draw::{Area, Display, Face, Fonts, Icon, Look, Scale, Size},
 };
 
 /// Места шапки шириной `width`; переключатель из одного варианта не показывается.
@@ -465,7 +465,7 @@ mod tests {
 
     use super::super::tests::{SIZE, same};
     use super::*;
-    use crate::paint::{Input, Painter, Target};
+    use crate::draw::base::{Input, Painter, Target};
 
     fn area() -> Area {
         let (width, height) = SIZE;

@@ -2,16 +2,16 @@
 
 use super::Pen;
 use crate::{
-    draw::{Face, Icon, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         FILL_ACTIVE, FILL_HOVER, Rect, blend,
         kit::button::{GAP, LABELED_PAD, LARGE, SOLID_PAD, SOLID_RADIUS},
         kit::kbd::{KBD, KBD_ON, KBD_PAD},
     },
+    draw::{Face, Icon, Size},
+    keys::Act,
 };
 
-pub use crate::paint::kit::{CHECK, Fill};
+pub use crate::draw::base::kit::{CHECK, Fill};
 
 /// Кнопка без рамки: место, скругление при масштабе 1, цвет поверхности под ней.
 #[derive(Clone, Copy)]
@@ -218,7 +218,7 @@ impl Pen<'_> {
 mod tests {
     use super::super::tests::same;
     use super::*;
-    use crate::paint::{
+    use crate::draw::base::{
         Target,
         kit::{self, Role},
     };

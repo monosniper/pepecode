@@ -431,12 +431,12 @@ mod tests {
 
     use pepe_core::{Buffer, Command, Cursor, Editor, Inlay};
     use pepe_ui::{
+        draw::base::{Canvas, Painter, Target},
         draw::{
             Area, Display, DocBlock, Fonts, Look, MethodSign, Raster, Scale, Start,
             TextDecorations, USUAL, doc,
         },
         keys::Labels,
-        paint::{Canvas, Painter, Target},
         semantic::Token,
         syntax::{Class, Place},
         theme::Theme,

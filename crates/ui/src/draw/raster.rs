@@ -6,7 +6,7 @@ use super::{
     Area, Display, Fonts, Look,
     display::{Item, Tint},
 };
-use crate::paint::{
+use crate::draw::base::{
     Canvas, ImageView, Rect,
     glyphs::draw_glyphs,
     kit::{Rasters, Shadows, dark, scrim, squiggle},
@@ -216,8 +216,8 @@ impl Raster {
 mod tests {
     use super::*;
     use crate::{
+        draw::base::{Icon, Size},
         draw::{Elevation, USUAL},
-        paint::{Icon, Size},
     };
 
     const SIDE: usize = 60;

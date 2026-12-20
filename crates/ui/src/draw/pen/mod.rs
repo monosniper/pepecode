@@ -45,7 +45,7 @@ pub use tabs::{Tab, tab_cross};
 pub use viewer::{ViewSpot, zoom_off};
 pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
 
-pub use crate::paint::kit::{Frame, anchor_by};
+pub use crate::draw::base::kit::{Frame, anchor_by};
 
 use super::{Display, Face, Fonts, Icon, Item, Look, Size};
 
@@ -125,9 +125,9 @@ impl Pen<'_> {
 pub(super) mod tests {
     use super::*;
     use crate::{
+        draw::base::{Canvas, Painter},
         draw::{Raster, Scale},
         keys::{Act, KeyName, Labels, Mods, Stroke},
-        paint::{Canvas, Painter},
         theme::Theme,
     };
 
@@ -169,7 +169,7 @@ pub(super) mod tests {
             let mut painter = Painter::new();
             painter.set_theme(theme);
             painter.set_keys(look.keys.clone());
-            let canvas = &mut crate::paint::tests::whole(&mut theirs, width);
+            let canvas = &mut crate::draw::base::tests::whole(&mut theirs, width);
             by(&mut painter, canvas, ui);
             assert!(theirs.iter().any(|&pixel| pixel != theme.raised), "пусто");
             let differ = own.iter().zip(&theirs).filter(|(a, b)| a != b).count();

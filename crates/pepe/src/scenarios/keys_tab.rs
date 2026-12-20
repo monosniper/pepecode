@@ -13,9 +13,9 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::{KeySpot, Spot},
     draw::pen::FormSpot,
     keys::Act as K,
-    paint::{KeySpot, Spot},
     text::{Phrase, Text as Words, t},
 };
 

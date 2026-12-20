@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Instant};
 use pepe_lib::{popup::label, search::fuzzy::find};
 use pepe_ui::{
     draw::Icon,
+    draw::base::POPUP_ROWS,
     keys::Act as K,
-    paint::POPUP_ROWS,
     text::{Phrase, Text, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};

@@ -10,15 +10,15 @@ use std::sync::Arc;
 
 use super::Pen;
 use crate::{
-    draw::{Area, Icon, Item, Size},
-    markdown::{Block, Image, Kind, Style},
-    paint::{
+    draw::base::{
         Face, MarkdownSpot, Rect,
         viewers::markdown::{
             CODE_PAD, PAD_LEFT, PRE_RADIUS, QUOTE,
             image::{STAND_GAP, STAND_PAD, STAND_RADIUS},
         },
     },
+    draw::{Area, Icon, Item, Size},
+    markdown::{Block, Image, Kind, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
 
@@ -32,7 +32,7 @@ pub enum AsideSpot {
     /// Граница между текстом и предпросмотром.
     Grip,
     /// Кнопка масштаба SVG.
-    Zoom(crate::paint::ZoomButton),
+    Zoom(crate::draw::base::ZoomButton),
     /// Картинка SVG: начало протяжки.
     Picture,
 }
@@ -303,9 +303,9 @@ fn stop(stops: &[f32], index: usize) -> f32 {
 mod tests {
     use super::*;
     use crate::{
+        draw::base::tests::editor,
         draw::pen::tests::same_in,
         markdown::{ImageRaster, blocks, blocks_with},
-        paint::tests::editor,
         picture::Picture,
     };
 

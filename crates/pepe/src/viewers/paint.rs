@@ -11,8 +11,8 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::{ArchiveSheet, BarButton, Icon, ImageView, Notice, ViewBar},
     draw::{self, Display, Look, pen::Pen, pen::ViewSpot, pen::zoom_off},
-    paint::{ArchiveSheet, BarButton, Icon, ImageView, Notice, ViewBar},
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
@@ -321,7 +321,7 @@ impl Sheet {
             match &self.shows {
                 Shows::Picture(shot) if shot.video.is_some() => {
                     let ((x, y), radius) = pen.play_place(room);
-                    let play = pepe_ui::paint::Rect {
+                    let play = pepe_ui::draw::base::Rect {
                         left: x - radius,
                         top: (y - radius) as i32,
                         width: 2.0 * radius,

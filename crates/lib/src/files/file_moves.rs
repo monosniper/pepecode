@@ -7,11 +7,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
+use crate::base::{Target, Zone};
 use crate::files::{
     Bin,
     file_undo::{Step, mark},
 };
-use crate::paint::{Target, Zone};
 use crate::text::{Phrase, Text, t};
 
 /// Что делать с занятым или свободным местом назначения.

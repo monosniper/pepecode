@@ -7,7 +7,7 @@ use hayro::{
     vello_cpu::color::palette::css::WHITE,
 };
 
-use pepe_ui::paint::{self, Area};
+use pepe_ui::draw::base::{self, Area};
 
 use crate::text::{Phrase, Text, t};
 use crate::viewers::picture::Picture;
@@ -135,7 +135,7 @@ pub const ARROW: f64 = 3.0;
 
 /// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
 pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> Frame {
-    let line = paint::line_height(scale);
+    let line = base::line_height(scale);
     let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
     let pad = column.saturating_sub(thumb) / 2;
     let strip = area.width.saturating_sub(column);

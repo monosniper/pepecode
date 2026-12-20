@@ -2,8 +2,8 @@
 
 use pepe_lib::keymap::pressed::press;
 use pepe_ui::{
+    draw::base::Focus,
     keys::Act as K,
-    paint::Focus,
     text::{Text, t},
 };
 

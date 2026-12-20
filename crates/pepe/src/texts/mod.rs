@@ -29,8 +29,8 @@ use pepe_lib::{
     viewers::{kind::ViewKind, preview},
 };
 use pepe_ui::{
+    draw::base::SPACE,
     draw::{Display, Look},
-    paint::SPACE,
     text::{Phrase, Text as Label},
 };
 

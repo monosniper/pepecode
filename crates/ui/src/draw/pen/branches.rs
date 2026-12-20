@@ -2,12 +2,12 @@
 
 use super::{FOOT, Mark, NOTHING, Pen, Row, Strip, Surface, visible_rows};
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
-    keys::Act,
-    paint::{
+    draw::base::{
         BranchLine, BranchesView, Rect, branches_rows,
         vcs::branches::{INSET, QUERY, ROW, WIDTH},
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon},
+    keys::Act,
     text::{Text, t},
 };
 
@@ -166,8 +166,8 @@ pub enum Spot {
 mod tests {
     use super::{super::tests::same_in, *};
     use crate::{
+        draw::base::{Input, Painter, Target, Zone},
         draw::{Display, Fonts, Look, USUAL},
-        paint::{Input, Painter, Target, Zone},
     };
 
     const SIZE: (usize, usize) = (900, 620);
@@ -228,7 +228,7 @@ mod tests {
             let mut painter = Painter::new();
             let mut pixels = vec![0; SIZE.0 * SIZE.1];
             let out = &mut Display::default();
-            let canvas = &mut crate::paint::tests::whole(&mut pixels, SIZE.0);
+            let canvas = &mut crate::draw::base::tests::whole(&mut pixels, SIZE.0);
             painter.branches(canvas, 1.0, view());
             let pen = Pen {
                 out,

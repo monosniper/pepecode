@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pepe_lib::platform::environment::Kind;
 use pepe_ui::{
-    paint::{Control, Field},
+    draw::base::{Control, Field},
     text::{Phrase, Text, t},
 };
 

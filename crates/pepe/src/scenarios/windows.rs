@@ -5,8 +5,8 @@ use std::{path::Path, sync::Arc};
 
 use pepe_core::Encoding;
 use pepe_ui::{
+    draw::base::Role::{self, Danger, Primary, Secondary},
     keys::Act as K,
-    paint::Role::{self, Danger, Primary, Secondary},
     text::{Phrase, Text, t},
 };
 

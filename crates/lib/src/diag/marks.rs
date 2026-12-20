@@ -4,7 +4,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Cursor, Snapshot};
-use pepe_ui::paint::Start;
+use pepe_ui::draw::base::Start;
 
 use super::Problem;
 use crate::lsp;

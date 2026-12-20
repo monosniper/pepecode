@@ -20,11 +20,11 @@ use pepe_lib::{
     keymap::Gesture,
 };
 use pepe_ui::{
+    draw::base::{HeadSpot, TreeMarks},
     draw::{
         self, Display, Look,
         pen::{Pen, TreeLit},
     },
-    paint::{HeadSpot, TreeMarks},
     text::Phrase,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};

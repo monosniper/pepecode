@@ -4,7 +4,7 @@
 use pepe_ui::keys::{Act, Context, Mods};
 
 use super::tab::{self as keys, ERRORS, Facts, Heard, KeysTab, Line, Typed, Verdict};
-use pepe_ui::paint::{
+use pepe_ui::draw::base::{
     ChipLook, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeysView, Verdict as Shown,
     VerdictTone,
 };

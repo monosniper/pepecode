@@ -34,9 +34,9 @@ use crate::{
 };
 use msg::ConfigMsg;
 use pepe_ui::{
+    draw::base::FONT_SIZE,
     draw::{Look, Scale},
     keys::Labels,
-    paint::FONT_SIZE,
     text::{Phrase, Text as Words, t},
 };
 use view::{

@@ -5,12 +5,12 @@ use super::{
     FinderSpot, Strip, foot, mark,
 };
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
-    keys::Act,
-    paint::{
+    draw::base::{
         FileRow, FilesView, Rect, files_rows,
         search::finder::{FILES_TOP, FILES_WIDTH, LIST_PAD, NAME_ROW, QUERY, ROW_GAP, TALL},
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon},
+    keys::Act,
     text::{Text, t},
 };
 
@@ -174,7 +174,7 @@ mod tests {
         },
         *,
     };
-    use crate::paint::Target;
+    use crate::draw::base::Target;
 
     #[test]
     fn files_window_is_drawn_and_hit_as_by_the_painter() {

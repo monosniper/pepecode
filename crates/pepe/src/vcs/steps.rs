@@ -5,8 +5,8 @@ use std::time::{Duration, Instant};
 
 use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
+    draw::base::{PopRow, PopupKind, PopupView, Sign as Mark},
     draw::{Display, Look, pen::Pen, pen::PopupPlace},
-    paint::{PopRow, PopupKind, PopupView, Sign as Mark},
     text::Phrase,
 };
 

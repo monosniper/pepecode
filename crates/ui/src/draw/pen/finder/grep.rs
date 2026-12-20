@@ -9,9 +9,7 @@ use super::{
     FinderSpot, Strip, foot, mark,
 };
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         FindButton, GrepRow, GrepView, Rect, SearchToggle, grep_rows,
         kit::{CHECK, Frame},
         line_height,
@@ -26,6 +24,8 @@ use crate::{
             switches::switches_width,
         },
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon, Size},
+    keys::Act,
     text::{Phrase, Text, t},
 };
 
@@ -460,8 +460,8 @@ mod tests {
         *,
     };
     use crate::{
+        draw::base::{Painter, Target},
         draw::{Display, Fonts, Look, USUAL},
-        paint::{Painter, Target},
         syntax::Class,
     };
 

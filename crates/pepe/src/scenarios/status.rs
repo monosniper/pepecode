@@ -4,8 +4,8 @@ use std::{fs, sync::Arc, time::Duration};
 
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
+    draw::base::{Canvas, Job, Painter, STATUS as HEIGHT_OF, Status, Tone, size},
     draw::{Area, TextDecorations},
-    paint::{Canvas, Job, Painter, STATUS as HEIGHT_OF, Status, Tone, size},
     text::{Text as Label, t},
     theme::Theme,
 };

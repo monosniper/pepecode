@@ -5,12 +5,12 @@ use std::time::Instant;
 
 use pepe_lib::{infra::process::LOCAL, search::fuzzy, vcs::branch_review::NETWORK};
 use pepe_ui::{
+    draw::base::{BranchLine, BranchesView, Heading as Title, Title as Places},
     draw::{
         Area as Board, Display, FieldSpot, Look,
         pen::{BranchSpot, BranchesPlace, FindSpot, FinderSpot, Pen},
     },
     keys::Mods,
-    paint::{BranchLine, BranchesView, Heading as Title, Title as Places},
     text::{Phrase, Text as Words, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};

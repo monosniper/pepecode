@@ -2,8 +2,8 @@
 //! картинки, масштаб SVG, доля места.
 
 use pepe_ui::{
+    draw::base::Zoom,
     draw::{Item, USUAL},
-    paint::Zoom,
     text::{Phrase, Text as Label, t},
 };
 

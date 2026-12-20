@@ -2,12 +2,12 @@
 
 use pepe_lib::infra::{guard::NOTICE, util::relative};
 use pepe_ui::{
+    draw::base::{Status as Sizes, Tone},
     draw::{
         Area, Display, Face, Fonts, Icon, Input, Item, Look, Size,
         code::{FILL_ACTIVE, FILL_HOVER},
         pen::{FieldLook, Pen, status_field},
     },
-    paint::{Status as Sizes, Tone},
     text::{CountNoun, Phrase, Text as Label, t},
 };
 

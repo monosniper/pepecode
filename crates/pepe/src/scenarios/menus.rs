@@ -2,7 +2,7 @@
 //! подвале, раздел "Окружение" и действие, повторённое после установки программы.
 
 use pepe_ui::{
-    paint::Control,
+    draw::base::Control,
     syntax::SCOPES,
     text::{Phrase, Text as Label, t},
 };

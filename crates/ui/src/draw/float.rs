@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{Area, Display, Elevation, Face, Fonts, Look, pen::Pen};
-use crate::paint::{
+use crate::draw::base::{
     BorderDrag, Rect,
     kit::{CHIP, CHIP_GAP, CHIP_PAD, anchor_by},
 };
@@ -186,9 +186,9 @@ pub fn splitter(
 mod tests {
     use super::*;
     use crate::{
+        draw::base::{Canvas, Painter},
         draw::{Raster, Scale, USUAL},
         keys::Labels,
-        paint::{Canvas, Painter},
         theme::Theme,
     };
 
@@ -216,7 +216,7 @@ mod tests {
             painter.set_theme(theme);
             by(
                 &mut painter,
-                &mut crate::paint::tests::whole(&mut theirs, width),
+                &mut crate::draw::base::tests::whole(&mut theirs, width),
                 ui,
             );
             let differ = own.iter().zip(&theirs).filter(|(a, b)| a != b).count();

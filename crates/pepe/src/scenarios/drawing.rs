@@ -12,11 +12,11 @@ use pepe_lib::{
     files::file_ops,
 };
 use pepe_ui::{
-    draw::{Item, TextDecorations},
-    paint::{
+    draw::base::{
         Area, Canvas, Head, Heading, Layout, Painter, PaneSplit, Status, TreeMarks, footer_height,
         layout,
     },
+    draw::{Item, TextDecorations},
     picture::Picture,
     theme::Theme,
 };

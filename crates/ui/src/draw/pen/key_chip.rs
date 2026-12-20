@@ -2,14 +2,14 @@
 
 use super::Pen;
 use crate::{
-    draw::{Face, Icon, Size},
-    paint::{
+    draw::base::{
         ChipLook, FILL_HOVER, Rect, blend,
         kit::key_chip::{CROSS, CROSS_GAP, CROSS_PAD, PAD, RADIUS, SIGN_GAP},
     },
+    draw::{Face, Icon, Size},
 };
 
-pub use crate::paint::kit::KEY_CHIP;
+pub use crate::draw::base::kit::KEY_CHIP;
 
 /// Плашка: подпись, вид, левый край и верх, поверхность под ней.
 #[derive(Clone, Copy)]
@@ -122,7 +122,7 @@ impl KeyChip<'_> {
 mod tests {
     use super::super::tests::same;
     use super::*;
-    use crate::paint::{Target, kit};
+    use crate::draw::base::{Target, kit};
 
     #[test]
     fn chips_are_drawn_as_by_the_painter() {

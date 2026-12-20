@@ -4,7 +4,7 @@ use pepe_core::Editor;
 
 use super::{Area, Display, DocBlock, Face, Fonts, Item, Look, Scale};
 use crate::{
-    paint::{
+    draw::base::{
         blend,
         lang::{
             doc::{

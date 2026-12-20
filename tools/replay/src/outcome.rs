@@ -9,7 +9,7 @@ use std::{
 };
 
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use pepe_ui::paint::drawn::{Drawn, Kind};
+use pepe_ui::draw::base::drawn::{Drawn, Kind};
 
 /// Нарисованное: что, где (левый, верхний, правый, нижний край) и каким цветом.
 #[derive(Clone, Debug, PartialEq)]

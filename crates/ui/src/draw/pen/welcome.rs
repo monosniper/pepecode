@@ -4,9 +4,7 @@ use std::path::PathBuf;
 
 use super::{Pen, Solid, list::Row};
 use crate::{
-    draw::{Area, Face, Icon, Item},
-    keys::Act,
-    paint::{
+    draw::base::{
         Rect,
         chrome::welcome::{
             BUTTON, BUTTON_TOP, COLUMN, HEADING_TOP, LOGO, OPEN, OPEN_KEY, ROW, ROWS_TOP, SIDE,
@@ -14,6 +12,8 @@ use crate::{
         },
         kit::{Fill, ListSurface, Mark, ROW_BUTTON_ROOM},
     },
+    draw::{Area, Face, Icon, Item},
+    keys::Act,
     picture::{Picture, shrink},
     text::{Phrase, Text, t},
 };
@@ -184,7 +184,7 @@ impl WelcomePlace {
 mod tests {
     use super::super::tests::same_in;
     use super::*;
-    use crate::paint::{Target, WelcomeSpot};
+    use crate::draw::base::{Target, WelcomeSpot};
 
     #[test]
     fn welcome_is_drawn_as_by_the_painter() {

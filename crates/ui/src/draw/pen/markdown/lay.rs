@@ -4,9 +4,7 @@ use std::sync::Arc;
 
 use super::{Document, Line, Plate, TextRun, caption};
 use crate::{
-    draw::{Size, pen::Pen},
-    markdown::{Block, CELL, Image, Kind, Run, Style},
-    paint::{
+    draw::base::{
         Face,
         viewers::markdown::{
             AFTER_HEADING, BEFORE_HEADING, CELL_PAD, CODE_PAD, GAP, ITEM, ITEM_GAP, MARK_GAP,
@@ -14,6 +12,8 @@ use crate::{
             image::{STAND, STAND_GAP, STAND_PAD},
         },
     },
+    draw::{Size, pen::Pen},
+    markdown::{Block, CELL, Image, Kind, Run, Style},
 };
 
 /// Начертание куска вида `style` в блоке вида `kind`.

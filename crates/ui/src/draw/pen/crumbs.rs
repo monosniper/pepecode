@@ -2,14 +2,14 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Face, Fonts, Icon, Look, Size},
-    paint::{
+    draw::base::{
         Rect,
         editor::crumbs::{BUTTON, LEFT, PAD},
     },
+    draw::{Face, Fonts, Icon, Look, Size},
 };
 
-pub use crate::paint::editor::crumbs::CRUMBS;
+pub use crate::draw::base::editor::crumbs::CRUMBS;
 
 /// Места кнопок частей `parts` в полосе шириной `width` и высотой `height` под видом `look`; не
 /// влезающие справа не стоят.
@@ -88,7 +88,7 @@ impl Pen<'_> {
 #[cfg(test)]
 mod tests {
     use super::super::tests::same;
-    use crate::paint::Target;
+    use crate::draw::base::Target;
 
     fn parts() -> Vec<String> {
         [
@@ -109,7 +109,7 @@ mod tests {
             same(
                 |painter, canvas, ui| {
                     painter.hover(lit.map_or(Target::Nothing, Target::Crumb));
-                    let height = crate::paint::size(super::CRUMBS, ui);
+                    let height = crate::draw::base::size(super::CRUMBS, ui);
                     let mut part = canvas.part(10, 30, width, height);
                     painter.crumbs(&mut part, ui, &parts());
                 },

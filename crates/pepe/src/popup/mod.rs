@@ -9,12 +9,12 @@ pub mod view;
 use std::{collections::VecDeque, path::Path, time::Instant};
 
 use pepe_ui::{
+    draw::base::{ModalSpot, PopupSpot},
     draw::{
         Area as Field, Display, Look,
         pen::{Pen, PopupPlace},
     },
     keys::{Act as K, Mods},
-    paint::{ModalSpot, PopupSpot},
     text::{Text, t},
 };
 
@@ -446,7 +446,7 @@ impl Popup {
         &self,
         (rect, now): (Rect, Instant),
         (look, seen): (&Look, &Seen),
-        using: impl FnOnce(&pepe_ui::paint::PopupView, PopupPlace, Field) -> R,
+        using: impl FnOnce(&pepe_ui::draw::base::PopupView, PopupPlace, Field) -> R,
     ) -> Option<R> {
         let (menu, view) = (self.menu.get(&())?, seen.see::<Listed>(&())?);
 

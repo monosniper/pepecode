@@ -6,11 +6,7 @@ use super::{
     row::{control_edges, paint_control, segment_edges},
 };
 use crate::{
-    draw::{
-        Area, Face, FieldSpot, Icon, Size,
-        pen::{FieldLook, Ghost, KEY_CHIP, KeyChip, Pen},
-    },
-    paint::{
+    draw::base::{
         FILL_HOVER, FILL_SELECTED, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, Part, Rect, Spot,
         blend,
         chrome::form::{
@@ -22,6 +18,10 @@ use crate::{
             layout::Frame,
         },
         kit::{ChipLook, Frame as FieldFrame, Input},
+    },
+    draw::{
+        Area, Face, FieldSpot, Icon, Size,
+        pen::{FieldLook, Ghost, KEY_CHIP, KeyChip, Pen},
     },
     text::{Text, t},
 };

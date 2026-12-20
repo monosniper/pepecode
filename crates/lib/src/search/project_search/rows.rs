@@ -5,7 +5,7 @@ use std::{borrow::Cow, path::Path};
 
 use pepe_core::Query;
 use pepe_ui::{
-    paint::GrepRow,
+    draw::base::GrepRow,
     text::{Phrase, Text, t},
 };
 

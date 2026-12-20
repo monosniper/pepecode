@@ -11,8 +11,8 @@ use std::{
 
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
+    draw::base::Tone,
     draw::{Display, Look},
-    paint::Tone,
     text::{Phrase, Text as Label, t},
 };
 

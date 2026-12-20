@@ -25,9 +25,9 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::{Zoom, ZoomButton, archive_rows},
     draw::{Display, Look, pen::ViewSpot},
     keys::Context,
-    paint::{Zoom, ZoomButton, archive_rows},
     picture::Picture,
     text::{Phrase, Text as Label, t},
 };

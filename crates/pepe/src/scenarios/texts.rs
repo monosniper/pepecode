@@ -2,8 +2,8 @@
 
 use pepe_core::{Cursor, Encoding};
 use pepe_ui::{
+    draw::base::Tone,
     keys::Act as K,
-    paint::Tone,
     text::{Phrase, Text as Label, t},
 };
 

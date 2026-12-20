@@ -4,7 +4,7 @@
 use std::fs;
 
 use pepe_lib::config::settings;
-use pepe_ui::paint::Tone;
+use pepe_ui::draw::base::Tone;
 
 use super::harness::{Harness, both};
 use crate::{

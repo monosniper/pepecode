@@ -25,9 +25,9 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::TextDecorations,
     draw::{Display, Look, pen::Pen},
     git_status::GitStatuses,
-    paint::TextDecorations,
     text::{Text as Words, t},
 };
 

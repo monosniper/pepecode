@@ -1,10 +1,10 @@
 use super::{FormPlace, FormSpot};
 use crate::{
-    draw::{Area, pen::tests::same_in},
-    paint::{
+    draw::base::{
         Body, Card, Control, Field, Form, KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch,
         KeySpot, KeysView, Part, Spot, Target, Verdict, VerdictTone, kit::ChipLook,
     },
+    draw::{Area, pen::tests::same_in},
 };
 
 const SIZE: (usize, usize) = (900, 560);
@@ -138,7 +138,7 @@ fn rows_are_drawn_as_by_the_painter() {
 fn value_being_edited_is_drawn_as_by_the_painter() {
     let rows = rows();
     let mut editing = form(Body::Rows(&rows), 9, 300.0);
-    editing.editing = Some(crate::paint::Input {
+    editing.editing = Some(crate::draw::base::Input {
         text: "git.набрано",
         caret: Some(4),
         selection: Some((2, 4)),
@@ -291,9 +291,9 @@ fn recording_popup_is_drawn_as_by_the_painter() {
 /// Что под точкой - то же, что в карте попаданий `Painter`, по всей модалке.
 fn same_under<A>(form: &Form<A>) {
     use crate::{
+        draw::base::Painter,
         draw::{Display, Fonts, Look, Scale, pen::Pen},
         keys::Labels,
-        paint::Painter,
         theme::Theme,
     };
     let (width, height) = SIZE;
@@ -308,7 +308,7 @@ fn same_under<A>(form: &Form<A>) {
         let mut pixels = vec![0; width * height];
         let mut painter = Painter::new();
         painter.set_theme(theme);
-        let canvas = &mut crate::paint::tests::whole(&mut pixels, width);
+        let canvas = &mut crate::draw::base::tests::whole(&mut pixels, width);
         painter.form_modal(canvas, ui, form);
         let mut out = Display::default();
         let pen = Pen {

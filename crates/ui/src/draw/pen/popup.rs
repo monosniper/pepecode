@@ -3,9 +3,7 @@
 
 use super::{Ghost, Mark, NOTHING, Pen, ROW_BUTTON_ROOM, Row, Surface, anchor_by, visible_rows};
 use crate::{
-    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect},
-    keys::Act,
-    paint::{
+    draw::base::{
         POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign,
         editor::popup::{
             BADGE, COMPLETION, FILTER, GAP, HEAD, INSET, KEY_GAP, MENU_MIN, PAD, PLACES, ROW, TALL,
@@ -13,6 +11,8 @@ use crate::{
         },
         kit::FOOT,
     },
+    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect},
+    keys::Act,
     syntax::Class,
     text::{Text, t},
 };
@@ -435,8 +435,8 @@ mod tests {
     use super::super::tests::{SIZE, same};
     use super::*;
     use crate::{
+        draw::base::Target,
         draw::{Display, USUAL},
-        paint::Target,
         syntax::Span,
     };
 

@@ -18,9 +18,9 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::{MarkdownSpot, Zoom, ZoomButton},
     draw::{Display, Look, pen::AsideSpot},
     keys::Context,
-    paint::{MarkdownSpot, Zoom, ZoomButton},
     text::Phrase,
 };
 

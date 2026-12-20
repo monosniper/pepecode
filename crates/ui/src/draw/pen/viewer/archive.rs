@@ -1,17 +1,17 @@
 //! Архив: карточка с кнопкой распаковки и таблица файлов.
 
 use crate::{
-    draw::{
-        Area, Face, Icon, Size,
-        pen::{Fill, Pen, Solid, visible_rows},
-    },
-    paint::{
+    draw::base::{
         ArchiveSheet, Rect,
         kit::BADGE,
         row_height,
         viewers::archive::{
             self, BETWEEN, CARD_PAD, CELL_PAD, ICON_GAP, MARGIN, RADIUS, card_height,
         },
+    },
+    draw::{
+        Area, Face, Icon, Size,
+        pen::{Fill, Pen, Solid, visible_rows},
     },
     text::{Text, t},
 };

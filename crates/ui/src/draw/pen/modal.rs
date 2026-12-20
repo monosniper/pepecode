@@ -3,15 +3,15 @@
 
 use super::{CHECK, Fill, Ghost, Mark, Pen, Row, Solid, Surface};
 use crate::{
-    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         Dialog, FILL_HOVER, Focus, ModalSpot, Role, blend,
         chrome::modal::{
             BODY_LINE, BUTTON, BUTTON_GAP, BUTTON_SMALL, FOOT_GAP, HEAD, HEAD_GAP, LIST_GAP,
             LIST_PAD, NOTE, NOTE_GAP, PAD_BOTTOM, PAD_SIDE, PAD_TOP, QUIET_PAD, ROW, moved,
         },
     },
+    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect, Size},
+    keys::Act,
 };
 
 /// Плашка имени: поля, высота, промежуток до пояснения.
@@ -361,8 +361,8 @@ mod tests {
     use super::super::tests::{SIZE, same};
     use super::*;
     use crate::{
+        draw::base::{Check, Target},
         draw::{Display, USUAL},
-        paint::{Check, Target},
     };
 
     fn whole() -> Area {

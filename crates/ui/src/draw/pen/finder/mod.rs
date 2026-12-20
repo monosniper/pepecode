@@ -10,8 +10,8 @@ pub use grep::GrepPlace;
 use super::{FindSpot, Mark, Pen, visible_rows};
 use crate::{
     draw::Area,
+    draw::base::Rect,
     keys::Act,
-    paint::Rect,
     text::{Text, t},
 };
 
@@ -79,8 +79,8 @@ mod tests {
     use super::super::find::tests::target;
     use super::*;
     use crate::{
+        draw::base::{Painter, Target},
         draw::{Display, Fonts, Look, USUAL},
-        paint::{Painter, Target},
     };
 
     pub(super) const SIZE: (usize, usize) = (900, 620);
@@ -101,12 +101,12 @@ mod tests {
 
     /// Точки окошка: что под ними у `Painter` и у места.
     pub(super) fn hit_the_same(
-        paint: impl Fn(&mut Painter, &mut crate::paint::Canvas),
+        paint: impl Fn(&mut Painter, &mut crate::draw::base::Canvas),
         under: impl Fn(&Pen, (f64, f64)) -> Option<(FinderSpot, bool)>,
     ) {
         let (look, fonts) = (Look::clone(&USUAL), Fonts::new());
         let (mut painter, mut pixels) = (Painter::new(), vec![0; SIZE.0 * SIZE.1]);
-        let canvas = &mut crate::paint::tests::whole(&mut pixels, SIZE.0);
+        let canvas = &mut crate::draw::base::tests::whole(&mut pixels, SIZE.0);
         paint(&mut painter, canvas);
         let out = &mut Display::default();
         let pen = Pen {

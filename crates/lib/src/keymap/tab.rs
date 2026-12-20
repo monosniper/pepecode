@@ -108,7 +108,7 @@ pub struct Popup {
 /// Поле поиска вкладки: пустое и что в нём набрано.
 pub trait Typed {
     fn empty() -> Self;
-    fn input(&self) -> pepe_ui::paint::Input<'_>;
+    fn input(&self) -> pepe_ui::draw::base::Input<'_>;
 }
 
 impl Typed for input_field::Field {
@@ -116,7 +116,7 @@ impl Typed for input_field::Field {
         input_field::Field::new(String::new())
     }
 
-    fn input(&self) -> pepe_ui::paint::Input<'_> {
+    fn input(&self) -> pepe_ui::draw::base::Input<'_> {
         input_field::Field::input(self)
     }
 }

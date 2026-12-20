@@ -8,8 +8,7 @@ mod row;
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon, Item, Look, Size},
-    paint::{
+    draw::base::{
         FILL_HOVER, FILL_SELECTED, Rect, Spot,
         chrome::{
             form::{
@@ -21,6 +20,7 @@ use crate::{
         },
         on_frame,
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon, Item, Look, Size},
     text::{Text, t},
 };
 

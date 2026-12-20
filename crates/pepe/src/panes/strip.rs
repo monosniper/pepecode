@@ -7,8 +7,8 @@ use pepe_lib::{
     infra::util::name,
 };
 use pepe_ui::{
+    draw::base::{Rect, TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
     draw::{Area, Face, Fonts, Look},
-    paint::{Rect, TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
 };
 
 use crate::exec::view::Point;

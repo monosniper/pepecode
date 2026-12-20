@@ -5,8 +5,7 @@ use std::sync::Arc;
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Area, Chip, Elevation, Face, Icon, Item, Size},
-    paint::{
+    draw::base::{
         ImageView, Notice, Rect, ViewBar, Zoom, ZoomButton,
         kit::BADGE,
         viewers::{
@@ -19,6 +18,7 @@ use crate::{
             },
         },
     },
+    draw::{Area, Chip, Elevation, Face, Icon, Item, Size},
     text::{Text, t},
 };
 
@@ -409,8 +409,8 @@ pub fn zoom_off(button: ZoomButton, zoom: f32) -> bool {
 mod tests {
     use super::*;
     use crate::{
+        draw::base::{ArchiveSheet, BarButton, Painter, PdfPages, PdfStrip, Target},
         draw::pen::tests::same_in,
-        paint::{ArchiveSheet, BarButton, Painter, PdfPages, PdfStrip, Target},
         picture::Picture,
     };
 
@@ -433,7 +433,8 @@ mod tests {
                 SIZE,
                 |painter, canvas, ui| {
                     painter.hover(hover);
-                    let mut strip = canvas.part(0, 0, SIZE.0, crate::paint::size(VIEW_BAR, ui));
+                    let mut strip =
+                        canvas.part(0, 0, SIZE.0, crate::draw::base::size(VIEW_BAR, ui));
                     painter.view_bar(&mut strip, ui, &bar);
                 },
                 |pen| {
@@ -675,7 +676,7 @@ mod tests {
             let places = pen.thumb_places(SIZE, &strip());
             assert_eq!(places.iter().map(|it| it.0).collect::<Vec<_>>(), [0, 1, 2]);
             let mut pixels = vec![0; SIZE.0 * SIZE.1];
-            let mut canvas = crate::paint::tests::whole(&mut pixels, SIZE.0);
+            let mut canvas = crate::draw::base::tests::whole(&mut pixels, SIZE.0);
             painter.pdf_strip(&mut canvas, ui, strip());
             for (page, place) in places {
                 for (x, y) in [
@@ -722,7 +723,7 @@ mod tests {
             frame: 0,
             video: false,
         };
-        let mut canvas = crate::paint::tests::whole(&mut pixels, SIZE.0);
+        let mut canvas = crate::draw::base::tests::whole(&mut pixels, SIZE.0);
         painter.image(&mut canvas, 1.0, SIZE.1, shot);
         assert!(frame.width > 0.0);
         for (button, place) in places {

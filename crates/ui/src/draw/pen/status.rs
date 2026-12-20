@@ -3,7 +3,7 @@
 use super::{FieldLook, Pen};
 use crate::{
     draw::Face,
-    paint::{FieldSpot, Input, Status},
+    draw::base::{FieldSpot, Input, Status},
 };
 
 impl Pen<'_> {
@@ -40,7 +40,7 @@ impl Pen<'_> {
 mod tests {
     use super::super::tests::{SIZE, same};
     use super::*;
-    use crate::paint::Target;
+    use crate::draw::base::Target;
 
     #[test]
     fn prompt_is_drawn_as_by_the_painter() {

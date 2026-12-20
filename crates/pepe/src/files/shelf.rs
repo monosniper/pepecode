@@ -4,11 +4,11 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use pepe_core::Tree as Core;
 use pepe_ui::{
+    draw::base::{TreeEdit, row_height},
     draw::{
         Area as Field, Input, Look,
         pen::{tree_field_spot, tree_node, tree_rows},
     },
-    paint::{TreeEdit, row_height},
 };
 
 use super::{

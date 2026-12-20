@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::paint::Zoom;
+use pepe_ui::draw::base::Zoom;
 
 use crate::exec::{Key, One, Part, input::K, view::AreaId, view::AreaRef};
 

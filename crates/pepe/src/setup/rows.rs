@@ -7,8 +7,8 @@ use pepe_lib::{
     lsp::registry::has_server,
 };
 use pepe_ui::{
+    draw::base::{self, Card, Control, FONT_SIZE, Field, theme_cards},
     keys::Act,
-    paint::{self, Card, Control, FONT_SIZE, Field, theme_cards},
     text::{Phrase, Text, t},
     theme,
 };
@@ -354,7 +354,7 @@ pub(super) fn change(act: RowAction, step: isize, card: Option<usize>, now: &Set
         }
         RowAction::FontSize | RowAction::CodeSize => {
             let (key, now) = match act {
-                RowAction::FontSize => ("font_size", (now.zoom * paint::FONT_SIZE).round()),
+                RowAction::FontSize => ("font_size", (now.zoom * base::FONT_SIZE).round()),
                 _ => ("code_size", now.code_size()),
             };
             let size = now + step as f32;

@@ -22,9 +22,9 @@ use pepe_lib::{
     lsp::Call,
 };
 use pepe_ui::{
+    draw::base::InfoRow,
     draw::{Display, Fonts, Look, Signature, info::Card, pen::Pen},
     keys::Act as K,
-    paint::InfoRow,
     text::Phrase,
 };
 

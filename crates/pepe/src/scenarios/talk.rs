@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_lib::chat::{self, ChatUpdate};
 use pepe_ui::{
-    paint::Tone,
+    draw::base::Tone,
     text::{Phrase, Text as Words, t},
 };
 use serde_json::json;

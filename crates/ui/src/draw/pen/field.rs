@@ -2,14 +2,14 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
-    paint::{
+    draw::base::{
         FIELD_PAD, FieldSpot, INLINE, Input, Rect, STATUS, Status,
         kit::{
             Frame,
             field::{CARET, stop},
         },
     },
+    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
 };
 
 /// Состояние поля.
@@ -146,7 +146,7 @@ mod tests {
     use super::*;
     use crate::{
         draw::USUAL,
-        paint::{
+        draw::base::{
             Painter, Target,
             kit::{FieldState, Frame},
         },

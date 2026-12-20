@@ -22,11 +22,11 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
+    draw::base::POPUP_ROWS,
     draw::{
         Display, Look,
         pen::{Pen, WelcomePlace, WelcomeSpot},
     },
-    paint::POPUP_ROWS,
     text::{Phrase, Text as Label, t},
 };
 

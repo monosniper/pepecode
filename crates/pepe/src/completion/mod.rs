@@ -21,12 +21,12 @@ use pepe_lib::{
     search::fuzzy::{byte, find},
 };
 use pepe_ui::{
+    draw::base::{POPUP_ROWS, PopupSpot, PopupView},
     draw::{
         Area as Field, Display, Look,
         pen::{Pen, PopupPlace},
     },
     keys::Act as K,
-    paint::{POPUP_ROWS, PopupSpot, PopupView},
     text::Text as Label,
 };
 

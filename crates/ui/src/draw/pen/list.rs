@@ -2,19 +2,19 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Face, Icon, Size, Tint},
-    keys::Act,
-    paint::{
+    draw::base::{
         FILL_HOVER, Rect, blend,
         kit::list::{
             FOOT_GAP, FOOT_PAD, PICKED, RADIUS, ROW_BUTTON, SIGN, SIGN_GAP, TALL, TALL_RADIUS, skip,
         },
     },
+    draw::{Face, Icon, Size, Tint},
+    keys::Act,
     syntax::Span,
     util::byte,
 };
 
-pub use crate::paint::kit::{
+pub use crate::draw::base::kit::{
     FOOT, ListSurface as Surface, Mark, NOTHING, ROW_BUTTON_ROOM, visible_rows,
 };
 
@@ -203,7 +203,7 @@ mod tests {
     use super::super::tests::same;
     use super::*;
     use crate::{
-        paint::{
+        draw::base::{
             Target,
             kit::{self, Role, Tip},
         },

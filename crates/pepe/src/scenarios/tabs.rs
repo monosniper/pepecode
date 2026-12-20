@@ -2,9 +2,9 @@
 
 use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
+    draw::base::{Tone, tab_row_top, tab_width},
     draw::{Face, FontBase, Item},
     keys::Act as K,
-    paint::{Tone, tab_row_top, tab_width},
     text::{Phrase, Text as Label, t},
 };
 

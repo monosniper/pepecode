@@ -2,14 +2,14 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Area, Face, Item},
-    keys::Act,
-    paint::{
+    draw::base::{
         Rect,
         chrome::welcome::{
             EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO,
         },
     },
+    draw::{Area, Face, Item},
+    keys::Act,
     picture::{Picture, shrink},
     text::{Text, t},
 };
@@ -128,7 +128,7 @@ impl EmptyPlace {
 mod tests {
     use super::super::tests::{SIZE, same};
     use super::*;
-    use crate::paint::{EmptyItem, Target};
+    use crate::draw::base::{EmptyItem, Target};
 
     #[test]
     fn empty_editor_is_drawn_as_by_the_painter() {

@@ -8,8 +8,8 @@ use pepe_lib::keymap::{
     tab_view::slot,
 };
 use pepe_ui::{
+    draw::base::{KeySpot, KeysView},
     keys::{Act as K, KeyName, Mods, Stroke},
-    paint::{KeySpot, KeysView},
     text::{Phrase, Text, t},
 };
 
@@ -81,7 +81,7 @@ impl Typed for Field {
         Field::new("")
     }
 
-    fn input(&self) -> pepe_ui::paint::Input<'_> {
+    fn input(&self) -> pepe_ui::draw::base::Input<'_> {
         Field::input(self)
     }
 }
@@ -182,7 +182,7 @@ impl Setup {
         let (_, visible, _) = self.extent(open, sees);
         let ui = f64::from(sees.look.scale.ui);
 
-        (visible / (f64::from(pepe_ui::paint::FORM_ROW) * ui)).max(1.0) as usize
+        (visible / (f64::from(pepe_ui::draw::base::FORM_ROW) * ui)).max(1.0) as usize
     }
 
     /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,

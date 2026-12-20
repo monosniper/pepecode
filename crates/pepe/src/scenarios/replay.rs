@@ -11,7 +11,7 @@ use pepe_lib::{
     session::projects::session_name,
 };
 use pepe_replay::{Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step};
-use pepe_ui::paint::{FONT_SIZE, FontBase, drawn};
+use pepe_ui::draw::base::{FONT_SIZE, FontBase, drawn};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{

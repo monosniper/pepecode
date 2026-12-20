@@ -15,12 +15,12 @@ use std::{path::PathBuf, time::Instant};
 use pepe_core::Flags;
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
+    draw::base::{FindButton, SearchToggle},
     draw::{
         Display, FieldSpot, Fonts, Look, Scale,
         pen::{FindSpot, FinderSpot},
     },
     keys::Mods,
-    paint::{FindButton, SearchToggle},
     text::Phrase,
 };
 

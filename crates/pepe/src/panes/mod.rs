@@ -23,11 +23,11 @@ use pepe_lib::{
     platform,
 };
 use pepe_ui::{
+    draw::base::{self, Island, flag_of},
     draw::{
         self, Display, Look,
         pen::{CRUMBS, EmptyPlace, Pen, Tab as Drawn, tab_cross},
     },
-    paint::{self, Island, flag_of},
     text::Phrase,
 };
 
@@ -181,7 +181,7 @@ impl View<Islands> for Sides {
         let active = usize::from(self.right);
         let aside = seen.see::<Aside>(&()).cloned().flatten();
         let place = aside.zip(islands[active]).map(|(aside, island)| {
-            let (cut, place, gap) = paint::aside(island, aside.share, aside.apart, look.scale.ui);
+            let (cut, place, gap) = base::aside(island, aside.share, aside.apart, look.scale.ui);
             islands[active] = Some(cut);
             (place, gap)
         });
@@ -553,7 +553,7 @@ impl Panes {
         right: bool,
         now: Instant,
         seen: &Seen,
-    ) -> Vec<(usize, &PathBuf, pepe_ui::paint::Rect)> {
+    ) -> Vec<(usize, &PathBuf, pepe_ui::draw::base::Rect)> {
         let side = usize::from(right);
         let strip: Option<Strip> = self.strips(seen).into_iter().nth(side).flatten();
         let Some((strip, sides)) = strip.zip(self.sides.get(&())) else {
@@ -575,7 +575,7 @@ impl Panes {
     fn drawn<'a>(
         path: &'a Path,
         name: &'a str,
-        rect: pepe_ui::paint::Rect,
+        rect: pepe_ui::draw::base::Rect,
         seen: &Seen<'a>,
     ) -> Drawn<'a> {
         let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
@@ -849,7 +849,7 @@ impl Component for Panes {
             }
             AreaId::Ghost => {
                 if let Some(ghost) = self.ghost.get(&()) {
-                    let rect = pepe_ui::paint::Rect {
+                    let rect = pepe_ui::draw::base::Rect {
                         left: rect.x as f32,
                         top: (rect.y as f32).round() as i32,
                         width: rect.width as f32,

@@ -2,11 +2,11 @@
 
 use super::Pen;
 use crate::{
-    draw::{Elevation, Face, Icon, Item},
-    paint::{
+    draw::base::{
         FILL_ACTIVE, FILL_HOVER, Rect, blend,
         kit::{HAIR, TOPLIGHT, dark, file_icon, focus_ring::FOCUS, kind},
     },
+    draw::{Elevation, Face, Icon, Item},
 };
 
 impl Pen<'_> {
@@ -110,7 +110,7 @@ impl Pen<'_> {
 mod tests {
     use super::super::tests::same;
     use super::*;
-    use crate::paint::Target;
+    use crate::draw::base::Target;
 
     const RECT: Rect = Rect {
         left: 40.5,

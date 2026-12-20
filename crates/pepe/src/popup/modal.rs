@@ -7,9 +7,9 @@ use pepe_lib::{
     popup::{ModalAction, key, save_label},
 };
 use pepe_ui::{
+    draw::base::{Focus, Role},
     draw::{Area, Fonts, Look, pen::ModalPlace},
     keys::Act as K,
-    paint::{Focus, Role},
     text::Phrase,
 };
 
