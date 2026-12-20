@@ -100,7 +100,7 @@
 -            clip: std::mem::take(&mut self.clip),
 
 # 8.21 отказ переноса - не под тем полем
-@ file_ops/mod.rs
+@ file_ops/field.rs
  let same = |name: &Name| Some(name.number) == number;
 -        if !self.name.get(&()).is_some_and(same) {
 +        if !self.name.get(&()).is_some_and(|name| same(name) || number.is_some()) {
@@ -117,7 +117,7 @@
 +        cancel: Some(1),
 
 # 8.24 правка не снимает отказ под полем
-@ file_ops/mod.rs
+@ file_ops/field.rs
  && edit(&mut name.field) == Outcome::Edited
  {
 -            name.error = None;
