@@ -1,25 +1,23 @@
 //! Окошко веток под кнопкой ветки: выбор ветки для просмотра (`Branch`) и для перехода
 //! (`Checkout`), ветки origin, переход и просмотр.
 
+mod rows;
+
 use std::time::Instant;
 
-use pepe_lib::{infra::process::LOCAL, search::fuzzy, vcs::branch_review::NETWORK};
+use pepe_lib::{infra::process::LOCAL, vcs::branch_review::NETWORK};
 use pepe_ui::{
-    draw::base::{BranchLine, BranchesView, Heading as Title, Title as Places},
+    draw::base::{BranchLine, BranchesView},
     draw::{
         Area as Board, Display, FieldSpot, Look,
-        pen::{BranchSpot, BranchesPlace, FindSpot, FinderSpot, Pen},
+        pen::{BranchSpot, FindSpot, FinderSpot, Pen},
     },
     keys::Mods,
     text::{Phrase, Text as Words, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{
-    Vcs,
-    msg::VcsMsg,
-    view::{Heading, HeadingView},
-};
+use super::{Vcs, msg::VcsMsg, view::Heading};
 use crate::{
     exec::{
         Cx, Reader, Seen, View,
@@ -40,17 +38,13 @@ use crate::{
     },
     world::{GitSaid, Pasted, Target},
 };
+use rows::{board, rows, said};
 
 /// Область окошка веток.
 pub(super) const LINE: AreaRef = AreaRef {
     part: crate::exec::Part::Vcs,
     area: AreaId::Prompt,
 };
-
-/// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
-const RECENT: usize = 3;
-/// Сколько веток origin в списке выбора ветки для просмотра.
-const LISTED: usize = 200;
 
 const KNOWN: Slot = Slot::new("known");
 const SERVED: Slot = Slot::new("served");
@@ -136,118 +130,6 @@ impl View<Place> for Branches {
             rect.height as f64,
         )
         .into()
-    }
-}
-
-/// Место под заголовком окна и левый край кнопки ветки в нём.
-#[derive(Clone, Copy)]
-struct BoardAt {
-    top: usize,
-    area: Board,
-    left: f32,
-}
-
-fn board(seen: &Seen) -> Option<BoardAt> {
-    let window = seen.see::<Window>(&())?;
-    let (_, frame) = seen.place(&FRAME)?;
-    let top = frame.rect.height as usize;
-    let project = seen.see::<Project>(&())?.file_name()?.to_string_lossy();
-    let branch = seen
-        .see::<Heading>(&())
-        .map_or("", |it: &HeadingView| it.branch.as_str());
-    let (look, fonts) = (seen.look(), seen.fonts());
-    let heading = Title {
-        project: &project,
-        branch,
-        checkout: true,
-    };
-    let measure = &mut |face, text: &str| fonts.width(face, text, look.scale);
-    let left = Places::places(measure, look.scale.ui, heading)[1].0;
-    let area = Board {
-        left: 0,
-        top: 0,
-        width: window.width as usize,
-        height: (window.height as usize).saturating_sub(top),
-    };
-
-    Some(BoardAt { top, area, left })
-}
-
-impl Branches {
-    fn place(&self, pen: &Pen, board: BoardAt) -> BranchesPlace {
-        BranchesPlace::new(pen, board.area, (board.left, self.rows.len()))
-    }
-
-    fn title(&self, row: usize) -> bool {
-        matches!(self.rows.get(row), Some(Row::Title(_)))
-    }
-
-    fn picked(&self) -> Option<(&str, bool)> {
-        match self.rows.get(self.list.picked())? {
-            Row::Branch { name, remote, .. } => Some((name, *remote)),
-            Row::Title(_) => None,
-        }
-    }
-}
-
-/// Строки окошка по набранному `typed`.
-fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
-    let names = match checkout {
-        true => groups(&vcs.heads.locals, &vcs.origins, typed),
-        false => {
-            let names = fuzzy::rank(&vcs.origins, typed, false, LISTED);
-
-            (names.into_iter())
-                .map(|name| (name.clone(), Some(false)))
-                .collect()
-        }
-    };
-    let query = fuzzy::Query::new(typed);
-
-    (names.into_iter())
-        .map(|(label, remote)| match remote {
-            None => Row::Title(label),
-            Some(remote) => Row::Branch {
-                letters: (query.find(&label)).map_or(Vec::new(), |found| found.letters()),
-                name: label,
-                remote,
-            },
-        })
-        .collect()
-}
-
-/// Группы окошка перехода для набранного `typed`: недавние (последние по коммиту локальные),
-/// локальные по алфавиту, затем ветки origin, которых локально нет. Шапка группы - `None`,
-/// у ветки - нет ли её локально.
-fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Option<bool>)> {
-    let fits = |name: &&String| fuzzy::find(typed, name).is_some();
-    let recent: Vec<&String> = locals.iter().take(RECENT).filter(fits).collect();
-    let mut local: Vec<&String> = locals.iter().filter(fits).collect();
-    local.sort();
-    let remote = origins.iter().filter(|name| !locals.contains(name));
-    let remote: Vec<&String> = remote.filter(fits).collect();
-    let counts = (local.len(), remote.len());
-    let mut rows = Vec::new();
-    for (title, names, far) in [
-        (t(Words::Recent).to_owned(), recent, false),
-        (Phrase::Locals(counts.0).to_string(), local, false),
-        (format!("origin · {}", counts.1), remote, true),
-    ] {
-        if names.is_empty() {
-            continue;
-        }
-        rows.push((title, None));
-        rows.extend(names.into_iter().map(|name| (name.clone(), Some(far))));
-    }
-
-    rows
-}
-
-/// Сказанное git; отказ - `None`.
-fn said(answer: Answer<GitSaid>) -> Option<String> {
-    match answer {
-        Answer::Cached(GitSaid(said)) | Answer::Fresh(GitSaid(said)) => said,
-        Answer::Failed => None,
     }
 }
 
