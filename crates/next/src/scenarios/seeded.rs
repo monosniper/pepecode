@@ -481,3 +481,24 @@ fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
         seen["дерево"]
     );
 }
+
+/// Перечитанный текст мигание начинает заново: курсор виден, как у main.
+#[test]
+fn caret_is_lit_after_a_reload() {
+    let (_, frame) = played("мигание-после-перечитывания");
+    let caret = frame
+        .list
+        .iter()
+        .find(|entry| entry.place == [374.0, 80.0, 376.0, 100.0]);
+    assert!(caret.is_some());
+}
+
+#[test]
+#[ignore = "ошибка: нажатие в дерево мимо поля имени нового файла открывает строку под точкой, у main - только выбор строки, клавиши у дерева"]
+fn tree_press_past_the_name_field() {
+    let (seen, _) = played("нажатие-в-дерево-при-поле-имени");
+    assert_eq!(
+        seen["дерево"],
+        "клавиши true, строк 4, выбрана Some(2), отмечено 1"
+    );
+}

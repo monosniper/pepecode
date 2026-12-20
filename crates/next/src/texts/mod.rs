@@ -867,6 +867,8 @@ impl Component for Texts {
                     && let Some(open) = self.open.get_mut(&path, cx)
                 {
                     open.reload(buffer, stamp, cx.now);
+                    // Перечитанный текст мигание начинает заново, как у main.
+                    self.blinks = Some(cx.now);
                 }
             }
             TextsMsg::Save { paths, over } => {

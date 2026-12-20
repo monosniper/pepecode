@@ -110,3 +110,8 @@
 @ exec/stack.rs
 -        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
 +        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 7,
+
+# e23 перечитанный текст мигание не начинает
+@ texts/mod.rs
+                     // Перечитанный текст мигание начинает заново, как у main.
+-                    self.blinks = Some(cx.now);
