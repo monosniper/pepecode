@@ -1612,6 +1612,7 @@ dependencies = [
  "pepe-lib",
  "pepe-replay",
  "pepe-ui",
+ "png",
  "serde_json",
  "softbuffer",
  "winit",

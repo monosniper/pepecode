@@ -43,6 +43,7 @@ mod resets;
 mod review2;
 mod review3;
 mod rules;
+mod screenshot;
 mod scroll;
 mod search;
 mod seeded;
