@@ -1,10 +1,10 @@
 # 22.01 процесс переживает закрытие стенограммы
-@ talk/mod.rs
+@ talk/chats.rs
 -            return self.stop(path, cx);
 +            return;
 
 # 22.02 дописанное в стенограмму считается чужой переменой
-@ talk/mod.rs
+@ talk/chats.rs
 -            chats.by.insert(script.clone(), chat);
 -            cx.to(DiskMsg::Live {
 -                path: script.clone(),
@@ -23,7 +23,7 @@
 +            Event::Exec(ExecEvent::Failed(Part::Talk)) => {}
 
 # 22.05 переименованная стенограмма сверяется с диском, пока чат идёт
-@ talk/mod.rs
+@ talk/chats.rs
 -            cx.to(DiskMsg::Live {
 -                path: to,
 -                live: true,
@@ -31,7 +31,7 @@
 +            drop(to);
 
 # 22.06 чат переименованной стенограммы остаётся под прежним путём
-@ talk/mod.rs
+@ talk/chats.rs
 -        let under = |chats: &Chats| chats.by.keys().any(|it| to(it).is_some());
 +        let under = |_: &Chats| false;
 
@@ -47,27 +47,27 @@
 +            drop(grown);
 
 # 22.09 сообщение в показанную стенограмму начинает новый чат
-@ talk/mod.rs
+@ talk/chats.rs
 -        let shown = cx.see::<Shown>(&()).and_then(|it| it.active());
 +        let shown = cx.see::<Shown>(&()).and_then(|it| it.active()).filter(|_| false);
 
 # 22.10 чат работает в каталоге проекта, а не первой строки стенограммы
-@ talk/mod.rs
+@ talk/chats.rs
 -                let named = first.trim_end().strip_prefix(chat::TITLE)?;
 +                let named = first.trim_end().strip_prefix(chat::TITLE).filter(|_| false)?;
 
 # 22.11 сообщение не уходит процессу
-@ talk/mod.rs
+@ talk/chats.rs
 -        cx.tell(&chat.sub, Touch::Nothing, move |world| world.say(id, &text));
 +        drop((id, text));
 
 # 22.12 ответ на запрос разрешения не уходит процессу
-@ talk/mod.rs
+@ talk/chats.rs
 -                world.permit(sub, &id, input);
 +                drop((world, sub, id, input));
 
 # 22.13 запрос разрешения кончившегося чата остаётся в строке статуса
-@ talk/mod.rs
+@ talk/chats.rs
 -        chats.asks.retain(|ask| ask.script != script);
 +
 
@@ -82,12 +82,12 @@
 +            stay: false,
 
 # 22.16 незапустившийся чат не остановлен
-@ talk/mod.rs
+@ talk/chats.rs
 -                return self.stop(&script, cx);
 +                return;
 
 # 22.17 стенограмма нового чата не ждёт открытия: чат стартует сразу
-@ talk/mod.rs
+@ talk/chats.rs
 -        if let Some((root, text)) = self.waiting.remove(path) {
 +        if let Some((root, text)) = self.waiting.get(path).cloned() {
 

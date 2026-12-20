@@ -1,5 +1,5 @@
 # 23.01 сеанс прежнего проекта пишется под новым
-@ session/mod.rs
+@ session/keep.rs
 -        if let Some(root) = self.project().filter(|_| self.read) {
 +        let target = match &after { After::Leave(new) => Some(new), _ => None };
 +        if let Some(root) = target.or(self.project()).filter(|_| self.read) {
@@ -10,7 +10,7 @@
 +        self.leaving || self.exiting
 
 # 23.03 спасённое забыто до записи файла
-@ session/mod.rs
+@ session/keep.rs
 -            RESTORE => {
 -                for RescuedFile { path, text } in found {
 +            RESTORE => {
@@ -52,12 +52,12 @@
 +                if self.root.as_ref() == Some(root) || true {
 
 # 23.10 сеанс прежнего корня, дочитанный после смены, раздаётся
-@ session/mod.rs
+@ session/keep.rs
 -        if self.project() != Some(&root) || self.read || self.handing {
 +        if self.read || self.handing {
 
 # 23.11 сеанс пишется до прочтения прежнего
-@ session/mod.rs
+@ session/keep.rs
 -        if let Some(root) = self.project().filter(|_| self.read) {
 +        if let Some(root) = self.project() {
 
@@ -73,7 +73,7 @@
 
 # 23.14 то же записанное пишется снова
 = запись того же текста видна только числом работ полосы записи
-@ session/mod.rs
+@ session/keep.rs
 -        if files != self.written {
 +        if files != self.written || true {
 
@@ -101,7 +101,7 @@
 +            let _ = placement;
 
 # 23.20 второе окошко выбора папки
-@ session/mod.rs
+@ session/choose.rs
 -        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) {
 +        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) && false {
 
@@ -115,7 +115,7 @@
 +                    Some(_) => self.open(root, cx),
 
 # 23.22 меню проекта не следит за недавними
-@ session/mod.rs
+@ session/choose.rs
 -        if self.menu.is_some() {
 +        if self.menu.is_some() && false {
 
@@ -130,7 +130,7 @@
 +            return cx.exit();
 
 # 23.25 неответ о спасённом его выбрасывает
-@ session/mod.rs
+@ session/keep.rs
 -        let Reply::Answered(Picked::Option { option, .. }) = reply else {
 -            return;
 -        };
@@ -139,18 +139,18 @@
 +        };
 
 # 23.26 чтения каталога состояния - в пуле чтения файлов
-@ session/mod.rs
+@ session/keep.rs
 -        let read = Query::new(Lane::Tools, move |world| {
 +        let read = Query::new(Lane::Reads, move |world| {
 
 # 23.27 открытый проект убирается из недавних
 = меню проекта открытого проекта не показывает, а стартовый экран бывает только без проекта
-@ session/mod.rs
+@ session/choose.rs
 -        if self.project().is_some_and(|open| open == root) {
 +        if false {
 
 # 23.30 спасённое другого проекта спрашивается в этом (проверяющий)
-@ session/mod.rs
+@ session/keep.rs
 -        if self.root.as_ref() != Some(&root) || found.is_empty() {
 +        if found.is_empty() {
 
@@ -168,27 +168,27 @@
 +                let clean = cx.see::<Text>(path);
 
 # 23.33 второй ответ чтения сеанса раздаётся снова (проверяющий)
-@ session/mod.rs
+@ session/keep.rs
 -        if self.project() != Some(&root) || self.read || self.handing {
 +        if self.project() != Some(&root) {
 
 # 23.34 спрятанная панель файлов не пишется в сеанс (проверяющий)
-@ session/mod.rs
+@ session/keep.rs
 -        text.extend(b"hidden\n");
 +        text.extend(b"");
 
 # 23.35 доля двух панелей не пишется в сеанс (проверяющий)
-@ session/mod.rs
+@ session/keep.rs
 -        text.extend(format!("share {}\n", split.share).into_bytes());
 +        let _ = split;
 
 # 23.36 кодировка текста не пишется в сеанс (проверяющий)
-@ session/mod.rs
+@ session/keep.rs
 -            text.extend(entry(&kind, path));
 +            let _ = (kind, path);
 
 # 23.40 сеанс прочитан до подтверждения раздачи: паника при возврате отбросила вкладки (fixc)
-@ session/mod.rs
+@ session/keep.rs
 -        self.handing = true;
 +        (self.read, self.handing) = (true, true);
 
@@ -214,7 +214,7 @@
 +        rescue_files::forget(&recovery(state, root), &paths);
 
 # 23.45 Отбросить забывает и спасённое, о котором не спрашивали (fixc)
-@ session/mod.rs
+@ session/keep.rs
 -            DISCARD => self.forget_rescued(found, cx),
 +            DISCARD => {
 +                let _ = found;
@@ -238,16 +238,16 @@
 +        true => session_name(root),
 
 # 23.49 без проекта спасённое не ищется (fixc)
-@ session/mod.rs
+@ session/keep.rs
  let (lost, file) = (root.clone(), root.clone());
 +        if root.as_os_str().is_empty() { return; }
 
 # 23.50 о спасённом спрашивает только окно проекта (fixc)
-@ session/mod.rs
+@ session/keep.rs
 -        if self.root.as_ref() != Some(&root) || found.is_empty() {
 +        if self.project() != Some(&root) || found.is_empty() {
 
 # 23.51 без проекта записанное не забывает спасённого (fixc)
-@ session/mod.rs
+@ session/keep.rs
 -        let Some(root) = self.root.clone() else {
 +        let Some(root) = self.project().cloned() else {

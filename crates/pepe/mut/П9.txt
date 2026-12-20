@@ -4,7 +4,7 @@
 +            let _ = language;
 
 # 9.02 паузы набора нет
-@ servers/mod.rs
+@ servers/follow.rs
 -            self.due.insert(path.clone(), cx.now + TYPING);
 +            self.settle(path, cx);
 
@@ -31,7 +31,7 @@
 +const SHORT_LIFE: Duration = Duration::from_secs(60_000);
 
 # 9.07 закрытие правленого не двигает версию
-@ servers/mod.rs
+@ servers/follow.rs
 -                let touch = match sent.same && !late {
 +                let touch = match sent.same || !late {
 
@@ -46,7 +46,7 @@
 +                let _ = (&sent, path);
 
 # 9.10 закрытие текста не отказывает ждущим вопросам о нём
-@ servers/mod.rs
+@ servers/follow.rs
 -        self.drop_waits(|wait| wait.question.path == *path, &why, cx);
 +        let _ = why;
 
@@ -186,7 +186,7 @@
 +        if let Some(moves) = moves.filter(|moves| moves.len() > 99) {
 
 # 9.35 токены закрытого текста висят
-@ servers/mod.rs
+@ servers/follow.rs
 -        self.tokens.remove(path, cx);
 -        let why = match open {
 +        let why = match open {
@@ -197,7 +197,7 @@
 +                    let _ = span;
 
 # 9.37 замечания закрытого висят
-@ servers/mod.rs
+@ servers/follow.rs
 -        self.problems.remove(path, cx);
 -        self.outlines.remove(path, cx);
 +        self.outlines.remove(path, cx);
@@ -210,7 +210,7 @@
 +            self.forget(from);
 
 # 9.39 строение не спрашивается
-@ servers/mod.rs
+@ servers/follow.rs
 -        if abilities.own.symbols {
 +        if abilities.own.symbols && path.as_os_str().is_empty() {
 

@@ -20,6 +20,6 @@
 +                rows: None,
 
 # c5 крошки по строению без мест
-@ servers/mod.rs
+@ servers/follow.rs
 -                let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
 +                let found = Vec::new();

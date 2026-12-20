@@ -82,7 +82,7 @@
                  cx.cancel(READ);
 
 # b6.02 окно просмотра читает сеанс нового проекта
-@ session/mod.rs
+@ session/keep.rs
 -        if self.review {
 -            return;
 -        }
@@ -98,7 +98,7 @@
 -            review: self.review,
 
 # b6.05 меню проекта без точки - у кнопки проекта
-@ session/mod.rs
+@ session/choose.rs
 -        under.x = at.map_or(0.0, |at| at.x);
 +        under.x = at.map_or(under.x, |at| at.x);
 
