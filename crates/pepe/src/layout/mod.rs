@@ -23,6 +23,7 @@ use crate::exec::{
 };
 use crate::{
     files::view::{PANEL, RAIL},
+    panes::msg::PanesMsg,
     panes::view::{Islands, Landing, Shown},
     status::view::STATUS,
     vcs::view::Heading as Branch,
@@ -351,12 +352,22 @@ impl Layout {
             AreaId::Root => Some(Under::default()),
             // Границы - поверх панелей: зазор между ними - в области редактора.
             AreaId::Edges => {
-                let gaps = seen.see::<Rooms>(&())?.gaps;
+                let rooms = seen.see::<Rooms>(&())?;
                 let on = |gap: &Option<draw::Area>| gap.is_some_and(|gap| Rect::from(gap).has(at));
+                if let Some(gap) = rooms.gaps.iter().position(on) {
+                    return Some(Under {
+                        source: GRIPS[gap],
+                        cursor: Cursor::EwResize,
+                        ..Under::default()
+                    });
+                }
+                // Поле окна справа от редактора - его.
+                let column = Rect::from(*rooms.columns.iter().rev().find(|it| it.width > 0)?);
+                let beside = at.x >= column.x + column.width
+                    && (column.y..column.y + column.height).contains(&at.y);
 
-                Some(Under {
-                    source: GRIPS[gaps.iter().position(on)?],
-                    cursor: Cursor::EwResize,
+                beside.then(|| Under {
+                    source: Source::Around,
                     ..Under::default()
                 })
             }
@@ -405,6 +416,10 @@ impl Layout {
             (_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = WIDTH),
             (_, Source::PaneGrip) if clicks > 1 => self.resize(cx, |sizes| sizes.share = SHARE),
             (_, Source::Grip | Source::PaneGrip) => cx.grab(Grab::Hold),
+            (AreaId::Edges, Source::Around) => {
+                cx.to(PanesMsg::Side { right: true });
+                cx.focus(EDITOR);
+            }
             _ => {}
         }
     }

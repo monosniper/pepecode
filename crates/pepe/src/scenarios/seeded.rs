@@ -465,7 +465,6 @@ fn top_after_ctrl_wheel_sideways_over_a_scrolled_text() {
 }
 
 #[test]
-#[ignore = "ошибка: нажатие в полоске у правого края окна клавиш из дерева не забирает"]
 fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
     let (seen, _) = played("нажатие-у-края-после-протяжки-из-дерева");
     assert!(
