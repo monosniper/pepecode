@@ -135,10 +135,8 @@
 
 # d27 запись по ответу о закрытии гасит строку статуса
 @ texts/mod.rs
--            TextsMsg::SaveAnswered(paths) => {
--                paths.iter().for_each(|path| self.save(path, (false, false), cx));
-+            TextsMsg::SaveAnswered(paths) => {
-+                paths.iter().for_each(|path| self.save(path, (false, true), cx));
+-                    .for_each(|path| self.save(path, (false, false), cx));
++                    .for_each(|path| self.save(path, (false, true), cx));
 
 # d28 запись по Ctrl+S строку статуса не гасит
 @ texts/mod.rs
