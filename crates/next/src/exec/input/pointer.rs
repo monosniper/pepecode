@@ -4,7 +4,9 @@ use std::time::{Duration, Instant};
 
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Act, Button, Cursor, Grab, Input, K, Past, Source, Under, keys::giver, tips::TipWait};
+use super::{
+    Act, Button, Context, Cursor, Grab, Input, K, Past, Source, Under, keys::giver, tips::TipWait,
+};
 use crate::{
     exec::{
         Exec,
@@ -378,7 +380,7 @@ impl Exec {
         let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
-        if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
+        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
             let (pointer, before) = (button == Button::Left, self.leaf());
             self.push(Step::Focus { area, pointer });
             self.run();
@@ -475,7 +477,7 @@ impl Exec {
             return Vec::new();
         }
         let closes = |it: &&AreaRef| {
-            kind(it) == Some(AreaKind::Line { dismiss: true }) && !path.contains(it)
+            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. })) && !path.contains(it)
         };
         let order = seen.see::<Stack>(&()).into_iter();
 
@@ -488,10 +490,13 @@ impl Exec {
 
     /// Нажатие кнопки `button` в `area` мимо того, что открыто: кто закрывается нажатием мимо,
     /// закрыт, строки ввода - только левой кнопкой; правая закрывает, только если что-то
-    /// открывает (`acts`), как у main. `false` - нажатие дальше не идёт.
+    /// открывает (`acts`), как у main; мимо меню в глухую к нему область - только закрывает.
+    /// `false` - нажатие дальше не идёт.
     fn press_past(&mut self, area: &AreaRef, button: Button, acts: bool) -> bool {
         let missed = self.missed(area);
         let passes = missed.iter().all(|(_, (_, passes))| *passes);
+        let menu = missed.iter().any(|(it, _)| self.menu(it));
+        let deaf = menu && button == Button::Left && self.deaf_under_menu(area);
         let closes = button == Button::Left || acts;
         let dismissed = missed
             .into_iter()
@@ -505,7 +510,37 @@ impl Exec {
             self.run();
         }
 
-        passes
+        passes && !deaf
+    }
+
+    fn menu(&self, area: &AreaRef) -> bool {
+        let view = self.see::<Area>(area);
+
+        view.is_some_and(|view| view.keys.is_some_and(|keys| keys.context == Context::Menu))
+    }
+
+    /// Область или её предок не берёт левых нажатий мимо меню.
+    fn deaf_under_menu(&self, area: &AreaRef) -> bool {
+        let seen = self.seen();
+        let deaf = |it: &AreaRef| {
+            seen.see::<Area>(it)
+                .is_some_and(|view| view.deaf_under_menu)
+        };
+
+        stack::path(&seen, area).iter().any(deaf)
+    }
+
+    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт.
+    fn kept(&self, area: &AreaRef) -> bool {
+        let seen = self.seen();
+        let keeps = |it: &AreaRef| {
+            let kind = seen.see::<Area>(it).map(|view| view.kind);
+
+            matches!(kind, Some(AreaKind::Line { keeps: true, .. }))
+        };
+        let inside = stack::path(&seen, area);
+
+        (stack::path(&seen, &self.leaf()).iter()).any(|it| keeps(it) && !inside.contains(it))
     }
 
     /// Область дерева фокуса, которую выбирает нажатие в `area`: она сама или предок.

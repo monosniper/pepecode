@@ -543,7 +543,10 @@ impl View<Area> for Line {
             }),
             take: true,
             acts: &[K::CommonCancel],
-            ..AreaView::plain(AreaKind::Line { dismiss: false })
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: false,
+                keeps: false,
+            })
         }
     }
 }

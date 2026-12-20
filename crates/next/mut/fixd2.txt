@@ -1,0 +1,77 @@
+# e01 нажатие по полосе считается в месте текста
+@ texts/pointer.rs
+-            spot: (usize::MAX, usize::MAX),
+
+# e02 панель под меню берёт нажатия
+@ files/panel.rs
+             active: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+-            deaf_under_menu: true,
+
+# e03 полоска спрятанной панели под меню берёт нажатия
+@ files/panel.rs
+         AreaView {
+-            deaf_under_menu: true,
+-            ..AreaView::plain(AreaKind::Pane)
+-        }
++            ..AreaView::plain(AreaKind::Pane)
++        }
+
+# e04 глухота к меню - у любого оверлея
+@ exec/input/pointer.rs
+-        let menu = missed.iter().any(|(it, _)| self.menu(it));
++        let menu = !missed.is_empty();
+
+# e05 кодировка при её меню открывает его заново
+@ status/mod.rs
+-                act: (source == Source::Encoding).then_some(Act::Menu),
++                act: None,
+
+# e06 строка ссылки отдаёт клавиши нажатием мимо
+@ vcs/link.rs
+-                keeps: true,
++                keeps: false,
+
+# e07 строка сообщения отдаёт клавиши нажатием мимо
+@ talk/line.rs
+-                keeps: true,
++                keeps: false,
+
+# e08 строку, держащую клавиши, не спрашивают
+@ exec/input/pointer.rs
+-        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
++        if let Some(area) = (self.takes_keys(&area)).filter(|_| !under.still) {
+
+# e09 окошко другого вида веток - с прежним местом открытия
+@ vcs/branches.rs
+-                    act: Act::Key(act),
++                    act: open.origin.act,
+
+# e10 список файлов заново при любой перемене на диске
+@ search/mod.rs
+-                if !moved.is_empty() {
++                if moved.len() < usize::MAX {
+
+# e11 закрытие вкладки под экраном закрывает экран
+@ setup/mod.rs
+-                    match under.as_ref().is_none_or(open) {
++                    match true {
+
+# e12 экран над соседней помнит закрытую вкладку
+@ setup/mod.rs
+-                                open.under = Some(shown);
++                                open.under = open.under.clone();
+
+# e13 копия под экраном выделяет строку
+@ texts/clip.rs
+-            (false, true) if lone && cx.see::<Screen>(&()).is_none() => {
++            (false, true) if lone => {
+
+# e14 копия с Shift под экраном молчит
+@ exec/input/keys.rs
+-            Some(act @ K::EditCopy) if shift => Next::Text(act),
++            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
+
+# e15 меню текста - во всём окне
+@ popup/view.rs
+-        Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),
++        Anchor::Over(..) => Some(window(seen)),

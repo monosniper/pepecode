@@ -220,9 +220,12 @@ impl Texts {
                 ..text
             };
         }
+        // Нажатия по полосе и знакам считаются не в месте текста: нажатие в текст после них -
+        // первое, как у main.
         let hand = |source| Under {
             source,
             cursor: Pointer::Pointer,
+            spot: (usize::MAX, usize::MAX),
             ..Under::default()
         };
         let width = place.area().width;
@@ -391,7 +394,7 @@ impl Texts {
         cx.to(PopupMsg::Menu {
             origin: Origin { act, source },
             at: text_area(path.clone()),
-            anchor: Anchor::Point(at),
+            anchor: Anchor::Over(text_area(path.clone()), at),
             acts: acts
                 .into_iter()
                 .filter_map(|(act, on)| on.then_some(act))

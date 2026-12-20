@@ -235,7 +235,7 @@ impl Table<'_> {
         let letter = (self.stroke).is_some_and(|it| matches!(it.key, KeyName::Letter(_)));
         match self.find(&[Context::Editor]) {
             Some(act) if EDITS.contains(&act) => Next::Refuse(text),
-            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
+            Some(act @ K::EditCopy) if shift => Next::Text(act),
             Some(act) if silent.contains(&act) => Next::Stop,
             Some(act @ K::ViewWrap) if !ctrl && !shift => Next::Text(act),
             Some(

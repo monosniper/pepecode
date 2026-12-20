@@ -235,10 +235,11 @@ pub(super) fn spot(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
     Rect::new(x + left, y + top, f64::from(rect.width), rect.height as f64)
 }
 
-/// Область, в которой стоит меню: у места текста - его, иначе всё окно.
+/// Область, в которой стоит меню: у места текста - его, над областью - её, иначе всё окно.
 fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
     match anchor {
         Anchor::Point(_) => Some(window(seen)),
+        Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),
         Anchor::Text(path, _) => {
             let (_, place) = seen.place(&text_area(path.clone()))?;
 
@@ -253,6 +254,10 @@ pub(crate) fn place_list(anchor: &Anchor, view: &impl Lists, seen: &mut Reader) 
     let (at, slide) = match anchor {
         Anchor::Point(at) => {
             seen.see::<Window>(&());
+            (*at, Slide::default())
+        }
+        Anchor::Over(area, at) => {
+            seen.place(area);
             (*at, Slide::default())
         }
         Anchor::Text(path, at) => match beneath(path, *at, seen) {

@@ -32,6 +32,7 @@ impl View<Area> for Panel {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         AreaView {
             active: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+            deaf_under_menu: true,
             ..AreaView::plain(AreaKind::Pane)
         }
     }
@@ -39,7 +40,10 @@ impl View<Area> for Panel {
 
 impl View<Area> for Rail {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+        AreaView {
+            deaf_under_menu: true,
+            ..AreaView::plain(AreaKind::Pane)
+        }
     }
 }
 

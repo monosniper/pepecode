@@ -297,8 +297,8 @@ fn line_is_drawn_over_the_status_bar() {
     });
 }
 
-/// Щелчок в текст отдаёт клавиши ему, строка остаётся; щелчок в поле - клавиши строке. Другая
-/// строка ввода закрывает строку сообщения.
+/// Щелчок в текст клавиш у строки не отнимает, как у main: набранное - в её поле; щелчок в поле -
+/// клавиши строке. Другая строка ввода закрывает строку сообщения.
 #[test]
 fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
     both(FILES, |h| {
@@ -307,7 +307,7 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
         h.type_in("с");
         h.click(&h.text_area("a.txt"), 0, 0);
         h.key("z");
-        assert_eq!(h.text("a.txt"), "zа\n");
+        assert_eq!(h.text("a.txt"), "а\n");
         assert!(h.visible(&LINE));
         let field = crate::exec::view::Point {
             x: 300.0,
@@ -316,7 +316,7 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
         h.press(field, crate::exec::input::Button::Left);
         h.key("д");
         let rows: Vec<String> = h.rows(&LINE).into_iter().map(|(_, text)| text).collect();
-        assert_eq!(rows[1], "сд");
+        assert_eq!(rows[1], "сzд");
         h.key("Ctrl+F");
         h.settle();
         assert!(!h.visible(&LINE), "одна строка ввода");

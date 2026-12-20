@@ -46,7 +46,10 @@ impl View<AreaKey> for Line {
             take: true,
             acts: ACTS,
             once: SEND,
-            ..AreaView::plain(AreaKind::Line { dismiss: false })
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: false,
+                keeps: true,
+            })
         }
     }
 }

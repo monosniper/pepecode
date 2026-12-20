@@ -120,6 +120,8 @@ pub enum AreaKind {
     /// Строка ввода; `dismiss` - её закрывает нажатие левой кнопкой мимо неё и её детей.
     Line {
         dismiss: bool,
+        /// Нажатие мимо клавиш у неё не отнимает: у main строки ссылки и сообщения.
+        keeps: bool,
     },
     Overlay {
         /// Нажатие мимо закрывает.
@@ -166,6 +168,9 @@ pub struct AreaView {
     /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
     /// окошком вопроса молчит.
     pub strokes: bool,
+    /// Левое нажатие мимо открытого меню в область и её детей только закрывает меню: панель
+    /// файлов у main.
+    pub deaf_under_menu: bool,
 }
 
 impl AreaView {
@@ -180,6 +185,7 @@ impl AreaView {
             acts: &[],
             once: &[],
             strokes: false,
+            deaf_under_menu: false,
         }
     }
 }

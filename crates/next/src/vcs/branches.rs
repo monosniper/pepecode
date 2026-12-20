@@ -23,7 +23,7 @@ use super::{
 use crate::{
     exec::{
         Cx, Reader, Seen, View,
-        input::{Button, Context, Cursor, Grab, Input, K, Source, Under},
+        input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Held, Keys, Origin, Place, PlaceView, Point,
             Project, Rect, Sign, Window,
@@ -107,7 +107,10 @@ impl View<Area> for Branches {
             }),
             take: true,
             acts: ACTS,
-            ..AreaView::plain(AreaKind::Line { dismiss: true })
+            ..AreaView::plain(AreaKind::Line {
+                dismiss: true,
+                keeps: false,
+            })
         }
     }
 }
@@ -377,16 +380,20 @@ impl Vcs {
         Rows::Even { count, page }
     }
 
-    /// Действие окошка.
-    fn branch_act(&mut self, act: K, cx: &mut Cx<Self>) {
+    /// Действие окошка из места `source`.
+    fn branch_act(&mut self, act: K, source: Source, cx: &mut Cx<Self>) {
         let Some(open) = self.branches.get(&()) else {
             return;
         };
         let (rows, now, number) = (self.page(cx), cx.now, open.number);
         match act {
             K::CommonCancel => _ = self.branches.remove(&(), cx),
+            // Окошко другого вида открыло это действие: прежнее место открытия забыто, как у main.
             K::GitBranches | K::GitCheckout => {
-                let origin = open.origin.clone();
+                let origin = Origin {
+                    act: Act::Key(act),
+                    source,
+                };
                 self.ask_branch(origin, act == K::GitCheckout, cx);
             }
             K::ListAccept | K::ListOpenAside | K::FindSelectFound => self.submit(cx),
@@ -583,7 +590,7 @@ impl Vcs {
 
     pub(super) fn branch_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, _) => self.branch_act(act, cx),
+            Input::Act(act, source) => self.branch_act(act, source, cx),
             Input::Text(text) => self.edit(cx, |field, _| field.typed(&text)),
             Input::Close => _ = self.branches.remove(&(), cx),
             Input::Pointer {

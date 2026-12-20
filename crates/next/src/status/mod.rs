@@ -24,7 +24,7 @@ use crate::{
     exec::{
         Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
         View, feeds,
-        input::{Button, Cursor, Input, Source, Under},
+        input::{Act, Button, Cursor, Input, Source, Under},
         view::{Area, AreaId, AreaKind, AreaView, Point, Rect},
     },
     guard::view::Quitting,
@@ -238,7 +238,9 @@ impl Component for Status {
         let spot = place.and_then(|rect| self.bar(rect, now, seen).under(at));
 
         let under = match spot {
+            // Нажатие на кодировку при её меню закрывает его.
             Some(source) => Under {
+                act: (source == Source::Encoding).then_some(Act::Menu),
                 cursor: Cursor::Pointer,
                 source,
                 ..Under::default()
