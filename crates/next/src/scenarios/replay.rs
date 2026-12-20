@@ -91,18 +91,6 @@ const WAITS: &[(&str, What<&str>, &str, &str)] = &[
         "навсегда: у main отказ записи - у Guard, вне Notice, которое пишет запись; на экране то же, кадры совпали",
     ),
     (
-        "диск-перемены",
-        What::At("работы", "диск удалить a.txt"),
-        "П5",
-        "навсегда: работы одной рассылки встают в порядке получателей; у main Files читает каталог раньше сверки Disk",
-    ),
-    (
-        "диск-перемены",
-        What::At("работы", "диск записать a.txt"),
-        "П5",
-        "навсегда: работы одной рассылки встают в порядке получателей; у main Files читает каталог раньше сверки Disk",
-    ),
-    (
         "поиск-мышью",
         What::At("вкладки", "клавиша Esc"),
         "П8",
@@ -388,7 +376,8 @@ impl Player {
         let (settings, problems) = settings::parse(&record.settings);
         assert!(problems.is_empty(), "{problems:?}");
         harness.exec.send(ConfigMsg::Settings(Box::new(settings)));
-        let file = harness.settings_file();
+        // Каталог настроек - рядом с проектом, как у обвязки main.
+        let file = place.join("config/settings.conf");
         fs::create_dir_all(file.parent().expect("каталог настроек")).expect("каталог настроек");
         fs::write(&file, &record.settings).expect("файл настроек записи");
         // Путь файла на экране - как у main: файл настроек этого окружения, не сцены.
@@ -784,14 +773,38 @@ impl Player {
         jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
-        // Корень проекта в сказанном - `<проект>`, как у main.
+        // Корень проекта в сказанном - `<проект>`, каталог настроек - `<настройки>`, как у main.
         let dir = root.display().to_string();
+        let config = root.with_file_name("config").display().to_string();
         for (_, value) in &mut seen {
             *value = value.replace(dir.trim_end_matches('/'), "<проект>");
+            *value = value.replace(&config, "<настройки>");
         }
 
         seen
     }
+}
+
+/// Записи расхождений, найденных случайными прогонами: ждут починки, в сверку не входят.
+const FOUND: &str = "../../replay/ошибки";
+
+/// Запись `replay/ошибки/<name>.txt` исполнена: наблюдаемое и кадр после последнего шага. Место -
+/// той же длины, что у случайных прогонов: путь проекта бывает виден в окне.
+pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>, Frame) {
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join(FOUND);
+    let text = fs::read_to_string(path.join(format!("{name}.txt"))).expect("запись");
+    let record = pepe_replay::parse(&text).expect("запись разобрана");
+    let place = Place::take("pepe-random-s");
+    let _ = fs::remove_dir_all(&place.dir);
+    pepe_core::local_revisions(1);
+    let mut player = Player::new(&record, &place.dir);
+    for (_, step) in &record.steps {
+        if !matches!(step, Step::Frame(_)) {
+            player.step(step);
+        }
+    }
+
+    (player.seen().into_iter().collect(), player.picture())
 }
 
 /// Исполняет все записи в месте прогонов `place`, итоги - в каталог `out`.
@@ -803,7 +816,8 @@ fn play_all(place: &str, out: &Path) {
         play(name, record, &place.dir, &out.join(name));
     }
     let known: BTreeSet<&str> = records.iter().map(|(name, _)| name.as_str()).collect();
-    for (record, ..) in WAITS {
+    let own = WAITS.iter().filter(|_| pepe_replay::own_records());
+    for (record, ..) in own {
         assert!(
             *record == ALL || known.contains(record),
             "записи {record} нет"

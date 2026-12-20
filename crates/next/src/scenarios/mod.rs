@@ -13,6 +13,7 @@ mod disk_review;
 mod drawing;
 mod files;
 mod focus;
+mod found;
 pub mod harness;
 mod hints;
 mod history;

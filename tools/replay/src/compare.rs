@@ -391,6 +391,14 @@ fn states<'a>(text: &'a str, waits: &'a [Wait]) -> Vec<(&'a str, State<'a>)> {
                 What::At(..) | What::Step(_) | What::Shot(_) | What::Place(_) => {}
             }
         }
+        // Работы ждут по местам: какая раньше в списке, снаружи не видно, как и то, сколькими
+        // потоками читаются каталоги.
+        if let Some(jobs) = state.get_mut("работы") {
+            let mut sorted: Vec<&str> = jobs.split(", ").collect();
+            sorted.sort();
+            sorted.dedup_by(|a, b| a == b && *a == "чтение каталога");
+            *jobs = sorted.join(", ");
+        }
 
         state
     };
@@ -814,6 +822,16 @@ mod tests {
         let wait = Wait::parse(waits[1]).unwrap().remove(0);
         assert_eq!(wait.to_string(), waits[1]);
         assert!(Wait::parse("шаг дальше").is_err());
+    }
+
+    /// Порядок ждущих работ не сравнивается, их состав - сравнивается.
+    #[test]
+    fn jobs_are_compared_without_order() {
+        let ours = "== начало\n  работы: чтение каталога, сверка с диском\n";
+        let theirs = "== начало\n  работы: сверка с диском, чтение каталога\n";
+        assert!(told(ours, theirs, "").same);
+        let fewer = "== начало\n  работы: сверка с диском\n";
+        assert!(!told(ours, fewer, "").same);
     }
 
     /// Место, которое ждёт, не сравнивается, точка рядом с ним - сравнивается.
