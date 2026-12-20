@@ -227,14 +227,12 @@ impl Menu {
 
     /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
     pub(super) fn act(&mut self, act: K, shift: bool, now: Instant) -> Step {
-        let forgets = self.items.iter().any(|item| item.forget);
         let picked = self.shown.get(self.list.picked()).map(|row| row.item);
         match act {
             K::CommonCancel => Step::Close,
-            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].forget) {
-                Some(item) => Step::Forget(item),
-                None => Step::Stay,
-            },
+            K::RecentForget if matches!(self.kind, Kind::Asked(_)) => {
+                picked.map_or(Step::Stay, Step::Forget)
+            }
             K::EditBackspace if !self.typed.is_empty() => {
                 self.typed.pop();
                 self.refilter();
