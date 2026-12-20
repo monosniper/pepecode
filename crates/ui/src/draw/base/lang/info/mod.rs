@@ -1,15 +1,8 @@
 //! Подсказка о слове под указателем: ошибка в этом месте, код с подсветкой и описание по
 //! разметке Markdown.
 
-use crate::draw::base::{
-    Face, Painter, Rect, draw_slanted,
-    kit::{Canvas, Role, Target},
-    size,
-};
-use crate::{
-    syntax::Span,
-    theme::{ITALIC, ROMAN},
-};
+use crate::draw::base::Face;
+use crate::syntax::Span;
 
 mod flow;
 
@@ -91,84 +84,3 @@ pub(crate) const CARD: InfoStyle = InfoStyle {
 
 /// Подложка кода внутри строки описания: поля слева и справа.
 const CODE_PAD: f32 = 3.0;
-
-impl Painter {
-    /// Рисует кусок описания `piece` в строке с левым краем, верхом и высотой `at` начертаниями
-    /// `prose` цветами `ink`. Ссылка встаёт в ссылки кадра с первой строкой докблока `doc`
-    /// (у описания подсказки его нет) и оставляет место в карте кадра для щелчка.
-    pub(crate) fn doc_piece(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        piece: &Piece,
-        at: (f32, i32, usize),
-        (prose, ink): (InfoStyle, InfoColors),
-        doc: Option<usize>,
-    ) {
-        let theme = self.theme;
-        let (left, row, line) = at;
-        let face = piece.face;
-        let text = piece.text.trim_end();
-        let mut x = left + piece.x;
-        let top = face.centered(row, line, scale);
-        let laid =
-            crate::draw::base::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
-        let width = laid.width;
-        let (color, slant) = match &piece.look {
-            Look::Plain => (ink.plain, ROMAN),
-            Look::Strong => (ink.strong, ROMAN),
-            Look::Italic => (ink.plain, ITALIC),
-            Look::Code | Look::Block => (theme.text, ROMAN),
-            Look::Link(_) => (theme.info, ROMAN),
-        };
-        if piece.look == Look::Code {
-            let pad = prose.pad * scale;
-            let high = row + size(1.0, scale) as i32;
-            let tall = line.saturating_sub(2 * size(1.0, scale));
-            canvas.round(
-                (x, x + width + 2.0 * pad),
-                high,
-                tall,
-                3.0 * scale,
-                ink.fill,
-            );
-            x += pad;
-        }
-        let laid =
-            crate::draw::base::kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
-        draw_slanted(
-            canvas,
-            (&mut self.fonts, &mut self.glyphs),
-            laid,
-            (x, top),
-            (color, slant),
-        );
-        if let Look::Link(url) = &piece.look {
-            let target = Target::Link(self.links.len());
-            let hovered = self.hover == target;
-            let under = row + line as i32 - size(2.0, scale) as i32;
-            let thick = size(1.0, scale);
-            let underline = if hovered { theme.text } else { theme.info };
-            canvas.fill(x, x + width, under, thick, underline);
-            let rect = Rect {
-                left: x,
-                top: row,
-                width,
-                height: line,
-            };
-            self.hit(canvas, rect, target, Role::Link);
-            self.links.push(Link {
-                url: url.clone(),
-                doc,
-            });
-        }
-    }
-}
-
-/// Нажимаемая ссылка кадра: адрес или имя кода и первая строка оформленного докблока, в
-/// котором она стоит (у ссылки описания подсказки о слове её нет).
-#[derive(Clone, Debug, PartialEq)]
-pub struct Link {
-    pub url: String,
-    pub doc: Option<usize>,
-}

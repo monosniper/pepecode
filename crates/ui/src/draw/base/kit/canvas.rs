@@ -33,8 +33,6 @@ pub struct Canvas<'a> {
     /// Ширина кадра.
     pub(crate) stride: usize,
     pub(crate) area: Area,
-    /// Слой, в котором лежат оставленные в карте кадра места.
-    pub(crate) layer: super::Layer,
 }
 
 impl<'a> Canvas<'a> {
@@ -46,17 +44,6 @@ impl<'a> Canvas<'a> {
             pixels,
             stride,
             area,
-            layer: super::Layer::Base,
-        }
-    }
-
-    /// Вся область в слое `layer`: окошко поверх нарисованного.
-    pub(crate) fn above(&mut self, layer: super::Layer) -> Canvas<'_> {
-        Canvas {
-            pixels: &mut *self.pixels,
-            stride: self.stride,
-            area: self.area,
-            layer,
         }
     }
 
@@ -75,7 +62,6 @@ impl<'a> Canvas<'a> {
             pixels: &mut *self.pixels,
             stride: self.stride,
             area,
-            layer: self.layer,
         }
     }
 
@@ -110,22 +96,6 @@ impl<'a> Canvas<'a> {
         let start = (self.area.top + y) * self.stride + self.area.left;
 
         &mut self.pixels[start..start + self.area.width]
-    }
-
-    /// Скруглённый прямоугольник от `left` до `right` с верхом `top` и высотой `height` цветом
-    /// `fill` в кольце толщиной `ring` цветом `edge`.
-    pub(crate) fn ringed(
-        &mut self,
-        (left, right): (f32, f32),
-        (top, height): (i32, usize),
-        (radius, ring): (f32, f32),
-        (edge, fill): (u32, u32),
-    ) {
-        self.round((left, right), top, height, radius, edge);
-        let rest = height.saturating_sub(2 * ring as usize);
-        let inner = (left + ring, right - ring);
-        let radius = (radius - ring).max(0.0);
-        self.round(inner, top + ring as i32, rest, radius, fill);
     }
 
     /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний

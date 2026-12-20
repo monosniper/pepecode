@@ -1,8 +1,8 @@
 //! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
 //! поиска по проекту, подложка открытого окошка, место окошка у точки.
 
-use super::{Area, Canvas, blend, canvas::ShadowMask};
-use crate::draw::base::{FILL_HOVER, Painter, Rect, size};
+use super::{Area, Canvas, canvas::ShadowMask};
+use crate::draw::base::Rect;
 
 /// Возвышение поднятой поверхности.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -147,67 +147,6 @@ pub(crate) fn dark(background: u32) -> bool {
 /// Доля затемнения в теме с фоном `background`.
 pub(crate) fn scrim(background: u32) -> u32 {
     if dark(background) { SCRIM.0 } else { SCRIM.1 }
-}
-
-impl Painter {
-    /// Тёмная ли тема: по яркости фона.
-    pub(crate) fn dark(&self) -> bool {
-        dark(self.theme.background)
-    }
-
-    /// Подложка поверх поднятой поверхности: `text` долей `alpha`.
-    pub(crate) fn on_raised(&self, alpha: u32) -> u32 {
-        blend(self.theme.raised, self.theme.text, alpha)
-    }
-
-    /// Подложка строки под указателем на поднятой поверхности (`fill-hover`).
-    pub(crate) fn raised_hover(&self) -> u32 {
-        self.on_raised(FILL_HOVER)
-    }
-
-    /// Волосяная черта на поднятой поверхности (`line-hair`).
-    pub(crate) fn raised_hair(&self) -> u32 {
-        self.on_raised(HAIR)
-    }
-
-    /// Рисует поднятую поверхность `rect` возвышения `lift`: тень, кольцо `strong`, заливка
-    /// `raised` и верхний свет (в светлых темах - тёмная нижняя кромка). Поверхность, кроме
-    /// плашки (`Elevation::Chip`), закрывает в карте кадра всё, что под ней.
-    pub(crate) fn float(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Elevation) {
-        if lift != Elevation::Chip {
-            self.surface(canvas, rect);
-        }
-        let theme = self.theme;
-        let dark = self.dark();
-        let radius = lift.radius_of(rect, scale);
-        let (left, right, top, height) = (rect.left, rect.right(), rect.top, rect.height);
-        self.shadow(canvas, scale, rect, lift);
-        let ring = size(1.0, scale);
-        let wide = (left - ring as f32, right + ring as f32);
-        let outer = (wide, top - ring as i32, height + 2 * ring);
-        canvas.round(
-            outer.0,
-            outer.1,
-            outer.2,
-            radius + ring as f32,
-            theme.strong,
-        );
-        let edge = self.on_raised(TOPLIGHT);
-        canvas.round((left, right), top, height, radius, edge);
-        let (inner_top, inner) = match dark {
-            true => (top + ring as i32, height.saturating_sub(ring)),
-            false => (top, height.saturating_sub(ring)),
-        };
-        canvas.round((left, right), inner_top, inner, radius, theme.raised);
-    }
-
-    /// Тень возвышения `lift` под поверхностью `rect` (саму поверхность рисует вызывающий).
-    /// Маска считается раз на размер поверхности и сдвигается к её месту: листы PDF и
-    /// картинка при прокрутке и сдвиге её не пересчитывают.
-    pub(crate) fn shadow(&mut self, canvas: &mut Canvas, scale: f32, rect: Rect, lift: Elevation) {
-        let dark = self.dark();
-        self.shadows.draw(canvas, scale, (rect, lift), dark);
-    }
 }
 
 #[cfg(test)]

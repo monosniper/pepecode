@@ -36,42 +36,6 @@ pub fn byte(text: &str, index: usize) -> usize {
         .map_or(text.len(), |(at, _)| at)
 }
 
-/// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
-#[cfg(test)]
-pub(crate) struct TempDir(std::path::PathBuf);
-
-#[cfg(test)]
-impl TempDir {
-    /// Пустой каталог `pepe-ui-<name>-<процесс>-<номер>`: номер свой у каждого вызова, тесты
-    /// идут параллельно.
-    pub(crate) fn new(name: &str) -> Self {
-        static NEXT: std::sync::atomic::AtomicUsize = std::sync::atomic::AtomicUsize::new(0);
-        let number = NEXT.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-        let path =
-            std::env::temp_dir().join(format!("pepe-ui-{name}-{}-{number}", std::process::id()));
-        let _ = std::fs::remove_dir_all(&path);
-        std::fs::create_dir_all(&path).unwrap();
-
-        Self(path)
-    }
-}
-
-#[cfg(test)]
-impl std::ops::Deref for TempDir {
-    type Target = std::path::Path;
-
-    fn deref(&self) -> &std::path::Path {
-        &self.0
-    }
-}
-
-#[cfg(test)]
-impl Drop for TempDir {
-    fn drop(&mut self) {
-        let _ = std::fs::remove_dir_all(&self.0);
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;

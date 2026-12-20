@@ -54,31 +54,6 @@ pub enum Face {
 }
 
 impl Face {
-    pub(crate) const ALL: [Self; 22] = [
-        Self::Code,
-        Self::Plain,
-        Self::Body,
-        Self::Strong,
-        Self::Caption,
-        Self::Label,
-        Self::Small,
-        Self::Mono,
-        Self::Query,
-        Self::Title,
-        Self::Dialog,
-        Self::Display,
-        Self::Doc,
-        Self::DocStrong,
-        Self::DocCode,
-        Self::Inlay,
-        Self::Prose,
-        Self::ProseStrong,
-        Self::ProseCode,
-        Self::Heading1,
-        Self::Heading2,
-        Self::TableHead,
-    ];
-
     /// Семейство, кегль и высота строки при масштабе 1, вес.
     pub(super) const fn spec(self) -> (&'static str, f32, f32, u16) {
         match self {
@@ -133,10 +108,5 @@ impl Face {
             Self::Code | Self::Doc | Self::DocStrong | Self::DocCode | Self::Inlay => code,
             _ => 1.0,
         }
-    }
-
-    /// Верх строки начертания, стоящей посередине полосы с верхом `top` и высотой `height`.
-    pub(crate) fn centered(self, top: i32, height: usize, scale: f32) -> i32 {
-        top + (height as i32 - self.line(scale) as i32) / 2
     }
 }

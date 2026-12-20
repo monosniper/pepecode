@@ -34,8 +34,6 @@ pub struct Layout {
     /// Полоса над просмотром файла не с текстом или хлебные крошки внизу листа под редактором;
     /// без них высота нулевая.
     pub bar: Area,
-    /// Предпросмотр - отдельный остров справа от острова редактора (таблица CSV).
-    pub(crate) island: bool,
     /// Остров редактора целиком: вкладки, лист и остров предпросмотра.
     pub own: Area,
     /// Остров другой панели редактора; без неё ширина нулевая.
@@ -211,7 +209,6 @@ pub fn layout(
         preview: area(island.min(width) + blame + editor, text, aside, below),
         status: area(0, height - status, width, status),
         bar: area(island.min(width), sheet.top, 0, 0),
-        island: false,
         own,
         other: area(
             other.0.min(width),

@@ -8,16 +8,12 @@ use cosmic_text::{
 };
 use pepe_core::cells;
 
-use super::{Face, FontBase, LaidOutLines, PARAGRAPH_BREAKS, Painter, TAB_WIDTH, code_zoom, kit};
+use super::{Face, FontBase, LaidOutLines, PARAGRAPH_BREAKS, TAB_WIDTH, kit};
 use crate::{
     syntax::Span,
     theme::{BOLD, ITALIC, ROMAN, Theme},
 };
 use kit::{Canvas, blend};
-
-pub(crate) fn shape(fonts: &mut FontSystem, text: &str, scale: f32) -> LaidOutLines {
-    shape_with(fonts, text, scale, Face::Code)
-}
 
 /// Строка без разделителей параграфов: на строке из нескольких параграфов разного направления
 /// ShapeLine паникует. Знак заменяется пробелом той же длины в байтах: байты глифов остаются
@@ -36,16 +32,6 @@ fn unbroken(text: &str) -> Cow<'_, str> {
         })
         .collect::<String>()
         .into()
-}
-
-/// Раскладывает строку начертанием `face`.
-pub(crate) fn shape_with(
-    fonts: &mut FontSystem,
-    text: &str,
-    scale: f32,
-    face: Face,
-) -> LaidOutLines {
-    shape_at(fonts, text, face, (scale, code_zoom::get()))
 }
 
 /// Раскладывает строку начертанием `face` при масштабе `scale` и размере кода `code`.
@@ -250,78 +236,6 @@ pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontBase) {
     }
 }
 
-impl Painter {
-    /// Пишет подпись `text` начертанием `face` от точки `at` (верх строки начертания) цветом
-    /// `color` через кэш подписей; возвращает её ширину.
-    pub(super) fn write(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        face: Face,
-        text: impl AsRef<str>,
-        (x, y): (f32, i32),
-        color: u32,
-    ) -> f32 {
-        let laid = kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
-        draw(canvas, &mut self.fonts, &mut self.glyphs, laid, x, y, color);
-
-        laid.width
-    }
-
-    /// Ширина подписи `text` начертанием `face`: из того же кэша, что и `write`.
-    pub(super) fn measure(&mut self, face: Face, text: impl AsRef<str>, scale: f32) -> f32 {
-        kit::label(&mut self.labels, &mut self.fonts, face, text, scale).width
-    }
-}
-
-/// Рисует разложенную строку от точки (`left`, `top`) одним цветом.
-pub(crate) fn draw(
-    canvas: &mut Canvas,
-    fonts: &mut FontSystem,
-    glyphs: &mut SwashCache,
-    laid: &LaidOutLines,
-    left: f32,
-    top: i32,
-    color: u32,
-) {
-    draw_tinted(canvas, fonts, glyphs, laid, (left, top), color, None);
-}
-
-/// Рисует разложенную строку от точки. `tint` - подсветка синтаксиса: участки
-/// строки файла, байт строки, с которого начинается разложенное окно, и тема с цветами и
-/// начертаниями видов; глиф вне участков рисуется цветом `color`. Курсив наклоняет глиф, а
-/// полужирный берёт вес вариативного шрифта: ширина глифа моноширинного шрифта от этого не
-/// меняется, раскладка остаётся прежней.
-pub(crate) fn draw_tinted(
-    canvas: &mut Canvas,
-    fonts: &mut FontSystem,
-    glyphs: &mut SwashCache,
-    laid: &LaidOutLines,
-    (left, top): (f32, i32),
-    color: u32,
-    tint: Option<(&[Span], usize, &Theme)>,
-) {
-    draw_glyphs(
-        canvas,
-        (fonts, glyphs),
-        laid,
-        (left, top),
-        (color, ROMAN),
-        tint,
-    );
-}
-
-/// Рисует разложенную строку от точки одним цветом; `slant` - курсив или полужирный поверх.
-pub(crate) fn draw_slanted(
-    canvas: &mut Canvas,
-    (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    laid: &LaidOutLines,
-    at: (f32, i32),
-    (color, slant): (u32, u8),
-) {
-    draw_glyphs(canvas, (fonts, glyphs), laid, at, (color, slant), None);
-}
-
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
@@ -442,23 +356,6 @@ mod tests {
     use std::borrow::Cow;
 
     use super::*;
-
-    #[test]
-    fn wide_signs_stand_on_the_cell_grid_without_moving_the_rest() {
-        let mut painter = Painter::new();
-        let cell = painter.cell_width(1.0);
-        let text = "a漢e\u{301}🙂b";
-        let laid = shape(&mut painter.fonts, text, 1.0);
-        // "a" 0, "漢" 1-2, "é" из двух символов 3, "🙂" 4-5, "b" 6.
-        let stops: Vec<f32> = [0, 1, 3, 3, 4, 6, 7].map(|at| at as f32 * cell).into();
-        assert_eq!(laid.stops, stops);
-        assert_eq!(laid.width, 7.0 * cell);
-        let b = laid
-            .glyphs
-            .iter()
-            .find(|glyph| glyph.start == text.len() - 1);
-        assert_eq!(b.map(|glyph| glyph.x), Some(6.0 * cell));
-    }
 
     #[test]
     fn paragraph_breaks_become_spaces_of_the_same_byte_length() {

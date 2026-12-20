@@ -1,10 +1,6 @@
 //! Всплывающие списки у точки редактора: меню, места в файлах, дополнение.
 
-use crate::draw::base::{
-    Face, Painter,
-    kit::{self, Canvas, Icon},
-    size,
-};
+use crate::draw::base::kit::Icon;
 use crate::syntax::Span;
 
 /// Сколько строк всплывающего списка видно сразу: длинный список листается.
@@ -106,32 +102,4 @@ pub enum PopupSpot {
     Name,
     /// Крестик "Убрать из недавних" у строки с этим номером среди видимых.
     Forget(usize),
-}
-
-impl Painter {
-    /// Подчёркивает розовой чертой символы `marks` подписи `text` начертания `face`, написанной
-    /// от точки `at` (верх строки начертания).
-    pub(crate) fn underline(
-        &mut self,
-        canvas: &mut Canvas,
-        scale: f32,
-        face: Face,
-        (text, marks): (&str, &[usize]),
-        (x, top): (f32, i32),
-    ) {
-        if marks.is_empty() {
-            return;
-        }
-        let laid = kit::label(&mut self.labels, &mut self.fonts, face, text, scale);
-        let stops = &laid.stops;
-        let under = top + laid.baseline.round() as i32 + size(3.0, scale) as i32 - 1;
-        let thick = size(1.0, scale);
-        let count = text.chars().count();
-        for &mark in marks.iter().filter(|&&mark| mark < count) {
-            let (Some(&from), Some(&to)) = (stops.get(mark), stops.get(mark + 1)) else {
-                continue;
-            };
-            canvas.fill(x + from, x + to, under, thick, self.theme.accent);
-        }
-    }
 }
