@@ -27,8 +27,8 @@
 
 # 15.06 любая перемена текста отодвигает проверку
 @ diag/mod.rs
--        let fresh = self.marks.get(path).is_none_or(|marks| marks.seen != seen);
-+        let fresh = self.marks.get(path).is_none_or(|marks| marks.seen != seen) || text.wraps.is_some();
+-        let fresh = self.seen.insert(path.clone(), seen) != Some(seen);
++        let fresh = self.seen.insert(path.clone(), seen) != Some(seen) || text.wraps.is_some();
 
 # 15.07 сброс Diag теряет идущую проверку
 @ diag/checks.rs
