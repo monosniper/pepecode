@@ -39,9 +39,18 @@ pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer,
     Ok((ViewKind::read(path, wanted)?, stamp))
 }
 
-/// Каталог восстановления проекта `root` в каталоге состояния `state`.
+/// Имя каталога восстановления окна без проекта: у сеансов проектов имя начинается с `%`.
+const LOOSE: &str = "no-project";
+
+/// Каталог восстановления проекта `root` в каталоге состояния `state`; пустой корень - окно
+/// без проекта.
 fn recovery(state: &Path, root: &Path) -> PathBuf {
-    state.join("recovery").join(session_name(root))
+    let name = match root.as_os_str().is_empty() {
+        true => LOOSE.into(),
+        false => session_name(root),
+    };
+
+    state.join("recovery").join(name)
 }
 
 pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
@@ -60,15 +69,10 @@ pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
     state.map_or_else(Vec::new, |state| rescue_files::read(&recovery(state, root)))
 }
 
-/// Спасённое проекта `root` о файлах `paths` убрано; `None` - всё.
-pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, paths: Option<&[PathBuf]>) {
-    let Some(state) = state else {
-        return;
-    };
-    let dir = recovery(state, root);
-    match paths {
-        Some(paths) => rescue_files::forget(&dir, paths),
-        None => rescue_files::forget_all(&dir),
+/// Спасённое проекта `root` о файлах `files` убрано, если оно то же.
+pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[RescuedFile]) {
+    if let Some(state) = state {
+        rescue_files::forget_same(&recovery(state, root), files);
     }
 }
 

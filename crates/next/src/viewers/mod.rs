@@ -140,7 +140,7 @@ feeds! { Viewers {
 } }
 
 impl View<Viewed> for Sheet {
-    fn view(&self, path: &PathBuf, _: &mut Reader) -> ViewedView {
+    fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewedView {
         let note = |error, title: Label, detail: &str| ViewedView::Note {
             error,
             title: t(title).into(),
@@ -170,12 +170,21 @@ impl View<Viewed> for Sheet {
                     thumbs,
                 }
             }
-            Shows::Picture(shot) => ViewedView::Picture {
-                size: (shot.picture.width, shot.picture.height),
-                frames: shot.picture.frames.len(),
-                zoom: shot.zoom,
-                video: shot.video.clone(),
-            },
+            Shows::Picture(shot) => {
+                // Действующий масштаб - по месту под полосой, как спот main.
+                seen.see::<crate::panes::view::Islands>(&());
+                seen.place(&view_area(path.clone()));
+                let room = room(path, &seen.seen());
+                let room = room.map(|rect| (rect.width as usize, rect.height as usize));
+                let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
+                ViewedView::Picture {
+                    size: (shot.picture.width, shot.picture.height),
+                    frames: shot.picture.frames.len(),
+                    zoom: shot.zoom,
+                    scale: spot.map(|spot| spot.zoom.scale),
+                    video: shot.video.clone(),
+                }
+            }
             Shows::Archive(packed) => ViewedView::Archive {
                 count: packed.listing.as_ref().map(|listing| match listing {
                     Ok(listing) => Ok(listing.count),

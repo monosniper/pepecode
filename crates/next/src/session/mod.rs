@@ -6,6 +6,7 @@ pub mod msg;
 pub mod view;
 
 use std::{
+    collections::HashMap,
     path::{Path, PathBuf},
     time::{Duration, Instant},
 };
@@ -96,10 +97,16 @@ const RECENT: &str = "recent";
 pub struct Session {
     /// Проект, о котором сеанс: его места и его файл сеанса; `None` - корня ещё не видели.
     root: Option<PathBuf>,
-    /// Файл сеанса проекта прочитан: нынешний можно писать поверх.
+    /// Файл сеанса проекта прочитан и роздан: нынешний можно писать поверх.
     read: bool,
+    /// Прочитанный сеанс роздан, подтверждения `Handed` ещё нет: паника до него отбросила
+    /// розданное.
+    handing: bool,
     /// Записанное последним: файлы каталога состояния и их текст.
     written: Vec<(PathBuf, Vec<u8>)>,
+    /// Запись окна и сеанса начата, подтверждения `Ordered` ещё нет: паника до него отбросила
+    /// заказ.
+    ordering: bool,
     /// Время прошлой записи; `None` - действий ещё не было.
     checked_at: Option<Instant>,
     /// С прошлой записи окно или сеанс могли измениться.
@@ -118,6 +125,11 @@ pub struct Session {
     aged: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
     found: Vec<RescuedFile>,
+    /// Восстановленное в этом окне спасённое: файл и его спасённый текст. Запись файла забывает
+    /// спасённое, равное записанному, а в окне, которое его восстановило, - и восстановленное.
+    restored: HashMap<PathBuf, String>,
+    /// Окно просмотра ветки: сеанс проекта не читается и не пишется, как main.
+    review: bool,
 }
 
 /// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
@@ -141,7 +153,9 @@ impl Default for Session {
         Session {
             root: None,
             read: false,
+            handing: false,
             written: Vec::new(),
+            ordering: false,
             checked_at: None,
             touched: false,
             window: None,
@@ -151,6 +165,8 @@ impl Default for Session {
             places: Tracked::default(),
             aged: 0,
             found: Vec::new(),
+            restored: HashMap::new(),
+            review: false,
         }
     }
 }
@@ -333,7 +349,7 @@ impl Session {
 
     /// Окно и сеанс (прочитанного проекта) - в полосу записи, если они другие, затем `after`.
     fn keep(&mut self, after: After, cx: &mut Cx<Self>) {
-        (self.checked_at, self.touched) = (Some(cx.now), false);
+        (self.checked_at, self.touched, self.ordering) = (Some(cx.now), false, true);
         let window = cx.see::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
@@ -345,6 +361,7 @@ impl Session {
             let job = move |world: &dyn crate::world::World| world.keep(&files);
             cx.query(Query::new(Lane::Writes, job).at(KEPT), |_| SessionMsg::Kept);
         }
+        cx.to(SessionMsg::Ordered);
         match after {
             After::Later => {}
             After::Exit => cx.exit(),
@@ -352,7 +369,8 @@ impl Session {
         }
     }
 
-    /// Проект другой: места и прочитанность сеанса - о нём; спасённое, недавние и сеанс ищутся.
+    /// Проект другой: места и прочитанность сеанса - о нём; спасённое (и окна без проекта),
+    /// недавние и сеанс ищутся.
     fn opened(&mut self, cx: &mut Cx<Self>) {
         let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
         let first = self.root.is_none();
@@ -360,7 +378,8 @@ impl Session {
             return;
         }
         self.root = Some(root.clone());
-        (self.read, self.found) = (false, Vec::new());
+        (self.read, self.handing, self.found) = (false, false, Vec::new());
+        self.restored.clear();
         self.forget_places(cx);
         cx.cancel(RESCUE);
         cx.cancel(ASKED);
@@ -368,15 +387,15 @@ impl Session {
             let listed = Query::new(Lane::Tools, recent).at(RECENT_LIST);
             cx.query(listed, SessionMsg::Recent);
         }
-        if root.as_os_str().is_empty() {
-            return;
-        }
         let (lost, file) = (root.clone(), root.clone());
         let found = Query::new(Lane::Tools, move |world| world.rescued(&file)).at(RESCUE);
         cx.query(found, move |answer| SessionMsg::Rescued {
             root: lost.clone(),
             answer,
         });
+        if root.as_os_str().is_empty() {
+            return;
+        }
         let file = root.clone();
         let promoted = move |world: &dyn crate::world::World| {
             let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
@@ -385,6 +404,14 @@ impl Session {
         cx.query(Query::new(Lane::Writes, promoted).at(RECENT_KEPT), |_| {
             SessionMsg::Kept
         });
+        self.read_session(root, cx);
+    }
+
+    /// Файл сеанса проекта `root` - читать.
+    fn read_session(&self, root: PathBuf, cx: &mut Cx<Self>) {
+        if self.review {
+            return;
+        }
         let file = (session_file(&root), root.clone());
         let read = Query::new(Lane::Tools, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
@@ -399,12 +426,13 @@ impl Session {
     }
 
     /// Прочитан сеанс проекта `root`: о прежнем корне - отброшен; поток упал - сеанс пустой.
-    /// Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`.
+    /// Места - свои, каталоги - `Files`, спрятанная панель - `Layout`, вкладки - `Texts`;
+    /// прочитанным он станет с `Handed`, который дойдёт только вместе с ними.
     fn read(&mut self, root: PathBuf, answer: Answer<Box<Resume>>, cx: &mut Cx<Self>) {
-        if self.project() != Some(&root) || self.read {
+        if self.project() != Some(&root) || self.read || self.handing {
             return;
         }
-        self.read = true;
+        self.handing = true;
         let resume = match answer {
             Answer::Fresh(resume) | Answer::Cached(resume) => *resume,
             Answer::Failed => Resume::default(),
@@ -438,6 +466,7 @@ impl Session {
             encodings,
             wraps,
         }));
+        cx.to(SessionMsg::Handed(root));
     }
 
     /// Места прошлого сеанса - давнее мест, запомненных до его прочтения.
@@ -487,12 +516,12 @@ impl Session {
         }
     }
 
-    /// Найдено спасённое для проекта `root`: вопрос, восстановить ли.
+    /// Найдено спасённое для проекта `root` (пустой - окна без проекта): вопрос, восстановить ли.
     fn found(&mut self, root: PathBuf, answer: Answer<Vec<RescuedFile>>, cx: &mut Cx<Self>) {
         let (Answer::Fresh(found) | Answer::Cached(found)) = answer else {
             return;
         };
-        if self.project() != Some(&root) || found.is_empty() {
+        if self.root.as_ref() != Some(&root) || found.is_empty() {
             return;
         }
         let names: Vec<String> = found
@@ -516,7 +545,8 @@ impl Session {
         cx.ask::<Popup>(Ask::Question(question), ASKED, SessionMsg::Restore);
     }
 
-    /// Ответ о спасённом: восстановить - текст каждому файлу, отбросить - забыть всё спасённое.
+    /// Ответ о спасённом: восстановить - текст каждому файлу, отбросить - забыть то, о чём
+    /// спрашивали.
     fn restore(&mut self, reply: Reply<Picked>, cx: &mut Cx<Self>) {
         let found = std::mem::take(&mut self.found);
         let Reply::Answered(Picked::Option { option, .. }) = reply else {
@@ -525,22 +555,22 @@ impl Session {
         match option {
             RESTORE => {
                 for RescuedFile { path, text } in found {
+                    self.restored.insert(path.clone(), text.clone());
                     cx.to(TextsMsg::Rescued { path, text });
                 }
             }
-            DISCARD => self.forget_rescued(None, cx),
+            DISCARD => self.forget_rescued(found, cx),
             _ => {}
         }
     }
 
-    /// Спасённое о файлах `paths` больше не нужно; `None` - всё спасённое проекта.
-    fn forget_rescued(&self, paths: Option<Vec<PathBuf>>, cx: &mut Cx<Self>) {
-        let Some(root) = self.project().cloned() else {
+    /// Спасённое `files` больше не нужно - если, когда до него дойдёт полоса записи, оно то же:
+    /// спасённое при сбое позже остаётся.
+    fn forget_rescued(&self, files: Vec<RescuedFile>, cx: &mut Cx<Self>) {
+        let Some(root) = self.root.clone() else {
             return;
         };
-        let job = move |world: &dyn crate::world::World| {
-            world.forget_rescued(&root, paths.as_deref());
-        };
+        let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
         cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
             SessionMsg::Kept
         });
@@ -646,12 +676,12 @@ impl Session {
         (rows, roots)
     }
 
-    /// Меню проекта под заголовком у точки нажатия, без неё - у кнопки проекта: недавние
+    /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна, как main: недавние
     /// открываются в этом окне, выбранная папка - в новом.
     fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();
         let mut under = under_project(&cx.seen()).unwrap_or_default();
-        under.x = at.map_or(under.x, |at| at.x);
+        under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
         let listing = Listing {
             origin: Some(origin),
@@ -847,6 +877,11 @@ impl Component for Session {
                 }
             }
             SessionMsg::Read { root, answer } => self.read(root, answer, cx),
+            SessionMsg::Handed(root) => {
+                if self.handing && self.project() == Some(&root) {
+                    (self.read, self.handing) = (true, false);
+                }
+            }
             SessionMsg::Recent(answer) => {
                 if let Answer::Fresh(recent) | Answer::Cached(recent) = answer
                     && let Some(start) = self.start.get_mut(&(), cx)
@@ -888,11 +923,17 @@ impl Component for Session {
             SessionMsg::Rescued { root, answer } => self.found(root, answer, cx),
             SessionMsg::Restore(reply) => self.restore(reply, cx),
             SessionMsg::Kept => {}
+            SessionMsg::Ordered => self.ordering = false,
+            SessionMsg::Review => {
+                self.review = true;
+                cx.cancel(READ);
+            }
         }
     }
 
     /// Действие - запись не раньше `KEEP`; место закрытого текста помнится; записанный без
-    /// правок текст спасённого больше не держит; файл переехал - его место тоже.
+    /// правок текст больше не держит ни спасённого, равного записанному, ни восстановленного
+    /// из него; файл переехал - его место тоже.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::Acted(_)) => self.touch(cx.now),
@@ -909,9 +950,15 @@ impl Component for Session {
                 path,
                 failure: None,
             }) => {
-                let clean = cx.see::<Text>(path).is_some_and(|text| !text.dirty);
-                if clean {
-                    self.forget_rescued(Some(vec![path.clone()]), cx);
+                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
+                if let Some(text) = clean {
+                    let restored = self.restored.remove(path);
+                    let texts = std::iter::once(text.snapshot.text()).chain(restored);
+                    let files = texts.map(|text| RescuedFile {
+                        path: path.clone(),
+                        text,
+                    });
+                    self.forget_rescued(files.collect(), cx);
                 }
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
@@ -1035,20 +1082,31 @@ impl Component for Session {
         })
     }
 
-    /// Вопрос о спасённом снят исполнителем; остальное остаётся, как в main.
-    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+    /// Вопрос о спасённом снят исполнителем; остальное остаётся, как в main. Сеанс, ещё не
+    /// розданный, читается снова: чтение снято вместе с запросами, розданное до `Handed` -
+    /// отброшено паникой, а записанный поверх пустой сеанс затёр бы его вкладки. Запись без
+    /// `Ordered` не ушла: записанным не считается ничего, срок - снова.
+    fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Session {
             root: self.root.take(),
             read: self.read,
-            written: std::mem::take(&mut self.written),
+            written: match self.ordering {
+                true => Vec::new(),
+                false => std::mem::take(&mut self.written),
+            },
             checked_at: self.checked_at,
-            touched: self.touched,
+            touched: self.touched || self.ordering,
             window: self.window,
             start: std::mem::take(&mut self.start),
             welcome: std::mem::take(&mut self.welcome),
             places: std::mem::take(&mut self.places),
             aged: self.aged,
+            restored: std::mem::take(&mut self.restored),
+            review: self.review,
             ..Session::default()
         };
+        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
+            self.read_session(root, cx);
+        }
     }
 }

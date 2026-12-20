@@ -25,7 +25,7 @@ use super::{
 use crate::{
     exec::{
         Seen,
-        input::{Cursor, Past, Source, Tip, TipText, Under},
+        input::{Act, Cursor, K, Past, Source, Tip, TipText, Under},
         view::{Point, Project, Rect},
     },
     layout::view::PROMPT,
@@ -282,10 +282,14 @@ impl Search {
             Of::File(files) => {
                 let place = FilesPlace::new(pen, area, files.rows.len());
                 if !place.rect.contains(point) {
-                    return Err(Past {
+                    let past = Past {
                         press: true,
                         hover: true,
-                        wheel: false,
+                        ..Past::default()
+                    };
+                    return Err(Under {
+                        past,
+                        ..Under::default()
                     });
                 }
                 let list = (files.list.drawn(now), files.rows.len());
@@ -296,10 +300,18 @@ impl Search {
             }
             Of::Grep(grep) => {
                 let place = GrepPlace::new(pen, area, line.with.is_some());
+                // Мимо окошка под затемнением левая кнопка только закрывает его (`Outside` main),
+                // правая - меню того, что под ним.
                 if !place.rect.contains(point) {
-                    return Err(Past {
-                        press: true,
+                    let act = Some(Act::Key(K::CommonCancel));
+                    let past = Past {
+                        right: true,
                         ..Past::default()
+                    };
+                    return Err(Under {
+                        act,
+                        past,
+                        ..Under::default()
                     });
                 }
 
@@ -315,7 +327,7 @@ impl Search {
             ..Past::default()
         };
         let under = match found {
-            Err(past) => return Under { past, ..nowhere },
+            Err(under) => return under,
             Ok(Some((spot, rect, off))) => part(spot, inside(rect, area), off),
             // Поверхность окошка: у поиска в тексте нажатие на неё ничего не делает.
             Ok(None) => Under {

@@ -473,7 +473,8 @@ impl Talk {
         cx.query(read.sign(Sign::Searching), TalkMsg::Chats);
     }
 
-    /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов.
+    /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов; при строке
+    /// со своим списком - ничего.
     fn listed(&mut self, answer: Answer<Vec<(PathBuf, String)>>, cx: &mut Cx<Self>) {
         let chats = match answer {
             Answer::Cached(chats) | Answer::Fresh(chats) => chats,
@@ -481,6 +482,9 @@ impl Talk {
         };
         if chats.is_empty() {
             return cx.to(StatusMsg::Show(t(Words::NoSavedChats).into()));
+        }
+        if crate::files::view::covered(&cx.seen()) {
+            return;
         }
         let rows = chats
             .into_iter()
@@ -530,6 +534,20 @@ impl Talk {
         }
     }
 
+    /// Колесо над списком чатов или над шапкой и подвалом панели при нём.
+    fn list_wheel(
+        &mut self,
+        wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
+        cx: &mut Cx<Self>,
+    ) {
+        let (area, now, look) = (list::area(&cx.seen()), cx.now, cx.look());
+        let line = look.line() as f64;
+        if let Some(listed) = self.listed.get_mut(&(), cx) {
+            let rows = listed.shape(area, look);
+            listed.list.wheel(wheel, line, rows, now);
+        }
+    }
+
     fn list_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Act(act, _) => self.list_act(act, cx),
@@ -545,14 +563,7 @@ impl Talk {
                     self.pick(shift, cx);
                 }
             }
-            Input::Wheel { delta, phase, .. } => {
-                let (area, now, look) = (list::area(&cx.seen()), cx.now, cx.look());
-                let line = look.line() as f64;
-                if let Some(listed) = self.listed.get_mut(&(), cx) {
-                    let rows = listed.shape(area, look);
-                    listed.list.wheel((delta, phase), line, rows, now);
-                }
-            }
+            Input::Wheel { delta, phase, .. } => self.list_wheel((delta, phase), cx),
             _ => {}
         }
     }
@@ -566,6 +577,7 @@ impl Component for Talk {
 
     fn handle(&mut self, msg: TalkMsg, cx: &mut Cx<Self>) {
         match msg {
+            TalkMsg::Wheel(wheel) => self.list_wheel(wheel, cx),
             TalkMsg::Ask => {
                 let question = Question::Programs {
                     programs: vec!["claude"],

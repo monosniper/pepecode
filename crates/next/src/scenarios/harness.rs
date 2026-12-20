@@ -373,8 +373,8 @@ impl World for Fake {
         store::rescued(Some(&self.saved), root)
     }
 
-    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>) {
-        store::forget_rescued(Some(&self.saved), root, paths);
+    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]) {
+        store::forget_rescued(Some(&self.saved), root, files);
     }
 
     fn recall(&self, name: &Path) -> Option<Vec<u8>> {
@@ -1041,6 +1041,17 @@ impl Harness {
     /// Окно открыто, настройки и их файл пришли.
     pub fn begin(&mut self) {
         self.exec.start();
+        self.configured();
+    }
+
+    /// Окно просмотра ветки, как запуск с ревизией: `Session` знает о нём с начала.
+    pub fn begin_review(&mut self) {
+        self.exec.start();
+        self.exec.send(crate::session::msg::SessionMsg::Review);
+        self.configured();
+    }
+
+    fn configured(&mut self) {
         self.exec.send(ConfigMsg::Settings(scene("pylsp")));
         let file = self.settings_file();
         self.exec.send(ConfigMsg::File {

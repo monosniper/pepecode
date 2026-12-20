@@ -133,7 +133,7 @@ impl About {
         })
     }
 
-    /// Место во вкладке не текста: страница PDF.
+    /// Место во вкладке не текста: страница PDF, размер и масштаб картинки.
     fn viewed(self, file: &std::path::PathBuf, seen: &Seen) -> About {
         let position = match seen.see::<Viewed>(file) {
             Some(ViewedView::Pdf {
@@ -145,6 +145,21 @@ impl About {
                 pages: *pages,
             }
             .to_string(),
+            Some(ViewedView::Picture {
+                size: (width, height),
+                scale,
+                video,
+                ..
+            }) => {
+                let video = video
+                    .as_ref()
+                    .map_or(String::new(), |info| format!(" · {info}"));
+                let percent = scale.map_or(String::new(), |scale| {
+                    let percent = scale * 100.0;
+                    format!(" · {percent:.0}%")
+                });
+                format!("{width}x{height}{video}{percent}")
+            }
             _ => String::new(),
         };
 

@@ -28,16 +28,13 @@ use crate::{
     exec::{
         Component, Cx, Family, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
         input::{Button, Grab, Input, K, Source, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Place, PlaceId, PlaceView,
-            Point, Rect, Stack,
-        },
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Point, Rect},
         work::{Answer, Lane, Query, Slot},
     },
-    panes::view::{Islands, Shown},
+    panes::view::{Shown, text_area},
     search::view::{Kind, Prompt},
     status::msg::StatusMsg,
-    texts::view::Text,
+    texts::{msg::TextsMsg, view::Text},
     world::Clip,
 };
 use msg::PreviewMsg;
@@ -111,8 +108,6 @@ feeds! { Preview {
     shots: Shot[path: PathBuf] => {
         Previewed(path),
         Area(AreaRef { part: Part::Preview, area: AreaId::Preview(path) }),
-        Place(PlaceId { area: AreaRef { part: Part::Preview, area: AreaId::Preview(path) }, .. })
-            = PlaceId::own(preview_area(path)),
     }
 } }
 
@@ -182,19 +177,6 @@ impl View<Area> for Shot {
             acts: ACTS,
             ..AreaView::plain(AreaKind::Pane)
         }
-    }
-}
-
-impl View<Place> for Shot {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let aside = seen.see::<Aside>(&()).cloned().flatten();
-        let place = (seen.see::<Islands>(&()))
-            .and_then(|islands| islands.1)
-            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
-
-        place
-            .map_or(Rect::default(), |(area, _)| area.into())
-            .into()
     }
 }
 
@@ -318,7 +300,7 @@ impl Preview {
         let board = self.board.get_mut(&(), cx).expect("одна доска");
         let Some((from, to, link)) = picked else {
             board.chosen = None;
-            return cx.focus(EDITOR);
+            return cx.to(TextsMsg::Keys(path.clone()));
         };
         board.chosen = Some(Selection {
             path: path.clone(),
@@ -395,15 +377,16 @@ impl Preview {
         }
     }
 
-    /// Клавиши ушли из предпросмотра: выделение снято.
+    /// Текст выбрал себя, а не предпросмотр (нажатие в текст, как `leave` main): выделение снято.
+    /// Клавиши, ушедшие к дереву и вернувшиеся, его не снимают.
     fn left(&mut self, cx: &mut Cx<Self>) {
-        let focus = cx.seen().see::<Stack>(&()).map(|stack| stack.focus.clone());
         let board = self.board.get(&()).expect("одна доска");
-        let gone = board
-            .chosen
-            .as_ref()
-            .is_some_and(|it| focus != Some(preview_area(it.path.clone())));
-        if gone {
+        let Some(path) = board.chosen.as_ref().map(|it| it.path.clone()) else {
+            return;
+        };
+        let seen = cx.seen();
+        let text = seen.see::<Area>(&text_area(path.clone()));
+        if text.and_then(|it| it.active.as_ref()) != Some(&preview_area(path)) {
             self.board.get_mut(&(), cx).expect("одна доска").chosen = None;
         }
     }
@@ -438,9 +421,6 @@ impl Preview {
         match spot {
             AsideSpot::Text | AsideSpot::Link => {
                 self.select(path, (at, clicks, spot == AsideSpot::Link), cx)
-            }
-            AsideSpot::Grip if clicks > 1 => {
-                self.board.get_mut(&(), cx).expect("одна доска").share = SHARE;
             }
             AsideSpot::Grip => cx.grab(Grab::Hold),
             AsideSpot::Zoom(button) => {
@@ -486,8 +466,14 @@ impl Preview {
         board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
     }
 
-    /// Колесо над SVG - его масштаб вокруг точки `at`.
+    /// Колесо над SVG - его масштаб вокруг точки `at`, над прочим - прокрутка текста.
     fn wheel(&mut self, path: &PathBuf, (at, wheel): (Point, WheelOf), cx: &mut Cx<Self>) {
+        let svg = |it: &Shot| matches!(&it.ready, Some(Ready::Svg(svg)) if svg.picture.is_some());
+        let svg = self.shots.get(path).is_some_and(svg);
+        if !svg {
+            let path = path.clone();
+            return cx.to(TextsMsg::Scroll { path, wheel });
+        }
         let seen = cx.seen();
         let (Some(room), line) = (paint::room(path, &seen), seen.look().line() as f64) else {
             return;
@@ -504,7 +490,7 @@ type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 impl Component for Preview {
     const PART: Part = Part::Preview;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Stack];
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Area];
     type Msg = PreviewMsg;
     type Event = crate::exec::Never;
 
@@ -531,7 +517,7 @@ impl Component for Preview {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Text(path) => self.follow(path, cx),
-            KeyRef::Stack(()) => return self.left(cx),
+            KeyRef::Area(_) => return self.left(cx),
             _ => {}
         }
         self.ask(cx);
@@ -573,7 +559,7 @@ impl Component for Preview {
     fn paint(
         &self,
         area: &AreaId,
-        rect: Rect,
+        _: Rect,
         now: Instant,
         look: &Look,
         seen: &Seen,
@@ -588,7 +574,7 @@ impl Component for Preview {
         let chosen = (board.chosen.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
-        paint::paint(path, (shot, chosen), (rect, now), (look, seen), out);
+        paint::paint(path, (shot, chosen), now, (look, seen), out);
     }
 
     /// Разбор, протяжки и выделение забыты, готовое и масштаб остались: разбор показанного -

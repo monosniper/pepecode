@@ -479,6 +479,44 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         assert!(words(h, &column).is_empty());
     });
 }
+/// Колесо над шапкой и подвалом панели листает показанный в ней список, как над ним самим
+/// (`WheelTarget::Panel` main).
+#[test]
+fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
+    let names: Vec<String> = (0..40).map(|i| format!("f{i:02}.txt")).collect();
+    let files: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "б\n")).collect();
+    let changed: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "в\n")).collect();
+    for reversed in [false, true] {
+        pepe_core::local_revisions(1);
+        let h = &mut reviewing(&files, &changed, reversed);
+        h.key("Ctrl+Shift+M");
+        h.work();
+        let listed = AreaRef {
+            part: Part::Vcs,
+            area: AreaId::Listing,
+        };
+        let first = |h: &Harness| words(h, &listed).first().cloned();
+        let top = first(h);
+        assert!(top.is_some());
+        let panel = place_of(&h.exec, &crate::files::view::PANEL).unwrap();
+        let head = Point {
+            x: panel.x + 100.0,
+            y: panel.y + 5.0,
+        };
+        h.wheel(head, 3.0);
+        h.wait(1000);
+        assert_ne!(first(h), top, "над шапкой");
+        let moved = first(h);
+        let foot = Point {
+            x: panel.x + 100.0,
+            y: panel.y + panel.height - 5.0,
+        };
+        h.wheel(foot, -3.0);
+        h.wait(1000);
+        assert_ne!(first(h), moved, "над подвалом");
+        h.check();
+    }
+}
 
 #[test]
 fn the_review_window_lists_its_changed_files_in_the_panel() {

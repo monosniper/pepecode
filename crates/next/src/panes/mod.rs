@@ -25,7 +25,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         self, Display, Look,
-        pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
+        pen::{CRUMBS, EmptyPlace, Pen, Tab as Drawn, tab_cross},
     },
     paint::{self, Island, flag_of},
     text::Phrase,
@@ -43,6 +43,7 @@ use crate::{
         work::Slot,
     },
     files::view::flagged,
+    hints::view::Crumbs,
     layout::view::{Favicon, Rooms},
     popup::{
         Popup,
@@ -184,6 +185,16 @@ impl View<Islands> for Sides {
             islands[active] = Some(cut);
             (place, gap)
         });
+        // Полоса крошек показанного - внизу острова под текстом и колонкой авторов.
+        for (side, island) in islands.iter_mut().enumerate() {
+            let crumbs = self.shown[side]
+                .as_ref()
+                .and_then(|it| seen.see::<Crumbs>(it));
+            if let (Some(island), Some(_)) = (island, crumbs) {
+                let height = look.scale.size(CRUMBS).min(island.text.height);
+                island.text.height -= height;
+            }
+        }
 
         IslandsView(islands, place)
     }
@@ -579,11 +590,12 @@ impl Panes {
     }
 }
 
-/// Клавиши - у редактора или у строки ввода, взявшей их у него, а не у панели рядом.
+/// Клавиши - у редактора, у предпросмотра рядом с текстом (у main выделение в нём клавиш у
+/// редактора не отнимает) или у строки ввода, взявшей их у них, а не у панели рядом.
 fn focused(seen: &Seen) -> bool {
     let stack = seen.see::<Stack>(&());
 
-    stack.is_none_or(|stack| *stack.ground() == EDITOR)
+    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
 }
 
 impl Component for Panes {

@@ -30,6 +30,27 @@ pub const fn listing(part: Part) -> AreaRef {
     }
 }
 
+/// Открыта строка со своим списком или полем в строке дерева - файл по имени, окошко веток, имя
+/// в дереве: список в панели, который владелец просит показать, не показывается, как `list` main.
+pub fn covered(seen: &Seen) -> bool {
+    let order = seen
+        .see::<crate::exec::view::Stack>(&())
+        .map(|it| &it.order);
+    let open = |area: &AreaRef| order.is_some_and(|order| order.contains(area));
+    let prompt = seen.see::<crate::search::view::Prompt>(&());
+    let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
+    let branches = AreaRef {
+        part: Part::Vcs,
+        area: AreaId::Prompt,
+    };
+    let name = AreaRef {
+        part: Part::FileOps,
+        area: AreaId::Name,
+    };
+
+    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
+}
+
 /// Список владельца `Part` на месте дерева. Опубликованный занимает место дерева и берёт клавиши,
 /// из нескольких - открытый последним; его область - `listing(part)`. Убирает его владелец, по
 /// `CommonCancel` своей области тоже: так дерево возвращает сегмент шапки.

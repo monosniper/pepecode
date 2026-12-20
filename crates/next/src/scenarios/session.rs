@@ -298,7 +298,8 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         h.settle();
         h.key("F9");
         due(h);
-        assert!(!session(h).unwrap_or_default().contains("place"));
+        let kept = session(h).expect("сеанс нового корня прочитан и записан");
+        assert!(!kept.contains("place"), "{kept}");
     });
 }
 
@@ -389,6 +390,71 @@ place 2.3-2.3;1.0;0;0; <проект>/c.rs
 encoding windows-1251 <проект>/a.rs
 wrap on <проект>/c.rs
 ";
+
+/// Окно просмотра ветки сеанс проекта не читает и не пишет, как main; окно пишет.
+#[test]
+fn review_window_neither_reads_nor_writes_the_session() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(PROJECT, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let text = MAIN.replace("<проект>", root.to_str().unwrap());
+        let file = h.state_file("sessions").join(session_name(&root));
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, &text).unwrap();
+        h.begin_review();
+        h.settle();
+        assert_eq!(h.tabs(), "!|", "сеанс не прочитан");
+        h.open("a.rs", false);
+        h.key("Right");
+        due(&mut h);
+        assert_eq!(fs::read_to_string(&file).unwrap(), text, "сеанс не записан");
+        assert_eq!(state(&h, "window").as_deref(), Some("800 400"));
+        // Другой проект в окне просмотра - и после сброса `Session` его сеанс не читается.
+        h.exec.fell(Part::Session);
+        h.settle();
+        let other = other(&h);
+        fs::write(other.join("x.rs"), "x\n").unwrap();
+        let theirs = format!(
+            "tab {}\nshown {}\n",
+            other.join("x.rs").display(),
+            other.join("x.rs").display()
+        );
+        let file = h.state_file("sessions").join(session_name(&other));
+        fs::write(&file, &theirs).unwrap();
+        h.exec
+            .send(crate::session::msg::SessionMsg::Open(other.clone()));
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&other));
+        assert_eq!(h.tabs(), "!|", "сеанс другого проекта не прочитан");
+        h.check();
+    }
+}
+
+/// Меню проекта без точки нажатия - у левого края окна под заголовком, как main (точка 0).
+#[test]
+fn project_menu_without_a_point_stands_at_the_left_edge() {
+    both(FILES, |h| {
+        let origin = crate::exec::view::Origin {
+            act: crate::exec::input::Act::MainMenu,
+            source: crate::exec::input::Source::Keyboard,
+        };
+        h.exec
+            .send(crate::session::msg::SessionMsg::Menu { origin, at: None });
+        h.settle();
+        let menu = crate::exec::view::AreaRef {
+            part: Part::Popup,
+            area: crate::exec::view::AreaId::Menu,
+        };
+        let menu = crate::exec::place_of(&h.exec, &menu).expect("меню");
+        let head = crate::layout::view::under_project(&h.exec.seen()).unwrap();
+        assert!(head.x > 0.0, "кнопка проекта не у края: {head:?}");
+        assert_eq!(menu.y, head.y, "под заголовком");
+        assert!(
+            menu.x < head.x,
+            "у левого края окна, а не у кнопки: {menu:?} {head:?}"
+        );
+    });
+}
 
 #[test]
 fn session_written_by_main_is_read() {
@@ -763,4 +829,509 @@ fn places_survive_a_panic_of_the_session() {
         let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
         assert_eq!(caret.line, 1);
     });
+}
+
+/// Спасённое при сбое после записи файла: забывание прежнего спасённого, которое эта запись
+/// поставила в полосу записи, не стирает спасённое позже.
+#[test]
+fn rescue_after_a_save_outlives_the_forget_of_that_save() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        // Запись исполнена и доставлена; забывание спасённого ещё в полосе.
+        let works = h.start();
+        h.finish(works);
+        assert!(!h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+        h.key("x");
+        let text = h.text("a.rs");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        assert!(h.exec.crashed());
+        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()), "спасено");
+        h.settle();
+        assert!(h.exec.closed());
+        assert_eq!(
+            h.rescued("a.rs").as_deref(),
+            Some(text.as_str()),
+            "и не забыто"
+        );
+    }
+}
+
+/// Спасённое при сбое после ответа "Отбросить": забывание отброшенного не стирает правки,
+/// спасённые позже.
+#[test]
+fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
+    both(FILES, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.settle();
+        rescue(h, "b.rs", "правка\n");
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let answer = crate::exec::work::Answer::Fresh(rescue_files::read(
+            &h.state_file("recovery").join(session_name(&root)),
+        ));
+        h.exec.send(SessionMsg::Rescued { root, answer });
+        h.settle();
+        h.key("Left");
+        h.key("Enter");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        h.settle();
+        assert_eq!(
+            h.rescued("a.rs").as_deref(),
+            Some("xalpha\n"),
+            "и не забыто"
+        );
+        assert_eq!(h.rescued("b.rs"), None, "отброшенное забыто");
+    });
+}
+
+/// Вопрос о спасённом снят сбросом окошка, файл правлен с диска и записан: спасённое не
+/// восстанавливали, запись его не содержит.
+#[test]
+fn rescue_not_restored_outlives_a_write_of_the_file() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.exec.fell(Part::Popup);
+        h.settle();
+        assert_eq!(h.title(), None);
+        assert_eq!(h.text("a.rs"), "<закрыт>");
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "xalpha\n");
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Под вопросом о смене проекта сочетания не правят текст: правки, о которых не спросили, под
+/// ним не появляются.
+#[test]
+fn shortcuts_under_the_leave_question_do_not_edit() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.key("x");
+        h.open("b.rs", false);
+        h.key("y");
+        h.key("Ctrl+Z");
+        h.settle();
+        assert!(!h.dirty("b.rs"));
+        h.foreign("вставка ");
+        h.exec.send(SessionMsg::Open(other(h)));
+        h.settle();
+        for combo in [
+            "Ctrl+V",
+            "Ctrl+X",
+            "Ctrl+D",
+            "Ctrl+Y",
+            "Alt+Up",
+            "Ctrl+Shift+K",
+        ] {
+            h.key(combo);
+            h.settle();
+            assert!(h.title().is_some(), "{combo}: вопрос о правках стоит");
+            assert_eq!(h.text("b.rs"), "beta\n", "{combo}");
+        }
+        h.key("Esc");
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&root));
+        assert_eq!(h.text("a.rs"), "xalpha\n");
+    });
+}
+
+/// Правки файла, открытого без проекта, спасённые при сбое, предлагаются в окне без проекта.
+#[test]
+fn rescue_without_a_project_is_asked_about_again() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let open = |h: &mut Harness| {
+            h.exec.send(crate::texts::msg::TextsMsg::Open {
+                path: h.path("a.rs"),
+                at: None,
+                how: crate::texts::msg::How {
+                    show: true,
+                    ..Default::default()
+                },
+            });
+            h.settle();
+        };
+        let mut h = Harness::rooted(dir.clone(), std::path::PathBuf::new(), window, reversed);
+        h.begin();
+        open(&mut h);
+        h.key("x");
+        for _ in 0..3 {
+            h.exec.stumbled();
+        }
+        h.settle();
+        assert!(h.exec.closed());
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
+        let mut again = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
+        again.begin();
+        assert!(again.title().is_some(), "вопрос о спасённом");
+    }
+}
+
+/// Спасённое окна без проекта восстанавливается на стартовом экране и забывается записью; в окне
+/// проекта о нём не спрашивают.
+#[test]
+fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let mut project = Harness::of(dir.clone(), window, reversed);
+        let lost = project.path("a.rs");
+        let loose = project.state_file("recovery").join("no-project");
+        rescue_files::write(&loose, &lost, "правка\n").unwrap();
+        project.begin();
+        assert_eq!(project.title(), None, "у проекта - не его спасённое");
+        let mut h = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
+        h.begin();
+        assert!(h.title().is_some(), "вопрос о спасённом");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "правка\n");
+        assert!(h.dirty("a.rs"));
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "правка\n");
+        assert_eq!(h.rescued("a.rs"), None, "записан - забыт");
+    }
+}
+
+/// Паника `Session` в любом месте раздачи прочитанного сеанса: вкладки прошлого сеанса либо
+/// открыты, либо остались в его файле - запись по сроку не затирает их пустым сеансом.
+#[test]
+fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    for reversed in [false, true] {
+        for call in 0..6 {
+            for step in 0..12 {
+                let mut h = Harness::unstarted(PROJECT, reversed);
+                let root = h.see::<Project>(&()).unwrap().clone();
+                let file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                fuse::arm(Some(Bomb {
+                    part: Part::Session,
+                    at: At::Handle,
+                    call,
+                    step,
+                    times: 1,
+                }));
+                h.begin();
+                let blown = fuse::armed().is_none();
+                fuse::arm(None);
+                h.key("F9");
+                due(&mut h);
+                let open = h.tabs().contains("a.rs");
+                let kept = fs::read_to_string(&file).unwrap().contains("tab ");
+                assert!(
+                    open || kept,
+                    "вызов {call}, шаг {step}, паника {blown}: {} / {}",
+                    h.tabs(),
+                    fs::read_to_string(&file).unwrap()
+                );
+            }
+        }
+    }
+}
+
+/// Паника `Session` в любом месте раздачи прочитанного сеанса или до неё: сеанс читается снова,
+/// его вкладки открыты.
+#[test]
+fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
+    for reversed in [false, true] {
+        for call in 0..6 {
+            for step in 0..12 {
+                let mut h = Harness::unstarted(PROJECT, reversed);
+                let root = h.see::<Project>(&()).unwrap().clone();
+                let file = h.state_file("sessions").join(session_name(&root));
+                fs::create_dir_all(file.parent().unwrap()).unwrap();
+                fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
+                fuse::arm(Some(Bomb {
+                    part: Part::Session,
+                    at: At::Handle,
+                    call,
+                    step,
+                    times: 1,
+                }));
+                h.begin();
+                fuse::arm(None);
+                h.settle();
+                assert!(
+                    h.tabs().contains("a.rs"),
+                    "вызов {call}, шаг {step}: {}",
+                    h.tabs()
+                );
+            }
+        }
+    }
+}
+
+/// Второе окно того же проекта записывает файл, о котором первое спасло правки при сбое:
+/// спасённое первым не забыто, пока о нём не спросили.
+#[test]
+fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
+    for reversed in [false, true] {
+        let dir = Harness::folder(FILES);
+        let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
+        let mut second = Harness::of(dir.clone(), window, reversed);
+        second.begin();
+        second.open("a.rs", false);
+        second.settle();
+        let mut first = Harness::of(dir.clone(), window, reversed);
+        first.begin();
+        first.open("a.rs", false);
+        first.key("x");
+        for _ in 0..3 {
+            first.exec.stumbled();
+        }
+        first.settle();
+        assert!(first.exec.closed());
+        assert_eq!(first.rescued("a.rs").as_deref(), Some("xalpha\n"));
+        second.key("y");
+        second.key("Ctrl+S");
+        second.settle();
+        assert_eq!(second.on_disk("a.rs"), "yalpha\n");
+        assert_eq!(second.rescued("a.rs").as_deref(), Some("xalpha\n"));
+    }
+}
+
+/// Туда и сразу обратно: сеанс проекта читается после того, как записан при уходе из него.
+#[test]
+fn project_left_and_reopened_at_once_reads_its_kept_session() {
+    for reversed in [false, true] {
+        let mut h = Harness::new(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.settle();
+        h.exec.send(SessionMsg::Open(other(&h)));
+        h.exec.send(SessionMsg::Open(root.clone()));
+        h.settle();
+        assert_eq!(h.see::<Project>(&()), Some(&root));
+        assert!(h.tabs().contains("a.rs"), "{}", h.tabs());
+    }
+}
+
+/// Паника `Session` в любом месте записи по сроку: записанным не считается то, что не ушло в
+/// полосу записи, - сеанс с открытой вкладкой записан на выходе.
+#[test]
+fn panic_while_the_session_is_kept_does_not_count_it_written() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    for reversed in [false, true] {
+        for step in 0..12 {
+            let mut h = Harness::new(FILES, reversed);
+            let root = h.see::<Project>(&()).unwrap().clone();
+            h.open("a.rs", false);
+            h.settle();
+            h.key("F9");
+            fuse::arm(Some(Bomb {
+                part: Part::Session,
+                at: At::Deadline,
+                call: 0,
+                step,
+                times: 1,
+            }));
+            due(&mut h);
+            let blown = fuse::armed().is_none();
+            fuse::arm(None);
+            h.close_button();
+            h.settle();
+            assert!(h.exec.closed());
+            let a = h.path("a.rs").display().to_string();
+            let kept = session_of(&h, &root).unwrap_or_default();
+            assert!(
+                kept.contains(&format!("tab {a}\n")),
+                "шаг {step}, паника {blown}: {kept:?}"
+            );
+        }
+    }
+}
+
+/// Паника `Session` в любом месте записи по сроку: не ушедшая запись повторяется по следующему
+/// сроку, без выхода и новых действий.
+#[test]
+fn panic_while_the_session_is_kept_writes_it_on_the_next_deadline() {
+    use crate::exec::{
+        At,
+        fuse::{self, Bomb},
+    };
+    for reversed in [false, true] {
+        for step in 0..12 {
+            let mut h = Harness::new(FILES, reversed);
+            h.open("a.rs", false);
+            h.settle();
+            h.key("F9");
+            fuse::arm(Some(Bomb {
+                part: Part::Session,
+                at: At::Deadline,
+                call: 0,
+                step,
+                times: 1,
+            }));
+            due(&mut h);
+            fuse::arm(None);
+            due(&mut h);
+            let a = h.path("a.rs").display().to_string();
+            let kept = session(&h).unwrap_or_default();
+            assert!(kept.contains(&format!("tab {a}\n")), "шаг {step}: {kept:?}");
+        }
+    }
+}
+
+/// Поиск спасённого прежнего проекта кончился после смены: в новом о нём не спрашивают.
+#[test]
+fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        rescue(h, "a.rs", "правка\n");
+        let found = rescue_files::read(&h.state_file("recovery").join(session_name(&root)));
+        h.exec.send(SessionMsg::Open(other(h)));
+        h.settle();
+        let answer = crate::exec::work::Answer::Fresh(found);
+        h.exec.send(SessionMsg::Rescued { root, answer });
+        h.settle();
+        assert_eq!(h.title(), None);
+    });
+}
+
+/// Записан один восстановленный файл: забыто спасённое только его.
+#[test]
+fn write_of_one_restored_file_keeps_the_rescue_of_another() {
+    for reversed in [false, true] {
+        let mut h = Harness::unstarted(FILES, reversed);
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let dir = h.state_file("recovery").join(session_name(&root));
+        rescue_files::write(&dir, &h.path("a.rs"), "правка а\n").unwrap();
+        rescue_files::write(&dir, &h.path("b.rs"), "правка б\n").unwrap();
+        h.begin();
+        h.key("Enter");
+        h.settle();
+        h.open("a.rs", false);
+        h.key("Ctrl+S");
+        h.settle();
+        assert_eq!(h.on_disk("a.rs"), "правка а\n");
+        assert_eq!(h.rescued("a.rs"), None);
+        assert_eq!(h.rescued("b.rs").as_deref(), Some("правка б\n"));
+    }
+}
+
+/// Текст правлен, пока шла запись: записанное его не содержит, спасённое остаётся.
+#[test]
+fn rescue_stays_when_the_text_is_edited_during_its_write() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        let works = h.start();
+        h.key("x");
+        h.finish(works);
+        h.settle();
+        assert!(h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
+    }
+}
+
+/// Восстановленный текст правлен и записан, в том числе после паники `Session`: спасённое
+/// забыто, хоть записанное с ним и не совпадает.
+#[test]
+fn restored_rescue_edited_before_its_write_is_forgotten() {
+    for reversed in [false, true] {
+        for fall in [false, true] {
+            let mut h = rescued(reversed);
+            h.key("Enter");
+            h.settle();
+            // Паника переписывает спасённое нынешним текстом: правка - после неё.
+            if fall {
+                h.exec.fell(Part::Session);
+                h.settle();
+            }
+            h.key("x");
+            h.key("Ctrl+S");
+            h.settle();
+            assert_eq!(h.on_disk("a.rs"), "xправка\n");
+            assert_eq!(h.rescued("a.rs"), None, "паника {fall}");
+        }
+    }
+}
+
+/// Текст правлен, пока шла запись, и спасён паникой до её итога: спасённое с правкой остаётся.
+#[test]
+fn rescue_of_the_edit_made_during_the_write_stays() {
+    for reversed in [false, true] {
+        let mut h = rescued(reversed);
+        h.key("Enter");
+        h.settle();
+        h.key("Ctrl+S");
+        let works = h.start();
+        h.key("x");
+        let text = h.text("a.rs");
+        h.exec.stumbled();
+        h.finish(works);
+        h.settle();
+        assert!(h.dirty("a.rs"));
+        assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()));
+    }
+}
+
+/// Сеанс раздаётся один раз: повторный ответ чтения его вкладок не открывает.
+#[test]
+fn second_answer_of_the_session_read_is_dropped() {
+    both(FILES, |h| {
+        let root = h.see::<Project>(&()).unwrap().clone();
+        let answer = crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::Resume {
+            tabs: vec![h.path("b.rs")],
+            ..Default::default()
+        }));
+        h.exec.send(SessionMsg::Read { root, answer });
+        h.settle();
+        assert_eq!(h.tabs(), "!|");
+    });
+}
+
+/// Спрятанная панель файлов, доля двух панелей и кодировка текста - в записанном сеансе.
+#[test]
+fn hidden_panel_share_and_encoding_are_written() {
+    for reversed in [false, true] {
+        let text = "tab <проект>/a.rs\nside <проект>/b.rs\nshown <проект>/a.rs\n\
+                    other <проект>/b.rs\nshare 0.3\nencoding windows-1251 <проект>/a.rs\n";
+        let mut h = resumed(PROJECT, text, reversed);
+        h.settle();
+        h.key("Alt+1");
+        h.key("Alt+1");
+        h.settle();
+        assert_eq!(h.see::<crate::layout::view::Split>(&()).unwrap().panel, 0.0);
+        due(&mut h);
+        let kept = session(&h).unwrap();
+        let a = h.path("a.rs").display().to_string();
+        assert!(kept.contains("\nhidden\n"), "{kept}");
+        assert!(kept.contains("\nshare 0.3\n"), "{kept}");
+        assert!(
+            kept.contains(&format!("\nencoding windows-1251 {a}\n")),
+            "{kept}"
+        );
+    }
 }

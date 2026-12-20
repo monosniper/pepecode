@@ -3,6 +3,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 use pepe_core::{Buffer, Command, Cursor, Encoding};
 use pepe_lib::session::places::Placement;
 use pepe_ui::draw::DocBlock;
+use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     exec::{view::Point, work::Answer},
@@ -136,6 +137,13 @@ pub enum TextsMsg {
     Resume(Resume),
     /// Дописать в конец: так пишет чат. Курсор, выделение и история правок - на местах.
     Append { path: PathBuf, text: String },
+    /// Колесо над предпросмотром справа от текста: листает текст, как колесо над ним.
+    Scroll {
+        path: PathBuf,
+        wheel: (MouseScrollDelta, TouchPhase),
+    },
+    /// Клавиши - тексту, а не его предпросмотру.
+    Keys(PathBuf),
 }
 
 /// Что сделать с докблоками.

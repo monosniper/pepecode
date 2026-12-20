@@ -140,8 +140,9 @@ pub trait World: Bin + Send + Sync {
     fn rescue(&self, root: &Path, text: &Snapshot);
     /// Спасённое проекта `root`.
     fn rescued(&self, root: &Path) -> Vec<RescuedFile>;
-    /// Спасённое проекта `root` о файлах `paths` больше не нужно; `None` - всё спасённое проекта.
-    fn forget_rescued(&self, root: &Path, paths: Option<&[PathBuf]>);
+    /// Спасённое проекта `root` о файлах `files` больше не нужно - если оно то же: спасённое
+    /// позже остаётся.
+    fn forget_rescued(&self, root: &Path, files: &[RescuedFile]);
     /// Файл каталога состояния, путь от него; нет каталога или файла - `None`.
     fn recall(&self, name: &Path) -> Option<Vec<u8>>;
     /// Файлы каталога состояния, пути от него, - заменой; отказ - в журнал.

@@ -379,6 +379,85 @@ fn saved_chats_are_listed_and_opened() {
     });
 }
 
+/// Колесо над шапкой панели листает список чатов, как над ним самим.
+#[test]
+fn the_wheel_over_the_panel_head_scrolls_the_chats() {
+    both(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        for number in 0..40 {
+            let text = format!("# Claude: /p\n\n> реплика {number}\n");
+            std::fs::write(home.join(format!("{number}.md")), text).unwrap();
+        }
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        let area = crate::files::view::listing(Part::Talk);
+        let first = |h: &Harness| h.rows(&area).first().map(|(_, it)| it.clone());
+        let top = first(h);
+        assert!(top.is_some());
+        let panel = h
+            .exec
+            .seen()
+            .place(&crate::files::view::PANEL)
+            .unwrap()
+            .1
+            .rect;
+        let head = crate::exec::view::Point {
+            x: panel.x + 100.0,
+            y: panel.y + 5.0,
+        };
+        h.wheel(head, 3.0);
+        h.wait(1000);
+        assert_ne!(first(h), top);
+    });
+}
+
+/// Открыта строка со своим списком (файл по имени) - список чатов сразу отклонён, как main;
+/// строка поиска по проекту его не держит.
+#[test]
+fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
+    both(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        let area = crate::files::view::listing(Part::Talk);
+        h.key("Ctrl+Shift+N");
+        h.settle();
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        assert!(!h.visible(&area), "под строкой файла");
+        assert!(h.prompt().is_some(), "строка стоит");
+        h.key("Esc");
+        h.key("Alt+1");
+        h.key("Insert");
+        h.settle();
+        assert_eq!(h.focus(), crate::file_ops::view::NAME);
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        assert!(!h.visible(&area), "под полем имени в дереве");
+        h.key("Esc");
+        h.grep("а");
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        assert!(h.visible(&area), "у поиска по проекту списка в панели нет");
+    });
+}
+
+/// Под окошком веток список чатов тоже отклонён.
+#[test]
+fn saved_chats_are_not_listed_under_the_branches() {
+    super::vcs::both_repo(FILES, |h| {
+        let home = chat::home().unwrap();
+        std::fs::create_dir_all(&home).unwrap();
+        std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
+        h.key("Ctrl+Shift+G");
+        h.work();
+        h.exec.send(TalkMsg::List);
+        h.settle();
+        assert!(!h.visible(&crate::files::view::listing(Part::Talk)));
+    });
+}
+
 /// Сохранённых чатов нет: так и сказано; без проекта списка нет.
 #[test]
 fn no_saved_chats_are_told() {

@@ -14,7 +14,9 @@
 -            RESTORE => {
 -                for RescuedFile { path, text } in found {
 +            RESTORE => {
-+                self.forget_rescued(None, cx);
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
 +                for RescuedFile { path, text } in found {
 
 # 23.04 спасённое забыто и при отказе записи
@@ -30,8 +32,8 @@
 
 # 23.06 спасённое не забывается после записи (П2, В23)
 @ session/mod.rs
--                if clean {
-+                if clean && false {
+-                if let Some(text) = clean {
++                if let Some(text) = clean.filter(|_| false) {
 
 # 23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/mod.rs
@@ -51,8 +53,8 @@
 
 # 23.10 сеанс прежнего корня, дочитанный после смены, раздаётся
 @ session/mod.rs
--        if self.project() != Some(&root) || self.read {
-+        if self.read {
+-        if self.project() != Some(&root) || self.read || self.handing {
++        if self.read || self.handing {
 
 # 23.11 сеанс пишется до прочтения прежнего
 @ session/mod.rs
@@ -133,7 +135,7 @@
 -            return;
 -        };
 +        let Reply::Answered(Picked::Option { option, .. }) = reply else {
-+            return self.forget_rescued(None, cx);
++            return self.forget_rescued(found, cx);
 +        };
 
 # 23.26 чтения каталога состояния - в пуле чтения файлов
@@ -146,3 +148,106 @@
 @ session/mod.rs
 -        if self.project().is_some_and(|open| open == root) {
 +        if false {
+
+# 23.30 спасённое другого проекта спрашивается в этом (проверяющий)
+@ session/mod.rs
+-        if self.root.as_ref() != Some(&root) || found.is_empty() {
++        if found.is_empty() {
+
+# 23.31 записанный файл забывает спасённое всех файлов проекта (проверяющий)
+@ session/mod.rs
+-                    self.forget_rescued(files.collect(), cx);
++                    let _ = files;
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
+
+# 23.32 спасённое забывается записью, после которой текст снова правлен (проверяющий)
+@ session/mod.rs
+-                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
++                let clean = cx.see::<Text>(path);
+
+# 23.33 второй ответ чтения сеанса раздаётся снова (проверяющий)
+@ session/mod.rs
+-        if self.project() != Some(&root) || self.read || self.handing {
++        if self.project() != Some(&root) {
+
+# 23.34 спрятанная панель файлов не пишется в сеанс (проверяющий)
+@ session/mod.rs
+-        text.extend(b"hidden\n");
++        text.extend(b"");
+
+# 23.35 доля двух панелей не пишется в сеанс (проверяющий)
+@ session/mod.rs
+-        text.extend(format!("share {}\n", split.share).into_bytes());
++        let _ = split;
+
+# 23.36 кодировка текста не пишется в сеанс (проверяющий)
+@ session/mod.rs
+-            text.extend(entry(&kind, path));
++            let _ = (kind, path);
+
+# 23.40 сеанс прочитан до подтверждения раздачи: паника при возврате отбросила вкладки (fixc)
+@ session/mod.rs
+-        self.handing = true;
++        (self.read, self.handing) = (true, true);
+
+# 23.41 сброс Session не читает снова не розданный сеанс (fixc)
+@ session/mod.rs
+-        if let Some(root) = self.project().filter(|_| !self.read).cloned() {
++        if let Some(root) = self.project().filter(|_| false).cloned() {
+
+# 23.42 сброс Session считает записанной запись, заказ которой отброшен паникой (fixc)
+@ session/mod.rs
+-            written: match self.ordering {
++            written: match false {
+
+# 23.43 запись, отброшенная паникой, ждёт выхода или нового действия (fixc)
+@ session/mod.rs
+-            touched: self.touched || self.ordering,
++            touched: self.touched,
+
+# 23.44 забывание после записи стирает и спасённое при сбое позже (fixc)
+@ world/store.rs
+-        rescue_files::forget_same(&recovery(state, root), files);
++        let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
++        rescue_files::forget(&recovery(state, root), &paths);
+
+# 23.45 Отбросить забывает и спасённое, о котором не спрашивали (fixc)
+@ session/mod.rs
+-            DISCARD => self.forget_rescued(found, cx),
++            DISCARD => {
++                let _ = found;
++                let root = self.project().cloned().unwrap_or_default();
++                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
++                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
++            }
+
+# 23.46 восстановленное, правленное до записи, не забывается записью (fixc)
+@ session/mod.rs
+-                    let restored = self.restored.remove(path);
++                    let restored = None::<String>;
+
+# 23.47 сброс Session забывает, что восстановлено (fixc)
+@ session/mod.rs
+-            restored: std::mem::take(&mut self.restored),
+
+# 23.48 спасённое окна без проекта ложится в сам каталог восстановления (fixc)
+@ world/store.rs
+-        true => LOOSE.into(),
++        true => session_name(root),
+
+# 23.49 без проекта спасённое не ищется (fixc)
+@ session/mod.rs
+ let (lost, file) = (root.clone(), root.clone());
++        if root.as_os_str().is_empty() { return; }
+
+# 23.50 о спасённом спрашивает только окно проекта (fixc)
+@ session/mod.rs
+-        if self.root.as_ref() != Some(&root) || found.is_empty() {
++        if self.project() != Some(&root) || found.is_empty() {
+
+# 23.51 без проекта записанное не забывает спасённого (fixc)
+@ session/mod.rs
+-        let Some(root) = self.root.clone() else {
++        let Some(root) = self.project().cloned() else {
