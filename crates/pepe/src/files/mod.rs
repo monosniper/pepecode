@@ -304,7 +304,10 @@ impl Component for Files {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Project(()) => self.reopen(cx),
-            KeyRef::Stack(()) => self.follow_keys(cx),
+            KeyRef::Stack(()) => {
+                self.follow_keys(cx);
+                self.close_covered(cx);
+            }
             KeyRef::Listing(part) => self.offered(*part, cx),
             KeyRef::Window(()) => {
                 let focused = cx.see::<Window>(&()).is_some_and(|window| window.focused);
