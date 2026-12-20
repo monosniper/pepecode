@@ -1,0 +1,162 @@
+Ctrl+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Super+A | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Alt+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Super+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Alt+Super+B | статус: языковой сервер не спрошен: нет включённого модуля языка, файл не текст или больше 1 МБ
+Ctrl+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+C | курсоры: 1:11-1:0
+Ctrl+Alt+C | курсоры: 1:11-1:0
+Ctrl+Shift+C | курсоры: 1:11-1:0
+Ctrl+Alt+Shift+C | курсоры: 1:11-1:0
+Ctrl+Super+C | курсоры: 1:11-1:0
+Ctrl+Alt+Super+C | курсоры: 1:11-1:0
+Ctrl+Shift+Super+C | курсоры: 1:11-1:0
+Ctrl+Alt+Shift+Super+C | курсоры: 1:11-1:0
+Ctrl+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Super+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Super+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Super+D | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
+Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+V | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+V | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+V | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Super+V | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Ctrl+Shift+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
+Ctrl+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
+Ctrl+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Super+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Super+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Super+X | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Super+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Super+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Super+Y | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Alt+Z | перенос: true
+Ctrl+Alt+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Super+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Alt+Super+Z | перенос: true
+Ctrl+Alt+Super+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Shift+Super+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+Alt+Shift+Super+Z | статус: правка не сделана: клавиши у панели файлов, Esc - вернуться к тексту
+Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Alt+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Ctrl+Alt+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Alt+Shift+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Ctrl+Alt+Shift+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Alt+Super+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Ctrl+Alt+Super+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Alt+Shift+Super+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Ctrl+Alt+Shift+Super+1 | дерево: клавиши false, строк 3, выбрана None, отмечено 0; панель: 0 false
+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Shift+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Shift+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Shift+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Shift+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Super+Enter | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Super+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Super+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Super+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Super+Tab | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Shift+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Shift+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Alt+Shift+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Super+Esc | дерево: клавиши false, строк 3, выбрана None, отмечено 0
+Ctrl+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((0, 1))
+Ctrl+Alt+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((0, 1))
+Ctrl+Shift+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Super+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((0, 1))
+Ctrl+Alt+Super+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((0, 1))
+Ctrl+Shift+Super+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Super+Comma | дерево: клавиши false, строк 3, выбрана None, отмечено 0; настройки: Some((3, 1)); подключения:; работа: Connecting

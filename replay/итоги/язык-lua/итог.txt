@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.lua*
+  текст a.lua: "-- сумма\nlocal M = { name = 'раз', many = 2.5 }\n\nfunction M.sum(list, start)\n  start = start or 0\n  for i, one in ipairs(list) do\n    if one ~= nil and not (one == false) then\n      start = start + one * i\n    end\n  end\n  return string.format(\"%d\", start), #list\nend\n\nreturn M\n"
+  курсоры a.lua: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.lua: "-- сумма\nlocal M = { name = 'раз', many = 2.5 }\n\nfunction M.sum(list, start)\n  start = start or 0\n  for i, one in ipairs(list) do\n    if one ~= nil and not (one == false) then\n      start = start + one * i\n    end\n  end\n  return string.format(\"%d\", start), #list\nend\n\nreturn M\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.lua: 1:0
+== клавиша Enter
+  вкладки: a.lua+*
+  текст a.lua: "-- сумма\n\nlocal M = { name = 'раз', many = 2.5 }\n\nfunction M.sum(list, start)\n  start = start or 0\n  for i, one in ipairs(list) do\n    if one ~= nil and not (one == false) then\n      start = start + one * i\n    end\n  end\n  return string.format(\"%d\", start), #list\nend\n\nreturn M\n"
+  курсоры a.lua: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.lua: "-- сумма\n\nxlocal M = { name = 'раз', many = 2.5 }\n\nfunction M.sum(list, start)\n  start = start or 0\n  for i, one in ipairs(list) do\n    if one ~= nil and not (one == false) then\n      start = start + one * i\n    end\n  end\n  return string.format(\"%d\", start), #list\nend\n\nreturn M\n"
+  курсоры a.lua: 2:1
+== работа
+  работы: 

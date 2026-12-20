@@ -1,0 +1,42 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "class A extends B {\n    run() {}\n}\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "class A extends B {\n    run() {}\n}\n"
+  файл b.ts: "class B {\n    run() {}\n}\n"
+== работа
+  окно: 
+  шрифты - нет
+== сервер
+== работа
+== сервер
+== работа
+== сервер
+== работа
+== сервер
+== работа
+== клавиша Enter
+  вкладки: a.ts+*
+  текст a.ts: "\nclass A extends B {\n    run() {}\n}\n"
+  курсоры a.ts: 1:0
+  работы: подсветка

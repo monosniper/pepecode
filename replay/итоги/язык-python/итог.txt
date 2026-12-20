@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.py*
+  текст a.py: "import os\nfrom typing import List\n\n# сумма\n@cached\ndef total(items: List[int], *, start: float = 0.5) -> float:\n    \"\"\"Считает.\"\"\"\n    for one in items:\n        if one is None or not one:\n            continue\n        start += one ** 2\n    return f\"{start:.2f} {os.sep}\"\n\nclass Cart(dict):\n    SIZE = 10\n\n    def __init__(self):\n        self.all = [x for x in range(3)]\n"
+  курсоры a.py: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.py: "import os\nfrom typing import List\n\n# сумма\n@cached\ndef total(items: List[int], *, start: float = 0.5) -> float:\n    \"\"\"Считает.\"\"\"\n    for one in items:\n        if one is None or not one:\n            continue\n        start += one ** 2\n    return f\"{start:.2f} {os.sep}\"\n\nclass Cart(dict):\n    SIZE = 10\n\n    def __init__(self):\n        self.all = [x for x in range(3)]\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.py: 1:0
+== клавиша Enter
+  вкладки: a.py+*
+  текст a.py: "import os\n\nfrom typing import List\n\n# сумма\n@cached\ndef total(items: List[int], *, start: float = 0.5) -> float:\n    \"\"\"Считает.\"\"\"\n    for one in items:\n        if one is None or not one:\n            continue\n        start += one ** 2\n    return f\"{start:.2f} {os.sep}\"\n\nclass Cart(dict):\n    SIZE = 10\n\n    def __init__(self):\n        self.all = [x for x in range(3)]\n"
+  курсоры a.py: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.py: "import os\n\nxfrom typing import List\n\n# сумма\n@cached\ndef total(items: List[int], *, start: float = 0.5) -> float:\n    \"\"\"Считает.\"\"\"\n    for one in items:\n        if one is None or not one:\n            continue\n        start += one ** 2\n    return f\"{start:.2f} {os.sep}\"\n\nclass Cart(dict):\n    SIZE = 10\n\n    def __init__(self):\n        self.all = [x for x in range(3)]\n"
+  курсоры a.py: 2:1
+== работа
+  работы: 

@@ -13,7 +13,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use compare::{Rect, Verdict, compare};
+pub use compare::{Verdict, compare};
 pub use outcome::{Entry, Frame, Outcome};
 pub use record::{Button, FONTS, Point, Record, Server, Step, parse};
 

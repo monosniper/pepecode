@@ -1,0 +1,68 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.rs* хвост.rs
+  текст a.rs: "/// Первая 🙂\nfn first(value: u32) -> u32 {\n    if value > 1 {\n        return value * 2;\n    }\n    value\n}\n\nfn second() {\n    let text = \"漢字 alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron\";\n    println!(\"{text}\");\n}\n"
+  курсоры a.rs: 0:0
+  текст хвост.rs: "fn f1() {\n    println!(\"1\");\n}\nfn f2() {\n    println!(\"2\");\n}\nfn f3() {\n    println!(\"3\");\n}\nfn f4() {\n    println!(\"4\");\n}\nfn f5() {\n    println!(\"5\");\n}\nfn f6() {\n    println!(\"6\");\n}\nfn f7() {\n    println!(\"7\");\n}\nfn f8() {\n    println!(\"8\");\n}\nfn f9() {\n    println!(\"9\");\n}\nfn f10() {\n    println!(\"10\");\n}\nfn f11() {\n    println!(\"11\");\n}\nfn f12() {\n    println!(\"12\");\n}\nfn f13() {\n    println!(\"13\");\n}\nfn f14() {\n    println!(\"14\");\n}\nfn f15() {\n    println!(\"15\");\n}\nfn f16() {\n    println!(\"16\");\n}\nfn f17() {\n    println!(\"17\");\n}\nfn f18() {\n    println!(\"18\");\n}\nfn f19() {\n    println!(\"19\");\n}\nfn f20() {\n    println!(\"20\");\n}\nfn f21() {\n    println!(\"21\");\n}\nfn f22() {\n    println!(\"22\");\n}\nfn f23() {\n    println!(\"23\");\n}\nfn f24() {\n    println!(\"24\");\n}\nfn f25() {\n    println!(\"25\");\n}\nfn f26() {\n    println!(\"26\");\n}\nfn f27() {\n    println!(\"27\");\n}\nfn f28() {\n    println!(\"28\");\n}\nfn f29() {\n    println!(\"29\");\n}\nfn f30() {\n    println!(\"30\");\n}\nfn f31() {\n    println!(\"31\");\n}\nfn f32() {\n    println!(\"32\");\n}\nfn f33() {\n    println!(\"33\");\n}\nfn f34() {\n    println!(\"34\");\n}\nfn f35() {\n    println!(\"35\");\n}\nfn f36() {\n    println!(\"36\");\n}\nfn f37() {\n    println!(\"37\");\n}\nfn f38() {\n    println!(\"38\");\n}\nfn f39() {\n    println!(\"39\");\n}\nfn f40() {\n    println!(\"40\");\n}\n"
+  курсоры хвост.rs: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: true
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.rs: "/// Первая 🙂\nfn first(value: u32) -> u32 {\n    if value > 1 {\n        return value * 2;\n    }\n    value\n}\n\nfn second() {\n    let text = \"漢字 alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron\";\n    println!(\"{text}\");\n}\n"
+  файл хвост.rs: "fn f1() {\n    println!(\"1\");\n}\nfn f2() {\n    println!(\"2\");\n}\nfn f3() {\n    println!(\"3\");\n}\nfn f4() {\n    println!(\"4\");\n}\nfn f5() {\n    println!(\"5\");\n}\nfn f6() {\n    println!(\"6\");\n}\nfn f7() {\n    println!(\"7\");\n}\nfn f8() {\n    println!(\"8\");\n}\nfn f9() {\n    println!(\"9\");\n}\nfn f10() {\n    println!(\"10\");\n}\nfn f11() {\n    println!(\"11\");\n}\nfn f12() {\n    println!(\"12\");\n}\nfn f13() {\n    println!(\"13\");\n}\nfn f14() {\n    println!(\"14\");\n}\nfn f15() {\n    println!(\"15\");\n}\nfn f16() {\n    println!(\"16\");\n}\nfn f17() {\n    println!(\"17\");\n}\nfn f18() {\n    println!(\"18\");\n}\nfn f19() {\n    println!(\"19\");\n}\nfn f20() {\n    println!(\"20\");\n}\nfn f21() {\n    println!(\"21\");\n}\nfn f22() {\n    println!(\"22\");\n}\nfn f23() {\n    println!(\"23\");\n}\nfn f24() {\n    println!(\"24\");\n}\nfn f25() {\n    println!(\"25\");\n}\nfn f26() {\n    println!(\"26\");\n}\nfn f27() {\n    println!(\"27\");\n}\nfn f28() {\n    println!(\"28\");\n}\nfn f29() {\n    println!(\"29\");\n}\nfn f30() {\n    println!(\"30\");\n}\nfn f31() {\n    println!(\"31\");\n}\nfn f32() {\n    println!(\"32\");\n}\nfn f33() {\n    println!(\"33\");\n}\nfn f34() {\n    println!(\"34\");\n}\nfn f35() {\n    println!(\"35\");\n}\nfn f36() {\n    println!(\"36\");\n}\nfn f37() {\n    println!(\"37\");\n}\nfn f38() {\n    println!(\"38\");\n}\nfn f39() {\n    println!(\"39\");\n}\nfn f40() {\n    println!(\"40\");\n}\n"
+== указатель 722 220
+  указатель: pointer
+  окно: 
+  шрифты - нет
+== щелчок 722 260
+== щелчок 722 220
+== клавиша Ctrl+Home
+== клавиша End
+  курсоры a.rs: 0:12
+== набрать "\n// 漢字 ещё строка"
+  вкладки: a.rs+* хвост.rs
+  текст a.rs: "/// Первая 🙂\n// 漢字 ещё строка\nfn first(value: u32) -> u32 {\n    if value > 1 {\n        return value * 2;\n    }\n    value\n}\n\nfn second() {\n    let text = \"漢字 alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron\";\n    println!(\"{text}\");\n}\n"
+  курсоры a.rs: 1:16
+  указатель: text
+  работы: подсветка
+== работа
+  работы: 
+== клавиша Down
+  курсоры a.rs: 2:18
+== клавиша Down
+  курсоры a.rs: 7:1
+== щелчок 722 260
+  указатель: pointer
+== щелчок 722 300
+== клавиша Ctrl+A
+  курсоры a.rs: 13:0-0:0
+== клавиша Esc
+== щелчок 860 118
+  вкладки: a.rs+ хвост.rs*
+== работа
+== щелчок 722 180
+== щелчок 722 220
+  курсоры хвост.rs: 2:0
+  указатель: text
+== щелчок 722 260
+  указатель: pointer
+== колесо 1100 500 вниз 3
+  указатель: text
+== время 16
+== время 1000

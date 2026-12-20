@@ -1,0 +1,46 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "import { Shape } from \"./shape\";\nconst many = Shape.count(1);\nmany.toFixed();\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: 
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "import { Shape } from \"./shape\";\nconst many = Shape.count(1);\nmany.toFixed();\n"
+== клавиша Down
+  курсоры a.ts: 1:0
+  окно: 
+  шрифты - нет
+== набрать "a"
+  вкладки: a.ts+*
+  текст a.ts: "import { Shape } from \"./shape\";\naconst many = Shape.count(1);\nmany.toFixed();\n"
+  курсоры a.ts: 1:1
+  работы: подсветка
+== время 300
+== работа
+  работы: 
+== сервер
+== сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 1, "value": {"kind": "begin", "title": "чтение", "percentage": 42}}}
+  работа: Indexing
+== сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 1, "value": {"kind": "end"}}}
+  работа: 
+== сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 2, "value": {"kind": "begin", "title": "индекс", "percentage": 7}}}
+  работа: Referencing
+== сервер сказал {"jsonrpc": "2.0", "method": "$/progress", "params": {"token": 2, "value": {"kind": "end"}}}
+  работа: 

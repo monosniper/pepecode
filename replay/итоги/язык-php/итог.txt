@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.php*
+  текст a.php: "<?php\nnamespace App;\n\ninterface Shape\n{\n    public function area(int $side): float;\n}\n\n// площадь\nfinal class Square implements Shape\n{\n    private const NAME = 'квадрат';\n\n    public function area(int $side): float\n    {\n        return $side * 2.5 + strlen(self::NAME) . \"{$side} шт\";\n    }\n}\n?>\n<p class=\"a\">да</p>\n<script>let x = 1;</script>\n"
+  курсоры a.php: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.php: "<?php\nnamespace App;\n\ninterface Shape\n{\n    public function area(int $side): float;\n}\n\n// площадь\nfinal class Square implements Shape\n{\n    private const NAME = 'квадрат';\n\n    public function area(int $side): float\n    {\n        return $side * 2.5 + strlen(self::NAME) . \"{$side} шт\";\n    }\n}\n?>\n<p class=\"a\">да</p>\n<script>let x = 1;</script>\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.php: 1:0
+== клавиша Enter
+  вкладки: a.php+*
+  текст a.php: "<?php\n\nnamespace App;\n\ninterface Shape\n{\n    public function area(int $side): float;\n}\n\n// площадь\nfinal class Square implements Shape\n{\n    private const NAME = 'квадрат';\n\n    public function area(int $side): float\n    {\n        return $side * 2.5 + strlen(self::NAME) . \"{$side} шт\";\n    }\n}\n?>\n<p class=\"a\">да</p>\n<script>let x = 1;</script>\n"
+  курсоры a.php: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.php: "<?php\n\nxnamespace App;\n\ninterface Shape\n{\n    public function area(int $side): float;\n}\n\n// площадь\nfinal class Square implements Shape\n{\n    private const NAME = 'квадрат';\n\n    public function area(int $side): float\n    {\n        return $side * 2.5 + strlen(self::NAME) . \"{$side} шт\";\n    }\n}\n?>\n<p class=\"a\">да</p>\n<script>let x = 1;</script>\n"
+  курсоры a.php: 2:1
+== работа
+  работы: 

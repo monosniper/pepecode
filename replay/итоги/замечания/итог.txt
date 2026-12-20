@@ -1,0 +1,56 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "const a = 1;\nb();\n// конец\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: 
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "const a = 1;\nb();\n// конец\n"
+== сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 1, "character": 0}, "end": {"line": 1, "character": 1}}, "severity": 1, "message": "Нет b"}, {"range": {"start": {"line": 2, "character": 3}, "end": {"line": 2, "character": 8}}, "severity": 2, "message": "Слово"}]}}
+  окно: 
+  шрифты - нет
+== указатель 893 115
+  указатель: pointer
+== щелчок 893 115
+  курсоры a.ts: 2:3
+== указатель 377 110
+  указатель: text
+== щелчок 377 110
+  курсоры a.ts: 1:0
+== клавиша Alt+Enter
+== работа
+== сервер
+  меню: "Объявить b" из 1 строк, выбрана 0, фильтр ""
+== клавиша Enter
+  вкладки: a.ts+*
+  текст a.ts: "function b() {}\nconst a = 1;\nb();\n// конец\n"
+  курсоры a.ts: 2:0
+  меню: 
+  работы: подсветка
+== сервер
+== клавиша Ctrl+End
+  курсоры a.ts: 4:0
+== набрать "// TODO"
+  текст a.ts: "function b() {}\nconst a = 1;\nb();\n// конец\n// TODO"
+  курсоры a.ts: 4:7
+== время 1000
+  работы: подсветка, проверки
+== работа
+  работы: 

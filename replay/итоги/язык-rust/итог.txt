@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.rs*
+  текст a.rs: "use std::fmt;\n\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
+  курсоры a.rs: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.rs: "use std::fmt;\n\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.rs: 1:0
+== клавиша Enter
+  вкладки: a.rs+*
+  текст a.rs: "use std::fmt;\n\n\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
+  курсоры a.rs: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.rs: "use std::fmt;\n\nx\n/// Фигура.\npub trait Shape {\n    fn area(&self, side: u32) -> f64;\n}\n\n#[derive(Debug)]\nstruct Square<'a> {\n    name: &'a str,\n}\n\nimpl Shape for Square<'_> {\n    fn area(&self, side: u32) -> f64 {\n        let many = side as f64 * 2.5; // много\n        println!(\"{many} {}\", self.name);\n        match side {\n            0 => 0.0,\n            _ => many,\n        }\n    }\n}\n"
+  курсоры a.rs: 2:1
+== работа
+  работы: 

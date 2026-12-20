@@ -1,0 +1,36 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.php*
+  текст a.php: "<?php\n$a = 1;\n"
+  курсоры a.php: 0:0
+  меню: 
+  окошко: "Для подсказок PHP нужен PHPantom" Button(1) []
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: 
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.php: "<?php\n$a = 1;\n"
+== клавиша Esc
+  окошко: 
+  окно: 
+  шрифты - нет
+== набрать "x"
+  вкладки: a.php+*
+  текст a.php: "x<?php\n$a = 1;\n"
+  курсоры a.php: 0:1
+  работы: подсветка
+== работа
+  работы: 

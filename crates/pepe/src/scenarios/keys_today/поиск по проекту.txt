@@ -1,0 +1,250 @@
+A | строка: Найти в проекте "fooa" [false, false, false] замена в фокусе false
+Shift+A | строка: Найти в проекте "fooA" [false, false, false] замена в фокусе false
+B | строка: Найти в проекте "foob" [false, false, false] замена в фокусе false
+Shift+B | строка: Найти в проекте "fooB" [false, false, false] замена в фокусе false
+Ctrl+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+B | ветки:; работа: Branching; строка: Показать ветку "" [false, false, false] замена в фокусе false
+C | строка: Найти в проекте "fooc" [false, false, false] замена в фокусе false
+Alt+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
+Shift+C | строка: Найти в проекте "fooC" [false, false, false] замена в фокусе false
+Alt+Shift+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
+Alt+Super+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
+Alt+Shift+Super+C | строка: Найти в проекте "foo" [true, false, false] замена в фокусе false
+D | строка: Найти в проекте "food" [false, false, false] замена в фокусе false
+Shift+D | строка: Найти в проекте "fooD" [false, false, false] замена в фокусе false
+E | строка: Найти в проекте "fooe" [false, false, false] замена в фокусе false
+Shift+E | строка: Найти в проекте "fooE" [false, false, false] замена в фокусе false
+F | строка: Найти в проекте "foof" [false, false, false] замена в фокусе false
+Ctrl+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Alt+F | строка: Найти "" [false, false, false] замена в фокусе false
+Shift+F | строка: Найти в проекте "fooF" [false, false, false] замена в фокусе false
+Ctrl+Shift+F | строка:
+Ctrl+Alt+Shift+F | строка:
+Ctrl+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Super+F | строка: Найти "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+F | строка:
+Ctrl+Alt+Shift+Super+F | строка:
+G | строка: Найти в проекте "foog" [false, false, false] замена в фокусе false
+Shift+G | строка: Найти в проекте "fooG" [false, false, false] замена в фокусе false
+Ctrl+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+Ctrl+Alt+Shift+Super+G | ветки:; работа: Branching; строка: Переключить ветку "" [false, false, false] замена в фокусе false; текущая ветка:
+H | строка: Найти в проекте "fooh" [false, false, false] замена в фокусе false
+Shift+H | строка: Найти в проекте "fooH" [false, false, false] замена в фокусе false
+I | строка: Найти в проекте "fooi" [false, false, false] замена в фокусе false
+Shift+I | строка: Найти в проекте "fooI" [false, false, false] замена в фокусе false
+J | строка: Найти в проекте "fooj" [false, false, false] замена в фокусе false
+Shift+J | строка: Найти в проекте "fooJ" [false, false, false] замена в фокусе false
+K | строка: Найти в проекте "fook" [false, false, false] замена в фокусе false
+Shift+K | строка: Найти в проекте "fooK" [false, false, false] замена в фокусе false
+L | строка: Найти в проекте "fool" [false, false, false] замена в фокусе false
+Shift+L | строка: Найти в проекте "fooL" [false, false, false] замена в фокусе false
+M | строка: Найти в проекте "foom" [false, false, false] замена в фокусе false
+Shift+M | строка: Найти в проекте "fooM" [false, false, false] замена в фокусе false
+Ctrl+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+M | строка: Ссылка на merge request или pull request (Ctrl+V) "" [false, false, false] замена в фокусе false
+N | строка: Найти в проекте "foon" [false, false, false] замена в фокусе false
+Shift+N | строка: Найти в проекте "fooN" [false, false, false] замена в фокусе false
+Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+O | строка: Найти в проекте "fooo" [false, false, false] замена в фокусе false
+Ctrl+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+O | работа: Choosing; фоновая работа:
+Shift+O | строка: Найти в проекте "fooO" [false, false, false] замена в фокусе false
+Ctrl+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
+P | строка: Найти в проекте "foop" [false, false, false] замена в фокусе false
+Shift+P | строка: Найти в проекте "fooP" [false, false, false] замена в фокусе false
+Q | строка: Найти в проекте "fooq" [false, false, false] замена в фокусе false
+Shift+Q | строка: Найти в проекте "fooQ" [false, false, false] замена в фокусе false
+R | строка: Найти в проекте "foor" [false, false, false] замена в фокусе false
+Ctrl+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Alt+R | строка: Найти в проекте "foo" [false, false, true] замена в фокусе false
+Ctrl+Alt+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Shift+R | строка: Найти в проекте "fooR" [false, false, false] замена в фокусе false
+Ctrl+Shift+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
+Alt+Shift+R | строка: Найти в проекте "foo" [false, false, true] замена в фокусе false
+Ctrl+Alt+Shift+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
+Ctrl+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Alt+Super+R | строка: Найти в проекте "foo" [false, false, true] замена в фокусе false
+Ctrl+Alt+Super+R | строка: Найти "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Shift+Super+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
+Alt+Shift+Super+R | строка: Найти в проекте "foo" [false, false, true] замена в фокусе false
+Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "foo" -> "" [false, false, false] замена в фокусе true
+S | строка: Найти в проекте "foos" [false, false, false] замена в фокусе false
+Shift+S | строка: Найти в проекте "fooS" [false, false, false] замена в фокусе false
+T | строка: Найти в проекте "foot" [false, false, false] замена в фокусе false
+Shift+T | строка: Найти в проекте "fooT" [false, false, false] замена в фокусе false
+U | строка: Найти в проекте "foou" [false, false, false] замена в фокусе false
+Shift+U | строка: Найти в проекте "fooU" [false, false, false] замена в фокусе false
+V | строка: Найти в проекте "foov" [false, false, false] замена в фокусе false
+Ctrl+V | чтение буфера:
+Ctrl+Alt+V | чтение буфера:
+Shift+V | строка: Найти в проекте "fooV" [false, false, false] замена в фокусе false
+Ctrl+Shift+V | чтение буфера:
+Ctrl+Alt+Shift+V | чтение буфера:
+Ctrl+Super+V | чтение буфера:
+Ctrl+Alt+Super+V | чтение буфера:
+Ctrl+Shift+Super+V | чтение буфера:
+Ctrl+Alt+Shift+Super+V | чтение буфера:
+W | строка: Найти в проекте "foow" [false, false, false] замена в фокусе false
+Ctrl+W | вкладки:; курсоры:; текст:
+Alt+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
+Ctrl+Alt+W | вкладки:; курсоры:; текст:
+Shift+W | строка: Найти в проекте "fooW" [false, false, false] замена в фокусе false
+Ctrl+Shift+W | вкладки:; курсоры:; текст:
+Alt+Shift+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
+Ctrl+Alt+Shift+W | вкладки:; курсоры:; текст:
+Ctrl+Super+W | вкладки:; курсоры:; текст:
+Alt+Super+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
+Ctrl+Alt+Super+W | вкладки:; курсоры:; текст:
+Ctrl+Shift+Super+W | вкладки:; курсоры:; текст:
+Alt+Shift+Super+W | строка: Найти в проекте "foo" [false, true, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+W | вкладки:; курсоры:; текст:
+X | строка: Найти в проекте "foox" [false, false, false] замена в фокусе false
+Shift+X | строка: Найти в проекте "fooX" [false, false, false] замена в фокусе false
+Y | строка: Найти в проекте "fooy" [false, false, false] замена в фокусе false
+Shift+Y | строка: Найти в проекте "fooY" [false, false, false] замена в фокусе false
+Z | строка: Найти в проекте "fooz" [false, false, false] замена в фокусе false
+Ctrl+Z | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Z | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Shift+Z | строка: Найти в проекте "fooZ" [false, false, false] замена в фокусе false
+Ctrl+Super+Z | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Super+Z | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+0 | строка: Найти в проекте "foo0" [false, false, false] замена в фокусе false
+Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Shift+0 | строка: Найти в проекте "foo)" [false, false, false] замена в фокусе false
+Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+1 | строка: Найти в проекте "foo1" [false, false, false] замена в фокусе false
+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Shift+1 | строка: Найти в проекте "foo!" [false, false, false] замена в фокусе false
+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+Ctrl+Alt+Shift+Super+1 | дерево: клавиши true, строк 3, выбрана None, отмечено 0
+2 | строка: Найти в проекте "foo2" [false, false, false] замена в фокусе false
+Shift+2 | строка: Найти в проекте "foo@" [false, false, false] замена в фокусе false
+3 | строка: Найти в проекте "foo3" [false, false, false] замена в фокусе false
+Shift+3 | строка: Найти в проекте "foo#" [false, false, false] замена в фокусе false
+4 | строка: Найти в проекте "foo4" [false, false, false] замена в фокусе false
+Shift+4 | строка: Найти в проекте "foo$" [false, false, false] замена в фокусе false
+5 | строка: Найти в проекте "foo5" [false, false, false] замена в фокусе false
+Shift+5 | строка: Найти в проекте "foo%" [false, false, false] замена в фокусе false
+6 | строка: Найти в проекте "foo6" [false, false, false] замена в фокусе false
+Shift+6 | строка: Найти в проекте "foo^" [false, false, false] замена в фокусе false
+7 | строка: Найти в проекте "foo7" [false, false, false] замена в фокусе false
+Shift+7 | строка: Найти в проекте "foo&" [false, false, false] замена в фокусе false
+8 | строка: Найти в проекте "foo8" [false, false, false] замена в фокусе false
+Shift+8 | строка: Найти в проекте "foo*" [false, false, false] замена в фокусе false
+9 | строка: Найти в проекте "foo9" [false, false, false] замена в фокусе false
+Shift+9 | строка: Найти в проекте "foo(" [false, false, false] замена в фокусе false
+Num0 | строка: Найти в проекте "foo0" [false, false, false] замена в фокусе false
+Shift+Num0 | строка: Найти в проекте "foo0" [false, false, false] замена в фокусе false
+Num1 | строка: Найти в проекте "foo1" [false, false, false] замена в фокусе false
+Shift+Num1 | строка: Найти в проекте "foo1" [false, false, false] замена в фокусе false
+Num2 | строка: Найти в проекте "foo2" [false, false, false] замена в фокусе false
+Shift+Num2 | строка: Найти в проекте "foo2" [false, false, false] замена в фокусе false
+Num3 | строка: Найти в проекте "foo3" [false, false, false] замена в фокусе false
+Shift+Num3 | строка: Найти в проекте "foo3" [false, false, false] замена в фокусе false
+Num4 | строка: Найти в проекте "foo4" [false, false, false] замена в фокусе false
+Shift+Num4 | строка: Найти в проекте "foo4" [false, false, false] замена в фокусе false
+Num5 | строка: Найти в проекте "foo5" [false, false, false] замена в фокусе false
+Shift+Num5 | строка: Найти в проекте "foo5" [false, false, false] замена в фокусе false
+Num6 | строка: Найти в проекте "foo6" [false, false, false] замена в фокусе false
+Shift+Num6 | строка: Найти в проекте "foo6" [false, false, false] замена в фокусе false
+Num7 | строка: Найти в проекте "foo7" [false, false, false] замена в фокусе false
+Shift+Num7 | строка: Найти в проекте "foo7" [false, false, false] замена в фокусе false
+Num8 | строка: Найти в проекте "foo8" [false, false, false] замена в фокусе false
+Shift+Num8 | строка: Найти в проекте "foo8" [false, false, false] замена в фокусе false
+Num9 | строка: Найти в проекте "foo9" [false, false, false] замена в фокусе false
+Shift+Num9 | строка: Найти в проекте "foo9" [false, false, false] замена в фокусе false
+Esc | строка:
+Ctrl+Esc | строка:
+Alt+Esc | строка:
+Ctrl+Alt+Esc | строка:
+Shift+Esc | строка:
+Ctrl+Shift+Esc | строка:
+Alt+Shift+Esc | строка:
+Ctrl+Alt+Shift+Esc | строка:
+Super+Esc | строка:
+Ctrl+Super+Esc | строка:
+Alt+Super+Esc | строка:
+Ctrl+Alt+Super+Esc | строка:
+Shift+Super+Esc | строка:
+Ctrl+Shift+Super+Esc | строка:
+Alt+Shift+Super+Esc | строка:
+Ctrl+Alt+Shift+Super+Esc | строка:
+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Alt+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Alt+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Shift+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Shift+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Alt+Shift+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Super+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Super+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Alt+Super+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Alt+Super+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Shift+Super+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Alt+Shift+Super+Backspace | строка: Найти в проекте "fo" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+Backspace | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Space | строка: Найти в проекте "foo " [false, false, false] замена в фокусе false
+Shift+Space | строка: Найти в проекте "foo " [false, false, false] замена в фокусе false
+Comma | строка: Найти в проекте "foo," [false, false, false] замена в фокусе false
+Ctrl+Comma | настройки: Some((0, 1))
+Ctrl+Alt+Comma | настройки: Some((0, 1))
+Shift+Comma | строка: Найти в проекте "foo<" [false, false, false] замена в фокусе false
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Super+Comma | настройки: Some((0, 1))
+Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
+Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Period | строка: Найти в проекте "foo." [false, false, false] замена в фокусе false
+Shift+Period | строка: Найти в проекте "foo>" [false, false, false] замена в фокусе false
+Slash | строка: Найти в проекте "foo/" [false, false, false] замена в фокусе false
+Shift+Slash | строка: Найти в проекте "foo?" [false, false, false] замена в фокусе false
+Semicolon | строка: Найти в проекте "foo;" [false, false, false] замена в фокусе false
+Shift+Semicolon | строка: Найти в проекте "foo:" [false, false, false] замена в фокусе false
+Quote | строка: Найти в проекте "foo'" [false, false, false] замена в фокусе false
+Shift+Quote | строка: Найти в проекте "foo\"" [false, false, false] замена в фокусе false
+BracketLeft | строка: Найти в проекте "foo[" [false, false, false] замена в фокусе false
+Shift+BracketLeft | строка: Найти в проекте "foo{" [false, false, false] замена в фокусе false
+BracketRight | строка: Найти в проекте "foo]" [false, false, false] замена в фокусе false
+Shift+BracketRight | строка: Найти в проекте "foo}" [false, false, false] замена в фокусе false
+Backslash | строка: Найти в проекте "foo\\" [false, false, false] замена в фокусе false
+Shift+Backslash | строка: Найти в проекте "foo|" [false, false, false] замена в фокусе false
+Minus | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false
+Shift+Minus | строка: Найти в проекте "foo_" [false, false, false] замена в фокусе false
+Equal | строка: Найти в проекте "foo=" [false, false, false] замена в фокусе false
+Shift+Equal | строка: Найти в проекте "foo+" [false, false, false] замена в фокусе false
+Backquote | строка: Найти в проекте "foo`" [false, false, false] замена в фокусе false
+Shift+Backquote | строка: Найти в проекте "foo~" [false, false, false] замена в фокусе false
+NumAdd | строка: Найти в проекте "foo+" [false, false, false] замена в фокусе false
+Shift+NumAdd | строка: Найти в проекте "foo+" [false, false, false] замена в фокусе false
+NumSubtract | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false
+Shift+NumSubtract | строка: Найти в проекте "foo-" [false, false, false] замена в фокусе false
+NumMultiply | строка: Найти в проекте "foo*" [false, false, false] замена в фокусе false
+Shift+NumMultiply | строка: Найти в проекте "foo*" [false, false, false] замена в фокусе false
+NumDivide | строка: Найти в проекте "foo/" [false, false, false] замена в фокусе false
+Shift+NumDivide | строка: Найти в проекте "foo/" [false, false, false] замена в фокусе false
+NumDecimal | строка: Найти в проекте "foo." [false, false, false] замена в фокусе false
+Shift+NumDecimal | строка: Найти в проекте "foo." [false, false, false] замена в фокусе false

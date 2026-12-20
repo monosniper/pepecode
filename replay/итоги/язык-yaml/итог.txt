@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.yaml*
+  текст a.yaml: "# сборка\nname: да\non: [push, pull]\njobs:\n  test:\n    steps: &all\n      - run: \"make test\"\n        with: { a: 1, b: 2.5 }\n      - run: |\n          echo раз\n          echo два\n    again: *all\n    ok: true\n    none: null\n"
+  курсоры a.yaml: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.yaml: "# сборка\nname: да\non: [push, pull]\njobs:\n  test:\n    steps: &all\n      - run: \"make test\"\n        with: { a: 1, b: 2.5 }\n      - run: |\n          echo раз\n          echo два\n    again: *all\n    ok: true\n    none: null\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.yaml: 1:0
+== клавиша Enter
+  вкладки: a.yaml+*
+  текст a.yaml: "# сборка\n\nname: да\non: [push, pull]\njobs:\n  test:\n    steps: &all\n      - run: \"make test\"\n        with: { a: 1, b: 2.5 }\n      - run: |\n          echo раз\n          echo два\n    again: *all\n    ok: true\n    none: null\n"
+  курсоры a.yaml: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.yaml: "# сборка\n\nxname: да\non: [push, pull]\njobs:\n  test:\n    steps: &all\n      - run: \"make test\"\n        with: { a: 1, b: 2.5 }\n      - run: |\n          echo раз\n          echo два\n    again: *all\n    ok: true\n    none: null\n"
+  курсоры a.yaml: 2:1
+== работа
+  работы: 

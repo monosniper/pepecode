@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: Makefile*
+  текст Makefile: "# сборка\nCC := gcc\nFLAGS ?= -O2\n\n.PHONY: all clean\n\nall: main.o\n\t$(CC) $(FLAGS) -o main $^\n\n%.o: %.c\n\t$(CC) -c $< -o $@\n\nifdef DEBUG\nFLAGS += -g\nendif\n\nclean:\n\trm -f *.o\n"
+  курсоры Makefile: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл Makefile: "# сборка\nCC := gcc\nFLAGS ?= -O2\n\n.PHONY: all clean\n\nall: main.o\n\t$(CC) $(FLAGS) -o main $^\n\n%.o: %.c\n\t$(CC) -c $< -o $@\n\nifdef DEBUG\nFLAGS += -g\nendif\n\nclean:\n\trm -f *.o\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры Makefile: 1:0
+== клавиша Enter
+  вкладки: Makefile+*
+  текст Makefile: "# сборка\n\nCC := gcc\nFLAGS ?= -O2\n\n.PHONY: all clean\n\nall: main.o\n\t$(CC) $(FLAGS) -o main $^\n\n%.o: %.c\n\t$(CC) -c $< -o $@\n\nifdef DEBUG\nFLAGS += -g\nendif\n\nclean:\n\trm -f *.o\n"
+  курсоры Makefile: 2:0
+  работы: подсветка
+== набрать "x"
+  текст Makefile: "# сборка\n\nxCC := gcc\nFLAGS ?= -O2\n\n.PHONY: all clean\n\nall: main.o\n\t$(CC) $(FLAGS) -o main $^\n\n%.o: %.c\n\t$(CC) -c $< -o $@\n\nifdef DEBUG\nFLAGS += -g\nendif\n\nclean:\n\trm -f *.o\n"
+  курсоры Makefile: 2:1
+== работа
+  работы: 

@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.html*
+  текст a.html: "<!DOCTYPE html>\n<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
+  курсоры a.html: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.html: "<!DOCTYPE html>\n<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.html: 1:0
+== клавиша Enter
+  вкладки: a.html+*
+  текст a.html: "<!DOCTYPE html>\n\n<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
+  курсоры a.html: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.html: "<!DOCTYPE html>\n\nx<html lang=\"ru\">\n  <head>\n    <title>Да &amp; нет</title>\n    <style>\n      .a { color: #fff; margin: 2px }\n    </style>\n  </head>\n  <body>\n    <!-- пусто -->\n    <a href=\"/b\" hidden>туда</a>\n    <script>\n      const x = 'раз';\n    </script>\n  </body>\n</html>\n"
+  курсоры a.html: 2:1
+== работа
+  работы: 

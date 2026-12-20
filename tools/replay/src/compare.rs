@@ -2,47 +2,14 @@
 
 use std::{
     collections::{BTreeMap, BTreeSet, HashMap},
-    fmt::{self, Display, Formatter},
     fs, io,
     path::Path,
 };
 
 use crate::{Entry, Frame};
 
-/// Сторона клетки, по которым разошедшиеся точки собираются в прямоугольники.
-const CELL: usize = 8;
 /// Больше строк на одно расхождение не печатается.
 const LINES: usize = 12;
-
-#[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Rect {
-    pub left: usize,
-    pub top: usize,
-    pub width: usize,
-    pub height: usize,
-}
-
-impl Display for Rect {
-    fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let Rect {
-            left,
-            top,
-            width,
-            height,
-        } = self;
-
-        write!(f, "{left} {top} {width}x{height}")
-    }
-}
-
-impl Rect {
-    fn meets(&self, [left, top, right, bottom]: [f32; 4]) -> bool {
-        left < (self.left + self.width) as f32
-            && right > self.left as f32
-            && top < (self.top + self.height) as f32
-            && bottom > self.top as f32
-    }
-}
 
 /// Итог сравнения: рассказ и совпало ли всё.
 #[derive(Debug, Default)]
@@ -74,8 +41,16 @@ pub fn compare(ours: &Path, theirs: &Path) -> io::Result<Verdict> {
                 if same_bytes(&ours, &theirs, name)? {
                     continue;
                 }
-                let pair = (Frame::read(&ours, name)?, Frame::read(&theirs, name)?);
-                verdict.frame(&format!("{record}, кадр {name}"), &pair);
+                let read = |dir: &Path| -> io::Result<(String, Vec<Entry>)> {
+                    let print = fs::read_to_string(dir.join(format!("{name}.points")))?;
+
+                    Ok((print, Frame::list(dir, name)?))
+                };
+                verdict.frame(
+                    &format!("{record}, кадр {name}"),
+                    &read(&ours)?,
+                    &read(&theirs)?,
+                );
             } else if file.ends_with(".txt") {
                 let read = |dir: &Path| fs::read_to_string(dir.join(&file));
                 verdict.text(record, &read(&ours)?, &read(&theirs)?);
@@ -138,48 +113,29 @@ impl Verdict {
         self.same = false;
     }
 
-    fn frame(&mut self, title: &str, (ours, theirs): &(Frame, Frame)) {
-        let sizes = [ours, theirs].map(|frame| format!("{}x{}", frame.width, frame.height));
+    /// Кадры: размер и отпечаток точек, список нарисованного.
+    fn frame(&mut self, title: &str, ours: &(String, Vec<Entry>), theirs: &(String, Vec<Entry>)) {
+        let size = |print: &str| print.rsplit_once(' ').map(|(size, _)| size.to_owned());
+        let sizes = [&ours.0, &theirs.0].map(|print| size(print).unwrap_or_default());
         if sizes[0] != sizes[1] {
             return self.fails(format!("{title}: размер {} -> {}", sizes[0], sizes[1]));
         }
-        let (count, rects) = regions(ours, theirs);
-        let changes = changes(&ours.list, &theirs.list);
-        if count > 0 {
-            self.lines.push(format!(
-                "{title}: разошлось точек {count}, прямоугольников {}",
-                rects.len()
-            ));
-        }
-        for rect in &rects {
-            self.fails(format!("  {rect}"));
-            let told: Vec<&str> = (changes.iter())
-                .filter(|change| change.places().any(|place| rect.meets(place)))
-                .map(|change| change.told.as_str())
-                .collect();
-            self.lines.extend(some(&told, "    "));
-            if told.is_empty() {
-                let top = (ours.list.iter().rev()).find(|entry| rect.meets(entry.place));
-                let top = top.map_or("ничего".into(), |entry| shown(&entry.what));
-                let line = format!("    записи списка одинаковые, сверху: {top}");
-                self.lines.push(line);
+        let changes = changes(&ours.1, &theirs.1);
+        let told: Vec<&str> = changes.iter().map(|change| change.told.as_str()).collect();
+        if ours.0 != theirs.0 {
+            self.fails(format!("{title}: точки другие"));
+            match told.is_empty() {
+                true => self.lines.push("    записи списка одинаковые".into()),
+                false => self.lines.extend(some(&told, "    ")),
             }
-        }
-        // Записи без следа в точках - закрашенное поверх: кадр от них не разошёлся.
-        let silent: Vec<&str> = (changes.iter())
-            .filter(|change| {
-                !(rects.iter()).any(|rect| change.places().any(|place| rect.meets(place)))
-            })
-            .map(|change| change.told.as_str())
-            .collect();
-        if !silent.is_empty() {
-            let count = silent.len();
+        } else if !told.is_empty() {
+            // Записи без следа в точках - закрашенное поверх: кадр от них не разошёлся.
+            let count = told.len();
             self.lines.push(format!(
                 "{title}: список другой, точки те же, записей {count}"
             ));
-            self.lines.extend(some(&silent, "    "));
-        }
-        if count == 0 && changes.is_empty() && ours.list != theirs.list {
+            self.lines.extend(some(&told, "    "));
+        } else if ours.1 != theirs.1 {
             self.lines
                 .push(format!("{title}: порядок рисования другой, точки те же"));
         }
@@ -304,67 +260,9 @@ fn around(ours: &str, theirs: &str) -> (String, String) {
     (cut(ours), cut(theirs))
 }
 
-/// Сколько точек разошлось и прямоугольники вокруг них: точки соседних клеток - вместе.
-fn regions(ours: &Frame, theirs: &Frame) -> (usize, Vec<Rect>) {
-    let (columns, rows) = (ours.width.div_ceil(CELL), ours.height.div_ceil(CELL));
-    // Клетка: левый, верхний, правый и нижний край разошедшихся точек в ней, края - внутри.
-    let mut cells: Vec<Option<[usize; 4]>> = vec![None; columns * rows];
-    let mut count = 0;
-    for (at, (ours_point, theirs_point)) in ours.points.iter().zip(&theirs.points).enumerate() {
-        if ours_point == theirs_point {
-            continue;
-        }
-        count += 1;
-        let (x, y) = (at % ours.width, at / ours.width);
-        grow(&mut cells[y / CELL * columns + x / CELL], [x, y, x, y]);
-    }
-    let mut rects = Vec::new();
-    for at in 0..cells.len() {
-        let (mut bounds, mut next) = (None, vec![at]);
-        while let Some(at) = next.pop() {
-            let Some(cell) = cells[at].take() else {
-                continue;
-            };
-            grow(&mut bounds, cell);
-            let (column, row) = (at % columns, at / columns);
-            for row in row.saturating_sub(1)..(row + 2).min(rows) {
-                for column in column.saturating_sub(1)..(column + 2).min(columns) {
-                    next.push(row * columns + column);
-                }
-            }
-        }
-        rects.extend(bounds.map(|[left, top, right, bottom]| Rect {
-            left,
-            top,
-            width: right - left + 1,
-            height: bottom - top + 1,
-        }));
-    }
-
-    (count, rects)
-}
-
-fn grow(bounds: &mut Option<[usize; 4]>, by: [usize; 4]) {
-    let [left, top, right, bottom] = bounds.unwrap_or(by);
-    *bounds = Some([
-        left.min(by[0]),
-        top.min(by[1]),
-        right.max(by[2]),
-        bottom.max(by[3]),
-    ]);
-}
-
-/// Отличие списков нарисованного словами и его места: в эталоне и в проверяемом.
+/// Отличие списков нарисованного словами.
 struct Change {
     told: String,
-    ours: Option<[f32; 4]>,
-    theirs: Option<[f32; 4]>,
-}
-
-impl Change {
-    fn places(&self) -> impl Iterator<Item = [f32; 4]> {
-        self.ours.into_iter().chain(self.theirs)
-    }
 }
 
 fn changes(ours: &[Entry], theirs: &[Entry]) -> Vec<Change> {
@@ -403,14 +301,10 @@ fn changes(ours: &[Entry], theirs: &[Entry]) -> Vec<Change> {
         let other = near.map(|at| extra.remove(at));
         changes.push(Change {
             told: told(entry, other),
-            ours: Some(entry.place),
-            theirs: other.map(|other| other.place),
         });
     }
     changes.extend(extra.into_iter().map(|entry| Change {
         told: format!("лишнее: {}", full(entry)),
-        ours: None,
-        theirs: Some(entry.place),
     }));
 
     changes
@@ -534,8 +428,8 @@ mod tests {
         list[2].place = [31.0, 20.0, 51.0, 30.0];
         let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
-        assert!(told.contains("проба, кадр один: разошлось точек 20, прямоугольников 2"));
-        assert!(told.contains("  30 20 1x10\n    текст \"abc\" у 30 20 20x10: сдвиг на 1 0"));
+        assert!(told.contains("проба, кадр один: точки другие"));
+        assert!(told.contains("\n    текст \"abc\" у 30 20 20x10: сдвиг на 1 0"));
         assert!(told.ends_with("РАЗОШЛОСЬ: записей 1, кадров 1"), "{told}");
     }
 
@@ -545,7 +439,6 @@ mod tests {
         list[2].color = 0xfffffe;
         let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
-        assert!(told.contains("разошлось точек 200, прямоугольников 1\n  30 20 20x10\n"));
         assert!(told.contains("текст \"abc\" у 30 20 20x10: цвет ffffff -> fffffe"));
     }
 
@@ -555,7 +448,7 @@ mod tests {
         list.remove(1);
         let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
-        assert!(told.contains("  4 4 8x8\n    пропало: значок Folder у 4 4 8x8 цвет ffcc00"));
+        assert!(told.contains("    пропало: значок Folder у 4 4 8x8 цвет ffcc00"));
     }
 
     #[test]
@@ -569,7 +462,7 @@ mod tests {
         list[3].place = [4.0, 30.0, 12.0, 38.0];
         let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
-        assert!(told.contains("  4 30 8x8\n    лишнее: значок Folder у 4 30 8x8"));
+        assert!(told.contains("    лишнее: значок Folder у 4 30 8x8"));
     }
 
     #[test]
@@ -578,7 +471,7 @@ mod tests {
         theirs.points[64 * 25 + 40] = 1;
         let (told, same) = verdict(&frame(), &theirs);
         assert!(!same);
-        assert!(told.contains("  40 25 1x1\n    записи списка одинаковые, сверху: текст \"abc\""));
+        assert!(told.contains("точки другие\n    записи списка одинаковые"));
     }
 
     fn told(ours: &str, theirs: &str) -> Verdict {

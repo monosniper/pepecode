@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.txt*
+  текст a.txt: "foo one, Foo two\nsecond foobar\nfoo\n"
+  курсоры a.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.txt: "foo one, Foo two\nsecond foobar\nfoo\n"
+== клавиша Ctrl+R
+  строка: Найти "" -> "" [false, false, false] замена в фокусе true
+  окно: 
+  шрифты - нет
+== клавиша Tab
+  строка: Найти "" -> "" [false, false, false] замена в фокусе false
+== набрать "foo"
+  строка: Найти "foo" -> "" [false, false, false] замена в фокусе false
+  работы: поиск в файле, поиск в файле, поиск в файле
+== работа
+  курсоры a.txt: 0:3-0:0
+  работы: 
+== размер окна 900x500
+== клавиша Esc
+  строка: 

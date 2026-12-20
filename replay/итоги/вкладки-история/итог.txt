@@ -1,0 +1,71 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.txt* b.txt c.txt
+  текст a.txt: "один\nдва\nтри\nчетыре\n"
+  курсоры a.txt: 0:0
+  текст b.txt: "один\nдва\n"
+  курсоры b.txt: 0:0
+  текст c.txt: "один\nдва\n"
+  курсоры c.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 3, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.txt: "один\nдва\nтри\nчетыре\n"
+  файл b.txt: "один\nдва\n"
+  файл c.txt: "один\nдва\n"
+== время 11000
+  окно: 
+  шрифты - нет
+== клавиша Alt+Left
+== щелчок 400 124
+  курсоры a.txt: 2:3
+  указатель: text
+== щелчок 420 58
+  вкладки: a.txt b.txt* c.txt
+  указатель: pointer
+== клавиша Down
+  курсоры b.txt: 1:0
+== щелчок 520 58
+  вкладки: a.txt b.txt c.txt*
+== клавиша Alt+Left
+  вкладки: a.txt b.txt* c.txt
+== клавиша Alt+Left
+  вкладки: a.txt* b.txt c.txt
+== клавиша Alt+Left
+== клавиша Alt+Right
+  вкладки: a.txt b.txt* c.txt
+== клавиша Alt+Right
+  вкладки: a.txt b.txt c.txt*
+== щелчок 600 300 назад
+  вкладки: a.txt b.txt* c.txt
+  указатель: text
+== щелчок 600 300 вперёд
+  вкладки: a.txt b.txt c.txt*
+== щелчок 600 300 назад
+  вкладки: a.txt b.txt* c.txt
+== клавиша Ctrl+W
+  вкладки: a.txt c.txt*
+  текст b.txt - нет
+  курсоры b.txt - нет
+== работа
+== клавиша Alt+Left
+  вкладки: a.txt* c.txt
+== клавиша Alt+Right
+  вкладки: a.txt c.txt*
+== работа

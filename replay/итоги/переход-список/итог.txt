@@ -1,0 +1,58 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "import { beta } from \"./b\";\nconst x = beta(1);\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "import { beta } from \"./b\";\nconst x = beta(1);\n"
+  файл b.ts: "export function alpha() {}\n\nexport function beta(n: number) {}\nexport const gamma = () => beta(2);\n"
+== клавиша Down
+  курсоры a.ts: 1:0
+  окно: 
+  шрифты - нет
+== клавиша End
+  курсоры a.ts: 1:18
+== клавиша Left
+  курсоры a.ts: 1:17
+== клавиша Left
+  курсоры a.ts: 1:16
+== клавиша Left
+  курсоры a.ts: 1:15
+== клавиша Left
+  курсоры a.ts: 1:14
+== клавиша Ctrl+B
+== работа
+== сервер
+  меню: "b.ts" из 2 строк, выбрана 0, фильтр ""
+  работы: строки мест
+== работа
+  меню: "export function beta(n: number) {}" из 2 строк, выбрана 0, фильтр ""
+  работы: 
+== клавиша Down
+  меню: "export function beta(n: number) {}" из 2 строк, выбрана 1, фильтр ""
+== клавиша Enter
+  меню: 
+  работы: открытие файла
+== работа
+  вкладки: a.ts b.ts*
+  текст b.ts: "export function alpha() {}\n\nexport function beta(n: number) {}\nexport const gamma = () => beta(2);\n"
+  курсоры b.ts: 3:31
+  работы: 

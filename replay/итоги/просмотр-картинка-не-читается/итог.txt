@@ -1,0 +1,33 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: img/bad.png*
+  текст img/bad.png: ""
+  курсоры img/bad.png: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: <проект>/img/bad.png: не PNG, не JPEG и не GIF
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  каталог img: есть
+  файл img/bad.png: "не картинка\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша A
+  статус: правка не сделана: текст этой вкладки сейчас не правится
+== указатель 450 300
+  указатель: default

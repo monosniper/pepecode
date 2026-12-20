@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.diff*
+  текст a.diff: "diff --git a/a.rs b/a.rs\nindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
+  курсоры a.diff: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.diff: "diff --git a/a.rs b/a.rs\nindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.diff: 1:0
+== клавиша Enter
+  вкладки: a.diff+*
+  текст a.diff: "diff --git a/a.rs b/a.rs\n\nindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
+  курсоры a.diff: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.diff: "diff --git a/a.rs b/a.rs\n\nxindex 1234567..89abcde 100644\n--- a/a.rs\n+++ b/a.rs\n@@ -1,4 +1,4 @@ fn a()\n раз\n-два\n+три\n четыре\n"
+  курсоры a.diff: 2:1
+== работа
+  работы: 

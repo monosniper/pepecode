@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "interface Shape<T> {\n  readonly name: string;\n  area(side: number): T;\n}\n\ntype Id = string | number;\n\nenum Kind { One = 1, Two }\n\nexport class Square implements Shape<number> {\n  constructor(public readonly name: string) {}\n  // площадь\n  area(side: number): number {\n    return side ** 2 + (Kind.One as number);\n  }\n}\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "interface Shape<T> {\n  readonly name: string;\n  area(side: number): T;\n}\n\ntype Id = string | number;\n\nenum Kind { One = 1, Two }\n\nexport class Square implements Shape<number> {\n  constructor(public readonly name: string) {}\n  // площадь\n  area(side: number): number {\n    return side ** 2 + (Kind.One as number);\n  }\n}\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.ts: 1:0
+== клавиша Enter
+  вкладки: a.ts+*
+  текст a.ts: "interface Shape<T> {\n\n  readonly name: string;\n  area(side: number): T;\n}\n\ntype Id = string | number;\n\nenum Kind { One = 1, Two }\n\nexport class Square implements Shape<number> {\n  constructor(public readonly name: string) {}\n  // площадь\n  area(side: number): number {\n    return side ** 2 + (Kind.One as number);\n  }\n}\n"
+  курсоры a.ts: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.ts: "interface Shape<T> {\n\nx  readonly name: string;\n  area(side: number): T;\n}\n\ntype Id = string | number;\n\nenum Kind { One = 1, Two }\n\nexport class Square implements Shape<number> {\n  constructor(public readonly name: string) {}\n  // площадь\n  area(side: number): number {\n    return side ** 2 + (Kind.One as number);\n  }\n}\n"
+  курсоры a.ts: 2:1
+== работа
+  работы: 
