@@ -14,7 +14,8 @@ THREAD = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 # Код только для тестов; второе - у pepe-lib: его зовут и тесты pepe; третье - замеры окном без
 # дисплея в обвязке pepe (`pepe --measure`).
 TEST = ('#[cfg(test)]', '#[cfg(feature = "tests")]', '#[cfg(all(feature = "measure", not(test)))]')
-TEST_MOD = re.compile(r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
+TEST_MOD = re.compile(
+    r'#\[cfg\((?:test|feature = "tests")\)\]\s*(?:#\[[^\]]*\]\s*)*(?:pub(?:\([^)]*\))?\s+)?mod (\w+);')
 # Не код программы: каталог текстов, сборочный сценарий, инструмент замеров (feature measure).
 SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/measure.rs',
         'crates/pepe/src/measure/')
@@ -102,7 +103,8 @@ def literals(src):
 
 
 def test_modules(root):
-    """Файлы модулей, подключённых под `#[cfg(test)] mod имя;`: весь файл - код тестов."""
+    """Файлы модулей, подключённых под `#[cfg(test)] mod имя;`, и каталоги таких модулей (с `/` в
+    конце): весь их код - тесты."""
     found = set()
     for base, _, files in os.walk(os.path.join(root, 'crates')):
         for name in files:
@@ -115,6 +117,7 @@ def test_modules(root):
                 for m in TEST_MOD.finditer(f.read()):
                     found.add(os.path.join(here, m.group(1) + '.rs'))
                     found.add(os.path.join(here, m.group(1), 'mod.rs'))
+                    found.add(os.path.join(here, m.group(1), ''))
     return found
 
 
@@ -128,7 +131,8 @@ def main():
                 continue
             path = os.path.join(base, name)
             rel = os.path.relpath(path, root)
-            if rel.startswith(SKIP) or path in tests:
+            inside = any(path.startswith(test) for test in tests if test.endswith(os.sep))
+            if rel.startswith(SKIP) or path in tests or inside:
                 continue
             with open(path, encoding='utf-8') as f:
                 src = THREAD.sub(lambda m: re.sub(r'[^\n]', ' ', m.group()), f.read())

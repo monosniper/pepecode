@@ -5,23 +5,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-/// Файлы, где клавиши ещё подписываются мимо раскладки, и число находок в каждом: подписи
-/// (этап 8). Список только сокращается.
+/// Файлы, где клавиши подписываются мимо раскладки, и число находок в каждом. Список только
+/// сокращается.
 const ALLOWED: &[(&str, usize)] = &[
     // Кнопки мыши окна - именами ввода; действия им даёт раскладка.
     ("crates/pepe/src/world/cycle.rs", 2),
-    // Нажатия в тесте кадра (файл целиком тестовый).
-    ("crates/pepe/src/app/frame/drawn/keys.rs", 2),
     ("crates/ui/src/text/ru/mod.rs", 4),
     ("crates/ui/src/text/ru/phrase.rs", 1),
 ];
 
 /// Вне проверки: сама раскладка.
-const KEYMAP: [&str; 3] = [
-    "crates/lib/src/keymap/",
-    "crates/pepe/src/keymap/",
-    "crates/ui/src/keys.rs",
-];
+const KEYMAP: [&str; 2] = ["crates/lib/src/keymap/", "crates/ui/src/keys.rs"];
 
 /// Сценарии крейта - модуль под `cfg(test)`: нажатия в них - ввод, а не раскладка.
 const SCENARIOS: &str = "crates/pepe/src/scenarios/";
