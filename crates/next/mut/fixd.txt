@@ -99,6 +99,7 @@
 +        let closes = button == Button::Left;
 
 # d20 поле вокруг текста меню не даёт
+= нажатие правой кнопкой доходит до поля и без меню под точкой, открытое им меню заменяет прежнее
 @ panes/mod.rs
 -                        menu: Some(Act::Menu),
 -                        source: Source::Around,

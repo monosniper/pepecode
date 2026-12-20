@@ -1055,3 +1055,22 @@ fn window_edges_answer_under_a_window() {
         assert!(h.title().is_some(), "окошко на месте");
     });
 }
+
+/// Правая кнопка на поле другой панели: клавиши - ей, меню - её текста, как у main.
+#[test]
+fn right_press_around_the_other_text_opens_its_menu() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        h.key("Ctrl+1");
+        assert_eq!(h.focus(), h.text_area("a.txt"));
+        let place = place_of(&h.exec, &h.text_area("b.txt")).expect("место текста");
+        let above = Point {
+            x: place.x + place.width / 2.0,
+            y: place.y - 2.0,
+        };
+        h.press(above, Button::Right);
+        assert_eq!(h.focus(), h.text_area("b.txt"), "клавиши - другой панели");
+        assert!(h.popup(AreaId::Menu), "меню её текста");
+    });
+}

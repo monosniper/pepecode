@@ -58,6 +58,7 @@ fn enter_with_all_modifiers_runs_the_prompt() {
 #[test]
 fn right_press_over_the_text_top_opens_its_menu() {
     let (seen, _) = played("правая-кнопка-над-верхом-текста");
+    assert_eq!(seen["курсоры a.ts"], "0:0", "курсор не сдвинут");
     assert!(
         seen["меню"].starts_with("\"Git Blame\" из 5 строк"),
         "{}",
