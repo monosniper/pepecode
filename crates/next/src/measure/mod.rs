@@ -34,6 +34,8 @@ use crate::{
 
 /// Дольше этого тишины и первого кадра не ждут.
 const PATIENCE: Duration = Duration::from_secs(60);
+/// Тишина окна без дисплея рабочего редактора: столько без итогов работ и пришедшего само.
+const QUIET: Duration = Duration::from_millis(30);
 
 pub fn run() -> ExitCode {
     measure::run(&[
@@ -140,6 +142,25 @@ impl Rig {
         self.bench.give();
         while self.bench.take() {}
         while self.bench.exec.arrive() {}
+    }
+
+    /// Итоги работ и пришедшее само - исполнителю, пока они идут чаще `QUIET`, затем наступившие
+    /// сроки: как ждёт окно без дисплея рабочего редактора. Работы полос не дожидаются.
+    fn quiet(&mut self) {
+        let mut last = Instant::now();
+        while last.elapsed() < QUIET {
+            self.bench.give();
+            if self.bench.take() || self.bench.exec.arrive() {
+                last = Instant::now();
+                continue;
+            }
+            std::thread::sleep(Duration::from_micros(500));
+        }
+        let due = self.bench.exec.sleep_until();
+        if due.is_some_and(|at| at <= self.bench.edge.now()) {
+            self.bench.exec.wake();
+        }
+        self.bench.give();
     }
 
     /// Работы полос кончились, наступивших сроков нет.

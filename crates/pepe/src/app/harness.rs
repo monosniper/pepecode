@@ -5,7 +5,7 @@
 #[cfg(test)]
 pub(crate) use bench::*;
 #[cfg(all(feature = "measure", not(test)))]
-pub(crate) use timing::{rows, screen};
+pub(crate) use timing::{edits, grammars, ranking, rows, screen, wrap};
 
 #[cfg(test)]
 mod bench {
@@ -2712,21 +2712,32 @@ mod bench {
 mod timing {
     use std::{
         cell::Cell,
-        path::Path,
+        path::{Path, PathBuf},
         sync::mpsc::{self, Receiver},
         time::{Duration, Instant},
     };
 
-    use pepe_lib::{config::settings::Settings, keymap::pressed::press};
-    use pepe_ui::measure::{self, By, Measure, Sample, time};
+    use pepe_core::{Command, Cursor, Editor};
+    use pepe_lib::{
+        config::settings::Settings,
+        keymap::{Bindings, pressed::press},
+        lang::syntax::Language,
+        search::files::listed,
+    };
+    use pepe_ui::keys::Act;
+    use pepe_ui::measure::{
+        self, BUDGET, By, FRAMES, GRAMMAR, LANGUAGES, Measure, RANK, RANKED, Sample, WRAP, time,
+    };
     use winit::event::{MouseScrollDelta, TouchPhase};
 
     use crate::app::component::{Has, Screen};
-    use crate::app::{App, Event, Proxy};
+    use crate::app::{App, Event, Msg, Proxy};
     use crate::editor::Texts;
     use crate::editor::texts::msg::{How, On, ScrollAfter, TextsMsg};
     use crate::files::msg::FilesMsg;
     use crate::infra::proxy::EventLoopClosed;
+    use crate::lang::parse::Parse;
+    use crate::search::msg::SearchMsg;
 
     thread_local! {
         /// Окно замера без дисплея.
@@ -2757,19 +2768,29 @@ mod timing {
         pixels: Vec<u32>,
     }
 
+    /// Окно без дисплея размером `size`.
+    fn window(size: (usize, usize)) {
+        SCREEN.set(Some(Screen {
+            width: size.0 as u32,
+            height: size.1 as u32,
+            factor: 1.0,
+            maximized: false,
+        }));
+    }
+
     impl Rig {
         fn new(sample: &Sample) -> Self {
-            SCREEN.set(Some(Screen {
-                width: sample.size.0 as u32,
-                height: sample.size.1 as u32,
-                factor: 1.0,
-                maximized: false,
-            }));
+            Rig::at(&sample.root, &sample.state, sample.size)
+        }
+
+        /// Проект `root`, каталог состояния `state`, окно `size`.
+        fn at(root: &Path, state: &Path, size: (usize, usize)) -> Self {
+            window(size);
             let (sender, events) = mpsc::channel();
             let proxy = Proxy::new(move |event| sender.send(event).map_err(|_| EventLoopClosed));
-            let state = Some(sample.state.clone());
+            let state = Some(state.to_owned());
             let mut app = App::new(Settings::default(), None, state, proxy, (None, None));
-            app.send(FilesMsg::OpenProject(sample.root.clone()));
+            app.send(FilesMsg::OpenProject(root.to_owned()));
             app.project(crate::session::msg::SessionMsg::Recall);
 
             Rig {
@@ -2973,5 +2994,234 @@ mod timing {
             sample.measure("дополнение, первая буква в строке", first, By::P99),
             sample.measure("дополнение, следующие буквы", next, By::P99),
         ]
+    }
+
+    /// Окно замеров кадра, переноса, ранжирования и грамматик.
+    const SIZE: (usize, usize) = (1920, 1013);
+
+    impl Rig {
+        /// Команда показанному тексту; область просмотра за курсором не идёт.
+        fn apply(&mut self, command: Command) {
+            let (on, scroll) = (On::Shown, ScrollAfter::Stay);
+            self.app.send(TextsMsg::Apply {
+                on,
+                command,
+                scroll,
+            });
+        }
+
+        fn editor(&self) -> Option<&Editor> {
+            Has::<Texts>::part(&self.app.parts).shown()
+        }
+
+        /// Шаг `step` и кадр: время.
+        fn timed(&mut self, step: impl FnOnce(&mut Self)) -> f64 {
+            time(|| {
+                step(self);
+                self.frame();
+            })
+        }
+
+        /// События потоков до списка ранжирования строки поиска файла.
+        fn ranked(&mut self) {
+            let started = Instant::now();
+            while let Some(left) = PATIENCE.checked_sub(started.elapsed()) {
+                let Ok(event) = self.events.recv_timeout(left) else {
+                    return;
+                };
+                let ranked = matches!(&event, Event::Reply(Msg::Search(SearchMsg::Ranked { .. })));
+                self.app.on_user_event(event);
+                if ranked {
+                    return;
+                }
+            }
+        }
+
+        /// Есть цвета подсветки текста `path`.
+        fn colored(&self, path: &Path) -> bool {
+            let parse = Has::<Parse>::part(&self.app.parts);
+
+            parse
+                .text_facts(path)
+                .is_some_and(|facts| facts.plain.is_some())
+        }
+    }
+
+    /// Окно с файлом `file` с текстом `text` в проекте `name`, показанным, и тишиной потоков.
+    fn opened(name: &str, file: &str, text: &str) -> Option<(Rig, PathBuf)> {
+        let (root, state) = measure::place(name, &[(file, text)]);
+        let path = root.join(file);
+        let mut rig = Rig::at(&root, &state, SIZE);
+        rig.open(&path);
+        if !rig.until(|rig| rig.shown(&path)) {
+            println!("{file}: не показан");
+            return None;
+        }
+        rig.settle();
+
+        Some((rig, path))
+    }
+
+    /// Правка в середине файлов замера кадра командой, как у `pepe-next --measure`: при сдвиге
+    /// к концу строк, затем без сдвига; время - команда и кадр окна.
+    pub(crate) fn edits() -> Vec<Measure> {
+        let mut out = Vec::new();
+        for (index, (kind, content)) in measure::frame_files().into_iter().enumerate() {
+            let Some((mut rig, _)) = opened(&format!("frames-{index}"), "frames.rs", &content)
+            else {
+                continue;
+            };
+            drop(content);
+            let Some(editor) = rig.editor() else {
+                continue;
+            };
+            let lines = editor.buffer().line_count();
+            let room = editor.buffer().line_len(0) as f64 - 60.0;
+            let (left, top) = (editor.left(), editor.top());
+            rig.apply(Command::Shift(room - left));
+            let middle = lines / 2;
+            rig.apply(Command::Scroll(middle as f64 - top));
+            let cursor = Cursor {
+                line: middle + 5,
+                column: 10,
+            };
+            let select = false;
+            rig.apply(Command::Place { cursor, select });
+            rig.settle();
+            for name in ["правка при сдвиге", "правка"] {
+                let mut times = Vec::new();
+                for _ in 0..FRAMES {
+                    times.push(rig.timed(|rig| rig.apply(Command::Type("я".into()))));
+                    rig.settle();
+                }
+                out.push(Measure::of(
+                    format!("{kind}, {name}"),
+                    times,
+                    BUDGET,
+                    By::P50,
+                ));
+                let left = rig.editor().map_or(0.0, Editor::left);
+                rig.apply(Command::Shift(-left));
+            }
+        }
+
+        out
+    }
+
+    /// Перенос строк файла в 300 тыс. строк, каждая десятая - длинная, как у `pepe-next
+    /// --measure`: включение и выключение, смена ширины окна, прокрутка, набор и вставка строк;
+    /// время - шаг и кадр окна.
+    pub(crate) fn wrap() -> Vec<Measure> {
+        let Some((mut rig, _)) = opened("wrap", "wrap.txt", &measure::wrap_text()) else {
+            return Vec::new();
+        };
+        let (mut on, mut off) = (Vec::new(), Vec::new());
+        for _ in 0..10 {
+            on.push(rig.timed(|rig| rig.app.send(TextsMsg::Wrap)));
+            off.push(rig.timed(|rig| rig.app.send(TextsMsg::Wrap)));
+        }
+        rig.app.send(TextsMsg::Wrap);
+        // Ширина текста - 80 и 100 колонок окна 1920 точек.
+        let widths = (0..10)
+            .map(|step| rig.timed(|_| window((SIZE.0 - step % 2 * 400, SIZE.1))))
+            .collect();
+        window(SIZE);
+        rig.frame();
+        let top = rig.editor().map_or(0.0, Editor::top);
+        rig.apply(Command::Scroll(150_000.0 - top));
+        let scroll = (0..100)
+            .map(|_| rig.timed(|rig| rig.apply(Command::Scroll(1.0))))
+            .collect();
+        let cursor = Cursor {
+            line: 150_000,
+            column: 4,
+        };
+        let select = false;
+        rig.apply(Command::Place { cursor, select });
+        let mut typed = Vec::new();
+        for _ in 0..100 {
+            typed.push(rig.timed(|rig| rig.app.key(&press::text("x"))));
+            rig.settle();
+        }
+        let inserted = (0..100)
+            .map(|_| rig.timed(|rig| rig.apply(Command::Insert("a\nb\n".into()))))
+            .collect();
+        let name = |what: &str| format!("перенос, {what}");
+
+        vec![
+            Measure::of(name("включение"), on, WRAP, By::P50),
+            Measure::of(name("выключение"), off, WRAP, By::P50),
+            Measure::of(name("смена ширины"), widths, WRAP, By::P50),
+            Measure::of(name("кадр прокрутки"), scroll, BUDGET, By::P99),
+            Measure::of(name("набор буквы"), typed, BUDGET, By::P99),
+            Measure::of(name("вставка строк"), inserted, BUDGET, By::P99),
+        ]
+    }
+
+    /// Строка поиска файла проекта `PEPE_RANK_PROJECT` (без него - текущего каталога), как у
+    /// `pepe-next --measure`: каждая буква набора по 20 раз, время - до списка в кадре.
+    pub(crate) fn ranking() -> Vec<Measure> {
+        let root = std::env::var("PEPE_RANK_PROJECT").unwrap_or_else(|_| ".".into());
+        let root = Path::new(&root)
+            .canonicalize()
+            .expect("проект ранжирования");
+        let (_, state) = measure::place("ranking", &[]);
+        let mut rig = Rig::at(&root, &state, SIZE);
+        rig.settle();
+        let names = listed(&root, &|| false).0.len();
+        let strokes = Bindings::default().strokes(Act::FindFile);
+        rig.app.key(&press::of(strokes[0]));
+        rig.settle();
+        let mut out = Vec::new();
+        for typed in RANKED {
+            let mut times = Vec::new();
+            for _ in 0..20 {
+                for letter in typed.chars() {
+                    times.push(rig.timed(|rig| {
+                        rig.app.key(&press::text(&letter.to_string()));
+                        rig.ranked();
+                    }));
+                }
+                for _ in typed.chars() {
+                    rig.app.key(&press::pressed("Backspace"));
+                    rig.settle();
+                }
+            }
+            let name = format!("файлы, {names} имён, {typed}");
+            out.push(Measure::of(name, times, RANK, By::P99));
+        }
+
+        out
+    }
+
+    /// Установленные грамматики (`tools/grammars.py`), как у `pepe-next --measure`: открытие
+    /// файла языка до первых цветов - чтение, загрузка грамматики с настоящего пути, первая
+    /// подсветка, кадр. Файл Rust - разбор строк кода `pepe-lib`, прочие - "x".
+    pub(crate) fn grammars() -> Vec<Measure> {
+        let files: Vec<(&str, &str)> = (LANGUAGES.iter())
+            .map(|&name| (name, if name == "a.rs" { measure::RUST } else { "x" }))
+            .collect();
+        let (root, state) = measure::place("grammars", &files);
+        let mut rig = Rig::at(&root, &state, SIZE);
+        rig.settle();
+        let (mut out, mut seen) = (Vec::new(), std::collections::BTreeSet::new());
+        for name in LANGUAGES {
+            let path = root.join(name);
+            let grammar = Language::of(&path).and_then(|language| language.grammar_name());
+            let spent = time(|| {
+                rig.open(&path);
+                let colored = |rig: &Rig| rig.colored(&path) || grammar.is_none();
+                rig.until(|rig| rig.shown(&path) && colored(rig));
+                rig.frame();
+            });
+            rig.settle();
+            let Some((grammar, _)) = grammar.filter(|(grammar, _)| seen.insert(*grammar)) else {
+                continue;
+            };
+            let name = format!("грамматика {grammar}: загрузка и первая подсветка");
+            out.push(Measure::of(name, vec![spent], GRAMMAR, By::P50));
+        }
+
+        out
     }
 }
