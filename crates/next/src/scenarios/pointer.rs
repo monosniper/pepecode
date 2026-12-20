@@ -1014,3 +1014,26 @@ fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
         assert_eq!(h.text("a.txt"), FILES[0].1);
     });
 }
+
+/// Над текстом другой панели указатель текстовый, над непрочитанным как текст - обычный, как у
+/// main.
+#[test]
+fn pointer_over_the_other_pane_follows_what_it_shows() {
+    both(&[("a.txt", "один\nдва\n"), ("b.txt", "б\n")], |h| {
+        std::fs::write(h.path("c.dat"), [0xff, 0, 1, 2]).unwrap();
+        h.open("a.txt", false);
+        for (name, cursor) in [("b.txt", Cursor::Text), ("c.dat", Cursor::Default)] {
+            h.open(name, true);
+            h.key("Ctrl+1");
+            let area = h.text_area(name);
+            let place = place_of(&h.exec, &area).expect("место текста");
+            let middle = Point {
+                x: place.x + place.width / 2.0,
+                y: place.y + place.height / 2.0,
+            };
+            h.exec.pointer(middle);
+            assert_ne!(h.focus(), area, "клавиши - в своей панели");
+            assert_eq!(h.exec.cursor(), cursor, "{name}");
+        }
+    });
+}

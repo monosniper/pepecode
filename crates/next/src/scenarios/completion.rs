@@ -473,3 +473,16 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
     });
 }
+
+/// Короткий список колесом не листается: колесо над ним - тексту, как у main.
+#[test]
+fn wheel_over_a_short_list_rolls_the_text() {
+    both(FILES, |h| {
+        long(h, |_| 2);
+        let over = h.label(&LIST, "alpine");
+        let top = |h: &Harness| h.see::<Viewport>(&h.path("a.rs")).unwrap().top;
+        h.wheel(over, 1.0);
+        h.wait(2000);
+        assert!(top(h) > 0.0, "текст прокручен");
+    });
+}
