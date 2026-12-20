@@ -1,0 +1,80 @@
+# errs.01 Delete в меню с данными - только у строк с крестиком
+@ popup/menu.rs
+-            K::RecentForget if matches!(self.kind, Kind::Asked(_)) => {
++            K::RecentForget if false => {
+
+# errs.02 кнопки проигрывателя не глухи к нажатию мимо меню
+@ viewers/paint.rs
+-        let deaf_under_menu = matches!(spot, Some((ViewSpot::Play | ViewSpot::Player, _)));
++        let deaf_under_menu = false;
+
+# errs.03 глухая точка не держит нажатие мимо меню
+@ exec/input/pointer.rs
+-        let deaf = under.deaf_under_menu || self.deaf_under_menu(area);
++        let deaf = self.deaf_under_menu(area);
+
+# errs.04 двоичный файл рисуется пустым текстом
+@ texts/mod.rs
+-            if !open.editor().buffer().is_supported() {
++            if false {
+
+# errs.05 надпись двоичного файла без размера
+@ texts/paint.rs
+-    let facts = [format_of(path), bytes.map(size).unwrap_or_default()];
++    let facts = [format_of(path), String::new()];
+
+# errs.06 строка со своим списком списки панели не закрывает
+@ files/acts.rs
+-        if !covered(&cx.seen()) {
++        if true {
+
+# errs.07 закрытие просят и у уже убранного списка
+@ files/acts.rs
+-            .filter(|part| seen.see::<Listing>(part).is_some())
++            .filter(|_| true)
+
+# errs.08 найденное по проекту не переезжает с папкой
+@ search/grep.rs
+-                if let Some(path) = moved(&line.path, old, new) {
++                if let Some(path) = moved(&line.path, old, new).filter(|_| false) {
+
+# errs.09 набранное в поиске вкладки "Клавиши" не опубликовано
+@ setup/mod.rs
+-            keys: self.keys.field().text().to_owned(),
++            keys: String::new(),
+
+# errs.10 ссылка оформленного докблока не своё место
+@ texts/pointer.rs
+-        if let Some((index, _, edges)) = self.link(decor, at, place) {
++        if let Some((index, _, edges)) = self.link(decor, at, place).filter(|_| false) {
+
+# errs.11 адрес ссылки докблока - тоже имя кода
+@ hints/docs.rs
+-        if WEB.iter().any(|web| url.starts_with(web)) {
++        if false {
+
+# errs.12 место имени ссылки - от начала текста, а не блока
+@ hints/docs.rs
+-                line: line + down,
++                line: down,
+
+# errs.13 место вопроса о местах не доходит до навигации
+@ nav/mod.rs
+-            NavMsg::Define(method, from) => self.define(method, from, cx),
++            NavMsg::Define(method, _) => self.define(method, None, cx),
+
+# errs.14 строки ввода, мимо которых нажали, закрываются до нажатия
+@ exec/input/pointer.rs
+-            return Some(lines);
++            self.close(lines);
++            return Some(Vec::new());
+
+# errs.15 поле окна справа от редактора ничьё
+@ layout/mod.rs
+-                let beside = at.x >= column.x + column.width
++                let beside = false && at.x >= column.x + column.width
+
+# errs.16 нажатие в поле окна у редактора клавиш не отдаёт
+@ layout/mod.rs
+                 cx.to(PanesMsg::Side { right: true });
+-                cx.focus(EDITOR);
