@@ -1,29 +1,65 @@
 //! Рисование текста: ряды с фонами, подсветкой и подсказками, курсоры, колонки слева, докблоки,
 //! подпись строки.
 
-use std::sync::Arc;
+use std::{path::Path, sync::Arc};
 
 use pepe_core::{Cursor, Editor, Inlay};
+use pepe_lib::{
+    infra::util::{name, size},
+    viewers::kind::format_of,
+};
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Icon, Item, Size, TextDecorations, Tint,
+        Area, Display, Face, Icon, Item, Look, Size, TextDecorations, Tint,
+        base::Notice,
         code::{
             CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK,
             NUMBER_PAD, PLATE_PAD, TEXT_PAD, folded_more, folded_span, within,
         },
         doc,
+        pen::Pen,
     },
     semantic,
+    text::{Text as Label, t},
 };
 
 use super::{grid::Sheet, view::Row};
 use crate::{
-    exec::input::Source,
+    exec::{Seen, input::Source},
     widget::{
         bar::{self, Mark},
         scroll::Bar,
     },
 };
+
+/// Не текст `path` объёмом `bytes` в области `area`: надпись "двоичный файл" с форматом и
+/// размером.
+pub(super) fn binary(
+    (path, bytes): (&Path, Option<u64>),
+    area: Area,
+    (look, seen): (&Look, &Seen),
+    out: &mut Display,
+) {
+    let facts = [format_of(path), bytes.map(size).unwrap_or_default()];
+    let facts: Vec<_> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
+    let pen = &mut Pen {
+        out,
+        look,
+        fonts: seen.fonts(),
+    };
+    let notice = Notice {
+        sign: pen.file_icon(&name(path), 0).0,
+        error: false,
+        title: t(Label::BinaryFile).into(),
+        detail: facts.join(" · "),
+    };
+    pen.part(area, |pen| {
+        let background = pen.look.theme.background;
+        pen.out
+            .fill((0.0, area.width as f32), 0, area.height, background);
+        pen.notice((area.width, area.height), &notice);
+    });
+}
 
 /// Область текста, из которой рисуют.
 pub(super) struct Pane<'a> {
