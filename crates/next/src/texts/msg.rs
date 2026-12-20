@@ -91,6 +91,8 @@ pub enum TextsMsg {
     },
     /// Записать; с `over` - и поверх чужих перемен на диске.
     Save { paths: Vec<PathBuf>, over: bool },
+    /// Записать по ответу на вопрос о правках: строку статуса запись не гасит, как в main.
+    SaveAnswered(Vec<PathBuf>),
     /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
     Saved {
         path: PathBuf,
@@ -137,6 +139,8 @@ pub enum TextsMsg {
     Resume(Resume),
     /// Дописать в конец: так пишет чат. Курсор, выделение и история правок - на местах.
     Append { path: PathBuf, text: String },
+    /// Меню действий текста `path`, нажатого правой кнопкой в точке `at` мимо него.
+    Menu { path: PathBuf, at: Point },
     /// Колесо над предпросмотром справа от текста: листает текст, как колесо над ним.
     Scroll {
         path: PathBuf,

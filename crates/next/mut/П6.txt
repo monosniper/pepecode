@@ -180,9 +180,10 @@
 +                if self.works.answered(id) {
 
 # 6.31 окошко рисуется под заголовком окна
+= рамка и без этого правила ниже затемнения и окошек, а с рамой под заголовком не пересекается
 @ exec/stack.rs
--            COVER | FRAME => LINE,
-+            COVER => LINE,
+-            COVER | FRAME | RIM => LINE,
++            COVER | RIM => LINE,
 
 # 6.32 меню у края окна едет за своим местом за край
 @ exec/view.rs

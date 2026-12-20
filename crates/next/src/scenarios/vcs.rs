@@ -15,9 +15,9 @@ use super::harness::{Harness, both};
 use crate::{
     exec::{
         Part,
-        input::Button,
+        input::{Button, Cursor, Source},
         place_of,
-        view::{AreaId, AreaRef, Point},
+        view::{AreaId, AreaRef, Hot, Point},
     },
     files::view::TREE,
     layout::view::FRAME,
@@ -224,6 +224,37 @@ fn authors_follow_the_lines_of_an_edited_text() {
         );
         h.key("Up");
         assert_eq!(note(h, "a.txt"), None, "у новой строки автора нет");
+    });
+}
+
+/// Подпись авторов - своё место: над ней указатель обычный, ведёт строку подсказкой; правее её
+/// конца - снова текст, как у main.
+#[test]
+fn note_of_the_line_is_a_spot_of_its_own() {
+    both_repo(FILES, |h| {
+        h.open("a.txt", false);
+        h.work();
+        let (_, words) = note(h, "a.txt").expect("подпись");
+        let area = h.text_area("a.txt");
+        let start: String = words.chars().take(6).collect();
+        let rows = h.rows(&area);
+        let (rect, _) = rows
+            .iter()
+            .find(|(_, it)| it.starts_with(&start))
+            .expect("подпись нарисована");
+        let under = |h: &mut Harness, x: f64| {
+            h.exec.pointer(Point {
+                x,
+                y: rect.y + rect.height / 2.0,
+            });
+            let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+
+            (hot.map(|(_, source)| source), h.exec.cursor())
+        };
+        let on = under(h, rect.x + rect.width / 2.0);
+        assert_eq!(on, (Some(Source::Note(0)), Cursor::Default));
+        let past = under(h, rect.x + rect.width + 20.0);
+        assert_eq!(past, (Some(Source::Text), Cursor::Text));
     });
 }
 

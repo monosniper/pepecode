@@ -1,0 +1,28 @@
+# Случайный прогон, зерно 1084: правленый файл изменён на диске, под вопросом Ctrl+колесо над деревом.
+# У main размер кода меняется: затемнение вокруг окошка колесом не листается.
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+набрать "{"
+диск записать a.ts
+    снаружи 1084 43
+работа
+колесо 197 383 вверх 1 Ctrl

@@ -165,3 +165,40 @@ fn lane_works_run_on_threads() {
     h.finish(done.join().unwrap());
     assert_eq!(h.text("a.rs"), "a");
 }
+
+/// Фон окна заливается один раз: рама - вокруг листов, листы - своим фоном; заливка под
+/// листом, которую закроет его фон, - лишний проход кадра по всему окну.
+#[test]
+fn window_backdrop_fills_each_point_once() {
+    both(&[("a.rs", "текст\n")], |h| {
+        h.open("a.rs", false);
+        let root = crate::exec::view::ROOT;
+        let window = crate::exec::place_of(&h.exec, &root).unwrap();
+        let filled: f64 = (h.exec.drawn(&root))
+            .flat_map(pepe_ui::draw::Display::items)
+            .map(|item| match *item {
+                pepe_ui::draw::Item::Fill { edges, height, .. } => {
+                    f64::from(edges.1 - edges.0) * height as f64
+                }
+                _ => 0.0,
+            })
+            .sum();
+        assert_eq!(filled, window.width * window.height);
+    });
+}
+
+/// Окно перед кадром не чистится: корень закрашивает каждую точку, прежних точек не видно.
+#[test]
+fn frame_covers_the_window_without_a_clear() {
+    both(&[("a.rs", "текст\n")], |h| {
+        h.open("a.rs", false);
+        let root = crate::exec::view::ROOT;
+        let window = crate::exec::place_of(&h.exec, &root).unwrap();
+        let size = (window.width as usize, window.height as usize);
+        let mut clean = vec![0; size.0 * size.1];
+        h.exec.raster(&mut clean, size);
+        let mut stale = vec![0x00ab_cdef; size.0 * size.1];
+        h.exec.raster(&mut stale, size);
+        assert!(clean == stale, "прежние точки видны");
+    });
+}

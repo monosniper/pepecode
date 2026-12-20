@@ -547,7 +547,7 @@ impl Vcs {
                     .see::<Held>(&())
                     .is_some_and(|held| held.has(Mods::SHIFT));
                 self.aim_field(at, cx, |field, at, by| field.press(at, (clicks, shift), by));
-                cx.grab(Grab::Hold);
+                cx.grab(Grab::Field);
             }
             _ => {}
         }

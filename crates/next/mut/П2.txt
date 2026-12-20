@@ -1062,10 +1062,9 @@
 
 # 5.20 просьба записать ещё раз при закрытии вкладки забыта
 @ guard/mod.rs
- let paths = save.clone();
--cx.to(TextsMsg::Save { paths, over });
+-cx.to(TextsMsg::SaveAnswered(save.clone()));
 +if save.iter().all(|path| cx.see::<Writing>(path).is_none()) {
-+cx.to(TextsMsg::Save { paths, over });
++cx.to(TextsMsg::SaveAnswered(save.clone()));
 +}
 
 # 6.01 удалённый снаружи файл не пишется

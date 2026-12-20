@@ -1,0 +1,23 @@
+# Случайный прогон, зерно 1082: вид указателя после меню текста у нижнего края.
+# У main - иначе (поле "указатель"), см. сценарий pointer_after_a_menu_at_the_bottom.
+окно 1100x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = on
+программы git
+файл a.txt повтор 30
+    строка {n}: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi
+файл b.txt
+    второй
+файл c.txt
+    третий
+файл d/e.txt
+    четвёртый
+сеанс
+    tab <проект>/a.txt
+    tab <проект>/b.txt
+    tab <проект>/c.txt
+    shown <проект>/a.txt
+---
+щелчок 329 450 право

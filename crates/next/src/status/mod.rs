@@ -237,14 +237,16 @@ impl Component for Status {
         let place = seen.place(&STATUS).map(|(_, place)| place.rect);
         let spot = place.and_then(|rect| self.bar(rect, now, seen).under(at));
 
-        Some(match spot {
+        let under = match spot {
             Some(source) => Under {
                 cursor: Cursor::Pointer,
                 source,
                 ..Under::default()
             },
             None => Under::default(),
-        })
+        };
+
+        Some(under.rolls_text())
     }
 
     fn paint(

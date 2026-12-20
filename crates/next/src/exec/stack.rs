@@ -41,15 +41,15 @@ pub(super) fn path(seen: &Seen, area: &AreaRef) -> Vec<AreaRef> {
 }
 
 /// Что рисуется в `now` снизу вверх: каждая видимая область в каждом её месте; место, которое
-/// не поверх, - сразу над давшей его областью. Рамка окна нажимается поверх всего, а рисуется под
-/// затемнением и окошками; строки ввода - под рамой: её углы лежат поверх их теней.
+/// не поверх, - сразу над давшей его областью. Рамка окна нажимается поверх строк ввода, а рисуется
+/// под ними; строки ввода - под рамой: её углы лежат поверх их теней.
 pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaRef, Rect)> {
     let mut layers = Vec::new();
     let drawn = |area: &&AreaRef| {
         let top = path(seen, area).pop();
         match top.map_or(0, |top| level(seen, &top)) {
             LINE => COVER,
-            COVER | FRAME => LINE,
+            COVER | FRAME | RIM => LINE,
             level => level,
         }
     };
@@ -77,20 +77,23 @@ pub(super) fn layers(seen: &Seen, stack: &StackView, now: Instant) -> Vec<(AreaR
 
 const COVER: usize = 1;
 const LINE: usize = 2;
-const FRAME: usize = 7;
+const FRAME: usize = 3;
+const RIM: usize = 8;
 
-/// Уровень области в порядке поверх.
+/// Уровень области в порядке поверх. Рамка окна - под затемнением и оверлеями: у main окошко и
+/// экран настроек закрывают и её.
 fn level(seen: &Seen, area: &AreaRef) -> usize {
     let Some(view) = seen.see::<Area>(area) else {
         return 0;
     };
     let menu = view.keys.is_some_and(|keys| keys.context == Context::Menu);
     match view.kind {
+        AreaKind::Rim => RIM,
         AreaKind::Frame => FRAME,
-        AreaKind::Tip => 6,
-        AreaKind::Overlay { .. } if menu => 4,
-        AreaKind::Overlay { .. } => 5,
-        AreaKind::Veil => 3,
+        AreaKind::Tip => 7,
+        AreaKind::Overlay { .. } if menu => 5,
+        AreaKind::Overlay { .. } => 6,
+        AreaKind::Veil => 4,
         AreaKind::Line { .. } => LINE,
         AreaKind::Cover => COVER,
         AreaKind::Pane => 0,

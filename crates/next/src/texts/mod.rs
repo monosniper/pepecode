@@ -12,6 +12,7 @@ pub mod view;
 
 use std::{
     collections::{HashMap, VecDeque},
+    ops::Range,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -99,6 +100,9 @@ pub struct Texts {
     pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
+    /// Видимые строки текста с клавишами, когда мигание начали: начинает его их смена, а не всякая
+    /// перемена вида.
+    sight: Option<(PathBuf, Range<usize>)>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
     pointed: Tracked<Pointing>,
@@ -329,6 +333,18 @@ impl Texts {
         Some((caret(focused, elapsed), start + turn(elapsed)))
     }
 
+    /// Строки текста `path`, видимые целиком с его верха, как их считает main.
+    fn sight(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<Range<usize>> {
+        let editor = self.open.get(path)?.editor();
+        let height = Self::place(path, cx)?.height as usize;
+        let line = cx.look().line().max(1);
+        let end = editor.rows().saturating_sub(1);
+        let first = (editor.top().max(0.0) as usize).min(end);
+        let last = (first + (height / line).max(1) - 1).min(end);
+
+        Some(editor.line_at(first)..editor.line_at(last) + 1)
+    }
+
     /// Видимое место текста, кто бы его ни дал; есть и до того, как текст открыт.
     fn place(path: &Path, cx: &Cx<Self>) -> Option<Rect> {
         let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
@@ -522,12 +538,14 @@ impl Texts {
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
-    fn save(&mut self, path: &PathBuf, over: bool, cx: &mut Cx<Self>) {
+    fn save(&mut self, path: &PathBuf, (over, asked): (bool, bool), cx: &mut Cx<Self>) {
         let during = cx.seen().version::<Writing>(path);
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
-        cx.emit(TextsEvent::Saving);
+        if asked {
+            cx.emit(TextsEvent::Saving);
+        }
         open.again = during.map(|during| Again {
             over: over || open.again.is_some_and(|again| again.over),
             during,
@@ -567,6 +585,10 @@ impl Texts {
         let rescued = None;
         if self.open.get(&path).is_some() {
             return self.show(path, Opening { at, how, rescued }, cx);
+        }
+        // Клавиши - редактору сразу, а не когда файл прочтут, как в main.
+        if how.show && !how.stay && !how.peek {
+            cx.focus(EDITOR);
         }
         if let Some(opening) = self.opening.get_mut(&path) {
             (opening.at, opening.how) = (at, how);
@@ -837,7 +859,14 @@ impl Component for Texts {
                 }
             }
             TextsMsg::Save { paths, over } => {
-                paths.iter().for_each(|path| self.save(path, over, cx));
+                paths
+                    .iter()
+                    .for_each(|path| self.save(path, (over, true), cx));
+            }
+            TextsMsg::SaveAnswered(paths) => {
+                paths
+                    .iter()
+                    .for_each(|path| self.save(path, (false, false), cx));
             }
             TextsMsg::Saved {
                 path,
@@ -887,6 +916,7 @@ impl Component for Texts {
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
             TextsMsg::Resume(resume) => self.resume(resume, cx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx),
+            TextsMsg::Menu { path, at } => self.menu(&path, at, Source::Around, cx),
             TextsMsg::Scroll { path, wheel } => self.wheel(&path, wheel, cx),
             TextsMsg::Keys(path) => self.unside(Some(&path), cx),
         }
@@ -914,7 +944,12 @@ impl Component for Texts {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Caret(path) | KeyRef::Viewport(path) => {
-                if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+                if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+                    return;
+                }
+                let sight = self.sight(path, cx).map(|lines| (path.clone(), lines));
+                let moved = std::mem::replace(&mut self.sight, sight) != self.sight;
+                if moved || matches!(key, KeyRef::Caret(_)) {
                     self.blinks = Some(cx.now);
                 }
             }
@@ -978,7 +1013,7 @@ impl Component for Texts {
         };
         match input {
             Input::Text(text) => self.typed(path, Command::Type(text), Follow::Reveal, cx),
-            Input::Act(K::FileSave, _) => self.save(path, false, cx),
+            Input::Act(K::FileSave, _) => self.save(path, (false, true), cx),
             Input::Act(K::CodeFixes, _) => cx.to(DiagMsg::Fixes { path: path.clone() }),
             Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
                 self.copy(path, act == K::EditCut, cx);

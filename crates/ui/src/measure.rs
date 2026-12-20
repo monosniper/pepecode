@@ -27,6 +27,36 @@ pub const RANKED: [&str; 5] = [
     "Acountsrevice",
 ];
 
+/// Файлы языков с грамматиками замера грамматик: имя у языка, известного настройкам.
+pub const LANGUAGES: [&str; 26] = [
+    "a.php",
+    "a.js",
+    "a.ts",
+    "a.tsx",
+    "a.rs",
+    "a.html",
+    "a.json",
+    "a.css",
+    "a.sql",
+    "a.md",
+    "a.yaml",
+    "a.sh",
+    "Makefile",
+    "a.toml",
+    "a.xml",
+    "a.py",
+    "a.go",
+    "a.ini",
+    "a.java",
+    "a.c",
+    "a.cpp",
+    "a.lua",
+    "a.diff",
+    "a.graphql",
+    "a.rb",
+    "a.twig",
+];
+
 /// Файлы замера кадра: в 300 тыс. строк, строки шире окна и длинные строки с токенами.
 pub fn frame_files() -> [(&'static str, String); 3] {
     [

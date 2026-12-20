@@ -50,6 +50,10 @@ pub enum Source {
     Mark(usize),
     /// Знак докблока с первой строкой и сам оформленный блок.
     Doc(usize),
+    /// Подпись после конца строки.
+    Note(usize),
+    /// Поле редактора вокруг текста.
+    Around,
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,
@@ -149,6 +153,9 @@ pub struct Past {
     pub right: bool,
     pub hover: bool,
     pub wheel: bool,
+    /// Колесо и щипок - мимо всего под точкой, тексту, куда ведут клавиши редактора: так у main
+    /// всё, что само не листается.
+    pub text: bool,
 }
 
 impl Default for Under {
@@ -177,6 +184,16 @@ pub enum Button {
 }
 
 impl Under {
+    /// Колесо в этой точке - тексту, куда ведут клавиши редактора.
+    pub fn rolls_text(self) -> Self {
+        let past = Past {
+            text: true,
+            ..self.past
+        };
+
+        Under { past, ..self }
+    }
+
     /// Действие кнопки `button`.
     fn act(&self, button: Button) -> Option<Act> {
         match button {
@@ -193,6 +210,8 @@ pub enum Grab {
     /// Ведут место или край: с первого движения; ушедший из окна указатель отпускает, Esc идёт
     /// мимо.
     Hold,
+    /// Ведут выделение в поле: то же, а вид указателя - по месту под ним, как у main.
+    Field,
     /// Двигают само окошко: то же, а указатель сразу - сжатая ладонь.
     Shove,
     /// Несут вещь: начинается, когда указатель отошёл от места нажатия; уход из окна и Esc

@@ -1,0 +1,28 @@
+# Случайный прогон, зерно 1244: экран настроек закрыт после протяжки и удаления файла.
+# У main - иначе (поле "настройки"), см. сценарий settings_after_a_pull.
+окно 1100x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = on
+программы git
+файл a.txt повтор 30
+    строка {n}: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi
+файл b.txt
+    второй
+файл c.txt
+    третий
+файл d/e.txt
+    четвёртый
+сеанс
+    tab <проект>/a.txt
+    tab <проект>/b.txt
+    tab <проект>/c.txt
+    shown <проект>/a.txt
+---
+нажать 28 558
+указатель 329 230
+отпустить 329 230
+диск удалить a.txt
+работа
+набрать "\n"

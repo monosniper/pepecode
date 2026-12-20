@@ -156,6 +156,9 @@ pub struct Scroll {
     impulse: Option<(f64, Instant)>,
     /// Когда прокручивали; пока едет - конец доезда.
     moved: Option<Instant>,
+    /// Когда прокручивали до нынешнего доезда: прерванный до первого шага, он полосы не
+    /// показывает.
+    before: Option<Instant>,
     /// Где внутри ползунка его держат.
     grip: Option<f64>,
     /// Указатель стоит на полосе.
@@ -350,16 +353,20 @@ impl Scroll {
         self.halt(now);
         self.glide = Glide::new(path, goal - to, decay, now);
         if to != drawn {
+            self.before = self.moved;
             self.moved = Some(self.glide.map_or(now, |glide| glide.end));
         }
 
         to - span.at
     }
 
-    /// Доезда нет; ехал - прокручивали до `now`.
+    /// Доезда нет; ехал - прокручивали до `now`, а не успел тронуться - прокрутки не было.
     fn halt(&mut self, now: Instant) {
-        if self.moving(now) {
-            self.moved = Some(now);
+        if let Some(glide) = self.glide.filter(|glide| now < glide.end) {
+            self.moved = match now > glide.start {
+                true => Some(now),
+                false => self.before,
+            };
         }
         self.glide = None;
     }

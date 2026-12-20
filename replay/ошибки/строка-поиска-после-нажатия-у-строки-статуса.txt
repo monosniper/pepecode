@@ -1,0 +1,27 @@
+# Случайный прогон, зерно 1061: набор в строке поиска после нажатия у строки статуса и протяжки.
+# У main - иначе (поле "строка"), см. сценарий find_line_after_a_press_by_the_status.
+окно 1100x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = on
+программы git
+файл a.txt повтор 30
+    строка {n}: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi
+файл b.txt
+    второй
+файл c.txt
+    третий
+файл d/e.txt
+    четвёртый
+сеанс
+    tab <проект>/a.txt
+    tab <проект>/b.txt
+    tab <проект>/c.txt
+    shown <проект>/a.txt
+---
+клавиша Ctrl+Super+R
+нажать 28 558
+указатель 329 130
+отпустить 329 130
+клавиша Shift+0

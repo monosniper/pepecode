@@ -74,10 +74,10 @@
 @ exec/input/pointer.rs
 -        let hit = hit.filter(|(area, _)| !self.barred(area));
 
-# 10.2 под окошком не отвечает и рамка
+# 10.2 под окошком отвечает и рамка
 @ exec/input/pointer.rs
--        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
-+        self.missed(area).iter().any(|(_, (_, passes))| !passes)
+-        self.missed(area).iter().any(|(_, (_, passes))| !passes)
++        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
 
 # 7.1 сообщение о сбое снимает команда, которая его вызвала
 @ status/mod.rs
@@ -210,7 +210,8 @@
 -        next = seen.place(area).map(|(by, _)| by).filter(|by| *by != area);
 +        next = None;
 
-# r.12 колесо над окошком листает текст под ним
-@ exec/input/pointer.rs
--        if let Some((area, _)) = self.hit(at, |past| past.wheel) {
-+        if let Some(area) = Some(self.leaf()) {
+# r.12 колесо над окошком не листает текст
+@ popup/mod.rs
+-            _ => under.rolls_text(),
++            _ if *area != AreaId::Menu => under,
++            _ => under.rolls_text(),

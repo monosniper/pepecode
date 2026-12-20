@@ -85,13 +85,14 @@ fn scroll() -> Option<Measure> {
             }));
             rig.pump();
         }
-        rig.settle();
+        rig.quiet();
     }
 
     Some(sample.measure("прокрутка колесом, кадр", times, By::P99))
 }
 
-/// Буква в середине текста: нажатие и кадр; работы полос - между нажатиями.
+/// Буква в середине текста: нажатие и кадр; между нажатиями - тишина, как у окна рабочего
+/// редактора.
 fn typing() -> Option<Measure> {
     let sample = measure::scroll(true);
     let mut rig = shown(&sample)?;
@@ -102,7 +103,7 @@ fn typing() -> Option<Measure> {
     let mut times = Vec::new();
     for _ in 0..KEYS {
         times.push(rig.timed(|rig| rig.typed("x")));
-        rig.settle();
+        rig.quiet();
     }
 
     Some(sample.measure("набор буквы, нажатие и кадр", times, By::P99))

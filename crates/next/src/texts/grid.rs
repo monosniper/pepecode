@@ -4,12 +4,15 @@ use std::sync::Arc;
 
 use pepe_core::{Cursor, Editor};
 use pepe_ui::draw::{
-    Face, Fonts, Look,
-    code::{digits, gutter_width, seek_line, sign_start, within},
+    DocBlock, Face, Fonts, Line, Look, TextDecorations,
+    code::{NOTE_MIN, digits, folded_more, gutter_width, note_left, seek_line, sign_start, within},
 };
 
 use super::view::{Grid, Row};
-use crate::exec::view::{Point, Rect};
+use crate::{
+    exec::view::{Point, Rect},
+    widget::bar,
+};
 
 /// Окно непереносимой строки кончается и начинается на ячейке, кратной этому: табы считаются так
 /// же, как от начала строки, а сдвиг вбок в пределах шага не раскладывает строку заново.
@@ -59,6 +62,50 @@ impl<'a> Sheet<'a> {
             fonts,
             width,
         }
+    }
+
+    /// Граница символа `column` ряда от левого края области.
+    pub(super) fn stop(&self, row: &Row, column: usize) -> f32 {
+        self.grid.gutter + row.lead - self.grid.shift + row.stop(column)
+    }
+
+    /// Ряд - конец своей строки.
+    pub(super) fn ends(&self, row: &Row) -> bool {
+        row.last && self.editor.buffer().line_len(row.line) <= row.to
+    }
+
+    /// Докблок, который рисуется оформленным на месте строки `line`.
+    pub(super) fn doc<'d>(&self, decor: &'d TextDecorations, line: usize) -> Option<&'d DocBlock> {
+        let docs = &decor.docs;
+        let at = docs.binary_search_by_key(&line, |block| block.head).ok()?;
+
+        self.editor.is_tall(line).then(|| &docs[at])
+    }
+
+    /// Подпись после конца ряда `row`, укороченная до полосы прокрутки области шириной `width`, и
+    /// её место; при месте меньше `NOTE_MIN` символов её нет.
+    pub(super) fn note(
+        &self,
+        decor: &TextDecorations,
+        row: &Row,
+        width: usize,
+    ) -> Option<(Arc<Line>, (f32, i32))> {
+        let (_, text) = decor.note.as_ref().filter(|note| note.0 == row.line)?;
+        if !self.ends(row) || self.doc(decor, row.line).is_some() {
+            return None;
+        }
+        let (look, grid) = (self.look, self.grid);
+        let more = folded_more(self.editor, row.line);
+        let end = self.stop(row, usize::MAX);
+        let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
+        let room = bar::left(width, look.scale) as f32 - left;
+        if room < NOTE_MIN * grid.cell {
+            return None;
+        }
+        let line = self.fonts.fit(Face::Caption, text, room, look.scale);
+        let top = look.scale.centered(Face::Caption, row.top, grid.line);
+
+        Some((line, (left, top)))
     }
 
     /// Ряды области высотой `height`: свёрнутые строки пропущены, высокая

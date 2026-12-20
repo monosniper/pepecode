@@ -118,12 +118,14 @@ impl Files {
     /// Несомое - в точке `at`: папка броска - строки под ней, файла - его папка, остальной панели -
     /// корень. `pull` - указатель стоит за краем столько секунд: дерево едет.
     pub(super) fn pull(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
-        let (row, copy) = (self.row_at(at, cx), copies(cx));
         let panel = cx.seen().place(&PANEL);
         let zone = match panel.is_some_and(|(_, place)| place.rect.has(at)) {
             true => Zone::Panel,
             false => Zone::Pane,
         };
+        // Строка - только под указателем над панелью: над текстом на той же высоте папки нет.
+        let row = (zone == Zone::Panel).then(|| self.row_at(at, cx)).flatten();
+        let copy = copies(cx);
         let (Some(shelf), Some(held)) = (self.shelf.get_mut(&(), cx), &mut self.held) else {
             return;
         };

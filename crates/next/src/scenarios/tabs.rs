@@ -757,3 +757,19 @@ fn renamed_files_keep_their_places_in_both_panels() {
         assert!(h.visible(&h.text_area("e.txt")));
     });
 }
+
+/// Другая вкладка закрыта посреди протяжки: несомая остаётся в руке.
+#[test]
+fn carried_tab_outlives_another_closed() {
+    both(ABC, |h| {
+        opened(h, &["a.txt", "b.txt", "c.txt"]);
+        let a = h.tab("a.txt");
+        carry(h, "b.txt", a);
+        assert!(h.visible(&GHOST));
+        h.exec.send(crate::texts::msg::TextsMsg::Close {
+            paths: vec![h.path("c.txt")],
+        });
+        h.settle();
+        assert!(h.visible(&GHOST), "несомая - в руке");
+    });
+}

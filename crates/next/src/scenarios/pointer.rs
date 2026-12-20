@@ -764,10 +764,10 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
         assert_eq!(size(h), 15.0);
         h.key("Ctrl+0");
         assert_eq!(size(h), 13.0);
-        // Вне текста щипок - ничего.
+        // Над заголовком щипок - тоже размер кода, как у main: всё, что само не листается.
         h.exec.pointer(Point { x: 300.0, y: HEAD });
         h.exec.pinch(0.5, TouchPhase::Moved);
-        assert_eq!(size(h), 13.0);
+        assert_eq!(size(h), 19.0);
         for _ in 0..40 {
             h.exec.pointer(spot);
             h.exec.pinch(0.08, TouchPhase::Moved);
@@ -1012,5 +1012,80 @@ fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
         h.key("Ctrl+Backspace");
         assert_eq!(h.focus(), text);
         assert_eq!(h.text("a.txt"), FILES[0].1);
+    });
+}
+
+/// Над текстом другой панели указатель текстовый, над непрочитанным как текст - обычный, как у
+/// main.
+#[test]
+fn pointer_over_the_other_pane_follows_what_it_shows() {
+    both(&[("a.txt", "один\nдва\n"), ("b.txt", "б\n")], |h| {
+        std::fs::write(h.path("c.dat"), [0xff, 0, 1, 2]).unwrap();
+        h.open("a.txt", false);
+        for (name, cursor) in [("b.txt", Cursor::Text), ("c.dat", Cursor::Default)] {
+            h.open(name, true);
+            h.key("Ctrl+1");
+            let area = h.text_area(name);
+            let place = place_of(&h.exec, &area).expect("место текста");
+            let middle = Point {
+                x: place.x + place.width / 2.0,
+                y: place.y + place.height / 2.0,
+            };
+            h.exec.pointer(middle);
+            assert_ne!(h.focus(), area, "клавиши - в своей панели");
+            assert_eq!(h.exec.cursor(), cursor, "{name}");
+        }
+    });
+}
+
+/// Края окна - поверх окошка, и оно их не держит, как у main.
+#[test]
+fn window_edges_answer_under_a_window() {
+    use ResizeDirection::*;
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.key("Ctrl+W");
+        assert!(h.title().is_some(), "окошко");
+        let edge = Point { x: 0.0, y: 300.0 };
+        h.exec.pointer(edge);
+        assert_eq!(h.exec.cursor(), Cursor::from(West));
+        h.tap(edge, Button::Left, 1);
+        assert_eq!(h.exec.take_window(), [WindowOp::DragResize(West)]);
+        assert!(h.title().is_some(), "окошко на месте");
+    });
+}
+
+/// Правая кнопка на поле другой панели: клавиши - ей, меню - её текста, как у main.
+#[test]
+fn right_press_around_the_other_text_opens_its_menu() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", true);
+        h.key("Ctrl+1");
+        assert_eq!(h.focus(), h.text_area("a.txt"));
+        let place = place_of(&h.exec, &h.text_area("b.txt")).expect("место текста");
+        let above = Point {
+            x: place.x + place.width / 2.0,
+            y: place.y - 2.0,
+        };
+        h.press(above, Button::Right);
+        assert_eq!(h.focus(), h.text_area("b.txt"), "клавиши - другой панели");
+        assert!(h.popup(AreaId::Menu), "меню её текста");
+    });
+}
+
+/// Правая кнопка при выделенном курсор не двигает: меню - о выделенном, как у main.
+#[test]
+fn right_press_keeps_the_selection() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        let area = h.text_area("a.txt");
+        let word = h.at(&area, 0, 1);
+        h.tap(word, Button::Left, 2);
+        let chosen = selected(h, "a.txt");
+        assert!(chosen.is_some());
+        h.press(h.at(&area, 2, 2), Button::Right);
+        assert_eq!(selected(h, "a.txt"), chosen);
     });
 }

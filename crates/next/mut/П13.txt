@@ -70,9 +70,10 @@
 
 # 13.14 смена проекта не ждёт записи
 @ guard/mod.rs
--                        cx.to(TextsMsg::Save { paths, over: false });
+                         }
+-                        cx.to(TextsMsg::SaveAnswered(paths));
 -                        self.settle(cx);
-+                        cx.to(TextsMsg::Save { paths, over: false });
++                        cx.to(TextsMsg::SaveAnswered(paths));
 +                        self.left(true, cx);
 
 # 13.15 отказ записи не отменяет смену проекта

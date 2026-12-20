@@ -719,7 +719,7 @@ impl Setup {
             };
             field.press((at.x, spot), (clicks, extend), by);
             open.pressed = Some(spot);
-            cx.grab(Grab::Hold);
+            cx.grab(Grab::Field);
         }
     }
 

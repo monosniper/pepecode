@@ -599,3 +599,25 @@ fn wider_numbers_wrap_the_text_anew() {
         }
     });
 }
+
+/// Доезд прерван набором на ходу: полоса видна и гаснет с этого времени.
+#[test]
+fn glide_stopped_on_its_way_leaves_the_bar() {
+    both(&[("a.txt", &long())], |h| {
+        h.exec.window(sized(1.0));
+        h.open("a.txt", false);
+        h.wait(3000);
+        let at = h.at(&h.text_area("a.txt"), 12, 3);
+        // Курсор виден и после доезда: набор текст не двигает.
+        h.click(&h.text_area("a.txt"), 12, 3);
+        h.wait(3000);
+        h.wheel(at, 1.0);
+        h.wait(40);
+        h.key("x");
+        h.settle();
+        h.wait(100);
+        let frames = h.exec.frames();
+        h.pass(BAR_HOLD + BAR_FADE * 2);
+        assert!(h.exec.frames() > frames, "полоса видна и гаснет кадрами");
+    });
+}

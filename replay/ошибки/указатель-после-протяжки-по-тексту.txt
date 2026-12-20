@@ -1,0 +1,32 @@
+# Случайный прогон, зерно 1066: вид указателя после протяжки по тексту, изменённому снаружи.
+# У main - иначе (поле "указатель"), см. сценарий pointer_after_a_pull_over_the_text.
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+набрать "()"
+диск записать a.ts
+    снаружи 1066 98
+работа
+нажать 329 130
+указатель 322 90
+отпустить 322 90
+набрать "\n"
+щелчок 285 90
