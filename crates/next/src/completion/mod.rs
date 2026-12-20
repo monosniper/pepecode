@@ -113,6 +113,28 @@ feeds! { Completion {
     }
 } }
 
+impl Completion {
+    /// Строка списка под точкой.
+    fn spot(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let rect = seen.place(&LIST)?.1.at(now);
+        let found = self.listed((rect, now), (look, seen), |list, place, room| {
+            let point = (at.x - room.left as f64, at.y - room.top as f64);
+
+            measured(look, fonts, |pen| place.under(pen, list, point))
+        });
+        let Some(Some((PopupSpot::Row(row), _))) = found else {
+            return Some(Under::default());
+        };
+
+        Some(Under {
+            source: Source::Row(row),
+            cursor: Pointer::Pointer,
+            ..Under::default()
+        })
+    }
+}
+
 impl Open {
     fn rows(&self) -> Rows<'static> {
         Rows::Even {
@@ -497,23 +519,13 @@ impl Component for Completion {
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let rect = seen.place(&LIST)?.1.at(now);
-        let found = self.listed((rect, now), (look, seen), |list, place, room| {
-            let point = (at.x - room.left as f64, at.y - room.top as f64);
+    /// Короткий список колесом не листается: оно - тексту.
+    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let under = self.spot(area, at, now, seen)?;
+        let long =
+            (self.open.get(&())).is_some_and(|open| open.completing.items.len() > POPUP_ROWS);
 
-            measured(look, fonts, |pen| place.under(pen, list, point))
-        });
-        let Some(Some((PopupSpot::Row(row), _))) = found else {
-            return Some(Under::default());
-        };
-
-        Some(Under {
-            source: Source::Row(row),
-            cursor: Pointer::Pointer,
-            ..Under::default()
-        })
+        Some(if long { under } else { under.rolls_text() })
     }
 
     fn paint(

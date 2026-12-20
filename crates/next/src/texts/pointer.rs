@@ -205,15 +205,11 @@ impl Texts {
         let here = typed(seen).is_some_and(|it| it.path == path && it.over == place.over);
         // Текст без клавиш - одно место; над ним указатель текстовый, как у текста с клавишами.
         if !here {
-            let supported = open.editor().buffer().is_supported();
-            return Under {
-                cursor: if supported {
-                    Pointer::Text
-                } else {
-                    Pointer::Default
-                },
-                ..text
+            let cursor = match open.editor().buffer().is_supported() {
+                true => Pointer::Text,
+                false => Pointer::Default,
             };
+            return Under { cursor, ..text };
         }
         let place = place.at(now);
         // Пока выделение ведут, полоса и знаки под указателем ни при чём.

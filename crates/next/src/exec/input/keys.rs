@@ -428,7 +428,7 @@ impl Exec {
     }
 
     /// Область, куда ведут клавиши редактора, у кого бы они ни были.
-    fn text_area(&self) -> AreaRef {
+    pub(super) fn text_area(&self) -> AreaRef {
         let seen = self.seen();
         let mut leaf = &EDITOR;
         while let Some(child) = seen.see::<Area>(leaf).and_then(|view| view.active.as_ref()) {

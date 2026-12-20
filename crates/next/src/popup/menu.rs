@@ -140,6 +140,11 @@ impl Menu {
         menu
     }
 
+    /// Строк больше, чем видно: колесо его листает.
+    pub(super) fn long(&self) -> bool {
+        self.items.len() > POPUP_ROWS
+    }
+
     /// Открылось: выбрано нынешнее значение.
     pub(super) fn opened(&mut self, now: Instant) {
         let checked = |shown: &Shown| self.items[shown.item].sign == Some(Sign::Check);

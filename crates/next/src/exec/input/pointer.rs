@@ -164,7 +164,7 @@ impl Exec {
         self.begin();
         self.pointing.at = Some(at);
         self.acted(Action::Wheel);
-        if let Some((area, _)) = self.hit(at, |past| past.wheel) {
+        if let Some(area) = self.rolled(at) {
             self.push(Step::Input(area, Input::Wheel { at, delta, phase }));
         }
         self.finish();
@@ -177,7 +177,7 @@ impl Exec {
         }
         self.begin();
         if let Some(at) = self.pointing.at
-            && let Some((area, _)) = self.hit(at, |past| past.wheel)
+            && let Some(area) = self.rolled(at)
         {
             self.push(Step::Input(area, Input::Pinch { at, delta, phase }));
         }
@@ -333,6 +333,16 @@ impl Exec {
         }
 
         None
+    }
+
+    /// Кому колесо в точке `at`.
+    fn rolled(&mut self, at: Point) -> Option<AreaRef> {
+        let (area, under) = self.hit(at, |past| past.wheel)?;
+
+        Some(match under.past.text {
+            true => self.text_area(),
+            false => area,
+        })
     }
 
     fn press_at(&mut self, at: Point, button: Button) {

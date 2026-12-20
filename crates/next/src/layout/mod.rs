@@ -264,53 +264,9 @@ impl Component for Layout {
         }
     }
 
+    /// Рамка, края окна и границы панелей колесом не листаются: оно - тексту.
     fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
-        let hand = |act, source| Under {
-            act,
-            source,
-            cursor: Cursor::Pointer,
-            ..Under::default()
-        };
-        match area {
-            AreaId::Root => Some(Under::default()),
-            // Границы - поверх панелей: зазор между ними - в области редактора.
-            AreaId::Edges => {
-                let gaps = seen.see::<Rooms>(&())?.gaps;
-                let on = |gap: &Option<draw::Area>| gap.is_some_and(|gap| Rect::from(gap).has(at));
-
-                Some(Under {
-                    source: GRIPS[gaps.iter().position(on)?],
-                    cursor: Cursor::EwResize,
-                    ..Under::default()
-                })
-            }
-            AreaId::Frame => {
-                let name = project(seen);
-                let head = head(&name, seen)?;
-                let button = head.under((at.x as f32, at.y as f32));
-
-                Some(match button {
-                    Some(Button::Project) => hand(Some(Act::MainMenu), Source::MenuButton),
-                    Some(Button::Branch) if head.heading.checkout => {
-                        hand(Some(Act::Key(K::GitCheckout)), Source::Branch)
-                    }
-                    Some(Button::Close) => hand(Some(Act::Quit), Source::CloseButton),
-                    Some(Button::Minimize) => hand(None, Source::Minimize),
-                    Some(Button::Maximize) => hand(None, Source::Maximize),
-                    Some(Button::Branch) | None => Under::default(),
-                })
-            }
-            AreaId::Rim => {
-                let side = rim(at, seen)?;
-
-                Some(Under {
-                    source: Source::Edge(side),
-                    cursor: side.into(),
-                    ..Under::default()
-                })
-            }
-            _ => None,
-        }
+        self.spot(area, at, seen).map(Under::rolls_text)
     }
 
     fn paint(
@@ -384,6 +340,58 @@ impl Component for Layout {
             favicon: std::mem::take(&mut self.favicon),
             ..Layout::default()
         };
+    }
+}
+
+impl Layout {
+    /// Что под точкой рамки, края окна, границы панелей.
+    fn spot(&self, area: &AreaId, at: Point, seen: &Seen) -> Option<Under> {
+        let hand = |act, source| Under {
+            act,
+            source,
+            cursor: Cursor::Pointer,
+            ..Under::default()
+        };
+        match area {
+            AreaId::Root => Some(Under::default()),
+            // Границы - поверх панелей: зазор между ними - в области редактора.
+            AreaId::Edges => {
+                let gaps = seen.see::<Rooms>(&())?.gaps;
+                let on = |gap: &Option<draw::Area>| gap.is_some_and(|gap| Rect::from(gap).has(at));
+
+                Some(Under {
+                    source: GRIPS[gaps.iter().position(on)?],
+                    cursor: Cursor::EwResize,
+                    ..Under::default()
+                })
+            }
+            AreaId::Frame => {
+                let name = project(seen);
+                let head = head(&name, seen)?;
+                let button = head.under((at.x as f32, at.y as f32));
+
+                Some(match button {
+                    Some(Button::Project) => hand(Some(Act::MainMenu), Source::MenuButton),
+                    Some(Button::Branch) if head.heading.checkout => {
+                        hand(Some(Act::Key(K::GitCheckout)), Source::Branch)
+                    }
+                    Some(Button::Close) => hand(Some(Act::Quit), Source::CloseButton),
+                    Some(Button::Minimize) => hand(None, Source::Minimize),
+                    Some(Button::Maximize) => hand(None, Source::Maximize),
+                    Some(Button::Branch) | None => Under::default(),
+                })
+            }
+            AreaId::Rim => {
+                let side = rim(at, seen)?;
+
+                Some(Under {
+                    source: Source::Edge(side),
+                    cursor: side.into(),
+                    ..Under::default()
+                })
+            }
+            _ => None,
+        }
     }
 }
 

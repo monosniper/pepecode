@@ -86,7 +86,6 @@ fn directory_of_a_new_outside_file_is_coloured_new() {
 }
 
 #[test]
-#[ignore = "ошибка: Ctrl+колесо над строкой статуса и полосой заголовка не меняет размер кода, у main меняет"]
 fn ctrl_wheel_past_the_text_sizes_the_code() {
     let (seen, _) = played("ctrl-колесо-над-строкой-статуса");
     assert_eq!(seen["масштаб"], "(1.0, 15.0, None)");
@@ -129,7 +128,6 @@ fn key_over_the_settings_goes_to_the_open_prompt() {
 }
 
 #[test]
-#[ignore = "ошибка: колесо под окошком о сервере языка текст не прокручивает, у main прокручивает"]
 fn wheel_under_a_popup_scrolls_the_text() {
     let (_, frame) = played("колесо-под-окошком");
     let line = frame
@@ -140,7 +138,6 @@ fn wheel_under_a_popup_scrolls_the_text() {
 }
 
 #[test]
-#[ignore = "ошибка: колесо над строкой статуса текст не прокручивает, у main прокручивает"]
 fn wheel_over_the_status_scrolls_the_text() {
     let (_, frame) = played("колесо-над-строкой-статуса");
     let number = frame
@@ -185,7 +182,6 @@ fn thumb_after_an_edit_in_wrapped_text() {
 }
 
 #[test]
-#[ignore = "ошибка: после Ctrl+колеса вбок над полосой прокрутки мигание курсора идёт не как у main"]
 fn blink_after_ctrl_wheel_over_the_scrollbar() {
     let (_, frame) = played("мигание-после-ctrl-колеса-над-полосой");
     // Курсор в начале первой строки: у main через 400 мс погашен.
@@ -203,14 +199,12 @@ fn wheel_at_a_new_point_keeps_the_pointer() {
 }
 
 #[test]
-#[ignore = "ошибка: после протяжки от шапки дерева на текст Ctrl+колесо не меняет размер кода, у main меняет"]
 fn ctrl_wheel_after_a_pull_from_the_tree_head() {
     let (seen, _) = played("ctrl-колесо-после-протяжки-от-шапки");
     assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");
 }
 
 #[test]
-#[ignore = "ошибка: при открытом меню Ctrl+колесо над текстом не меняет размер кода, у main меняет"]
 fn ctrl_wheel_under_a_menu_sizes_the_code() {
     let (seen, _) = played("ctrl-колесо-при-меню");
     assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");

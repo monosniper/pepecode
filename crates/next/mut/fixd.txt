@@ -1,0 +1,55 @@
+# d01 над текстом без клавиш указатель обычный
+@ texts/pointer.rs
+-                true => Pointer::Text,
++                true => Pointer::Default,
+
+# d02 над текстом без клавиш указатель текстовый и у не текста
+@ texts/pointer.rs
+-                false => Pointer::Default,
++                false => Pointer::Text,
+
+# d03 у подписи авторов нет своего места
+@ texts/pointer.rs
+-        if let Some(tip) = sheet.note_under(&decor, at, place) {
++        if let Some(tip) = sheet.note_under(&decor, at, place).filter(|_| false) {
+
+# d04 место подписи - во всю ширину после конца строки
+@ texts/pointer.rs
+-        spot.has(at).then(|| Tip {
++        (at.x >= spot.x && spot.y <= at.y && at.y < spot.y + spot.height).then(|| Tip {
+
+# d05 колесо рамки, статуса, окошек - тому, что под точкой
+@ exec/input/pointer.rs
+-        Some(match under.past.text {
++        Some(match under.past.text && false {
+
+# d06 короткое меню колесо берёт себе
+@ popup/mod.rs
+-            _ => under.rolls_text(),
++            _ if *area == AreaId::Menu => under,
++            _ => under.rolls_text(),
+
+# d07 длинное меню колесо отдаёт тексту
+@ popup/mod.rs
+-            Some(menu) if menu.long() => under,
++            Some(menu) if menu.long() && false => under,
+
+# d08 короткий список дополнения колесо берёт себе
+@ completion/mod.rs
+-        Some(if long { under } else { under.rolls_text() })
++        Some(under)
+
+# d09 строка статуса колесо берёт себе
+@ status/mod.rs
+-        Some(under.rolls_text())
++        Some(under)
+
+# d10 мигание начинает всякая перемена вида
+@ texts/mod.rs
+-                if moved || matches!(key, KeyRef::Caret(_)) {
++                if moved || true {
+
+# d11 мигание не начинает и смена курсора
+@ texts/mod.rs
+-                if moved || matches!(key, KeyRef::Caret(_)) {
++                if moved {

@@ -151,6 +151,9 @@ pub struct Past {
     pub right: bool,
     pub hover: bool,
     pub wheel: bool,
+    /// Колесо и щипок - мимо всего под точкой, тексту, куда ведут клавиши редактора: так у main
+    /// всё, что само не листается.
+    pub text: bool,
 }
 
 impl Default for Under {
@@ -179,6 +182,16 @@ pub enum Button {
 }
 
 impl Under {
+    /// Колесо в этой точке - тексту, куда ведут клавиши редактора.
+    pub fn rolls_text(self) -> Self {
+        let past = Past {
+            text: true,
+            ..self.past
+        };
+
+        Under { past, ..self }
+    }
+
     /// Действие кнопки `button`.
     fn act(&self, button: Button) -> Option<Act> {
         match button {

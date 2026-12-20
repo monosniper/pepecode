@@ -764,10 +764,10 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
         assert_eq!(size(h), 15.0);
         h.key("Ctrl+0");
         assert_eq!(size(h), 13.0);
-        // Вне текста щипок - ничего.
+        // Над заголовком щипок - тоже размер кода, как у main: всё, что само не листается.
         h.exec.pointer(Point { x: 300.0, y: HEAD });
         h.exec.pinch(0.5, TouchPhase::Moved);
-        assert_eq!(size(h), 13.0);
+        assert_eq!(size(h), 19.0);
         for _ in 0..40 {
             h.exec.pointer(spot);
             h.exec.pinch(0.08, TouchPhase::Moved);

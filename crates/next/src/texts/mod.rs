@@ -12,6 +12,7 @@ pub mod view;
 
 use std::{
     collections::{HashMap, VecDeque},
+    ops::Range,
     path::{Path, PathBuf},
     time::Instant,
 };
@@ -99,6 +100,9 @@ pub struct Texts {
     pasting: VecDeque<Spot>,
     /// С какого времени мигает курсор.
     blinks: Option<Instant>,
+    /// Видимые строки текста с клавишами, когда мигание начали: начинает его их смена, а не всякая
+    /// перемена вида.
+    sight: Option<(PathBuf, Range<usize>)>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
     pointed: Tracked<Pointing>,
@@ -327,6 +331,18 @@ impl Texts {
         let elapsed = now.saturating_duration_since(start);
 
         Some((caret(focused, elapsed), start + turn(elapsed)))
+    }
+
+    /// Строки текста `path`, видимые целиком с его верха, как их считает main.
+    fn sight(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<Range<usize>> {
+        let editor = self.open.get(path)?.editor();
+        let height = Self::place(path, cx)?.height as usize;
+        let line = cx.look().line().max(1);
+        let end = editor.rows().saturating_sub(1);
+        let first = (editor.top().max(0.0) as usize).min(end);
+        let last = (first + (height / line).max(1) - 1).min(end);
+
+        Some(editor.line_at(first)..editor.line_at(last) + 1)
     }
 
     /// Видимое место текста, кто бы его ни дал; есть и до того, как текст открыт.
@@ -914,7 +930,12 @@ impl Component for Texts {
     fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
         match key {
             KeyRef::Caret(path) | KeyRef::Viewport(path) => {
-                if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+                if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+                    return;
+                }
+                let sight = self.sight(path, cx).map(|lines| (path.clone(), lines));
+                let moved = std::mem::replace(&mut self.sight, sight) != self.sight;
+                if moved || matches!(key, KeyRef::Caret(_)) {
                     self.blinks = Some(cx.now);
                 }
             }

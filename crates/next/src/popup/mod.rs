@@ -484,6 +484,73 @@ fn lit(area: &AreaId, seen: &Seen) -> Option<Source> {
     (*over == own(area.clone())).then_some(*source)
 }
 
+impl Popup {
+    /// Что под точкой окошка и меню.
+    fn spot(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+        let (look, fonts) = (seen.look(), seen.fonts());
+        let point = (at.x, at.y);
+        if *area != AreaId::Menu {
+            let view = seen.see::<Dialog>(area)?;
+            let place = view.lay((look, fonts), window(seen));
+            let spot =
+                view.with(|dialog| measured(look, fonts, |pen| place.under(pen, dialog, point)));
+
+            let cursor = match spot {
+                None => Cursor::Default,
+                Some(ModalSpot::Head) => Cursor::Grab,
+                Some(_) => Cursor::Pointer,
+            };
+
+            return Some(Under {
+                source: spot.map_or(Source::Nowhere, modal_source),
+                cursor,
+                // Нажатия подряд по шапке - свои, а не вместе с кнопками.
+                spot: (usize::from(spot == Some(ModalSpot::Head)), 0),
+                ..Under::default()
+            });
+        }
+        let rect = seen.place(&own(AreaId::Menu))?.1.at(now);
+        let found = self.listed((rect, now), (look, seen), |list, place, room| {
+            let corner = (room.left as f64, room.top as f64);
+            let point = (point.0 - corner.0, point.1 - corner.1);
+            let found = measured(look, fonts, |pen| place.under(pen, list, point));
+
+            found.map(|(found, at)| (found, spot(at, corner)))
+        });
+        let Some((found, spot)) = found? else {
+            return Some(Under::default());
+        };
+        let name = || {
+            seen.see::<Listed>(&())?
+                .places
+                .as_ref()
+                .map(|it| it.name.as_str().into())
+        };
+        let text = match found {
+            PopupSpot::Row(_) => None,
+            PopupSpot::Name => name().map(TipText::Text),
+            PopupSpot::Filter(bit) => Some(TipText::Button {
+                name: USAGES[bit].1,
+                act: None,
+            }),
+            PopupSpot::Forget(_) => Some(TipText::Button {
+                name: t(Text::ForgetRecent),
+                act: Some(K::RecentForget),
+            }),
+        };
+
+        Some(Under {
+            source: menu_source(found),
+            cursor: match found {
+                PopupSpot::Name => Cursor::Default,
+                _ => Cursor::Pointer,
+            },
+            tip: text.map(|text| Tip { text, spot }),
+            ..Under::default()
+        })
+    }
+}
+
 impl Component for Popup {
     const PART: Part = Part::Popup;
     const WATCHES: &'static [Family] = &[Family::Standing];
@@ -561,67 +628,16 @@ impl Component for Popup {
         }
     }
 
+    /// Окошко и короткое меню колесом не листаются: оно - тексту.
     fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let point = (at.x, at.y);
-        if *area != AreaId::Menu {
-            let view = seen.see::<Dialog>(area)?;
-            let place = view.lay((look, fonts), window(seen));
-            let spot =
-                view.with(|dialog| measured(look, fonts, |pen| place.under(pen, dialog, point)));
+        let under = self.spot(area, at, now, seen)?;
+        let menu = (*area == AreaId::Menu)
+            .then(|| self.menu.get(&()))
+            .flatten();
 
-            let cursor = match spot {
-                None => Cursor::Default,
-                Some(ModalSpot::Head) => Cursor::Grab,
-                Some(_) => Cursor::Pointer,
-            };
-
-            return Some(Under {
-                source: spot.map_or(Source::Nowhere, modal_source),
-                cursor,
-                // Нажатия подряд по шапке - свои, а не вместе с кнопками.
-                spot: (usize::from(spot == Some(ModalSpot::Head)), 0),
-                ..Under::default()
-            });
-        }
-        let rect = seen.place(&own(AreaId::Menu))?.1.at(now);
-        let found = self.listed((rect, now), (look, seen), |list, place, room| {
-            let corner = (room.left as f64, room.top as f64);
-            let point = (point.0 - corner.0, point.1 - corner.1);
-            let found = measured(look, fonts, |pen| place.under(pen, list, point));
-
-            found.map(|(found, at)| (found, spot(at, corner)))
-        });
-        let Some((found, spot)) = found? else {
-            return Some(Under::default());
-        };
-        let name = || {
-            seen.see::<Listed>(&())?
-                .places
-                .as_ref()
-                .map(|it| it.name.as_str().into())
-        };
-        let text = match found {
-            PopupSpot::Row(_) => None,
-            PopupSpot::Name => name().map(TipText::Text),
-            PopupSpot::Filter(bit) => Some(TipText::Button {
-                name: USAGES[bit].1,
-                act: None,
-            }),
-            PopupSpot::Forget(_) => Some(TipText::Button {
-                name: t(Text::ForgetRecent),
-                act: Some(K::RecentForget),
-            }),
-        };
-
-        Some(Under {
-            source: menu_source(found),
-            cursor: match found {
-                PopupSpot::Name => Cursor::Default,
-                _ => Cursor::Pointer,
-            },
-            tip: text.map(|text| Tip { text, spot }),
-            ..Under::default()
+        Some(match menu {
+            Some(menu) if menu.long() => under,
+            _ => under.rolls_text(),
         })
     }
 
