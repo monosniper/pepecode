@@ -8,6 +8,7 @@ mod problems;
 pub mod view;
 
 use std::{
+    collections::BTreeMap,
     path::{Path, PathBuf},
     sync::Arc,
     time::Instant,
@@ -25,7 +26,7 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     files::view::{NamePaint, NamePaintView},
-    servers::view::Problems,
+    servers::view::{Problems, ProblemsView},
     texts::{
         msg::{Aim, Cause, Over, TextsEvent, TextsMsg},
         view::{Decor, Journal, Text},
@@ -37,11 +38,8 @@ use msg::{Asked, DiagMsg};
 use problems::{merged, problems_at};
 use view::{Checked, Fault, FaultView};
 
-/// Открытый текст: подчёркивания и отметки его замечаний; ревизия и отметка диска, после
-/// которых его проверка уже назначена.
-struct Marks {
-    seen: (u64, Option<DiskStamp>),
-}
+/// Открытый текст: подчёркивания и отметки его замечаний.
+struct Marks;
 
 /// Замечания своих проверок к файлу.
 struct Found {
@@ -61,6 +59,9 @@ pub struct Diag {
     /// Версия проверок из настроек, по которым идут задания.
     checks: Option<u64>,
     marks: Tracked<Marks>,
+    /// Ревизия и отметка диска открытого текста, после которых его проверка уже назначена: вне
+    /// отметок, чтобы правка не сводила их лишний раз.
+    seen: BTreeMap<PathBuf, (u64, Option<DiskStamp>)>,
     found: Tracked<Found>,
     names: Tracked<Names>,
     tip: Tracked<Tip>,
@@ -81,14 +82,19 @@ feeds! { Diag {
 impl View<Decor> for Marks {
     fn view(&self, path: &PathBuf, seen: &mut Reader) -> TextDecorations {
         let (served, own) = (seen.see::<Problems>(path), seen.see::<Checked>(path));
-        let Some(text) = seen
-            .see::<Text>(path)
-            .filter(|_| served.is_some() || own.is_some())
-        else {
+        if served.is_none() && own.is_none() {
             return TextDecorations::default();
+        }
+        // Места сервера - к тексту, который он сдвинул: правка сводит отметки раз, после сдвига.
+        let snapshot = match served.and_then(ProblemsView::text) {
+            Some(snapshot) => snapshot,
+            None => match seen.see::<Text>(path) {
+                Some(text) => &text.snapshot,
+                None => return TextDecorations::default(),
+            },
         };
-        let all = merged(served, own.map(|own| &**own), &text.snapshot);
-        let last = text.snapshot.line_count().saturating_sub(1);
+        let all = merged(served, own.map(|own| &**own), snapshot);
+        let last = snapshot.line_count().saturating_sub(1);
         let (problems, starts) = problems::marks(&all, last);
 
         TextDecorations {
@@ -147,6 +153,7 @@ impl Default for Diag {
             root: None,
             checks: None,
             marks: Tracked::default(),
+            seen: BTreeMap::new(),
             found: Tracked::default(),
             names: Tracked::starting([(Part::Diag, Names)]),
             tip: Tracked::default(),
@@ -163,6 +170,7 @@ impl Diag {
     fn text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.see::<Text>(path) else {
             self.marks.remove(path, cx);
+            self.seen.remove(path);
             if let Some(found) = self.found.get_mut(path, cx) {
                 found.revision = None;
             }
@@ -173,9 +181,9 @@ impl Diag {
         };
         let revision = text.revision();
         let seen = (revision, text.disk);
-        let fresh = self.marks.get(path).is_none_or(|marks| marks.seen != seen);
-        if fresh {
-            self.marks.insert(path.clone(), Marks { seen }, cx);
+        let fresh = self.seen.insert(path.clone(), seen) != Some(seen);
+        if self.marks.get(path).is_none() {
+            self.marks.insert(path.clone(), Marks, cx);
         }
         if self
             .found
@@ -357,6 +365,7 @@ impl Component for Diag {
             root: self.root.take(),
             checks: self.checks,
             marks: std::mem::take(&mut self.marks),
+            seen: std::mem::take(&mut self.seen),
             found: std::mem::take(&mut self.found),
             names: std::mem::take(&mut self.names),
             queue: std::mem::take(&mut self.queue),

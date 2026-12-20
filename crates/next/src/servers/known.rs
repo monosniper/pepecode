@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Change;
+use pepe_core::{Change, Snapshot};
 use pepe_lib::{
     diag::Problem,
     lang::{
@@ -18,9 +18,9 @@ use crate::{
     texts::view::{Decor, JournalView, TextView},
 };
 
-/// Замечания серверов к файлу.
+/// Замечания серверов к файлу и открытый текст, к которому их места.
 #[derive(Default)]
-pub(super) struct Held(Vec<(SubId, Remarks)>);
+pub(super) struct Held(Vec<(SubId, Remarks)>, Option<Snapshot>);
 
 struct Remarks {
     /// К какому тексту места; `None` - к файлу на диске, который сервер читал сам.
@@ -55,12 +55,14 @@ impl Held {
     }
 
     pub(super) fn behind(&self, revision: u64) -> bool {
-        self.0.iter().any(|(_, it)| it.revision != Some(revision))
+        self.1.as_ref().map(Snapshot::revision) != Some(revision)
+            || self.0.iter().any(|(_, it)| it.revision != Some(revision))
     }
 
     /// Места - к тексту `text`; начало заменено - замечания нет, журнал правок не помнит - ждут
     /// свежих.
     pub(super) fn follow(&mut self, text: &TextView, journal: Option<&JournalView>) {
+        self.1 = Some(text.snapshot.clone());
         for (_, remarks) in &mut self.0 {
             let Some(from) = remarks.revision.replace(text.revision()) else {
                 continue;
@@ -87,7 +89,10 @@ impl Held {
 
 impl View<Problems> for Held {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> ProblemsView {
-        ProblemsView(self.0.iter().map(|(_, it)| it.noted.clone()).collect())
+        ProblemsView {
+            noted: self.0.iter().map(|(_, it)| it.noted.clone()).collect(),
+            text: self.1.clone(),
+        }
     }
 }
 
