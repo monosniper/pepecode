@@ -1,8 +1,11 @@
 //! Панели и вкладки: что показано и кто в редакторе принимает клавиши, ряды вкладок и их
 //! протяжка, меню вкладки, пустой редактор.
 
+mod band;
 mod drag;
+mod menu;
 pub mod msg;
+mod places;
 mod sides;
 mod strip;
 pub mod view;
@@ -13,57 +16,36 @@ use std::{
     time::Instant,
 };
 
-use pepe_core::{Cursor, is_outside_project};
+use pepe_core::Cursor;
 use pepe_lib::{
-    editor::{
-        scroll::wheel_of,
-        tabs::{CloseAction, PathForm, TabAction},
-    },
+    editor::scroll::wheel_of,
     infra::util::{located, name},
     platform,
 };
-use pepe_ui::{
-    draw::base::{self, Island, flag_of},
-    draw::{
-        self, Display, Look,
-        pen::{CRUMBS, EmptyPlace, Pen, Tab as Drawn, tab_cross},
-    },
-    text::Phrase,
+use pepe_ui::draw::{
+    self, Display, Look,
+    pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
 };
 
 use crate::{
     exec::{
-        Component, Cx, Due, Family, Frames, KeyRef, Part, Reader, Reply, Seen, Tracked, View,
-        feeds,
-        input::{Act, Button, Cursor as Pointer, Grab, Input, Source, Tip, TipText, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Origin, Place, PlaceId, PlaceView,
-            Point, Project, Rect, Stack,
-        },
-        work::Slot,
+        Component, Cx, Due, Family, Frames, KeyRef, Part, Reply, Seen, Tracked, feeds,
+        input::{Act, Button, Cursor as Pointer, Input, Source, Tip, TipText, Under},
+        view::{Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack},
     },
-    files::view::flagged,
-    hints::view::Crumbs,
-    layout::view::{Favicon, Rooms},
-    popup::{
-        Popup,
-        msg::{Anchor, Ask, Item, Listing, Picked},
-    },
-    preview::view::Aside,
+    layout::view::Favicon,
+    popup::msg::Picked,
     search::view::searching,
-    status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
-    vcs::view::{Authors, authors_width, names},
     widget::scroll::Whole,
 };
 use drag::{Ghost, Held, Shift};
 use msg::{Order, PanesEvent, PanesMsg};
 use sides::Sides;
-use strip::{Strip, page};
-use view::{Islands, IslandsView, Landing, Shown, ShownView, Tabs, TabsView, strip, text_area};
+use view::{Islands, Landing, Shown, Tabs, strip};
 
 /// Протягиваемая вкладка над окном.
 const GHOST: AreaRef = AreaRef {
@@ -72,9 +54,6 @@ const GHOST: AreaRef = AreaRef {
 };
 
 const GLIDE_DEADLINE: &str = "доезд вкладок";
-
-/// Место вопроса меню вкладки.
-const MENU: Slot = Slot::new("tab menu");
 
 /// Вкладка файла; место её в ряду - у панелей.
 struct Tab {
@@ -129,113 +108,6 @@ feeds! { Panes {
         Place(PlaceId { area: GHOST, by: GHOST }),
     }
 } }
-
-impl View<Shown> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> ShownView {
-        ShownView {
-            shown: self.shown.clone(),
-            right: self.right,
-        }
-    }
-}
-
-impl View<Tabs> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> TabsView {
-        TabsView {
-            rows: self.rows.clone(),
-            tops: self.tops,
-        }
-    }
-}
-
-impl View<Islands> for Sides {
-    fn view(&self, (): &(), seen: &mut Reader) -> IslandsView {
-        let editor = seen.place(&EDITOR).map(|(_, place)| place.rect.area());
-        let Some((editor, rooms)) = editor.zip(seen.see::<Rooms>(&())) else {
-            return IslandsView::default();
-        };
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let island = |side: usize| {
-            let column = rooms.columns[side];
-            let area = draw::Area {
-                left: column.left,
-                width: column.width,
-                ..editor
-            };
-            let rows = page(&self.rows[side], column.width, look, fonts);
-            let mut island = Island::new(area, look.scale.ui, rows);
-            // Колонка авторов строк показанного - слева от текста.
-            let authors = self.shown[side]
-                .as_ref()
-                .and_then(|it| seen.see::<Authors>(it));
-            if let Some(authors) = authors {
-                let width = authors_width(*authors, look.scale.ui, column.width);
-                island.text.left += width;
-                island.text.width -= width;
-            }
-
-            (side == 0 || column.width > 0).then_some(island)
-        };
-        let mut islands = [0, 1].map(island);
-        // Предпросмотр справа от текста активной панели.
-        let active = usize::from(self.right);
-        let aside = seen.see::<Aside>(&()).cloned().flatten();
-        let place = aside.zip(islands[active]).map(|(aside, island)| {
-            let (cut, place, gap) = base::aside(island, aside.share, aside.apart, look.scale.ui);
-            islands[active] = Some(cut);
-            (place, gap)
-        });
-        // Полоса крошек показанного - внизу острова под текстом и колонкой авторов.
-        for (side, island) in islands.iter_mut().enumerate() {
-            let crumbs = self.shown[side]
-                .as_ref()
-                .and_then(|it| seen.see::<Crumbs>(it));
-            if let (Some(island), Some(_)) = (island, crumbs) {
-                let height = look.scale.size(CRUMBS).min(island.text.height);
-                island.text.height -= height;
-            }
-        }
-
-        IslandsView(islands, place)
-    }
-}
-
-impl View<Area> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView {
-            active: self.active().cloned().map(text_area),
-            ..AreaView::plain(AreaKind::Pane)
-        }
-    }
-}
-
-impl View<Place> for Tab {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let is = |it: &Option<PathBuf>| it.as_ref() == Some(path);
-        let side = (seen.see::<Shown>(&())).and_then(|shown| shown.shown.iter().position(is));
-        let island = side
-            .zip(seen.see::<Islands>(&()))
-            .and_then(|(side, islands)| islands.0[side]);
-        let text = island.map(|island| Rect::from(island.text));
-
-        text.unwrap_or_default().into()
-    }
-}
-
-impl View<Area> for Band {
-    fn view(&self, _: &bool, _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
-    }
-}
-
-impl View<Place> for Band {
-    fn view(&self, right: &bool, seen: &mut Reader) -> PlaceView {
-        let island = (seen.see::<Islands>(&())).and_then(|islands| islands.0[usize::from(*right)]);
-        let tabs = island.map(|island| Rect::from(island.tabs));
-
-        tabs.unwrap_or_default().into()
-    }
-}
 
 impl Default for Panes {
     fn default() -> Self {
@@ -403,193 +275,6 @@ impl Panes {
             self.settle(cx);
             cx.to(PanesMsg::Reveal);
             cx.focus(EDITOR);
-        }
-    }
-
-    /// Закрывает вкладки по пункту `action` вкладки `path`.
-    fn close(&self, path: &PathBuf, action: CloseAction, cx: &mut Cx<Self>) {
-        let paths = (self.sides.get(&())).map_or_else(Vec::new, |it| it.closing(path, action));
-        if !paths.is_empty() {
-            cx.to(TextsMsg::Close { paths });
-        }
-    }
-
-    /// Путь вкладки `path` в виде `form` - в буфер обмена.
-    fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).map_or(Path::new(""), |root| root);
-        let text = form.of(path, root);
-        cx.to(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
-        cx.copy(text);
-    }
-
-    /// Ряды полос под их ширину: свои прокручены на `shift`, а с `show` виден ряд показанной; у
-    /// другой панели он виден всегда.
-    fn roll(&mut self, shift: isize, show: bool, cx: &mut Cx<Self>) {
-        let Some(sides) = self.sides.get(&()) else {
-            return;
-        };
-        let strips = self.strips(&cx.seen());
-        let mut tops = sides.tops;
-        for (side, strip) in strips.iter().enumerate() {
-            let (Some(strip), own) = (strip, side == sides.own()) else {
-                continue;
-            };
-            let shown = sides.shown[side].as_ref();
-            let at = shown.and_then(|path| sides.rows[side].iter().position(|it| it == path));
-            let shift = if own { shift } else { 0 };
-            tops[side] = strip.rolled(shift, at.filter(|_| show || !own));
-        }
-        if tops != sides.tops
-            && let Some(sides) = self.sides.get_mut(&(), cx)
-        {
-            sides.tops = tops;
-        }
-    }
-
-    /// Вкладка `at` полосы `right`.
-    fn tab(&self, right: bool, at: usize) -> Option<PathBuf> {
-        let sides = self.sides.get(&())?;
-
-        sides.rows[usize::from(right)].get(at).cloned()
-    }
-
-    /// Нажатие в полосе вкладок: клавиши - её панели. Вкладка показывается, и её можно понести;
-    /// знак закрытия закрывает, правая кнопка открывает меню.
-    fn press(
-        &mut self,
-        right: bool,
-        (at, source): (Point, Source),
-        button: Button,
-        cx: &mut Cx<Self>,
-    ) {
-        let Source::Tab { index, cross, .. } = source else {
-            self.go(cx, |sides| sides.select(right));
-            return cx.focus(EDITOR);
-        };
-        let Some(path) = self.tab(right, index) else {
-            return;
-        };
-        match button {
-            Button::Left if cross => {
-                self.go(cx, |sides| sides.select(right));
-                self.close(&path, CloseAction::This, cx);
-            }
-            Button::Left => {
-                self.take(path.clone(), at, cx);
-                self.go(cx, |sides| sides.show(&path));
-                cx.grab(Grab::Carry);
-            }
-            Button::Right => {
-                self.go(cx, |sides| sides.select(right));
-                self.menu(&path, right, (at, source), cx);
-            }
-            _ => return,
-        }
-        cx.focus(EDITOR);
-    }
-
-    /// Правая кнопка на поле редактора в точке `at`: клавиши - панели под ней, меню - её текста.
-    fn around(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let right = cx.see::<Rooms>(&()).is_some_and(|rooms| {
-            let column = rooms.columns[1];
-
-            column.width > 0 && at.x >= column.left as f64
-        });
-        self.go(cx, |sides| sides.select(right));
-        cx.focus(EDITOR);
-        if let Some(path) = self.shown() {
-            cx.to(TextsMsg::Menu { path, at });
-        }
-    }
-
-    fn menu(&self, path: &PathBuf, right: bool, (at, source): (Point, Source), cx: &mut Cx<Self>) {
-        let Some(opened) = self.tabs.get(path).map(|tab| tab.opened) else {
-            return;
-        };
-        let item = |action: &TabAction| {
-            let (text, key) = action.label(right);
-
-            Item {
-                text: text.into(),
-                key: Some(key),
-                ..Item::default()
-            }
-        };
-        let act = Act::Menu;
-        let listing = Listing {
-            origin: Some(Origin { act, source }),
-            anchor: Anchor::Point(at),
-            items: TabAction::ALL.iter().map(item).collect(),
-            tall: false,
-            places: None,
-        };
-        cx.ask::<Popup>(Ask::Menu(listing), MENU, move |answer| PanesMsg::Picked {
-            opened,
-            answer,
-        });
-    }
-
-    /// Выбран пункт меню вкладки `opened`, если она ещё открыта.
-    fn picked(&mut self, opened: u64, item: usize, cx: &mut Cx<Self>) {
-        let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
-        let path = tab.map(|(path, _)| path.clone());
-        let Some((path, action)) = path.zip(TabAction::ALL.get(item)) else {
-            return;
-        };
-        match *action {
-            TabAction::Carry => self.carry(&path, None, cx),
-            TabAction::Path(form) => Self::copy_path(&path, form, cx),
-            TabAction::Close | TabAction::Others | TabAction::Right | TabAction::All => {
-                if let Some(action) = action.close() {
-                    self.close(&path, action, cx);
-                }
-            }
-        }
-    }
-
-    /// Вкладки полосы `right` на экране в `now`: номер в ряду и место от угла полосы.
-    fn laid(
-        &self,
-        right: bool,
-        now: Instant,
-        seen: &Seen,
-    ) -> Vec<(usize, &PathBuf, pepe_ui::draw::base::Rect)> {
-        let side = usize::from(right);
-        let strip: Option<Strip> = self.strips(seen).into_iter().nth(side).flatten();
-        let Some((strip, sides)) = strip.zip(self.sides.get(&())) else {
-            return Vec::new();
-        };
-        let hidden = self.ghost.get(&()).map(|ghost| &ghost.path);
-        let row = sides.rows[side].iter().enumerate();
-        let row = row.filter(|(_, path)| Some(*path) != hidden);
-
-        row.filter_map(|(at, path)| {
-            let shift = self.tabs.get(path)?.shift.at(now);
-
-            Some((at, path, strip.rect(at, shift)?))
-        })
-        .collect()
-    }
-
-    /// Вкладка `path` для рисования на месте `rect`.
-    fn drawn<'a>(
-        path: &'a Path,
-        name: &'a str,
-        rect: pepe_ui::draw::base::Rect,
-        seen: &Seen<'a>,
-    ) -> Drawn<'a> {
-        let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
-
-        Drawn {
-            name,
-            rect,
-            dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
-            outside: is_outside_project(path, root),
-            tint: names(seen).map(|names| (path, names)),
-            flagged: flag_of(flagged(seen), path, false),
-            shown: false,
-            lit: false,
-            closing: false,
         }
     }
 
