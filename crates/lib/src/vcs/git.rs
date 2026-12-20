@@ -231,15 +231,6 @@ fn hunks(diff: &str) -> impl Iterator<Item = (usize, usize)> + '_ {
     })
 }
 
-/// Запускает `git` с аргументами `arguments` и именем файла `path` в каталоге этого файла,
-/// со сроком `limit`.
-pub fn about(path: &Path, arguments: &[&str], limit: Duration) -> Option<String> {
-    let (directory, name) = (path.parent()?, path.file_name()?.to_str()?);
-    let arguments: Vec<&str> = arguments.iter().copied().chain([name]).collect();
-
-    run(directory, &arguments, limit).ok()
-}
-
 /// Начало следующего (`step > 0`) или предыдущего изменённого места от строки `line`, по
 /// кругу. Место - подряд идущие строки из отсортированного списка `changed`; переход ведёт
 /// к его первой строке.

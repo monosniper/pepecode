@@ -36,11 +36,6 @@ pub fn install() {
     }));
 }
 
-/// Паника фонового потока приходит в `proxy` именем потока.
-pub fn report_to(proxy: Proxy<String>) {
-    let _ = REPORT.set(proxy);
-}
-
 /// Делает `work`; `None` - она запаниковала.
 pub fn catch<R>(work: impl FnOnce() -> R) -> Option<R> {
     panic::catch_unwind(AssertUnwindSafe(work)).ok()
@@ -85,27 +80,6 @@ pub mod dry {
 
     thread_local! {
         static NAMES: RefCell<Option<Vec<String>>> = const { RefCell::new(None) };
-    }
-
-    /// Потоки этого потока теста дальше не запускаются.
-    pub fn start() {
-        NAMES.with_borrow_mut(|names| *names = Some(Vec::new()));
-    }
-
-    /// Имена потоков, не запущенных с прошлого вызова.
-    pub fn taken() -> Vec<String> {
-        NAMES.with_borrow_mut(|names| names.as_mut().map(std::mem::take).unwrap_or_default())
-    }
-
-    /// Поток теста исполняет задание обвязки сам: потоки задания (чтение вывода процесса и
-    /// подобные) работают до `resume`, как в работе.
-    pub fn pause() -> Option<Vec<String>> {
-        NAMES.with_borrow_mut(Option::take)
-    }
-
-    /// Снова без фоновой работы, с именами, накопленными до `pause`.
-    pub fn resume(names: Option<Vec<String>>) {
-        NAMES.with_borrow_mut(|kept| *kept = names);
     }
 
     pub(super) fn skips(name: &str) -> bool {

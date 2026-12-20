@@ -242,11 +242,6 @@ impl<F: Typed> KeysTab<F> {
         self.popup.is_some_and(|popup| popup.record.is_some())
     }
 
-    /// Вкладка забирает все нажатия: идёт запись или поиск по нажатию.
-    pub fn capturing(&self) -> bool {
-        self.recording() || self.by_press.is_some()
-    }
-
     /// Строки списка: действия по поиску, сегменту и поиску по нажатию, группы с ними.
     pub fn lines(&self, facts: Facts) -> Vec<Line> {
         let typed = self.field.input().text.trim();
@@ -475,11 +470,6 @@ impl<F: Typed> KeysTab<F> {
 
         Some((values, notice))
     }
-
-    /// Вкладку покидают: поверхность и поиск по нажатию закрываются, поиск очищается.
-    pub fn leave(&mut self) {
-        *self = KeysTab::default();
-    }
 }
 
 /// Значения файла настроек без сочетания номер `at` у действия `act`.
@@ -628,63 +618,6 @@ mod tests {
             verdict(Act::ViewZoomIn, ESC),
             Verdict::Forbidden("Esc в просмотре неизменяемо".into())
         );
-    }
-
-    #[test]
-    fn confirm_writes_the_lines_and_replace_takes_the_stroke_away() {
-        let keymap = Bindings::default();
-        let mut tab: KeysTab = KeysTab::default();
-        tab.open(Act::CodeSignature, None, Some(1));
-        assert!(tab.recording() && tab.capturing());
-        assert_eq!(tab.confirm(&keymap), None);
-        tab.hear(Heard::Stroke(ctrl(b'B')));
-        let (values, notice) = tab.confirm(&keymap).unwrap();
-        assert_eq!(
-            values,
-            [
-                ("key.code.definition".to_owned(), Some("none".to_owned())),
-                (
-                    "key.code.signature".to_owned(),
-                    Some("Ctrl+P, Ctrl+B".to_owned())
-                ),
-            ]
-        );
-        assert_eq!(
-            notice.as_deref(),
-            Some("Ctrl+B снято с \"Перейти к определению\"")
-        );
-        assert!(tab.popup().is_none());
-        // Запрет: основная кнопка начинает запись заново.
-        tab.open(Act::FindFile, None, Some(1));
-        tab.hear(Heard::Stroke(Stroke::new(Mods::SHIFT, Letter(b'Q'))));
-        assert_eq!(tab.confirm(&keymap), None);
-        assert_eq!(tab.verdict(&keymap), Some(Verdict::Waiting));
-        // Повторный щелчок по тому же месту закрывает поверхность.
-        tab.open(Act::FindFile, None, Some(1));
-        assert!(tab.popup().is_none());
-        // Замена на месте плашки; список, равный умолчанию, удаляет строку.
-        tab.open(Act::EditDuplicate, Some(0), Some(0));
-        let alt_d = Stroke::new(Mods::ALT, Letter(b'D'));
-        tab.hear(Heard::Stroke(alt_d));
-        let values = tab.confirm(&keymap).unwrap().0;
-        assert_eq!(
-            values,
-            [("key.edit.duplicate".to_owned(), Some("Alt+D".to_owned()))]
-        );
-        let (changed, _) = parse("key.edit.duplicate = Alt+D\n");
-        tab.open(Act::EditDuplicate, Some(0), Some(0));
-        tab.hear(Heard::Stroke(ctrl(b'D')));
-        let values = tab.confirm(&changed.keymap).unwrap().0;
-        assert_eq!(values, [("key.edit.duplicate".to_owned(), None)]);
-        assert_eq!(
-            without(&keymap, Act::EditRedo, 0),
-            [("key.edit.redo".to_owned(), Some("Ctrl+Y".to_owned()))]
-        );
-        // Esc отменяет запись, плашки без изменений; поверхность остаётся.
-        tab.open(Act::EditDuplicate, Some(0), Some(0));
-        tab.hear(Heard::Stroke(alt_d));
-        tab.stop_recording();
-        assert!(!tab.recording() && tab.popup().is_some());
     }
 
     #[test]

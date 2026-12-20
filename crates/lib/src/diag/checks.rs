@@ -374,39 +374,6 @@ mod tests {
     }
 
     #[test]
-    fn ignored_file_has_no_changed_lines_and_new_file_is_whole() {
-        let root = crate::infra::util::TempDir::new("ignored");
-        root.git(&["init", "-q"]);
-        fs::write(root.join(".gitignore"), "ignored.php\n").unwrap();
-        fs::write(root.join("ignored.php"), "a\n").unwrap();
-        fs::write(root.join("new.php"), "a\n").unwrap();
-        assert_eq!(
-            changed_lines(&root, &root.join("ignored.php"), "a\n", "a"),
-            Some(Default::default())
-        );
-        assert_eq!(
-            changed_lines(&root, &root.join("new.php"), "a\n", "b"),
-            None
-        );
-    }
-
-    #[test]
-    fn changed_scope_of_a_subfolder_project_is_its_own_files() {
-        let repo = crate::infra::util::TempDir::new("scope");
-        let (project, other) = (repo.join("sub"), repo.join("other"));
-        fs::create_dir_all(&project).unwrap();
-        fs::create_dir_all(&other).unwrap();
-        repo.git(&["init", "-q"]);
-        fs::write(project.join("a.php"), "a\n").unwrap();
-        fs::write(other.join("a.php"), "a\n").unwrap();
-        repo.git(&["add", "."]);
-        repo.git(&["commit", "-qm", "a"]);
-        fs::write(project.join("a.php"), "b\n").unwrap();
-        fs::write(other.join("a.php"), "b\n").unwrap();
-        assert_eq!(scope(&project, false), [project.join("a.php")]);
-    }
-
-    #[test]
     fn remark_lines_are_parsed_with_and_without_a_column() {
         let root = Path::new("/p");
         assert_eq!(

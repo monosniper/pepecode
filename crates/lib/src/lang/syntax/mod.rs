@@ -517,31 +517,6 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
     spans
 }
 
-/// Грамматики подсветки текстов: общие для всех потоков подсветки, каждая готовится при первом
-/// тексте на своём языке.
-static HIGHLIGHTING: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
-
-/// Цвета текста просьбы `request`; вызывать не из UI-потока.
-pub fn highlight(request: &Request) -> Result<ParseResult, String> {
-    let text = request.text.text();
-    let mut grammars = HIGHLIGHTING
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner());
-
-    colors(
-        grammars.get_or_insert_with(HashMap::new),
-        request.language,
-        text.as_bytes(),
-    )
-}
-
-/// Поставлены грамматики: подсветка готовит их заново, в том числе те, которых не было.
-pub fn forget_grammars() {
-    *HIGHLIGHTING
-        .lock()
-        .unwrap_or_else(|poison| poison.into_inner()) = None;
-}
-
 /// Цвета строк текста `text` языка `language`, разобранного целиком (код подсказки сервера);
 /// вызывать не из UI-потока. Грамматики общие для всех вызовов: собираются один раз.
 pub fn snippet_colors(language: Language, text: &str) -> Colors {

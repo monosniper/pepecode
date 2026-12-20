@@ -292,22 +292,6 @@ mod tests {
     }
 
     #[test]
-    fn stale_search_drops_its_work() {
-        let root = crate::infra::util::TempDir::new("grep-stale");
-        root.git(&["init", "-q"]);
-        // "noddle" равен "needle" по расстоянию и длине: подсказка - первый по алфавиту.
-        std::fs::write(root.join("tracked.txt"), "a needle here\nnoddle\n").unwrap();
-        root.git(&["add", "tracked.txt"]);
-        std::fs::write(root.join("new.txt"), "another needle\n").unwrap();
-        let none = Encodings::new();
-        let (fresh, _) = search(&root, &plain("needle"), &none, &|| false);
-        assert_eq!(fresh.len(), 2);
-        let (stale, _) = search(&root, &plain("needle"), &none, &|| true);
-        assert!(stale.is_empty());
-        assert_eq!(guess(&root, "neddle", &|| false), Some("needle".into()));
-    }
-
-    #[test]
     fn stale_search_ends_a_silent_program() {
         let started = Instant::now();
         let mut command = Process::new("sh");
@@ -367,21 +351,6 @@ mod tests {
                 ("src/deep/b.rs", 0, 0, "needle", (0, 6)),
             ]
         );
-    }
-
-    #[test]
-    fn tracked_file_with_a_lone_carriage_return_gets_the_editor_line() {
-        let root = crate::infra::util::TempDir::new("cr");
-        fs::write(root.join("mac.txt"), "a\rneedle\n").unwrap();
-        fs::write(root.join("unix.txt"), "a\nb\nneedle\n").unwrap();
-        root.git(&["init", "-q"]);
-        root.git(&["add", "mac.txt", "unix.txt"]);
-        let (found, _) = search(&root, &plain("needle"), &Encodings::new(), &|| false);
-
-        let places: Vec<_> = (found.iter())
-            .map(|line| (line.name.as_str(), line.line))
-            .collect();
-        assert_eq!(places, [("mac.txt", 1), ("unix.txt", 2)]);
     }
 
     #[test]

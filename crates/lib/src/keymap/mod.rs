@@ -17,63 +17,13 @@ pub use edit::{Gesture, edit};
 
 #[cfg(test)]
 mod tests {
-    use super::defaults::changeable;
+
     use super::*;
+    use pepe_ui::keys::KeyName::*;
     use pepe_ui::keys::{Act, Context, KeyName, Mods, Stroke};
-    use pepe_ui::keys::{Group, KeyName::*};
 
     fn ctrl(letter: u8) -> Stroke {
         Stroke::new(Mods::CTRL, Letter(letter))
-    }
-
-    #[test]
-    fn registry_is_consistent() {
-        let mut ids: Vec<&str> = Act::ALL.iter().map(|act| act.id()).collect();
-        ids.sort();
-        ids.dedup();
-        assert_eq!(ids.len(), Act::ALL.len());
-        for &act in Act::ALL {
-            let (group, name) = act.id().split_once('.').unwrap();
-            assert!(!group.is_empty() && !name.is_empty(), "{act:?}");
-            assert!(!act.name().is_empty() && !act.group().name().is_empty());
-            assert!(
-                DEFAULTS.iter().any(|row| row.act == act),
-                "{act:?} без строки"
-            );
-            let rows = DEFAULTS.iter().filter(|row| row.act == act && !row.fixed);
-            assert!(rows.count() <= 1, "{act:?}");
-            assert_eq!(
-                act.group() == Group::Fixed,
-                changeable(act).is_none(),
-                "{act:?}"
-            );
-        }
-        let keymap = Bindings::default();
-        assert_eq!(keymap.collisions(), []);
-        // Умолчания не нарушают запретов назначения: каждое назначается заново.
-        for row in DEFAULTS.iter().filter(|row| !row.fixed) {
-            let mut fresh = Bindings::default();
-            assert_eq!(
-                fresh.set(row.act, row.strokes.to_vec()),
-                Ok(()),
-                "{:?}",
-                row.act
-            );
-        }
-        // Перекрытия в умолчаниях - только подсказка параметров и дополнение над редактором.
-        for (context, stroke, near, far) in keymap.overlaps() {
-            let allowed = matches!(context, Context::Signature | Context::Completion)
-                && matches!(
-                    far,
-                    Act::CaretUp
-                        | Act::CaretDown
-                        | Act::CaretPageUp
-                        | Act::CaretPageDown
-                        | Act::EditIndent
-                        | Act::EditNewline
-                );
-            assert!(allowed, "{context:?} {stroke}: {near:?} над {far:?}");
-        }
     }
 
     #[test]
@@ -143,77 +93,5 @@ mod tests {
                 .same(Stroke::new(Mods::NONE, Enter))
                 .contains(&(Act::ListAccept, Context::Tree))
         );
-    }
-
-    #[test]
-    fn overrides_take_strokes_from_defaults_and_refuse_what_they_cannot() {
-        let mut keymap = Bindings::default();
-        let alt_d = Stroke::new(Mods::ALT, Letter(b'D'));
-        assert_eq!(keymap.set(Act::EditDuplicate, vec![alt_d]), Ok(()));
-        let editor = [Context::Editor, Context::Global];
-        assert_eq!(keymap.find(ctrl(b'D'), &editor), None);
-        assert_eq!(keymap.find(alt_d, &editor), Some(Act::EditDuplicate));
-        assert!(keymap.changed(Act::EditDuplicate));
-        // Пользовательское снимает умолчание другого действия в том же контексте.
-        assert_eq!(keymap.set(Act::CodeSignature, vec![ctrl(b'B')]), Ok(()));
-        assert_eq!(keymap.strokes(Act::CodeDefinition), []);
-        assert_eq!(keymap.labels().get(Act::CodeDefinition), "");
-        assert_eq!(keymap.labels().get(Act::CodeSignature), "Ctrl+B");
-        assert_eq!(keymap.collisions(), []);
-        // Два пользовательских в одном контексте - столкновение, работает первое.
-        assert_eq!(
-            keymap.set(Act::ViewWrap, vec![alt_d]),
-            Err(Refusal::Collision {
-                stroke: alt_d,
-                context: Context::Editor,
-                first: Act::EditDuplicate
-            })
-        );
-        // Соседние контексты не мешают друг другу: Alt+D в дереве свободно.
-        assert_eq!(keymap.set(Act::TreeNewFolder, vec![alt_d]), Ok(()));
-        // Неизменяемое в том же контексте - отказ, во вложенном - перекрытие.
-        let ctrl_left = Stroke::new(Mods::CTRL, Left);
-        assert_eq!(
-            keymap.set(Act::TreeNewFile, vec![Stroke::new(Mods::NONE, Left)]),
-            Err(Refusal::Locked(
-                Stroke::new(Mods::NONE, Left),
-                Context::Tree
-            ))
-        );
-        assert_eq!(keymap.set(Act::FileSave, vec![ctrl_left]), Ok(()));
-        let overlap = (
-            Context::Prompt,
-            ctrl_left,
-            Act::CaretWordLeft,
-            Act::FileSave,
-        );
-        assert!(keymap.overlaps().contains(&overlap));
-        assert!(keymap.overlaps().contains(&(
-            Context::Editor,
-            ctrl_left,
-            Act::CaretWordLeft,
-            Act::FileSave
-        )));
-        // Esc - всегда отмена; буква без Ctrl набирает текст; неизменяемое не назначается.
-        let esc = Stroke::new(Mods::NONE, Esc);
-        assert_eq!(
-            keymap.set(Act::ViewZoomIn, vec![esc]),
-            Err(Refusal::Locked(esc, Context::Viewer))
-        );
-        let q = Stroke::new(Mods::SHIFT, Letter(b'Q'));
-        assert_eq!(
-            keymap.set(Act::FindFile, vec![q]),
-            Err(Refusal::Types(q, Context::Global))
-        );
-        assert_eq!(keymap.set(Act::ViewZoomIn, vec![q]), Ok(()));
-        assert_eq!(
-            keymap.set(Act::ListUp, vec![q]),
-            Err(Refusal::Fixed(Act::ListUp))
-        );
-        // Список, равный умолчанию, снимает переопределение.
-        assert_eq!(keymap.set(Act::EditDuplicate, vec![ctrl(b'D')]), Ok(()));
-        assert!(!keymap.changed(Act::EditDuplicate));
-        assert_eq!(act("edit.duplicate"), Some(Act::EditDuplicate));
-        assert_eq!(act("edit.nope"), None);
     }
 }

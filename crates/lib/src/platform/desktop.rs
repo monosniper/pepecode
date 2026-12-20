@@ -87,22 +87,3 @@ fn trashed(_: &Path) -> Vec<OsString> {
 pub fn restore(_: &OsStr) -> Result<(), String> {
     Err(t(Text::Unsupported).into())
 }
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn trashed_file_comes_back_by_its_label() {
-        if !crate::infra::util::machine_trash() {
-            return;
-        }
-        let dir = crate::infra::util::TempDir::new("pepe-trash");
-        let file = dir.join("gone.txt");
-        fs::write(&file, "a").unwrap();
-        let id = trash(&file).unwrap();
-        assert!(!file.exists());
-        restore(&id.expect("метка в корзине")).unwrap();
-        assert_eq!(fs::read_to_string(&file).unwrap(), "a");
-    }
-}

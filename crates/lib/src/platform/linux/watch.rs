@@ -128,12 +128,6 @@ impl Watcher {
         }
     }
 
-    /// Каталог `old` переименован в `new`: подписки внутри него получают новые пути.
-    pub fn moved(&mut self, old: &Path, new: &Path) {
-        let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        retarget(&mut watched, old, new);
-    }
-
     /// Снимает подписку на каталог `dir`.
     pub fn unwatch(&mut self, dir: &Path) {
         let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
@@ -143,43 +137,5 @@ impl Watcher {
             // Каталог мог пропасть: подписка снята ядром.
             let _ = self.watches.remove(wd);
         }
-    }
-
-    /// Снимает все подписки: открыт другой проект.
-    pub fn clear(&mut self) {
-        let mut watched = (self.watched.lock()).unwrap_or_else(|poison| poison.into_inner());
-        for (wd, _) in watched.drain() {
-            // Каталог мог пропасть: подписка снята ядром.
-            let _ = self.watches.remove(wd);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn moved_folder_reports_paths_under_its_new_name() {
-        let root = crate::infra::util::TempDir::new("watch");
-        let (old, new) = (root.join("a"), root.join("b"));
-        std::fs::create_dir_all(&old).unwrap();
-        let (sender, events) = std::sync::mpsc::channel();
-        let proxy = Proxy::new(move |event| {
-            sender
-                .send(event)
-                .map_err(|_| crate::infra::proxy::EventLoopClosed)
-        });
-        let mut watcher = Watcher::start(proxy).unwrap();
-        watcher.watch(&old);
-        std::fs::rename(&old, &new).unwrap();
-        watcher.moved(&old, &new);
-        std::fs::write(new.join("x"), "x").unwrap();
-        let wanted = new.join("x");
-        let seen = (0..20).any(|_| match events.recv_timeout(Duration::from_secs(1)) {
-            Ok(Ok((changes, _))) => changes.iter().any(|change| change.path == wanted),
-            _ => false,
-        });
-        assert!(seen);
     }
 }
