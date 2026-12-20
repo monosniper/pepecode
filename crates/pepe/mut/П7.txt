@@ -142,17 +142,17 @@
 +                return;
 
 # 7.29 нечитаемый файл назван при каждой сверке
-@ disk/mod.rs
+@ disk/check.rs
 -            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: None },
 +            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: Some("снова".into()) },
 
 # 7.30 отказ взять с диска молчит
-@ disk/mod.rs
+@ disk/check.rs
 -            cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
 +            let _ = error;
 
 # 7.31 нетекст с диска встаёт вместо текста
-@ disk/mod.rs
+@ disk/check.rs
 -            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
 +            Check::Other { buffer, stamp } if false && !buffer.is_supported() => {
 
