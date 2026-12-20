@@ -5,7 +5,9 @@ use std::collections::BTreeSet;
 
 use pepe_core::{Command, Cursor};
 use pepe_ui::keys::Act;
-use pepe_ui::measure::{self, By, COMPLETED, GRAMMAR, Measure, NEW_LINE, RANK, RANKED, time};
+use pepe_ui::measure::{
+    self, By, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, RANK, RANKED, time,
+};
 
 use super::Rig;
 use crate::texts::{
@@ -18,7 +20,8 @@ use crate::world::World;
 const SIZE: (usize, usize) = (1920, 1013);
 
 /// Набор в середине класса PHP в 50 тыс. строк: каждое набранное - с новой строки, первая
-/// буква и следующие, по 50 раз; время - нажатие буквы и кадр.
+/// буква и следующие, по 50 раз; время - нажатие буквы и кадр, между нажатиями - тишина, как у
+/// окна рабочего редактора: разбор и ответы сервера дожидаются не всегда.
 pub(super) fn completion() -> Vec<Measure> {
     let sample = measure::completion();
     let path = sample.file.clone();
@@ -58,10 +61,10 @@ pub(super) fn completion() -> Vec<Measure> {
         for stroke in NEW_LINE {
             rig.key(stroke);
         }
-        rig.settle();
+        rig.quiet();
         for (index, letter) in typed.chars().enumerate() {
             let spent = rig.timed(|rig| rig.typed(&letter.to_string()));
-            rig.settle();
+            rig.quiet();
             match index {
                 0 => first.push(spent),
                 _ => next.push(spent),
@@ -110,49 +113,19 @@ pub(super) fn ranking() -> Vec<Measure> {
     out
 }
 
-/// Файлы языков с грамматиками: имя у языка, известного настройкам.
-const SAMPLES: [&str; 26] = [
-    "a.php",
-    "a.js",
-    "a.ts",
-    "a.tsx",
-    "a.rs",
-    "a.html",
-    "a.json",
-    "a.css",
-    "a.sql",
-    "a.md",
-    "a.yaml",
-    "a.sh",
-    "Makefile",
-    "a.toml",
-    "a.xml",
-    "a.py",
-    "a.go",
-    "a.ini",
-    "a.java",
-    "a.c",
-    "a.cpp",
-    "a.lua",
-    "a.diff",
-    "a.graphql",
-    "a.rb",
-    "a.twig",
-];
-
 /// Установленные грамматики (`tools/grammars.py`): открытие файла языка до тишины полос -
 /// чтение, загрузка грамматики с настоящего пути, первая подсветка, кадр. Файл Rust - разбор
 /// строк кода `pepe-lib`, прочие - "x".
 pub(super) fn grammars() -> Vec<Measure> {
     let rust = measure::RUST;
-    let files: Vec<(&str, &str)> = (SAMPLES.iter())
+    let files: Vec<(&str, &str)> = (LANGUAGES.iter())
         .map(|&name| (name, if name == "a.rs" { rust } else { "x" }))
         .collect();
     let (root, state) = measure::place("grammars", &files);
     let mut rig = Rig::new(&root, &state, SIZE);
     rig.settle();
     let (mut out, mut seen) = (Vec::new(), BTreeSet::new());
-    for name in SAMPLES {
+    for name in LANGUAGES {
         let path = root.join(name);
         let spent = time(|| {
             rig.open(&path);

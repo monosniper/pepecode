@@ -20,14 +20,42 @@ use pepe_lib::search::fuzzy::rank;
 
 pub fn run() -> ExitCode {
     measure::run(&[
-        ("frames", frames),
+        ("frames", || {
+            both(
+                functions(frames(), &["правка", "правка при сдвиге"]),
+                app::edits(),
+            )
+        }),
         ("floats", floats),
-        ("wrap", wrap),
+        ("wrap", || both(app::wrap(), functions(wrap(), &[""]))),
         ("completion", completion),
-        ("ranking", ranking),
-        ("grammars", grammars),
+        ("ranking", || {
+            both(app::ranking(), functions(ranking(), &[""]))
+        }),
+        ("grammars", || {
+            both(app::grammars(), functions(grammars(), &[""]))
+        }),
         ("live", app::rows),
     ])
+}
+
+/// Строки `first`, затем `then`.
+fn both(mut first: Vec<Measure>, then: Vec<Measure>) -> Vec<Measure> {
+    first.extend(then);
+    first
+}
+
+/// Строки `rows`, чьё имя кончается одним из `ends`, - замеры функцией без окна: их имена
+/// отдают тем же замерам окном без дисплея, как у `pepe-next --measure`.
+fn functions(rows: Vec<Measure>, ends: &[&str]) -> Vec<Measure> {
+    (rows.into_iter())
+        .map(|mut row| {
+            if ends.iter().any(|end| row.name.ends_with(end)) {
+                row.name = format!("функция: {}", row.name);
+            }
+            row
+        })
+        .collect()
 }
 
 /// Перенос строк на файле в 300 тыс. строк, каждая десятая - длинная.
