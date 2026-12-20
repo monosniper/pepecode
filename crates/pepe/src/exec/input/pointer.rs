@@ -256,10 +256,30 @@ impl Exec {
         {
             return self.push(Step::Input(open, Input::Close));
         }
-        let passes = self.press_past((&area, &under), button, act.is_some());
-        if !passes {
+        let Some(lines) = self.press_past((&area, &under), button, act.is_some()) else {
             return;
+        };
+        self.press_through((area, under), (at, button), act);
+        // Строки ввода, мимо которых нажали, - после нажатия: оно тому, что было под точкой.
+        self.run();
+        self.close(lines);
+    }
+
+    fn close(&mut self, areas: Vec<AreaRef>) {
+        for area in areas {
+            self.push(Step::Input(area, Input::Close));
+            self.run();
         }
+    }
+
+    /// Нажатие, которое прошло мимо открытого: рамке, области под точкой или её действию.
+    fn press_through(
+        &mut self,
+        (area, under): (AreaRef, Under),
+        (at, button): (Point, Button),
+        act: Option<Act>,
+    ) {
+        let pressed = |past: Past| past.press || button == Button::Right && past.right;
         if self.framed(&area) {
             return match act {
                 Some(act) => match pointed(act, under.source, at, self.leaf()) {
@@ -394,15 +414,16 @@ impl Exec {
     }
 
     /// Нажатие кнопки `button` в `area` в точку `under` мимо того, что открыто: кто
-    /// закрывается нажатием мимо, закрыт, строки ввода - только левой кнопкой; правая
-    /// закрывает, только если что-то открывает (`acts`); мимо меню в глухую к нему область или
-    /// точку - только закрывает. `false` - нажатие дальше не идёт.
+    /// закрывается нажатием мимо, закрыт; правая закрывает, только если что-то открывает
+    /// (`acts`); мимо меню в глухую к нему область или точку - только закрывает. Строки ввода
+    /// закрывает только левая кнопка: прошедшее нажатие - в итоге, их закрыть после него.
+    /// `None` - нажатие дальше не идёт.
     fn press_past(
         &mut self,
         (area, under): (&AreaRef, &Under),
         button: Button,
         acts: bool,
-    ) -> bool {
+    ) -> Option<Vec<AreaRef>> {
         let missed = self.missed(area);
         let passes = missed.iter().all(|(_, (_, passes))| *passes);
         let menu = missed.iter().any(|(it, _)| self.menu(it));
@@ -412,16 +433,18 @@ impl Exec {
         let dismissed = missed
             .into_iter()
             .filter(|(_, (dismiss, _))| *dismiss && closes);
-        let mut closing: Vec<_> = dismissed.map(|(area, _)| area).collect();
-        if passes && button == Button::Left {
-            closing.extend(self.lines_past(area));
+        let closing: Vec<_> = dismissed.map(|(area, _)| area).collect();
+        let lines = match passes && button == Button::Left {
+            true => self.lines_past(area),
+            false => Vec::new(),
+        };
+        self.close(closing);
+        if passes && !deaf {
+            return Some(lines);
         }
-        for area in closing {
-            self.push(Step::Input(area, Input::Close));
-            self.run();
-        }
+        self.close(lines);
 
-        passes && !deaf
+        None
     }
 
     fn menu(&self, area: &AreaRef) -> bool {
