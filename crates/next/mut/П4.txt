@@ -100,13 +100,13 @@
 
 # 4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs
--let passes = self.press_past(&area, button);
-+let passes = self.framed(&area) || self.press_past(&area, button);
+-let passes = self.press_past(&area, button, act.is_some());
++let passes = self.framed(&area) || self.press_past(&area, button, act.is_some());
 
 # 4.21 вид указателя меняется посреди протяжки
 @ exec/input/pointer.rs
--Some(_) => {}
-+Some(_) => self.pointing.cursor = cursor,
+-Some(_) if !field => {}
++Some(_) if !field => self.pointing.cursor = cursor,
 
 # 4.22 подсказка-строка без паузы
 @ exec/input/tips.rs
@@ -120,7 +120,7 @@
 
 # 4.24 колесо идёт области с фокусом, а не под указателем
 @ exec/input/pointer.rs
--        if let Some((area, _)) = self.hit(at, |past| past.wheel) {
+-        if let Some(area) = self.rolled(at) {
 +        if let Some(area) = Some(self.leaf()) {
 
 # 4.25 "назад" и "вперёд" перепутаны

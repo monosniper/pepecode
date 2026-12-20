@@ -31,7 +31,7 @@
 
 # 3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs
- if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+ if moved || matches!(key, KeyRef::Caret(_)) {
 -self.blinks = Some(cx.now);
 +self.blinks = self.blinks.or(Some(cx.now));
 
@@ -127,7 +127,7 @@
 +code: 1.0,
 
 # 3a.28 подпись строки заходит на полосу прокрутки
-@ texts/paint.rs
+@ texts/grid.rs
 -let room = bar::left(width, look.scale) as f32 - left;
 +let room = width as f32 - left;
 
@@ -157,8 +157,8 @@
 
 # 3a.33 мигание начинает прокрутка любого текста
 @ texts/mod.rs
--if typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
-+if typed(&cx.seen()).is_some() || path.is_absolute() {
+-if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
++if !(typed(&cx.seen()).is_some() || path.is_absolute()) {
 
 # 3a.34 фокус окна мигания не начинает
 @ texts/mod.rs

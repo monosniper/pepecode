@@ -106,13 +106,13 @@
 
 # 11.22 меню уводит курсор и при выделенном
 @ texts/pointer.rs
--        if !selected && !open.many() {
-+        if !open.many() {
+-        if !selected && !open.many() && source != Source::Around {
++        if !open.many() && source != Source::Around {
 
 # 11.23 меню сводит курсоры
 @ texts/pointer.rs
--        if !selected && !open.many() {
-+        if !selected {
+-        if !selected && !open.many() && source != Source::Around {
++        if !selected && source != Source::Around {
 
 # 11.24 меню под вопросом о диске
 = нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает

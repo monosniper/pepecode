@@ -181,8 +181,8 @@
 
 # 6.31 окошко рисуется под заголовком окна
 @ exec/stack.rs
--            COVER | FRAME => LINE,
-+            COVER => LINE,
+-            COVER | FRAME | RIM => LINE,
++            COVER | RIM => LINE,
 
 # 6.32 меню у края окна едет за своим местом за край
 @ exec/view.rs

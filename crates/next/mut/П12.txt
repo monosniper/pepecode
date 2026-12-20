@@ -232,6 +232,7 @@
 @ panes/mod.rs
 -                    menu: Some(Act::Menu),
 +                    menu: None,
+                     spot: (index, usize::from(cross)),
 
 # 12.42 меню левой и правой вкладки - одно место
 @ panes/mod.rs
