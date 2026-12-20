@@ -2,13 +2,10 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::base::{
-        Rect,
-        chrome::welcome::{
-            EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO,
-        },
+    draw::{
+        Area, Face, Item, Rect,
+        pen::welcome::{EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO},
     },
-    draw::{Area, Face, Item},
     keys::Act,
     picture::{Picture, shrink},
     text::{Text, t},

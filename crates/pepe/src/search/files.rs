@@ -7,7 +7,7 @@ use pepe_lib::search::{
     files::{FILES, WALKED, by_tail, split_place},
     fuzzy,
 };
-use pepe_ui::{draw::base::FileRow, text::Phrase};
+use pepe_ui::{draw::pen::FileRow, text::Phrase};
 
 use super::{
     Search,

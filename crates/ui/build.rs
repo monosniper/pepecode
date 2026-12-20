@@ -1,5 +1,5 @@
 //! Значки из `assets/icons/{12,16,20}/<имя>.svg` в перечисление `Icon` с рисунками мастеров
-//! (`OUT_DIR/icons.rs`, подключает `draw/base/kit/icons/set.rs`).
+//! (`OUT_DIR/icons.rs`, подключает `draw/icons/set.rs`).
 
 use std::{env, fmt::Write, fs, path::Path};
 

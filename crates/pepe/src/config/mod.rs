@@ -10,10 +10,20 @@ use std::{
     sync::Arc,
 };
 
+use msg::ConfigMsg;
 use pepe_lib::{
     config::settings::{self, Settings, code_size},
     infra::dirs::{expand_home, shorten_home},
     keymap::Bindings,
+};
+use pepe_ui::{
+    draw::{FONT_SIZE, Look, Scale},
+    keys::Labels,
+    text::{Phrase, Text as Words, t},
+};
+use view::{
+    ChangedFolders, Checks, ChecksView, InlayHints, Keymap, Language, Languages, LanguagesView,
+    Style, Tools, ToolsView, Tuning, TuningView, Wraps,
 };
 
 use crate::{
@@ -31,17 +41,6 @@ use crate::{
         msg::{How, TextsMsg},
         view::Text,
     },
-};
-use msg::ConfigMsg;
-use pepe_ui::{
-    draw::base::FONT_SIZE,
-    draw::{Look, Scale},
-    keys::Labels,
-    text::{Phrase, Text as Words, t},
-};
-use view::{
-    ChangedFolders, Checks, ChecksView, InlayHints, Keymap, Language, Languages, LanguagesView,
-    Style, Tools, ToolsView, Tuning, TuningView, Wraps,
 };
 
 /// Запись значений в файл настроек.

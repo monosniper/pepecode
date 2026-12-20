@@ -1,4 +1,4 @@
-use pepe_ui::draw::base::Tone;
+use pepe_ui::draw::pen::Tone;
 
 use crate::exec::{
     Key, Many, One, Part, Seen,

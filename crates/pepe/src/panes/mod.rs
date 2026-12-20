@@ -16,6 +16,8 @@ use std::{
     time::Instant,
 };
 
+use drag::{Ghost, Held, Shift};
+use msg::{Order, PanesEvent, PanesMsg};
 use pepe_core::Cursor;
 use pepe_lib::{
     editor::scroll::wheel_of,
@@ -26,6 +28,8 @@ use pepe_ui::draw::{
     self, Display, Look,
     pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
 };
+use sides::Sides;
+use view::{Islands, Landing, Shown, Tabs, strip};
 
 use crate::{
     exec::{
@@ -42,10 +46,6 @@ use crate::{
     },
     widget::scroll::Whole,
 };
-use drag::{Ghost, Held, Shift};
-use msg::{Order, PanesEvent, PanesMsg};
-use sides::Sides;
-use view::{Islands, Landing, Shown, Tabs, strip};
 
 /// Протягиваемая вкладка над окном.
 const GHOST: AreaRef = AreaRef {
@@ -534,7 +534,7 @@ impl Component for Panes {
             }
             AreaId::Ghost => {
                 if let Some(ghost) = self.ghost.get(&()) {
-                    let rect = pepe_ui::draw::base::Rect {
+                    let rect = pepe_ui::draw::Rect {
                         left: rect.x as f32,
                         top: (rect.y as f32).round() as i32,
                         width: rect.width as f32,

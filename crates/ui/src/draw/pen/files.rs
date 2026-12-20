@@ -1,24 +1,25 @@
 //! Панель файлов: шапка, подвал, полоска спрятанной панели, дерево с полем имени, список.
 
+pub(crate) mod tree;
+
+use crate::draw::pen::files::tree::HAIR;
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Tree, is_outside_project};
 
 use super::{FieldLook, Ghost, Mark, Pen, Row, Surface, visible_rows};
-use crate::{
-    draw::base::{
-        FIELD_PAD, FieldSpot, HEAD, Head, HeadSpot, INLINE, Names, Rect, TreeEdit, TreeMarks,
-        blend,
-        editor::layout::SPACE,
+use crate::draw::{
+    Area, Display, Face, FieldSpot, Fonts, Icon, Look, Names, Rect, Scale, Size,
+    canvas::blend,
+    layout::SPACE,
+    name_color,
+    pen::{
+        field::{FIELD_PAD, Frame, INLINE},
         files::tree::{
-            BUTTON, GAP, HAIR, ICON, NAME_RIGHT, RowContent,
-            head::{SEGMENT_PAD, SETTINGS},
+            BUTTON, GAP, HEAD, Head, HeadSpot, ICON, NAME_RIGHT, RowContent, SEGMENT_PAD, SETTINGS,
+            TreeEdit, TreeMarks, flag_of, row_height,
         },
-        flag_of,
-        kit::Frame,
-        name_color, row_height,
     },
-    draw::{Area, Display, Face, Fonts, Icon, Look, Scale, Size},
 };
 
 /// Места шапки шириной `width`; переключатель из одного варианта не показывается.

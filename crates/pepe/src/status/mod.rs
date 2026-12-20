@@ -9,12 +9,14 @@ use std::{
     time::{Duration, Instant},
 };
 
+use bar::Bar;
+use msg::StatusMsg;
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
-    draw::base::Tone,
-    draw::{Display, Look},
+    draw::{Display, Look, pen::Tone},
     text::{Phrase, Text as Label, t},
 };
+use view::{Notice, NoticeView, STATUS, lit};
 
 use crate::{
     disk::{
@@ -31,9 +33,6 @@ use crate::{
     parse::msg::ParseEvent,
     texts::msg::{How, TextsEvent, TextsMsg},
 };
-use bar::Bar;
-use msg::StatusMsg;
-use view::{Notice, NoticeView, STATUS, lit};
 
 /// Время одного кадра вращающегося знака работы.
 const SPIN: Duration = Duration::from_millis(120);

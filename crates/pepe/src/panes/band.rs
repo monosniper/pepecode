@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::is_outside_project;
 use pepe_lib::editor::tabs::CloseAction;
-use pepe_ui::draw::{base::flag_of, pen::Tab as Drawn};
+use pepe_ui::draw::pen::{Tab as Drawn, flag_of};
 
 use super::{Panes, strip::Strip};
 use crate::{
@@ -94,7 +94,7 @@ impl Panes {
         right: bool,
         now: Instant,
         seen: &Seen,
-    ) -> Vec<(usize, &PathBuf, pepe_ui::draw::base::Rect)> {
+    ) -> Vec<(usize, &PathBuf, pepe_ui::draw::Rect)> {
         let side = usize::from(right);
         let strip: Option<Strip> = self.strips(seen).into_iter().nth(side).flatten();
         let Some((strip, sides)) = strip.zip(self.sides.get(&())) else {
@@ -116,7 +116,7 @@ impl Panes {
     pub(super) fn drawn<'a>(
         path: &'a Path,
         name: &'a str,
-        rect: pepe_ui::draw::base::Rect,
+        rect: pepe_ui::draw::Rect,
         seen: &Seen<'a>,
     ) -> Drawn<'a> {
         let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);

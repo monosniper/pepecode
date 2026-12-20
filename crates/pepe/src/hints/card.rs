@@ -3,7 +3,10 @@
 use std::path::PathBuf;
 
 use pepe_lib::hints::hover::InfoLine;
-use pepe_ui::draw::{Fonts, Look, base::InfoRow, info::Card};
+use pepe_ui::draw::{
+    Fonts, Look,
+    info::{Card, InfoRow},
+};
 
 use super::{
     Board, Hints, TIP,

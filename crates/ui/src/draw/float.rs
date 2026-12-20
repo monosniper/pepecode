@@ -1,11 +1,14 @@
-//! Плашка-подсказка, подсказка параметров и граница между частями окна.
+//! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
+//! поиска по проекту, место окошка у точки; плашка-подсказка, подсказка параметров и граница
+//! между частями окна.
 
 use std::ops::Range;
 
-use super::{Area, Display, Elevation, Face, Fonts, Look, pen::Pen};
-use crate::draw::base::{
-    BorderDrag, Rect,
-    kit::{CHIP, CHIP_GAP, CHIP_PAD, anchor_by},
+use super::{Area, Display, Face, Fonts, Look, pen::Pen};
+use crate::draw::{
+    Rect,
+    canvas::{Canvas, ShadowMask},
+    layout::BorderDrag,
 };
 
 /// Подсказка параметров: подпись кодом, текущий параметр в ней (символы подписи) и
@@ -179,5 +182,193 @@ pub fn splitter(
         let top = (gap.top + gap.height / 2) as i32 - scale.size(CHIP) as i32 / 2;
         let left = gap.left as f32 + 12.0 * scale.ui;
         tip.paint(out, look, fonts, (left, top));
+    }
+}
+
+/// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
+pub(crate) const CHIP: f32 = 24.0;
+pub(crate) const CHIP_PAD: f32 = 8.0;
+pub(crate) const CHIP_GAP: f32 = 6.0;
+
+/// Возвышение поднятой поверхности.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Elevation {
+    /// Меню, списки у курсора, подсказка, поиск по файлу (`shadow-e1`, `radius-lg`).
+    Low,
+    /// Окна поиска (`shadow-e2`, `radius-xl`).
+    High,
+    /// Пилюля сведений просмотра (`shadow-e1`, `radius-md`).
+    Chip,
+    /// Круглая кнопка проигрывания видео (`shadow-e2`): скругление - половина высоты.
+    Round,
+    /// Картинка и лист PDF (`shadow-e1`) без скругления.
+    Sheet,
+}
+
+impl Elevation {
+    /// Скругление при масштабе 1.
+    pub(crate) fn radius(self) -> f32 {
+        match self {
+            Elevation::Low => 10.0,
+            Elevation::High => 12.0,
+            Elevation::Chip | Elevation::Round => 6.0,
+            Elevation::Sheet => 0.0,
+        }
+    }
+
+    /// Скругление поверхности `rect` при масштабе `scale`.
+    pub(crate) fn radius_of(self, rect: Rect, scale: f32) -> f32 {
+        match self {
+            Elevation::Round => rect.height as f32 / 2.0,
+            _ => self.radius() * scale,
+        }
+    }
+
+    /// Тени по токенам: сдвиг вниз, размытие, непрозрачность в тёмной и в светлой теме.
+    fn shadows(self) -> [(f32, f32, u32, u32); 2] {
+        match self {
+            Elevation::Low | Elevation::Chip | Elevation::Sheet => {
+                [(4.0, 16.0, 0x66, 0x1c), (1.0, 2.0, 0x59, 0x14)]
+            }
+            Elevation::High | Elevation::Round => {
+                [(16.0, 40.0, 0x8c, 0x2e), (2.0, 6.0, 0x66, 0x1a)]
+            }
+        }
+    }
+}
+
+/// Доли поверх `raised`: верхний свет (`shadow-toplight`), черта (`line-hair`).
+pub(crate) const TOPLIGHT: u32 = 0x21;
+pub(crate) const HAIR: u32 = 0x17;
+
+/// Цвет тени светлых тем и затемнение (`bg-scrim`) в тёмной и светлой теме.
+const LIGHT_SHADOW: u32 = 0x2a2014;
+const SCRIM: (u32, u32) = (0x8c, 0x47);
+/// Сколько масок тени помнит отрисовщик: окошек на экране одновременно немного.
+const SHADOWS: usize = 4;
+
+/// То же при строке с точкой высотой `line`.
+pub fn anchor_by(
+    line: usize,
+    at: (f64, f64),
+    (width, height): (f32, usize),
+    area: Area,
+    (away, margin): (i32, f32),
+) -> Rect {
+    let room = area.width as f32 - width;
+    let left = (at.0 as f32)
+        .min(room - margin)
+        .max(margin.min(room).max(0.0));
+    let below = at.1 as i32 + away;
+    let line = line as i32;
+    let top = match below + height as i32 <= area.height as i32 {
+        true => below,
+        false => (at.1 as i32 - line - height as i32 - away).max(0),
+    };
+
+    Rect {
+        left,
+        top,
+        width,
+        height,
+    }
+}
+
+/// Яркость цвета 0x00RRGGBB от 0 до 255.
+fn luma(color: u32) -> u32 {
+    let channel = |shift: u32| (color >> shift) & 0xff;
+
+    (channel(16) * 54 + channel(8) * 183 + channel(0) * 19) >> 8
+}
+
+/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
+/// ли тема.
+type ShadowKey = ((u32, usize, u32), Elevation, f32, bool);
+
+/// Маски теней по их ключу.
+#[derive(Default)]
+pub(crate) struct Shadows(Vec<(ShadowKey, ShadowMask)>);
+
+impl Shadows {
+    /// Тень возвышения `lift` под поверхностью `rect`.
+    pub(crate) fn draw(
+        &mut self,
+        canvas: &mut Canvas,
+        scale: f32,
+        (rect, lift): (Rect, Elevation),
+        dark: bool,
+    ) {
+        let radius = lift.radius_of(rect, scale);
+        let (x, fraction) = (rect.left.floor(), rect.left - rect.left.floor());
+        let key = (
+            (rect.width.to_bits(), rect.height, fraction.to_bits()),
+            lift,
+            scale,
+            dark,
+        );
+        let at = match self.0.iter().position(|(known, _)| *known == key) {
+            Some(at) => at,
+            None => {
+                let shadows = lift.shadows().map(|(drop, blur, deep, light)| {
+                    (drop * scale, blur * scale, if dark { deep } else { light })
+                });
+                let shape = ((fraction, fraction + rect.width), 0, rect.height, radius);
+                let mask = ShadowMask::new(shape, &shadows);
+                if self.0.len() >= SHADOWS {
+                    self.0.remove(0);
+                }
+                self.0.push((key, mask));
+                self.0.len() - 1
+            }
+        };
+        let color = if dark { 0 } else { LIGHT_SHADOW };
+        self.0[at].1.apply(canvas, color, (x as i32, rect.top));
+    }
+}
+
+/// Тёмная ли тема с фоном `background`: по его яркости.
+pub(crate) fn dark(background: u32) -> bool {
+    luma(background) < 128
+}
+
+/// Доля затемнения в теме с фоном `background`.
+pub(crate) fn scrim(background: u32) -> u32 {
+    if dark(background) { SCRIM.0 } else { SCRIM.1 }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::draw::Area;
+
+    #[test]
+    fn shadow_darkens_around_the_shape_and_scrim_spares_the_hole() {
+        let (width, height) = (60, 60);
+        let mut pixels = vec![0xffffff_u32; width * height];
+        let area = Area {
+            left: 0,
+            top: 0,
+            width,
+            height,
+        };
+        let mut canvas = Canvas::new(&mut pixels, width, area);
+        ShadowMask::new(((20.0, 40.0), 20, 20, 4.0), &[(4.0, 8.0, 0xff)]).apply(
+            &mut canvas,
+            0,
+            (0, 0),
+        );
+        let at = |pixels: &[u32], x: usize, y: usize| pixels[y * width + x];
+        // Под самим прямоугольником пиксели нетронуты, ниже его края - темнее, вдали - нет.
+        assert_eq!(at(&pixels, 30, 30), 0xffffff);
+        assert!(at(&pixels, 30, 42) & 0xff < 0x80);
+        assert!(at(&pixels, 30, 46) & 0xff > at(&pixels, 30, 42) & 0xff);
+        assert_eq!(at(&pixels, 2, 2), 0xffffff);
+        let mut pixels = vec![0xffffff_u32; width * height];
+        let mut canvas = Canvas::new(&mut pixels, width, area);
+        canvas.scrim((0, 0x80), Some(((20.0, 40.0), 20, 20, 4.0)));
+        assert_eq!(at(&pixels, 30, 30), 0xffffff);
+        assert!((0x7c..=0x80).contains(&(at(&pixels, 2, 2) & 0xff)));
+        // Угол дыры скруглён: его самый край затемнён.
+        assert!(at(&pixels, 20, 20) & 0xff < 0xff);
     }
 }

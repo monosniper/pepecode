@@ -1,15 +1,7 @@
 //! Хлебные крошки внизу листа под текстом: части - кнопки без рамки через шеврон.
 
 use super::{Ghost, Pen};
-use crate::{
-    draw::base::{
-        Rect,
-        editor::crumbs::{BUTTON, LEFT, PAD},
-    },
-    draw::{Face, Fonts, Icon, Look, Size},
-};
-
-pub use crate::draw::base::editor::crumbs::CRUMBS;
+use crate::draw::{Face, Fonts, Icon, Look, Rect, Size};
 
 /// Места кнопок частей `parts` в полосе шириной `width` и высотой `height` под видом `look`; не
 /// влезающие справа не стоят.
@@ -84,3 +76,10 @@ impl Pen<'_> {
         }
     }
 }
+
+/// Высота полосы крошек.
+pub const CRUMBS: f32 = 26.0;
+/// Поле слева, поля надписи на кнопке части, высота кнопки.
+pub(crate) const LEFT: f32 = 8.0;
+pub(crate) const PAD: f32 = 4.0;
+pub(crate) const BUTTON: f32 = 20.0;

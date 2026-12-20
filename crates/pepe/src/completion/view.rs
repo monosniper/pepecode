@@ -1,8 +1,10 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_ui::{
-    draw::Look,
-    draw::base::{PopRow, PopupKind, PopupView, Sign},
+    draw::{
+        Look,
+        pen::{PopRow, PopupKind, PopupView, Sign},
+    },
     syntax::Class,
 };
 

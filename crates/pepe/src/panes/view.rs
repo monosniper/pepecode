@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::base::Island;
+use pepe_ui::draw::layout::Island;
 
 use crate::exec::{
     Key, One, Part, Seen,

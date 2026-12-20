@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pepe_ui::{
     draw,
-    draw::{base, base::Island, pen::CRUMBS},
+    draw::{layout, layout::Island, pen::CRUMBS},
 };
 
 use super::{
@@ -75,7 +75,7 @@ impl View<Islands> for Sides {
         let active = usize::from(self.right);
         let aside = seen.see::<Aside>(&()).cloned().flatten();
         let place = aside.zip(islands[active]).map(|(aside, island)| {
-            let (cut, place, gap) = base::aside(island, aside.share, aside.apart, look.scale.ui);
+            let (cut, place, gap) = layout::aside(island, aside.share, aside.apart, look.scale.ui);
             islands[active] = Some(cut);
             (place, gap)
         });

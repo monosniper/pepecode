@@ -7,7 +7,7 @@ mod tips;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::base::HeadSpot;
+use pepe_ui::draw::pen::HeadSpot;
 use pepe_ui::draw::pen::{AsideSpot, FinderSpot, FormSpot, ViewSpot};
 pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use winit::event::{MouseScrollDelta, TouchPhase};

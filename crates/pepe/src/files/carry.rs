@@ -13,8 +13,11 @@ use pepe_lib::{
     keymap::Gesture,
 };
 use pepe_ui::{
-    draw::base::{Target, Zone, row_height},
-    draw::{Chip, Display, Face, Look},
+    draw::{
+        Chip, Display, Face, Look,
+        hits::{Target, Zone},
+        pen::row_height,
+    },
     text::Phrase,
 };
 

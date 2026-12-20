@@ -2,7 +2,7 @@
 
 use pepe_lib::keymap::pressed::press;
 use pepe_ui::{
-    draw::base::Focus,
+    draw::pen::Focus,
     keys::Act as K,
     text::{Text, t},
 };

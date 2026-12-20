@@ -6,8 +6,7 @@ use std::fs;
 
 use pepe_lib::config::settings;
 use pepe_ui::{
-    draw::base::{KeySpot, Part as Piece, Spot},
-    draw::pen::FormSpot,
+    draw::pen::{FormSpot, KeySpot, Part as Piece, Spot},
     keys::Act as K,
     text::{Text as Words, t},
 };

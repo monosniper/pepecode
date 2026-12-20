@@ -3,8 +3,10 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_ui::{
-    draw::base::row_height,
-    draw::{Display, Look, pen::Pen},
+    draw::{
+        Display, Look,
+        pen::{Pen, row_height},
+    },
     text::{Text as Words, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};

@@ -4,15 +4,17 @@ use std::sync::Arc;
 
 use super::{Document, Line, Plate, TextRun, caption};
 use crate::{
-    draw::base::{
-        Face,
-        viewers::markdown::{
-            AFTER_HEADING, BEFORE_HEADING, CELL_PAD, CODE_PAD, GAP, ITEM, ITEM_GAP, MARK_GAP,
-            PAD_BOTTOM, PAD_LEFT, PAD_RIGHT, PAD_TOP, PRE_PAD, QUOTE, ROW, RULE,
-            image::{STAND, STAND_GAP, STAND_PAD},
+    draw::{
+        Face, Size,
+        pen::{
+            Pen,
+            markdown::{
+                AFTER_HEADING, BEFORE_HEADING, CELL_PAD, CODE_PAD, GAP, ITEM, ITEM_GAP, MARK_GAP,
+                PAD_BOTTOM, PAD_LEFT, PAD_RIGHT, PAD_TOP, PRE_PAD, QUOTE, ROW, RULE, STAND,
+                STAND_GAP, STAND_PAD,
+            },
         },
     },
-    draw::{Size, pen::Pen},
     markdown::{Block, CELL, Image, Kind, Run, Style},
 };
 

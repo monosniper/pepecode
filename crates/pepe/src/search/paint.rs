@@ -7,10 +7,12 @@ use pepe_lib::{
     search::project_search::rows::{empty, entry_of, row, status},
 };
 use pepe_ui::{
-    draw::base::{FilesView, FindView, GrepView, files_rows, grep_rows},
     draw::{
         self, Area, Display, Elevation, Fonts, Look,
-        pen::{FilesPlace, FindPlace, FindSpot, FinderSpot, GrepPlace, Pen, field_at},
+        pen::{
+            FilesPlace, FilesView, FindPlace, FindSpot, FindView, FinderSpot, GrepPlace, GrepView,
+            Pen, field_at, files_rows, grep_rows,
+        },
     },
     text::{Phrase, Text, t},
 };

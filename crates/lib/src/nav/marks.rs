@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_core::Cursor;
-use pepe_ui::{draw::base::MethodSign, text::Phrase};
+use pepe_ui::{draw::MethodSign, text::Phrase};
 
 use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
 use crate::lang::syntax::follow::moved_line;

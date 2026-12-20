@@ -3,8 +3,10 @@
 use std::{path::PathBuf, time::Instant};
 
 use pepe_ui::{
-    draw::base::row_height,
-    draw::{Area, Display, Look, pen::Pen},
+    draw::{
+        Area, Display, Look,
+        pen::{Pen, row_height},
+    },
     text::Text as Words,
 };
 

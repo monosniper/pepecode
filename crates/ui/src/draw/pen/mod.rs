@@ -1,51 +1,71 @@
 //! Общие элементы интерфейса списком примитивов: поверхности, кнопки, клавиши, строки списков,
 //! поле ввода. Состояние - под указателем ли, выбрано ли - говорит владелец области.
 
-mod blame;
-mod branches;
-mod button;
-mod crumbs;
-mod empty;
-mod field;
-mod files;
-mod find;
-mod finder;
-mod form;
-mod key_chip;
-mod list;
-mod markdown;
-mod modal;
-mod popup;
-mod status;
-mod surface;
-mod table;
-mod tabs;
-mod viewer;
-mod welcome;
+pub(crate) mod blame;
+pub(crate) mod branches;
+pub(crate) mod button;
+pub(crate) mod crumbs;
+pub(crate) mod empty;
+pub(crate) mod field;
+pub(crate) mod files;
+pub(crate) mod find;
+pub(crate) mod finder;
+pub(crate) mod form;
+pub(crate) mod key_chip;
+pub(crate) mod list;
+pub(crate) mod markdown;
+pub(crate) mod modal;
+pub(crate) mod popup;
+pub(crate) mod status;
+pub(crate) mod surface;
+pub(crate) mod table;
+pub(crate) mod tabs;
+pub(crate) mod viewer;
+pub(crate) mod welcome;
 
-pub use branches::{BranchesPlace, Spot as BranchSpot};
+pub use crate::draw::float::anchor_by;
+pub use branches::{BranchLine, BranchesPlace, BranchesView, Spot as BranchSpot};
 pub use button::{CHECK, Fill, Ghost, Solid};
 pub use crumbs::{CRUMBS, crumb_spots};
 pub use empty::EmptyPlace;
-pub use field::{FieldLook, field_at, status_field};
+pub use field::{FieldLook, FieldSpot, Frame, Input, field_at, status_field};
+pub use files::tree::{
+    Head, HeadSpot, Names, TreeEdit, TreeMarks, flag_of, footer_height, name_color, row_height,
+};
 pub use files::{
     HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
     tree_rows,
 };
-pub use find::{FindPlace, FindSpot};
-pub use finder::{FilesPlace, FinderSpot, GrepPlace, Strip};
+pub use find::{FindPlace, FindSpot, FindView};
+pub use finder::grep::{GrepRow, GrepView, grep_rows};
+pub use finder::{FileRow, FilesPlace, FilesView, FinderSpot, GrepPlace, Strip, files_rows};
+pub use form::card::{style_cards, theme_cards};
+pub use form::keys::popup::{KeyPopup, Verdict, VerdictTone};
+pub use form::keys::view::{
+    KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
+};
+pub use form::layout::form_area;
+pub use form::view::{
+    Body, Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_extent, form_span,
+};
 pub use form::{FormPlace, FormSpot};
-pub use key_chip::{KEY_CHIP, KeyChip};
+pub use key_chip::{ChipLook, KEY_CHIP, KeyChip};
 pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
+pub use markdown::select::MarkdownSpot;
 pub use markdown::{AsideSpot, Document, Pointed};
-pub use modal::ModalPlace;
+pub use modal::{Check, Dialog, Focus, ModalPlace, ModalSpot, Role};
 pub use popup::PopupPlace;
+pub use popup::view::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
+pub use status::{Job, STATUS, Status, Tone};
 pub use table::TableText;
-pub use tabs::{Tab, tab_cross};
-pub use viewer::{ViewSpot, zoom_off};
+pub use tabs::{
+    TAB_ROWS, Tab, tab_cross, tab_places, tab_row_top, tab_slot, tab_spread, tab_width,
+};
+pub use viewer::archive::{ArchiveSheet, archive_rows};
+pub use viewer::image::{ImageView, Zoom, fit_zoom};
+pub use viewer::pdf::{PdfPages, PdfStrip};
+pub use viewer::{Notice, ViewBar, ViewSpot, zoom_off};
 pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
-
-pub use crate::draw::base::kit::{Frame, anchor_by};
 
 use super::{Display, Face, Fonts, Icon, Item, Look, Size};
 

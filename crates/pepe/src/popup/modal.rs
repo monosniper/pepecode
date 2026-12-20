@@ -7,8 +7,10 @@ use pepe_lib::{
     popup::{ModalAction, key, save_label},
 };
 use pepe_ui::{
-    draw::base::{Focus, Role},
-    draw::{Area, Fonts, Look, pen::ModalPlace},
+    draw::{
+        Area, Fonts, Look,
+        pen::{Focus, ModalPlace, Role},
+    },
     keys::Act as K,
     text::Phrase,
 };

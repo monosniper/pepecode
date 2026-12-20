@@ -1,26 +1,41 @@
 //! Кадр списком примитивов: владелец области кладёт в `Display`, что нарисовать, мерит текст
-//! через `Fonts` под вид `Look`, а `Raster` исполняет список в точки функциями `base`.
+//! через `Fonts` под вид `Look`, а `Raster` исполняет список в точки на холсте `Canvas`.
 
-pub mod base;
+mod canvas;
 pub mod code;
 mod display;
 pub mod doc;
+#[cfg(any(test, feature = "drawn"))]
+pub mod drawn;
 mod float;
 mod fonts;
+mod geom;
+pub mod hits;
+mod icons;
 pub mod info;
+pub mod layout;
 pub mod pen;
 mod raster;
+pub mod scrollbar;
+pub mod title;
 
+/// База шрифтов системы: приложение собирает её в фоне.
+pub use cosmic_text::fontdb::Database as FontBase;
+
+pub use code::decor::{Start, TextDecorations};
+pub use code::gutter::MethodSign;
 pub use display::{Display, Item, Shown, Tint};
-pub use float::{Chip, Signature, splitter};
+pub use doc::DocBlock;
+pub use float::{Chip, Elevation, Signature, splitter};
+pub use fonts::face::{FONT_SIZE, Face, line_height};
 pub use fonts::{Fonts, Line};
+pub use geom::{Area, Rect, size};
+pub use icons::{Icon, Size, file as file_icon};
+pub use pen::{ChipLook, FieldSpot, Input, Names, name_color};
 pub use raster::Raster;
 
-pub use crate::draw::base::{
-    Area, ChipLook, DocBlock, Elevation, Face, FieldSpot, FontBase, Icon, Input, MethodSign, Names,
-    Rect, Size, Start, TextDecorations, file_icon, name_color,
-};
-use crate::{draw::base::blend, keys::Labels, theme::Theme};
+use crate::{keys::Labels, theme::Theme};
+use canvas::blend;
 
 /// Масштаб интерфейса (масштаб окна на размер шрифта из настроек) и размер кода к размеру шрифта
 /// интерфейса.
@@ -35,7 +50,7 @@ impl Scale {
 
     /// Размер `pixels` при масштабе 1 в пикселях, не меньше пикселя.
     pub fn size(self, pixels: f32) -> usize {
-        crate::draw::base::size(pixels, self.ui)
+        size(pixels, self.ui)
     }
 
     /// Высота строки начертания в пикселях.
@@ -90,3 +105,9 @@ pub static USUAL: Look = Look {
     scale: Scale::USUAL,
     keys: Labels::NONE,
 };
+
+/// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
+/// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
+pub const FILL_HOVER: u32 = 0x0d;
+pub const FILL_SELECTED: u32 = 0x1c;
+pub const FILL_ACTIVE: u32 = 0x29;

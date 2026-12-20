@@ -16,14 +16,16 @@ use std::{
     time::Instant,
 };
 
+use carry::{Carried, Held};
+use msg::FilesMsg;
+use panel::{Panel, Rail, Slot};
 use pepe_lib::infra::util::moved;
-use pepe_ui::{
-    draw::base::TreeMarks,
-    draw::{
-        self, Display, Look,
-        pen::{Pen, TreeLit},
-    },
+use pepe_ui::draw::{
+    self, Display, Look,
+    pen::{Pen, TreeLit, TreeMarks},
 };
+use shelf::{Shelf, edit};
+use view::{Folders, Listing, NamePlace, PANEL, TREE, Tree, listing};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -42,11 +44,6 @@ use crate::{
     panes::view::Shown,
     vcs::view::names,
 };
-use carry::{Carried, Held};
-use msg::FilesMsg;
-use panel::{Panel, Rail, Slot};
-use shelf::{Shelf, edit};
-use view::{Folders, Listing, NamePlace, PANEL, TREE, Tree, listing};
 
 /// Действия дерева.
 const TREE_ACTS: &[K] = &[

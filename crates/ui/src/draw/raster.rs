@@ -1,16 +1,22 @@
 //! Исполнение списка рисования в точки.
 
+mod scaled;
+mod shrunk;
+
 use cosmic_text::{FontSystem, SwashCache};
 
 use super::{
     Area, Display, Fonts, Look,
     display::{Item, Tint},
 };
-use crate::draw::base::{
-    Canvas, ImageView, Rect,
-    glyphs::draw_glyphs,
-    kit::{Rasters, Shadows, dark, scrim, squiggle},
-    viewers::{image::Scaled, markdown::image::ScaledImages},
+use crate::draw::{
+    Rect,
+    canvas::{Canvas, squiggle},
+    float::{Shadows, dark, scrim},
+    fonts::glyphs::draw_glyphs,
+    icons::Rasters,
+    pen::viewer::image::ImageView,
+    raster::{scaled::Scaled, shrunk::ScaledImages},
 };
 
 /// Растры глифов и значков, маски теней; всё остальное рисуется заново.
@@ -215,10 +221,7 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{
-        draw::base::{Icon, Size},
-        draw::{Elevation, USUAL},
-    };
+    use crate::draw::{Elevation, Icon, Size, USUAL};
 
     const SIDE: usize = 60;
 

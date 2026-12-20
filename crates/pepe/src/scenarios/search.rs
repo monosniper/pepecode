@@ -4,8 +4,10 @@ use std::time::Duration;
 
 use pepe_core::Cursor;
 use pepe_ui::{
-    draw::base::Tone,
-    draw::{Item, pen::FinderSpot},
+    draw::{
+        Item,
+        pen::{FinderSpot, Tone},
+    },
     text::{Phrase, Text as Label, t},
 };
 

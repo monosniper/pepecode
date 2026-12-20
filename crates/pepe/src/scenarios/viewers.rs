@@ -3,8 +3,11 @@
 
 use pepe_lib::{infra::util::size, keymap::pressed::press};
 use pepe_ui::{
-    draw::base::{Tone, Zoom, ZoomButton},
-    draw::{Item, pen::ViewSpot},
+    draw::{
+        Item,
+        hits::ZoomButton,
+        pen::{Tone, ViewSpot, Zoom},
+    },
     text::{Text as Label, t},
 };
 

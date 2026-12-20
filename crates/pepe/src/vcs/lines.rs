@@ -5,7 +5,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_core::Cursor;
 use pepe_lib::vcs::{branch_review::NETWORK, git};
 use pepe_ui::{
-    draw::base::TextDecorations,
+    draw::TextDecorations,
     text::{Text as Words, t},
 };
 

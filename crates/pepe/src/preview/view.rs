@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::base::{MarkdownSpot, Zoom};
+use pepe_ui::draw::pen::{MarkdownSpot, Zoom};
 
 use crate::exec::{
     Key, One, Part,

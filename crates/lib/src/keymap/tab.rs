@@ -4,11 +4,11 @@
 //! показываются. Вид для отрисовки собирает `keys_view`.
 
 use pepe_ui::keys::{Act, Context, Group, KeyName, Mods, Stroke};
+use pepe_ui::text::Phrase;
 
 use crate::editor::input_field;
 use crate::keymap::{self, Bindings};
 use crate::search::fuzzy;
-use pepe_ui::text::Phrase;
 
 mod verdict;
 pub use verdict::verdict;
@@ -108,7 +108,7 @@ pub struct Popup {
 /// Поле поиска вкладки: пустое и что в нём набрано.
 pub trait Typed {
     fn empty() -> Self;
-    fn input(&self) -> pepe_ui::draw::base::Input<'_>;
+    fn input(&self) -> pepe_ui::draw::Input<'_>;
 }
 
 impl Typed for input_field::Field {
@@ -116,7 +116,7 @@ impl Typed for input_field::Field {
         input_field::Field::new(String::new())
     }
 
-    fn input(&self) -> pepe_ui::draw::base::Input<'_> {
+    fn input(&self) -> pepe_ui::draw::Input<'_> {
         input_field::Field::input(self)
     }
 }

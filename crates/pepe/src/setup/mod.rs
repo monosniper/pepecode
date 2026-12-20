@@ -11,21 +11,25 @@ pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
+use msg::SetupMsg;
 use pepe_lib::{
     config::settings::Settings, editor::list::nearest_selectable, keymap::tab::KeysTab,
 };
 use pepe_ui::{
-    draw::base::{
-        Body, Card, Field as Row, Form, Input as Typed, KeysView, Part, Spot, style_cards,
-    },
     draw::{
-        Area as Room, Display, FieldSpot, Look,
-        pen::{FormPlace, FormSpot, Pen},
+        Area as Room, Display, FieldSpot, Input as Typed, Look,
+        pen::{
+            Body, Card, Field as Row, Form, FormPlace, FormSpot, KeysView, Part, Pen, Spot,
+            style_cards,
+        },
     },
     keys::Act as K,
     theme::Theme,
 };
+use rows::{Around, BARE, CONNECTIONS, Change, ENVIRONMENT, KEYS, RowAction, SECTIONS, change};
+use view::{SCREEN, Screen, ScreenView};
 
+use crate::list::AreaId;
 use crate::{
     config::{msg::ConfigMsg, view::Tuning},
     exec::{
@@ -48,11 +52,6 @@ use crate::{
         list::{Rows, Sight},
     },
 };
-use msg::SetupMsg;
-use rows::{Around, BARE, CONNECTIONS, Change, ENVIRONMENT, KEYS, RowAction, SECTIONS, change};
-use view::{SCREEN, Screen, ScreenView};
-
-use crate::list::AreaId;
 
 const GLIDE_DEADLINE: &str = "доезд колонки настроек";
 

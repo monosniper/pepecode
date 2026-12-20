@@ -7,7 +7,6 @@ use std::{
 };
 
 use pepe_ui::{
-    draw::base,
     keys::Act,
     text::{Text, t},
 };
@@ -17,7 +16,7 @@ use crate::infra::util;
 
 /// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
 pub fn tab_row(scale: f32, sizes: &[f32], width: usize, shown: usize) -> (usize, Option<usize>) {
-    let placed = base::tab_places(scale, sizes, width);
+    let placed = pepe_ui::draw::pen::tab_places(scale, sizes, width);
     let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
 
     (rows, placed.get(shown).map(|&(row, ..)| row))

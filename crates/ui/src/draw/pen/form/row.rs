@@ -1,19 +1,20 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки, строки с контролом в рамке.
 
 use super::{FormSpot, Rows, shown};
-use crate::{
-    draw::base::{
-        FILL_HOVER, Part, Rect, Spot, blend,
-        chrome::form::{
-            CARD_GAP, CONTROL, CONTROL_PAD, Control, Field, Form, HAIR, ROW_PAD, STEPPER, SWITCH,
-            VALUE_MIN,
+use crate::draw::pen::form::view::HAIR;
+use crate::draw::{
+    FILL_HOVER, Face, FieldSpot, Icon, Input, Rect, Size,
+    canvas::blend,
+    pen::{
+        FieldLook, Pen,
+        field::Frame as FieldFrame,
+        form::{
             layout::{Frame, RowPlacement, grid, plan},
+            view::{
+                CARD_GAP, CONTROL, CONTROL_PAD, Control, Field, Form, Part, ROW_PAD, STEPPER,
+                SWITCH, Spot, VALUE_MIN,
+            },
         },
-        kit::{Frame as FieldFrame, Input},
-    },
-    draw::{
-        Face, FieldSpot, Icon, Size,
-        pen::{FieldLook, Pen},
     },
 };
 

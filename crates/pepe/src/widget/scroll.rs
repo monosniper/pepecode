@@ -11,7 +11,6 @@ use pepe_lib::editor::{
         bar_alpha, fade,
     },
 };
-use pepe_ui::draw::base;
 
 /// Место и наибольшее место.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -145,7 +144,7 @@ pub struct Bar {
 impl Bar {
     /// Верх и длина ползунка при нарисованном верхе `top`; прокручивать нечего - его нет.
     pub fn thumb(&self, top: f64) -> Option<(f64, f64)> {
-        base::thumb_at(self.height, self.scale, self.line, (top, self.rows))
+        pepe_ui::draw::scrollbar::thumb_at(self.height, self.scale, self.line, (top, self.rows))
     }
 }
 
@@ -307,7 +306,7 @@ impl Scroll {
         let stopped = self.stop(at, now);
         self.moved = Some(now);
 
-        stopped + base::thumb_path(y - grip, bar.height, thumb, bar.rows)
+        stopped + pepe_ui::draw::scrollbar::thumb_path(y - grip, bar.height, thumb, bar.rows)
     }
 
     pub fn release_bar(&mut self) {

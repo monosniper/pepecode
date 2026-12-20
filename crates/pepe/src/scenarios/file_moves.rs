@@ -3,7 +3,7 @@
 use std::fs;
 
 use pepe_ui::{
-    draw::base::{Focus, Tone},
+    draw::pen::{Focus, Tone},
     text::{Phrase, Text as Label, t},
 };
 

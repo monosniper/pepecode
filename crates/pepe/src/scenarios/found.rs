@@ -5,8 +5,7 @@ use std::fs;
 
 use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
 use pepe_ui::{
-    draw::Item,
-    draw::base::Tone,
+    draw::{Item, pen::Tone},
     text::{Phrase, Text as Label, t},
 };
 

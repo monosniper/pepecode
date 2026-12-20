@@ -2,7 +2,7 @@
 //! ширине слов; место под точкой, слово и абзац под ним, текст между двумя местами, ссылки.
 
 mod lay;
-mod select;
+pub(crate) mod select;
 
 pub use select::Pointed;
 
@@ -10,14 +10,7 @@ use std::sync::Arc;
 
 use super::Pen;
 use crate::{
-    draw::base::{
-        Face, MarkdownSpot, Rect,
-        viewers::markdown::{
-            CODE_PAD, PAD_LEFT, PRE_RADIUS, QUOTE,
-            image::{STAND_GAP, STAND_PAD, STAND_RADIUS},
-        },
-    },
-    draw::{Area, Icon, Item, Size},
+    draw::{Area, Face, Icon, Item, Rect, Size, pen::markdown::select::MarkdownSpot},
     markdown::{Block, Image, Kind, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
@@ -32,7 +25,7 @@ pub enum AsideSpot {
     /// Граница между текстом и предпросмотром.
     Grip,
     /// Кнопка масштаба SVG.
-    Zoom(crate::draw::base::ZoomButton),
+    Zoom(crate::draw::hits::ZoomButton),
     /// Картинка SVG: начало протяжки.
     Picture,
 }
@@ -298,6 +291,32 @@ fn stop(stops: &[f32], index: usize) -> f32 {
         .copied()
         .unwrap_or_default()
 }
+
+/// Поля документа (`.md`: 8 32 24 24), отступ пункта и цитаты, поля кода, ячейки и строки
+/// таблицы, промежутки между блоками - при масштабе 1.
+pub(crate) const PAD_TOP: f32 = 8.0;
+pub(crate) const PAD_RIGHT: f32 = 32.0;
+pub(crate) const PAD_BOTTOM: f32 = 24.0;
+pub(crate) const PAD_LEFT: f32 = 24.0;
+pub(crate) const ITEM: f32 = 24.0;
+pub(crate) const QUOTE: f32 = 16.0;
+pub(crate) const MARK_GAP: f32 = 6.0;
+pub(crate) const CODE_PAD: f32 = 4.0;
+pub(crate) const PRE_PAD: (f32, f32) = (12.0, 16.0);
+pub(crate) const PRE_RADIUS: f32 = 10.0;
+pub(crate) const CELL_PAD: f32 = 12.0;
+pub(crate) const ROW: f32 = 30.0;
+pub(crate) const RULE: f32 = 16.0;
+pub(crate) const GAP: f32 = 12.0;
+pub(crate) const ITEM_GAP: f32 = 4.0;
+pub(crate) const AFTER_HEADING: f32 = 8.0;
+pub(crate) const BEFORE_HEADING: f32 = 12.0;
+
+/// Заглушка: высота, поля, промежуток после значка, радиус - при масштабе 1.
+pub(crate) const STAND: f32 = 36.0;
+pub(crate) const STAND_PAD: f32 = 12.0;
+pub(crate) const STAND_GAP: f32 = 8.0;
+pub(crate) const STAND_RADIUS: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {

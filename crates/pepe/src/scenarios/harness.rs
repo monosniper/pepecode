@@ -39,8 +39,10 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::base::{Focus, Tone, row_height},
-    draw::{Display, Raster},
+    draw::{
+        Display, Raster,
+        pen::{Focus, Tone, row_height},
+    },
     keys::{Act, KeyName, Mods, Stroke},
     picture::Picture,
     text::{Phrase, Text as Label, t},
@@ -1821,8 +1823,9 @@ impl Harness {
         let seen = self.exec.seen();
         let look = seen.look();
         let height = place.area().height;
-        let top = pepe_ui::draw::base::mark_at((line, rows), (height, look.line()), look.scale.ui);
-        let thick = look.scale.size(pepe_ui::draw::base::MARK_THICK) as f64;
+        let top =
+            pepe_ui::draw::scrollbar::mark_at((line, rows), (height, look.line()), look.scale.ui);
+        let thick = look.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
 
         Point {
             x: place.x + place.width - 1.0,

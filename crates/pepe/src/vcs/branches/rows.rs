@@ -2,10 +2,10 @@
 
 use pepe_lib::search::fuzzy;
 use pepe_ui::{
-    draw::base::{Heading as Title, Title as Places},
     draw::{
         Area as Board,
         pen::{BranchesPlace, Pen},
+        title::{Heading as Title, Title as Places},
     },
     text::{Phrase, Text as Words, t},
 };

@@ -1,15 +1,9 @@
 //! Поле ввода: рамка по состоянию, текст с выделением и курсором; символ под указателем.
 
 use super::Pen;
-use crate::{
-    draw::base::{
-        FIELD_PAD, FieldSpot, INLINE, Input, Rect, STATUS, Status,
-        kit::{
-            Frame,
-            field::{CARET, stop},
-        },
-    },
-    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
+use crate::draw::{
+    Area, Face, Fonts, Icon, Look, Rect, Scale, Size,
+    pen::status::{STATUS, Status},
 };
 
 /// Состояние поля.
@@ -138,4 +132,48 @@ impl Pen<'_> {
             }
         });
     }
+}
+
+/// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
+pub(crate) const INLINE: f32 = 20.0;
+pub(crate) const FIELD_PAD: f32 = 6.0;
+
+/// Курсор поля - брусок шириной 2.
+pub(crate) const CARET: f32 = 2.0;
+
+/// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
+/// символов.
+#[derive(Clone, Copy)]
+pub struct Input<'a> {
+    pub text: &'a str,
+    pub caret: Option<usize>,
+    pub selection: Option<(usize, usize)>,
+}
+
+/// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем (по нему - кольцо фокуса).
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct Frame {
+    pub radius: f32,
+    pub under: u32,
+}
+
+/// Место поля на холсте.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct FieldSpot {
+    /// Где поле принимает указатель; у поля в рамке - сама рамка.
+    pub rect: Rect,
+    /// Левый край и ширина текста; текст стоит посередине `rect` по высоте.
+    pub text: (f32, f32),
+    pub face: Face,
+    /// `None` - строка набора окошка без своей рамки.
+    pub frame: Option<Frame>,
+}
+
+/// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
+pub(crate) fn stop(stops: &[f32], index: usize) -> f32 {
+    stops
+        .get(index)
+        .or(stops.last())
+        .copied()
+        .unwrap_or_default()
 }

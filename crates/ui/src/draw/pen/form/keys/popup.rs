@@ -2,22 +2,18 @@
 
 use super::row_place;
 use crate::{
-    draw::base::{
-        KeyLine, KeyPopup, KeySpot, KeysView, Rect, VerdictTone,
-        chrome::form::{
-            keys::{CHIP_GAP, column, pinned, plan},
-            keys_popup::{
-                ADD, BUTTON as POPUP_BUTTON, BUTTONS_GAP, CHIP_GAP as POPUP_CHIP_GAP, CHIPS, NAME,
-                NOTE, PAD, SIGN_GAP, VERDICT, VERDICT_GAP, WIDTH,
-            },
-            layout::Frame,
-        },
-        kit::ChipLook,
-        line_height,
-    },
     draw::{
-        Area, Elevation, Face, Icon, Size,
-        pen::{Fill, Ghost, KEY_CHIP, KeyChip, Pen, Solid, anchor_by},
+        Area, ChipLook, Elevation, Face, Icon, Rect, Size,
+        fonts::face::line_height,
+        pen::{
+            Fill, Ghost, KEY_CHIP, KeyChip, Pen, Solid, anchor_by,
+            form::{
+                keys::view::{
+                    CHIP_GAP, KeyChipView, KeyLine, KeySpot, KeysView, column, pinned, plan,
+                },
+                layout::Frame,
+            },
+        },
     },
     keys::Act,
     text::{Text, t},
@@ -101,7 +97,7 @@ fn popup_rect(
         VERDICT_GAP + VERDICT * lines.len() as f32 + note
     });
     let buttons = if popup.buttons {
-        BUTTONS_GAP + POPUP_BUTTON
+        BUTTONS_GAP + BUTTON
     } else {
         0.0
     };
@@ -166,7 +162,7 @@ fn popup_place(pen: &Pen, popup: &KeyPopup, rect: Rect, lines: usize) -> PopupPl
         };
         let pressed = !matches!(look, ChipLook::Record | ChipLook::Fixed);
         chips.push((whole, shown.cross(pen), pressed));
-        x += width + POPUP_CHIP_GAP * ui;
+        x += width + CHIP_GAP * ui;
     }
     let add = Rect {
         left: x,
@@ -186,9 +182,9 @@ fn popup_place(pen: &Pen, popup: &KeyPopup, rect: Rect, lines: usize) -> PopupPl
     if popup.buttons {
         y += (BUTTONS_GAP * ui) as i32;
         let mut right = rect.right() - pad;
-        let height = sc.size(POPUP_BUTTON);
+        let height = sc.size(BUTTON);
         if let Some((label, _)) = &popup.main {
-            let width = pen.solid_width(POPUP_BUTTON, (None, label, Some(Act::ListAccept)));
+            let width = pen.solid_width(BUTTON, (None, label, Some(Act::ListAccept)));
             right -= width;
             confirm = Some(Rect {
                 left: right,
@@ -199,7 +195,7 @@ fn popup_place(pen: &Pen, popup: &KeyPopup, rect: Rect, lines: usize) -> PopupPl
             right -= 8.0 * ui;
         }
         let label = t(Text::Cancel);
-        let width = pen.solid_width(POPUP_BUTTON, (None, label, Some(Act::CommonCancel)));
+        let width = pen.solid_width(BUTTON, (None, label, Some(Act::CommonCancel)));
         cancel = Some(Rect {
             left: right - width,
             top: y,
@@ -367,4 +363,56 @@ pub(super) fn paint_popup(
             key: Some(Act::CommonCancel),
         });
     }
+}
+
+/// Ширина, поля, высота строки имени, ряда плашек, итога и пояснения, кнопок; промежутки.
+pub(crate) const WIDTH: f32 = 360.0;
+pub(crate) const PAD: f32 = 12.0;
+pub(crate) const NAME: f32 = 20.0;
+pub(crate) const CHIPS: f32 = 32.0;
+pub(crate) const VERDICT: f32 = 20.0;
+pub(crate) const NOTE: f32 = 16.0;
+pub(crate) const BUTTON: f32 = 28.0;
+pub(crate) const VERDICT_GAP: f32 = 8.0;
+pub(crate) const BUTTONS_GAP: f32 = 12.0;
+pub(crate) const ADD: f32 = 24.0;
+/// Промежуток между значком итога и текстом.
+pub(crate) const SIGN_GAP: f32 = 8.0;
+
+/// Всплывающая поверхность записи.
+pub struct KeyPopup {
+    /// Строка списка, у которой поверхность, и плашка в ней; `None` - у "+" строки.
+    pub line: usize,
+    pub chip: Option<usize>,
+    pub name: String,
+    /// Плашки действия; на месте записываемой - плашка записи (`ChipLook::Record`).
+    pub chips: Vec<KeyChipView>,
+    /// Выбранная клавишами плашка, `chips.len()` - "+"; `None` - идёт запись.
+    pub focus: Option<usize>,
+    pub verdict: Option<Verdict>,
+    /// Кнопки видны (идёт запись или назначение ждёт ответа).
+    pub buttons: bool,
+    /// Основная кнопка: надпись и отключена ли; `None` - только "Отмена".
+    pub main: Option<(String, bool)>,
+}
+
+/// Строка итога записи.
+pub struct Verdict {
+    pub tone: VerdictTone,
+    pub text: String,
+    /// Мелкая строка под итогом; пустая - её нет.
+    pub note: String,
+}
+
+/// Вид строки итога.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum VerdictTone {
+    /// Подсказка без значка цветом `dim`.
+    Hint,
+    /// Свободно: `check` цветом `success`.
+    Free,
+    /// Столкновение или перекрытие: `warning`.
+    Warn,
+    /// Запрет: `error`, текст красный.
+    Error,
 }
