@@ -423,7 +423,10 @@ impl Component for Search {
                 }
             }
             Event::Disk(DiskEvent::Swapped) => self.swapped(cx),
-            Event::FileOps(FileOpsEvent::Moved { .. }) => self.files_moved(cx),
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => {
+                self.grep_moved((old, new), cx);
+                self.files_moved(cx);
+            }
             _ => {}
         }
     }
