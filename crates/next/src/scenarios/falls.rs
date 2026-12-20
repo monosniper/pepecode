@@ -1,0 +1,177 @@
+//! Падения компонентов и потоков и поздние итоги работы: упавшее и отброшенное ничего не открывает
+//! и не теряет.
+
+use super::harness::both;
+use crate::{
+    exec::{At, Part, view::Sign},
+    file_ops::view::Naming,
+    need::msg::NeedMsg,
+    texts::msg::TextsMsg,
+    viewers::view::Viewed,
+};
+
+const FILES: &[(&str, &str)] = &[("a.txt", "а"), ("b.txt", "б\nв\n")];
+
+/// Поток чтения упал: файл не открыт, вкладки нет, сказано об этом с именем файла.
+#[test]
+fn fallen_reading_opens_nothing() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("упадёт.txt", false);
+        assert_eq!(h.text("упадёт.txt"), "<закрыт>");
+        assert_eq!(h.tabs(), "!*a.txt|");
+        let path = h.path("упадёт.txt").display().to_string();
+        let (text, _) = h.notice().expect("поток чтения упал");
+        assert!(text.contains(&path), "{text}");
+        assert_eq!(h.sign(), "");
+        h.check();
+        h.open("b.txt", false);
+        assert_eq!(h.text("b.txt"), "б\nв\n");
+    });
+}
+
+/// Текст закрыт, пока шла его сверка с диском: её итог отброшен целиком.
+#[test]
+fn check_of_a_closed_text_is_dropped() {
+    for edited in [false, true] {
+        both(FILES, |h| {
+            h.open("a.txt", false);
+            if edited {
+                h.key("x");
+            }
+            h.rewrite("a.txt", "чужое");
+            h.watched(&["a.txt"]);
+            while h.exec.arrive() {}
+            let check = h.start();
+            assert!(!check.is_empty(), "сверка идёт");
+            if edited {
+                let paths = vec![h.path("a.txt")];
+                h.exec.send(TextsMsg::Drop { paths });
+            } else {
+                h.key("Ctrl+W");
+            }
+            h.settle();
+            assert_eq!(h.text("a.txt"), "<закрыт>");
+            h.finish(check);
+            h.settle();
+            assert_eq!(h.text("a.txt"), "<закрыт>", "правки {edited}");
+            assert_eq!((h.questions(), h.title()), (0, None), "правки {edited}");
+            assert_eq!(h.tabs(), "!|");
+            assert_eq!(h.notice(), None);
+            h.check();
+            h.open("a.txt", false);
+            assert_eq!(h.text("a.txt"), "чужое");
+        });
+    }
+}
+
+/// `FileOps` упал на Enter в поле имени: поле закрыто, ничего не начато, файл на месте; поле
+/// открывается снова.
+#[test]
+fn fall_on_the_typed_name_closes_the_field_and_starts_nothing() {
+    both(FILES, |h| {
+        h.choose("a.txt");
+        h.key("Shift+F6");
+        assert!(h.see::<Naming>(&()).is_some(), "поле имени");
+        h.type_in("z");
+        h.panic_at(Part::FileOps, At::Input, 0);
+        h.key("Enter");
+        h.assert_fell();
+        assert!(h.see::<Naming>(&()).is_none(), "поле закрыто");
+        assert!(h.start().is_empty(), "ничего не начато");
+        h.settle();
+        assert!(h.path("a.txt").exists() && !h.path("z.txt").exists());
+        assert_eq!(h.tree(), ["a.txt*", "b.txt"]);
+        h.check();
+        h.choose("a.txt");
+        h.key("Shift+F6");
+        assert!(h.see::<Naming>(&()).is_some(), "поле снова");
+        h.key("Esc");
+    });
+}
+
+/// Чтение шло, `Texts` упал на другом открытии: дочитанное отброшено, знак работы погас,
+/// открывается файл снова как обычно.
+#[test]
+fn reading_finished_after_texts_fell_is_dropped() {
+    both(FILES, |h| {
+        h.ask_open("b.txt", false);
+        let read = h.start();
+        assert_eq!(h.sign(), format!("{:?}", Sign::Opening));
+        h.panic_at(Part::Texts, At::Handle, 0);
+        h.ask_open("a.txt", false);
+        h.assert_fell();
+        h.finish(read);
+        h.settle();
+        assert_eq!(
+            (h.text("a.txt"), h.text("b.txt")),
+            ("<закрыт>".into(), "<закрыт>".into())
+        );
+        assert_eq!(h.tabs(), "!|");
+        assert_eq!(h.sign(), "");
+        h.check();
+        h.open("b.txt", false);
+        assert_eq!(h.text("b.txt"), "б\nв\n");
+    });
+}
+
+/// `Texts` упал на закрытии: оба текста и их вкладки на месте, редактор работает.
+#[test]
+fn fall_on_closing_keeps_the_texts_and_their_tabs() {
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.open("b.txt", false);
+        h.panic_at(Part::Texts, At::Handle, 0);
+        h.key("Ctrl+W");
+        h.assert_fell();
+        h.settle();
+        assert_eq!(
+            (h.text("a.txt"), h.text("b.txt")),
+            ("а".into(), "б\nв\n".into())
+        );
+        assert_eq!(h.tabs(), "!a.txt *b.txt|");
+        h.check();
+        h.key("x");
+        assert_eq!(h.text("b.txt"), "xб\nв\n");
+        h.key("Ctrl+Z");
+        h.key("Ctrl+W");
+        h.settle();
+        assert_eq!(h.tabs(), "!*a.txt|");
+    });
+}
+
+const VIDEO: &[(&str, &str)] = &[("a.txt", "a\n"), ("clip.mp4", "кадр")];
+
+/// Видео закрыто, пока готовился его кадр: знак работы гаснет с вкладкой, пришедший потом кадр
+/// или отказ без ffmpeg не дают ни вида, ни сообщения, ни вопроса о программе.
+#[test]
+fn frame_of_a_closed_video_is_dropped() {
+    for absent in [false, true] {
+        both(VIDEO, |h| {
+            h.open("a.txt", false);
+            if absent {
+                h.absent(&["ffprobe", "ffmpeg"]);
+                h.exec.send(NeedMsg::Recheck);
+                h.settle();
+            }
+            h.ask_open("clip.mp4", false);
+            let read = h.start();
+            h.finish(read);
+            assert_eq!(h.sign(), format!("{:?}", Sign::ReadingVideoFrame));
+            let frame = h.start();
+            assert!(!frame.is_empty(), "кадр готовится");
+            h.close("clip.mp4");
+            h.settle();
+            assert_eq!(h.sign(), "", "без ffmpeg {absent}");
+            h.finish(frame);
+            h.settle();
+            let path = h.path("clip.mp4");
+            assert!(h.see::<Viewed>(&path).is_none(), "без ffmpeg {absent}");
+            assert_eq!(h.text("clip.mp4"), "<закрыт>");
+            assert_eq!(h.notice(), None, "без ffmpeg {absent}");
+            assert_eq!(h.title(), None, "без ffmpeg {absent}");
+            assert_eq!(h.sign(), "");
+            assert_eq!(h.tabs(), "!*a.txt|");
+        });
+    }
+}
