@@ -140,8 +140,8 @@
 
 # 8.28 нажатие мимо поля имени его не закрывает
 @ file_ops/name.rs
--..AreaView::plain(AreaKind::Line { dismiss: true })
-+..AreaView::plain(AreaKind::Line { dismiss: false })
+-dismiss: true,
++dismiss: false,
 
 # 8.29 несомое не раскрывает папку под собой
 @ files/mod.rs

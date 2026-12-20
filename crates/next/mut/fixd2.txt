@@ -66,11 +66,6 @@
 -            (false, true) if lone && cx.see::<Screen>(&()).is_none() => {
 +            (false, true) if lone => {
 
-# e14 копия с Shift под экраном молчит
-@ exec/input/keys.rs
--            Some(act @ K::EditCopy) if shift => Next::Text(act),
-+            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
-
 # e15 меню текста - во всём окне
 @ popup/view.rs
 -        Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),

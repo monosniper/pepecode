@@ -8,8 +8,8 @@
 # fe.02 кадр без корня окна чистится
 = кадра без корня не бывает: упавший корень рисуется следующим же кадром того же такта
 @ exec/mod.rs
--        if self.frame.first().is_none_or(|(area, _)| *area != view::ROOT) {
-+        if false && self.frame.first().is_none_or(|(area, _)| *area != view::ROOT) {
+-        if self
++        if false && self
 
 # fe.03 рама окна не доходит до правого края
 @ layout/mod.rs

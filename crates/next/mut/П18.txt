@@ -197,8 +197,8 @@
 
 # 18.37 нажатие мимо закрывает строку ссылки
 @ vcs/link.rs
--            ..AreaView::plain(AreaKind::Line { dismiss: false })
-+            ..AreaView::plain(AreaKind::Line { dismiss: true })
+-                dismiss: false,
++                dismiss: true,
 
 # 18.38 при строке ссылки в строке статуса остаётся путь
 @ status/bar.rs

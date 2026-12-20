@@ -51,8 +51,8 @@
 
 # 2.3 нажатие в саму строку - мимо неё
 @ exec/input/pointer.rs
--            kind(it) == Some(AreaKind::Line { dismiss: true }) && !path.contains(it)
-+            kind(it) == Some(AreaKind::Line { dismiss: true })
+-            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. })) && !path.contains(it)
++            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. }))
 
 # 2.4 поиск в файле закрывается нажатием мимо
 @ search/line.rs
@@ -139,7 +139,7 @@
 -let Some((area, under)) = self.hit(at, pressed) else {
 -return;
 -};
- if let Some(area) = self.takes_keys(&area).filter(|_| !under.still) {
+ if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
 @ exec/input/pointer.rs
  // Область с клавишами отвечает о точке иначе, чем без них.
 -let Some((area, under)) = self.hit(at, pressed) else {

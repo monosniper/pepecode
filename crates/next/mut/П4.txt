@@ -26,8 +26,8 @@
 
 # 4.5 счёт нажатий переживает движение
 @ exec/input/pointer.rs
--(self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
-+(self.last.as_ref()).is_some_and(|(at, _)| now - *at < DOUBLE);
+-&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
++&& (self.last.as_ref()).is_some_and(|(at, _)| now - *at < DOUBLE);
 
 # 4.6 автопрокрутка без срока
 @ exec/input/pointer.rs
@@ -36,13 +36,13 @@
 
 # 4.7 счёт нажатий без времени
 @ exec/input/pointer.rs
--(self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
-+(self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now >= *at);
+-&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
++&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now >= *at);
 
 # 4.8 клавиша между нажатиями счёт не рвёт
 @ exec/input/pointer.rs
  pub(super) fn keyed(&mut self) {
--self.last = None;
+-self.keyed = true;
 
 # 4.9 порога начала нет
 @ exec/input/pointer.rs
