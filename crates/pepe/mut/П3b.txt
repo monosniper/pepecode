@@ -219,6 +219,6 @@
 +            carets: self.editor.carets().take(1).collect(),
 
 # b.41 работа без имени места
-@ exec/work.rs
+@ exec/work/works.rs
 -                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
 +                    name: request.and_then(|_| None),

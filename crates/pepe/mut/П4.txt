@@ -1,5 +1,5 @@
 # 4.1 захват не отдаёт отпускание
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -self.push(Step::Input(area.clone(), Input::Drop { at, source, moved }));
 +let _ = moved;
 
@@ -45,12 +45,12 @@
 -self.keyed = true;
 
 # 4.9 порога начала нет
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -held.moved |= held.grab != Grab::Carry || path > far;
 +held.moved |= path >= 0.0 * far;
 
 # 4.10 порог не растёт с масштабом
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -.map_or(1.0, |it| it.scale);
 +.map_or(1.0, |_| 1.0);
 
@@ -64,12 +64,12 @@
 +self.grabbed = None;
 
 # 4.13 ушедший указатель несомое кладёт, а не отменяет
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -true => self.cancel_grab(),
 +true => self.lost(),
 
 # 4.14 ушедший указатель захвата не кончает
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -false => self.lost(),
 +false => {}
 
@@ -84,17 +84,17 @@
 +if false && self.pointing.grabbed.as_ref().is_some_and(gone) {
 
 # 4.17 за краем едет и без шага времени - с каждым движением срок заново
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -None => beyond.then(|| held.beyond.unwrap_or(now)),
 +None => beyond.then_some(now),
 
 # 4.18 долгий промежуток за краем едет целиком
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -let pull = since.map(|since| (now - since).min(PULL_MOST).as_secs_f64());
 +let pull = since.map(|since| (now - since).max(PULL_MOST).as_secs_f64());
 
 # 4.19 после отпускания за краем последнего шага нет
-@ exec/input/pointer.rs
+@ exec/input/pointer/grab.rs
 -if beyond.is_some() && self.shows(&area) {
 +if beyond.is_some() && moved && !moved {
 

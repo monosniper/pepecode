@@ -1,5 +1,7 @@
 //! Компонент, его доставки и эффекты.
 
+mod delivery;
+
 use std::{collections::BTreeSet, fmt::Debug, marker::PhantomData, sync::Arc, time::Instant};
 
 use super::{
@@ -16,6 +18,7 @@ use super::{
     },
 };
 use crate::world::{Clip, Pasted, World};
+pub(super) use delivery::Delivery;
 use pepe_ui::{
     draw::{Display, Fonts, Look},
     text::{Text, t},
@@ -462,43 +465,6 @@ impl<'a, C: Component> Cx<'a, C> {
         self.out.works.push(WorkOp::Relay { ask: id, start });
     }
 }
-
-/// Что доставляется компоненту.
-pub(super) enum Delivery<'e> {
-    Msg(Msg),
-    Event(&'e Event),
-    Changed(&'e [KeyRef]),
-    Input(&'e AreaId, Input),
-    Deadline,
-    Reset,
-}
-
-impl Delivery<'_> {
-    /// Вызов, которым она доставляется; сброс точкой паники не бывает.
-    pub(super) fn point(&self) -> Option<At> {
-        match self {
-            Delivery::Msg(_) => Some(At::Handle),
-            Delivery::Event(_) => Some(At::On),
-            Delivery::Changed(_) => Some(At::Changed),
-            Delivery::Input(..) => Some(At::Input),
-            Delivery::Deadline => Some(At::Deadline),
-            Delivery::Reset => None,
-        }
-    }
-
-    /// Экземпляры, о которых она говорит компоненту `part`.
-    pub(super) fn keys(&self, part: Part) -> Vec<KeyRef> {
-        let Delivery::Changed(keys) = self else {
-            return Vec::new();
-        };
-
-        keys.iter()
-            .filter(|key| watches(part, key))
-            .cloned()
-            .collect()
-    }
-}
-
 macro_rules! declare {
     ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
