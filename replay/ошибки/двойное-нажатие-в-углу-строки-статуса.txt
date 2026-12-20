@@ -1,0 +1,23 @@
+# Случайный прогон, зерно 1115: двойное нажатие в углу строки статуса открывает меню кодировки.
+# У main - иначе (поле "меню"), см. сценарий double_press_in_the_status_corner.
+окно 1100x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = on
+программы git
+файл a.txt повтор 30
+    строка {n}: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi
+файл b.txt
+    второй
+файл c.txt
+    третий
+файл d/e.txt
+    четвёртый
+сеанс
+    tab <проект>/a.txt
+    tab <проект>/b.txt
+    tab <проект>/c.txt
+    shown <проект>/a.txt
+---
+щелчок 1003 588 дважды

@@ -335,11 +335,12 @@ impl Exec {
         None
     }
 
-    /// Кому колесо в точке `at`.
+    /// Кому колесо в точке `at`; под окошком, которое не пропускает нажатий, - тексту, как у main:
+    /// затемнение вокруг окошка само не листается.
     fn rolled(&mut self, at: Point) -> Option<AreaRef> {
         let (area, under) = self.hit(at, |past| past.wheel)?;
 
-        Some(match under.past.text {
+        Some(match under.past.text || self.barred(&area) {
             true => self.text_area(),
             false => area,
         })

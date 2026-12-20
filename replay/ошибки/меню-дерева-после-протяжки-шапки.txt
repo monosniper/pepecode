@@ -1,0 +1,27 @@
+# Случайный прогон, зерно 1186: после протяжки от шапки дерева меню "+" открыто.
+# У main - иначе (поле "меню"), см. сценарий tree_menu_after_a_pull_from_the_head.
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+щелчок 379 402 право
+нажать 230 56
+указатель 42 86
+отпустить 42 86

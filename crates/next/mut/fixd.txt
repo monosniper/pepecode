@@ -179,3 +179,8 @@
 @ files/carry.rs
 -        let row = (zone == Zone::Panel).then(|| self.row_at(at, cx)).flatten();
 +        let row = self.row_at(at, cx);
+
+# d36 под окошком колесо - тому, что под точкой
+@ exec/input/pointer.rs
+-        Some(match under.past.text || self.barred(&area) {
++        Some(match under.past.text {

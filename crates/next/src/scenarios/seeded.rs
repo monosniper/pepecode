@@ -280,3 +280,140 @@ fn selection_pulled_to_the_status_line() {
     let (seen, _) = played("протяжка-выделения-на-строку-статуса");
     assert_eq!(seen["курсоры a.txt"], "24:81-0:0");
 }
+
+#[test]
+fn ctrl_wheel_under_the_disk_question_sizes_the_code() {
+    let (seen, _) = played("ctrl-колесо-над-деревом-под-вопросом");
+    assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");
+}
+
+#[test]
+#[ignore = "ошибка: набор в строке поиска после нажатия у строки статуса и протяжки, у main иначе"]
+fn find_line_after_a_press_by_the_status() {
+    let (seen, _) = played("строка-поиска-после-нажатия-у-строки-статуса");
+    assert_eq!(
+        seen["строка"],
+        r#"Найти "" -> ")" [false, false, false] замена в фокусе true"#
+    );
+}
+
+#[test]
+#[ignore = "ошибка: вид указателя после протяжки по тексту, изменённому снаружи, у main иначе"]
+fn pointer_after_a_pull_over_the_text() {
+    let (seen, _) = played("указатель-после-протяжки-по-тексту");
+    assert_eq!(seen["указатель"], "default");
+}
+
+#[test]
+#[ignore = "ошибка: индекс файлов спрошен дважды, у main иначе"]
+fn file_index_is_asked_once() {
+    let (seen, _) = played("индекс-файлов-дважды");
+    assert_eq!(
+        seen["работы"],
+        "индекс файлов, ранжирование, сверка с диском"
+    );
+}
+
+#[test]
+#[ignore = "ошибка: Ctrl+Shift+C при экране настроек ничего не копирует, у main иначе"]
+fn copy_over_the_settings() {
+    let (seen, _) = played("копия-пути-при-настройках");
+    assert_eq!(seen["буфер"], r#""const word = \"abc\";\n""#);
+}
+
+#[test]
+#[ignore = "ошибка: вид указателя после меню текста у нижнего края, у main иначе"]
+fn pointer_after_a_menu_at_the_bottom() {
+    let (seen, _) = played("указатель-после-меню-у-нижнего-края");
+    assert_eq!(seen["указатель"], "text");
+}
+
+#[test]
+#[ignore = "ошибка: двойное нажатие в углу строки статуса открывает меню кодировки, у main иначе"]
+fn double_press_in_the_status_corner() {
+    let (seen, _) = played("двойное-нажатие-в-углу-строки-статуса");
+    assert_eq!(seen["меню"], "");
+}
+
+#[test]
+#[ignore = "ошибка: после протяжки от шапки дерева меню \"+\" открыто, у main иначе"]
+fn tree_menu_after_a_pull_from_the_head() {
+    let (seen, _) = played("меню-дерева-после-протяжки-шапки");
+    assert_eq!(seen["меню"], "");
+}
+
+#[test]
+#[ignore = "ошибка: строка дерева выбрана после нажатий в заголовке, у main иначе"]
+fn tree_choice_after_title_presses() {
+    let (seen, _) = played("выбор-в-дереве-после-нажатий-в-заголовке");
+    assert_eq!(
+        seen["дерево"],
+        "клавиши false, строк 2, выбрана None, отмечено 0"
+    );
+}
+
+#[test]
+#[ignore = "ошибка: строка ссылки на merge request после тройного нажатия и Ctrl+Alt+Esc, у main иначе"]
+fn link_line_after_ctrl_alt_esc() {
+    let (seen, _) = played("строка-ссылки-после-ctrl-alt-esc");
+    assert_eq!(seen["строка"], "");
+}
+
+#[test]
+#[ignore = "ошибка: Ctrl+S без правок - работы записи нет, у main иначе"]
+fn save_without_edits_works() {
+    let (seen, _) = played("запись-без-правок");
+    assert_eq!(seen["работа"], "Saving");
+}
+
+#[test]
+#[ignore = "ошибка: показанная вкладка после двойных нажатий другая, у main иначе"]
+fn tabs_after_double_presses() {
+    let (seen, _) = played("вкладки-после-двойных-нажатий");
+    assert_eq!(seen["вкладки"], "a.txt* b.txt c.txt");
+}
+
+#[test]
+#[ignore = "ошибка: экран настроек закрыт после протяжки и удаления файла, у main иначе"]
+fn settings_after_a_pull() {
+    let (seen, _) = played("настройки-после-протяжки");
+    assert_eq!(seen["настройки"], "Some((0, 1))");
+}
+
+#[test]
+#[ignore = "ошибка: тройное нажатие на ветку спрашивает текущую ветку на раз меньше, у main иначе"]
+fn current_branch_is_asked_twice() {
+    let (seen, _) = played("текущая-ветка-дважды");
+    assert_eq!(seen["работы"], "ветки, текущая ветка, текущая ветка");
+}
+
+#[test]
+#[ignore = "ошибка: окно закрыто после записи всех и Ctrl+колеса, у main иначе"]
+fn quit_after_saving_all() {
+    let (seen, _) = played("выход-после-записи-всех");
+    assert_eq!(seen["выход"], "false");
+}
+
+#[test]
+#[ignore = "ошибка: каталог удалённого снаружи файла в дереве не цветом удалённого, у main - им"]
+fn directory_of_a_file_deleted_outside_is_coloured() {
+    let (_, frame) = played("удалённый-снаружи-в-дереве");
+    let directory = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"src\" "));
+    assert_eq!(
+        directory.map(|entry| entry.color & 0xffffff),
+        Some(0x85b4f0)
+    );
+}
+
+#[test]
+fn wheel_after_an_outside_delete_keeps_the_text() {
+    let (_, frame) = played("колесо-после-удаления-снаружи");
+    let line = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"третий\" ") && entry.place[1] == 80.0);
+    assert!(line.is_none(), "{line:?}");
+}
