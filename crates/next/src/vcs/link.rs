@@ -194,7 +194,7 @@ impl Vcs {
                 self.aim_link(at, cx, |field, at, by| {
                     field.press(at, (clicks, shift), by);
                 });
-                cx.grab(Grab::Hold);
+                cx.grab(Grab::Field);
             }
             Input::Drag { at, .. } => self.aim_link(at, cx, Field::pull),
             _ => {}

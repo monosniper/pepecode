@@ -132,3 +132,45 @@
 @ widget/scroll.rs
 -                true => Some(now),
 +                true => self.before,
+
+# d27 запись по ответу о закрытии гасит строку статуса
+@ texts/mod.rs
+-            TextsMsg::SaveAnswered(paths) => {
+-                paths.iter().for_each(|path| self.save(path, (false, false), cx));
++            TextsMsg::SaveAnswered(paths) => {
++                paths.iter().for_each(|path| self.save(path, (false, true), cx));
+
+# d28 запись по Ctrl+S строку статуса не гасит
+@ texts/mod.rs
+-            Input::Act(K::FileSave, _) => self.save(path, (false, true), cx),
++            Input::Act(K::FileSave, _) => self.save(path, (false, false), cx),
+
+# d29 клавиши - тексту, только когда файл прочтён
+@ texts/mod.rs
+-        if how.show && !how.stay && !how.peek {
++        if how.show && !how.stay && !how.peek && false {
+
+# d30 клавиши уходят тексту и при открытии из списка в панели
+@ texts/mod.rs
+-        if how.show && !how.stay && !how.peek {
++        if how.show && !how.peek {
+
+# d31 закрытая вкладка полёта отпущенной не обрывает
+@ panes/drag.rs
+-        let gone = |ghost: &Ghost| ghost.path == *path || ghost.home.is_some();
++        let gone = |ghost: &Ghost| ghost.path == *path;
+
+# d32 закрытая вкладка обрывает и протяжку другой
+@ panes/drag.rs
+-        let gone = |ghost: &Ghost| ghost.path == *path || ghost.home.is_some();
++        let gone = |_: &Ghost| true;
+
+# d33 протяжка выделения в поле держит вид указателя
+@ exec/input/pointer.rs
+-            Some(_) if !field => {}
++            Some(_) => {}
+
+# d34 протяжка выделения текста ведёт вид указателя за местом
+@ exec/input/pointer.rs
+-        let field = grabbed.is_some_and(|it| it.grab == Grab::Field);
++        let field = grabbed.is_some_and(|it| it.grab != Grab::Carry);

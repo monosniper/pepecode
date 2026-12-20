@@ -91,6 +91,8 @@ pub enum TextsMsg {
     },
     /// Записать; с `over` - и поверх чужих перемен на диске.
     Save { paths: Vec<PathBuf>, over: bool },
+    /// Записать по ответу на вопрос о правках: строку статуса запись не гасит, как в main.
+    SaveAnswered(Vec<PathBuf>),
     /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
     Saved {
         path: PathBuf,

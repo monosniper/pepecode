@@ -302,11 +302,10 @@ impl Component for Guard {
                         option: SAVE,
                         checks,
                     }) => {
-                        let over = false;
                         let (paths, _) = asked.split(&checks);
                         let waiting = Quit::Confirmed(Self::waiting(paths.clone(), cx));
                         self.quitting.insert((), waiting, cx);
-                        cx.to(TextsMsg::Save { paths, over });
+                        cx.to(TextsMsg::SaveAnswered(paths));
                         self.settle(cx);
                     }
                     Reply::Answered(Picked::Option { option: DROP, .. }) => cx.to(SessionMsg::Exit),
@@ -327,7 +326,7 @@ impl Component for Guard {
                         if let Some(leaving) = &mut self.leaving {
                             leaving.waiting = Some(Self::waiting(paths.clone(), cx));
                         }
-                        cx.to(TextsMsg::Save { paths, over: false });
+                        cx.to(TextsMsg::SaveAnswered(paths));
                         self.settle(cx);
                     }
                     Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
@@ -349,11 +348,9 @@ impl Component for Guard {
                         option: SAVE,
                         checks,
                     }) => {
-                        let over = false;
                         let (save, paths) = asked.split(&checks);
                         cx.to(TextsMsg::Drop { paths });
-                        let paths = save.clone();
-                        cx.to(TextsMsg::Save { paths, over });
+                        cx.to(TextsMsg::SaveAnswered(save.clone()));
                         self.close_written(save, cx);
                     }
                     Reply::Answered(Picked::Option { option: DROP, .. }) => {

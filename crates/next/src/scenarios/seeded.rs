@@ -93,7 +93,6 @@ fn typing_after_the_wheel_takes_the_scrollbar_off() {
 }
 
 #[test]
-#[ignore = "ошибка: вопрос о закрытии, снятый клавишей, стирает сообщение строки статуса, у main оно остаётся"]
 fn question_answered_by_a_key_keeps_the_message() {
     let (seen, _) = played("вопрос-о-закрытии-и-статус");
     assert_eq!(seen["статус"], "размер шрифта кода: 12");
@@ -141,7 +140,6 @@ fn wheel_over_the_status_scrolls_the_text() {
 }
 
 #[test]
-#[ignore = "ошибка: нажатие на неоткрытый файл в дереве отдаёт клавиши дереву, у main они у текста"]
 fn press_on_a_file_to_open_keeps_the_keys_in_the_text() {
     let (seen, _) = played("нажатие-на-неоткрытый-файл-в-дереве");
     assert!(
@@ -152,21 +150,19 @@ fn press_on_a_file_to_open_keeps_the_keys_in_the_text() {
 }
 
 #[test]
-#[ignore = "ошибка: три нажатия по крестику вкладки закрывают две вкладки, у main - три"]
 fn three_presses_on_a_tab_cross_close_three_tabs() {
     let (seen, _) = played("трижды-по-крестику-вкладки");
     assert_eq!(seen["вкладки"], "");
 }
 
 #[test]
-#[ignore = "ошибка: кнопка зажата на крестике вкладки, указатель над текстом - text, у main - default"]
 fn pointer_held_from_a_tab_cross_stays_default() {
     let (seen, _) = played("указатель-после-нажатия-на-крестик");
     assert_eq!(seen["указатель"], "default");
 }
 
 #[test]
-#[ignore = "ошибка: в переносе после правки и прокрутки верх ползунка на точку ниже, чем у main"]
+#[ignore = "вопрос: у main верх текста - сумма шагов доезда по кадрам, после доезда 8.999999999999993 вместо 9 (ошибка сложения), и ползунок на точку выше; у нового место точное. Повторять счёт кадров main или принять отличие в 4.6?"]
 fn thumb_after_an_edit_in_wrapped_text() {
     let (_, frame) = played("ползунок-в-переносе");
     let at = |y: usize| frame.points[y * frame.width + 1087] & 0xffffff;

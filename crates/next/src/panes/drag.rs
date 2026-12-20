@@ -299,12 +299,14 @@ impl Panes {
         cx.focus(EDITOR);
     }
 
-    /// Вкладки `path` больше нет: вести нечего.
+    /// Вкладки `path` больше нет: вести нечего; отпущенная вкладка, которая ещё летит на место,
+    /// встаёт на него сразу, как у main.
     pub(super) fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self.held.take_if(|held| held.path == *path).is_some() {
             cx.let_go();
         }
-        if self.ghost.get(&()).is_some_and(|ghost| ghost.path == *path) {
+        let gone = |ghost: &Ghost| ghost.path == *path || ghost.home.is_some();
+        if self.ghost.get(&()).is_some_and(gone) {
             self.ghost.remove(&(), cx);
             self.part(None, cx.now, cx);
         }

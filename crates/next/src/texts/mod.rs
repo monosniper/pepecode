@@ -538,12 +538,14 @@ impl Texts {
     }
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
-    fn save(&mut self, path: &PathBuf, over: bool, cx: &mut Cx<Self>) {
+    fn save(&mut self, path: &PathBuf, (over, asked): (bool, bool), cx: &mut Cx<Self>) {
         let during = cx.seen().version::<Writing>(path);
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
-        cx.emit(TextsEvent::Saving);
+        if asked {
+            cx.emit(TextsEvent::Saving);
+        }
         open.again = during.map(|during| Again {
             over: over || open.again.is_some_and(|again| again.over),
             during,
@@ -591,6 +593,10 @@ impl Texts {
         self.opening
             .insert(path.clone(), Opening { at, how, rescued });
         self.wait(cx);
+        // Клавиши - редактору сразу, а не когда файл прочтут, как в main.
+        if how.show && !how.stay && !how.peek {
+            cx.focus(EDITOR);
+        }
         let (file, wanted, template) = (
             path.clone(),
             self.encodings.get(&path).copied(),
@@ -853,7 +859,14 @@ impl Component for Texts {
                 }
             }
             TextsMsg::Save { paths, over } => {
-                paths.iter().for_each(|path| self.save(path, over, cx));
+                paths
+                    .iter()
+                    .for_each(|path| self.save(path, (over, true), cx));
+            }
+            TextsMsg::SaveAnswered(paths) => {
+                paths
+                    .iter()
+                    .for_each(|path| self.save(path, (false, false), cx));
             }
             TextsMsg::Saved {
                 path,
@@ -1000,7 +1013,7 @@ impl Component for Texts {
         };
         match input {
             Input::Text(text) => self.typed(path, Command::Type(text), Follow::Reveal, cx),
-            Input::Act(K::FileSave, _) => self.save(path, false, cx),
+            Input::Act(K::FileSave, _) => self.save(path, (false, true), cx),
             Input::Act(K::CodeFixes, _) => cx.to(DiagMsg::Fixes { path: path.clone() }),
             Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
                 self.copy(path, act == K::EditCut, cx);

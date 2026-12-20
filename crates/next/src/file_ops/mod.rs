@@ -578,7 +578,7 @@ impl Component for FileOps {
                 self.point(at, cx, |field, at, by| {
                     field.press(at, (clicks, extend), by);
                 });
-                cx.grab(Grab::Hold);
+                cx.grab(Grab::Field);
             }
             Input::Drag { at, .. } => self.point(at, cx, Field::pull),
             _ => {}

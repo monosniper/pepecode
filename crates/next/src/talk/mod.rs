@@ -637,7 +637,7 @@ impl Component for Talk {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     let x = at.x - area.left as f64;
                     line.field.press((x, spot), (clicks, shift), by);
-                    cx.grab(Grab::Hold);
+                    cx.grab(Grab::Field);
                 }
             }
             Input::Drag {

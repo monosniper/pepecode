@@ -344,7 +344,7 @@ impl Search {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.on_replace = id == 1;
                 }
-                cx.grab(Grab::Hold);
+                cx.grab(Grab::Field);
             }
             Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.switch(switch, cx),
             Some(FinderSpot::Check(row)) => self.flip_check(row, cx),

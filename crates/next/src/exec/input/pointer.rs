@@ -582,14 +582,15 @@ impl Exec {
         self.pointing.tip_at = due.filter(|at| *at > self.now);
         let grabbed = self.pointing.grabbed.as_ref();
         let carried = grabbed.is_some_and(|it| match it.grab {
-            Grab::Hold => false,
+            Grab::Hold | Grab::Field => false,
             Grab::Shove => true,
             Grab::Carry => it.moved,
         });
+        let field = grabbed.is_some_and(|it| it.grab == Grab::Field);
         match held {
             _ if carried => self.pointing.cursor = Cursor::Grabbing,
-            Some(_) => {}
-            None => self.pointing.cursor = cursor,
+            Some(_) if !field => {}
+            _ => self.pointing.cursor = cursor,
         }
         let free = held.is_none();
         let shown: TipView = tip.filter(|_| due.is_some() && self.pointing.tip_at.is_none());
