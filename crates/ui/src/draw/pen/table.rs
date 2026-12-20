@@ -3,11 +3,11 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face},
-    paint::{
+    draw::base::{
         size,
         viewers::table::{CARET_BAR, CELL_PAD, ISLAND_PAD, ISLAND_RADIUS, ROW, column_of},
     },
+    draw::{Area, Face},
     syntax::Class,
     table::{NARROW, Shape, cells},
 };
@@ -186,51 +186,6 @@ impl Pen<'_> {
             let rule = x - pad;
             self.out
                 .fill((rule, rule + hair as f32), y, line, theme.hair);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{draw::pen::tests::same_in, paint::tests::editor};
-
-    #[test]
-    fn table_is_drawn_as_by_the_painter() {
-        let text = "id;имя;сумма\n1;\"Иванов; И.\";10.5\n2;Петров;7\n\n3\n4;очень длинное имя;1\n";
-        let shape = Shape {
-            separator: ';',
-            widths: vec![3, 10, 5],
-        };
-        for (top, line) in [(0.0, 0), (2.0, 2), (0.0, 5)] {
-            let mut text_editor = editor("data.csv", text);
-            text_editor.apply(pepe_core::Command::Scroll(top));
-            let cursor = pepe_core::Cursor { line, column: 3 };
-            text_editor.apply(pepe_core::Command::Place {
-                cursor,
-                select: false,
-            });
-            let buffer = text_editor.buffer();
-            let lines = |index: usize| buffer.line(index, 0..buffer.line_len(index)).to_string();
-            let first = |row: usize| {
-                let index = text_editor.line_at(row);
-                (text_editor.row_of(index) == row).then_some(index)
-            };
-            let cursor = text_editor.cursor();
-            let sheet = TableText {
-                shape: &shape,
-                lines: buffer.line_count(),
-                line: &lines,
-                rows: text_editor.rows(),
-                first: &first,
-                cursor: (cursor.line, cursor.column),
-                top: text_editor.top(),
-            };
-            same_in(
-                (300, 200),
-                |painter, canvas, ui| painter.table(canvas, ui, &text_editor, &shape),
-                |pen| pen.table((300, 200), &sheet),
-            );
         }
     }
 }

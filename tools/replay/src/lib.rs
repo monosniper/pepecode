@@ -1,42 +1,25 @@
-//! Двойной прогон: записи ввода `replay/*.txt`, итоги исполнения и их сравнение - общее для
-//! обвязок обоих редакторов и программы `frame-diff`. От редакторов не зависит, от `pepe-ui`
-//! берёт список нарисованного; у редакторов - только в тестах.
+//! Записи ввода `replay/*.txt`, итоги их исполнения и сравнение итогов словами. От редактора не
+//! зависит, от `pepe-ui` берёт список нарисованного; у редактора - только в тестах.
 //!
-//! Эталон: `PEPE_REPLAY=<каталог> cargo test -p pepe replay::player::replay`, сравнение -
-//! `cargo run -p pepe-replay -- <эталон> <проверяемый> tools/replay/frames-allowed.txt`.
-//! Проверяемый - `PEPE_REPLAY=<каталог> cargo test -p pepe-next replay`. Записи не из `replay/` -
-//! `PEPE_REPLAY_RECORDS=<каталог или файл записи>`.
+//! Принятые итоги лежат рядом с записями (`replay/итоги/`, `replay/ошибки/итоги/`), тест `replay`
+//! крейта `pepe` сверяет с ними прогон; `PEPE_ACCEPT=1` - принять нынешний прогон итогом.
 
 mod compare;
 mod outcome;
-pub mod random;
 mod record;
-mod wait;
 
 use std::{
     fs::{self, File},
     path::{Path, PathBuf},
 };
 
-pub use compare::{Allowed, Rect, Verdict, compare};
+pub use compare::{Verdict, compare};
 pub use outcome::{Entry, Frame, Outcome};
 pub use record::{Button, FONTS, Point, Record, Server, Step, parse};
-pub use wait::{Wait, What};
 
-/// Откуда берутся записи вместо каталога репозитория: каталог или одна запись.
-pub const RECORDS: &str = "PEPE_REPLAY_RECORDS";
-
-/// Каталог записей репозитория или путь из `RECORDS`.
+/// Каталог записей репозитория.
 pub fn records() -> PathBuf {
-    match std::env::var_os(RECORDS) {
-        Some(path) => PathBuf::from(path),
-        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay"),
-    }
-}
-
-/// Записи берутся из каталога репозитория.
-pub fn own_records() -> bool {
-    std::env::var_os(RECORDS).is_none()
+    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay")
 }
 
 /// Записи каталога `dir` по имени файла без `.txt`; `dir` - файл: одна эта запись.
@@ -62,8 +45,8 @@ pub fn read(dir: &Path) -> Result<Vec<(String, Record)>, String> {
         .collect()
 }
 
-/// Место прогонов: у обоих редакторов одно, потому что путь проекта бывает виден в окне.
-/// Занято другим прогоном - ждёт.
+/// Место прогонов: одно у всех, потому что путь проекта бывает виден в окне. Занято другим
+/// прогоном - ждёт.
 pub struct Place {
     /// Каталог обстановки одной записи, перед каждой пустой. Путь - латиницей: адреса файлов в
     /// ответах серверов других знаков без кодирования не терпят.
@@ -108,7 +91,7 @@ pub fn fonts() -> String {
 /// `git init` и коммит всех файлов каталога.
 pub fn init_git(dir: &Path) {
     let git = |args: &[&str]| {
-        // Один и тот же коммит в обоих проходах: время правки строк - в сводке `Vcs`.
+        // Один и тот же коммит в каждом прогоне: время правки строк - в сводке `Vcs`.
         let done = std::process::Command::new("git")
             .env("GIT_AUTHOR_DATE", "2000-01-01T00:00:00Z")
             .env("GIT_COMMITTER_DATE", "2000-01-01T00:00:00Z")
@@ -156,7 +139,7 @@ pub fn assert_same(one: &Path, other: &Path) {
     let first = bytes(one);
     assert!(!first.is_empty(), "записей нет");
     if first != bytes(other) {
-        let told = compare(one, other, &[]).expect("итоги прочитаны").lines;
+        let told = compare(one, other).expect("итоги прочитаны").lines;
         panic!("прогоны разошлись:\n{}", told.join("\n"));
     }
 }

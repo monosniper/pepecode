@@ -30,11 +30,4 @@ impl<T: 'static> Proxy<T> {
     pub fn send_event(&self, event: T) -> Result<(), EventLoopClosed> {
         (self.0)(event)
     }
-
-    /// Отправитель итогов `U`: каждый переводится в `T` через `into`.
-    pub fn map<U>(&self, into: impl Fn(U) -> T + Send + Sync + 'static) -> Proxy<U> {
-        let proxy = self.clone();
-
-        Proxy(Arc::new(move |event| proxy.send_event(into(event))))
-    }
 }

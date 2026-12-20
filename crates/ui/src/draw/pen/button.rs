@@ -2,16 +2,16 @@
 
 use super::Pen;
 use crate::{
-    draw::{Face, Icon, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         FILL_ACTIVE, FILL_HOVER, Rect, blend,
         kit::button::{GAP, LABELED_PAD, LARGE, SOLID_PAD, SOLID_RADIUS},
         kit::kbd::{KBD, KBD_ON, KBD_PAD},
     },
+    draw::{Face, Icon, Size},
+    keys::Act,
 };
 
-pub use crate::paint::kit::{CHECK, Fill};
+pub use crate::draw::base::kit::{CHECK, Fill};
 
 /// Кнопка без рамки: место, скругление при масштабе 1, цвет поверхности под ней.
 #[derive(Clone, Copy)]
@@ -210,150 +210,6 @@ impl Pen<'_> {
         match self.look.keys.get(act) {
             "" => 0.0,
             key => self.width(Face::Small, key) + 2.0 * self.ui(KBD_PAD),
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::same;
-    use super::*;
-    use crate::paint::{
-        Target,
-        kit::{self, Role},
-    };
-
-    const RECT: Rect = Rect {
-        left: 30.5,
-        top: 20,
-        width: 160.0,
-        height: 32,
-    };
-
-    fn states() -> impl Iterator<Item = (bool, bool, bool)> {
-        (0..8).map(|bits| (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0))
-    }
-
-    #[test]
-    fn ghost_buttons_are_drawn_as_by_the_painter() {
-        for (lit, on, disabled) in states() {
-            let ghost = Ghost {
-                rect: RECT,
-                radius: 4.0,
-                surface: 0x202020,
-                lit,
-                on,
-                disabled,
-            };
-            let theirs = kit::Ghost {
-                rect: RECT,
-                radius: 4.0,
-                surface: 0x202020,
-                target: Target::Footer,
-                role: Role::Button,
-                disabled,
-            };
-            let hover = if lit { Target::Footer } else { Target::Nothing };
-            same(
-                |painter, canvas, ui| {
-                    painter.hover(hover);
-                    painter.icon_button(canvas, ui, (Icon::X, 0x777777), theirs, on);
-                },
-                |pen| pen.icon_button((Icon::X, 0x777777), ghost),
-            );
-            if !on {
-                let label = (Icon::Folder, "Открыть", Face::Body);
-                same(
-                    |painter, canvas, ui| {
-                        painter.hover(hover);
-                        painter.labeled_button(canvas, ui, label, theirs, 0x777777);
-                        let width = painter.labeled_width(label.2, label.1, ui);
-                        canvas.fill(0.0, width, 100, 1, 1);
-                    },
-                    |pen| {
-                        pen.labeled_button(label, ghost, 0x777777);
-                        let width = pen.labeled_width(label.2, label.1);
-                        pen.out.fill((0.0, width), 100, 1, 1);
-                    },
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn solid_buttons_are_drawn_as_by_the_painter() {
-        for (at, (lit, focus, disabled)) in states().enumerate() {
-            for kind in [Fill::Primary, Fill::Secondary] {
-                let sign = (at % 2 == 0).then_some(Icon::Folder);
-                let key = (at % 3 == 0).then_some(Act::ListAccept);
-                let (label, surface) = ("Сохранить", 0x202020);
-                let solid = Solid {
-                    rect: RECT,
-                    kind,
-                    surface,
-                    lit,
-                    disabled,
-                    focus,
-                    sign,
-                    label,
-                    key,
-                };
-                let target = Target::Footer;
-                let theirs = kit::Solid {
-                    rect: RECT,
-                    kind,
-                    surface,
-                    target,
-                    disabled,
-                    focus,
-                    sign,
-                    label,
-                    key,
-                };
-                same(
-                    |painter, canvas, ui| {
-                        painter.hover(if lit { target } else { Target::Nothing });
-                        painter.solid(canvas, ui, theirs);
-                        for (at, tall) in [28.0, 32.0].into_iter().enumerate() {
-                            let width = painter.solid_width(ui, tall, (sign, label, key));
-                            canvas.fill(0.0, width, 100 + at as i32, 1, 1);
-                        }
-                    },
-                    |pen| {
-                        pen.solid(solid);
-                        for (at, tall) in [28.0, 32.0].into_iter().enumerate() {
-                            let width = pen.solid_width(tall, (sign, label, key));
-                            pen.out.fill((0.0, width), 100 + at as i32, 1, 1);
-                        }
-                    },
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn boxes_and_keys_are_drawn_as_by_the_painter() {
-        for (on, lit, _) in states() {
-            same(
-                |painter, canvas, ui| {
-                    painter.check_box(canvas, ui, (20.5, 30), (on, lit), 0x202020)
-                },
-                |pen| pen.check_box((20.5, 30), (on, lit), 0x202020),
-            );
-        }
-        for on in [None, Some(0x336699)] {
-            let spot = (20.0, 10, 40);
-            same(
-                |painter, canvas, ui| {
-                    painter.kbd(canvas, ui, Act::ListAccept, spot, on);
-                    let none = painter.kbd(canvas, ui, Act::FileSave, spot, on);
-                    assert_eq!(none, 0.0);
-                },
-                |pen| {
-                    pen.kbd(Act::ListAccept, spot, on);
-                    assert_eq!(pen.kbd(Act::FileSave, spot, on), 0.0);
-                },
-            );
         }
     }
 }

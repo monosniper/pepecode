@@ -39,11 +39,27 @@
 Нужны Rust (stable), компилятор C и `python3` (для грамматик).
 
 ```
-cargo build --release
+cargo build --release -p pepe
 ./install.sh
 ```
 
 `install.sh` собирает редактор и грамматики подсветки (`tools/grammars.py`, в `~/.local/share/pepe/grammars`), ставит команду `pepe` в `~/.local/bin` и ярлык в меню приложений. Грамматики отдельно: `tools/grammars.py`.
+
+## Устройство
+
+Четыре крейта: `pepe-core` (текст, правки, курсоры, поиск, дерево файлов), `pepe-ui` (рисование окна, тексты интерфейса, тема), `pepe-lib` (система, файлы, git, серверы языка, разбор, декодеры - без окна), `pepe` (редактор). Редактор - исполнитель и 25 компонентов: каждый пишет только своё состояние, читает чужое через опубликованное, пишет другим сообщениями; долгая работа идёт в фоне запросами к исполнителю. Подробно - в [ARCHITECTURE.md](ARCHITECTURE.md).
+
+## Проверки
+
+```
+cargo fmt --all --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace
+cargo run -p pepe-arch
+python3 tools/texts.py .
+```
+
+Тесты редактора - сценарии сырым вводом, записи `replay/` и таблица клавиш против принятых итогов (принять нынешнее поведение - `PEPE_ACCEPT=1`), поломки `crates/pepe/mut/` (`crates/pepe/mut.sh`). `pepe-arch` - границы компонентов, `tools/texts.py` - строки интерфейса только в `crates/ui/src/text/`.
 
 ## Горячие клавиши
 

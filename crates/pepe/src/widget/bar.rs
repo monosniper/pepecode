@@ -1,0 +1,90 @@
+//! Полоса прокрутки: место, рисование и отметки у неё.
+
+use pepe_ui::{
+    draw::base::{self, CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
+    draw::{Display, Item, Look, Scale},
+};
+
+/// Что отмечено у полосы.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Mark {
+    Caret,
+    Problem { error: bool },
+}
+
+/// Левый край полосы в области шириной `width`.
+pub fn left(width: usize, scale: Scale) -> usize {
+    base::bar_left(width, scale.ui)
+}
+
+/// Черта у левого края полосы и ползунок `thumb` (верх и длина) посередине неё в области `width`
+/// на `height`; `alpha` - видимость от 0 до 255.
+pub fn paint(
+    out: &mut Display,
+    look: &Look,
+    (width, height): (usize, usize),
+    thumb: (f64, f64),
+    alpha: u32,
+) {
+    let track = left(width, look.scale);
+    let (top, bottom) = (thumb.0 as usize, (thumb.0 + thumb.1) as usize);
+    out.push(Item::Veil {
+        edges: (track, (track + look.scale.size(1.0)).min(width)),
+        top: 0,
+        height,
+        color: look.theme.hair,
+        alpha,
+    });
+    out.push(Item::Pill {
+        edges: base::thumb_columns(width, look.scale.ui),
+        top,
+        height: bottom - top,
+        color: look.theme.thumb,
+        alpha,
+    });
+}
+
+/// Отметка ряда `row` из `rows` у правого края области `width` на `height`.
+pub fn mark(
+    out: &mut Display,
+    look: &Look,
+    (width, height): (usize, usize),
+    row: (usize, usize),
+    mark: Mark,
+) {
+    let (theme, ui) = (&look.theme, look.scale.ui);
+    let right = width as f32;
+    let (edges, color) = match mark {
+        Mark::Caret => {
+            let inset = CARET_MARK_INSET * ui;
+            let track = left(width, look.scale) as f32;
+
+            ((track + inset, right - inset), theme.accent)
+        }
+        Mark::Problem { error } => {
+            let color = if error { theme.error } else { theme.warning };
+
+            ((right - PROBLEM_MARK * ui, right), color)
+        }
+    };
+    let top = base::mark_at(row, (height, look.line()), ui);
+    out.fill(edges, top, look.scale.size(MARK_THICK), color);
+}
+
+/// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний ряда `row` из
+/// `rows`: отметка ловит указатель на полосу шире себя.
+pub fn on_mark(
+    look: &Look,
+    (width, height): (usize, usize),
+    row: (usize, usize),
+    (x, y): (f32, i32),
+) -> bool {
+    let ui = look.scale.ui;
+    let top = base::mark_at(row, (height, look.line()), ui);
+    let reach = look.scale.size(MARK_REACH) as i32;
+    let thick = look.scale.size(MARK_THICK) as i32;
+
+    x >= width as f32 - PROBLEM_MARK * ui
+        && x < width as f32
+        && (top - reach..top + thick + reach).contains(&y)
+}

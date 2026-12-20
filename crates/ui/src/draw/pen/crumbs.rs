@@ -2,14 +2,14 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Face, Fonts, Icon, Look, Size},
-    paint::{
+    draw::base::{
         Rect,
         editor::crumbs::{BUTTON, LEFT, PAD},
     },
+    draw::{Face, Fonts, Icon, Look, Size},
 };
 
-pub use crate::paint::editor::crumbs::CRUMBS;
+pub use crate::draw::base::editor::crumbs::CRUMBS;
 
 /// Места кнопок частей `parts` в полосе шириной `width` и высотой `height` под видом `look`; не
 /// влезающие справа не стоят.
@@ -81,51 +81,6 @@ impl Pen<'_> {
             let color = self.ghost(ghost, rest);
             let y = scale.centered(Face::Caption, rect.top, rect.height);
             self.write(Face::Caption, part, (rect.left + pad, y), color);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::same;
-    use crate::paint::Target;
-
-    fn parts() -> Vec<String> {
-        [
-            "Модуль",
-            "Класс",
-            "метод_с_длинным_именем",
-            "внутри",
-            "ещё глубже",
-            "не влезет",
-        ]
-        .map(String::from)
-        .to_vec()
-    }
-
-    #[test]
-    fn crumbs_are_drawn_as_by_the_painter() {
-        for (width, lit) in [(400, None), (400, Some(1)), (250, Some(2)), (60, None)] {
-            same(
-                |painter, canvas, ui| {
-                    painter.hover(lit.map_or(Target::Nothing, Target::Crumb));
-                    let height = crate::paint::size(super::CRUMBS, ui);
-                    let mut part = canvas.part(10, 30, width, height);
-                    painter.crumbs(&mut part, ui, &parts());
-                },
-                |pen| {
-                    let height = pen.look.scale.size(super::CRUMBS);
-                    let area = crate::draw::Area {
-                        left: 10,
-                        top: 30,
-                        width,
-                        height,
-                    };
-                    pen.part(area, |pen| {
-                        pen.crumbs((width as f32, height), &parts(), lit)
-                    });
-                },
-            );
         }
     }
 }

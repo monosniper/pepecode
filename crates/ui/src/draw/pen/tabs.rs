@@ -4,13 +4,13 @@ use std::path::Path;
 
 use super::Pen;
 use crate::{
-    draw::{Area, Elevation, Face, Icon, Item, Size},
-    paint::{
+    draw::base::{
         FILL_HOVER, Names, Rect, blend,
         editor::tabs::{CLOSE, TAB_LEFT, TAB_RIGHT},
         files::tree::GAP,
         name_color,
     },
+    draw::{Area, Elevation, Face, Icon, Item, Size},
 };
 
 /// Вкладка на своём месте в полосе.
@@ -164,116 +164,6 @@ impl Pen<'_> {
         if let Some(error) = tab.flagged {
             let bottom = at.1 + scale.line(Face::Body) as i32;
             self.wave((left, left + named), bottom, error);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use pepe_core::Editor;
-
-    use super::super::tests::{SIZE, same};
-    use super::*;
-    use crate::paint::{Target, tab_places, tab_row_top, tab_width, tests};
-
-    const NAMES: [&str; 5] = ["a.rs", "b.txt", "длинное имя.toml", "c.php", "d"];
-
-    /// Вкладки `NAMES` рядами, первый видимый ряд - `top`; показана `shown`, под указателем `lit`,
-    /// его знак закрытия - с `closing`; правлена `b.txt`.
-    fn tabs(
-        pen: &Pen,
-        (shown, top): (usize, usize),
-        lit: Option<(usize, bool)>,
-        outside: bool,
-    ) -> Vec<Tab<'static>> {
-        let ui = pen.look.scale.ui;
-        let size = |name: &&str| tab_width(pen.width(Face::Body, name), ui);
-        let sizes: Vec<f32> = NAMES.iter().map(size).collect();
-        let places = tab_places(ui, &sizes, SIZE.0);
-        let tab = tab_row_top(1, ui) - tab_row_top(0, ui);
-        let rows = places.iter().zip(NAMES).enumerate();
-        let rows = rows.filter(|(_, ((row, ..), _))| *row >= top);
-
-        rows.map(|(at, (&(row, left, right), name))| Tab {
-            name,
-            rect: Rect {
-                left,
-                top: tab_row_top(row - top, ui) as i32,
-                width: right - left,
-                height: tab,
-            },
-            dirty: at == 1,
-            outside,
-            tint: None,
-            flagged: None,
-            shown: at == shown,
-            lit: lit.is_some_and(|(it, _)| it == at),
-            closing: lit == Some((at, true)),
-        })
-        .collect()
-    }
-
-    fn editors() -> Vec<Editor> {
-        let mut editors = Vec::from(NAMES.map(|name| tests::editor(name, "")));
-        editors[1].apply(pepe_core::Command::Insert("x".into()));
-
-        editors
-    }
-
-    #[test]
-    fn rows_of_tabs_are_drawn_as_by_the_painter() {
-        let editors = editors();
-        let editors: Vec<&Editor> = editors.iter().collect();
-        let states = [
-            ((0, 0), None, true),
-            ((1, 0), Some((1, false)), false),
-            ((3, 0), Some((0, false)), true),
-            ((4, 1), Some((4, true)), true),
-        ];
-        for (outside, (place, lit, focused)) in [true, false]
-            .into_iter()
-            .flat_map(|it| states.map(|state| (it, state)))
-        {
-            let hover = lit.map_or(Target::Nothing, |(at, closing)| Target::Tab(at, closing));
-            let (shown, top) = place;
-            same(
-                |painter, canvas, ui| {
-                    painter.hover(hover);
-                    let root = if outside { "/нет" } else { "/" };
-                    painter.names(root.as_ref(), Default::default(), false);
-                    let moved = (&[][..], None);
-                    painter.tabs(canvas, ui, &editors, (shown, top, 0), focused, moved, None);
-                },
-                |pen| {
-                    let tabs = tabs(pen, place, lit, outside);
-                    let (width, height) = SIZE;
-                    let area = Area {
-                        left: 0,
-                        top: 0,
-                        width,
-                        height,
-                    };
-                    pen.tabs(area, &tabs, focused);
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn dragged_tab_is_drawn_as_by_the_painter() {
-        let editors = editors();
-        for (at, editor) in editors.iter().enumerate().take(2) {
-            same(
-                |painter, canvas, ui| {
-                    painter.names("/".as_ref(), Default::default(), false);
-                    painter.tab_ghost(canvas, ui, editor, (40.5, 30.0));
-                },
-                |pen| {
-                    let mut tab = tabs(pen, (at, 0), None, false)[at];
-                    (tab.rect.left, tab.rect.top) = (40.5, 30);
-                    pen.tab_ghost(tab);
-                },
-            );
         }
     }
 }

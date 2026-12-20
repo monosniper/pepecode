@@ -1,10 +1,10 @@
 //! Замечания для показа: подчёркивания, отметки у полосы, файлы с замечаниями, места сервера
 //! в символах.
 
-use std::{collections::HashMap, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, sync::Arc};
 
 use pepe_core::{Cursor, Snapshot};
-use pepe_ui::paint::Start;
+use pepe_ui::draw::base::Start;
 
 use super::Problem;
 use crate::lsp;
@@ -87,21 +87,6 @@ pub fn underlines(problems: &[Problem], last: usize) -> Underlines {
     lines.sort_by_key(|line| line.0);
 
     Arc::new(lines)
-}
-
-/// Худший уровень замечаний: `true` - есть ошибка, иначе одни предупреждения.
-pub fn has_error(problems: &[Problem]) -> bool {
-    problems.iter().any(|problem| problem.error)
-}
-
-/// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка.
-pub fn flagged(problems: &HashMap<PathBuf, Vec<Problem>>) -> Vec<(PathBuf, bool)> {
-    let mut flagged: Vec<_> = (problems.iter())
-        .map(|(file, list)| (file.clone(), has_error(list)))
-        .collect();
-    flagged.sort_unstable();
-
-    flagged
 }
 
 #[cfg(test)]

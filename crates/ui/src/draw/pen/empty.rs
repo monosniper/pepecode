@@ -2,14 +2,14 @@
 
 use super::{Ghost, Pen};
 use crate::{
-    draw::{Area, Face, Item},
-    keys::Act,
-    paint::{
+    draw::base::{
         Rect,
         chrome::welcome::{
             EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO,
         },
     },
+    draw::{Area, Face, Item},
+    keys::Act,
     picture::{Picture, shrink},
     text::{Text, t},
 };
@@ -126,44 +126,8 @@ impl EmptyPlace {
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{SIZE, same};
-    use super::*;
-    use crate::paint::{EmptyItem, Target};
 
-    #[test]
-    fn empty_editor_is_drawn_as_by_the_painter() {
-        let picture = || Picture {
-            width: 64,
-            height: 64,
-            pixels: (0..64 * 64u32)
-                .map(|at| at.wrapping_mul(0x0103_0705) | 0x4000_0000)
-                .collect(),
-            frames: Vec::new(),
-        };
-        let icon = picture();
-        let (width, height) = SIZE;
-        let area = Area {
-            left: 0,
-            top: 0,
-            width,
-            height,
-        };
-        for (hover, lit, calm) in [
-            (Target::Nothing, None, true),
-            (Target::Logo, None, false),
-            (Target::Empty(EmptyItem::File), Some(Act::FindFile), true),
-            (Target::Empty(EmptyItem::Grep), Some(Act::FindProject), true),
-        ] {
-            same(
-                |painter, canvas, ui| {
-                    painter.favicon(picture());
-                    painter.hover(hover);
-                    painter.empty_editor(canvas, ui);
-                },
-                |pen| EmptyPlace::new(pen, area).paint(pen, lit, Some((&icon, calm))),
-            );
-        }
-    }
+    use super::*;
 
     #[test]
     fn buttons_of_the_empty_editor_are_found_by_a_point() {

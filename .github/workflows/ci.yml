@@ -25,8 +25,7 @@ jobs:
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Без возможности `tests` у pepe-lib: настоящий буфер обмена и загрузка грамматик.
       - run: cargo clippy --workspace -- -D warnings
-      # Архитектура: критерии К1-К19 плана и протоколы цепочек docs/protocols/ (tools/arch).
+      # Границы компонентов crates/pepe (tools/arch) и строки интерфейса.
       - run: cargo run -p pepe-arch
-      - run: cargo run -p pepe-arch -- protocols
-      - run: cargo run -p pepe-arch -- next
+      - run: python3 tools/texts.py .
       - run: cargo test --workspace

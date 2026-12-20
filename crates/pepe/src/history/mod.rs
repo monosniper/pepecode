@@ -1,76 +1,71 @@
-//! История переходов: места, к которым можно вернуться.
+//! История переходов: места, к которым можно вернуться. Писать ли уход с места, решает `left`, кто
+//! бы ни просил перехода.
 
-use crate::app::ask::Never;
-use std::{
-    path::{Path, PathBuf},
-    time::Instant,
-};
+pub mod msg;
+
+use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
+use pepe_lib::infra::util::moved;
 
-use crate::app::{Cx, Fact, Fx};
-use crate::editor::texts::msg::{Aim, How, TextsMsg};
+use crate::{
+    exec::{Component, Cx, Event, Family, KeyRef, Part, Seen, feeds, view::Project},
+    file_ops::msg::FileOpsEvent,
+    panes::{msg::PanesEvent, view::Shown},
+    search::view::searching,
+    texts::{
+        msg::{Cause, How, TextsEvent, TextsMsg},
+        view::Caret,
+    },
+};
 use msg::HistoryMsg;
 
-pub(crate) mod msg;
-
-/// Сколько мест помнит история переходов.
-const HISTORY: usize = 100;
-
-/// История переходов.
-#[derive(Debug, Default)]
-pub(crate) struct History {
-    /// История переходов: места, к которым можно вернуться, и места, с которых вернулись.
-    back: Vec<(PathBuf, Cursor)>,
-    forward: Vec<(PathBuf, Cursor)>,
-    /// Копия показанного пути (`Shown`) и курсора показанного текста (`Caret`): место, с
-    /// которого идёт шаг.
-    shown: Option<PathBuf>,
-    caret: Option<Place>,
-}
+/// Сколько мест помнит история.
+const PLACES: usize = 100;
 
 /// Место в файле.
 type Place = (PathBuf, Cursor);
 
+#[derive(Default)]
+pub struct History {
+    back: Vec<Place>,
+    forward: Vec<Place>,
+    /// Проект, о котором она.
+    root: Option<PathBuf>,
+}
+
+feeds! { History {} }
+
 impl History {
-    /// Запоминает место `place`, с которого ушли; путь "вперёд" после этого забывается.
-    fn record(&mut self, place: Place) {
-        if self.back.last() == Some(&place) {
+    /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
+    /// ходят, пока ищут, истории не засоряют: в ней остаётся место, с которого искать начали.
+    fn left(&mut self, from: &Place, cause: Cause, seen: &Seen) {
+        let written = match cause {
+            Cause::Jump => !searching(seen),
+            Cause::Found { first } => first,
+            Cause::Chosen => true,
+            Cause::Quiet => false,
+        };
+        if !written || self.back.last() == Some(from) {
             return;
         }
-        self.back.push(place);
+        self.back.push(from.clone());
         self.forward.clear();
-        // История не растёт без конца: самое давнее место забывается.
-        if self.back.len() > HISTORY {
+        if self.back.len() > PLACES {
             self.back.remove(0);
         }
     }
 
-    /// Место показанного текста: путь из `Shown`, курсор из `Caret` того же пути.
-    fn here(&self) -> Option<Place> {
-        let shown = self.shown.as_ref()?;
+    /// Место показанного.
+    fn here(seen: &Seen) -> Option<Place> {
+        let path = seen.see::<Shown>(&())?.active()?;
 
-        (self.caret.clone()).filter(|(path, _)| path == shown)
+        Some((path.clone(), seen.see::<Caret>(path)?.cursor))
     }
 
-    /// Шаг назад или вперёд от показанного места: открыть место шага без записи ухода.
-    fn walk(&mut self, backward: bool, fx: &mut Fx<Self>) {
-        let here = self.here();
-        let Some((path, cursor)) = self.step(backward, here) else {
-            return;
-        };
-        let at = Some(Aim::center(cursor, false));
-        fx.to(TextsMsg::Open {
-            path,
-            at,
-            how: How::quiet(),
-        });
-    }
-
-    /// Шаг назад (`backward`) или вперёд от места `here`: место, к которому идти; `here`
-    /// встаёт в обратный путь.
-    fn step(&mut self, backward: bool, here: Option<Place>) -> Option<Place> {
-        let (from, to) = match backward {
+    /// Место шага от места `here`; оно само встаёт в обратный путь.
+    fn step(&mut self, back: bool, here: Option<Place>) -> Option<Place> {
+        let (from, to) = match back {
             true => (&mut self.back, &mut self.forward),
             false => (&mut self.forward, &mut self.back),
         };
@@ -87,135 +82,111 @@ impl History {
         Some(place)
     }
 
-    /// Файл или каталог `old` переименован в `new`: места в нём ведут по новому пути.
+    /// Файл или папка `old` переехали в `new`: места в них ведут по новому пути.
     fn moved(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
-            if let Some(moved) = crate::infra::util::moved(path, old, new) {
-                *path = moved;
+            if let Some(to) = moved(path, old, new) {
+                *path = to;
             }
         }
-    }
-
-    #[cfg(test)]
-    pub(crate) fn back(&self) -> &[Place] {
-        &self.back
-    }
-
-    #[cfg(test)]
-    pub(crate) fn forward(&self) -> &[Place] {
-        &self.forward
     }
 }
 
-impl crate::app::Component for History {
-    const PART: crate::app::Part = crate::app::Part::History;
+impl Component for History {
+    const PART: Part = Part::History;
+    const WATCHES: &'static [Family] = &[Family::Project];
     type Msg = HistoryMsg;
-    type Answer = Never;
+    type Event = crate::exec::Never;
 
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
-        match msg {
-            HistoryMsg::Left(path, cursor) => self.record((path, cursor)),
-            HistoryMsg::Step { backward } => self.walk(backward, fx),
-            HistoryMsg::Answered(..) => {}
+    fn handle(&mut self, HistoryMsg::Step { back }: HistoryMsg, cx: &mut Cx<Self>) {
+        let here = Self::here(&cx.seen());
+        if let Some((path, cursor)) = self.step(back, here) {
+            let how = How {
+                show: true,
+                cause: Cause::Quiet,
+                ..How::default()
+            };
+            let at = Some((cursor.line, cursor.column).into());
+            cx.to(TextsMsg::Open { path, at, how });
         }
     }
 
-    /// Копия места показанного текста; путь переехал - места под ним по новому; проект закрыт -
-    /// история пуста.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, _: &mut Fx<Self>) {
-        match fact {
-            Fact::Shown { path, .. } => self.shown.clone_from(path),
-            Fact::Caret(caret) => self.caret = Some((caret.path.clone(), caret.caret)),
-            Fact::Resynced(state) => {
-                self.caret = (state.caret.as_ref()).map(|caret| (caret.path.clone(), caret.caret));
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Texts(TextsEvent::Jumped {
+                from: Some(from),
+                cause,
+                ..
+            }) => self.left(from, *cause, &cx.seen()),
+            Event::Panes(PanesEvent::Left { from, searching }) => {
+                let cause = match searching {
+                    true => Cause::Quiet,
+                    false => Cause::Jump,
+                };
+                self.left(from, cause, &cx.seen());
             }
-            Fact::Moved(old, new) => self.moved(old, new),
-            Fact::ProjectClosing => {
-                self.back.clear();
-                self.forward.clear();
-            }
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new),
             _ => {}
         }
     }
 
-    fn layers(&self) -> crate::app::Layers {
-        crate::app::Layers::default()
+    /// Проект другой: история пуста.
+    fn changed(&mut self, _: &KeyRef, cx: &mut Cx<Self>) {
+        let root = cx.see::<Project>(&()).cloned();
+        if root != self.root {
+            *self = History {
+                root,
+                ..History::default()
+            };
+        }
     }
 
-    fn waits_on(&self, _: crate::app::Part) -> bool {
-        false
-    }
-
-    fn replay(&self, _: &mut Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(&mut self, _: Instant, _: &mut Cx, _: &mut Fx<Self>) {}
-
-    /// История остаётся; место показанного вернёт повтор `Shown` и `Resynced`.
-    fn reset_after_panic(&mut self) {
-        (self.shown, self.caret) = (None, None);
+    /// Места остаются.
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = History {
+            back: std::mem::take(&mut self.back),
+            forward: std::mem::take(&mut self.forward),
+            root: self.root.take(),
+        };
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
 
     fn place(name: &str, line: usize) -> Place {
         (PathBuf::from(name), Cursor { line, column: 0 })
     }
 
     #[test]
-    fn renamed_directory_moves_places_in_history() {
-        let mut history = History::default();
-        history.record(place("/p/dir/a.rs", 3));
-        history.record(place("/p/other.rs", 1));
-        history.moved(Path::new("/p/dir"), Path::new("/p/renamed"));
-        assert_eq!(history.step(true, None), Some(place("/p/other.rs", 1)));
-        assert_eq!(history.step(true, None), Some(place("/p/renamed/a.rs", 3)));
-        history.record(place("/p/one.rs", 0));
-        history.moved(Path::new("/p/one.rs"), Path::new("/p/two.rs"));
-        assert_eq!(history.step(true, None), Some(place("/p/two.rs", 0)));
-    }
-
-    #[test]
-    fn history_forgets_oldest_place_past_limit() {
-        let mut history = History::default();
-        for line in 0..=HISTORY {
-            history.record(place("a", line));
-        }
-        assert_eq!(history.back.len(), HISTORY);
-        assert_eq!(history.back[0], place("a", 1));
-    }
-
-    #[test]
-    fn step_skips_current_place_and_keeps_way_back() {
-        let mut history = History::default();
-        history.record(place("a", 1));
-        history.record(place("b", 2));
-        assert_eq!(history.step(true, Some(place("b", 2))), Some(place("a", 1)));
-        assert_eq!(history.forward, vec![place("b", 2)]);
-        history.record(place("c", 3));
-        assert!(history.forward.is_empty());
-    }
-
-    #[test]
-    fn reset_after_panic_on_left_keeps_the_places() {
-        let fall = |h: &mut Harness| {
-            h.panic_in(Part::History, Step::Msg("Left"));
-            h.key("Ctrl+Tab");
+    fn step_skips_the_place_of_the_caret_and_keeps_the_way_back() {
+        let mut history = History {
+            back: vec![place("a", 1), place("b", 2)],
+            ..History::default()
         };
-        let h = scenario!(
-            History,
-            scene: |s: Scene| s.project(&[("a.txt", "а"), ("b.txt", "б")]).open("a.txt").open("b.txt"),
-            steps: fall,
+        assert_eq!(history.step(true, Some(place("b", 2))), Some(place("a", 1)));
+        assert_eq!(history.forward, [place("b", 2)]);
+        assert_eq!(history.step(true, None), None);
+        assert_eq!(
+            history.step(false, Some(place("a", 1))),
+            Some(place("b", 2))
         );
-        // Место ухода с `a.txt` при открытии `b.txt` осталось, уход с `b.txt` не записан.
-        assert_eq!(h.view::<History>().back().len(), 1);
-        h.copies_agree();
+        assert_eq!(history.back, [place("a", 1)]);
+    }
+
+    #[test]
+    fn places_of_a_moved_folder_lead_to_the_new_one() {
+        let mut history = History {
+            back: vec![place("/p/dir/a.rs", 3), place("/p/other.rs", 1)],
+            forward: vec![place("/p/dir/b.rs", 0)],
+            root: None,
+        };
+        history.moved(Path::new("/p/dir"), Path::new("/p/new"));
+        assert_eq!(
+            history.back,
+            [place("/p/new/a.rs", 3), place("/p/other.rs", 1)]
+        );
+        assert_eq!(history.forward, [place("/p/new/b.rs", 0)]);
     }
 }

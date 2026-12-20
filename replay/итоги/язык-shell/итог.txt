@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.sh*
+  текст a.sh: "#!/bin/bash\n# сборка\nset -e\nname=\"${1:-мир}\"\n\nhello() {\n  local many=$((2 + 3))\n  if [ -f \"$name\" ] && grep -q 'раз' \"$name\"; then\n    echo \"привет, $name $many\" > out.txt\n  fi\n}\n\nfor one in a b; do\n  hello \"$one\" | sort\ndone\n"
+  курсоры a.sh: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.sh: "#!/bin/bash\n# сборка\nset -e\nname=\"${1:-мир}\"\n\nhello() {\n  local many=$((2 + 3))\n  if [ -f \"$name\" ] && grep -q 'раз' \"$name\"; then\n    echo \"привет, $name $many\" > out.txt\n  fi\n}\n\nfor one in a b; do\n  hello \"$one\" | sort\ndone\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.sh: 1:0
+== клавиша Enter
+  вкладки: a.sh+*
+  текст a.sh: "#!/bin/bash\n\n# сборка\nset -e\nname=\"${1:-мир}\"\n\nhello() {\n  local many=$((2 + 3))\n  if [ -f \"$name\" ] && grep -q 'раз' \"$name\"; then\n    echo \"привет, $name $many\" > out.txt\n  fi\n}\n\nfor one in a b; do\n  hello \"$one\" | sort\ndone\n"
+  курсоры a.sh: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.sh: "#!/bin/bash\n\nx# сборка\nset -e\nname=\"${1:-мир}\"\n\nhello() {\n  local many=$((2 + 3))\n  if [ -f \"$name\" ] && grep -q 'раз' \"$name\"; then\n    echo \"привет, $name $many\" > out.txt\n  fi\n}\n\nfor one in a b; do\n  hello \"$one\" | sort\ndone\n"
+  курсоры a.sh: 2:1
+== работа
+  работы: 

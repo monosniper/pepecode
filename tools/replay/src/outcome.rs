@@ -1,19 +1,14 @@
 //! Итог исполнения записи - каталог: `итог.txt` (наблюдаемое после каждого шага) и по два файла
-//! на отмеченный кадр: `<имя>.points` (точки) и `<имя>.list` (нарисованное по порядку).
+//! на отмеченный кадр: `<имя>.points` (размер и отпечаток точек) и `<имя>.list` (нарисованное по
+//! порядку).
 
 use std::{
     fmt::{self, Display, Formatter, Write as _},
-    fs,
-    io::{self, Read, Write as _},
+    fs, io,
     path::{Path, PathBuf},
 };
 
-use crate::Wait;
-use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
-use pepe_ui::paint::drawn::{Drawn, Kind};
-
-/// Чего у проверяемого нет.
-pub(crate) const WAITS: &str = "ждёт.txt";
+use pepe_ui::draw::base::drawn::{Drawn, Kind};
 
 /// Нарисованное: что, где (левый, верхний, правый, нижний край) и каким цветом.
 #[derive(Clone, Debug, PartialEq)]
@@ -81,45 +76,26 @@ pub struct Frame {
 }
 
 impl Frame {
-    /// Кадр `name` из каталога итога.
-    pub fn read(dir: &Path, name: &str) -> io::Result<Frame> {
-        let broken = || io::Error::other(format!("кадр {name} испорчен"));
-        let bytes = fs::read(dir.join(format!("{name}.points")))?;
-        let end = (bytes.iter().position(|&byte| byte == b'\n')).ok_or_else(broken)?;
-        let size = std::str::from_utf8(&bytes[..end]).map_err(|_| broken())?;
-        let (width, height) = size.split_once(' ').ok_or_else(broken)?;
-        let (width, height) = (
-            width.parse().map_err(|_| broken())?,
-            height.parse().map_err(|_| broken())?,
-        );
-        let mut points = Vec::new();
-        DeflateDecoder::new(&bytes[end + 1..]).read_to_end(&mut points)?;
-        let points: Vec<u32> = (points.as_chunks().0.iter())
-            .map(|point| u32::from_le_bytes(*point))
-            .collect();
+    /// Размер и отпечаток точек: FNV-1a по байтам точек.
+    pub fn print(&self) -> String {
+        let hash = (self.points.iter().flat_map(|point| point.to_le_bytes()))
+            .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
+                (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
+            });
+
+        format!("{} {} {hash:016x}\n", self.width, self.height)
+    }
+
+    /// Список нарисованного кадра `name` из каталога итога.
+    pub fn list(dir: &Path, name: &str) -> io::Result<Vec<Entry>> {
         let list = fs::read_to_string(dir.join(format!("{name}.list")))?;
         let list: Option<Vec<Entry>> = list.lines().map(Entry::read).collect();
-        if points.len() != width * height {
-            return Err(broken());
-        }
 
-        Ok(Frame {
-            width,
-            height,
-            points,
-            list: list.ok_or_else(broken)?,
-        })
+        list.ok_or_else(|| io::Error::other(format!("кадр {name} испорчен")))
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> io::Result<()> {
-        let mut bytes = format!("{} {}\n", self.width, self.height).into_bytes();
-        let points: Vec<u8> = (self.points.iter())
-            .flat_map(|point| point.to_le_bytes())
-            .collect();
-        let mut packed = DeflateEncoder::new(Vec::new(), Compression::fast());
-        packed.write_all(&points)?;
-        bytes.extend(packed.finish()?);
-        fs::write(dir.join(format!("{name}.points")), bytes)?;
+        fs::write(dir.join(format!("{name}.points")), self.print())?;
         let list: String = self.list.iter().map(|entry| format!("{entry}\n")).collect();
 
         fs::write(dir.join(format!("{name}.list")), list)
@@ -165,13 +141,6 @@ impl Outcome {
 
     pub fn frame(&self, name: &str, frame: &Frame) -> io::Result<()> {
         frame.write(&self.dir, name)
-    }
-
-    /// Чего у редактора нет для этой записи.
-    pub fn waits(&self, waits: &[Wait]) -> io::Result<()> {
-        let text: String = waits.iter().map(|wait| format!("{wait}\n")).collect();
-
-        fs::write(self.dir.join(WAITS), text)
     }
 
     pub fn finish(self) -> io::Result<()> {

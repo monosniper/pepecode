@@ -1,0 +1,166 @@
+# 3a.01 доезд рисуется без добавки
+@ texts/open.rs
+-(cell, self.down.drawn(self.editor.top(), now))
++(cell, self.editor.top())
+
+# 3a.02 кэш строк не различает масштаб
+@ ../../ui/src/draw/fonts.rs
+-let kind = (face, scale.ui.to_bits(), scale.code.to_bits());
++let kind = (face, 0, 0);
+
+# 3a.03 обрезка области не действует
+@ ../../ui/src/draw/raster.rs
+-let part = &mut canvas.part(area.left, area.top, area.width, area.height);
++let part = &mut canvas.part(area.left, area.top, usize::MAX, usize::MAX);
+
+# 3a.04 мигание просит кадры без фокуса
+@ texts/mod.rs
+-let start = self.blinks.max(open.rests()).filter(|_| focused)?;
++let start = self.blinks.max(open.rests())?;
+
+# 3a.05 кадр в срок не рисуется
+@ exec/mod.rs
+-if moved || came || self.painted != Some(self.published.last()) {
++let _ = came;
++if moved || self.painted != Some(self.published.last()) {
+
+# 3a.06 мигание не ждёт конца доезда
+@ texts/mod.rs
+-let start = self.blinks.max(open.rests()).filter(|_| focused)?;
++let start = self.blinks.filter(|_| focused)?;
+
+# 3a.07 движение курсора не начинает мигания заново
+@ texts/mod.rs
+ if moved || matches!(key, KeyRef::Caret(_)) {
+-self.blinks = Some(cx.now);
++self.blinks = self.blinks.or(Some(cx.now));
+
+# 3a.08 полоса и отметки у предпросмотра
+@ texts/mod.rs
+-bar: (typed && !here.over).then(|| open.bar(now)),
++bar: typed.then(|| open.bar(now)),
+
+# 3a.09 курсор у вкладки под предпросмотром
+@ texts/edit.rs
+-return typed.then_some(Typed { path, over: true });
++return Some(Typed { path, over: typed });
+
+# 3a.10 колонка номеров шире, перенос прежний
+@ texts/edit.rs
+-open.apply(Command::Wrap(room.wrap));
++let _ = room.wrap;
+
+# 3a.11 вид сменился, перенос прежний
+@ texts/mod.rs
+-KeyRef::Style(()) | KeyRef::Wraps(()) => {
++KeyRef::Wraps(()) => {
+
+# 3a.12 чужое оформление не рисуется
+@ texts/view.rs
+-let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
++let own = seen.ids::<Decor>().filter(|(part, of)| of == path && *part == Part::Texts);
+
+# 3a.16 рама берёт ввод
+@ layout/mod.rs
+-source: GRIPS[gaps.iter().position(on)?],
++source: GRIPS[gaps.iter().position(on).unwrap_or(0)],
+
+# 3a.17 рама под текстом
+@ exec/stack.rs
+-AreaKind::Cover => COVER,
+-AreaKind::Pane => 0,
++AreaKind::Cover => 0,
++AreaKind::Pane => 1,
+
+# 3a.18 раскладка забывает значок при падении
+@ layout/mod.rs
+-favicon: std::mem::take(&mut self.favicon),
+
+# 3a.19 окно строки начинается не с табуляции
+@ texts/grid.rs
+-let (from, before) = seek_line(self.editor, line, start / STEP * STEP);
++let (from, before) = seek_line(self.editor, line, start);
+
+# 3a.20 наведение берёт границу символов, а не символ
+@ texts/open.rs
+-self.sheet(place, now, seen).sign(at, place)
++self.sheet(place, now, seen).boundary(at, place)
+
+# 3a.21 щелчок берёт символ, а не ближнюю границу
+@ texts/open.rs
+-self.sheet(place, now, seen).boundary(at, place)
++self.sheet(place, now, seen).sign(at, place)
+
+# 3a.22 место окошка округляется не туда, куда ряды
+@ exec/view.rs
+-let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
++let whole = |side: f64| side.round().max(0.0) as usize;
+
+# 3a.35 окошко у строки едет не точка в точку с ней
+@ texts/view.rs
+-let part = |exact: f64| exact.round() - exact;
++let part = |_: f64| 0.0;
+
+# 3a.23 масштаб окна не входит в вид
+@ config/mod.rs
+-ui: window as f32 * self.settings.zoom,
++ui: window.min(1.0) as f32 * self.settings.zoom,
+
+# 3a.24 конец ряда переноса - место в нём, а не в следующем
+@ texts/view.rs
+-let ends = |row: &Row| column < row.end || row.last && column == row.end;
++let ends = |row: &Row| column <= row.end;
+
+# 3a.25 щелчок за концом ряда переноса уводит в следующий ряд
+@ texts/grid.rs
+-false => column.min(row.end.saturating_sub(1).max(row.start)),
++false => column,
+
+# 3a.26 щелчок по подсказке в коде - символ до неё
+@ texts/grid.rs
+-(left..right).contains(&x).then_some(inlay.at.column)
++(left..right).contains(&x).then_some(inlay.at.column.saturating_sub(1))
+
+# 3a.27 размер кода не входит в вид
+@ config/mod.rs
+-code: self.settings.code_zoom(),
++code: 1.0,
+
+# 3a.28 подпись строки заходит на полосу прокрутки
+@ texts/grid.rs
+-let room = bar::left(width, look.scale) as f32 - left;
++let room = width as f32 - left;
+
+# 3a.29 докблок рисуется и строкой, и оформленным
+= оформленный закрывает свой ряд
+@ texts/paint.rs
+-if self.doc(row.line).is_none() {
++if self.doc(row.line).is_none() || !self.decor.docs.is_empty() {
+
+# 3a.30 высокая строка нарисована по разу на ряд
+@ texts/grid.rs
+-if !rows.last().is_some_and(known) {
++let _ = known;
++if true {
+
+# 3a.31 правая панель - во всю ширину
+@ panes/places.rs
+-left: column.left,
+-width: column.width,
++left: if side == 1 { editor.left } else { column.left },
++width: if side == 1 { editor.width } else { column.width },
+
+# 3a.32 кнопка заголовка нажимается мимо своего круга
+@ layout/title.rs
+-within(center - half, center + half, round).then_some(button)
++within(center - 3.0 * half, center + half, round).then_some(button)
+
+# 3a.33 мигание начинает прокрутка любого текста
+@ texts/mod.rs
+-if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
++if !(typed(&cx.seen()).is_some() || path.is_absolute()) {
+
+# 3a.34 фокус окна мигания не начинает
+@ texts/mod.rs
+-KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
++KeyRef::Shown(()) | KeyRef::Window(()) => {}

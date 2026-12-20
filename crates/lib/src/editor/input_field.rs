@@ -77,8 +77,8 @@ impl Field {
     }
 
     /// Поле для отрисовки.
-    pub fn input(&self) -> pepe_ui::paint::Input<'_> {
-        pepe_ui::paint::Input {
+    pub fn input(&self) -> pepe_ui::draw::base::Input<'_> {
+        pepe_ui::draw::base::Input {
             text: &self.text,
             caret: Some(self.caret),
             selection: self.selection(),

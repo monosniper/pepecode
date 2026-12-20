@@ -2,14 +2,14 @@
 
 use super::Pen;
 use crate::{
-    draw::{Face, Icon, Size},
-    paint::{
+    draw::base::{
         ChipLook, FILL_HOVER, Rect, blend,
         kit::key_chip::{CROSS, CROSS_GAP, CROSS_PAD, PAD, RADIUS, SIGN_GAP},
     },
+    draw::{Face, Icon, Size},
 };
 
-pub use crate::paint::kit::KEY_CHIP;
+pub use crate::draw::base::kit::KEY_CHIP;
 
 /// Плашка: подпись, вид, левый край и верх, поверхность под ней.
 #[derive(Clone, Copy)]
@@ -114,63 +114,6 @@ impl KeyChip<'_> {
             let x = cross.left + (cross.width - scale.icon(Size::S12)) / 2.0;
             let color = if self.cross { theme.text } else { theme.dim };
             pen.icon(Icon::X, Size::S12, (x, top, rect.height), color);
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::same;
-    use super::*;
-    use crate::paint::{Target, kit};
-
-    #[test]
-    fn chips_are_drawn_as_by_the_painter() {
-        let (own, cross) = (Target::Footer, Target::Encoding);
-        let looks = [
-            ChipLook::Rest,
-            ChipLook::Focus,
-            ChipLook::Record,
-            ChipLook::Fixed,
-            ChipLook::Warned,
-        ];
-        for look in looks {
-            for (hover, removable) in [
-                (Target::Nothing, true),
-                (own, true),
-                (cross, true),
-                (own, false),
-            ] {
-                let chip = KeyChip {
-                    label: "Ctrl+K",
-                    look,
-                    at: (30.0, 20),
-                    under: 0x202020,
-                    lit: hover != Target::Nothing,
-                    cross: hover == cross,
-                    removable,
-                };
-                let theirs = || kit::KeyChip {
-                    label: chip.label,
-                    look,
-                    at: chip.at,
-                    under: chip.under,
-                    target: Some(own),
-                    remove: removable.then_some(cross),
-                    tip: None,
-                };
-                same(
-                    |painter, canvas, ui| {
-                        painter.hover(hover);
-                        let width = painter.key_chip(canvas, ui, theirs());
-                        canvas.fill(0.0, width, 100, 1, 1);
-                    },
-                    |pen| {
-                        chip.paint(pen);
-                        pen.out.fill((0.0, chip.width(pen)), 100, 1, 1);
-                    },
-                );
-            }
         }
     }
 }

@@ -3,7 +3,7 @@
 # (~/.local/share/pepe/grammars) и ярлык в меню приложений текущего пользователя.
 set -e
 cd "$(dirname "$0")"
-nice -n 15 cargo build --release -j 3
+nice -n 15 cargo build --release -j 3 -p pepe
 tools/grammars.py
 mkdir -p ~/.local/bin ~/.local/share/applications
 ln -sf "$PWD/target/release/pepe" ~/.local/bin/pepe

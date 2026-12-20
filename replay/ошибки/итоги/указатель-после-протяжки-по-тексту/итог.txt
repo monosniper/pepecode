@@ -1,0 +1,50 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts* shape.ts
+  текст a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
+  курсоры a.ts: 0:0
+  текст shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
+  курсоры shape.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: 
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
+  файл shape.ts: "export class Shape { static count(n: number) { return n; } }\n"
+== набрать "()"
+  вкладки: a.ts+* shape.ts
+  текст a.ts: "()const word = \"abc\";\nword\nimport { Shape } from \"./shape\";\n"
+  курсоры a.ts: 0:2
+  окно: 
+  работы: подсветка
+  шрифты - нет
+== диск записать a.ts
+  работы: подсветка, сверка с диском
+  файл a.ts: "снаружи 1066 98\n"
+== работа
+  вопрос: "Файл изменён на диске" кнопка 1
+  работы: 
+== нажать 329 130
+  указатель: grabbing
+== указатель 322 90
+== отпустить 322 90
+  указатель: grab
+== набрать "\n"
+  работы: перечитать файл
+== щелчок 285 90
+  указатель: default

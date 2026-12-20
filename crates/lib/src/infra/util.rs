@@ -23,14 +23,6 @@ pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     })
 }
 
-/// Пути из `paths` внутри `old` (сам `old` тоже): что забыть или перенести после переезда `old`.
-pub fn under<'a>(paths: impl IntoIterator<Item = &'a PathBuf>, old: &Path) -> Vec<PathBuf> {
-    (paths.into_iter())
-        .filter(|path| path.starts_with(old))
-        .cloned()
-        .collect()
-}
-
 /// Путь `path` от корня проекта `root`; вне проекта - как есть.
 pub fn relative<'a>(path: &'a Path, root: &Path) -> &'a Path {
     path.strip_prefix(root).unwrap_or(path)
@@ -149,18 +141,6 @@ pub fn read_text(path: &Path) -> io::Result<String> {
     })
 }
 
-/// Есть ли корзина для временных каталогов: на CI её нет, тест пропускается.
-#[cfg(feature = "tests")]
-pub fn machine_trash() -> bool {
-    let ci = std::env::var_os("CI").is_some();
-    if ci {
-        use std::io::Write;
-        let _ = writeln!(io::stderr(), "тест пропущен: на CI нет корзины");
-    }
-
-    !ci
-}
-
 /// Временный каталог теста: создаётся пустым, удаляется вместе с помощником.
 #[cfg(feature = "tests")]
 pub struct TempDir(PathBuf);
@@ -184,19 +164,6 @@ impl TempDir {
         fs::create_dir_all(&path).unwrap();
 
         Self(path)
-    }
-
-    /// Запускает git с `args` в каталоге, с автором и без подписи коммитов; сбой - паника.
-    pub fn git(&self, args: &[&str]) {
-        let done = std::process::Command::new("git")
-            .arg("-C")
-            .arg(&self.0)
-            .args(["-c", "user.name=t", "-c", "user.email=t@t", "-c"])
-            .arg("commit.gpgsign=false")
-            .args(args)
-            .output()
-            .unwrap();
-        assert!(done.status.success(), "{args:?}");
     }
 }
 

@@ -1,36 +1,53 @@
-//! Команда `pepe`: разбор аргументов и запуск окна.
+//! Команда `pepe`: запуск окна.
 
 // Макрос `log!`.
 #[macro_use]
 extern crate pepe_lib;
 
-mod app;
-mod chat;
-mod chrome;
-mod config;
-mod editor;
-mod files;
-mod frame;
-mod guard;
-mod history;
-mod infra;
-mod keymap;
-mod lang;
-mod layout;
-mod lsp;
-#[cfg(feature = "measure")]
-mod measure;
-mod scenarios;
-mod search;
-mod session;
-mod vcs;
-mod viewers;
-
-use pepe_lib::platform;
-use pepe_ui::{paint, text, theme};
-
-use crate::text::Phrase;
 use std::{env, process::ExitCode};
+
+use pepe::{
+    config::msg::ConfigMsg,
+    layout::msg::LayoutMsg,
+    servers::msg::ServersMsg,
+    session::msg::SessionMsg,
+    status::msg::StatusMsg,
+    texts::msg::{How, TextsMsg},
+    vcs::msg::VcsMsg,
+    world::{self, Late, Launch, Then},
+};
+use pepe_lib::{
+    config::settings,
+    infra::{guard, log},
+    platform,
+    session::projects,
+    viewers::picture,
+};
+
+/// Запасные шрифты системы (эмодзи, CJK): до них такие знаки рисуются заглушкой.
+fn fonts() -> Late {
+    Box::new(|_| -> Then {
+        let base = platform::system_fonts();
+
+        Box::new(move |exec| exec.system_fonts(&base))
+    })
+}
+
+/// Значок приложения - установленный, из темы значков пользователя; нет его - заголовок без него.
+fn favicon() -> Late {
+    Box::new(|scale| -> Then {
+        // С запасом: уменьшение усредняет участки, большой источник даёт чёткий край.
+        let size = if scale > 1.5 { 512 } else { 256 };
+        let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
+        let picture = platform::data_home().and_then(|data| picture::open(&data.join(path)).ok());
+
+        Box::new(move |exec| {
+            if let Some(picture) = picture {
+                exec.send(LayoutMsg::Favicon(picture));
+            }
+        })
+    })
+}
 
 fn main() -> ExitCode {
     #[cfg(feature = "measure")]
@@ -38,37 +55,66 @@ fn main() -> ExitCode {
         .nth(1)
         .is_some_and(|first| first == "--measure")
     {
-        return measure::run();
+        return pepe::measure::run();
     }
-    infra::log::start(platform::state());
-    infra::guard::install();
-    let mut arguments = env::args_os().skip(1);
-    let (path, base, label) = (arguments.next(), arguments.next(), arguments.next());
-    log!("запуск {}: {path:?} {base:?}", env!("CARGO_PKG_VERSION"));
-    // Второй аргумент - ревизия git, от которой окно показывает изменения: её полный хеш.
-    let base = base.map(|base| base.to_string_lossy().into_owned());
-    if let Some(base) = base.as_ref().filter(|base| !is_revision(base)) {
-        eprintln!("{}", Phrase::NotRevision(&base));
+    let (config, state) = world::dirs();
+    log::start(state.clone());
+    guard::install();
+    let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
+        Ok(launch) => launch,
+        Err(refused) => {
+            eprintln!("{}", refused.0);
 
-        return ExitCode::from(2);
+            return ExitCode::from(refused.1);
+        }
+    };
+    log!("запуск {}: {launch:?}", env!("CARGO_PKG_VERSION"));
+    let file = config.map(|config| config.join("settings.conf"));
+    let (settings, problems) = settings::load(file.as_deref());
+    for problem in &problems {
+        log!("{problem}");
     }
-    // Третий аргумент - подпись того, что просматривается: ветка или запрос на слияние.
-    let label = label.map(|label| label.to_string_lossy().into_owned());
-    let run = app::run(path.map(Into::into), base, label);
+    let journal = state.as_ref().map(|state| state.join("pepe.log"));
+    let home = pepe_lib::platform::home();
+    let shown = (file.as_deref())
+        .map(|file| pepe_lib::infra::dirs::shorten_home(file, &home.clone().unwrap_or_default()))
+        .unwrap_or_default();
+    let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
+        exec.send(ConfigMsg::Settings(Box::new(settings)));
+        exec.send(ConfigMsg::File { file, home, shown });
+        if let Some(problem) = problems.into_iter().next() {
+            exec.send(StatusMsg::Show(problem));
+        }
+        if let Some(base) = launch.base {
+            exec.send(ServersMsg::Review);
+            exec.send(SessionMsg::Review);
+            let label = launch.label;
+            exec.send(VcsMsg::Review { base, label });
+        }
+        if let Some(path) = journal {
+            exec.send(StatusMsg::Journal(path));
+        }
+        if let Some(path) = launch.file {
+            let how = How {
+                show: true,
+                ..How::default()
+            };
+            exec.send(TextsMsg::Open {
+                path,
+                at: None,
+                how,
+            });
+        }
+    });
     if let Err(error) = &run {
         eprintln!("pepe: {error}");
         log!("завершение с ошибкой: {error}");
     }
-    infra::log::flush();
+    log::flush();
 
     if run.is_ok() {
         ExitCode::SUCCESS
     } else {
         ExitCode::FAILURE
     }
-}
-
-/// Хеш коммита: 40 или 64 шестнадцатеричных знака.
-fn is_revision(base: &str) -> bool {
-    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

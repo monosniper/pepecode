@@ -1607,7 +1607,6 @@ dependencies = [
 name = "pepe"
 version = "0.0.0"
 dependencies = [
- "hayro",
  "lsp-types",
  "pepe-core",
  "pepe-lib",
@@ -1625,7 +1624,6 @@ version = "0.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
- "regex",
  "syn 3.0.10",
 ]
 
@@ -1694,24 +1692,9 @@ dependencies = [
 ]
 
 [[package]]
-name = "pepe-next"
-version = "0.0.0"
-dependencies = [
- "lsp-types",
- "pepe-core",
- "pepe-lib",
- "pepe-replay",
- "pepe-ui",
- "serde_json",
- "softbuffer",
- "winit",
-]
-
-[[package]]
 name = "pepe-replay"
 version = "0.0.0"
 dependencies = [
- "flate2",
  "pepe-ui",
 ]
 

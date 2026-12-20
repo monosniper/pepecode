@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.graphql*
+  текст a.graphql: "# запрос\nquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
+  курсоры a.graphql: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.graphql: "# запрос\nquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.graphql: 1:0
+== клавиша Enter
+  вкладки: a.graphql+*
+  текст a.graphql: "# запрос\n\nquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
+  курсоры a.graphql: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.graphql: "# запрос\n\nxquery Find($id: ID!, $many: Int = 10) {\n  user(id: $id) {\n    name\n    ...Rest @include(if: true)\n  }\n}\n\nfragment Rest on User {\n  posts(first: $many, kind: \"раз\") { id }\n}\n\ntype User implements Node {\n  id: ID!\n  posts: [Post!]!\n}\n"
+  курсоры a.graphql: 2:1
+== работа
+  работы: 

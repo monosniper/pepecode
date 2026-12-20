@@ -3,11 +3,11 @@
 use super::Pen;
 use crate::{
     blame::{Blames, date},
-    draw::{Area, Face},
-    paint::{
+    draw::base::{
         blend,
         vcs::blame::{PAD, freshness, span},
     },
+    draw::{Area, Face},
 };
 
 impl Pen<'_> {

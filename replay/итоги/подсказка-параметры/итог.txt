@@ -1,0 +1,45 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "function f(a: number) {}\nf\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "function f(a: number) {}\nf\n"
+== клавиша Down
+  курсоры a.ts: 1:0
+  окно: 
+  шрифты - нет
+== клавиша End
+  курсоры a.ts: 1:1
+== набрать "("
+  вкладки: a.ts+*
+  текст a.ts: "function f(a: number) {}\nf()\n"
+  курсоры a.ts: 1:2
+  работы: подсветка
+== сервер
+  подсказка: f(a: number) 1 из 2
+== клавиша Down
+  подсказка: f(a: number, b: string) 2 из 2
+== клавиша Esc
+  подсказка: 
+== клавиша Ctrl+P
+== сервер
+  подсказка: f(a: number) 1 из 2

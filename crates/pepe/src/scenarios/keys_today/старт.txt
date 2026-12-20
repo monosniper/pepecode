@@ -1,0 +1,48 @@
+Ctrl+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+F | строка: Найти в проекте "" [false, false, false] замена в фокусе false
+Ctrl+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+Alt+Shift+Super+N | индекс файлов:; работа: Searching; ранжирование:; строка: Файл "" [false, false, false] замена в фокусе false
+Ctrl+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+O | работа: Choosing; фоновая работа:
+Ctrl+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+Super+O | работа: Choosing; фоновая работа:
+Ctrl+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+Shift+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+Alt+Shift+Super+R | строка: Найти в проекте "" -> "" [false, false, false] замена в фокусе true
+Ctrl+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Ctrl+Alt+Super+0 | запись настроек:; работа: SavingSettings; статус: размер шрифта кода: 13
+Enter | работа: Choosing; фоновая работа:
+Ctrl+Enter | работа: Choosing; фоновая работа:
+Alt+Enter | работа: Choosing; фоновая работа:
+Ctrl+Alt+Enter | работа: Choosing; фоновая работа:
+Shift+Enter | работа: Choosing; фоновая работа:
+Ctrl+Shift+Enter | работа: Choosing; фоновая работа:
+Alt+Shift+Enter | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+Enter | работа: Choosing; фоновая работа:
+Super+Enter | работа: Choosing; фоновая работа:
+Ctrl+Super+Enter | работа: Choosing; фоновая работа:
+Alt+Super+Enter | работа: Choosing; фоновая работа:
+Ctrl+Alt+Super+Enter | работа: Choosing; фоновая работа:
+Shift+Super+Enter | работа: Choosing; фоновая работа:
+Ctrl+Shift+Super+Enter | работа: Choosing; фоновая работа:
+Alt+Shift+Super+Enter | работа: Choosing; фоновая работа:
+Ctrl+Alt+Shift+Super+Enter | работа: Choosing; фоновая работа:
+Ctrl+Comma | настройки: Some((0, 1))
+Ctrl+Alt+Comma | настройки: Some((0, 1))
+Ctrl+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Super+Comma | настройки: Some((0, 1))
+Ctrl+Alt+Super+Comma | настройки: Some((0, 1))
+Ctrl+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting
+Ctrl+Alt+Shift+Super+Comma | настройки: Some((3, 1)); подключения:; работа: Connecting

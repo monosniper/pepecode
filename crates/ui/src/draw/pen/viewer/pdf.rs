@@ -3,8 +3,8 @@
 use std::sync::Arc;
 
 use crate::{
+    draw::base::{PdfPages, PdfStrip, Rect},
     draw::{Elevation, Face, Item, pen::Pen},
-    paint::{PdfPages, PdfStrip, Rect},
     text::Phrase,
 };
 

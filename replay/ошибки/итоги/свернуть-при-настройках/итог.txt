@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.txt* b.txt c.txt
+  текст a.txt: "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 12: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 13: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 14: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 15: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 16: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 17: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 18: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 19: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 20: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 21: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 22: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 23: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 24: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 25: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 26: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 27: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 28: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 29: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 30: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\n"
+  курсоры a.txt: 0:0
+  текст b.txt: "второй\n"
+  курсоры b.txt: 0:0
+  текст c.txt: "третий\n"
+  курсоры c.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: true
+  дерево: клавиши false, строк 4, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.txt: "строка 1: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 12: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 13: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 14: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 15: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 16: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 17: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 18: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 19: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 20: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 21: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 22: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 23: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 24: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 25: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 26: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 27: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 28: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 29: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\nстрока 30: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi\n"
+  файл b.txt: "второй\n"
+  файл c.txt: "третий\n"
+  каталог d: есть
+  файл d/e.txt: "четвёртый\n"
+== щелчок 75 558
+  настройки: Some((0, 1))
+  указатель: pointer
+  окно: 
+  шрифты - нет
+== щелчок 1012 19
+  настройки: None

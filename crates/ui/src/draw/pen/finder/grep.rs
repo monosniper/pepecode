@@ -9,9 +9,7 @@ use super::{
     FinderSpot, Strip, foot, mark,
 };
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         FindButton, GrepRow, GrepView, Rect, SearchToggle, grep_rows,
         kit::{CHECK, Frame},
         line_height,
@@ -26,6 +24,8 @@ use crate::{
             switches::switches_width,
         },
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon, Size},
+    keys::Act,
     text::{Phrase, Text, t},
 };
 
@@ -444,107 +444,6 @@ impl GrepPlace {
                 let at = (column, scale.centered(Face::Mono, y, row));
                 pen.code_in_row((&text, &colors, found), at, edge - column);
             }
-        }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use std::{borrow::Cow, path::Path};
-
-    use super::{
-        super::{
-            super::{find::tests::input, tests::same_in},
-            tests::{AREA, SIZE, aim, hit_the_same},
-        },
-        *,
-    };
-    use crate::{
-        draw::{Display, Fonts, Look, USUAL},
-        paint::{Painter, Target},
-        syntax::Class,
-    };
-
-    #[test]
-    fn project_window_is_drawn_and_hit_as_by_the_painter() {
-        let spans = [(0, 3, Class(1)), (8, 11, Class(2))];
-        let row = |checks: bool, index: usize| match index % 3 {
-            0 => GrepRow::File {
-                path: Path::new("/p/src/a.rs"),
-                name: "a.rs",
-                dir: "src/длинный/каталог",
-                count: 2,
-                checked: checks.then_some(index == 0),
-            },
-            _ => GrepRow::Hit {
-                line: 40 * index,
-                text: Cow::Borrowed("let x = run(1); // и дальше до конца строки"),
-                colors: Cow::Borrowed(&spans),
-                found: (8, 11),
-            },
-        };
-        let switch = FinderSpot::Find(FindSpot::Switch(SearchToggle::Case));
-        let all = FinderSpot::Find(FindSpot::Button(FindButton::ReplaceAll));
-        for (count, replacing, guess, bad, lit) in [
-            (0, false, None, false, None),
-            (0, true, Some("foo_bar"), false, Some(FinderSpot::Line(0))),
-            (9, false, None, false, Some(FinderSpot::Line(1))),
-            (9, true, None, false, Some(FinderSpot::Check(0))),
-            (9, true, None, false, Some(all)),
-            (0, true, None, true, Some(switch)),
-        ] {
-            let rows = |index| row(replacing, index);
-            let view = || GrepView {
-                input: input("run"),
-                replace: replacing.then(|| input("go")),
-                on_replace: count == 9,
-                switches: [true, false, bad],
-                bad,
-                focus: count == 9,
-                count,
-                row_at: &rows,
-                top: if count > 0 { 0.5 } else { 0.0 },
-                picked: 1,
-                status: "3 совпадения · 2 файла",
-                empty: "ничего не найдено",
-                guess,
-                more: "показаны первые 1000",
-                place: (count > 0).then_some(("src/", "a.rs", 12)),
-            };
-            let place = |pen: &Pen| GrepPlace::new(pen, AREA, replacing);
-            same_in(
-                SIZE,
-                |painter, canvas, ui| {
-                    painter.hover(lit.map_or(Target::Nothing, aim));
-                    painter.grep(canvas, ui, view());
-                },
-                |pen| place(pen).paint(pen, &view(), lit),
-            );
-            hit_the_same(
-                |painter, canvas| painter.grep(canvas, 1.0, view()),
-                |pen, at| {
-                    let (spot, _, off) = place(pen).under(pen, at, &view())?;
-
-                    Some((spot, off))
-                },
-            );
-        }
-        let (mut painter, look, fonts) = (Painter::new(), Look::clone(&USUAL), Fonts::new());
-        let out = &mut Display::default();
-        let pen = Pen {
-            out,
-            look: &look,
-            fonts: &fonts,
-        };
-        for (width, height) in [(1300, 800), (800, 300), (800, 60), (3, 800)] {
-            let area = Area {
-                width,
-                height,
-                ..AREA
-            };
-            let own = GrepPlace::new(&pen, area, false).peek;
-            let theirs = painter.peek_area(1.0, area).unwrap_or_default();
-            assert_eq!(own, theirs, "{width} {height}");
         }
     }
 }

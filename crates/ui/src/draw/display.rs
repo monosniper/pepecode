@@ -3,7 +3,7 @@
 use std::sync::Arc;
 
 use super::{Area, Elevation, Icon, Line, Size};
-use crate::{paint::Zoom, picture::Picture, syntax::Span, theme::ROMAN};
+use crate::{draw::base::Zoom, picture::Picture, syntax::Span, theme::ROMAN};
 
 /// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]

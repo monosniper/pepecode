@@ -2,15 +2,15 @@
 
 use super::{FieldLook, Fill, Ghost, Pen, Solid};
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
-    keys::Act,
-    paint::{
+    draw::base::{
         FindButton, FindView, Rect, SearchToggle,
         search::{
             findbar::{AWAY, BUTTON, BUTTONS, GAP, HEIGHT, LEFT, RIGHT, TOP, WIDEST, WIDTH},
             switches::{GAP as SWITCH_GAP, SIDE, SWITCHES, switches_width},
         },
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon},
+    keys::Act,
     text::{Phrase, Text, t},
 };
 
@@ -307,112 +307,4 @@ impl Pen<'_> {
 }
 
 #[cfg(test)]
-pub(super) mod tests {
-    use super::super::tests::{SIZE, same};
-    use super::*;
-    use crate::{
-        draw::{Display, Fonts, Input, Look},
-        paint::{Target, kit::Layer},
-    };
-
-    pub(in super::super) const AREA: Area = Area {
-        left: 0,
-        top: 0,
-        width: SIZE.0,
-        height: SIZE.1,
-    };
-
-    pub(in super::super) fn input(text: &str) -> Input<'_> {
-        Input {
-            text,
-            caret: Some(1),
-            selection: None,
-        }
-    }
-
-    /// Место карты попаданий рабочего редактора.
-    pub(in super::super) fn target(spot: FindSpot) -> Target {
-        match spot {
-            FindSpot::Field(id) => Target::Field(id),
-            FindSpot::Switch(switch) => Target::Switch(switch),
-            FindSpot::Button(button) => Target::Find(button),
-        }
-    }
-
-    fn views() -> impl Iterator<Item = (Option<&'static str>, [bool; 3], FindView<'static>)> {
-        let counters = [None, Some((None, 0)), Some((None, 12)), Some((Some(2), 5))];
-
-        counters.into_iter().enumerate().map(|(at, counter)| {
-            let replace = (at % 2 == 1).then_some("bar");
-            let switches = [at == 0, at == 1, at == 2];
-            let view = FindView {
-                input: input("foo"),
-                replace: replace.map(input),
-                on_replace: at == 3,
-                focus: at != 2,
-                switches,
-                counter,
-                bad: (at == 2).then_some("знак 2: не закрыта ("),
-            };
-
-            (replace, switches, view)
-        })
-    }
-
-    #[test]
-    fn find_bar_is_drawn_and_hit_as_by_the_painter() {
-        let lights = [
-            None,
-            Some(FindSpot::Button(FindButton::Next)),
-            Some(FindSpot::Button(FindButton::Expand)),
-            Some(FindSpot::Button(FindButton::Replace)),
-            Some(FindSpot::Switch(SearchToggle::Word)),
-        ];
-        for lit in lights {
-            for at in 0..views().count() {
-                let view = || views().nth(at).unwrap().2;
-                // Отключённое под указатель не попадает.
-                let none = views().nth(at).is_some_and(|(.., view)| {
-                    view.bad.is_some() || view.counter.is_none_or(|(_, count)| count == 0)
-                });
-                let off = [FindButton::Next, FindButton::Replace].map(FindSpot::Button);
-                let lit = lit.filter(|spot| !none || !off.contains(spot));
-                same(
-                    |painter, canvas, ui| {
-                        painter.hover(lit.map_or(Target::Nothing, target));
-                        painter.findbar(canvas, ui, view());
-                    },
-                    |pen| FindPlace::new(pen, &view(), AREA).paint(pen, &view(), lit),
-                );
-            }
-        }
-        let (look, fonts) = (Look::clone(&crate::draw::USUAL), Fonts::new());
-        for (.., view) in views() {
-            let (mut painter, mut pixels) =
-                (crate::paint::Painter::new(), vec![0; SIZE.0 * SIZE.1]);
-            let canvas = &mut crate::paint::tests::whole(&mut pixels, SIZE.0);
-            let out = &mut Display::default();
-            let pen = Pen {
-                out,
-                look: &look,
-                fonts: &fonts,
-            };
-            let place = FindPlace::new(&pen, &view, AREA);
-            painter.findbar(canvas, 1.0, view);
-            for (x, y) in (0..SIZE.0)
-                .step_by(3)
-                .flat_map(|x| (0..90).step_by(4).map(move |y| (x, y)))
-            {
-                let at = (x as f64, y as f64);
-                let theirs = painter.hits().at(at).filter(|hit| hit.layer == Layer::Over);
-                let theirs = theirs.filter(|hit| !matches!(hit.target, Target::Zone(_)));
-                let own = place.under(&pen, at);
-                assert_eq!(
-                    own.map(|(spot, _, off)| (target(spot), off)),
-                    theirs.map(|hit| (hit.target, hit.disabled)),
-                    "{at:?}"
-                );
-            }
-        }
-    }
-}
+pub(super) mod tests {}

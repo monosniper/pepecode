@@ -2,11 +2,7 @@
 
 use super::{FormSpot, Rows, shown};
 use crate::{
-    draw::{
-        Face, FieldSpot, Icon, Size,
-        pen::{FieldLook, Pen},
-    },
-    paint::{
+    draw::base::{
         FILL_HOVER, Part, Rect, Spot, blend,
         chrome::form::{
             CARD_GAP, CONTROL, CONTROL_PAD, Control, Field, Form, HAIR, ROW_PAD, STEPPER, SWITCH,
@@ -14,6 +10,10 @@ use crate::{
             layout::{Frame, RowPlacement, grid, plan},
         },
         kit::{Frame as FieldFrame, Input},
+    },
+    draw::{
+        Face, FieldSpot, Icon, Size,
+        pen::{FieldLook, Pen},
     },
 };
 

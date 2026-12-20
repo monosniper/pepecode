@@ -10,7 +10,7 @@ use std::{
 use cosmic_text::FontSystem;
 
 use super::{Face, FontBase, Scale};
-use crate::paint::{
+use crate::draw::base::{
     LaidOutLines,
     editor::text::inlay::place,
     glyphs::{add_system, shape_at},

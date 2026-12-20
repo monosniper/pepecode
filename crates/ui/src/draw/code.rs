@@ -1,6 +1,6 @@
-//! Колонки, отступы и подписи строки кода - общие с `paint`.
+//! Колонки, отступы и подписи строки кода - общие с `base`.
 
-pub use crate::paint::{
+pub use crate::draw::base::{
     CURSOR_WIDTH, FILL_ACTIVE, FILL_HOVER, FILL_SELECTED, NOTE_MIN,
     editor::text::{
         folded_span,

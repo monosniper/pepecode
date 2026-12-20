@@ -52,8 +52,6 @@ impl Node {
 pub struct Tree {
     root: PathBuf,
     nodes: Vec<Node>,
-    /// Позиция области просмотра в строках дерева.
-    top: f64,
     /// Строка, выбранная клавиатурой или щелчком; хранится путём, чтобы пережить вставку строк.
     selected: Option<PathBuf>,
     /// Номер строки `selected`, пересчитанный при каждой смене строк или выбора.
@@ -71,7 +69,6 @@ impl Tree {
         Self {
             root,
             nodes: Vec::new(),
-            top: 0.0,
             selected: None,
             row: None,
             marked: HashSet::new(),
@@ -86,15 +83,6 @@ impl Tree {
 
     pub fn nodes(&self) -> &[Node] {
         &self.nodes
-    }
-
-    pub fn top(&self) -> f64 {
-        self.top
-    }
-
-    /// Раскрытые каталоги внутри свёрнутых.
-    pub fn open_inside_collapsed(&self) -> impl Iterator<Item = &Path> {
-        self.open_inside_collapsed.iter().map(PathBuf::as_path)
     }
 
     /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых едут за ним.
@@ -209,14 +197,6 @@ impl Tree {
             .collect()
     }
 
-    /// Двигает выбор на `rows` строк; без выбранной строки выбирает первую.
-    pub fn step(&mut self, rows: isize) {
-        let index = self
-            .selected()
-            .map_or(0, |index| index.saturating_add_signed(rows));
-        self.select(index);
-    }
-
     /// Строка каталога, в котором лежит строка `index`.
     pub fn parent(&self, index: usize) -> Option<usize> {
         let depth = self.nodes.get(index)?.depth.checked_sub(1)?;
@@ -224,23 +204,6 @@ impl Tree {
         self.nodes[..index]
             .iter()
             .rposition(|node| node.depth == depth)
-    }
-
-    /// Прокручивает дерево, чтобы выбранная строка была видна целиком при `page` видимых
-    /// строках: видная не двигается, невидная встаёт у ближнего края, с `lead` больше нуля -
-    /// на долю `lead` высоты от верха. Возвращает, сдвинулось ли оно.
-    pub fn reveal(&mut self, page: f64, lead: f64) -> bool {
-        let Some(row) = self.selected().map(|row| row as f64) else {
-            return false;
-        };
-        let shift = match () {
-            _ if row >= self.top && row + 1.0 <= self.top + page => 0.0,
-            _ if lead > 0.0 => row - (page * lead).floor() - self.top,
-            _ if row < self.top => row - self.top,
-            _ => row + 1.0 - page - self.top,
-        };
-
-        self.scroll(shift, page)
     }
 
     /// Содержимое каталога `dir` прочитано: его строки встают под ним, каталоги первыми,
@@ -324,17 +287,6 @@ impl Tree {
         }
 
         Some(&self.nodes[index].path)
-    }
-
-    /// Прокручивает дерево на `lines` строк при `page` видимых: не выше первой строки
-    /// и не дальше, чем нужно, чтобы показать последнюю. Возвращает, сдвинулось ли оно.
-    pub fn scroll(&mut self, lines: f64, page: f64) -> bool {
-        if !lines.is_finite() {
-            return false;
-        }
-        let top = (self.top + lines).clamp(0.0, (self.nodes.len() as f64 - page).max(0.0));
-
-        std::mem::replace(&mut self.top, top) != top
     }
 
     /// Конец поддерева, начинающегося со строки `at` на глубине `depth`.
@@ -490,62 +442,6 @@ mod tests {
         assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
     }
 
-    #[test]
-    fn scroll_stays_within_the_rows() {
-        let mut tree = tree();
-
-        assert!(!tree.scroll(5.0, 10.0));
-        assert!(tree.scroll(5.0, 1.5));
-        assert_eq!(tree.top(), 2.5);
-        assert!(!tree.scroll(f64::NAN, 1.5));
-        assert!(tree.scroll(-9.0, 1.5));
-        assert_eq!(tree.top(), 0.0);
-        // Строк стало меньше, чем над областью просмотра: она возвращается к последним.
-        tree.scroll(3.0, 1.0);
-        tree.list(Path::new("/p"), entries(&["a"]));
-        assert!(tree.scroll(0.0, 1.0));
-        assert_eq!(tree.top(), 0.0);
-    }
-
-    #[test]
-    fn selection_steps_over_rows_and_survives_listings() {
-        // В пустом дереве выбирать нечего.
-        let mut empty = Tree::new("/p".into());
-        empty.step(1);
-        assert_eq!(empty.selected(), None);
-
-        let mut tree = tree();
-        assert_eq!(tree.selected(), None);
-        tree.step(1);
-        assert_eq!(tree.selected(), Some(0));
-        tree.step(2);
-        tree.step(-1);
-        assert_eq!(tree.selected(), Some(1));
-        tree.step(99);
-        assert_eq!(tree.selected(), Some(3));
-        tree.step(-99);
-        assert_eq!(tree.selected(), Some(0));
-
-        // Выбран файл b.rs; раскрытие каталога выше сдвигает его строку, выбор остаётся на нём.
-        tree.select(3);
-        tree.toggle(1);
-        tree.list(Path::new("/p/src"), entries(&["main.rs", "app/"]));
-        assert_eq!(tree.selected(), Some(5));
-        assert_eq!(tree.parent(5), None);
-        assert_eq!(tree.parent(3), Some(1));
-        assert_eq!(tree.parent(99), None);
-        // Выбрана строка внутри каталога, который сворачивают: выбран сам каталог.
-        tree.select(3);
-        tree.toggle(1);
-        assert_eq!(tree.selected(), Some(1));
-        // Выбранный файл пропал при повторном чтении каталога: выбора нет, шаг начинает с начала.
-        tree.select(3);
-        tree.list(Path::new("/p"), entries(&["src/"]));
-        assert_eq!(tree.selected(), None);
-        tree.step(1);
-        assert_eq!(tree.selected(), Some(0));
-    }
-
     fn marked(tree: &Tree) -> Vec<String> {
         tree.marked()
             .iter()
@@ -589,92 +485,5 @@ mod tests {
         tree.extend(3);
         tree.toggle(1);
         assert_eq!(marked(&tree), ["A.md"]);
-    }
-
-    #[test]
-    fn reveal_scrolls_to_the_selected_row() {
-        let mut tree = tree();
-        assert!(!tree.reveal(2.0, 0.0));
-        tree.select(3);
-        assert!(tree.reveal(2.0, 0.0));
-        assert_eq!(tree.top(), 2.0);
-        assert!(!tree.reveal(2.0, 0.0));
-        tree.select(0);
-        assert!(tree.reveal(2.0, 0.0));
-        assert_eq!(tree.top(), 0.0);
-    }
-
-    #[test]
-    fn reveal_with_lead_puts_a_hidden_row_below_the_top() {
-        let mut tree = Tree::new("/p".into());
-        let names: Vec<String> = (0..30).map(|at| format!("f{at:02}")).collect();
-        let names: Vec<&str> = names.iter().map(String::as_str).collect();
-        tree.list(Path::new("/p"), entries(&names));
-        tree.select(20);
-        assert!(tree.reveal(9.0, 1.0 / 3.0));
-        assert_eq!(tree.top(), 17.0);
-        // Видная строка не двигает дерево.
-        tree.select(24);
-        assert!(!tree.reveal(9.0, 1.0 / 3.0));
-        tree.select(2);
-        assert!(tree.reveal(9.0, 1.0 / 3.0));
-        assert_eq!(tree.top(), 0.0);
-        // У конца дерева верх не уходит дальше последней строки.
-        tree.select(29);
-        assert!(tree.reveal(9.0, 1.0 / 3.0));
-        assert_eq!(tree.top(), 21.0);
-    }
-
-    #[test]
-    fn collapsed_directory_keeps_the_opened_inside() {
-        let mut tree = tree();
-        tree.toggle(1);
-        tree.list(Path::new("/p/src"), entries(&["app/", "lib/", "main.rs"]));
-        tree.toggle(2);
-        tree.list(Path::new("/p/src/app"), entries(&["deep/", "keys.rs"]));
-        tree.toggle(3);
-        tree.list(Path::new("/p/src/app/deep"), entries(&["x.rs"]));
-        tree.toggle(1);
-        assert_eq!(rows(&tree), [".git/+", "src/+", "A.md", "b.rs"]);
-        let mut kept: Vec<&Path> = tree.open_inside_collapsed().collect();
-        kept.sort();
-        assert_eq!(
-            kept,
-            [Path::new("/p/src/app"), Path::new("/p/src/app/deep")]
-        );
-        // Повторное раскрытие раскрывает внутреннее по мере чтения каталогов.
-        assert_eq!(tree.toggle(1), Some(Path::new("/p/src")));
-        let unread = tree.list(Path::new("/p/src"), entries(&["app/", "lib/", "main.rs"]));
-        assert_eq!(unread, Some(vec![PathBuf::from("/p/src/app")]));
-        let unread = tree.list(Path::new("/p/src/app"), entries(&["deep/", "keys.rs"]));
-        assert_eq!(unread, Some(vec![PathBuf::from("/p/src/app/deep")]));
-        tree.list(Path::new("/p/src/app/deep"), entries(&["x.rs"]));
-        assert_eq!(
-            rows(&tree),
-            [
-                ".git/+",
-                "src/-",
-                " app/-",
-                "  deep/-",
-                "   x.rs",
-                "  keys.rs",
-                " lib/+",
-                " main.rs",
-                "A.md",
-                "b.rs"
-            ]
-        );
-        assert_eq!(tree.open_inside_collapsed().count(), 0);
-        // Раскрытое едет с путём при переезде.
-        tree.toggle(1);
-        tree.moved(Path::new("/p/src"), Path::new("/p/code"));
-        tree.list(Path::new("/p"), entries(&["code/", "A.md"]));
-        assert_eq!(tree.toggle(0), Some(Path::new("/p/code")));
-        let unread = tree.list(Path::new("/p/code"), entries(&["app/"]));
-        assert_eq!(unread, Some(vec![PathBuf::from("/p/code/app")]));
-        // Каталог пропал с диска: раскрытое внутри него забыто.
-        tree.toggle(0);
-        tree.list(Path::new("/p"), entries(&["A.md"]));
-        assert_eq!(tree.open_inside_collapsed().count(), 0);
     }
 }

@@ -2,14 +2,14 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
-    paint::{
+    draw::base::{
         FIELD_PAD, FieldSpot, INLINE, Input, Rect, STATUS, Status,
         kit::{
             Frame,
             field::{CARET, stop},
         },
     },
+    draw::{Area, Face, Fonts, Icon, Look, Scale, Size},
 };
 
 /// Состояние поля.
@@ -41,7 +41,7 @@ pub fn field_at((fonts, scale): (&Fonts, Scale), spot: FieldSpot, input: Input, 
 }
 
 /// Поле строки ввода на месте строки статуса шириной `width` после подписи `label`: до правого
-/// края, пунктов справа при строке ввода нет (`Painter::status_spot`).
+/// края, пунктов справа при строке ввода нет.
 pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -> FieldSpot {
     let scale = look.scale;
     let (gap, pad, side) = (
@@ -137,97 +137,5 @@ impl Pen<'_> {
                 out.fill((caret, caret + thick), y, tall, theme.cursor);
             }
         });
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::same;
-    use super::*;
-    use crate::{
-        draw::USUAL,
-        paint::{
-            Painter, Target,
-            kit::{FieldState, Frame},
-        },
-    };
-
-    fn spot(width: f32, framed: bool) -> FieldSpot {
-        FieldSpot {
-            rect: Rect {
-                left: 20.5,
-                top: 20,
-                width: width + 20.0,
-                height: 40,
-            },
-            text: (30.5, width),
-            face: Face::Mono,
-            frame: framed.then_some(Frame {
-                radius: 6.0,
-                under: 0x202020,
-            }),
-        }
-    }
-
-    fn input(text: &str, caret: usize, selection: Option<(usize, usize)>) -> Input<'_> {
-        Input {
-            text,
-            caret: Some(caret),
-            selection,
-        }
-    }
-
-    #[test]
-    fn field_is_drawn_as_by_the_painter() {
-        let long = "длинная строка поиска, которой не хватает ширины поля";
-        let texts = [
-            input("", 0, None),
-            input("поиск", 2, Some((1, 4))),
-            input(long, 53, Some((30, 53))),
-            input(long, 0, None),
-        ];
-        for text in texts {
-            for bits in 0..8 {
-                let (focus, lit, error) = (bits & 1 != 0, bits & 2 != 0, bits & 4 != 0);
-                let spot = spot(200.0, true);
-                let state = FieldState {
-                    id: 0,
-                    focus,
-                    error,
-                };
-                same(
-                    |painter, canvas, ui| {
-                        let own = if lit {
-                            Target::Field(0)
-                        } else {
-                            Target::Nothing
-                        };
-                        painter.hover(own);
-                        painter.input_field(canvas, ui, spot, text, state);
-                    },
-                    |pen| pen.field(spot, text, FieldLook { focus, lit, error }),
-                );
-            }
-            let (spot, sign) = (spot(200.0, false), (Icon::Search, "Найти"));
-            same(
-                |painter, canvas, ui| painter.query_bar(canvas, ui, spot, sign, text),
-                |pen| pen.query_bar(spot, sign, text),
-            );
-        }
-    }
-
-    #[test]
-    fn point_is_the_nearest_boundary_of_the_shown_text() {
-        let (mut painter, fonts) = (Painter::new(), Fonts::new());
-        let long = "a".repeat(100);
-        for (text, caret) in [("", 0), ("поиск", 2), (&long, 0), (&long, 100), (&long, 40)] {
-            let (spot, input) = (spot(150.0, true), input(text, caret, None));
-            for x in (-40..400).step_by(7) {
-                let x = f64::from(x);
-                let theirs = painter.field_hit(1.0, spot, input, (x, 30.0));
-                let own = field_at((&fonts, USUAL.scale), spot, input, x);
-                assert_eq!(Some(own), theirs, "{text} {caret} {x}");
-            }
-        }
     }
 }

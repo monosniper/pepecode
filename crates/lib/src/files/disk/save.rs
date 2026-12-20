@@ -26,23 +26,6 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
     Some((file.modified().ok(), file.len()))
 }
 
-/// Почему файл не записан.
-#[derive(Debug, PartialEq)]
-pub enum SaveError {
-    /// Файл на диске изменён вне редактора: запись затёрла бы чужое.
-    Changed,
-    /// Знака нет в кодировке файла: запись потеряла бы его.
-    Unencodable(char),
-    Failed(String),
-}
-
-/// Файл к записи: текст, состояние текста в редакторе и отметка, с которой редактор знает файл.
-pub struct Job {
-    pub snapshot: Snapshot,
-    pub state: u64,
-    pub known: Option<Stamp>,
-}
-
 /// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
 /// новый текст файла.
 pub fn write_settings(path: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
@@ -63,30 +46,6 @@ pub fn write_settings(path: &Path, values: &[(String, Option<String>)]) -> Resul
     });
 
     written.map_err(|error| Phrase::SettingsNotWritten(&error).to_string())
-}
-
-/// Пишет файл задания и возвращает записанное состояние текста. Файл на диске не тот, что
-/// редактор читал или писал, или в кодировке файла нет знака текста - отказ: запись затёрла
-/// бы чужие изменения или потеряла бы знак; что делать, спрашивает вызывающий.
-pub fn save(job: &Job) -> Result<u64, SaveError> {
-    let path = job.snapshot.path();
-    let now = stamp(path);
-    if now.is_some() && job.known.is_some() && now != job.known {
-        return Err(SaveError::Changed);
-    }
-    if let Some(sign) = job.snapshot.unencodable() {
-        return Err(SaveError::Unencodable(sign));
-    }
-
-    write(&job.snapshot).map(|_| job.state).map_err(|error| {
-        SaveError::Failed(
-            Phrase::NotSaved {
-                path: &path.display(),
-                error: &error,
-            }
-            .to_string(),
-        )
-    })
 }
 
 /// Номер записи в имени временного файла.
@@ -201,43 +160,6 @@ mod tests {
         let written = write_settings(&path, &reset).unwrap();
         assert!(!written.contains("key.edit.duplicate ="));
         assert_eq!(settings::parse(&written).0.theme_name, "forest");
-    }
-
-    #[test]
-    fn file_changed_on_disk_is_not_overwritten() {
-        let directory = crate::infra::util::TempDir::new("save-foreign-edit");
-        let path = directory.join("файл.txt");
-        fs::write(&path, "раз").unwrap();
-        let job = |known| Job {
-            snapshot: edited(&path),
-            state: 7,
-            known,
-        };
-        let known = stamp(&path);
-        let unchanged = save(&job(known));
-        fs::write(&path, "чужое, длиннее").unwrap();
-        let refused = save(&job(known));
-        let text = fs::read_to_string(&path).unwrap();
-
-        assert_eq!(unchanged, Ok(7));
-        assert_eq!(refused, Err(SaveError::Changed));
-        assert_eq!(text, "чужое, длиннее");
-    }
-
-    #[test]
-    fn file_is_replaced_keeping_its_permissions() {
-        let directory = crate::infra::util::TempDir::new("save-replace");
-        let path = directory.join("файл.txt");
-        fs::write(&path, "раз\r\nдва").unwrap();
-        crate::platform::set_mode(&path, 0o640).unwrap();
-        write(&edited(&path)).unwrap();
-        let written = fs::read_to_string(&path).unwrap();
-        let mode = crate::platform::mode(&path).unwrap() & 0o777;
-        let names = names(&directory);
-
-        assert_eq!(written, "!раз\r\nдва");
-        assert_eq!(mode, 0o640);
-        assert_eq!(names, ["файл.txt"]);
     }
 
     #[test]

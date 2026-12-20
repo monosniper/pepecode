@@ -1,7 +1,7 @@
 //! Кадр списком примитивов: владелец области кладёт в `Display`, что нарисовать, мерит текст
-//! через `Fonts` под вид `Look`, а `Raster` исполняет список в точки теми же функциями, что и
-//! `paint`.
+//! через `Fonts` под вид `Look`, а `Raster` исполняет список в точки функциями `base`.
 
+pub mod base;
 pub mod code;
 mod display;
 pub mod doc;
@@ -16,11 +16,11 @@ pub use float::{Chip, Signature, splitter};
 pub use fonts::{Fonts, Line};
 pub use raster::Raster;
 
-pub use crate::paint::{
+pub use crate::draw::base::{
     Area, ChipLook, DocBlock, Elevation, Face, FieldSpot, FontBase, Icon, Input, MethodSign, Names,
     Rect, Size, Start, TextDecorations, file_icon, name_color,
 };
-use crate::{keys::Labels, paint::blend, theme::Theme};
+use crate::{draw::base::blend, keys::Labels, theme::Theme};
 
 /// Масштаб интерфейса (масштаб окна на размер шрифта из настроек) и размер кода к размеру шрифта
 /// интерфейса.
@@ -35,7 +35,7 @@ impl Scale {
 
     /// Размер `pixels` при масштабе 1 в пикселях, не меньше пикселя.
     pub fn size(self, pixels: f32) -> usize {
-        crate::paint::size(pixels, self.ui)
+        crate::draw::base::size(pixels, self.ui)
     }
 
     /// Высота строки начертания в пикселях.

@@ -2,12 +2,12 @@
 
 use super::{FOOT, Mark, NOTHING, Pen, Row, Strip, Surface, visible_rows};
 use crate::{
-    draw::{Area, Elevation, Face, FieldSpot, Icon},
-    keys::Act,
-    paint::{
+    draw::base::{
         BranchLine, BranchesView, Rect, branches_rows,
         vcs::branches::{INSET, QUERY, ROW, WIDTH},
     },
+    draw::{Area, Elevation, Face, FieldSpot, Icon},
+    keys::Act,
     text::{Text, t},
 };
 
@@ -160,96 +160,4 @@ pub enum Spot {
     Float,
     Field,
     Line(usize),
-}
-
-#[cfg(test)]
-mod tests {
-    use super::{super::tests::same_in, *};
-    use crate::{
-        draw::{Display, Fonts, Look, USUAL},
-        paint::{Input, Painter, Target, Zone},
-    };
-
-    const SIZE: (usize, usize) = (900, 620);
-    const AREA: Area = Area {
-        left: 0,
-        top: 0,
-        width: SIZE.0,
-        height: SIZE.1,
-    };
-
-    fn lines(count: usize) -> Vec<BranchLine<'static>> {
-        let mut lines = vec![BranchLine::Group("Недавние")];
-        let names = [
-            "main",
-            "feature/очень-длинное-имя-ветки-до-самого-края-окошка",
-            "dev",
-        ];
-        lines.extend((0..count).map(|at| BranchLine::Branch(names[at % 3], at == 1, &[0, 2])));
-
-        lines
-    }
-
-    #[test]
-    fn branches_are_drawn_and_hit_as_by_the_painter() {
-        for (count, top, picked, lit, left) in [
-            (0, 0.0, 0, None, 150.0),
-            (3, 0.0, 2, Some(1), 600.0),
-            (40, 2.4, 5, Some(4), 10.0),
-        ] {
-            let lines = lines(count);
-            let view = || BranchesView {
-                left,
-                input: Input {
-                    text: "ma",
-                    caret: Some(2),
-                    selection: None,
-                },
-                lines: &lines,
-                top,
-                picked,
-                counter: "веток: 3",
-            };
-            let place =
-                |pen: &Pen| BranchesPlace::new(pen, AREA, (left * pen.look.scale.ui, lines.len()));
-            same_in(
-                SIZE,
-                |painter, canvas, ui| {
-                    painter.hover(lit.map_or(Target::Nothing, Target::Line));
-                    let view = BranchesView {
-                        left: left * ui,
-                        ..view()
-                    };
-                    painter.branches(canvas, ui, view);
-                },
-                |pen| place(pen).paint(pen, &view(), lit),
-            );
-            let (look, fonts) = (Look::clone(&USUAL), Fonts::new());
-            let mut painter = Painter::new();
-            let mut pixels = vec![0; SIZE.0 * SIZE.1];
-            let out = &mut Display::default();
-            let canvas = &mut crate::paint::tests::whole(&mut pixels, SIZE.0);
-            painter.branches(canvas, 1.0, view());
-            let pen = Pen {
-                out,
-                look: &look,
-                fonts: &fonts,
-            };
-            let place = place(&pen);
-            for x in (0..SIZE.0).step_by(3) {
-                for y in (0..SIZE.1).step_by(3) {
-                    let at = (x as f64, y as f64);
-                    let theirs = match painter.hits().at(at).map(|hit| hit.target) {
-                        Some(Target::Line(row)) => Spot::Line(row),
-                        Some(Target::Field(_)) => Spot::Field,
-                        Some(Target::Zone(Zone::Float)) => Spot::Float,
-                        _ => Spot::Outside,
-                    };
-                    let group = |row: usize| matches!(lines[row], BranchLine::Group(_));
-                    let ours = place.under(&pen, at, (top, lines.len()), group);
-                    assert_eq!(ours, theirs, "{at:?}");
-                }
-            }
-        }
-    }
 }

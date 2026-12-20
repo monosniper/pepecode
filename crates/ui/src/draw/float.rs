@@ -3,7 +3,7 @@
 use std::ops::Range;
 
 use super::{Area, Display, Elevation, Face, Fonts, Look, pen::Pen};
-use crate::paint::{
+use crate::draw::base::{
     BorderDrag, Rect,
     kit::{CHIP, CHIP_GAP, CHIP_PAD, anchor_by},
 };
@@ -179,100 +179,5 @@ pub fn splitter(
         let top = (gap.top + gap.height / 2) as i32 - scale.size(CHIP) as i32 / 2;
         let left = gap.left as f32 + 12.0 * scale.ui;
         tip.paint(out, look, fonts, (left, top));
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use crate::{
-        draw::{Raster, Scale, USUAL},
-        keys::Labels,
-        paint::{Canvas, Painter},
-        theme::Theme,
-    };
-
-    const SIZE: (usize, usize) = (400, 200);
-
-    /// Список рисует то же, что `Painter`.
-    fn same(
-        by: impl Fn(&mut Painter, &mut Canvas, f32),
-        list: impl Fn(&mut Display, &Look, &Fonts),
-    ) {
-        let (width, height) = SIZE;
-        let light = Theme::named("light").unwrap();
-        for (ui, theme) in [(1.0, Theme::DARK), (1.5, light), (2.0, Theme::DARK)] {
-            let look = Look {
-                theme,
-                scale: Scale { ui, code: 1.0 },
-                keys: Labels::NONE,
-            };
-            let mut own = vec![theme.chrome; width * height];
-            let (mut out, fonts) = (Display::default(), Fonts::new());
-            list(&mut out, &look, &fonts);
-            Raster::default().draw(&out, (&look, &fonts), &mut own, SIZE);
-            let mut theirs = vec![theme.chrome; width * height];
-            let mut painter = Painter::new();
-            painter.set_theme(theme);
-            by(
-                &mut painter,
-                &mut crate::paint::tests::whole(&mut theirs, width),
-                ui,
-            );
-            let differ = own.iter().zip(&theirs).filter(|(a, b)| a != b).count();
-            assert_eq!(differ, 0, "масштаб {ui}");
-        }
-    }
-
-    #[test]
-    fn border_and_its_width_are_drawn_as_by_the_painter() {
-        let gap = Area {
-            left: 40,
-            top: 10,
-            width: 12,
-            height: 180,
-        };
-        let place = (gap.left, gap.width, gap.top, gap.height);
-        for grip in [BorderDrag::Lit, BorderDrag::Drag] {
-            for tip in [None, Some(("272 px", "· 272"))] {
-                let chip = tip.map(|(text, hint)| Chip {
-                    face: Face::Mono,
-                    text,
-                    hint,
-                });
-                same(
-                    |painter, canvas, ui| painter.splitter(canvas, ui, place, grip, tip),
-                    |out, look, fonts| splitter(out, (look, fonts), gap, grip, chip),
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn tip_stands_below_its_spot_or_above_the_line() {
-        let window = Area {
-            left: 0,
-            top: 0,
-            width: SIZE.0,
-            height: SIZE.1,
-        };
-        for (left, top) in [(50, 30), (50, 170), (390, 30), (0, 100)] {
-            let spot = Area {
-                left,
-                top,
-                width: 10,
-                height: 20,
-            };
-            let (text, hint) = ("подсказка", "");
-            let face = Face::Caption;
-            same(
-                |painter, canvas, ui| {
-                    let at = (left as f64, (top + 20) as f64);
-                    painter.point_tip(canvas, ui, at, text);
-                },
-                |out, look, fonts| Chip { face, text, hint }.below(out, look, fonts, spot, window),
-            );
-        }
-        assert_eq!(USUAL.scale.size(CHIP), 24);
     }
 }

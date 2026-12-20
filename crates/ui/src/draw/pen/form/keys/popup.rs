@@ -2,12 +2,7 @@
 
 use super::row_place;
 use crate::{
-    draw::{
-        Area, Elevation, Face, Icon, Size,
-        pen::{Fill, Ghost, KEY_CHIP, KeyChip, Pen, Solid, anchor_by},
-    },
-    keys::Act,
-    paint::{
+    draw::base::{
         KeyLine, KeyPopup, KeySpot, KeysView, Rect, VerdictTone,
         chrome::form::{
             keys::{CHIP_GAP, column, pinned, plan},
@@ -20,6 +15,11 @@ use crate::{
         kit::ChipLook,
         line_height,
     },
+    draw::{
+        Area, Elevation, Face, Icon, Size,
+        pen::{Fill, Ghost, KEY_CHIP, KeyChip, Pen, Solid, anchor_by},
+    },
+    keys::Act,
     text::{Text, t},
 };
 

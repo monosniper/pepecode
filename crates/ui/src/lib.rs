@@ -1,5 +1,5 @@
-//! Интерфейс PepeCode: отрисовка окна (`paint`), данные, которые она получает от приложения,
-//! и разбор Markdown для показа.
+//! Интерфейс PepeCode: рисование окна (`draw`), данные, которые оно получает от приложения,
+//! тексты интерфейса (`text`) и разбор Markdown для показа.
 //! Логики приложения здесь нет: приложение передаёт состояние аргументами и читает карту
 //! попаданий кадра.
 
@@ -10,7 +10,6 @@ pub mod keys;
 pub mod markdown;
 #[cfg(feature = "measure")]
 pub mod measure;
-pub mod paint;
 pub mod picture;
 pub mod semantic;
 pub mod syntax;

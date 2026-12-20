@@ -1,0 +1,95 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.rs* long.txt
+  текст a.rs: "fn main() {\n    let name = \"мир\";\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 0:0
+  текст long.txt: "строка 1: alpha beta gamma\nстрока 2: alpha beta gamma\nстрока 3: alpha beta gamma\nстрока 4: alpha beta gamma\nстрока 5: alpha beta gamma\nстрока 6: alpha beta gamma\nстрока 7: alpha beta gamma\nстрока 8: alpha beta gamma\nстрока 9: alpha beta gamma\nстрока 10: alpha beta gamma\nстрока 11: alpha beta gamma\nстрока 12: alpha beta gamma\nстрока 13: alpha beta gamma\nстрока 14: alpha beta gamma\nстрока 15: alpha beta gamma\nстрока 16: alpha beta gamma\nстрока 17: alpha beta gamma\nстрока 18: alpha beta gamma\nстрока 19: alpha beta gamma\nстрока 20: alpha beta gamma\nстрока 21: alpha beta gamma\nстрока 22: alpha beta gamma\nстрока 23: alpha beta gamma\nстрока 24: alpha beta gamma\nстрока 25: alpha beta gamma\nстрока 26: alpha beta gamma\nстрока 27: alpha beta gamma\nстрока 28: alpha beta gamma\nстрока 29: alpha beta gamma\nстрока 30: alpha beta gamma\nстрока 31: alpha beta gamma\nстрока 32: alpha beta gamma\nстрока 33: alpha beta gamma\nстрока 34: alpha beta gamma\nстрока 35: alpha beta gamma\nстрока 36: alpha beta gamma\nстрока 37: alpha beta gamma\nстрока 38: alpha beta gamma\nстрока 39: alpha beta gamma\nстрока 40: alpha beta gamma\nстрока 41: alpha beta gamma\nстрока 42: alpha beta gamma\nстрока 43: alpha beta gamma\nстрока 44: alpha beta gamma\nстрока 45: alpha beta gamma\nстрока 46: alpha beta gamma\nстрока 47: alpha beta gamma\nстрока 48: alpha beta gamma\nстрока 49: alpha beta gamma\nстрока 50: alpha beta gamma\nстрока 51: alpha beta gamma\nстрока 52: alpha beta gamma\nстрока 53: alpha beta gamma\nстрока 54: alpha beta gamma\nстрока 55: alpha beta gamma\nстрока 56: alpha beta gamma\nстрока 57: alpha beta gamma\nстрока 58: alpha beta gamma\nстрока 59: alpha beta gamma\nстрока 60: alpha beta gamma\n"
+  курсоры long.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.rs: "fn main() {\n    let name = \"мир\";\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  файл long.txt: "строка 1: alpha beta gamma\nстрока 2: alpha beta gamma\nстрока 3: alpha beta gamma\nстрока 4: alpha beta gamma\nстрока 5: alpha beta gamma\nстрока 6: alpha beta gamma\nстрока 7: alpha beta gamma\nстрока 8: alpha beta gamma\nстрока 9: alpha beta gamma\nстрока 10: alpha beta gamma\nстрока 11: alpha beta gamma\nстрока 12: alpha beta gamma\nстрока 13: alpha beta gamma\nстрока 14: alpha beta gamma\nстрока 15: alpha beta gamma\nстрока 16: alpha beta gamma\nстрока 17: alpha beta gamma\nстрока 18: alpha beta gamma\nстрока 19: alpha beta gamma\nстрока 20: alpha beta gamma\nстрока 21: alpha beta gamma\nстрока 22: alpha beta gamma\nстрока 23: alpha beta gamma\nстрока 24: alpha beta gamma\nстрока 25: alpha beta gamma\nстрока 26: alpha beta gamma\nстрока 27: alpha beta gamma\nстрока 28: alpha beta gamma\nстрока 29: alpha beta gamma\nстрока 30: alpha beta gamma\nстрока 31: alpha beta gamma\nстрока 32: alpha beta gamma\nстрока 33: alpha beta gamma\nстрока 34: alpha beta gamma\nстрока 35: alpha beta gamma\nстрока 36: alpha beta gamma\nстрока 37: alpha beta gamma\nстрока 38: alpha beta gamma\nстрока 39: alpha beta gamma\nстрока 40: alpha beta gamma\nстрока 41: alpha beta gamma\nстрока 42: alpha beta gamma\nстрока 43: alpha beta gamma\nстрока 44: alpha beta gamma\nстрока 45: alpha beta gamma\nстрока 46: alpha beta gamma\nстрока 47: alpha beta gamma\nстрока 48: alpha beta gamma\nстрока 49: alpha beta gamma\nстрока 50: alpha beta gamma\nстрока 51: alpha beta gamma\nстрока 52: alpha beta gamma\nстрока 53: alpha beta gamma\nстрока 54: alpha beta gamma\nстрока 55: alpha beta gamma\nстрока 56: alpha beta gamma\nстрока 57: alpha beta gamma\nстрока 58: alpha beta gamma\nстрока 59: alpha beta gamma\nстрока 60: alpha beta gamma\n"
+== клавиша Down
+  курсоры a.rs: 1:0
+  окно: 
+  шрифты - нет
+== клавиша End
+  курсоры a.rs: 1:21
+== набрать "\nlet x = 1;"
+  вкладки: a.rs+* long.txt
+  текст a.rs: "fn main() {\n    let name = \"мир\";\n    let x = 1;\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 2:14
+  работы: подсветка
+== работа
+  работы: 
+== клавиша Shift+Home
+  курсоры a.rs: 2:0-2:14
+== клавиша Ctrl+C
+  буфер: "    let x = 1;"
+== нажать 420 90
+  курсоры a.rs: 0:6
+  указатель: text
+== указатель 520 130
+  курсоры a.rs: 2:14-0:6
+== отпустить 520 130
+== щелчок 430 110 дважды
+  курсоры a.rs: 1:8-1:7
+== клавиша Alt+J
+  курсоры a.rs: 1:8-1:7 1:13-1:12
+== клавиша Alt+J
+  курсоры a.rs: 1:8-1:7 1:13-1:12 1:15-1:14
+== набрать "имя"
+  текст a.rs: "fn main() {\n    letимяnameимя=имя\"мир\";\n    let x = 1;\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 1:10 1:17 1:21
+  работы: подсветка
+== работа
+  работы: 
+== клавиша Ctrl+Z
+  текст a.rs: "fn main() {\n    let name = \"мир\";\n    let x = 1;\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 1:8-1:7 1:13-1:12 1:15-1:14
+  работы: подсветка
+== работа
+  работы: 
+== клавиша Esc
+  курсоры a.rs: 1:15-1:14
+== клавиша Ctrl+Home
+  курсоры a.rs: 0:0
+== клавиша Ctrl+Alt+Down
+  курсоры a.rs: 0:0 1:0
+== клавиша Ctrl+Alt+Down
+  курсоры a.rs: 0:0 1:0 2:0
+== клавиша Shift+End
+  курсоры a.rs: 0:11-0:0 1:21-1:0 2:14-2:0
+== клавиша Delete
+  текст a.rs: "\n\n\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 0:0 1:0 2:0
+  работы: подсветка
+== работа
+  работы: 
+== клавиша Ctrl+V
+  работы: чтение буфера
+== работа
+  текст a.rs: "    let x = 1;\n    let x = 1;\n    let x = 1;\n    println!(\"Привет, {name}\");\n    let name = format!(\"{name}{name}\");\n}\n"
+  курсоры a.rs: 0:14 1:14 2:14
+  работы: 
+== время 530
+== время 530
+== фокус нет
+== время 530

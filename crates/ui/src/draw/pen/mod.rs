@@ -45,7 +45,7 @@ pub use tabs::{Tab, tab_cross};
 pub use viewer::{ViewSpot, zoom_off};
 pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
 
-pub use crate::paint::kit::{Frame, anchor_by};
+pub use crate::draw::base::kit::{Frame, anchor_by};
 
 use super::{Display, Face, Fonts, Icon, Item, Look, Size};
 
@@ -123,57 +123,6 @@ impl Pen<'_> {
 
 #[cfg(test)]
 pub(super) mod tests {
-    use super::*;
-    use crate::{
-        draw::{Raster, Scale},
-        keys::{Act, KeyName, Labels, Mods, Stroke},
-        paint::{Canvas, Painter},
-        theme::Theme,
-    };
 
     pub(in crate::draw) const SIZE: (usize, usize) = (420, 200);
-
-    /// Список рисует точка в точку то же, что `Painter`, во всех масштабах и темах.
-    pub(in crate::draw) fn same(
-        by: impl Fn(&mut Painter, &mut Canvas, f32),
-        list: impl Fn(&mut Pen),
-    ) {
-        same_in(SIZE, by, list);
-    }
-
-    /// То же на холсте `size`.
-    pub(in crate::draw) fn same_in(
-        size: (usize, usize),
-        by: impl Fn(&mut Painter, &mut Canvas, f32),
-        list: impl Fn(&mut Pen),
-    ) {
-        let (width, height) = size;
-        let enter = Stroke {
-            mods: Mods::NONE,
-            key: KeyName::Enter,
-        };
-        for (ui, theme) in [(1.0, "dark"), (1.5, "light"), (2.0, "dark")] {
-            let theme = Theme::named(theme).unwrap();
-            let keys = Labels::new([(Act::ListAccept, enter)]);
-            let scale = Scale { ui, code: 1.0 };
-            let look = Look { theme, scale, keys };
-            let mut own = vec![theme.raised; width * height];
-            let (mut out, fonts) = (Display::default(), Fonts::new());
-            list(&mut Pen {
-                out: &mut out,
-                look: &look,
-                fonts: &fonts,
-            });
-            Raster::default().draw(&out, (&look, &fonts), &mut own, size);
-            let mut theirs = vec![theme.raised; width * height];
-            let mut painter = Painter::new();
-            painter.set_theme(theme);
-            painter.set_keys(look.keys.clone());
-            let canvas = &mut crate::paint::tests::whole(&mut theirs, width);
-            by(&mut painter, canvas, ui);
-            assert!(theirs.iter().any(|&pixel| pixel != theme.raised), "пусто");
-            let differ = own.iter().zip(&theirs).filter(|(a, b)| a != b).count();
-            assert_eq!(differ, 0, "масштаб {ui}");
-        }
-    }
 }

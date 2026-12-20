@@ -1,0 +1,143 @@
+# 15.01 итог проверки прежних настроек показан
+@ diag/checks.rs
+-        if generation <= self.queue.since {
++        if generation < self.queue.since {
+
+# 15.02 закрытый файл теряет замечания своих проверок в дереве
+@ diag/mod.rs
+-            if let Some(found) = self.found.get_mut(path, cx) {
+-                found.revision = None;
+-            }
++            self.found.remove(path, cx);
+
+# 15.03 исправления о прежнем тексте показаны списком
+@ diag/fixes.rs
+-        if !Self::still(&asked, asked.revision, true, cx) {
++        if !Self::still(&asked, asked.revision, false, cx) && false {
+
+# 15.04 свои замечания не едут за правками
+@ diag/mod.rs
+-                found.follow(revision, journal.and_then(|it| it.since(found.revision?)));
++                found.follow(revision, None);
+
+# 15.05 повтор changed о проверках забывает свои замечания и проверяет заново
+@ diag/mod.rs
+-                if std::mem::replace(&mut self.checks, version) != version {
++                if std::mem::replace(&mut self.checks, version) == version || version.is_some() {
+
+# 15.06 любая перемена текста отодвигает проверку
+@ diag/mod.rs
+-        let fresh = self.seen.insert(path.clone(), seen) != Some(seen);
++        let fresh = self.seen.insert(path.clone(), seen) != Some(seen) || text.wraps.is_some();
+
+# 15.07 сброс Diag теряет идущую проверку
+@ diag/checks.rs
+-        cx.query(query.at(CHECKS).keep(), move |answer| DiagMsg::Checked {
++        cx.query(query.at(CHECKS), move |answer| DiagMsg::Checked {
+
+# 15.08 отметка предупреждения поверх ошибки рядом
+@ texts/pointer.rs
+-        (level(true).chain(level(false)))
++        (level(false).chain(level(true)))
+
+# 15.09 места сервера в единицах UTF-16 вместо символов
+@ diag/problems.rs
+-            start: chars(snapshot, start, &mut lines),
++            start: Some(chars(snapshot, start, &mut lines)).map_or(start, |_| start),
+
+# 15.10 контекст вопроса об исправлениях - курсор в символах
+@ diag/problems.rs
+-    let column = line.chars().take(at.column).map(char::len_utf16).sum();
++    let column = line.chars().take(at.column).count();
+
+# 15.11 тот же текст подсказки едет за указателем
+@ diag/mod.rs
+-            Some(tip) if same(&tip) => {}
++            Some(tip) if same(&tip) && tip.at.x < 0.0 => {}
+
+# 15.12 подсказка замечания за концом строки
+@ diag/problems.rs
+-    if spot.column >= length.max(1) {
++    if spot.column > length.max(1) {
+
+# 15.13 нажатие по отметке - к первому замечанию строки, а не к первой ошибке
+@ diag/problems.rs
+-        .min_by_key(|problem| (!problem.error, problem.start.column))
++        .min_by_key(|problem| problem.start.column)
+
+# 15.14 у имени файла - уровень первого замечания, а не худшего
+@ diag/mod.rs
+-                flagged.push((path, error.contains(&true)));
++                flagged.push((path, error[0]));
+
+# 15.15 клавиша не снимает подсказку замечания
+@ diag/mod.rs
+-            Event::Exec(ExecEvent::Acted(Action::Key)) => _ = self.tip.remove(&(), cx),
++            Event::Exec(ExecEvent::Acted(Action::Key)) => {}
+
+# 15.16 исправление с правкой не применяется: сервер достраивает и его
+@ diag/fixes.rs
+-        if let Some(edit) = &action.edit {
+-            return Self::amend(&asked, asked.revision, edit, cx);
+-        }
++        if let Some(edit) = action.edit.as_ref().filter(|_| false) {
++            return Self::amend(&asked, asked.revision, edit, cx);
++        }
+
+# 15.17 правки исправления - в порядке сервера с начала к концу
+@ diag/fixes.rs
+-        edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
++        edits.sort_by_key(|(order, (start, ..))| (*start, *order));
+
+# 15.18 чужая перемена на диске не проверяется
+@ diag/mod.rs
+-                if scope || !paths.is_empty() {
++                if scope && paths.is_empty() {
+
+# 15.19 упавший прогон держит очередь
+@ diag/checks.rs
+-            Answer::Failed => CheckResults {
+-                generation,
+-                ..CheckResults::default()
+-            },
++            Answer::Failed => return,
+
+# 15.20 волна не рисуется во вкладках
+@ panes/band.rs
+-            flagged: flag_of(flagged(seen), path, false),
++            flagged: None,
+
+# 15.21 проверка не назначается после набора
+@ diag/mod.rs
+-        if fresh && text.supported {
++        if fresh && text.supported && text.dirty == text.temporary {
+
+# 15.22 отметка у полосы не показывает полосу
+@ texts/mod.rs
+-            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
++            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+
+# 15.23 исправлять нечего - молча
+@ diag/fixes.rs
+-        cx.to(NavMsg::Tip(t(Label::NothingToFix).into()));
++        let _ = (cx, NavMsg::Follow, t(Label::NothingToFix));
+
+# 15.24 подсказка от другого владельца не показана
+@ nav/mod.rs
+-            NavMsg::Tip(text) => self.tip(text, cx),
++            NavMsg::Tip(_) => {}
+
+# 15.25 строки замечания нет в карточке подсказки
+@ hints/card.rs
+-    let said = fault.map(|fault| (fault.text.as_str(), fault.error));
++    let said = None;
+
+# 15.26 замечание без подсказки о слове окошка не открывает
+@ hints/mod.rs
+-        let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
++        let said = self.tip.get(&()).is_some();
+
+# 15.27 окошко подсказки стоит и над открытым меню
+@ hints/mod.rs
+-        let shown = said && !menu;
++        let shown = said || menu;

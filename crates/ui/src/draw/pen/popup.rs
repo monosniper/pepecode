@@ -3,9 +3,7 @@
 
 use super::{Ghost, Mark, NOTHING, Pen, ROW_BUTTON_ROOM, Row, Surface, anchor_by, visible_rows};
 use crate::{
-    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect},
-    keys::Act,
-    paint::{
+    draw::base::{
         POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign,
         editor::popup::{
             BADGE, COMPLETION, FILTER, GAP, HEAD, INSET, KEY_GAP, MENU_MIN, PAD, PLACES, ROW, TALL,
@@ -13,6 +11,8 @@ use crate::{
         },
         kit::FOOT,
     },
+    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect},
+    keys::Act,
     syntax::Class,
     text::{Text, t},
 };
@@ -432,13 +432,9 @@ fn label(pen: &mut Pen, face: Face, row: &PopRow, (at, room): ((f32, i32), f32))
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{SIZE, same};
+    use super::super::tests::SIZE;
     use super::*;
-    use crate::{
-        draw::{Display, USUAL},
-        paint::Target,
-        syntax::Span,
-    };
+    use crate::draw::{Display, USUAL};
 
     const PLAIN: PopRow = PopRow {
         text: "",
@@ -468,144 +464,6 @@ mod tests {
             width: SIZE.0,
             height: SIZE.1,
         }
-    }
-
-    /// Список тот же, что рисует `Painter`, с любым местом под указателем.
-    fn check(view: &PopupView, spots: &[Option<PopupSpot>]) {
-        for &lit in spots {
-            same(
-                |painter, canvas, ui| {
-                    painter.hover(lit.map_or(Target::Nothing, Target::Popup));
-                    painter.popup(canvas, ui, *view);
-                },
-                |pen| {
-                    let place = PopupPlace::new((pen.look, pen.fonts), view, whole());
-                    place.paint(pen, view, lit);
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn menus_are_drawn_as_by_the_painter() {
-        let rows = [
-            PopRow {
-                text: "Вырезать",
-                key: "Ctrl+X",
-                off: true,
-                ..PLAIN
-            },
-            PopRow {
-                text: "pepecode",
-                sub: "~/code/очень/длинный/путь/к/папке/проекта/который/не/влезает/в/меню/pepecode",
-                sign: Sign::Icon(Icon::Folder),
-                forget: true,
-                marks: (&[0, 2], &[]),
-                ..PLAIN
-            },
-            PopRow {
-                text: "Исправить",
-                sign: Sign::Warm(Icon::Bulb),
-                forget: true,
-                ..PLAIN
-            },
-        ];
-        let spots = [
-            None,
-            Some(PopupSpot::Row(0)),
-            Some(PopupSpot::Row(2)),
-            Some(PopupSpot::Forget(2)),
-            Some(PopupSpot::Forget(1)),
-        ];
-        for tall in [false, true] {
-            check(&view(&rows, PopupKind::Menu { tall }), &spots);
-        }
-        // У края области - над строкой и левее; пустой список говорит об этом.
-        let edge = PopupView {
-            at: (390.0, 190.0),
-            ..view(&rows, PopupKind::Menu { tall: false })
-        };
-        check(&edge, &[None]);
-        check(&view(&[], PopupKind::Menu { tall: false }), &[None]);
-        let many = [PLAIN; 40].map(|row| PopRow {
-            text: "строка",
-            ..row
-        });
-        let rolled = PopupView {
-            scrolled: 3.4,
-            picked: 5,
-            at: (40.0, 0.0),
-            ..view(&many, PopupKind::Menu { tall: false })
-        };
-        check(&rolled, &[Some(PopupSpot::Row(4))]);
-    }
-
-    #[test]
-    fn places_are_drawn_as_by_the_painter() {
-        let spans: &[Span] = &[(0, 2, Class(0))];
-        let rows = [
-            PopRow {
-                text: "fn open(path: &Path) -> Result<Buffer>",
-                sub: "crates/next/src/exec/очень/длинный/путь/view.rs:120",
-                sign: Sign::File("view.rs"),
-                code: Some((spans, (3, 7))),
-                marks: (&[], &[1, 2]),
-                ..PLAIN
-            },
-            PopRow {
-                text: "Класс",
-                sub: "a.php:1",
-                sign: Sign::File("a.php"),
-                marks: (&[1], &[0]),
-                ..PLAIN
-            },
-        ];
-        let filters = [
-            (Icon::Eye, "чтение", true),
-            (Icon::Pencil, "запись", false),
-            (Icon::Import, "use", false),
-        ];
-        for (name, filters, wide) in [
-            ("open", &filters[..], true),
-            (
-                "очень_длинное_имя_метода_которое_не_влезает_в_шапку_списка",
-                &filters,
-                true,
-            ),
-            ("open", &[], false),
-        ] {
-            let look = PopupKind::Places {
-                title: "Использования · 2",
-                name,
-                typed: "op",
-                counter: "2 из 5",
-                filters,
-                wide,
-            };
-            let spots = [None, Some(PopupSpot::Filter(1)), Some(PopupSpot::Row(0))];
-            check(&view(&rows, look), &spots);
-        }
-    }
-
-    #[test]
-    fn completion_is_drawn_as_by_the_painter() {
-        let rows = [
-            PopRow {
-                text: "открыть_файл",
-                sub: "fn(&Path)",
-                sign: Sign::Kind('ƒ', 0x66aaff),
-                marks: (&[0, 1], &[]),
-                ..PLAIN
-            },
-            PopRow {
-                text: "очень_длинное_имя_варианта_дополнения_которое_не_влезает",
-                sub: "Result<Buffer>",
-                sign: Sign::Kind('T', 0xffaa66),
-                ..PLAIN
-            },
-        ];
-        let summary = "2 метода";
-        check(&view(&rows, PopupKind::Completion { summary }), &[None]);
     }
 
     #[test]

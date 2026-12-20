@@ -3,7 +3,7 @@
 use super::{FieldLook, Pen};
 use crate::{
     draw::Face,
-    paint::{FieldSpot, Input, Status},
+    draw::base::{FieldSpot, Input, Status},
 };
 
 impl Pen<'_> {
@@ -33,53 +33,5 @@ impl Pen<'_> {
             error: false,
         };
         self.field(self.status_field(width, label), input, look);
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::{SIZE, same};
-    use super::*;
-    use crate::paint::Target;
-
-    #[test]
-    fn prompt_is_drawn_as_by_the_painter() {
-        let label = "Claude: ";
-        let inputs = [
-            Input {
-                text: "",
-                caret: Some(0),
-                selection: None,
-            },
-            Input {
-                text: "сделай так, чтобы всё работало, и объясни, почему раньше не работало",
-                caret: Some(9),
-                selection: Some((3, 9)),
-            },
-        ];
-        for (input, lit) in inputs.into_iter().zip([false, true]) {
-            same(
-                |painter, canvas, ui| {
-                    if lit {
-                        painter.hover(Target::Field(0));
-                    }
-                    let status = Status {
-                        path: "",
-                        problems: (0, 0),
-                        text: label,
-                        notice: None,
-                        notice_link: false,
-                        job: None,
-                        input: Some(input),
-                        items: &[],
-                        encoding: None,
-                        served: false,
-                        position: "",
-                    };
-                    painter.status(canvas, ui, &status);
-                },
-                |pen| pen.status_prompt(SIZE, label, input, lit),
-            );
-        }
     }
 }

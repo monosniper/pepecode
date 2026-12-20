@@ -2,9 +2,9 @@
 
 use super::{Document, Line, Plate, TextRun, stop};
 use crate::{
+    draw::base::{Face, MarkdownSpot, viewers::markdown::CODE_PAD},
     draw::pen::Pen,
     markdown::Kind,
-    paint::{Face, MarkdownSpot, viewers::markdown::CODE_PAD},
 };
 
 impl Line {

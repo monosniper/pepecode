@@ -461,23 +461,6 @@ impl Bindings {
             .collect()
     }
 
-    /// Одно сочетание у двух действий в одном контексте: (контекст, сочетание, первое, второе).
-    pub fn collisions(&self) -> Vec<(Context, Stroke, Act, Act)> {
-        let table = self.table();
-        let mut found = Vec::new();
-        for (at, first) in table.iter().enumerate() {
-            for second in &table[at + 1..] {
-                if (first.context, first.stroke) == (second.context, second.stroke)
-                    && first.act != second.act
-                {
-                    found.push((first.context, first.stroke, first.act, second.act));
-                }
-            }
-        }
-
-        found
-    }
-
     /// Одно сочетание в контексте и в его предке: (контекст, сочетание, действие в нём,
     /// действие предка). Работает действие контекста.
     pub fn overlaps(&self) -> Vec<(Context, Stroke, Act, Act)> {

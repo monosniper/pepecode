@@ -1,0 +1,1107 @@
+# 1.01 рассылка публикует после каждого получателя
+@ exec/mod.rs
+-            all.touched.append(&mut out.touched);
+             all.works.append(&mut out.works);
+             all.steps.append(&mut out.steps);
++            self.publish(std::mem::take(&mut out.touched), Vec::new());
+
+# 1.02 работы сброшенного не отменяются
+@ exec/work/works.rs
+-self.drop_requests(|it| it.owner == part && !it.keep, world);
++let _ = world;
+
+# 1.03 паника вида снимает опубликованное
+@ exec/publish.rs
+-                    Err(_) => _ = fallen.insert(part),
++                    Err(_) => {
++                        self.put(&key, None, &mut round);
++                        fallen.insert(part);
++                    }
+
+# 1.04 наведение не перепроверяется после такта
+@ exec/mod.rs
+             self.run();
+-            self.hover();
+
+# 1.05 Leave не доставляется
+@ exec/input/pointer.rs
+-self.push(Step::Input(area, Input::Leave(source)));
++let _ = (area, source);
+
+# 1.06 повтор с тем же местом не отменяет прежний
+@ exec/work/works.rs
+-self.vacate(owner, slot, going, world, steps);
++let _ = (slot, going);
+
+# 1.07 виды, прочитавшие сменившееся, не пересчитываются
+@ exec/publish.rs
+-            .extend(self.readers.of(&Read::One(key.clone())).cloned());
++            .extend(self.readers.of(&Read::One(KeyRef::Stack(()))).cloned());
+
+# 1.08 сброшенному не повторяют живые экземпляры
+@ exec/mod.rs
+-            keys.extend(self.published.all(family));
++            let _ = family;
+
+# 1.09 вопросы упавшего и к нему не снимаются
+@ exec/work/works.rs
+-            .extract_if(.., |_, it| it.owner == part || it.service == part);
++            .extract_if(.., |_, _| false);
+
+# 1.10 перемена не двигает версию полосы
+@ exec/work/cache.rs
+-                *self.files.entry(path).or_default() += 1;
+-                self.project += 1;
++                self.files.entry(path).or_default();
+
+# 1.11 звенья, которые держат клавиши, пускают их вниз
+@ exec/input/keys.rs
+-| Context::PromptList => Next::Stop,
++| Context::PromptList => Next::Down,
+
+# 1.12 кадры доезда не рисуются
+@ exec/mod.rs
+-if moved || came || self.painted != Some(self.published.last()) {
++let _ = moved;
++if came || self.painted != Some(self.published.last()) {
+
+# 1.13 оборванные экземпляры не возвращаются
+@ exec/mod.rs
+-let mut keys = torn;
++let mut keys: Vec<KeyRef> = torn.into_iter().take(0).collect();
+
+# 1.14 живые Sub оборванной доставки не открываются
+@ exec/mod.rs
+-let opens = torn.opens.into_iter().map(WorkOp::Open);
++let opens = torn.opens.into_iter().take(0).map(WorkOp::Open);
+
+# 1.15 открывается и мёртвый Sub
+@ exec/work/works.rs
+-                if open.alive.strong_count() > 0 {
++                if open.alive.strong_count() < 9 {
+
+# 1.16 Exit бросает остаток стека
+@ exec/mod.rs
+-            Step::Exit => self.leaving = true,
++            Step::Exit => {
++                self.leaving = true;
++                self.stack.clear();
++            }
+
+# 1.17 окно не ждёт работ с keep
+@ exec/mod.rs
+-        (self.leaving || self.exiting) && !self.works.keeping()
++        self.leaving || self.exiting
+
+# 1.18 нет кадра после конца доезда
+@ exec/mod.rs
+-            let moved = std::mem::replace(&mut self.was_gliding, gliding) || gliding;
++            let moved = gliding;
+
+# 1.19 исчезновение не двигает счётчик
+@ exec/key.rs
+-            *next += 1;
+-
+             return Put::Listed;
+
+# 1.20 вопрос с тем же местом не снимает прежний у службы
+@ exec/work/works.rs
+-            .extract_if(.., |_, it| it.owner == owner && it.slot == *slot);
++            .extract_if(.., |_, _| false);
+
+# 1.21 снятый вопрос доставляется
+@ exec/mod.rs
+ Step::Ask { id, msg } => {
+-if self.works.asking(id) {
++let _ = id;
++{
+
+# 1.22 серверу не говорят, что ответ не нужен
+@ exec/work/works.rs
+-                && request.sent
++                && false
+
+# 1.23 смена места не будит виды, спросившие место
+@ exec/publish.rs
+-        if let KeyRef::Place(id) = key {
++        if let (KeyRef::Place(id), false) = (key, true) {
+
+# 1.24 место поверх не прежде остальных
+@ exec/key.rs
+-            if slot.value.over {
++            if slot.value.over && false {
+
+# 1.25 место не едет с текстом
+@ exec/view.rs
+-y: self.rect.y + left(self.slide.down),
++y: self.rect.y + left(self.slide.down) * 0.0,
+
+# 1.26 рисуется одно место из двух
+@ exec/stack.rs
+-                    .filter(|_| under)
++                    .filter(|_| under && false)
+
+# 1.27 просьба отнимает клавиши у строки
+@ exec/stack.rs
+-        if !pointer && takes(&self.top) && self.opened.contains_key(&self.top) {
++        if false && !pointer && takes(&self.top) && self.opened.contains_key(&self.top) {
+
+# 1.28 'вернуть к' не запоминается при выборе
+@ exec/stack.rs
+-        if takes(&area) {
+-            self.back.insert(area, before);
+-        }
++        let _ = before;
+
+# 1.29 действия окна не находятся, когда нажатия никто не взял
+@ exec/input/keys.rs
+-let act = table.find(&table.lineage(Context::Editor))?;
++let act = table.find(&[Context::Editor])?;
+
+# 1.30 действие меню идёт от фокуса
+@ exec/input/keys.rs
+-if let Some(area) = stack::path(&seen, &at).into_iter().find(takes) {
++if let Some(area) = stack::path(&seen, &self.leaf()).into_iter().find(takes) {
+
+# 1.31 читаемый файл читается снова
+@ texts/files.rs
+ if let Some(opening) = self.opening.get_mut(&path) {
+ (opening.at, opening.how) = (at, how);
+-return;
++if path.as_os_str().is_empty() {
++return;
++}
+ }
+
+# 1.32 итог чтения без записи открывает
+= итог чтения без ожидания не приходит: снятие ожидания снимает и чтение, падение Texts снимает его работы
+@ texts/files.rs
+-let Some(opening) = self.opening.remove(&path) else {
+-return;
+-};
++let opening = self.opening.remove(&path).unwrap_or(Opening {
++at: None,
++how: How::default(),
++});
+
+# 1.33 взятое с диска кладётся в любой текст файла
+@ texts/mod.rs
+-let same = |open: &Open| open.editor().buffer().revision() == revision;
++let same = |open: &Open| open.owns(revision) || true;
+
+# 1.34 перечитанное кладётся поверх другой ревизии
+@ texts/mod.rs
+-let same = |open: &Open| open.editor().buffer().revision() == revision;
++let same = |open: &Open| open.owns(revision);
+
+# 1.35 итог записи отмечает другое открытие
+@ texts/mod.rs
+-                let own = |open: &Open| open.owns(revision);
++                let own = |open: &Open| open.owns(revision) || true;
+
+# 1.36 под вопросом о диске текст правится
+@ texts/edit.rs
+-if command.changes_text() && Self::held(path, cx) {
++if command.changes_text() && Self::held(path, cx) && false {
+
+# 1.37 журнал режется на один кусок
+@ texts/journal.rs
+-        while self.full.len() > CHUNKS {
++        if self.full.len() > CHUNKS {
+
+# 1.40 доезд другого текста не прерван
+@ texts/places.rs
+-                self.stop(Some(path), cx);
+             }
+
+# 1.41 вкладка не следует за закрытым текстом
+@ panes/mod.rs
+-.filter(|(path, now)| *now != Some(path))
++.filter(|(path, now)| now.is_some() && *now != Some(path))
+
+# 1.42 вкладка заводится только у первого текста
+@ panes/mod.rs
+-if self.tabs.get(path).is_some() {
++if self.tabs.iter().next().is_some() {
+
+# 1.43 слежка не меняется с корнем
+@ disk/mod.rs
+-            KeyRef::Project(()) | KeyRef::Folders(()) => self.listen(cx),
++            KeyRef::Project(()) if self.watch.is_empty() => self.listen(cx),
+
+# 1.44 сверка не сравнивается с нынешней отметкой
+@ disk/check.rs
+-if seen == text.disk {
++if seen == text.disk && path.as_os_str().is_empty() {
+
+# 1.45 сверка посреди записи судит о файле
+@ disk/check.rs
+ };
+-if self.writing_now.get(&path).is_some() {
++if path.as_os_str().is_empty() {
+ return;
+ }
+ let seen = match &check {
+
+# 1.46 вторая запись не ждёт первой
+@ texts/files.rs
+-let during = cx.seen().version::<Writing>(path);
++let during: Option<u64> = None;
+
+# 1.50 закрытие внутри паузы не двигает версию
+@ servers/follow.rs
+-        let late = self.due.contains_key(path);
++        let late = false;
+
+# 1.54 закрытие неправленого двигает версию
+@ servers/follow.rs
+-                    true => Touch::Nothing,
++                    true => Touch::File(path.clone()),
+
+# 1.55 закрытие окна не ждёт записи
+@ guard/mod.rs
+-self.quitting.insert((), Quit::Check, cx);
++cx.exit();
+
+# 1.56 проверок после записи нет
+@ guard/mod.rs
+ && cx.ids::<Writing>().next().is_none()
+ {
+ self.quitting.remove(&(), cx);
+-self.quit(cx);
+
+# 1.57 действие не отменяет отложенное закрытие окна
+@ guard/mod.rs
+ Event::Exec(ExecEvent::Acted(_)) => {
+-self.quitting.remove(&(), cx);
+ self.leave_failed(cx);
+
+# 1.58 след просьбы переживает сброс Texts
+@ texts/mod.rs
+ encodings: std::mem::take(&mut self.encodings),
+-..Texts::default()
++opening: std::mem::take(&mut self.opening),
++..Texts::default()
+
+# 1.59 changed у Hints не повторяем
+@ hints/mod.rs
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
++word.path == *path && (None, None) != (revision, scroll)
+
+# 1.60 нет кадра после паники в рисовании
+= после падения в рисовании опубликованное меняется и без сброса отметки кадра: кадр рисуется заново (сценарий panic_in_paint_without_news_gives_a_whole_frame, и указателем без клавиши)
+@ exec/mod.rs
+ self.fall(area.part, Torn::default());
+-self.painted = None;
+
+# 1.61 череды нет
+@ exec/mod.rs
+-let mut whole = panics <= PANICS && self.call(part, Delivery::Reset, &mut out);
++let mut whole = self.call(part, Delivery::Reset, &mut out);
+@ exec/mod.rs
+-if panics >= PANICS || !whole {
++if panics >= PANICS + 9 || !whole {
+
+# 1.62 передача снятого вопроса ставит работу
+@ exec/work/works.rs
+-                    start.slot = Some(asked.slot);
++                    start.slot = None;
+
+# 1.63 полоса процесса занята до ответа
+@ exec/work/works.rs
+-        if let Some(queue) = self.lanes.get_mut(&done.lane) {
++        if let (Some(queue), false) = (
++            self.lanes.get_mut(&done.lane),
++            done.id.is_some() && matches!(done.done, Some(Done::Sent)),
++        ) {
+
+# 1.64 вопрос снят, а перечитывания нет
+@ disk/mod.rs
+-        if self.sweep.take().is_some() {
++        if self.sweep.take().is_some() && false {
+
+# 1.65 Enter при смене цели не доставляется
+@ exec/input/pointer.rs
+-self.push(Step::Input(area, Input::Enter(source)));
++let _ = (area, source);
+
+# 1.66 переключатель действует и для клавиши Ctrl+F
+@ search/find.rs
+-        let (text, with, stepped) = open.unwrap_or_default();
++        if open.is_some() {
++            return self.close(cx);
++        }
++        let (text, with, stepped) = open.unwrap_or_default();
+
+# 1.67 вид места текста у Viewport от одной вкладки
+@ texts/mod.rs
+-let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
++let id = PlaceId {
++area: text_area(path.to_owned()),
++by: EDITOR,
++};
++let place = cx.see::<Place>(&id)?;
+
+# 1.68 вкладка убрана раньше места в ряду
+@ panes/mod.rs
+ for (path, now) in stale {
++if now.is_none() {
++self.tabs.remove(&path, cx);
++}
+
+# 1.69 взятое по прежнему вопросу снимает новый
+@ disk/check.rs
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
++asked.taking = None;
++if self.writing_now.get(&path).is_some() {
+
+# 1.70 нечитаемый файл читается на каждую сверку
+@ disk/check.rs
+-self.unread.insert(path.clone(), stamp);
++let _ = stamp;
+
+# 1.71 одинаковый ответ не помнится: сохранённого нет
+@ exec/work.rs
+-                    memory.cache.put(key, fresh.clone(), V::LIMIT);
++                    let _ = (memory, key);
+
+# 1.72 отмена места не снимает работу
+@ exec/work/works.rs
+-self.vacate(owner, &slot, |_| false, world, steps);
++let _ = (owner, slot);
+
+# 1.73 исчезнувшая строка не возвращает клавиши
+@ exec/stack.rs
+-            self.top = back.cloned().unwrap_or(EDITOR);
++            let _ = back;
+
+# 1.74 модальное окошко пропускает нажатие мышью
+@ exec/input/pointer.rs
+-let passes = missed.iter().all(|(_, (_, passes))| *passes);
++let passes = true;
+
+# 2.01 сверка после своей записи не делается
+@ disk/mod.rs
+ self.writing_now.remove(&path, cx);
+ }
+-self.check(&path, cx);
+
+# 2.02 сброс Disk: о потерянных переменах не сказано остальным (серверу)
+@ disk/check.rs
+-            cx.emit(DiskEvent::Changed {
+-                paths: Vec::new(),
+-                moved: Vec::new(),
+-                all: true,
+-            });
++
+
+# 2.03 сброс Disk забывает, чьи записи свои
+@ disk/mod.rs
+-            own: std::mem::take(&mut self.own),
++
+
+# 2.04 сброс Disk не снимает отложенное закрытие у Guard
+@ guard/mod.rs
+-Event::Exec(ExecEvent::Failed(Part::Disk | Part::Texts))
++Event::Exec(ExecEvent::Failed(Part::Texts))
+
+# 2.05 файл вернулся прежним, а вопрос стоит
+@ disk/check.rs
+ if seen == text.disk {
+-self.asked.remove(&path, cx);
+ return;
+
+# 2.06 отметка нечитаемого переживает закрытие
+@ disk/mod.rs
+-                    self.unread.remove(path);
++    
+
+# 2.07 вторая просьба "поверх" за время записи теряет "поверх"
+@ texts/files.rs
+-over: over || open.again.is_some_and(|again| again.over),
++over,
+
+# 2.09 запросам в погасшую полосу нет отказа
+@ exec/work/works.rs
+-            steps.extend(gone.map(|(_, it)| Step::Msg((it.lost)())));
++            gone.for_each(drop);
+
+# 2.10 сохранённый ответ доставляется и отменённому
+@ exec/mod.rs
+-                if self.works.wanted(id) {
++                let _ = id;
++                {
+
+# 2.11 отменённая работа остаётся в очереди
+@ exec/work/works.rs
+-                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id)));
++                .retain(|it| it.id.is_none_or(|id| table.contains_key(&id) || true));
+
+# 2.12 ждущее окошко другого спросившего не открывается
+@ popup/mod.rs
+-        if let Some(modal) = self.waiting.pop_front() {
++        if let Some(modal) = self.waiting.pop_front().filter(|_| false) {
+
+# 2.13 заменённому вопросу не сказано, что он снят
+@ popup/mod.rs
+ if let Some(modal) = replaced {
+-cx.answer(modal.asker, Reply::Withdrawn);
++drop(modal);
+
+# 2.14 снятый ждущий вопрос остаётся в очереди Popup
+@ popup/mod.rs
+-                self.waiting.retain(|modal| modal.asker.id() != id);
++
+
+# 2.15 исчезнувшие при сбросе экземпляры не снимаются
+@ exec/mod.rs
+-            out.touched.extend(self.published.of(part));
++    
+
+# 2.16 клавиши после закрытия меню идут в уехавшую область
+@ exec/input/pointer.rs
+ // Закрытое могло сдвинуть области: под точкой - нынешняя.
+-let Some((area, under)) = self.hit(at, pressed) else {
+-return;
+-};
+
+# 2.18 серверу не сказано, что ответ на уходящий вопрос не нужен
+@ exec/work/works.rs
+-                    (None, Lane::Server(Process(server))) => world.withdraw(server, id),
++
+
+# 2.19 череда считается по одному компоненту
+@ exec/mod.rs
+-let panics = self.panicked();
++let panics = if part == Part::Servers { 1 } else { self.panicked() };
+
+# 2.20 закрытый текст не снимает вопрос о слове
+= указатель уходит с закрытого текста тем же тактом и снимает вопрос сам
+@ hints/mod.rs
+-if self.word.as_ref().is_some_and(stale) {
++if revision.is_some() && self.word.as_ref().is_some_and(stale) {
+
+# 3.01 сверка не обновляет увиденную отметку вопроса
+@ disk/check.rs
+-asked.seen = seen;
++let _ = &asked;
+
+# 3.02 сверка не узнаёт своей записи
+@ disk/check.rs
+-[now].into_iter().chain(own.filter(of(text))).collect()
++[now].into_iter().chain(own.filter(|_| false)).collect()
+
+# 3.03 запись не узнаёт своей прежней
+@ disk/mod.rs
+-Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
++Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => return Written::Refused,
+
+# 3.04 просьба записать ещё раз забыта
+@ texts/files.rs
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None if again.over && false => open.write(again.over, cx),
+
+# 3.05 содержимое сравнивается только у чистого
+@ disk/check.rs
+-let (contents, revision) = (self.contents(path, text), text.revision());
++let (mut contents, revision) = (self.contents(path, text), text.revision());
++contents.retain(|_| !text.dirty);
+
+# 3.06 содержимое сравнивается без кодировки
+@ disk/check.rs
+-match ours.find(|it| buffer.same_as(&it.snapshot)) {
++match ours.find(|it| buffer.snapshot().text() == it.snapshot.text()) {
+
+# 3.07 файл читается без оглядки на кодировку текста
+@ disk/check.rs
+-let wanted = contents.first().map(|it| it.snapshot.encoding());
++let wanted = None;
+
+# 3.08 вкладка узнаёт текст по пути
+@ panes/mod.rs
+-.map(|(path, tab)| (path.clone(), texts.get(&tab.opened).copied()))
++.map(|(path, tab)| {
++let now = texts.get(&tab.opened).copied();
++(path.clone(), now.filter(|now| *now == path))
++})
+
+# 3.09 правка не снимает отметку временного
+@ texts/edit.rs
+-open.temporary &= open.editor().buffer().revision() == before;
++let _ = before;
+
+# 3.10 временный не закрывается никогда
+@ texts/files.rs
+-if cx.ids::<Place>().find(peeked).is_none() {
++if cx.ids::<Place>().find(peeked).is_none() && path.as_os_str().is_empty() {
+
+# 3.11 чтение для предпросмотра не отменяется
+@ texts/files.rs
+-let opening = self.opening.get(path).is_some_and(|it| it.how.peek);
++let opening = false;
+
+# 3.12 отметка временного ставится и открытому
+@ texts/files.rs
+-        if how.peek && self.open.get(&path).is_some() {
++        if how.peek && self.open.get(&path).is_some_and(|it| it.temporary) {
+@ texts/files.rs
+-open.temporary &= how.peek;
++open.temporary = how.peek;
+
+# 3.13 обычное открытие не снимает отметку временного
+@ texts/files.rs
+-open.temporary &= how.peek;
++let _ = &open;
+
+# 3.14 предпросмотр отменяет обычное открытие читаемого
+@ texts/files.rs
+-        if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
++        if how.peek && self.opening.get(&path).is_some_and(|it| it.how.aside) {
+
+# 3.15 сжатое до точки место предпросмотра - не место предпросмотра
+@ search/grep.rs
+-            over: true,
+-            ..rect.unwrap_or_default().into()
++            over: rect.is_some_and(|rect| !rect.is_empty()),
++            ..rect.unwrap_or_default().into()
+
+# 3.16 правила одной строки ввода нет
+@ exec/publish.rs
+-self.push(Step::Input(line, Input::Close));
++drop(line);
+
+# 3.17 круг сообщений не рвётся
+@ exec/mod.rs
+-if steps > STEPS {
++if steps > STEPS * 1_000 {
+
+# 3.18 круг сообщений - паника без счёта
+@ exec/mod.rs
+ fn circled(&mut self, circle: Vec<Step>) {
+ self.rescue();
+-if self.panicked() >= PANICS {
++if self.panicked() >= PANICS * 9 {
+
+# 3.19 круг сообщений правок не спасает
+@ exec/mod.rs
+ fn circled(&mut self, circle: Vec<Step>) {
+-self.rescue();
+
+# 3.20 паника правок не спасает
+@ exec/mod.rs
+ whole = !self.exiting;
+ }
+-self.rescue();
+
+# 3.21 спасается только при череде
+@ exec/mod.rs
+ whole = !self.exiting;
+ }
+-self.rescue();
+ if panics >= PANICS || !whole {
++self.rescue();
+
+# 3.22 спасается до публикации
+@ exec/mod.rs
+ let below = self.stack.len();
++self.rescue();
+ if whole {
+@ exec/mod.rs
+ whole = !self.exiting;
+ }
+-self.rescue();
+
+# 3.23 спасаются и тексты без правок
+@ list.rs
+-texts.filter(|text| text.dirty).map(|text| &text.snapshot)
++texts.map(|text| &text.snapshot)
+
+# 3.24 сменившееся при сбросе наблюдатели получают последними
+= порядок шагов после сброса на итог не влияет: `changed` сравнивает с опубликованным, а оно уже всё новое
+@ exec/mod.rs
+-let changed = self.stack.split_off(below);
++let changed: Vec<Step> = Vec::new();
++let _ = below;
+
+# 3.25 сброс снимает и начатую запись
+@ exec/work/works.rs
+-self.drop_requests(|it| it.owner == part && !it.keep, world);
++self.drop_requests(|it| it.owner == part, world);
+
+# 3.26 полоса записи сама keep не ставит
+@ exec/work.rs
+-keep: lane == Lane::Writes,
++keep: false,
+
+# 3.27 отказ записи приходит после её конца
+@ disk/mod.rs
+-if failure.is_some() {
++if failure.is_some() && path.as_os_str().is_empty() {
+
+# 3.28 отказ записи просьбу записать ещё раз не снимает
+@ texts/mod.rs
+ if let Some(open) = self.open.get_mut(path, cx) {
+-open.again = None;
++let _ = &open;
+
+# 3.29 итог прежней записи кончает следующую
+@ disk/mod.rs
+-let this = |it: &Pending| it.revision == revision;
++let this = |it: &Pending| it.revision > 0;
+
+# 3.30 перечитанный текст помнит свою запись
+@ disk/mod.rs
+-move |it| it.snapshot.revision() >= loaded
++move |it| it.snapshot.revision() >= loaded || true
+
+# 3.31 закрытый текст помнит свою запись
+= новому открытию она не годится по ревизии; забыта ради памяти
+@ disk/mod.rs
+ self.unread.remove(path);
+-if let Some(own) = self.own.get_mut(path) {
++if let Some(own) = self.own.get_mut(path).filter(|_| false) {
+
+# 3.32 запись закрытого файла - чужая
+@ disk/mod.rs
+-if let Some(own) = self.own.get_mut(path) {
+-own.last = None;
+-}
++self.own.remove(path);
+
+# 3.33 своё не стареет
+@ disk/check.rs
+-let recent = |own: &Own| now - own.at < OWN;
++let recent = |own: &Own| now - own.at < OWN * 1_000;
+
+# 3.34 второе "взять с диска" заменяет первое
+@ disk/check.rs
+-if asked.taking.is_some() {
++if asked.taking.is_some() && false {
+
+# 3.35 "Записать мой" чтения не отменяет
+= прочитанное и так отброшено: вопроса, который его ждал, нет
+@ disk/mod.rs
+-cx.cancel(Slot::of(TAKE, &path));
+
+# 3.36 взятое принимается без вопроса
+@ disk/check.rs
+-let Some(asked) = self.asked.get_mut(&path, cx) else {
+-return;
+-};
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
+-return;
+-}
++if let Some(asked) = self.asked.get_mut(&path, cx) {
++asked.taking = None;
++}
+
+# 3.37 сброс Texts ждущего чтения не забывает
+@ disk/mod.rs
+ self.sweep = Some(cx.now);
+-self.forget_taking(cx);
+
+# 3.38 сброс Disk ждущего чтения не забывает
+@ disk/mod.rs
+ ..Disk::default()
+ };
+-self.forget_taking(cx);
+
+# 3.39 сброс Texts полной сверки не просит
+@ disk/mod.rs
+-self.sweep = Some(cx.now);
++let _ = cx.now;
+
+# 3.40 вопрос не уходит с новой отметкой текста
+@ disk/mod.rs
+-let solved = |asked: &Asked| text.is_none_or(|text| text.disk == asked.seen);
++let solved = |_: &Asked| text.is_none();
+
+# 3.41 вопрос об удалённом держит чистый текст
+@ disk/check.rs
+-Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
++Check::Other { .. } if text.dirty || self.asked.get(&path).is_some() => {
++self.ask(path, seen, cx)
++}
+
+# 3.42 у вопроса об удалённом без правок две кнопки
+@ disk/mod.rs
+-let dirty = seen.see::<Text>(path).is_some_and(|text| text.dirty);
++let dirty = seen.see::<Text>(path).is_some();
+
+# 3.43 нечитаемый чистый файл оставляет вопрос
+@ disk/check.rs
+-self.asked.remove(&path, cx);
+ if let Some(error) = error {
+ let (path, error) = (&path.display(), &error);
+
+# 3.44 прочитанное о прежнем тексте перечитывается поверх
+@ disk/check.rs
+-Check::Other { buffer, stamp } if text.revision() == asked => {
++Check::Other { buffer, stamp } => {
+
+# 3.45 сброс Texts не снимает отложенное закрытие
+@ guard/mod.rs
+-Event::Exec(ExecEvent::Failed(Part::Disk | Part::Texts))
++Event::Exec(ExecEvent::Failed(Part::Disk))
+
+# 3.46 действие снимает и закрытие вкладок
+@ guard/mod.rs
+ Event::Exec(ExecEvent::Acted(_)) => {
+ self.quitting.remove(&(), cx);
++self.closing.clear();
+ self.leave_failed(cx);
+
+# 3.47 вопрос без правок стоит
+@ guard/mod.rs
+-.all(|(path, known)| same(path, known) && !is_dirty(path, cx))
++.all(|(path, known)| same(path, known) && path.as_os_str().is_empty())
+
+# 3.48 ждущее закрытие не следует за переименованным
+@ guard/mod.rs
+-None => moved().cloned(),
++None => moved().cloned().filter(|_| false),
+
+# 3.49 правленая после ответа вкладка закрывается
+@ guard/mod.rs
+-.retain(|path, known| revision(path, cx) == Some(*known));
++.retain(|path, _| revision(path, cx).is_some());
+
+# 3.50 правленая после записи вкладка закрывается без вопроса
+@ guard/mod.rs
+-let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
++let written = |path: &PathBuf| cx.see::<Writing>(path).is_some();
+
+# 3.51 ответ "Сохранить" исполняется до записи
+@ guard/mod.rs
+-!is_dirty(path, cx) && cx.see::<Writing>(path).is_none()
++!is_dirty(path, cx) || cx.see::<Writing>(path).is_none()
+
+# 3.52 клавиша не снимает вопрос о слове
+@ hints/mod.rs
+-Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
++Event::Exec(ExecEvent::Acted(Action::Key)) => {}
+
+# 3.53 прокрутка не снимает вопрос о слове
+@ hints/mod.rs
+-word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
++word.path == *path && Some(word.revision) != revision
+
+# 3.54 ответ не сверяется со словом под указателем
+= вопрос о прежнем слове отменён тем же местом, его ответ не приходит
+@ hints/mod.rs
+-if self.word.as_ref() != Some(&word) || said.revision != word.revision {
++if said.revision != word.revision {
+
+# 3.58 предпросмотр закрыт раньше, чем файл выбран
+@ search/grep.rs
+-        cx.to(TextsMsg::Open { path, at, how });
+-        cx.to(SearchMsg::Cancel);
++        cx.to(SearchMsg::Cancel);
++        cx.to(TextsMsg::Open { path, at, how });
+
+# 3.60 переименованный пишется под прежним именем
+@ texts/files.rs
+-open.apply(Command::Retarget(to));
++let _ = (open, to);
+
+# 3.61 соседняя по имени папка переезжает тоже
+@ ../../lib/src/infra/util.rs
+-let rest = path.strip_prefix(old).ok()?;
++let rest = path.to_str()?.strip_prefix(old.to_str()?)?.trim_start_matches('/');
++let rest = Path::new(rest);
+
+# 3.62 место просьбы "в соседней панели" забыто
+@ panes/mod.rs
+-if placed && aside && self.sides.get(&()).is_some_and(here) {
++if placed && aside && self.sides.get(&()).is_some_and(here) && false {
+
+# 3.63 вкладка ставится заново каждым открытием
+@ panes/mod.rs
+-tab.placed = true;
++tab.placed = false;
+
+# 3.64 опустевшая левая панель остаётся
+@ panes/sides.rs
+-if self.rows[0].is_empty() {
++if self.rows[0].is_empty() && self.rows[1].is_empty() {
+
+# 3.65 курсор открытого файла не ставится на место
+@ texts/edit.rs
+-        let to = aim.and_then(|aim| {
++        let to = aim.filter(|_| peek).and_then(|aim| {
+
+# 3.66 просьба записать ещё раз снята до того, как следующая запись видна
+@ texts/files.rs
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None if open.editor().is_dirty() => {
++open.again = None;
++open.write(again.over, cx);
++}
+
+# 3.67 просьба записать ещё раз не снимается никогда
+@ texts/files.rs
+-_ => open.again = None,
++_ => {}
+
+# 3.68 подписка, чьё значение не дошло до поля, видна краю
+@ exec/work/works.rs
+-if open.alive.strong_count() > 0 {
++if open.alive.strong_count() < 9 {
+
+# 3.69 выключенная строка ввода закрывает и новую
+@ exec/stack.rs
+-let newest = lines.pop().filter(|(_, number)| **number > last);
++let newest = lines.last().copied().filter(|(_, number)| **number > last);
+
+# 3.73 окошко того же спросившего встаёт в очередь
+@ popup/mod.rs
+-let same = |it: &Modal| it.asker.owner() == modal.asker.owner();
++let same = |it: &Modal| it.asker.id() == modal.asker.id();
+
+# 4.01 перечитанный с диска снимает вопрос о закрытии
+@ guard/mod.rs
+-.all(|(path, known)| same(path, known) && !is_dirty(path, cx))
++.all(|(path, known)| (same(path, known) || true) && !is_dirty(path, cx))
+
+# 4.02 вопрос не следует за переименованным
+@ guard/mod.rs
+-*asked = follow(std::mem::take(asked), cx);
++asked.retain(|path, _| revision(path, cx).is_some());
+ let same = |path, known: &u64| revision(path, cx) == Some(*known);
+
+# 4.03 чистый текст пишется
+@ texts/files.rs
+-if during.is_none() && open.editor().is_dirty() {
++if during.is_none() {
+
+# 4.04 чистый текст пишется ещё раз
+@ texts/files.rs
+-None if open.editor().is_dirty() => open.write(again.over, cx),
++None => open.write(again.over, cx),
+
+# 4.05 просьба о чистом тексте посреди записи забыта
+@ texts/files.rs
+-open.again = during.map(|during| Again {
++let dirty = open.editor().is_dirty();
++open.again = during.filter(|_| dirty).map(|during| Again {
+
+# 4.06 отказ чтения оставляет ожидание взятого
+@ disk/check.rs
+-if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
++let gone = matches!(answer, Answer::Fresh(Check::Gone | Check::Unread { .. }));
++let waited = asked.taking;
++if !gone {
++asked.taking = None;
++}
++if waited != Some(revision) || self.writing_now.get(&path).is_some() {
+
+# 4.07 взятое пишет отметку сверки
+@ disk/check.rs
+ cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+ }
++if let Check::Other { stamp, .. } = &check {
++asked.seen = Some(*stamp);
++}
+ self.accept(path, revision, check, cx);
+
+# 4.08 чистый текст с другой отметкой не сверяется
+@ disk/mod.rs
+-|asked: &Asked| asked.seen.is_some() && text.is_some_and(|text| !text.dirty);
++|asked: &Asked| asked.seen.is_some() && text.is_none();
+
+# 4.09 отказ взятого сверки не просит
+@ disk/check.rs
+-_ => self.check(&path, cx),
+-}
+-}
++Check::Gone | Check::Unread { .. } => {}
++_ => self.check(&path, cx),
++}
++}
+
+# 4.10 итог о своей записи прежней истории принимается
+@ disk/check.rs
+-} if revision >= text.loaded => cx.to(TextsMsg::Saved {
++} => cx.to(TextsMsg::Saved {
+
+# 4.11 тексту принадлежат все ревизии открытия
+@ texts/open.rs
+-revision >= self.loaded
++revision >= self.opened
+
+# 4.12 перечитанный истории не начинает
+@ texts/open.rs
+-self.loaded = self.editor.buffer().revision();
+
+# 4.13 запись берёт за прежнюю свою любую
+@ disk/mod.rs
+-let before = before.filter(|it| text.is_some_and(|text| of(text)(it)));
+
+# 4.14 круг сообщений бросает весь стек
+@ exec/mod.rs
+-let mut circle = self.stack.split_off(floor);
++let mut circle = std::mem::take(&mut self.stack);
+
+# 4.15 круг сообщений оставляет свои шаги
+@ exec/mod.rs
+-let mut circle = self.stack.split_off(floor);
++let mut circle = Vec::new();
+
+# 4.16 высота круга меряется с начала
+@ exec/mod.rs
+-if steps > STEPS / 2 {
++if steps > 0 {
+
+# 4.17 строка вместо строки вернёт клавиши ей самой
+@ exec/stack.rs
+-let back = self.back.get(&before).filter(|_| line(area) && gone);
++let back = self.back.get(&before).filter(|_| line(area) && gone && false);
+
+# 4.18 место прежнего хозяина клавиш берёт любая область
+@ exec/stack.rs
+-let gone = line(&before) || !self.opened.contains_key(&before);
++let gone = true;
+
+# 5.01 конец записи не продлевает "своё": медленная запись - чужая перемена
+@ disk/mod.rs
+-own.at = cx.now;
++let _ = own;
+
+# 5.02 упавшая работа записи молчит: запись не кончается
+@ exec/work/works.rs
+-None => Some((self.table.remove(&id)?.lost)()),
++None => {
++self.table.remove(&id);
++None
++}
+
+# 5.03 паники не стареют: третья за день - выход
+@ exec/mod.rs
+-self.fallen.retain(|at| self.now - *at < SPAN);
++self.fallen.retain(|at| self.now - *at < SPAN * 10_000);
+
+# 5.04 отказ записи одного файла снимает просьбу другого
+@ texts/mod.rs
+-if let Some(open) = self.open.get_mut(path, cx) {
++let _ = path;
++for it in self.open.ids() {
++let Some(open) = self.open.get_mut(&it, cx) else { continue };
+ open.again = None;
+
+# 5.06 отказ записи не снимает закрытие окна
+@ guard/mod.rs
+-self.quitting.remove(&(), cx);
+ self.closing.clear();
+
+# 5.07 отказ записи не снимает закрытие вкладки
+@ guard/mod.rs
+ self.quitting.remove(&(), cx);
+-self.closing.clear();
+
+# 5.08 читаемое из прежнего проекта не забывается
+@ texts/mod.rs
+-|path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
++|_: &PathBuf, _: &mut _| root.is_none();
+
+# 5.09 клавиши уходят в правую панель, которой нет
+= выбор панели зовут только Side, который сам смотрит, что панелей две, и нажатие в полосе, которая есть только у живой панели
+@ panes/sides.rs
+-self.right = right && !self.alone();
++self.right = right;
+
+# 5.10 после круга сообщений никто не сводится
+@ exec/mod.rs
+ for part in self.order().into_iter().rev() {
+-self.catch_up(part, torn.clone());
++let _ = (part, &torn);
+
+# 5.11 "Закрыть вкладку" удалённого файла спрашивает о правках
+@ disk/mod.rs
+-Some((Choice::Close, _)) => cx.to(TextsMsg::Drop { paths: vec![path] }),
++Some((Choice::Close, _)) => cx.to(TextsMsg::Close { paths: vec![path] }),
+
+# 5.12 новая отметка диска наблюдателям не видна
+@ texts/view.rs
+ it.temporary,
+-it.disk,
+ it.language,
+
+# 5.13 снято открытое окошко - ждущее не показано
+@ popup/mod.rs
+ if (self.modal.get(&())).is_some_and(|modal| modal.asker.id() == id) {
+-self.next(cx);
++self.modal.remove(&(), cx);
+
+# 5.14 подсказку снимает и щелчок
+@ hints/mod.rs
+-Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
++Event::Exec(ExecEvent::Acted(Action::Key | Action::Press)) => self.clear(cx),
+
+# 5.15 ждавшее записи окно закрывается, не проверяя правок
+@ guard/mod.rs
+ && cx.ids::<Writing>().next().is_none()
+ {
+ self.quitting.remove(&(), cx);
+-self.quit(cx);
++cx.exit();
+
+# 5.16 вкладки сводятся в порядке имён
+@ panes/mod.rs
+-stale.sort_by_key(|(_, now)| now.is_some());
++stale.sort_by_key(|(_, now)| now.is_none());
+
+# 5.18 спасение бросает правки, если корень сменился тем же тактом
+@ exec/mod.rs
+-self.world.rescue(root, text);
++if text.path().starts_with(root) { self.world.rescue(root, text); }
+
+# 5.19 ответ "Не сохранять" закрывает окно, не дожидаясь начатой записи
+@ exec/mod.rs
+-(self.leaving || self.exiting) && !self.works.keeping()
++self.leaving || self.exiting && !self.works.keeping()
+
+# 5.20 просьба записать ещё раз при закрытии вкладки забыта
+@ guard/mod.rs
+-cx.to(TextsMsg::SaveAnswered(save.clone()));
++if save.iter().all(|path| cx.see::<Writing>(path).is_none()) {
++cx.to(TextsMsg::SaveAnswered(save.clone()));
++}
+
+# 6.01 удалённый снаружи файл не пишется
+@ disk/mod.rs
+-Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
++Some((known, Ok(now))) if now != Some(known) && !ours() => return Written::Refused,
++Some((_, Ok(None))) => return Written::Refused,
+
+# 6.02 не узнать, есть ли файл, - он удалён
+@ disk/check.rs
+-Err(_) => return Check::Unknown,
++Err(_) => return Check::Gone,
+
+# 6.03 файл, исчезнувший перед чтением, - нечитаемый
+@ disk/check.rs
+-Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
++Err(error) if error.kind() == io::ErrorKind::NotFound && false => return Check::Gone,
+
+# 6.04 файл, исчезнувший посреди сверки перед записью, не пишется
+@ disk/mod.rs
+-matches!(check, Check::Ours { .. } | Check::Gone)
++matches!(check, Check::Ours { .. })
+
+# 6.05 запись не глядя, когда не узнать, что на диске
+= где не взять отметку, там не создать и файла: отказ тот же
+@ disk/mod.rs
+-Some((_, Err(error))) => return Written::Failed(error.to_string()),
+ Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
+
+# 6.06 потерянные события слежки забыты
+@ disk/mod.rs
+-DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
++DiskMsg::Seen(Watched::Lost) => {}
++DiskMsg::Sweep => self.sweep(cx),
+
+# 6.07 брошенное кругом исчезновение никому не сказано
+@ exec/mod.rs
+-self.catch_up(part, torn.clone());
++let _ = &torn;
++self.catch_up(part, Vec::new());

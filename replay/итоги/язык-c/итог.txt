@@ -1,0 +1,40 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.c*
+  текст a.c: "#include <stdio.h>\n#define MANY 10\n\n/* точка */\ntypedef struct point {\n    int x, y;\n} point_t;\n\nstatic int sum(const point_t *p, unsigned count)\n{\n    int all = 0;\n    for (unsigned i = 0; i < count; i++)\n        all += p[i].x * 2;\n    printf(\"%d раз\\n\", all);\n    return all ? MANY : 'a';\n}\n"
+  курсоры a.c: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.c: "#include <stdio.h>\n#define MANY 10\n\n/* точка */\ntypedef struct point {\n    int x, y;\n} point_t;\n\nstatic int sum(const point_t *p, unsigned count)\n{\n    int all = 0;\n    for (unsigned i = 0; i < count; i++)\n        all += p[i].x * 2;\n    printf(\"%d раз\\n\", all);\n    return all ? MANY : 'a';\n}\n"
+== работа
+  окно: 
+  шрифты - нет
+== клавиша Down
+  курсоры a.c: 1:0
+== клавиша Enter
+  вкладки: a.c+*
+  текст a.c: "#include <stdio.h>\n\n#define MANY 10\n\n/* точка */\ntypedef struct point {\n    int x, y;\n} point_t;\n\nstatic int sum(const point_t *p, unsigned count)\n{\n    int all = 0;\n    for (unsigned i = 0; i < count; i++)\n        all += p[i].x * 2;\n    printf(\"%d раз\\n\", all);\n    return all ? MANY : 'a';\n}\n"
+  курсоры a.c: 2:0
+  работы: подсветка
+== набрать "x"
+  текст a.c: "#include <stdio.h>\n\nx#define MANY 10\n\n/* точка */\ntypedef struct point {\n    int x, y;\n} point_t;\n\nstatic int sum(const point_t *p, unsigned count)\n{\n    int all = 0;\n    for (unsigned i = 0; i < count; i++)\n        all += p[i].x * 2;\n    printf(\"%d раз\\n\", all);\n    return all ? MANY : 'a';\n}\n"
+  курсоры a.c: 2:1
+== работа
+  работы: 

@@ -1,0 +1,81 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: f.txt*
+  текст f.txt: "один\n"
+  курсоры f.txt: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 2, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  каталог dir: есть
+  файл dir/имя-1.txt: "alpha 1 漢字\n"
+  файл dir/имя-10.txt: "alpha 10 漢字\n"
+  файл dir/имя-11.txt: "alpha 11 漢字\n"
+  файл dir/имя-12.txt: "alpha 12 漢字\n"
+  файл dir/имя-13.txt: "alpha 13 漢字\n"
+  файл dir/имя-14.txt: "alpha 14 漢字\n"
+  файл dir/имя-15.txt: "alpha 15 漢字\n"
+  файл dir/имя-16.txt: "alpha 16 漢字\n"
+  файл dir/имя-17.txt: "alpha 17 漢字\n"
+  файл dir/имя-18.txt: "alpha 18 漢字\n"
+  файл dir/имя-19.txt: "alpha 19 漢字\n"
+  файл dir/имя-2.txt: "alpha 2 漢字\n"
+  файл dir/имя-20.txt: "alpha 20 漢字\n"
+  файл dir/имя-21.txt: "alpha 21 漢字\n"
+  файл dir/имя-22.txt: "alpha 22 漢字\n"
+  файл dir/имя-23.txt: "alpha 23 漢字\n"
+  файл dir/имя-24.txt: "alpha 24 漢字\n"
+  файл dir/имя-3.txt: "alpha 3 漢字\n"
+  файл dir/имя-4.txt: "alpha 4 漢字\n"
+  файл dir/имя-5.txt: "alpha 5 漢字\n"
+  файл dir/имя-6.txt: "alpha 6 漢字\n"
+  файл dir/имя-7.txt: "alpha 7 漢字\n"
+  файл dir/имя-8.txt: "alpha 8 漢字\n"
+  файл dir/имя-9.txt: "alpha 9 漢字\n"
+  файл f.txt: "один\n"
+== клавиша Ctrl+Shift+N
+  строка: Файл "" [false, false, false] замена в фокусе false
+  окно: 
+  работы: индекс файлов, ранжирование
+  шрифты - нет
+== работа
+  список: 25 строк, выбрана 0, в панели false
+  работы: 
+== набрать "имя"
+  строка: Файл "имя" [false, false, false] замена в фокусе false
+  работы: ранжирование, ранжирование, ранжирование
+== работа
+  список: 24 строк, выбрана 0, в панели false
+  работы: 
+== клавиша Down
+  список: 24 строк, выбрана 1, в панели false
+== клавиша Down
+  список: 24 строк, выбрана 2, в панели false
+== колесо 600 300 вниз 2
+  указатель: pointer
+== время 16
+== время 1000
+== клавиша Enter
+  строка: 
+  указатель: text
+  работы: открытие файла
+== работа
+  вкладки: f.txt dir/имя-3.txt*
+  текст dir/имя-3.txt: "alpha 3 漢字\n"
+  курсоры dir/имя-3.txt: 0:0
+  работы: 

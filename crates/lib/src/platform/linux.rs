@@ -101,14 +101,6 @@ pub fn sha256(file: &Path, limit: Duration) -> Result<String, String> {
     Ok(sum.split_whitespace().next().unwrap_or_default().to_owned())
 }
 
-/// Права файла `path` (биты режима).
-#[cfg(feature = "tests")]
-pub fn mode(path: &Path) -> io::Result<u32> {
-    use std::os::unix::fs::PermissionsExt;
-
-    Ok(fs::metadata(path)?.permissions().mode())
-}
-
 #[cfg(feature = "tests")]
 pub fn set_mode(path: &Path, mode: u32) -> io::Result<()> {
     use std::os::unix::fs::PermissionsExt;

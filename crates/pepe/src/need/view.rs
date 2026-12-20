@@ -1,0 +1,93 @@
+use std::sync::Arc;
+
+use pepe_lib::platform::environment::Kind;
+use pepe_ui::{
+    draw::base::{Control, Field},
+    text::{Phrase, Text, t},
+};
+
+use crate::{
+    exec::{Key, One},
+    world::Requirement,
+};
+
+/// Что из нужного редактору есть на машине; `None` - проверки ещё не было.
+pub struct Environment;
+
+impl Key for Environment {
+    type Pub = One<super::Need>;
+    type Id = ();
+    type Value = Option<Arc<[Requirement]>>;
+}
+
+/// Что делает строка раздела "Окружение".
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum Row {
+    Nothing,
+    /// Проверить окружение заново.
+    Recheck,
+    /// Путь или команду установки нужного с этим номером - в буфер обмена.
+    Copy(usize),
+}
+
+/// Строки раздела "Окружение" экрана настроек по итогу проверки `needs`: итог, кнопка проверки
+/// и нужное по группам; `None` - проверки ещё не было.
+pub fn rows(needs: Option<&[Requirement]>) -> Vec<Field<Row>> {
+    let row = |label: &str, caption: &str, control, act| Field {
+        label: label.to_owned(),
+        caption: caption.to_owned(),
+        control,
+        act,
+    };
+    let Some(needs) = needs else {
+        return vec![row(
+            t(Text::WorkCheckingEnvironment),
+            "",
+            Control::Note,
+            Row::Nothing,
+        )];
+    };
+    let total = needs.iter().filter(|need| need.found.is_none()).count();
+    let summary = match total {
+        0 => t(Text::AllInPlace).to_owned(),
+        count => Phrase::Missing(count).to_string(),
+    };
+    let mut rows = vec![
+        row(&summary, "", Control::Group, Row::Nothing),
+        row(
+            t(Text::Recheck),
+            t(Text::RecheckNote),
+            Control::Button(t(Text::Recheck).into()),
+            Row::Recheck,
+        ),
+    ];
+    let groups = [
+        (t(Text::Programs), Kind::Program),
+        (t(Text::LanguageServers), Kind::Server),
+        (t(Text::Grammars), Kind::Grammar),
+    ];
+    for (label, kind) in groups {
+        rows.push(row(label, "", Control::Group, Row::Nothing));
+        for (index, need) in needs.iter().enumerate() {
+            if need.kind != kind {
+                continue;
+            }
+            let detail = match &need.found {
+                Some(path) => path.display().to_string(),
+                None => need.install.clone(),
+            };
+            let caption = format!("{} · {detail}", need.purpose);
+            let control = Control::Mark(need.found.is_some());
+            rows.push(row(&need.name, &caption, control, Row::Copy(index)));
+        }
+    }
+    rows.push(row(t(Text::GrammarsNote), "", Control::Note, Row::Nothing));
+    rows.push(row(
+        t(Text::EnvironmentNote),
+        "",
+        Control::Note,
+        Row::Nothing,
+    ));
+
+    rows
+}

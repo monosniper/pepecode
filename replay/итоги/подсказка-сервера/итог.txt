@@ -1,0 +1,61 @@
+== начало
+  шрифты: /usr/share/fonts/truetype/noto/NotoColorEmoji.ttf 10788068, /usr/share/fonts/opentype/noto/NotoSansCJK-Regular.ttc 19484784
+  вкладки: a.ts*
+  текст a.ts: "const word = \"abc\";\nword\n"
+  курсоры a.ts: 0:0
+  меню: 
+  окошко: 
+  вопрос: 
+  строка: 
+  список: 
+  статус: 
+  настройки: None
+  масштаб: (1.0, 13.0, None)
+  перенос: false
+  дерево: клавиши false, строк 1, выбрана None, отмечено 0
+  панель: 272 false
+  подсказка: 
+  работа: CheckingEnvironment
+  буфер: ""
+  распаковка: None
+  выход: false
+  указатель: nw-resize
+  окно: заголовок "scene - PepeCode"
+  работы: 
+  файл a.ts: "const word = \"abc\";\nword\n"
+== клавиша Down
+  курсоры a.ts: 1:0
+  окно: 
+  шрифты - нет
+== клавиша End
+  курсоры a.ts: 1:4
+== набрать "."
+  вкладки: a.ts+*
+  текст a.ts: "const word = \"abc\";\nword.\n"
+  курсоры a.ts: 1:5
+  работы: подсветка
+== сервер
+  меню: "length" из 2 строк, выбрана 0, фильтр ""
+== клавиша Down
+  меню: "length" из 2 строк, выбрана 1, фильтр ""
+== набрать "le"
+  текст a.ts: "const word = \"abc\";\nword.le\n"
+  курсоры a.ts: 1:7
+  меню: "length" из 1 строк, выбрана 0, фильтр ""
+== сервер
+== клавиша Tab
+  текст a.ts: "const word = \"abc\";\nword.length\n"
+  курсоры a.ts: 1:11
+  меню: 
+== работа
+  работы: 
+== сервер
+== сервер сказал {"jsonrpc": "2.0", "method": "textDocument/publishDiagnostics", "params": {"uri": "file://<проект>/a.ts", "diagnostics": [{"range": {"start": {"line": 0, "character": 6}, "end": {"line": 0, "character": 10}}, "severity": 1, "message": "Ошибка в слове"}]}}
+== указатель 430 90
+  указатель: text
+== время 1000
+== сервер
+== работа
+== указатель 600 300
+== время 1000
+  работы: запись сеанса

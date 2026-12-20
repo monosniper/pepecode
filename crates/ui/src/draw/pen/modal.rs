@@ -3,15 +3,15 @@
 
 use super::{CHECK, Fill, Ghost, Mark, Pen, Row, Solid, Surface};
 use crate::{
-    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect, Size},
-    keys::Act,
-    paint::{
+    draw::base::{
         Dialog, FILL_HOVER, Focus, ModalSpot, Role, blend,
         chrome::modal::{
             BODY_LINE, BUTTON, BUTTON_GAP, BUTTON_SMALL, FOOT_GAP, HEAD, HEAD_GAP, LIST_GAP,
             LIST_PAD, NOTE, NOTE_GAP, PAD_BOTTOM, PAD_SIDE, PAD_TOP, QUIET_PAD, ROW, moved,
         },
     },
+    draw::{Area, Elevation, Face, Fonts, Icon, Look, Rect, Size},
+    keys::Act,
 };
 
 /// Плашка имени: поля, высота, промежуток до пояснения.
@@ -358,11 +358,11 @@ fn buttons((look, fonts): (&Look, &Fonts), dialog: &Dialog, rect: Rect, foot: i3
 
 #[cfg(test)]
 mod tests {
-    use super::super::tests::{SIZE, same};
+    use super::super::tests::SIZE;
     use super::*;
     use crate::{
+        draw::base::Check,
         draw::{Display, USUAL},
-        paint::{Check, Target},
     };
 
     fn whole() -> Area {
@@ -390,88 +390,6 @@ mod tests {
             buttons,
             focus: Focus::Button(1),
             shift: (0.0, 0.0),
-        }
-    }
-
-    fn check(dialog: &Dialog, spots: &[Option<ModalSpot>]) {
-        for &lit in spots {
-            same(
-                |painter, canvas, ui| {
-                    painter.hover(lit.map_or(Target::Nothing, Target::Modal));
-                    let shift = painter.modal(canvas, ui, dialog);
-                    canvas.fill(0.0, shift.0.abs(), 0, 1, shift.1.abs() as u32);
-                },
-                |pen| {
-                    let place = ModalPlace::new((pen.look, pen.fonts), dialog, whole());
-                    place.paint(pen, dialog, lit);
-                    let shift = place.shift;
-                    pen.out
-                        .fill((0.0, shift.0.abs()), 0, 1, shift.1.abs() as u32);
-                },
-            );
-        }
-    }
-
-    #[test]
-    fn dialogs_are_drawn_as_by_the_painter() {
-        let two = [("Записать мои", Role::Quiet), ("Взять", Role::Primary)];
-        let button = |at| Some(ModalSpot::Button(at));
-        let dialog = usual(&two);
-        check(
-            &dialog,
-            &[None, button(0), button(1), Some(ModalSpot::Close)],
-        );
-        let bare = Dialog {
-            warning: false,
-            close: false,
-            name: "",
-            text: "",
-            focus: Focus::Button(0),
-            ..dialog
-        };
-        check(&bare, &[None]);
-        let shifted = Dialog {
-            text: "уйдёт",
-            shift: (-15.0, 8.0),
-            ..dialog
-        };
-        check(&shifted, &[None]);
-        let beyond = Dialog {
-            shift: (900.0, -900.0),
-            ..shifted
-        };
-        check(&beyond, &[None]);
-    }
-
-    #[test]
-    fn checks_are_drawn_as_by_the_painter() {
-        let row = |name, dir, on| Check { name, dir, on };
-        let checks = [row("a.php", "app", true), row("b.php", TEXT, false)];
-        let three = [
-            ("Нет", Role::Danger),
-            ("Отменить", Role::Secondary),
-            ("Да", Role::Primary),
-        ];
-        for focus in [Focus::Row(1), Focus::Button(2), Focus::Button(1)] {
-            let dialog = Dialog {
-                text: "пропадут",
-                name: "",
-                checks: &checks,
-                note: if focus == Focus::Row(1) {
-                    "Tab - к кнопке"
-                } else {
-                    ""
-                },
-                focus,
-                ..usual(&three)
-            };
-            let spots = [
-                None,
-                Some(ModalSpot::Check(0)),
-                Some(ModalSpot::Button(0)),
-                Some(ModalSpot::Button(1)),
-            ];
-            check(&dialog, &spots);
         }
     }
 

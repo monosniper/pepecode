@@ -1,0 +1,467 @@
+//! Указатель над текстом: что под точкой, нажатия, протяжка выделения и ползунка, размер кода.
+
+use std::{
+    path::{Path, PathBuf},
+    time::Instant,
+};
+
+use pepe_core::Command;
+use pepe_lib::{editor::commands::drag_speed, keymap::Gesture};
+use pepe_ui::draw::{
+    TextDecorations,
+    code::{FOLD, GIT, MARK, PLATE_PAD, TEXT_PAD, fold_badge_right, folded_more, folded_span},
+};
+
+use super::{
+    Texts,
+    grid::Sheet,
+    msg::{Cause, How, TextsMsg},
+    open::{Follow, Open},
+    typed,
+    view::{Row, decor, peeked},
+};
+use crate::{
+    config::msg::ConfigMsg,
+    diag::msg::DiagMsg,
+    exec::{
+        Cx, Seen,
+        input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
+        view::{Origin, Point, Rect},
+    },
+    hints::msg::HintsMsg,
+    panes::view::text_area,
+    popup::msg::{Anchor, PopupMsg},
+    widget::{bar, scroll::Bar},
+};
+
+/// Место знака или плашки: левый и правый край от края области.
+type Edges = (f32, f32);
+
+/// Свёртка строки `line`: сделанная или возможная.
+fn fold_at(sheet: &Sheet, decor: &TextDecorations, line: usize) -> Option<(usize, usize)> {
+    let foldable = &decor.foldable;
+    let able = || foldable.binary_search_by_key(&line, |fold| fold.0).ok();
+
+    folded_span(sheet.editor, line).or_else(|| able().map(|at| foldable[at]))
+}
+
+impl Sheet<'_> {
+    /// Края плашки свёрнутого с подписью `more` в ряду `row`.
+    pub(super) fn plate(&self, row: &Row, more: &str) -> Edges {
+        let ui = self.look.scale.ui;
+        let stop = |column| self.grid.gutter + row.lead - self.grid.shift + row.stop(column);
+        let indent = (row.laid.text().chars()).take_while(|sign| sign.is_whitespace());
+
+        (
+            stop(row.from + indent.count()) - PLATE_PAD * ui,
+            fold_badge_right(stop(usize::MAX), self.grid.cell, more, ui),
+        )
+    }
+
+    /// Знак или плашка под точкой `at` области `place` и её края.
+    fn mark(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+    ) -> Option<(Source, Edges, Row)> {
+        let (x, down) = ((at.x - place.x) as f32, at.y - place.y);
+        let row = self.row_under(down)?;
+        let (ui, gutter, line) = (self.look.scale.ui, self.grid.gutter, row.line);
+        let first = row.piece == 0;
+        let right = gutter - TEXT_PAD * ui;
+        let sign = gutter - (MARK + GIT + FOLD + TEXT_PAD) * ui;
+        let contracts = &decor.contracts;
+        let contract = || {
+            contracts
+                .binary_search_by_key(&line, |mark| mark.line)
+                .is_ok()
+        };
+        let signed = || decor.method_sign(line).is_some() || contract();
+        let fold = (first && fold_at(self, decor, line).is_some())
+            .then_some((Source::Fold(line), (right - FOLD * ui, right)));
+        let documented = || (decor.docs.binary_search_by_key(&line, |block| block.head)).is_ok();
+        let doc = (first && documented()).then_some((Source::Doc(line), (sign, sign + MARK * ui)));
+        let sign = (first && signed()).then_some((Source::Sign(line), (sign, sign + MARK * ui)));
+        let more = folded_more(self.editor, line).filter(|_| row.last);
+        let plate = more.map(|more| (Source::Plate(line), self.plate(&row, &more)));
+        // Оформленный блок нажимается весь.
+        let tall = documented() && self.editor.is_tall(line);
+        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
+        let mut marks = [fold, doc, sign, block, plate].into_iter().flatten();
+        let (source, edges) = marks.find(|(_, (left, right))| (*left..*right).contains(&x))?;
+
+        Some((source, edges, row))
+    }
+
+    /// Подсказка подписи после конца строки, если точка на ней.
+    fn note_under(&self, decor: &TextDecorations, at: Point, place: Rect) -> Option<Tip> {
+        let row = self.row_under(at.y - place.y)?;
+        let (line, (left, _)) = self.note(decor, &row, place.area().width)?;
+        let (_, text) = decor.note.as_ref()?;
+        let spot = Rect::new(
+            place.x + f64::from(left),
+            place.y + f64::from(row.top),
+            f64::from(line.width()),
+            self.grid.line as f64,
+        );
+
+        spot.has(at).then(|| Tip {
+            text: TipText::Text(text.as_str().into()),
+            spot,
+        })
+    }
+}
+
+/// Точка внутри области: за краем - у ближнего края.
+fn inside(at: Point, place: Rect) -> Point {
+    let within = |at: f64, from: f64, size: f64| at.clamp(from, (from + size - 1.0).max(from));
+
+    Point {
+        x: within(at.x, place.x, place.width),
+        y: within(at.y, place.y, place.height),
+    }
+}
+
+impl Open {
+    /// Точка за краем текста: выше или ниже области, правее начала полосы прокрутки, левее первой
+    /// колонки.
+    fn beyond(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> bool {
+        let (x, y) = (at.x - place.x, at.y - place.y);
+        let bar = bar::left(place.area().width, seen.look().scale) as f64;
+        if !(0.0..=place.height).contains(&y) || x > bar {
+            return true;
+        }
+        let locate = |at| self.locate(inside(at, place), place, now, seen);
+
+        x < 0.0 || locate(at) == locate(Point { x: place.x, ..at })
+    }
+
+    /// Строка отметки замечаний у полосы под точкой `at` области `place`: ошибки поверх
+    /// предупреждений, нижние строки поверх верхних.
+    fn problem_mark(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+        seen: &Seen,
+    ) -> Option<usize> {
+        let (editor, area) = (self.editor(), place.area());
+        let point = ((at.x - place.x) as f32, (at.y - place.y) as i32);
+        let hit = |line: usize| {
+            let row = (editor.row_of(line), editor.rows());
+
+            bar::on_mark(seen.look(), (area.width, area.height), row, point)
+        };
+        let level = |error: bool| {
+            let starts = decor.starts.iter().rev();
+
+            starts.filter(move |start| start.error == error)
+        };
+
+        (level(true).chain(level(false)))
+            .map(|start| start.line)
+            .find(|&line| hit(line))
+    }
+
+    /// Полоса прокрутки области `place`.
+    fn scrollbar(&self, place: Rect, seen: &Seen) -> Bar {
+        Bar {
+            height: place.area().height,
+            line: seen.look().line(),
+            scale: seen.look().scale.ui,
+            rows: self.editor().rows(),
+        }
+    }
+
+    /// Текст едет к точке `at` за его краем `seconds` секунд.
+    fn pull(&mut self, at: Point, seconds: f64, place: Rect, seen: &Seen, now: Instant) {
+        let grid = self.sheet(place, now, seen).grid;
+        let width = place.area().width;
+        let (x, y) = (at.x - place.x, at.y - place.y);
+        let bar = bar::left(width, seen.look().scale) as f64;
+        let cell = f64::from(grid.cell);
+        // Края текста по горизонтали: за номерами строк и у полосы прокрутки.
+        let numbers = width as f64 - grid.columns(width) * cell;
+        let down = drag_speed(y, 0.0, place.height, grid.line as f64) * seconds;
+        let across = drag_speed(x, numbers, bar, cell) * seconds;
+        self.nudge((across, down), grid.columns(width), now);
+    }
+}
+
+impl Texts {
+    /// Что под точкой `at` текста `path`. Полоса, знаки и выбор места - у текста, который
+    /// принимает клавиши: нажатие в другой сперва отдаёт ему клавиши.
+    pub(super) fn point_at(&self, path: &PathBuf, at: Point, now: Instant, seen: &Seen) -> Under {
+        let text = Under {
+            menu: Some(Act::Menu),
+            source: Source::Text,
+            ..Under::default()
+        };
+        let area = text_area(path.clone());
+        let Some((open, (_, place))) = self.open.get(path).zip(seen.place(&area)) else {
+            return text;
+        };
+        let here = typed(seen).is_some_and(|it| it.path == path && it.over == place.over);
+        // Текст без клавиш - одно место; над ним указатель текстовый, как у текста с клавишами.
+        if !here {
+            let cursor = match open.editor().buffer().is_supported() {
+                true => Pointer::Text,
+                false => Pointer::Default,
+            };
+            return Under { cursor, ..text };
+        }
+        let place = place.at(now);
+        // Пока выделение ведут, полоса и знаки под указателем ни при чём.
+        if seen.grabbed(&area) == Some(Source::Text) {
+            return Under {
+                cursor: Pointer::Text,
+                beyond: open.beyond(at, place, now, seen),
+                ..text
+            };
+        }
+        // Нажатия по полосе и знакам считаются не в месте текста: нажатие в текст после них -
+        // первое.
+        let hand = |source| Under {
+            source,
+            cursor: Pointer::Pointer,
+            spot: (usize::MAX, usize::MAX),
+            ..Under::default()
+        };
+        let width = place.area().width;
+        let bar = open.scrollbar(place, seen).thumb(open.corner(now).1);
+        let x = (at.x - place.x) as f32;
+        let decor = decor(path, seen);
+        let over = place_over(seen, path);
+        if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
+            return hand(Source::Mark(line));
+        }
+        if !over && bar.is_some() && x >= bar::left(width, seen.look().scale) as f32 {
+            return hand(Source::Scrollbar);
+        }
+        let sheet = open.sheet(place, now, seen);
+        if let Some((source, (left, right), row)) = sheet.mark(&decor, at, place) {
+            let sign = decor.method_sign(row.line);
+            let tip = sign
+                .filter(|_| source == Source::Sign(row.line))
+                .map(|sign| Tip {
+                    text: TipText::Text(sign.tip.clone()),
+                    spot: Rect::new(
+                        place.x + f64::from(left),
+                        place.y + f64::from(row.top),
+                        f64::from(right - left),
+                        sheet.grid.line as f64,
+                    ),
+                });
+
+            return Under {
+                tip,
+                ..hand(source)
+            };
+        }
+        if let Some(tip) = sheet.note_under(&decor, at, place) {
+            return Under {
+                source: Source::Note(sheet.row_under(at.y - place.y).map_or(0, |row| row.line)),
+                tip: Some(tip),
+                ..text
+            };
+        }
+        let spot = open.locate(at, place, now, seen);
+        // Над ссылкой, которую показал переход, - рука.
+        let linked = decor.link.is_some_and(|(line, start, end)| {
+            let letter = open.letter(at, place, now, seen);
+
+            letter.line == line && (start..end).contains(&letter.column)
+        });
+        let cursor = match linked {
+            true => Pointer::Pointer,
+            false => Pointer::Text,
+        };
+
+        Under {
+            cursor,
+            spot: (spot.line, spot.column),
+            ..text
+        }
+    }
+
+    /// Левая кнопка нажата в месте `source` текста, `clicks`-й раз подряд.
+    pub(super) fn press(
+        &mut self,
+        path: &PathBuf,
+        at: Point,
+        (source, clicks): (Source, usize),
+        cx: &mut Cx<Self>,
+    ) {
+        match source {
+            Source::Scrollbar => {
+                cx.grab(Grab::Hold);
+                self.thumb(path, Some(at), cx);
+            }
+            Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            // Знак у метода или интерфейса - переходу.
+            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
+            Source::Mark(line) => cx.to(DiagMsg::Mark {
+                path: path.clone(),
+                line,
+            }),
+            Source::Doc(line) => cx.to(HintsMsg::ToggleDoc(path.clone(), line)),
+            Source::Text => self.press_text(path, at, clicks, cx),
+            _ => {}
+        }
+    }
+
+    /// Нажатие в текст: Alt - курсор добавлен или убран, второе - слово, третье - строка, иначе
+    /// курсор (Shift - с выделением). Одиночное без Alt и Ctrl начинает протяжку выделения.
+    fn press_text(&mut self, path: &PathBuf, at: Point, clicks: usize, cx: &mut Cx<Self>) {
+        let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
+            return;
+        };
+        let held = |gesture: Gesture| cx.seen().held(gesture.mods());
+        let sheet = open.sheet(place, cx.now, &cx.seen());
+        let cursor = sheet.boundary(at, place);
+        let line = cursor.line;
+        match clicks {
+            1 => {
+                let (add, jump) = (held(Gesture::AddCaret), held(Gesture::Jump));
+                let select = held(Gesture::Extend);
+                let command = match add {
+                    true => Command::ToggleCaret(cursor),
+                    false => Command::Place { cursor, select },
+                };
+                if !add && !jump {
+                    cx.grab(Grab::Hold);
+                }
+                self.run(path, command, Follow::Stay, cx);
+                // Переход из предпросмотра: его файл открыт насовсем.
+                if jump && peeked(&cx.seen()) == Some(path) {
+                    let how = How {
+                        show: true,
+                        cause: Cause::Chosen,
+                        ..How::default()
+                    };
+                    let (path, at) = (path.clone(), Some((line, cursor.column).into()));
+                    cx.to(TextsMsg::Open { path, at, how });
+                }
+                // Ctrl+щелчок - переход по ссылке или к определению.
+                if jump && !add {
+                    cx.act(
+                        Act::Key(K::CodeDefinition),
+                        Source::Text,
+                        text_area(path.clone()),
+                    );
+                }
+            }
+            2 => {
+                let word = Command::SelectWord(sheet.letter(at, place));
+                self.run(path, word, Follow::Reveal, cx);
+            }
+            _ => self.select_line(path, line, cx),
+        }
+    }
+
+    /// Правая кнопка нажата у точки `at`: одинокий курсор без выделения встаёт под неё, если она над
+    /// текстом, и открывается меню действий. Не у текста и под вопросом о диске меню нет.
+    pub(super) fn menu(&mut self, path: &PathBuf, at: Point, source: Source, cx: &mut Cx<Self>) {
+        let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
+            return;
+        };
+        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
+            return;
+        }
+        let selected = open.editor().has_selection();
+        if !selected && !open.many() && source != Source::Around {
+            let (cursor, select) = (open.locate(at, place, cx.now, &cx.seen()), false);
+            self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+        }
+        let Some(open) = self.open.get(path) else {
+            return;
+        };
+        let acts = [
+            (K::GitBlame, true),
+            (K::EditCut, selected),
+            (K::EditCopy, selected),
+            (K::EditPaste, true),
+            (K::CaretSelectNext, true),
+            (K::CaretSelectEvery, true),
+            (K::CaretSingle, open.many()),
+            (K::DocsRaw, self.docs_raw(path) == Some(false)),
+            (K::DocsRendered, self.docs_raw(path) == Some(true)),
+            (K::ViewWrap, true),
+        ];
+        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
+        let act = Act::Menu;
+        cx.to(PopupMsg::Menu {
+            origin: Origin { act, source },
+            at: text_area(path.clone()),
+            anchor: Anchor::Over(text_area(path.clone()), at),
+            acts: acts
+                .into_iter()
+                .filter_map(|(act, on)| on.then_some(act))
+                .collect(),
+            on: on.into_iter().collect(),
+        });
+    }
+
+    /// Свёртка строки `line` сделана или раскрыта.
+    fn flip(&self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+        let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
+            return;
+        };
+        let sheet = open.sheet(place, cx.now, &cx.seen());
+        if let Some((head, last)) = fold_at(&sheet, &decor(path, &cx.seen()), line) {
+            let path = path.clone();
+            cx.to(TextsMsg::Fold { path, head, last });
+        }
+    }
+
+    /// Захваченный указатель ведут в точку `at`; `pull` - секунды у края.
+    pub(super) fn drag(
+        &mut self,
+        path: &PathBuf,
+        at: Point,
+        (source, pull): (Source, Option<f64>),
+        cx: &mut Cx<Self>,
+    ) {
+        if source == Source::Scrollbar {
+            return self.thumb(path, Some(at), cx);
+        }
+        let place = Self::place(path, cx);
+        let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+            return;
+        };
+        let cursor = open.locate(inside(at, place), place, cx.now, &cx.seen());
+        if let Some(seconds) = pull {
+            open.pull(at, seconds, place, &cx.seen(), cx.now);
+        }
+        let select = true;
+        self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+    }
+
+    /// Ползунок ведут к точке `at`; `None` - отпущен.
+    pub(super) fn thumb(&mut self, path: &PathBuf, at: Option<Point>, cx: &mut Cx<Self>) {
+        let place = Self::place(path, cx);
+        let Some(open) = self.open.get_mut(path, cx) else {
+            return;
+        };
+        let Some((at, place)) = at.zip(place) else {
+            return open.release_bar();
+        };
+        let bar = open.scrollbar(place, &cx.seen());
+        open.drag_bar(at.y - place.y, bar, cx.now);
+    }
+
+    /// Размер кода - на `step` пунктов.
+    pub(super) fn zoom(step: Option<i32>, cx: &mut Cx<Self>) {
+        if step.is_some() {
+            cx.to(ConfigMsg::CodeSize { step });
+        }
+    }
+}
+
+/// Стоит ли текст в предпросмотре: полосы у него там нет.
+fn place_over(seen: &Seen, path: &Path) -> bool {
+    let place = seen.place(&text_area(path.to_owned()));
+
+    place.is_some_and(|(_, place)| place.over)
+}

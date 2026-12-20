@@ -1,81 +1,70 @@
-//! Чтение `Vcs` для кадра и тестов: просмотр ветки, состояния файлов, ветка, авторы строк и
-//! изменённые строки показанного текста.
+use std::path::PathBuf;
 
-use std::sync::Arc;
+use pepe_ui::draw::Names;
 
-use pepe_core::Editor;
-use pepe_ui::git_status::GitStatuses;
+use crate::{
+    config::view::ChangedFolders,
+    exec::{Key, One, Seen},
+    files::view::{NamePaint, NamePaintView},
+};
 
-use crate::vcs::Vcs;
-use pepe_lib::vcs::git;
+/// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct HeadingView {
+    pub branch: String,
+    /// Окно просмотра: ветку не сменить.
+    pub review: bool,
+}
 
-impl Vcs {
-    /// Ревизия сравнения окна просмотра ветки; `None` - окно проекта.
-    pub(crate) fn base(&self) -> Option<&str> {
-        self.base.as_deref()
-    }
+pub struct Heading;
 
-    /// Что просматривается: ветка или запрос на слияние.
-    pub(crate) fn label(&self) -> Option<&str> {
-        self.label.as_deref()
-    }
+impl Key for Heading {
+    type Pub = One<super::Vcs>;
+    type Id = ();
+    type Value = HeadingView;
+}
 
-    pub(crate) fn reviewed_files(&self) -> usize {
-        self.reviewed_files
-    }
+/// Чем красить имена файлов; `None` - красить некому.
+pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
+    let painted = seen
+        .ids::<NamePaint>()
+        .filter_map(|id| seen.see::<NamePaint>(id));
+    let (root, statuses) = painted
+        .filter_map(|paint| match paint {
+            NamePaintView::Git { root, statuses } => Some((root, statuses)),
+            NamePaintView::Problems(_) => None,
+        })
+        .next()?;
 
-    /// Состояния файлов в git для цвета имён.
-    pub(crate) fn statuses(&self) -> Arc<GitStatuses> {
-        Arc::clone(&self.statuses)
-    }
+    let folders = seen.see::<ChangedFolders>(&()).copied().unwrap_or(true);
 
-    /// Шаг подготовки просмотра; `None` - она не идёт.
-    pub(crate) fn viewing(&self) -> Option<usize> {
-        self.viewing
-    }
+    Some((root.as_path(), &**statuses, folders))
+}
 
-    /// Текущая ветка проекта; пустая - её нет.
-    pub(crate) fn head(&self) -> &str {
-        &self.head
-    }
+/// Колонка авторов строк у показанного текста: её ширина при масштабе 1.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub struct AuthorsView {
+    pub width: f32,
+}
 
-    /// Колонка авторов строк включена.
-    #[cfg(test)]
-    pub(crate) fn blaming(&self) -> bool {
-        self.blaming
-    }
+pub struct Authors;
 
-    /// Авторы строк показанного файла для колонки авторов: она включена и показан текст файла
-    /// из репозитория. Строки, вставленные после записи, без автора.
-    pub(crate) fn authors(&self, shown: Option<&Editor>) -> Option<Arc<git::Blames>> {
-        if !self.blaming {
-            return None;
-        }
-        let editor = shown?;
-        // У файла вне репозитория авторов нет: колонка для него не нужна.
-        let blames = self.lines.get(editor.buffer().path())?.blame.as_ref()?;
+impl Key for Authors {
+    type Pub = One<super::Vcs>;
+    type Id = PathBuf;
+    type Value = AuthorsView;
+}
 
-        (!blames.is_empty()).then(|| blames.clone())
-    }
+/// Ширина колонки в пикселях в панели шириной `room`: не больше её половины.
+pub fn authors_width(authors: AuthorsView, ui: f32, room: usize) -> usize {
+    ((authors.width * ui) as usize).min(room / 2)
+}
 
-    /// Подпись строки под курсором показанного файла: кто и когда менял её последним.
-    pub(crate) fn note(&self, shown: Option<&Editor>) -> Option<(usize, String)> {
-        let editor = shown?;
-        let line = editor.cursor().line;
-        let blames = self.lines.get(editor.buffer().path())?.blame.as_ref()?;
-        let blame = blames.get(line)?.as_ref()?;
-        let date = git::date(blame.time);
+/// Идущий шаг подготовки окна просмотра (`branch_review::STEPS`); нет - она не идёт.
+pub struct Preparing;
 
-        Some((
-            line,
-            format!("{}, {date} · {}", blame.author, blame.summary),
-        ))
-    }
-
-    /// Строки показанного файла, изменённые от ревизии просмотра.
-    pub(crate) fn changed(&self, shown: Option<&Editor>) -> Arc<Vec<usize>> {
-        let known = shown.and_then(|editor| self.lines.get(editor.buffer().path()));
-
-        known.map_or_else(Arc::default, |known| Arc::clone(&known.changes))
-    }
+impl Key for Preparing {
+    type Pub = One<super::Vcs>;
+    type Id = ();
+    type Value = usize;
 }

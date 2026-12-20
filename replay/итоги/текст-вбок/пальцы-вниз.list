@@ -1,0 +1,105 @@
+прямоугольник	0 0 1200 111	00eeeeec
+прямоугольник	0 111 426 744	00eeeeec
+прямоугольник	1191 111 1200 744	00eeeeec
+прямоугольник	0 744 1200 780	00eeeeec
+прямоугольник	426 111 1191 744	00fbfbfa
+прямоугольник	426 57 1191 111	00eeeeec
+прямоугольник	435 66 641.06104 111	00fbfbfa
+значок X	613 80 631 98	007b8490
+значок FileText	453 76 477 100	007b8490
+текст "широкий.txt" Onest 400	486 75 599.06104 102	0024292f
+прямоугольник	447 66 629 69	000969da
+прямоугольник	426 120 1191 744	00fbfbfa
+текст "строка 2: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 120 1191 142	0024292f
+прямоугольник	426 120 561 142	00fbfbfa
+текст "3" JetBrains Mono 400	477.3 120 489 142	007b8490
+текст "коротко 2" JetBrains Mono 400	426 142 458.3 172	0024292f
+прямоугольник	426 142 561 172	00fbfbfa
+текст "4" JetBrains Mono 400	477.3 142 489 172	007b8490
+текст "строка 3: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 172 1191 202	0024292f
+прямоугольник	426 172 561 202	00fbfbfa
+текст "5" JetBrains Mono 400	477.3 172 489 202	007b8490
+текст "коротко 3" JetBrains Mono 400	426 202 458.3 232	0024292f
+прямоугольник	426 202 561 232	00fbfbfa
+текст "6" JetBrains Mono 400	477.3 202 489 232	007b8490
+текст "строка 4: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 232 1191 262	0024292f
+прямоугольник	426 232 561 262	00fbfbfa
+текст "7" JetBrains Mono 400	477.3 232 489 262	007b8490
+текст "коротко 4" JetBrains Mono 400	426 262 458.3 292	0024292f
+прямоугольник	426 262 561 292	00fbfbfa
+текст "8" JetBrains Mono 400	477.3 262 489 292	007b8490
+текст "строка 5: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 292 1191 322	0024292f
+прямоугольник	426 292 561 322	00fbfbfa
+текст "9" JetBrains Mono 400	477.3 292 489 322	007b8490
+текст "коротко 5" JetBrains Mono 400	426 322 458.3 352	0024292f
+прямоугольник	426 322 561 352	00fbfbfa
+текст "10" JetBrains Mono 400	465.6 322 489 352	007b8490
+текст "строка 6: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 352 1191 382	0024292f
+прямоугольник	426 352 561 382	00fbfbfa
+текст "11" JetBrains Mono 400	465.6 352 489 382	007b8490
+текст "коротко 6" JetBrains Mono 400	426 382 458.3 412	0024292f
+прямоугольник	426 382 561 412	00fbfbfa
+текст "12" JetBrains Mono 400	465.6 382 489 412	007b8490
+текст "строка 7: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 412 1191 442	0024292f
+прямоугольник	426 412 561 442	00fbfbfa
+текст "13" JetBrains Mono 400	465.6 412 489 442	007b8490
+текст "коротко 7" JetBrains Mono 400	426 442 458.3 472	0024292f
+прямоугольник	426 442 561 472	00fbfbfa
+текст "14" JetBrains Mono 400	465.6 442 489 472	007b8490
+текст "строка 8: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 472 1191 502	0024292f
+прямоугольник	426 472 561 502	00fbfbfa
+текст "15" JetBrains Mono 400	465.6 472 489 502	007b8490
+текст "коротко 8" JetBrains Mono 400	426 502 458.3 532	0024292f
+прямоугольник	426 502 561 532	00fbfbfa
+текст "16" JetBrains Mono 400	465.6 502 489 532	007b8490
+текст "строка 9: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi " JetBrains Mono 400	426 532 1191 562	0024292f
+прямоугольник	426 532 561 562	00fbfbfa
+текст "17" JetBrains Mono 400	465.6 532 489 562	007b8490
+текст "коротко 9" JetBrains Mono 400	426 562 458.3 592	0024292f
+прямоугольник	426 562 561 592	00fbfbfa
+текст "18" JetBrains Mono 400	465.6 562 489 592	007b8490
+текст "строка 10: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	426 592 1191 622	0024292f
+прямоугольник	426 592 561 622	00fbfbfa
+текст "19" JetBrains Mono 400	465.6 592 489 622	007b8490
+текст "коротко 10" JetBrains Mono 400	426 622 470 652	0024292f
+прямоугольник	426 622 561 652	00fbfbfa
+текст "20" JetBrains Mono 400	465.6 622 489 652	007b8490
+текст "строка 11: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	426 652 1191 682	0024292f
+прямоугольник	426 652 561 682	00fbfbfa
+текст "21" JetBrains Mono 400	465.6 652 489 682	007b8490
+текст "коротко 11" JetBrains Mono 400	426 682 470 712	0024292f
+прямоугольник	426 682 561 712	00fbfbfa
+текст "22" JetBrains Mono 400	465.6 682 489 712	007b8490
+текст "строка 12: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi omicron pi rho sigma tau upsilon phi chi psi" JetBrains Mono 400	426 712 1191 742	0024292f
+прямоугольник	426 712 561 742	00fbfbfa
+текст "23" JetBrains Mono 400	465.6 712 489 742	007b8490
+текст "коротко 12" JetBrains Mono 400	426 742 470 744	0024292f
+прямоугольник	426 742 561 744	00fbfbfa
+текст "24" JetBrains Mono 400	465.6 742 489 744	007b8490
+прямоугольник	1173 120 1188 123	000969da
+прямоугольник	9 57 417 111	00eeeeec
+значок Plus	333 72 357 96	00494745
+значок ChevronLeft	378 72 402 96	00494745
+прямоугольник	9 690 417 744	00eeeeec
+прямоугольник	9 690 417 692	00dbdcdb
+значок Sliders	30 705 54 729	00494745
+текст "Настройки" Onest 400	63 703 164.517 730	00494745
+прямоугольник	9 111 417 690	00eeeeec
+прямоугольник	18 111 408 147	00dfe3e8
+значок FileText	51 117 75 141	007b8490
+текст "широкий.txt" Onest 400	84 115 197.061 142	0024292f
+прямоугольник	0 744 1200 780	00eeeeec
+текст "широкий.txt" Onest 400	18 750 122.36398 774	007b8490
+текст "Окружение" Onest 400	167.36398 750 266.184 774	00494745
+текст "1:1" Onest 400	1164.378 750 1182 774	000969da
+текст "LF · 4" Onest 400	1099.6681 750 1146.378 774	00494745
+текст "UTF-8" Onest 400	1028.1361 750 1081.6681 774	00494745
+прямоугольник	0 0 1200 57	00eeeeec
+текст "scene" Onest 560	57 15 112.0875 42	0024292f
+значок ChevronDown	121 16 145 40	00494745
+прямоугольник	1050 10 1086 46	00e3e3e2
+значок WinMin	1056 16 1080 40	00494745
+прямоугольник	1104 10 1140 46	00e3e3e2
+значок WinMax	1110 16 1134 40	00494745
+прямоугольник	1158 10 1194 46	00e3e3e2
+значок X	1164 16 1188 40	00494745

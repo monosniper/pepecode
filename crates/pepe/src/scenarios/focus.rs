@@ -1,0 +1,544 @@
+//! Фокус, окошки поверх, меню, рамка.
+
+use super::harness::{HEIGHT, Harness, both};
+use super::probes::{TREE, WitnessMsg};
+use pepe_ui::draw::{Face, Scale};
+
+use crate::{
+    disk::view::Writing,
+    exec::{
+        At, Part,
+        input::Button,
+        view::{AreaId, EDITOR, Point},
+    },
+    layout::view::PROMPT,
+    search::view::Prompt,
+    texts::view::Caret,
+};
+
+const TWO: &[(&str, &str)] = &[
+    ("a.rs", "a\n"),
+    ("b.rs", "b\n"),
+    ("c.rs", "c\n"),
+    ("d.rs", "d\n"),
+];
+
+fn sides(h: &mut Harness) {
+    h.open("a.rs", false);
+    h.open("b.rs", true);
+    h.click(&h.text_area("a.rs"), 0, 0);
+    assert_eq!(h.focus(), h.text_area("a.rs"));
+}
+
+#[test]
+fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
+    both(TWO, |h| {
+        sides(h);
+        h.key("Ctrl+F");
+        assert_eq!(h.focus(), PROMPT);
+        h.key("f");
+        assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f");
+        h.below("a.rs");
+        h.key("x");
+        assert_eq!(h.text("a.rs"), "xa\n");
+        assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f", "строка открыта");
+        // Ctrl+F из текста - снова полю.
+        h.key("Ctrl+F");
+        h.key("o");
+        assert_eq!(h.see::<Prompt>(&()).unwrap().text, "fo");
+        h.key("Ctrl+F");
+        assert!(
+            h.see::<Prompt>(&()).is_none(),
+            "Ctrl+F в поле закрывает строку"
+        );
+        assert_eq!(h.focus(), h.text_area("a.rs"));
+    });
+}
+
+#[test]
+fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
+    both(TWO, |h| {
+        sides(h);
+        h.key("Ctrl+Shift+N");
+        h.key("Ctrl+2");
+        assert_eq!(h.focus(), PROMPT, "клавиши у строки");
+        h.key("Esc");
+        h.key("x");
+        assert_eq!(
+            (h.text("a.rs"), h.text("b.rs")),
+            ("a\n".into(), "xb\n".into())
+        );
+        // Искали в тексте другой панели: строка закрыта.
+        h.key("Ctrl+F");
+        h.key("Ctrl+1");
+        assert!(h.see::<Prompt>(&()).is_none());
+        assert_eq!(h.focus(), h.text_area("a.rs"));
+    });
+}
+
+#[test]
+fn panel_chosen_by_keys_after_a_click_gets_the_typing() {
+    both(TWO, |h| {
+        sides(h);
+        h.key("Ctrl+2");
+        h.key("x");
+        assert_eq!(
+            (h.text("a.rs"), h.text("b.rs")),
+            ("a\n".into(), "xb\n".into())
+        );
+        h.click(&h.text_area("a.rs"), 0, 0);
+        h.key("y");
+        assert_eq!(h.text("a.rs"), "ya\n");
+    });
+}
+
+#[test]
+fn search_line_stands_over_the_text_and_does_not_narrow_it() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        let height = |h: &Harness| crate::exec::place_of(&h.exec, &EDITOR).unwrap().height;
+        let before = height(h);
+        h.key("Ctrl+F");
+        assert_eq!(height(h), before);
+        h.key("Esc");
+        h.resize(800.0, HEIGHT / 2.0);
+        assert!(height(h) < before);
+    });
+}
+
+#[test]
+fn save_question_holds_the_keys_and_the_window_button_still_works() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.quit();
+        assert!(h.popup(AreaId::Modal));
+        h.key("y");
+        h.key("Ctrl+Z");
+        h.key("Ctrl+Shift+N");
+        assert_eq!(h.text("a.rs"), "xa\n");
+        assert!(h.see::<Prompt>(&()).is_none(), "Ctrl+O не действует");
+        h.click(&h.text_area("a.rs"), 1, 0);
+        assert_eq!(
+            h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.line,
+            0,
+            "щелчок не проходит"
+        );
+        // Крестик при окошке: спрошено заново, окошко одно.
+        h.close_button();
+        assert!(h.popup(AreaId::Modal) && !h.exec.closed());
+        h.key("Esc");
+        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        h.key("z");
+        assert_eq!(h.text("a.rs"), "xza\n");
+        h.exec.close_requested();
+        h.key("Enter");
+        assert!(!h.exec.closed(), "запись не кончилась");
+        h.settle();
+        assert!(h.exec.closed(), "записано - выход");
+        assert_eq!(std::fs::read_to_string(h.path("a.rs")).unwrap(), "xza\n");
+    });
+}
+
+#[test]
+fn window_button_works_over_an_open_menu() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.menu_button();
+        assert!(h.popup(AreaId::Menu));
+        h.close_button();
+        h.settle();
+        assert!(h.exec.closed());
+    });
+}
+
+#[test]
+fn answer_dont_save_closes_the_tab_without_writing() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+W");
+        h.key("Right");
+        h.key("Enter");
+        assert_eq!(h.text("a.rs"), "<закрыт>");
+        assert_eq!(std::fs::read_to_string(h.path("a.rs")).unwrap(), "a\n");
+    });
+}
+
+/// Правки в трёх файлах, все три сменились на диске; показан `a.rs`.
+fn three_questions(h: &mut Harness) {
+    for name in ["c.rs", "b.rs", "a.rs"] {
+        h.open(name, false);
+        h.key("x");
+    }
+    for name in ["a.rs", "b.rs", "c.rs"] {
+        h.rewrite(name, "с диска\n");
+    }
+    h.watched(&["a.rs", "b.rs", "c.rs"]);
+    h.work();
+    assert_eq!(h.questions(), 3);
+}
+
+#[test]
+fn disk_question_holds_the_keys_and_the_edits() {
+    both(TWO, |h| {
+        three_questions(h);
+        assert!(h.visible(&h.question("a.rs")));
+        h.key("y");
+        assert_eq!(h.text("a.rs"), "xa\n", "буквы - нет");
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("a.rs"), "xa\n", "правка ждёт ответа");
+        h.key("Ctrl+Shift+Z");
+        assert_eq!(h.text("a.rs"), "xa\n");
+        h.click(&h.text_area("a.rs"), 0, 1);
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 1);
+        h.key("Esc");
+        assert!(
+            h.visible(&h.question("a.rs")),
+            "щелчок и Esc вопрос не снимают"
+        );
+        h.key("Enter");
+        h.settle();
+        assert_eq!(h.text("a.rs"), "с диска\n");
+        assert_eq!((h.questions(), h.visible(&h.question("a.rs"))), (2, false));
+        h.key("y");
+        h.key("Ctrl+Z");
+        assert_eq!(h.text("a.rs"), "с диска\n", "ответ дан - правится");
+    });
+}
+
+#[test]
+fn every_file_has_its_own_question_that_follows_its_tab() {
+    both(TWO, |h| {
+        three_questions(h);
+        let shown = |h: &Harness| ["a.rs", "b.rs", "c.rs"].map(|name| h.visible(&h.question(name)));
+        assert_eq!(shown(h), [true, false, false]);
+        h.key("Ctrl+Tab");
+        assert_eq!(shown(h), [false, false, true]);
+        h.key("Ctrl+Tab");
+        assert_eq!(shown(h), [false, true, false]);
+        h.key("Left");
+        h.key("Enter");
+        h.settle();
+        assert_eq!(
+            std::fs::read_to_string(h.path("b.rs")).unwrap(),
+            "xb\n",
+            "записан мой"
+        );
+        assert_eq!(h.questions(), 2);
+        h.key("Ctrl+Tab");
+        assert_eq!(
+            shown(h),
+            [true, false, false],
+            "вернулся вопрос своего файла"
+        );
+        assert_eq!(h.text("a.rs"), "xa\n");
+    });
+}
+
+#[test]
+fn hidden_disk_question_does_not_lock_the_save_question() {
+    both(TWO, |h| {
+        three_questions(h);
+        h.open("d.rs", false);
+        h.key("y");
+        h.key("Ctrl+W");
+        assert!(h.popup(AreaId::Modal), "вопрос о вкладке открыт сразу");
+        h.key("Right");
+        h.key("Enter");
+        assert_eq!(h.text("d.rs"), "<закрыт>");
+        assert_eq!(h.questions(), 3);
+    });
+}
+
+#[test]
+fn menu_closes_by_its_own_button_and_by_a_press_outside() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.menu_button();
+        assert!(h.popup(AreaId::Menu));
+        h.key("x");
+        assert_eq!(h.text("a.rs"), "a\n", "меню держит клавиши");
+        h.menu_button();
+        assert!(!h.popup(AreaId::Menu), "та же кнопка закрыла и не открыла");
+        h.menu_button();
+        assert!(h.popup(AreaId::Menu));
+        h.click(&h.text_area("a.rs"), 5, 30);
+        assert!(!h.popup(AreaId::Menu));
+        h.key("x");
+        assert_eq!(h.text("a.rs"), "a\nx");
+    });
+}
+
+#[test]
+fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
+        assert!(h.popup(AreaId::Menu));
+        h.press(h.at(&h.text_area("a.rs"), 1, 5), Button::Right);
+        assert!(!h.popup(AreaId::Menu));
+    });
+}
+
+#[test]
+fn menu_row_does_the_same_as_its_key() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        let wrapped = |h: &Harness| {
+            h.see::<crate::texts::view::Text>(&h.path("a.rs"))
+                .unwrap()
+                .wraps
+        };
+        let at = h.at(&h.text_area("a.rs"), 0, 0);
+        h.press(at, Button::Right);
+        let menu = crate::exec::view::AreaRef::new(Part::Popup, AreaId::Menu);
+        h.click_label(&menu, "Переносить строки");
+        let once = wrapped(h);
+        assert!(once.is_some(), "перенос переключён");
+        h.key("Alt+Z");
+        assert_ne!(wrapped(h), once, "клавиша - то же действие");
+        h.key("Alt+Z");
+        assert_eq!(wrapped(h), once);
+    });
+}
+
+#[test]
+fn esc_in_the_text_closes_the_open_search_line() {
+    both(TWO, |h| {
+        sides(h);
+        h.key("Ctrl+F");
+        h.below("a.rs");
+        h.key("Esc");
+        assert!(h.see::<Prompt>(&()).is_none());
+        h.key("Esc");
+        assert_eq!(h.focus(), h.text_area("a.rs"), "строки нет - ничего");
+    });
+}
+
+#[test]
+fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
+    both(&[("a.rs", "ab\n\nab ab\n")], |h| {
+        h.open("a.rs", false);
+        h.key("Ctrl+F");
+        h.key("b");
+        h.work();
+        let caret = |h: &Harness| {
+            let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+
+            (cursor.line, cursor.column)
+        };
+        assert_eq!(
+            (caret(h), h.focus()),
+            ((0, 2), PROMPT),
+            "ближайшее выделено"
+        );
+        h.key("Shift+F3");
+        h.key("F3");
+        assert_eq!((caret(h), h.focus()), ((0, 2), PROMPT));
+        h.below("a.rs");
+        h.key("Down");
+        h.key("F3");
+        assert_eq!((caret(h), h.focus()), ((2, 2), h.text_area("a.rs")));
+        h.key("F3");
+        h.key("F3");
+        assert_eq!(caret(h), (0, 2), "с конца - к началу");
+        h.key("Shift+F3");
+        assert_eq!(caret(h), (2, 5));
+    });
+}
+
+#[test]
+fn esc_drops_the_carets_before_the_search_line() {
+    both(&[("a.rs", "ab ab\n")], |h| {
+        h.open("a.rs", false);
+        h.key("Ctrl+F");
+        h.below("a.rs");
+        h.key("Alt+J");
+        h.key("Alt+J");
+        h.key("x");
+        assert_eq!(h.text("a.rs"), "x x\n");
+        h.key("Esc");
+        assert!(h.see::<Prompt>(&()).is_some(), "первый Esc - курсорам");
+        h.key("y");
+        assert_eq!(h.text("a.rs").matches('y').count(), 1);
+        h.key("Esc");
+        assert!(h.see::<Prompt>(&()).is_none());
+    });
+}
+
+#[test]
+fn esc_under_a_window_leaves_the_search_line() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.key("x");
+        h.key("Ctrl+F");
+        h.quit();
+        assert!(h.popup(AreaId::Modal));
+        h.key("Esc");
+        assert!(!h.popup(AreaId::Modal));
+        assert!(h.see::<Prompt>(&()).is_some());
+        h.change_on_disk("a.rs", "с диска\n");
+        h.key("Esc");
+        assert!(h.visible(&h.question("a.rs")));
+        assert!(h.see::<Prompt>(&()).is_some());
+    });
+}
+
+#[test]
+fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since() {
+    both(TWO, |h| {
+        h.open("a.rs", false);
+        h.exec.send(WitnessMsg::Tree);
+        assert_eq!(
+            h.focus(),
+            h.text_area("a.rs"),
+            "дерево клавиш само не берёт"
+        );
+        h.click(&TREE, 0, 0);
+        assert_eq!(h.focus(), TREE);
+        h.key("Ctrl+F");
+        assert_eq!(h.focus(), PROMPT);
+        h.key("Esc");
+        assert_eq!(h.focus(), TREE, "вернулись туда, откуда взяты");
+        h.key("Ctrl+F");
+        h.below("a.rs");
+        h.key("Ctrl+F");
+        assert_eq!(h.focus(), PROMPT);
+        h.key("Esc");
+        assert_eq!(h.focus(), h.text_area("a.rs"));
+    });
+}
+
+#[test]
+fn panel_chosen_from_the_tree_takes_the_keys_at_once() {
+    both(TWO, |h| {
+        sides(h);
+        h.exec.send(WitnessMsg::Tree);
+        h.click(&TREE, 0, 0);
+        h.key("Ctrl+2");
+        assert_eq!(h.focus(), h.text_area("b.rs"));
+        h.click(&TREE, 0, 0);
+        h.key("Ctrl+Tab");
+        assert_eq!(h.focus(), h.text_area("b.rs"), "и выбор вкладки");
+    });
+}
+
+#[test]
+fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
+    both(TWO, |h| {
+        three_questions(h);
+        h.key("Ctrl+S");
+        assert!(h.see::<Writing>(&h.path("a.rs")).is_some(), "Ctrl+S дошёл");
+        h.settle();
+        assert_eq!(
+            h.on_disk("a.rs"),
+            "с диска\n",
+            "чужое без ответа не затёрто"
+        );
+        assert_eq!(h.questions(), 3);
+        h.panic_at(Part::Disk, At::On, 0);
+        h.key("Ctrl+Z");
+        h.assert_fell();
+        h.settle();
+        h.key("Ctrl+Z");
+        assert_eq!((h.text("a.rs"), h.questions()), ("xa\n".into(), 3));
+        h.key("Ctrl+Tab");
+        assert!(!h.visible(&h.question("a.rs")), "вкладка сменилась");
+    });
+}
+
+#[test]
+fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
+    both(TWO, |h| {
+        let paste = |h: &mut Harness| {
+            h.key("Down");
+            h.key("Enter");
+            h.work();
+        };
+        h.open("a.rs", false);
+        h.foreign("P");
+        h.key("Ctrl+F");
+        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
+        assert_eq!(h.focus(), PROMPT);
+        paste(h);
+        assert_eq!((h.text("a.rs"), h.focus()), ("a\nP".into(), PROMPT));
+        // Из меню у другой панели - её тексту.
+        h.open("b.rs", true);
+        h.key("Esc");
+        h.click(&h.text_area("b.rs"), 0, 0);
+        h.key("y");
+        h.click(&h.text_area("a.rs"), 0, 0);
+        h.press(h.at(&h.text_area("b.rs"), 5, 5), Button::Right);
+        paste(h);
+        assert_eq!(h.text("b.rs"), "yb\nP");
+    });
+}
+
+#[test]
+fn file_is_opened_and_closed_by_keys() {
+    both(TWO, |h| {
+        h.open_typed("a.rs");
+        h.settle();
+        assert_eq!(
+            (h.text("a.rs"), h.focus()),
+            ("a\n".into(), h.text_area("a.rs"))
+        );
+        assert!(h.see::<Prompt>(&()).is_none());
+        h.key("Ctrl+W");
+        assert_eq!(h.text("a.rs"), "<закрыт>");
+    });
+}
+
+/// Строка поиска - общее поле: ходит, выделяет, стирает, отменяет, слушается указателя.
+#[test]
+fn search_line_is_edited_as_a_field() {
+    both(TWO, |h| {
+        let typed = |h: &Harness| h.see::<Prompt>(&()).unwrap().clone();
+        h.open("a.rs", false);
+        h.key("Ctrl+F");
+        for sign in "раз два".chars() {
+            h.key(&sign.to_string());
+        }
+        h.key("Ctrl+Backspace");
+        assert_eq!(typed(h).text, "раз ");
+        h.key("Ctrl+Z");
+        assert_eq!(
+            (typed(h).text.as_str(), typed(h).caret),
+            ("раз два", Some(7))
+        );
+        h.key("Home");
+        h.key("Ctrl+Shift+Right");
+        assert_eq!(typed(h).selection, Some((0, 3)));
+        h.key("x");
+        assert_eq!(typed(h).text, "x два");
+        // Нажатие ставит курсор, протяжка и двойное - выделяют.
+        let left = h.rows(&PROMPT);
+        let left = left.iter().find(|(_, text)| text == "x два").unwrap().0.x;
+        let cell = |h: &Harness, at: f64| {
+            let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
+            let seen = h.exec.seen();
+            let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::USUAL));
+
+            Point {
+                x: left + at * wide + 1.0,
+                y: place.y + 5.0,
+            }
+        };
+        h.exec.press(cell(h, 1.0), Button::Left);
+        h.exec.pointer(cell(h, 4.0));
+        h.exec.release(cell(h, 4.0), Button::Left);
+        assert_eq!(typed(h).selection, Some((1, 4)));
+        h.pass(std::time::Duration::from_secs(1));
+        // Подряд, но в разных местах - не двойное.
+        h.tap(cell(h, 1.0), Button::Left, 1);
+        h.tap(cell(h, 4.0), Button::Left, 1);
+        assert_eq!((typed(h).caret, typed(h).selection), (Some(4), None));
+        h.pass(std::time::Duration::from_secs(1));
+        h.tap(cell(h, 3.0), Button::Left, 2);
+        assert_eq!(typed(h).selection, Some((2, 5)));
+        h.key("Delete");
+        assert_eq!(typed(h).text, "x ");
+        assert_eq!(h.text("a.rs"), "a\n", "текст цел");
+    });
+}

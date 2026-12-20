@@ -1,0 +1,108 @@
+# b1.01 полоса крошек место текста не поднимает
+@ panes/places.rs
+-                island.text.height -= height;
+
+# b1.02 под окошком поиска по проекту полоса активной панели остаётся
+@ hints/crumbs.rs
+-            let sides = sides.filter(|(side, _)| !(grepping && *side == active));
++            let sides = sides.filter(|(side, _)| !(grepping && *side == active && false));
+
+# b1.03 полоса и у сервера без строения
+@ hints/crumbs.rs
+-    module.is_some_and(|module| seen.see::<Served>(&module).is_some_and(|it| it.symbols))
++    module.is_some_and(|module| seen.see::<Served>(&module).is_some())
+
+# b1.04 щелчок ведёт к следующей части
+@ hints/crumbs.rs
+-        let Some(start) = parts(read).get(index).map(|it| it.start) else {
++        let Some(start) = parts(read).get(index + 1).map(|it| it.start) else {
+
+# b1.05 полоса не под колонкой авторов
+@ hints/crumbs.rs
+-        let left = blame.map_or(text.x, |left| left.min(text.x));
++        let left = text.x;
+
+# b1.06 нажатие мимо части - тоже часть
+@ hints/crumbs.rs
+-            None => Under::default(),
++            None => Under { source: Source::Row(0), ..Under::default() },
+
+# b2.01 строка статуса картинки без масштаба
+@ status/bar.rs
+-                format!("{width}x{height}{video}{percent}")
++                format!("{width}x{height}{video}")
+
+# b2.02 масштаб в строке статуса - всегда вписанный
+@ viewers/mod.rs
+-                let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
++                let spot = room.map(|room| Spot::new(&shot.picture, None, room, (0.0, 0.0)));
+
+# b2.03 сведения о видео не в строке статуса
+@ status/bar.rs
+-                format!("{width}x{height}{video}{percent}")
++                format!("{width}x{height}{percent}")
+
+# b3.01 окошко замечания - всегда у указателя
+@ hints/card.rs
+-                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
++                match word.and_then(|(path, at)| beneath(path, *at, seen)).filter(|_| false) {
+
+# b3.02 окошко не узнаёт слово, на которое указатель перешёл при открытом окошке
+@ hints/mod.rs
+-            (true, Some(board)) if board.0 != word => _ = self.card.insert((), Board(word), cx),
+
+# b5.01 список чатов и под строкой со своим списком
+@ talk/mod.rs
+-        if crate::files::view::covered(&cx.seen()) {
++        if crate::files::view::covered(&cx.seen()) && false {
+
+# b5.02 строка файла по имени список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    open(&branches) || open(&name)
+
+# b5.03 окошко веток список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    (file && open(&crate::layout::view::PROMPT)) || open(&name)
+
+# b5.04 поле имени в дереве список чатов не держит
+@ files/view.rs
+-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
++    (file && open(&crate::layout::view::PROMPT)) || open(&branches)
+
+# b5.05 любая строка поиска держит список чатов
+@ files/view.rs
+-    let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
++    let file = prompt.is_some();
+
+# b6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе снят, следующий - нет
+@ session/mod.rs
+-                self.review = true;
+                 cx.cancel(READ);
+
+# b6.02 окно просмотра читает сеанс нового проекта
+@ session/keep.rs
+-        if self.review {
+-            return;
+-        }
+         let file = (session_file(&root), root.clone());
+
+# b6.03 окно просмотра читает сеанс, о котором спросили до него
+@ session/mod.rs
+                 self.review = true;
+-                cx.cancel(READ);
+
+# b6.04 сброс забывает, что окно - просмотр
+@ session/mod.rs
+-            review: self.review,
+
+# b6.05 меню проекта без точки - у кнопки проекта
+@ session/choose.rs
+-        under.x = at.map_or(0.0, |at| at.x);
++        under.x = at.map_or(under.x, |at| at.x);
+
+# b7.01 клавиши у предпросмотра гасят черту показанной вкладки
+@ panes/mod.rs
+-    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
++    stack.is_none_or(|stack| *stack.ground() == EDITOR)

@@ -2,11 +2,11 @@
 
 use super::Pen;
 use crate::{
-    draw::{Elevation, Face, Icon, Item},
-    paint::{
+    draw::base::{
         FILL_ACTIVE, FILL_HOVER, Rect, blend,
         kit::{HAIR, TOPLIGHT, dark, file_icon, focus_ring::FOCUS, kind},
     },
+    draw::{Elevation, Face, Icon, Item},
 };
 
 impl Pen<'_> {
@@ -103,49 +103,5 @@ impl Pen<'_> {
                     .fill(edges, under, scale.size(1.0), self.look.theme.accent);
             }
         }
-    }
-}
-
-#[cfg(test)]
-mod tests {
-    use super::super::tests::same;
-    use super::*;
-    use crate::paint::Target;
-
-    const RECT: Rect = Rect {
-        left: 40.5,
-        top: 30,
-        width: 200.25,
-        height: 90,
-    };
-
-    #[test]
-    fn surfaces_and_the_shade_around_them_are_drawn_as_by_the_painter() {
-        for lift in [Elevation::Low, Elevation::High, Elevation::Chip] {
-            same(
-                |painter, canvas, ui| painter.float(canvas, ui, RECT, lift),
-                |pen| pen.float(RECT, lift),
-            );
-        }
-        same(
-            |painter, canvas, ui| painter.backdrop(canvas, ui, RECT, Target::Nothing),
-            |pen| pen.scrim(RECT, Elevation::High),
-        );
-        same(
-            |painter, canvas, ui| painter.focus_ring(canvas, ui, RECT, 6.0 * ui, 0x123456),
-            |pen| pen.focus_ring(RECT, 6.0 * pen.look.scale.ui, 0x123456),
-        );
-    }
-
-    #[test]
-    fn found_letters_are_underlined_as_by_the_painter() {
-        let marks = [0, 3, 4, 40];
-        let at = (20.0, 40);
-        same(
-            |painter, canvas, ui| {
-                painter.underline(canvas, ui, Face::Body, ("Строка", &marks), at);
-            },
-            |pen| pen.underline(Face::Body, ("Строка", &marks), at),
-        );
     }
 }

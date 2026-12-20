@@ -1,8 +1,8 @@
 //! Карточка темы (превью с панелью и полосами кода) или стиля подсветки (образец кода).
 
 use crate::{
+    draw::base::{Card, Rect, blend, chrome::form::HAIR},
     draw::{Area, Face, Icon, Size, pen::Pen},
-    paint::{Card, Rect, blend, chrome::form::HAIR},
 };
 
 /// Карточка `card` в месте `(x, y, width, height)`: выбрана, под указателем, в кольце фокуса.
