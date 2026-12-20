@@ -111,7 +111,7 @@
 +        if !selected && !open.many() {
 
 # d22 правая кнопка на поле другой панели - меню текста с клавишами
-@ panes/mod.rs
+@ panes/menu.rs
 -            column.width > 0 && at.x >= column.left as f64
 +            column.width > 0 && at.x >= column.left as f64 && false
 
@@ -146,12 +146,12 @@
 +            Input::Act(K::FileSave, _) => self.save(path, (false, false), cx),
 
 # d29 клавиши - тексту, только когда файл прочтён
-@ texts/mod.rs
+@ texts/files.rs
 -        if how.show && !how.stay && !how.peek {
 +        if how.show && !how.stay && !how.peek && false {
 
 # d30 клавиши уходят тексту и при открытии из списка в панели
-@ texts/mod.rs
+@ texts/files.rs
 -        if how.show && !how.stay && !how.peek {
 +        if how.show && !how.peek {
 

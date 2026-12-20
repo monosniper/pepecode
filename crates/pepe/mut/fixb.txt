@@ -1,5 +1,5 @@
 # b1.01 полоса крошек место текста не поднимает
-@ panes/mod.rs
+@ panes/places.rs
 -                island.text.height -= height;
 
 # b1.02 под окошком поиска по проекту полоса активной панели остаётся
@@ -43,7 +43,7 @@
 +                format!("{width}x{height}{percent}")
 
 # b3.01 окошко замечания - всегда у указателя
-@ hints/mod.rs
+@ hints/card.rs
 -                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
 +                match word.and_then(|(path, at)| beneath(path, *at, seen)).filter(|_| false) {
 

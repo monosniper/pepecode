@@ -41,12 +41,12 @@
 +bar: typed.then(|| open.bar(now)),
 
 # 3a.09 курсор у вкладки под предпросмотром
-@ texts/mod.rs
+@ texts/edit.rs
 -return typed.then_some(Typed { path, over: true });
 +return Some(Typed { path, over: typed });
 
 # 3a.10 колонка номеров шире, перенос прежний
-@ texts/mod.rs
+@ texts/edit.rs
 -open.apply(Command::Wrap(room.wrap));
 +let _ = room.wrap;
 
@@ -144,7 +144,7 @@
 +if true {
 
 # 3a.31 правая панель - во всю ширину
-@ panes/mod.rs
+@ panes/places.rs
 -left: column.left,
 -width: column.width,
 +left: if side == 1 { editor.left } else { column.left },

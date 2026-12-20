@@ -1,5 +1,5 @@
 # b.01 колесо по скрытому тексту: щелчок листает все открытые
-@ texts/mod.rs
+@ texts/places.rs
                  let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
                      return;
                  };
@@ -23,7 +23,7 @@
 -        *self = Scroll::default();
 
 # b.04 доезд не прерывается набором
-@ texts/mod.rs
+@ texts/edit.rs
              let before = open.editor().buffer().revision();
 -            open.stop(cx.now);
              open.apply(command);
@@ -113,7 +113,7 @@
 +        (self.across).show((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
 
 # b.21 страница встаёт сразу
-@ texts/mod.rs
+@ texts/edit.rs
 -K::CaretPageDown => turn(page, false),
 +K::CaretPageDown => {
 +let motion = Motion::Lines(page as isize);
@@ -209,7 +209,7 @@
 +        let ends = |row: &Row| column <= row.end;
 
 # b.39 колесо над другим текстом не останавливает прежний
-@ texts/mod.rs
+@ texts/places.rs
                  open.wheel((delta, phase), place, &cx.seen(), cx.now);
 -                self.stop(Some(path), cx);
 

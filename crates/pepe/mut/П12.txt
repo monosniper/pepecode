@@ -148,12 +148,12 @@
 +PanesMsg::Reveal => {}
 
 # 12.26 показанная другой панели уходит с экрана
-@ panes/mod.rs
+@ panes/band.rs
 -tops[side] = strip.rolled(shift, at.filter(|_| show || !own));
 +tops[side] = strip.rolled(shift, at.filter(|_| show && own));
 
 # 12.27 колесо листает и полосу без клавиш
-@ panes/mod.rs
+@ panes/band.rs
 -let shift = if own { shift } else { 0 };
 +let _ = own;
 @ panes/mod.rs
@@ -171,7 +171,7 @@
 +KeyRef::Rooms(()) | KeyRef::Style(()) => {}
 
 # 12.30 протяжка с первого движения
-@ panes/mod.rs
+@ panes/band.rs
 -                cx.grab(Grab::Carry);
 +                cx.grab(Grab::Hold);
 
@@ -217,12 +217,12 @@
 -                    self.forget(&path, cx);
 
 # 12.39 протягиваемая осталась и в ряду
-@ panes/mod.rs
+@ panes/band.rs
 -let row = row.filter(|(_, path)| Some(*path) != hidden);
 +let _ = hidden;
 
 # 12.40 меню вкладки - о показанной
-@ panes/mod.rs
+@ panes/menu.rs
 -let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
 -let path = tab.map(|(path, _)| path.clone());
 +let _ = opened;
@@ -242,7 +242,7 @@
 +                    right: false,
 
 # 12.43 крестик показывает, а не закрывает
-@ panes/mod.rs
+@ panes/band.rs
 -            Button::Left if cross => {
 +            Button::Left if cross && index > 9 => {
 
@@ -282,7 +282,7 @@
 +        let _ = (self.hidden, opened(seen.see::<Project>(&())));
 
 # 12.50 путь в буфере - всегда полный
-@ panes/mod.rs
+@ panes/menu.rs
 -let text = form.of(path, root);
 +let text = PathForm::Full.of(path, root);
 +let _ = form;
@@ -293,7 +293,7 @@
 +let there = none || !project.as_os_str().is_empty();
 
 # 12.52 сдвинутая вкладка нажимается на прежнем месте
-@ panes/mod.rs
+@ panes/band.rs
 -let shift = self.tabs.get(path)?.shift.at(now);
 +let shift = (0.0, 0.0);
 +let _ = now;

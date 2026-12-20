@@ -88,7 +88,7 @@
 -            Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
 
 # 7.3 просьба записать чистый текст сообщения не снимает
-@ texts/mod.rs
+@ texts/files.rs
 -        cx.emit(TextsEvent::Saving);
 
 # 5.1 вставка - тоже набор
@@ -108,7 +108,7 @@
 
 # 11.2 подсказка наведения встаёт и у места за краем
 = слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
-@ hints/mod.rs
+@ hints/card.rs
 -                Some(Beneath::Seen(at, _)) => at,
 +                Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) => at,
 

@@ -1,9 +1,11 @@
 //! Подсказки: о слове под указателем, параметры у курсора, подсказки в коде.
 
+mod card;
 mod crumbs;
 mod docs;
 mod inlays;
 pub mod msg;
+mod sign;
 pub mod view;
 
 use std::{
@@ -14,16 +16,11 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::{
-        hover::{InfoLine, REST, lines, markdown},
-        signature::Help,
-    },
+    hints::hover::{InfoLine, REST, lines, markdown},
     lang::syntax::Language,
-    lsp::Call,
 };
 use pepe_ui::{
-    draw::base::InfoRow,
-    draw::{Display, Fonts, Look, Signature, info::Card, pen::Pen},
+    draw::{Display, Look, pen::Pen},
     keys::Act as K,
     text::Phrase,
 };
@@ -31,40 +28,37 @@ use pepe_ui::{
 use crate::{
     completion::view::Offer,
     config::view::{InlayHints, LanguagesView, ToolsView},
-    diag::view::{Fault, FaultView},
+    diag::view::Fault,
     exec::{
         Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply,
         Seen, Tracked, View, feeds,
-        input::{Button, Context, Cursor as Pointer, Input, Mods, Source, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place, PlaceId, PlaceView, Point, Rect,
-        },
+        input::{Button, Cursor as Pointer, Input, Mods, Source, Under},
+        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, Point, Rect},
         work::{Answer, Lane, Query, Slot},
     },
     panes::view::text_area,
     popup::view::Listed,
     servers::{
         Servers,
-        msg::{Kind, Question, Told, Why},
+        msg::{Kind, Question, Told},
     },
     status::msg::StatusMsg,
     texts::{
-        msg::{Did, TextsEvent},
-        view::{Beneath, Caret, Decor, Pointed, Text, Viewport, beneath, facing},
+        msg::TextsEvent,
+        view::{Decor, Pointed, Text, Viewport, facing},
     },
     world::Found,
 };
+use card::{card, card_path};
 use crumbs::Bar;
 use docs::Docs;
 use inlays::Known;
-use msg::{HintsMsg, Spot, Word};
-use view::{Crumbs, Hover, HoverView, Inlaid, InlaidView, Signed, SignedView};
+use msg::{HintsMsg, Word};
+use sign::{SIGNING, Sign, sign_view, signature};
+use view::{Crumbs, Hover, HoverView, Inlaid, InlaidView, Signed};
 
 /// Место вопроса о слове.
 const ASKED: Slot = Slot::new("hover");
-/// Место вопроса о параметрах.
-const SIGNING: Slot = Slot::new("signature");
-
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
 const TIP: AreaRef = AreaRef {
@@ -106,12 +100,6 @@ struct Tip(HoverView);
 /// на слове - у указателя. Внутри - то слово: файл и место его начала.
 struct Board(Option<(PathBuf, (usize, usize))>);
 
-/// Подсказка параметров: место, о котором ответ, и сигнатуры.
-struct Sign {
-    spot: Spot,
-    help: Help,
-}
-
 feeds! { Hints {
     tip: Tip[id: ()] => { Hover(id) }
     card: Board[id: ()] => {
@@ -148,173 +136,6 @@ impl View<Hover> for Tip {
 impl View<Area> for Board {
     fn view(&self, (): &(), _: &mut Reader) -> AreaView {
         AreaView::plain(AreaKind::Tip)
-    }
-}
-
-/// Карточка окошка в месте текста `room`: строки подсказки о слове `hover` и строка замечания
-/// `fault`; ошибка ли замечание.
-fn card(
-    (hover, fault): (Option<&HoverView>, Option<&FaultView>),
-    room: Rect,
-    (look, fonts): (&Look, &Fonts),
-) -> Option<(Card, bool)> {
-    let lines = hover.map(|hover| rows(&hover.lines)).unwrap_or_default();
-    let said = fault.map(|fault| (fault.text.as_str(), fault.error));
-    let card = Card::lay(&lines, said, room.area().width, (look.scale, fonts))?;
-
-    Some((card, fault.is_some_and(|fault| fault.error)))
-}
-
-/// Текст, у которого стоит окошко: подсказки о слове, без неё - замечания.
-fn card_path<'a>(
-    hover: Option<&'a HoverView>,
-    fault: Option<&'a FaultView>,
-) -> Option<&'a PathBuf> {
-    hover
-        .map(|hover| &hover.path)
-        .or(fault.map(|fault| &fault.path))
-}
-
-/// Окошко в нарисованном кадре: карточка, место текста и ошибка ли замечание.
-fn drawn_card(seen: &Seen) -> Option<(Card, Rect, bool)> {
-    let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
-    let (_, room) = seen.place(&text_area(card_path(hover, fault)?.clone()))?;
-    let (card, error) = card((hover, fault), room.rect, (seen.look(), seen.fonts()))?;
-
-    Some((card, room.rect, error))
-}
-
-/// Строки карточки.
-fn rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
-    lines
-        .iter()
-        .map(|line| InfoRow {
-            text: line.text.as_str(),
-            colors: line.colors.as_slice(),
-            code: line.code,
-        })
-        .collect()
-}
-
-/// Прямоугольник в окне из места `rect` от угла `corner`.
-fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
-    let (x, y) = (f64::from(rect.left), f64::from(rect.top));
-
-    Rect::new(
-        corner.0 + x,
-        corner.1 + y,
-        rect.width.into(),
-        rect.height as f64,
-    )
-}
-
-impl View<Place> for Board {
-    /// Под словом, а не влезает - над ним. Прокрутка подсказку снимает: с текстом она не едет.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
-        let at = match (hover, fault) {
-            (Some(hover), _) => match beneath(&hover.path, hover.at, seen) {
-                Some(Beneath::Seen(at, _)) => at,
-                _ => return PlaceView::default(),
-            },
-            (None, Some(fault)) => {
-                let word = self.0.as_ref().filter(|(path, _)| *path == fault.path);
-                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
-                    Some(Beneath::Seen(start, _)) => start,
-                    _ => fault.at,
-                }
-            }
-            (None, None) => return PlaceView::default(),
-        };
-        let Some(path) = card_path(hover, fault) else {
-            return PlaceView::default();
-        };
-        let Some((_, room)) = seen.place(&text_area(path.clone())) else {
-            return PlaceView::default();
-        };
-        let room = room.rect;
-        let Some((card, _)) = card((hover, fault), room, (seen.look(), seen.fonts())) else {
-            return PlaceView::default();
-        };
-        let within = pepe_ui::draw::Area {
-            left: 0,
-            top: 0,
-            ..room.area()
-        };
-        let rect = card.rect((at.x - room.x, at.y - room.y), within, seen.look());
-
-        placed(rect, (room.x, room.y)).into()
-    }
-}
-
-impl View<Signed> for Sign {
-    fn view(&self, (): &(), _: &mut Reader) -> SignedView {
-        sign_view(self)
-    }
-}
-
-impl View<Area> for Sign {
-    /// Esc гасит подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        const ONE: &[K] = &[K::CommonCancel];
-        const MANY: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
-        let acts = match self.help.list.len() > 1 {
-            true => MANY,
-            false => ONE,
-        };
-
-        AreaView {
-            keys: Some(Keys {
-                context: Context::Signature,
-                text: false,
-                passing: false,
-            }),
-            acts,
-            ..AreaView::plain(AreaKind::Overlay {
-                dismiss: false,
-                passes: true,
-            })
-        }
-    }
-}
-
-impl View<Place> for Sign {
-    /// Над строкой места, о котором ответ, у текста с клавишами; едет с текстом.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let path = &self.spot.path;
-        if facing(&seen.seen()) != Some(path) {
-            return PlaceView::default();
-        }
-        let at = (self.spot.at.line, self.spot.at.column);
-        let Some(Beneath::Seen(at, slide)) = beneath(path, at, seen) else {
-            return PlaceView::default();
-        };
-        let Some((_, room)) = seen.place(&text_area(path.clone())) else {
-            return PlaceView::default();
-        };
-        let view = View::<Signed>::view(self, &(), seen);
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let room = room.rect;
-        let within = pepe_ui::draw::Area {
-            left: 0,
-            top: 0,
-            ..room.area()
-        };
-        let tip = signature(&view);
-        let rect = tip.rect((at.x - room.x, at.y - room.y), within, look, fonts);
-
-        PlaceView {
-            slide,
-            ..placed(rect, (room.x, room.y)).into()
-        }
-    }
-}
-
-fn signature(view: &SignedView) -> Signature<'_> {
-    Signature {
-        label: &view.label,
-        active: view.active.clone(),
-        hint: &view.hint,
     }
 }
 
@@ -438,129 +259,6 @@ impl Hints {
         };
         self.tip.insert((), Tip(view), cx);
         self.board(cx);
-    }
-}
-
-impl Hints {
-    /// Курсор текста с клавишами без выделения, поддержанного и с языком.
-    fn spot(cx: &Cx<Self>) -> Option<Spot> {
-        let seen = cx.seen();
-        let path = facing(&seen)?;
-        let text = seen.see::<Text>(path).filter(|text| text.supported)?;
-        text.parsed_as()?;
-        let caret = seen
-            .see::<Caret>(path)
-            .filter(|it| it.selection.is_none())?;
-
-        Some(Spot {
-            path: path.clone(),
-            revision: text.revision(),
-            at: caret.cursor,
-        })
-    }
-
-    /// Вопрос о параметрах у курсора; спросить не о чем - подсказка гаснет.
-    fn ask_signature(&mut self, call: Call, cx: &mut Cx<Self>) {
-        let Some(spot) = Self::spot(cx) else {
-            cx.cancel(SIGNING);
-            self.sign.remove(&(), cx);
-
-            return;
-        };
-        let question = Question {
-            path: spot.path.clone(),
-            revision: spot.revision,
-            kind: Kind::Signature(call, spot.at),
-        };
-        cx.ask::<Servers>(question, SIGNING, move |answer| {
-            HintsMsg::Signed(spot.clone(), answer)
-        });
-    }
-
-    /// Ответ о параметрах у нынешнего курсора: подсказка, без вызова - никакой; отказ гасит её.
-    fn signed(&mut self, spot: Spot, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        let Reply::Answered(told) = reply else {
-            return;
-        };
-        let help = match told {
-            Told::Cached(said) | Told::Fresh(said) => match &*said.found {
-                Found::Signature(help) => help.clone(),
-                _ => return,
-            },
-            Told::Refused(Why::NotTrigger) => return,
-            Told::Refused(_) => {
-                self.sign.remove(&(), cx);
-
-                return;
-            }
-        };
-        if Self::spot(cx).as_ref() != Some(&spot) {
-            return;
-        }
-        match help.and_then(Help::of) {
-            Some(help) => _ = self.sign.insert((), Sign { spot, help }, cx),
-            None => _ = self.sign.remove(&(), cx),
-        }
-    }
-
-    /// Набор в тексте: видимая подсказка его файла спрашивается заново, иначе знак набора в
-    /// тексте с языком спрашивает её.
-    fn ran(&mut self, path: &std::path::PathBuf, did: &Did, cx: &mut Cx<Self>) {
-        let shown = self.sign.get(&()).is_some_and(|it| it.spot.path == *path);
-        let Did::Typed(typed) = did else {
-            return;
-        };
-        let language = cx.see::<Text>(path).and_then(|text| text.language);
-        match typed.chars().last().filter(|_| language.is_some()) {
-            _ if shown => self.ask_signature(Call::Moved, cx),
-            Some(last) => self.ask_signature(Call::Typed(last), cx),
-            None => {}
-        }
-    }
-
-    /// Курсор или текст видимой подсказки сменились: она спрашивается заново; текста нет - гаснет.
-    fn moved(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
-        let Some(shown) = self.sign.get(&()).filter(|it| it.spot.path == *path) else {
-            return;
-        };
-        if cx.see::<Text>(path).is_none() {
-            cx.cancel(SIGNING);
-            self.sign.remove(&(), cx);
-
-            return;
-        }
-        let spot = shown.spot.clone();
-        let revision = cx.see::<Text>(path).map(|text| text.revision());
-        let cursor = cx.see::<Caret>(path).map(|caret| caret.cursor);
-        if (revision, cursor) != (Some(spot.revision), Some(spot.at)) {
-            self.ask_signature(Call::Moved, cx);
-        }
-    }
-
-    fn turn(&mut self, step: isize, cx: &mut Cx<Self>) {
-        if let Some(sign) = self.sign.get_mut(&(), cx) {
-            sign.help.next_overload(step);
-        }
-    }
-}
-
-impl Hints {
-    /// Ссылки карточки в окне и их адреса.
-    fn links(&self, seen: &Seen) -> Vec<(pepe_ui::draw::Rect, String)> {
-        let id = PlaceId { area: TIP, by: TIP };
-        let (Some(_), Some(place)) = (self.card.get(&()), seen.see::<Place>(&id)) else {
-            return Vec::new();
-        };
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let card = drawn_card(seen).map(|(card, ..)| card);
-        let rect = pepe_ui::draw::Rect {
-            left: place.rect.x as f32,
-            top: place.rect.y as i32,
-            width: place.rect.width as f32,
-            height: place.rect.height as usize,
-        };
-
-        card.map_or(Vec::new(), |card| card.links(rect, look, fonts))
     }
 }
 
@@ -799,23 +497,5 @@ impl Component for Hints {
             docs: std::mem::take(&mut self.docs),
             ..Hints::default()
         };
-    }
-}
-
-fn sign_view(sign: &Sign) -> SignedView {
-    let (label, active) = sign.help.shown();
-    let count = sign.help.list.len();
-    let hint = match count > 1 {
-        true => Phrase::Overload(sign.help.chosen + 1, count).to_string(),
-        false => String::new(),
-    };
-
-    SignedView {
-        path: sign.spot.path.clone(),
-        at: sign.spot.at,
-        label: label.to_owned(),
-        active,
-        hint,
-        overloads: count > 1,
     }
 }

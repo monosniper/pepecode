@@ -55,7 +55,7 @@
 +
 
 # 21.12 экран настроек прячет текст под собой, как окошко поиска: перенос не доходит
-@ texts/mod.rs
+@ texts/edit.rs
 -        area.area == AreaId::Veil && view.is_some_and(|view| view.kind == AreaKind::Veil)
 +        view.is_some_and(|view| view.kind == AreaKind::Veil)
 

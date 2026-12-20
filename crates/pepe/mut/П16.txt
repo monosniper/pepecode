@@ -34,12 +34,12 @@
 +        if seen.held(Mods::CTRL) && seen.held(Mods::SUPER) {
 
 # 16.08 подсказка параметров о прежнем месте показана
-@ hints/mod.rs
+@ hints/sign.rs
 -        if Self::spot(cx).as_ref() != Some(&spot) {
 +        if Self::spot(cx).is_none() {
 
 # 16.09 отказ сервера подсказку параметров не гасит
-@ hints/mod.rs
+@ hints/sign.rs
              Told::Refused(_) => {
 -                self.sign.remove(&(), cx);
 +                cx.cancel(SIGNING);
@@ -50,7 +50,7 @@
 +            KeyRef::Caret(_) => {}
 
 # 16.11 одна перегрузка забирает стрелки у текста
-@ hints/mod.rs
+@ hints/sign.rs
 -        const ONE: &[K] = &[K::CommonCancel];
 +        const ONE: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
 
