@@ -7,7 +7,6 @@ use pepe_lib::{
     editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
     keymap::Gesture,
     session::places::Placement,
-    viewers::kind::ViewKind,
 };
 use pepe_ui::draw::base::cursor_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -25,66 +24,12 @@ use crate::{
     disk::{msg::DiskMsg, view::Writing},
     exec::{
         Cx, Reader, Seen, View,
-        input::{Context, K},
-        view::{Area, AreaKind, AreaView, Keys, Point, Rect},
+        view::{Point, Rect},
     },
     panes::view::text_area,
-    preview::view::preview_area,
-    viewers::view::view_area,
     widget::scroll::{Bar, Scroll, Span},
     world::DiskStamp,
 };
-
-/// Действия текста; первое - только при нескольких курсорах.
-const ACTS: &[K] = &[
-    K::CommonCancel,
-    K::FileSave,
-    K::CodeFixes,
-    K::EditNewline,
-    K::EditIndent,
-    K::EditUnindent,
-    K::EditBackspace,
-    K::EditDelete,
-    K::EditDeleteWordLeft,
-    K::EditDeleteWordRight,
-    K::EditDuplicate,
-    K::EditUndo,
-    K::EditRedo,
-    K::EditSelectAll,
-    K::EditCopy,
-    K::EditCut,
-    K::EditPaste,
-    K::CaretLeft,
-    K::CaretRight,
-    K::CaretUp,
-    K::CaretDown,
-    K::CaretWordLeft,
-    K::CaretWordRight,
-    K::CaretLineStart,
-    K::CaretLineEnd,
-    K::CaretFileStart,
-    K::CaretFileEnd,
-    K::CaretPageUp,
-    K::CaretPageDown,
-    K::CaretLeftSelect,
-    K::CaretRightSelect,
-    K::CaretUpSelect,
-    K::CaretDownSelect,
-    K::CaretWordLeftSelect,
-    K::CaretWordRightSelect,
-    K::CaretLineStartSelect,
-    K::CaretLineEndSelect,
-    K::CaretFileStartSelect,
-    K::CaretFileEndSelect,
-    K::CaretPageUpSelect,
-    K::CaretPageDownSelect,
-    K::CaretSelectNext,
-    K::CaretDropLast,
-    K::CaretSelectEvery,
-    K::CaretAddAbove,
-    K::CaretAddBelow,
-    K::CaretSingle,
-];
 
 pub(super) struct Open {
     editor: Editor,
@@ -590,24 +535,5 @@ impl View<Kept> for Open {
 impl View<Journal> for Open {
     fn view(&self, _: &PathBuf, _: &mut Reader) -> JournalView {
         JournalView(self.journal.clone())
-    }
-}
-
-impl View<Area> for Open {
-    fn view(&self, path: &PathBuf, _: &mut Reader) -> AreaView {
-        let active = match ViewKind::of(path).edits_text() {
-            false => Some(view_area(path.clone())),
-            true => self.aside.then(|| preview_area(path.clone())),
-        };
-        AreaView {
-            active,
-            keys: Some(Keys {
-                context: Context::Editor,
-                text: true,
-                passing: false,
-            }),
-            acts: if self.many() { ACTS } else { &ACTS[1..] },
-            ..AreaView::plain(AreaKind::Pane)
-        }
     }
 }
