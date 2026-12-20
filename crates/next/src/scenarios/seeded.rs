@@ -502,3 +502,11 @@ fn tree_press_past_the_name_field() {
         "клавиши true, строк 4, выбрана Some(2), отмечено 1"
     );
 }
+
+/// Нажатие в текст строку ссылки не закрывает и клавиш у неё не отнимает: набранное - в её поле,
+/// как у main.
+#[test]
+fn typing_after_a_text_press_goes_to_the_link_line() {
+    let (seen, _) = played("набор-в-строку-ссылки-после-нажатия-в-текст");
+    assert!(seen["строка"].contains("\"x\""), "{}", seen["строка"]);
+}

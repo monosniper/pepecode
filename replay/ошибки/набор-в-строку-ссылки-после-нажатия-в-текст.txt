@@ -1,0 +1,25 @@
+# Строка ссылки на merge request, нажатие в текст, набор.
+# У main строка остаётся, набранное - в её поле: клавиши у строки.
+окно 1100x600 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    wrap = on
+программы git
+файл a.txt повтор 30
+    строка {n}: alpha beta gamma delta epsilon zeta eta theta iota kappa lambda mu nu xi
+файл b.txt
+    второй
+файл c.txt
+    третий
+файл d/e.txt
+    четвёртый
+сеанс
+    tab <проект>/a.txt
+    tab <проект>/b.txt
+    tab <проект>/c.txt
+    shown <проект>/a.txt
+---
+клавиша Ctrl+Shift+Super+M
+щелчок 329 170
+набрать "x"
