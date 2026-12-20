@@ -229,7 +229,7 @@ fn findings_skip_comments_and_tests_and_see_strings() {
 /// Строки таблицы сочетаний README по умолчаниям раскладки: перенастраиваемые действия
 /// с сочетаниями.
 fn readme_rows() -> Vec<String> {
-    let rows = pepe_lib::keymap::DEFAULTS
+    let rows = crate::keymap::DEFAULTS
         .iter()
         .filter(|row| !row.fixed && !row.strokes.is_empty());
 

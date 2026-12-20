@@ -4,8 +4,6 @@
 mod dispatch;
 pub(crate) mod msg;
 #[cfg(test)]
-mod outside;
-#[cfg(test)]
 mod today;
 
 use crate::app::{Component, Cx, Fact, Fx, Layer, Layers, Part, ask::Never};
