@@ -1,7 +1,7 @@
-# errs.01 Delete в меню с данными - только у строк с крестиком
+# errs.01 клавиша, подписанная у выбранной строки меню, её не выбирает
 @ popup/menu.rs
--            K::RecentForget if matches!(self.kind, Kind::Asked(_)) => {
-+            K::RecentForget if false => {
+-            _ if let Some(item) = own => Step::Choose { item, aside: false },
++            _ if let Some(item) = own.filter(|_| false) => Step::Choose { item, aside: false },
 
 # errs.02 кнопки проигрывателя не глухи к нажатию мимо меню
 @ viewers/paint.rs
