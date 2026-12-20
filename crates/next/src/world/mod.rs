@@ -1,5 +1,7 @@
 //! Край: часы, файлы и слежка, процессы серверов языка.
 
+#[cfg(feature = "measure")]
+mod bench;
 mod board;
 mod chat;
 mod cycle;
@@ -54,6 +56,8 @@ pub use pepe_lib::{
 use pepe_ui::{picture::Picture, syntax::Colors};
 use serde_json::Value;
 
+#[cfg(feature = "measure")]
+pub use bench::Bench;
 #[cfg(test)]
 pub(crate) use board::Board;
 pub use board::{Clip, Pasted, Pasting};

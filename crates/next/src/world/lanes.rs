@@ -59,4 +59,10 @@ impl Lanes {
     pub(super) fn wait(&self) -> Option<Finished> {
         self.finished.recv().ok()
     }
+
+    /// Ждёт итога не дольше `limit`.
+    #[cfg(feature = "measure")]
+    pub(super) fn wait_for(&self, limit: std::time::Duration) -> Option<Finished> {
+        self.finished.recv_timeout(limit).ok()
+    }
 }

@@ -1,0 +1,251 @@
+//! Кадр редактора на больших файлах, поднятые поверхности, перенос строк: шаг - сообщением или
+//! нажатием через исполнитель, время - шаг с его тактом и растр кадра.
+
+use std::path::PathBuf;
+
+use pepe_core::{Command, Cursor};
+use pepe_ui::keys::Act;
+use pepe_ui::{
+    draw::{Display, Elevation, Item, Raster, Rect, pen::Pen},
+    measure::{self, BUDGET, By, FRAMES, Measure, WRAP, time},
+};
+
+use super::Rig;
+use crate::{
+    exec::view::WindowView,
+    texts::{msg::TextsMsg, view::Viewport},
+};
+
+/// Окно замера кадра.
+const SIZE: (usize, usize) = (1920, 1013);
+/// Окно замера поднятых поверхностей.
+const FLOATS: (usize, usize) = (1440, 900);
+/// Окно с тенью из кэша, мс: полкадра.
+const FLOAT: f64 = BUDGET / 2.0;
+/// Первое окно: маска тени строится заново, мс: два кадра.
+const FIRST_FLOAT: f64 = BUDGET * 2.0;
+/// Затемнение вокруг окна, мс: полкадра.
+const SCRIM: f64 = BUDGET / 2.0;
+
+/// Файл `name` с текстом `text` в своём проекте открыт и показан, работы о нём кончились.
+fn opened(name: &str, file: &str, text: &str, size: (usize, usize)) -> Option<(Rig, PathBuf)> {
+    let (root, state) = measure::place(name, &[(file, text)]);
+    let path = root.join(file);
+    let mut rig = Rig::new(&root, &state, size);
+    rig.open(&path);
+    if !rig.until(|rig| rig.shown(&path)) {
+        println!("{file}: не показан");
+        return None;
+    }
+    rig.settle();
+
+    Some((rig, path))
+}
+
+/// Кадр окна 1920x1013 на файлах в 300 тыс. строк, широких строках и длинных строках:
+/// прокрутка, страница, прыжок, сдвиг вбок, правка.
+pub(super) fn frames() -> Vec<Measure> {
+    let mut out = Vec::new();
+    for (index, (kind, content)) in measure::frame_files().into_iter().enumerate() {
+        let name = format!("frames-{index}");
+        let Some((mut rig, path)) = opened(&name, "frames.rs", &content, SIZE) else {
+            continue;
+        };
+        drop(content);
+        let view = rig.bench.exec.see::<Viewport>(&path).cloned();
+        let Some(view) = view else {
+            continue;
+        };
+        let (lines, page) = (view.total as f64, view.rows.len() as f64);
+        let mut row = |name: &str, times, by| {
+            out.push(Measure::of(format!("{kind}, {name}"), times, BUDGET, by));
+        };
+        for (name, step, by) in [
+            ("доезд", 0.3, By::P99),
+            ("скролл", 3.3, By::P99),
+            ("страница", page, By::P50),
+            ("прыжок", 7919.5 * 131.0, By::P50),
+        ] {
+            let times = (0..FRAMES)
+                .map(|_| {
+                    let top = rig.top(&path);
+                    let target = (top + step) % lines;
+                    rig.timed(|rig| rig.edit(&path, Command::Scroll(target - top)))
+                })
+                .collect();
+            row(name, times, by);
+        }
+        // Прокрутка вбок туда и обратно в пределах длины строки.
+        let room = (measure::LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
+        let mut step = 3.3;
+        let times = (0..FRAMES)
+            .map(|_| {
+                if !(0.0..=room).contains(&(rig.left(&path) + step)) {
+                    step = -step;
+                }
+                rig.timed(|rig| rig.edit(&path, Command::Shift(step)))
+            })
+            .collect();
+        row("вбок", times, By::P99);
+        // Страница при области просмотра, сдвинутой к концу строк: все строки кадра новые.
+        let left = rig.left(&path);
+        rig.edit(&path, Command::Shift(room - left));
+        let times = (0..FRAMES)
+            .map(|_| {
+                let top = rig.top(&path);
+                let target = (top + page) % lines;
+                rig.timed(|rig| rig.edit(&path, Command::Scroll(target - top)))
+            })
+            .collect();
+        row("страница при сдвиге", times, By::P50);
+        // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига. Команда, как
+        // у рабочего редактора, а не нажатие: область за курсором не идёт (нажатие - `live`).
+        let middle = (lines / 2.0) as usize;
+        let top = rig.top(&path);
+        rig.edit(&path, Command::Scroll(middle as f64 - top));
+        let cursor = Cursor {
+            line: middle + 5,
+            column: 10,
+        };
+        let select = false;
+        rig.edit(&path, Command::Place { cursor, select });
+        for name in ["правка при сдвиге", "правка"] {
+            let mut times = Vec::new();
+            for _ in 0..FRAMES {
+                times.push(rig.timed(|rig| rig.edit(&path, Command::Type("я".into()))));
+                rig.settle();
+            }
+            row(name, times, By::P50);
+            let left = rig.left(&path);
+            rig.edit(&path, Command::Shift(-left));
+        }
+    }
+
+    out
+}
+
+/// Во сколько строк замера длина строки файла кадра `index`.
+fn line_repeats(index: usize) -> usize {
+    [1, 30, 3_000][index]
+}
+
+/// Окно поиска по проекту на кадре 1440x900: тень окна первая (маска строится) и из кэша по
+/// месту настоящего окна, затемнение вокруг него - нарисованным им самим.
+pub(super) fn floats() -> Vec<Measure> {
+    let (root, state) = measure::place("floats", &[("a.rs", "fn main() {}\n")]);
+    let mut rig = Rig::new(&root, &state, FLOATS);
+    rig.settle();
+    rig.act(Act::FindProject);
+    rig.settle();
+    let shadow = (rig.bench.exec.frame().flat_map(Display::items)).find_map(|item| match *item {
+        Item::Shadow {
+            edges: (left, right),
+            top,
+            height,
+            lift: lift @ Elevation::High,
+        } => Some((
+            Rect {
+                left,
+                top,
+                width: right - left,
+                height,
+            },
+            lift,
+        )),
+        _ => None,
+    });
+    let scrim = rig
+        .bench
+        .exec
+        .frame()
+        .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim { .. })));
+    let (Some((rect, lift)), Some(scrim)) = (shadow, scrim.cloned()) else {
+        println!("окно поиска по проекту: нет тени или затемнения");
+        return Vec::new();
+    };
+    let seen = rig.bench.exec.seen();
+    let (look, fonts) = (seen.look(), seen.fonts());
+    let mut float = Display::default();
+    Pen {
+        out: &mut float,
+        look,
+        fonts,
+    }
+    .float(rect, lift);
+    let mut pixels = vec![0x202020_u32; FLOATS.0 * FLOATS.1];
+    let mut raster = Raster::default();
+    let mut draw = |list: &Display| raster.draw(list, (look, fonts), &mut pixels, FLOATS);
+    let first = time(|| draw(&float));
+    let cached = (0..100).map(|_| time(|| draw(&float))).collect();
+    let shade = (0..100).map(|_| time(|| draw(&scrim))).collect();
+    let name = |what: &str| format!("окно {:.0}x{}, {what}", rect.width, rect.height);
+
+    vec![
+        Measure::of(
+            name("первое с маской тени"),
+            vec![first],
+            FIRST_FLOAT,
+            By::P50,
+        ),
+        Measure::of(name("тень из кэша"), cached, FLOAT, By::P99),
+        Measure::of(name("затемнение"), shade, SCRIM, By::P99),
+    ]
+}
+
+/// Перенос строк файла в 300 тыс. строк, каждая десятая - длинная: включение и выключение
+/// командой, смена ширины окна, прокрутка, набор и вставка строк.
+pub(super) fn wrap() -> Vec<Measure> {
+    let Some((mut rig, path)) = opened("wrap", "wrap.txt", &measure::wrap_text(), SIZE) else {
+        return Vec::new();
+    };
+    let (mut on, mut off) = (Vec::new(), Vec::new());
+    for _ in 0..10 {
+        on.push(rig.timed(|rig| rig.bench.exec.send(TextsMsg::Wrap)));
+        off.push(rig.timed(|rig| rig.bench.exec.send(TextsMsg::Wrap)));
+    }
+    rig.bench.exec.send(TextsMsg::Wrap);
+    let window = |width| WindowView {
+        width,
+        height: SIZE.1 as f64,
+        scale: 1.0,
+        maximized: false,
+        focused: true,
+    };
+    // Ширина текста - 80 и 100 колонок окна 1920 точек.
+    let widths = (0..10)
+        .map(|step| {
+            let width = SIZE.0 as f64 - f64::from(step % 2) * 400.0;
+            rig.timed(|rig| rig.bench.exec.window(window(width)))
+        })
+        .collect();
+    rig.bench.exec.window(window(SIZE.0 as f64));
+    let top = rig.top(&path);
+    rig.edit(&path, Command::Scroll(150_000.0 - top));
+    let scroll = (0..100)
+        .map(|_| rig.timed(|rig| rig.edit(&path, Command::Scroll(1.0))))
+        .collect();
+    let cursor = Cursor {
+        line: 150_000,
+        column: 4,
+    };
+    let select = false;
+    rig.edit(&path, Command::Place { cursor, select });
+    let mut typed = Vec::new();
+    for _ in 0..100 {
+        typed.push(rig.timed(|rig| rig.typed("x")));
+        rig.settle();
+    }
+    let inserted = (0..100)
+        .map(|_| rig.timed(|rig| rig.edit(&path, Command::Insert("a\nb\n".into()))))
+        .collect();
+    let name = |what: &str| format!("перенос, {what}");
+
+    vec![
+        Measure::of(name("включение"), on, WRAP, By::P50),
+        Measure::of(name("выключение"), off, WRAP, By::P50),
+        Measure::of(name("смена ширины"), widths, WRAP, By::P50),
+        Measure::of(name("кадр прокрутки"), scroll, BUDGET, By::P99),
+        Measure::of(name("набор буквы"), typed, BUDGET, By::P99),
+        Measure::of(name("вставка строк"), inserted, BUDGET, By::P99),
+    ]
+}

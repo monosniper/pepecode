@@ -50,6 +50,13 @@ fn favicon() -> Late {
 }
 
 fn main() -> ExitCode {
+    #[cfg(feature = "measure")]
+    if env::args_os()
+        .nth(1)
+        .is_some_and(|first| first == "--measure")
+    {
+        return pepe_next::measure::run();
+    }
     let (config, state) = world::dirs().map(|dirs| (dirs.config, dirs.state)).unzip();
     log::start(state.clone());
     guard::install();

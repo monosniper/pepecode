@@ -1,0 +1,109 @@
+//! Запуск до первого кадра с текстом, прокрутка колесом с доездом, набор - нажатие и кадр: тот
+//! же сценарий, что у окна без дисплея рабочего редактора (`pepe --measure`), его пороги.
+
+use std::time::{Duration, Instant};
+
+use pepe_ui::measure::{self, By, Measure, Sample, time};
+use winit::event::{MouseScrollDelta, TouchPhase};
+
+use super::Rig;
+use crate::exec::view::Point;
+
+/// Запуски, нажатия и шаги колеса на замер.
+const LAUNCHES: usize = 20;
+const KEYS: usize = 300;
+const NOTCHES: usize = 30;
+/// Сколько после шага колеса идут кадры доезда и через сколько друг за другом.
+const GLIDE: Duration = Duration::from_millis(250);
+const FRAME: Duration = Duration::from_millis(8);
+
+pub(super) fn rows() -> Vec<Measure> {
+    [launch(), scroll(), typing()]
+        .into_iter()
+        .flatten()
+        .collect()
+}
+
+/// Окно сценария `sample` с его файлом, показанным, и тишиной полос.
+fn shown(sample: &Sample) -> Option<Rig> {
+    let mut rig = Rig::new(&sample.root, &sample.state, sample.size);
+    rig.open(&sample.file);
+    if !rig.until(|rig| rig.shown(&sample.file)) {
+        println!("{}: не показан", sample.file.display());
+        return None;
+    }
+    rig.settle();
+
+    Some(rig)
+}
+
+/// Исполнитель, проект и файл - до первого кадра, в котором файл показан.
+fn launch() -> Option<Measure> {
+    let sample = measure::launch();
+    let mut times = Vec::new();
+    for _ in 0..LAUNCHES {
+        let mut shown = true;
+        times.push(time(|| {
+            let mut rig = Rig::new(&sample.root, &sample.state, sample.size);
+            rig.open(&sample.file);
+            shown = rig.until(|rig| rig.shown(&sample.file));
+            rig.frame();
+        }));
+        if !shown {
+            println!("запуск: файл не показан");
+            return None;
+        }
+    }
+
+    Some(sample.measure("запуск до первого кадра", times, By::P99))
+}
+
+/// Шаги колеса вниз над текстом и кадры доезда после каждого, как у окна: едет - пробуждение.
+fn scroll() -> Option<Measure> {
+    let sample = measure::scroll(false);
+    let mut rig = shown(&sample)?;
+    rig.point(sample.over);
+    let at = Point {
+        x: sample.over.0,
+        y: sample.over.1,
+    };
+    let mut times = Vec::new();
+    for _ in 0..NOTCHES {
+        times.push(time(|| {
+            let delta = MouseScrollDelta::LineDelta(0.0, -3.0);
+            rig.bench.exec.wheel(at, delta, TouchPhase::Moved);
+            rig.frame();
+        }));
+        let began = Instant::now();
+        while began.elapsed() < GLIDE {
+            std::thread::sleep(FRAME);
+            times.push(time(|| {
+                if rig.bench.exec.moving() {
+                    rig.bench.exec.wake();
+                }
+                rig.frame();
+            }));
+            rig.pump();
+        }
+        rig.settle();
+    }
+
+    Some(sample.measure("прокрутка колесом, кадр", times, By::P99))
+}
+
+/// Буква в середине текста: нажатие и кадр; работы полос - между нажатиями.
+fn typing() -> Option<Measure> {
+    let sample = measure::scroll(true);
+    let mut rig = shown(&sample)?;
+    for stroke in sample.reach {
+        rig.key(stroke);
+    }
+    rig.settle();
+    let mut times = Vec::new();
+    for _ in 0..KEYS {
+        times.push(rig.timed(|rig| rig.typed("x")));
+        rig.settle();
+    }
+
+    Some(sample.measure("набор буквы, нажатие и кадр", times, By::P99))
+}
