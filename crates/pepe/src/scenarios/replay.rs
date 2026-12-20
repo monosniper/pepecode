@@ -1,6 +1,6 @@
 //! Записи (`tools/replay`): исполняет `replay/*.txt` и `replay/ошибки/*.txt` и сверяет наблюдаемое
 //! после каждого шага и отмеченные кадры с принятыми итогами рядом с записями (`итоги/`).
-//! `PEPE_REPLAY_ACCEPT=1` - принять прогон итогом. Шаг, который исполнить нечем, - паника.
+//! `PEPE_ACCEPT=1` - принять прогон итогом. Шаг, который исполнить нечем, - паника.
 
 use std::{fs, path::Path, time::Duration};
 
@@ -710,14 +710,14 @@ fn play_all(place: &str, records: &Path, out: &Path) {
 }
 
 /// Прогон записей и записей ошибок в месте `place` совпал с принятыми итогами; с
-/// `PEPE_REPLAY_ACCEPT` - становится ими.
+/// `PEPE_ACCEPT` - становится ими.
 fn against_accepted(place: &str, out: &Path) {
     let records = pepe_replay::records();
     for dir in [records.clone(), records.join(FOUND)] {
         let fresh = out.join(dir.file_name().expect("каталог записей"));
         play_all(place, &dir, &fresh);
         let accepted = dir.join("итоги");
-        if std::env::var_os("PEPE_REPLAY_ACCEPT").is_some() {
+        if std::env::var_os("PEPE_ACCEPT").is_some() {
             let _ = fs::remove_dir_all(&accepted);
             fs::rename(&fresh, &accepted)
                 .or_else(|_| copy_dir(&fresh, &accepted))
@@ -752,7 +752,7 @@ fn replay() {
 /// В другом каталоге прогон даёт те же байты.
 #[test]
 fn replay_elsewhere() {
-    if std::env::var_os("PEPE_REPLAY_ACCEPT").is_some() {
+    if std::env::var_os("PEPE_ACCEPT").is_some() {
         return;
     }
     let out = std::env::temp_dir().join(format!("pepe-replay-far-{}", std::process::id()));

@@ -20,8 +20,6 @@ pub(crate) mod files;
 pub(crate) mod glyphs;
 pub(crate) mod kit;
 pub(crate) mod lang;
-#[cfg(feature = "measure")]
-pub mod measure;
 pub(crate) mod search;
 pub(crate) mod vcs;
 pub(crate) mod viewers;
