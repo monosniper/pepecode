@@ -1,0 +1,6 @@
+# fe.01 рама окна заливается и под листами
+@ layout/mod.rs
+-                for (edges, top, height) in around(&sheets, (width, height)) {
+-                    out.fill(edges, top as i32, height, theme.chrome);
+-                }
++                out.fill((0.0, width as f32), 0, height, theme.chrome);

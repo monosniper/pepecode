@@ -165,3 +165,24 @@ fn lane_works_run_on_threads() {
     h.finish(done.join().unwrap());
     assert_eq!(h.text("a.rs"), "a");
 }
+
+/// Фон окна заливается один раз: рама - вокруг листов, листы - своим фоном; заливка под
+/// листом, которую закроет его фон, - лишний проход кадра по всему окну.
+#[test]
+fn window_backdrop_fills_each_point_once() {
+    both(&[("a.rs", "текст\n")], |h| {
+        h.open("a.rs", false);
+        let root = crate::exec::view::ROOT;
+        let window = crate::exec::place_of(&h.exec, &root).unwrap();
+        let filled: f64 = (h.exec.drawn(&root))
+            .flat_map(pepe_ui::draw::Display::items)
+            .map(|item| match *item {
+                pepe_ui::draw::Item::Fill { edges, height, .. } => {
+                    f64::from(edges.1 - edges.0) * height as f64
+                }
+                _ => 0.0,
+            })
+            .sum();
+        assert_eq!(filled, window.width * window.height);
+    });
+}

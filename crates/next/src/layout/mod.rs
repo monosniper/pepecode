@@ -326,8 +326,11 @@ impl Component for Layout {
         match area {
             AreaId::Root => {
                 let draw::Area { width, height, .. } = rect.area();
-                out.fill((0.0, width as f32), 0, height, theme.chrome);
-                for sheet in sheets(seen) {
+                let sheets = sheets(seen);
+                for (edges, top, height) in around(&sheets, (width, height)) {
+                    out.fill(edges, top as i32, height, theme.chrome);
+                }
+                for sheet in sheets {
                     let edges = (sheet.left as f32, sheet.right() as f32);
                     out.fill(edges, sheet.top as i32, sheet.height, theme.background);
                 }
@@ -565,6 +568,42 @@ fn head<'a>(project: &'a str, seen: &Seen<'a>) -> Option<Head<'a>> {
 }
 
 /// Листы редактора: по листу на панель.
+/// Полосы окна `width` на `height` вне листов `sheets`: края, верх и высота; каждая точка окна -
+/// в одной полосе или одном листе.
+fn around(
+    sheets: &[draw::Area],
+    (width, height): (usize, usize),
+) -> Vec<((f32, f32), usize, usize)> {
+    let mut rows: Vec<usize> = sheets
+        .iter()
+        .flat_map(|sheet| [sheet.top, sheet.top + sheet.height])
+        .chain([0, height])
+        .map(|row| row.min(height))
+        .collect();
+    rows.sort_unstable();
+    rows.dedup();
+    let mut out = Vec::new();
+    for band in rows.windows(2) {
+        let (top, bottom) = (band[0], band[1]);
+        let mut covering: Vec<&draw::Area> = (sheets.iter())
+            .filter(|sheet| sheet.top <= top && bottom <= sheet.top + sheet.height)
+            .collect();
+        covering.sort_by_key(|sheet| sheet.left);
+        let mut from = 0;
+        for sheet in covering {
+            if sheet.left > from {
+                out.push(((from as f32, sheet.left as f32), top, bottom - top));
+            }
+            from = from.max(sheet.right());
+        }
+        if from < width {
+            out.push(((from as f32, width as f32), top, bottom - top));
+        }
+    }
+
+    out
+}
+
 fn sheets(seen: &Seen) -> Vec<draw::Area> {
     let islands = seen.see::<Islands>(&());
 
