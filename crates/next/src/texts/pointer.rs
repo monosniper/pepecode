@@ -93,6 +93,24 @@ impl Sheet<'_> {
 
         Some((source, edges, row))
     }
+
+    /// Подсказка подписи после конца строки, если точка на ней.
+    fn note_under(&self, decor: &TextDecorations, at: Point, place: Rect) -> Option<Tip> {
+        let row = self.row_under(at.y - place.y)?;
+        let (line, (left, _)) = self.note(decor, &row, place.area().width)?;
+        let (_, text) = decor.note.as_ref()?;
+        let spot = Rect::new(
+            place.x + f64::from(left),
+            place.y + f64::from(row.top),
+            f64::from(line.width()),
+            self.grid.line as f64,
+        );
+
+        spot.has(at).then(|| Tip {
+            text: TipText::Text(text.as_str().into()),
+            spot,
+        })
+    }
 }
 
 /// Точка внутри области: за краем - у ближнего края.
@@ -185,8 +203,17 @@ impl Texts {
             return text;
         };
         let here = typed(seen).is_some_and(|it| it.path == path && it.over == place.over);
+        // Текст без клавиш - одно место; над ним указатель текстовый, как у текста с клавишами.
         if !here {
-            return text;
+            let supported = open.editor().buffer().is_supported();
+            return Under {
+                cursor: if supported {
+                    Pointer::Text
+                } else {
+                    Pointer::Default
+                },
+                ..text
+            };
         }
         let place = place.at(now);
         // Пока выделение ведут, полоса и знаки под указателем ни при чём.
@@ -231,6 +258,13 @@ impl Texts {
             return Under {
                 tip,
                 ..hand(source)
+            };
+        }
+        if let Some(tip) = sheet.note_under(&decor, at, place) {
+            return Under {
+                source: Source::Note(sheet.row_under(at.y - place.y).map_or(0, |row| row.line)),
+                tip: Some(tip),
+                ..text
             };
         }
         let spot = open.locate(at, place, now, seen);

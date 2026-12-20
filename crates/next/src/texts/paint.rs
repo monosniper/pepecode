@@ -9,7 +9,7 @@ use pepe_ui::{
         Area, Display, Face, Icon, Item, Size, TextDecorations, Tint,
         code::{
             CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK,
-            NOTE_MIN, NUMBER_PAD, PLATE_PAD, TEXT_PAD, folded_more, folded_span, note_left, within,
+            NUMBER_PAD, PLATE_PAD, TEXT_PAD, folded_more, folded_span, within,
         },
         doc,
     },
@@ -118,15 +118,12 @@ impl Pane<'_> {
 
     /// Граница символа `column` ряда от левого края области.
     fn stop(&self, row: &Row, column: usize) -> f32 {
-        self.sheet.grid.gutter + row.lead - self.sheet.grid.shift + row.stop(column)
+        self.sheet.stop(row, column)
     }
 
     /// Докблок, который рисуется оформленным на месте строки `line`.
     fn doc(&self, line: usize) -> Option<&pepe_ui::draw::DocBlock> {
-        let docs = &self.decor.docs;
-        let at = docs.binary_search_by_key(&line, |block| block.head).ok()?;
-
-        self.editor().is_tall(line).then(|| &docs[at])
+        self.sheet.doc(self.decor, line)
     }
 
     /// Ряд без колонок слева: фоны, текст, подчёркивания, подсказки, хвост свёрнутого, курсоры.
@@ -162,7 +159,7 @@ impl Pane<'_> {
 
     /// Разложен ли в ряду конец строки.
     fn ends(&self, row: &Row) -> bool {
-        row.last && self.editor().buffer().line_len(row.line) <= row.to
+        self.sheet.ends(row)
     }
 
     /// Фоны под текстом: строка курсора, изменённая строка, плашка свёрнутого с подписью `more`,
@@ -415,26 +412,11 @@ impl Pane<'_> {
         out.icon(icon, Size::S12, (left, top), color);
     }
 
-    /// Подпись после конца строки, укороченная до полосы прокрутки; при месте меньше `NOTE_MIN`
-    /// символов её нет.
+    /// Подпись после конца строки.
     fn note(&self, row: &Row, width: usize, out: &mut Display) {
-        let Some((_, text)) = self.decor.note.as_ref().filter(|note| note.0 == row.line) else {
-            return;
-        };
-        if !self.ends(row) || self.doc(row.line).is_some() {
-            return;
+        if let Some((line, at)) = self.sheet.note(self.decor, row, width) {
+            out.text(&line, at, self.sheet.look.theme.dim);
         }
-        let (look, grid) = (self.sheet.look, self.sheet.grid);
-        let more = folded_more(self.editor(), row.line);
-        let end = self.stop(row, usize::MAX);
-        let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
-        let room = bar::left(width, look.scale) as f32 - left;
-        if room < NOTE_MIN * grid.cell {
-            return;
-        }
-        let line = (self.sheet.fonts).fit(Face::Caption, text, room, look.scale);
-        let top = look.scale.centered(Face::Caption, row.top, grid.line);
-        out.text(&line, (left, top), look.theme.dim);
     }
 }
 

@@ -5,14 +5,12 @@
 use super::replay::played;
 
 #[test]
-#[ignore = "ошибка: указатель над текстом другой панели - default, у main - text"]
 fn pointer_over_the_other_panes_text_is_a_text_one() {
     let (seen, _) = played("указатель-над-другой-панелью");
     assert_eq!(seen["указатель"], "text");
 }
 
 #[test]
-#[ignore = "ошибка: двойное нажатие правее конца строки выделяет последнее слово, у main - только курсор в конце"]
 fn double_click_past_the_line_end_selects_nothing() {
     let (seen, _) = played("двойное-нажатие-за-концом-строки");
     assert_eq!(seen["курсоры src/b.rs"], "22:45");
@@ -199,7 +197,6 @@ fn blink_after_ctrl_wheel_over_the_scrollbar() {
 }
 
 #[test]
-#[ignore = "ошибка: колесо в новой точке меняет вид указателя, у main - нет"]
 fn wheel_at_a_new_point_keeps_the_pointer() {
     let (seen, _) = played("колесо-в-новой-точке");
     assert_eq!(seen["указатель"], "default");
