@@ -212,3 +212,9 @@ fn quit_does_not_wait_for_the_session() {
     let (seen, _) = played("выход-до-записи-сеанса");
     assert_eq!(seen["выход"], "true");
 }
+
+#[test]
+fn tree_row_dropped_on_the_text_stays() {
+    let (seen, _) = played("протяжка-строки-дерева-на-текст");
+    assert_eq!(seen["вкладки"], "a.txt* src/b.rs src/c.md");
+}

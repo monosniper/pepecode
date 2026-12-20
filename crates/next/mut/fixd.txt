@@ -172,3 +172,8 @@
 @ exec/input/pointer.rs
 -        let field = grabbed.is_some_and(|it| it.grab == Grab::Field);
 +        let field = grabbed.is_some_and(|it| it.grab != Grab::Carry);
+
+# d35 строка броска из дерева - по одной высоте и над текстом
+@ files/carry.rs
+-        let row = (zone == Zone::Panel).then(|| self.row_at(at, cx)).flatten();
++        let row = self.row_at(at, cx);
