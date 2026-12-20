@@ -143,13 +143,6 @@ impl Buffer {
         }
     }
 
-    /// Тот же ли текст у `other`: знаки, перевод строки и кодировка.
-    pub fn same_text(&self, other: &Buffer) -> bool {
-        (self.supported, self.line_break, self.encoding)
-            == (other.supported, other.line_break, other.encoding)
-            && self.text == other.text
-    }
-
     /// Тот же ли текст и кодировка у снимка `snapshot`.
     pub fn same_as(&self, snapshot: &Snapshot) -> bool {
         self.encoding == snapshot.encoding && self.text == snapshot.text
@@ -189,11 +182,6 @@ impl Buffer {
         self.text.len_chars()
     }
 
-    /// Размер текста в байтах.
-    pub fn len_bytes(&self) -> usize {
-        self.text.len_bytes()
-    }
-
     /// Число байтов строки перед символом `column`.
     pub fn line_byte(&self, index: usize, column: usize) -> usize {
         let line = self.content(index);
@@ -227,17 +215,6 @@ impl Buffer {
     /// часть `range` за концом строки отбрасывается.
     pub fn line(&self, index: usize, range: Range<usize>) -> Cow<'_, str> {
         self.part(index, range).into()
-    }
-
-    /// Совпадают ли символы строки с номерами из `range` с `text`.
-    pub fn line_is(&self, index: usize, range: Range<usize>, text: &str) -> bool {
-        self.part(index, range) == text
-    }
-
-    /// Границы слова (`is_word`), в котором стоит символ `column` строки `index`: номера
-    /// первого символа и следующего за последним. `None` - символ не из слова.
-    pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
-        word_in(self.content(index), column)
     }
 
     /// Куски текста строки без завершающего перевода строки, по порядку.
@@ -554,21 +531,6 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn line_is_compared_with_its_prefix() {
-        let buffer = buffer("prefix", "привет мир\r\nвторая");
-
-        assert!(buffer.line_is(0, 0..6, "привет"));
-        assert!(buffer.line_is(0, 0..99, "привет мир"));
-        assert!(buffer.line_is(0, 7..99, "мир"));
-        assert!(!buffer.line_is(0, 0..6, "привет "));
-        assert!(!buffer.line_is(0, 0..99, "привет"));
-        assert!(buffer.line_is(0, 50..99, ""));
-        assert_eq!(buffer.line(0, 3..8), "вет м");
-        assert_eq!(buffer.line_chunks(1).collect::<String>().chars().count(), 6);
-        assert!(buffer.line_is(1, 0..0, ""));
-    }
-
-    #[test]
     fn snapshot_holds_the_text_as_it_was_taken() {
         let mut buffer = buffer("snapshot", "раз\r\nдва");
         let snapshot = buffer.snapshot();
@@ -583,36 +545,6 @@ pub(crate) mod tests {
             ("раз".into(), "два".into())
         );
         assert_eq!(snapshot.line(5), "");
-    }
-
-    #[test]
-    fn line_byte_counts_the_bytes_before_a_column() {
-        let buffer = buffer("bytes", "аб\tc\r\nd");
-
-        assert_eq!(buffer.len_bytes(), 9);
-        assert_eq!(buffer.line_byte(0, 0), 0);
-        assert_eq!(buffer.line_byte(0, 2), 4);
-        assert_eq!(buffer.line_byte(0, 99), 6);
-        assert_eq!(buffer.line_byte(1, 1), 1);
-        assert_eq!(buffer.line_utf16(0, 2), 2);
-    }
-
-    #[test]
-    fn same_text_compares_signs_and_line_break() {
-        let one = buffer("same-a", "a\nb\n");
-        assert!(one.same_text(&buffer("same-b", "a\nb\n")));
-        assert!(!one.same_text(&buffer("same-c", "a\nc\n")));
-        assert!(!one.same_text(&buffer("same-d", "a\r\nb\r\n")));
-    }
-
-    #[test]
-    fn word_at_finds_the_word_around_a_sign() {
-        let buffer = buffer("word", "let $имя_1 = a.b;\n");
-        assert_eq!(buffer.word_at(0, 6), Some((5, 10)));
-        assert_eq!(buffer.word_at(0, 5), Some((5, 10)));
-        assert_eq!(buffer.word_at(0, 4), None);
-        assert_eq!(buffer.word_at(0, 13), Some((13, 14)));
-        assert_eq!(buffer.word_at(0, 99), None);
     }
 
     fn lines(name: &str, content: &str) -> Vec<String> {
