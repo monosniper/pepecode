@@ -1,10 +1,10 @@
 # 8.01 прочитанное прежним запросом доходит: у чтения каталога нет места
-@ files/mod.rs
+@ files/dirs.rs
 -let query = query.at(At::of("dir", &dir));
 
 # 8.02 показанный путь гаснет с первым вводом
-@ files/mod.rs
- fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
+@ files/choose.rs
+ pub(super) fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
 -self.awaited.clear();
 +self.awaited.clear();
 +if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.found = None; }
@@ -16,7 +16,7 @@
 -            }
 
 # 8.04 Esc не прокручивает к выбранной
-@ files/mod.rs
+@ files/acts.rs
  K::CommonCancel => {
  let page = self.page(&cx.seen());
 -                self.show_chosen(page, cx);
@@ -43,26 +43,26 @@
 +                    if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.tree.choose_all(chosen); }
 
 # 8.09 ждущий выбор перебивает выбор пользователя
-@ files/mod.rs
- fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
+@ files/choose.rs
+ pub(super) fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
 -self.awaited.clear();
 
 # 8.10 раскрытый каталог не слушается
-@ disk/mod.rs
+@ disk/check.rs
 -let folders = cx.see::<Folders>(&()).into_iter().flatten();
 +let folders = cx.see::<Folders>(&()).into_iter().flatten().take(0);
 
 # 8.11 каталог открытого файла не слушается
-@ disk/mod.rs
+@ disk/check.rs
 -let parents = cx.ids::<Text>().filter_map(|path| path.parent());
 +let parents = cx.ids::<Text>().filter_map(|path| path.parent()).take(0);
 
 # 8.12 слежка за закрытым остаётся
-@ disk/mod.rs
+@ disk/check.rs
 -        self.watch.retain(|dir, _| wanted.contains(&**dir));
 
 # 8.13 каждая смена каталогов заводит все слежки заново
-@ disk/mod.rs
+@ disk/check.rs
 -        self.watch.retain(|dir, _| wanted.contains(&**dir));
 +        self.watch.clear();
 
@@ -168,7 +168,7 @@
 +let (paths, copy) = (held.paths, false);
 
 # 8.34 нажатая среди выделенных сразу выбирается одна
-@ files/mod.rs
+@ files/choose.rs
 -        let keep = shelf.tree.is_marked(row) && shelf.tree.marked().len() > 1;
 +        let keep = false;
 
@@ -190,7 +190,7 @@
 +            (false, true) => {}
 
 # 8.38 меню предлагает вставить, когда нечего
-@ files/mod.rs
+@ files/acts.rs
 -            K::EditPaste => clip,
 +            K::EditPaste => true,
 
@@ -212,7 +212,7 @@
 -        }
 
 # 8.42 переписанный файл перечитывает каталог
-@ disk/mod.rs
+@ disk/check.rs
 -            let moved = foreign.iter().filter(|it| it.presence);
 +            let moved = foreign.iter();
 
@@ -225,11 +225,11 @@
 +                self.focused = focused;
 
 # 8.44 о нечитаемом каталоге молчат
-@ files/mod.rs
+@ files/dirs.rs
 -            Err(error) if loud => return cx.to(StatusMsg::Fail(error)),
 
 # 8.45 показанная строка - у края, а не ниже верха
-@ files/mod.rs
+@ files/dirs.rs
 -            shelf.sight.show_below(row, LEAD, rows, cx.now);
 +            shelf.sight.show(row, rows, cx.now);
 
@@ -248,7 +248,7 @@
 -        (self.seek, self.unfold) = (None, HashSet::new());
 
 # 8.49 создание оставляет каталог свёрнутым
-@ files/mod.rs
+@ files/acts.rs
 -                if !self.shelf.get(&()).is_some_and(open) {
 -                    self.toggle(row, cx);
 -                }

@@ -1,22 +1,22 @@
 # 18.01 авторы прежней ревизии: ответ о тексте до правок не сдвинут
-@ vcs/mod.rs
+@ vcs/lines.rs
 -        let mut kept = Arc::default();
 -        git::shift(&mut kept, &mut lines.blame, &moves, count);
 +        let _ = (&moves, count);
 
 # 18.02 авторы не едут за правками текста
-@ vcs/mod.rs
+@ vcs/lines.rs
 -            Some(moves) => git::shift(&mut lines.changes, &mut lines.blame, &moves, count),
 +            Some(_) => {}
 
 # 18.03 подпись строки - у любого текста, а не у показанного активной панели
-@ vcs/mod.rs
+@ vcs/lines.rs
 -        if shown != Some(path) {
 +        if shown.is_none() {
 
 # 18.04 вопрос о git - на каждую весть о ветках
 = отказ на вопрос о программе `Need` помнит сам: окошко второй раз не встаёт, лишняя только проверка
-@ vcs/mod.rs
+@ vcs/project.rs
 -        if std::mem::replace(&mut self.need_asked, true) {
 +        if false {
 
@@ -29,24 +29,24 @@
 +                self.focused = focused;
 
 # 18.06 записанный текст: ответы git о нём не устарели, состояния не спрошены
-@ vcs/mod.rs
+@ vcs/lines.rs
 -        self.outdate(std::slice::from_ref(path), false, cx);
 -        self.ask_blame(path, cx);
 +        self.ask_blame(path, cx);
 
 # 18.07 каталог .git не слушается
-@ vcs/mod.rs
+@ vcs/project.rs
 -                cx.subscribe(GitWatch(git), VcsMsg::Seen)
 +                cx.subscribe(GitWatch(git.join("нет")), VcsMsg::Seen)
 
 # 18.08 перемена в .git не старит ответы и не спрашивает состояния
-@ vcs/mod.rs
--    fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
+@ vcs/project.rs
+-    pub(super) fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
 -        self.outdate(&[], true, cx);
-+    fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
++    pub(super) fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
 
 # 18.09 окно просмотра подписывает ветку, а не просматриваемое
-@ vcs/mod.rs
+@ vcs/project.rs
 -            Some(Review {
 -                label: Some(label), ..
 -            }) => HeadingView {
@@ -60,17 +60,17 @@
 +        K::CodeNextChange => VcsMsg::Jump(-1).into(),
 
 # 18.11 курсор встаёт на первое изменённое место и не у только что открытого
-@ vcs/mod.rs
+@ vcs/lines.rs
 -        let first = changes.first().copied().filter(|_| fresh);
 +        let first = changes.first().copied().filter(|_| fresh || true);
 
 # 18.12 F7 без изменённых мест молчит
-@ vcs/mod.rs
+@ vcs/lines.rs
 -            None => cx.to(StatusMsg::Show(t(Words::NoChangedLines).into())),
 +            None => {}
 
 # 18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
-@ vcs/mod.rs
+@ vcs/project.rs
 -            (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
 +            (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
 
@@ -90,7 +90,7 @@
 +            branch: "",
 
 # 18.17 найденный репозиторий не спрашивает состояний сразу
-@ vcs/mod.rs
+@ vcs/project.rs
 -        if found {
 -            self.ask_statuses(cx);
 +        if found {
@@ -107,7 +107,7 @@
 +            blame.is_some_and(|it| !it.is_empty())
 
 # 18.20 после перехода на ветку ответы git не устарели: состояние и авторы - из кэша
-@ vcs/mod.rs
+@ vcs/project.rs
 -        self.outdate(&[], true, cx);
 -        cx.to(DiskMsg::Sweep);
 +        cx.to(DiskMsg::Sweep);
@@ -116,7 +116,7 @@
 +                self.outdate(paths, !moved.is_empty(), cx);
 
 # 18.21 список просмотра остаётся после закрытия проекта
-@ vcs/mod.rs
+@ vcs/project.rs
 -        self.changes.remove(&(), cx);
 
 # 18.22 переход на ветку с правками в открытых текстах
@@ -125,7 +125,7 @@
 +        if crate::list::edited(&cx.seen()).next().is_some() && false {
 
 # 18.23 переход на ветку не сверяет открытые тексты с диском
-@ vcs/mod.rs
+@ vcs/project.rs
 -        self.outdate(&[], true, cx);
 -        cx.to(DiskMsg::Sweep);
 +        self.outdate(&[], true, cx);
@@ -227,7 +227,7 @@
 +        .find_map(|_| None)
 
 # 18.41 нажатие сегмента без списка ничего не делает
-@ files/mod.rs
+@ files/acts.rs
 -                    cx.act(Act::Key(act), Source::Head(spot), PANEL);
 +                    drop(act);
 

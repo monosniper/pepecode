@@ -1,6 +1,6 @@
 # 19.01 ответ о картинке закрытой вкладки ставит вид
 = чтение закрытой снято по месту (`forget`), снятый запрос не доставляется: проверка - запас
-@ viewers/mod.rs
+@ viewers/read.rs
 -        let Some(sheet) = self.sheets.get_mut(path, cx) else {
 -            return;
 -        };
@@ -17,12 +17,12 @@
 +            Ok(picture) => sheet.shows = Shows::Picture(Shot::new(picture, None, cx.now)),
 
 # 19.02 сменившийся на диске файл не перечитывается
-@ viewers/mod.rs
+@ viewers/read.rs
 -            if sheet.disk != text.disk {
 +            if false {
 
 # 19.03 переименование читает вид заново: масштаб и место сброшены
-@ viewers/mod.rs
+@ viewers/read.rs
 -            Some(from) => self.moved(&from, path.clone(), cx),
 +            Some(from) => {
 +                self.forget(&from, cx);
@@ -30,32 +30,32 @@
 +            }
 
 # 19.04 кадр видео готовится без знака работы
-@ viewers/mod.rs
+@ viewers/read.rs
 -                let query = query.at(slot).sign(Sign::ReadingVideoFrame);
 +                let query = query.at(slot);
 
 # 19.05 без ffmpeg о нём не спрашивают
-@ viewers/mod.rs
+@ viewers/read.rs
 -        self.lacking(path, (programs, Purpose::Video), Retry::Reread, cx);
 +        let _ = (programs, Retry::Reread);
 
 # 19.06 поставленная программа не перечитывает вид
-@ viewers/mod.rs
+@ viewers/read.rs
 -            (Retry::Reread, Needed::Installed) => {
 +            (Retry::Reread, Needed::Dropped) => {
 
 # 19.07 архив без программы молчит о ней
-@ viewers/mod.rs
+@ viewers/read.rs
 -            self.lacking(path, (vec![program], purpose), Retry::Reread, cx);
 +            let _ = (program, purpose);
 
 # 19.08 текст под новым именем не узнан: вид читается заново, прежний висит
-@ viewers/mod.rs
+@ viewers/read.rs
 -                .and_then(|sheet| renamed(sheet.opened, &seen));
 +                .and_then(|_| None::<PathBuf>);
 
 # 19.09 картинка, ставшая негодной, остаётся прежней
-@ viewers/mod.rs
+@ viewers/read.rs
              Ok(picture) => sheet.shows = Shows::Picture(Shot::new(picture, None, cx.now)),
              Err(error) => {
 -                sheet.shows = Shows::Broken(error.clone());

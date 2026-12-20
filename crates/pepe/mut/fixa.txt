@@ -69,6 +69,6 @@
 -            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {
 +            Input::Wheel { delta, phase, .. } if *area == AreaId::Rail => {
 # fa.16 колесо над шапкой панели список чатов не листает
-@ files/mod.rs
+@ files/choose.rs
 -            Some(Part::Talk) => cx.to(TalkMsg::Wheel(wheel)),
 +            Some(Part::Talk) => drop(wheel),

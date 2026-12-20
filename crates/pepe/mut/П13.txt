@@ -11,7 +11,7 @@
 +                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
 
 # 13.03 сверка стенограммы
-@ disk/mod.rs
+@ disk/check.rs
 -        if self.writing_now.get(path).is_some() || self.live.contains(path) {
 +        if self.writing_now.get(path).is_some() {
 
@@ -59,7 +59,7 @@
 +                drop(at);
 
 # 13.12 копии проверок - перемены
-@ disk/mod.rs
+@ disk/check.rs
 -            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
 +            is_temporary(name)
 
@@ -114,7 +114,7 @@
 +        if buffer.same_as(&text.snapshot) && false {
 
 # 13.r01 вопрос не узнаёт нынешнюю отметку файла (файл удалён и вернулся прежним)
-@ disk/mod.rs
+@ disk/check.rs
 -        if let Some(asked) = self.asked.get_mut(&path, cx) {
 -            asked.seen = seen;
 -        }
@@ -127,7 +127,7 @@
 +                Some((known, Ok(Some(now)))) if now != known => return Written::Refused,
 
 # 13.r03 сверка не узнаёт свою прежнюю запись
-@ disk/mod.rs
+@ disk/check.rs
 -        [now].into_iter().chain(own.filter(of(text))).collect()
 +        [now].into_iter().chain(own.filter(|_| false)).collect()
 
@@ -137,17 +137,17 @@
 +                None if false => open.write(again.over, cx),
 
 # 13.r05 на диске то же, что в правленом тексте, - вопрос
-@ disk/mod.rs
+@ disk/check.rs
 -            Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
 +            Check::Other { .. } | Check::Ours { .. } if text.dirty => self.ask(path, seen, cx),
 
 # 13.r06 свои записи - чужие перемены
-@ disk/mod.rs
+@ disk/check.rs
 -        let foreign = |it: &&Change| !self.own.get(&it.path).is_some_and(recent);
 +        let foreign = |_: &&Change| true;
 
 # 13.r07 итог сверки во время записи не отброшен
-@ disk/mod.rs
+@ disk/check.rs
          let Some(text) = cx.see::<Text>(&path) else {
              return;
          };
@@ -170,7 +170,7 @@
                  self.leave_failed(cx);
 
 # 13.r10 прочитанное кладётся поверх набранного за время сверки (Disk)
-@ disk/mod.rs
+@ disk/check.rs
 -            Check::Other { buffer, stamp } if text.revision() == asked => {
 +            Check::Other { buffer, stamp } if text.revision() == asked || true => {
 
@@ -180,7 +180,7 @@
 +                let same = |_: &Open| true;
 
 # 13.r12 нечитаемый файл - удалён
-@ disk/mod.rs
+@ disk/check.rs
 -        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
 +        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return Check::Gone,
 
@@ -198,7 +198,7 @@
 +            cx.to(ended);
 
 # 13.r15 каталоги открытых текстов не слышны
-@ disk/mod.rs
+@ disk/check.rs
 -            .chain(parents)
 +            .chain(parents.filter(|_| false))
 
@@ -208,7 +208,7 @@
 +                if focused && !was && false {
 
 # 13.r17 в файле больше не текст - текст заменён
-@ disk/mod.rs
+@ disk/check.rs
 -            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
 +            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
 

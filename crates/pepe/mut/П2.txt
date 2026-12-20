@@ -230,12 +230,12 @@
 +            KeyRef::Project(()) if self.watch.is_empty() => self.listen(cx),
 
 # 1.44 сверка не сравнивается с нынешней отметкой
-@ disk/mod.rs
+@ disk/check.rs
 -if seen == text.disk {
 +if seen == text.disk && path.as_os_str().is_empty() {
 
 # 1.45 сверка посреди записи судит о файле
-@ disk/mod.rs
+@ disk/check.rs
  };
 -if self.writing_now.get(&path).is_some() {
 +if path.as_os_str().is_empty() {
@@ -350,13 +350,13 @@
 +}
 
 # 1.69 взятое по прежнему вопросу снимает новый
-@ disk/mod.rs
+@ disk/check.rs
 -if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
 +asked.taking = None;
 +if self.writing_now.get(&path).is_some() {
 
 # 1.70 нечитаемый файл читается на каждую сверку
-@ disk/mod.rs
+@ disk/check.rs
 -self.unread.insert(path.clone(), stamp);
 +let _ = stamp;
 
@@ -387,7 +387,7 @@
 -self.check(&path, cx);
 
 # 2.02 сброс Disk: о потерянных переменах не сказано остальным (серверу)
-@ disk/mod.rs
+@ disk/check.rs
 -            cx.emit(DiskEvent::Changed {
 -                paths: Vec::new(),
 -                moved: Vec::new(),
@@ -406,7 +406,7 @@
 +Event::Exec(ExecEvent::Failed(Part::Texts))
 
 # 2.05 файл вернулся прежним, а вопрос стоит
-@ disk/mod.rs
+@ disk/check.rs
  if seen == text.disk {
 -self.asked.remove(&path, cx);
  return;
@@ -482,12 +482,12 @@
 +if revision.is_some() && self.word.as_ref().is_some_and(stale) {
 
 # 3.01 сверка не обновляет увиденную отметку вопроса
-@ disk/mod.rs
+@ disk/check.rs
 -asked.seen = seen;
 +let _ = &asked;
 
 # 3.02 сверка не узнаёт своей записи
-@ disk/mod.rs
+@ disk/check.rs
 -[now].into_iter().chain(own.filter(of(text))).collect()
 +[now].into_iter().chain(own.filter(|_| false)).collect()
 
@@ -502,18 +502,18 @@
 +None if again.over && false => open.write(again.over, cx),
 
 # 3.05 содержимое сравнивается только у чистого
-@ disk/mod.rs
+@ disk/check.rs
 -let (contents, revision) = (self.contents(path, text), text.revision());
 +let (mut contents, revision) = (self.contents(path, text), text.revision());
 +contents.retain(|_| !text.dirty);
 
 # 3.06 содержимое сравнивается без кодировки
-@ disk/mod.rs
+@ disk/check.rs
 -match ours.find(|it| buffer.same_as(&it.snapshot)) {
 +match ours.find(|it| buffer.snapshot().text() == it.snapshot.text()) {
 
 # 3.07 файл читается без оглядки на кодировку текста
-@ disk/mod.rs
+@ disk/check.rs
 -let wanted = contents.first().map(|it| it.snapshot.encoding());
 +let wanted = None;
 
@@ -669,12 +669,12 @@
 +self.own.remove(path);
 
 # 3.33 своё не стареет
-@ disk/mod.rs
+@ disk/check.rs
 -let recent = |own: &Own| now - own.at < OWN;
 +let recent = |own: &Own| now - own.at < OWN * 1_000;
 
 # 3.34 второе "взять с диска" заменяет первое
-@ disk/mod.rs
+@ disk/check.rs
 -if asked.taking.is_some() {
 +if asked.taking.is_some() && false {
 
@@ -684,7 +684,7 @@
 -cx.cancel(Slot::of(TAKE, &path));
 
 # 3.36 взятое принимается без вопроса
-@ disk/mod.rs
+@ disk/check.rs
 -let Some(asked) = self.asked.get_mut(&path, cx) else {
 -return;
 -};
@@ -717,7 +717,7 @@
 +let solved = |_: &Asked| text.is_none();
 
 # 3.41 вопрос об удалённом держит чистый текст
-@ disk/mod.rs
+@ disk/check.rs
 -Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
 +Check::Other { .. } if text.dirty || self.asked.get(&path).is_some() => {
 +self.ask(path, seen, cx)
@@ -729,13 +729,13 @@
 +let dirty = seen.see::<Text>(path).is_some();
 
 # 3.43 нечитаемый чистый файл оставляет вопрос
-@ disk/mod.rs
+@ disk/check.rs
 -self.asked.remove(&path, cx);
  if let Some(error) = error {
  let (path, error) = (&path.display(), &error);
 
 # 3.44 прочитанное о прежнем тексте перечитывается поверх
-@ disk/mod.rs
+@ disk/check.rs
 -Check::Other { buffer, stamp } if text.revision() == asked => {
 +Check::Other { buffer, stamp } => {
 
@@ -886,7 +886,7 @@
 +open.again = during.filter(|_| dirty).map(|during| Again {
 
 # 4.06 отказ чтения оставляет ожидание взятого
-@ disk/mod.rs
+@ disk/check.rs
 -if asked.taking.take() != Some(revision) || self.writing_now.get(&path).is_some() {
 +let gone = matches!(answer, Answer::Fresh(Check::Gone | Check::Unread { .. }));
 +let waited = asked.taking;
@@ -896,7 +896,7 @@
 +if waited != Some(revision) || self.writing_now.get(&path).is_some() {
 
 # 4.07 взятое пишет отметку сверки
-@ disk/mod.rs
+@ disk/check.rs
  cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
  }
 +if let Check::Other { stamp, .. } = &check {
@@ -910,7 +910,7 @@
 +|asked: &Asked| asked.seen.is_some() && text.is_none();
 
 # 4.09 отказ взятого сверки не просит
-@ disk/mod.rs
+@ disk/check.rs
 -_ => self.check(&path, cx),
 -}
 -}
@@ -920,7 +920,7 @@
 +}
 
 # 4.10 итог о своей записи прежней истории принимается
-@ disk/mod.rs
+@ disk/check.rs
 -} if revision >= text.loaded => cx.to(TextsMsg::Saved {
 +} => cx.to(TextsMsg::Saved {
 
@@ -1074,12 +1074,12 @@
 +Some((_, Ok(None))) => return Written::Refused,
 
 # 6.02 не узнать, есть ли файл, - он удалён
-@ disk/mod.rs
+@ disk/check.rs
 -Err(_) => return Check::Unknown,
 +Err(_) => return Check::Gone,
 
 # 6.03 файл, исчезнувший перед чтением, - нечитаемый
-@ disk/mod.rs
+@ disk/check.rs
 -Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
 +Err(error) if error.kind() == io::ErrorKind::NotFound && false => return Check::Gone,
 
