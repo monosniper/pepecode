@@ -1037,3 +1037,21 @@ fn pointer_over_the_other_pane_follows_what_it_shows() {
         }
     });
 }
+
+/// Края окна - поверх окошка, и оно их не держит, как у main.
+#[test]
+fn window_edges_answer_under_a_window() {
+    use ResizeDirection::*;
+    both(FILES, |h| {
+        h.open("a.txt", false);
+        h.key("x");
+        h.key("Ctrl+W");
+        assert!(h.title().is_some(), "окошко");
+        let edge = Point { x: 0.0, y: 300.0 };
+        h.exec.pointer(edge);
+        assert_eq!(h.exec.cursor(), Cursor::from(West));
+        h.tap(edge, Button::Left, 1);
+        assert_eq!(h.exec.take_window(), [WindowOp::DragResize(West)]);
+        assert!(h.title().is_some(), "окошко на месте");
+    });
+}
