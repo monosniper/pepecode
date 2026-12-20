@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::hints::crumbs::{Symbol, path as crumbs_path, symbols};
+use pepe_lib::hints::crumbs::{Symbol, path as crumbs_path};
 use pepe_ui::draw::{
     Display, Look,
     pen::{CRUMBS, Pen, crumb_spots},
@@ -35,16 +35,15 @@ pub(super) fn bar_area(path: PathBuf) -> AreaRef {
     }
 }
 
-/// Части строения `outline`, в которых стоит курсор `caret` текста `text`, от внешней.
+/// Части строения `outline`, в которых стоит курсор `caret` открытого текста, от внешней.
 fn parts(
     (text, caret, outline): (Option<&TextView>, Option<&CaretView>, Option<&OutlineView>),
 ) -> Vec<Symbol> {
-    let (Some(text), Some(caret), Some(outline)) = (text, caret, outline) else {
+    let (Some(_), Some(caret), Some(outline)) = (text, caret, outline) else {
         return Vec::new();
     };
-    let found = symbols(Some((*outline.symbols).clone()), &text.snapshot);
 
-    crumbs_path(&found, caret.cursor)
+    crumbs_path(&outline.found, caret.cursor)
         .into_iter()
         .cloned()
         .collect()

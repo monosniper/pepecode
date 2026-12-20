@@ -94,7 +94,7 @@ pub(crate) fn clock() -> Instant {
 /// Окно кадра; `None` - окна ещё нет (в тестах - окно обвязки или теста).
 pub(crate) fn screen(surface: &Option<Surface<OwnedDisplayHandle, Window>>) -> Option<Screen> {
     let screen = surface.as_ref().map(|surface| surface.window().into());
-    #[cfg(test)]
+    #[cfg(any(test, feature = "measure"))]
     let screen = screen.or_else(super::harness::screen);
 
     screen

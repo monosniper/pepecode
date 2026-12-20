@@ -12,11 +12,13 @@ use std::{
     collections::{BTreeMap, BTreeSet},
     ffi::OsString,
     path::{Path, PathBuf},
+    sync::Arc,
     time::{Duration, Instant},
 };
 
 use pepe_core::joined;
 use pepe_lib::{
+    hints::crumbs,
     infra::guard::NOTICE,
     lsp::{
         self, Program, Progress,
@@ -512,8 +514,13 @@ impl Servers {
                 self.follow(&path, cx);
             }
             Found::Symbols(Some(symbols)) => {
-                let symbols = symbols.clone();
-                let shape = Shape(OutlineView { revision, symbols });
+                let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
+                let (symbols, found) = (symbols.clone(), Arc::new(found));
+                let shape = Shape(OutlineView {
+                    revision,
+                    symbols,
+                    found,
+                });
                 self.outlines.insert(path, shape, cx);
             }
             _ => {}

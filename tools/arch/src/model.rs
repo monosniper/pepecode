@@ -145,23 +145,39 @@ pub fn line(span: Span) -> usize {
     span.start().line
 }
 
-/// Код только для тестов: `#[test]`, `cfg(test)`, `cfg(feature = "tests")` у `pepe-lib`.
+/// Код только для тестов: `#[test]`, `cfg(test)`, `cfg(feature = "tests")` у `pepe-lib`; и
+/// инструмента замеров `cfg(feature = "measure")`: в редактор он не собирается. `any` - все
+/// условия такие, `all` - хоть одно.
 pub fn is_test(attrs: &[Attribute]) -> bool {
     attrs.iter().any(|a| {
         let path = a.path();
         if path.is_ident("test") {
             return true;
         }
-        if !path.is_ident("cfg") {
-            return false;
-        }
-        let feature = |m: syn::MetaNameValue| {
-            m.path.is_ident("feature")
-                && matches!(&m.value, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Str(s) if s.value() == "tests"))
-        };
-        a.parse_args::<syn::Ident>().is_ok_and(|i| i == "test")
-            || a.parse_args::<syn::MetaNameValue>().is_ok_and(feature)
+        path.is_ident("cfg") && a.parse_args::<syn::Meta>().is_ok_and(|meta| testish(&meta))
     })
+}
+
+/// Условие `cfg`, при котором код собирается только в тесты или в замеры.
+fn testish(meta: &syn::Meta) -> bool {
+    match meta {
+        syn::Meta::Path(path) => path.is_ident("test"),
+        syn::Meta::NameValue(m) => {
+            m.path.is_ident("feature")
+                && matches!(&m.value, syn::Expr::Lit(l) if matches!(&l.lit, syn::Lit::Str(s) if ["tests", "measure"].contains(&s.value().as_str())))
+        }
+        syn::Meta::List(list) => {
+            let parse = syn::punctuated::Punctuated::<syn::Meta, syn::Token![,]>::parse_terminated;
+            let Ok(inner) = list.parse_args_with(parse) else {
+                return false;
+            };
+            match list.path.get_ident().map(|it| it.to_string()).as_deref() {
+                Some("any") => inner.iter().all(testish),
+                Some("all") => inner.iter().any(testish),
+                _ => false,
+            }
+        }
+    }
 }
 
 fn module_of(local: &str) -> String {

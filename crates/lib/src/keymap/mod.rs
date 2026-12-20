@@ -4,6 +4,8 @@
 
 mod defaults;
 mod edit;
+#[cfg(test)]
+mod outside;
 pub mod pressed;
 pub mod tab;
 pub mod tab_view;

@@ -28,6 +28,8 @@ use crate::{
 /// Область текста, из которой рисуют.
 pub(super) struct Pane<'a> {
     pub(super) sheet: Sheet<'a>,
+    /// Ряды, уже разложенные видом `Viewport` для этой области; `None` - раскладка здесь.
+    pub(super) rows: Option<&'a [Row]>,
     pub(super) decor: &'a TextDecorations,
     /// Курсоры видны.
     pub(super) caret: bool,
@@ -48,7 +50,14 @@ impl Pane<'_> {
                 area.height,
                 self.sheet.look.theme.background,
             );
-            let rows = self.sheet.rows(area.height);
+            let laid;
+            let rows = match self.rows {
+                Some(rows) => rows,
+                None => {
+                    laid = self.sheet.rows(area.height);
+                    &laid[..]
+                }
+            };
             let (first, last) = (rows.first(), rows.last());
             let seen = first.map_or(0, |row| row.line)..=last.map_or(0, |row| row.line);
             // Выделения, задевающие видимые строки: начало и конец.
@@ -57,7 +66,7 @@ impl Pane<'_> {
                 .filter(|(from, to)| from != to)
                 .filter(|(from, to)| from.line <= *seen.end() && to.line >= *seen.start());
             let selected: Vec<(Cursor, Cursor)> = selected.collect();
-            for row in &rows {
+            for row in rows {
                 if self.doc(row.line).is_none() {
                     self.row(row, &selected, width, out);
                 }
@@ -66,7 +75,7 @@ impl Pane<'_> {
             for row in rows.iter().filter(|row| row.piece == 0) {
                 self.docs(row, area, out);
             }
-            for row in &rows {
+            for row in rows {
                 self.note(row, area.width, out);
             }
             if let Some(alpha) = self.bar {
@@ -555,6 +564,7 @@ mod tests {
         let corner = (editor.left(), editor.top());
         let pane = Pane {
             sheet: Sheet::new(editor, corner, (&look, &fonts), area.width),
+            rows: None,
             decor,
             caret: view.caret,
             bar: Some(view.bar),

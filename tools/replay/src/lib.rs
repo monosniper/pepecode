@@ -4,10 +4,12 @@
 //!
 //! Эталон: `PEPE_REPLAY=<каталог> cargo test -p pepe replay::player::replay`, сравнение -
 //! `cargo run -p pepe-replay -- <эталон> <проверяемый> tools/replay/frames-allowed.txt`.
-//! Проверяемый - `PEPE_REPLAY=<каталог> cargo test -p pepe-next replay`.
+//! Проверяемый - `PEPE_REPLAY=<каталог> cargo test -p pepe-next replay`. Записи не из `replay/` -
+//! `PEPE_REPLAY_RECORDS=<каталог или файл записи>`.
 
 mod compare;
 mod outcome;
+pub mod random;
 mod record;
 mod wait;
 
@@ -21,18 +23,32 @@ pub use outcome::{Entry, Frame, Outcome};
 pub use record::{Button, FONTS, Point, Record, Server, Step, parse};
 pub use wait::{Wait, What};
 
-/// Каталог записей репозитория.
+/// Откуда берутся записи вместо каталога репозитория: каталог или одна запись.
+pub const RECORDS: &str = "PEPE_REPLAY_RECORDS";
+
+/// Каталог записей репозитория или путь из `RECORDS`.
 pub fn records() -> PathBuf {
-    Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay")
+    match std::env::var_os(RECORDS) {
+        Some(path) => PathBuf::from(path),
+        None => Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay"),
+    }
 }
 
-/// Записи каталога `dir` по имени файла без `.txt`.
+/// Записи берутся из каталога репозитория.
+pub fn own_records() -> bool {
+    std::env::var_os(RECORDS).is_none()
+}
+
+/// Записи каталога `dir` по имени файла без `.txt`; `dir` - файл: одна эта запись.
 pub fn read(dir: &Path) -> Result<Vec<(String, Record)>, String> {
     let shown = |error: std::io::Error| format!("{}: {error}", dir.display());
-    let mut paths: Vec<PathBuf> = (fs::read_dir(dir).map_err(shown)?)
-        .filter_map(|entry| Some(entry.ok()?.path()))
-        .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
-        .collect();
+    let mut paths: Vec<PathBuf> = match dir.is_file() {
+        true => vec![dir.to_owned()],
+        false => (fs::read_dir(dir).map_err(shown)?)
+            .filter_map(|entry| Some(entry.ok()?.path()))
+            .filter(|path| path.extension().is_some_and(|extension| extension == "txt"))
+            .collect(),
+    };
     paths.sort();
 
     (paths.iter())
@@ -56,9 +72,13 @@ pub struct Place {
 }
 
 impl Place {
-    /// `name` - каталог во временном каталоге системы; обычный - `Place::COMMON`.
+    /// `name` - каталог во временном каталоге системы; обычный - `Place::COMMON`, вместо него -
+    /// `PEPE_REPLAY_PLACE`, если задано: прогоны рядом не ждут друг друга.
     pub fn take(name: &str) -> Place {
-        let dir = std::env::temp_dir().join(name);
+        let own = std::env::var(Self::OWN)
+            .ok()
+            .filter(|_| name == Self::COMMON);
+        let dir = std::env::temp_dir().join(own.as_deref().unwrap_or(name));
         fs::create_dir_all(&dir).expect("каталог прогонов");
         let lock = File::create(dir.join(".lock")).expect("замок прогонов");
         lock.lock().expect("замок прогонов");
@@ -70,6 +90,7 @@ impl Place {
     }
 
     pub const COMMON: &str = "pepe-replay";
+    pub const OWN: &str = "PEPE_REPLAY_PLACE";
 }
 
 /// Запасные шрифты прогона с размерами файлов.
