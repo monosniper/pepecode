@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     {
         return pepe::measure::run();
     }
-    let (config, state) = (platform::config(), platform::state());
+    let (config, state) = world::dirs();
     log::start(state.clone());
     guard::install();
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {

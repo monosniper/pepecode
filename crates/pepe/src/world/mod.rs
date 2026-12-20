@@ -64,7 +64,7 @@ pub use board::{Clip, Pasted, Pasting};
 pub(crate) use chat::saved;
 pub use edge::Edge;
 pub use grammars::Highlighting;
-pub use launch::Launch;
+pub use launch::{Launch, dirs};
 pub use project::{Grep, Grepped, Swap};
 #[cfg(test)]
 pub(crate) use project::{fits, grep, swap};

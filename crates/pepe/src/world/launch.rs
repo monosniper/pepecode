@@ -1,8 +1,14 @@
-//! Запуск: разбор аргументов командной строки.
+//! Запуск: разбор аргументов командной строки, каталоги настроек и состояния.
 
 use std::{ffi::OsString, fs, path::PathBuf};
 
+use pepe_lib::platform;
 use pepe_ui::text::Phrase;
+
+/// Каталоги настроек и состояния.
+pub fn dirs() -> (Option<PathBuf>, Option<PathBuf>) {
+    (platform::config(), platform::state())
+}
 
 /// Что открыть.
 #[derive(Debug, Default, PartialEq)]
