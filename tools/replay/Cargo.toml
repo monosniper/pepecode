@@ -3,16 +3,7 @@ name = "pepe-replay"
 edition.workspace = true
 license.workspace = true
 publish = false
-default-run = "frame-diff"
 
 [dependencies]
 pepe-ui = { path = "../../crates/ui", features = ["drawn"] }
 flate2 = { version = "1.1", default-features = false, features = ["rust_backend"] }
-
-[[bin]]
-name = "frame-diff"
-path = "src/main.rs"
-
-[[bin]]
-name = "random"
-path = "src/bin/random.rs"

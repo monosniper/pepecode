@@ -8,12 +8,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::Wait;
 use flate2::{Compression, read::DeflateDecoder, write::DeflateEncoder};
 use pepe_ui::paint::drawn::{Drawn, Kind};
-
-/// Чего у проверяемого нет.
-pub(crate) const WAITS: &str = "ждёт.txt";
 
 /// Нарисованное: что, где (левый, верхний, правый, нижний край) и каким цветом.
 #[derive(Clone, Debug, PartialEq)]
@@ -165,13 +161,6 @@ impl Outcome {
 
     pub fn frame(&self, name: &str, frame: &Frame) -> io::Result<()> {
         frame.write(&self.dir, name)
-    }
-
-    /// Чего у редактора нет для этой записи.
-    pub fn waits(&self, waits: &[Wait]) -> io::Result<()> {
-        let text: String = waits.iter().map(|wait| format!("{wait}\n")).collect();
-
-        fs::write(self.dir.join(WAITS), text)
     }
 
     pub fn finish(self) -> io::Result<()> {

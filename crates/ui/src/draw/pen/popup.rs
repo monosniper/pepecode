@@ -546,7 +546,7 @@ mod tests {
         let rows = [
             PopRow {
                 text: "fn open(path: &Path) -> Result<Buffer>",
-                sub: "crates/next/src/exec/очень/длинный/путь/view.rs:120",
+                sub: "crates/pepe/src/exec/очень/длинный/путь/view.rs:120",
                 sign: Sign::File("view.rs"),
                 code: Some((spans, (3, 7))),
                 marks: (&[], &[1, 2]),

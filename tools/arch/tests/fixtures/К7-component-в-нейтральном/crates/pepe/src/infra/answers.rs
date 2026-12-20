@@ -1,1 +1,0 @@
-impl Component for Texts {}

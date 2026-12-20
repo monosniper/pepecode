@@ -1,451 +1,415 @@
-//! Порядок записи файлов и закрытия окна, вопрос о несохранённых правках при закрытии вкладок и
-//! окна: правки не теряются молча. Держит копию `dirty` открытых текстов (факты `Texts`).
+//! Закрытие окна и вкладок с несохранёнными правками.
 
-use std::collections::BTreeMap;
-use std::path::PathBuf;
+pub mod msg;
+pub mod view;
 
-use crate::app::ask::{Never, Pending, Ticket};
-use crate::app::{Answer, Cx, Fact, Fx, Layers, Part};
-use crate::chrome::{
-    notice::msg::NoticeMsg,
-    popup::modal::{Decision, SAVE, modal_decision, unsaved},
+use std::{collections::BTreeMap, path::PathBuf};
+
+use pepe_ui::text::{Text as Label, t};
+
+use crate::session::msg::SessionMsg;
+use crate::{
+    disk::{msg::DiskEvent, view::Writing},
+    exec::{
+        AskId, Asker, Component, Cx, Event, ExecEvent, Family, KeyRef, Part, Reader, Reply,
+        Service, Tracked, View, feeds, work::Slot,
+    },
     popup::{
         Popup,
-        msg::{PopupAnswer, PopupMsg},
+        msg::{Ask, Choice, Picked, Question},
     },
+    texts::{msg::TextsMsg, view::Text},
 };
-use crate::editor::texts::msg::{Doc, TextsMsg};
-use crate::paint::Focus;
-use crate::session::msg::SessionMsg;
-use crate::text::{Text, t};
-use msg::{GuardMsg, Scope};
-
-pub(crate) mod msg;
-
-const CLOSING: &str = t(Text::WindowClosesAfterSave);
+use msg::{GuardMsg, Leave};
+use view::Quitting;
 
 /// Чего ждёт закрытие окна.
-#[derive(Debug, PartialEq)]
-enum QuitWait {
-    /// Закрыть просили во время записи: после неё правки проверяются заново.
+enum Quit {
+    /// Конца записи: проверки заново.
     Check,
-    /// Выбор сделан в окошке: окно закрывается после удачной записи.
-    Confirmed,
+    /// Записи файлов, о которых ответили "Сохранить".
+    Confirmed(Waiting),
 }
 
-/// Запись файла и закрытие окна: следит, чтобы правки не терялись молча.
-#[derive(Debug, Default)]
-pub(crate) struct Guard {
-    /// Идёт запись файла.
-    saving: bool,
-    /// За время записи запрошено ещё одно сохранение.
-    pending_save: Option<Scope>,
-    /// Окно закроется, как только завершится запись.
-    quitting: Option<QuitWait>,
-    /// Ошибка последней записи.
-    failure: Option<String>,
-    /// Вкладки, которые закроются после записи их файлов.
-    closing: Vec<PathBuf>,
-    /// Вопросы о несохранённых правках: файлы каждого и закрывается ли окно.
-    asked: Pending<(Vec<PathBuf>, bool)>,
-    /// Открытые тексты - копии `Doc`: правки (`dirty`) решают закрытие после записи.
-    docs: BTreeMap<PathBuf, Doc>,
+/// Файлы и ревизия текста каждого, о которой ответили: по ней узнаётся переименованный.
+type Waiting = BTreeMap<PathBuf, u64>;
+
+#[derive(Default)]
+pub struct Guard {
+    quitting: Tracked<Quit>,
+    /// Вкладки, которые закроются после записи.
+    closing: Waiting,
+    asked: Option<Asked>,
+    /// Смена проекта ждёт ответа.
+    leaving: Option<Leaving>,
+    /// Вопрос о правках при смене проекта.
+    leave_asked: Option<Asked>,
 }
 
-/// Два запроса записи в один: все файлы поглощают любой список, списки сливаются.
-fn merge(before: Scope, after: Scope) -> Scope {
-    let (mut before, after) = (before?, after?);
-    for path in after {
-        if !before.contains(&path) {
-            before.push(path);
-        }
+/// Кто спросил о смене проекта и записи каких файлов она ждёт после "Сохранить".
+struct Leaving {
+    asker: Asker<Guard>,
+    waiting: Option<Waiting>,
+}
+
+feeds! { Guard {
+    quitting: Quit[id: ()] => { Quitting(id) }
+} }
+
+impl View<Quitting> for Quit {
+    fn view(&self, (): &(), _: &mut Reader) {}
+}
+
+/// Место вопроса о правках.
+const ASKED: Slot = Slot::new("unsaved");
+/// Место вопроса о правках при смене проекта.
+const LEAVE: Slot = Slot::new("leave");
+
+/// Варианты вопроса; надпись "Сохранить" - по отмеченным строкам.
+const DROP: usize = 0;
+const CANCEL: usize = 1;
+const SAVE: usize = 2;
+
+/// Вопрос о правках в `files`: закрыть окно (`exit`) или вкладки.
+fn question(exit: bool, files: &Waiting) -> Ask {
+    let title = match exit {
+        true => Label::SaveBeforeQuit,
+        false => Label::SaveBeforeClose,
+    };
+    let row = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
+
+    Ask::Question(Question {
+        title: t(title).into(),
+        text: t(Label::UnsavedWillBeLost).into(),
+        checks: files.keys().map(row).collect(),
+        paths: true,
+        options: vec![
+            Choice::danger(t(Label::DontSave)),
+            Choice::new(t(Label::Cancel)),
+            Choice::new(""),
+        ],
+        primary: SAVE,
+        cancel: Some(CANCEL),
+        save: Some((SAVE, exit)),
+        ..Question::default()
+    })
+}
+
+/// Файлы открытого вопроса.
+struct Asked {
+    waiting: Waiting,
+    /// Ревизии его строк: по ним флажок находит свой файл и после переименования.
+    rows: Vec<u64>,
+}
+
+impl Asked {
+    /// Отмеченные и прочие файлы ответа.
+    fn split(self, checks: &[bool]) -> (Vec<PathBuf>, Vec<PathBuf>) {
+        let on = |known: &u64| {
+            self.rows
+                .iter()
+                .zip(checks)
+                .any(|(row, &on)| on && row == known)
+        };
+        let (on, off): (Waiting, Waiting) = self.waiting.into_iter().partition(|(_, it)| on(it));
+
+        (on.into_keys().collect(), off.into_keys().collect())
     }
+}
 
-    Some(before)
+fn is_dirty(path: &PathBuf, cx: &Cx<Guard>) -> bool {
+    cx.see::<Text>(path).is_some_and(|text| text.dirty)
+}
+
+/// Нынешнее на диске, и ничего не пишется.
+fn is_written(path: &PathBuf, cx: &Cx<Guard>) -> bool {
+    !is_dirty(path, cx) && cx.see::<Writing>(path).is_none()
+}
+
+fn revision(path: &PathBuf, cx: &Cx<Guard>) -> Option<u64> {
+    cx.see::<Text>(path).map(|text| text.revision())
+}
+
+/// Ждущее - за своими текстами: закрытых нет, переименованные - под новым именем.
+fn follow(waiting: Waiting, cx: &Cx<Guard>) -> Waiting {
+    let now = |(path, known): (PathBuf, u64)| {
+        let moved = || cx.ids::<Text>().find(|it| revision(it, cx) == Some(known));
+        let now = match revision(&path, cx) {
+            Some(_) => Some(path),
+            None => moved().cloned(),
+        };
+
+        now.map(|path| (path, known))
+    };
+
+    waiting.into_iter().filter_map(now).collect()
 }
 
 impl Guard {
-    /// Отказ последней записи.
-    pub(crate) fn failure(&self) -> Option<&String> {
-        self.failure.as_ref()
-    }
-
-    #[cfg(test)]
-    pub(crate) fn failed(&mut self, failure: String) {
-        self.failure = Some(failure);
-    }
-
-    /// Действие пользователя: отложенное закрытие отменяется. Возвращает, изменилась ли строка
-    /// статуса.
-    pub(crate) fn acted(&mut self) -> bool {
-        self.quitting.take().is_some()
-    }
-
-    /// Сообщение, которое занимает строку статуса целиком.
-    pub(crate) fn notice(&self) -> Option<&'static str> {
-        self.quitting.as_ref().map(|_| CLOSING)
-    }
-}
-
-impl Guard {
-    /// Закрыть окно: идёт запись - после неё (строка статуса); правок нет - выход; иначе вопрос
-    /// о текстах с правками, если о закрытии окна ещё не спрошено.
-    fn close(&mut self, fx: &mut Fx<Self>) {
-        if self.saving {
-            if self.quitting.is_none() {
-                self.quitting = Some(QuitWait::Check);
-                fx.redraw();
-            }
+    /// Закрывает окно: идёт запись - после неё, есть правки - с вопросом.
+    fn quit(&mut self, cx: &mut Cx<Self>) {
+        if cx.ids::<Writing>().next().is_some() {
+            self.quitting.insert((), Quit::Check, cx);
             return;
         }
-        let dirty: Vec<PathBuf> = (self.docs.values())
-            .filter(|doc| doc.dirty)
-            .map(|doc| doc.path.clone())
-            .collect();
-        match dirty.is_empty() {
-            true => leave(fx),
-            false => self.ask_unsaved(dirty, true, fx),
+        let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
+        let dirty: Vec<PathBuf> = dirty.cloned().collect();
+        if dirty.is_empty() {
+            return cx.to(SessionMsg::Exit);
         }
+        let question = self.asked(true, dirty, cx);
+        cx.ask::<Popup>(question, ASKED, GuardMsg::QuitAnswered);
     }
 
-    /// Запись файлов `scope` с правками: записи идут по одной, запрос во время записи ждёт её
-    /// конца, слитый с прочими отложенными.
-    fn save(&mut self, scope: Scope, fx: &mut Fx<Self>) {
-        if self.saving {
-            self.pending_save = Some(match self.pending_save.take() {
-                Some(before) => merge(before, scope),
-                None => scope,
-            });
+    /// Закрывает правленые тексты: чьё нынешнее уже пишется - после записи, прочие - с вопросом.
+    fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
+        let (written, asked): (Vec<_>, Vec<_>) = paths.into_iter().partition(written);
+        self.close_written(written, cx);
+        if asked.is_empty() {
             return;
         }
-        self.saving = true;
-        fx.to(TextsMsg::Write(scope));
+        let question = self.asked(false, asked, cx);
+        cx.ask::<Popup>(question, ASKED, GuardMsg::CloseAnswered);
     }
 
-    /// Запись кончилась, отказ - `failure`. Ждавшие записи вкладки без правок (копия уже после
-    /// `Saved`) закрываются; после отказа окно и вкладки остаются, отложенная запись не идёт в
-    /// обход отказа; иначе - отложенная запись или выход, который её ждал.
-    fn written(&mut self, failure: Option<String>, fx: &mut Fx<Self>) {
-        self.saving = false;
-        if failure.is_some() {
-            self.quitting = None;
-            self.pending_save = None;
-            self.closing.clear();
-        }
-        let (clean, waiting): (Vec<PathBuf>, Vec<PathBuf>) = std::mem::take(&mut self.closing)
-            .into_iter()
-            .partition(|path| self.docs.get(path).is_some_and(|doc| !doc.dirty));
-        self.closing = waiting;
-        if !clean.is_empty() {
-            fx.to(TextsMsg::Drop(clean));
-        }
-        self.failure = failure;
-        fx.redraw();
-        if let Some(scope) = self.pending_save.take() {
-            return self.save(scope, fx);
-        }
-        match self.quitting.take() {
-            Some(QuitWait::Check) => self.close(fx),
-            Some(QuitWait::Confirmed) => leave(fx),
-            None => {}
-        }
+    /// Вопрос о файлах `paths` открывается.
+    fn asked(&mut self, exit: bool, paths: Vec<PathBuf>, cx: &Cx<Self>) -> Ask {
+        let waiting = Self::waiting(paths, cx);
+        let question = question(exit, &waiting);
+        let rows = waiting.values().copied().collect();
+        self.asked = Some(Asked { waiting, rows });
+
+        question
     }
 
-    /// Ответ окошка: записать `save` и закрыть окно; пустой список - закрыть сразу.
-    fn quit(&mut self, save: Vec<PathBuf>, fx: &mut Fx<Self>) {
-        if save.is_empty() {
-            return leave(fx);
-        }
-        self.quitting = Some(QuitWait::Confirmed);
-        self.save(Some(save), fx);
+    fn waiting(paths: Vec<PathBuf>, cx: &Cx<Self>) -> Waiting {
+        let known = |path: PathBuf| revision(&path, cx).map(|known| (path, known));
+
+        paths.into_iter().filter_map(known).collect()
     }
 
-    /// Вопрос о правках текстов `paths` при их закрытии или при закрытии окна (`exit`); о тех же
-    /// файлах или о закрытии окна уже спрошено - ничего: отмеченное не сбрасывается.
-    fn ask_unsaved(&mut self, paths: Vec<PathBuf>, exit: bool, fx: &mut Fx<Self>) {
-        let asked = |(files, quit): &(Vec<PathBuf>, bool)| exit && *quit || *files == paths;
-        if self.asked.asks().any(asked) {
-            return;
+    /// Сменить проект: правок нет - сразу, есть - с вопросом; прежний спросивший получает отказ.
+    fn leave(&mut self, asker: Asker<Guard>, cx: &mut Cx<Self>) {
+        self.left(false, cx);
+        let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
+        let dirty: Vec<PathBuf> = dirty.cloned().collect();
+        if dirty.is_empty() {
+            return cx.answer(asker, Reply::Answered(true));
         }
-        let (ticket, asker) = fx.ask::<Popup>();
-        let question = Box::new(unsaved(exit, &paths));
-        self.asked.wait(ticket, (paths, exit));
-        fx.to(PopupMsg::Ask {
-            question,
-            focus: Focus::Button(SAVE),
+        let waiting = Self::waiting(dirty, cx);
+        let question = question(false, &waiting);
+        let rows = waiting.values().copied().collect();
+        self.leave_asked = Some(Asked { waiting, rows });
+        self.leaving = Some(Leaving {
             asker,
+            waiting: None,
         });
+        cx.ask::<Popup>(question, LEAVE, GuardMsg::LeaveAnswered);
     }
 
-    /// Ответ окошка о правках: "не сохранять" закрывает все тексты вопроса (окно - сразу),
-    /// "сохранить" - снятые с флажка сразу, отмеченные - после их записи (окно - после записи).
-    fn answered(&mut self, ticket: Ticket, answer: Answer, fx: &mut Fx<Self>) {
-        let Some((files, exit)) = self.asked.take(ticket) else {
-            return;
-        };
-        let Answer::Popup(answer) = answer else {
-            return;
-        };
-        let PopupAnswer::Pressed { button, checks } = *answer else {
-            return;
-        };
-        let marked: Vec<(PathBuf, bool)> = files.into_iter().zip(checks).collect();
-        match modal_decision(&marked, button) {
-            Decision::Cancel => {}
-            Decision::Discard if exit => leave(fx),
-            Decision::Save(on, _) if exit => self.quit(on, fx),
-            Decision::Discard => {
-                let paths = marked.into_iter().map(|(path, _)| path).collect();
-                fx.to(TextsMsg::Drop(paths));
-            }
-            Decision::Save(on, off) => {
-                if !off.is_empty() {
-                    fx.to(TextsMsg::Drop(off));
-                }
-                self.closing.extend(on.iter().cloned());
-                self.save(Some(on), fx);
-            }
+    /// Ответ о смене проекта; открытый вопрос о ней снят.
+    fn left(&mut self, go: bool, cx: &mut Cx<Self>) {
+        if self.leave_asked.take().is_some() {
+            cx.cancel(LEAVE);
+        }
+        if let Some(Leaving { asker, .. }) = self.leaving.take() {
+            cx.answer(asker, Reply::Answered(go));
         }
     }
 
-    /// Вопросы о текстах, правок в которых не осталось (записаны, закрыты), сняты: окошко -
-    /// `PopupMsg::Dismiss`.
-    fn settle(&mut self, fx: &mut Fx<Self>) {
-        let dirty = |path: &PathBuf| self.docs.get(path).is_some_and(|doc| doc.dirty);
-        while let Some(ticket) = self.asked.find(|(files, _)| !files.iter().any(dirty)) {
-            self.asked.take(ticket);
-            fx.to(PopupMsg::Dismiss(ticket));
+    /// Смена проекта ждала записи - отказ.
+    fn leave_failed(&mut self, cx: &mut Cx<Self>) {
+        if self.leaving.as_ref().is_some_and(|it| it.waiting.is_some()) {
+            self.left(false, cx);
         }
     }
 
-    /// Копии открытых текстов по факту `fact`.
-    fn copy(&mut self, fact: &Fact) {
-        match fact {
-            Fact::Opened(doc) | Fact::Edited { doc, .. } => {
-                self.docs.insert(doc.path.clone(), doc.clone());
+    /// Вкладки закроются, когда нынешнее в них записано.
+    fn close_written(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        self.closing.extend(Self::waiting(paths, cx));
+        self.settle(cx);
+    }
+
+    /// Отложенное - по опубликованному: записано всё, о чём ответили "Сохранить", - сделано;
+    /// текст правлен дальше - вкладка остаётся; всё под вопросом записано или закрыто - вопрос
+    /// снят, а о перечитанном с диска он стоит.
+    fn settle(&mut self, cx: &mut Cx<Self>) {
+        let waits = matches!(self.quitting.get(&()), Some(Quit::Confirmed(_)));
+        if waits && let Some(Quit::Confirmed(waiting)) = self.quitting.get_mut(&(), cx) {
+            *waiting = follow(std::mem::take(waiting), cx);
+            if waiting.keys().all(|path| is_written(path, cx)) {
+                self.quitting.remove(&(), cx);
+                cx.to(SessionMsg::Exit);
             }
-            Fact::Saved { path, clean, .. } => {
-                if let Some(doc) = self.docs.get_mut(path) {
-                    doc.dirty = !clean;
-                }
+        }
+        if let Some(Leaving {
+            waiting: Some(waiting),
+            ..
+        }) = &mut self.leaving
+        {
+            *waiting = follow(std::mem::take(waiting), cx);
+            if waiting.keys().all(|path| is_written(path, cx)) {
+                self.left(true, cx);
             }
-            Fact::Closed { path, .. } => {
-                self.docs.remove(path);
+        }
+        if let Some(Asked { waiting: asked, .. }) = &mut self.leave_asked {
+            *asked = follow(std::mem::take(asked), cx);
+            if asked.keys().all(|path| !is_dirty(path, cx)) {
+                self.left(true, cx);
             }
-            Fact::Moved(old, new) => {
-                self.docs.retain(|path, _| !path.starts_with(old));
-                for closing in &mut self.closing {
-                    if let Some(moved) = crate::infra::util::moved(closing, old, new) {
-                        *closing = moved;
-                    }
-                }
-            }
-            Fact::Resynced(state) => {
-                self.docs = (state.docs.iter())
-                    .map(|doc| (doc.path.clone(), doc.clone()))
-                    .collect();
-            }
-            _ => {}
+        }
+        self.closing = follow(std::mem::take(&mut self.closing), cx);
+        self.closing
+            .retain(|path, known| revision(path, cx) == Some(*known));
+        let done = self.closing.extract_if(.., |path, _| is_written(path, cx));
+        let paths: Vec<PathBuf> = done.map(|(path, _)| path).collect();
+        if !paths.is_empty() {
+            cx.to(TextsMsg::Drop { paths });
+        }
+        let Some(Asked { waiting: asked, .. }) = &mut self.asked else {
+            return;
+        };
+        *asked = follow(std::mem::take(asked), cx);
+        let same = |path, known: &u64| revision(path, cx) == Some(*known);
+        if asked
+            .iter()
+            .all(|(path, known)| same(path, known) && !is_dirty(path, cx))
+        {
+            self.asked = None;
+            cx.cancel(ASKED);
         }
     }
 }
 
-/// Выход: сеанс и окно пишет `Session`, окно закрывается.
-fn leave(fx: &mut Fx<Guard>) {
-    fx.to(SessionMsg::Exit);
-}
-
-impl crate::app::Component for Guard {
+impl Component for Guard {
     const PART: Part = Part::Guard;
+    const WATCHES: &'static [Family] = &[Family::Text, Family::Writing];
     type Msg = GuardMsg;
-    type Answer = Never;
+    type Event = crate::exec::Never;
 
-    /// Запрос записи гасит строку статуса (предупреждение о закрытии вкладки начнётся заново,
-    /// ошибка записи видна в ней); открытых текстов нет - ничего.
-    fn handle(&mut self, msg: Self::Msg, _: &mut Cx, fx: &mut Fx<Self>) {
+    /// Согласие - только выбор; снятый вопрос и сброс отвечающего - отказ от действия.
+    fn handle(&mut self, msg: GuardMsg, cx: &mut Cx<Self>) {
         match msg {
-            GuardMsg::Save(scope) if !self.docs.is_empty() => {
-                fx.to(NoticeMsg::Clear);
-                self.save(scope, fx);
+            GuardMsg::Quit => self.quit(cx),
+            GuardMsg::Close(paths) => self.close(paths, cx),
+            GuardMsg::QuitAnswered(answer) => {
+                let Some(asked) = self.asked.take() else {
+                    return;
+                };
+                match answer {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
+                        let (paths, _) = asked.split(&checks);
+                        let waiting = Quit::Confirmed(Self::waiting(paths.clone(), cx));
+                        self.quitting.insert((), waiting, cx);
+                        cx.to(TextsMsg::SaveAnswered(paths));
+                        self.settle(cx);
+                    }
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => cx.to(SessionMsg::Exit),
+                    _ => {}
+                }
             }
-            GuardMsg::Save(_) => {}
-            GuardMsg::Written { failure } => self.written(failure, fx),
-            GuardMsg::Close => self.close(fx),
-            GuardMsg::Unsaved { paths } => self.ask_unsaved(paths, false, fx),
-            GuardMsg::Answered(ticket, answer) => self.answered(ticket, answer, fx),
+            GuardMsg::Leave(asker) => self.leave(asker, cx),
+            GuardMsg::LeaveAnswered(answer) => {
+                let Some(asked) = self.leave_asked.take() else {
+                    return;
+                };
+                match answer {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
+                        let (paths, _) = asked.split(&checks);
+                        if let Some(leaving) = &mut self.leaving {
+                            leaving.waiting = Some(Self::waiting(paths.clone(), cx));
+                        }
+                        cx.to(TextsMsg::SaveAnswered(paths));
+                        self.settle(cx);
+                    }
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
+                    _ => self.left(false, cx),
+                }
+            }
+            GuardMsg::Withdrawn(id) => {
+                if self.leaving.as_ref().is_some_and(|it| it.asker.id() == id) {
+                    self.leaving = None;
+                    self.left(false, cx);
+                }
+            }
+            GuardMsg::CloseAnswered(answer) => {
+                let Some(asked) = self.asked.take() else {
+                    return;
+                };
+                match answer {
+                    Reply::Answered(Picked::Option {
+                        option: SAVE,
+                        checks,
+                    }) => {
+                        let (save, paths) = asked.split(&checks);
+                        cx.to(TextsMsg::Drop { paths });
+                        cx.to(TextsMsg::SaveAnswered(save.clone()));
+                        self.close_written(save, cx);
+                    }
+                    Reply::Answered(Picked::Option { option: DROP, .. }) => {
+                        let paths = asked.waiting.into_keys().collect();
+                        cx.to(TextsMsg::Drop { paths });
+                    }
+                    _ => {}
+                }
+            }
         }
     }
 
-    /// Копии текстов; закрытый текст больше не ждёт записи, вопрос о текстах без правок снят;
-    /// вопросы к сброшенному забыты, сброшенный `Disk` записи не допишет - отложенная запись
-    /// начинается заново.
-    fn on_fact(&mut self, fact: &Fact, _: &mut Cx, fx: &mut Fx<Self>) {
-        self.copy(fact);
-        if matches!(
-            fact,
-            Fact::Saved { .. } | Fact::Closed { .. } | Fact::Resynced(_)
-        ) {
-            self.settle(fx);
-        }
-        match fact {
-            // Ввод отменяет отложенное закрытие окна.
-            Fact::Acted { .. } if self.acted() => fx.redraw(),
-            Fact::Closed { path, .. } => self.closing.retain(|closing| closing != path),
-            // Начатая правка: вкладка этого текста после записи не закрывается.
-            Fact::Edited { doc, changes } if !changes.is_empty() => {
-                self.closing.retain(|closing| *closing != doc.path);
+    /// Действие пользователя отменяет отложенное закрытие окна; отказ записи и сброс того, кто
+    /// пишет, - и вкладок.
+    fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
+        match event {
+            Event::Exec(ExecEvent::Acted(_)) => {
+                self.quitting.remove(&(), cx);
+                self.leave_failed(cx);
             }
-            Fact::Resynced(state) => self.closing.retain(|closing| state.has(closing)),
-            Fact::Reset(Part::Disk) if self.saving => {
-                self.saving = false;
-                if let Some(scope) = self.pending_save.take() {
-                    self.save(scope, fx);
+            Event::Exec(ExecEvent::Failed(Part::Disk | Part::Texts))
+            | Event::Disk(DiskEvent::Written {
+                failure: Some(_), ..
+            }) => {
+                self.quitting.remove(&(), cx);
+                self.closing.clear();
+                self.leave_failed(cx);
+            }
+            Event::Disk(DiskEvent::Written { failure: None, .. }) => {
+                if let Some(Quit::Check) = self.quitting.get(&())
+                    && cx.ids::<Writing>().next().is_none()
+                {
+                    self.quitting.remove(&(), cx);
+                    self.quit(cx);
                 }
             }
-            Fact::Reset(part) => self.asked.forget(*part),
             _ => {}
         }
     }
 
-    fn layers(&self) -> Layers {
-        Layers::default()
+    fn changed(&mut self, _: &KeyRef, cx: &mut Cx<Self>) {
+        self.settle(cx);
     }
 
-    fn waits_on(&self, part: Part) -> bool {
-        self.asked.waits_on(part)
-    }
-
-    fn replay(&self, _: &mut Fx<Self>) {}
-
-    fn next_deadline(&self) -> Option<(std::time::Instant, &'static str)> {
-        None
-    }
-
-    fn on_deadline(&mut self, _: std::time::Instant, _: &mut Cx, _: &mut Fx<Self>) {}
-
-    /// Запись больше не ждётся, отложенная запись, ожидание выхода, вопросы и ждущие записи
-    /// вкладки снимаются: окно и вкладки остаются открытыми; копия `dirty` сходится повтором.
-    fn reset_after_panic(&mut self) {
-        self.saving = false;
-        self.pending_save = None;
-        self.quitting = None;
-        self.asked = Pending::default();
-        self.closing.clear();
+    fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
+        *self = Guard::default();
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
+/// Смена проекта спрашивает `Guard`: несохранённое не теряется молча.
+impl Service for Guard {
+    type Question = Leave;
+    type Reply = bool;
 
-    use crate::app::harness::{Harness, Part, Scene, Step, scenario};
-
-    #[test]
-    fn reset_after_panic_on_unsaved_asks_nothing_and_keeps_the_texts() {
-        let fall = |h: &mut Harness| {
-            h.panic_in(Part::Guard, Step::Msg("Unsaved"));
-            h.key("Ctrl+W");
-        };
-        let h = scenario!(
-            Guard,
-            scene: |s: Scene| s.project(&[("a.txt", "а")]).open("a.txt").edited("a.txt", "аа"),
-            steps: fall,
-        );
-        let guard: &Guard = h.view();
-        assert!(guard.asked.asks().next().is_none());
-        assert!(h.view::<Popup>().modal().is_none());
-        assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 1);
-        h.copies_agree();
+    fn asked(_: Leave, asker: Asker<Guard>) -> GuardMsg {
+        GuardMsg::Leave(asker)
     }
 
-    fn one(path: PathBuf) -> Scope {
-        Some(vec![path])
-    }
-
-    /// Две правленые вкладки.
-    fn edited(s: Scene) -> Scene {
-        s.project(&[("a.txt", "а"), ("b.txt", "б")])
-            .open("a.txt")
-            .open("b.txt")
-            .edited("a.txt", "аа")
-            .edited("b.txt", "бб")
-    }
-
-    /// Вопрос о закрытии вкладки открыт, её текст записан: правок нет - окошко снято
-    /// (`PopupMsg::Dismiss`), вкладка остаётся.
-    #[test]
-    fn question_about_saved_texts_is_dismissed() {
-        let steps = |h: &mut Harness| {
-            h.key("Ctrl+W");
-            let b = h.path("b.txt");
-            h.send(Part::Disk, GuardMsg::Save(one(b)));
-            h.run(Part::Disk, "запись файлов");
-        };
-        let h = scenario!(Guard, scene: edited, steps: steps);
-        assert!(h.view::<Popup>().modal().is_none());
-        assert!(h.view::<Guard>().asked.asks().next().is_none());
-        assert_eq!(h.view::<crate::editor::Texts>().iter().count(), 2);
-        h.copies_agree();
-    }
-
-    #[test]
-    fn delayed_saves_merge_their_files() {
-        let (a, b) = (PathBuf::from("a"), PathBuf::from("b"));
-        assert_eq!(merge(None, one(a.clone())), None);
-        assert_eq!(merge(one(a.clone()), None), None);
-        assert_eq!(merge(one(a.clone()), one(a.clone())), one(a.clone()));
-        assert_eq!(merge(one(a.clone()), one(b.clone())), Some(vec![a, b]));
-    }
-
-    #[test]
-    fn saves_run_one_at_a_time_and_the_delayed_one_follows() {
-        let steps = |h: &mut Harness| {
-            h.key("Ctrl+S");
-            let (a, b) = (h.path("a.txt"), h.path("b.txt"));
-            h.send(Part::Disk, GuardMsg::Save(one(a)));
-            h.send(Part::Disk, GuardMsg::Save(one(b)));
-        };
-        let mut h = scenario!(Guard, scene: edited, steps: steps);
-        let guard: &Guard = h.view();
-        let both = Some(vec![h.path("a.txt"), h.path("b.txt")]);
-        assert!(guard.saving);
-        assert_eq!(guard.pending_save, Some(both));
-        // Отложенная запись идёт следом: тексты уже записаны, её задание пустое.
-        h.run(Part::Disk, "запись файлов");
-        let guard: &Guard = h.view();
-        assert!(guard.saving && guard.pending_save.is_none());
-        h.run(Part::Disk, "запись файлов");
-        let guard: &Guard = h.view();
-        assert!(!guard.saving && guard.failure.is_none());
-    }
-
-    #[test]
-    fn failed_save_is_kept_for_the_status_line_until_a_save_succeeds() {
-        let steps = |h: &mut Harness| {
-            h.key("Ctrl+S");
-            h.lose(Part::Disk, "запись файлов");
-        };
-        let mut h = scenario!(Guard, scene: edited, steps: steps);
-        let guard: &Guard = h.view();
-        assert!(!guard.saving && guard.failure.is_some() && guard.quitting.is_none());
-        h.key("Ctrl+S");
-        h.run(Part::Disk, "запись файлов");
-        let guard: &Guard = h.view();
-        assert_eq!(guard.failure, None);
-        assert!(guard.docs.values().all(|doc| !doc.dirty));
-    }
-
-    #[test]
-    fn reset_of_the_disk_ends_the_save_and_starts_the_delayed_one() {
-        let steps = |h: &mut Harness| {
-            h.key("Ctrl+S");
-            h.key("Ctrl+S");
-            h.panic_in(Part::Disk, Step::Msg("Written"));
-            h.run(Part::Disk, "запись файлов");
-        };
-        let h = scenario!(Guard, scene: edited, steps: steps);
-        let guard: &Guard = h.view();
-        assert!(guard.saving && guard.pending_save.is_none());
-        h.copies_agree();
+    fn withdrawn(id: AskId) -> GuardMsg {
+        GuardMsg::Withdrawn(id)
     }
 }

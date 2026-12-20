@@ -1,0 +1,196 @@
+# 3c.01 кадр не просят после исчезновения экземпляра
+@ world/cycle.rs
+-            redraw: self.exec.moving() || self.exec.frames() != self.shown,
++            redraw: self.exec.moving() || self.shown == 0,
+
+# 3c.02 срок в прошлом крутит цикл вхолостую
+@ world/cycle.rs
+-            Some(woken) if at <= woken => woken + PACE,
++            Some(woken) if at <= woken => woken,
+
+# 3c.03 итог работы не будит цикл
+@ world/lanes.rs
+                 let _ = done.send(taken.run(&*world));
+-                wake();
++                let _ = &wake;
+
+# 3c.04 выход не ждёт записи
+@ exec/mod.rs
+-        (self.leaving || self.exiting) && !self.works.keeping()
++        self.leaving || self.exiting
+
+# 3c.05 пропавшее окно не ждёт записи
+@ world/cycle.rs
+-            let Some(done) = self.lanes.wait() else {
++            let Some(done) = self.lanes.ready() else {
+
+# 3c.06 слежка теряет каталог после его пересоздания
+@ world/watch.rs
+-            self.arm(true);
++            let _ = again;
+
+# 3c.07 слежка не слушает предка
+@ world/watch.rs
+-found.extend([own, above].into_iter().flatten().map(Path::to_owned));
++found.extend([own, above.filter(|_| false)].into_iter().flatten().map(Path::to_owned));
+
+# 3c.08 предок - только прямой
+@ world/watch.rs
+-let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
++let above = root.ancestors().nth(1).filter(|dir| is_dir(dir));
+
+# 3c.09 прежняя подписка на унесённый каталог остаётся
+@ world/watch.rs
+-if again || !armed.contains(dir) {
++if !armed.contains(dir) {
+
+# 3c.10 каталоги - рабочего редактора
+@ world/first.rs
+-const NAME: &str = "pepe";
++const NAME: &str = "pepe";
+
+# 3c.11 копия идёт в каталоги рабочего редактора
+@ world/first.rs
+-    for (from, path) in files(from).into_iter().zip(files(own)) {
++    for (from, path) in files(own).into_iter().zip(files(from)) {
+
+# 3c.12 каждый запуск - первый
+@ world/first.rs
+-    if own.config.exists() {
++    if own.state.join("recent").exists() {
+
+# 3c.13 каталог настроек без настроек не создаётся
+@ world/first.rs
+-    if let Err(error) = std::fs::create_dir_all(&own.config) {
++    if let Err(error) = std::fs::create_dir_all(&own.state) {
+
+# 3c.14 потерянные события молчат
+@ world/watch.rs
+-            lost || changes.iter().any(above)
++            let _ = lost;
++            changes.iter().any(above)
+
+# 3c.15 соседи каталога будят цикл
+@ world/watch.rs
+-    if told {
+-        wake();
+-    }
++    let _ = told;
++    wake();
+
+# 3c.16 пришедшее от слежки не будит
+@ world/watch.rs
+-    if told {
++    if told && false {
+
+# 3c.17 файла нет и не узнать - одно
+@ world/store.rs
+-        Err(error) if absent(&error) => Ok(None),
+-        Err(error) => Err(error),
++        Err(_) => Ok(None),
+
+# 3c.18 файл на месте каталога - не узнать
+@ world/store.rs
+-    matches!(error.kind(), NotFound | NotADirectory)
++    matches!(error.kind(), NotFound) && !matches!(error.kind(), NotADirectory)
+
+# 3c.19 читается и не обычный файл
+@ ../../lib/src/viewers/kind.rs
+-        crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
++        let _ = crate::infra::util::regular(path, crate::infra::util::WHOLE);
+
+# 3c.20 окно с клавишами тексты не сверяет
+@ disk/mod.rs
+-                if focused && !was {
++                if focused && was {
+
+# 3c.21 правки пропавшего окна не спасены
+@ exec/mod.rs
+     pub fn abandon(&mut self) {
+         self.begin();
+-        self.rescue();
+
+# 3c.22 паника вне компонентов правок не спасает
+@ exec/mod.rs
+     pub fn stumbled(&mut self) {
+         self.begin();
+-        self.rescue();
+
+# 3c.23 череда паник вне компонентов окна не закрывает
+@ exec/mod.rs
+ self.begin();
+ self.rescue();
+-if self.panicked() >= PANICS {
+-return self.give_up();
+-}
++let _ = self.panicked();
+
+# 3c.24 окно пропало - исполнитель об этом не знает
+@ world/cycle.rs
+-        if !self.exec.closed() {
++        if self.exec.closed() {
+
+# 3c.25 едущее в кадре стоит
+@ world/cycle.rs
+         if self.exec.moving() {
+-            self.wake();
+         }
+
+# 3c.26 наступивший срок не будит исполнителя
+@ world/cycle.rs
+-        if until.is_some_and(|at| at <= self.world.now()) {
++        if until.is_some_and(|at| at > self.world.now()) {
+
+# 3c.27 вид курсора просят всегда
+@ world/cycle.rs
+-        self.cursor = cursor.or(self.cursor);
+
+# 3c.28 указатель, ушедший из окна, остаётся над текстом
+@ world/cycle.rs
+ self.at = OUTSIDE;
+-self.exec.pointer_left();
+
+# 3c.29 с Super набирают
+@ exec/input/keys.rs
+-let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
++let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
+
+# 3c.30 управляющий знак набирается
+@ exec/input/keys.rs
+-text.filter(|text| plain && !text.chars().any(char::is_control))
++text.filter(|_| plain)
+
+# 3c.31 средняя кнопка - левая
+@ world/cycle.rs
+-                    MouseButton::Left => Button::Left,
++                    MouseButton::Left | MouseButton::Middle => Button::Left,
+
+# 3c.32 размер окна не доходит
+@ world/cycle.rs
+-            self.view = view;
+-            self.exec.window(view);
++            self.view = view;
+
+# 3c.35 сервер переживает редактор
+@ world/serve.rs
+-        processes.for_each(process::end);
++        processes.for_each(drop);
+
+# 3c.38 замечания не будят цикл
+@ world/serve.rs
+                     feed.send(signal);
+-                    wake();
+
+# 3c.39 номер версии текста у сервера стоит
+@ world/serve.rs
+-                doc.version += 1;
+
+# 3c.40 путь к файлу открывается проектом
+@ world/launch.rs
+-            Some(parent) if !path.is_dir() => Launch {
++            Some(parent) if path.is_dir() => Launch {
+
+# 3c.41 ревизия - любое слово
+@ world/launch.rs
+-    matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
++    !base.is_empty()

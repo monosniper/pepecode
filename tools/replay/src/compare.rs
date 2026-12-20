@@ -7,7 +7,7 @@ use std::{
     path::Path,
 };
 
-use crate::{Entry, Frame, Wait, What, outcome::WAITS};
+use crate::{Entry, Frame};
 
 /// Сторона клетки, по которым разошедшиеся точки собираются в прямоугольники.
 const CELL: usize = 8;
@@ -36,13 +36,6 @@ impl Display for Rect {
 }
 
 impl Rect {
-    fn within(&self, other: &Rect) -> bool {
-        self.left >= other.left
-            && self.top >= other.top
-            && self.left + self.width <= other.left + other.width
-            && self.top + self.height <= other.top + other.height
-    }
-
     fn meets(&self, [left, top, right, bottom]: [f32; 4]) -> bool {
         left < (self.left + self.width) as f32
             && right > self.left as f32
@@ -51,60 +44,7 @@ impl Rect {
     }
 }
 
-/// Допущенное отличие - строка `frames-allowed.txt`: запись, кадр (`*` - любой), прямоугольник и
-/// пункт 4.5 или 4.6 плана: `текст первый 0 40 900x20 4.6 вкладка под поиском`.
-#[derive(Debug, PartialEq)]
-pub struct Allowed {
-    record: String,
-    frame: String,
-    rect: Rect,
-    reason: String,
-}
-
-impl Allowed {
-    pub fn parse(text: &str) -> Result<Vec<Allowed>, String> {
-        (text.lines().enumerate())
-            .filter(|(_, line)| !line.trim().is_empty() && !line.starts_with('#'))
-            .map(|(index, line)| {
-                Self::line(line).ok_or_else(|| {
-                    let at = index + 1;
-                    format!("строка {at}: надо: запись кадр 0 40 900x20 4.5 пояснение")
-                })
-            })
-            .collect()
-    }
-
-    fn line(line: &str) -> Option<Allowed> {
-        let words: Vec<&str> = line.split_whitespace().collect();
-        let [
-            record,
-            frame,
-            left,
-            top,
-            size,
-            point @ ("4.5" | "4.6"),
-            why @ ..,
-        ] = &words[..]
-        else {
-            return None;
-        };
-        let (width, height) = size.split_once('x')?;
-
-        (!why.is_empty()).then_some(Allowed {
-            record: record.to_string(),
-            frame: frame.to_string(),
-            rect: Rect {
-                left: left.parse().ok()?,
-                top: top.parse().ok()?,
-                width: width.parse().ok()?,
-                height: height.parse().ok()?,
-            },
-            reason: format!("{point} {}", why.join(" ")),
-        })
-    }
-}
-
-/// Итог сравнения: рассказ и совпало ли всё, кроме допущенного.
+/// Итог сравнения: рассказ и совпало ли всё.
 #[derive(Debug, Default)]
 pub struct Verdict {
     pub lines: Vec<String>,
@@ -112,13 +52,12 @@ pub struct Verdict {
 }
 
 /// Сравнивает каталоги итогов: `ours` - эталон, `theirs` - проверяемый.
-pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Verdict> {
+pub fn compare(ours: &Path, theirs: &Path) -> io::Result<Verdict> {
     let mut verdict = Verdict {
         lines: Vec::new(),
         same: true,
     };
-    let (mut frames, mut used) = (0, vec![false; allowed.len()]);
-    let mut common = BTreeSet::new();
+    let mut frames = 0;
     let records = names(ours, theirs)?;
     for (record, sides) in &records {
         if let Some(side) = missing(*sides) {
@@ -126,70 +65,22 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
             continue;
         }
         let (ours, theirs) = (ours.join(record), theirs.join(record));
-        let waits = match fs::read_to_string(theirs.join(WAITS)) {
-            Ok(text) => Wait::parse(&text).map_err(io::Error::other)?,
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Vec::new(),
-            Err(error) => return Err(error),
-        };
-        let stops = |wait: &&Wait| matches!(wait.what, What::Step(_));
-        let stop = waits.iter().find(stops);
-        let shots = |wait: &&Wait| matches!(wait.what, What::Shot(_));
-        for wait in waits.iter().filter(shots) {
-            verdict.lines.push(format!("{record}: {}", wait.told()));
-        }
-        let rest = waits.iter().filter(|wait| !stops(wait) && !shots(wait));
-        common.extend(rest.map(Wait::told));
-        let mut unseen = 0;
         for (file, sides) in names(&ours, &theirs)? {
             let name = file.strip_suffix(".points");
-            if file == WAITS {
-                continue;
-            }
-            if sides == (true, false) && stop.is_some() && !file.ends_with(".txt") {
-                unseen += usize::from(name.is_some());
-                continue;
-            }
             if let Some(side) = missing(sides) {
                 verdict.fails(format!("{record}: {file} нет в {side}"));
             } else if let Some(name) = name {
-                let waits_for = |wait: &Wait| match &wait.what {
-                    What::Shot(shot) => shot == "*" || shot == name,
-                    _ => false,
-                };
-                if waits.iter().any(waits_for) {
-                    continue;
-                }
                 frames += 1;
                 if same_bytes(&ours, &theirs, name)? {
                     continue;
                 }
-                let read =
-                    |dir: &Path| Ok::<_, io::Error>(without(Frame::read(dir, name)?, &waits));
-                let pair = (read(&ours)?, read(&theirs)?);
-                let known: Vec<usize> = (0..allowed.len())
-                    .filter(|&at| allowed[at].record == *record)
-                    .filter(|&at| ["*", name].contains(&allowed[at].frame.as_str()))
-                    .collect();
-                let title = format!("{record}, кадр {name}");
-                verdict.frame(&title, &pair, (allowed, &known), &mut used);
+                let pair = (Frame::read(&ours, name)?, Frame::read(&theirs, name)?);
+                verdict.frame(&format!("{record}, кадр {name}"), &pair);
             } else if file.ends_with(".txt") {
                 let read = |dir: &Path| fs::read_to_string(dir.join(&file));
-                verdict.text(record, &read(&ours)?, &read(&theirs)?, &waits);
+                verdict.text(record, &read(&ours)?, &read(&theirs)?);
             }
         }
-        if let Some(wait) = stop {
-            let told = format!("{record}: {}; кадров ждёт {unseen}", wait.told());
-            verdict.lines.push(told);
-        }
-    }
-    verdict.lines.extend(common);
-    for (allowed, _) in allowed.iter().zip(used).filter(|(_, used)| !used) {
-        let Allowed { record, frame, .. } = allowed;
-        let told = format!(
-            "допущенное не встретилось: {record} {frame} {}",
-            allowed.rect
-        );
-        verdict.lines.push(told);
     }
     let records = records.len();
     if records == 0 {
@@ -203,26 +94,6 @@ pub fn compare(ours: &Path, theirs: &Path, allowed: &[Allowed]) -> io::Result<Ve
     verdict.lines.push(told);
 
     Ok(verdict)
-}
-
-/// Кадр без мест, которые ждут: их точки погашены, записей списка целиком в них нет.
-fn without(mut frame: Frame, waits: &[Wait]) -> Frame {
-    for wait in waits {
-        let What::Place([left, top, right, bottom]) = wait.what else {
-            continue;
-        };
-        let (right, bottom) = (right.min(frame.width), bottom.min(frame.height));
-        for row in top..bottom {
-            frame.points[row * frame.width + left..row * frame.width + right].fill(0);
-        }
-        let place = [left, top, right, bottom].map(|side| side as f32);
-        let inside = |[x, y, to, down]: [f32; 4]| {
-            x >= place[0] && y >= place[1] && to <= place[2] && down <= place[3]
-        };
-        frame.list.retain(|entry| !inside(entry.place));
-    }
-
-    frame
 }
 
 /// Имена из двух каталогов и в каких они есть.
@@ -267,13 +138,7 @@ impl Verdict {
         self.same = false;
     }
 
-    fn frame(
-        &mut self,
-        title: &str,
-        (ours, theirs): &(Frame, Frame),
-        (allowed, known): (&[Allowed], &[usize]),
-        used: &mut [bool],
-    ) {
+    fn frame(&mut self, title: &str, (ours, theirs): &(Frame, Frame)) {
         let sizes = [ours, theirs].map(|frame| format!("{}x{}", frame.width, frame.height));
         if sizes[0] != sizes[1] {
             return self.fails(format!("{title}: размер {} -> {}", sizes[0], sizes[1]));
@@ -287,13 +152,6 @@ impl Verdict {
             ));
         }
         for rect in &rects {
-            let excuse = known.iter().find(|&&at| rect.within(&allowed[at].rect));
-            if let Some(&at) = excuse {
-                used[at] = true;
-                let reason = &allowed[at].reason;
-                self.lines.push(format!("  {rect} - допущено: {reason}"));
-                continue;
-            }
             self.fails(format!("  {rect}"));
             let told: Vec<&str> = (changes.iter())
                 .filter(|change| change.places().any(|place| rect.meets(place)))
@@ -327,21 +185,13 @@ impl Verdict {
         }
     }
 
-    fn text(&mut self, record: &str, ours: &str, theirs: &str, waits: &[Wait]) {
-        let (ours, theirs) = (states(ours, waits), states(theirs, waits));
-        let stop = waits.iter().find_map(|wait| match &wait.what {
-            What::Step(step) => Some(step.as_str()),
-            _ => None,
-        });
+    fn text(&mut self, record: &str, ours: &str, theirs: &str) {
+        let (ours, theirs) = (states(ours), states(theirs));
         let none = BTreeMap::new();
         let mut before = (&none, &none);
         for at in 0..ours.len().max(theirs.len()) {
             let (Some((step, ours)), Some((other, theirs))) = (ours.get(at), theirs.get(at)) else {
-                let next = ours.get(at).map(|(step, _)| *step);
-                if stop.is_none() || next != stop {
-                    self.fails(format!("{record}: шагов {} и {}", ours.len(), theirs.len()));
-                }
-                return;
+                return self.fails(format!("{record}: шагов {} и {}", ours.len(), theirs.len()));
             };
             if step != other {
                 return self.fails(format!("{record}: другой шаг {at}: {step} -> {other}"));
@@ -372,27 +222,13 @@ impl Verdict {
 /// Наблюдаемое: имя и значение.
 type State<'a> = BTreeMap<&'a str, String>;
 
-/// Наблюдаемое после каждого шага `итог.txt`, кроме того, что ждёт.
-fn states<'a>(text: &'a str, waits: &'a [Wait]) -> Vec<(&'a str, State<'a>)> {
+/// Наблюдаемое после каждого шага `итог.txt`.
+fn states<'a>(text: &'a str) -> Vec<(&'a str, State<'a>)> {
     let mut all = State::new();
-    // Поля `What::At` и их значения в том шаге: ждут, пока не сменятся.
-    let mut held: Vec<(&str, Option<String>)> = Vec::new();
-    let shown = |all: &State<'a>| {
+    // Работы - по местам: какая раньше в списке, снаружи не видно, как и то, сколькими потоками
+    // читаются каталоги.
+    let shown = |all: &State<'a>| -> State<'a> {
         let mut state = all.clone();
-        for wait in waits {
-            match &wait.what {
-                What::Field(name) => _ = state.remove(name.as_str()),
-                What::Job(job) => {
-                    if let Some(jobs) = state.get_mut("работы") {
-                        let left: Vec<&str> = jobs.split(", ").filter(|it| it != job).collect();
-                        *jobs = left.join(", ");
-                    }
-                }
-                What::At(..) | What::Step(_) | What::Shot(_) | What::Place(_) => {}
-            }
-        }
-        // Работы ждут по местам: какая раньше в списке, снаружи не видно, как и то, сколькими
-        // потоками читаются каталоги.
         if let Some(jobs) = state.get_mut("работы") {
             let mut sorted: Vec<&str> = jobs.split(", ").collect();
             sorted.sort();
@@ -412,20 +248,7 @@ fn states<'a>(text: &'a str, waits: &'a [Wait]) -> Vec<(&'a str, State<'a>)> {
                 }
             }
 
-            held.retain(|(name, value)| all.get(name) == value.as_ref());
-            for wait in waits {
-                if let What::At(name, at) = &wait.what
-                    && at == step
-                {
-                    held.push((name, all.get(name.as_str()).cloned()));
-                }
-            }
-            let mut state = shown(&all);
-            for (name, _) in &held {
-                state.remove(name);
-            }
-
-            (step, state)
+            (step, shown(&all))
         })
         .collect()
 }
@@ -681,7 +504,7 @@ mod tests {
     }
 
     /// Рассказ о паре кадров и принята ли она.
-    fn verdict(ours: &Frame, theirs: &Frame, allowed: &str) -> (String, bool) {
+    fn verdict(ours: &Frame, theirs: &Frame) -> (String, bool) {
         let place = Place::take("pepe-replay-compare");
         let dirs = ["ours", "theirs"].map(|side| place.dir.join(side));
         for (dir, frame) in dirs.iter().zip([ours, theirs]) {
@@ -691,14 +514,14 @@ mod tests {
             out.frame("один", frame).unwrap();
             out.finish().unwrap();
         }
-        let verdict = compare(&dirs[0], &dirs[1], &Allowed::parse(allowed).unwrap()).unwrap();
+        let verdict = compare(&dirs[0], &dirs[1]).unwrap();
 
         (verdict.lines.join("\n"), verdict.same)
     }
 
     #[test]
     fn same_frames_are_told_the_same() {
-        let (told, same) = verdict(&frame(), &frame(), "");
+        let (told, same) = verdict(&frame(), &frame());
         assert_eq!(
             (told.as_str(), same),
             ("СОВПАЛО: записей 1, кадров 1", true)
@@ -709,7 +532,7 @@ mod tests {
     fn shift_by_a_point_is_told() {
         let mut list = frame().list;
         list[2].place = [31.0, 20.0, 51.0, 30.0];
-        let (told, same) = verdict(&frame(), &painted(list), "");
+        let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
         assert!(told.contains("проба, кадр один: разошлось точек 20, прямоугольников 2"));
         assert!(told.contains("  30 20 1x10\n    текст \"abc\" у 30 20 20x10: сдвиг на 1 0"));
@@ -720,7 +543,7 @@ mod tests {
     fn another_color_is_told() {
         let mut list = frame().list;
         list[2].color = 0xfffffe;
-        let (told, same) = verdict(&frame(), &painted(list), "");
+        let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
         assert!(told.contains("разошлось точек 200, прямоугольников 1\n  30 20 20x10\n"));
         assert!(told.contains("текст \"abc\" у 30 20 20x10: цвет ffffff -> fffffe"));
@@ -730,7 +553,7 @@ mod tests {
     fn missing_icon_is_told() {
         let mut list = frame().list;
         list.remove(1);
-        let (told, same) = verdict(&frame(), &painted(list), "");
+        let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
         assert!(told.contains("  4 4 8x8\n    пропало: значок Folder у 4 4 8x8 цвет ffcc00"));
     }
@@ -740,11 +563,11 @@ mod tests {
         let mut list = frame().list;
         list.push(list[1].clone());
         // Значок поверх себя же: точки те же.
-        let (told, same) = verdict(&frame(), &painted(list.clone()), "");
+        let (told, same) = verdict(&frame(), &painted(list.clone()));
         assert!(same);
         assert!(told.contains("список другой, точки те же, записей 1\n    лишнее: значок Folder"));
         list[3].place = [4.0, 30.0, 12.0, 38.0];
-        let (told, same) = verdict(&frame(), &painted(list), "");
+        let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
         assert!(told.contains("  4 30 8x8\n    лишнее: значок Folder у 4 30 8x8"));
     }
@@ -753,32 +576,17 @@ mod tests {
     fn point_without_an_entry_is_told() {
         let mut theirs = frame();
         theirs.points[64 * 25 + 40] = 1;
-        let (told, same) = verdict(&frame(), &theirs, "");
+        let (told, same) = verdict(&frame(), &theirs);
         assert!(!same);
         assert!(told.contains("  40 25 1x1\n    записи списка одинаковые, сверху: текст \"abc\""));
     }
 
-    #[test]
-    fn allowed_place_passes_and_only_it() {
-        let mut list = frame().list;
-        list.remove(1);
-        let theirs = painted(list);
-        let (told, same) = verdict(&frame(), &theirs, "проба один 0 0 16x16 4.6 значок");
-        assert!(same, "{told}");
-        assert!(told.contains("4 4 8x8 - допущено: 4.6 значок"));
-        let (told, same) = verdict(&frame(), &theirs, "проба * 5 0 16x16 4.6 значок");
-        assert!(!same);
-        assert!(told.contains("допущенное не встретилось: проба * 5 0 16x16"));
-        assert!(Allowed::parse("проба один 0 0 16x16 значок").is_err());
-        assert!(Allowed::parse("проба один 0 0 16x16 4.6").is_err());
-    }
-
-    fn told(ours: &str, theirs: &str, waits: &str) -> Verdict {
+    fn told(ours: &str, theirs: &str) -> Verdict {
         let mut verdict = Verdict {
             lines: Vec::new(),
             same: true,
         };
-        verdict.text("проба", ours, theirs, &Wait::parse(waits).unwrap());
+        verdict.text("проба", ours, theirs);
 
         verdict
     }
@@ -787,7 +595,7 @@ mod tests {
     fn seen_is_compared_by_steps() {
         let ours = "== начало\n  текст a.txt: \"один\"\n  меню: м\n== работа\n  меню - нет\n";
         let theirs = "== начало\n  текст a.txt: \"одно\"\n  меню: м\n== работа\n  статус: ой\n";
-        let verdict = told(ours, theirs, "");
+        let verdict = told(ours, theirs);
         let lines = [
             "проба, шаг 0 `начало`:",
             "    текст a.txt: \"один\" -> \"одно\"",
@@ -799,59 +607,13 @@ mod tests {
         assert!(!verdict.same);
     }
 
-    /// Ждущее не сравнивается, остальное - до последнего слова.
-    #[test]
-    fn waiting_is_left_out_and_nothing_else() {
-        let ours = "== начало\n  дерево: д\n  указатель: край\n== тихо\n== шаг\n  указатель: текст\n  работы: разбор, чтение\n== ещё\n  работы: \n== дальше\n";
-        let theirs = "== начало\n  указатель: стрелка\n== тихо\n== шаг\n  указатель: текст\n  работы: чтение\n== ещё\n  работы: \n";
-        let waits = [
-            "поле\tдерево\tП8\tдерева нет",
-            "поле с шага\tуказатель\tначало\tП4\tкраёв нет",
-            "работа\tразбор\tП5\tразбора нет",
-            "шаг\tдальше\tП4\tклавиши нет",
-        ];
-        assert!(told(ours, theirs, &waits.join("\n")).same);
-        for at in 0..waits.len() {
-            let mut waits = waits.to_vec();
-            waits.remove(at);
-            assert!(!told(ours, theirs, &waits.join("\n")).same, "{at}");
-        }
-        // Остановка не там, где сказано.
-        let early = theirs.split("== ещё").next().unwrap();
-        assert!(!told(ours, early, &waits.join("\n")).same);
-        let wait = Wait::parse(waits[1]).unwrap().remove(0);
-        assert_eq!(wait.to_string(), waits[1]);
-        assert!(Wait::parse("шаг дальше").is_err());
-    }
-
-    /// Порядок ждущих работ не сравнивается, их состав - сравнивается.
+    /// Порядок работ не сравнивается, их состав - сравнивается.
     #[test]
     fn jobs_are_compared_without_order() {
         let ours = "== начало\n  работы: чтение каталога, сверка с диском\n";
         let theirs = "== начало\n  работы: сверка с диском, чтение каталога\n";
-        assert!(told(ours, theirs, "").same);
+        assert!(told(ours, theirs).same);
         let fewer = "== начало\n  работы: сверка с диском\n";
-        assert!(!told(ours, fewer, "").same);
-    }
-
-    /// Место, которое ждёт, не сравнивается, точка рядом с ним - сравнивается.
-    #[test]
-    fn waiting_place_is_left_out_of_the_frame() {
-        let mut list = frame().list;
-        list.remove(1);
-        let wait = |sides| Wait {
-            what: What::Place(sides),
-            task: "П8".into(),
-            reason: "значка нет".into(),
-        };
-        let seen = |frame, sides| without(frame, &[wait(sides)]);
-        let whole = [4, 4, 12, 12];
-        assert_eq!(seen(frame(), whole), seen(painted(list.clone()), whole));
-        let part = [5, 4, 99, 12];
-        assert_ne!(seen(frame(), part), seen(painted(list), part));
-        assert_eq!(
-            Wait::parse(&wait(whole).to_string()).unwrap(),
-            [wait(whole)]
-        );
+        assert!(!told(ours, fewer).same);
     }
 }

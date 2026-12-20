@@ -7,5 +7,4 @@ publish = false
 [dependencies]
 proc-macro2 = { version = "1", default-features = false, features = ["span-locations"] }
 quote = { version = "1", default-features = false }
-regex = { version = "1", default-features = false, features = ["std", "unicode"] }
 syn = { version = "3", default-features = false, features = ["full", "visit", "visit-mut", "extra-traits", "parsing", "printing", "clone-impls"] }

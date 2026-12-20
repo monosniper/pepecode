@@ -9,7 +9,7 @@ use std::{
 /// (этап 8). Список только сокращается.
 const ALLOWED: &[(&str, usize)] = &[
     // Кнопки мыши окна - именами ввода; действия им даёт раскладка.
-    ("crates/next/src/world/cycle.rs", 2),
+    ("crates/pepe/src/world/cycle.rs", 2),
     // Нажатия в тесте кадра (файл целиком тестовый).
     ("crates/pepe/src/app/frame/drawn/keys.rs", 2),
     ("crates/ui/src/text/ru/mod.rs", 4),
@@ -24,7 +24,7 @@ const KEYMAP: [&str; 3] = [
 ];
 
 /// Сценарии крейта - модуль под `cfg(test)`: нажатия в них - ввод, а не раскладка.
-const SCENARIOS: &str = "crates/next/src/scenarios/";
+const SCENARIOS: &str = "crates/pepe/src/scenarios/";
 
 /// Сравнения с клавишами и модификаторами в коде.
 const CODE: [&str; 11] = [

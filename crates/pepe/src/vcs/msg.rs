@@ -1,57 +1,75 @@
-//! Сообщения `Vcs` (git, просмотр ветки) и итоги его фоновых вопросов.
+use std::path::PathBuf;
 
-use std::{path::PathBuf, sync::Arc};
+use winit::event::{MouseScrollDelta, TouchPhase};
 
-use pepe_ui::{blame::Blames, git_status::GitStatuses};
+use crate::{
+    exec::{Reply, view::Origin, work::Answer},
+    need::msg::Answer as Needed,
+    world::{GitSaid, Pasted, Prepared, Watched},
+};
 
-use crate::app::ask::{Message, Ticket};
-use crate::search::prompt::msg::{Hit, PromptKind};
-
-/// Сообщение компоненту git.
 #[derive(Debug)]
-pub(crate) enum VcsMsg {
-    /// Строка выбора ветки, перехода на ветку или ссылки на изменения; в окне просмотра ссылка
-    /// на изменения - список изменённых файлов.
-    Prompt(PromptKind),
-    /// Перечитать изменённые от ревизии просмотра файлы; `list` - показать их списком.
-    Review { list: bool },
-    /// Ctrl+Alt+A: колонка авторов строк.
-    ToggleBlame,
-    /// F7, Shift+F7: курсор к следующему (1) или предыдущему (-1) изменённому месту показанного.
-    JumpToChange(isize),
-    /// Итог фонового вопроса git.
-    Done(VcsEvent),
-    /// Ответ по билету: строка ввода, вопрос о программе git.
-    Answered(Ticket, crate::app::Answer),
+pub enum VcsMsg {
+    /// Окно показывает изменения от ревизии `base`; `label` - что просматривается.
+    Review { base: String, label: Option<String> },
+    /// Колонка авторов строк.
+    Blame,
+    /// Строка ссылки на запрос в строке статуса; в окне просмотра - список изменённых файлов в
+    /// панели.
+    Changes,
+    /// Файлы, изменённые от ревизии просмотра: `git diff --name-status`.
+    Reviewed(Answer<GitSaid>),
+    /// Текущая ветка, локальные ветки, есть ли каталог `.git`.
+    Heads(Answer<Heads>),
+    /// Состояния файлов на вопрос с этим номером.
+    Statuses(u64, Answer<GitSaid>),
+    /// Авторы строк текста `revision`.
+    Blamed {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<GitSaid>,
+    },
+    /// Строки текста `revision`, изменённые от ревизии просмотра.
+    Diffed {
+        path: PathBuf,
+        revision: u64,
+        answer: Answer<GitSaid>,
+    },
+    /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменённому месту показанного текста.
+    Jump(isize),
+    /// Слежка за каталогом `.git`.
+    Seen(Watched),
+    /// Ответ `Need` о программе git.
+    Needed(Reply<Needed>),
+    /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
+    Ask { origin: Origin, checkout: bool },
+    /// Ветки origin, известные локально.
+    Known(Answer<GitSaid>),
+    /// Ветки origin с сервера.
+    Served(Answer<GitSaid>),
+    /// Проект переключён на ветку `name` либо причина отказа.
+    Switched {
+        name: String,
+        answer: Answer<Result<(), String>>,
+    },
+    /// Подготовка рабочего каталога просмотра начала шаг с этим номером.
+    Step(usize),
+    /// Рабочий каталог просмотра готов.
+    Prepared(Answer<Prepared>),
+    /// Окно просмотра закрылось; отказ - словами.
+    Launched(Answer<Result<(), String>>),
+    /// Прочитанное из буфера обмена - окошку с этим номером.
+    Pasted(u64, Pasted),
+    /// Прочитанное из буфера обмена - строке ссылки с этим номером.
+    Linked(u64, Pasted),
+    /// Колесо над шапкой или подвалом панели файлов: листает список изменённых, как над ним.
+    Wheel((MouseScrollDelta, TouchPhase)),
 }
 
-impl Message for VcsMsg {
-    fn answered(ticket: Ticket, answer: crate::app::Answer) -> Option<Self> {
-        Some(VcsMsg::Answered(ticket, answer))
-    }
-}
-
-/// Итог фонового вопроса git: ветки, просмотр ветки, авторы и изменённые строки.
-#[derive(Debug)]
-pub(crate) enum VcsEvent {
-    /// Ветки origin: известные локально, затем с сервера; `None` - чтение закончено.
-    Branches(Option<Vec<String>>),
-    /// Текущая ветка проекта, его локальные ветки и есть ли каталог `.git`.
-    Heads(String, Vec<String>, bool),
-    /// Проект переключён на ветку либо причина отказа.
-    Switched(Result<String, String>),
-    /// Рабочий каталог с веткой или запросом на слияние готов: его путь и ревизия, от которой
-    /// считать изменения, и подпись, либо текст ошибки.
-    ReviewReady(Result<(PathBuf, Option<String>, String), String>),
-    /// Подготовка просмотра дошла до шага с этим номером.
-    ReviewStep(usize),
-    /// Файлы, изменённые от ревизии просмотра, и их состояния.
-    ReviewFiles(Vec<Hit>, Arc<GitStatuses>),
-    /// Состояния файлов рабочего каталога и номер вопроса о них.
-    Statuses(u64, Arc<GitStatuses>),
-    /// Строки файла, изменённые от ревизии просмотра.
-    ReviewChangedLines(PathBuf, Vec<usize>),
-    /// Кто менял строки файла, по записи на строку (у файла вне репозитория список пуст), и
-    /// номер вопроса.
-    BlameReady(PathBuf, u64, Blames),
+/// Текущая ветка проекта (пустая - её нет), его локальные ветки по свежести и есть ли `.git`.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct Heads {
+    pub head: String,
+    pub locals: Vec<String>,
+    pub repo: bool,
 }

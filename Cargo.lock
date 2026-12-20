@@ -1607,13 +1607,11 @@ dependencies = [
 name = "pepe"
 version = "0.0.0"
 dependencies = [
- "hayro",
  "lsp-types",
  "pepe-core",
  "pepe-lib",
  "pepe-replay",
  "pepe-ui",
- "png",
  "serde_json",
  "softbuffer",
  "winit",
@@ -1625,7 +1623,6 @@ version = "0.0.0"
 dependencies = [
  "proc-macro2",
  "quote",
- "regex",
  "syn 3.0.10",
 ]
 
@@ -1691,20 +1688,6 @@ dependencies = [
  "zippa-db-tree-sitter",
  "zune-core",
  "zune-jpeg",
-]
-
-[[package]]
-name = "pepe-next"
-version = "0.0.0"
-dependencies = [
- "lsp-types",
- "pepe-core",
- "pepe-lib",
- "pepe-replay",
- "pepe-ui",
- "serde_json",
- "softbuffer",
- "winit",
 ]
 
 [[package]]
