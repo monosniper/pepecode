@@ -13,13 +13,16 @@ use crate::{
     exec::{
         At, Part, Reply, STEPS,
         fuse::{self, Bomb},
-        input::Button,
-        view::{AreaId, Point, Standing},
+        input::{Act, Button, K, Source},
+        view::{AreaId, Origin, Point, Standing},
     },
     hints::view::Hover,
     layout::view::PROMPT,
-    panes::view::Shown,
-    popup::{msg::Picked, view::Dialog},
+    panes::view::{Shown, text_area},
+    popup::{
+        msg::{Anchor, Picked, PopupMsg},
+        view::Dialog,
+    },
     search::view::Prompt,
     servers::{msg::Kind, view::Problems},
     texts::{
@@ -1714,8 +1717,18 @@ fn waiting_window_closes_the_open_menu() {
         edited(h);
         h.exec.send(WitnessMsg::Window);
         h.close("a.rs");
-        h.menu_button();
-        assert!(h.popup(AreaId::Menu), "меню рамки открыто и над окошком");
+        // Рамка под окошком не нажимается, как у main: меню действий - сообщением текста.
+        h.exec.send(PopupMsg::Menu {
+            origin: Origin {
+                act: Act::Menu,
+                source: Source::Keyboard,
+            },
+            at: text_area(h.path("a.rs")),
+            anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
+            acts: vec![K::EditUndo],
+            on: Vec::new(),
+        });
+        assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");
         h.exec.send(WitnessMsg::CloseWindow);
         assert!(h.title().is_some(), "вопрос о правках показан");
         assert!(!h.popup(AreaId::Menu));

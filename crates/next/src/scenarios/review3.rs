@@ -9,7 +9,7 @@ use super::{
 use crate::{
     exec::{
         At, Part,
-        input::{Act, Button, Cursor, Input, K, Source, Stroke},
+        input::{Act, Button, Cursor, Input, K, Stroke},
         place_of,
         view::{Area, AreaId, AreaRef, Hot, Point},
     },
@@ -456,9 +456,9 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
     });
 }
 
-/// Рамка окна под окошком отвечает: закрыть и свернуть окно можно всегда.
+/// Рамка окна под окошком не отвечает, как у main: окошко закрывает и её.
 #[test]
-fn title_answers_the_pointer_under_a_window() {
+fn title_does_not_answer_the_pointer_under_a_window() {
     both(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
@@ -466,7 +466,9 @@ fn title_answers_the_pointer_under_a_window() {
         let (x, y) = (WIDTH - 88.0, HEAD);
         h.exec.pointer(Point { x, y });
         let hot = h.see::<Hot>(&()).unwrap().over.clone();
-        assert_eq!(hot.map(|(_, source)| source), Some(Source::Minimize));
+        assert_eq!(hot, None);
+        h.press(Point { x, y }, Button::Left);
+        assert!(h.title().is_some(), "окошко на месте");
     });
 }
 

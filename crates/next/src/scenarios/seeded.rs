@@ -18,7 +18,6 @@ fn double_click_past_the_line_end_selects_nothing() {
 }
 
 #[test]
-#[ignore = "ошибка: под вопросом о диске кнопка \"свернуть\" сворачивает окно, у main нажатие до неё не доходит"]
 fn minimize_under_the_disk_question_does_nothing() {
     let (seen, _) = played("свернуть-под-вопросом-о-диске");
     assert_eq!(seen["окно"], "");
@@ -26,7 +25,6 @@ fn minimize_under_the_disk_question_does_nothing() {
 }
 
 #[test]
-#[ignore = "ошибка: под вопросом о диске кнопка \"закрыть\" спрашивает о выходе, у main нажатие до неё не доходит"]
 fn close_under_the_disk_question_does_nothing() {
     let (seen, _) = played("закрыть-под-вопросом-о-диске");
     assert_eq!(seen["окошко"], "");
@@ -34,7 +32,6 @@ fn close_under_the_disk_question_does_nothing() {
 }
 
 #[test]
-#[ignore = "ошибка: при открытых настройках кнопка \"свернуть\" сворачивает окно, у main нажатие закрывает настройки"]
 fn minimize_over_the_settings_closes_them() {
     let (seen, _) = played("свернуть-при-настройках");
     assert_eq!(seen["настройки"], "None");
@@ -211,7 +208,6 @@ fn ctrl_wheel_under_a_menu_sizes_the_code() {
 }
 
 #[test]
-#[ignore = "ошибка: при открытых настройках кнопка \"закрыть\" закрывает окно, у main нажатие закрывает настройки"]
 fn close_over_the_settings_closes_them() {
     let (seen, _) = played("закрыть-при-настройках");
     assert_eq!(seen["выход"], "false");

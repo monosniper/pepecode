@@ -193,19 +193,15 @@ impl Default for Layout {
     fn default() -> Self {
         let root = AreaView::plain(AreaKind::Pane);
         let frame = AreaView::plain(AreaKind::Frame);
+        let rim = AreaView::plain(AreaKind::Rim);
         let edges = AreaView::plain(AreaKind::Cover);
         let label = AreaView::plain(AreaKind::Tip);
 
         Layout {
             zones: Tracked::starting([
                 (AreaId::Root, Zone { view: root }),
-                (
-                    AreaId::Frame,
-                    Zone {
-                        view: frame.clone(),
-                    },
-                ),
-                (AreaId::Rim, Zone { view: frame }),
+                (AreaId::Frame, Zone { view: frame }),
+                (AreaId::Rim, Zone { view: rim }),
                 (AreaId::Edges, Zone { view: edges }),
                 (AreaId::Label, Zone { view: label }),
             ]),

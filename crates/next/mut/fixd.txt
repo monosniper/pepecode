@@ -53,3 +53,36 @@
 @ texts/mod.rs
 -                if moved || matches!(key, KeyRef::Caret(_)) {
 +                if moved {
+
+# d12 рамка над затемнением и оверлеями
+@ exec/stack.rs
+-const FRAME: usize = 3;
++const FRAME: usize = 9;
+
+# d13 нажатие рамки не держит окошко
+@ exec/input/pointer.rs
+-        if !passes {
+-            return;
+-        }
+-        if self.framed(&area) {
++        if self.framed(&area) {
+
+# d14 под окошком рамка отвечает указателю
+@ exec/input/pointer.rs
+-        self.missed(area).iter().any(|(_, (_, passes))| !passes)
++        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
+
+# d15 края окна под окошком и меню
+@ exec/stack.rs
+-const RIM: usize = 8;
++const RIM: usize = 3;
+
+# d16 края окна держит окошко
+@ exec/input/pointer.rs
+-            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes || rim))),
++            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes))),
+
+# d17 нажатие у края окна меню не закрывает
+@ exec/input/pointer.rs
+-            .take_while(|it| rim || *it != area);
++            .take_while(|it| *it != area);

@@ -361,6 +361,9 @@ impl Exec {
             return self.push(Step::Input(open, Input::Close));
         }
         let passes = self.press_past(&area, button);
+        if !passes {
+            return;
+        }
         if self.framed(&area) {
             return match act {
                 Some(act) => match pointed(act, under.source, at, self.leaf()) {
@@ -369,9 +372,6 @@ impl Exec {
                 },
                 None => self.deliver_press((area, under), at, button),
             };
-        }
-        if !passes {
-            return;
         }
         // Закрытое могло сдвинуть области: под точкой - нынешняя.
         let Some((area, under)) = self.hit(at, pressed) else {
@@ -434,19 +434,26 @@ impl Exec {
     fn framed(&self, area: &AreaRef) -> bool {
         let view = self.see::<Area>(area);
 
-        view.is_some_and(|view| view.kind == AreaKind::Frame)
+        view.is_some_and(|view| matches!(view.kind, AreaKind::Frame | AreaKind::Rim))
+    }
+
+    /// Края окна: модальность их не держит.
+    fn rim(&self, area: &AreaRef) -> bool {
+        let view = self.see::<Area>(area);
+
+        view.is_some_and(|view| view.kind == AreaKind::Rim)
     }
 
     /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
-    /// Рамка выше оверлеев, но она мимо них.
+    /// Края окна выше оверлеев, но они мимо них и всё пропускают.
     fn missed(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
-        let (seen, framed) = (self.seen(), self.framed(area));
+        let (seen, rim) = (self.seen(), self.rim(area));
         let order = seen.see::<Stack>(&()).into_iter();
         let above = order
             .flat_map(|stack| &stack.order)
-            .take_while(|it| framed || *it != area);
+            .take_while(|it| rim || *it != area);
         let overlay = |it: &AreaRef| match seen.see::<Area>(it)?.kind {
-            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes))),
+            AreaKind::Overlay { dismiss, passes } => Some((it.clone(), (dismiss, passes || rim))),
             _ => None,
         };
 
@@ -455,7 +462,7 @@ impl Exec {
 
     /// Закрыта ли область `area` от указателя оверлеем, который его не пропускает.
     fn barred(&self, area: &AreaRef) -> bool {
-        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
+        self.missed(area).iter().any(|(_, (_, passes))| !passes)
     }
 
     /// Строки ввода, мимо которых нажали в `area`. Нажатие в оверлей - не мимо: он открыт над ними.
