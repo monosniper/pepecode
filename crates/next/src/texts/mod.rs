@@ -586,6 +586,10 @@ impl Texts {
         if self.open.get(&path).is_some() {
             return self.show(path, Opening { at, how, rescued }, cx);
         }
+        // Клавиши - редактору сразу, а не когда файл прочтут, как в main.
+        if how.show && !how.stay && !how.peek {
+            cx.focus(EDITOR);
+        }
         if let Some(opening) = self.opening.get_mut(&path) {
             (opening.at, opening.how) = (at, how);
             return;
@@ -593,10 +597,6 @@ impl Texts {
         self.opening
             .insert(path.clone(), Opening { at, how, rescued });
         self.wait(cx);
-        // Клавиши - редактору сразу, а не когда файл прочтут, как в main.
-        if how.show && !how.stay && !how.peek {
-            cx.focus(EDITOR);
-        }
         let (file, wanted, template) = (
             path.clone(),
             self.encodings.get(&path).copied(),

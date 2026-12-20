@@ -1,0 +1,28 @@
+# Случайный прогон, зерно 1009: правка, протяжка от кнопки "закрыть" на текст, Enter.
+# У main строка статуса пуста, у нового - "окно закроется, когда файлы запишутся".
+окно 900x500 масштаб 1
+настройки
+    theme = light
+    inlay_hints = off
+    server.typescript = tsls --stdio
+программы git curl
+файл a.ts
+    const word = "abc";
+    word
+    import { Shape } from "./shape";
+файл shape.ts
+    export class Shape { static count(n: number) { return n; } }
+сеанс
+    tab <проект>/a.ts
+    tab <проект>/shape.ts
+    shown <проект>/a.ts
+сервер typescript
+    initialize {"capabilities": {"completionProvider": {"triggerCharacters": ["."]}, "hoverProvider": true, "textDocumentSync": 2}}
+    textDocument/completion [{"label": "length", "kind": 10, "detail": "number"}, {"label": "slice", "kind": 2}]
+    textDocument/hover {"contents": {"kind": "markdown", "value": "const word: string"}}
+---
+набрать "Ж"
+нажать 884 19
+указатель 803 488
+отпустить 803 488
+набрать "\n"

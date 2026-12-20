@@ -218,3 +218,64 @@ fn tree_row_dropped_on_the_text_stays() {
     let (seen, _) = played("протяжка-строки-дерева-на-текст");
     assert_eq!(seen["вкладки"], "a.txt* src/b.rs src/c.md");
 }
+
+#[test]
+fn double_press_on_a_file_to_open_keeps_the_keys_in_the_text() {
+    let (seen, _) = played("двойное-нажатие-на-неоткрытый-файл");
+    assert!(
+        seen["дерево"].starts_with("клавиши false"),
+        "{}",
+        seen["дерево"]
+    );
+}
+
+#[test]
+#[ignore = "ошибка: правая кнопка трижды у правого края - меню на 6 точек правее, чем у main"]
+fn third_right_press_at_the_edge_places_the_menu_as_main() {
+    let (_, frame) = played("правая-кнопка-трижды-у-края");
+    let blame = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"Git Blame\" "));
+    assert_eq!(blame.map(|entry| entry.place[0]), Some(695.16504));
+}
+
+#[test]
+#[ignore = "ошибка: Enter после протяжки от кнопки \"закрыть\" на текст - сообщение о закрытии окна, у main строка статуса пуста"]
+fn enter_after_a_pull_from_the_close_button_says_nothing() {
+    let (seen, _) = played("enter-после-протяжки-от-закрытия");
+    assert_eq!(seen["статус"], "");
+}
+
+#[test]
+#[ignore = "ошибка: сочетание показа веток при строке переключения оставляет её, у main - строка показа"]
+fn branches_over_the_checkout_line_show_the_branches() {
+    let (seen, _) = played("ветки-после-переключения");
+    assert!(
+        seen["строка"].starts_with("Показать ветку"),
+        "{}",
+        seen["строка"]
+    );
+}
+
+#[test]
+#[ignore = "ошибка: после записи снаружи и нажатий в дереве сверок с диском на одну меньше, чем у main"]
+fn disk_checks_after_outside_writes() {
+    let (seen, _) = played("сверка-после-записи-снаружи");
+    let checks = seen["работы"].matches("сверка с диском").count();
+    assert_eq!(checks, 3, "{}", seen["работы"]);
+}
+
+#[test]
+#[ignore = "ошибка: Ctrl+колесо над списком изменений меняет вид указателя, у main - default"]
+fn ctrl_wheel_over_the_changes_keeps_the_pointer() {
+    let (seen, _) = played("ctrl-колесо-над-списком-изменений");
+    assert_eq!(seen["указатель"], "default");
+}
+
+#[test]
+#[ignore = "ошибка: протяжка выделения от текста к строке статуса после нажатий по полосе не выделяет, у main - до точки"]
+fn selection_pulled_to_the_status_line() {
+    let (seen, _) = played("протяжка-выделения-на-строку-статуса");
+    assert_eq!(seen["курсоры a.txt"], "24:81-0:0");
+}
