@@ -228,8 +228,9 @@ fn by_place(physical: PhysicalKey) -> Option<KeyName> {
         .map(|(_, key)| *key)
 }
 
-/// Нажатия для тестов: `pressed("Ctrl+D")` на раскладке US, `pressed_ru("Ctrl+С")` на русской.
-#[cfg(feature = "tests")]
+/// Нажатия для тестов и замеров: `pressed("Ctrl+D")` на раскладке US, `pressed_ru("Ctrl+С")` на
+/// русской.
+#[cfg(any(feature = "tests", feature = "measure"))]
 pub mod press {
     use pepe_ui::keys::{KeyName, Mods, Stroke};
     use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};

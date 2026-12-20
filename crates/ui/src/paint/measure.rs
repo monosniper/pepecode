@@ -1,93 +1,28 @@
 //! Замеры времени отрисовки для инструмента замеров (`pepe --measure`, feature `measure`):
-//! кадр редактора на больших файлах и поднятые поверхности. Строка замера - `Measure`.
+//! кадр редактора на больших файлах и поднятые поверхности.
 
-use std::{sync::Arc, time::Instant};
+use std::sync::Arc;
 
 use pepe_core::{Buffer, Command, Cursor, Editor};
 
 use super::kit::Elevation;
 use super::{Area, Canvas, Painter, Rect, TextDecorations, page};
+use crate::measure::{BUDGET, By, FRAMES, LINE, Measure, frame_files, time};
 use crate::semantic::Token;
 use crate::syntax::{Class, Span};
 
-/// Бюджет кадра при 120 Гц, мс.
-pub const BUDGET: f64 = 8.3;
 /// Окно с тенью из кэша, мс: полкадра.
 const FLOAT: f64 = BUDGET / 2.0;
 /// Первое окно: маска тени строится заново, мс: два кадра.
 const FIRST_FLOAT: f64 = BUDGET * 2.0;
 /// Затемнение вокруг окна, мс: полкадра.
 const SCRIM: f64 = BUDGET / 2.0;
-/// Повторов на замер кадра.
-const FRAMES: usize = 300;
-
-/// По какому значению замер сравнивается с порогом.
-#[derive(Clone, Copy)]
-pub enum By {
-    /// Медиана: одиночные кадры (страница, прыжок, правка).
-    P50,
-    /// 99-й процентиль: кадры подряд (прокрутка), в бюджет должен попасть почти каждый.
-    P99,
-}
-
-/// Строка замера: время в мс, порог и по какому значению судят.
-pub struct Measure {
-    pub name: String,
-    pub p50: f64,
-    pub p99: f64,
-    pub limit: f64,
-    pub by: By,
-}
-
-impl Measure {
-    /// Замер по временам `times` в мс.
-    pub fn of(name: String, mut times: Vec<f64>, limit: f64, by: By) -> Self {
-        times.sort_by(f64::total_cmp);
-        let count = times.len();
-        let (p50, p99) = (times[count / 2], times[count * 99 / 100]);
-
-        Self {
-            name,
-            p50,
-            p99,
-            limit,
-            by,
-        }
-    }
-
-    pub fn fits(&self) -> bool {
-        match self.by {
-            By::P50 => self.p50 < self.limit,
-            By::P99 => self.p99 < self.limit,
-        }
-    }
-}
-
-/// Время `work` в мс.
-pub fn time(work: impl FnOnce()) -> f64 {
-    let started = Instant::now();
-    work();
-
-    started.elapsed().as_secs_f64() * 1e3
-}
 
 /// Кадр редактора 1920x1013 на файлах в 300 тыс. строк, широких строках и длинных строках с
 /// токенами: прокрутка, страница, прыжок, сдвиг вбок, правка.
 pub fn frames() -> Vec<Measure> {
     let (width, height) = (1920, 1013);
-    let line = "    let value = compute(index, &mut state); // комментарий к строке";
-    let files = [
-        ("обычные строки", format!("{line}\n").repeat(300_000)),
-        (
-            "строки шире окна",
-            format!("{}\n", line.repeat(30)).repeat(10_000),
-        ),
-        // Токены по всей длине: наложение не должно идти по всей строке.
-        (
-            "длинные строки с токенами",
-            format!("{}\n", line.repeat(3_000)).repeat(300),
-        ),
-    ];
+    let (line, files) = (LINE, frame_files());
     let mut pixels = vec![0; width * height];
     let page = page(height, 1.0) as f64;
     let mut out = Vec::new();

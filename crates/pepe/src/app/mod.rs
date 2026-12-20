@@ -6,7 +6,7 @@ pub(crate) mod component;
 mod effect;
 mod event;
 pub(crate) mod frame;
-#[cfg(test)]
+#[cfg(any(test, feature = "measure"))]
 pub(crate) mod harness;
 mod input;
 mod measure;
