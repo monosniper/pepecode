@@ -126,7 +126,12 @@ fn kind(told: &[String]) -> String {
                 format!("поля {}", fields.collect::<Vec<_>>().join(", "))
             }
             None => {
-                let change = lines.iter().find(|line| line.starts_with("    "));
+                // Первая запись первого разошедшегося прямоугольника.
+                let rect = lines
+                    .iter()
+                    .position(|line| line.contains(": разошлось точек"));
+                let after = rect.map_or(&lines[..0], |at| &lines[at..]);
+                let change = after.iter().find(|line| line.starts_with("    "));
                 format!("кадр: {}", change.map_or("", |line| line.trim()))
             }
         },
@@ -205,7 +210,12 @@ impl Editors {
             .env(Place::OWN, place)
             .current_dir(self.root.join(dir))
             .stdout(fs::File::create(&told).expect("вывод теста"))
-            .stderr(std::process::Stdio::null())
+            .stderr(
+                fs::File::options()
+                    .append(true)
+                    .open(&told)
+                    .expect("вывод теста"),
+            )
             .spawn()
             .expect("тестовая программа");
         let start = Instant::now();

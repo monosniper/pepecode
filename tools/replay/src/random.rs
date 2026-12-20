@@ -59,7 +59,6 @@ pub const STAGES: [Stage; 3] = [
 настройки
     theme = dark
     inlay_hints = off
-программы git
 git
 файл a.txt
     alpha beta

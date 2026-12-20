@@ -140,3 +140,96 @@ fn wheel_under_a_popup_scrolls_the_text() {
         .find(|entry| entry.what.starts_with("текст \"fn f4("));
     assert_eq!(line.map(|entry| entry.place[1]), Some(80.0));
 }
+
+#[test]
+#[ignore = "ошибка: колесо над строкой статуса текст не прокручивает, у main прокручивает"]
+fn wheel_over_the_status_scrolls_the_text() {
+    let (_, frame) = played("колесо-над-строкой-статуса");
+    let number = frame
+        .list
+        .iter()
+        .find(|entry| entry.what.starts_with("текст \"4\" "));
+    assert_eq!(number.map(|entry| entry.place[1]), Some(80.0));
+}
+
+#[test]
+#[ignore = "ошибка: нажатие на неоткрытый файл в дереве отдаёт клавиши дереву, у main они у текста"]
+fn press_on_a_file_to_open_keeps_the_keys_in_the_text() {
+    let (seen, _) = played("нажатие-на-неоткрытый-файл-в-дереве");
+    assert!(
+        seen["дерево"].starts_with("клавиши false"),
+        "{}",
+        seen["дерево"]
+    );
+}
+
+#[test]
+#[ignore = "ошибка: три нажатия по крестику вкладки закрывают две вкладки, у main - три"]
+fn three_presses_on_a_tab_cross_close_three_tabs() {
+    let (seen, _) = played("трижды-по-крестику-вкладки");
+    assert_eq!(seen["вкладки"], "");
+}
+
+#[test]
+#[ignore = "ошибка: кнопка зажата на крестике вкладки, указатель над текстом - text, у main - default"]
+fn pointer_held_from_a_tab_cross_stays_default() {
+    let (seen, _) = played("указатель-после-нажатия-на-крестик");
+    assert_eq!(seen["указатель"], "default");
+}
+
+#[test]
+#[ignore = "ошибка: в переносе после правки и прокрутки верх ползунка на точку ниже, чем у main"]
+fn thumb_after_an_edit_in_wrapped_text() {
+    let (_, frame) = played("ползунок-в-переносе");
+    let at = |y: usize| frame.points[y * frame.width + 1087] & 0xffffff;
+    // У main строка 159 - уже край ползунка, строка 150 - фон.
+    assert_ne!(at(159), at(150));
+}
+
+#[test]
+#[ignore = "ошибка: после Ctrl+колеса вбок над полосой прокрутки мигание курсора идёт не как у main"]
+fn blink_after_ctrl_wheel_over_the_scrollbar() {
+    let (_, frame) = played("мигание-после-ctrl-колеса-над-полосой");
+    // Курсор в начале первой строки: у main через 400 мс погашен.
+    let caret = frame
+        .list
+        .iter()
+        .find(|entry| entry.place == [374.0, 80.0, 376.0, 102.0]);
+    assert!(caret.is_none(), "{caret:?}");
+}
+
+#[test]
+#[ignore = "ошибка: колесо в новой точке меняет вид указателя, у main - нет"]
+fn wheel_at_a_new_point_keeps_the_pointer() {
+    let (seen, _) = played("колесо-в-новой-точке");
+    assert_eq!(seen["указатель"], "default");
+}
+
+#[test]
+#[ignore = "ошибка: после протяжки от шапки дерева на текст Ctrl+колесо не меняет размер кода, у main меняет"]
+fn ctrl_wheel_after_a_pull_from_the_tree_head() {
+    let (seen, _) = played("ctrl-колесо-после-протяжки-от-шапки");
+    assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");
+}
+
+#[test]
+#[ignore = "ошибка: при открытом меню Ctrl+колесо над текстом не меняет размер кода, у main меняет"]
+fn ctrl_wheel_under_a_menu_sizes_the_code() {
+    let (seen, _) = played("ctrl-колесо-при-меню");
+    assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");
+}
+
+#[test]
+#[ignore = "ошибка: при открытых настройках кнопка \"закрыть\" закрывает окно, у main нажатие закрывает настройки"]
+fn close_over_the_settings_closes_them() {
+    let (seen, _) = played("закрыть-при-настройках");
+    assert_eq!(seen["выход"], "false");
+    assert_eq!(seen["настройки"], "None");
+}
+
+#[test]
+#[ignore = "вопрос: у main выход сразу, запись сеанса - работой после; у нового окно ждёт записи (4.6, \"вопроса о собственной записи нет\")?"]
+fn quit_does_not_wait_for_the_session() {
+    let (seen, _) = played("выход-до-записи-сеанса");
+    assert_eq!(seen["выход"], "true");
+}
