@@ -424,7 +424,7 @@ fn any_other_key_closes_the_menu_but_not_a_lone_modifier() {
     });
 }
 
-/// И76д: меню, строки которого не убирают, Delete закрывает.
+/// Меню, строки которого не убирают, Delete закрывает.
 #[test]
 fn delete_closes_a_menu_without_forget() {
     both(ONE, |h| {
@@ -573,7 +573,7 @@ fn message_outlives_what_goes_to_a_menu_or_a_window() {
     });
 }
 
-/// И92д: меню, открытое клавишами, - не меню кнопки: нажатие кнопки открывает своё.
+/// Меню, открытое клавишами, - не меню кнопки: нажатие кнопки открывает своё.
 #[test]
 fn menu_opened_by_keys_is_not_the_buttons() {
     both(ONE, |h| {
@@ -721,7 +721,7 @@ fn press_past_a_question_does_not_reach_the_text() {
     });
 }
 
-/// Край окна - поверх меню у края: указатель у края - край, как у main.
+/// Край окна - поверх меню у края: указатель у края - край.
 #[test]
 fn window_edge_lies_over_a_menu_at_the_edge() {
     use crate::exec::input::ResizeDirection;

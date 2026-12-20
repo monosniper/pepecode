@@ -61,7 +61,7 @@ fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
         sides(h);
         h.key("Ctrl+Shift+N");
         h.key("Ctrl+2");
-        assert_eq!(h.focus(), PROMPT, "клавиши у строки, как в main");
+        assert_eq!(h.focus(), PROMPT, "клавиши у строки");
         h.key("Esc");
         h.key("x");
         assert_eq!(

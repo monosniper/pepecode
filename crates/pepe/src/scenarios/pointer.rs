@@ -764,7 +764,7 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
         assert_eq!(size(h), 15.0);
         h.key("Ctrl+0");
         assert_eq!(size(h), 13.0);
-        // Над заголовком щипок - тоже размер кода, как у main: всё, что само не листается.
+        // Над заголовком щипок - тоже размер кода: всё, что само не листается.
         h.exec.pointer(Point { x: 300.0, y: HEAD });
         h.exec.pinch(0.5, TouchPhase::Moved);
         assert_eq!(size(h), 19.0);
@@ -1015,8 +1015,7 @@ fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
     });
 }
 
-/// Над текстом другой панели указатель текстовый, над непрочитанным как текст - обычный, как у
-/// main.
+/// Над текстом другой панели указатель текстовый, над непрочитанным как текст - обычный.
 #[test]
 fn pointer_over_the_other_pane_follows_what_it_shows() {
     both(&[("a.txt", "один\nдва\n"), ("b.txt", "б\n")], |h| {
@@ -1038,7 +1037,7 @@ fn pointer_over_the_other_pane_follows_what_it_shows() {
     });
 }
 
-/// Края окна - поверх окошка, и оно их не держит, как у main.
+/// Края окна - поверх окошка, и оно их не держит.
 #[test]
 fn window_edges_answer_under_a_window() {
     use ResizeDirection::*;
@@ -1056,7 +1055,7 @@ fn window_edges_answer_under_a_window() {
     });
 }
 
-/// Правая кнопка на поле другой панели: клавиши - ей, меню - её текста, как у main.
+/// Правая кнопка на поле другой панели: клавиши - ей, меню - её текста.
 #[test]
 fn right_press_around_the_other_text_opens_its_menu() {
     both(FILES, |h| {
@@ -1075,7 +1074,7 @@ fn right_press_around_the_other_text_opens_its_menu() {
     });
 }
 
-/// Правая кнопка при выделенном курсор не двигает: меню - о выделенном, как у main.
+/// Правая кнопка при выделенном курсор не двигает: меню - о выделенном.
 #[test]
 fn right_press_keeps_the_selection() {
     both(FILES, |h| {

@@ -311,8 +311,8 @@ fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
     });
 }
 
-/// Окошко замечания без подсказки о слове стоит под началом слова под указателем, как main; не
-/// на слове - у указателя.
+/// Окошко замечания без подсказки о слове стоит под началом слова под указателем; не на
+/// слове - у указателя.
 #[test]
 fn tip_stands_under_the_start_of_the_pointed_word() {
     both(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
@@ -347,7 +347,7 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
             under_gamma.x <= gamma.x && gamma.x - under_gamma.x < 8.0,
             "{under_gamma:?} {gamma:?}"
         );
-        // Тот же текст окошко не двигает, как main: сперва указатель уходит с замечания.
+        // Тот же текст окошко не двигает: сперва указатель уходит с замечания.
         h.point("a.rs", 2, 0);
         h.settle();
         assert!(fault(h).is_none());
@@ -506,7 +506,7 @@ fn told_at_the_caret(h: &Harness) -> Vec<String> {
     drawn.map(|(_, text)| text).collect()
 }
 
-/// Исправлять нечего - подсказка у курсора, как у main: у текста без языка и у пустого ответа
+/// Исправлять нечего - подсказка у курсора: у текста без языка и у пустого ответа
 /// сервера; клавиша её гасит.
 #[test]
 fn nothing_to_fix_is_told_at_the_caret() {

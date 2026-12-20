@@ -237,10 +237,7 @@ fn ctrl_c_copies_what_has_the_keys() {
         h.key("Alt+1");
         h.key("Ctrl+C");
         assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
-        assert!(
-            selected(h, "a.md").is_some(),
-            "выделение держится, как в main"
-        );
+        assert!(selected(h, "a.md").is_some(), "выделение держится");
         h.key("Esc");
         assert_eq!(h.focus(), area(h, "a.md"), "клавиши снова у предпросмотра");
         h.key("Ctrl+C");
@@ -252,8 +249,8 @@ fn ctrl_c_copies_what_has_the_keys() {
     });
 }
 
-/// Клавиши у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса, как у main,
-/// где выделение в предпросмотре клавиш у редактора не берёт; у дерева - приглушённая.
+/// Клавиши у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса: выделение в
+/// предпросмотре клавиш у редактора не берёт; у дерева - приглушённая.
 #[test]
 fn tab_line_stays_lit_while_the_preview_has_the_keys() {
     both(FILES, |h| {
@@ -537,9 +534,9 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         assert_eq!(
             share(h),
             0.85,
-            "у main двойного нажатия на границе предпросмотра нет"
+            "двойного нажатия на границе предпросмотра нет"
         );
-        // Граница, как у main: и половина зазора над текстом, и над полосой вкладок.
+        // Граница - и половина зазора над текстом, и над полосой вкладок.
         let drawn = drawn(h);
         for at in [
             Point {
@@ -583,7 +580,7 @@ fn drawn(h: &Harness) -> Rect {
     islands.1.map_or(Rect::default(), |(area, _)| area.into())
 }
 
-/// Набор после щелчка в предпросмотр правит текст под ним, как в main.
+/// Набор после щелчка в предпросмотр правит текст под ним.
 #[test]
 fn typing_after_a_press_in_the_preview_edits_the_text() {
     both(FILES, |h| {
@@ -604,7 +601,7 @@ fn typing_after_a_press_in_the_preview_edits_the_text() {
     });
 }
 
-/// Колесо над Markdown листает текст, предпросмотр едет за ним, как в main.
+/// Колесо над Markdown листает текст, предпросмотр едет за ним.
 #[test]
 fn wheel_over_the_markdown_scrolls_the_text() {
     let long = format!("{MD}{}", "\nабзац\n".repeat(80));

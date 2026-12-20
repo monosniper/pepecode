@@ -228,7 +228,7 @@ fn authors_follow_the_lines_of_an_edited_text() {
 }
 
 /// Подпись авторов - своё место: над ней указатель обычный, ведёт строку подсказкой; правее её
-/// конца - снова текст, как у main.
+/// конца - снова текст.
 #[test]
 fn note_of_the_line_is_a_spot_of_its_own() {
     both_repo(FILES, |h| {
@@ -510,8 +510,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         assert!(words(h, &column).is_empty());
     });
 }
-/// Колесо над шапкой и подвалом панели листает показанный в ней список, как над ним самим
-/// (`WheelTarget::Panel` main).
+/// Колесо над шапкой и подвалом панели листает показанный в ней список, как над ним самим.
 #[test]
 fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
     let names: Vec<String> = (0..40).map(|i| format!("f{i:02}.txt")).collect();

@@ -251,8 +251,8 @@ fn pointer_on_a_closed_text_asks_nothing() {
     });
 }
 
-/// В main закрытие перечитанного текста чистит ответы (`lsp/cached.rs:99-101`). Закрытие - после
-/// паузы набора, до её конца, до перечитывания.
+/// Закрытие перечитанного текста чистит ответы. Закрытие - после паузы набора, до её конца, до
+/// перечитывания.
 #[test]
 fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
     let reloaded: [fn(&mut Harness); 3] = [

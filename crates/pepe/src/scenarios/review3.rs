@@ -44,7 +44,7 @@ fn carry(h: &mut Harness, name: &str) -> Point {
 }
 
 /// Вкладку несут из правой панели, а она единственная и ушла в левую клавишей: полосы, которая
-/// держала указатель, нет. main: отпускание вкладку кладёт, над окном ничего не остаётся.
+/// держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не остаётся.
 #[test]
 fn r01_carried_tab_does_not_hang_when_its_strip_is_gone() {
     both(FILES, |h| {
@@ -73,7 +73,7 @@ fn r02_owner_is_told_when_the_grab_is_gone_with_its_area() {
     });
 }
 
-/// main: нажатие мимо строки файла её закрывает и срабатывает (`OUTSIDE`).
+/// Нажатие мимо строки файла её закрывает и срабатывает (`OUTSIDE`).
 #[test]
 fn r03_press_outside_closes_the_line_of_files() {
     both(FILES, |h| {
@@ -94,7 +94,7 @@ fn lone(h: &mut Harness) {
     h.exec.key(&press::modifier());
 }
 
-/// План П10: список дополнения - оверлей с `passing`, набор идёт в текст.
+/// Список дополнения - оверлей с `passing`, набор идёт в текст.
 #[test]
 fn r04_letter_passes_the_list_of_completion_to_the_text() {
     both(FILES, |h| {
@@ -106,7 +106,7 @@ fn r04_letter_passes_the_list_of_completion_to_the_text() {
     });
 }
 
-/// main: сообщение снимает команда тексту, а не любая клавиша; одиночный Ctrl
+/// Сообщение снимает команда тексту, а не любая клавиша; одиночный Ctrl
 /// идёт тем же `Exec::key`.
 #[test]
 fn r05_key_without_an_act_leaves_the_message() {
@@ -118,7 +118,7 @@ fn r05_key_without_an_act_leaves_the_message() {
     });
 }
 
-/// design 4.1: работу с `keep` отменить нельзя.
+/// Работу с `keep` отменить нельзя.
 #[test]
 fn r06_kept_work_is_not_taken_off_by_its_slot() {
     both(FILES, |h| {
@@ -128,7 +128,7 @@ fn r06_kept_work_is_not_taken_off_by_its_slot() {
     });
 }
 
-/// main: меню у места текста, которое уехало с экрана, стоит у верха текста и берёт клавиши.
+/// Меню у места текста, которое уехало с экрана, стоит у верха текста и берёт клавиши.
 #[test]
 fn r07_menu_of_a_place_off_the_screen_is_seen() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
@@ -154,7 +154,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
     });
 }
 
-/// main: под окошком текст указателю не отвечает.
+/// Под окошком текст указателю не отвечает.
 #[test]
 fn r08_text_under_a_window_does_not_answer_the_pointer() {
     both(FILES, |h| {
@@ -235,7 +235,7 @@ fn recording_takes_strokes_instead_of_acts() {
     });
 }
 
-/// main `OUTSIDE`: строку закрывает левая кнопка мимо неё, а поиск в файле - ничто.
+/// `OUTSIDE`: строку закрывает левая кнопка мимо неё, а поиск в файле - ничто.
 #[test]
 fn line_is_closed_only_by_a_left_press_outside() {
     both(FILES, |h| {
@@ -312,7 +312,7 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
         h.key("Ctrl+S");
         assert!(
             h.notice().is_none(),
-            "main гасит и просьбой записать чистый"
+            "просьба записать чистый тоже гасит сообщение"
         );
     });
 }
@@ -456,7 +456,7 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
     });
 }
 
-/// Рамка окна под окошком не отвечает, как у main: окошко закрывает и её.
+/// Рамка окна под окошком не отвечает: окошко закрывает и её.
 #[test]
 fn title_does_not_answer_the_pointer_under_a_window() {
     both(FILES, |h| {

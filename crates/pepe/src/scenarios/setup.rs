@@ -310,8 +310,8 @@ fn file_link_opens_the_settings_tab_and_closes_the_screen() {
     });
 }
 
-/// Вкладка под экраном закрылась - экран остаётся над соседней; показ другой вкладки закрывает его,
-/// как у main.
+/// Вкладка под экраном закрылась - экран остаётся над соседней; показ другой вкладки закрывает
+/// его.
 #[test]
 fn closing_the_tab_under_the_screen_keeps_it() {
     let files = [("a.txt", "а\n"), ("b.txt", "б\n"), ("c.txt", "в\n")];
@@ -355,7 +355,7 @@ fn keys_under_the_screen_go_as_in_main() {
             .unwrap()
             .carets
             .clone();
-        // Ctrl+Shift+C - копия строки текста под экраном, курсор стоит, как у main.
+        // Ctrl+Shift+C - копия строки текста под экраном, курсор стоит.
         assert_eq!(now, carets);
         assert!(h.copied().is_some());
     });
@@ -408,7 +408,7 @@ fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
     });
 }
 
-/// Ctrl+Tab при одной вкладке: показывать нечего, а экран закрыт, как main.
+/// Ctrl+Tab при одной вкладке: показывать нечего, а экран закрыт.
 #[test]
 fn ctrl_tab_closes_the_screen_even_with_one_tab() {
     both(&[("a.txt", "один\n")], |h| {

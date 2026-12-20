@@ -1,4 +1,4 @@
-//! Ожидание каждого сценария - поведение main.
+//! Сценарии с ожидаемым поведением редактора.
 
 use super::harness::{Harness, both};
 use crate::{
@@ -13,7 +13,7 @@ fn undo_all(h: &mut Harness) {
     h.key("Ctrl+Z");
 }
 
-/// Файл удалён и создан заново (ветка, форматтер), правок нет: main перечитывает, вопрос уходит.
+/// Файл удалён и создан заново (ветка, форматтер), правок нет: текст перечитывается, вопрос уходит.
 #[test]
 fn s01_deleted_and_created_again_without_edits() {
     both(FILES, |h| {
@@ -30,7 +30,7 @@ fn s01_deleted_and_created_again_without_edits() {
     });
 }
 
-/// `touch` или форматтер без перемен: main историю отмены сохраняет.
+/// `touch` или форматтер без перемен: история отмены сохраняется.
 #[test]
 fn s02_same_content_keeps_the_undo() {
     both(FILES, |h| {
@@ -46,7 +46,7 @@ fn s02_same_content_keeps_the_undo() {
     });
 }
 
-/// Закрыли последнюю вкладку левой панели: main оставляет одну панель, клавиши у оставшегося.
+/// Закрыли последнюю вкладку левой панели: остаётся одна панель, клавиши у оставшегося.
 #[test]
 fn s03_last_tab_of_the_left_side_closed() {
     both(FILES, |h| {
@@ -80,7 +80,7 @@ fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
     });
 }
 
-/// Ctrl+W, "Сохранить", щелчок в другую вкладку до конца записи: main вкладку закроет.
+/// Ctrl+W, "Сохранить", щелчок в другую вкладку до конца записи: вкладка закрывается.
 #[test]
 fn s05_saved_tab_closes_whatever_is_pressed_meanwhile() {
     both(FILES, |h| {
@@ -181,7 +181,7 @@ fn s08_fresh_answer_does_not_return_the_hint_over_the_typing() {
     }
 }
 
-/// Сервер кончился: main запускает снова (жил дольше минуты), подсказка есть без правки текста.
+/// Сервер кончился: запускается снова (жил дольше минуты), подсказка есть без правки текста.
 #[test]
 fn s09_server_comes_back_without_an_edit() {
     both(FILES, |h| {
@@ -197,7 +197,7 @@ fn s09_server_comes_back_without_an_edit() {
     });
 }
 
-/// Итог записи дошёл до `Texts`, а он упал. В main отметку держит `Disk`: вопроса нет.
+/// Итог записи дошёл до `Texts`, а он упал: вопроса о диске нет.
 #[test]
 fn s10_texts_fall_on_the_written() {
     both(FILES, |h| {
@@ -215,7 +215,7 @@ fn s10_texts_fall_on_the_written() {
     });
 }
 
-/// `Disk` упал во время записи, Ctrl+S ещё раз: запись проходит (main: отметка пришла отдельно).
+/// `Disk` упал во время записи, Ctrl+S ещё раз: запись проходит.
 #[test]
 fn s11_save_again_after_disk_fell_while_writing() {
     both(FILES, |h| {
@@ -233,7 +233,7 @@ fn s11_save_again_after_disk_fell_while_writing() {
     });
 }
 
-/// Открыть в другой панели уже открытый файл: main переносит вкладку.
+/// Открыть в другой панели уже открытый файл: вкладка переносится.
 #[test]
 fn s12_open_aside_moves_the_open_tab() {
     both(FILES, |h| {
@@ -336,7 +336,7 @@ fn s18_texts_fall_on_the_taken() {
     });
 }
 
-/// Вопрос о слове без ответа, затем набор: main подсказку не покажет.
+/// Вопрос о слове без ответа, затем набор: подсказка не показывается.
 #[test]
 fn s19_answer_after_a_key_is_not_shown() {
     both(FILES, |h| {
@@ -381,7 +381,7 @@ fn s21_renamed_file_keeps_its_tab() {
     });
 }
 
-/// Предпросмотр открыл файл, которого не было во вкладках, и `Search` упал: main закрывает текст.
+/// Предпросмотр открыл файл, которого не было во вкладках, и `Search` упал: текст закрывается.
 #[test]
 fn s22_preview_of_the_fallen_search_leaves_no_tab() {
     both(FILES, |h| {

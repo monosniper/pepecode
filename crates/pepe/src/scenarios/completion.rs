@@ -474,7 +474,7 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
     });
 }
 
-/// Короткий список колесом не листается: колесо над ним - тексту, как у main.
+/// Короткий список колесом не листается: колесо над ним - тексту.
 #[test]
 fn wheel_over_a_short_list_rolls_the_text() {
     both(FILES, |h| {
@@ -487,7 +487,7 @@ fn wheel_over_a_short_list_rolls_the_text() {
     });
 }
 
-/// Правая кнопка в текст закрывает список: открывается меню текста, как у main.
+/// Правая кнопка в текст закрывает список: открывается меню текста.
 #[test]
 fn right_press_in_the_text_closes_the_list() {
     both(FILES, |h| {

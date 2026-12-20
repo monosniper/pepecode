@@ -99,7 +99,7 @@ pub const HEAD: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
-/// Имя сервера из записи двойного прогона: у main такое же.
+/// Имя сервера из записей прогонов.
 const RECORDED: &str = "подложной сервер ";
 
 /// Обстановка записи: отвечает только она.
@@ -465,7 +465,7 @@ impl World for Fake {
         let (cut, sorted) = (state.cut, state.recorded.is_none());
         drop(state);
         let (mut files, _) = listed(root, &|| !still());
-        // Записи сверяются с main: порядок обхода - его.
+        // В записях порядок обхода - как при их съёмке.
         if sorted {
             files.sort();
         }
@@ -738,7 +738,7 @@ impl World for Fake {
         assert!(!job.targets.iter().any(fall), "проверка упала");
         let mut state = self.state();
         state.inspected += 1;
-        // Обвязка main в записях процессов не запускает: проверки молчат.
+        // В записях процессы проверок не запускаются: проверки молчат.
         if state.recorded.is_some() {
             job.checks
                 .iter_mut()
@@ -1478,8 +1478,8 @@ impl Harness {
         assert_eq!(peeked(&self.exec.seen()), Some(&path), "не найден");
     }
 
-    /// Слова строки ввода и её списка, какими их пишет `App::observed`; `was` - прежние слова
-    /// списка: main помнит его и после закрытия строки.
+    /// Слова строки ввода и её списка для итогов записей; `was` - прежние слова списка: он
+    /// помнится и после закрытия строки.
     pub fn prompted(&self, was: &str) -> [(&'static str, String); 2] {
         if let Some(words) = self.branches() {
             return [("строка", words), ("список", String::new())];
@@ -1491,13 +1491,13 @@ impl Harness {
             return [("строка", words), ("список", was.into())];
         }
         let Some(line) = self.prompt() else {
-            // Поле имени в дереве у main - такая же строка.
+            // Поле имени в дереве - такая же строка.
             let naming = self.see::<Naming>(&()).map(|naming| {
                 let (label, text) = (t(Label::Name), &naming.text);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
-            // Поле узла GitLab у main - тоже строка.
+            // Поле узла GitLab - тоже строка.
             let screen = self.see::<crate::setup::view::Screen>(&());
             let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
                 let label = t(Label::AskGitlab);
@@ -1529,7 +1529,7 @@ impl Harness {
         [("строка", words), ("список", listed.unwrap_or(was.into()))]
     }
 
-    /// Окошко веток словами строки ввода main: вид и набранное; без git веток в нём нет.
+    /// Окошко веток словами строки ввода: вид и набранное; без git веток в нём нет.
     fn branches(&self) -> Option<String> {
         let line = AreaRef {
             part: Part::Vcs,
@@ -1614,7 +1614,7 @@ impl Harness {
         lines.map(line).collect()
     }
 
-    /// Дерево и панель файлов словами main.
+    /// Дерево и панель файлов словами итогов записей.
     pub fn tree_words(&self) -> String {
         let tree = self.see::<Tree>(&()).expect("дерево");
 
@@ -1624,7 +1624,7 @@ impl Harness {
         )
     }
 
-    /// Предпросмотра справа ещё нет (П20).
+    /// Панель файлов и есть ли предпросмотр справа.
     pub fn panel_words(&self) -> String {
         let previewed = self.see::<Aside>(&()).is_some_and(Option::is_some);
 
@@ -2318,7 +2318,7 @@ impl Harness {
         Some((&notice.text, notice.tone))
     }
 
-    /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки, как `observed` main.
+    /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки.
     pub fn signed(&self) -> String {
         let shown = self.see::<Shown>(&()).and_then(|shown| shown.active());
         let signed = self.see::<Signed>(&()).filter(|it| Some(&it.path) == shown);
@@ -2357,7 +2357,7 @@ impl Harness {
             .map(|dialog| dialog.title.clone())
     }
 
-    /// Меню, окошко и видимый вопрос о диске словами эталонов main; чего нет - пусто.
+    /// Меню, окошко и видимый вопрос о диске словами эталонов; чего нет - пусто.
     pub fn popups(&self) -> [(&'static str, String); 3] {
         let menu = self.see::<Listed>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
@@ -2365,7 +2365,7 @@ impl Harness {
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
         });
-        // У main список дополнения - тоже меню, набранное идёт в текст, а не в его фильтр.
+        // Список дополнения - тоже меню: набранное идёт в текст, а не в его фильтр.
         let completion = self.see::<Offer>(&()).map(|offer| {
             let first = offer.rows.first().map_or("", |row| &row.label);
             let (count, at) = (offer.rows.len(), offer.picked);

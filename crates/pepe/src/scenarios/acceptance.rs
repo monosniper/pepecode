@@ -1,4 +1,4 @@
-//! Приёмка П2: ожидание каждого сценария - поведение main (`crates/pepe`, 69a0627).
+//! Приёмочные сценарии с ожидаемым поведением редактора.
 
 use std::{fs, os::unix::fs::PermissionsExt};
 
@@ -27,7 +27,7 @@ fn on_disk(h: &Harness, name: &str) -> Option<String> {
     fs::read_to_string(h.path(name)).ok()
 }
 
-/// main: `save` отказывает, только если файл есть и отметка другая; нет файла - пишет.
+/// `save` отказывает, только если файл есть и отметка другая; нет файла - пишет.
 #[test]
 fn p01_ctrl_s_writes_the_deleted_file() {
     for watched in [false, true] {
@@ -50,7 +50,7 @@ fn p01_ctrl_s_writes_the_deleted_file() {
     }
 }
 
-/// Файл удалён, Ctrl+Q, "Сохранить": main пишет и закрывает окно.
+/// Файл удалён, Ctrl+Q, "Сохранить": файл пишется, окно закрывается.
 #[test]
 fn p02_save_on_quit_writes_the_deleted_file() {
     both(FILES, |h| {
@@ -69,7 +69,7 @@ fn p02_save_on_quit_writes_the_deleted_file() {
     });
 }
 
-/// Каталог на время закрыт: файл есть, но отметки не взять. main: "не изменился".
+/// Каталог на время закрыт: файл есть, но отметки не взять: файл "не изменился".
 #[test]
 fn p03_unreachable_file_is_not_deleted() {
     both(FILES, |h| {
@@ -303,7 +303,7 @@ fn p15_close_tab_of_the_deleted_asks_nothing_more() {
     });
 }
 
-/// Работа записи упала: отказ, а не вечная запись. main: `lost_write`.
+/// Работа записи упала: отказ, а не вечная запись.
 #[test]
 fn p16_fallen_write_is_a_refusal() {
     both(FILES, |h| {
@@ -375,7 +375,7 @@ fn p19_waiting_window_follows_the_one_taken_off() {
     });
 }
 
-/// main прячет подсказку клавишей и прокруткой, щелчок её не трогает.
+/// Подсказку прячут клавиша и прокрутка, щелчок её не трогает.
 #[test]
 fn p20_click_keeps_the_hint() {
     both(FILES, |h| {

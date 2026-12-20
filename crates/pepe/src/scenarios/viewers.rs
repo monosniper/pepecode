@@ -276,7 +276,7 @@ fn reset_reads_the_views_again() {
 }
 
 /// Клавиши вида: `+`, `-`, `0` - масштаб картинки; Enter распаковывает архив рядом, итог - в
-/// строке статуса; набор текста отклонён, как в main.
+/// строке статуса; набор текста отклонён.
 #[test]
 fn keys_zoom_the_picture_and_unpack_the_archive() {
     both(FILES, |h| {
@@ -304,7 +304,7 @@ fn keys_zoom_the_picture_and_unpack_the_archive() {
 }
 
 /// Строка статуса у картинки - её размер и действующий масштаб, у кадра видео - и сведения о
-/// нём, как main.
+/// нём.
 #[test]
 fn status_tells_the_size_and_the_zoom_of_a_picture() {
     both(FILES, |h| {
@@ -1030,8 +1030,7 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
     });
 }
 
-/// Нажатие на миниатюру другой панели только выбирает панель: кнопки другой панели молчат
-/// (`set_hits_muted` main).
+/// Нажатие на миниатюру другой панели только выбирает панель: кнопки другой панели молчат.
 #[test]
 fn other_pane_thumb_press_only_picks_the_pane() {
     both(PDFS, |h| {

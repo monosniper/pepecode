@@ -119,7 +119,7 @@ fn taken_for_the_former_question_leaves_the_new_one() {
         h.change_on_disk("a.rs", "два три\n");
         assert_eq!(h.questions(), 1);
         h.finish(taken);
-        // Курсор - на месте прошлого закрытия, как в main.
+        // Курсор - на месте прошлого закрытия.
         assert_eq!((h.questions(), h.text("a.rs")), (1, "рyаз\n".into()));
     });
 }

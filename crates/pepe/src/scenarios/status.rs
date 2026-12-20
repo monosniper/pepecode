@@ -243,7 +243,7 @@ fn message_lives_until_the_next_act() {
     });
 }
 
-/// Переход ставит курсор на место, не командой: строка статуса стоит, как у main (`Texts::aim`).
+/// Переход ставит курсор на место, не командой: строка статуса стоит (`Texts::aim`).
 #[test]
 fn jump_keeps_the_message() {
     both(

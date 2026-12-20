@@ -735,7 +735,7 @@ fn peek_is_the_text_itself() {
     });
 }
 
-/// Ухудшение main: Ctrl+F из предпросмотра не брал выделенное в нём.
+/// Ctrl+F из предпросмотра берёт выделенное в нём.
 #[test]
 fn find_takes_the_selection_of_the_preview() {
     both(PROJECT, |h| {
@@ -818,7 +818,7 @@ fn rows_are_picked_by_one_press_and_opened_by_two() {
 }
 
 /// Мимо окошка поиска по проекту, под затемнением: наведения и колеса нет, правая кнопка - меню
-/// текста под ним, окошко стоит; левая только закрывает окошко, текст не нажат (`Outside` main).
+/// текста под ним, окошко стоит; левая только закрывает окошко, текст не нажат.
 #[test]
 fn press_past_the_window_closes_it_and_presses_nothing_below() {
     let long = "shown\n".repeat(60);

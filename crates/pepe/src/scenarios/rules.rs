@@ -1717,7 +1717,7 @@ fn waiting_window_closes_the_open_menu() {
         edited(h);
         h.exec.send(WitnessMsg::Window);
         h.close("a.rs");
-        // Рамка под окошком не нажимается, как у main: меню действий - сообщением текста.
+        // Рамка под окошком не нажимается: меню действий - сообщением текста.
         h.exec.send(PopupMsg::Menu {
             origin: Origin {
                 act: Act::Menu,

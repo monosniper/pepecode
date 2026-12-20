@@ -65,8 +65,7 @@ fn right_press_over_the_text_top_opens_its_menu() {
     );
 }
 
-/// Решение мастера - в пользу нового: цвет нового у main даёт только подложной край его обвязки,
-/// который сообщает о любом пути; у нового, как у настоящего main, каталог d обычного цвета.
+/// Каталог d нового файла снаружи проекта - обычного цвета.
 #[test]
 fn directory_of_a_new_outside_file_is_coloured_new() {
     let (_, frame) = played("новый-файл-снаружи-в-дереве");
@@ -89,7 +88,7 @@ fn ctrl_wheel_past_the_text_sizes_the_code() {
 #[test]
 fn typing_after_the_wheel_takes_the_scrollbar_off() {
     let (_, frame) = played("полоса-после-набора");
-    // Середина полосы: у main - фон текста.
+    // Середина полосы - фон текста.
     assert_eq!(frame.points[150 * frame.width + 885] & 0xffffff, 0xfbfbfa);
 }
 
@@ -99,22 +98,21 @@ fn question_answered_by_a_key_keeps_the_message() {
     assert_eq!(seen["статус"], "размер шрифта кода: 12");
 }
 
-/// Решение мастера (4.5): нажатие мимо дополнения закрывает его; у main оно остаётся.
+/// Нажатие мимо дополнения закрывает его.
 #[test]
 fn completion_after_a_press_elsewhere() {
     let (seen, _) = played("дополнение-после-нажатия");
     assert_eq!(seen["меню"], "");
 }
 
-/// Решение мастера (4.6): предпросмотр и авторы вкладки сеанса - работой при первом показе, у main
-/// готовы с запуска.
+/// Предпросмотр и авторы вкладки сеанса - работой при первом показе.
 #[test]
 fn tab_of_the_session_is_ready_when_shown() {
     let (seen, _) = played("предпросмотр-второй-вкладки");
     assert_eq!(seen["работы"], "предпросмотр, авторы строк");
 }
 
-/// Решение мастера (4.5): клавиши под экраном настроек в строку замены не идут, у main - идут.
+/// Клавиши под экраном настроек в строку замены не идут.
 #[test]
 fn key_over_the_settings_goes_to_the_open_prompt() {
     let (seen, _) = played("клавиши-под-настройками");
@@ -163,20 +161,19 @@ fn pointer_held_from_a_tab_cross_stays_default() {
     assert_eq!(seen["указатель"], "default");
 }
 
-/// Решение мастера (4.6): после доезда верх текста точно 9, у main 8.999999999999993 (сумма шагов
-/// по кадрам) и ползунок на точку выше.
+/// После доезда верх текста точно 9, а не сумма шагов по кадрам.
 #[test]
 fn thumb_after_an_edit_in_wrapped_text() {
     let (_, frame) = played("ползунок-в-переносе");
     let at = |y: usize| frame.points[y * frame.width + 1087] & 0xffffff;
-    // Строка 159 - ещё фон, как строка 150; у main она уже край ползунка.
+    // Строка 159 - ещё фон, как строка 150.
     assert_eq!(at(159), at(150));
 }
 
 #[test]
 fn blink_after_ctrl_wheel_over_the_scrollbar() {
     let (_, frame) = played("мигание-после-ctrl-колеса-над-полосой");
-    // Курсор в начале первой строки: у main через 400 мс погашен.
+    // Курсор в начале первой строки через 400 мс погашен.
     let caret = frame
         .list
         .iter()
@@ -209,7 +206,7 @@ fn close_over_the_settings_closes_them() {
     assert_eq!(seen["настройки"], "None");
 }
 
-/// Решение мастера (4.6): окно ждёт записи сеанса; у main выход сразу, запись - работой после.
+/// Окно ждёт записи сеанса.
 #[test]
 fn quit_does_not_wait_for_the_session() {
     let (seen, _) = played("выход-до-записи-сеанса");
@@ -242,8 +239,6 @@ fn third_right_press_at_the_edge_places_the_menu_as_main() {
     assert_eq!(blame.map(|entry| entry.place[0]), Some(695.16504));
 }
 
-/// Строка "окно закроется" у main - у Guard, вне Notice, которое пишет обвязка; на экране то же,
-/// кадры совпали.
 #[test]
 fn enter_after_a_pull_from_the_close_button_says_nothing() {
     let (seen, _) = played("enter-после-протяжки-от-закрытия");
@@ -260,7 +255,7 @@ fn branches_over_the_checkout_line_show_the_branches() {
     );
 }
 
-/// Сверка того же файла, ещё стоящая в очереди, вытесняется новой (design.md 4.1): у main их две.
+/// Сверка того же файла, ещё стоящая в очереди, вытесняется следующей.
 #[test]
 fn disk_checks_after_outside_writes() {
     let (seen, _) = played("сверка-после-записи-снаружи");
@@ -268,7 +263,7 @@ fn disk_checks_after_outside_writes() {
     assert_eq!(checks, 2, "{}", seen["работы"]);
 }
 
-/// Окошко веток - над экраном настроек, как у main: указатель над ним, а не над экраном.
+/// Окошко веток - над экраном настроек: указатель над ним, а не над экраном.
 #[test]
 fn ctrl_wheel_over_the_changes_keeps_the_pointer() {
     let (seen, _) = played("ctrl-колесо-над-списком-изменений");
@@ -287,7 +282,7 @@ fn ctrl_wheel_under_the_disk_question_sizes_the_code() {
     assert_eq!(seen["масштаб"], "(1.0, 14.0, None)");
 }
 
-/// Решение мастера (4.5): клавиши под экраном настроек в строку замены не идут, у main - идут.
+/// Клавиши под экраном настроек в строку замены не идут.
 #[test]
 fn find_line_after_a_press_by_the_status() {
     let (seen, _) = played("строка-поиска-после-нажатия-у-строки-статуса");
@@ -298,7 +293,7 @@ fn find_line_after_a_press_by_the_status() {
 }
 
 /// Второе нажатие по шапке окошка после клавиши - двойное: окошко посреди, указатель уже не над
-/// шапкой, как у main (клавиша рвёт счёт нажатий только в тексте).
+/// шапкой (клавиша рвёт счёт нажатий только в тексте).
 #[test]
 fn pointer_after_a_pull_over_the_text() {
     let (seen, _) = played("указатель-после-протяжки-по-тексту");
@@ -353,7 +348,7 @@ fn link_line_after_ctrl_alt_esc() {
     assert_eq!(seen["строка"], "");
 }
 
-/// "Сохранить" без правок - писать нечего, работы нет (design.md 16, Н7); у main - пустая запись.
+/// "Сохранить" без правок - писать нечего, работы нет.
 #[test]
 fn save_without_edits_works() {
     let (seen, _) = played("запись-без-правок");
@@ -372,23 +367,22 @@ fn settings_after_a_pull() {
     assert_eq!(seen["настройки"], "Some((0, 1))");
 }
 
-/// Вопрос о текущей ветке, ещё стоящий в очереди, вытесняется новым (design.md 4.1): у main их два.
+/// Вопрос о текущей ветке, ещё стоящий в очереди, вытесняется следующим.
 #[test]
 fn current_branch_is_asked_twice() {
     let (seen, _) = played("текущая-ветка-дважды");
     assert_eq!(seen["работы"], "ветки, текущая ветка");
 }
 
-/// Запись без правок - писать нечего (design.md 16, Н7): выход не ждёт пустой записи (у main ждёт),
-/// после записи сеанса окно закрыто.
+/// Запись без правок - писать нечего: выход не ждёт пустой записи, после записи сеанса окно
+/// закрыто.
 #[test]
 fn quit_after_saving_all() {
     let (seen, _) = played("выход-после-записи-всех");
     assert_eq!(seen["выход"], "true");
 }
 
-/// Ответ о состояниях файлов у нового - через паузу после удаления, у main - ответ на вопрос,
-/// отложенный с запуска; запись его дожидается работой.
+/// Ответ о состояниях файлов - через паузу после удаления.
 #[test]
 fn directory_of_a_file_deleted_outside_is_coloured() {
     let (_, frame) = played("удалённый-снаружи-в-дереве");
@@ -412,8 +406,8 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
     assert!(line.is_none(), "{line:?}");
 }
 
-/// Двойное нажатие на ветку при вопросе о файле - выбор ветки, как у main: вопрос о файле нажатия к
-/// строкам ввода пропускает.
+/// Двойное нажатие на ветку при вопросе о файле - выбор ветки: вопрос о файле нажатия к строкам
+/// ввода пропускает.
 #[test]
 fn branch_chosen_under_the_disk_question() {
     let (seen, _) = played("двойное-нажатие-в-окошке-веток-под-вопросом");
@@ -422,14 +416,14 @@ fn branch_chosen_under_the_disk_question() {
     assert!(seen["статус"].starts_with(told), "{}", seen["статус"]);
 }
 
-/// Переход назад ставит курсор на место перехода: строка статуса стоит, как у main.
+/// Переход назад ставит курсор на место перехода: строка статуса стоит.
 #[test]
 fn going_back_keeps_the_message() {
     let (seen, _) = played("переход-назад-и-статус");
     assert_eq!(seen["статус"], "правка не сделана: файл ещё открывается");
 }
 
-/// Нажатие в дерево клавиш у строки поиска не отнимает, как у main.
+/// Нажатие в дерево клавиш у строки поиска не отнимает.
 #[test]
 fn period_after_a_tree_press_goes_to_the_find_line() {
     let (seen, _) = played("точка-в-поиске-после-дерева");
@@ -440,7 +434,7 @@ fn period_after_a_tree_press_goes_to_the_find_line() {
     );
 }
 
-/// Окошко закрытия вкладки - над вопросом о файле, как у main.
+/// Окошко закрытия вкладки - над вопросом о файле.
 #[test]
 fn closing_dialog_lies_over_the_disk_question() {
     let (_, frame) = played("вопрос-о-диске-под-окошком");
@@ -460,7 +454,7 @@ fn closing_dialog_lies_over_the_disk_question() {
 }
 
 #[test]
-#[ignore = "ошибка: после прокрутки колесом и смены размера кода Ctrl+колесом верх текста на ряд другой, чем у main"]
+#[ignore = "ошибка: после прокрутки колесом и смены размера кода Ctrl+колесом верх текста не на своём ряду"]
 fn top_after_ctrl_wheel_sideways_over_a_scrolled_text() {
     let (_, frame) = played("ctrl-колесо-вбок-после-прокрутки");
     let seven = frame
@@ -471,7 +465,7 @@ fn top_after_ctrl_wheel_sideways_over_a_scrolled_text() {
 }
 
 #[test]
-#[ignore = "ошибка: нажатие в полоске у правого края окна клавиш из дерева не забирает, у main - забирает"]
+#[ignore = "ошибка: нажатие в полоске у правого края окна клавиш из дерева не забирает"]
 fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
     let (seen, _) = played("нажатие-у-края-после-протяжки-из-дерева");
     assert!(
@@ -481,7 +475,7 @@ fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
     );
 }
 
-/// Перечитанный текст мигание начинает заново: курсор виден, как у main.
+/// Перечитанный текст мигание начинает заново: курсор виден.
 #[test]
 fn caret_is_lit_after_a_reload() {
     let (_, frame) = played("мигание-после-перечитывания");
@@ -493,7 +487,7 @@ fn caret_is_lit_after_a_reload() {
 }
 
 #[test]
-#[ignore = "ошибка: нажатие в дерево мимо поля имени нового файла открывает строку под точкой, у main - только выбор строки, клавиши у дерева"]
+#[ignore = "ошибка: нажатие в дерево мимо поля имени нового файла открывает строку под точкой, а должно только выбрать строку, клавиши оставить у дерева"]
 fn tree_press_past_the_name_field() {
     let (seen, _) = played("нажатие-в-дерево-при-поле-имени");
     assert_eq!(
@@ -502,8 +496,7 @@ fn tree_press_past_the_name_field() {
     );
 }
 
-/// Нажатие в текст строку ссылки не закрывает и клавиш у неё не отнимает: набранное - в её поле,
-/// как у main.
+/// Нажатие в текст строку ссылки не закрывает и клавиш у неё не отнимает: набранное - в её поле.
 #[test]
 fn typing_after_a_text_press_goes_to_the_link_line() {
     let (seen, _) = played("набор-в-строку-ссылки-после-нажатия-в-текст");

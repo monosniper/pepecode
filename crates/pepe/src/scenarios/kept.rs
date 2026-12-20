@@ -396,7 +396,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
 /// Delete в меню строки стартового экрана убирает проект, как пункт меню: выбор - на соседней,
 /// меню закрыто.
 #[test]
-#[ignore = "ошибка: Delete в меню строки стартового экрана закрывает меню и проект не убирает; в main убирает, как пункт \"Убрать из недавних\""]
+#[ignore = "ошибка: Delete в меню строки стартового экрана закрывает меню и проект не убирает, а должен убирать, как пункт \"Убрать из недавних\""]
 fn delete_in_the_row_menu_of_the_welcome_forgets_the_project() {
     for reversed in [false, true] {
         let mut h = welcomed(&["p1", "p2", "p3"], reversed);

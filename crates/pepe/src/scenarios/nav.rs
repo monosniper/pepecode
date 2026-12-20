@@ -292,7 +292,7 @@ fn word_under_ctrl_with_a_definition_is_a_link_until_ctrl_goes() {
     });
 }
 
-/// Над ссылкой под Ctrl указатель - рука, как у main; без ссылки - текстовый.
+/// Над ссылкой под Ctrl указатель - рука; без ссылки - текстовый.
 #[test]
 fn pointer_over_a_link_is_a_hand() {
     both(FILES, |h| {
