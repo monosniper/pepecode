@@ -508,7 +508,7 @@ fn tip_at_the_caret(h: &Harness) -> Vec<String> {
 }
 
 /// Исправлять нечего - подсказка у курсора: у текста без языка и у пустого ответа
-/// сервера; клавиша её гасит.
+/// сервера; клавиша её убирает.
 #[test]
 fn nothing_to_fix_is_reported_at_the_caret() {
     in_both_orders(FILES, |h| {

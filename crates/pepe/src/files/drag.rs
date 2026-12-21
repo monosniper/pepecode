@@ -1,5 +1,5 @@
-//! Протяжка строк дерева: что несут, папка броска, раскрытие свёрнутой под указателем, прокрутка у
-//! края, плашка у указателя.
+//! Перетаскивание строк дерева: что перетаскивают, папка броска, раскрытие свёрнутой под
+//! указателем, автопрокрутка у края, подпись у указателя.
 
 use std::{
     path::PathBuf,
@@ -34,7 +34,7 @@ use crate::{
     file_ops::msg::FileOpsMsg,
 };
 
-/// Сдвиг плашки от указателя при масштабе 1.
+/// Сдвиг подписи от указателя при масштабе 1.
 const LABEL_OFFSET: f64 = 12.0;
 
 /// Сколько указатель стоит над свёрнутой папкой, пока она не раскроется.
@@ -44,7 +44,7 @@ const EXPAND_DELAY: Duration = Duration::from_millis(600);
 #[derive(Debug)]
 pub(super) struct PressedRows {
     pub(super) row: usize,
-    /// Нажатая - среди нескольких выделенных: одна она выбирается, если её не понесли.
+    /// Нажатая - среди нескольких выделенных: одна она выбирается, если её не перетащили.
     pub(super) select_on_release: bool,
     pub(super) paths: Vec<PathBuf>,
     /// Свёрнутая папка под указателем и с какого времени.
@@ -69,7 +69,7 @@ impl PressedRows {
     }
 }
 
-/// Плашка несомого у указателя.
+/// Подпись перетаскиваемого у указателя.
 pub(super) struct DragLabel {
     at: Point,
     /// Имя первого и сколько ещё.
@@ -84,7 +84,7 @@ impl ComputeView<Area> for DragLabel {
 }
 
 impl ComputeView<Place> for DragLabel {
-    /// Левый верх; размер плашки - по её словам.
+    /// Левый верх; размер подписи - по её словам.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let shift = LABEL_OFFSET * f64::from(seen.look().scale.ui);
 
@@ -104,8 +104,8 @@ impl DragLabel {
     }
 }
 
-/// Скорость прокрутки дерева, в строках в секунду, пока несомое держат в точке `at`: у верхнего и
-/// нижнего края дерева, иначе ноль.
+/// Скорость прокрутки дерева, в строках в секунду, пока перетаскиваемое держат в точке `at`: у
+/// верхнего и нижнего края дерева, иначе ноль.
 pub(super) fn autoscroll_speed(at: Point, seen: &ViewReader) -> f64 {
     let (Some((_, panel)), Some((_, tree))) = (seen.place(&PANEL), seen.place(&TREE)) else {
         return 0.0;
@@ -120,8 +120,8 @@ pub(super) fn autoscroll_speed(at: Point, seen: &ViewReader) -> f64 {
 }
 
 impl Files {
-    /// Несомое - в точке `at`: папка броска - строки под ней, файла - его папка, остальной панели -
-    /// корень. `pull` - указатель стоит за краем столько секунд: дерево едет.
+    /// Перетаскиваемое - в точке `at`: папка броска - строки под ней, файла - его папка, остальной
+    /// панели - корень. `pull` - сколько секунд указатель стоит у края: автопрокрутка дерева.
     pub(super) fn drag_to(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
         let panel = cx.views().place(&PANEL);
         let zone = match panel.is_some_and(|(_, place)| place.rect.contains(at)) {
@@ -169,7 +169,7 @@ impl Files {
         self.drag_label.insert((), DragLabel { at, name, more }, cx);
     }
 
-    /// Отпущено: несомое ложится в папку под указателем, неунесённая строка нажата.
+    /// Отпущено: перетаскиваемое ложится в папку под указателем, неперетащенная строка нажата.
     pub(super) fn finish_drag(&mut self, at: Point, moved: bool, cx: &mut Cx<Self>) {
         if moved {
             self.drag_to(at, None, cx);
@@ -191,7 +191,7 @@ impl Files {
         self.enter(held.row, cx);
     }
 
-    /// Несомого нет; итогом - папка, в которую оно легло бы.
+    /// Перетаскиваемого нет; итогом - папка, в которую оно легло бы.
     pub(super) fn end_drag(&mut self, cx: &mut Cx<Self>) -> Option<PathBuf> {
         self.pressed_rows = None;
         self.drag_label.remove(&(), cx);
@@ -213,7 +213,7 @@ impl Files {
     }
 }
 
-/// Несут копию: зажат Ctrl.
+/// Перетаскивают копию: зажат Ctrl.
 fn is_copy(cx: &Cx<Files>) -> bool {
     cx.read::<HeldModifiers>(&())
         .is_some_and(|mods| Gesture::TreeCopy.is_held(*mods))

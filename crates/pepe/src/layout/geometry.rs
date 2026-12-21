@@ -1,11 +1,12 @@
-//! Геометрия окна: края для изменения размера, имя проекта и меню заголовка, фон вокруг панелей.
+//! Геометрия окна: граница окна для изменения размера, имя проекта и меню заголовка, фон вокруг
+//! панелей.
 
 use super::*;
 
 /// Границы зазоров `RoomsView::gaps`.
 pub(super) const DIVIDERS: [InputSource; 2] = [InputSource::DragHandle, InputSource::PaneDivider];
 
-/// Край окна под точкой; у развёрнутого краёв нет. Углы - поверх сторон.
+/// Граница окна под точкой; у развёрнутого границы нет. Углы - поверх сторон.
 pub(super) fn resize_direction_at(at: Point, seen: &ViewReader) -> Option<ResizeDirection> {
     use ResizeDirection::*;
     let window = seen.read::<Window>(&()).filter(|it| !it.maximized)?;
@@ -67,9 +68,9 @@ pub(super) fn title_bar<'a>(project: &'a str, seen: &ViewReader<'a>) -> Option<T
     })
 }
 
-/// Листы редактора: по листу на панель.
-/// Полосы окна `width` на `height` вне листов `sheets`: края, верх и высота; каждая точка окна -
-/// в одной полосе или одном листе.
+/// Страницы панелей редактора: по странице на панель.
+/// Полосы окна `width` на `height` вне страниц `sheets`: края, верх и высота; каждая точка окна -
+/// в одной полосе или на одной странице.
 pub(super) fn areas_around_panes(
     sheets: &[draw::Area],
     (width, height): (usize, usize),

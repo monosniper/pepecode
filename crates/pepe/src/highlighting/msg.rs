@@ -30,7 +30,7 @@ pub enum HighlightingMsg {
     /// Поставлены грамматики: все тексты разбираются заново.
     Restart,
     Ask(FileColorsRequest, Responder<super::Highlighting>),
-    /// Вопрос снят спросившим.
+    /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
 }
 

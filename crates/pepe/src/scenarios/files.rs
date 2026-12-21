@@ -32,13 +32,13 @@ const FILES: &[(&str, &str)] = &[
     ("src/in/d.txt", "г"),
 ];
 
-/// Клавиши - дереву, выбрана строка `name`.
+/// Фокус у дерева, выбрана строка `name`.
 fn at(h: &mut Harness, name: &str) {
     h.choose(name);
     assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
 }
 
-/// Каталог `name` раскрыт, клавиши - дереву.
+/// Каталог `name` раскрыт, фокус у дерева.
 fn unfold(h: &mut Harness, name: &str) {
     h.click_row(name);
 }
@@ -262,7 +262,7 @@ fn selected_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
     });
 }
 
-/// Esc возвращает клавиши редактору, а выбранная строка остаётся на виду.
+/// Esc возвращает фокус редактору, а выбранная строка остаётся на виду.
 #[test]
 fn esc_in_the_tree_scrolls_to_the_selected() {
     long(|h| {
@@ -312,7 +312,7 @@ fn press_past_a_menu_selects_the_row() {
     });
 }
 
-/// Нажатие в полоску спрятанной панели мимо меню только закрывает меню; без меню -
+/// Нажатие в свёрнутую панель мимо меню только закрывает меню; без меню -
 /// возвращает панель.
 #[test]
 fn press_on_the_rail_past_a_menu_only_closes_it() {
@@ -337,8 +337,8 @@ fn press_on_the_rail_past_a_menu_only_closes_it() {
     });
 }
 
-/// Показанный по просьбе путь виден выбранным без клавиш у панели, остаётся таким и после ввода в
-/// дерево, а гаснет, когда клавиши из него уходят.
+/// Показанный по просьбе путь виден выбранным без фокуса у панели, остаётся таким и после ввода в
+/// дерево, а перестаёт быть выбранным, когда фокус из него уходит.
 #[test]
 fn found_path_goes_out_with_the_focus() {
     in_both_orders(FILES, |h| {
@@ -386,7 +386,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
         assert_eq!(h.focus(), TREE);
         key(h, "Alt+1");
         assert_eq!((split(h), h.focus()), (0.0, h.text_area("a.txt")));
-        // Полоска возвращает панель и даёт ей клавиши; подсказка называет сочетание.
+        // Свёрнутая панель возвращает панель и даёт ей фокус; подсказка называет сочетание.
         let rail = place_of(&h.exec, &COLLAPSED_PANEL).unwrap();
         let files = Point {
             x: rail.x + rail.width / 2.0,
@@ -400,7 +400,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
         h.press(files, Button::Left);
         assert!(split(h) > 0.0);
         assert_eq!(h.focus(), TREE);
-        // Кнопка шапки прячет панель, у кого бы ни были клавиши.
+        // Кнопка шапки прячет панель, у кого бы ни был фокус.
         h.click(&h.text_area("a.txt"), 0, 0);
         let panel = place_of(&h.exec, &PANEL).unwrap();
         let hide = Point {
@@ -414,8 +414,8 @@ fn panel_hides_comes_back_and_takes_the_keys() {
     });
 }
 
-/// Пока клавиши у дерева, курсора в тексте нет; строка ввода, открытая из дерева, их ему
-/// возвращает.
+/// Пока фокус у дерева, курсора в тексте нет; строка ввода, открытая из дерева, возвращает
+/// фокус ему.
 #[test]
 fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
     in_both_orders(FILES, |h| {
@@ -457,7 +457,7 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
     });
 }
 
-/// Нажатие в пустом месте панели клавиш у редактора не забирает.
+/// Нажатие в пустом месте панели фокуса у редактора не забирает.
 #[test]
 fn press_in_the_empty_panel_leaves_the_keys() {
     in_both_orders(FILES, |h| {
@@ -658,7 +658,7 @@ fn pasted_name_goes_to_the_field_that_asked() {
     });
 }
 
-/// Поле едет вместе с деревом.
+/// Поле прокручивается вместе с деревом.
 #[test]
 fn name_field_rolls_with_the_tree() {
     long(|h| {
@@ -676,7 +676,7 @@ fn name_field_rolls_with_the_tree() {
         assert_eq!(h.focus(), NAME);
         h.wheel(over, 9.0);
         h.wait(3000);
-        // Поле уехало за шапку: там его не нажать.
+        // Поле ушло за шапку: там его не нажать.
         let gone = place_of(&h.exec, &NAME).unwrap();
         h.exec.move_pointer(Point {
             x: gone.x + 5.0,
@@ -688,7 +688,7 @@ fn name_field_rolls_with_the_tree() {
     });
 }
 
-/// Поле, уехавшее за шапку, там не нажать.
+/// Поле, ушедшее за шапку, там не нажать.
 #[test]
 fn name_field_under_the_head_is_not_pressed() {
     long(|h| {
@@ -739,7 +739,7 @@ fn shown_path_of_the_former_project_is_dropped() {
     });
 }
 
-/// Другой проект, пока клавиши у дерева: новое дерево знает, что они у него.
+/// Другой проект, пока фокус у дерева: новое дерево знает, что фокус у него.
 #[test]
 fn tree_of_another_project_keeps_the_keys() {
     in_both_orders(FILES, |h| {
@@ -852,7 +852,7 @@ fn text_survives_a_panic_of_anyone_who_follows_a_rename() {
     }
 }
 
-/// `FileOps` упал на итоге: сделанное на диске остаётся, набранное в тексте - тоже.
+/// `FileOps` запаниковал на итоге: сделанное на диске остаётся, набранное в тексте - тоже.
 #[test]
 fn panic_on_the_result_of_a_rename_loses_nothing() {
     in_both_orders(FILES, |h| {
@@ -1033,7 +1033,7 @@ fn choice_made_meanwhile_is_not_taken_by_the_copy() {
     });
 }
 
-/// В `src` лежат тёзки `a.txt` и `b.txt`, оба несут туда.
+/// В `src` лежат тёзки `a.txt` и `b.txt`, оба перетаскивают туда.
 fn collide(h: &mut Harness) {
     for name in ["src/a.txt", "src/b.txt"] {
         fs::write(h.path(name), "прежний").unwrap();
@@ -1261,7 +1261,7 @@ fn undo_of_a_copy_spares_the_changed_one() {
     });
 }
 
-/// Работа отмены упала: запись остаётся, и её можно повторить.
+/// Работа отмены запаниковала: запись остаётся, и её можно повторить.
 #[test]
 fn undo_lost_with_its_thread_can_be_done_again() {
     in_both_orders(FILES, |h| {
@@ -1383,7 +1383,7 @@ fn tree_rolls_while_rows_are_held_at_its_edge() {
     });
 }
 
-/// Слежка идёт за раскрытыми каталогами и каталогами открытых файлов: перемена глубже корня
+/// Слежка идёт за раскрытыми каталогами и каталогами открытых файлов: изменение глубже корня
 /// замечена сразу.
 #[test]
 fn change_below_the_root_is_noticed_at_once() {
@@ -1465,7 +1465,7 @@ fn other_project_starts_its_own_tree() {
     });
 }
 
-/// Список владельца стоит на месте дерева, берёт клавиши и возвращает дерево.
+/// Список владельца стоит на месте дерева, берёт фокус и возвращает дерево.
 #[test]
 fn list_of_another_owner_takes_the_place_of_the_tree() {
     in_both_orders(FILES, |h| {
@@ -1486,7 +1486,7 @@ fn list_of_another_owner_takes_the_place_of_the_tree() {
         assert_eq!(h.focus(), h.text_area("a.txt"));
         h.key("Alt+1");
         assert_eq!(h.focus(), area);
-        // Строк стало больше: клавиши остаются, где были.
+        // Строк стало больше: фокус остаётся, где был.
         h.click(&h.text_area("a.txt"), 0, 0);
         h.exec.send(rows(&["одна"]));
         assert_eq!(h.focus(), h.text_area("a.txt"));
@@ -1540,7 +1540,7 @@ fn panicked_tree_keeps_its_rows_and_drops_what_it_dragged() {
     });
 }
 
-/// Запись правок, начатая до переезда, доходит, а набранное после - едет с текстом.
+/// Запись правок, начатая до переезда, доходит, а набранное после - переезжает с текстом.
 #[test]
 fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
     in_both_orders(FILES, |h| {

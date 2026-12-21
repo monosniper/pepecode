@@ -400,7 +400,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         h.wheel(expand, 1.0);
         h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("a.txt")).unwrap().top, 3.0);
-        // Поле берёт клавиши, кнопка закрытия закрывает.
+        // Поле берёт фокус, кнопка закрытия закрывает.
         h.click_label(&PROMPT, "foo");
         assert_eq!(h.focus(), PROMPT);
         h.type_in("!");
@@ -689,7 +689,7 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         h.finish(former);
         assert_eq!(selected_row(h).0, 0);
         h.wait(120);
-        // Снятая работа бросается на полпути.
+        // Отменённая работа бросается на полпути.
         let works = h.exec.take_works();
         assert_eq!(works.len(), 1);
         h.key("Esc");
@@ -1196,7 +1196,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
         assert_eq!(h.notice(), Some((&*failed(2, 1, why), Tone::Error)));
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
         h.no_writes(false);
-        // Запись одного файла упала: остальные заменены.
+        // Запись одного файла не удалась: остальные заменены.
         h.rewrite("closed.txt", "id3 §\n");
         h.wait(120);
         h.work();
@@ -1214,7 +1214,7 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
     });
 }
 
-/// `Search` и `Disk` падают посреди замены: каждый файл или заменён целиком, или прежний, правки
+/// `Search` и `Disk` паникуют посреди замены: каждый файл или заменён целиком, или прежний, правки
 /// открытых отменяются, итог сказан.
 #[test]
 fn panics_amid_the_replace_leave_whole_files() {
@@ -1366,7 +1366,7 @@ fn panicked_search_closes_its_line_and_opens_again() {
     }
 }
 
-/// Переключатели переживают падение `Search`, открыта строка или закрыта.
+/// Переключатели переживают панику `Search`, открыта строка или закрыта.
 #[test]
 fn switches_survive_a_panicked_search() {
     in_both_orders(FOO, |h| {

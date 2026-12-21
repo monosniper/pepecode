@@ -51,7 +51,7 @@ impl ComputeView<Area> for OpenList {
 }
 
 impl ComputeView<Place> for OpenList {
-    /// У начала слова и едет с текстом.
+    /// У начала слова и сдвигается вместе с текстом.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let view = ComputeView::<CompletionList>::compute_view(self, &(), seen);
 

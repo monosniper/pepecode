@@ -1,4 +1,4 @@
-//! Обвязка: настоящий исполнитель, подложный край, сырой ввод.
+//! Помощники сценариев: настоящий исполнитель, подложная система, сырой ввод.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -106,7 +106,7 @@ pub const HEIGHT: f64 = 400.0;
 /// Имя сервера из записей прогонов.
 const RECORDED: &str = "подложной сервер ";
 
-/// Обстановка записи: отвечает только она.
+/// Начальное состояние записи: отвечает только оно.
 #[derive(Default)]
 pub struct RecordedMachine {
     /// Программы, которые есть на машине.
@@ -128,7 +128,7 @@ impl Server {
     }
 }
 
-/// Первый язык сервера с командой подложного края.
+/// Первый язык сервера с командой подложной системы.
 fn server_of(start: &ServerStart) -> Language {
     let name = lsp::server_name(&start.command).unwrap();
     let module = match name.strip_prefix(RECORDED) {
@@ -166,7 +166,7 @@ struct FakeState {
     started_chats: Vec<ChatStart>,
     services: BTreeMap<SubscriptionId, Server>,
     delayed_replies: Vec<DelayedReply>,
-    /// Снятые вопросы, ответ на которые ещё держался.
+    /// Отменённые вопросы, ответ на которые ещё держался.
     cancelled_requests: usize,
     /// Уведомления серверам: "open a.rs", "change a.rs", "close a.rs".
     notices: Vec<String>,
@@ -213,7 +213,7 @@ struct FakeState {
     browsed: Vec<String>,
     /// Файлы, отданные программе системы.
     played: Vec<PathBuf>,
-    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` падает.
+    /// Сколько заданий своих проверок прогнано; задание с файлом `упадёт.rs` паникует.
     inspected: usize,
     /// Нарисованные страницы PDF: номер и ширина.
     pages: Vec<(usize, usize)>,
@@ -243,14 +243,14 @@ struct FakeState {
     read: Vec<PathBuf>,
     /// Каталог, который выберут в окошке системы.
     chosen: Option<PathBuf>,
-    /// Чтение и запись каталога состояния падают.
+    /// Чтение и запись каталога состояния паникуют.
     read_state_panics: bool,
     write_state_panics: bool,
 }
 
 pub struct FakeSystem {
     dir: PathBuf,
-    /// Каталог состояния: спасённое.
+    /// Каталог состояния: аварийные копии.
     state_dir: PathBuf,
     state: Mutex<FakeState>,
 }
@@ -894,8 +894,8 @@ impl FakeState {
             .cloned()
     }
 
-    /// Подсказка - слово и сколько байт во всём проекте видит сервер, строение и подсказки в коде -
-    /// сколько байт в тексте.
+    /// Подсказка - слово и сколько байт во всём проекте видит сервер, структура файла и подсказки в
+    /// коде - сколько байт в тексте.
     fn said(&self, server: SubscriptionId, (method, params): (&str, &Value), known: u64) -> Value {
         let mark = self.mark;
         let uri = params["textDocument"]["uri"].as_str().and_then(lsp::path);
@@ -928,7 +928,7 @@ impl FakeState {
     }
 }
 
-/// Имя первой части строения.
+/// Имя первой части структуры файла.
 pub fn outline(shape: &DocumentSymbolResponse) -> &str {
     match shape {
         DocumentSymbolResponse::Nested(parts) => &parts[0].name,
@@ -981,7 +981,7 @@ pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
         .collect()
 }
 
-/// Компоненты редактора, без пробных.
+/// Компоненты редактора, без тестовых.
 pub fn owners() -> impl Iterator<Item = ComponentId> {
     let probe =
         |part: &ComponentId| [ComponentId::EchoProbe, ComponentId::ObserverProbe].contains(part);
@@ -992,7 +992,7 @@ pub fn owners() -> impl Iterator<Item = ComponentId> {
         .filter(move |part| !probe(part))
 }
 
-/// Сценарий в двух порядках получателей и итогов работы; после него - общая сверка.
+/// Сценарий в двух порядках получателей и итогов работы; после него - общая проверка.
 pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
@@ -1005,7 +1005,7 @@ pub fn in_both_orders(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
 /// Кнопка закрытия окна в списке действий.
 pub const CLOSE: &str = "закрыть";
 
-/// Нажатие по имени: знак набирается, остальное - сочетание на раскладке US.
+/// Нажатие по имени: символ набирается, остальное - сочетание на раскладке US.
 pub fn pressed(name: &str) -> KeyPress {
     match name.chars().count() {
         1 => press::text(name),
@@ -1192,7 +1192,7 @@ impl Harness {
         }
     }
 
-    /// Правда одна у всех: вкладки и тексты, вопросы и тексты, подписки у исполнителя и у края;
+    /// Правда одна у всех: вкладки и тексты, вопросы и тексты, подписки у исполнителя и у системы;
     /// `changed` повторяем.
     pub fn check(&mut self) {
         self.settle();
@@ -1367,8 +1367,8 @@ impl Harness {
         text_area(self.path(name))
     }
 
-    /// Работа полос и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет за
-    /// `ROUNDS` кругов - работа порождает сама себя.
+    /// Работа очередей работ и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет
+    /// за `ROUNDS` кругов - работа порождает сама себя.
     pub fn work(&mut self) {
         let mut last = Vec::new();
         for _ in 0..ROUNDS {
@@ -1396,7 +1396,7 @@ impl Harness {
         any
     }
 
-    /// Ответы сервера доставлены, полосы стоят.
+    /// Ответы сервера доставлены, очереди работ стоят.
     pub fn release(&mut self) -> bool {
         let mut held = std::mem::take(&mut self.system.state().delayed_replies);
         if self.reversed {
@@ -1415,7 +1415,7 @@ impl Harness {
         while self.reply() {}
     }
 
-    /// Работы полос исполнены, итоги ещё не доставлены.
+    /// Работы очередей исполнены, итоги ещё не доставлены.
     pub fn start(&mut self) -> Vec<FinishedWork> {
         self.exec
             .take_works()
@@ -1433,7 +1433,7 @@ impl Harness {
         }
     }
 
-    /// Просьба открыть файл в панели клавиш, в соседней - с `aside`.
+    /// Просьба открыть файл в панели с фокусом, в соседней - с `aside`.
     pub fn ask_open(&mut self, name: &str, aside: bool) {
         let (path, at) = (self.path(name), None);
         let how = OpenParams {
@@ -1465,7 +1465,7 @@ impl Harness {
         self.key("Enter");
     }
 
-    /// Набирает `text` по знаку.
+    /// Набирает `text` по символу.
     pub fn type_in(&mut self, text: &str) {
         for sign in text.chars() {
             self.key(&sign.to_string());
@@ -1596,7 +1596,7 @@ impl Harness {
         )
     }
 
-    /// Поисков по проекту с прошлого вызова, которые взялись снятыми.
+    /// Поисков по проекту с прошлого вызова, которые взялись уже отменёнными.
     pub fn stale_searches(&self) -> usize {
         std::mem::take(&mut self.system.state().stale_searches)
     }
@@ -1688,7 +1688,7 @@ impl Harness {
         self.settle();
     }
 
-    /// Строка дерева выбрана одна, клавиши - дереву; каталог не раскрывается, файл не открывается.
+    /// Строка дерева выбрана одна, фокус у дерева; каталог не раскрывается, файл не открывается.
     pub fn choose(&mut self, name: &str) {
         let at = self.row(name);
         self.exec.press(at, Button::Right);
@@ -1697,7 +1697,7 @@ impl Harness {
         assert_eq!(self.focus(), TREE);
     }
 
-    /// Строку `from` несут к `to` и отпускают.
+    /// Строку `from` перетаскивают к `to` и отпускают.
     pub fn drag_row(&mut self, from: &str, to: Point) {
         self.exec.press(self.row(from), Button::Left);
         self.exec.move_pointer(to);
@@ -1762,7 +1762,7 @@ impl Harness {
         self.press(at, Button::Left);
     }
 
-    /// Клавиши - тексту `name` под строкой поиска, курсор - в его начале.
+    /// Фокус у текста `name` под строкой поиска, курсор - в его начале.
     pub fn focus_text_below(&mut self, name: &str) {
         let area = self.text_area(name);
         self.click(&area, 12, 0);
@@ -1887,7 +1887,7 @@ impl Harness {
         self.press(Point { x: 5.0, y: HEAD }, Button::Left);
     }
 
-    /// Часы края ушли вперёд, исполнителя не будят.
+    /// Часы системы ушли вперёд, исполнителя не будят.
     pub fn advance_clock(&self, time: Duration) {
         self.system.state().now += time;
     }
@@ -1907,7 +1907,7 @@ impl Harness {
         fs::write(self.path(name), text).unwrap();
     }
 
-    /// Слежка сказала о переменах.
+    /// Слежка сказала об изменениях.
     pub fn watched(&mut self, names: &[&str]) {
         let names: Vec<(&str, bool)> = names.iter().map(|name| (*name, true)).collect();
         self.watched_as(&names);
@@ -1961,7 +1961,7 @@ impl Harness {
         self.system.state().no_bin = off;
     }
 
-    /// Возврат из корзины роняет поток (`falls`) или удаётся.
+    /// Возврат из корзины паникует (`falls`) или удаётся.
     pub fn make_bin_panic(&self, falls: bool) {
         self.system.state().bin_panics = falls;
     }
@@ -1971,7 +1971,7 @@ impl Harness {
         std::mem::take(&mut self.system.state().listed)
     }
 
-    /// Окно получило клавиши или потеряло их.
+    /// Окно получило фокус или потеряло его.
     pub fn focus_window(&mut self, focused: bool) {
         let window = *self.see::<Window>(&()).expect("окно");
         self.exec.window(WindowView { focused, ..window });
@@ -1988,8 +1988,7 @@ impl Harness {
         self.settle();
     }
 
-    /// Текст файла в каталоге восстановления.
-    /// Спасённый текст файла `name` в каталоге восстановления любого проекта.
+    /// Аварийная копия текста файла `name` в каталоге восстановления любого проекта.
     pub fn rescued(&self, name: &str) -> Option<String> {
         let path = self.path(name);
         let projects = fs::read_dir(self.system.state_dir.join("recovery")).ok()?;
@@ -2020,7 +2019,7 @@ impl Harness {
         launches.into_iter().map(root).collect()
     }
 
-    /// Чтение (`recall`) или запись каталога состояния падают.
+    /// Чтение (`recall`) или запись каталога состояния паникуют.
     pub fn make_state_panic(&self, recall: bool, keep: bool) {
         let mut state = self.system.state();
         (state.read_state_panics, state.write_state_panics) = (recall, keep);
@@ -2035,7 +2034,7 @@ impl Harness {
         std::mem::take(&mut self.system.state().notices)
     }
 
-    /// Сколько вопросов снято, пока сервер держал ответ.
+    /// Сколько вопросов отменено, пока сервер держал ответ.
     pub fn cancelled_requests(&self) -> usize {
         self.system.state().cancelled_requests
     }
@@ -2059,7 +2058,7 @@ impl Harness {
         self.system.state().clipboard.set_from_outside(text);
     }
 
-    /// Буфер обмена отказывает словами `error`; пусто - чтение падает.
+    /// Буфер обмена отказывает словами `error`; пусто - чтение паникует.
     pub fn break_clipboard(&self, error: &str) {
         self.system.state().clipboard_error = Some(error.into());
     }
@@ -2143,7 +2142,7 @@ impl Harness {
             .collect()
     }
 
-    /// Строение открытого файла: ревизия и слова.
+    /// Структура открытого файла: ревизия и слова.
     pub fn outline(&self, name: &str) -> Option<(u64, String)> {
         let shape = self.see::<Outline>(&self.path(name))?;
 
@@ -2155,7 +2154,7 @@ impl Harness {
         self.system.state().missing_programs = names.iter().map(|&name| name.into()).collect();
     }
 
-    /// Край отвечает по записи.
+    /// Система отвечает по записи.
     pub fn record(&self, recorded: RecordedMachine) {
         self.system.state().recorded = Some(recorded);
     }
@@ -2209,7 +2208,7 @@ impl Harness {
         std::mem::take(&mut self.system.state().ranges)
     }
 
-    /// Сервер языка упал при запуске: общая сверка его не ждёт.
+    /// Сервер языка упал при запуске: общая проверка его не ждёт.
     pub fn fail_server_start(&self, language: Language) {
         self.system.state().failed_servers.insert(language);
     }
@@ -2248,8 +2247,8 @@ impl Harness {
         chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
     }
 
-    /// Процесс чата стенограммы `script` говорит; дописанное он, как край, сначала пишет в
-    /// файл.
+    /// Процесс чата стенограммы `script` говорит; дописанное он, как настоящая
+    /// система, сначала пишет в файл.
     pub fn claude(&mut self, script: &Path, signal: ChatEvent) {
         if let ChatEvent::Update(ChatUpdate::Appended(text)) = &signal {
             self.claude_wrote(script, text);
@@ -2257,7 +2256,7 @@ impl Harness {
         self.claude_said(script, signal);
     }
 
-    /// Край чата дописал `text` в файл стенограммы; сказать об этом ещё не успел.
+    /// Чат в системе дописал `text` в файл стенограммы; сказать об этом ещё не успел.
     pub fn claude_wrote(&self, script: &Path, text: &str) {
         let mut file = fs::OpenOptions::new().append(true).open(script).unwrap();
         std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
@@ -2284,7 +2283,7 @@ impl Harness {
         }
     }
 
-    /// Знак работы в строке статуса.
+    /// Значок работы в строке статуса.
     pub fn sign(&self) -> String {
         let lit = crate::status::view::current_indicator(&self.exec.views());
 
@@ -2360,7 +2359,7 @@ impl Harness {
         Some((&notice.text, notice.tone))
     }
 
-    /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки.
+    /// Подсказка параметров у текста с фокусом: подпись и номер перегрузки.
     pub fn signed(&self) -> String {
         let shown = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
         let signed = self

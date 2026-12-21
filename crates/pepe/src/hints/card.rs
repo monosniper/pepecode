@@ -80,7 +80,8 @@ pub(super) fn window_rect(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect
 }
 
 impl ComputeView<Place> for HoverCardAnchor {
-    /// Под словом, а не влезает - над ним. Прокрутка подсказку снимает: с текстом она не едет.
+    /// Под словом, а не влезает - над ним. Прокрутка подсказку убирает: с текстом она не
+    /// сдвигается.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
         let at = match (hover, fault) {

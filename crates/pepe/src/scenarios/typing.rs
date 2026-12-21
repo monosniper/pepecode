@@ -22,7 +22,7 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
         h.click(&h.text_area("a.rs"), 0, 0);
         h.exec.counts.views.clear();
         let before = h.see::<Text>(&a).unwrap().revision();
-        // Один сырой ввод, без работы полос после него.
+        // Один сырой ввод, без работы очередей после него.
         h.key("Enter");
 
         assert_eq!(h.text("a.rs"), "\nfn a() {}\nlet b;\n");
@@ -159,7 +159,7 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
     assert!(len <= 65 * 64, "{len}");
 }
 
-/// Кадр просит и исчезновение экземпляра: `Writing` пропал, ничего не появилось.
+/// Кадр просит и исчезновение вида: `Writing` пропал, ничего не появилось.
 #[test]
 fn vanished_instance_asks_for_a_frame() {
     in_both_orders(&[("a.txt", "a")], |h| {
@@ -175,7 +175,7 @@ fn vanished_instance_asks_for_a_frame() {
     });
 }
 
-/// Щелчок ставит курсор на ближнюю границу, наведение спрашивает о знаке под указателем.
+/// Щелчок ставит курсор на ближнюю границу, наведение спрашивает о символе под указателем.
 #[test]
 fn click_takes_the_near_edge_and_hover_takes_the_sign() {
     in_both_orders(&[("a.rs", "a+b\n")], |h| {

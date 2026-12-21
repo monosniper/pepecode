@@ -19,7 +19,6 @@ const fn files_area(area: AreaId) -> AreaRef {
 pub const PANEL: AreaRef = files_area(AreaId::FilesPanel);
 /// Дерево в панели.
 pub const TREE: AreaRef = files_area(AreaId::Tree);
-/// Полоска спрятанной панели.
 pub const COLLAPSED_PANEL: AreaRef = files_area(AreaId::CollapsedPanel);
 
 /// Область списка владельца `part` на месте дерева.
@@ -51,7 +50,7 @@ pub fn is_covered_by_list(seen: &ViewReader) -> bool {
     (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
 }
 
-/// Список владельца `Part` на месте дерева. Опубликованный занимает место дерева и берёт клавиши,
+/// Список владельца `Part` на месте дерева. Опубликованный занимает место дерева и берёт фокус,
 /// из нескольких - открытый последним; его область - `listing(part)`. Убирает его владелец, по
 /// `CommonCancel` своей области тоже: так дерево возвращает сегмент шапки.
 #[derive(Clone, Debug, PartialEq)]
@@ -129,11 +128,11 @@ pub struct FileTreeView {
     /// Место в строках.
     pub top: f64,
     pub lines: Vec<TreeRowView>,
-    /// Клавиши у панели: и пока открыта строка ввода, к которой они ушли из неё.
+    /// Фокус у панели: и пока открыта строка ввода, к которой он ушёл из неё.
     pub has_focus: bool,
-    /// Показанный по просьбе путь: его строка видна выбранной и без клавиш у панели.
+    /// Показанный по просьбе путь: его строка видна выбранной и без фокуса у панели.
     pub revealed_path: Option<PathBuf>,
-    /// Папка, в которую ляжет несомое.
+    /// Папка, в которую ляжет перетаскиваемое.
     pub drop_target: Option<PathBuf>,
 }
 

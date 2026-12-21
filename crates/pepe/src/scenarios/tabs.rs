@@ -1,4 +1,5 @@
-//! Вкладки и панели: ряды, прокрутка, протяжка, перенос, закрытие, меню, границы, пустой редактор.
+//! Вкладки и панели: ряды, прокрутка, перетаскивание, перенос, закрытие, меню, границы,
+//! пустой редактор.
 
 use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
@@ -33,7 +34,7 @@ const DRAG_PREVIEW: AreaRef = AreaRef {
     area: AreaId::DragPreview,
 };
 
-/// Файлы открыты по порядку; со знаком "|" в начале - в соседней панели.
+/// Файлы открыты по порядку; с символом "|" в начале - в соседней панели.
 fn opened(h: &mut Harness, names: &[&str]) {
     for name in names {
         match name.strip_prefix('|') {
@@ -58,7 +59,7 @@ fn cross(h: &Harness, name: &str) -> Point {
     }
 }
 
-/// Вкладку `name` несут в точку `to`; кнопка нажата.
+/// Вкладку `name` перетаскивают в точку `to`; кнопка нажата.
 fn drag_tab(h: &mut Harness, name: &str, to: Point) {
     let from = h.tab(name);
     h.exec.move_pointer(from);
@@ -87,7 +88,7 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
         h.press(at, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|*c.txt");
         assert_eq!(h.focus(), h.text_area("a.txt"));
-        // Мимо вкладок - клавиши панели полосы.
+        // Мимо вкладок - фокус у панели полосы.
         let band = place(h, &tab_bar_area(true));
         let free = Point {
             x: band.x + band.width - 3.0,
@@ -228,7 +229,7 @@ fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
         assert!(last > 0);
         assert!(drawn(h, false).contains(&MANY[17].to_owned()));
         assert!(!drawn(h, false).contains(&MANY[0].to_owned()));
-        // Щелчок колеса - ряд, сразу и без доезда.
+        // Щелчок колеса - ряд, сразу и без плавной прокрутки.
         let band = place(h, &tab_bar_area(false));
         let at = Point {
             x: band.x + 50.0,
@@ -299,7 +300,7 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
     in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let (a, b) = (h.tab("a.txt"), h.tab("b.txt"));
-        // Ближе порога - не протяжка.
+        // Ближе порога - не перетаскивание.
         let near = Point { x: b.x + 4.0, ..b };
         drag_tab(h, "b.txt", near);
         assert!(!h.visible(&DRAG_PREVIEW));
@@ -308,18 +309,18 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         assert!(h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
-        // "a.txt" едет на место "b.txt" и доезжает.
+        // "a.txt" плавно движется на место "b.txt" и доходит.
         let on_the_way = h.tab("a.txt").x;
         assert!(a.x < on_the_way && on_the_way < b.x, "{on_the_way}");
         h.wait(1000);
         let there = h.tab("a.txt").x;
         assert!((there - b.x).abs() < 1.0, "{there} {}", b.x);
-        // Призрак - там же относительно указателя, где его взяли.
+        // Перетаскиваемое - там же относительно указателя, где его взяли.
         assert!((place(h, &DRAG_PREVIEW).x - (a.x - 2.0 - 34.0)).abs() < 1.0);
         h.exec.release(a, Button::Left);
         assert_eq!(h.tabs(), "!*b.txt a.txt c.txt|");
         assert_eq!(h.focus(), h.text_area("b.txt"));
-        // Отпущенная доезжает, соседи уже на местах.
+        // Отпущенная плавно доходит до места, соседи уже на местах.
         assert!(h.visible(&DRAG_PREVIEW) && h.exec.is_animating());
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"]);
         h.wait(1000);
@@ -328,7 +329,7 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
     });
 }
 
-/// Место броска - по рядам без несомой вкладки; отпущенная доезжает от точки броска.
+/// Место броска - по рядам без перетаскиваемой вкладки; отпущенная плавно движется от точки броска.
 #[test]
 fn drop_slot_is_counted_without_the_dragged_tab() {
     in_both_orders(ABC, |h| {
@@ -358,7 +359,7 @@ fn drop_slot_is_counted_without_the_dragged_tab() {
     });
 }
 
-/// Колесо над полосой панели без клавиш не листает и полосу с клавишами.
+/// Колесо над полосой панели без фокуса не листает и полосу с фокусом.
 #[test]
 fn wheel_over_the_other_strip_leaves_the_own_rows() {
     in_both_orders(&many(), |h| {
@@ -378,7 +379,7 @@ fn wheel_over_the_other_strip_leaves_the_own_rows() {
     });
 }
 
-/// Ctrl+2 при одной панели клавиш не уводит.
+/// Ctrl+2 при одной панели фокус не уводит.
 #[test]
 fn keys_stay_when_there_is_no_right_panel() {
     in_both_orders(ABC, |h| {
@@ -697,7 +698,7 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
         assert_eq!(place(h, &EDITOR).x, 30.0);
         h.exec.send(LayoutMsg::ShowPanel);
         assert_eq!(rooms(h), before);
-        // Проекта нет - нет ни её, ни полоски.
+        // Проекта нет - нет ни её, ни свёрнутой панели.
         h.exec.set_project("".into());
         assert_eq!((rooms(h).panel.width, rooms(h).rail.width), (0, 0));
         let root = h.path("");
@@ -737,7 +738,7 @@ fn empty_editor_offers_the_searches() {
     });
 }
 
-/// Имена знаками, которых в своих шрифтах нет, ждут шрифтов системы.
+/// Имена символами, которых в своих шрифтах нет, ждут шрифтов системы.
 #[test]
 fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
     let names: Vec<String> = (0..6).map(|at| format!("漢字漢字漢字漢字{at}")).collect();
@@ -778,7 +779,7 @@ fn renamed_files_keep_their_places_in_both_panels() {
     });
 }
 
-/// Другая вкладка закрыта посреди протяжки: несомая остаётся в руке.
+/// Другая вкладка закрыта посреди перетаскивания: перетаскиваемая остаётся в руке.
 #[test]
 fn dragged_tab_outlives_another_closed() {
     in_both_orders(ABC, |h| {

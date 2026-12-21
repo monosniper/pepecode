@@ -515,7 +515,7 @@ fn search_line_is_edited_as_a_field() {
         assert_eq!(typed(h).selection, Some((0, 3)));
         h.key("x");
         assert_eq!(typed(h).text, "x два");
-        // Нажатие ставит курсор, протяжка и двойное - выделяют.
+        // Нажатие ставит курсор, выделение мышью и двойное нажатие - выделяют.
         let left = h.rows(&PROMPT);
         let left = left.iter().find(|(_, text)| text == "x два").unwrap().0.x;
         let cell = |h: &Harness, at: f64| {

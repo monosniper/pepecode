@@ -48,7 +48,7 @@ fn assert_consistent(h: &mut Harness, text: &str) {
     assert_eq!(h.rows(&area)[0].1, text.lines().next().unwrap());
 }
 
-/// Что делает сценарий: сначала без бомбы, затем с ней.
+/// Что делает сценарий: сначала без подстроенной паники, затем с ней.
 pub type PanicCase = (fn(&mut Harness), fn(&mut Harness));
 
 fn nothing(_: &mut Harness) {}
@@ -186,7 +186,7 @@ fn reported(h: &mut Harness) {
     h.settle();
 }
 
-/// Подсказка о переходе погасла сроком.
+/// Подсказка о переходе исчезла по сроку.
 fn reported_out(h: &mut Harness) {
     reported(h);
     h.wait(2000);
@@ -219,7 +219,7 @@ fn language(h: &mut Harness) {
     }
 }
 
-/// `Disk` сброшен: полная сверка ждёт своего срока.
+/// `Disk` сброшен: проверка файлов на диске ждёт своего срока.
 fn panicked_disk(h: &mut Harness) {
     text(h);
     h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
@@ -277,7 +277,7 @@ fn back(h: &mut Harness) {
     }
 }
 
-/// Вкладку правой панели несут в левую и отпускают.
+/// Вкладку правой панели перетаскивают в левую и отпускают.
 fn dragging(h: &mut Harness) {
     other_side(h);
     let (from, to) = (h.tab("b.rs"), h.tab("a.rs"));
@@ -306,7 +306,7 @@ fn dropping(h: &mut Harness) {
     h.settle();
 }
 
-/// Отказ записи сказан, знак горит.
+/// Отказ записи сказан, значок работы показан.
 fn failing(h: &mut Harness) {
     edited(h);
     h.no_writes(true);
@@ -337,7 +337,7 @@ fn recheck(h: &mut Harness) {
     h.settle();
 }
 
-/// Клавиши - дереву и обратно.
+/// Фокус - у дерева и обратно.
 fn to_tree(h: &mut Harness) {
     for key in ["Alt+1", "Down", "Esc"] {
         h.key(key);
@@ -843,7 +843,7 @@ fn texts_keep_the_edit_made_before_the_panic() {
             let text = h.text("a.rs");
             assert!(["alpha\n", "xalpha\n"].contains(&&*text), "{name}");
             assert_consistent(h, &text);
-            // Правка упавшей доставки - в истории.
+            // Правка прерванной доставки - в истории.
             h.key("Ctrl+Z");
             assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
         },
@@ -938,7 +938,7 @@ fn panic_in_paint_without_news_gives_a_whole_frame() {
         h.key("Right");
         h.assert_panicked();
         assert_eq!(count(h), before);
-        // Сбой уже сказан, а указатель клавишей не считается: падение ничего нового не публикует.
+        // О панике уже сказано, указатель клавишей не считается: паника нового не публикует.
         h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);
         let tab = h.tab("a.rs");
         h.exec.move_pointer(tab);
@@ -964,7 +964,8 @@ fn panic_of_the_popup_is_a_refusal_for_the_asker() {
     assert!(fell > 0);
 }
 
-/// Вопрос заказан, но службе ещё не доставлен: спросивший упал на виде, который им же тронут.
+/// Вопрос заказан, но службе ещё не доставлен: спросивший запаниковал на виде, который
+/// сам же изменил.
 #[test]
 fn question_of_the_panicked_asker_does_not_reach_the_service() {
     in_both_orders(FILES, |h| {
@@ -1025,7 +1026,8 @@ fn watch_survives_the_reset_and_lost_changes_are_checked() {
         ComponentCall::Handle,
         (text, foreign),
         |h, name| {
-            // Доставка упала вместе с заказанной сверкой: полная сверка по сроку.
+            // Доставка прервана паникой вместе с заказанной проверкой файлов:
+            // полная проверка - по сроку.
             h.wait(0);
             h.settle();
             assert_eq!(h.text("a.rs"), "один\n", "{name}");
@@ -1053,7 +1055,7 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
     });
 }
 
-/// Слежка заказана, а её значение до поля не дошло: край о ней не знает.
+/// Слежка заказана, а её значение до поля не дошло: система о ней не знает.
 #[test]
 fn watch_ordered_and_not_retained_is_never_opened() {
     for reversed in [false, true] {
@@ -1067,7 +1069,7 @@ fn watch_ordered_and_not_retained_is_never_opened() {
     }
 }
 
-/// Слежка заказана и записана в поле, а доставка упала до, между и после.
+/// Слежка заказана и записана в поле, а доставка прервана паникой до, между и после.
 #[test]
 fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
     for reversed in [false, true] {
@@ -1092,7 +1094,7 @@ fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
     }
 }
 
-/// Общая сверка `whole` требует ровно одну слежку - за нынешним корнем.
+/// Полная проверка файлов на диске `whole` требует ровно одну слежку - за нынешним корнем.
 #[test]
 fn changed_root_moves_the_watch_wherever_disk_panics() {
     assert!(
@@ -1157,7 +1159,7 @@ fn question_of_a_closed_file_does_not_return_with_it() {
     assert!(fell > 8, "{fell}");
 }
 
-/// Вопрос снят, а перечитывание пропало вместе с доставкой.
+/// Вопрос отменён, а перечитывание пропало вместе с доставкой.
 #[test]
 fn file_taken_from_disk_is_taken_or_asked_about_again() {
     let fell = panic_at_every_point(
@@ -1224,7 +1226,7 @@ fn file_is_opened_again_after_the_panicked_opening() {
     assert!(fell > 1, "{fell}");
 }
 
-/// Оборванное возвращают сброшенному, и он падает на нём снова.
+/// Прерванную доставку возвращают сброшенному, и он снова паникует на ней.
 #[test]
 fn second_panic_in_a_row_is_survived() {
     in_both_orders(FILES, |h| {

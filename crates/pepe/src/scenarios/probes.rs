@@ -1,4 +1,4 @@
-//! Пробные компоненты: то, чего не показать на настоящих.
+//! Тестовые компоненты: то, чего не показать на настоящих.
 
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
@@ -61,7 +61,7 @@ impl ViewType for ActionCount {
     type Value = usize;
 }
 
-/// Пробный владелец: на каждое действие пользователя меняет своё опубликованное.
+/// Тестовый компонент: на каждое действие пользователя меняет своё опубликованное.
 #[derive(Default)]
 pub struct EchoProbe {
     count: TrackedMap<Count>,
@@ -121,7 +121,7 @@ pub struct ObserverRecordView {
     pub written: usize,
     /// Ответы на окошко по порядку.
     pub chosen: Vec<Reply<PopupAnswer>>,
-    /// Чужие перемены на диске.
+    /// Изменения снаружи на диске.
     pub changes: usize,
     /// Отказы по порядку.
     pub refused: Vec<UiText>,
@@ -167,7 +167,7 @@ pub enum ObserverProbeMsg {
     /// Спросить о смене проекта.
     Leave,
     Left(Reply<bool>),
-    /// Спросить о программах; место вопроса - имя.
+    /// Спросить о программах; место запроса - имя.
     Need(&'static str, need::Question),
     Needed(Reply<need::RequirementAnswer>),
     /// На конец записи файла писать свой.
@@ -191,7 +191,7 @@ pub enum ObserverProbeMsg {
     /// Открыть окошко вопроса, сменив своё опубликованное.
     Window,
     Chosen(Reply<PopupAnswer>),
-    /// Окошко или меню пробы; ответы - в `NoteView::chosen`.
+    /// Окошко или меню тестового компонента; ответы - в `NoteView::chosen`.
     Pop(Box<PopupRequest>),
     /// Другие строки её меню.
     Reload(Vec<Item>),
@@ -208,7 +208,7 @@ pub enum ObserverProbeMsg {
     Line,
     /// Показать область, которая уезжает, когда меню закрыто.
     Drawer,
-    /// Показать экран, который берёт клавиши, появляясь.
+    /// Показать экран, который берёт фокус, появляясь.
     Screen,
     /// Слать это сообщение себе без конца, с пустыми между ними.
     Circle,
@@ -222,9 +222,9 @@ pub enum ObserverProbeMsg {
     CircleOnWritten,
     /// Оформить текст.
     Decor(PathBuf, Box<TextDecorations>),
-    /// Чужой процесс, за которым следит проба; `None` - стоит.
+    /// Чужой процесс, за которым следит тестовый компонент; `None` - стоит.
     Busy(Option<ActivityView>),
-    /// Своя работа со знаком: на месте с этим именем.
+    /// Своя работа со значком: на месте запроса с этим именем.
     Work(WorkIndicator, &'static str),
     /// Работа на этом месте не нужна.
     Drop(&'static str),
@@ -244,7 +244,7 @@ pub enum ObserverProbeMsg {
     Hits(Vec<String>),
 }
 
-/// Место вопроса о файле.
+/// Место запроса вопроса о файле.
 const ASKED: RequestSlot = RequestSlot::new("проба");
 const WINDOW: RequestSlot = RequestSlot::new("окошко");
 
@@ -257,7 +257,7 @@ fn window(title: &str) -> PopupRequest {
     })
 }
 
-/// Пробный наблюдатель.
+/// Тестовый наблюдатель.
 #[derive(Default)]
 pub struct ObserverProbe {
     note: TrackedMap<ObserverRecordView>,
@@ -328,7 +328,7 @@ struct Busy(ActivityView);
 /// Строки списка и выбранная.
 struct Hits(Vec<String>, List);
 
-/// Область дерева: клавиши берёт, появляясь - нет.
+/// Область дерева: фокус берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
     component: ComponentId::ObserverProbe,
     area: AreaId::Root,
@@ -816,7 +816,7 @@ impl Component for ObserverProbe {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        // Область дерева несут.
+        // Область дерева перетаскивают.
         if let (
             AreaId::Root,
             Input::Pointer {

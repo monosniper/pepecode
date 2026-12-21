@@ -1,4 +1,4 @@
-//! Серверы языка: запуск, готовность, вопросы и отказы, тексты, сказанное ими.
+//! Серверы языка: запуск, готовность, вопросы и отказы, тексты, их ответы.
 
 use pepe_core::Cursor;
 use pepe_lib::{
@@ -202,7 +202,7 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
     });
 }
 
-/// Сказанное отказом - слова для пользователя; сохранённого ответа отказ не снимает и не помнится.
+/// Текст отказа - слова для пользователя; сохранённого ответа отказ не снимает и не помнится.
 #[test]
 fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() {
     in_both_orders(FILES, |h| {
@@ -498,7 +498,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
             "первое чтение кончилось"
         );
         assert!(served(h, Language::Rust).unwrap().project_indexed);
-        // Дальнейшая индексация вопросов не держит, а знак вопроса важнее её знака.
+        // Дальнейшая индексация вопросов не держит, а значок работы вопроса важнее её значка.
         assert!(defining(h));
         assert_eq!(activity(h), None);
         h.settle();
@@ -628,7 +628,7 @@ fn languages_of_one_server_share_the_process() {
     });
 }
 
-/// Другая команда в настройках: прежний процесс погашен, тексты - новому; отложенный поднят.
+/// Другая команда в настройках: прежний процесс остановлен, тексты - новому; отложенный поднят.
 #[test]
 fn other_command_replaces_the_server_and_raises_the_panicked() {
     let python = Language::Python.module();
@@ -847,7 +847,7 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
     });
 }
 
-/// Вопрос у места досылает текст, а токены и строение спрашиваются после паузы.
+/// Вопрос у места досылает текст, а токены и структура файла спрашиваются после паузы.
 #[test]
 fn text_sent_by_the_question_is_coloured_after_the_pause() {
     in_both_orders(FILES, |h| {
@@ -936,7 +936,7 @@ fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
     });
 }
 
-/// Строение открытого файла приходит без вопроса; сервер, который его не даёт, не спрошен.
+/// Структура открытого файла приходит без вопроса; сервер, который его не даёт, не спрошен.
 #[test]
 fn outline_is_asked_only_where_the_server_gives_it() {
     in_both_orders(FILES, |h| {

@@ -1,4 +1,4 @@
-//! Запись нескольких файлов с отказом одного, чужая перемена перед записью,
+//! Запись нескольких файлов с отказом одного, изменение снаружи перед записью,
 //! паника `Disk` посреди записи.
 
 use pepe_lib::platform::set_mode;
@@ -12,7 +12,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("ro/b.rs", "beta\n")];
 
-/// То же без прав доступа: отказ записи подложного мира, он и под root.
+/// То же без прав доступа: отказ записи подложной системы, он и под root.
 #[test]
 fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
     in_both_orders(&[("a.rs", "alpha\n"), ("нельзя.rs", "beta\n")], |h| {
@@ -71,7 +71,7 @@ fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
     });
 }
 
-/// Файл сменила другая программа после вопроса о правках и до записи: чужое не затёрто,
+/// Файл сменила другая программа после вопроса о правках и до записи: изменение снаружи не затёрто,
 /// правки в тексте, окно и вкладка на месте; "Записать мой" пишет их.
 #[test]
 fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
@@ -100,7 +100,7 @@ fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
     }
 }
 
-/// `Disk` упал, пока файл пишется; набрано ещё и записано снова: на диске всё набранное,
+/// `Disk` запаниковал, пока файл пишется; набрано ещё и записано снова: на диске всё набранное,
 /// вопросов нет.
 #[test]
 fn panic_of_the_disk_during_the_write_then_save_again() {
@@ -124,7 +124,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
     });
 }
 
-/// `Disk` упал, пока файл пишется, затем Ctrl+W и Ctrl+Q: ни вкладка, ни окно не закрыты без
+/// `Disk` запаниковал, пока файл пишется, затем Ctrl+W и Ctrl+Q: ни вкладка, ни окно не закрыты без
 /// записанного.
 #[test]
 fn panic_of_the_disk_during_the_write_then_close() {

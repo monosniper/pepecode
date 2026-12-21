@@ -65,8 +65,8 @@ impl ViewType for InlayHints {
     type Value = InlayHintsView;
 }
 
-/// Части строения у курсора показанного текста от внешней; экземпляр есть, пока у текста полоса
-/// крошек.
+/// Части структуры файла у курсора показанного текста от внешней; вид есть, пока у текста
+/// полоса хлебных крошек.
 pub struct Breadcrumbs;
 
 impl ViewType for Breadcrumbs {

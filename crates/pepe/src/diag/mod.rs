@@ -169,7 +169,7 @@ impl Default for Diag {
 }
 
 impl Diag {
-    /// Текст `path` открыт, правлен, записан или закрыт: свои замечания едут за правками;
+    /// Текст `path` открыт, правлен, записан или закрыт: свои замечания сдвигаются за правками;
     /// правленый - проверяется, когда набор затихнет.
     fn text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
@@ -294,7 +294,7 @@ impl Diag {
 }
 
 impl CheckProblemsState {
-    /// Места - к тексту `revision` по правкам `moves`; замечание, чьё начало заменено, снято.
+    /// Места - к тексту `revision` по правкам `moves`; замечание, чьё начало заменено, убрано.
     /// Журнал правок прежнего текста не помнит - места остаются.
     fn shift_with_edits(&mut self, revision: u64, moves: Option<Vec<pepe_core::TextChange>>) {
         self.revision = Some(revision);

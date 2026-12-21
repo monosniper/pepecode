@@ -1,4 +1,5 @@
-//! Разбор: цвета и свёртки едут за правками, показанное разбирается первым, куски файлов без вкладки.
+//! Разбор: цвета и свёртки сдвигаются вслед за правками, показанное разбирается первым, куски
+//! файлов без вкладки.
 
 use std::{path::Path, sync::Arc};
 
@@ -82,13 +83,13 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         let (one, other) = (spans(h, "a.rs", 1), spans(h, "a.rs", 3));
         assert!(one.contains(&"b".into()) && other.contains(&"fn".into()));
-        // Строка вставлена выше: старое едет вниз, у вставленного цвета нет.
+        // Строка вставлена выше: старое сдвигается вниз, у вставленного цвета нет.
         h.key("Enter");
         let parses = all_but_parsing(h);
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert_eq!((spans(h, "a.rs", 2), spans(h, "a.rs", 4)), (one, other));
         assert!(spans(h, "a.rs", 0).is_empty());
-        // Набранное цвета не берёт, остаток строки едет с текстом.
+        // Набранное цвета не берёт, остаток строки сдвигается с текстом.
         h.key("x");
         assert!(h.text("a.rs").starts_with("\nxfn a"));
         assert_eq!(spans(h, "a.rs", 1)[0], "fn");
@@ -144,7 +145,7 @@ fn names(count: usize) -> Vec<String> {
     (0..count).map(|at| format!("f{at:02}.rs")).collect()
 }
 
-/// Полосы шагают, пока разбирать есть что; тексты в порядке готовности, по шагам.
+/// Очереди работ шагают, пока разбирать есть что; тексты в порядке готовности, по шагам.
 fn steps(h: &mut Harness) -> Vec<Vec<String>> {
     let mut order = Vec::new();
     loop {
@@ -409,7 +410,7 @@ fn folded_lines_hide_and_come_back() {
         let rows = h.rows(&area);
         assert!(!rows.iter().any(|row| row.1.contains("d();")), "{rows:?}");
         assert!(rows.iter().any(|row| row.1.contains("b();")));
-        // Правка выше: свёрнутое и место свёртки едут вместе.
+        // Правка выше: свёрнутое и место свёртки сдвигаются вместе.
         h.key("Enter");
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         assert!(!h.rows(&area).iter().any(|row| row.1.contains("d();")));
@@ -507,7 +508,7 @@ fn pieces_do_not_outrun_the_shown_text() {
     });
 }
 
-/// Курсор остался за верхом экрана: свернуть - не повод к нему ехать.
+/// Курсор остался за верхом экрана: свернуть - не повод прокручивать к нему.
 #[test]
 fn folding_does_not_scroll_to_the_caret() {
     in_both_orders(&[("a.rs", &CODE.repeat(20))], |h| {

@@ -61,7 +61,7 @@ fn line_with_its_own_list_closes_the_shown_listing() {
     });
 }
 
-/// Сброс `Talk`, чей список в панели: список закрыт, клавиши - тексту.
+/// Сброс `Talk`, чей список в панели: список закрыт, фокус - у текста.
 #[test]
 fn reset_of_talk_closes_its_listing() {
     in_both_orders(FILES, |h| {
@@ -83,7 +83,8 @@ fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
     decor.line_end_note.clone()
 }
 
-/// `Vcs` упал на ответе об авторах строк показанного текста: авторы спрошены заново, подпись есть.
+/// `Vcs` запаниковал на ответе об авторах строк показанного текста: авторы спрошены
+/// заново, подпись есть.
 #[test]
 fn panic_on_the_authors_asks_them_again() {
     both_repo(&[("a.txt", "один\nдва\n")], |h| {
@@ -212,8 +213,8 @@ fn signs(h: &Harness) -> Vec<WorkIndicator> {
     signs.iter().map(|(sign, _)| *sign).collect()
 }
 
-/// `Need` упал, пока шла проверка окружения: её знак погас, поздний итог отброшен, вторая
-/// проверка не начата.
+/// `Need` запаниковал, пока шла проверка окружения: её значок работы исчез, поздний итог отброшен,
+/// вторая проверка не начата.
 #[test]
 fn survey_answered_after_the_reset_of_need_is_dropped() {
     in_both_orders(FILES, |h| {

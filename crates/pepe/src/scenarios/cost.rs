@@ -93,7 +93,7 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         area,
     ];
     // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
-    // файлу с замечаниями, а не по открытому тексту); знаки переходов этого текста.
+    // файлу с замечаниями, а не по открытому тексту); значки переходов этого текста.
     let marks = [
         ViewId::Decorations((ComponentId::Diag, path.clone())),
         ViewId::FileDecorations(ComponentId::Diag),
@@ -141,7 +141,7 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
             .cursor
             .line;
         assert!(0 < line && line < 9, "{line}");
-        // Нажатие остановило доезд, полоса погасла - ждать нечего.
+        // Нажатие остановило плавную прокрутку, полоса прокрутки исчезла - ждать нечего.
         h.wait(1000);
         h.wait(200);
         assert!(
@@ -152,7 +152,7 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
     });
 }
 
-/// Работа полосы уходит на настоящий поток.
+/// Работа из очереди работ уходит на настоящий поток.
 #[test]
 fn queue_works_run_on_threads() {
     let mut h = Harness::new(&[("a.rs", "a")], false);
@@ -173,8 +173,8 @@ fn queue_works_run_on_threads() {
     assert_eq!(h.text("a.rs"), "a");
 }
 
-/// Фон окна заливается один раз: рама - вокруг листов, листы - своим фоном; заливка под
-/// листом, которую закроет его фон, - лишний проход кадра по всему окну.
+/// Фон окна заливается один раз: он - вокруг страниц панелей, страницы - своим фоном;
+/// заливка под страницей, которую закроет её фон, - лишний проход кадра по всему окну.
 #[test]
 fn window_backdrop_fills_each_point_once() {
     in_both_orders(&[("a.rs", "текст\n")], |h| {

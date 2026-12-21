@@ -156,7 +156,7 @@ fn closing_and_moving_a_tab_is_not_a_leaving() {
 #[test]
 fn jumps_while_searching_leave_no_history() {
     let sources: [Source; 6] = [
-        // Дерево, настройки и авторы открывают файл, отметка и крошка ведут к месту.
+        // Дерево, настройки и авторы открывают файл, отметка и хлебные крошки ведут к месту.
         ("файл", |h| h.open("b.txt", false)),
         ("файл в соседней панели", |h| {
             h.open("b.txt", true)

@@ -1,4 +1,4 @@
-//! Хлебные крошки под текстом: путь к курсору по строению файла; щелчок по части - курсор в её
+//! Хлебные крошки под текстом: путь к курсору по структуре файла; щелчок по части - курсор в её
 //! начало; полоса поднимает текст.
 
 use pepe_core::Cursor;
@@ -32,7 +32,7 @@ fn bar(h: &Harness, name: &str) -> AreaRef {
     }
 }
 
-/// Сервер отдаёт строение: в `a.rs` - `A` с методом `run`, в остальных - ничего.
+/// Сервер отдаёт структуру файла: в `a.rs` - `A` с методом `run`, в остальных - ничего.
 fn outline(h: &mut Harness) {
     h.set_initialize_result(Some(default_capabilities()));
     let range = |from: (u32, u32), to: (u32, u32)| json!({"start": {"line": from.0, "character": from.1}, "end": {"line": to.0, "character": to.1}});
@@ -51,8 +51,8 @@ fn caret(h: &Harness, name: &str) -> Cursor {
     h.see::<Caret>(&h.path(name)).unwrap().cursor
 }
 
-/// Части крошек у курсора, полоса - под текстом во всю его ширину; щелчок по внешней части ведёт
-/// курсор в её начало.
+/// Части хлебных крошек у курсора, полоса - под текстом во всю его ширину; щелчок по внешней части
+/// ведёт курсор в её начало.
 #[test]
 fn press_on_a_part_leads_to_its_start() {
     in_both_orders(FILES, |h| {
@@ -102,8 +102,8 @@ fn press_beside_the_parts_does_nothing() {
     });
 }
 
-/// Полоса - и у текста без частей у курсора, пока сервер отдаёт строение; у текста без языка её
-/// нет, и текст до низа острова.
+/// Полоса - и у текста без частей у курсора, пока сервер отдаёт структуру файла; у текста без
+/// языка её нет, и текст до низа панели.
 #[test]
 fn strip_stands_while_the_server_gives_the_outline() {
     in_both_orders(FILES, |h| {
@@ -124,7 +124,7 @@ fn strip_stands_while_the_server_gives_the_outline() {
     });
 }
 
-/// Сервер без строения - полосы нет.
+/// Сервер без структуры файла - полосы нет.
 #[test]
 fn server_without_outline_gives_no_strip() {
     in_both_orders(FILES, |h| {

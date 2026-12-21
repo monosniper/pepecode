@@ -1,4 +1,5 @@
-//! Места: доезд прокрутки, оверлей у места текста, два места одного текста, наведение на кадре.
+//! Места: плавная прокрутка, окошко поверх у места текста, два места одного текста,
+//! наведение на кадре.
 
 use std::time::Duration;
 
@@ -96,7 +97,7 @@ fn edit_in_the_middle_of_the_animation_stops_it_where_it_is_drawn() {
         h.wait(30);
         let before = first(h);
         assert!(top(h) > before.1.parse::<f64>().unwrap() + 1.0, "едет");
-        // Нажатие в видимом тексте останавливает доезд, набор его не возобновляет.
+        // Нажатие в видимом тексте останавливает плавную прокрутку, набор её не возобновляет.
         let at = h.at(&h.text_area("a.rs"), 5, 0);
         h.exec.press(at, crate::exec::input::Button::Left);
         assert_eq!(first(h), before);
@@ -169,7 +170,7 @@ fn menu_by_its_line(h: &Harness) -> Rect {
     crate::exec::place_of(&h.exec, &MENU).unwrap()
 }
 
-/// Верх текста и его доезд - не на целых точках.
+/// Верх текста и его плавная прокрутка - не на целых точках.
 #[test]
 fn menu_keeps_to_its_line_to_a_point() {
     in_both_orders(&[("a.rs", &lines())], |h| {
@@ -334,7 +335,7 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         assert_ne!(drawn[0][0].0, drawn[1][0].0);
         assert_eq!(h.focus(), PROMPT);
 
-        // Нажатие в предпросмотре - по его переносу, клавиши - тексту в нём.
+        // Нажатие в предпросмотре - по его переносу, фокус - у текста в нём.
         h.click(&area, 1, 2);
         let column = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column;
         assert!(column > 20, "{column}");

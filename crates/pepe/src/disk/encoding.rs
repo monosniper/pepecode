@@ -1,5 +1,5 @@
 //! Кодировка текста: меню у строки статуса (перечитать в другой, сохранить в другой), окошко
-//! о знаке, которого нет в кодировке файла.
+//! о символе, которого нет в кодировке файла.
 
 use std::path::{Path, PathBuf};
 
@@ -31,7 +31,7 @@ use crate::{
     texts::{msg::TextsMsg, view::Text},
 };
 
-/// Места вопросов и чтения.
+/// Места запросов и чтения.
 const MENU: &str = "encoding";
 const DIALOG: &str = "encoding-asked";
 const REREAD: &str = "reread";
@@ -282,7 +282,8 @@ impl Disk {
         });
     }
 
-    /// Запись отказала: знака `sign` нет в кодировке текста `path` - окошко, сохранить ли в UTF-8.
+    /// Запись отказала: символа `sign` нет в кодировке текста `path` - окошко, сохранить ли в
+    /// UTF-8.
     pub(super) fn ask_save_utf8(&mut self, path: PathBuf, sign: char, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;

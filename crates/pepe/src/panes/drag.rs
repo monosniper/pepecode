@@ -1,4 +1,5 @@
-//! Протяжка вкладки: она сама под указателем, соседи расступаются, отпущенная доезжает до места.
+//! Перетаскивание вкладки: она сама под указателем, соседи расступаются, отпущенная плавно
+//! движется до места.
 
 use std::{
     path::PathBuf,
@@ -27,13 +28,13 @@ use crate::{
 const SHIFT_DECAY: f64 = 0.06;
 /// Ближе этого, в точках, сдвиг дошёл.
 const STOP_DISTANCE: f64 = 0.5;
-/// Сколько сдвиги соседей уже едут в первом кадре протяжки.
+/// Сколько сдвиги соседей уже движутся в первом кадре перетаскивания.
 const HEAD_START: Duration = Duration::from_millis(33);
 
 /// Левый верх вкладки или её сдвиг.
 type TabCorner = (f32, f32);
 
-/// Доезд из `from` в `to` с начала `start`.
+/// Плавное движение из `from` в `to` с начала `start`.
 fn shift_animation(from: TabCorner, to: TabCorner, start: Instant) -> MoveAnimationXY {
     let side = |from: f32, to: f32| {
         MoveAnimation::without_limit(f64::from(to - from), STOP_DISTANCE, SHIFT_DECAY, start)
@@ -45,14 +46,14 @@ fn shift_animation(from: TabCorner, to: TabCorner, start: Instant) -> MoveAnimat
     }
 }
 
-/// Когда доезд кончится.
+/// Когда плавное движение кончится.
 fn animation_end(slide: MoveAnimationXY) -> Option<Instant> {
     let ends = [slide.x, slide.y].into_iter().flatten();
 
     ends.map(|glide| glide.end()).max()
 }
 
-/// Сдвиг вкладки от её места: соседи протягиваемой расступаются.
+/// Сдвиг вкладки от её места: соседи перетаскиваемой расступаются.
 #[derive(Default)]
 pub(super) struct TabShift {
     target: TabCorner,
@@ -75,7 +76,7 @@ impl TabShift {
     }
 }
 
-/// Нажатая вкладка: её можно понести.
+/// Нажатая вкладка: её можно перетащить.
 pub(super) struct PressedTab {
     pub(super) path: PathBuf,
     /// Где нажата.
@@ -87,7 +88,7 @@ pub(super) struct PressedTab {
 /// Вкладка над окном: под указателем или на пути к своему месту в ряду.
 pub(super) struct DraggedTab {
     pub(super) path: PathBuf,
-    /// Левый верх в окне, когда её вели последний раз.
+    /// Левый верх в окне, когда её тянули последний раз.
     corner: TabCorner,
     drop_target: Option<DropTarget>,
     /// Когда отпущена.
@@ -190,7 +191,7 @@ impl Panes {
     }
 
     /// Куда встанет вкладка `path`, если бросить её в точке `at`: в ряд полосы под ней, а при одной
-    /// панели и на правую половину листа - в новую панель.
+    /// панели и на правую половину страницы - в новую панель.
     fn drop_target(&self, path: &PathBuf, at: Point, seen: &ViewReader) -> Option<DropTarget> {
         let sides = self.state.get(&())?;
         let (from, index) = sides.find(path)?;
@@ -214,7 +215,7 @@ impl Panes {
         (room && sheet.contains(at) && half).then_some(DropTarget::NewPane)
     }
 
-    /// Нажатую вкладку ведут в точку `at`.
+    /// Нажатую вкладку тянут в точку `at`.
     pub(super) fn drag_to(&mut self, at: Point, cx: &mut Cx<Self>) {
         let Some(PressedTab { path, grip, .. }) = &self.pressed_tab else {
             return;
@@ -236,7 +237,7 @@ impl Panes {
         self.spread_tabs(Some((&path, landing)), start, cx);
     }
 
-    /// Соседи протягиваемой вкладки `drag` расступаются там, куда её бросят; без неё сходятся.
+    /// Соседи перетаскиваемой вкладки `drag` расступаются там, куда её бросят; без неё сходятся.
     fn spread_tabs(
         &mut self,
         drag: Option<(&PathBuf, Option<DropTarget>)>,
@@ -289,7 +290,7 @@ impl Panes {
         }
     }
 
-    /// Вкладки стоят на своих местах без доезда.
+    /// Вкладки стоят на своих местах без плавного движения.
     pub(super) fn reset_shifts(&mut self, cx: &mut Cx<Self>) {
         for path in self.tabs.ids() {
             let still = |tab: &super::TabState| {
@@ -323,8 +324,8 @@ impl Panes {
         cx.focus(EDITOR);
     }
 
-    /// Вкладки `path` нет: вести нечего; отпущенная вкладка, которая ещё летит на место, встаёт на
-    /// него сразу.
+    /// Вкладки `path` нет: тянуть нечего; отпущенная вкладка, которая ещё движется на место,
+    /// встаёт на него сразу.
     pub(super) fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self
             .pressed_tab
@@ -366,7 +367,7 @@ impl Panes {
         )
     }
 
-    /// Концы сдвигов, которые в `now` ещё едут.
+    /// Концы сдвигов, которые в `now` ещё движутся.
     pub(super) fn shift_ends(&self, now: Instant) -> impl Iterator<Item = Instant> {
         let ends = self.tabs.iter().filter_map(|(_, tab)| tab.shift.end_time());
 

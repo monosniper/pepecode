@@ -474,7 +474,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             "над текстом колонка не рисуется: {rights:?} {text_left}"
         );
         let edge = place_of(&h.exec, &column).unwrap();
-        // Место протяжки - и над текстом, на 3 точки правее края колонки.
+        // Место перетаскивания - и над текстом, на 3 точки правее края колонки.
         let grip = Point {
             x: left(h).unwrap() + 2.0,
             y: edge.y + 10.0,

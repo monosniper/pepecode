@@ -135,7 +135,7 @@ fn picture_is_read_on_open_and_a_broken_one_says_why() {
     });
 }
 
-/// Кадр видео даёт подложный ffmpeg; пока он готовится - надпись о ходе и знак работы.
+/// Кадр видео даёт подложный ffmpeg; пока он готовится - надпись о ходе и значок работы.
 #[test]
 fn video_frame_comes_from_ffmpeg_with_its_info() {
     in_both_orders(FILES, |h| {
@@ -232,7 +232,7 @@ fn changed_picture_is_read_again_by_the_watch_and_on_focus() {
     });
 }
 
-/// Переименованный едет за текстом, закрытый забыт; ответ закрытому отброшен.
+/// Вид переименованного следует за текстом, закрытый забыт; ответ закрытому отброшен.
 #[test]
 fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
     in_both_orders(FILES, |h| {
@@ -263,7 +263,7 @@ fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
     });
 }
 
-/// Упавший просмотрщик читает виды открытых заново.
+/// Запаниковавший просмотрщик читает виды открытых заново.
 #[test]
 fn reset_reads_the_views_again() {
     in_both_orders(FILES, |h| {
@@ -741,8 +741,8 @@ fn pdf_opens_and_draws_only_what_is_seen() {
     });
 }
 
-/// Клавиши листают страницы с доездом: место встаёт сразу, страница посередине и видимое
-/// меняются сроком, пока страницы едут; далёкие забыты.
+/// Клавиши листают страницы с плавной прокруткой: место встаёт сразу, страница посередине и видимое
+/// меняются сроком, пока страницы прокручиваются; далёкие забыты.
 #[test]
 fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
     in_both_orders(PDFS, |h| {
@@ -895,7 +895,7 @@ fn page_of_the_previous_width_is_asked_again() {
     });
 }
 
-/// Сменился размер кода: ширина страниц - по ширине знака кода, они просятся заново.
+/// Сменился размер кода: ширина страниц - по ширине символа кода, они просятся заново.
 #[test]
 fn code_size_asks_pages_again() {
     in_both_orders(PDFS, |h| {

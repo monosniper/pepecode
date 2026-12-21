@@ -1,6 +1,6 @@
-//! Язык и git: сроки своих проверок, вопрос об исправлениях, вставка дополнения и снятие его
-//! вопроса, докблоки библиотек, подсказки в коде, знаки иерархии типов, пространство имён в
-//! дереве, подсказка у курсора, знаки интерфейсов, подписи языков в настройках, отметки строк
+//! Язык и git: сроки своих проверок, вопрос об исправлениях, вставка дополнения и отмена его
+//! вопроса, докблоки библиотек, подсказки в коде, значки иерархии типов, пространство имён в
+//! дереве, подсказка у курсора, значки интерфейсов, подписи языков в настройках, отметки строк
 //! git и сброс окошка веток.
 
 use std::{
@@ -82,7 +82,7 @@ fn subs(menu: &OpenMenuView) -> Vec<String> {
     menu.visible_items.iter().map(sub).collect()
 }
 
-/// Середина знака у строки `line` текста `name`: левее места сворачивания и полосы git.
+/// Середина значка у строки `line` текста `name`: левее места сворачивания и полосы git.
 fn sign(h: &Harness, name: &str, line: usize) -> Point {
     let area = h.text_area(name);
     let mut sign = h.at(&area, line, 0);
@@ -294,7 +294,7 @@ fn press_on_the_tree_past_the_completion_reaches_the_row() {
 }
 
 /// Как бы ни закрылся список - Esc, окошко поверх, щелчок мимо, правый щелчок по тексту, - ждущий
-/// вопрос о вариантах снят.
+/// вопрос о вариантах отменён.
 #[test]
 fn every_way_of_closing_the_list_withdraws_its_question() {
     type Close = fn(&mut Harness);
@@ -398,7 +398,7 @@ fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
 
 const TWO_BLOCKS: &str = "<?php\nclass A\n{\n    /**\n     * Один.\n     */\n    function a() {}\n    /**\n     * Два.\n     */\n    function b() {}\n}\n";
 
-/// Щелчок по блоку показывает его текстом; нажатие его знака снова оформляет только его.
+/// Щелчок по блоку показывает его текстом; нажатие его значка снова оформляет только его.
 #[test]
 fn sign_of_a_docblock_shown_as_text_renders_only_it_again() {
     let name = "vendor/two.php";
@@ -485,7 +485,7 @@ fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
 }
 
 /// Места ответа - в символах (смайлик - две единицы UTF-16), подпись из частей склеена; до нового
-/// ответа подсказки едут за правкой, у удалённого символа - пропадают.
+/// ответа подсказки сдвигаются вслед за правкой, у удалённого символа - пропадают.
 #[test]
 fn inlays_take_characters_and_label_parts_and_go_with_their_sign() {
     in_both_orders(&[("a.rs", "<?php\nf($a, '😀', $b);\n")], |h| {
@@ -710,7 +710,7 @@ fn item(root: &Path, types: &[Type], name: &str) -> Value {
         "range": range(line, 0, line + 29), "selectionRange": range(line, 6, line)})
 }
 
-/// Строение файла `file`: его типы с методами.
+/// Структура файла `file`: его типы с методами.
 fn outline(root: &Path, types: &[Type], file: &Path) -> Value {
     let own = types.iter().filter(|it| root.join(it.file) == file);
     let symbols = own.map(|it| {
@@ -729,8 +729,8 @@ fn outline(root: &Path, types: &[Type], file: &Path) -> Value {
     Value::Array(symbols.collect())
 }
 
-/// Подложной сервер PHP отвечает о строении и иерархии по типам `types`, сменить которые можно
-/// по ходу; `hierarchy` - говорит ли он, что умеет иерархию.
+/// Подложной сервер PHP отвечает о структуре файла и иерархии по типам `types`, сменить которые
+/// можно по ходу; `hierarchy` - говорит ли он, что умеет иерархию.
 fn typed(h: &mut Harness, types: &'static [Type], hierarchy: bool) -> Arc<Mutex<&'static [Type]>> {
     php(h, json!({"typeHierarchyProvider": hierarchy}));
     sources(h, types);
@@ -776,7 +776,7 @@ fn typed(h: &mut Harness, types: &'static [Type], hierarchy: bool) -> Arc<Mutex<
     shared
 }
 
-/// Знаки у методов текста `name`: строка, вверх ли, унаследован ли, подсказка.
+/// Значки у методов текста `name`: строка, вверх ли, унаследован ли, подсказка.
 fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
     let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
@@ -795,7 +795,7 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
     signs.unwrap_or_default()
 }
 
-/// Места, к которым ведёт знак у строки `line` `C.php`: списком или переходом.
+/// Места, к которым ведёт значок у строки `line` `C.php`: списком или переходом.
 fn targets(h: &mut Harness, line: usize) -> Vec<String> {
     h.open("C.php", false);
     h.press(sign(h, "C.php", line), Button::Left);
@@ -809,7 +809,7 @@ fn targets(h: &mut Harness, line: usize) -> Vec<String> {
     vec![format!("{name}:{}:{}", cursor.line + 1, cursor.column)]
 }
 
-/// Знаки по иерархии сервера: вверх и вниз, унаследованность, подсказки; цели - родитель,
+/// Значки по иерархии сервера: вверх и вниз, унаследованность, подсказки; цели - родитель,
 /// интерфейс, наследники по глубине.
 #[test]
 fn signs_come_from_the_type_hierarchy_of_the_server() {
@@ -832,7 +832,7 @@ fn signs_come_from_the_type_hierarchy_of_the_server() {
     });
 }
 
-/// Одна цель знака - переход к ней, несколько - список мест "определения run".
+/// Одна цель значка - переход к ней, несколько - список мест "определения run".
 #[test]
 fn press_on_a_sign_goes_to_the_only_method_and_lists_several() {
     in_both_orders(&[], |h| {
@@ -851,7 +851,7 @@ fn press_on_a_sign_goes_to_the_only_method_and_lists_several() {
     });
 }
 
-/// Метод, который только реализует метод интерфейса, - знак вверх, но не унаследованный.
+/// Метод, который только реализует метод интерфейса, - значок вверх, но не унаследованный.
 #[test]
 fn interface_only_sign_is_up_but_not_inherited() {
     const ONLY: &[Type] = &[
@@ -883,7 +883,7 @@ fn interface_only_sign_is_up_but_not_inherited() {
     });
 }
 
-/// Наследники из библиотек и из того же файла ниже класса в цели знака не берутся.
+/// Наследники из библиотек и из того же файла ниже класса в цели значка не берутся.
 #[test]
 fn heirs_in_libraries_and_in_the_same_file_are_left_out() {
     const HEIRS: &[Type] = &[
@@ -930,7 +930,7 @@ fn heirs_in_libraries_and_in_the_same_file_are_left_out() {
     });
 }
 
-/// Сервер без иерархии типов о ней не спрашивается, знаков нет.
+/// Сервер без иерархии типов о ней не спрашивается, значков нет.
 #[test]
 fn server_without_type_hierarchy_is_not_asked_and_gives_no_signs() {
     in_both_orders(&[], |h| {
@@ -999,7 +999,7 @@ fn is_tip_shown(h: &Harness) -> bool {
 }
 
 /// Ctrl+B на пространстве имён при спрятанной панели: она открывается, строка каталога выбрана и
-/// видна выбранной, клавиши - у текста; раскрыты только родители; первая клавиша дерева снимает
+/// видна выбранной, фокус у текста; раскрыты только родители; первая клавиша дерева снимает
 /// отметку найденного.
 #[test]
 fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_selected() {
@@ -1053,7 +1053,7 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_selected() {
     });
 }
 
-/// Подсказка у курсора гаснет от указателя только дальше дрожания от его первой точки.
+/// Подсказка у курсора исчезает от указателя только дальше дрожания от его первой точки.
 #[test]
 fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
     in_both_orders(&[("a.rs", "fn main() {\n    beta();\n}\n")], |h| {
@@ -1083,10 +1083,10 @@ fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
     });
 }
 
-// Знаки интерфейсов.
+// Значки интерфейсов.
 
-/// Места имён интерфейса и его методов и свёртки ниже вставленной строки едут за текстом, и в
-/// ответе о прежнем тексте.
+/// Места имён интерфейса и его методов и свёртки ниже вставленной строки сдвигаются вслед за
+/// текстом, и в ответе о прежнем тексте.
 #[test]
 fn interface_signs_below_an_inserted_line_follow_their_text() {
     let source = "<?php\ninterface A\n{\n    function a();\n}\n";
@@ -1227,8 +1227,8 @@ fn language_row_tells_what_its_server_is_doing() {
 
 // Git.
 
-/// Отметки изменённых строк окна просмотра и колонка авторов ниже вставленной строки едут за
-/// текстом.
+/// Отметки изменённых строк окна просмотра и колонка авторов ниже вставленной строки
+/// сдвигаются вслед за текстом.
 #[test]
 fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
     for reversed in [false, true] {
@@ -1290,7 +1290,7 @@ const BRANCH_LINE: AreaRef = AreaRef {
     area: AreaId::InputLine,
 };
 
-/// `Vcs` падает на приходе веток в открытое окошко: после сброса строка окошка закрыта, а не
+/// `Vcs` паникует на приходе веток в открытое окошко: после сброса строка окошка закрыта, а не
 /// висит; окошко открывается снова.
 #[test]
 fn panic_on_the_arriving_branches_closes_the_branch_line() {

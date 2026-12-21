@@ -61,7 +61,8 @@ pub struct FileOps {
     name_field: TrackedMap<NameFieldState>,
     clipboard: TrackedMap<FileClipboardState>,
     history: FileUndoHistory,
-    /// Отмена или повтор на диске: упавшая работа не сделала ничего, и запись вернётся.
+    /// Отмена или повтор на диске: работа, которая запаниковала, не сделала ничего, и запись
+    /// вернётся.
     undo_in_progress: Option<UndoRecord>,
     /// Переносы, о занятых местах которых спрошено.
     pending_transfers: BTreeMap<u64, (Option<NameFieldNumber>, Transfer)>,
@@ -155,7 +156,7 @@ fn refuse_unsaved(path: &Path, cx: &mut Cx<FileOps>) {
     cx.send(StatusMsg::Show(said));
 }
 
-/// Работа с диском `job`: ни повтор, ни сброс её не снимают, окно ждёт её конца.
+/// Работа с диском `job`: ни повтор, ни сброс её не отменяют, окно ждёт её конца.
 fn disk_job<V: Send + 'static>(
     name: &'static str,
     job: impl FnOnce(&dyn crate::system::System) -> V + Send + 'static,
@@ -546,8 +547,8 @@ impl Component for FileOps {
         self.under_name(at, now, seen)
     }
 
-    /// Запомненное и история остаются; поле имени и вопросы сняты. Начатое на диске доходит до
-    /// конца, и его итог придёт.
+    /// Запомненное и история остаются; поле имени убрано, вопросы отменены. Начатое на диске
+    /// доходит до конца, и его итог придёт.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = FileOps {
             clipboard: std::mem::take(&mut self.clipboard),

@@ -7,7 +7,7 @@ use pepe_lib::editor::tabs::CloseAction;
 
 use super::msg::TabOrder;
 
-/// Куда бросят протягиваемую вкладку.
+/// Куда бросят перетаскиваемую вкладку.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum DropTarget {
     /// В ряд левой или правой панели перед вкладкой `slot` этого ряда.
@@ -56,7 +56,7 @@ impl PanesState {
         }
     }
 
-    /// Вкладка снята; показанная уступает место соседке.
+    /// Вкладка убрана; показанная уступает место соседке.
     fn remove(&mut self, path: &PathBuf) {
         let Some((side, at)) = self.find(path) else {
             return;
@@ -91,7 +91,7 @@ impl PanesState {
     }
 
     /// Вкладка - в конец другой панели (`to` - правой или левой, `None` - соседней), показана и с
-    /// клавишами; при одной панели появляется вторая. `false` - переносить некуда.
+    /// фокусом; при одной панели появляется вторая. `false` - переносить некуда.
     pub(super) fn move_to_pane(&mut self, path: &PathBuf, to: Option<bool>) -> bool {
         let Some((from, _)) = self.find(path) else {
             return false;
@@ -117,7 +117,7 @@ impl PanesState {
     }
 
     /// Бросок вкладки `path`: в своей панели меняется порядок, в другую она переезжает. Вкладка
-    /// показана и с клавишами; `false` - ничего не изменилось.
+    /// показана и с фокусом; `false` - ничего не изменилось.
     pub(super) fn drop_tab(&mut self, path: &PathBuf, landing: DropTarget) -> bool {
         let Some((from, at)) = self.find(path) else {
             return false;
@@ -142,7 +142,7 @@ impl PanesState {
         true
     }
 
-    /// Показывает вкладку вместе с переходом клавиш в её панель.
+    /// Показывает вкладку вместе с переходом фокуса в её панель.
     pub(super) fn show(&mut self, path: &PathBuf) {
         if let Some((side, _)) = self.find(path) {
             self.shown[side] = Some(path.clone());

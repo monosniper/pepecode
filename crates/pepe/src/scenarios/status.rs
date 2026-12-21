@@ -1,4 +1,4 @@
-//! Строка статуса: сообщение, знак работы, сведения о показанном тексте, рисунок.
+//! Строка статуса: сообщение, значок работы, сведения о показанном тексте, рисунок.
 
 use std::{fs, sync::Arc, time::Duration};
 
@@ -26,7 +26,7 @@ use crate::{
     unsaved_changes::view::ExitPending,
 };
 
-/// Кадр знака.
+/// Кадр значка работы.
 const SPIN: Duration = Duration::from_millis(120);
 
 /// Нарисованные тексты строки слева направо.
@@ -40,7 +40,7 @@ fn shown(h: &Harness) -> Vec<String> {
     texts.map(|it| it.text.to_owned()).collect()
 }
 
-/// Горящие знаки наших работ.
+/// Показанные значки наших работ.
 fn signs(h: &Harness) -> Vec<WorkIndicator> {
     let working = h.see::<WorkIndicators>(&()).unwrap().iter();
 
@@ -128,7 +128,7 @@ fn colours_hover_and_checks_light_nothing() {
     });
 }
 
-/// Из двух работ показана начатая раньше; одинаковые - один знак до конца последней.
+/// Из двух работ показана начатая раньше; одинаковые - один значок до конца последней.
 #[test]
 fn the_earliest_work_is_shown() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
@@ -179,7 +179,7 @@ fn activity_of_a_panicked_owner_is_cleared() {
     });
 }
 
-/// Знак вращается по своему времени и кадра на ход; с процентами и без работы кадров нет.
+/// Значок вращается по своему времени и кадра на ход; с процентами и без работы кадров нет.
 #[test]
 fn sign_turns_by_a_frame_at_a_time() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
@@ -334,7 +334,7 @@ fn file_that_is_no_longer_text_is_reported() {
         h.watched(&["a.txt"]);
         h.settle();
         assert_eq!((h.notice(), h.questions()), (None, 0));
-        // Молча поверх чужого не пишется.
+        // Молча поверх изменения снаружи не пишется.
         h.key("x");
         h.key("Ctrl+S");
         h.settle();
@@ -479,7 +479,7 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
     }
 }
 
-/// Сбой компонента или кода вне их: сообщение, нажатие по нему открывает журнал.
+/// Паника компонента или кода вне их: сообщение, нажатие по нему открывает журнал.
 #[test]
 fn failure_leads_to_the_journal() {
     in_both_orders(

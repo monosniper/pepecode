@@ -29,7 +29,7 @@ impl ViewType for Favicon {
     type Value = FaviconView;
 }
 
-/// Края окна поверх всего.
+/// Граница окна поверх всего.
 pub const RESIZE_BORDER: AreaRef = AreaRef {
     component: ComponentId::Layout,
     area: AreaId::ResizeBorder,
@@ -61,7 +61,7 @@ impl ViewType for Split {
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowLayoutView {
     pub panel: Area,
-    /// Полоска спрятанной панели файлов.
+    /// Свёрнутая панель файлов.
     pub rail: Area,
     /// Левая и правая панели редактора.
     pub columns: [Area; 2],
@@ -77,7 +77,7 @@ impl ViewType for WindowLayout {
     type Value = WindowLayoutView;
 }
 
-/// Рама вокруг островов: углы листов поверх текста.
+/// Углы панелей: скруглённые углы страниц поверх текста.
 pub const PANE_CORNERS: AreaRef = AreaRef {
     component: ComponentId::Layout,
     area: AreaId::PaneCorners,

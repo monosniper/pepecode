@@ -64,10 +64,10 @@ use crate::{
     },
 };
 
-/// Место вопроса о вариантах.
+/// Место запроса о вариантах.
 const COMPLETION_REQUEST: RequestSlot = RequestSlot::new("complete");
 
-/// Срок доезда списка.
+/// Срок плавной прокрутки списка.
 const SCROLL_DEADLINE: &str = "доезд дополнения";
 
 const LIST: AreaRef = AreaRef {
@@ -167,7 +167,7 @@ fn is_covered(cx: &Cx<Completion>) -> bool {
 }
 
 impl Completion {
-    /// Набор или стирание в тексте `path`: список сужается по набранному или снят, затем
+    /// Набор или стирание в тексте `path`: список сужается по набранному или закрыт, затем
     /// вопрос серверу; без языка - слова файла.
     fn handle_typing(&mut self, path: &PathBuf, typed: Option<&str>, cx: &mut Cx<Self>) {
         let (seen, open) = (cx.views(), self.open_list.get(&()));
@@ -261,7 +261,7 @@ impl Completion {
         true
     }
 
-    /// Список снят, вопрос отменён.
+    /// Список закрыт, вопрос отменён.
     fn close(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(COMPLETION_REQUEST);
         self.open_list.remove(&(), cx);
@@ -300,7 +300,7 @@ impl Completion {
         self.show_candidates(path, items, cx);
     }
 
-    /// Вставка варианта `item`: список снят, правка - по номеру текста; текст поправлен мимо
+    /// Вставка варианта `item`: список закрыт, правка - по номеру текста; текст поправлен мимо
     /// списка - ничего, правка сервера задевает слово - отказ.
     fn insert(&mut self, item: usize, cx: &mut Cx<Self>) {
         cx.cancel(COMPLETION_REQUEST);
@@ -447,7 +447,7 @@ impl Component for Completion {
         }
     }
 
-    /// Текст списка закрыт, над списком окошко или меню - список снят.
+    /// Текст списка закрыт, над списком окошко или меню - список закрыт.
     fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         let Some(open) = self.open_list.get(&()) else {
             return;
@@ -466,7 +466,7 @@ impl Component for Completion {
         let line = cx.look().line();
         match input {
             Input::Action(act, _) => self.act(act, cx),
-            // Слово и Backspace сужают список, прочее его снимает.
+            // Слово и Backspace сужают список, прочее его закрывает.
             Input::UnhandledKey { action: act, text } => {
                 if act != Some(KeyAction::EditBackspace)
                     && !text.as_deref().is_some_and(is_typed_word)

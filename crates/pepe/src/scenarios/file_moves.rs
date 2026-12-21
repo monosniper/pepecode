@@ -1,4 +1,5 @@
-//! Файлы на диске и в дереве: сверка изменённого, вопрос об удалённом, перенос, имя, отмена.
+//! Файлы на диске и в дереве: проверка изменённого на диске, вопрос об удалённом, перенос, имя,
+//! отмена.
 
 use std::fs;
 
@@ -26,7 +27,7 @@ const FILES: &[(&str, &str)] = &[
     ("src/in/d.txt", "г"),
 ];
 
-/// Клавиши - дереву, выбрана строка `name`.
+/// Фокус у дерева, выбрана строка `name`.
 fn at(h: &mut Harness, name: &str) {
     h.choose(name);
     assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
@@ -168,7 +169,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
         assert!(exists(h, "src/in/d.txt") && exists(h, "src/c.txt"));
         assert!(!exists(h, "src/in/src"));
         assert_eq!(h.tree()[0], "src<*");
-        // Esc отменяет протяжку: отпущенное над чужой папкой не переносится.
+        // Esc отменяет перетаскивание: отпущенное над чужой папкой не переносится.
         h.exec.press(h.row("src/in"), Button::Left);
         h.exec.move_pointer(h.row("b.txt"));
         h.key("Esc");

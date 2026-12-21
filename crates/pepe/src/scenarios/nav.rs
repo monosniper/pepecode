@@ -1,5 +1,5 @@
 //! Переходы: определение, реализации, использования, список мест; ссылка под Ctrl; пространство
-//! имён PHP; иерархия типов и знаки у методов.
+//! имён PHP; иерархия типов и значки у методов.
 
 use crate::exec::input::Cursor as Pointer;
 use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
@@ -164,7 +164,7 @@ fn place_lines_are_colored_after_the_list_is_shown() {
     });
 }
 
-/// Ничего не найдено - подсказка у курсора: её гасят клавиша и срок.
+/// Ничего не найдено - подсказка у курсора: её убирают клавиша и срок.
 #[test]
 fn nothing_found_is_reported_at_the_cursor_until_a_key_or_its_time() {
     in_both_orders(FILES, |h| {
@@ -185,7 +185,7 @@ fn nothing_found_is_reported_at_the_cursor_until_a_key_or_its_time() {
         assert!(!is_tip_shown(h));
         h.key("Ctrl+B");
         h.settle();
-        // Без покоя указателя: подсказка гаснет от него, а не по сроку.
+        // Без покоя указателя: подсказка исчезает от него, а не по сроку.
         let point = |h: &mut Harness, row, cell| {
             let at = h.at(&h.text_area("a.rs"), row, cell);
             h.exec.move_pointer(at);
@@ -426,8 +426,8 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool)> {
     signs.unwrap_or_default()
 }
 
-/// Знак у метода по иерархии сервера: у наследника - вверх, у родителя - вниз; знаки едут за
-/// правкой.
+/// Значок у метода по иерархии сервера: у наследника - вверх, у родителя - вниз; значки
+/// сдвигаются вслед за правкой.
 #[test]
 fn method_signs_come_from_the_hierarchy_and_follow_edits() {
     in_both_orders(TYPES, |h| {
@@ -444,8 +444,8 @@ fn method_signs_come_from_the_hierarchy_and_follow_edits() {
     });
 }
 
-/// Знак у метода ведёт к методу родителя; родителя правили после его строения - место едет за
-/// правкой.
+/// Значок у метода ведёт к методу родителя; родителя правили после ответа о его структуре
+/// файла - место сдвигается вслед за правкой.
 #[test]
 fn sign_leads_to_the_parent_method_moved_by_edits() {
     in_both_orders(TYPES, |h| {
@@ -462,7 +462,7 @@ fn sign_leads_to_the_parent_method_moved_by_edits() {
     });
 }
 
-/// Нажатие знака у метода мышью ведёт туда же.
+/// Нажатие значка у метода мышью ведёт туда же.
 #[test]
 fn press_on_the_sign_leads_to_the_parent_method() {
     in_both_orders(TYPES, |h| {
@@ -471,7 +471,7 @@ fn press_on_the_sign_leads_to_the_parent_method() {
         h.settle();
         let area = h.text_area("h/a.rs");
         let mut sign = h.at(&area, 2, 0);
-        // Середина знака: левее места сворачивания и полосы git.
+        // Середина значка: левее места сворачивания и полосы git.
         sign.x -= f64::from(TEXT_PAD + FOLD + GIT + MARK / 2.0);
         h.press(sign, crate::exec::input::Button::Left);
         h.settle();
@@ -557,7 +557,7 @@ fn edit_under_ctrl_asks_about_the_word_again() {
     });
 }
 
-/// Содержимое уехало из-под неподвижного указателя с Ctrl - ссылка гаснет.
+/// Содержимое сдвинулось из-под неподвижного указателя с Ctrl - ссылка исчезает.
 #[test]
 fn content_removed_from_under_the_pointer_takes_the_link() {
     in_both_orders(FILES, |h| {
@@ -573,7 +573,7 @@ fn content_removed_from_under_the_pointer_takes_the_link() {
     });
 }
 
-/// Знак интерфейса - его реализации от места имени.
+/// Значок интерфейса - его реализации от места имени.
 #[test]
 fn sign_of_an_interface_asks_for_its_implementations() {
     in_both_orders(FILES, |h| {
@@ -591,7 +591,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
     });
 }
 
-/// Строение, пришедшее о прежнем тексте, знаков не ставит: они бы встали на прежние строки.
+/// Структура файла, пришедшая о прежнем тексте, значков не ставит: они бы встали на прежние строки.
 #[test]
 fn outline_of_a_former_text_raises_no_signs() {
     in_both_orders(TYPES, |h| {

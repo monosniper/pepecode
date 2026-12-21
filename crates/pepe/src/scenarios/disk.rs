@@ -57,7 +57,7 @@ fn choose(h: &mut Harness, item: usize, (from, to): (Encoding, Encoding)) {
     h.settle();
 }
 
-/// Знака нет в кодировке файла: файл не тронут, окошко; "Сохранить в UTF-8" - записан в ней.
+/// Символа нет в кодировке файла: файл не тронут, окошко; "Сохранить в UTF-8" - записан в ней.
 #[test]
 fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
     in_both_orders(&[], |h| {
@@ -86,7 +86,7 @@ fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
     });
 }
 
-/// Отмена в окошке о знаке: файл и правка те же, Ctrl+S спрашивает снова.
+/// Отмена в окошке о символе: файл и правка те же, Ctrl+S спрашивает снова.
 #[test]
 fn sign_outside_the_encoding_cancelled_keeps_the_edit() {
     in_both_orders(&[], |h| {
@@ -106,7 +106,7 @@ fn sign_outside_the_encoding_cancelled_keeps_the_edit() {
     });
 }
 
-/// Закрытие окна, "Сохранить", знака нет в кодировке: окно остаётся, правки целы.
+/// Закрытие окна, "Сохранить", символа нет в кодировке: окно остаётся, правки целы.
 #[test]
 fn sign_outside_the_encoding_keeps_the_window() {
     in_both_orders(&[], |h| {
@@ -215,7 +215,7 @@ fn save_in_writes_the_selected_encoding() {
     });
 }
 
-/// Значения настроек пишутся полосой записи текстов: ответ - новый текст, знак горит.
+/// Значения настроек пишутся очередью записи текстов: ответ - новый текст, значок работы показан.
 #[test]
 fn settings_are_written_by_the_queue_of_the_texts() {
     in_both_orders(&[("settings.conf", "")], |h| {
@@ -259,7 +259,7 @@ fn settings_refused_are_reported() {
     });
 }
 
-/// Стенограмму идущего чата с диском не сверяют; чат кончился - сверяют.
+/// Стенограмму идущего чата на диске не проверяют; чат кончился - проверяют.
 #[test]
 fn transcript_of_a_live_chat_is_not_checked() {
     in_both_orders(&[("chat.md", "раз\n")], |h| {
@@ -280,7 +280,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
     });
 }
 
-/// Копии проверок и временные файлы записи - не перемены: о них не говорят.
+/// Копии проверок и временные файлы записи - не изменения снаружи: о них не говорят.
 #[test]
 fn copies_of_the_checks_are_not_changes() {
     in_both_orders(&[("a.rs", "")], |h| {
@@ -362,7 +362,7 @@ fn project_stays_when_the_write_fails() {
     });
 }
 
-/// Правки записаны, пока вопрос открыт: вопрос снят, проект меняется.
+/// Правки записаны, пока вопрос открыт: вопрос отменён, проект меняется.
 #[test]
 fn project_question_about_saved_texts_is_taken_off() {
     in_both_orders(&[("a.rs", "")], |h| {
@@ -527,7 +527,7 @@ fn section_8_survives_a_panic_of_the_guard() {
     section_8(crate::exec::ComponentId::UnsavedChanges);
 }
 
-/// Поток записи настроек упал: спросившему - отказ.
+/// Поток записи настроек запаниковал: спросившему - отказ.
 #[test]
 fn settings_write_panicked_is_a_refusal() {
     in_both_orders(&[], |h| {

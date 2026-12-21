@@ -46,7 +46,7 @@ fn s02_same_content_keeps_the_undo() {
     });
 }
 
-/// Закрыли последнюю вкладку левой панели: остаётся одна панель, клавиши у оставшегося.
+/// Закрыли последнюю вкладку левой панели: остаётся одна панель, фокус у оставшегося.
 #[test]
 fn s03_last_tab_of_the_left_side_closed() {
     in_both_orders(FILES, |h| {
@@ -202,7 +202,7 @@ fn s09_server_comes_back_without_an_edit() {
     });
 }
 
-/// Итог записи дошёл до `Texts`, а он упал: вопроса о диске нет.
+/// Итог записи дошёл до `Texts`, а он запаниковал: вопроса о диске нет.
 #[test]
 fn s10_texts_panic_on_the_written() {
     in_both_orders(FILES, |h| {
@@ -220,7 +220,7 @@ fn s10_texts_panic_on_the_written() {
     });
 }
 
-/// `Disk` упал во время записи, Ctrl+S ещё раз: запись проходит.
+/// `Disk` запаниковал во время записи, Ctrl+S ещё раз: запись проходит.
 #[test]
 fn s11_save_again_after_disk_panicked_while_writing() {
     in_both_orders(FILES, |h| {
@@ -250,7 +250,7 @@ fn s12_open_aside_moves_the_open_tab() {
     });
 }
 
-/// Чужая перемена посреди своей записи, после неё; вкладка чистая.
+/// Изменение снаружи посреди своей записи и после неё; вкладка чистая.
 #[test]
 fn s15_foreign_change_while_writing_is_not_lost() {
     in_both_orders(FILES, |h| {
@@ -313,7 +313,7 @@ fn s17_deleted_is_saved_again() {
     });
 }
 
-/// Прочитанное "взять с диска" дошло до `Texts`, а он упал: вопрос снят, текст прежний.
+/// Прочитанное "взять с диска" дошло до `Texts`, а он запаниковал: вопрос отменён, текст прежний.
 #[test]
 fn s18_texts_panic_on_the_taken() {
     in_both_orders(FILES, |h| {
@@ -389,7 +389,8 @@ fn s21_renamed_file_keeps_its_tab() {
     });
 }
 
-/// Предпросмотр открыл файл, которого не было во вкладках, и `Search` упал: текст закрывается.
+/// Предпросмотр открыл файл, которого не было во вкладках, и `Search` запаниковал: текст
+/// закрывается.
 #[test]
 fn s22_preview_of_the_panicked_search_leaves_no_tab() {
     in_both_orders(FILES, |h| {

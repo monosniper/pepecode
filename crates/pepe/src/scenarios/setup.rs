@@ -1,4 +1,4 @@
-//! Экран настроек (C21) и вкладка "Клавиши" (C22) сырым вводом: открытие и закрытие, разделы,
+//! Экран настроек и вкладка "Клавиши" сырым вводом: открытие и закрытие, разделы,
 //! строки, запись значений, поле узла GitLab, отчёт о подключениях, "Окружение", правка под
 //! экраном, запись сочетания, сброс всех, паника `Setup`.
 
@@ -62,7 +62,7 @@ fn spot(spot: SettingsPart) -> SettingsSpot {
 }
 
 /// Ctrl+, открывает на первой выбираемой строке "Вида" и закрывает; Esc, крестик и нажатие мимо
-/// модалки закрывают; раздел - нажатием.
+/// экрана закрывают; раздел - нажатием.
 #[test]
 fn settings_open_and_close_every_way() {
     in_both_orders(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
@@ -174,7 +174,7 @@ fn gitlab(h: &Harness) -> String {
     settings::parse(&on_file(h)).0.gitlab
 }
 
-/// Отчёт о подключениях: знак горит, пока он идёт; строки - в разделе, знак погас.
+/// Отчёт о подключениях: значок работы показан, пока он идёт; строки - в разделе, значок исчез.
 #[test]
 fn connections_report_lights_its_sign() {
     in_both_orders(&[], |h| {
@@ -248,7 +248,7 @@ fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
     });
 }
 
-/// `Setup` упал: экран закрыт, знак отчёта погас.
+/// `Setup` запаниковал: экран закрыт, значок работы отчёта исчез.
 #[test]
 fn reset_after_panic_setup_closes_the_screen() {
     in_both_orders(&[], |h| {
@@ -405,7 +405,7 @@ fn search_by_press_and_collision_take_the_stroke_away() {
     });
 }
 
-/// Экран, открытый из дерева, возвращает клавиши редактору.
+/// Экран, открытый из дерева, возвращает фокус редактору.
 #[test]
 fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
     in_both_orders(&[("a.txt", "один\n")], |h| {

@@ -83,7 +83,7 @@ const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
 const EXPAND_DEADLINE: &str = "раскрытие папки под протяжкой";
 const SCROLL_DEADLINE: &str = "доезд дерева";
 
-/// Плашка несомых строк.
+/// Подпись перетаскиваемых строк.
 const DRAG_LABEL: AreaRef = AreaRef {
     component: ComponentId::Files,
     area: AreaId::DragPreview,
@@ -102,7 +102,7 @@ pub struct Files {
     scroll_target: Option<PathBuf>,
     /// Пути, которые выберутся, как только появятся; выбор пользователя их отменяет.
     pending_selection: Vec<PathBuf>,
-    /// Клавиши у окна.
+    /// Фокус у окна.
     focused: bool,
 }
 
@@ -161,7 +161,7 @@ fn has_project(shelf: &TreeState) -> bool {
     !shelf.tree.root().as_os_str().is_empty()
 }
 
-/// Панель и чужие перемены.
+/// Панель и изменения снаружи.
 impl Files {
     /// Alt+1.
     fn toggle_panel(&mut self, cx: &mut Cx<Self>) {
@@ -210,8 +210,8 @@ impl Files {
         }
     }
 
-    /// Клавиши, которые взяла строка ввода, - у панели, если к ней и вернутся; ушли совсем -
-    /// показанное по просьбе гаснет.
+    /// Фокус, который взяла строка ввода, - у панели, если к ней и вернётся; ушёл совсем -
+    /// показанное по просьбе исчезает.
     fn update_focus(&mut self, cx: &mut Cx<Self>) {
         let Some(stack) = cx.read::<Stack>(&()) else {
             return;
@@ -389,12 +389,12 @@ impl Component for Files {
             AreaId::FilesPanel => self.panel.get(&())?.under(at, seen),
             AreaId::CollapsedPanel => CollapsedPanel::under(at, seen),
             AreaId::Tree => {
-                // Несомое ведут и мимо дерева.
+                // Перетаскиваемое тянут и мимо дерева.
                 let beyond = self.pressed_rows.is_some()
                     && seen.captured_source(&TREE).is_some()
                     && drag::autoscroll_speed(at, seen) != 0.0;
                 let Some(row) = self.row_under(at, now, seen) else {
-                    // Пустое место - панели: клавиш дереву оно не отдаёт.
+                    // Пустое место - панели: фокус дереву оно не отдаёт.
                     return beyond.then(|| HitInfo {
                         autoscrolls: beyond,
                         ..HitInfo::default()
@@ -502,8 +502,8 @@ impl Component for Files {
         self.expand_hovered(cx);
     }
 
-    /// Дерево, списки и то, что раскроется, остаются; несомое, чтения и показ пути отменены:
-    /// каталог, чьё чтение пропало, раскрыт без строк до следующей перемены в нём.
+    /// Дерево, списки и то, что раскроется, остаются; перетаскиваемое, чтения и показ пути
+    /// отменены: каталог, чьё чтение пропало, раскрыт без строк до следующей перемены в нём.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Files {
             tree: std::mem::take(&mut self.tree),

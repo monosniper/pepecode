@@ -84,7 +84,7 @@ fn sideways_scroll_takes_the_hint_off() {
     });
 }
 
-/// Сохранённый ответ показан, на нём `Hints` упал: свежий всё же приходит.
+/// Сохранённый ответ показан, на нём `Hints` запаниковал: свежий всё же приходит.
 #[test]
 fn fresh_answer_after_a_panic_is_asked_again() {
     in_both_orders(FILES, |h| {
@@ -113,7 +113,7 @@ fn card_holds_the_hint_under_the_pointer() {
         h.exec.move_pointer(inside);
         h.settle();
         assert!(h.hint().is_some(), "над карточкой");
-        // Мимо текста и карточки - снята.
+        // Мимо текста и карточки - убрана.
         h.exec.move_pointer(Point { x: 400.0, y: 5.0 });
         assert_eq!(h.hint(), None);
     });
@@ -219,7 +219,7 @@ fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
         h.key("Ctrl+P");
         h.settle();
         assert_eq!(h.signed(), "f($a) 1 из 2");
-        // Вызова нет - гаснет.
+        // Вызова нет - исчезает.
         h.answers("textDocument/signatureHelp", Ok(serde_json::Value::Null));
         h.key("Ctrl+P");
         h.settle();

@@ -1,5 +1,5 @@
-//! Панели и вкладки: что показано и кто в редакторе принимает клавиши, ряды вкладок и их
-//! протяжка, меню вкладки, пустой редактор.
+//! Панели и вкладки: что показано и у кого в редакторе фокус, ряды вкладок и их
+//! перетаскивание, меню вкладки, пустой редактор.
 
 mod drag;
 mod menu;
@@ -52,7 +52,7 @@ use crate::{
     widget::scroll::RowScroll,
 };
 
-/// Протягиваемая вкладка над окном.
+/// Перетаскиваемая вкладка над окном.
 const DRAGGED_TAB_AREA: AreaRef = AreaRef {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
@@ -147,7 +147,7 @@ impl Panes {
         // Закрытые прежде: их имя мог занять переименованный.
         stale.sort_by_key(|(_, now)| now.is_some());
         for (path, now) in stale {
-            // Вкладка - после места в ряду: оборванное сводится заново целиком.
+            // Вкладка - после места в ряду: после прерванной доставки сводится заново целиком.
             if let Some(sides) = self.state.get_mut(&(), cx) {
                 match now {
                     Some(now) => sides.rename(&path, now),
@@ -300,8 +300,8 @@ impl Panes {
     }
 }
 
-/// Клавиши - у редактора, у предпросмотра рядом с текстом (выделение в нём клавиш у
-/// редактора не отнимает) или у строки ввода, взявшей их у них, а не у панели рядом.
+/// Фокус - у редактора, у предпросмотра рядом с текстом (выделение в нём фокус у редактора
+/// не отнимает) или у строки ввода, взявшей его у них, а не у панели рядом.
 fn is_editor_focused(seen: &ViewReader) -> bool {
     let stack = seen.read::<Stack>(&());
 
@@ -409,7 +409,7 @@ impl Component for Panes {
             (AreaId::TabBar { .. }, Input::Drag { at, .. }) => self.drag_to(at, cx),
             (AreaId::TabBar { .. }, Input::Release { .. }) => self.release(false, cx),
             (AreaId::TabBar { .. }, Input::Cancel(_)) => self.release(true, cx),
-            // Листаются ряды панели с клавишами.
+            // Листаются ряды панели с фокусом.
             (AreaId::TabBar { right }, Input::Wheel { delta, phase, .. }) => {
                 let own = self
                     .state
@@ -461,7 +461,7 @@ impl Component for Panes {
                     rect.width.into(),
                     rect.height as f64,
                 );
-                // Нажатую вкладку повели - подсказки нет.
+                // Нажатую вкладку потянули - подсказки нет.
                 let pulled = self
                     .pressed_tab
                     .as_ref()
@@ -584,7 +584,7 @@ impl Component for Panes {
         }
     }
 
-    /// Доезды соседей и отпущенной вкладки.
+    /// Плавное движение соседей и отпущенной вкладки.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let at = self.shift_ends(now).chain(self.arrival_time(seen)).min()?;
         let (frames, why) = (RedrawNeed::UntilDeadline, TAB_MOVE_DEADLINE);
@@ -596,7 +596,7 @@ impl Component for Panes {
         })
     }
 
-    /// Отпущенная вкладка на месте: дальше её рисует полоса.
+    /// Отпущенная вкладка на месте: дальше её рисует полоса вкладок.
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         if self
             .arrival_time(&cx.views())
@@ -606,7 +606,7 @@ impl Component for Panes {
         }
     }
 
-    /// Вкладки и показанное остаются, протяжка отменена.
+    /// Вкладки и показанное остаются, перетаскивание отменено.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Panes {
             state: std::mem::take(&mut self.state),

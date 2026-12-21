@@ -1,4 +1,4 @@
-//! Панель файлов и полоска вместо спрятанной: что на месте дерева, шапка, подвал.
+//! Панель файлов и свёрнутая панель: что на месте дерева, шапка, подвал.
 
 use pepe_ui::{
     draw::{
@@ -191,7 +191,7 @@ fn settings_button(tip: Option<TooltipContent>) -> HitInfo {
 }
 
 impl CollapsedPanel {
-    /// Место полоски, считая от её угла.
+    /// Место свёрнутой панели, считая от её угла.
     fn local_area(rail: Rect) -> draw::Area {
         draw::Area {
             left: 0,

@@ -59,7 +59,7 @@ const MIN_PANEL_WIDTH: f32 = 120.0;
 const DEFAULT_LEFT_SHARE: f32 = 0.5;
 const MIN_LEFT_SHARE: f32 = 0.15;
 
-/// Ширина краёв окна, за которые меняют его размер.
+/// Ширина границы окна, за которую меняют его размер.
 const RESIZE_BORDER_WIDTH: f32 = 5.0;
 
 /// Значок приложения.
@@ -268,7 +268,7 @@ impl Component for Layout {
         }
     }
 
-    /// Кнопки окна и заголовок, края окна, границы панелей.
+    /// Кнопки окна и заголовок, граница окна, границы панелей.
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Pointer {
@@ -291,7 +291,7 @@ impl Component for Layout {
         }
     }
 
-    /// Рамка, края окна и границы панелей колесом не листаются: оно - тексту.
+    /// Рамка, граница окна и границы панелей колесом не листаются: оно - тексту.
     fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
         self.hit_test(area, at, seen)
             .map(HitInfo::with_wheel_to_text)
@@ -328,7 +328,7 @@ impl Component for Layout {
                 }
             }
             AreaId::Tooltip => paint_tooltip(look, seen, out),
-            // Нижние углы листов скруглены рамой; граница - над ними.
+            // Нижние углы страниц скругляет рисунок углов панелей; граница - над ними.
             AreaId::PaneCorners => {
                 if let Some(landing) = seen.read::<NewPanePreview>(&()).copied().flatten() {
                     let draw::Area {
@@ -375,7 +375,7 @@ impl Component for Layout {
 }
 
 impl Layout {
-    /// Что под точкой рамки, края окна, границы панелей.
+    /// Что под точкой рамки, границы окна, границ панелей.
     fn hit_test(&self, area: &AreaId, at: Point, seen: &ViewReader) -> Option<HitInfo> {
         let hand = |act, source| HitInfo {
             action: act,
@@ -439,8 +439,8 @@ impl Layout {
 }
 
 impl Layout {
-    /// Нажатие в заголовке, на краю окна или границе: второе подряд в заголовке разворачивает
-    /// окно, на границе возвращает ширину по умолчанию.
+    /// Нажатие в заголовке, на границе окна или панели: второе подряд в заголовке разворачивает
+    /// окно, на границе панели возвращает ширину по умолчанию.
     fn press(&mut self, (area, source): (&AreaId, InputSource), clicks: usize, cx: &mut Cx<Self>) {
         match (area, source) {
             (_, InputSource::WindowEdge(side)) => cx.window(WindowOp::DragResize(side)),
@@ -473,7 +473,7 @@ impl Layout {
         }
     }
 
-    /// Границу панели файлов ведут к точке `x` окна: не дальше его середины.
+    /// Границу панели файлов тянут к точке `x` окна: не дальше его середины.
     fn drag_panel_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
         let scale = cx.look().scale.ui;
         let half = cx.read::<Window>(&()).map_or(0.0, |it| it.width as f32) / scale / 2.0;
@@ -483,7 +483,7 @@ impl Layout {
         });
     }
 
-    /// Границу между панелями редактора ведут к точке `x` окна.
+    /// Границу между панелями редактора тянут к точке `x` окна.
     fn drag_pane_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
         let Some(WindowLayoutView {
             columns: [left, right],

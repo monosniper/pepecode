@@ -31,12 +31,12 @@ pub struct SignaturePosition {
 #[derive(Debug)]
 pub enum HintsMsg {
     HoverAnswered(HoveredWord, Reply<ServerResponse>),
-    /// Подсказка параметров у курсора текста с клавишами.
+    /// Подсказка параметров у курсора текста с фокусом.
     Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),
     /// Ответ о подсказках в коде строк текста языка.
     InlaysAnswered((PathBuf, Range<usize>, Language), Reply<ServerResponse>),
-    /// Щелчок по докблоку текста с первой строкой или по его знаку.
+    /// Щелчок по докблоку текста с первой строкой или по его значку.
     ToggleDoc(PathBuf, usize),
     /// Щелчок по ссылке оформленного докблока текста с первой строкой `line`.
     Link {
@@ -44,7 +44,7 @@ pub enum HintsMsg {
         line: usize,
         url: String,
     },
-    /// Все докблоки текста с клавишами - исходным текстом при `raw`, иначе оформленными.
+    /// Все докблоки текста с фокусом - исходным текстом при `raw`, иначе оформленными.
     Docs {
         raw: bool,
     },

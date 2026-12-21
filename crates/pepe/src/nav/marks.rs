@@ -1,5 +1,5 @@
-//! Иерархия типов и знаки у методов (C14): строение открытых файлов от `Servers`, недостающие шаги
-//! иерархии вопросами, знаки едут за правками; щелчок по знаку - переход или список мест.
+//! Иерархия типов и значки у методов: структура открытых файлов от `Servers`, недостающие шаги
+//! иерархии вопросами, значки сдвигаются за правками; щелчок по значку - переход или список мест.
 
 use std::{
     path::{Path, PathBuf},
@@ -29,14 +29,14 @@ use crate::{
     texts::view::{Decorations, Journal, Text},
 };
 
-/// Знаки у методов текста и ссылка под указателем в нём.
+/// Значки у методов текста и ссылка под указателем в нём.
 #[derive(Default)]
 pub(super) struct MethodIcons {
     pub(super) marks: Vec<MethodLinks>,
-    /// Ревизия текста, к которой относятся строки знаков.
+    /// Ревизия текста, к которой относятся строки значков.
     pub(super) revision: Option<u64>,
-    /// Знаки у методов и слово-ссылка; куски сравниваются по месту, поэтому меняются, только
-    /// когда сменились сами знаки.
+    /// Значки у методов и слово-ссылка; куски сравниваются по месту, поэтому меняются, только
+    /// когда сменились сами значки.
     pub(super) decor: TextDecorations,
 }
 
@@ -47,8 +47,8 @@ impl ComputeView<Decorations> for MethodIcons {
 }
 
 impl Nav {
-    /// Знаки текста `path` едут за его правками; без языка разбора - сняты; закрытого - забыты
-    /// вместе с его типами.
+    /// Значки текста `path` сдвигаются за его правками; без языка разбора - убраны; закрытого -
+    /// забыты вместе с его типами.
     pub(super) fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
             self.hierarchy.forget_file(path);
@@ -81,8 +81,8 @@ impl Nav {
         signs.revision = Some(revision);
     }
 
-    /// Строение текста `path` от сервера (C14 шаг 1): старше текста - отброшено; иначе о
-    /// родителях и наследниках его классов спросят заново.
+    /// Структура текста `path` от сервера: старше текста - отброшена; иначе о родителях и
+    /// наследниках его классов спросят заново.
     pub(super) fn read_outline(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(outline) = cx.read::<Outline>(path) else {
             return;
@@ -99,9 +99,9 @@ impl Nav {
         self.resolve(path, cx);
     }
 
-    /// Знаки у методов текста `path` по известной иерархии и вопросы о недостающем (C14 шаги 2,
-    /// 3): язык есть и текст поддержан - по вопросу на шаг; сервер, не готовый к иерархии,
-    /// отказывает - шаг спросят снова.
+    /// Значки у методов текста `path` по известной иерархии и вопросы о недостающем: язык есть и
+    /// текст поддержан - по вопросу на шаг; сервер, не готовый к иерархии, отказывает - шаг
+    /// спросят снова.
     fn resolve(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
             return;
@@ -113,7 +113,7 @@ impl Nav {
         let root = super::places::root(cx);
         let (mut marks, signs, steps) = self.hierarchy.signs(path, &root);
         let mut signs = Arc::new(signs);
-        // Строки методов - из последнего строения: правки после него их сдвигают.
+        // Строки методов - из последней структуры файла: правки после неё их сдвигают.
         let since = self.outlined.get(path).filter(|&&it| it != revision);
         let moves = since.and_then(|&it| cx.read::<Journal>(path)?.changes_since(it));
         if let Some(moves) = moves {
@@ -174,7 +174,7 @@ impl Nav {
         }
     }
 
-    /// Знаки у методов всех текстов заново (C14 шаги 4, 5, 7).
+    /// Значки у методов всех текстов заново.
     pub(super) fn resolve_all(&mut self, cx: &mut Cx<Self>) {
         let open: Vec<PathBuf> = cx.ids::<Text>().cloned().collect();
         for path in open {
@@ -182,8 +182,8 @@ impl Nav {
         }
     }
 
-    /// Ответ о шаге иерархии (C14 шаги 5, 6): известное дополнено, знаки всех текстов заново;
-    /// отказ и сброс отвечающего - шаг спросят снова.
+    /// Ответ о шаге иерархии: известное дополнено, значки всех текстов заново; отказ и сброс
+    /// отвечающего - шаг спросят снова.
     pub(super) fn hierarchy_answered(
         &mut self,
         step: HierarchyStep,
@@ -207,8 +207,8 @@ impl Nav {
         self.resolve_all(cx);
     }
 
-    /// Файлы `paths` изменились на диске (`all` - какие, неизвестно) (C14 шаг 7): их типы и вся
-    /// иерархия забыты, было что - знаки всех текстов заново.
+    /// Файлы `paths` изменились на диске (`all` - какие, неизвестно): их типы и вся иерархия
+    /// забыты, было что - значки всех текстов заново.
     pub(super) fn disk_changed(&mut self, paths: &[PathBuf], all: bool, cx: &mut Cx<Self>) {
         let open = |path: &Path| cx.read::<Text>(&path.to_path_buf()).is_some();
         if self.hierarchy.forget_changed(paths, all, open) {
@@ -216,13 +216,13 @@ impl Nav {
         }
     }
 
-    /// Нажат знак у строки `line` текста `path` (C14 шаг 8): у метода одно место - переход,
-    /// несколько - список; у интерфейса - его реализации.
+    /// Нажат значок у строки `line` текста `path`: у метода одно место - переход, несколько -
+    /// список; у интерфейса - его реализации.
     pub(super) fn open_method_targets(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
         let signs = self.decor.get(path);
         let mark = signs.and_then(|signs| signs.marks.iter().find(|mark| mark.line == line));
         if let Some(mark) = mark.cloned() {
-            // Места целей - о тексте их последнего строения: правки после него их сдвигают.
+            // Места целей - о тексте их последней структуры файла: правки после неё их сдвигают.
             let known = |file: &PathBuf| self.outlined.get(file).copied();
             let places = (mark.targets.into_iter()).map(|(file, at)| {
                 let known = known(&file);

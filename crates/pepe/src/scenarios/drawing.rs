@@ -1,4 +1,4 @@
-//! Кадр окна: заголовок, острова, текст, курсор, полоса; кадры, которых никто не просил.
+//! Кадр окна: заголовок, панели, текст, курсор, полоса; кадры, которых никто не просил.
 
 use std::time::Duration;
 
@@ -115,7 +115,7 @@ fn caret_blinks_only_in_a_focused_window() {
         assert!(frame(h) == moved);
         h.advance_and_wake(Duration::from_millis(1));
         assert!(frame(h) != moved);
-        // Пока текст едет, курсор виден; мигает он с остановки.
+        // Пока текст плавно прокручивается, курсор виден; мигает он с остановки.
         let at = h.at(&h.text_area("a.txt"), 0, 0);
         h.wheel(at, 1.0);
         let end = h
@@ -148,7 +148,7 @@ fn carets(h: &Harness, name: &str) -> Vec<usize> {
         .collect()
 }
 
-/// Отметки и ползунок - только у вкладки с клавишами; курсор - там, где набирают.
+/// Отметки и ползунок - только у вкладки с фокусом; курсор - там, где набирают.
 #[test]
 fn caret_and_bar_are_only_where_the_keys_are() {
     in_both_orders(&[("a.txt", &long()), ("b.txt", &long())], |h| {
@@ -216,7 +216,7 @@ fn published_decor_is_drawn() {
     });
 }
 
-/// Длинная строка левой панели не выходит ни за свой лист, ни за верх и низ области.
+/// Длинная строка левой панели не выходит ни за свою страницу, ни за верх и низ области.
 #[test]
 fn text_stays_within_its_place() {
     let text = "ш".repeat(400);
@@ -264,7 +264,7 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
         for (x, y) in [(766.0, 19.0), (784.0, 6.0), (300.0, 19.0)] {
             assert_eq!(over(x, y), Pointer::Default, "{x} {y}");
         }
-        // Край окна - поверх кнопок.
+        // Граница окна - поверх кнопок.
         assert_eq!(over(795.0, 19.0), Pointer::EResize);
         h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
         assert!(!h.exec.should_close());
@@ -274,7 +274,7 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
     });
 }
 
-/// Раскладка упала и поднялась: значок второй раз не прочтут, он остаётся.
+/// Раскладка запаниковала и поднялась: значок второй раз не прочтут, он остаётся.
 #[test]
 fn favicon_outlives_the_panic_of_the_layout() {
     in_both_orders(&[("a.txt", "a\n")], |h| {
@@ -287,7 +287,7 @@ fn favicon_outlives_the_panic_of_the_layout() {
         h.panic_at(ComponentId::Layout, ComponentCall::HitTest, 0);
         h.exec.move_pointer(Point { x: 300.0, y: 19.0 });
         h.assert_panicked();
-        // Сообщение о сбое гаснет с командой тексту.
+        // Сообщение о панике исчезает с командой тексту.
         h.key("Home");
         assert!(frame(h) == before);
     });
@@ -409,7 +409,8 @@ fn wider_numbers_wrap_the_text_anew() {
     });
 }
 
-/// Доезд прерван набором на ходу: полоса видна и гаснет с этого времени.
+/// Плавная прокрутка прервана набором на ходу: полоса прокрутки видна и исчезает с этого
+/// времени.
 #[test]
 fn animation_stopped_on_its_way_leaves_the_bar() {
     in_both_orders(&[("a.txt", &long())], |h| {
@@ -417,7 +418,7 @@ fn animation_stopped_on_its_way_leaves_the_bar() {
         h.open("a.txt", false);
         h.wait(3000);
         let at = h.at(&h.text_area("a.txt"), 12, 3);
-        // Курсор виден и после доезда: набор текст не двигает.
+        // Курсор виден и после плавной прокрутки: набор текст не двигает.
         h.click(&h.text_area("a.txt"), 12, 3);
         h.wait(3000);
         h.wheel(at, 1.0);

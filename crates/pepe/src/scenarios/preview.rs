@@ -187,7 +187,7 @@ fn large_file_says_it_is_too_large() {
     });
 }
 
-/// Протяжка от заголовка до конца - выделение, Ctrl+C копирует видимый текст; двойное нажатие -
+/// Выделение мышью от заголовка до конца, Ctrl+C копирует видимый текст; двойное нажатие -
 /// слово, тройное - абзац.
 #[test]
 fn drag_selects_and_ctrl_c_copies_the_shown_text() {
@@ -218,7 +218,7 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
     });
 }
 
-/// Ctrl+C - того, у кого клавиши: предпросмотра, текста, дерева; выделение невыбранного
+/// Ctrl+C - того, у кого фокус: предпросмотра, текста, дерева; выделение невыбранного
 /// предпросмотра его не берёт.
 #[test]
 fn ctrl_c_copies_what_has_the_keys() {
@@ -248,8 +248,8 @@ fn ctrl_c_copies_what_has_the_keys() {
     });
 }
 
-/// Клавиши у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса: выделение в
-/// предпросмотре клавиш у редактора не берёт; у дерева - приглушённая.
+/// Фокус у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса: выделение в
+/// предпросмотре фокус у редактора не берёт; у дерева - приглушённая.
 #[test]
 fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
     in_both_orders(FILES, |h| {
@@ -309,7 +309,7 @@ fn selection_stays_while_the_text_scrolls() {
     });
 }
 
-/// Markdown едет за текстом долей его прокрутки по всем рядам: верх в четверти текста - не
+/// Markdown движется за текстом долей его прокрутки по всем рядам: верх в четверти текста - не
 /// конец документа.
 #[test]
 fn markdown_follows_the_share_of_the_text_scroll() {
@@ -332,7 +332,7 @@ fn markdown_follows_the_share_of_the_text_scroll() {
     });
 }
 
-/// Выключенный предпросмотр и доля места переживают падение `Preview`.
+/// Выключенный предпросмотр и доля места переживают панику `Preview`.
 #[test]
 fn toggle_and_share_survive_a_panic() {
     in_both_orders(FILES, |h| {
@@ -381,7 +381,7 @@ fn selected(h: &Harness, name: &str) -> Option<i32> {
     })
 }
 
-/// Нажатие на ссылку без протяжки открывает её браузером; протяжка от ссылки - выделение.
+/// Нажатие на ссылку без перетаскивания открывает её браузером; перетаскивание от ссылки выделяет.
 #[test]
 fn press_on_a_link_opens_it_only_without_a_drag() {
     in_both_orders(FILES, |h| {
@@ -406,7 +406,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
     });
 }
 
-/// Нажатие в пустой документ - мимо текста: клавиши остаются у текста, Ctrl+C - о нём.
+/// Нажатие в пустой документ - мимо текста: фокус остаётся у текста, Ctrl+C - о нём.
 #[test]
 fn press_into_an_empty_document_leaves_the_keys_to_the_text() {
     in_both_orders(&[("a.md", "\n")], |h| {
@@ -444,7 +444,7 @@ fn pictures_come_from_the_folder_and_from_outside_the_project() {
     });
 }
 
-/// Таблица - отдельным островом: полоса вкладок уже, в предпросмотре шапка и ячейки.
+/// Таблица - отдельной панелью: полоса вкладок уже, в предпросмотре шапка и ячейки.
 #[test]
 fn table_is_an_island_with_its_cells() {
     in_both_orders(FILES, |h| {
@@ -454,7 +454,7 @@ fn table_is_an_island_with_its_cells() {
         for cell in ["id", "имя", "Иванов", "10.5"] {
             assert!(cells.contains(&cell.to_owned()), "{cell}: {cells:?}");
         }
-        // Полоса вкладок - над листом текста, а не над всей панелью.
+        // Полоса вкладок - над страницей панели, а не над всей панелью.
         let text = place_of_text(h, "a.csv");
         let id = PlaceId {
             area: crate::panes::view::tab_bar_area(false),
@@ -600,7 +600,7 @@ fn typing_after_a_press_in_the_preview_edits_the_text() {
     });
 }
 
-/// Колесо над Markdown листает текст, предпросмотр едет за ним.
+/// Колесо над Markdown листает текст, предпросмотр движется за ним.
 #[test]
 fn wheel_over_the_markdown_scrolls_the_text() {
     let long = format!("{MD}{}", "\nабзац\n".repeat(80));

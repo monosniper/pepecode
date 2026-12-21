@@ -63,7 +63,7 @@ impl Files {
         }
     }
 
-    /// Выбранная строка видна; доезд колеса прерван.
+    /// Выбранная строка видна; плавная прокрутка колесом прервана.
     pub(super) fn scroll_to_selected(&mut self, page: f64, cx: &mut Cx<Self>) {
         let now = cx.now;
         if let Some(shelf) = self.tree.get_mut(&(), cx) {
@@ -152,7 +152,7 @@ impl Files {
     }
 
     /// Нажата строка `row`: Ctrl - отметка, Shift - выделение до неё, иначе её и выделенное с ней
-    /// можно понести.
+    /// можно перетащить.
     pub(super) fn press(&mut self, row: usize, cx: &mut Cx<Self>) {
         let mods = cx.read::<HeldModifiers>(&()).copied().unwrap_or_default();
         let Some(shelf) = self.tree_for_selection(cx) else {
@@ -192,7 +192,7 @@ impl Files {
     }
 
     /// Показать в дереве `path`: панель показана, каталоги над ним раскрыты, строка выбрана и
-    /// видна, как только появится, и без клавиш у панели.
+    /// видна, как только появится, и без фокуса у панели.
     pub(super) fn reveal(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         let Some(shelf) = self.tree.get(&()).filter(|it| has_project(it)) else {
             return;
@@ -221,7 +221,7 @@ impl Files {
     }
 }
 
-/// Открывает файл во вкладке; клавиши - ему.
+/// Открывает файл во вкладке; фокус - ему.
 fn open(path: PathBuf, aside: bool, cx: &mut Cx<Files>) {
     let how = OpenParams {
         in_other_pane: aside,

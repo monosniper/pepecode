@@ -28,7 +28,7 @@ use crate::{
     },
 };
 
-/// Место вопроса о параметрах.
+/// Место запроса о параметрах.
 pub(super) const SIGNATURE_REQUEST: RequestSlot = RequestSlot::new("signature");
 
 /// Подсказка параметров: место, о котором ответ, и сигнатуры.
@@ -44,7 +44,7 @@ impl ComputeView<SignatureHint> for SignatureState {
 }
 
 impl ComputeView<Area> for SignatureState {
-    /// Esc гасит подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
+    /// Esc убирает подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         const SINGLE_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
         const OVERLOAD_ACTIONS: &[KeyAction] = &[
@@ -73,7 +73,7 @@ impl ComputeView<Area> for SignatureState {
 }
 
 impl ComputeView<Place> for SignatureState {
-    /// Над строкой места, о котором ответ, у текста с клавишами; едет с текстом.
+    /// Над строкой места, о котором ответ, у текста с фокусом; сдвигается с текстом.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let path = &self.position.path;
         if current_text(&seen.views()) != Some(path) {
@@ -113,7 +113,7 @@ pub(super) fn signature_widget(view: &SignatureHintView) -> Signature<'_> {
 }
 
 impl Hints {
-    /// Курсор текста с клавишами без выделения, поддержанного и с языком.
+    /// Курсор текста с фокусом без выделения, поддержанного и с языком.
     fn caret_position(cx: &Cx<Self>) -> Option<SignaturePosition> {
         let seen = cx.views();
         let path = current_text(&seen)?;
@@ -130,7 +130,7 @@ impl Hints {
         })
     }
 
-    /// Вопрос о параметрах у курсора; спросить не о чем - подсказка гаснет.
+    /// Вопрос о параметрах у курсора; спросить не о чем - подсказка исчезает.
     pub(super) fn ask_signature(&mut self, call: SignatureTrigger, cx: &mut Cx<Self>) {
         let Some(spot) = Self::caret_position(cx) else {
             cx.cancel(SIGNATURE_REQUEST);
@@ -148,7 +148,7 @@ impl Hints {
         });
     }
 
-    /// Ответ о параметрах у нынешнего курсора: подсказка, без вызова - никакой; отказ гасит её.
+    /// Ответ о параметрах у нынешнего курсора: подсказка, без вызова - никакой; отказ убирает её.
     pub(super) fn signature_answered(
         &mut self,
         spot: SignaturePosition,
@@ -188,7 +188,7 @@ impl Hints {
         }
     }
 
-    /// Набор в тексте: видимая подсказка его файла спрашивается заново, иначе знак набора в
+    /// Набор в тексте: видимая подсказка его файла спрашивается заново, иначе символ набора в
     /// тексте с языком спрашивает её.
     pub(super) fn handle_typing(
         &mut self,
@@ -211,7 +211,8 @@ impl Hints {
         }
     }
 
-    /// Курсор или текст видимой подсказки сменились: она спрашивается заново; текста нет - гаснет.
+    /// Курсор или текст видимой подсказки сменились: она спрашивается заново; текста нет -
+    /// исчезает.
     pub(super) fn recheck_signature(&mut self, path: &std::path::PathBuf, cx: &mut Cx<Self>) {
         let Some(shown) = self
             .signature

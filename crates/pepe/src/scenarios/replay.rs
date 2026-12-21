@@ -44,7 +44,7 @@ const JOBS: [(&str, &str); 7] = [
     ("namespace", "пространство имён"),
 ];
 
-/// То же у полосы поиска.
+/// То же у очереди работ поиска.
 const SEARCHES: [(&str, &str); 5] = [
     ("find", "поиск в файле"),
     ("grep", "поиск по проекту"),
@@ -152,7 +152,7 @@ fn words(op: WindowOp) -> String {
     }
 }
 
-/// Часть редактора, которая падает на шаге `упал`.
+/// Часть редактора, которая паникует на шаге `упал`.
 fn component_id(name: &str) -> ComponentId {
     match name {
         "тексты" => ComponentId::Texts,
@@ -385,7 +385,7 @@ impl Player {
         self.with_modifiers(mods, |h| h.exec.wheel(at, delta, phase));
     }
 
-    /// Время идёт по срокам исполнителя, пока ничего не едет; кадр доезда - один, в конце.
+    /// Время идёт по срокам исполнителя, пока нет плавного движения; его кадр - один, в конце.
     fn wait(&mut self, time: Duration) {
         let h = &mut self.harness;
         let end = h.exec.now() + time;
@@ -411,7 +411,7 @@ impl Player {
                         '\t' => self.key(press::pressed("Tab")),
                         sign => self.harness.exec.key(&press::text(&sign.to_string())),
                     }
-                    // Работа, начатая каждым знаком, в списке своя.
+                    // Работа, начатая каждым символом, в списке своя.
                     self.take();
                 }
             }
@@ -682,7 +682,7 @@ impl Player {
         jobs.dedup_by(|a, b| a == b && *a == "чтение каталога");
         seen.push(("работы".into(), jobs.join(", ")));
         seen.extend(pepe_replay::files(&root));
-        // Корень проекта в сказанном - `<проект>`, каталог настроек - `<настройки>`.
+        // Корень проекта в наблюдаемом - `<проект>`, каталог настроек - `<настройки>`.
         let dir = root.display().to_string();
         let config = root.with_file_name("config").display().to_string();
         for (_, value) in &mut seen {

@@ -139,7 +139,7 @@ fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
     });
 }
 
-/// Знак свёртки строки `row` текста `name`.
+/// Значок свёртки строки `row` текста `name`.
 fn fold_sign(h: &Harness, name: &str, row: f64) -> Point {
     let place = place_of(&h.exec, &h.text_area(name)).unwrap();
     let grid = h.see::<Viewport>(&h.path(name)).unwrap().grid;

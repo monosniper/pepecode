@@ -1,4 +1,4 @@
-//! Сеанс: запись по сроку и на выходе, окно, недавние, смена проекта с вопросом, спасённое.
+//! Сеанс: запись по сроку и на выходе, окно, недавние, смена проекта с вопросом, аварийная копия.
 
 use std::{fs, path::Path, time::Duration};
 
@@ -169,14 +169,14 @@ fn panic_of_the_guard_keeps_the_project() {
     });
 }
 
-/// Спасённое после сбоя для файла `name` проекта сценария.
+/// Аварийная копия файла `name` проекта сценария.
 fn rescue(h: &Harness, name: &str, text: &str) {
     let root = h.see::<Project>(&()).unwrap();
     let dir = h.state_file("recovery").join(session_name(root));
     rescue_files::write(&dir, &h.path(name), text).unwrap();
 }
 
-/// Окно с найденным спасённым `правка` для `a.rs`.
+/// Окно с найденной аварийной копией `правка` для `a.rs`.
 fn rescued(reversed: bool) -> Harness {
     let mut h = Harness::not_started(FILES, reversed);
     let root = h.see::<Project>(&()).unwrap().clone();
@@ -837,8 +837,8 @@ fn places_survive_a_panic_of_the_session() {
     });
 }
 
-/// Спасённое при сбое после записи файла: забывание прежнего спасённого, которое эта запись
-/// поставила в полосу записи, не стирает спасённое позже.
+/// Аварийная копия после записи файла: забывание прежней копии, которое эта запись поставила
+/// в очередь работ записи, не стирает копию, сделанную позже.
 #[test]
 fn rescue_after_a_save_outlives_the_forget_of_that_save() {
     for reversed in [false, true] {
@@ -846,7 +846,7 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        // Запись исполнена и доставлена; забывание спасённого ещё в полосе.
+        // Запись исполнена и доставлена; забывание аварийной копии ещё в очереди работ.
         let works = h.start();
         h.finish(works);
         assert!(!h.dirty("a.rs"));
@@ -868,8 +868,8 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
     }
 }
 
-/// Спасённое при сбое после ответа "Отбросить": забывание отброшенного не стирает правки,
-/// спасённые позже.
+/// Аварийная копия после ответа "Отбросить": забывание отброшенного не стирает правки,
+/// попавшие в аварийную копию позже.
 #[test]
 fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
     in_both_orders(FILES, |h| {
@@ -899,8 +899,8 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
     });
 }
 
-/// Вопрос о спасённом снят сбросом окошка, файл правлен с диска и записан: спасённое не
-/// восстанавливали, запись его не содержит.
+/// Вопрос об аварийной копии отменён сбросом окошка, файл правлен с диска и записан: копию не
+/// восстанавливали, запись её не содержит.
 #[test]
 fn rescue_not_restored_outlives_a_write_of_the_file() {
     for reversed in [false, true] {
@@ -954,7 +954,7 @@ fn shortcuts_under_the_leave_question_do_not_edit() {
     });
 }
 
-/// Правки файла, открытого без проекта, спасённые при сбое, предлагаются в окне без проекта.
+/// Правки файла, открытого без проекта, из аварийной копии предлагаются в окне без проекта.
 #[test]
 fn rescue_without_a_project_is_asked_about_again() {
     for reversed in [false, true] {
@@ -987,8 +987,8 @@ fn rescue_without_a_project_is_asked_about_again() {
     }
 }
 
-/// Спасённое окна без проекта восстанавливается на стартовом экране и забывается записью; в окне
-/// проекта о нём не спрашивают.
+/// Аварийная копия окна без проекта восстанавливается на стартовом экране и забывается записью;
+/// в окне проекта о ней не спрашивают.
 #[test]
 fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
     for reversed in [false, true] {
@@ -1093,8 +1093,8 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
     }
 }
 
-/// Второе окно того же проекта записывает файл, о котором первое спасло правки при сбое:
-/// спасённое первым не забыто, пока о нём не спросили.
+/// Второе окно того же проекта записывает файл, для которого первое сделало аварийную копию:
+/// копия первого не забыта, пока о ней не спросили.
 #[test]
 fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
     for reversed in [false, true] {
@@ -1139,7 +1139,7 @@ fn project_left_and_reopened_at_once_reads_its_saved_session() {
 }
 
 /// Паника `Session` в любом месте записи по сроку: записанным не считается то, что не ушло в
-/// полосу записи, - сеанс с открытой вкладкой записан на выходе.
+/// очередь работ записи, - сеанс с открытой вкладкой записан на выходе.
 #[test]
 fn panic_while_the_session_is_saved_does_not_count_it_written() {
     use crate::exec::{
@@ -1207,7 +1207,7 @@ fn panic_while_the_session_is_saved_writes_it_on_the_next_deadline() {
     }
 }
 
-/// Поиск спасённого прежнего проекта кончился после смены: в новом о нём не спрашивают.
+/// Поиск аварийных копий прежнего проекта кончился после смены: в новом о них не спрашивают.
 #[test]
 fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
     in_both_orders(FILES, |h| {
@@ -1223,7 +1223,7 @@ fn rescue_of_the_previous_project_found_late_is_not_asked_about() {
     });
 }
 
-/// Записан один восстановленный файл: забыто спасённое только его.
+/// Записан один восстановленный файл: забыта аварийная копия только его.
 #[test]
 fn write_of_one_restored_file_keeps_the_rescue_of_another() {
     for reversed in [false, true] {
@@ -1244,7 +1244,7 @@ fn write_of_one_restored_file_keeps_the_rescue_of_another() {
     }
 }
 
-/// Текст правлен, пока шла запись: записанное его не содержит, спасённое остаётся.
+/// Текст правлен, пока шла запись: записанное его не содержит, аварийная копия остаётся.
 #[test]
 fn rescue_stays_when_the_text_is_edited_during_its_write() {
     for reversed in [false, true] {
@@ -1261,8 +1261,8 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
     }
 }
 
-/// Восстановленный текст правлен и записан, в том числе после паники `Session`: спасённое
-/// забыто, хоть записанное с ним и не совпадает.
+/// Восстановленный текст правлен и записан, в том числе после паники `Session`: аварийная копия
+/// забыта, хоть записанное с ней и не совпадает.
 #[test]
 fn restored_rescue_edited_before_its_write_is_forgotten() {
     for reversed in [false, true] {
@@ -1270,7 +1270,7 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             let mut h = rescued(reversed);
             h.key("Enter");
             h.settle();
-            // Паника переписывает спасённое нынешним текстом: правка - после неё.
+            // Паника переписывает аварийную копию нынешним текстом: правка - после неё.
             if fall {
                 h.exec.panic_component(ComponentId::Session);
                 h.settle();
@@ -1284,7 +1284,8 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
     }
 }
 
-/// Текст правлен, пока шла запись, и спасён паникой до её итога: спасённое с правкой остаётся.
+/// Текст правлен, пока шла запись, и попал в аварийную копию при панике до её итога:
+/// копия с правкой остаётся.
 #[test]
 fn rescue_of_the_edit_made_during_the_write_stays() {
     for reversed in [false, true] {

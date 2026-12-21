@@ -1,4 +1,5 @@
-//! Разбор текстов: цвета, места свёртки, знаки реализаций; едут за правками до свежего разбора.
+//! Разбор текстов: цвета, места свёртки, значки реализаций; сдвигаются за правками до свежего
+//! разбора.
 
 pub mod msg;
 
@@ -74,8 +75,8 @@ impl ParsedText {
         }
     }
 
-    /// Правки `changes` привели к тексту `revision`: строки ниже правки едут с ней, текст по
-    /// краям - с ним, у вставленного цвета и знаков нет.
+    /// Правки `changes` привели к тексту `revision`: строки ниже правки сдвигаются с ней, текст по
+    /// краям - с ним, у вставленного цветов и значков нет.
     fn shift(&mut self, changes: &[TextChange], revision: u64) {
         self.revision = revision;
         if changes.is_empty() {
@@ -124,7 +125,7 @@ fn file_colors(
 }
 
 impl Highlighting {
-    /// Текст сменился, появился или закрыт: известное едет за правками, разбор - заново.
+    /// Текст сменился, появился или закрыт: известное сдвигается за правками, разбор - заново.
     fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path);
         let Some((text, language)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
@@ -192,7 +193,7 @@ impl Highlighting {
         });
     }
 
-    /// Показанные тексты, которые ждут разбора, - первыми, текст с клавишами - раньше соседнего.
+    /// Показанные тексты, которые ждут разбора, - первыми, текст с фокусом - раньше соседнего.
     fn prioritize_visible(&self, cx: &mut Cx<Self>) {
         let Some(shown) = cx.read::<ShownFiles>(&()) else {
             return;
@@ -334,7 +335,7 @@ impl Component for Highlighting {
             } => self.parsed(path, revision, answer, cx),
             HighlightingMsg::Restart => self.restart(cx),
             HighlightingMsg::Ask(question, asker) => self.color_file(question, asker, cx),
-            // Ответ дан сразу или передан полосе: ждать нечего.
+            // Ответ дан сразу или передан очереди работ: ждать нечего.
             HighlightingMsg::Withdrawn(_) => {}
         }
     }

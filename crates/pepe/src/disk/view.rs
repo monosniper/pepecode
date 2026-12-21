@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use crate::exec::{SinglePublisher, ViewType};
 
-/// Файл в полосе записи или пишется; значение - ревизия записываемого.
+/// Файл ждёт в очереди работ записи или пишется; значение - ревизия записываемого.
 pub struct PendingWrite;
 
 impl ViewType for PendingWrite {

@@ -111,7 +111,7 @@ fn p04_edit_since_the_save_is_asked_about_on_quit() {
 }
 
 /// Две правленые; одну сменили снаружи; Ctrl+Q, "Сохранить": записана только вторая, окно и
-/// вопрос стоят; ответ "Записать мой" окна не закрывает.
+/// вопрос о файле остаются; ответ "Записать мой" окна не закрывает.
 #[test]
 fn p05_refusal_of_one_of_two_keeps_the_window() {
     in_both_orders(FILES, |h| {
@@ -135,7 +135,7 @@ fn p05_refusal_of_one_of_two_keeps_the_window() {
     });
 }
 
-/// То же без щелчков: чужой записал ровно наш текст - окно не закрывается само.
+/// То же без щелчков: другая программа записала ровно наш текст - окно не закрывается само.
 #[test]
 fn p06_window_does_not_close_long_after_the_refusal() {
     in_both_orders(FILES, |h| {
@@ -171,7 +171,7 @@ fn p07_tab_does_not_close_long_after_the_refusal() {
     });
 }
 
-/// Файл под вопросом переехал: вопроса нет, правится, чужое молча не затирается.
+/// Файл под вопросом переехал: вопроса нет, правится, изменение снаружи молча не затирается.
 #[test]
 fn p08_renamed_under_the_question_does_not_overwrite() {
     in_both_orders(FILES, |h| {
@@ -209,7 +209,7 @@ fn p09_refusal_of_one_file_leaves_the_request_of_another() {
     });
 }
 
-/// Сервер умер в паузе набора: ждавшему ответа о строении - отказ.
+/// Сервер умер в паузе набора: ждавшему ответа о структуре файла - отказ.
 #[test]
 fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
     in_both_orders(FILES, |h| {
@@ -226,7 +226,7 @@ fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
     });
 }
 
-/// Падения раз в минуту - не череда.
+/// Паника раз в минуту - не несколько паник подряд.
 #[test]
 fn p11_rare_panics_are_not_a_series() {
     in_both_orders(FILES, |h| {
@@ -304,7 +304,7 @@ fn p15_close_tab_of_the_deleted_asks_nothing_more() {
     });
 }
 
-/// Работа записи упала: отказ, а не вечная запись.
+/// Работа записи запаниковала: отказ, а не вечная запись.
 #[test]
 fn p16_panicked_write_is_a_refusal() {
     in_both_orders(FILES, |h| {
@@ -362,7 +362,7 @@ fn p18_save_on_close_during_the_write_writes_the_latest() {
     });
 }
 
-/// Открытое окошко снял сам спросивший: показано ждавшее чужое.
+/// Открытое окошко закрыл сам спросивший: показано ждавшее окошко другого владельца.
 #[test]
 fn p19_waiting_window_follows_the_one_taken_off() {
     in_both_orders(FILES, |h| {

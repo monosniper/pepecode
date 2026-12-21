@@ -1,4 +1,4 @@
-//! Цикл без окна на настоящем крае: временные каталоги, потоки, часы.
+//! Цикл без окна на настоящей системе: временные каталоги, потоки, часы.
 
 use std::{
     fs,
@@ -54,7 +54,7 @@ struct LoopFixture {
     woken: Receiver<()>,
 }
 
-/// Настройки без языков: край настоящий, и серверы он искал бы и ставил по-настоящему.
+/// Настройки без языков: система настоящая, и серверы он искал бы и ставил по-настоящему.
 fn plainly() -> Box<Settings> {
     let mut settings = Box::new(Settings::default());
     settings.languages.fill(false);
@@ -78,7 +78,7 @@ fn view() -> WindowView {
     }
 }
 
-/// Проект `name/p` с открытым файлом `file`; край - `edge`.
+/// Проект `name/p` с открытым файлом `file`; система - `edge`.
 fn opened(
     name: &str,
     (file, text): (&str, &str),
@@ -125,7 +125,8 @@ fn plain(name: &str, file: (&str, &str)) -> LoopFixture {
     )
 }
 
-/// Цикл проекта обвязки с подложным краем: диск не ждёт, часы стоят. Файл `name` открыт.
+/// Цикл проекта помощников сценариев с подложной системой: диск не ждёт, часы стоят.
+/// Файл `name` открыт.
 fn faked(h: &Harness, name: &str) -> LoopFixture {
     let (wake, woken) = wake();
     let mut rig = LoopFixture {
@@ -331,7 +332,7 @@ fn neighbours_of_the_project_wake_nobody() {
     assert_eq!(rig.turns(Duration::from_millis(300)), (1, false));
 }
 
-/// Край и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
+/// Система и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
 /// каталоге, за которым не следят.
 fn deaf(name: &str) -> (LoopFixture, Arc<RealSystem>) {
     let mut kept = None;
@@ -397,7 +398,7 @@ fn panicked_queue_thread_fails_its_work_only() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let (mut rig, path) = (faked(&h, "a.txt"), h.path("a.txt"));
     let written = |exec: &Exec| exec.read::<PendingWrite>(&path).is_none();
-    // Запись такого знака у подложного края падает.
+    // Запись такого символа у подложной системы не удаётся.
     rig.type_in("§");
     rig.key("Ctrl+S");
     assert!(!written(&rig.cycle.exec));
@@ -493,7 +494,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     h.advance_clock(step);
     rig.cycle.frame();
     assert_eq!(rig.cycle.exec.now(), before + step);
-    // Кадров композитор не даёт: доезд будит не чаще своего шага.
+    // Кадров композитор не даёт: плавная прокрутка будит не чаще своего шага.
     for _ in 0..3 {
         let asks = rig.cycle.prepare_sleep();
         assert!(asks.redraw);
@@ -626,7 +627,7 @@ fn python(rig: &LoopFixture) -> Box<Settings> {
 }
 
 /// Сервер языка: замечание к каждому присланному тексту, подсказка - слово "место" и место;
-/// "умри" в тексте или версия не больше прежней - конец; строение - только
+/// "умри" в тексте или версия не больше прежней - конец; структура файла - только
 /// на первый вопрос. Запуски копятся в файле `starts`.
 const SERVER: &str = include_str!("server.py");
 
@@ -710,15 +711,15 @@ fn server_dead_at_once_is_not_raised_again() {
         assert!(start.elapsed() < LIMIT, "не запущен");
         rig.turn(Duration::from_millis(50));
     }
-    // Конец процесса и решение, поднимать ли сервер снова, - один такт.
+    // Конец процесса и решение, поднимать ли сервер снова, - одна обработка события.
     rig.until("подписка мёртвого снята", |exec| {
         exec.subscriptions().len() < 2
     });
     assert_eq!(rig.on_disk("starts").lines().count(), 1);
 }
 
-/// Настоящий процесс чата: подложной claude говорит одно событие текста и выходит; сказанное
-/// дописано и во вкладку, и в файл стенограммы, конец чата - в строке статуса.
+/// Настоящий процесс чата: подложной claude выдаёт одно событие текста и выходит; ответ
+/// дописан и во вкладку, и в файл стенограммы, конец чата - в строке статуса.
 #[test]
 fn chat_process_writes_its_script() {
     let home = TempDir::new("edge-chat-claude");

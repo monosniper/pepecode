@@ -1,4 +1,4 @@
-//! Итог работы, который пришёл не вовремя: чтение, запись, сверка, ответ сервера, выход.
+//! Итог работы, который пришёл не вовремя: чтение, запись, проверка файлов, ответ сервера, выход.
 
 use pepe_core::Cursor;
 
@@ -104,7 +104,7 @@ fn text_from_disk_for_a_former_revision_is_dropped() {
     });
 }
 
-/// Чтение по вопросу прежнего открытия вопроса нового не снимает.
+/// Чтение по вопросу прежнего открытия вопроса нового не отменяет.
 #[test]
 fn taken_for_the_former_question_leaves_the_new_one() {
     in_both_orders(FILES, |h| {
@@ -148,7 +148,7 @@ fn file_that_cannot_be_read_is_not_read_until_it_changes() {
     });
 }
 
-/// Текст уже взят с диска, когда пришёл итог сверки, начатой до этого.
+/// Текст уже взят с диска, когда пришёл итог проверки файлов, начатой до этого.
 #[test]
 fn check_overtaken_by_the_reload_asks_nothing() {
     in_both_orders(FILES, |h| {
@@ -167,7 +167,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
     });
 }
 
-/// Снятый вопрос службе, которая держит его до паузы, остаётся без ответа.
+/// Отменённый вопрос службе, которая держит его до паузы, остаётся без ответа.
 #[test]
 fn waiting_question_is_withdrawn_from_the_service() {
     in_both_orders(FILES, |h| {
@@ -234,8 +234,8 @@ fn written_for_the_former_opening_does_not_stamp_the_new_one() {
     });
 }
 
-/// Сверка шла, пока файл писался: видела записанное, а отметка у текста ещё прежняя или уже
-/// новая.
+/// Проверка файлов шла, пока файл писался: видела записанное, а отметка у текста ещё прежняя или
+/// уже новая.
 #[test]
 fn check_overtaken_by_our_own_write_asks_nothing() {
     for check_first in [false, true] {

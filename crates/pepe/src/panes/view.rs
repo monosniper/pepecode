@@ -57,9 +57,9 @@ impl ViewType for Tabs {
     type Value = TabsView;
 }
 
-/// Острова левой и правой панели: полоса вкладок, лист, текст; правого нет, пока в нём ничего не
-/// показано. Второе - место предпросмотра справа от текста активной панели и зазор перед ним в
-/// этом месте.
+/// Панели левой и правой стороны: полоса вкладок, страница, текст; правой нет, пока в ней
+/// ничего не показано. Второе - место предпросмотра справа от текста активной панели и зазор
+/// перед ним в этом месте.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneRectsView(
     pub [Option<PaneAreas>; 2],
@@ -67,7 +67,6 @@ pub struct PaneRectsView(
 );
 
 impl PaneRectsView {
-    /// Листы островов.
     pub fn pages(&self) -> impl Iterator<Item = pepe_ui::draw::Area> {
         self.0.into_iter().flatten().map(|island| island.sheet)
     }
@@ -92,7 +91,7 @@ impl ViewType for PaneRects {
     type Value = PaneRectsView;
 }
 
-/// Место новой панели, если протягиваемую вкладку бросят сейчас.
+/// Место новой панели, если перетаскиваемую вкладку бросят сейчас.
 pub struct NewPanePreview;
 
 impl ViewType for NewPanePreview {

@@ -148,7 +148,7 @@ impl RunningChats {
         chats.find_map(|(script, chat)| (chat.number == number).then_some(script))
     }
 
-    /// Знак горит, пока хоть один чат занят ходом.
+    /// Значок работы показан, пока хоть один чат занят ходом.
     fn update_busy(&mut self, now: Instant) {
         let busy = self
             .by_transcript
@@ -161,7 +161,7 @@ impl RunningChats {
     }
 }
 
-/// Процесс чата у края.
+/// Процесс чата, запущенный системой.
 struct ChatSubscription(ChatStart);
 
 impl SubscriptionSource for ChatSubscription {
@@ -460,7 +460,7 @@ impl Component for ClaudeChats {
         }
     }
 
-    /// Список едет - кадры.
+    /// Плавная прокрутка списка - кадры.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         Some(Deadline {
             at: self.listed.get(&())?.list.animation_end(now)?,
@@ -469,7 +469,7 @@ impl Component for ClaudeChats {
         })
     }
 
-    /// Чаты гаснут с процессами, строка закрыта, ждавшие забыты.
+    /// Чаты останавливаются вместе с процессами, строка закрыта, ждавшие забыты.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = ClaudeChats {
             opened: self.opened,

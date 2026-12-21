@@ -58,7 +58,7 @@ use msg::{HintsMsg, HoveredWord};
 use signature::{SIGNATURE_REQUEST, SignatureState, signature_hint_view, signature_widget};
 use view::{Breadcrumbs, Hover, HoverView, InlayHints, InlayHintsView, SignatureHint};
 
-/// Место вопроса о слове.
+/// Место запроса о слове.
 const HOVER_REQUEST: RequestSlot = RequestSlot::new("hover");
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
@@ -90,7 +90,7 @@ pub struct Hints {
     docs: TrackedMap<DocblocksState>,
     /// Языки без сервера: о подсказках в коде их текстов не спрашивают до смены настроек.
     languages_without_server: BTreeSet<Language>,
-    /// Полосы крошек показанных текстов.
+    /// Полосы хлебных крошек показанных текстов.
     breadcrumbs: TrackedMap<BreadcrumbsBar>,
 }
 
@@ -140,7 +140,7 @@ impl ComputeView<Area> for HoverCardAnchor {
     }
 }
 
-/// Верх и левый край видимого текста: прокрутка вниз и вбок снимает подсказку о слове.
+/// Верх и левый край видимого текста: прокрутка вниз и вбок убирает подсказку о слове.
 fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
     let view = seen.read::<Viewport>(path)?;
 
@@ -148,7 +148,7 @@ fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
 }
 
 impl Hints {
-    /// Слово под свободным указателем в поддержанном тексте с клавишами; без Ctrl.
+    /// Слово под свободным указателем в поддержанном тексте с фокусом; без Ctrl.
     fn hovered_word(cx: &Cx<Self>) -> Option<HoveredWord> {
         let seen = cx.views();
         if seen.modifiers_held(Mods::CTRL) {
@@ -170,7 +170,7 @@ impl Hints {
         })
     }
 
-    /// Слово под указателем другое: подсказка прежнего снята, о новом спросят по сроку. Над
+    /// Слово под указателем другое: подсказка прежнего убрана, о новом спросят по сроку. Над
     /// карточкой видимой подсказки - ничего.
     fn update_hovered_word(&mut self, cx: &mut Cx<Self>) {
         let word = Self::hovered_word(cx);
@@ -326,7 +326,7 @@ impl Component for Hints {
         }
     }
 
-    /// Клавиша снимает подсказку о слове и вопрос о нём; набор спрашивает о параметрах.
+    /// Клавиша убирает подсказку о слове и отменяет вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear(cx),
@@ -339,8 +339,8 @@ impl Component for Hints {
         }
     }
 
-    /// Правка и прокрутка снимают подсказку о слове и вопрос о нём (вид сменился и без прокрутки:
-    /// цвета, перенос - нет); указатель и Ctrl меняют слово.
+    /// Правка и прокрутка убирают подсказку о слове и отменяют вопрос о нём (вид сменился и без
+    /// прокрутки: цвета, перенос - нет); указатель и Ctrl меняют слово.
     fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         if matches!(
             key,
@@ -519,8 +519,8 @@ impl Component for Hints {
         }
     }
 
-    /// Подсказки и вопросы гаснут; слово под указателем - по опубликованному заново. Подсказки в
-    /// коде и вид докблоков остаются, о подсказках спросят снова.
+    /// Подсказки исчезают, вопросы отменены; слово под указателем - по опубликованному заново.
+    /// Подсказки в коде и вид докблоков остаются, о подсказках спросят снова.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Hints {
             inlays_on: self.inlays_on,

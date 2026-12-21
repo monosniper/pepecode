@@ -1,4 +1,4 @@
-//! Наведение: полоса сервера, кэш по отправленному, отмена и устаревание.
+//! Наведение: очередь работ сервера, кэш по отправленному, отмена и устаревание.
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
@@ -109,7 +109,7 @@ fn pointer_moved_to_the_frame_takes_the_hint_and_the_question_off() {
     });
 }
 
-/// Ответ упавшему не приходит: ни придержанный сервером, ни ещё не отправленный вопрос.
+/// Ответ запаниковавшему не приходит: ни придержанный сервером, ни ещё не отправленный вопрос.
 #[test]
 fn answer_to_the_panicked_is_not_delivered() {
     for sent in [false, true] {
@@ -223,7 +223,7 @@ fn late_problems_are_moved_by_the_journal() {
     });
 }
 
-/// Ответ между переменой на диске и перечитыванием: сервер ещё держит прежний текст.
+/// Ответ между изменением на диске и перечитыванием: сервер ещё держит прежний текст.
 #[test]
 fn answer_from_before_the_reload_is_not_shown_after_it() {
     in_both_orders(FILES, |h| {
@@ -231,7 +231,7 @@ fn answer_from_before_the_reload_is_not_shown_after_it() {
         h.rewrite("a.rs", "alpha and more\n");
         h.watched(&["a.rs"]);
         assert!(h.exec.receive_background());
-        // Сверка с диском идёт, сервер отвечает о прежнем тексте.
+        // Проверка файла на диске идёт, сервер отвечает о прежнем тексте.
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None, "перемена сделала ответ старым");
         h.settle();
@@ -277,7 +277,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
             h.watched(&["a.rs"]);
             assert!(h.exec.receive_background());
             h.point("a.rs", 0, 0);
-            // Вопрос отправлен и отвечен раньше, чем кончилась сверка.
+            // Вопрос отправлен и отвечен раньше, чем кончилась проверка файла на диске.
             let mut checks = Vec::new();
             loop {
                 let (reads, sends): (Vec<_>, Vec<_>) = h

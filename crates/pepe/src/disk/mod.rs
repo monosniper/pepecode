@@ -1,4 +1,4 @@
-//! Файлы открытых текстов на диске: чужие перемены, запись, вопросы о перемене.
+//! Файлы открытых текстов на диске: изменения снаружи, запись, вопросы о файле.
 
 mod check;
 mod encoding;
@@ -38,7 +38,7 @@ use check::compare;
 use msg::{DiskEvent, DiskMsg, DiskState, ReplaceSummary, SettingsWrite, WriteResult};
 use view::PendingWrite;
 
-/// Сколько после записи файла его перемены считаются своими.
+/// Сколько после записи файла его изменения считаются своими.
 const OWN_CHANGE_PERIOD: Duration = Duration::from_secs(2);
 
 const FULL_CHECK_DEADLINE: &str = "полная сверка";
@@ -50,7 +50,7 @@ struct PendingWriteState {
 
 /// Вопрос о файле.
 struct DiskConflict {
-    /// Отметка, которую увидела последняя сверка; `None` - файла нет.
+    /// Отметка, которую увидела последняя проверка; `None` - файла нет.
     disk_stamp: Option<FileStamp>,
     /// Ревизия текста, вместо которого читается файл с диска.
     reload_revision: Option<u64>,
@@ -63,7 +63,7 @@ struct SavedContent {
     state: u64,
 }
 
-/// Своя запись файла.
+/// Последнее своё изменение файла.
 struct LastWrite {
     at: Instant,
     /// Последнее записанное; с текстом забыто.
@@ -74,7 +74,7 @@ struct LastWrite {
 pub struct Disk {
     /// Слежки по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
     folder_watches: BTreeMap<PathBuf, Subscription>,
-    /// Вопросы о переменах, по одному на путь.
+    /// Вопросы о файлах, по одному на путь.
     conflicts: TrackedMap<DiskConflict>,
     pending_writes: TrackedMap<PendingWriteState>,
     last_writes: HashMap<PathBuf, LastWrite>,
@@ -82,9 +82,9 @@ pub struct Disk {
     unreadable: HashMap<PathBuf, FileStamp>,
     /// Замена по проекту: сколько файлов впереди и что сделано.
     project_replace: Option<(usize, ReplaceSummary)>,
-    /// Срок полной сверки.
+    /// Срок полной проверки файлов на диске.
     full_check_at: Option<Instant>,
-    /// Клавиши были у окна.
+    /// Фокус был у окна.
     focused: bool,
     /// Где встаёт меню кодировки: у неё в строке статуса.
     anchor: Option<Point>,
@@ -177,8 +177,9 @@ const CHECK: &str = "check";
 const RELOAD: &str = "take";
 
 impl Disk {
-    /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, - чужое
-    /// не затирается, если там не прежняя своя запись; не узнать, что там, - отказ.
+    /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, -
+    /// изменение снаружи не затирается, если там не прежнее своё изменение; не узнать, что там, -
+    /// отказ.
     fn write(&mut self, snapshot: Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
         let last = Some(SavedContent {
@@ -315,7 +316,7 @@ impl Disk {
         self.finish_replace(cx);
     }
 
-    /// Файл `path` заменён или нет; открытый - сверяется.
+    /// Файл `path` заменён или нет; открытый - проверяется на диске.
     fn file_replaced(
         &mut self,
         path: &PathBuf,
@@ -348,7 +349,7 @@ impl Disk {
         }
     }
 
-    /// Запись кончилась, если не начата следующая; затем сверка с тем, что сменилось за её время.
+    /// Запись кончилась, если не начата следующая; затем проверка того, что сменилось за её время.
     fn write_ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
         let this = |it: &PendingWriteState| it.revision == revision;
         if self.pending_writes.get(&path).is_some_and(this) {
@@ -432,8 +433,8 @@ impl Component for Disk {
         }
     }
 
-    /// Сброшенный `Texts` мог не получить итог: полная сверка. Стенограммы чатов сброшенного
-    /// `Talk` снова сверяются с диском.
+    /// Сброшенный `Texts` мог не получить итог: полная проверка. Стенограммы чатов сброшенного
+    /// `Talk` снова проверяются на диске.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
@@ -467,7 +468,7 @@ impl Component for Disk {
                 }
                 let solved =
                     |asked: &DiskConflict| text.is_none_or(|text| text.disk == asked.disk_stamp);
-                // Взято не то, что видела сверка: файл сменился, пока его читали.
+                // Взято не то, что видела проверка: файл сменился, пока его читали.
                 let passed = |asked: &DiskConflict| {
                     asked.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
                 };
@@ -530,7 +531,8 @@ impl Component for Disk {
         }
     }
 
-    /// Слежка, вопросы, свои записи и счёт замены, чьи файлы ещё пишутся, остаются; перемены упавшей пачки потеряны - полная сверка.
+    /// Слежка, вопросы, свои изменения и счёт замены, чьи файлы ещё пишутся, остаются; изменения
+    /// пачки, которая запаниковала, потеряны - полная проверка.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
             folder_watches: std::mem::take(&mut self.folder_watches),
@@ -546,8 +548,8 @@ impl Component for Disk {
     }
 }
 
-/// Файл настроек пишется той же полосой, что тексты: запись вкладки файла и запись значений
-/// не затирают одна другую.
+/// Файл настроек пишется той же очередью работ, что тексты: запись вкладки файла и запись
+/// значений не затирают одна другую.
 impl Service for Disk {
     type Question = SettingsWrite;
     type Reply = Result<String, String>;

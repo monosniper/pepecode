@@ -43,8 +43,9 @@ fn drag_tab(h: &mut Harness, name: &str) -> Point {
     to
 }
 
-/// Вкладку несут из правой панели, а она единственная и ушла в левую клавишей: полосы, которая
-/// держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не остаётся.
+/// Вкладку перетаскивают из правой панели, а она единственная и ушла в левую клавишей: полосы
+/// вкладок, которая держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не
+/// остаётся.
 #[test]
 fn r01_dragged_tab_does_not_hang_when_its_strip_is_closed() {
     in_both_orders(FILES, |h| {
@@ -99,7 +100,7 @@ fn lone(h: &mut Harness) {
     h.exec.key(&press::modifier());
 }
 
-/// Список дополнения - оверлей с `passing`, набор идёт в текст.
+/// Список дополнения - окошко поверх с `passes_through`, набор идёт в текст.
 #[test]
 fn r04_letter_passes_the_list_of_completion_to_the_text() {
     in_both_orders(FILES, |h| {
@@ -111,7 +112,7 @@ fn r04_letter_passes_the_list_of_completion_to_the_text() {
     });
 }
 
-/// Сообщение снимает команда тексту, а не любая клавиша; одиночный Ctrl
+/// Сообщение убирает команда тексту, а не любая клавиша; одиночный Ctrl
 /// идёт тем же `Exec::key`.
 #[test]
 fn r05_key_without_an_act_leaves_the_message() {
@@ -133,7 +134,7 @@ fn r06_retained_work_is_not_taken_off_by_its_slot() {
     });
 }
 
-/// Меню у места текста, которое уехало с экрана, стоит у верха текста и берёт клавиши.
+/// Меню у места текста, которое ушло с экрана, стоит у верха текста и берёт фокус.
 #[test]
 fn r07_menu_of_a_place_off_the_screen_is_seen() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
@@ -277,7 +278,7 @@ fn line_is_closed_only_by_a_left_press_outside() {
     });
 }
 
-/// Масштаб вокруг точки: колесо и щипок говорят, где указатель.
+/// Масштаб вокруг точки: колесо и жест масштаба говорят, где указатель.
 #[test]
 fn wheel_and_pinch_tell_where_the_pointer_is() {
     in_both_orders(FILES, |h| {
@@ -325,7 +326,7 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
     });
 }
 
-/// Компонент, упавший на правке, - от неё же и сказан.
+/// Компонент, запаниковавший на правке, - от неё же и сказан.
 #[test]
 fn failure_by_an_edit_is_seen_after_it() {
     in_both_orders(FILES, |h| {
@@ -378,7 +379,7 @@ fn edit_of_another_owner_is_about_a_revision() {
     });
 }
 
-/// Место ниже экрана: меню у нижнего края, целиком в тексте, и едет к своей строке обратно.
+/// Место ниже экрана: меню у нижнего края, целиком в тексте, и возвращается к своей строке.
 #[test]
 fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
@@ -406,7 +407,7 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
     });
 }
 
-/// Повторная работа на том же месте начатую перемену мира не выбрасывает.
+/// Повторная работа на том же месте начатое изменение системы не выбрасывает.
 #[test]
 fn retained_work_is_not_taken_off_by_another_in_its_slot() {
     in_both_orders(FILES, |h| {
@@ -416,7 +417,7 @@ fn retained_work_is_not_taken_off_by_another_in_its_slot() {
     });
 }
 
-/// Память полосы старит её хозяин и без процесса: команда git, чужая перемена.
+/// Память очереди работ старит её владелец и без процесса: команда git, изменение снаружи.
 #[test]
 fn memory_of_a_queue_is_outdated_without_a_process() {
     in_both_orders(&[("a.rs", "fn a() {}\n")], |h| {
@@ -439,7 +440,8 @@ fn memory_of_a_queue_is_outdated_without_a_process() {
     });
 }
 
-/// Меню под точкой - одно действие у всех: нажатие приходит владельцу области, а не дому.
+/// Меню под точкой - одно действие у всех: нажатие приходит владельцу области, а не обработчику
+/// по умолчанию.
 #[test]
 fn menu_under_the_pointer_is_asked_of_the_owner() {
     in_both_orders(FILES, |h| {
@@ -483,7 +485,7 @@ fn title_does_not_answer_the_pointer_under_a_window() {
     });
 }
 
-/// Вкладку сменили, пока вели ползунок: он отпущен, и взятый снова стоит под указателем.
+/// Вкладку сменили, пока тянули ползунок: он отпущен, и взятый снова стоит под указателем.
 #[test]
 fn thumb_is_let_go_when_its_text_is_hidden() {
     let long = "строка\n".repeat(300);
@@ -512,7 +514,7 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
     });
 }
 
-/// Отпускание правой кнопки посреди протяжки левой её не кончает.
+/// Отпускание правой кнопки посреди перетаскивания левой его не кончает.
 #[test]
 fn release_of_the_right_button_does_not_end_the_left_drag() {
     in_both_orders(FILES, |h| {

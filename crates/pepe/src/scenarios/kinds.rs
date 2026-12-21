@@ -150,7 +150,7 @@ fn player_under_a_menu_is_not_started() {
     });
 }
 
-/// Край, у которого любое обращение роняет поток работы.
+/// Система, у которой любое обращение паникует в потоке работы.
 struct PanickingSystem;
 
 fn panic_always<T>() -> T {

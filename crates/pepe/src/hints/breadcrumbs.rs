@@ -1,5 +1,5 @@
-//! Хлебные крошки внизу острова под текстом: путь к курсору по строению файла от сервера; щелчок
-//! по части - курсор в её начало.
+//! Хлебные крошки внизу панели под текстом: путь к курсору по структуре файла от сервера;
+//! щелчок по части - курсор в её начало.
 
 use std::path::PathBuf;
 
@@ -25,7 +25,7 @@ use crate::{
     },
 };
 
-/// Полоса крошек показанного текста.
+/// Полоса хлебных крошек показанного текста.
 pub(super) struct BreadcrumbsBar;
 
 pub(super) fn bar_area(path: PathBuf) -> AreaRef {
@@ -35,7 +35,7 @@ pub(super) fn bar_area(path: PathBuf) -> AreaRef {
     }
 }
 
-/// Части строения `outline`, в которых стоит курсор `caret` открытого текста, от внешней.
+/// Части структуры файла `outline`, в которых стоит курсор `caret` открытого текста, от внешней.
 fn breadcrumb_symbols(
     (text, caret, outline): (Option<&TextView>, Option<&CaretView>, Option<&OutlineView>),
 ) -> Vec<Symbol> {
@@ -95,8 +95,8 @@ impl ComputeView<Place> for BreadcrumbsBar {
     }
 }
 
-/// У текста `path` крошки: поддержан, язык включён и в пределе, готовый сервер языка отдаёт
-/// строение.
+/// У текста `path` хлебные крошки: поддержан, язык включён и в пределе, готовый сервер языка
+/// отдаёт структуру файла.
 fn has_breadcrumbs(path: &PathBuf, seen: &ViewReader) -> bool {
     let Some(text) = seen.read::<Text>(path).filter(|text| text.supported) else {
         return false;
@@ -110,8 +110,8 @@ fn has_breadcrumbs(path: &PathBuf, seen: &ViewReader) -> bool {
 }
 
 impl Hints {
-    /// Полосы показанных текстов с крошками; под окошком поиска по проекту у активной панели её
-    /// нет.
+    /// Полосы показанных текстов с хлебными крошками; под окошком поиска по проекту у активной
+    /// панели её нет.
     pub(super) fn update_bars(&mut self, cx: &mut Cx<Self>) {
         let seen = cx.views();
         let grepping = seen
@@ -138,7 +138,7 @@ impl Hints {
         }
     }
 
-    /// Нажата часть `index` крошек текста `path`: курсор - в её начало с записью в историю.
+    /// Нажата часть `index` хлебных крошек текста `path`: курсор - в её начало с записью в историю.
     pub(super) fn open_breadcrumb(path: &PathBuf, index: usize, cx: &mut Cx<Self>) {
         let seen = cx.views();
         let read = (
@@ -159,7 +159,7 @@ impl Hints {
         cx.send(TextsMsg::MoveCursor { path, at, cause });
     }
 
-    /// Над частью крошек - её номер.
+    /// Над частью хлебных крошек - её номер.
     pub(super) fn breadcrumb_under(path: &PathBuf, at: Point, seen: &ViewReader) -> HitInfo {
         let Some((_, place)) = seen.place(&bar_area(path.clone())) else {
             return HitInfo::default();

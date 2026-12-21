@@ -54,7 +54,7 @@ fn dialog(h: &Harness) -> &DialogView {
     h.see::<Dialog>(&AreaId::Modal).expect("окошка нет")
 }
 
-/// Последний ответ пробе.
+/// Последний ответ тестовому компоненту.
 fn last(h: &Harness) -> Option<Reply<PopupAnswer>> {
     let note = h.see::<ObserverRecord>(&())?;
 
@@ -265,7 +265,7 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         h.exec.press(head, Button::Left);
         assert_eq!(place(h), middle);
         h.exec.release(head, Button::Left);
-        // Закрыто посреди протяжки: следующее - на своём месте и указателем не ведётся.
+        // Закрыто посреди перетаскивания: следующее - на своём месте и за указателем не тянется.
         h.advance_and_wake(std::time::Duration::from_secs(1));
         let head = at(middle.x + 150.0, middle.y + 8.0);
         h.exec.press(head, Button::Left);
@@ -654,7 +654,7 @@ fn window_shades_the_head() {
     });
 }
 
-/// Нажатие в вопросе о файле возвращает выбор основной кнопке: вопрос стоит, пока файл читается, и
+/// Нажатие в вопросе о файле возвращает выбор основной кнопке: вопрос висит, пока файл читается, и
 /// Enter не пишет поверх.
 #[test]
 fn press_in_a_question_about_a_file_returns_the_choice() {
@@ -728,7 +728,7 @@ fn press_past_a_question_does_not_reach_the_text() {
     });
 }
 
-/// Край окна - поверх меню у края: указатель у края - край.
+/// Граница окна - поверх меню у края: указатель у края окна - на границе.
 #[test]
 fn window_edge_lies_over_a_menu_at_the_edge() {
     use crate::exec::input::ResizeDirection;

@@ -1,4 +1,4 @@
-//! Сверка открытых файлов с диском, слежка за изменениями и чтение сменившегося.
+//! Проверка открытых файлов на диске, слежка за изменениями и чтение сменившегося.
 
 use super::msg::{DiskEvent, DiskMsg, DiskState};
 use super::{
@@ -73,7 +73,7 @@ impl Disk {
             .collect()
     }
 
-    /// Сверяет открытый файл с диском; пишущийся сверит конец записи. Файл, который с этой
+    /// Проверяет открытый файл на диске; пишущийся проверит конец записи. Файл, который с этой
     /// отметкой не прочесть, снова не читается.
     pub(super) fn check(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
@@ -100,7 +100,7 @@ impl Disk {
         });
     }
 
-    /// Пути сменились: о чужих - событие; сверка открытых.
+    /// Пути сменились: об изменённых снаружи - событие; проверка открытых.
     pub(super) fn handle_changes(&mut self, mut changes: Vec<FileChange>, cx: &mut Cx<Self>) {
         let transient = |name: &std::ffi::OsStr| {
             is_temporary(name) || name.as_encoded_bytes().starts_with(COPY_PREFIX.as_bytes())
@@ -145,7 +145,7 @@ impl Disk {
         }
     }
 
-    /// Сменилось что угодно: об этом - событие; сверка всех открытых.
+    /// Сменилось что угодно: об этом - событие; проверка всех открытых.
     pub(super) fn check_everything(&mut self, cx: &mut Cx<Self>) {
         cx.emit(DiskEvent::Changed {
             paths: Vec::new(),
@@ -161,7 +161,7 @@ impl Disk {
         }
     }
 
-    /// Итог сверки - против нынешней отметки текста, а не той, с которой сверяли. Не узнать,
+    /// Итог проверки - против нынешней отметки текста, а не той, с которой проверяли. Не узнать,
     /// есть ли файл, - всё остаётся как есть.
     pub(super) fn checked(
         &mut self,
@@ -214,7 +214,7 @@ impl Disk {
         }
     }
 
-    /// Прочитанное - тексту; о другом тексте - сверка заново, как и о том, чего не прочесть.
+    /// Прочитанное - тексту; о другом тексте - проверка заново, как и о том, чего не прочесть.
     fn apply_disk_state(&mut self, path: PathBuf, asked: u64, check: DiskState, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
@@ -265,8 +265,8 @@ impl Disk {
         }
     }
 
-    /// Читает файл, чтобы заменить им текст; вопрос стоит, пока текст не взял прочитанное, а
-    /// чтение одно.
+    /// Читает файл, чтобы заменить им текст; вопрос о файле остаётся, пока текст не взял
+    /// прочитанное, а чтение одно.
     pub(super) fn reload_from_disk(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;

@@ -115,7 +115,7 @@ impl TitleBar<'_> {
         out.icon(Icon::ChevronDown, Size::S16, at, look.theme.muted);
     }
 
-    /// Кнопка ветки: знак, имя, стрелка.
+    /// Кнопка ветки: значок, имя, стрелка.
     fn branch(&self, left: f32, out: &mut DrawList) {
         let (look, height) = (self.look, self.area.height);
         let (scale, gap, muted) = (look.scale, Title::GAP * look.scale.ui, look.theme.muted);

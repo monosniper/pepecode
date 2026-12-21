@@ -1,5 +1,6 @@
 //! Вид нарисованного: колонка авторов, цвета имён по git и чужих файлов, значки вместо глифов,
-//! крошки, знаки наследования, оформленный докблок в широком окне, черта границы панели файлов.
+//! хлебные крошки, значки наследования, оформленный докблок в широком окне, черта границы панели
+//! файлов.
 
 use std::path::PathBuf;
 
@@ -307,7 +308,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
     }
 }
 
-/// Знак-глиф значкового шрифта: частная область, стрелки, рамки и фигуры, дингбаты, крестик.
+/// Символ-глиф значкового шрифта: частная область, стрелки, рамки и фигуры, дингбаты, крестик.
 fn glyph(text: &str) -> bool {
     text.chars().any(|sign| {
         matches!(sign as u32,
@@ -316,7 +317,7 @@ fn glyph(text: &str) -> bool {
     })
 }
 
-/// Знаки в кадре - значки, ни одна надпись не глиф значка.
+/// Значки в кадре нарисованы значками: ни одна надпись не глиф значка.
 fn signs_are_icons(h: &Harness, screen: &str) {
     let frame = frame(h);
     let icons = frame.iter().filter(|it| matches!(it.mark, Mark::Icon(_)));
@@ -364,7 +365,8 @@ fn bar(h: &Harness, name: &str) -> AreaRef {
     }
 }
 
-/// Части крошек: последняя, у курсора, - цветом текста, внешняя приглушена, между ними шеврон.
+/// Части хлебных крошек: последняя, у курсора, - цветом текста, внешняя приглушена, между ними
+/// шеврон.
 #[test]
 fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
     in_both_orders(CRUMBED, |h| {
@@ -485,7 +487,7 @@ fn hierarchy(h: &mut Harness) {
     );
 }
 
-/// Знак у строки `line` текста `name`: значок и его цвет.
+/// Значок у строки `line` текста `name` и его цвет.
 fn sign(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     let (top, height) = row(h, name, line);
     let drawn = drawn(h, &h.text_area(name));
@@ -500,7 +502,7 @@ fn sign(h: &Harness, name: &str, line: usize) -> Option<(Icon, u32)> {
     })
 }
 
-/// Подсказка знака строки `line`: указатель над ним, пауза.
+/// Подсказка значка строки `line`: указатель над ним, пауза.
 fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
     let area = h.text_area(name);
     let place = place_of(&h.exec, &area).unwrap();
@@ -529,9 +531,9 @@ fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
     told.unwrap_or_else(|| panic!("подсказки знака строки {line} нет"))
 }
 
-/// Знаки наследования: переопределённый метод класса - синяя стрелка вверх, метод интерфейса -
+/// Значки наследования: переопределённый метод класса - синяя стрелка вверх, метод интерфейса -
 /// зелёная, переопределённый наследником - синяя вниз; у каждого своя подсказка, у строки класса
-/// знака нет.
+/// значка нет.
 #[test]
 fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() {
     in_both_orders(TYPES, |h| {

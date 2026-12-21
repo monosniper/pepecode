@@ -166,7 +166,7 @@ fn menu_keeps_several_carets() {
     });
 }
 
-/// Под вопросом о диске меню текста не открывается, и из панели без клавиш.
+/// Под вопросом о диске меню текста не открывается, и из панели без фокуса.
 #[test]
 fn no_menu_under_a_disk_question() {
     in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
@@ -181,7 +181,7 @@ fn no_menu_under_a_disk_question() {
     });
 }
 
-/// Вставка, которую ждали до падения `Texts`, после него места не занимает.
+/// Вставка, которую ждали до паники `Texts`, после неё места не занимает.
 #[test]
 fn paste_asked_before_a_panic_is_forgotten() {
     in_both_orders(ONE, |h| {

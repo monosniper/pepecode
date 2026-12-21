@@ -1,4 +1,5 @@
-//! Указатель: захват и протяжка, счёт щелчков, края окна и границы, размер кода, подсказка.
+//! Указатель: захват и перетаскивание, счёт щелчков, граница окна и границы панелей,
+//! размер кода, подсказка.
 
 use std::sync::Arc;
 
@@ -82,7 +83,7 @@ fn selection_is_dragged_until_the_button_is_up() {
     });
 }
 
-/// Esc и клавиши без правки протяжку не кончают, набор и движение курсора - кончают.
+/// Esc и клавиши без правки выделение мышью не кончают, набор и движение курсора - кончают.
 #[test]
 fn key_that_moves_the_caret_ends_the_drag() {
     for (key, ends) in [
@@ -121,7 +122,7 @@ fn pointer_out_of_the_window_ends_the_drag() {
     });
 }
 
-/// Отпускание потеряно: следующее нажатие кончает прежнюю протяжку и начинает свою.
+/// Отпускание потеряно: следующее нажатие кончает прежнее выделение мышью и начинает своё.
 #[test]
 fn press_after_a_lost_release_starts_anew() {
     in_both_orders(&[("a.txt", &long())], |h| {
@@ -148,7 +149,7 @@ fn press_after_a_lost_release_starts_anew() {
     });
 }
 
-/// За краем текст едет сам, шаг за шагом; указатель вернулся или отпущен - стоит.
+/// Указатель за областью - автопрокрутка шаг за шагом; указатель вернулся или отпущен - стоит.
 #[test]
 fn text_rolls_to_the_pointer_beyond_its_edge() {
     in_both_orders(&[("a.txt", &long())], |h| {
@@ -177,7 +178,7 @@ fn text_rolls_to_the_pointer_beyond_its_edge() {
         let before = top(h, "a.txt");
         h.wait(2000);
         assert!(top(h, "a.txt") - before <= 300.0 * 0.05 + 1e-6);
-        // Указатель за краем не стоит на месте - едет так же.
+        // Указатель за областью не стоит на месте - автопрокрутка идёт так же.
         let before = top(h, "a.txt");
         for x in 0..10 {
             h.exec.move_pointer(Point {
@@ -236,7 +237,7 @@ fn text_rolls_sideways_to_the_end_of_the_longest_line() {
     });
 }
 
-/// Полоса прокрутки справа и знаки свёртки слева протяжке за край не мешают.
+/// Полоса прокрутки справа и значки свёртки слева автопрокрутке не мешают.
 #[test]
 fn text_rolls_sideways_under_the_bar_and_the_signs() {
     let text = format!("{}\n", "ш".repeat(200)).repeat(100);
@@ -281,7 +282,7 @@ fn text_rolls_sideways_under_the_bar_and_the_signs() {
     });
 }
 
-/// Захвативший упал посреди протяжки: её нет, следующее нажатие обычное.
+/// Захвативший запаниковал посреди перетаскивания: его нет, следующее нажатие обычное.
 #[test]
 fn drag_ends_with_the_panic_of_its_owner() {
     in_both_orders(FILES, |h| {
@@ -302,7 +303,7 @@ fn drag_ends_with_the_panic_of_its_owner() {
     });
 }
 
-/// Чужое падение протяжки не трогает.
+/// Паника другого компонента перетаскивания не трогает.
 #[test]
 fn drag_outlives_the_panic_of_another() {
     in_both_orders(FILES, |h| {
@@ -350,7 +351,7 @@ fn steps(h: &mut Harness) -> Vec<Input> {
         .collect()
 }
 
-/// Несомая вещь: начинается за порогом, Esc и уход из окна её отменяют.
+/// Перетаскивание: начинается за порогом, Esc и уход из окна его отменяют.
 #[test]
 fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
     in_both_orders(FILES, |h| {
@@ -521,7 +522,7 @@ fn modifiers_change_what_a_press_in_the_text_does() {
     });
 }
 
-/// Ползунок едет за указателем; под указателем полоса не гаснет.
+/// Ползунок движется за указателем; под указателем полоса не исчезает.
 #[test]
 fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
     in_both_orders(&[("a.txt", &long())], |h| {
@@ -552,7 +553,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
         h.exec.release(on(1e4), Button::Left);
         h.exec.move_pointer(on(5.0));
         assert_eq!((top(h, "a.txt"), caret(h, "a.txt")), (200.0, carets));
-        // Ушёл - гаснет, как после прокрутки.
+        // Ушёл - исчезает, как после прокрутки.
         h.exec.move_pointer(cell(h, "a.txt", 0, 3));
         assert!(h.exec.sleep_until().is_some());
         h.wait(3000);
@@ -560,7 +561,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
     });
 }
 
-/// Знаки у строк: рука, подсветка, нажатие сворачивает; выделение не трогают.
+/// Значки у строк: рука, подсветка, нажатие сворачивает; выделение не трогают.
 #[test]
 fn fold_sign_is_hovered_and_folds_by_a_press() {
     in_both_orders(FILES, |h| {
@@ -599,7 +600,7 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
         h.click_times(sign(h, 0.0), Button::Left, 1);
         assert_eq!(rows(h), before - 1);
         assert_eq!(caret(h, "a.txt"), at(2, 1));
-        // Плашка свёрнутого раскрывает.
+        // Подпись на фоне у свёрнутых строк раскрывает их.
         let plate = cell(h, "a.txt", 0, 4);
         h.exec.move_pointer(plate);
         assert_eq!(
@@ -651,7 +652,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
         assert_eq!(told(h), Some("к методу 0".into()));
         let drawn: Vec<String> = h.rows(&label).into_iter().map(|(_, text)| text).collect();
         assert!(drawn.contains(&"к методу 0".into()), "{drawn:?}");
-        // Нарисованная ввода не берёт; у соседнего знака - сразу.
+        // Нарисованная ввода не берёт; у соседнего значка - сразу.
         h.exec.move_pointer(spot(h, 1));
         assert_eq!(told(h), Some("к методу 1".into()));
         h.exec.move_pointer(cell(h, "a.txt", 0, 3));
@@ -786,7 +787,7 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
         assert_eq!(size(h), 15.0);
         h.key("Ctrl+0");
         assert_eq!(size(h), 13.0);
-        // Над заголовком щипок - тоже размер кода: всё, что само не листается.
+        // Над заголовком жест масштаба - тоже размер кода: всё, что само не листается.
         h.exec.move_pointer(Point { x: 300.0, y: HEAD });
         h.exec.pinch(0.5, TouchPhase::Moved);
         assert_eq!(size(h), 19.0);
@@ -801,7 +802,7 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
     });
 }
 
-/// Колесо листает текст под указателем, клавиши остаются в своём.
+/// Колесо листает текст под указателем, фокус остаётся в своём.
 #[test]
 fn wheel_over_the_other_side_rolls_it_and_keeps_the_keys() {
     in_both_orders(&[("a.txt", &long()), ("b.txt", &long())], |h| {
@@ -848,7 +849,7 @@ fn button_never_closes_what_another_opened() {
 }
 
 /// Средняя кнопка и кнопки "назад", "вперёд" ничего не выбирают и не закрывают.
-/// Знаки текста без клавиш не подсвечены; нажатие отдаёт ему клавиши и тут же сворачивает.
+/// Значки текста без фокуса не подсвечены; нажатие отдаёт ему фокус и тут же сворачивает.
 #[test]
 fn fold_sign_of_the_other_side_folds_by_the_first_press() {
     in_both_orders(FILES, |h| {
@@ -882,7 +883,7 @@ fn fold_sign_of_the_other_side_folds_by_the_first_press() {
     });
 }
 
-/// Кнопки мыши "назад" и "вперёд" - действия листа фокуса, где бы ни был указатель.
+/// Кнопки мыши "назад" и "вперёд" - действия области с фокусом, где бы ни был указатель.
 #[test]
 fn back_and_forward_of_the_mouse_are_acts() {
     use pepe_ui::keys::KeyAction;
@@ -1068,7 +1069,7 @@ fn pointer_over_the_other_pane_follows_what_it_shows() {
     });
 }
 
-/// Края окна - поверх окошка, и оно их не держит.
+/// Граница окна - поверх окошка, и оно её не держит.
 #[test]
 fn window_edges_answer_under_a_window() {
     use ResizeDirection::*;
@@ -1086,7 +1087,7 @@ fn window_edges_answer_under_a_window() {
     });
 }
 
-/// Правая кнопка на поле другой панели: клавиши - ей, меню - её текста.
+/// Правая кнопка на поле другой панели: фокус - у неё, меню - её текста.
 #[test]
 fn right_press_around_the_other_text_opens_its_menu() {
     in_both_orders(FILES, |h| {

@@ -14,15 +14,15 @@ use crate::{
 pub enum DiskMsg {
     /// От слежки.
     WatchEvent(WatchEvent),
-    /// Сменилось что угодно (ветка, поставлен git): событие обо всём и сверка открытых.
+    /// Сменилось что угодно (ветка, поставлен git): событие обо всём и проверка открытых.
     CheckEverything,
-    /// Итог сверки текста `revision`.
+    /// Итог проверки текста `revision`.
     Checked {
         path: PathBuf,
         revision: u64,
         answer: Answer<DiskState>,
     },
-    /// Записать; с `over` - и поверх чужих перемен.
+    /// Записать; с `over` - и поверх изменений снаружи.
     Write {
         snapshot: Snapshot,
         state: u64,
@@ -72,10 +72,10 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<Result<(Buffer, FileStamp), String>>,
     },
-    /// Сверить открытый файл с диском: его записали мимо текста (чат, файл настроек).
+    /// Проверить открытый файл на диске: его записали мимо текста (чат, файл настроек).
     Recheck(PathBuf),
-    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
-    /// не сверяется - вкладка полнее файла.
+    /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она на диске
+    /// не проверяется - вкладка полнее файла.
     ChatTranscript {
         path: PathBuf,
         live: bool,
@@ -102,7 +102,7 @@ pub enum EncodingQuestion {
     Encodings { reread: bool, list: Vec<Encoding> },
     /// Перечитать текст с правками в `encoding`: правки пропадут.
     Reread(Encoding),
-    /// Знака нет в кодировке текста: сохранить ли в UTF-8.
+    /// Символа нет в кодировке текста: сохранить ли в UTF-8.
     Unencodable,
 }
 
@@ -121,7 +121,7 @@ pub enum DiskState {
         state: u64,
         stamp: FileStamp,
     },
-    /// Чужое.
+    /// Изменение снаружи.
     ForeignContent { buffer: Buffer, stamp: FileStamp },
     /// Не читается; `error` - почему, если об этом ещё не сказано.
     Unreadable {
@@ -135,7 +135,7 @@ pub enum WriteResult {
     Done(FileStamp),
     /// Файл изменился на диске: не записан.
     Refused,
-    /// Знака нет в кодировке файла: не записан.
+    /// Символа нет в кодировке файла: не записан.
     Unencodable(char),
     Failed(String),
 }
@@ -166,7 +166,7 @@ impl ReplaceSummary {
 
 #[derive(Debug)]
 pub enum DiskEvent {
-    /// Файлы сменились не нами; `moved` - из них те, что появились, пропали или переименованы;
+    /// Файлы изменены снаружи; `moved` - из них те, что появились, пропали или переименованы;
     /// `all` - какие, неизвестно.
     Changed {
         paths: Vec<PathBuf>,

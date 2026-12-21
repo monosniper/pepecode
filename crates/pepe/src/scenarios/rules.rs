@@ -38,7 +38,7 @@ fn edited(h: &mut Harness) {
     h.key("x");
 }
 
-/// `part` падает на нажатии, которое текста не меняет.
+/// `part` паникует на нажатии, которое текста не меняет.
 fn panic_on_key(h: &mut Harness, part: ComponentId) {
     h.panic_at(part, ComponentCall::OnEvent, 0);
     h.key("Esc");
@@ -70,7 +70,7 @@ fn written(h: &Harness, text: &str) {
 
 // Диск и запись.
 
-/// Ответ на окошко пробы.
+/// Ответ на окошко тестового компонента.
 fn yes() -> Reply<PopupAnswer> {
     Reply::Answered(PopupAnswer::Button {
         option: 0,
@@ -235,7 +235,7 @@ fn save_asked_again_remembers_over() {
     });
 }
 
-/// Решено "Записать мой", а итог сверки, начатой до этого, пришёл посреди записи.
+/// Решено "Записать мой", а итог проверки файлов, начатой до этого, пришёл посреди записи.
 #[test]
 fn check_overtaken_by_the_answer_does_not_ask_again() {
     in_both_orders(FILES, |h| {
@@ -254,7 +254,7 @@ fn check_overtaken_by_the_answer_does_not_ask_again() {
     });
 }
 
-/// Отказ снимает просьбу записать ещё раз, даже поверх.
+/// Отказ отменяет просьбу записать ещё раз, даже поверх.
 #[test]
 fn refused_write_takes_the_second_request_off() {
     in_both_orders(FILES, |h| {
@@ -268,7 +268,7 @@ fn refused_write_takes_the_second_request_off() {
     });
 }
 
-/// Итог записи потерян: о своём файле не спрашивает ни сверка, ни следующая запись.
+/// Итог записи потерян: о своём файле не спрашивает ни проверка файлов, ни следующая запись.
 #[test]
 fn write_whose_end_was_lost_is_recognized_by_its_content() {
     for checked in [true, false] {
@@ -292,7 +292,7 @@ fn write_whose_end_was_lost_is_recognized_by_its_content() {
     }
 }
 
-/// Запись, которая ещё стоит в очереди, сброс хозяина не снимает.
+/// Запись, которая ещё стоит в очереди, сброс владельца не отменяет.
 #[test]
 fn write_not_yet_begun_outlives_the_reset_of_disk() {
     in_both_orders(FILES, |h| {
@@ -319,7 +319,7 @@ fn save_asked_again_outlives_the_reset_of_disk() {
     });
 }
 
-/// `Texts` упал на вести о конце записи.
+/// `Texts` запаниковал на вести о конце записи.
 #[test]
 fn save_asked_again_outlives_the_reset_of_texts() {
     fn twice(h: &mut Harness) {
@@ -386,7 +386,7 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
     });
 }
 
-/// На диск вернулась своя запись, сделанная до перечитывания: следующая запись её не затирает.
+/// На диск вернулось своё изменение, сделанное до перечитывания: следующая запись его не затирает.
 #[test]
 fn own_write_before_the_reload_is_not_overwritten() {
     in_both_orders(FILES, |h| {
@@ -462,7 +462,7 @@ fn same_text_in_another_encoding_is_read_again() {
     });
 }
 
-/// Файл тронут, а по байтам кодировку текста не узнать: читается в ней же, история цела.
+/// Файл изменён, а по байтам кодировку текста не узнать: читается в ней же, история цела.
 #[test]
 fn touched_file_is_read_in_the_encoding_of_its_text() {
     in_both_orders(&[], |h| {
@@ -485,7 +485,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
     });
 }
 
-/// Текст взял чужое, затем на диске снова лежит последняя своя запись.
+/// Текст взял изменение снаружи, затем на диске снова последнее своё изменение.
 #[test]
 fn own_write_returned_after_a_foreign_one_is_read() {
     in_both_orders(FILES, |h| {
@@ -503,7 +503,7 @@ fn own_write_returned_after_a_foreign_one_is_read() {
     });
 }
 
-/// Своя запись прежнего открытия новому открытию ничего не говорит.
+/// Своё изменение прежнего открытия новому открытию ничего не говорит.
 #[test]
 fn own_write_of_the_former_opening_is_foreign_to_the_new_one() {
     in_both_orders(FILES, |h| {
@@ -545,7 +545,7 @@ fn unreadable_mark_is_forgotten_with_the_text() {
     });
 }
 
-/// `Texts` упал, пока читается "взять с диска": прочитанное не нужно, вопрос ждёт ответа.
+/// `Texts` запаниковал, пока читается "взять с диска": прочитанное не нужно, вопрос ждёт ответа.
 #[test]
 fn taking_is_forgotten_when_texts_panic() {
     in_both_orders(FILES, |h| {
@@ -564,7 +564,7 @@ fn taking_is_forgotten_when_texts_panic() {
     });
 }
 
-/// Пока читалось чужое, на диск вернулось известное: вопроса нет, и прочитанное не нужно.
+/// Пока читалось изменение снаружи, на диск вернулось известное: вопроса нет, прочитанное не нужно.
 #[test]
 fn taken_after_the_question_is_closed_is_dropped() {
     in_both_orders(FILES, |h| {
@@ -684,7 +684,7 @@ fn file_changed_again_while_taken_is_read_again() {
     }
 }
 
-/// Берётся чужое, а на диск вернулась прежняя своя запись: она другой истории правок.
+/// Берётся изменение снаружи, а на диск вернулось прежнее своё изменение другой истории правок.
 #[test]
 fn own_write_returned_while_the_foreign_is_taken_is_read() {
     for checked_first in [true, false] {
@@ -768,7 +768,7 @@ fn clean_text_is_not_written() {
 
 // Закрытие.
 
-/// Спрошенное о закрытии вкладки записано, пока вопрос стоял: вопрос снят, вкладка на месте.
+/// Спрошенное о закрытии вкладки записано, пока вопрос висел: вопрос отменён, вкладка на месте.
 #[test]
 fn question_about_saved_texts_is_taken_off() {
     in_both_orders(FILES, |h| {
@@ -788,7 +788,7 @@ fn question_about_saved_texts_is_taken_off() {
     });
 }
 
-/// Под вопросом о закрытии окна то же записал другой: вопрос снят, окно открыто.
+/// Под вопросом о закрытии окна то же записал другой: вопрос отменён, окно открыто.
 #[test]
 fn question_about_the_text_written_by_another_is_taken_off() {
     in_both_orders(FILES, |h| {
@@ -914,7 +914,7 @@ fn window_of_another_asker_waits_for_its_turn() {
     });
 }
 
-/// Окошко того же спросившего заменяет прежнее - открытое и ждущее; прежнему сказано, что оно снято.
+/// Окошко того же спросившего заменяет прежнее - открытое и ждущее; прежнему сказано об отмене.
 #[test]
 fn window_of_the_same_asker_replaces_the_former() {
     for waiting in [false, true] {
@@ -1009,7 +1009,7 @@ fn second_line_returns_the_keys_to_where_the_first_took_them() {
     });
 }
 
-/// Экран, взявший клавиши, остаётся под строкой: она вернёт их ему, а не прежнему хозяину.
+/// Экран, взявший фокус, остаётся под строкой: она вернёт фокус ему, а не прежнему владельцу.
 #[test]
 fn line_over_a_screen_returns_the_keys_to_the_screen() {
     in_both_orders(FILES, |h| {
@@ -1107,7 +1107,7 @@ fn server_that_panicked_at_the_start_is_not_raised_with_its_language() {
     });
 }
 
-/// Клавиша, которая ни текста, ни видимого не меняет, снимает и подсказку, и вопрос.
+/// Клавиша, которая ни текста, ни видимого не меняет, убирает подсказку и отменяет вопрос.
 #[test]
 fn any_key_takes_the_hint_and_the_question_off() {
     for answered in [true, false] {
@@ -1126,7 +1126,7 @@ fn any_key_takes_the_hint_and_the_question_off() {
     }
 }
 
-/// Подсказка и вопрос - о том, что под указателем сейчас; одно колесо без клавиш их снимает.
+/// Подсказка и вопрос - о том, что под указателем сейчас; одно колесо без клавиш их отменяет.
 #[test]
 fn wheel_takes_the_question_off() {
     in_both_orders(&[("a.rs", &"alpha beta\n".repeat(60))], |h| {
@@ -1515,7 +1515,7 @@ fn selected_file_opens_with_the_caret_at_its_place() {
     });
 }
 
-// Череда и круг.
+// Несколько паник подряд и бесконечный цикл.
 
 #[test]
 fn edits_are_rescued_after_every_panic() {
@@ -1541,7 +1541,8 @@ fn edits_are_rescued_after_every_panic() {
     }
 }
 
-/// Правка сделана той же доставкой, что упала: спасено то, что осталось в тексте.
+/// Правка сделана той же доставкой, что прервана паникой: в аварийной копии то, что
+/// осталось в тексте.
 #[test]
 fn edit_of_the_panicked_delivery_is_rescued() {
     let letter: fn(&mut Harness) = |h| h.key("y");
@@ -1556,7 +1557,7 @@ fn edit_of_the_panicked_delivery_is_rescued() {
     assert!(fell > 4, "{fell}");
 }
 
-/// Упал и сброшенный вид: спасено последнее опубликованное, окно закрыто.
+/// Запаниковал и сброшенный вид: в аварийной копии последнее опубликованное, окно закрыто.
 #[test]
 fn view_that_always_panics_is_the_exit_with_the_rescue() {
     in_both_orders(FILES, |h| {
@@ -1586,7 +1587,7 @@ fn rescued_is_forgotten_after_the_write() {
     });
 }
 
-/// Смену проекта спросили, правленый текст ещё открыт: спасён под своим проектом.
+/// Смену проекта спросили, правленый текст ещё открыт: аварийная копия - под своим проектом.
 #[test]
 fn text_of_the_project_being_left_is_rescued() {
     in_both_orders(FILES, |h| {
@@ -1630,7 +1631,8 @@ fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
     });
 }
 
-/// Круг оборван на любом шаге закрытия текста, в том числе на `changed`: о закрытом знают все.
+/// Бесконечный цикл прерван на любом шаге закрытия текста, в том числе на `changed`:
+/// о закрытом знают все.
 #[test]
 fn circle_cut_on_the_closing_tells_everyone() {
     let mut closed = 0;
@@ -1648,7 +1650,7 @@ fn circle_cut_on_the_closing_tells_everyone() {
     assert_eq!(closed, 2, "на последнем закрыть не успели");
 }
 
-/// Запись шла дольше, чем помнится своё: событие слежки о ней - не чужая перемена.
+/// Запись шла дольше, чем помнится своё: событие слежки о ней - не изменение снаружи.
 #[test]
 fn slow_write_is_not_a_foreign_change() {
     in_both_orders(FILES, |h| {
@@ -1721,7 +1723,7 @@ fn file_deleted_before_the_reading_is_closed() {
     });
 }
 
-/// Слежка потеряла события: сверены все открытые, о переменах сказано всем.
+/// Слежка потеряла события: все открытые проверены на диске, об изменениях сказано всем.
 #[test]
 fn lost_watch_events_are_a_full_check() {
     in_both_orders(FILES, |h| {
@@ -1741,14 +1743,14 @@ fn lost_watch_events_are_a_full_check() {
     });
 }
 
-/// Ждущее окошко встаёт на место снятого: открытое меню закрыто, а не остаётся над ним.
+/// Ждущее окошко встаёт на место отменённого: открытое меню закрыто, а не остаётся над ним.
 #[test]
 fn waiting_window_closes_the_open_menu() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.exec.send(ObserverProbeMsg::Window);
         h.close("a.rs");
-        // Рамка под окошком не нажимается: меню действий - сообщением текста.
+        // Фон окна под окошком не нажимается: меню действий - сообщением текста.
         h.exec.send(PopupMsg::Menu {
             origin: Origin {
                 action: Action::Menu,
@@ -1766,7 +1768,7 @@ fn waiting_window_closes_the_open_menu() {
     });
 }
 
-/// Закрытое нажатием мимо меню сдвинуло область: клавиши - тому, что под точкой после него.
+/// Закрытое нажатием мимо меню сдвинуло область: фокус - у того, что под точкой после него.
 #[test]
 fn keys_go_to_what_is_under_the_press_after_the_menu_closes() {
     in_both_orders(FILES, |h| {

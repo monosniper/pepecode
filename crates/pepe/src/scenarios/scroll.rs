@@ -108,7 +108,7 @@ fn fingers_stop_the_wheel_where_it_is_drawn() {
     });
 }
 
-/// До предела текст доезжает с той же скоростью, что без него, и стоит.
+/// При плавной прокрутке текст доходит до предела с той же скоростью, что без него, и стоит.
 #[test]
 fn animation_hits_the_end_of_the_file() {
     in_both_orders(&[("a.rs", &lines())], |h| {
@@ -121,7 +121,7 @@ fn animation_hits_the_end_of_the_file() {
         near(drawn(h, "a.rs"), 300.0 * (1.0 - left(20.0)));
         h.wait(60);
         near(drawn(h, "a.rs"), last);
-        // Упёрлось - остатка нет: назад едет сразу.
+        // Упёрлось - остатка нет: назад прокручивается сразу.
         h.wheel(at, -1.0);
         h.wait(16);
         near(drawn(h, "a.rs"), last - 3.0 * (1.0 - left(16.0)));
@@ -173,7 +173,8 @@ fn typing_stops_the_animation_and_shows_the_caret_at_once() {
     });
 }
 
-/// Набор и любая команда тексту останавливают доезд там, где он нарисован, и когда курсор виден.
+/// Набор и любая команда тексту останавливают плавную прокрутку там, где он нарисован,
+/// и когда курсор виден.
 #[test]
 fn typing_stops_the_animation_where_it_is_drawn() {
     in_both_orders(&[("a.rs", &lines())], |h| {
@@ -186,7 +187,7 @@ fn typing_stops_the_animation_where_it_is_drawn() {
         h.key("x");
         h.wait(1000);
         near(drawn(h, "a.rs"), at);
-        // Команда, которая курсора не показывает, доезд тоже прерывает.
+        // Команда, которая курсора не показывает, плавную прокрутку тоже прерывает.
         h.wheel(over(h, "a.rs"), 1.0);
         h.wait(16);
         let at = drawn(h, "a.rs");
@@ -242,7 +243,7 @@ fn page_scrolls_with_the_caret() {
     });
 }
 
-/// Перечитанный с диска текст едет дальше со своего места.
+/// Перечитанный с диска текст продолжает плавную прокрутку со своего места.
 #[test]
 fn reload_does_not_stop_the_animation() {
     in_both_orders(&[("a.rs", &lines())], |h| {
@@ -302,7 +303,7 @@ fn text_rolls_sideways_to_its_longest_line() {
         h.wait(1000);
         near(view(h, "a.rs").1, 12.0);
         near(view(h, "a.rs").0, 0.0);
-        // Пальцы ведут по одной оси - той, по которой сдвинулись дальше.
+        // Пальцы прокручивают по одной оси - той, по которой сдвинулись дальше.
         h.touch(at, Some((-60.0, -40.0)));
         let cell = f64::from(h.see::<Viewport>(&h.path("a.rs")).unwrap().grid.cell);
         near(view(h, "a.rs").1, 12.0 + 90.0 / cell);
@@ -338,7 +339,7 @@ fn caret_beyond_the_right_edge_is_shown() {
     });
 }
 
-/// Меню у места текста едет и вбок вместе с ним.
+/// Меню у места текста движется и вбок вместе с ним.
 #[test]
 fn menu_at_the_text_rides_sideways() {
     let long = "x".repeat(300);
@@ -366,7 +367,7 @@ fn menu_at_the_text_rides_sideways() {
     });
 }
 
-/// У правого края меню стоит, пока его место текста не доедет до него.
+/// У правого края меню стоит, пока его место текста не дойдёт до него.
 #[test]
 fn menu_at_the_edge_waits_for_its_place_of_the_text() {
     let long = "x".repeat(300);
