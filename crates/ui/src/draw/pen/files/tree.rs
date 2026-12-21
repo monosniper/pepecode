@@ -42,7 +42,7 @@ pub(crate) const GAP: f32 = 6.0;
 pub(crate) const NAME_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 pub(crate) const BUTTON: f32 = 24.0;
-/// Полоска спрятанной панели файлов у левого края окна.
+/// Ширина свёрнутой панели файлов у левого края окна.
 pub(in crate::draw) const COLLAPSED_PANEL_WIDTH: f32 = 30.0;
 
 /// Высота строки дерева, списка и шапки панели (`size-row`).
@@ -57,7 +57,7 @@ pub struct TreeMarks<'a> {
     pub shown: Option<&'a Path>,
     /// Показанное в дереве (`show_in_tree`): подложкой выбранной, пока выделено, и без фокуса.
     pub found: Option<&'a Path>,
-    /// Клавиши у панели: выделенные строки - подложкой выбранной.
+    /// Фокус у панели: выделенные строки - подложкой выбранной.
     pub focused: bool,
     /// Строка папки, в которую ляжет перетаскиваемое.
     pub drop: Option<usize>,
@@ -133,7 +133,7 @@ pub struct FilesHeader<'a> {
 pub enum FilesHeaderSpot {
     Segment(usize),
     Add,
-    /// Спрятать панель файлов в полоску у края окна.
+    /// Свернуть панель файлов к краю окна.
     Hide,
 }
 

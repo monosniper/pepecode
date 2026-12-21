@@ -1,4 +1,4 @@
-//! Поднятые поверхности, затемнение под окошком, кольцо фокуса, плашка кода.
+//! Окошки с тенью, затемнение под окошком, кольцо фокуса, подпись на фоне кода.
 
 use super::Pen;
 use crate::draw::{
@@ -10,27 +10,27 @@ use crate::draw::{
 };
 
 impl Pen<'_> {
-    /// Цвет поверхности окошка с подложкой `text` долей `alpha`.
+    /// Цвет фона окошка с подложкой `text` долей `alpha`.
     fn on_raised(&self, alpha: u32) -> u32 {
         blend(self.look.theme.raised, self.look.theme.text, alpha)
     }
 
-    /// Подложка на поднятой поверхности: клавиша, имя плашкой, строка под указателем.
+    /// Подложка в окошке: клавиша, подпись имени на фоне, строка под указателем.
     pub fn raised_hover(&self) -> u32 {
         self.on_raised(FILL_HOVER)
     }
 
-    /// Нажатая или включённая кнопка на поднятой поверхности.
+    /// Нажатая или включённая кнопка в окошке.
     pub fn raised_active(&self) -> u32 {
         self.on_raised(FILL_ACTIVE)
     }
 
-    /// Волосяная черта на поднятой поверхности.
+    /// Волосяная черта в окошке.
     pub fn raised_hair(&self) -> u32 {
         self.on_raised(HAIRLINE_ALPHA)
     }
 
-    /// Поверхность `rect` возвышения `lift`: тень, кольцо, верхний свет.
+    /// Окошко `rect` возвышения `lift`: тень, кольцо, верхний свет.
     pub fn float(&mut self, rect: Rect, lift: Elevation) {
         let theme = &self.look.theme;
         let radius = lift.radius_of(rect, self.look.scale.ui);
@@ -56,7 +56,7 @@ impl Pen<'_> {
         self.out.round(edges, (inner, rest), radius, theme.raised);
     }
 
-    /// Затемняет всю область, кроме поверхности `hole` возвышения `lift`.
+    /// Затемняет всю область, кроме окошка `hole` возвышения `lift`.
     pub fn scrim(&mut self, hole: Rect, lift: Elevation) {
         self.out.push(Item::Scrim {
             edges: (hole.left, hole.right()),

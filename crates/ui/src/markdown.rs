@@ -25,7 +25,7 @@ pub fn classes(text: &[u8]) -> Vec<Option<HighlightKind>> {
             Event::Start(Tag::Link { .. } | Tag::Image { .. }) => HighlightKind::Property,
             Event::Start(Tag::BlockQuote(_)) => HighlightKind::Comment,
             Event::Start(Tag::Item) => {
-                // Знак пункта списка - до первого пробела.
+                // Маркер пункта списка - до первого пробела.
                 let mark = source[range.clone()].find(char::is_whitespace).unwrap_or(0);
                 classes[range.start..range.start + mark].fill(Some(HighlightKind::Keyword));
                 continue;
@@ -66,7 +66,7 @@ pub(crate) enum BlockKind {
     Paragraph,
     /// Строки блока кода: переносятся как есть, без склейки.
     Code,
-    /// Пункт списка: глубина вложенности и знак (`•`, `3.`, `☐`, `☑`).
+    /// Пункт списка: глубина вложенности и маркер (`•`, `3.`, `☐`, `☑`).
     Item(usize, String),
     Rule,
     /// Строка таблицы: ячейки через `CELL`; `true` - строка заголовка.

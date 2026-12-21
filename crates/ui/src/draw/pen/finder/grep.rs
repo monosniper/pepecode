@@ -486,14 +486,14 @@ pub enum GrepRow<'a> {
 /// Окно поиска по проекту для отрисовки.
 pub struct GrepView<'a, 'r> {
     pub input: crate::draw::InputView<'a>,
-    /// Поле замены, если окно открыто заменой; клавиши у него - `on_replace`.
+    /// Поле замены, если окно открыто заменой; фокус у него - `on_replace`.
     pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],
     /// Ошибка в выражении - красным вместо сводки.
     pub bad: bool,
-    /// Клавиши у поля запроса, а не у предпросмотра.
+    /// Фокус у поля запроса, а не у предпросмотра.
     pub focus: bool,
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> GrepRow<'r>,

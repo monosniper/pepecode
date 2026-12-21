@@ -1,4 +1,4 @@
-//! Экран настроек модалкой посреди окна: затемнение, разделы слева и файл настроек, шапка
+//! Экран настроек посреди окна: затемнение, разделы слева и файл настроек, шапка
 //! раздела, строки раздела или вкладка "Клавиши" (`keys`). Что под точкой - по той же
 //! раскладке, по которой оно нарисовано.
 
@@ -34,10 +34,10 @@ pub enum SettingsSpot {
     Field(usize),
 }
 
-/// Место модалки настроек в окне.
+/// Место экрана настроек в окне.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct SettingsLayout {
-    /// Модалка в окне.
+    /// Экран настроек в окне.
     pub area: Area,
     /// Сдвиг от места посреди окна после упора в края.
     pub shift: (f32, f32),
@@ -46,7 +46,7 @@ pub struct SettingsLayout {
 }
 
 impl SettingsLayout {
-    /// Модалка в окне `window` со сдвигом `shift` при виде `look`.
+    /// Экран настроек в окне `window` со сдвигом `shift` при виде `look`.
     pub fn new(look: &UiStyle, window: Area, shift: (f32, f32)) -> Self {
         let size = (window.width, window.height);
         let area = settings_area(size, look.scale.ui);
@@ -83,7 +83,7 @@ impl SettingsLayout {
         settings_columns(self.area.width, pen.look.scale.ui)
     }
 
-    /// Что под точкой окна `at`; `None` - пустое место модалки.
+    /// Что под точкой окна `at`; `None` - пустое место экрана настроек.
     pub fn under<A>(
         &self,
         pen: &Pen,
@@ -168,7 +168,7 @@ impl SettingsLayout {
         Some(spot.translated(self.area.left as f32, self.area.top as i32))
     }
 
-    /// Кнопка закрытия в шапке, в точках модалки.
+    /// Кнопка закрытия в шапке, в точках экрана настроек.
     fn close(&self, pen: &Pen) -> Rect {
         let body = self.columns(pen).body as usize;
         let side = pen.scaled(24.0);
@@ -181,7 +181,7 @@ impl SettingsLayout {
         }
     }
 
-    /// Рисует модалку `form` над затемнением; `lit` - что под указателем.
+    /// Рисует экран настроек `form` над затемнением; `lit` - что под указателем.
     pub fn paint<A>(&self, pen: &mut Pen, form: &SettingsView<A>, lit: Option<SettingsSpot>) {
         let rect = self.rect();
         pen.part(self.window, |pen| {
@@ -209,7 +209,7 @@ impl SettingsLayout {
         pen.part(area, |pen| self.inside(pen, form, lit));
     }
 
-    /// Содержимое модалки в её точках.
+    /// Содержимое экрана настроек в его точках.
     fn inside<A>(&self, pen: &mut Pen, form: &SettingsView<A>, lit: Option<SettingsSpot>) {
         let theme = pen.look.theme;
         let (ui, sc) = (pen.look.scale.ui, pen.look.scale);

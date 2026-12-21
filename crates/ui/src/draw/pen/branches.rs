@@ -159,7 +159,7 @@ impl BranchesLayout {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum BranchesSpot {
     Outside,
-    /// Поверхность окошка: шапка группы, подвал, поля.
+    /// Фон окошка: шапка группы, подвал, поля.
     Background,
     Field,
     Line(usize),

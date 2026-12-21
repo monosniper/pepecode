@@ -1,4 +1,4 @@
-//! Всплывающая поверхность записи сочетания у плашки строки: место, итог, плашки, кнопки.
+//! Окошко записи сочетания у плашки строки: место, итог, плашки, кнопки.
 
 use super::row_place;
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Точка окна модалки, у которой встаёт поверхность записи; `None` - её строки нет.
+/// Точка экрана настроек, у которой встаёт окошко записи; `None` - её строки нет.
 pub(super) fn anchor(
     pen: &Pen,
     frame: SettingsColumns,
@@ -58,7 +58,7 @@ pub(super) fn anchor(
     Some((at.0, at.1 + list as f64))
 }
 
-/// Строки итога по ширине поверхности.
+/// Строки итога по ширине окошка.
 fn verdict_lines(pen: &Pen, text: &str, tone: CheckTone) -> Vec<String> {
     let ui = pen.look.scale.ui;
     let sign = match tone {
@@ -81,7 +81,7 @@ fn verdict_lines(pen: &Pen, text: &str, tone: CheckTone) -> Vec<String> {
     lines
 }
 
-/// Место поверхности записи в модалке `(width, height)` и строки итога.
+/// Место окошка записи на экране настроек `(width, height)` и строки итога.
 fn popup_rect(
     pen: &Pen,
     popup: &RecordPopup,
@@ -123,7 +123,7 @@ fn popup_rect(
     (rect, lines)
 }
 
-/// Места частей поверхности записи: плашки, "+", кнопки.
+/// Места частей окошка записи: плашки, "+", кнопки.
 struct RecordPopupLayout {
     /// Плашка, её крестик и нажимается ли она.
     chips: Vec<(Rect, Option<Rect>, bool)>,
@@ -219,8 +219,8 @@ fn popup_look(popup: &RecordPopup, at: usize, look: ChipState) -> ChipState {
     }
 }
 
-/// Что под точкой модалки `at` во всплывающей поверхности записи; `Some(None)` - пустое место
-/// поверхности, нажатия она не пропускает.
+/// Что под точкой экрана настроек `at` в окошке записи; `Some(None)` - пустое место окошка,
+/// нажатия оно не пропускает.
 pub(in super::super) fn popup_under(
     pen: &Pen,
     (frame, width, height): (SettingsColumns, f32, usize),
@@ -379,9 +379,9 @@ pub(crate) const ADD: f32 = 24.0;
 /// Промежуток между значком итога и текстом.
 pub(crate) const SIGN_GAP: f32 = 8.0;
 
-/// Всплывающая поверхность записи.
+/// Окошко записи сочетания.
 pub struct RecordPopup {
-    /// Строка списка, у которой поверхность, и плашка в ней; `None` - у "+" строки.
+    /// Строка списка, у которой окошко, и плашка в ней; `None` - у "+" строки.
     pub line: usize,
     pub chip: Option<usize>,
     pub name: String,

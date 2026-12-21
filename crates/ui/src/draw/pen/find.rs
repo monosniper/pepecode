@@ -287,7 +287,7 @@ impl FindLayout {
 }
 
 impl Pen<'_> {
-    /// Переключатели поиска на поднятой поверхности; `on` - какие включены.
+    /// Переключатели поиска в окошке; `on` - какие включены.
     pub(super) fn switches(
         &mut self,
         places: &[(SearchToggle, Rect); 3],
@@ -332,10 +332,10 @@ pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [
 /// Окошко поиска по файлу для отрисовки.
 pub struct FindView<'a> {
     pub input: crate::draw::InputView<'a>,
-    /// Поле замены, если строка замены открыта; клавиши у него, а не у поля поиска - `on_replace`.
+    /// Поле замены, если строка замены открыта; фокус у него, а не у поля поиска - `on_replace`.
     pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
-    /// Клавиши у окошка: у поля с клавишами - кольцо фокуса и курсор.
+    /// Фокус у окошка: у поля с фокусом - кольцо фокуса и курсор.
     pub focus: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],

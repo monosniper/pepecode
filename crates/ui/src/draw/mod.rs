@@ -88,7 +88,7 @@ impl UiStyle {
         blend(self.theme.background, self.theme.text, alpha)
     }
 
-    /// Подложка на раме: `text` долей `alpha` из 255.
+    /// Подложка на фоне окна: `text` долей `alpha` из 255.
     pub fn on_frame(&self, alpha: u32) -> u32 {
         blend(self.theme.chrome, self.theme.text, alpha)
     }
@@ -107,7 +107,7 @@ pub static USUAL: UiStyle = UiStyle {
 };
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
-/// фокуса и плашка свёрнутого (`fill-selected`), нажатое и включённое (`fill-active`).
+/// фокуса и фон свёрнутой строки (`fill-selected`), нажатое и включённое (`fill-active`).
 pub const FILL_HOVER: u32 = 0x0d;
 pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;

@@ -35,7 +35,8 @@ pub struct FilledButton<'a> {
 }
 
 impl Pen<'_> {
-    /// Подложка кнопки по её состоянию; возвращает цвет знака или надписи на ней, в покое - `rest`.
+    /// Подложка кнопки по её состоянию; возвращает цвет значка или надписи на ней, в покое -
+    /// `rest`.
     pub fn ghost(&mut self, ghost: GhostButton, rest: u32) -> u32 {
         let theme = &self.look.theme;
         let alpha = match (ghost.hovered, ghost.is_on) {
@@ -57,7 +58,7 @@ impl Pen<'_> {
         theme.text
     }
 
-    /// Кнопка-значок; знак в покое - `rest`.
+    /// Кнопка-значок; значок в покое - `rest`.
     pub fn icon_button(&mut self, (sign, rest): (Icon, u32), ghost: GhostButton) {
         let color = self.ghost(ghost, rest);
         let rect = ghost.rect;

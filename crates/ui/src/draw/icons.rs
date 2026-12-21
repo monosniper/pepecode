@@ -1,5 +1,5 @@
 //! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш; значок
-//! типа файла с цветом (`file_sign`), значок на плашке (`icon_badge`).
+//! типа файла с цветом (`file_sign`), значок на фоне (`icon_badge`).
 
 mod set;
 
@@ -269,7 +269,7 @@ fn entry(name: &str) -> Option<&'static Entry> {
     by_name.or_else(|| (BY_EXTENSION.iter()).find(|(extensions, ..)| known(extensions, extension)))
 }
 
-/// Плашка значка (надпись посреди просмотра, карточка архива).
+/// Фон под значком (надпись посреди просмотра, карточка архива).
 pub(crate) const BADGE: f32 = 36.0;
 
 #[cfg(test)]

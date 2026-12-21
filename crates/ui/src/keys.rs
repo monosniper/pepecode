@@ -50,7 +50,7 @@ impl Display for Mods {
     }
 }
 
-/// Клавиша сочетания: буквы латиницей, знаки - по месту на раскладке US.
+/// Клавиша сочетания: буквы латиницей, прочие символы - по месту на раскладке US.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum KeyName {
     /// Буква `b'A'..=b'Z'`.
@@ -159,7 +159,8 @@ impl KeyName {
         KeyName::all().find(|key| key.file_name().eq_ignore_ascii_case(name))
     }
 
-    /// Даёт ли клавиша текст при наборе (без Ctrl, Alt и Super): буквы, цифры, знаки, пробел.
+    /// Даёт ли клавиша текст при наборе (без Ctrl, Alt и Super): буквы, цифры, прочие символы,
+    /// пробел.
     pub fn types_text(self) -> bool {
         !matches!(
             self,
@@ -262,7 +263,7 @@ pub enum Context {
     Menu,
     /// Вопрос о файле вкладки.
     Question,
-    /// Предпросмотр поиска по проекту, клавиши у текста.
+    /// Предпросмотр поиска по проекту, фокус у текста.
     Peek,
     /// Строка ввода.
     Prompt,

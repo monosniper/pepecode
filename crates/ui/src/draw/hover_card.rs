@@ -315,7 +315,7 @@ pub(crate) struct InfoStyle {
     pub(crate) body: Face,
     pub(crate) strong: Face,
     pub(crate) code: Face,
-    /// Отступ пункта списка со знаком и с номером на уровень вложенности.
+    /// Отступ пункта списка с маркером и с номером на уровень вложенности.
     pub(crate) bullet: f32,
     pub(crate) number: f32,
     /// Поле подложки кода в строке слева и справа.

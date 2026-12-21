@@ -119,7 +119,7 @@ impl Pen<'_> {
                     for (number, (mut pieces, joint)) in
                         self.wrap(block, room).into_iter().enumerate()
                     {
-                        // Знак пункта - перед первой строкой, в отступе пункта.
+                        // Маркер пункта - перед первой строкой, в отступе пункта.
                         if let (0, Some(mark)) = (number, mark) {
                             let size = self.text_width(Face::Prose, mark);
                             pieces.insert(

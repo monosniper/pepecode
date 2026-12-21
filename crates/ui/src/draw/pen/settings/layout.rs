@@ -31,7 +31,7 @@ pub(crate) struct SettingsColumns {
     pub(crate) body: f32,
 }
 
-/// Место модалки настроек в окне размером `width` на `height`: посередине.
+/// Место экрана настроек в окне размером `width` на `height`: посередине.
 pub fn settings_area((width, height): (usize, usize), scale: f32) -> Area {
     let margin = 2.0 * MODAL_MARGIN * scale;
     let fit = |most: f32, room: usize| (most * scale).min(room as f32 - margin).max(0.0) as usize;

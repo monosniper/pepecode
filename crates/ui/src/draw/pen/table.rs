@@ -1,4 +1,4 @@
-//! Предпросмотр CSV справа от текста: отдельный остров с таблицей - колонка номеров, волосяная
+//! Предпросмотр CSV справа от текста: отдельная панель с таблицей - колонка номеров, волосяная
 //! сетка, первая строка - закреплённая шапка; прокрутка идёт за текстом.
 
 use super::Pen;
@@ -26,7 +26,7 @@ pub struct TableText<'a> {
 }
 
 impl Pen<'_> {
-    /// Остров таблицы в месте `room` на раме: ряд `n` таблицы - ряд текста `n`; шапка сверху
+    /// Панель таблицы в месте `room` на фоне окна: ряд `n` таблицы - ряд текста `n`; шапка сверху
     /// поверх; слева колонка номеров строк на `inset`, строка курсора выделена, таблица сдвинута
     /// вбок так, чтобы колонка курсора была видна.
     pub fn table(&mut self, (width, height): (usize, usize), text: &TableText) {
@@ -36,7 +36,7 @@ impl Pen<'_> {
         let radius = PANE_RADIUS * scale;
         let whole = (0.0, width as f32);
         self.out.round(whole, (0, height), radius, theme.background);
-        // Таблица в волосяной рамке с полем `ISLAND_PAD` от края острова.
+        // Таблица в волосяной рамке с полем `PANE_PAD` от края панели.
         let (pad, hair) = (scaled(PANE_PAD, scale), scaled(1.0, scale));
         let inner = (
             width.saturating_sub(2 * (pad + hair)),
@@ -186,7 +186,7 @@ impl Pen<'_> {
     }
 }
 
-/// Номер колонки, в которой стоит знак `column` строки.
+/// Номер колонки, в которой стоит символ `column` строки.
 pub(crate) fn column_of(line: &str, separator: char, column: usize) -> usize {
     let mut quoted = false;
     (line.chars().take(column))
@@ -201,7 +201,7 @@ pub(crate) fn column_of(line: &str, separator: char, column: usize) -> usize {
 pub(crate) const CELL_PAD: f32 = 8.0;
 /// Черта строки курсора у левого края.
 pub(crate) const CARET_BAR: f32 = 2.0;
-/// Строка таблицы (`size-row`), скругление острова (`radius-xl`) и поле таблицы в нём.
+/// Строка таблицы (`size-row`), скругление панели (`radius-xl`) и поле таблицы в ней.
 pub(crate) const ROW: f32 = 24.0;
 pub(crate) const PANE_RADIUS: f32 = 12.0;
 pub(crate) const PANE_PAD: f32 = 6.0;

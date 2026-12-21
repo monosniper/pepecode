@@ -24,7 +24,7 @@ pub(crate) const FILTER: f32 = 20.0;
 /// Промежуток между подписью пункта меню и его клавишей.
 pub(crate) const KEY_GAP: f32 = 24.0;
 
-/// Знак в начале строки.
+/// Значок в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowIcon<'a> {
     None,

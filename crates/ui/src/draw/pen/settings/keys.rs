@@ -1,5 +1,5 @@
 //! Вкладка "Клавиши": закреплённый верх (поле поиска, поиск по нажатию, сегменты, "Сбросить
-//! все"), действия группами с плашками и кнопками строки, всплывающая поверхность записи.
+//! все"), действия группами с плашками и кнопками строки, окошко записи.
 
 pub(crate) mod view;
 
@@ -158,7 +158,7 @@ fn row_place(pen: &Pen, row: &KeyRow, (left, wide): (f32, f32), y: f32) -> RowPl
     }
 }
 
-/// Что под точкой модалки `at` во вкладке: поле поиска, верх и строки списка.
+/// Что под точкой экрана настроек `at` во вкладке: поле поиска, верх и строки списка.
 pub(super) fn under(
     pen: &Pen,
     frame: SettingsColumns,
@@ -175,7 +175,7 @@ pub(super) fn under(
         .map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)))
 }
 
-/// Поле поиска вкладки в точках модалки.
+/// Поле поиска вкладки в точках экрана настроек.
 pub(super) fn search_field(pen: &Pen, frame: SettingsColumns, view: &KeysView) -> FieldLayout {
     top(pen, frame, view, frame.body as usize).field
 }
@@ -288,7 +288,7 @@ fn spot_under(
     None
 }
 
-/// Рисует вкладку в модалке `(width, height)`; `hover` - что под указателем.
+/// Рисует вкладку на экране настроек `(width, height)`; `hover` - что под указателем.
 pub(super) fn paint(
     pen: &mut Pen,
     frame: SettingsColumns,

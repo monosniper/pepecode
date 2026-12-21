@@ -1,4 +1,4 @@
-//! Панель файлов: шапка, подвал, полоска спрятанной панели, дерево с полем имени, список.
+//! Панель файлов: шапка, подвал, свёрнутая панель, дерево с полем имени, список.
 
 pub(crate) mod tree;
 
@@ -111,7 +111,7 @@ pub fn setup_button((look, fonts): (&UiStyle, &Fonts), area: Area) -> Rect {
     }
 }
 
-/// Кнопки полоски спрятанной панели: файлы и настройки.
+/// Кнопки свёрнутой панели: файлы и настройки.
 pub fn rail_buttons(look: &UiStyle, area: Area) -> [Rect; 2] {
     let scale = look.scale;
     let (side, space) = (scale.size(BUTTON), scale.size(SPACE));
@@ -264,7 +264,7 @@ impl Pen<'_> {
         self.labeled_button((Icon::Sliders, SETTINGS, Face::Body), ghost, theme.muted);
     }
 
-    /// Полоска спрятанной панели `area`; `lit` - какая кнопка под указателем.
+    /// Свёрнутая панель `area`; `lit` - какая кнопка под указателем.
     pub fn files_rail(&mut self, area: Area, lit: Option<usize>) {
         let theme = &self.look.theme;
         let icons = [Icon::Folder, Icon::Sliders];

@@ -1,5 +1,5 @@
-//! Поднятые поверхности: окошки и меню с тенью, кольцом и верхним светом, затемнение под окном
-//! поиска по проекту, место окошка у точки; плашка-подсказка, подсказка параметров и граница
+//! Окошки и меню с тенью, кольцом и верхним светом, затемнение под окном поиска по проекту,
+//! место окошка у точки; всплывающая подсказка, подсказка параметров и граница
 //! между частями окна.
 
 use std::ops::Range;
@@ -88,7 +88,7 @@ impl Signature<'_> {
     }
 }
 
-/// Плашка-подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
+/// Всплывающая подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
 #[derive(Clone, Copy, Debug)]
 pub struct TooltipLabel<'a> {
     pub face: Face,
@@ -114,7 +114,7 @@ impl TooltipLabel<'_> {
         text + self.gap(look) + hint + 2.0 * CHIP_PAD * look.scale.ui
     }
 
-    /// Плашка с левым верхним углом `at`.
+    /// Подсказка с левым верхним углом `at`.
     pub fn paint(&self, out: &mut DrawList, look: &UiStyle, fonts: &Fonts, at: (f32, i32)) {
         let (scale, theme) = (look.scale, &look.theme);
         let height = scale.size(CHIP);
@@ -138,7 +138,7 @@ impl TooltipLabel<'_> {
         }
     }
 
-    /// Плашка под местом `spot` окна `window`, а не влезает - над строкой с его низом.
+    /// Подсказка под местом `spot` окна `window`, а не влезает - над строкой с его низом.
     pub fn draw_below(
         &self,
         out: &mut DrawList,
@@ -154,7 +154,7 @@ impl TooltipLabel<'_> {
         self.paint(out, look, fonts, (rect.left, rect.top));
     }
 
-    /// Плашка справа от места `spot`, посередине его высоты.
+    /// Подсказка справа от места `spot`, посередине его высоты.
     pub fn draw_beside(&self, out: &mut DrawList, look: &UiStyle, fonts: &Fonts, spot: Area) {
         let tall = look.scale.size(CHIP) as i32;
         let left = (spot.left + spot.width) as f32 + CHIP_GAP * look.scale.ui;
@@ -192,12 +192,12 @@ pub fn splitter(
     }
 }
 
-/// Плашка-подсказка: высота, поля, промежуток между текстом и подписью.
+/// Всплывающая подсказка: высота, поля, промежуток между текстом и подписью.
 pub(crate) const CHIP: f32 = 24.0;
 pub(crate) const CHIP_PAD: f32 = 8.0;
 pub(crate) const CHIP_GAP: f32 = 6.0;
 
-/// Возвышение поднятой поверхности.
+/// Возвышение окошка или картинки над фоном: тень и скругление.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Elevation {
     /// Меню, списки у курсора, подсказка, поиск по файлу (`shadow-e1`, `radius-lg`).
@@ -223,7 +223,7 @@ impl Elevation {
         }
     }
 
-    /// Скругление поверхности `rect` при масштабе `scale`.
+    /// Скругление окошка `rect` при масштабе `scale`.
     pub(crate) fn radius_of(self, rect: Rect, scale: f32) -> f32 {
         match self {
             Elevation::Round => rect.height as f32 / 2.0,
@@ -287,7 +287,7 @@ fn luma(color: u32) -> u32 {
     (channel(16) * 54 + channel(8) * 183 + channel(0) * 19) >> 8
 }
 
-/// Маска тени: ширина, высота и дробная часть левого края поверхности, вид, масштаб, тёмная
+/// Маска тени: ширина, высота и дробная часть левого края окошка, вид, масштаб, тёмная
 /// ли тема.
 type ShadowKey = ((u32, usize, u32), Elevation, f32, bool);
 
@@ -296,7 +296,7 @@ type ShadowKey = ((u32, usize, u32), Elevation, f32, bool);
 pub(crate) struct Shadows(Vec<(ShadowKey, ShadowMask)>);
 
 impl Shadows {
-    /// Тень возвышения `lift` под поверхностью `rect`.
+    /// Тень возвышения `lift` под окошком `rect`.
     pub(crate) fn draw(
         &mut self,
         canvas: &mut Canvas,

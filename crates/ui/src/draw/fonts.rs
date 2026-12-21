@@ -227,7 +227,7 @@ mod tests {
             let other = fonts.lay(Face::Code, "строка", scale);
             assert_eq!(other.width(), 2.0 * line.width());
         }
-        // Шрифты системы могли дать знак, которого не было.
+        // Шрифты системы могли дать символ, которого не было.
         fonts.system(&FontBase::new());
         assert!(!Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
     }

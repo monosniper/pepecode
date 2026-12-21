@@ -1,4 +1,5 @@
-//! Пустой редактор проекта: приглушённый знак, "Нет открытых файлов", сочетания поиска.
+//! Пустой редактор проекта: приглушённый значок приложения, "Нет открытых файлов", сочетания
+//! поиска.
 
 use super::{GhostButton, Pen};
 use crate::{
@@ -21,7 +22,7 @@ pub struct EmptyLayout {
     edges: (f32, f32),
 }
 
-/// Точки знака серыми и на треть видимыми, как в макете: `filter: grayscale(1); opacity: .35`.
+/// Точки значка серыми и на треть видимыми, как в макете: `filter: grayscale(1); opacity: .35`.
 fn quiet(pixel: u32) -> u32 {
     let channel = |shift: u32| (pixel >> shift) & 0xff;
     let gray = (channel(16) * 2126 + channel(8) * 7152 + channel(0) * 722) / 10_000;
@@ -86,7 +87,7 @@ impl EmptyLayout {
         row.map(|(.., act)| *act)
     }
 
-    /// `lit` - действие кнопки под указателем, `logo` - знак и не под указателем ли он.
+    /// `lit` - действие кнопки под указателем, `logo` - значок и не под указателем ли он.
     pub fn paint(&self, pen: &mut Pen, lit: Option<KeyAction>, logo: Option<(&Picture, bool)>) {
         let theme = &pen.look.theme;
         if let Some((picture, calm)) = logo {

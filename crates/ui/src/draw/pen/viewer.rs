@@ -30,7 +30,7 @@ pub enum ViewSpot {
     /// Кнопка проигрывателя в полосе над видом.
     Player,
     Zoom(ZoomButton),
-    /// Сама картинка: начало протяжки.
+    /// Сама картинка: начало перетаскивания.
     Picture,
     /// Кнопка распаковки архива.
     Unpack,
@@ -39,7 +39,7 @@ pub enum ViewSpot {
 }
 
 impl Pen<'_> {
-    /// Полоса над видом и сам вид в месте `area` от верха листа.
+    /// Полоса над видом и сам вид в месте `area` от верха страницы панели.
     pub fn view_parts(&self, area: Area) -> (Area, Area) {
         let height = self.look.scale.size(VIEW_BAR).min(area.height);
         let bar = Area { height, ..area };
@@ -144,7 +144,7 @@ impl Pen<'_> {
         }
     }
 
-    /// Значок `icon` цвета `tint` посередине плашки с левым верхним углом `at`.
+    /// Значок `icon` цвета `tint` посередине фона под ним с левым верхним углом `at`.
     fn icon_badge(&mut self, (left, top): (f32, i32), (icon, tint): (Icon, u32)) {
         let scale = self.look.scale;
         let badge = scale.size(BADGE);
@@ -156,7 +156,7 @@ impl Pen<'_> {
         self.icon(icon, Size::S20, (x, top, badge), tint);
     }
 
-    /// Надпись `notice` посреди места `(width, height)`: значок на плашке, заголовок и пояснение.
+    /// Надпись `notice` посреди места `(width, height)`: значок на фоне, заголовок и пояснение.
     pub fn notice(&mut self, (width, height): (usize, usize), notice: &Notice) {
         let (scale, theme) = (self.look.scale, &self.look.theme);
         let (error, dim, text, muted) = (theme.error, theme.dim, theme.text, theme.muted);
@@ -362,7 +362,7 @@ impl Pen<'_> {
         self.labeled_button((Icon::Fit, FIT, Face::Caption), ghost(fit, 4.0), text);
     }
 
-    /// Кнопка проигрывания посреди места `room`: круг на поднятой поверхности и треугольник.
+    /// Кнопка проигрывания посреди места `room`: круг с тенью и треугольник.
     fn play_button(&mut self, room: (usize, usize), lit: bool) {
         let ((x, y), radius) = self.play_place(room);
         let rect = Rect {
