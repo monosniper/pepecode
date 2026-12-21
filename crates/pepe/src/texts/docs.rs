@@ -6,7 +6,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_core::{Command, Editor};
 use pepe_ui::draw::{DocBlock, doc};
 
-use super::{Texts, msg::Shape, open::Follow};
+use super::{Texts, msg::DocblockChange, open::ScrollMode};
 use crate::exec::Cx;
 
 /// Показан ли блок оформленным.
@@ -19,11 +19,11 @@ pub(super) fn rendered(editor: &Editor, block: &DocBlock) -> bool {
 impl Texts {
     /// Докблоки `blocks` текста `revision`: разложить оформленные (после открытия - все, кроме
     /// блока под курсором), переключить блок, все - исходным текстом или оформленными.
-    pub(super) fn blocks(
+    pub(super) fn update_docblocks(
         &mut self,
         (path, revision): (PathBuf, u64),
         blocks: Arc<Vec<DocBlock>>,
-        shape: Shape,
+        shape: DocblockChange,
         cx: &mut Cx<Self>,
     ) {
         let open = self.open.get(&path);
@@ -36,46 +36,46 @@ impl Texts {
         let cursor = editor.cursor().line;
         let outside = |block: &&DocBlock| !(block.head + 1..=block.last).contains(&cursor);
         match shape {
-            Shape::Lay { start } => {
+            DocblockChange::Render { start } => {
                 let tall: Vec<DocBlock> = (blocks.iter())
                     .filter(|block| start && outside(block) || rendered(editor, block))
                     .cloned()
                     .collect();
                 match blocks.is_empty() {
-                    true => _ = self.docs.remove(&path),
-                    false => _ = self.docs.entry(path.clone()).or_insert(false),
+                    true => _ = self.raw_docblocks.remove(&path),
+                    false => _ = self.raw_docblocks.entry(path.clone()).or_insert(false),
                 }
-                self.tall(&path, &tall, cx);
+                self.show_rendered(&path, &tall, cx);
             }
-            Shape::Toggle(head) => {
+            DocblockChange::Toggle(head) => {
                 let Some(block) = blocks.iter().find(|block| block.head == head) else {
                     return;
                 };
                 let (shown, block) = (rendered(editor, block), block.clone());
-                self.docs.insert(path.clone(), false);
+                self.raw_docblocks.insert(path.clone(), false);
                 match shown {
                     true => {
                         let fold = Command::Fold(block.head, block.last);
-                        self.run(&path, fold, Follow::Stay, cx);
+                        self.run(&path, fold, ScrollMode::Stay, cx);
                     }
-                    false => self.tall(&path, &[block], cx),
+                    false => self.show_rendered(&path, &[block], cx),
                 }
             }
-            Shape::Raw(raw) => {
+            DocblockChange::Raw(raw) => {
                 let folds: Vec<Command> = (blocks.iter())
                     .filter(|block| raw && rendered(editor, block))
                     .map(|block| Command::Fold(block.head, block.last))
                     .collect();
-                self.docs.insert(path.clone(), raw);
+                self.raw_docblocks.insert(path.clone(), raw);
                 for fold in folds {
-                    self.run(&path, fold, Follow::Stay, cx);
+                    self.run(&path, fold, ScrollMode::Stay, cx);
                 }
             }
         }
     }
 
     /// Блоки `tall` - оформленными: высота каждого - ряды его отрисовки по ширине области.
-    fn tall(&mut self, path: &PathBuf, tall: &[DocBlock], cx: &mut Cx<Self>) {
+    fn show_rendered(&mut self, path: &PathBuf, tall: &[DocBlock], cx: &mut Cx<Self>) {
         let Some(place) = Self::place(path, cx) else {
             return;
         };
@@ -91,7 +91,7 @@ impl Texts {
     }
 
     /// Есть ли у текста докблоки и показаны ли они исходным текстом.
-    pub(super) fn docs_raw(&self, path: &PathBuf) -> Option<bool> {
-        self.docs.get(path).copied()
+    pub(super) fn shows_raw_docblocks(&self, path: &PathBuf) -> Option<bool> {
+        self.raw_docblocks.get(path).copied()
     }
 }

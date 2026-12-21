@@ -28,9 +28,9 @@ use crate::{
         work::{RunnableWork, WorkQueue},
     },
     panes::view::ShownFiles,
-    popup::msg::Ask,
-    texts::view::{Caret, Text, peeked},
-    viewers::view::{ViewedView, ViewerContent},
+    popup::msg::PopupRequest,
+    texts::view::{Caret, Text, search_preview_text},
+    viewers::view::{ViewerContent, ViewerContentView},
 };
 
 /// Имена работ: места запросов и слово итога.
@@ -281,7 +281,7 @@ impl Player {
         let shown = settings::path().map_or_else(String::new, |path| {
             pepe_lib::infra::dirs::shorten_home(&path, &home)
         });
-        harness.exec.send(ConfigMsg::File {
+        harness.exec.send(ConfigMsg::SettingsPath {
             file: Some(file),
             home: None,
             shown,
@@ -505,12 +505,13 @@ impl Player {
                 h.exec.panic_component(ComponentId::Popup);
                 let question = windows::window(name, &h.path(""));
                 h.exec
-                    .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
+                    .send(WitnessMsg::Pop(Box::new(PopupRequest::Question(question))));
             }
             Step::Menu(name) => {
                 h.exec.panic_component(ComponentId::Popup);
                 let listing = windows::listing(name, &h.path(""));
-                h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
+                h.exec
+                    .send(WitnessMsg::Pop(Box::new(PopupRequest::Menu(listing))));
             }
             Step::Fall(name) => h.exec.panic_component(part(name)),
             Step::Replies => _ = h.release(),
@@ -598,7 +599,7 @@ impl Player {
             path.display().to_string()
         };
         let shown = h.see::<ShownFiles>(&()).expect("панели");
-        let peeked = peeked(&h.exec.views());
+        let peeked = search_preview_text(&h.exec.views());
         let rows = h.exec.rows();
         let tab = |(side, path): (usize, &std::path::PathBuf)| {
             let text = h.see::<Text>(path).expect("текст вкладки");
@@ -607,7 +608,7 @@ impl Player {
                 Some(peeked) => peeked == path,
                 None => shown.shown[side].as_ref() == Some(path),
             };
-            let active = usize::from(shown.right) == side;
+            let active = usize::from(shown.right_active) == side;
             let signs = [(text.dirty, "+"), (on && active, "*"), (on && !active, "'")];
             let signs = signs
                 .into_iter()
@@ -644,8 +645,8 @@ impl Player {
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
         let screen = h
-            .see::<crate::setup::view::SettingsState>(&())
-            .map(|it| it.at);
+            .see::<crate::settings_screen::view::SettingsState>(&())
+            .map(|it| it.selected);
         seen.push(("настройки".into(), format!("{screen:?}")));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
@@ -658,7 +659,7 @@ impl Player {
         // Идёт ли распаковка показанного архива.
         let shown = h.see::<ShownFiles>(&()).and_then(|it| it.active()).cloned();
         let archive = shown.and_then(|path| match h.see::<ViewerContent>(&path) {
-            Some(ViewedView::Archive { unpacking, .. }) => Some(*unpacking),
+            Some(ViewerContentView::Archive { unpacking, .. }) => Some(*unpacking),
             _ => None,
         });
         seen.push(("распаковка".into(), format!("{archive:?}")));

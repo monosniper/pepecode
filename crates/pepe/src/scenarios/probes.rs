@@ -8,7 +8,7 @@ use pepe_ui::{draw::TextDecorations, text::Text as Label};
 use crate::{
     disk::{
         Disk,
-        msg::{DiskEvent, Settings},
+        msg::{DiskEvent, SettingsWrite},
     },
     exec::{
         Component, ComponentId, ComputeView, Cx, Event, ExecEvent, Reply, SinglePublisher,
@@ -25,26 +25,28 @@ use crate::{
         },
     },
     file_ops::msg::FileOpsEvent,
-    files::view::{ListingView, PanelList},
-    guard::{Guard, msg::Leave},
-    need::{Need, msg as need},
-    parse::{
-        Parse,
-        msg::{FileTint, ParseEvent, Question as TintQuestion},
+    files::view::{PanelList, PanelListView},
+    highlighting::{
+        Highlighting,
+        msg::{FileColorsRequest as TintQuestion, FileLineColors, HighlightingEvent},
     },
     popup::{
         Popup,
-        msg::{Ask, Choice, Item, Picked, PopupMsg, Question as PopupQuestion},
+        msg::{
+            Item, PopupAnswer, PopupMsg, PopupRequest, Question as PopupQuestion, QuestionOption,
+        },
     },
+    requirements::{Requirements, msg as need},
     servers::{
         Servers,
-        msg::{Kind, Question, Told},
+        msg::{Question, QuestionKind, ServerResponse},
     },
     system::{Inlays, ServerAnswer, ServerEvent, ServerReply, ServerStart, System},
     texts::{
-        msg::{Did, How, TextsEvent, TextsMsg},
+        msg::{CommandKind, OpenParams, TextsEvent, TextsMsg},
         view::{Decorations, Text},
     },
+    unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
     widget::list::{List, Rows},
 };
 
@@ -110,23 +112,23 @@ pub struct NoteView {
     /// Ответы сервера по порядку; отказ - `None`.
     pub answers: Vec<Option<String>>,
     /// Они же, как пришли.
-    pub told: Vec<Reply<Told>>,
+    pub told: Vec<Reply<ServerResponse>>,
     /// Ответы о программах по порядку.
-    pub needs: Vec<Reply<need::Answer>>,
+    pub needs: Vec<Reply<need::RequirementAnswer>>,
     /// Сколько раз просили записать.
     pub written: usize,
     /// Ответы на окошко по порядку.
-    pub chosen: Vec<Reply<Picked>>,
+    pub chosen: Vec<Reply<PopupAnswer>>,
     /// Чужие перемены на диске.
     pub changes: usize,
     /// Отказы по порядку.
     pub refused: Vec<Label>,
     /// Цвета кусков файла: ответы по порядку.
-    pub tints: Vec<Reply<FileTint>>,
+    pub tints: Vec<Reply<FileLineColors>>,
     /// Отказы подсветки.
     pub failures: Vec<String>,
     /// Команды текстам по порядку.
-    pub did: Vec<Did>,
+    pub did: Vec<CommandKind>,
     /// Ответы о записи настроек по порядку.
     pub stored: Vec<Reply<Result<String, String>>>,
     /// Ответы о смене проекта по порядку.
@@ -153,19 +155,19 @@ impl ViewType for TextPresence {
 #[derive(Debug)]
 pub enum WitnessMsg {
     /// Спрашивать сервер о месте правленого текста.
-    Ask(Kind),
+    Ask(QuestionKind),
     /// Спросить сервер сейчас.
     AskNow(Question),
-    Answered(Reply<Told>),
+    Answered(Reply<ServerResponse>),
     /// Записать настройки.
-    Store(Settings),
+    Store(SettingsWrite),
     Stored(Reply<Result<String, String>>),
     /// Спросить о смене проекта.
     Leave,
     Left(Reply<bool>),
     /// Спросить о программах; место вопроса - имя.
     Need(&'static str, need::Question),
-    Needed(Reply<need::Answer>),
+    Needed(Reply<need::RequirementAnswer>),
     /// На конец записи файла писать свой.
     Write(PathBuf),
     Now,
@@ -186,9 +188,9 @@ pub enum WitnessMsg {
     Cancel,
     /// Открыть окошко вопроса, сменив своё опубликованное.
     Window,
-    Chosen(Reply<Picked>),
+    Chosen(Reply<PopupAnswer>),
     /// Окошко или меню пробы; ответы - в `NoteView::chosen`.
-    Pop(Box<Ask>),
+    Pop(Box<PopupRequest>),
     /// Другие строки её меню.
     Reload(Vec<Item>),
     /// Открыть второе окошко, не отменяя первого.
@@ -226,7 +228,7 @@ pub enum WitnessMsg {
     Drop(&'static str),
     /// Спросить цвета кусков файла.
     Tint(TintQuestion),
-    Tinted(Reply<FileTint>),
+    Tinted(Reply<FileLineColors>),
     /// Свой сервер.
     Serve,
     Signal,
@@ -244,10 +246,10 @@ pub enum WitnessMsg {
 const ASKED: RequestSlot = RequestSlot::new("проба");
 const WINDOW: RequestSlot = RequestSlot::new("окошко");
 
-fn window(title: &str) -> Ask {
-    Ask::Question(PopupQuestion {
+fn window(title: &str) -> PopupRequest {
+    PopupRequest::Question(PopupQuestion {
         title: title.into(),
-        options: vec![Choice::new("да")],
+        options: vec![QuestionOption::new("да")],
         cancel: Some(0),
         ..PopupQuestion::default()
     })
@@ -266,7 +268,7 @@ pub struct Witness {
     paints: TrackedMap<Paints>,
     busy: TrackedMap<Busy>,
     hits: TrackedMap<Hits>,
-    ask: Option<Kind>,
+    ask: Option<QuestionKind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
     circle: bool,
@@ -453,8 +455,8 @@ impl ComputeView<Place> for Screen {
 }
 
 impl ComputeView<PanelList> for Hits {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ListingView {
-        ListingView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
+        PanelListView {
             label: Label::List,
             count: self.0.len(),
         }
@@ -490,10 +492,10 @@ impl Witness {
             K::CommonCancel => _ = self.hits.remove(&(), cx),
             K::ListAccept | K::ListOpenAside => {
                 let (path, at) = (root.join(&rows[list.selected()]), None);
-                let how = How {
+                let how = OpenParams {
                     show: true,
-                    aside: act == K::ListOpenAside,
-                    ..How::default()
+                    in_other_pane: act == K::ListOpenAside,
+                    ..OpenParams::default()
                 };
                 cx.send(TextsMsg::Open { path, at, how });
             }
@@ -588,7 +590,7 @@ impl Component for Witness {
                 cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
             }
             WitnessMsg::Need(name, question) => {
-                cx.ask::<Need>(question, RequestSlot::new(name), WitnessMsg::Needed);
+                cx.ask::<Requirements>(question, RequestSlot::new(name), WitnessMsg::Needed);
             }
             WitnessMsg::Store(settings) => {
                 cx.ask::<Disk>(settings, RequestSlot::new("settings"), WitnessMsg::Stored);
@@ -598,9 +600,11 @@ impl Component for Witness {
                     note.stored.push(said);
                 }
             }
-            WitnessMsg::Leave => {
-                cx.ask::<Guard>(Leave, RequestSlot::new("leave"), WitnessMsg::Left)
-            }
+            WitnessMsg::Leave => cx.ask::<UnsavedChanges>(
+                CanSwitchProject,
+                RequestSlot::new("leave"),
+                WitnessMsg::Left,
+            ),
             WitnessMsg::Left(said) => {
                 if let Some(note) = self.note(cx) {
                     note.left.push(said);
@@ -613,7 +617,9 @@ impl Component for Witness {
             }
             WitnessMsg::Answered(said) => {
                 let words = match &said {
-                    Reply::Answered(Told::Cached(it) | Told::Fresh(it)) => Some(words(&it.found)),
+                    Reply::Answered(ServerResponse::Cached(it) | ServerResponse::Fresh(it)) => {
+                        Some(words(&it.found))
+                    }
                     _ => None,
                 };
                 if let Some(note) = self.note(cx) {
@@ -665,7 +671,7 @@ impl Component for Witness {
             WitnessMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, WitnessMsg::Chosen),
             WitnessMsg::Reload(items) => {
                 let owner = ComponentId::ObserverProbe;
-                cx.send(PopupMsg::Reload { owner, items });
+                cx.send(PopupMsg::ReplaceItems { owner, items });
             }
             WitnessMsg::CloseWindow => cx.cancel(WINDOW),
             WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
@@ -684,7 +690,7 @@ impl Component for Witness {
             WitnessMsg::Drop(slot) => cx.cancel(RequestSlot::new(slot)),
             WitnessMsg::Tint(question) => {
                 let slot = RequestSlot::for_file("куски", &question.path);
-                cx.ask::<Parse>(question, slot, WitnessMsg::Tinted);
+                cx.ask::<Highlighting>(question, slot, WitnessMsg::Tinted);
             }
             WitnessMsg::Tinted(reply) => {
                 if let Some(note) = self.note(cx) {
@@ -698,7 +704,7 @@ impl Component for Witness {
             }
             WitnessMsg::Nothing => {}
             WitnessMsg::CloseAfter { left: 0, path } => {
-                cx.send(TextsMsg::Drop { paths: vec![path] })
+                cx.send(TextsMsg::CloseDiscarding { paths: vec![path] })
             }
             WitnessMsg::CloseAfter { left, path } => cx.send(WitnessMsg::CloseAfter {
                 left: left - 1,
@@ -734,12 +740,14 @@ impl Component for Witness {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Parse(ParseEvent::Failed(error)) => {
+            Event::Highlighting(HighlightingEvent::Failed(error)) => {
                 if let Some(note) = self.note(cx) {
                     note.failures.push(error.clone());
                 }
             }
-            Event::Texts(TextsEvent::Ran { did, .. }) => {
+            Event::Texts(TextsEvent::CommandDone {
+                command_kind: did, ..
+            }) => {
                 if let Some(note) = self.note(cx) {
                     note.did.push(did.clone());
                 }

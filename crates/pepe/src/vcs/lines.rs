@@ -9,7 +9,7 @@ use pepe_ui::{
     text::{Text as Words, t},
 };
 
-use super::{BLAME, DIFF, Lines, Review, Vcs, heard, msg::VcsMsg, said};
+use super::{BLAME, DIFF, LineInfo, Review, Vcs, git_output, msg::VcsMsg, output_or_empty};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader,
@@ -19,12 +19,12 @@ use crate::{
     status::msg::StatusMsg,
     system::GitOutput,
     texts::{
-        msg::{Aim, Cause, TextsMsg},
+        msg::{JumpCause, JumpTarget, TextsMsg},
         view::{Caret, Decorations, Journal, Text},
     },
 };
 
-impl ComputeView<Decorations> for Lines {
+impl ComputeView<Decorations> for LineInfo {
     /// Подпись строки курсора и изменённые строки - у показанного текста.
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextDecorations {
         let shown = seen
@@ -79,7 +79,7 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        if !self.heads.repo || !text.supported || text.dirty {
+        if !self.local_branches.has_repo || !text.supported || text.dirty {
             return;
         }
         let revision = text.revision();
@@ -96,7 +96,7 @@ impl Vcs {
             };
             let name = name.to_string_lossy();
 
-            said(world, dir, &["blame", "--porcelain", "--", &name])
+            git_output(world, dir, &["blame", "--porcelain", "--", &name])
         });
         let query = query.cached_for(DependsOn::File(path.clone()), BLAME.into());
         let path = path.clone();
@@ -121,10 +121,13 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let Some(moves) = cx.read::<Journal>(&path).and_then(|it| it.since(revision)) else {
+        let Some(moves) = cx
+            .read::<Journal>(&path)
+            .and_then(|it| it.changes_since(revision))
+        else {
             return;
         };
-        let blames = git::blame(&heard(answer));
+        let blames = git::blame(&output_or_empty(answer));
         // Без записанных строк (файл вне репозитория) авторов нет.
         let blames = match blames.iter().any(Option::is_some) {
             true => blames,
@@ -132,7 +135,7 @@ impl Vcs {
         };
         let (now, loaded, count) = (text.revision(), text.loaded, text.snapshot.line_count());
         let changes = self.lines.get(&path).map(|it| Arc::clone(&it.changes));
-        let mut lines = Lines {
+        let mut lines = LineInfo {
             revision: now,
             loaded,
             blame: Some(Arc::new(blames)),
@@ -167,7 +170,7 @@ impl Vcs {
         }
         let moves = cx
             .read::<Journal>(path)
-            .and_then(|it| it.since(known.revision));
+            .and_then(|it| it.changes_since(known.revision));
         let Some(lines) = self.lines.get_mut(path, cx) else {
             return;
         };
@@ -226,11 +229,14 @@ impl Vcs {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let Some(moves) = cx.read::<Journal>(&path).and_then(|it| it.since(revision)) else {
+        let Some(moves) = cx
+            .read::<Journal>(&path)
+            .and_then(|it| it.changes_since(revision))
+        else {
             return;
         };
         let (now, loaded, count) = (text.revision(), text.loaded, text.snapshot.line_count());
-        let mut changes = Arc::new(git::changed(&heard(answer)));
+        let mut changes = Arc::new(git::changed(&output_or_empty(answer)));
         git::shift(&mut changes, &mut None, &moves, count);
         let start = Cursor { line: 0, column: 0 };
         let fresh = Self::shown(cx).as_ref() == Some(&path)
@@ -241,7 +247,7 @@ impl Vcs {
         match self.lines.get_mut(&path, cx) {
             Some(lines) => lines.changes = changes,
             None => {
-                let lines = Lines {
+                let lines = LineInfo {
                     revision: now,
                     loaded,
                     blame: None,
@@ -251,16 +257,16 @@ impl Vcs {
             }
         }
         if let Some(line) = first {
-            let at = Aim {
+            let at = JumpTarget {
                 at: Cursor { line, column: 0 },
                 end: None,
                 center: false,
                 utf16: false,
             };
-            cx.send(TextsMsg::Go {
+            cx.send(TextsMsg::MoveCursor {
                 path,
                 at,
-                cause: Cause::Quiet,
+                cause: JumpCause::NoHistory,
             });
         }
     }
@@ -275,16 +281,16 @@ impl Vcs {
         let line = cx.read::<Caret>(&path).map_or(0, |caret| caret.cursor.line);
         match git::next_change(&changes.unwrap_or_default(), line, step) {
             Some(line) => {
-                let at = Aim {
+                let at = JumpTarget {
                     at: Cursor { line, column: 0 },
                     end: None,
                     center: true,
                     utf16: false,
                 };
-                cx.send(TextsMsg::Go {
+                cx.send(TextsMsg::MoveCursor {
                     path,
                     at,
-                    cause: Cause::Jump,
+                    cause: JumpCause::Jump,
                 });
             }
             None => cx.send(StatusMsg::Show(t(Words::NoChangedLines).into())),

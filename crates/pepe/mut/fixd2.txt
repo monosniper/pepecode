@@ -4,7 +4,11 @@
 
 # e02 панель под меню берёт нажатия
 @ files/panel.rs
-             focused_child: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+             focused_child: Some(
+                 self.lists
+                     .last()
+                     .map_or(TREE, |part| panel_list_area(*part)),
+             ),
 -            click_only_closes_menu: true,
 
 # e03 полоска спрятанной панели под меню берёт нажатия
@@ -32,7 +36,7 @@
 +                keeps_focus: false,
 
 # e07 строка сообщения отдаёт клавиши нажатием мимо
-@ talk/line.rs
+@ claude_chats/line.rs
  closes_on_outside_click: false,
 -                keeps_focus: true,
 +                keeps_focus: false,
@@ -55,14 +59,14 @@
 +                if moved.len() < usize::MAX {
 
 # e11 закрытие вкладки под экраном закрывает экран
-@ setup/mod.rs
+@ settings_screen/mod.rs
 -                    match under.as_ref().is_none_or(open) {
 +                    match true {
 
 # e12 экран над соседней помнит закрытую вкладку
-@ setup/mod.rs
--                                open.under = Some(shown);
-+                                open.under = open.under.clone();
+@ settings_screen/mod.rs
+-                                open.text_below = Some(shown);
++                                open.text_below = open.text_below.clone();
 
 # e13 копия под экраном выделяет строку
 @ texts/clip.rs
@@ -71,8 +75,8 @@
 
 # e15 меню текста - во всём окне
 @ popup/view.rs
--        Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),
-+        Anchor::Over(..) => Some(window(seen)),
+-        Anchor::Area(area, _) => Some(seen.place(area)?.1.rect.area()),
++        Anchor::Area(..) => Some(window(seen)),
 
 # e16 клавиша рвёт счёт нажатий и вне текста
 @ exec/input/pointer.rs
@@ -91,8 +95,8 @@
 
 # e19 переход гасит строку статуса
 @ status/mod.rs
--            Event::Texts(TextsEvent::Ran { aimed: false, .. } | TextsEvent::Saving)
-+            Event::Texts(TextsEvent::Ran { .. } | TextsEvent::Saving)
+-            Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
++            Event::Texts(TextsEvent::CommandDone { .. } | TextsEvent::Saving)
 
 # e20 строка поиска отдаёт клавиши нажатием в дерево
 @ exec/input/pointer.rs
@@ -118,4 +122,4 @@
 # e23 перечитанный текст мигание не начинает
 @ texts/mod.rs
                      // Перечитанный текст мигание начинает заново.
--                    self.blinks = Some(cx.now);
+-                    self.blink_start = Some(cx.now);

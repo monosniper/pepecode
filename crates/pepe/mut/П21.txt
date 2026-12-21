@@ -5,23 +5,23 @@
 +                let query = Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
 
 # 21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
-@ setup/keys.rs
--        cx.send(ConfigMsg::Store(tab::reset_all(facts(&sees))));
+@ settings_screen/keys.rs
+-        cx.send(ConfigMsg::Store(tab::reset_all(keymap_info(&sees))));
 +
 
 # 21.03 поле GitLab теряется при закрытии экрана
-@ setup/mod.rs
+@ settings_screen/mod.rs
      fn close(&mut self, cx: &mut Cx<Self>) {
 -        self.submit_gitlab(cx);
 +
 
 # 21.04 поле GitLab теряется при Esc
-@ setup/keys.rs
+@ settings_screen/keys.rs
 -                return self.submit_gitlab(cx);
 +                return;
 
 # 21.05 раздел "Окружение" без прокрутки к строке
-@ setup/input.rs
+@ settings_screen/input.rs
 -                self.reveal(row, cx);
 +
 
@@ -41,17 +41,17 @@
 +
 
 # 21.09 экран закрывается любым changed о проекте, а не сменой проекта
-@ setup/mod.rs
+@ settings_screen/mod.rs
 -                    .is_some_and(|open| open.project != project)
 +                    .is_some()
 
 # 21.10 показ другой вкладки не закрывает экран
-@ setup/mod.rs
+@ settings_screen/mod.rs
 -                    && Some(&shown) != under.as_ref()
 +                    && false
 
 # 21.11 Ctrl+Tab под экраном не закрывает его
-@ setup/mod.rs
+@ settings_screen/mod.rs
 -    K::TabsNext,
 +
 

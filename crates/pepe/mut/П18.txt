@@ -36,23 +36,23 @@
 
 # 18.07 каталог .git не слушается
 @ vcs/project.rs
--                cx.subscribe(GitWatch(git), VcsMsg::Seen)
-+                cx.subscribe(GitWatch(git.join("нет")), VcsMsg::Seen)
+-                cx.subscribe(GitWatch(git), VcsMsg::GitDirChanged)
++                cx.subscribe(GitWatch(git.join("нет")), VcsMsg::GitDirChanged)
 
 # 18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs
--    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
+-    pub(super) fn git_dir_changed(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
 -        self.outdate(&[], true, cx);
-+    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
++    pub(super) fn git_dir_changed(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
 
 # 18.09 окно просмотра подписывает ветку, а не просматриваемое
 @ vcs/project.rs
 -            Some(Review {
 -                label: Some(label), ..
--            }) => HeadingView {
+-            }) => BranchLabelView {
 +            Some(Review {
 +                label: Some(label), ..
-+            }) if false => HeadingView {
++            }) if false => BranchLabelView {
 
 # 18.10 F7 идёт назад
 @ registry.rs
@@ -75,14 +75,14 @@
 +            (listed.iter()).map(|(_, file)| (self.root.join(file), of_letter("A")));
 
 # 18.14 цвет имени во вкладке не по состоянию git
-@ panes/band.rs
+@ panes/tab_bar.rs
 -            tint: names(seen).map(|names| (path, names)),
 +            tint: None,
 
 # 18.15 цвет имени в дереве не по состоянию git
 @ files/mod.rs
--                        (&shelf.tree, top, names, view::flagged(seen)),
-+                        (&shelf.tree, top, None, view::flagged(seen)),
+-                        (&shelf.tree, top, names, view::files_with_problems(seen)),
++                        (&shelf.tree, top, None, view::files_with_problems(seen)),
 
 # 18.16 заголовок без ветки
 @ layout/mod.rs
@@ -103,14 +103,14 @@
 
 # 18.19 колонка остаётся после выключения
 @ vcs/mod.rs
--            self.blaming && blame.is_some_and(|it| !it.is_empty())
+-            self.blame_enabled && blame.is_some_and(|it| !it.is_empty())
 +            blame.is_some_and(|it| !it.is_empty())
 
 # 18.20 после перехода на ветку ответы git не устарели: состояние и авторы - из кэша
 @ vcs/project.rs
 -        self.outdate(&[], true, cx);
--        cx.send(DiskMsg::Sweep);
-+        cx.send(DiskMsg::Sweep);
+-        cx.send(DiskMsg::CheckEverything);
++        cx.send(DiskMsg::CheckEverything);
 @ vcs/mod.rs
 -                self.outdate(paths, *all || !moved.is_empty(), cx);
 +                self.outdate(paths, !moved.is_empty(), cx);
@@ -127,13 +127,13 @@
 # 18.23 переход на ветку не сверяет открытые тексты с диском
 @ vcs/project.rs
 -        self.outdate(&[], true, cx);
--        cx.send(DiskMsg::Sweep);
+-        cx.send(DiskMsg::CheckEverything);
 +        self.outdate(&[], true, cx);
 
 # 18.24 ветки с сервера заменяются известными локально, пришедшими позже
 @ vcs/branches.rs
--        let Some(known) = said(answer).filter(|_| !self.served) else {
-+        let Some(known) = said(answer) else {
+-        let Some(known) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
++        let Some(known) = output_or_none(answer) else {
 
 # 18.25 Enter в окошке перехода без выбранной ветки переходит на набранное
 @ vcs/branches.rs
@@ -142,8 +142,8 @@
 
 # 18.26 текущая ветка не отмечена в окошке перехода
 @ vcs/branches.rs
--            |name: &str, remote: bool| open.checkout && !remote && name == self.heads.head;
-+            |name: &str, remote: bool| open.checkout && !remote && name == "нет";
+-            open.checkout && !remote && name == self.local_branches.current_branch
++            open.checkout && !remote && name == "нет"
 
 # 18.27 кнопка ветки работает в окне просмотра
 @ layout/mod.rs
@@ -187,7 +187,7 @@
 
 # 18.35 знак идущего шага не вращается
 @ vcs/steps.rs
--    let sign = SPINNER[(spent.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
+-    let sign = SPINNER[(spent.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
 +    let sign = SPINNER[0];
 
 # 18.36 ссылка на запрос не открывает просмотр
@@ -206,9 +206,9 @@
 -                let problems = about.problems;
 -
 -                (
--                    About {
+-                    TextSummary {
 -                        problems,
--                        ..About::default()
+-                        ..TextSummary::default()
 -                    },
 -                    None,
 -                    None,

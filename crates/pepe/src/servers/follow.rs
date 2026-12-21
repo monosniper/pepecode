@@ -11,17 +11,18 @@ impl Servers {
             if self.command(language.module()) == Some(command)
                 && process.is_some_and(|process| !process.docs.contains_key(path))
             {
-                self.settle(path, cx);
+                self.sync_text(path, cx);
             }
         }
         self.retry(cx);
     }
 
     /// Готовый сервер узнаёт нынешний текст, и его спрашивают о токенах и строении.
-    pub(super) fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    pub(super) fn sync_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.due.remove(path);
         let text = cx.read::<Text>(path);
-        let Some((text, language)) = text.and_then(|text| Some((text, served(text)?))) else {
+        let Some((text, language)) = text.and_then(|text| Some((text, server_language(text)?)))
+        else {
             return;
         };
         let Some(command) = self.ready(language.module()).map(|(it, _)| it.clone()) else {
@@ -50,7 +51,7 @@ impl Servers {
             cx.query(query, move |answer| {
                 let path = file.clone();
 
-                ServersMsg::Told {
+                ServersMsg::TextInfoReceived {
                     path,
                     revision,
                     answer,
@@ -71,7 +72,7 @@ impl Servers {
                 continue;
             };
             if let Some(sent) = process.docs.remove(path) {
-                let touch = match sent.same && !late {
+                let touch = match sent.unchanged && !late {
                     true => Invalidation::Nothing,
                     false => Invalidation::File(path.clone()),
                 };
@@ -84,13 +85,13 @@ impl Servers {
     /// набора.
     pub(super) fn changed_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path);
-        let language = text.and_then(served);
+        let language = text.and_then(server_language);
         let but = language.and_then(|it| self.command(it.module()).cloned());
         self.close(path, but.as_ref(), cx);
         let Some((text, language)) = text.zip(language) else {
             return self.forget(path, text.is_some(), cx);
         };
-        if self.met.insert(path.clone(), text.opened) != Some(text.opened) {
+        if self.prepared_for.insert(path.clone(), text.opened) != Some(text.opened) {
             self.prepare(language, cx);
         }
         self.follow(path, cx);
@@ -98,17 +99,17 @@ impl Servers {
             return;
         };
         if !process.docs.contains_key(path) {
-            self.settle(path, cx);
+            self.sync_text(path, cx);
             self.retry(cx);
         } else if !process.knows(path, text.revision()) {
-            self.due.insert(path.clone(), cx.now + TYPING);
+            self.due.insert(path.clone(), cx.now + TYPING_DELAY);
         }
     }
 
     /// Текст закрыт или у него нет языка.
     fn forget(&mut self, path: &PathBuf, open: bool, cx: &mut Cx<Self>) {
         self.due.remove(path);
-        self.met.remove(path);
+        self.prepared_for.remove(path);
         for name in ["tokens", "outline"] {
             cx.cancel(RequestSlot::for_file(name, path));
         }
@@ -116,10 +117,10 @@ impl Servers {
         self.outlines.remove(path, cx);
         self.tokens.remove(path, cx);
         let why = match open {
-            true => Why::NoServer,
-            false => Why::Stale,
+            true => NoAnswerReason::NoServer,
+            false => NoAnswerReason::Stale,
         };
-        self.drop_waits(|wait| wait.question.path == *path, &why, cx);
+        self.refuse_waiting(|wait| wait.question.path == *path, &why, cx);
     }
 
     /// Места замечаний и токенов - к нынешнему тексту.
@@ -131,7 +132,7 @@ impl Servers {
         if self
             .problems
             .get(path)
-            .is_some_and(|held| held.behind(revision))
+            .is_some_and(|held| held.is_outdated(revision))
             && let Some(held) = self.problems.get_mut(path, cx)
         {
             held.follow(text, journal);
@@ -149,7 +150,7 @@ impl Servers {
     }
 
     /// Сервер рассказал о тексте `revision`.
-    pub(super) fn told(
+    pub(super) fn text_info_received(
         &mut self,
         path: PathBuf,
         revision: u64,
@@ -173,7 +174,7 @@ impl Servers {
             ServerAnswer::Symbols(Some(symbols)) => {
                 let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
                 let (symbols, found) = (symbols.clone(), Arc::new(found));
-                let shape = Shape(OutlineView {
+                let shape = OutlineState(OutlineView {
                     revision,
                     symbols,
                     found,

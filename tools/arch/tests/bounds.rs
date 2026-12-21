@@ -21,10 +21,10 @@ pub trait System {}
     ),
     (
         "src/registry.rs",
-        "use crate::{guard::msg::GuardMsg, texts::msg::TextsMsg};
+        "use crate::{unsaved_changes::msg::UnsavedChangesMsg, texts::msg::TextsMsg};
 fn default_handler(act: Action) -> Option<Msg> {
     Some(match act {
-        Action::Quit => GuardMsg::Quit.into(),
+        Action::Quit => UnsavedChangesMsg::Quit.into(),
         _ => return None,
     })
 }
@@ -45,7 +45,7 @@ impl Component for Texts {
     fn handle(&mut self, msg: TextsMsg, cx: &mut Cx<Self>) {
         match msg {
             TextsMsg::Open => {}
-            TextsMsg::Close => match self.left { 0 => {} _ => cx.send(GuardMsg::Quit) },
+            TextsMsg::Close => match self.left { 0 => {} _ => cx.send(UnsavedChangesMsg::Quit) },
         }
     }
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
@@ -70,26 +70,26 @@ impl Open { pub(super) fn go(&mut self) {} }
     (
         "src/texts/view.rs",
         "pub struct TextView { pub dirty: bool }
-pub fn beneath(seen: &mut TrackingReader) {}
+pub fn text_position(seen: &mut TrackingReader) {}
 ",
     ),
     (
-        "src/guard/mod.rs",
+        "src/unsaved_changes/mod.rs",
         "pub mod msg;
-pub struct Guard {}
-impl Component for Guard {
-    fn handle(&mut self, msg: GuardMsg, cx: &mut Cx<Self>) {
-        let GuardMsg::Quit = msg;
+pub struct UnsavedChanges {}
+impl Component for UnsavedChanges {
+    fn handle(&mut self, msg: UnsavedChangesMsg, cx: &mut Cx<Self>) {
+        let UnsavedChangesMsg::Quit = msg;
     }
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Guard::default();
+        *self = UnsavedChanges::default();
     }
 }
 ",
     ),
     (
-        "src/guard/msg.rs",
-        "pub enum GuardMsg { Quit }
+        "src/unsaved_changes/msg.rs",
+        "pub enum UnsavedChangesMsg { Quit }
 ",
     ),
 ];
@@ -147,19 +147,19 @@ const BAD: &[(&str, &str, &str, &str)] = &[
     (
         "src/system/mod.rs",
         "use crate::{exec",
-        "use super::{guard::msg::GuardMsg, exec",
+        "use super::{unsaved_changes::msg::UnsavedChangesMsg, exec",
         "Н2:1",
     ),
     (
         "src/system/mod.rs",
         "registry}",
-        "guard::msg::GuardMsg}",
+        "unsaved_changes::msg::UnsavedChangesMsg}",
         "Н2:1",
     ),
     // Н3: сброс.
     (
-        "src/guard/mod.rs",
-        "*self = Guard::default();",
+        "src/unsaved_changes/mod.rs",
+        "*self = UnsavedChanges::default();",
         "self.left = 0;",
         "Н3:7",
     ),
@@ -230,15 +230,15 @@ const BAD: &[(&str, &str, &str, &str)] = &[
         "Н5:8",
     ),
     (
-        "src/guard/mod.rs",
+        "src/unsaved_changes/mod.rs",
         "= msg;",
         "= msg else { return };",
         "Н5:5",
     ),
     (
-        "src/guard/mod.rs",
-        "let GuardMsg::Quit = msg;",
-        "if let GuardMsg::Quit = msg {}",
+        "src/unsaved_changes/mod.rs",
+        "let UnsavedChangesMsg::Quit = msg;",
+        "if let UnsavedChangesMsg::Quit = msg {}",
         "Н5:5",
     ),
     // Н6: действие без владельца.

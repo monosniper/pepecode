@@ -18,8 +18,8 @@ use crate::{
         input::{Button, Cursor, InputSource},
         view::{Point, PointerTarget, WorkIndicator},
     },
-    need::msg::NeedMsg,
-    viewers::view::{ViewedView, ViewerContent, view_area},
+    requirements::msg::RequirementsMsg,
+    viewers::view::{ViewerContent, ViewerContentView, view_area},
 };
 
 /// Картинка 4 на 2.
@@ -70,7 +70,7 @@ const FILES: &[(&str, &str)] = &[
 /// Окружение проверено снова: этих программ нет.
 fn without(h: &mut Harness, names: &[&str]) {
     h.absent(names);
-    h.exec.send(NeedMsg::Recheck);
+    h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
 
@@ -81,13 +81,13 @@ fn binary(h: &Harness) {
     }
 }
 
-fn viewed(h: &Harness, name: &str) -> Option<ViewedView> {
+fn viewed(h: &Harness, name: &str) -> Option<ViewerContentView> {
     h.see::<ViewerContent>(&h.path(name)).cloned()
 }
 
 fn picture(h: &Harness, name: &str) -> Option<((usize, usize), usize, Option<String>)> {
     match viewed(h, name)? {
-        ViewedView::Picture {
+        ViewerContentView::Picture {
             size,
             frames,
             video,
@@ -99,14 +99,14 @@ fn picture(h: &Harness, name: &str) -> Option<((usize, usize), usize, Option<Str
 
 fn zoom(h: &Harness, name: &str) -> Option<Zoom> {
     match viewed(h, name)? {
-        ViewedView::Picture { zoom, .. } => zoom,
+        ViewerContentView::Picture { zoom, .. } => zoom,
         _ => None,
     }
 }
 
 fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
     match viewed(h, name)? {
-        ViewedView::Note {
+        ViewerContentView::Note {
             error,
             title,
             detail,
@@ -187,14 +187,14 @@ fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
     both(FILES, |h| {
         binary(h);
         h.open("a.zip", false);
-        let Some(ViewedView::Archive { count, button, .. }) = viewed(h, "a.zip") else {
+        let Some(ViewerContentView::Archive { count, button, .. }) = viewed(h, "a.zip") else {
             panic!("{:?}", viewed(h, "a.zip"));
         };
         assert_eq!(count, Some(Ok(2)));
         assert!(button.contains('a'), "{button}");
         without(h, &["7z"]);
         h.open("a.7z", false);
-        let Some(ViewedView::Archive { count, .. }) = viewed(h, "a.7z") else {
+        let Some(ViewerContentView::Archive { count, .. }) = viewed(h, "a.7z") else {
             panic!("{:?}", viewed(h, "a.7z"));
         };
         assert_eq!(count, Some(Err(t(Label::SevenZOnlyUnpack).into())));
@@ -563,7 +563,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
     both(FILES, |h| {
         binary(h);
         h.open("a.zip", false);
-        let Some(ViewedView::Archive { button, .. }) = viewed(h, "a.zip") else {
+        let Some(ViewerContentView::Archive { button, .. }) = viewed(h, "a.zip") else {
             panic!("{:?}", viewed(h, "a.zip"));
         };
         let drawn = words(h, "a.zip");
@@ -576,7 +576,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
         h.press(unpack, Button::Left);
         let busy = matches!(
             viewed(h, "a.zip"),
-            Some(ViewedView::Archive {
+            Some(ViewerContentView::Archive {
                 unpacking: true,
                 ..
             })
@@ -657,11 +657,11 @@ fn books(h: &Harness) {
 /// Опубликованное о PDF `name`: страниц, страница посередине, верх страниц и полосы.
 fn book(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
     match viewed(h, name)? {
-        ViewedView::Pdf {
+        ViewerContentView::Pdf {
             pages,
             current,
             top,
-            strip,
+            thumbnails_top: strip,
             ..
         } => Some((pages, current, top, strip)),
         _ => None,
@@ -671,7 +671,7 @@ fn book(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
 /// Нарисованные страницы (номер и ширина) и миниатюры PDF `name`.
 fn sheets(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
     match viewed(h, name) {
-        Some(ViewedView::Pdf { drawn, thumbs, .. }) => (drawn, thumbs),
+        Some(ViewerContentView::Pdf { drawn, thumbs, .. }) => (drawn, thumbs),
         other => panic!("{other:?}"),
     }
 }

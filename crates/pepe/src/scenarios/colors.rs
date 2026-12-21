@@ -15,9 +15,9 @@ use crate::{
         ComponentId, Reply,
         work::{FinishedWork, RunnableWork, WorkQueue},
     },
-    parse::msg::{ParseMsg, Question},
+    highlighting::msg::{FileColorsRequest, HighlightingMsg},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::{Decorations, Text, Viewport},
     },
 };
@@ -128,9 +128,9 @@ fn session(h: &mut Harness, names: &[String], shown: &str) {
         h.exec.send(TextsMsg::Open {
             path: h.path(name),
             at: None,
-            how: How {
+            how: OpenParams {
                 show,
-                ..How::default()
+                ..OpenParams::default()
             },
         });
     }
@@ -200,7 +200,7 @@ fn text_with_the_keys_goes_before_the_neighbour() {
         // Грамматики поставлены: спрошены оба.
         for key in ["a.rs", "b.rs"] {
             h.click(&h.text_area(key), 0, 0);
-            h.exec.send(ParseMsg::Restart);
+            h.exec.send(HighlightingMsg::Restart);
             assert_eq!(h.start().len(), 2);
             assert_eq!(h.parsed()[0], key);
             h.settle();
@@ -213,19 +213,19 @@ fn text_with_the_keys_goes_before_the_neighbour() {
 fn language_switched_off_takes_the_colours_away() {
     both(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         assert!(decor(h, "a.rs").is_none());
         h.parsed();
         h.key("x");
         h.settle();
         assert!(h.parsed().is_empty() && decor(h, "a.rs").is_none());
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         let done = h.start();
         // Выключен посреди разбора: ответа не ждут.
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.finish(done);
         assert!(decor(h, "a.rs").is_none());
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
         assert!(spans(h, "a.rs", 1).contains(&"b".into()));
     });
@@ -242,7 +242,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         assert!(decor(h, "a.rs").is_none() && decor(h, "b.rs").is_none());
         let failures = || h.see::<ObserverRecord>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
-        h.exec.send(ParseMsg::Restart);
+        h.exec.send(HighlightingMsg::Restart);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
@@ -256,7 +256,7 @@ fn installation_during_a_parse_does_not_trust_its_answer() {
         h.ask_open("a.rs", false);
         let parses = all_but_parsing(h);
         let done = run(h, parses);
-        h.exec.send(ParseMsg::Restart);
+        h.exec.send(HighlightingMsg::Restart);
         h.finish(done);
         h.settle();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
@@ -409,7 +409,8 @@ fn folded_lines_hide_and_come_back() {
 
 fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
     let path = h.path(name);
-    h.exec.send(WitnessMsg::Tint(Question { path, from_tabs }));
+    h.exec
+        .send(WitnessMsg::Tint(FileColorsRequest { path, from_tabs }));
 }
 
 /// Ответы на вопросы о кусках: число строк с цветами; `None` - цветов нет.
@@ -446,7 +447,7 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
         assert_eq!(tinted(h)[5..], [Some(7), Some(2)]);
         h.parsed();
         // Грамматики поставлены: прежние цвета не в счёт.
-        h.exec.send(ParseMsg::Restart);
+        h.exec.send(HighlightingMsg::Restart);
         tint(h, "a.rs", false);
         h.settle();
         assert_eq!((h.parsed().len(), tinted(h).len()), (1, 8));

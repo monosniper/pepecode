@@ -9,7 +9,7 @@ use super::{
 use crate::{
     exec::{view::AreaId, work::WorkQueue},
     panes::view::ShownFiles,
-    servers::msg::Kind,
+    servers::msg::QuestionKind,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -25,7 +25,7 @@ fn project(h: &mut Harness, name: &str) {
 /// Закрыть текст вместе с правками, не спрашивая.
 fn drop_text(h: &mut Harness, name: &str) {
     let paths = vec![h.path(name)];
-    h.exec.send(TextsMsg::Drop { paths });
+    h.exec.send(TextsMsg::CloseDiscarding { paths });
 }
 
 fn answers(h: &Harness) -> Vec<Option<String>> {
@@ -78,7 +78,7 @@ fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
         assert_eq!(h.reads(), 2);
         let shown = h.see::<ShownFiles>(&()).unwrap();
         assert_eq!(
-            (shown.right, &shown.shown[1]),
+            (shown.right_active, &shown.shown[1]),
             (true, &Some(h.path("a.rs")))
         );
     });
@@ -172,7 +172,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
 fn waiting_question_is_withdrawn_from_the_service() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.exec.send(WitnessMsg::Cancel);
         h.wait(300);
@@ -297,8 +297,10 @@ fn save_asked_while_writing_writes_the_latest_text() {
 fn question_asked_by_the_change_is_answered_about_the_changed_text() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec
-            .send(WitnessMsg::Ask(Kind::Info(Cursor { line: 0, column: 0 })));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Hover(Cursor {
+            line: 0,
+            column: 0,
+        })));
         h.key("x");
         h.settle();
         h.key("y");
@@ -363,7 +365,7 @@ fn hover_inside_the_pause_sends_the_text_first_and_the_pause_is_over() {
 fn question_about_the_file_waits_for_the_pause() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
         let former = h.outline("a.rs");
         h.notes();
         h.key(" ");

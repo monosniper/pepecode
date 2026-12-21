@@ -22,8 +22,8 @@ use crate::{
         msg::LayoutMsg,
         view::{EDGES, Split, WindowLayout},
     },
-    panes::view::{PaneRects, Tabs, strip},
-    popup::view::{MenuView, OpenMenu},
+    panes::view::{PaneRects, Tabs, tab_bar_area},
+    popup::view::{OpenMenu, OpenMenuView},
 };
 
 const ABC: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
@@ -48,7 +48,7 @@ fn cross(h: &Harness, name: &str) -> Point {
     let at = h.tab(name);
     let (rect, _) = [false, true]
         .iter()
-        .flat_map(|right| h.rows(&strip(*right)))
+        .flat_map(|right| h.rows(&tab_bar_area(*right)))
         .find(|(_, text)| text == name)
         .unwrap();
 
@@ -72,7 +72,7 @@ fn place(h: &Harness, area: &AreaRef) -> Rect {
 
 /// Имена вкладок левой или правой полосы, как они нарисованы, слева направо по рядам.
 fn drawn(h: &Harness, right: bool) -> Vec<String> {
-    let mut rows = h.rows(&strip(right));
+    let mut rows = h.rows(&tab_bar_area(right));
     rows.sort_by(|(a, _), (b, _)| (a.y, a.x).partial_cmp(&(b.y, b.x)).unwrap());
 
     rows.into_iter().map(|(_, name)| name).collect()
@@ -88,7 +88,7 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
         assert_eq!(h.tabs(), "!*a.txt b.txt|*c.txt");
         assert_eq!(h.focus(), h.text_area("a.txt"));
         // Мимо вкладок - клавиши панели полосы.
-        let band = place(h, &strip(true));
+        let band = place(h, &tab_bar_area(true));
         let free = Point {
             x: band.x + band.width - 3.0,
             y: band.y + 10.0,
@@ -114,7 +114,7 @@ fn tab_under_the_pointer_is_lit_and_tells_its_path() {
     both(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let icons = |h: &Harness| {
-            let lists = h.exec.drawn(&strip(false)).next().unwrap();
+            let lists = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
             let crosses = lists.items().iter().filter(|item| {
                 matches!(
                     item,
@@ -150,7 +150,7 @@ fn tab_under_the_pointer_is_lit_and_tells_its_path() {
         h.wait(600);
         assert_eq!(h.see::<Tooltip>(&()), Some(&None));
         let seen = h.exec.views();
-        let hot = seen.hovered_source(&strip(false));
+        let hot = seen.hovered_source(&tab_bar_area(false));
         assert!(matches!(
             hot,
             Some(InputSource::Tab {
@@ -166,10 +166,17 @@ fn tab_under_the_pointer_is_lit_and_tells_its_path() {
 fn edited_tab_has_a_dot_instead_of_the_cross() {
     both(ABC, |h| {
         opened(h, &["a.txt"]);
-        let signs = |h: &Harness| h.exec.drawn(&strip(false)).next().unwrap().items().len();
+        let signs = |h: &Harness| {
+            h.exec
+                .drawn(&tab_bar_area(false))
+                .next()
+                .unwrap()
+                .items()
+                .len()
+        };
         h.exec.move_pointer(Point { x: 5.0, y: 5.0 });
         let cross = |h: &Harness| {
-            let list = h.exec.drawn(&strip(false)).next().unwrap();
+            let list = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
 
             list.items().iter().any(|it| {
                 matches!(
@@ -203,13 +210,13 @@ fn many() -> Vec<(&'static str, &'static str)> {
 }
 
 fn tops(h: &Harness) -> [usize; 2] {
-    h.see::<Tabs>(&()).unwrap().tops
+    h.see::<Tabs>(&()).unwrap().first_visible_rows
 }
 
 #[test]
 fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
     both(&many(), |h| {
-        let height = |h: &Harness| place(h, &strip(false)).height;
+        let height = |h: &Harness| place(h, &tab_bar_area(false)).height;
         h.open(MANY[0], false);
         let one = height(h);
         opened(h, &MANY[1..]);
@@ -222,7 +229,7 @@ fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
         assert!(drawn(h, false).contains(&MANY[17].to_owned()));
         assert!(!drawn(h, false).contains(&MANY[0].to_owned()));
         // Щелчок колеса - ряд, сразу и без доезда.
-        let band = place(h, &strip(false));
+        let band = place(h, &tab_bar_area(false));
         let at = Point {
             x: band.x + 50.0,
             y: band.y + 20.0,
@@ -259,7 +266,7 @@ fn only_the_panel_with_the_keys_rolls_and_the_other_shows_its_tab() {
         h.open(MANY[17], true);
         assert!(h.tabs().ends_with("|!*18.txt"));
         let before = tops(h);
-        let band = place(h, &strip(false));
+        let band = place(h, &tab_bar_area(false));
         let at = Point {
             x: band.x + 50.0,
             y: band.y + 20.0,
@@ -327,7 +334,7 @@ fn drop_slot_is_counted_without_the_carried_tab() {
     both(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let (rect, _) = h
-            .rows(&strip(false))
+            .rows(&tab_bar_area(false))
             .into_iter()
             .find(|(_, name)| name == "b.txt")
             .unwrap();
@@ -361,7 +368,7 @@ fn wheel_over_the_other_strip_leaves_the_own_rows() {
         assert!(h.tabs().starts_with('!'), "{}", h.tabs());
         let before = tops(h);
         assert!(before[0] > 0, "{before:?}");
-        let band = place(h, &strip(true));
+        let band = place(h, &tab_bar_area(true));
         let at = Point {
             x: band.x + 30.0,
             y: band.y + 10.0,
@@ -523,7 +530,7 @@ fn acts_close_the_tabs_of_their_panel() {
     }
 }
 
-fn menu(h: &Harness) -> Option<&MenuView> {
+fn menu(h: &Harness) -> Option<&OpenMenuView> {
     h.see::<OpenMenu>(&())
 }
 
@@ -628,7 +635,7 @@ fn path_of_the_shown_file_is_copied_by_its_keys() {
 }
 
 fn share(h: &Harness) -> f32 {
-    h.see::<Split>(&()).unwrap().share
+    h.see::<Split>(&()).unwrap().left_share
 }
 
 #[test]
@@ -636,7 +643,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
     both(ABC, |h| {
         opened(h, &["a.txt", "|b.txt"]);
         let gap = |h: &Harness| {
-            let gap = h.see::<WindowLayout>(&()).unwrap().gaps[1].unwrap();
+            let gap = h.see::<WindowLayout>(&()).unwrap().dividers[1].unwrap();
 
             Point {
                 x: gap.left as f64 + 3.0,
@@ -679,10 +686,10 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
         assert_eq!((before.panel.width, before.rail.width), (272, 0));
         h.exec.send(LayoutMsg::ShowPanel);
         assert_eq!(rooms(h), before, "показанная показана");
-        h.exec.send(LayoutMsg::FlipPanel);
+        h.exec.send(LayoutMsg::TogglePanel);
         let hidden = rooms(h);
         assert_eq!((hidden.panel.width, hidden.rail.width), (0, 30));
-        assert_eq!(hidden.gaps[0], None);
+        assert_eq!(hidden.dividers[0], None);
         assert_eq!(place(h, &EDITOR).x, 30.0);
         h.exec.send(LayoutMsg::ShowPanel);
         assert_eq!(rooms(h), before);
@@ -716,7 +723,7 @@ fn empty_editor_offers_the_searches() {
         let line = h.see::<crate::search::view::Prompt>(&());
         assert_eq!(
             line.map(|it| it.kind),
-            Some(crate::search::view::Kind::File)
+            Some(crate::search::view::SearchKind::File)
         );
         h.key("Esc");
         h.open("a.txt", false);

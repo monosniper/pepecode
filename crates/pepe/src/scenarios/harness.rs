@@ -70,16 +70,16 @@ use crate::{
         work::{FinishedWork, PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     },
     file_ops::view::NameField,
-    files::view::{ExpandedFolders, FileTree, LineView, TREE},
+    files::view::{ExpandedFolders, FileTree, TREE, TreeRowView},
     hints::view::{Hover, SignatureHint},
     layout::view::{PROMPT, Split},
-    panes::view::{ShownFiles, Tabs, strip, text_area},
+    panes::view::{ShownFiles, Tabs, tab_bar_area, text_area},
     popup::{
         msg::{Anchor, PopupMsg},
         view::{Dialog, OpenMenu},
     },
     preview::view::PreviewPane,
-    search::view::{Kind, Prompt, PromptView},
+    search::view::{Prompt, PromptView, SearchKind},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     system::{
@@ -89,8 +89,8 @@ use crate::{
         ServerStart, System, SystemClipboard, WatchEvent, store,
     },
     texts::{
-        msg::{How, TextsMsg},
-        view::{Caret, Text, Viewport, peeked},
+        msg::{OpenParams, TextsMsg},
+        view::{Caret, Text, Viewport, search_preview_text},
     },
 };
 
@@ -1073,7 +1073,7 @@ impl Harness {
     fn configured(&mut self) {
         self.exec.send(ConfigMsg::Settings(scene("pylsp")));
         let file = self.settings_file();
-        self.exec.send(ConfigMsg::File {
+        self.exec.send(ConfigMsg::SettingsPath {
             shown: file.display().to_string(),
             file: Some(file),
             home: None,
@@ -1318,7 +1318,7 @@ impl Harness {
 
     /// Точка внутри вкладки файла `name`: на её имени.
     pub fn tab(&self, name: &str) -> Point {
-        let names = [false, true].map(|right| self.rows(&strip(right)));
+        let names = [false, true].map(|right| self.rows(&tab_bar_area(right)));
         let found = names.iter().flatten().find(|(_, text)| text == name);
         let (rect, _) = found.unwrap_or_else(|| panic!("вкладки {name} не видно: {names:?}"));
 
@@ -1344,7 +1344,7 @@ impl Harness {
 
                 format!("{star}{}", path.file_name().unwrap().to_string_lossy())
             });
-            let own = if usize::from(shown.right) == side {
+            let own = if usize::from(shown.right_active) == side {
                 "!"
             } else {
                 ""
@@ -1434,10 +1434,10 @@ impl Harness {
     /// Просьба открыть файл в панели клавиш, в соседней - с `aside`.
     pub fn ask_open(&mut self, name: &str, aside: bool) {
         let (path, at) = (self.path(name), None);
-        let how = How {
-            aside,
+        let how = OpenParams {
+            in_other_pane: aside,
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         self.exec.send(TextsMsg::Open { path, at, how });
     }
@@ -1477,7 +1477,7 @@ impl Harness {
 
     /// Окошко поиска по проекту ищет `text`; найденное пришло, прочее начатое ждёт `work`.
     pub fn grep(&mut self, text: &str) {
-        let open = self.prompt().is_some_and(|it| it.kind == Kind::Grep);
+        let open = self.prompt().is_some_and(|it| it.kind == SearchKind::Grep);
         if !open || self.focus() != PROMPT {
             self.key("Ctrl+Shift+F");
         }
@@ -1495,12 +1495,16 @@ impl Harness {
         let word = text.split(word).find(|it| !it.is_empty()).unwrap();
         self.grep(word);
         for _ in 0..self.prompt().unwrap().rows.unwrap().count {
-            if peeked(&self.exec.views()) == Some(&path) {
+            if search_preview_text(&self.exec.views()) == Some(&path) {
                 return;
             }
             self.key("Down");
         }
-        assert_eq!(peeked(&self.exec.views()), Some(&path), "не найден");
+        assert_eq!(
+            search_preview_text(&self.exec.views()),
+            Some(&path),
+            "не найден"
+        );
     }
 
     /// Слова строки ввода и её списка для итогов записей; `was` - прежние слова списка: он
@@ -1509,7 +1513,7 @@ impl Harness {
         if let Some(words) = self.branches() {
             return [("строка", words), ("список", String::new())];
         }
-        if let Some(asking) = crate::status::view::asking(&self.exec.views()) {
+        if let Some(asking) = crate::status::view::open_input_line(&self.exec.views()) {
             let (label, text) = (&asking.label, &asking.text);
             let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
 
@@ -1523,7 +1527,7 @@ impl Harness {
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
             // Поле узла GitLab - тоже строка.
-            let screen = self.see::<crate::setup::view::SettingsState>(&());
+            let screen = self.see::<crate::settings_screen::view::SettingsState>(&());
             let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
                 let label = t(Label::AskGitlab);
 
@@ -1537,18 +1541,21 @@ impl Harness {
             ];
         };
         let label = t(match line.kind {
-            Kind::Find => Label::AskFind,
-            Kind::Grep => Label::AskGrep,
-            Kind::File => Label::AskFile,
+            SearchKind::Find => Label::AskFind,
+            SearchKind::Grep => Label::AskGrep,
+            SearchKind::File => Label::AskFile,
         });
-        let with = line.with.as_ref().map(|with| format!(" -> {with:?}"));
-        let (text, switches, on) = (&line.text, line.switches, line.on_replace);
+        let with = line
+            .replacement
+            .as_ref()
+            .map(|with| format!(" -> {with:?}"));
+        let (text, switches, on) = (&line.text, line.switches, line.replace_focused);
         let with = with.unwrap_or_default();
         let words = format!("{label} {text:?}{with} {switches:?} замена в фокусе {on}");
-        let rows = line.rows.filter(|_| line.kind == Kind::File);
+        let rows = line.rows.filter(|_| line.kind == SearchKind::File);
         let listed = rows.map(|rows| match rows.count {
             0 => String::new(),
-            count => format!("{count} строк, выбрана {}, в панели false", rows.picked),
+            count => format!("{count} строк, выбрана {}, в панели false", rows.selected),
         });
 
         [("строка", words), ("список", listed.unwrap_or(was.into()))]
@@ -1624,7 +1631,7 @@ impl Harness {
     /// Видимые строки дерева: "src>" - свёрнут, "src<" - раскрыт, "*" - выделена; отступ - уровень.
     pub fn tree(&self) -> Vec<String> {
         let lines = self.see::<FileTree>(&()).expect("дерево").lines.iter();
-        let line = |line: &LineView| {
+        let line = |line: &TreeRowView| {
             let name = line.path.file_name().unwrap().to_string_lossy();
             let sign = match (line.dir, line.open) {
                 (false, _) => "",
@@ -1645,7 +1652,7 @@ impl Harness {
 
         format!(
             "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
-            tree.keys, tree.count, tree.selected, tree.marked
+            tree.has_focus, tree.count, tree.selected, tree.marked
         )
     }
 
@@ -1866,10 +1873,10 @@ impl Harness {
         };
         self.exec.send(PopupMsg::Menu {
             origin,
-            at: text_area(path.clone()),
+            area: text_area(path.clone()),
             anchor: Anchor::Text(path, (caret.line, caret.column)),
             acts: vec![Act::EditUndo, Act::FindInFile],
-            on: Vec::new(),
+            enabled: Vec::new(),
         });
         self.settle();
     }
@@ -2276,7 +2283,7 @@ impl Harness {
 
     /// Знак работы в строке статуса.
     pub fn sign(&self) -> String {
-        let lit = crate::status::view::lit(&self.exec.views());
+        let lit = crate::status::view::current_indicator(&self.exec.views());
 
         lit.map_or(String::new(), |lit| format!("{:?}", lit.indicator))
     }
@@ -2398,7 +2405,7 @@ impl Harness {
     pub fn popups(&self) -> [(&'static str, String); 3] {
         let menu = self.see::<OpenMenu>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
-            let (count, at, typed) = (menu.shown.len(), menu.picked, &menu.typed);
+            let (count, at, typed) = (menu.visible_items.len(), menu.selected, &menu.typed);
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
         });

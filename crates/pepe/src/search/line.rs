@@ -9,11 +9,11 @@ use pepe_ui::{
 };
 
 use super::{
-    Find,
-    files::Files,
-    grep::Grep,
+    TextSearch,
+    files::FileSearch,
+    grep::ProjectSearch,
     paint,
-    view::{Kind, Prompt, PromptView, RowsView},
+    view::{Prompt, PromptView, ResultsView, SearchKind},
 };
 use crate::{
     exec::{
@@ -28,27 +28,27 @@ use crate::{
     },
 };
 
-pub(super) struct Line {
+pub(super) struct SearchLine {
     /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
     pub(super) number: u64,
     origin: Origin,
-    pub(super) query: Field,
+    pub(super) query_field: Field,
     /// Поле замены, если открыто.
-    pub(super) with: Option<Field>,
+    pub(super) replacement_field: Option<Field>,
     /// Клавиши строки - у поля замены.
-    pub(super) on_replace: bool,
+    pub(super) replace_focused: bool,
     pub(super) flags: Flags,
     /// Искомое; `None` - искать нечего.
-    pub(super) wanted: Option<Arc<Query>>,
-    pub(super) bad: Option<BadPattern>,
-    pub(super) of: Of,
+    pub(super) query: Option<Arc<Query>>,
+    pub(super) pattern_error: Option<BadPattern>,
+    pub(super) mode: SearchMode,
 }
 
 /// Что ищет строка и что под ней.
-pub(super) enum Of {
-    Find(Find),
-    File(Files),
-    Grep(Box<Grep>),
+pub(super) enum SearchMode {
+    Find(TextSearch),
+    File(FileSearch),
+    Grep(Box<ProjectSearch>),
 }
 
 /// Действия обеих строк с переключателями и полем замены, кроме действий поля.
@@ -92,61 +92,61 @@ const FILE_ACTS: &[K] = &concat_actions::<{ FILE.len() + PAGES.len() + field::AC
 ]);
 
 /// Действия строки, пока клавиши у предпросмотра.
-const PEEK_ACTS: &[K] = &[K::CommonCancel];
+const PREVIEW_ACTS: &[K] = &[K::CommonCancel];
 
 /// Выбор найденного по проекту: удержание Enter его не повторяет.
-const CHOICE: &[K] = &[K::ListAccept, K::ListOpenAside, K::FindSelectFound];
+const NO_REPEAT_ACTS: &[K] = &[K::ListAccept, K::ListOpenAside, K::FindSelectFound];
 
 /// Какие действия раскладки берёт хоть одна строка.
 #[cfg(test)]
 pub(crate) const ACTS: [&[K]; 3] = [FIND_ACTS, GREP_ACTS, FILE_ACTS];
 
-impl Line {
+impl SearchLine {
     pub(super) fn new(
         (number, origin): (u64, Origin),
         text: String,
         with: Option<String>,
         flags: Flags,
-        of: Of,
+        mode: SearchMode,
     ) -> Self {
-        Line {
+        SearchLine {
             number,
             origin,
-            query: Field::new(text),
+            query_field: Field::new(text),
             // Клавиши - пустому полю замены.
-            on_replace: with.as_ref().is_some_and(String::is_empty),
-            with: with.map(Field::new),
+            replace_focused: with.as_ref().is_some_and(String::is_empty),
+            replacement_field: with.map(Field::new),
             flags,
-            wanted: None,
-            bad: None,
-            of,
+            query: None,
+            pattern_error: None,
+            mode,
         }
     }
 
-    pub(super) fn kind(&self) -> Kind {
-        match self.of {
-            Of::Find(_) => Kind::Find,
-            Of::File(_) => Kind::File,
-            Of::Grep(_) => Kind::Grep,
+    pub(super) fn kind(&self) -> SearchKind {
+        match self.mode {
+            SearchMode::Find(_) => SearchKind::Find,
+            SearchMode::File(_) => SearchKind::File,
+            SearchMode::Grep(_) => SearchKind::Grep,
         }
     }
 
     /// Поле поиска или замены (`id` 1).
     pub(super) fn field(&mut self, id: usize) -> &mut Field {
-        match (id, &mut self.with) {
+        match (id, &mut self.replacement_field) {
             (1, Some(with)) => with,
-            _ => &mut self.query,
+            _ => &mut self.query_field,
         }
     }
 
     /// Поле, у которого клавиши.
-    pub(super) fn typing(&mut self) -> &mut Field {
-        self.field(usize::from(self.on_replace))
+    pub(super) fn focused_field(&mut self) -> &mut Field {
+        self.field(usize::from(self.replace_focused))
     }
 
     /// Искомое - по набранному и переключателям.
-    pub(super) fn aim(&mut self) {
-        (self.wanted, self.bad) = match self.query.text() {
+    pub(super) fn update_query(&mut self) {
+        (self.query, self.pattern_error) = match self.query_field.text() {
             "" => (None, None),
             text => match Query::new(text, self.flags) {
                 Ok(query) => (Some(Arc::new(query)), None),
@@ -156,15 +156,15 @@ impl Line {
     }
 
     /// Поле замены открыто, клавиши ему, или закрыто.
-    pub(super) fn flip_replace(&mut self) {
-        self.with = match self.with.take() {
+    pub(super) fn toggle_replace(&mut self) {
+        self.replacement_field = match self.replacement_field.take() {
             Some(_) => None,
             None => Some(Field::new("")),
         };
-        self.on_replace = self.with.is_some();
+        self.replace_focused = self.replacement_field.is_some();
     }
 
-    pub(super) fn flip(&mut self, switch: SearchToggle) {
+    pub(super) fn toggle(&mut self, switch: SearchToggle) {
         let flag = match switch {
             SearchToggle::Case => &mut self.flags.case,
             SearchToggle::Word => &mut self.flags.word,
@@ -178,45 +178,48 @@ impl Line {
     }
 
     /// Ошибка в выражении словами.
-    pub(super) fn wrong(&self) -> Option<String> {
-        let BadPattern { at, problem } = self.bad?;
+    pub(super) fn error_text(&self) -> Option<String> {
+        let BadPattern { at, problem } = self.pattern_error?;
 
         Some(Phrase::BadPattern { at, problem }.to_string())
     }
 
     /// Клавиши у предпросмотра.
-    pub(super) fn peeking(&self) -> bool {
-        matches!(&self.of, Of::Grep(grep) if grep.inside.is_some())
+    pub(super) fn is_preview_focused(&self) -> bool {
+        matches!(&self.mode, SearchMode::Grep(grep) if grep.focused_preview.is_some())
     }
 }
 
-impl ComputeView<Prompt> for Line {
+impl ComputeView<Prompt> for SearchLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PromptView {
-        let typing = match &self.with {
-            Some(with) if self.on_replace => with,
-            _ => &self.query,
+        let typing = match &self.replacement_field {
+            Some(with) if self.replace_focused => with,
+            _ => &self.query_field,
         };
         let Input {
             caret, selection, ..
         } = typing.input();
-        let rows = match &self.of {
-            Of::Find(_) => None,
-            Of::File(files) => Some((files.rows.len(), &files.list, files.version)),
-            Of::Grep(grep) => Some((grep.lines.len(), &grep.list, grep.version)),
+        let rows = match &self.mode {
+            SearchMode::Find(_) => None,
+            SearchMode::File(files) => Some((files.rows.len(), &files.list, files.version)),
+            SearchMode::Grep(grep) => Some((grep.lines.len(), &grep.list, grep.version)),
         };
 
         PromptView {
             kind: self.kind(),
-            text: self.query.text().to_owned(),
-            with: self.with.as_ref().map(|with| with.text().to_owned()),
-            on_replace: self.on_replace,
+            text: self.query_field.text().to_owned(),
+            replacement: self
+                .replacement_field
+                .as_ref()
+                .map(|with| with.text().to_owned()),
+            replace_focused: self.replace_focused,
             switches: self.switches(),
-            bad: self.wrong(),
+            pattern_error: self.error_text(),
             caret,
             selection,
-            rows: rows.map(|(count, list, version)| RowsView {
+            rows: rows.map(|(count, list, version)| ResultsView {
                 count,
-                picked: list.selected(),
+                selected: list.selected(),
                 top: list.top(),
                 version,
             }),
@@ -224,9 +227,9 @@ impl ComputeView<Prompt> for Line {
     }
 }
 
-impl ComputeView<Area> for Line {
+impl ComputeView<Area> for SearchLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        let peeking = self.peeking();
+        let peeking = self.is_preview_focused();
 
         AreaView {
             origin: Some(self.origin.clone()),
@@ -240,22 +243,22 @@ impl ComputeView<Area> for Line {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            focused_child: match &self.of {
-                Of::Grep(grep) => grep.inside.clone(),
+            focused_child: match &self.mode {
+                SearchMode::Grep(grep) => grep.focused_preview.clone(),
                 _ => None,
             },
-            actions: match self.of {
-                _ if peeking => PEEK_ACTS,
-                Of::Find(_) => FIND_ACTS,
-                Of::File(_) => FILE_ACTS,
-                Of::Grep(_) => GREP_ACTS,
+            actions: match self.mode {
+                _ if peeking => PREVIEW_ACTS,
+                SearchMode::Find(_) => FIND_ACTS,
+                SearchMode::File(_) => FILE_ACTS,
+                SearchMode::Grep(_) => GREP_ACTS,
             },
-            no_repeat: match self.of {
-                Of::Grep(_) => CHOICE,
+            no_repeat: match self.mode {
+                SearchMode::Grep(_) => NO_REPEAT_ACTS,
                 _ => &[],
             },
             ..AreaView::without_keys(AreaKind::InputLine {
-                closes_on_outside_click: self.kind() != Kind::Find,
+                closes_on_outside_click: self.kind() != SearchKind::Find,
                 keeps_focus: false,
                 above_backdrop: false,
             })
@@ -263,7 +266,7 @@ impl ComputeView<Area> for Line {
     }
 }
 
-impl ComputeView<Place> for Line {
+impl ComputeView<Place> for SearchLine {
     /// Поиск в тексте - в углу текста активной панели, окошки - над всем её текстом.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         seen.read::<PaneRects>(&());

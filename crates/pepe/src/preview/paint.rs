@@ -14,7 +14,7 @@ use pepe_ui::draw::{
     },
 };
 
-use super::{Shot, view::preview_area};
+use super::{TextPreview, view::preview_area};
 use crate::{
     exec::{
         ViewReader,
@@ -36,12 +36,12 @@ fn place(path: &Path, seen: &ViewReader) -> Option<(Rect, usize)> {
 }
 
 /// Место картинки SVG `path`.
-pub(super) fn room(path: &Path, seen: &ViewReader) -> Option<Rect> {
+pub(super) fn svg_area(path: &Path, seen: &ViewReader) -> Option<Rect> {
     place(path, seen).map(|(rect, _)| rect)
 }
 
 /// Левый край текста и правый край предпросмотра `path`: по ним ведут границу.
-pub(super) fn span(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
+pub(super) fn divider_range(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
     let (rect, _) = place(path, seen)?;
     let text = seen.place(&text_area(path.to_owned()))?.1.rect;
 
@@ -49,30 +49,33 @@ pub(super) fn span(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
 }
 
 /// Доля прокрутки текста `path` в `now`: нарисованный верх (с доездом) к последнему ряду.
-fn share(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
+fn scroll_fraction(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
     let Some(view) = seen.read::<Viewport>(path) else {
         return 0.0;
     };
     let rows = (view.total.saturating_sub(1)).max(1) as f32;
-    let top = view.top + view.glide.map_or(0.0, |glide| glide.offset(now));
+    let top = view.top
+        + view
+            .vertical_animation
+            .map_or(0.0, |glide| glide.offset(now));
 
     (top as f32 / rows).clamp(0.0, 1.0)
 }
 
 /// Markdown, разложенный по месту предпросмотра.
-pub(super) struct Laid {
+pub(super) struct MarkdownLayout {
     pub(super) document: Document,
     rect: Rect,
     shift: f32,
 }
 
 /// Раскладка Markdown текста `path` по его месту; не Markdown или нет места - `None`.
-pub(super) fn laid(
+pub(super) fn markdown_layout(
     path: &PathBuf,
-    shot: &Shot,
+    shot: &TextPreview,
     (seen, now): (&ViewReader, Instant),
-) -> Option<Laid> {
-    let Some(Ready::Markdown(blocks)) = &shot.ready else {
+) -> Option<MarkdownLayout> {
+    let Some(Ready::Markdown(blocks)) = &shot.parsed else {
         return None;
     };
     let (rect, _) = place(path, seen)?;
@@ -80,16 +83,16 @@ pub(super) fn laid(
     let document = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
         pen.markdown_layout(blocks, area.width)
     });
-    let shift = document.shift(area.height, share(path, seen, now));
+    let shift = document.shift(area.height, scroll_fraction(path, seen, now));
 
-    Some(Laid {
+    Some(MarkdownLayout {
         document,
         rect,
         shift,
     })
 }
 
-impl Laid {
+impl MarkdownLayout {
     fn local(&self, at: Point) -> (f32, f32) {
         ((at.x - self.rect.x) as f32, (at.y - self.rect.y) as f32)
     }
@@ -124,7 +127,7 @@ impl Laid {
 /// SVG. Колесо над Markdown и таблицей идёт мимо.
 pub(super) fn under(
     path: &PathBuf,
-    shot: &Shot,
+    shot: &TextPreview,
     (at, now): (Point, Instant),
     seen: &ViewReader,
 ) -> HitInfo {
@@ -156,9 +159,9 @@ pub(super) fn under(
             ..HitInfo::default()
         };
     }
-    match &shot.ready {
+    match &shot.parsed {
         Some(Ready::Markdown(_)) => {
-            let Some(laid) = laid(path, shot, (seen, now)) else {
+            let Some(laid) = markdown_layout(path, shot, (seen, now)) else {
                 return HitInfo::default();
             };
             let spot = laid
@@ -198,7 +201,7 @@ pub(super) fn under(
 /// разобранное - пусто, без мигания чужим содержимым.
 pub(super) fn paint(
     path: &PathBuf,
-    (shot, chosen): (&Shot, Option<(MarkdownSpot, MarkdownSpot)>),
+    (shot, chosen): (&TextPreview, Option<(MarkdownSpot, MarkdownSpot)>),
     now: Instant,
     (look, seen): (&Look, &ViewReader),
     out: &mut Display,
@@ -218,7 +221,7 @@ pub(super) fn paint(
         look,
         fonts: seen.fonts(),
     };
-    match &shot.ready {
+    match &shot.parsed {
         Some(Ready::Table(shape)) => {
             let (Some(text), Some(view), Some(caret)) = (
                 seen.read::<Text>(path),
@@ -257,7 +260,7 @@ pub(super) fn paint(
             pen.part(area, |pen| pen.svg(room, (shot_view, error), lit));
         }
         ready => {
-            let laid = laid(path, shot, (seen, now));
+            let laid = markdown_layout(path, shot, (seen, now));
             let empty;
             let (document, shift) = match &laid {
                 Some(laid) if matches!(ready, Some(Ready::Markdown(_))) => {
@@ -280,7 +283,7 @@ pub(super) fn paint(
 fn first_line(rows: &[crate::texts::view::Row], origin: usize, row: usize) -> Option<usize> {
     let index = row.checked_sub(origin)?;
     if let Some(it) = rows.get(index) {
-        return (it.piece == 0).then_some(it.line);
+        return (it.row_in_line == 0).then_some(it.line);
     }
     let last = rows.last()?;
 

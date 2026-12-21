@@ -477,7 +477,7 @@ fn double_click_on_the_last_quarter_of_a_wide_letter() {
     both(&[("a.txt", "a漢 b\n")], |h| {
         h.open("a.txt", false);
         let view = h.see::<Viewport>(&h.path("a.txt")).unwrap();
-        let stops = [1, 2].map(|column| view.rows[0].stop(column));
+        let stops = [1, 2].map(|column| view.rows[0].char_edge(column));
         let (gutter, place) = (view.grid.gutter, place(h, "a.txt"));
         let wide = stops[1] - stops[0];
         for part in [0.1, 0.5, 0.95] {

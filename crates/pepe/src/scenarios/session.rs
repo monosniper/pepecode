@@ -288,10 +288,11 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         fs::write(&file, format!("place 0.0-0.3;0.0;0;0; {a}\n")).unwrap();
         let other = other(h);
         let places = places(&fs::read(&file).unwrap());
-        let answer = crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::Resume {
-            places,
-            ..Default::default()
-        }));
+        let answer =
+            crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
+                places,
+                ..Default::default()
+            }));
         // Сеанс нового корня ещё не прочитан, а прежний дочитан.
         h.exec.send(SessionMsg::Open(other));
         h.exec.send(SessionMsg::Read { root, answer });
@@ -343,7 +344,7 @@ fn fallen_read_of_the_session_reads_an_empty_one() {
         h.exec.send(crate::texts::msg::TextsMsg::Open {
             path: h.path("a.rs"),
             at: None,
-            how: crate::texts::msg::How {
+            how: crate::texts::msg::OpenParams {
                 show: true,
                 ..Default::default()
             },
@@ -446,7 +447,7 @@ fn project_menu_without_a_point_stands_at_the_left_edge() {
             area: crate::exec::view::AreaId::Menu,
         };
         let menu = crate::exec::place_of(&h.exec, &menu).expect("меню");
-        let head = crate::layout::view::under_project(&h.exec.views()).unwrap();
+        let head = crate::layout::view::project_menu_point(&h.exec.views()).unwrap();
         assert!(head.x > 0.0, "кнопка проекта не у края: {head:?}");
         assert_eq!(menu.y, head.y, "под заголовком");
         assert!(
@@ -463,7 +464,7 @@ fn session_written_by_main_is_read() {
         h.settle();
         assert_eq!(h.tabs(), "!a.rs *c.rs|*b.rs");
         let split = h.see::<crate::layout::view::Split>(&()).unwrap();
-        assert_eq!((split.panel, split.share), (0.0, 0.3));
+        assert_eq!((split.panel, split.left_share), (0.0, 0.3));
         let c = h.path("c.rs");
         let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
         assert_eq!((caret.line, caret.column), (2, 3));
@@ -506,7 +507,7 @@ fn session_read_into_an_open_window_keeps_its_layout() {
         h.settle();
         assert_eq!(h.tabs(), "!a.rs b.rs *c.rs|");
         let split = h.see::<crate::layout::view::Split>(&()).unwrap();
-        assert_ne!(split.share, 0.2);
+        assert_ne!(split.left_share, 0.2);
     }
 }
 
@@ -559,7 +560,7 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         h.close("c.rs");
         h.settle();
         let (path, at) = (c.clone(), Some((1, 0).into()));
-        let how = crate::texts::msg::How {
+        let how = crate::texts::msg::OpenParams {
             show: true,
             ..Default::default()
         };
@@ -589,11 +590,11 @@ fn welcomed(reversed: bool) -> Harness {
 fn recent(h: &Harness) -> (Vec<String>, usize) {
     let view = h.see::<crate::session::view::RecentProjects>(&()).unwrap();
     let names = view
-        .recent
+        .projects
         .iter()
         .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned());
 
-    (names.collect(), view.picked)
+    (names.collect(), view.selected)
 }
 
 const WELCOME: crate::exec::view::AreaRef = crate::session::view::WELCOME;
@@ -963,7 +964,7 @@ fn rescue_without_a_project_is_asked_about_again() {
             h.exec.send(crate::texts::msg::TextsMsg::Open {
                 path: h.path("a.rs"),
                 at: None,
-                how: crate::texts::msg::How {
+                how: crate::texts::msg::OpenParams {
                     show: true,
                     ..Default::default()
                 },
@@ -1307,10 +1308,11 @@ fn rescue_of_the_edit_made_during_the_write_stays() {
 fn second_answer_of_the_session_read_is_dropped() {
     both(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
-        let answer = crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::Resume {
-            tabs: vec![h.path("b.rs")],
-            ..Default::default()
-        }));
+        let answer =
+            crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
+                tabs: vec![h.path("b.rs")],
+                ..Default::default()
+            }));
         h.exec.send(SessionMsg::Read { root, answer });
         h.settle();
         assert_eq!(h.tabs(), "!|");

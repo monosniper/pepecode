@@ -15,7 +15,7 @@ impl ViewType for CheckProblems {
 
 /// Замечания под указателем: у места текста или у отметки строки.
 #[derive(Clone, Debug, PartialEq)]
-pub struct FaultView {
+pub struct HoveredProblemView {
     pub path: PathBuf,
     /// Точка окна, у которой встаёт подсказка.
     pub at: Point,
@@ -30,5 +30,5 @@ pub struct HoveredProblem;
 impl ViewType for HoveredProblem {
     type Publisher = SinglePublisher<super::Diag>;
     type Id = ();
-    type Value = FaultView;
+    type Value = HoveredProblemView;
 }

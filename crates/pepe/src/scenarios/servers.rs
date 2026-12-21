@@ -18,8 +18,10 @@ use crate::{
         view::{Activity, WorkIndicator, WorkIndicators},
     },
     servers::{
-        msg::{Kind, Question, ServersMsg, Step, Told, Why},
-        view::{LanguageServer, Problems, ServedView, ServerState},
+        msg::{
+            HierarchyRequest, NoAnswerReason, Question, QuestionKind, ServerResponse, ServersMsg,
+        },
+        view::{LanguageServer, LanguageServerView, Problems, ServerState},
     },
     system::{ServerAnswer, ServerEvent},
     texts::{
@@ -45,7 +47,7 @@ fn at(line: usize, column: usize) -> Cursor {
 }
 
 /// Вопрос о нынешнем тексте файла.
-fn ask(h: &mut Harness, name: &str, kind: Kind) {
+fn ask(h: &mut Harness, name: &str, kind: QuestionKind) {
     let path = h.path(name);
     let revision = h.see::<Text>(&path).map_or(0, |text| text.revision());
     let question = Question {
@@ -57,19 +59,19 @@ fn ask(h: &mut Harness, name: &str, kind: Kind) {
 }
 
 /// Пришедшие ответы по порядку.
-fn told(h: &Harness) -> Vec<Reply<Told>> {
+fn told(h: &Harness) -> Vec<Reply<ServerResponse>> {
     h.see::<ObserverRecord>(&())
         .map_or(Vec::new(), |it| it.told.clone())
 }
 
-fn refused(h: &Harness) -> Option<Why> {
+fn refused(h: &Harness) -> Option<NoAnswerReason> {
     match told(h).last()? {
-        Reply::Answered(Told::Refused(why)) => Some(why.clone()),
+        Reply::Answered(ServerResponse::Refused(why)) => Some(why.clone()),
         _ => None,
     }
 }
 
-fn served(h: &Harness, language: Language) -> Option<ServedView> {
+fn served(h: &Harness, language: Language) -> Option<LanguageServerView> {
     h.see::<LanguageServer>(&language.module()).cloned()
 }
 
@@ -111,7 +113,7 @@ fn text(h: &mut Harness) {
     h.open("a.rs", false);
 }
 
-const PLACE: fn() -> Kind = || Kind::Places(Places::Definition, at(0, 0));
+const PLACE: fn() -> QuestionKind = || QuestionKind::Places(Places::Definition, at(0, 0));
 
 /// Каждый отказ назван своим словом.
 #[test]
@@ -120,54 +122,54 @@ fn every_refusal_tells_why() {
         h.configure(|_| {});
         for name in ["a.txt", "a.json"] {
             h.open(name, false);
-            ask(h, name, Kind::Info(at(0, 0)));
-            assert_eq!(refused(h), Some(Why::NoServer), "{name}");
+            ask(h, name, QuestionKind::Hover(at(0, 0)));
+            assert_eq!(refused(h), Some(NoAnswerReason::NoServer), "{name}");
         }
         assert_eq!(h.notice(), None);
         ask(h, "a.json", PLACE());
         let notice = h.notice().unwrap().0;
         assert_eq!(notice, "у языка json нет языкового сервера");
 
-        ask(h, "b.rs", Kind::Info(at(0, 0)));
-        assert_eq!(refused(h), Some(Why::Stale), "файл закрыт");
+        ask(h, "b.rs", QuestionKind::Hover(at(0, 0)));
+        assert_eq!(refused(h), Some(NoAnswerReason::Stale), "файл закрыт");
 
         h.greeting(None);
         text(h);
         for kind in [
-            Kind::Info(at(0, 0)),
-            Kind::Target(at(0, 0)),
-            Kind::Complete(at(0, 0)),
-            Kind::Signature(Call::Invoked, at(0, 0)),
-            Kind::Fixes(Vec::new(), at(0, 0)),
-            Kind::Types(Step::Outline(h.path("b.rs"))),
+            QuestionKind::Hover(at(0, 0)),
+            QuestionKind::Target(at(0, 0)),
+            QuestionKind::Complete(at(0, 0)),
+            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Fixes(Vec::new(), at(0, 0)),
+            QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
             let before = told(h).len();
             ask(h, "a.rs", kind.clone());
             assert_eq!(told(h).len(), before + 1, "{kind:?}");
-            assert_eq!(refused(h), Some(Why::NotReady), "{kind:?}");
+            assert_eq!(refused(h), Some(NoAnswerReason::NotReady), "{kind:?}");
         }
         h.servers_ready();
         h.settle();
         for kind in [
-            Kind::Signature(Call::Invoked, at(0, 0)),
-            Kind::Fixes(Vec::new(), at(0, 0)),
-            Kind::Types(Step::Outline(h.path("b.rs"))),
+            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Fixes(Vec::new(), at(0, 0)),
+            QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
             let before = told(h).len();
             ask(h, "a.rs", kind.clone());
             assert_eq!(told(h).len(), before + 1, "{kind:?}");
-            assert_eq!(refused(h), Some(Why::Unable), "{kind:?}");
+            assert_eq!(refused(h), Some(NoAnswerReason::Unable), "{kind:?}");
         }
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).unwrap().revision();
         h.key("x");
-        let kind = Kind::Info(at(0, 0));
+        let kind = QuestionKind::Hover(at(0, 0));
         h.exec.send(WitnessMsg::AskNow(Question {
             path,
             revision,
             kind,
         }));
-        assert_eq!(refused(h), Some(Why::Stale), "текст другой");
+        assert_eq!(refused(h), Some(NoAnswerReason::Stale), "текст другой");
     });
 }
 
@@ -177,14 +179,18 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
         let signs = json!({"signatureHelpProvider": {"triggerCharacters": ["("]}});
         h.greeting(Some(able_to(signs)));
         text(h);
-        ask(h, "a.rs", Kind::Signature(Call::Typed('x'), at(0, 0)));
-        assert_eq!(refused(h), Some(Why::NotTrigger));
+        ask(
+            h,
+            "a.rs",
+            QuestionKind::Signature(Call::Typed('x'), at(0, 0)),
+        );
+        assert_eq!(refused(h), Some(NoAnswerReason::NotTrigger));
         for (call, kind, again) in [
             (Call::Typed('('), 2, false),
             (Call::Invoked, 1, false),
             (Call::Moved, 3, true),
         ] {
-            ask(h, "a.rs", Kind::Signature(call, at(0, 0)));
+            ask(h, "a.rs", QuestionKind::Signature(call, at(0, 0)));
             h.settle();
             let heard = h.heard("textDocument/signatureHelp");
             let context = &heard[0]["context"];
@@ -206,20 +212,22 @@ fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() 
         h.settle();
         assert_eq!(
             refused(h),
-            Some(Why::Failed("языковой сервер: занят".into()))
+            Some(NoAnswerReason::Failed("языковой сервер: занят".into()))
         );
         h.answers(DEFINITION, Ok(json!([])));
         let before = told(h).len();
         ask(h, "a.rs", PLACE());
         assert_eq!(told(h).len(), before, "отказ не помнится");
         h.settle();
-        let fresh = |it: &Reply<Told>| matches!(it, Reply::Answered(Told::Fresh(_)));
+        let fresh =
+            |it: &Reply<ServerResponse>| matches!(it, Reply::Answered(ServerResponse::Fresh(_)));
         assert!(told(h).last().is_some_and(fresh));
 
         h.answers(DEFINITION, Err("занят"));
         ask(h, "a.rs", PLACE());
         h.settle();
-        let cached = |it: &Reply<Told>| matches!(it, Reply::Answered(Told::Cached(_)));
+        let cached =
+            |it: &Reply<ServerResponse>| matches!(it, Reply::Answered(ServerResponse::Cached(_)));
         let all = told(h);
         assert_eq!(all.len(), before + 2, "{all:?}");
         assert!(cached(&all[before + 1]));
@@ -239,11 +247,11 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
             json!([{"uri": uri, "range": {"start": start, "end": start}}])
         };
         h.answers(DEFINITION, Ok(place(h, 3)));
-        ask(h, "a.rs", Kind::Target(at(0, 0)));
+        ask(h, "a.rs", QuestionKind::Target(at(0, 0)));
         h.settle();
         ask(h, "a.rs", PLACE());
         let all = told(h);
-        let Some(Reply::Answered(Told::Cached(said))) = all.last() else {
+        let Some(Reply::Answered(ServerResponse::Cached(said))) = all.last() else {
             panic!("{all:?}");
         };
         assert_eq!(
@@ -258,7 +266,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         ask(h, "a.rs", PLACE());
         h.settle();
         assert_eq!(told(h).len(), all.len() + 2, "сохранённый и свежий");
-        let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
             panic!("свежий - последним");
         };
         assert_eq!(
@@ -276,9 +284,9 @@ fn answers_given_while_typing_are_not_saved() {
         h.greeting(Some(able_to(more)));
         text(h);
         for kind in [
-            Kind::Complete(at(0, 0)),
-            Kind::Signature(Call::Invoked, at(0, 0)),
-            Kind::Fixes(Vec::new(), at(0, 0)),
+            QuestionKind::Complete(at(0, 0)),
+            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Fixes(Vec::new(), at(0, 0)),
         ] {
             let before = told(h).len();
             for round in 1..=2 {
@@ -305,11 +313,11 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         };
         let action = json!({"title": "исправить", "data": 1});
         h.answers("textDocument/codeAction", Ok(json!([action])));
-        ask(h, "a.rs", Kind::Fixes(vec![problem], at(0, 1)));
+        ask(h, "a.rs", QuestionKind::Fixes(vec![problem], at(0, 1)));
         h.settle();
         let heard = h.heard("textDocument/codeAction");
         assert_eq!(heard[0]["context"]["diagnostics"][0]["message"], "нет");
-        let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
             panic!("исправления");
         };
         let ServerAnswer::Fixes(actions) = &*said.found else {
@@ -320,10 +328,10 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         };
         let done = json!({"title": "исправить", "edit": {"changes": {}}});
         h.answers("codeAction/resolve", Ok(done));
-        ask(h, "a.rs", Kind::Resolve(Box::new(action.clone())));
+        ask(h, "a.rs", QuestionKind::Resolve(Box::new(action.clone())));
         h.settle();
         assert_eq!(h.heard("codeAction/resolve")[0]["data"], 1);
-        let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
             panic!("правки");
         };
         let edit = |action: &lsp_types::CodeAction| action.edit.is_some();
@@ -340,7 +348,7 @@ fn dead_server_and_fallen_servers_are_told_apart() {
         h.work();
         h.servers_die();
         h.settle();
-        assert_eq!(refused(h), Some(Why::Died));
+        assert_eq!(refused(h), Some(NoAnswerReason::Died));
     });
     both(FILES, |h| {
         h.greeting(None);
@@ -363,7 +371,7 @@ fn place_is_asked_in_the_units_of_the_protocol() {
             (Places::Implementation, "textDocument/implementation"),
             (Places::References, "textDocument/references"),
         ] {
-            ask(h, "a.rs", Kind::Places(method, at(0, 2)));
+            ask(h, "a.rs", QuestionKind::Places(method, at(0, 2)));
             h.settle();
             let heard = h.heard(name);
             assert_eq!(heard[0]["position"], json!({"line": 0, "character": 3}));
@@ -372,7 +380,7 @@ fn place_is_asked_in_the_units_of_the_protocol() {
             assert_eq!(*declared, if used { json!(false) } else { Value::Null });
         }
         // Место за концом текста - не паника.
-        ask(h, "a.rs", Kind::Info(at(9, 9)));
+        ask(h, "a.rs", QuestionKind::Hover(at(9, 9)));
         h.settle();
         assert_eq!(
             h.heard(HOVER)[0]["position"],
@@ -422,7 +430,11 @@ fn newer_question_about_places_takes_the_place_of_the_waiting_one() {
         h.greeting(None);
         text(h);
         ask(h, "a.rs", PLACE());
-        ask(h, "a.rs", Kind::Places(Places::References, at(1, 0)));
+        ask(
+            h,
+            "a.rs",
+            QuestionKind::Places(Places::References, at(1, 0)),
+        );
         h.servers_ready();
         h.settle();
         assert!(h.heard(DEFINITION).is_empty());
@@ -438,14 +450,17 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         text(h);
         progress(h, Progress::Begin, "чтение", Some(10));
         assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(10))));
-        assert!(!served(h, Language::Rust).unwrap().scanned);
-        for kind in [Kind::Info(at(0, 0)), Kind::Target(at(0, 0))] {
+        assert!(!served(h, Language::Rust).unwrap().project_indexed);
+        for kind in [
+            QuestionKind::Hover(at(0, 0)),
+            QuestionKind::Target(at(0, 0)),
+        ] {
             let before = told(h).len();
             ask(h, "a.rs", kind);
             assert_eq!(told(h).len(), before + 1);
-            assert_eq!(refused(h), Some(Why::NotReady));
+            assert_eq!(refused(h), Some(NoAnswerReason::NotReady));
         }
-        ask(h, "a.rs", Kind::Complete(at(0, 0)));
+        ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
         h.settle();
         assert_eq!(h.heard("textDocument/completion").len(), 1);
         ask(h, "a.rs", PLACE());
@@ -468,7 +483,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         progress(h, Progress::End, "чтение", None);
         h.work();
         assert_eq!(h.heard(DEFINITION).len(), 1, "первое чтение кончилось");
-        assert!(served(h, Language::Rust).unwrap().scanned);
+        assert!(served(h, Language::Rust).unwrap().project_indexed);
         // Дальнейшая индексация вопросов не держит, а знак вопроса важнее её знака.
         assert!(defining(h));
         assert_eq!(activity(h), None);
@@ -478,7 +493,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert_eq!(activity(h), Some((WorkIndicator::Referencing, Some(70))));
         progress(h, Progress::End, "ещё", None);
         assert_eq!(activity(h), None);
-        ask(h, "a.rs", Kind::Info(at(0, 0)));
+        ask(h, "a.rs", QuestionKind::Hover(at(0, 0)));
         h.settle();
         assert_eq!(refused(h), None);
     });
@@ -491,7 +506,7 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
         text(h);
         // Пробелы: текст серверу досылает только свой вопрос, не дополнение.
         h.key(" ");
-        ask(h, "a.rs", Kind::Inlays(0..2));
+        ask(h, "a.rs", QuestionKind::Inlays(0..2));
         h.key(" ");
         h.settle();
         assert_eq!(told(h), []);
@@ -499,7 +514,7 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
         h.settle();
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         let all = told(h);
-        let [Reply::Answered(Told::Fresh(said))] = &all[..] else {
+        let [Reply::Answered(ServerResponse::Fresh(said))] = &all[..] else {
             panic!("{all:?}");
         };
         assert_eq!(said.revision, revision);
@@ -508,20 +523,20 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
 
         // Текст уже у сервера - ждать нечего, хотя пауза набора ещё идёт.
         h.key(" ");
-        ask(h, "a.rs", Kind::Complete(at(0, 0)));
-        ask(h, "a.rs", Kind::Inlays(0..1));
+        ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
+        ask(h, "a.rs", QuestionKind::Inlays(0..1));
         h.settle();
         assert_eq!(told(h).len(), 2);
     });
     both(FILES, |h| {
         h.greeting(Some(json!({"result": {"capabilities": {}}})));
         text(h);
-        ask(h, "a.rs", Kind::Inlays(0..2));
-        assert_eq!(refused(h), Some(Why::Unable));
+        ask(h, "a.rs", QuestionKind::Inlays(0..2));
+        assert_eq!(refused(h), Some(NoAnswerReason::Unable));
         h.servers_die();
         h.settle();
-        ask(h, "a.rs", Kind::Inlays(0..2));
-        assert_eq!(refused(h), Some(Why::NotReady), "ждать некого");
+        ask(h, "a.rs", QuestionKind::Inlays(0..2));
+        assert_eq!(refused(h), Some(NoAnswerReason::NotReady), "ждать некого");
     });
 }
 
@@ -540,25 +555,25 @@ fn hierarchy_does_not_send_the_text() {
         let file = h.path("b.rs");
         for (step, method) in [
             (
-                Step::Prepare(file, at(0, 3)),
+                HierarchyRequest::Prepare(file, at(0, 3)),
                 "textDocument/prepareTypeHierarchy",
             ),
             (
-                Step::Supers(Box::new(typed.clone())),
+                HierarchyRequest::Supertypes(Box::new(typed.clone())),
                 "typeHierarchy/supertypes",
             ),
             (
-                Step::Subs(Box::new(typed.clone())),
+                HierarchyRequest::Subtypes(Box::new(typed.clone())),
                 "typeHierarchy/subtypes",
             ),
         ] {
             h.answers(method, Ok(json!([item])));
             // Иерархию открытого текста спрашивает и `Nav`: его вопрос забран до просьбы.
             h.heard(method);
-            ask(h, "a.rs", Kind::Types(step));
+            ask(h, "a.rs", QuestionKind::TypeHierarchy(step));
             h.settle();
             assert_eq!(h.heard(method).len(), 1);
-            let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
+            let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
                 panic!("{method}");
             };
             assert_eq!(
@@ -567,7 +582,11 @@ fn hierarchy_does_not_send_the_text() {
             );
         }
         assert!(h.notes().is_empty());
-        ask(h, "a.rs", Kind::Types(Step::Outline(h.path("b.rs"))));
+        ask(
+            h,
+            "a.rs",
+            QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
+        );
         h.settle();
         let asked = h.heard("textDocument/documentSymbol");
         let uri = json!(pepe_lib::lsp::uri(&h.path("b.rs")));
@@ -648,14 +667,20 @@ fn fallen_server_is_raised_by_the_request_and_by_another_project() {
                 "языковой сервер остановился: Ctrl+B запустит его заново"
             );
             assert_eq!(state(&h), Some(ServerState::Waits));
-            ask(&mut h, "a.rs", Kind::Info(at(0, 0)));
-            assert_eq!((refused(&h), h.started()), (Some(Why::NotReady), 1));
+            ask(&mut h, "a.rs", QuestionKind::Hover(at(0, 0)));
+            assert_eq!(
+                (refused(&h), h.started()),
+                (Some(NoAnswerReason::NotReady), 1)
+            );
             raise(&mut h);
             h.settle();
             assert_eq!((h.started(), h.servers().len()), (2, 1), "{case}");
             if case == 0 {
                 let last = told(&h).last().cloned();
-                assert!(matches!(last, Some(Reply::Answered(Told::Fresh(_)))));
+                assert!(matches!(
+                    last,
+                    Some(Reply::Answered(ServerResponse::Fresh(_)))
+                ));
             }
         }
     }
@@ -698,7 +723,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
             while h.exec.receive_background() {}
             h.fallen(Language::Rust);
             assert_eq!(h.notice().unwrap().0, words);
-            assert_eq!(refused(h), Some(Why::Died));
+            assert_eq!(refused(h), Some(NoAnswerReason::Died));
             h.key("x");
             h.open("b.rs", false);
             assert_eq!((h.started(), h.servers().len()), (1, 0));
@@ -733,7 +758,7 @@ fn command_not_found_waits_for_the_request() {
         assert_eq!(h.provided().len(), 1, "открытие файла не ищет снова");
         ask(h, "a.rs", PLACE());
         h.settle();
-        assert_eq!(refused(h), Some(Why::NotReady));
+        assert_eq!(refused(h), Some(NoAnswerReason::NotReady));
         h.no_server(None);
         ask(h, "a.rs", PLACE());
         h.settle();
@@ -773,8 +798,8 @@ fn server_is_not_shown_what_is_not_parsed() {
         std::fs::write(h.path("c.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("c.rs", false);
         assert!(h.notes().is_empty());
-        ask(h, "c.rs", Kind::Info(at(0, 0)));
-        assert_eq!(refused(h), Some(Why::NoServer));
+        ask(h, "c.rs", QuestionKind::Hover(at(0, 0)));
+        assert_eq!(refused(h), Some(NoAnswerReason::NoServer));
     });
 }
 
@@ -832,7 +857,7 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
         h.notes();
         h.key("Enter");
         assert_eq!(seen(h), Some(vec![(1, 0, 5), (2, 0, 4)]), "едут за правкой");
-        ask(h, "a.rs", Kind::Complete(at(0, 0)));
+        ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
         h.settle();
         assert_eq!(h.notes(), [CHANGE]);
         assert!(h.heard(tokens).is_empty());
@@ -846,7 +871,7 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
         h.settle();
         assert_eq!(seen(h), Some(vec![(0, 0, 5)]));
         h.close("a.rs");
-        h.exec.send(TextsMsg::Drop {
+        h.exec.send(TextsMsg::CloseDiscarding {
             paths: vec![h.path("a.rs")],
         });
         assert_eq!(seen(h), None);
@@ -883,7 +908,7 @@ fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
         say(h, Vec::new());
         assert!(h.see::<Problems>(&path).is_none());
         say(h, vec![problem(0)]);
-        h.exec.send(TextsMsg::Drop {
+        h.exec.send(TextsMsg::CloseDiscarding {
             paths: vec![path.clone()],
         });
         assert!(h.see::<Problems>(&path).is_none(), "закрыт");
@@ -916,10 +941,10 @@ fn language_turned_off_while_the_server_is_looked_for() {
             h.finish(done);
             h.exec.receive_background();
         }
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
         assert_eq!(h.started(), 0);
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
         assert_eq!((h.started(), state(h)), (1, Some(ServerState::Running)));
     });

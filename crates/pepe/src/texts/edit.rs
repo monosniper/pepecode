@@ -8,9 +8,9 @@ use pepe_ui::text::Text as Label;
 
 use super::{
     Texts,
-    msg::{Aim, Cause, Did, TextsEvent},
-    open::Follow,
-    view::peeked,
+    msg::{CommandKind, JumpCause, JumpTarget, TextsEvent},
+    open::ScrollMode,
+    view::search_preview_text,
 };
 use crate::{
     exec::{
@@ -25,16 +25,19 @@ use crate::{
 /// Место текста, в котором рисуется курсор: предпросмотр поверх вкладок, если клавиши в нём, без
 /// предпросмотра - вкладка активной панели; под затемнением его нет.
 #[derive(PartialEq)]
-pub(super) struct Typed<'a> {
+pub(super) struct CaretTarget<'a> {
     pub(super) path: &'a PathBuf,
-    pub(super) over: bool,
+    pub(super) in_preview: bool,
 }
 
-pub(super) fn typed<'a>(seen: &ViewReader<'a>) -> Option<Typed<'a>> {
-    if let Some(path) = peeked(seen) {
+pub(super) fn caret_target<'a>(seen: &ViewReader<'a>) -> Option<CaretTarget<'a>> {
+    if let Some(path) = search_preview_text(seen) {
         let typed = seen.read::<Stack>(&())?.focused_area == text_area(path.clone());
 
-        return typed.then_some(Typed { path, over: true });
+        return typed.then_some(CaretTarget {
+            path,
+            in_preview: true,
+        });
     }
     // Затемнение окошка поиска по проекту; экран настроек текст под собой не прячет.
     let veils = |area: &AreaRef| {
@@ -47,31 +50,34 @@ pub(super) fn typed<'a>(seen: &ViewReader<'a>) -> Option<Typed<'a>> {
     }
     let path = seen.read::<ShownFiles>(&())?.active()?;
 
-    Some(Typed { path, over: false })
+    Some(CaretTarget {
+        path,
+        in_preview: false,
+    })
 }
 
 /// Рисуется ли курсор в тексте `typed`: клавиши у него или у строки ввода, взявшей их у редактора.
-pub(super) fn written(typed: &Typed, seen: &ViewReader) -> bool {
+pub(super) fn shows_caret(typed: &CaretTarget, seen: &ViewReader) -> bool {
     let stack = seen.read::<Stack>(&());
 
-    typed.over || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
+    typed.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
 }
 
 /// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
-pub(super) fn command(act: K, page: f64) -> Option<(Command, Follow)> {
+pub(super) fn command(act: K, page: f64) -> Option<(Command, ScrollMode)> {
     let turn = |lines: f64, select| {
         let motion = Motion::Lines(lines as isize);
 
-        Some((Command::Move { motion, select }, Follow::Page(lines)))
+        Some((Command::Move { motion, select }, ScrollMode::Page(lines)))
     };
     match act {
-        K::CommonCancel => Some((Command::SingleCaret, Follow::Reveal)),
+        K::CommonCancel => Some((Command::SingleCaret, ScrollMode::Reveal)),
         K::CaretPageUp => turn(-page, false),
         K::CaretPageDown => turn(page, false),
         K::CaretPageUpSelect => turn(-page, true),
         K::CaretPageDownSelect => turn(page, true),
-        K::EditSelectAll => Some((Command::SelectAll, Follow::Stay)),
-        _ => Some((edit(act, false)?, Follow::Reveal)),
+        K::EditSelectAll => Some((Command::SelectAll, ScrollMode::Stay)),
+        _ => Some((edit(act, false)?, ScrollMode::Reveal)),
     }
 }
 
@@ -79,7 +85,7 @@ impl Texts {
     /// Текст дописан в конец: показанный, у которого был виден конец, идёт за ним.
     pub(super) fn append(&mut self, path: &PathBuf, text: String, cx: &mut Cx<Self>) {
         let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()) == Some(path);
-        let room = self.room(path, cx).filter(|_| shown);
+        let room = self.visible_size(path, cx).filter(|_| shown);
         if let Some(open) = self.open.get_mut(path, cx) {
             open.append(text, room, cx.now);
         }
@@ -90,39 +96,43 @@ impl Texts {
         &mut self,
         path: &PathBuf,
         command: Command,
-        follow: Follow,
+        follow: ScrollMode,
         cx: &mut Cx<Self>,
     ) {
-        self.run_as(path, command, (follow, false), cx);
+        self.run_command(path, command, (follow, false), cx);
     }
 
     /// Команда тексту; `aimed` - она ставит курсор на место перехода.
-    fn run_as(
+    fn run_command(
         &mut self,
         path: &PathBuf,
         command: Command,
-        (follow, aimed): (Follow, bool),
+        (follow, aimed): (ScrollMode, bool),
         cx: &mut Cx<Self>,
     ) {
-        if command.changes_text() && Self::held(path, cx) {
+        if command.changes_text() && Self::is_read_only(path, cx) {
             return cx.refuse(Label::EditNotEditable);
         }
-        let (place, did) = (Self::place(path, cx), Did::from(&command));
+        let (place, did) = (Self::place(path, cx), CommandKind::from(&command));
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
-            open.stop(cx.now);
+            open.stop_animations(cx.now);
             open.apply(command);
             // Ширина колонки номеров - от числа строк.
-            let room = place.map(|place| open.room(place, &cx.views()));
+            let room = place.map(|place| open.visible_size(place, &cx.views()));
             if let Some(room) = room.filter(|room| room.wrap != open.editor().wrap_width()) {
                 open.apply(Command::Wrap(room.wrap));
             }
             open.follow(follow, room, cx.now);
             open.temporary &= open.editor().buffer().revision() == before;
             // Предпросмотр ставит место сам: команды пользователя не было.
-            if !matches!(follow, Follow::Third) {
+            if !matches!(follow, ScrollMode::UpperThird) {
                 let path = path.clone();
-                cx.emit(TextsEvent::Ran { path, did, aimed });
+                cx.emit(TextsEvent::CommandDone {
+                    path,
+                    command_kind: did,
+                    is_jump: aimed,
+                });
             }
         }
     }
@@ -147,11 +157,11 @@ impl Texts {
     }
 
     /// Команда от клавиши: курсор ушёл из-под указателя, протяжка выделения прервана.
-    pub(super) fn typed(
+    pub(super) fn run_key_command(
         &mut self,
         path: &PathBuf,
         command: Command,
-        follow: Follow,
+        follow: ScrollMode,
         cx: &mut Cx<Self>,
     ) {
         if cx.views().captured_source(&text_area(path.clone())) == Some(InputSource::Text) {
@@ -168,23 +178,28 @@ impl Texts {
         let end = open.editor().buffer().line_len(line);
         for (column, select) in [(0, false), (end, true)] {
             let cursor = Cursor { line, column };
-            self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
+            self.run(
+                path,
+                Command::Place { cursor, select },
+                ScrollMode::Stay,
+                cx,
+            );
         }
     }
 
     /// Перенос строк текста с клавишами - противоположный нынешнему.
     pub(super) fn wrap(&mut self, cx: &mut Cx<Self>) {
-        let Some(path) = typed(&cx.views()).map(|typed| typed.path.clone()) else {
+        let Some(path) = caret_target(&cx.views()).map(|typed| typed.path.clone()) else {
             return;
         };
         if let Some(open) = self.open.get_mut(&path, cx) {
             open.wraps = Some(!open.wrapped(&cx.views()));
-            self.lay(&path, cx);
+            self.update_layout(&path, cx);
         }
     }
 
     /// Показанное место: файл с клавишами и курсор в нём.
-    fn here(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
+    fn current_place(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
         let path = cx.read::<ShownFiles>(&())?.active()?;
 
         Some((path.clone(), self.open.get(path)?.editor().cursor()))
@@ -195,19 +210,19 @@ impl Texts {
     pub(super) fn jump(
         &mut self,
         path: &PathBuf,
-        (aim, peek): (Option<Aim>, bool),
-        cause: Cause,
+        (aim, peek): (Option<JumpTarget>, bool),
+        cause: JumpCause,
         cx: &mut Cx<Self>,
     ) {
-        let from = self.here(cx);
+        let from = self.current_place(cx);
         let to = aim.and_then(|aim| {
             let center = aim.center;
             let follow = match peek {
-                true => Follow::Third,
-                false => Follow::Land { center },
+                true => ScrollMode::UpperThird,
+                false => ScrollMode::JumpTo { center },
             };
 
-            self.aim(path, aim, follow, cx)
+            self.go_to(path, aim, follow, cx)
         });
         cx.emit(TextsEvent::Jumped {
             path: path.clone(),
@@ -218,11 +233,11 @@ impl Texts {
     }
 
     /// Курсор - на место `aim`; место в самом тексте - итогом.
-    fn aim(
+    fn go_to(
         &mut self,
         path: &PathBuf,
-        aim: Aim,
-        follow: Follow,
+        aim: JumpTarget,
+        follow: ScrollMode,
         cx: &mut Cx<Self>,
     ) -> Option<Cursor> {
         let buffer = self.open.get(path)?.editor().buffer();
@@ -235,13 +250,13 @@ impl Texts {
         match end {
             Some(end) => {
                 let start = match follow {
-                    Follow::Third => follow,
-                    _ => Follow::Stay,
+                    ScrollMode::UpperThird => follow,
+                    _ => ScrollMode::Stay,
                 };
-                self.run_as(path, place(cursor, false), (start, true), cx);
-                self.run_as(path, place(end, true), (follow, true), cx);
+                self.run_command(path, place(cursor, false), (start, true), cx);
+                self.run_command(path, place(end, true), (follow, true), cx);
             }
-            None => self.run_as(path, place(cursor, false), (follow, true), cx),
+            None => self.run_command(path, place(cursor, false), (follow, true), cx),
         }
 
         Some(cursor)

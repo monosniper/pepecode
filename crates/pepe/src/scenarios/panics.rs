@@ -18,9 +18,9 @@ use crate::{
         view::{AreaId, Point},
     },
     layout::{msg::LayoutMsg, view::PROMPT},
-    need::msg::NeedMsg,
+    requirements::msg::RequirementsMsg,
     search::view::Prompt,
-    servers::msg::Kind,
+    servers::msg::QuestionKind,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
@@ -214,7 +214,7 @@ fn pause(h: &mut Harness) {
 
 fn language(h: &mut Harness) {
     for _ in 0..2 {
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
     }
 }
@@ -266,7 +266,7 @@ fn other_side(h: &mut Harness) {
 }
 
 fn hiding(h: &mut Harness) {
-    for msg in [LayoutMsg::FlipPanel, LayoutMsg::ShowPanel] {
+    for msg in [LayoutMsg::TogglePanel, LayoutMsg::ShowPanel] {
         h.exec.send(msg);
     }
 }
@@ -333,7 +333,7 @@ fn over_status(h: &mut Harness) {
 /// Окружение проверено снова: нет одной программы.
 fn recheck(h: &mut Harness) {
     h.absent(&["ffmpeg"]);
-    h.exec.send(NeedMsg::Recheck);
+    h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
 
@@ -1137,7 +1137,7 @@ fn question_of_a_closed_file_does_not_return_with_it() {
     }
     let close: fn(&mut Harness) = |h| {
         let paths = ["a.rs", "b.rs"].map(|name| h.path(name)).into();
-        h.exec.send(TextsMsg::Drop { paths });
+        h.exec.send(TextsMsg::CloseDiscarding { paths });
     };
     let fell = sweep(
         ComponentId::Disk,
@@ -1179,8 +1179,10 @@ fn file_taken_from_disk_is_taken_or_asked_about_again() {
 fn question_to_the_fallen_servers_is_refused_and_the_process_is_one() {
     fn asking(h: &mut Harness) {
         text(h);
-        h.exec
-            .send(WitnessMsg::Ask(Kind::Info(Cursor { line: 0, column: 0 })));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Hover(Cursor {
+            line: 0,
+            column: 0,
+        })));
     }
     let fell = sweep(
         ComponentId::Servers,

@@ -22,7 +22,7 @@ use crate::{
     popup::msg::Anchor,
     servers::{
         Servers,
-        msg::{Kind, Question, Step as Asked, Told, Why},
+        msg::{HierarchyRequest as Asked, NoAnswerReason, Question, QuestionKind, ServerResponse},
         view::Outline,
     },
     system::ServerAnswer,
@@ -31,16 +31,16 @@ use crate::{
 
 /// Знаки у методов текста и ссылка под указателем в нём.
 #[derive(Default)]
-pub(super) struct Signs {
+pub(super) struct MethodIcons {
     pub(super) marks: Vec<MethodMark>,
     /// Ревизия текста, к которой относятся строки знаков.
-    pub(super) at: Option<u64>,
+    pub(super) revision: Option<u64>,
     /// Знаки у методов и слово-ссылка; куски сравниваются по месту, поэтому меняются, только
     /// когда сменились сами знаки.
     pub(super) decor: TextDecorations,
 }
 
-impl ComputeView<Decorations> for Signs {
+impl ComputeView<Decorations> for MethodIcons {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         self.decor.clone()
     }
@@ -49,7 +49,7 @@ impl ComputeView<Decorations> for Signs {
 impl Nav {
     /// Знаки текста `path` едут за его правками; без языка разбора - сняты; закрытого - забыты
     /// вместе с его типами.
-    pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    pub(super) fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
             self.hierarchy.forget_file(path);
             self.outlined.remove(path);
@@ -57,18 +57,18 @@ impl Nav {
             return;
         };
         let (revision, parsed) = (text.revision(), text.parsed_as().is_some());
-        let at = self.decor.get(path).and_then(|signs| signs.at);
+        let at = self.decor.get(path).and_then(|signs| signs.revision);
         if at == Some(revision) && parsed {
             return;
         }
-        let moves = at.and_then(|at| cx.read::<Journal>(path)?.since(at));
+        let moves = at.and_then(|at| cx.read::<Journal>(path)?.changes_since(at));
         if at == Some(revision) && self.decor.get(path).is_some_and(|it| it.marks.is_empty()) {
             return;
         }
         let Some(signs) = self.decor.get_mut(path, cx) else {
-            let signs = Signs {
-                at: Some(revision),
-                ..Signs::default()
+            let signs = MethodIcons {
+                revision: Some(revision),
+                ..MethodIcons::default()
             };
             self.decor.insert(path.clone(), signs, cx);
             return;
@@ -78,12 +78,12 @@ impl Nav {
             None if signs.marks.is_empty() => {}
             None => (signs.marks, signs.decor.method_signs) = Default::default(),
         }
-        signs.at = Some(revision);
+        signs.revision = Some(revision);
     }
 
     /// Строение текста `path` от сервера (C14 шаг 1): старше текста - отброшено; иначе о
     /// родителях и наследниках его классов спросят заново.
-    pub(super) fn outlined(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    pub(super) fn read_outline(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(outline) = cx.read::<Outline>(path) else {
             return;
         };
@@ -115,7 +115,7 @@ impl Nav {
         let mut signs = Arc::new(signs);
         // Строки методов - из последнего строения: правки после него их сдвигают.
         let since = self.outlined.get(path).filter(|&&it| it != revision);
-        let moves = since.and_then(|&it| cx.read::<Journal>(path)?.since(it));
+        let moves = since.and_then(|&it| cx.read::<Journal>(path)?.changes_since(it));
         if let Some(moves) = moves {
             shift(&mut marks, &mut signs, &moves);
         }
@@ -124,7 +124,7 @@ impl Nav {
         if !same {
             match self.decor.get_mut(path, cx) {
                 Some(known) => {
-                    (known.marks, known.at) = (marks, Some(revision));
+                    (known.marks, known.revision) = (marks, Some(revision));
                     known.decor.method_signs = signs;
                 }
                 None => {
@@ -133,8 +133,15 @@ impl Nav {
                         ..TextDecorations::default()
                     };
                     let at = Some(revision);
-                    self.decor
-                        .insert(path.clone(), Signs { marks, at, decor }, cx);
+                    self.decor.insert(
+                        path.clone(),
+                        MethodIcons {
+                            marks,
+                            revision: at,
+                            decor,
+                        },
+                        cx,
+                    );
                 }
             }
         }
@@ -145,19 +152,20 @@ impl Nav {
             let asked = match (&step, item) {
                 (Step::Outline(file), _) => Asked::Outline(file.clone()),
                 (Step::Prepare(file, at), _) => Asked::Prepare(file.clone(), *at),
-                (Step::Supers(_), Some(item)) => Asked::Supers(Box::new(item)),
-                (Step::Subs(_), Some(item)) => Asked::Subs(Box::new(item)),
+                (Step::Supers(_), Some(item)) => Asked::Supertypes(Box::new(item)),
+                (Step::Subs(_), Some(item)) => Asked::Subtypes(Box::new(item)),
                 _ => continue,
             };
             let question = Question {
                 path: path.clone(),
                 revision,
-                kind: Kind::Types(asked),
+                kind: QuestionKind::TypeHierarchy(asked),
             };
-            self.typing += 1;
-            let slot = RequestSlot::for_file("types", Path::new(&self.typing.to_string()));
+            self.hierarchy_request += 1;
+            let slot =
+                RequestSlot::for_file("types", Path::new(&self.hierarchy_request.to_string()));
             cx.ask::<Servers>(question, slot, move |reply| {
-                NavMsg::Typed(step.clone(), reply)
+                NavMsg::HierarchyAnswered(step.clone(), reply)
             });
         }
     }
@@ -172,11 +180,16 @@ impl Nav {
 
     /// Ответ о шаге иерархии (C14 шаги 5, 6): известное дополнено, знаки всех текстов заново;
     /// отказ и сброс отвечающего - шаг спросят снова.
-    pub(super) fn typed(&mut self, step: Step, reply: Reply<Told>, cx: &mut Cx<Self>) {
+    pub(super) fn hierarchy_answered(
+        &mut self,
+        step: Step,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
         let said = match reply {
-            Reply::Answered(Told::Cached(said) | Told::Fresh(said)) => said,
+            Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => said,
             // Сервер иерархии не умеет: шаг не спрашивается снова.
-            Reply::Answered(Told::Refused(Why::Unable)) => return,
+            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return,
             _ => return self.hierarchy.unask(&step),
         };
         let said = match &*said.found {
@@ -199,7 +212,7 @@ impl Nav {
 
     /// Нажат знак у строки `line` текста `path` (C14 шаг 8): у метода одно место - переход,
     /// несколько - список; у интерфейса - его реализации.
-    pub(super) fn sign(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+    pub(super) fn open_method_targets(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
         let signs = self.decor.get(path);
         let mark = signs.and_then(|signs| signs.marks.iter().find(|mark| mark.line == line));
         if let Some(mark) = mark.cloned() {
@@ -221,7 +234,7 @@ impl Nav {
                 false => Places::Implementation,
             };
             let anchor = Anchor::Text(path.clone(), (line, 0));
-            return self.list(places, (method, mark.name, None), anchor, cx);
+            return self.open_menu(places, (method, mark.name, None), anchor, cx);
         }
         let decor = cx.read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
         let contract = decor.and_then(|decor| decor.contracts.iter().find(|it| it.line == line));

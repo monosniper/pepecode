@@ -13,8 +13,8 @@
 
 # 6.03 Delete в меню без крестиков молчит
 @ popup/menu.rs
--            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].forget) {
-+            K::RecentForget => match picked.filter(|&item| forgets && self.items[item].forget) {
+-            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].removable) {
++            K::RecentForget => match picked.filter(|&item| forgets && self.items[item].removable) {
 
 # 6.04 серый пункт выбирается: меню закрыто, причины нет
 @ popup/mod.rs
@@ -27,39 +27,39 @@
 -    shift: (f32, f32),
 +    pub(super) shift: (f32, f32),
 @ popup/mod.rs
-     modal: TrackedMap<Modal>,
+     modal: TrackedMap<QuestionDialog>,
 +    kept: (f32, f32),
-     waiting: VecDeque<Modal>,
+     waiting: VecDeque<QuestionDialog>,
 @ popup/mod.rs
          let done = self.modal.remove(&(), cx);
 +        if let Some(done) = &done {
-+            self.kept = done.of.shift;
++            self.kept = done.state.shift;
 +        }
 @ popup/mod.rs
--                let of = Dialogue::new(None);
-+                let mut of = Dialogue::new(None);
+-                let of = DialogState::new(None);
++                let mut of = DialogState::new(None);
 +                of.shift = self.kept;
 
 # 6.06 за краем окна сдвиг копится
 @ popup/modal.rs
--        self.shift = moved.lay((look, fonts), window).shift;
+-        self.shift = moved.place((look, fonts), window).shift;
 +        let _ = (moved, look, fonts, window);
 +        self.shift = shift;
 
 # 6.07 двойное нажатие на шапку не возвращает окошко
 @ popup/modal.rs
--            (self.held, self.shift) = (None, (0.0, 0.0));
-+            self.held = None;
+-            (self.drag_point, self.shift) = (None, (0.0, 0.0));
++            self.drag_point = None;
 
 # 6.08 отпущенная шапка едет за указателем
 @ popup/modal.rs
-     pub(super) fn drop(&mut self) {
--        self.held = None;
-+        let _ = &mut self.held;
+     pub(super) fn release(&mut self) {
+-        self.drag_point = None;
++        let _ = &mut self.drag_point;
      }
 @ popup/mod.rs
--            Input::Drag { at, .. } => self.pull(area, at, cx),
-+            Input::Drag { at, .. } | Input::Moved { at } => self.pull(area, at, cx),
+-            Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
++            Input::Drag { at, .. } | Input::Moved { at } => self.drag_dialog(area, at, cx),
 
 # 6.09 окошко оставляет открытое меню
 @ popup/mod.rs
@@ -81,7 +81,7 @@
 # 6.12 Enter на строке с флажком нажимает основную кнопку
 @ popup/modal.rs
 -            ModalAction::Stay => {}
-+            ModalAction::Stay if act == K::ListAccept => return Step::Press(view.buttons.len() - 1),
++            ModalAction::Stay if act == K::ListAccept => return DialogOutcome::Press(view.buttons.len() - 1),
 +            ModalAction::Stay => {}
 
 # 6.13 флажки ответа - какими были при открытии
@@ -108,30 +108,33 @@
 
 # 6.17 после ответа на вопрос о файле выбранной остаётся нажатая кнопка
 @ popup/modal.rs
-     pub(super) fn answered(&mut self) {
+     pub(super) fn reset_focus(&mut self) {
 -        self.focus = None;
 +        let _ = &mut self.focus;
      }
 
 # 6.18 номер выбранной строки - среди видимых
 @ popup/menu.rs
--        let picked = self.shown.get(self.list.selected()).map(|row| row.item);
-+        let picked = self.shown.get(self.list.selected()).map(|_| self.list.picked());
+-        let picked = self
+-            .visible_items
+-            .get(self.list.selected())
+-            .map(|row| row.item);
++        let picked = self.visible_items.get(self.list.selected()).map(|_| self.list.picked());
 
 # 6.19 щелчок выбирает строку по номеру среди видимых
 @ popup/menu.rs
--        self.shown.get(row).map(|shown| shown.item)
-+        self.shown.get(row).map(|_| row)
+-        self.visible_items.get(row).map(|shown| shown.item)
++        self.visible_items.get(row).map(|_| row)
 
 # 6.20 пустое после набора меню закрывает любая клавиша
 @ popup/menu.rs
--        match self.shown.is_empty() {
-+        match self.shown.is_empty() && false {
+-        match self.visible_items.is_empty() {
++        match self.visible_items.is_empty() && false {
 
 # 6.21 меню открыто не на нынешнем значении
 @ popup/menu.rs
--        if let Some(row) = self.shown.iter().position(checked) {
-+        if let Some(row) = self.shown.iter().position(checked).filter(|_| false) {
+-        if let Some(row) = self.visible_items.iter().position(checked) {
++        if let Some(row) = self.visible_items.iter().position(checked).filter(|_| false) {
 
 # 6.22 строк стало меньше: выбор сброшен на первую
 @ popup/menu.rs
@@ -147,7 +150,8 @@
 
 # 6.24 цифра в списке использований набирается
 @ popup/menu.rs
--        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGES.len()), self.hidden()) {
+-        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGE_KINDS.len()), self.hidden())
+-        {
 +        if let (Some(bit), true) = (digit, false) {
 
 # 6.25 набранное ищется только в тексте строки
@@ -170,8 +174,8 @@
 
 # 6.29 нажатие, которого в меню нет, меню не закрывает
 @ popup/mod.rs
--Input::UnhandledKey { .. } => menu.passed(),
-+Input::UnhandledKey { .. } => menu::Step::Stay,
+-Input::UnhandledKey { .. } => menu.unhandled_key(),
++Input::UnhandledKey { .. } => menu::MenuOutcome::Nothing,
 
 # 6.30 не последний ответ снимает вопрос
 @ exec/mod.rs
@@ -207,11 +211,11 @@
 
 # 6.36 кнопка под указателем не подсвечена
 @ popup/mod.rs
--    (*over == own(area.clone())).then_some(*source)
-+    (*over == own(area.clone())).then_some(*source).filter(|_| false)
+-    (*over == popup_area(area.clone())).then_some(*source)
++    (*over == popup_area(area.clone())).then_some(*source).filter(|_| false)
 
 # 6.37 флажок снят - файл всё равно пишется
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
                  .zip(checks)
 -                .any(|(row, &on)| on && row == known)
 +                .any(|(row, _)| row == known)
@@ -248,13 +252,13 @@
 
 # 6.44 строка поиска: протяжка не выделяет
 @ search/mod.rs
--            } => self.aim_field((id, at), cx, Field::drag_selection),
+-            } => self.with_field_at((id, at), cx, Field::drag_selection),
 +            } => _ = (id, at),
 
 # 6.45 строка поиска: нажатия подряд в разных местах - одно место
 @ search/paint.rs
--                (1 + id, self.sign(id, at, seen))
-+                (1 + id, self.sign(id, at, seen) * 0)
+-                (1 + id, self.field_char_at(id, at, seen))
++                (1 + id, self.field_char_at(id, at, seen) * 0)
 
 # 6.46 шапка отвечает на второй щелчок по кнопке рядом
 @ popup/mod.rs
@@ -274,10 +278,10 @@
 
 # 6.49 клавиша мимо текста снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => self.hush(cx),
- Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => self.clear_notice(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 
 # 6.50 нажатие в меню снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Press)) => self.hush(cx),
- Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Press)) => self.clear_notice(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,

@@ -16,7 +16,7 @@ use crate::{
     popup::view::OpenMenu,
     system::ServerEvent,
     texts::{
-        msg::{Cause, TextsMsg},
+        msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},
     },
 };
@@ -148,10 +148,10 @@ fn php(h: &mut Harness, column: usize) {
     h.answers("textDocument/signatureHelp", Ok(help));
     h.open("a.php", false);
     let path = h.path("a.php");
-    h.exec.send(TextsMsg::Go {
+    h.exec.send(TextsMsg::MoveCursor {
         path,
         at: (0, column).into(),
-        cause: Cause::Quiet,
+        cause: JumpCause::NoHistory,
     });
     h.settle();
 }

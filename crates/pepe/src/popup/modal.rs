@@ -16,41 +16,41 @@ use pepe_ui::{
 };
 
 use super::{
-    msg::{Choice, Question, Size},
+    msg::{DialogWidth, Question, QuestionOption},
     view::DialogView,
 };
 use crate::exec::view::{FileQuestionView, Point};
 
 /// Ширина при масштабе 1: по размеру, со строками-путями, у стоящего вопроса.
-const SMALL: f32 = 380.0;
-const USUAL: f32 = 480.0;
-const WIDE: f32 = 520.0;
-const PATHS: f32 = 560.0;
-const STANDING: f32 = 540.0;
+const SMALL_WIDTH: f32 = 380.0;
+const MEDIUM_WIDTH: f32 = 480.0;
+const WIDE_WIDTH: f32 = 520.0;
+const PATHS_WIDTH: f32 = 560.0;
+const FILE_QUESTION_WIDTH: f32 = 540.0;
 
 /// Что от окошка осталось решить его владельцу.
 #[derive(Debug, PartialEq)]
-pub(super) enum Step {
-    Stay,
+pub(super) enum DialogOutcome {
+    Nothing,
     Press(usize),
 }
 
 /// Выбранное клавишами, сдвиг от места посреди и протяжка за шапку.
 #[derive(Debug)]
-pub(super) struct Dialogue {
+pub(super) struct DialogState {
     focus: Option<Focus>,
     shift: (f32, f32),
     /// Где указатель держит шапку.
-    held: Option<Point>,
+    drag_point: Option<Point>,
 }
 
-impl Dialogue {
+impl DialogState {
     /// Без `focus` выбран основной вариант.
     pub(super) fn new(focus: Option<Focus>) -> Self {
-        Dialogue {
+        DialogState {
             focus,
             shift: (0.0, 0.0),
-            held: None,
+            drag_point: None,
         }
     }
 
@@ -64,7 +64,7 @@ impl Dialogue {
         act: K,
         (view, cancel): (&DialogView, Option<usize>),
         checks: &mut [(String, bool)],
-    ) -> Step {
+    ) -> DialogOutcome {
         match key(
             view.focus,
             Some(act),
@@ -72,30 +72,30 @@ impl Dialogue {
         ) {
             ModalAction::Stay => {}
             ModalAction::Moved(focus) => self.focus = Some(focus),
-            ModalAction::Press(option) => return Step::Press(option),
+            ModalAction::Press(option) => return DialogOutcome::Press(option),
             ModalAction::Toggle(row) => checks[row].1 ^= true,
         }
 
-        Step::Stay
+        DialogOutcome::Nothing
     }
 
     /// Нажата шапка, `clicks`-й раз подряд: второе нажатие возвращает окошко посреди окна.
-    pub(super) fn take(&mut self, at: Point, clicks: usize) {
-        self.held = Some(at);
+    pub(super) fn press_header(&mut self, at: Point, clicks: usize) {
+        self.drag_point = Some(at);
         if clicks > 1 {
-            (self.held, self.shift) = (None, (0.0, 0.0));
+            (self.drag_point, self.shift) = (None, (0.0, 0.0));
         }
     }
 
     /// Шапку ведут в точку `at`: окошко едет за ней и упирается в края `window`.
-    pub(super) fn pull(
+    pub(super) fn drag_to(
         &mut self,
         at: Point,
         view: &DialogView,
         (look, fonts): (&Look, &Fonts),
         window: Area,
     ) {
-        let Some(from) = self.held.replace(at) else {
+        let Some(from) = self.drag_point.replace(at) else {
             return;
         };
         let shift = (
@@ -106,16 +106,16 @@ impl Dialogue {
             shift,
             ..view.clone()
         };
-        self.shift = moved.lay((look, fonts), window).shift;
+        self.shift = moved.place((look, fonts), window).shift;
     }
 
     /// Ответ отдан.
-    pub(super) fn answered(&mut self) {
+    pub(super) fn reset_focus(&mut self) {
         self.focus = None;
     }
 
-    pub(super) fn drop(&mut self) {
-        self.held = None;
+    pub(super) fn release(&mut self) {
+        self.drag_point = None;
     }
 }
 
@@ -135,9 +135,9 @@ fn buttons(question: &Question, rest: Role) -> Vec<(String, Role)> {
 }
 
 /// Вид окошка вопроса; строки-пути - от корня проекта `root`.
-pub(super) fn question(
+pub(super) fn question_view(
     question: &Question,
-    of: &Dialogue,
+    of: &DialogState,
     (root, look): (&Path, &Look),
 ) -> DialogView {
     let check = |(row, on): &(String, bool)| match question.paths {
@@ -160,10 +160,10 @@ pub(super) fn question(
         Focus::Button(_) => String::new(),
     };
     let width = match question.size {
-        _ if question.paths => PATHS,
-        Size::Small => SMALL,
-        Size::Usual => USUAL,
-        Size::Wide => WIDE,
+        _ if question.paths => PATHS_WIDTH,
+        DialogWidth::Small => SMALL_WIDTH,
+        DialogWidth::Medium => MEDIUM_WIDTH,
+        DialogWidth::Wide => WIDE_WIDTH,
     };
 
     DialogView {
@@ -182,15 +182,15 @@ pub(super) fn question(
 }
 
 /// Вид окошка стоящего вопроса: закрыть его нельзя, только ответить.
-pub(super) fn standing(asked: &FileQuestionView, of: &Dialogue) -> DialogView {
+pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> DialogView {
     let question = Question {
-        options: asked.options.iter().map(Choice::new).collect(),
+        options: asked.options.iter().map(QuestionOption::new).collect(),
         primary: asked.primary,
         ..Question::default()
     };
 
     DialogView {
-        width: STANDING,
+        width: FILE_QUESTION_WIDTH,
         warning: true,
         title: asked.title.clone(),
         close: false,
@@ -206,7 +206,7 @@ pub(super) fn standing(asked: &FileQuestionView, of: &Dialogue) -> DialogView {
 
 impl DialogView {
     /// Место частей окошка в окне `window`.
-    pub(super) fn lay(&self, by: (&Look, &Fonts), window: Area) -> ModalPlace {
+    pub(super) fn place(&self, by: (&Look, &Fonts), window: Area) -> ModalPlace {
         self.with(|dialog| ModalPlace::new(by, dialog, window))
     }
 }

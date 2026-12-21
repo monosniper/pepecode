@@ -21,7 +21,7 @@ use crate::{
     },
     files::view::TREE,
     layout::view::FRAME,
-    panes::view::strip,
+    panes::view::tab_bar_area,
     status::view::Notice,
     system::{PreparedReview, Target},
     texts::view::{Caret, Decorations},
@@ -163,7 +163,7 @@ fn names_of_tabs_take_the_colour_of_their_state() {
         h.wait(400);
         h.work();
         let theme = &USUAL.theme;
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(theme.modified));
         assert_eq!(color(h, &tabs, "c.txt"), Some(theme.untracked));
         assert_ne!(color(h, &tabs, "a.txt"), Some(theme.modified));
@@ -271,7 +271,7 @@ fn a_saved_text_asks_git_again() {
         h.wait(400);
         h.settle();
         assert_eq!(note(h, "a.txt"), None, "строка не записана в git");
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
     });
 }
@@ -284,7 +284,7 @@ fn a_change_inside_git_asks_the_states_again() {
         h.focus_window(true);
         h.wait(400);
         h.settle();
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
         git(h, &["commit", "-q", "-am", "второй"]);
         h.watched(&[".git/index"]);
@@ -371,7 +371,7 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.work();
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
         assert_ne!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
         h.click_label(&FRAME, "ветка");
@@ -673,7 +673,7 @@ fn a_found_repository_paints_states_at_once() {
         h.begin();
         h.open("b.txt", false);
         h.work();
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(&h, &tabs, "b.txt"), Some(USUAL.theme.modified));
         h.check();
     }

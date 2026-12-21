@@ -9,14 +9,14 @@ use pepe_lib::{
 
 use crate::{
     exec::{Reply, work::Answer},
-    parse::msg::FileTint,
-    popup::msg::Picked,
-    servers::msg::Told,
+    highlighting::msg::FileLineColors,
+    popup::msg::PopupAnswer,
+    servers::msg::ServerResponse,
 };
 
 /// Слово под указателем с Ctrl, о котором спросили: файл, ревизия, строка, начало и конец.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Word {
+pub struct CtrlWord {
     pub path: PathBuf,
     pub revision: u64,
     pub line: usize,
@@ -26,7 +26,7 @@ pub struct Word {
 
 /// Вопрос о местах: номер, вид, место вопроса и текст, о котором спросили.
 #[derive(Clone, Debug)]
-pub struct Asked {
+pub struct PlacesRequest {
     pub(super) serial: u64,
     pub(super) method: Places,
     pub(super) from: Cursor,
@@ -44,22 +44,22 @@ pub enum NavMsg {
     Define(Places, Option<Cursor>),
     /// Нажат знак у строки текста: у метода - его родители или наследники, у интерфейса - его
     /// реализации.
-    Sign { path: PathBuf, line: usize },
+    MethodIconPressed { path: PathBuf, line: usize },
     /// Ответ серверов о местах.
-    Placed(Asked, Reply<Told>),
+    PlacesFound(PlacesRequest, Reply<ServerResponse>),
     /// Ответ о слове под указателем с Ctrl.
-    Target(Word, Reply<Told>),
+    CtrlWordAnswered(CtrlWord, Reply<ServerResponse>),
     /// Ответ о шаге иерархии типов.
-    Typed(Step, Reply<Told>),
+    HierarchyAnswered(Step, Reply<ServerResponse>),
     /// Выбор в списке мест `id`.
-    Picked(u64, Reply<Picked>),
+    Picked(u64, Reply<PopupAnswer>),
     /// Строки кода мест списка `id`.
     Lines(u64, Answer<Vec<PlaceLine>>),
     /// Цвета строк файла для списка `id`.
-    Tinted {
+    ColorsReady {
         id: u64,
         path: PathBuf,
-        reply: Reply<FileTint>,
+        reply: Reply<FileLineColors>,
     },
     /// Каталог пространства имён PHP найден или его нет.
     Namespace(Answer<Option<PathBuf>>),

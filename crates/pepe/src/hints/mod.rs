@@ -1,11 +1,11 @@
 //! Подсказки: о слове под указателем, параметры у курсора, подсказки в коде.
 
+mod breadcrumbs;
 mod card;
-mod crumbs;
 mod docs;
 mod inlays;
 pub mod msg;
-mod sign;
+mod signature;
 pub mod view;
 
 use std::{
@@ -27,7 +27,7 @@ use pepe_ui::{
 
 use crate::{
     completion::view::CompletionList,
-    config::view::{InlaySetting, LanguagesView, ToolsView},
+    config::view::{InlaySetting, LanguagesView, ToolCommandsView},
     diag::view::HoveredProblem,
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
@@ -41,33 +41,33 @@ use crate::{
     popup::view::OpenMenu,
     servers::{
         Servers,
-        msg::{Kind, Question, Told},
+        msg::{Question, QuestionKind, ServerResponse},
     },
     status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
         msg::TextsEvent,
-        view::{Decorations, HoveredChar, Text, Viewport, facing},
+        view::{Decorations, HoveredChar, Text, Viewport, current_text},
     },
 };
+use breadcrumbs::BreadcrumbsBar;
 use card::{card, card_path};
-use crumbs::Bar;
-use docs::Docs;
-use inlays::Known;
-use msg::{HintsMsg, Word};
-use sign::{SIGNING, Sign, sign_view, signature};
-use view::{Breadcrumbs, Hover, HoverView, InlaidView, InlayHints, SignatureHint};
+use docs::DocblocksState;
+use inlays::InlayState;
+use msg::{HintsMsg, HoveredWord};
+use signature::{SIGNATURE_REQUEST, SignatureState, signature_hint_view, signature_widget};
+use view::{Breadcrumbs, Hover, HoverView, InlayHints, InlayHintsView, SignatureHint};
 
 /// Место вопроса о слове.
-const ASKED: RequestSlot = RequestSlot::new("hover");
+const HOVER_REQUEST: RequestSlot = RequestSlot::new("hover");
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
-const TIP: AreaRef = AreaRef {
+const CARD_AREA: AreaRef = AreaRef {
     component: ComponentId::Hints,
     area: AreaId::InfoPopup,
 };
 
-const SIGN: AreaRef = AreaRef {
+const SIGNATURE_AREA: AreaRef = AreaRef {
     component: ComponentId::Hints,
     area: AreaId::Signature,
 };
@@ -75,66 +75,66 @@ const SIGN: AreaRef = AreaRef {
 #[derive(Default)]
 pub struct Hints {
     /// Слово под указателем и когда спросить о нём.
-    word: Option<Word>,
+    word: Option<HoveredWord>,
     due: Option<Instant>,
-    tip: TrackedMap<Tip>,
+    hover: TrackedMap<HoverState>,
     /// Окошко подсказки: есть подсказка о слове или замечание под указателем, меню закрыто.
-    card: TrackedMap<Board>,
-    sign: TrackedMap<Sign>,
+    card: TrackedMap<HoverCardAnchor>,
+    signature: TrackedMap<SignatureState>,
     /// Подсказки в коде включены: по нынешней настройке.
     inlays_on: Option<bool>,
-    inlaid: TrackedMap<Known>,
-    asking: BTreeMap<PathBuf, inlays::Asking>,
+    inlay_hints: TrackedMap<InlayState>,
+    inlay_requests: BTreeMap<PathBuf, inlays::InlayRequest>,
     /// Серверы и языки настроек, при которых языки без сервера найдены.
-    served: Option<(Option<ToolsView>, Option<LanguagesView>)>,
-    docs: TrackedMap<Docs>,
+    server_settings: Option<(Option<ToolCommandsView>, Option<LanguagesView>)>,
+    docs: TrackedMap<DocblocksState>,
     /// Языки без сервера: о подсказках в коде их текстов не спрашивают до смены настроек.
-    unserved: BTreeSet<Language>,
+    languages_without_server: BTreeSet<Language>,
     /// Полосы крошек показанных текстов.
-    crumbs: TrackedMap<Bar>,
+    breadcrumbs: TrackedMap<BreadcrumbsBar>,
 }
 
-struct Tip(HoverView);
+struct HoverState(HoverView);
 
 /// Окошко подсказки о слове и замечания под указателем, одно на обоих: строка
 /// замечания - первой в карточке; без подсказки - одна она под началом слова под указателем, не
 /// на слове - у указателя. Внутри - то слово: файл и место его начала.
-struct Board(Option<(PathBuf, (usize, usize))>);
+struct HoverCardAnchor(Option<(PathBuf, (usize, usize))>);
 
 views_from_state! { Hints {
-    tip: Tip[id: ()] => { Hover(id) }
-    card: Board[id: ()] => {
-        Area(TIP),
-        Place(PlaceId { area: TIP, parent: TIP }),
+    hover: HoverState[id: ()] => { Hover(id) }
+    card: HoverCardAnchor[id: ()] => {
+        Area(CARD_AREA),
+        Place(PlaceId { area: CARD_AREA, parent: CARD_AREA }),
     }
-    sign: Sign[id: ()] => {
+    signature: SignatureState[id: ()] => {
         SignatureHint(id),
-        Area(SIGN),
-        Place(PlaceId { area: SIGN, parent: SIGN }),
+        Area(SIGNATURE_AREA),
+        Place(PlaceId { area: SIGNATURE_AREA, parent: SIGNATURE_AREA }),
     }
-    inlaid: Known[path: PathBuf] => { InlayHints(path) }
-    docs: Docs[id: (ComponentId, PathBuf)] => { Decorations(id) }
-    crumbs: Bar[path: PathBuf] => {
+    inlay_hints: InlayState[path: PathBuf] => { InlayHints(path) }
+    docs: DocblocksState[id: (ComponentId, PathBuf)] => { Decorations(id) }
+    breadcrumbs: BreadcrumbsBar[path: PathBuf] => {
         Breadcrumbs(path),
         Area(AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }),
         Place(PlaceId { area: AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }, .. })
-            = { let area = crumbs::bar_area(path); PlaceId { parent: area.clone(), area } },
+            = { let area = breadcrumbs::bar_area(path); PlaceId { parent: area.clone(), area } },
     }
 } }
 
-impl ComputeView<InlayHints> for Known {
-    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> InlaidView {
+impl ComputeView<InlayHints> for InlayState {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> InlayHintsView {
         self.view()
     }
 }
 
-impl ComputeView<Hover> for Tip {
+impl ComputeView<Hover> for HoverState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> HoverView {
         self.0.clone()
     }
 }
 
-impl ComputeView<Area> for Board {
+impl ComputeView<Area> for HoverCardAnchor {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView::without_keys(AreaKind::Floating)
     }
@@ -149,19 +149,19 @@ fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
 
 impl Hints {
     /// Слово под свободным указателем в поддержанном тексте с клавишами; без Ctrl.
-    fn pointed(cx: &Cx<Self>) -> Option<Word> {
+    fn hovered_word(cx: &Cx<Self>) -> Option<HoveredWord> {
         let seen = cx.views();
         if seen.modifiers_held(Mods::CTRL) {
             return None;
         }
         let (path, (line, column)) = seen.read::<HoveredChar>(&())?;
         let text = seen.read::<Text>(path).filter(|text| text.supported)?;
-        if facing(&seen) != Some(path) {
+        if current_text(&seen) != Some(path) {
             return None;
         }
         let (start, _) = text.snapshot.word_at(*line, *column)?;
 
-        Some(Word {
+        Some(HoveredWord {
             path: path.clone(),
             revision: text.revision(),
             scroll: scroll(&seen, path),
@@ -172,38 +172,40 @@ impl Hints {
 
     /// Слово под указателем другое: подсказка прежнего снята, о новом спросят по сроку. Над
     /// карточкой видимой подсказки - ничего.
-    fn point(&mut self, cx: &mut Cx<Self>) {
-        let word = Self::pointed(cx);
+    fn update_hovered_word(&mut self, cx: &mut Cx<Self>) {
+        let word = Self::hovered_word(cx);
         if word == self.word {
             return;
         }
-        let over = cx.views().hovered_source(&TIP).is_some();
+        let over = cx.views().hovered_source(&CARD_AREA).is_some();
         if word.is_none() && over && self.card.get(&()).is_some() {
             return;
         }
         self.clear(cx);
         self.due = word.as_ref().map(|_| cx.now + REST);
         self.word = word;
-        self.board(cx);
+        self.update_card(cx);
     }
 
     fn clear(&mut self, cx: &mut Cx<Self>) {
-        cx.cancel(ASKED);
+        cx.cancel(HOVER_REQUEST);
         (self.word, self.due) = (None, None);
-        self.tip.remove(&(), cx);
-        self.board(cx);
+        self.hover.remove(&(), cx);
+        self.update_card(cx);
     }
 
     /// Окошко есть, пока есть подсказка о слове или замечание под указателем и не открыто меню
     /// или список дополнения.
-    fn board(&mut self, cx: &mut Cx<Self>) {
-        let said = self.tip.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
+    fn update_card(&mut self, cx: &mut Cx<Self>) {
+        let said = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
         let menu = cx.read::<OpenMenu>(&()).is_some() || cx.read::<CompletionList>(&()).is_some();
         let shown = said && !menu;
         let word = (self.word.as_ref()).map(|word| (word.path.clone(), (word.line, word.column)));
         match (shown, self.card.get(&())) {
-            (true, None) => _ = self.card.insert((), Board(word), cx),
-            (true, Some(board)) if board.0 != word => _ = self.card.insert((), Board(word), cx),
+            (true, None) => _ = self.card.insert((), HoverCardAnchor(word), cx),
+            (true, Some(board)) if board.0 != word => {
+                _ = self.card.insert((), HoverCardAnchor(word), cx)
+            }
             (false, Some(_)) => _ = self.card.remove(&(), cx),
             _ => {}
         }
@@ -224,19 +226,25 @@ impl Hints {
         let question = Question {
             path: word.path.clone(),
             revision: word.revision,
-            kind: Kind::Info(pepe_core::Cursor {
+            kind: QuestionKind::Hover(pepe_core::Cursor {
                 line: word.line,
                 column: word.column,
             }),
         };
-        cx.ask::<Servers>(question, ASKED, move |answer| {
-            HintsMsg::Answered(word.clone(), answer)
+        cx.ask::<Servers>(question, HOVER_REQUEST, move |answer| {
+            HintsMsg::HoverAnswered(word.clone(), answer)
         });
     }
 
     /// Ответ о слове, которое сейчас под указателем: строки подсказки из разметки.
-    fn answered(&mut self, word: Word, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
+    fn hover_answered(
+        &mut self,
+        word: HoveredWord,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) = reply
+        else {
             return;
         };
         let ServerAnswer::Hover(Some(hover)) = &*said.found else {
@@ -260,8 +268,8 @@ impl Hints {
             text,
             lines,
         };
-        self.tip.insert((), Tip(view), cx);
-        self.board(cx);
+        self.hover.insert((), HoverState(view), cx);
+        self.update_card(cx);
     }
 }
 
@@ -301,13 +309,13 @@ impl Component for Hints {
 
     fn handle(&mut self, msg: HintsMsg, cx: &mut Cx<Self>) {
         match msg {
-            HintsMsg::Answered(word, reply) => self.answered(word, reply, cx),
+            HintsMsg::HoverAnswered(word, reply) => self.hover_answered(word, reply, cx),
             HintsMsg::Signature(call) => self.ask_signature(call, cx),
-            HintsMsg::Signed(spot, reply) => self.signed(spot, reply, cx),
-            HintsMsg::Inlaid(asked, reply) => self.inlays_answered(asked, reply, cx),
+            HintsMsg::SignatureAnswered(spot, reply) => self.signature_answered(spot, reply, cx),
+            HintsMsg::InlaysAnswered(asked, reply) => self.inlays_answered(asked, reply, cx),
             HintsMsg::ToggleDoc(path, line) => self.toggle_doc(path, line, cx),
-            HintsMsg::Link { path, line, url } => self.link(&path, line, url, cx),
-            HintsMsg::Docs { raw } => self.docs_raw(raw, cx),
+            HintsMsg::Link { path, line, url } => self.open_doc_link(&path, line, url, cx),
+            HintsMsg::Docs { raw } => self.set_docs_raw(raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
                 cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));
             }
@@ -322,7 +330,11 @@ impl Component for Hints {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear(cx),
-            Event::Texts(TextsEvent::Ran { path, did, .. }) => self.ran(path, did, cx),
+            Event::Texts(TextsEvent::CommandDone {
+                path,
+                command_kind: did,
+                ..
+            }) => self.handle_typing(path, did, cx),
             _ => {}
         }
     }
@@ -337,30 +349,30 @@ impl Component for Hints {
                 | ViewId::LanguageServer(_)
                 | ViewId::Prompt(())
         ) {
-            self.bars(cx);
+            self.update_bars(cx);
         }
         match key {
-            ViewId::HoveredChar(()) | ViewId::HeldModifiers(()) => self.point(cx),
+            ViewId::HoveredChar(()) | ViewId::HeldModifiers(()) => self.update_hovered_word(cx),
             ViewId::HoveredProblem(()) | ViewId::OpenMenu(()) | ViewId::CompletionList(()) => {
-                self.board(cx)
+                self.update_card(cx)
             }
             ViewId::Text(path) | ViewId::Viewport(path) => {
                 let revision = cx.read::<Text>(path).map(|text| text.revision());
                 let scroll = scroll(&cx.views(), path);
-                let stale = |word: &Word| {
+                let stale = |word: &HoveredWord| {
                     word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
                 };
                 if self.word.as_ref().is_some_and(stale) {
                     self.clear(cx);
                 }
                 if matches!(key, ViewId::Text(_)) {
-                    self.moved(path, cx);
-                    self.inlays_follow(path, cx);
+                    self.recheck_signature(path, cx);
+                    self.sync_inlays(path, cx);
                     self.lay_docs(cx);
                 }
                 self.ask_inlays(cx);
             }
-            ViewId::Caret(path) => self.moved(path, cx),
+            ViewId::Caret(path) => self.recheck_signature(path, cx),
             ViewId::ShownFiles(()) => {
                 self.ask_inlays(cx);
                 self.lay_docs(cx);
@@ -379,17 +391,17 @@ impl Component for Hints {
             ViewId::InlaySetting(()) => {
                 let on = cx.read::<InlaySetting>(&()).copied();
                 if std::mem::replace(&mut self.inlays_on, on) != on {
-                    self.inlays_switched(cx);
+                    self.reset_inlays(cx);
                 }
             }
-            ViewId::ToolCommands(()) | ViewId::Languages(()) => self.served_again(cx),
+            ViewId::ToolCommands(()) | ViewId::Languages(()) => self.retry_unserved(cx),
             _ => {}
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match (area, input) {
-            (AreaId::InfoPopup, Input::Leave(_)) => self.point(cx),
+            (AreaId::InfoPopup, Input::Leave(_)) => self.update_hovered_word(cx),
             (
                 AreaId::InfoPopup,
                 Input::Pointer {
@@ -410,13 +422,13 @@ impl Component for Hints {
                     source: InputSource::Row(index),
                     ..
                 },
-            ) => Self::crumb(path, index, cx),
+            ) => Self::open_breadcrumb(path, index, cx),
             (AreaId::Signature, Input::Action(K::CommonCancel, _)) => {
-                cx.cancel(SIGNING);
-                self.sign.remove(&(), cx);
+                cx.cancel(SIGNATURE_REQUEST);
+                self.signature.remove(&(), cx);
             }
-            (AreaId::Signature, Input::Action(K::SignaturePrev, _)) => self.turn(-1, cx),
-            (AreaId::Signature, Input::Action(K::SignatureNext, _)) => self.turn(1, cx),
+            (AreaId::Signature, Input::Action(K::SignaturePrev, _)) => self.switch_overload(-1, cx),
+            (AreaId::Signature, Input::Action(K::SignatureNext, _)) => self.switch_overload(1, cx),
             _ => {}
         }
     }
@@ -425,7 +437,7 @@ impl Component for Hints {
     fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
         match area {
             AreaId::Signature => return Some(HitInfo::default()),
-            AreaId::Breadcrumbs(path) => return Some(Self::crumb_under(path, at, seen)),
+            AreaId::Breadcrumbs(path) => return Some(Self::breadcrumb_under(path, at, seen)),
             _ => {}
         }
         let x = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
@@ -454,12 +466,12 @@ impl Component for Hints {
         out: &mut Display,
     ) {
         if let AreaId::Breadcrumbs(path) = area {
-            return Self::crumbs_paint(path, rect, (look, seen), out);
+            return Self::paint_breadcrumbs(path, rect, (look, seen), out);
         }
         let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
         let path = match area {
             AreaId::InfoPopup => card_path(hover, fault),
-            AreaId::Signature => self.sign.get(&()).map(|sign| &sign.spot.path),
+            AreaId::Signature => self.signature.get(&()).map(|sign| &sign.position.path),
             _ => None,
         };
         let Some((_, room)) = path.and_then(|path| seen.place(&text_area(path.clone()))) else {
@@ -480,11 +492,11 @@ impl Component for Hints {
                 }
             }
             _ => {
-                let Some(sign) = self.sign.get(&()) else {
+                let Some(sign) = self.signature.get(&()) else {
                     return;
                 };
-                let view = sign_view(sign);
-                signature(&view).paint(pen.out, look, fonts, at);
+                let view = signature_hint_view(sign);
+                signature_widget(&view).paint(pen.out, look, fonts, at);
             }
         });
     }
@@ -508,8 +520,8 @@ impl Component for Hints {
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Hints {
             inlays_on: self.inlays_on,
-            inlaid: std::mem::take(&mut self.inlaid),
-            served: self.served.take(),
+            inlay_hints: std::mem::take(&mut self.inlay_hints),
+            server_settings: self.server_settings.take(),
             docs: std::mem::take(&mut self.docs),
             ..Hints::default()
         };

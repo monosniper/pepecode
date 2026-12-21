@@ -9,7 +9,7 @@ use pepe_ui::text::{Phrase, Text as Label, t};
 
 use super::{
     Disk,
-    msg::{DiskMsg, Pick},
+    msg::{DiskMsg, EncodingQuestion},
 };
 use crate::{
     exec::{
@@ -21,7 +21,10 @@ use crate::{
     panes::view::ShownFiles,
     popup::{
         Popup,
-        msg::{Anchor, Ask, Choice, Item, Listing, Picked, Question, Sign, Size},
+        msg::{
+            Anchor, DialogWidth, Item, MenuRequest, PopupAnswer, PopupRequest, Question,
+            QuestionOption, RowIcon,
+        },
     },
     status::msg::StatusMsg,
     system::{DiskStamp, System},
@@ -30,12 +33,12 @@ use crate::{
 
 /// Места вопросов и чтения.
 const MENU: &str = "encoding";
-const ASKED: &str = "encoding-asked";
+const DIALOG: &str = "encoding-asked";
 const REREAD: &str = "reread";
 
 /// Кнопки окошек: отмена и согласие.
-const BACK: usize = 0;
-const GO: usize = 1;
+const CANCEL_BUTTON: usize = 0;
+const CONFIRM_BUTTON: usize = 1;
 
 /// Файл `path`, прочитанный в кодировке `encoding`; байты не в ней - отказ.
 fn read_in(
@@ -56,14 +59,17 @@ fn read_in(
 }
 
 /// Окошко с отменой и согласием `go` о файле `path`.
-fn question(title: String, path: &Path, text: Label, go: Label, size: Size) -> Ask {
-    Ask::Question(Question {
+fn question(title: String, path: &Path, text: Label, go: Label, size: DialogWidth) -> PopupRequest {
+    PopupRequest::Question(Question {
         title,
         name: name(path),
         text: t(text).into(),
-        options: vec![Choice::new(t(Label::Cancel)), Choice::new(t(go))],
-        primary: GO,
-        cancel: Some(BACK),
+        options: vec![
+            QuestionOption::new(t(Label::Cancel)),
+            QuestionOption::new(t(go)),
+        ],
+        primary: CONFIRM_BUTTON,
+        cancel: Some(CANCEL_BUTTON),
         warning: true,
         size,
         ..Question::default()
@@ -85,7 +91,7 @@ impl Disk {
             text: t(label).into(),
             ..Item::default()
         });
-        self.menu(path, items.into(), Pick::Menu, cx);
+        self.menu(path, items.into(), EncodingQuestion::Menu, cx);
     }
 
     /// Кодировки, в которые текст `path` перечитывается (`reread`) или сохраняется; нынешняя
@@ -101,32 +107,44 @@ impl Disk {
         };
         let item = |encoding: &Encoding| Item {
             text: encoding.name(),
-            sign: (*encoding == now).then_some(Sign::Check),
+            icon: (*encoding == now).then_some(RowIcon::Check),
             ..Item::default()
         };
         let items = list.iter().map(item).collect();
-        self.menu(path, items, Pick::Encodings { reread, list }, cx);
+        self.menu(
+            path,
+            items,
+            EncodingQuestion::Encodings { reread, list },
+            cx,
+        );
     }
 
     /// Меню над кодировкой; ответ - `pick`.
-    fn menu(&mut self, path: PathBuf, items: Vec<Item>, pick: Pick, cx: &mut Cx<Self>) {
+    fn menu(&mut self, path: PathBuf, items: Vec<Item>, pick: EncodingQuestion, cx: &mut Cx<Self>) {
         let Some(at) = self.anchor else {
             return;
         };
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: Some(Origin {
                 action: Action::Menu,
                 source: InputSource::Encoding,
             }),
             anchor: Anchor::Point(at),
             items,
-            tall: false,
+            two_line_rows: false,
             places: None,
         };
-        self.pick(path, Ask::Menu(listing), MENU, pick, cx);
+        self.ask_encoding(path, PopupRequest::Menu(listing), MENU, pick, cx);
     }
 
-    fn pick(&mut self, path: PathBuf, ask: Ask, slot: &'static str, pick: Pick, cx: &mut Cx<Self>) {
+    fn ask_encoding(
+        &mut self,
+        path: PathBuf,
+        ask: PopupRequest,
+        slot: &'static str,
+        pick: EncodingQuestion,
+        cx: &mut Cx<Self>,
+    ) {
         let slot = RequestSlot::for_file(slot, &path);
         cx.ask::<Popup>(ask, slot, move |answer| DiskMsg::Picked {
             path: path.clone(),
@@ -139,26 +157,40 @@ impl Disk {
     pub(super) fn picked(
         &mut self,
         path: PathBuf,
-        pick: Pick,
-        answer: Reply<Picked>,
+        pick: EncodingQuestion,
+        answer: Reply<PopupAnswer>,
         cx: &mut Cx<Self>,
     ) {
         let Reply::Answered(answer) = answer else {
             return;
         };
         match (pick, answer) {
-            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item == 0, cx),
-            (Pick::Encodings { reread, list }, Picked::Item { item, .. }) => {
+            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => {
+                self.encodings(path, item == 0, cx)
+            }
+            (EncodingQuestion::Encodings { reread, list }, PopupAnswer::Item { item, .. }) => {
                 match (list.get(item), reread) {
                     (Some(&encoding), true) => self.reread_in(path, encoding, cx),
                     (Some(&encoding), false) => save_in(path, encoding, cx),
                     (None, _) => {}
                 }
             }
-            (Pick::Unencodable, Picked::Option { option: GO, .. }) => {
+            (
+                EncodingQuestion::Unencodable,
+                PopupAnswer::Button {
+                    option: CONFIRM_BUTTON,
+                    ..
+                },
+            ) => {
                 save_in(path, Encoding::UTF8, cx);
             }
-            (Pick::Reread(encoding), Picked::Option { option: GO, .. }) => {
+            (
+                EncodingQuestion::Reread(encoding),
+                PopupAnswer::Button {
+                    option: CONFIRM_BUTTON,
+                    ..
+                },
+            ) => {
                 self.reread(path, encoding, cx);
             }
             _ => {}
@@ -179,9 +211,9 @@ impl Disk {
             &path,
             Label::RereadLosesEdits,
             Label::Reread,
-            Size::Usual,
+            DialogWidth::Medium,
         );
-        self.pick(path, ask, ASKED, Pick::Reread(encoding), cx);
+        self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Reread(encoding), cx);
     }
 
     /// Чтение файла `path` в `encoding` вместо нынешнего текста.
@@ -245,7 +277,7 @@ impl Disk {
     }
 
     /// Запись отказала: знака `sign` нет в кодировке текста `path` - окошко, сохранить ли в UTF-8.
-    pub(super) fn unencodable(&mut self, path: PathBuf, sign: char, cx: &mut Cx<Self>) {
+    pub(super) fn ask_save_utf8(&mut self, path: PathBuf, sign: char, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
@@ -255,8 +287,8 @@ impl Disk {
             encoding: &encoding,
         };
         let (hint, go) = (Label::UnencodableHint, Label::SaveInUtf8);
-        let ask = question(title.to_string(), &path, hint, go, Size::Wide);
-        self.pick(path, ask, ASKED, Pick::Unencodable, cx);
+        let ask = question(title.to_string(), &path, hint, go, DialogWidth::Wide);
+        self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Unencodable, cx);
     }
 }
 
@@ -264,5 +296,8 @@ impl Disk {
 fn save_in(path: PathBuf, encoding: Encoding, cx: &mut Cx<Disk>) {
     let paths = vec![path.clone()];
     cx.send(TextsMsg::Encode { path, encoding });
-    cx.send(TextsMsg::Save { paths, over: false });
+    cx.send(TextsMsg::Save {
+        paths,
+        overwrite: false,
+    });
 }

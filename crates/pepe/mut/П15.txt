@@ -1,34 +1,37 @@
 # 15.01 итог проверки прежних настроек показан
 @ diag/checks.rs
--        if generation <= self.queue.since {
-+        if generation < self.queue.since {
+-        if generation <= self.queue.stale_generation {
++        if generation < self.queue.stale_generation {
 
 # 15.02 закрытый файл теряет замечания своих проверок в дереве
 @ diag/mod.rs
--            if let Some(found) = self.found.get_mut(path, cx) {
+-            if let Some(found) = self.check_problems.get_mut(path, cx) {
 -                found.revision = None;
 -            }
-+            self.found.remove(path, cx);
++            self.check_problems.remove(path, cx);
 
 # 15.03 исправления о прежнем тексте показаны списком
 @ diag/fixes.rs
--        if !Self::still(&asked, asked.revision, true, cx) {
-+        if !Self::still(&asked, asked.revision, false, cx) && false {
+-        if !Self::is_current(&asked, asked.revision, true, cx) {
++        if !Self::is_current(&asked, asked.revision, false, cx) && false {
 
 # 15.04 свои замечания не едут за правками
 @ diag/mod.rs
--                found.follow(revision, journal.and_then(|it| it.since(found.revision?)));
-+                found.follow(revision, None);
+-                found.shift_with_edits(
+-                    revision,
+-                    journal.and_then(|it| it.changes_since(found.revision?)),
+-                );
++                found.shift_with_edits(revision, None);
 
 # 15.05 повтор changed о проверках забывает свои замечания и проверяет заново
 @ diag/mod.rs
--                if std::mem::replace(&mut self.checks, version) != version {
-+                if std::mem::replace(&mut self.checks, version) == version || version.is_some() {
+-                if std::mem::replace(&mut self.checks_version, version) != version {
++                if std::mem::replace(&mut self.checks_version, version) == version || version.is_some() {
 
 # 15.06 любая перемена текста отодвигает проверку
 @ diag/mod.rs
--        let fresh = self.seen.insert(path.clone(), seen) != Some(seen);
-+        let fresh = self.seen.insert(path.clone(), seen) != Some(seen) || text.wraps.is_some();
+-        let fresh = self.scheduled_revisions.insert(path.clone(), seen) != Some(seen);
++        let fresh = self.scheduled_revisions.insert(path.clone(), seen) != Some(seen) || text.wraps.is_some();
 
 # 15.07 сброс Diag теряет идущую проверку
 @ diag/checks.rs
@@ -72,16 +75,18 @@
 
 # 15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
--            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
+-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {
+-                _ = self.hovered_problem.remove(&(), cx)
+-            }
 +            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {}
 
 # 15.16 исправление с правкой не применяется: сервер достраивает и его
 @ diag/fixes.rs
 -        if let Some(edit) = &action.edit {
--            return Self::amend(&asked, asked.revision, edit, cx);
+-            return Self::apply_fix(&asked, asked.revision, edit, cx);
 -        }
 +        if let Some(edit) = action.edit.as_ref().filter(|_| false) {
-+            return Self::amend(&asked, asked.revision, edit, cx);
++            return Self::apply_fix(&asked, asked.revision, edit, cx);
 +        }
 
 # 15.17 правки исправления - в порядке сервера с начала к концу
@@ -103,8 +108,8 @@
 +            Answer::Failed => return,
 
 # 15.20 волна не рисуется во вкладках
-@ panes/band.rs
--            flagged: flag_of(flagged(seen), path, false),
+@ panes/tab_bar.rs
+-            flagged: flag_of(files_with_problems(seen), path, false),
 +            flagged: None,
 
 # 15.21 проверка не назначается после набора
@@ -126,7 +131,7 @@
 
 # 15.24 подсказка от другого владельца не показана
 @ nav/mod.rs
--            NavMsg::Tip(text) => self.tip(text, cx),
+-            NavMsg::Tip(text) => self.show_hint(text, cx),
 +            NavMsg::Tip(_) => {}
 
 # 15.25 строки замечания нет в карточке подсказки
@@ -136,8 +141,8 @@
 
 # 15.26 замечание без подсказки о слове окошка не открывает
 @ hints/mod.rs
--        let said = self.tip.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
-+        let said = self.tip.get(&()).is_some();
+-        let said = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
++        let said = self.hover.get(&()).is_some();
 
 # 15.27 окошко подсказки стоит и над открытым меню
 @ hints/mod.rs

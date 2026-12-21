@@ -19,7 +19,6 @@ use crate::{
         view::{AreaRef, FileQuestionId, Origin, Point},
     },
     files::msg::FilesMsg,
-    guard::msg::GuardMsg,
     hints::msg::HintsMsg,
     history::msg::HistoryMsg,
     nav::msg::NavMsg,
@@ -27,8 +26,9 @@ use crate::{
     preview::msg::PreviewMsg,
     search::msg::SearchMsg,
     session::msg::SessionMsg,
-    setup::msg::SetupMsg,
+    settings_screen::msg::SettingsScreenMsg,
     texts::{msg::TextsMsg, view::Text},
+    unsaved_changes::msg::UnsavedChangesMsg,
     vcs::msg::VcsMsg,
 };
 
@@ -45,22 +45,22 @@ macro_rules! components {
             Files: files = crate::files::Files;
             FileOps: file_ops = crate::file_ops::FileOps;
             Preview: preview = crate::preview::Preview;
-            Highlighting: highlighting = crate::parse::Parse;
+            Highlighting: highlighting = crate::highlighting::Highlighting;
             Servers: servers = crate::servers::Servers;
             Diag: diag = crate::diag::Diag;
-            Requirements: requirements = crate::need::Need;
+            Requirements: requirements = crate::requirements::Requirements;
             Hints: hints = crate::hints::Hints;
             Completion: completion = crate::completion::Completion;
             Nav: nav = crate::nav::Nav;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
-            SettingsScreen: settings_screen = crate::setup::Setup;
+            SettingsScreen: settings_screen = crate::settings_screen::SettingsScreen;
             Status: status = crate::status::Status;
-            UnsavedChanges: unsaved_changes = crate::guard::Guard;
+            UnsavedChanges: unsaved_changes = crate::unsaved_changes::UnsavedChanges;
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
-            ClaudeChats: claude_chats = crate::talk::Talk;
+            ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
             #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::Echo;
             #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::Witness;
         }
@@ -72,12 +72,12 @@ pub(crate) use components;
 macro_rules! services {
     ($into:ident) => {
         $into! {
-            Highlighting = crate::parse::Parse;
+            Highlighting = crate::highlighting::Highlighting;
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
-            Requirements = crate::need::Need;
+            Requirements = crate::requirements::Requirements;
             Disk = crate::disk::Disk;
-            UnsavedChanges = crate::guard::Guard;
+            UnsavedChanges = crate::unsaved_changes::UnsavedChanges;
         }
     };
 }
@@ -91,7 +91,7 @@ macro_rules! events {
             Panes = crate::panes::msg::PanesEvent;
             Disk = crate::disk::msg::DiskEvent;
             FileOps = crate::file_ops::msg::FileOpsEvent;
-            Parse = crate::parse::msg::ParseEvent;
+            Highlighting = crate::highlighting::msg::HighlightingEvent;
         }
     };
 }
@@ -158,10 +158,10 @@ macro_rules! view_types {
             OpenMenu: open_menu = crate::popup::view::OpenMenu;
             WorkIndicators: work_indicators = crate::exec::view::WorkIndicators;
             Activity: activity = crate::exec::view::Activity;
-            ExitPending: exit_pending = crate::guard::view::ExitPending;
+            ExitPending: exit_pending = crate::unsaved_changes::view::ExitPending;
             LanguageServer: language_server = crate::servers::view::LanguageServer;
             ServerActivity: server_activity = crate::servers::view::ServerActivity;
-            Environment: environment = crate::need::view::Environment;
+            Environment: environment = crate::requirements::view::Environment;
             Notice: notice = crate::status::view::Notice;
             ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
             StatusInput: status_input = crate::status::view::StatusInput;
@@ -171,8 +171,8 @@ macro_rules! view_types {
             PreviewPane: preview_pane = crate::preview::view::PreviewPane;
             PreviewState: preview_state = crate::preview::view::PreviewState;
             PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
-            SettingsState: settings_state = crate::setup::view::SettingsState;
-            PermissionRequest: permission_request = crate::talk::view::PermissionRequest;
+            SettingsState: settings_state = crate::settings_screen::view::SettingsState;
+            PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
             #[cfg(test)] ObserverRecord: observer_record = crate::scenarios::probes::ObserverRecord;
             #[cfg(test)] TextPresence: text_presence = crate::scenarios::probes::TextPresence;
@@ -287,7 +287,7 @@ pub(crate) fn edited<'a>(seen: &ViewReader<'a>) -> impl Iterator<Item = &'a Snap
 fn navigation_msg(key: K, source: InputSource, at: AreaRef) -> Option<Msg> {
     Some(match (key, source, at.area) {
         (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
-            NavMsg::Sign { path, line }.into()
+            NavMsg::MethodIconPressed { path, line }.into()
         }
         (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation, None).into(),
         (K::CodeUsages, ..) => NavMsg::Define(Places::References, None).into(),
@@ -328,7 +328,7 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         source,
     };
     let key = match act {
-        Action::Quit => return Some(GuardMsg::Quit.into()),
+        Action::Quit => return Some(UnsavedChangesMsg::Quit.into()),
         Action::MainMenu => {
             return Some(SessionMsg::Menu { origin, at: None }.into());
         }
@@ -348,12 +348,12 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         K::TabsCloseOthers => close(CloseAction::Others),
         K::TabsCloseRight => close(CloseAction::Right),
         K::TabsClosePane => close(CloseAction::All),
-        K::TabsToLeftPane => PanesMsg::Carry { right: false }.into(),
-        K::TabsToRightPane => PanesMsg::Carry { right: true }.into(),
+        K::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
+        K::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
         K::PathCopy => copy(PathForm::Full),
         K::PathCopyFromRoot => copy(PathForm::FromRoot),
         K::PathCopyName => copy(PathForm::Name),
-        K::PanelFiles => FilesMsg::Panel.into(),
+        K::PanelFiles => FilesMsg::TogglePanel.into(),
         K::NavBack => HistoryMsg::Step { back: true }.into(),
         K::NavForward => HistoryMsg::Step { back: false }.into(),
         K::CommonCancel => SearchMsg::Cancel.into(),
@@ -370,8 +370,8 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
             SearchMsg::Grep { origin, replace }.into()
         }
         K::FindFile => SearchMsg::File(origin).into(),
-        K::PaneLeft => PanesMsg::Side { right: false }.into(),
-        K::PaneRight => PanesMsg::Side { right: true }.into(),
+        K::PaneLeft => PanesMsg::FocusPane { right: false }.into(),
+        K::PaneRight => PanesMsg::FocusPane { right: true }.into(),
         K::TabsNext => PanesMsg::Cycle(1).into(),
         K::TabsPrev => PanesMsg::Cycle(-1).into(),
         K::ViewWrap => TextsMsg::Wrap.into(),
@@ -381,7 +381,7 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         K::GitBranches | K::GitCheckout => {
             let checkout = key == K::GitCheckout;
 
-            VcsMsg::Ask { origin, checkout }.into()
+            VcsMsg::OpenBranches { origin, checkout }.into()
         }
         K::CodeNextChange => VcsMsg::Jump(1).into(),
         K::CodePrevChange => VcsMsg::Jump(-1).into(),
@@ -389,7 +389,7 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         K::SettingsOpen | K::SettingsConnections => {
             let connections = key == K::SettingsConnections;
 
-            SetupMsg::Toggle { connections }.into()
+            SettingsScreenMsg::Toggle { connections }.into()
         }
         _ => return None,
     })

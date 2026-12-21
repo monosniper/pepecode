@@ -1,13 +1,13 @@
 //! Раскладка окна: корень, рамка и места детей корня.
 
-mod chips;
+mod labels;
 pub mod msg;
 mod title;
 pub mod view;
 
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
-use chips::{borders, label};
+use labels::{paint_dividers, paint_tooltip};
 use msg::LayoutMsg;
 use pepe_ui::{
     draw::{
@@ -18,9 +18,10 @@ use pepe_ui::{
     },
     picture::Picture,
 };
-use title::Head;
+use title::TitleBar;
 use view::{
-    EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, RoomsView, Split, SplitView, WindowLayout,
+    EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Split, SplitView, WindowLayout,
+    WindowLayoutView,
 };
 
 use crate::exec::{
@@ -37,7 +38,7 @@ use crate::exec::{
     views_from_state,
 };
 use crate::{
-    files::view::{PANEL, RAIL},
+    files::view::{COLLAPSED_PANEL, PANEL},
     panes::msg::PanesMsg,
     panes::view::{NewPanePreview, PaneRects, ShownFiles},
     status::view::STATUS,
@@ -46,41 +47,41 @@ use crate::{
 
 /// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
 /// наименьшая.
-const WIDTH: f32 = 272.0;
-const PANEL_MIN: f32 = 120.0;
+const DEFAULT_PANEL_WIDTH: f32 = 272.0;
+const MIN_PANEL_WIDTH: f32 = 120.0;
 
 /// Доля левой панели редактора после двойного щелчка по границе и ближайшая к краю.
-const SHARE: f32 = 0.5;
-const SHARE_MIN: f32 = 0.15;
+const DEFAULT_LEFT_SHARE: f32 = 0.5;
+const MIN_LEFT_SHARE: f32 = 0.15;
 
 /// Ширина краёв окна, за которые меняют его размер.
-const RIM_WIDTH: f32 = 5.0;
+const RESIZE_BORDER_WIDTH: f32 = 5.0;
 
 /// Значок приложения.
 struct Icon(Arc<Picture>);
 
 /// Своя область.
-struct Zone {
+struct AreaState {
     view: AreaView,
 }
 
 /// Место ребёнка корня.
-struct Slot;
+struct AreaPlace;
 
 /// Хранимая раскладка.
 struct Sizes {
     /// Ширина панели файлов; у спрятанной - та, с которой она вернётся.
     panel: f32,
-    hidden: bool,
-    share: f32,
+    panel_hidden: bool,
+    left_share: f32,
 }
 
 impl Default for Sizes {
     fn default() -> Self {
         Sizes {
-            panel: WIDTH,
-            hidden: false,
-            share: SHARE,
+            panel: DEFAULT_PANEL_WIDTH,
+            panel_hidden: false,
+            left_share: DEFAULT_LEFT_SHARE,
         }
     }
 }
@@ -88,15 +89,15 @@ impl Default for Sizes {
 pub struct Layout {
     sizes: TrackedMap<Sizes>,
     favicon: TrackedMap<Icon>,
-    zones: TrackedMap<Zone>,
-    slots: TrackedMap<Slot>,
+    areas: TrackedMap<AreaState>,
+    places: TrackedMap<AreaPlace>,
 }
 
 views_from_state! { Layout {
     sizes: Sizes[id: ()] => { Split(id), WindowLayout(id) }
     favicon: Icon[id: ()] => { Favicon(id) }
-    zones: Zone[id: AreaId] => { Area(AreaRef { component: ComponentId::Layout, area: id }) }
-    slots: Slot[id: AreaRef] => { Place(PlaceId { area: id, parent: ROOT }) }
+    areas: AreaState[id: AreaId] => { Area(AreaRef { component: ComponentId::Layout, area: id }) }
+    places: AreaPlace[id: AreaRef] => { Place(PlaceId { area: id, parent: ROOT }) }
 } }
 
 impl ComputeView<Favicon> for Icon {
@@ -106,36 +107,36 @@ impl ComputeView<Favicon> for Icon {
 }
 
 /// Открыт ли проект.
-fn opened(root: Option<&PathBuf>) -> bool {
+fn has_project(root: Option<&PathBuf>) -> bool {
     root.is_some_and(|root| !root.as_os_str().is_empty())
 }
 
 impl ComputeView<Split> for Sizes {
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> SplitView {
-        let there = !self.hidden && opened(seen.read::<Project>(&()));
+        let there = !self.panel_hidden && has_project(seen.read::<Project>(&()));
 
         SplitView {
             panel: if there { self.panel } else { 0.0 },
-            share: self.share,
+            left_share: self.left_share,
         }
     }
 }
 
 impl ComputeView<WindowLayout> for Sizes {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> RoomsView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> WindowLayoutView {
         let window = seen.read::<Window>(&());
         let Some((window, split)) = window.zip(seen.read::<Split>(&())) else {
-            return RoomsView::default();
+            return WindowLayoutView::default();
         };
         let shown = seen.read::<ShownFiles>(&());
-        let (share, right) = (split.share, false);
+        let (share, right) = (split.left_share, false);
         let halves = shown.is_some_and(|it| it.shown[1].is_some());
         let layout = pepe_ui::draw::layout::layout(
             window.width as usize,
             window.height as usize,
             seen.look().scale.ui,
             split.panel,
-            opened(seen.read::<Project>(&())),
+            has_project(seen.read::<Project>(&())),
             1,
             0.0,
             0.0,
@@ -149,11 +150,11 @@ impl ComputeView<WindowLayout> for Sizes {
             })
         };
 
-        RoomsView {
+        WindowLayoutView {
             panel: layout.panel,
             rail: layout.rail,
             columns: [layout.own, layout.other],
-            gaps: [
+            dividers: [
                 gap(pepe_ui::draw::layout::panel_gap(&layout)),
                 gap(pepe_ui::draw::layout::pane_gap(&layout)),
             ],
@@ -161,13 +162,13 @@ impl ComputeView<WindowLayout> for Sizes {
     }
 }
 
-impl ComputeView<Area> for Zone {
+impl ComputeView<Area> for AreaState {
     fn compute_view(&self, _: &AreaId, _: &mut TrackingReader) -> AreaView {
         self.view.clone()
     }
 }
 
-impl ComputeView<Place> for Slot {
+impl ComputeView<Place> for AreaPlace {
     fn compute_view(&self, area: &AreaRef, seen: &mut TrackingReader) -> PlaceView {
         let Some(window) = seen.read::<Window>(&()) else {
             return PlaceView::default();
@@ -184,7 +185,7 @@ impl ComputeView<Place> for Slot {
         let middle = (height - head - status).max(0.0);
         let rect = match area {
             area if *area == PANEL => rooms.panel.into(),
-            area if *area == RAIL => rooms.rail.into(),
+            area if *area == COLLAPSED_PANEL => rooms.rail.into(),
             // Подсказка стоит где угодно в окне.
             area if *area == LABEL && seen.read::<Tooltip>(&()).is_none_or(Option::is_none) => {
                 Rect::default()
@@ -209,18 +210,28 @@ impl Default for Layout {
         let label = AreaView::without_keys(AreaKind::Floating);
 
         Layout {
-            zones: TrackedMap::with_initial([
-                (AreaId::Root, Zone { view: root }),
-                (AreaId::Frame, Zone { view: frame }),
-                (AreaId::ResizeBorder, Zone { view: rim }),
-                (AreaId::PaneCorners, Zone { view: edges }),
-                (AreaId::Tooltip, Zone { view: label }),
+            areas: TrackedMap::with_initial([
+                (AreaId::Root, AreaState { view: root }),
+                (AreaId::Frame, AreaState { view: frame }),
+                (AreaId::ResizeBorder, AreaState { view: rim }),
+                (AreaId::PaneCorners, AreaState { view: edges }),
+                (AreaId::Tooltip, AreaState { view: label }),
             ]),
             sizes: TrackedMap::with_initial([((), Sizes::default())]),
             favicon: TrackedMap::default(),
-            slots: TrackedMap::with_initial(
-                [ROOT, FRAME, RIM, PANEL, RAIL, EDITOR, EDGES, LABEL, STATUS]
-                    .map(|area| (area, Slot)),
+            places: TrackedMap::with_initial(
+                [
+                    ROOT,
+                    FRAME,
+                    RIM,
+                    PANEL,
+                    COLLAPSED_PANEL,
+                    EDITOR,
+                    EDGES,
+                    LABEL,
+                    STATUS,
+                ]
+                .map(|area| (area, AreaPlace)),
             ),
         }
     }
@@ -237,12 +248,14 @@ impl Component for Layout {
             LayoutMsg::Favicon(picture) => {
                 self.favicon.insert((), Icon(picture.into()), cx);
             }
-            LayoutMsg::FlipPanel => self.resize(cx, |sizes| sizes.hidden = !sizes.hidden),
-            LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.hidden = false),
-            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.hidden = true),
-            LayoutMsg::Share(share) => {
+            LayoutMsg::TogglePanel => {
+                self.resize(cx, |sizes| sizes.panel_hidden = !sizes.panel_hidden)
+            }
+            LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.panel_hidden = false),
+            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.panel_hidden = true),
+            LayoutMsg::SetLeftShare(share) => {
                 self.resize(cx, |sizes| {
-                    sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
+                    sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
                 });
             }
         }
@@ -261,19 +274,20 @@ impl Component for Layout {
                 at,
                 source: InputSource::DragHandle,
                 ..
-            } => self.pull_panel(at.x, cx),
+            } => self.drag_panel_divider(at.x, cx),
             Input::Drag {
                 at,
                 source: InputSource::PaneDivider,
                 ..
-            } => self.pull_panes(at.x, cx),
+            } => self.drag_pane_divider(at.x, cx),
             _ => {}
         }
     }
 
     /// Рамка, края окна и границы панелей колесом не листаются: оно - тексту.
     fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
-        self.spot(area, at, seen).map(HitInfo::with_wheel_to_text)
+        self.hit_test(area, at, seen)
+            .map(HitInfo::with_wheel_to_text)
     }
 
     fn paint(
@@ -290,7 +304,7 @@ impl Component for Layout {
             AreaId::Root => {
                 let draw::Area { width, height, .. } = rect.area();
                 let sheets = sheets(seen);
-                for (edges, top, height) in around(&sheets, (width, height)) {
+                for (edges, top, height) in areas_around_panes(&sheets, (width, height)) {
                     out.fill(edges, top as i32, height, theme.chrome);
                 }
                 for sheet in sheets {
@@ -299,14 +313,14 @@ impl Component for Layout {
                 }
             }
             AreaId::Frame => {
-                let name = project(seen);
-                if let Some(head) = head(&name, seen) {
+                let name = project_name(seen);
+                if let Some(head) = title_bar(&name, seen) {
                     let icon = self.favicon.get(&());
                     let hot = seen.hovered_source(&FRAME);
                     head.paint(icon.map(|icon| &*icon.0), hot, out);
                 }
             }
-            AreaId::Tooltip => label(look, seen, out),
+            AreaId::Tooltip => paint_tooltip(look, seen, out),
             // Нижние углы листов скруглены рамой; граница - над ними.
             AreaId::PaneCorners => {
                 if let Some(landing) = seen.read::<NewPanePreview>(&()).copied().flatten() {
@@ -337,7 +351,7 @@ impl Component for Layout {
                         });
                     }
                 }
-                borders(look, seen, out);
+                paint_dividers(look, seen, out);
             }
             _ => {}
         }
@@ -355,7 +369,7 @@ impl Component for Layout {
 
 impl Layout {
     /// Что под точкой рамки, края окна, границы панелей.
-    fn spot(&self, area: &AreaId, at: Point, seen: &ViewReader) -> Option<HitInfo> {
+    fn hit_test(&self, area: &AreaId, at: Point, seen: &ViewReader) -> Option<HitInfo> {
         let hand = |act, source| HitInfo {
             action: act,
             source,
@@ -369,9 +383,9 @@ impl Layout {
                 let rooms = seen.read::<WindowLayout>(&())?;
                 let on =
                     |gap: &Option<draw::Area>| gap.is_some_and(|gap| Rect::from(gap).contains(at));
-                if let Some(gap) = rooms.gaps.iter().position(on) {
+                if let Some(gap) = rooms.dividers.iter().position(on) {
                     return Some(HitInfo {
-                        source: GRIPS[gap],
+                        source: DIVIDERS[gap],
                         cursor: Cursor::EwResize,
                         ..HitInfo::default()
                     });
@@ -387,9 +401,9 @@ impl Layout {
                 })
             }
             AreaId::Frame => {
-                let name = project(seen);
-                let head = head(&name, seen)?;
-                let button = head.under((at.x as f32, at.y as f32));
+                let name = project_name(seen);
+                let head = title_bar(&name, seen)?;
+                let button = head.button_at((at.x as f32, at.y as f32));
 
                 Some(match button {
                     Some(Button::Project) => hand(Some(Action::MainMenu), InputSource::MenuButton),
@@ -403,7 +417,7 @@ impl Layout {
                 })
             }
             AreaId::ResizeBorder => {
-                let side = rim(at, seen)?;
+                let side = resize_direction_at(at, seen)?;
 
                 Some(HitInfo {
                     source: InputSource::WindowEdge(side),
@@ -429,16 +443,16 @@ impl Layout {
                 _ => WindowOp::DragMove,
             }),
             (_, InputSource::DragHandle) if clicks > 1 => {
-                self.resize(cx, |sizes| sizes.panel = WIDTH)
+                self.resize(cx, |sizes| sizes.panel = DEFAULT_PANEL_WIDTH)
             }
             (_, InputSource::PaneDivider) if clicks > 1 => {
-                self.resize(cx, |sizes| sizes.share = SHARE)
+                self.resize(cx, |sizes| sizes.left_share = DEFAULT_LEFT_SHARE)
             }
             (_, InputSource::DragHandle | InputSource::PaneDivider) => {
                 cx.capture_pointer(PointerCapture::Drag)
             }
             (AreaId::PaneCorners, InputSource::EditorMargin) => {
-                cx.send(PanesMsg::Side { right: true });
+                cx.send(PanesMsg::FocusPane { right: true });
                 cx.focus(EDITOR);
             }
             _ => {}
@@ -452,18 +466,20 @@ impl Layout {
     }
 
     /// Границу панели файлов ведут к точке `x` окна: не дальше его середины.
-    fn pull_panel(&mut self, x: f64, cx: &mut Cx<Self>) {
+    fn drag_panel_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
         let scale = cx.look().scale.ui;
         let half = cx.read::<Window>(&()).map_or(0.0, |it| it.width as f32) / scale / 2.0;
         let width = pepe_ui::draw::layout::panel_width(x, scale);
-        self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
+        self.resize(cx, |sizes| {
+            sizes.panel = width.min(half).max(MIN_PANEL_WIDTH)
+        });
     }
 
     /// Границу между панелями редактора ведут к точке `x` окна.
-    fn pull_panes(&mut self, x: f64, cx: &mut Cx<Self>) {
-        let Some(RoomsView {
+    fn drag_pane_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
+        let Some(WindowLayoutView {
             columns: [left, right],
-            gaps: [_, Some(gap)],
+            dividers: [_, Some(gap)],
             ..
         }) = cx.read::<WindowLayout>(&())
         else {
@@ -473,19 +489,19 @@ impl Layout {
         let from = left.left as f64 + gap.width as f64 / 2.0;
         let share = ((x - from) / room.max(1.0)) as f32;
         self.resize(cx, |sizes| {
-            sizes.share = share.clamp(SHARE_MIN, 1.0 - SHARE_MIN)
+            sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
         });
     }
 }
 
 /// Границы зазоров `RoomsView::gaps`.
-const GRIPS: [InputSource; 2] = [InputSource::DragHandle, InputSource::PaneDivider];
+const DIVIDERS: [InputSource; 2] = [InputSource::DragHandle, InputSource::PaneDivider];
 
 /// Край окна под точкой; у развёрнутого краёв нет. Углы - поверх сторон.
-fn rim(at: Point, seen: &ViewReader) -> Option<ResizeDirection> {
+fn resize_direction_at(at: Point, seen: &ViewReader) -> Option<ResizeDirection> {
     use ResizeDirection::*;
     let window = seen.read::<Window>(&()).filter(|it| !it.maximized)?;
-    let band = RIM_WIDTH * seen.look().scale.ui;
+    let band = RESIZE_BORDER_WIDTH * seen.look().scale.ui;
     let (wide, tall) = (f64::from(band), f64::from(band.ceil()));
     let (west, east) = (at.x < wide, at.x >= window.width - wide);
     let (north, south) = (at.y < tall, at.y >= window.height - tall);
@@ -504,17 +520,17 @@ fn rim(at: Point, seen: &ViewReader) -> Option<ResizeDirection> {
 }
 
 /// Имя открытого проекта.
-fn project(seen: &ViewReader) -> String {
+fn project_name(seen: &ViewReader) -> String {
     let name = seen.read::<Project>(&()).and_then(|root| root.file_name());
 
     name.map_or_else(String::new, |name| name.to_string_lossy().into_owned())
 }
 
 /// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
-fn under_project(seen: &ViewReader) -> Option<Point> {
-    let name = project(seen);
-    let head = head(&name, seen)?;
-    let [(left, _), _] = head.places_of();
+fn project_menu_point(seen: &ViewReader) -> Option<Point> {
+    let name = project_name(seen);
+    let head = title_bar(&name, seen)?;
+    let [(left, _), _] = head.button_places();
     let (_, place) = seen.place(&FRAME)?;
 
     Some(Point {
@@ -524,11 +540,11 @@ fn under_project(seen: &ViewReader) -> Option<Point> {
 }
 
 /// Заголовок с именем проекта `project`; окна нет - нет и его.
-fn head<'a>(project: &'a str, seen: &ViewReader<'a>) -> Option<Head<'a>> {
+fn title_bar<'a>(project: &'a str, seen: &ViewReader<'a>) -> Option<TitleBar<'a>> {
     let (_, place) = seen.place(&FRAME)?;
     let branch = seen.read::<Branch>(&()).filter(|_| !project.is_empty());
 
-    Some(Head {
+    Some(TitleBar {
         heading: Heading {
             project,
             branch: branch.map_or("", |it| it.branch.as_str()),
@@ -544,7 +560,7 @@ fn head<'a>(project: &'a str, seen: &ViewReader<'a>) -> Option<Head<'a>> {
 /// Листы редактора: по листу на панель.
 /// Полосы окна `width` на `height` вне листов `sheets`: края, верх и высота; каждая точка окна -
 /// в одной полосе или одном листе.
-fn around(
+fn areas_around_panes(
     sheets: &[draw::Area],
     (width, height): (usize, usize),
 ) -> Vec<((f32, f32), usize, usize)> {
@@ -581,5 +597,5 @@ fn around(
 fn sheets(seen: &ViewReader) -> Vec<draw::Area> {
     let islands = seen.read::<PaneRects>(&());
 
-    islands.map_or_else(Vec::new, |islands| islands.sheets().collect())
+    islands.map_or_else(Vec::new, |islands| islands.pages().collect())
 }

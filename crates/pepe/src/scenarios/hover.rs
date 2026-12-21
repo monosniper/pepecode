@@ -314,7 +314,7 @@ fn edit_closed_inside_the_pause_outdates_the_answers() {
         learnt(h);
         h.key("x");
         let paths = vec![h.path("a.rs")];
-        h.exec.send(TextsMsg::Drop { paths });
+        h.exec.send(TextsMsg::CloseDiscarding { paths });
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None);
@@ -347,7 +347,10 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
         h.settle();
         let paths = vec![h.path("b.rs")];
         let over = false;
-        h.exec.send(TextsMsg::Save { paths, over });
+        h.exec.send(TextsMsg::Save {
+            paths,
+            overwrite: over,
+        });
         h.settle();
         assert!(h.on_disk("b.rs").starts_with('x'));
         h.watched(&["b.rs"]);

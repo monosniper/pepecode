@@ -22,14 +22,15 @@ use pepe_ui::{
     text::{Phrase, Text as Words, t},
 };
 use view::{
-    ChangedFolders, CheckSettings, ChecksView, CurrentSettings, InlaySetting, Keymap, Language,
-    Languages, LanguagesView, Style, ToolCommands, ToolsView, TuningView, WrapSetting,
+    ChangedFolders, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
+    InlaySetting, Keymap, Language, Languages, LanguagesView, Style, ToolCommands,
+    ToolCommandsView, WrapSetting,
 };
 
 use crate::{
     disk::{
         Disk,
-        msg::{DiskMsg, Settings as Values},
+        msg::{DiskMsg, SettingsWrite as Values},
     },
     exec::{
         Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewId,
@@ -40,7 +41,7 @@ use crate::{
     },
     status::msg::StatusMsg,
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::Text,
     },
 };
@@ -50,36 +51,36 @@ const STORE: RequestSlot = RequestSlot::new("settings");
 /// Чтение файла настроек после сброса.
 const REREAD: RequestSlot = RequestSlot::new("reread settings");
 
-struct Modules {
-    on: LanguagesView,
+struct EnabledLanguages {
+    languages: LanguagesView,
 }
 
 /// Применённые настройки.
-struct Taste {
+struct AppliedSettings {
     settings: Arc<Settings>,
     keymap: Arc<Bindings>,
     /// Подписи сочетаний.
-    keys: Labels,
+    key_labels: Labels,
     /// Путь файла настроек для экрана настроек: дом - `~`.
     shown: Arc<str>,
 }
 
-impl Taste {
+impl AppliedSettings {
     fn new(settings: Settings, shown: Arc<str>) -> Self {
-        Taste {
+        AppliedSettings {
             keymap: Arc::new(settings.keymap.clone()),
-            keys: settings.keymap.labels(),
+            key_labels: settings.keymap.labels(),
             settings: Arc::new(settings),
             shown,
         }
     }
 }
 
-struct Commands(ToolsView);
+struct ToolCommandsState(ToolCommandsView);
 
-impl From<&Settings> for Commands {
+impl From<&Settings> for ToolCommandsState {
     fn from(settings: &Settings) -> Self {
-        Commands(ToolsView {
+        ToolCommandsState(ToolCommandsView {
             servers: settings.servers.to_vec().into(),
             claude: settings.claude.clone(),
         })
@@ -87,18 +88,18 @@ impl From<&Settings> for Commands {
 }
 
 /// Свои проверки кода.
-struct Checking(ChecksView);
+struct CheckSettingsState(CheckSettingsView);
 
-impl From<&Settings> for Checking {
+impl From<&Settings> for CheckSettingsState {
     fn from(settings: &Settings) -> Self {
-        Checking(ChecksView {
+        CheckSettingsState(CheckSettingsView {
             list: settings.checks.to_vec().into(),
-            whole: settings.whole_project,
+            whole_project: settings.whole_project,
         })
     }
 }
 
-impl Taste {
+impl AppliedSettings {
     /// Размер кода на `step` пунктов другой; без шага - как у интерфейса. `None` - упор в предел.
     fn code_size(&self, step: Option<i32>) -> Option<f32> {
         let usual = (self.settings.zoom * FONT_SIZE).round();
@@ -111,33 +112,33 @@ impl Taste {
 
 /// Вкладка файла настроек, как её видели последний раз: открытие, ревизия, правлена ли.
 #[derive(Clone, Copy, PartialEq)]
-struct Tab {
+struct SettingsFileTab {
     opened: u64,
     revision: u64,
     dirty: bool,
 }
 
 pub struct Config {
-    commands: TrackedMap<Commands>,
-    checking: TrackedMap<Checking>,
-    modules: TrackedMap<Modules>,
-    taste: TrackedMap<Taste>,
+    commands: TrackedMap<ToolCommandsState>,
+    check_settings: TrackedMap<CheckSettingsState>,
+    enabled_languages: TrackedMap<EnabledLanguages>,
+    applied_settings: TrackedMap<AppliedSettings>,
     /// Файл настроек; `None` - каталога настроек нет.
     file: Option<PathBuf>,
     home: Option<PathBuf>,
     /// Текст файла, применённый последним: тот же текст второй раз не применяется.
-    applied: String,
+    applied_text: String,
     /// Сколько раз настройки сменились: чтение после сброса, которое обогнала смена, устарело.
-    applies: u64,
+    apply_count: u64,
     /// Вкладка файла настроек.
-    tab: Option<Tab>,
+    tab: Option<SettingsFileTab>,
 }
 
 views_from_state! { Config {
-    commands: Commands[id: ()] => { ToolCommands(id) }
-    checking: Checking[id: ()] => { CheckSettings(id) }
-    modules: Modules[id: ()] => { Languages(id) }
-    taste: Taste[id: ()] => {
+    commands: ToolCommandsState[id: ()] => { ToolCommands(id) }
+    check_settings: CheckSettingsState[id: ()] => { CheckSettings(id) }
+    enabled_languages: EnabledLanguages[id: ()] => { Languages(id) }
+    applied_settings: AppliedSettings[id: ()] => {
         Style(id),
         WrapSetting(id),
         Keymap(id),
@@ -147,25 +148,25 @@ views_from_state! { Config {
     }
 } }
 
-impl ComputeView<ToolCommands> for Commands {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ToolsView {
+impl ComputeView<ToolCommands> for ToolCommandsState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ToolCommandsView {
         self.0.clone()
     }
 }
 
-impl ComputeView<CheckSettings> for Checking {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ChecksView {
+impl ComputeView<CheckSettings> for CheckSettingsState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> CheckSettingsView {
         self.0.clone()
     }
 }
 
-impl ComputeView<Languages> for Modules {
+impl ComputeView<Languages> for EnabledLanguages {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> LanguagesView {
-        self.on.clone()
+        self.languages.clone()
     }
 }
 
-impl ComputeView<Style> for Taste {
+impl ComputeView<Style> for AppliedSettings {
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Arc<Look> {
         let window = seen.read::<Window>(&()).map_or(1.0, |window| window.scale);
 
@@ -175,38 +176,38 @@ impl ComputeView<Style> for Taste {
                 ui: window as f32 * self.settings.zoom,
                 code: self.settings.code_zoom(),
             },
-            keys: self.keys.clone(),
+            keys: self.key_labels.clone(),
         })
     }
 }
 
-impl ComputeView<WrapSetting> for Taste {
+impl ComputeView<WrapSetting> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.wrap
     }
 }
 
-impl ComputeView<ChangedFolders> for Taste {
+impl ComputeView<ChangedFolders> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.changed_folders
     }
 }
 
-impl ComputeView<InlaySetting> for Taste {
+impl ComputeView<InlaySetting> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.inlays
     }
 }
 
-impl ComputeView<Keymap> for Taste {
+impl ComputeView<Keymap> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Arc<Bindings> {
         Arc::clone(&self.keymap)
     }
 }
 
-impl ComputeView<CurrentSettings> for Taste {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> TuningView {
-        TuningView {
+impl ComputeView<CurrentSettings> for AppliedSettings {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> CurrentSettingsView {
+        CurrentSettingsView {
             settings: Arc::clone(&self.settings),
             file: Arc::clone(&self.shown),
         }
@@ -220,14 +221,17 @@ impl Default for Config {
         let settings = Settings::default();
 
         Config {
-            commands: TrackedMap::with_initial([((), Commands::from(&settings))]),
-            checking: TrackedMap::with_initial([((), Checking::from(&settings))]),
-            modules: TrackedMap::with_initial([((), Modules { on })]),
-            taste: TrackedMap::with_initial([((), Taste::new(settings, "".into()))]),
+            commands: TrackedMap::with_initial([((), ToolCommandsState::from(&settings))]),
+            check_settings: TrackedMap::with_initial([((), CheckSettingsState::from(&settings))]),
+            enabled_languages: TrackedMap::with_initial([((), EnabledLanguages { languages: on })]),
+            applied_settings: TrackedMap::with_initial([(
+                (),
+                AppliedSettings::new(settings, "".into()),
+            )]),
             file: None,
             home: None,
-            applied: String::new(),
-            applies: 0,
+            applied_text: String::new(),
+            apply_count: 0,
             tab: None,
         }
     }
@@ -235,29 +239,29 @@ impl Default for Config {
 
 impl Config {
     fn settings(&self) -> Option<&Arc<Settings>> {
-        Some(&self.taste.get(&())?.settings)
+        Some(&self.applied_settings.get(&())?.settings)
     }
 
     /// Действуют настройки `settings`.
-    fn replace(&mut self, settings: Settings, cx: &mut Cx<Self>) {
-        self.applies += 1;
+    fn set_settings(&mut self, settings: Settings, cx: &mut Cx<Self>) {
+        self.apply_count += 1;
         if let Some(commands) = self.commands.get_mut(&(), cx) {
-            *commands = Commands::from(&settings);
+            *commands = ToolCommandsState::from(&settings);
         }
-        if let Some(checking) = self.checking.get_mut(&(), cx) {
-            *checking = Checking::from(&settings);
+        if let Some(checking) = self.check_settings.get_mut(&(), cx) {
+            *checking = CheckSettingsState::from(&settings);
         }
-        if let Some(modules) = self.modules.get_mut(&(), cx) {
-            modules.on = LanguagesView::of_settings(&settings.languages);
+        if let Some(modules) = self.enabled_languages.get_mut(&(), cx) {
+            modules.languages = LanguagesView::of_settings(&settings.languages);
         }
-        if let Some(taste) = self.taste.get_mut(&(), cx) {
-            *taste = Taste::new(settings, Arc::clone(&taste.shown));
+        if let Some(taste) = self.applied_settings.get_mut(&(), cx) {
+            *taste = AppliedSettings::new(settings, Arc::clone(&taste.shown));
         }
     }
 
     /// Текст файла настроек `text` применяется, если он не тот же, что применён последним.
-    fn on_disk(&mut self, text: String, cx: &mut Cx<Self>) {
-        if text != self.applied {
+    fn apply_if_changed(&mut self, text: String, cx: &mut Cx<Self>) {
+        if text != self.applied_text {
             self.apply(text, cx);
         }
     }
@@ -266,8 +270,8 @@ impl Config {
     /// статуса, остальные - в журнале.
     fn apply(&mut self, text: String, cx: &mut Cx<Self>) {
         let (settings, problems) = settings::parse(&text);
-        self.applied = text;
-        self.replace(settings, cx);
+        self.applied_text = text;
+        self.set_settings(settings, cx);
         for problem in problems.iter().skip(1) {
             log!("{problem}");
         }
@@ -277,7 +281,7 @@ impl Config {
     }
 
     /// Значения - в файл настроек вопросом к `Disk`.
-    fn store(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
+    fn save_values(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
         let Some(file) = self.file.clone() else {
             return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
@@ -288,7 +292,7 @@ impl Config {
 
     /// Ответ записи: новый текст файла применяется, открытая вкладка файла сверяется с диском;
     /// отказ - в строке статуса.
-    fn stored(&mut self, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
+    fn finish_save(&mut self, said: Reply<Result<String, String>>, cx: &mut Cx<Self>) {
         match said {
             Reply::Answered(Ok(text)) => {
                 self.apply(text, cx);
@@ -302,7 +306,10 @@ impl Config {
     }
 
     fn code_size(&mut self, step: Option<i32>, cx: &mut Cx<Self>) {
-        let size = self.taste.get(&()).and_then(|it| it.code_size(step));
+        let size = self
+            .applied_settings
+            .get(&())
+            .and_then(|it| it.code_size(step));
         let Some(size) = size else {
             return;
         };
@@ -310,9 +317,9 @@ impl Config {
             return;
         };
         next.code_size = Some(size);
-        self.replace(next, cx);
+        self.set_settings(next, cx);
         cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
-        self.store(vec![("code_size".into(), Some(size.to_string()))], cx);
+        self.save_values(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
     /// Вкладка файла настроек; файла нет - с образцом, каталога настроек нет - отказ.
@@ -320,10 +327,10 @@ impl Config {
         let Some(path) = self.file.clone() else {
             return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
-        let how = How {
+        let how = OpenParams {
             show: true,
             template: Some(settings::TEMPLATE),
-            ..How::default()
+            ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {
             path,
@@ -341,9 +348,9 @@ impl Config {
             Some(root) => root.join(path),
             None => path,
         };
-        let how = How {
+        let how = OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {
             path,
@@ -371,7 +378,7 @@ impl Config {
         let script = folder.join(format!("{name}.sh"));
         let home = self.home.clone().unwrap_or_default();
         let shown = shorten_home(&script, &home);
-        self.store(
+        self.save_values(
             vec![
                 (
                     format!("check.{name}"),
@@ -381,10 +388,10 @@ impl Config {
             ],
             cx,
         );
-        let how = How {
+        let how = OpenParams {
             show: true,
             template: Some(t(Words::CheckTemplate)),
-            ..How::default()
+            ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {
             path: script,
@@ -395,12 +402,12 @@ impl Config {
 
     /// Вкладка файла настроек сменилась: записанная без правок или перечитанная - применить.
     /// Только что открытая - запомнить.
-    fn tab(&mut self, path: &Path, cx: &mut Cx<Self>) {
+    fn sync_settings_tab(&mut self, path: &Path, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path.to_path_buf()) else {
             self.tab = None;
             return;
         };
-        let now = Tab {
+        let now = SettingsFileTab {
             opened: text.opened,
             revision: text.revision(),
             dirty: text.dirty,
@@ -408,7 +415,7 @@ impl Config {
         let was = self.tab.replace(now);
         let fresh = was.is_none_or(|was| was.opened != now.opened);
         if !fresh && !now.dirty && was != Some(now) {
-            self.on_disk(text.snapshot.text(), cx);
+            self.apply_if_changed(text.snapshot.text(), cx);
         }
     }
 
@@ -417,7 +424,7 @@ impl Config {
         let Some(file) = self.file.clone() else {
             return;
         };
-        let applies = self.applies;
+        let applies = self.apply_count;
         let read = Query::new(WorkQueue::Reads, move |world| {
             match world.read(&file, None) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
@@ -438,26 +445,28 @@ impl Component for Config {
 
     fn handle(&mut self, msg: ConfigMsg, cx: &mut Cx<Self>) {
         match msg {
-            ConfigMsg::Flip(language) => {
-                if let Some(modules) = self.modules.get_mut(&(), cx) {
-                    modules.on = modules.on.flipped(language);
+            ConfigMsg::ToggleLanguage(language) => {
+                if let Some(modules) = self.enabled_languages.get_mut(&(), cx) {
+                    modules.languages = modules.languages.with_toggled(language);
                 }
             }
             ConfigMsg::CodeSize { step } => self.code_size(step, cx),
-            ConfigMsg::Settings(settings) => self.replace(*settings, cx),
-            ConfigMsg::File { file, home, shown } => {
+            ConfigMsg::Settings(settings) => self.set_settings(*settings, cx),
+            ConfigMsg::SettingsPath { file, home, shown } => {
                 (self.file, self.home) = (file, home);
-                if let Some(taste) = self.taste.get_mut(&(), cx) {
+                if let Some(taste) = self.applied_settings.get_mut(&(), cx) {
                     taste.shown = shown.into();
                 }
             }
-            ConfigMsg::Store(values) => self.store(values, cx),
-            ConfigMsg::Stored(said) => self.stored(said, cx),
+            ConfigMsg::Store(values) => self.save_values(values, cx),
+            ConfigMsg::Stored(said) => self.finish_save(said, cx),
             ConfigMsg::OpenFile => self.open_file(cx),
             ConfigMsg::OpenCheck(path) => self.open_check(&path, cx),
             ConfigMsg::AddCheck => self.add_check(cx),
-            ConfigMsg::Reread(applies, Answer::Fresh(Some(text))) if applies == self.applies => {
-                self.on_disk(text, cx);
+            ConfigMsg::Reread(applies, Answer::Fresh(Some(text)))
+                if applies == self.apply_count =>
+            {
+                self.apply_if_changed(text, cx);
             }
             ConfigMsg::Reread(..) => {}
         }
@@ -468,7 +477,7 @@ impl Component for Config {
             && self.file.as_ref() == Some(path)
         {
             let path = path.clone();
-            self.tab(&path, cx);
+            self.sync_settings_tab(&path, cx);
         }
     }
 
@@ -477,12 +486,12 @@ impl Component for Config {
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Config {
             commands: std::mem::take(&mut self.commands),
-            checking: std::mem::take(&mut self.checking),
-            modules: std::mem::take(&mut self.modules),
-            taste: std::mem::take(&mut self.taste),
+            check_settings: std::mem::take(&mut self.check_settings),
+            enabled_languages: std::mem::take(&mut self.enabled_languages),
+            applied_settings: std::mem::take(&mut self.applied_settings),
             file: self.file.take(),
             home: self.home.take(),
-            applies: self.applies,
+            apply_count: self.apply_count,
             tab: self.tab,
             ..Config::default()
         };

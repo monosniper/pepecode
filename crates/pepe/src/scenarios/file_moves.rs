@@ -149,7 +149,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
     both(FILES, |h| {
         h.click_row("src");
         h.click_row("src/in");
-        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop.clone();
+        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
         h.exec.press(h.row("src"), Button::Left);
         h.exec.move_pointer(h.row("src/in"));
         assert_eq!(h.exec.cursor(), Cursor::Grabbing, "протяжка идёт");

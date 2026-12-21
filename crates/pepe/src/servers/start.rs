@@ -12,14 +12,14 @@ impl Servers {
     }
 
     /// Процесс, который готов к вопросам о текстах модуля.
-    pub(super) fn ready(&self, module: usize) -> Option<(&Program, &Process)> {
+    pub(super) fn ready(&self, module: usize) -> Option<(&Program, &RunningServer)> {
         let command = self.command(module)?;
         let process = self.processes.get(command)?;
 
         process.abilities.is_some().then_some((command, process))
     }
 
-    pub(super) fn stage(&mut self, module: usize, stage: Stage, cx: &mut Cx<Self>) {
+    pub(super) fn stage(&mut self, module: usize, stage: ServerStage, cx: &mut Cx<Self>) {
         if let Some(it) = self.modules.get_mut(&module, cx) {
             it.stage = stage;
         }
@@ -34,15 +34,15 @@ impl Servers {
             return;
         };
         if self.modules.get(&module).is_none() {
-            let made = Module {
-                made: tools.servers[module].clone(),
+            let made = LanguageModule {
+                config: tools.servers[module].clone(),
                 command: None,
-                stage: Stage::Rest,
+                stage: ServerStage::Idle,
             };
             self.modules.insert(module, made, cx);
         }
         let known = self.modules.get(&module);
-        let Some(known) = known.filter(|known| known.stage == Stage::Rest) else {
+        let Some(known) = known.filter(|known| known.stage == ServerStage::Idle) else {
             return;
         };
         if let Some(command) = known.command.clone() {
@@ -51,9 +51,9 @@ impl Servers {
         match registry::entry(module, &tools.servers) {
             Some(entry) if entry.install == Install::Nothing => self.provide(module, cx),
             Some(_) => {
-                self.stage(module, Stage::Asked, cx);
+                self.stage(module, ServerStage::AwaitingPermission, cx);
                 let question = need::Question::Server(language);
-                cx.ask::<Need>(question, slot(module), move |said| {
+                cx.ask::<Requirements>(question, slot(module), move |said| {
                     ServersMsg::Allowed(module, said)
                 });
             }
@@ -71,7 +71,7 @@ impl Servers {
         let Some(entry) = custom.and_then(|custom| registry::entry(module, custom)) else {
             return;
         };
-        self.stage(module, Stage::Providing, cx);
+        self.stage(module, ServerStage::Providing, cx);
         let find = Query::new(WorkQueue::Programs, move |world| {
             world.find_or_install_server(&entry)
         });
@@ -82,22 +82,29 @@ impl Servers {
         );
     }
 
-    pub(super) fn allowed(&mut self, module: usize, said: Reply<need::Answer>, cx: &mut Cx<Self>) {
+    pub(super) fn allowed(
+        &mut self,
+        module: usize,
+        said: Reply<need::RequirementAnswer>,
+        cx: &mut Cx<Self>,
+    ) {
         if self
             .modules
             .get(&module)
-            .is_none_or(|it| it.stage != Stage::Asked)
+            .is_none_or(|it| it.stage != ServerStage::AwaitingPermission)
         {
             return;
         }
-        self.stage(module, Stage::Rest, cx);
+        self.stage(module, ServerStage::Idle, cx);
         match said {
-            Reply::Answered(need::Answer::Present | need::Answer::Installed) => {
+            Reply::Answered(
+                need::RequirementAnswer::Present | need::RequirementAnswer::Installed,
+            ) => {
                 self.provide(module, cx);
             }
             // `Need` сброшен: ответа нет, а сервер нужен.
             Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
-            _ => self.give_up(module, &Why::NotReady, cx),
+            _ => self.give_up(module, &NoAnswerReason::NotReady, cx),
         }
     }
 
@@ -114,14 +121,14 @@ impl Servers {
         match command {
             Ok(command) => {
                 if let Some(it) = self.modules.get_mut(&module, cx) {
-                    (it.command, it.stage) = (Some(command.clone()), Stage::Rest);
+                    (it.command, it.stage) = (Some(command.clone()), ServerStage::Idle);
                 }
                 self.start(command, module, cx);
             }
             Err(error) => {
-                self.stage(module, Stage::Deferred, cx);
+                self.stage(module, ServerStage::Deferred, cx);
                 cx.send(StatusMsg::Fail(error));
-                self.give_up(module, &Why::NotReady, cx);
+                self.give_up(module, &NoAnswerReason::NotReady, cx);
             }
         }
     }
@@ -147,8 +154,10 @@ impl Servers {
             options: entry.and_then(|entry| entry.review),
         };
         let name = command.clone();
-        let sub = cx.subscribe(Serve(start), move |it| ServersMsg::Signal(name.clone(), it));
-        let process = Process {
+        let sub = cx.subscribe(ServerSubscription(start), move |it| {
+            ServersMsg::Signal(name.clone(), it)
+        });
+        let process = RunningServer {
             sub,
             started: cx.now,
             abilities: None,
@@ -172,12 +181,12 @@ impl Servers {
 
     /// Сменились включённые языки или команды: команды по прежним записям забыты, процессы, не
     /// нужные включённым языкам, погашены.
-    pub(super) fn configured(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn settings_changed(&mut self, cx: &mut Cx<Self>) {
         let Some((on, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&())) else {
             return;
         };
         for module in self.modules.ids() {
-            let other = |it: &Module| it.made != tools.servers[module];
+            let other = |it: &LanguageModule| it.config != tools.servers[module];
             if self.modules.get(&module).is_some_and(other) {
                 cx.cancel(slot(module));
                 self.modules.remove(&module, cx);
@@ -191,7 +200,7 @@ impl Servers {
             .collect();
         for command in self.processes.ids() {
             if !used.contains(&command) {
-                self.put_out(&command, cx);
+                self.remove_process(&command, cx);
             }
         }
         self.prepare_all(cx);
@@ -200,17 +209,21 @@ impl Servers {
     }
 
     /// Процесса нет: его замечания забыты.
-    pub(super) fn put_out(&mut self, command: &Program, cx: &mut Cx<Self>) -> Option<Process> {
+    pub(super) fn remove_process(
+        &mut self,
+        command: &Program,
+        cx: &mut Cx<Self>,
+    ) -> Option<RunningServer> {
         let process = self.processes.remove(command, cx)?;
         let server = process.sub.id();
         for path in self.problems.ids() {
             if self
                 .problems
                 .get(&path)
-                .is_some_and(|held| held.from(server))
+                .is_some_and(|held| held.has_server(server))
             {
                 let held = self.problems.get_mut(&path, cx);
-                if !held.is_some_and(|held| held.forget(server)) {
+                if !held.is_some_and(|held| held.remove_problems(server)) {
                     self.problems.remove(&path, cx);
                 }
             }
@@ -220,8 +233,13 @@ impl Servers {
     }
 
     /// Процесс кончился или не начал работу: живший долго поднят снова, остальные ждут просьбы.
-    pub(super) fn lost(&mut self, command: &Program, failure: Option<String>, cx: &mut Cx<Self>) {
-        let Some(process) = self.put_out(command, cx) else {
+    pub(super) fn process_exited(
+        &mut self,
+        command: &Program,
+        failure: Option<String>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(process) = self.remove_process(command, cx) else {
             return;
         };
         if failure.is_none() && cx.now.saturating_duration_since(process.started) >= SHORT_LIFE {
@@ -230,16 +248,21 @@ impl Servers {
         }
         for module in self.modules.ids() {
             if self.command(module) == Some(command) {
-                self.stage(module, Stage::Deferred, cx);
-                self.give_up(module, &Why::Died, cx);
+                self.stage(module, ServerStage::Deferred, cx);
+                self.give_up(module, &NoAnswerReason::Died, cx);
             }
         }
-        let stopped = || restarts_by(t(Words::ServerStopped), cx);
+        let stopped = || restart_hint(t(Words::ServerStopped), cx);
         let failure = failure.unwrap_or_else(stopped);
         cx.send(StatusMsg::Fail(failure));
     }
 
-    pub(super) fn heard(&mut self, command: Program, signal: ServerEvent, cx: &mut Cx<Self>) {
+    pub(super) fn handle_signal(
+        &mut self,
+        command: Program,
+        signal: ServerEvent,
+        cx: &mut Cx<Self>,
+    ) {
         match signal {
             ServerEvent::Ready(abilities) => {
                 if let Some(process) = self.processes.get_mut(&command, cx) {
@@ -248,11 +271,11 @@ impl Servers {
                 self.serve_open(&command, cx);
             }
             ServerEvent::InitializeFailed(words) => {
-                let failure = restarts_by(&words, cx);
-                self.lost(&command, Some(failure), cx);
+                let failure = restart_hint(&words, cx);
+                self.process_exited(&command, Some(failure), cx);
             }
-            ServerEvent::NotStarted(error) => self.lost(&command, Some(error), cx),
-            ServerEvent::Exited => self.lost(&command, None, cx),
+            ServerEvent::NotStarted(error) => self.process_exited(&command, Some(error), cx),
+            ServerEvent::Exited => self.process_exited(&command, None, cx),
             ServerEvent::Progress(kind, token, done) => {
                 self.progress(&command, (kind, token, done), cx);
             }
@@ -265,10 +288,11 @@ impl Servers {
                     return;
                 };
                 if self.problems.get(&path).is_none() {
-                    self.problems.insert(path.clone(), Held::default(), cx);
+                    self.problems
+                        .insert(path.clone(), FileProblems::default(), cx);
                 }
                 let held = self.problems.get_mut(&path, cx);
-                if !held.is_some_and(|held| held.said(server, revision, problems)) {
+                if !held.is_some_and(|held| held.replace_problems(server, revision, problems)) {
                     self.problems.remove(&path, cx);
                 }
                 self.follow(&path, cx);
@@ -287,14 +311,14 @@ impl Servers {
         let Some(process) = self.processes.get_mut(command, cx) else {
             return;
         };
-        let scanning = process.scanning();
+        let scanning = process.is_indexing();
         let update = process.indexing.note(Some(kind));
         process.indexing.note_share(Some(&kind), token, done);
         let busy = process.indexing.busy();
         process.busy = busy.then(|| process.busy.unwrap_or(now));
         let share = process.indexing.share().or(process.percent);
         process.percent = share.filter(|_| busy);
-        if update == ProgressUpdate::Changed && scanning && !process.scanning() {
+        if update == ProgressUpdate::Changed && scanning && !process.is_indexing() {
             self.retry(cx);
         }
     }

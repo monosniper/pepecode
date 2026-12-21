@@ -9,7 +9,9 @@ use pepe_ui::{
     text::{Text, t},
 };
 
-use super::view::{PANEL, PanelList, PanelTab, RAIL, SegmentView, TREE, listing};
+use super::view::{
+    COLLAPSED_PANEL, PANEL, PanelList, PanelTab, PanelTabView, TREE, panel_list_area,
+};
 use crate::exec::{
     ComponentId, ComputeView, TrackingReader, ViewReader,
     input::{Action, Cursor, HitInfo, InputSource, TooltipContent, TooltipText},
@@ -23,21 +25,25 @@ pub(super) struct Panel {
 }
 
 /// Дерево или список в панели.
-pub(super) struct Slot;
+pub(super) struct ContentPlace;
 
-pub(super) struct Rail;
+pub(super) struct CollapsedPanel;
 
 impl ComputeView<Area> for Panel {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            focused_child: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+            focused_child: Some(
+                self.lists
+                    .last()
+                    .map_or(TREE, |part| panel_list_area(*part)),
+            ),
             click_only_closes_menu: true,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl ComputeView<Area> for Rail {
+impl ComputeView<Area> for CollapsedPanel {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             click_only_closes_menu: true,
@@ -46,7 +52,7 @@ impl ComputeView<Area> for Rail {
     }
 }
 
-impl ComputeView<Place> for Slot {
+impl ComputeView<Place> for ContentPlace {
     /// Место между шапкой и подвалом - у выбранного в панели.
     fn compute_view(&self, area: &AreaRef, seen: &mut TrackingReader) -> PlaceView {
         let active = seen
@@ -69,7 +75,10 @@ impl ComputeView<Place> for Slot {
 }
 
 /// Сегмент владельца без списка; при показанном списке его нет.
-pub(super) fn segment<'a>(lists: &[ComponentId], seen: &ViewReader<'a>) -> Option<&'a SegmentView> {
+pub(super) fn panel_tab<'a>(
+    lists: &[ComponentId],
+    seen: &ViewReader<'a>,
+) -> Option<&'a PanelTabView> {
     if !lists.is_empty() {
         return None;
     }
@@ -79,10 +88,10 @@ pub(super) fn segment<'a>(lists: &[ComponentId], seen: &ViewReader<'a>) -> Optio
 }
 
 /// Сегменты шапки: дерево и показанный список или сегмент без списка.
-fn segments(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<usize>)> {
+fn header_tabs(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<usize>)> {
     let list = lists.last().and_then(|part| seen.read::<PanelList>(part));
     let list = list.map(|it| (it.label, it.count));
-    let list = list.or_else(|| segment(lists, seen).map(|it| (it.label, it.count)));
+    let list = list.or_else(|| panel_tab(lists, seen).map(|it| (it.label, it.count)));
     let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
 
     [(t(Text::Files).to_owned(), None)]
@@ -93,8 +102,8 @@ fn segments(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<usi
 
 impl Panel {
     /// Вызывает `work` с шапкой: кнопка нового файла - над деревом.
-    fn head<R>(&self, seen: &ViewReader, work: impl FnOnce(&Head) -> R) -> R {
-        let segments = segments(&self.lists, seen);
+    fn with_header<R>(&self, seen: &ViewReader, work: impl FnOnce(&Head) -> R) -> R {
+        let segments = header_tabs(&self.lists, seen);
 
         work(&Head {
             segments: &segments,
@@ -107,9 +116,9 @@ impl Panel {
     pub(super) fn button(&self, spot: HeadSpot, seen: &ViewReader) -> Option<Rect> {
         let panel = seen.place(&PANEL)?.1.rect;
         let by = (seen.look(), seen.fonts());
-        let place = self.head(seen, |head| HeadPlace::new(by, panel.width as usize, head));
+        let place = self.with_header(seen, |head| HeadPlace::new(by, panel.width as usize, head));
 
-        Some(within(panel, place.rect(spot)?))
+        Some(to_window_rect(panel, place.rect(spot)?))
     }
 
     pub(super) fn under(&self, at: Point, seen: &ViewReader) -> Option<HitInfo> {
@@ -117,16 +126,16 @@ impl Panel {
         let by = (seen.look(), seen.fonts());
         let point = (at.x - panel.x, at.y - panel.y);
         if setup_button(by, panel.area()).contains(point) {
-            return Some(setup(None));
+            return Some(settings_button(None));
         }
-        let place = self.head(seen, |head| HeadPlace::new(by, panel.width as usize, head));
+        let place = self.with_header(seen, |head| HeadPlace::new(by, panel.width as usize, head));
         let Some(spot) = place.under(point) else {
             return Some(HitInfo::default());
         };
 
         Some(match spot {
-            HeadSpot::Add => hand(Some(Action::Menu), InputSource::FilesPanelHeader(spot)),
-            _ => hand(None, InputSource::FilesPanelHeader(spot)),
+            HeadSpot::Add => button_under(Some(Action::Menu), InputSource::FilesPanelHeader(spot)),
+            _ => button_under(None, InputSource::FilesPanelHeader(spot)),
         })
     }
 
@@ -137,13 +146,13 @@ impl Panel {
             _ => None,
         };
         pen.part(panel, |pen| {
-            self.head(seen, |head| pen.files_head(panel.width, head, lit));
+            self.with_header(seen, |head| pen.files_head(panel.width, head, lit));
             pen.files_footer(panel, hot == Some(InputSource::SettingsButton));
         });
     }
 }
 
-fn within(area: Rect, rect: draw::Rect) -> Rect {
+fn to_window_rect(area: Rect, rect: draw::Rect) -> Rect {
     Rect::new(
         area.x + f64::from(rect.left),
         area.y + f64::from(rect.top),
@@ -152,7 +161,7 @@ fn within(area: Rect, rect: draw::Rect) -> Rect {
     )
 }
 
-fn hand(act: Option<Action>, source: InputSource) -> HitInfo {
+fn button_under(act: Option<Action>, source: InputSource) -> HitInfo {
     HitInfo {
         action: act,
         source,
@@ -162,19 +171,19 @@ fn hand(act: Option<Action>, source: InputSource) -> HitInfo {
 }
 
 /// Кнопка настроек.
-fn setup(tip: Option<TooltipContent>) -> HitInfo {
+fn settings_button(tip: Option<TooltipContent>) -> HitInfo {
     HitInfo {
         tooltip: tip,
-        ..hand(
+        ..button_under(
             Some(Action::Key(K::SettingsOpen)),
             InputSource::SettingsButton,
         )
     }
 }
 
-impl Rail {
+impl CollapsedPanel {
     /// Место полоски, считая от её угла.
-    fn inside(rail: Rect) -> draw::Area {
+    fn local_area(rail: Rect) -> draw::Area {
         draw::Area {
             left: 0,
             top: 0,
@@ -183,8 +192,8 @@ impl Rail {
     }
 
     pub(super) fn under(at: Point, seen: &ViewReader) -> Option<HitInfo> {
-        let rail = seen.place(&RAIL)?.1.rect;
-        let buttons = rail_buttons(seen.look(), Self::inside(rail));
+        let rail = seen.place(&COLLAPSED_PANEL)?.1.rect;
+        let buttons = rail_buttons(seen.look(), Self::local_area(rail));
         let point = (at.x - rail.x, at.y - rail.y);
         let Some(index) = buttons.iter().position(|rect| rect.contains(point)) else {
             return Some(HitInfo::default());
@@ -194,27 +203,29 @@ impl Rail {
                 name: t(name),
                 action: Some(act),
             },
-            anchor: within(rail, buttons[index]),
+            anchor: to_window_rect(rail, buttons[index]),
         };
 
         Some(match index {
             0 => HitInfo {
                 tooltip: Some(tip(Text::Files, K::PanelFiles)),
-                ..hand(
+                ..button_under(
                     Some(Action::Key(K::PanelFiles)),
                     InputSource::CollapsedPanel,
                 )
             },
-            _ => setup(Some(tip(Text::Settings, K::SettingsOpen))),
+            _ => settings_button(Some(tip(Text::Settings, K::SettingsOpen))),
         })
     }
 
     pub(super) fn paint(rail: Rect, seen: &ViewReader, pen: &mut Pen) {
-        let lit = match seen.hovered_source(&RAIL) {
+        let lit = match seen.hovered_source(&COLLAPSED_PANEL) {
             Some(InputSource::CollapsedPanel) => Some(0),
             Some(InputSource::SettingsButton) => Some(1),
             _ => None,
         };
-        pen.part(rail.area(), |pen| pen.files_rail(Self::inside(rail), lit));
+        pen.part(rail.area(), |pen| {
+            pen.files_rail(Self::local_area(rail), lit)
+        });
     }
 }

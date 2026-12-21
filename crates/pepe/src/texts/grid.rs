@@ -16,7 +16,7 @@ use crate::{
 
 /// Окно непереносимой строки кончается и начинается на ячейке, кратной этому: табы считаются так
 /// же, как от начала строки, а сдвиг вбок в пределах шага не раскладывает строку заново.
-const STEP: usize = 64;
+const WINDOW_STEP: usize = 64;
 
 impl Grid {
     fn new(editor: &Editor, left: f64, look: &Look, fonts: &Fonts) -> Self {
@@ -37,7 +37,7 @@ impl Grid {
 }
 
 /// Область текста, в которой раскладываются ряды.
-pub(super) struct Sheet<'a> {
+pub(super) struct RowLayout<'a> {
     pub(super) editor: &'a Editor,
     /// Верх в рядах.
     pub(super) top: f64,
@@ -47,14 +47,14 @@ pub(super) struct Sheet<'a> {
     pub(super) width: usize,
 }
 
-impl<'a> Sheet<'a> {
+impl<'a> RowLayout<'a> {
     pub(super) fn new(
         editor: &'a Editor,
         (left, top): (f64, f64),
         (look, fonts): (&'a Look, &'a Fonts),
         width: usize,
     ) -> Self {
-        Sheet {
+        RowLayout {
             grid: Grid::new(editor, left, look, fonts),
             editor,
             top,
@@ -65,12 +65,12 @@ impl<'a> Sheet<'a> {
     }
 
     /// Граница символа `column` ряда от левого края области.
-    pub(super) fn stop(&self, row: &Row, column: usize) -> f32 {
-        self.grid.gutter + row.lead - self.grid.shift + row.stop(column)
+    pub(super) fn char_edge(&self, row: &Row, column: usize) -> f32 {
+        self.grid.gutter + row.continuation_indent - self.grid.shift + row.char_edge(column)
     }
 
     /// Ряд - конец своей строки.
-    pub(super) fn ends(&self, row: &Row) -> bool {
+    pub(super) fn is_line_end(&self, row: &Row) -> bool {
         row.last && self.editor.buffer().line_len(row.line) <= row.to
     }
 
@@ -91,12 +91,12 @@ impl<'a> Sheet<'a> {
         width: usize,
     ) -> Option<(Arc<Line>, (f32, i32))> {
         let (_, text) = decor.note.as_ref().filter(|note| note.0 == row.line)?;
-        if !self.ends(row) || self.doc(decor, row.line).is_some() {
+        if !self.is_line_end(row) || self.doc(decor, row.line).is_some() {
             return None;
         }
         let (look, grid) = (self.look, self.grid);
         let more = folded_more(self.editor, row.line);
-        let end = self.stop(row, usize::MAX);
+        let end = self.char_edge(row, usize::MAX);
         let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
         let room = scrollbar::left_edge(width, look.scale) as f32 - left;
         if room < NOTE_MIN * grid.cell {
@@ -116,8 +116,8 @@ impl<'a> Sheet<'a> {
         let last = last.min(self.editor.rows());
         let mut rows: Vec<Row> = Vec::with_capacity(last.saturating_sub(first));
         for row in first..last {
-            let (line, piece) = self.piece(row);
-            let known = |it: &Row| (it.line, it.piece) == (line, piece);
+            let (line, piece) = self.locate_row(row);
+            let known = |it: &Row| (it.line, it.row_in_line) == (line, piece);
             if !rows.last().is_some_and(known) {
                 rows.push(self.row(line, piece, (first, hidden)));
             }
@@ -134,7 +134,7 @@ impl<'a> Sheet<'a> {
     }
 
     /// Строка ряда `row` и номер ряда в ней.
-    fn piece(&self, row: usize) -> (usize, usize) {
+    fn locate_row(&self, row: usize) -> (usize, usize) {
         let line = self.editor.line_at(row);
         let piece = row - self.editor.row_of(line);
 
@@ -162,18 +162,18 @@ impl<'a> Sheet<'a> {
 
         Row {
             line,
-            piece,
+            row_in_line: piece,
             start,
             end,
             last: piece == breaks.len(),
             top: (top * grid.line as i64 - hidden as i64) as i32,
-            lead: match piece {
+            continuation_indent: match piece {
                 0 => 0.0,
                 _ => editor.continuation_indent(line) as f32 * grid.cell,
             },
             from,
             to,
-            before: from_cell as f32 * grid.cell,
+            first_char_x: from_cell as f32 * grid.cell,
             laid,
         }
     }
@@ -183,30 +183,31 @@ impl<'a> Sheet<'a> {
         let Grid { cell, shift, .. } = self.grid;
         let start = (shift / cell) as usize;
         let end = ((shift + self.width as f32) / cell).ceil() as usize;
-        let (from, before) = seek_line(self.editor, line, start / STEP * STEP);
-        let limit = end.next_multiple_of(STEP) - before.min(end);
+        let (from, before) = seek_line(self.editor, line, start / WINDOW_STEP * WINDOW_STEP);
+        let limit = end.next_multiple_of(WINDOW_STEP) - before.min(end);
 
         (from, before, from + limit)
     }
 
     /// Ряд под точкой `at` области `place` и место точки от начала его окна.
-    fn under(&self, at: Point, place: Rect) -> (Row, f32) {
+    fn row_at_point(&self, at: Point, place: Rect) -> (Row, f32) {
         let (first, hidden) = self.origin();
         let down = (at.y - place.y).max(0.0) as usize + hidden;
         let row = (first + down / self.grid.line).min(self.editor.rows() - 1);
-        let (line, piece) = self.piece(row);
+        let (line, piece) = self.locate_row(row);
         let row = self.row(line, piece, (first, hidden));
         let Grid { gutter, shift, .. } = self.grid;
-        let x = ((at.x - place.x) as f32).max(gutter) - gutter - row.lead + shift - row.before;
+        let x = ((at.x - place.x) as f32).max(gutter) - gutter - row.continuation_indent + shift
+            - row.first_char_x;
 
         (row, x)
     }
 
     /// Ряд на высоте `down` от верха области; ниже текста рядов нет.
-    pub(super) fn row_under(&self, down: f64) -> Option<Row> {
+    pub(super) fn row_at_height(&self, down: f64) -> Option<Row> {
         let (first, hidden) = self.origin();
         let row = first + (down.max(0.0) as usize + hidden) / self.grid.line;
-        let (line, piece) = (row < self.editor.rows()).then(|| self.piece(row))?;
+        let (line, piece) = (row < self.editor.rows()).then(|| self.locate_row(row))?;
 
         Some(self.row(line, piece, (first, hidden)))
     }
@@ -225,8 +226,8 @@ impl<'a> Sheet<'a> {
 
     /// Ближайшая к точке граница между символами. Щелчок по подсказке - символ после неё; конец
     /// ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
-    pub(super) fn boundary(&self, at: Point, place: Rect) -> Cursor {
-        let (row, x) = self.under(at, place);
+    pub(super) fn caret_position_at(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.row_at_point(at, place);
         let line = row.line;
         if let Some(column) = self.inlay(&row, x) {
             return Cursor { line, column };
@@ -248,19 +249,19 @@ impl<'a> Sheet<'a> {
     }
 
     /// Символ под точкой для выбора слова: подсказка в коде и место за концом ряда - как у курсора.
-    pub(super) fn letter(&self, at: Point, place: Rect) -> Cursor {
-        let (row, x) = self.under(at, place);
+    pub(super) fn char_for_word(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.row_at_point(at, place);
         let past = row.laid.stops().last().is_none_or(|&end| x >= end);
 
         match past || self.inlay(&row, x).is_some() {
-            true => self.boundary(at, place),
-            false => self.sign(at, place),
+            true => self.caret_position_at(at, place),
+            false => self.char_at(at, place),
         }
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
-    pub(super) fn sign(&self, at: Point, place: Rect) -> Cursor {
-        let (row, x) = self.under(at, place);
+    pub(super) fn char_at(&self, at: Point, place: Rect) -> Cursor {
+        let (row, x) = self.row_at_point(at, place);
         let stops = row.laid.stops();
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));

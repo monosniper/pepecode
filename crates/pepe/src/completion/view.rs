@@ -10,7 +10,7 @@ use pepe_ui::{
 
 use crate::{
     exec::{SinglePublisher, ViewType},
-    popup::view::Lists,
+    popup::view::PopupContent,
 };
 
 /// Строка списка: подпись, пояснение, буква вида и вид подсветки её цвета, совпавшие с набранным
@@ -27,7 +27,7 @@ pub struct Row {
 /// Открытый список: файл и начало набираемого слова, строки, выбор, верх видимого без доезда,
 /// набранное и сводка вариантов по видам.
 #[derive(Clone, Debug, PartialEq)]
-pub struct OfferView {
+pub struct CompletionListView {
     pub path: PathBuf,
     pub at: (usize, usize),
     pub rows: Arc<[Row]>,
@@ -37,7 +37,7 @@ pub struct OfferView {
     pub summary: String,
 }
 
-impl Lists for OfferView {
+impl PopupContent for CompletionListView {
     fn with<R>(
         &self,
         (at, scrolled): ((f64, f64), f64),
@@ -81,5 +81,5 @@ pub struct CompletionList;
 impl ViewType for CompletionList {
     type Publisher = SinglePublisher<super::Completion>;
     type Id = ();
-    type Value = OfferView;
+    type Value = CompletionListView;
 }

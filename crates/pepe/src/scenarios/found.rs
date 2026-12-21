@@ -13,7 +13,7 @@ use super::harness::{Harness, both};
 use crate::{
     exec::{ComponentId, input::Button, view::Project},
     layout::view::PROMPT,
-    search::view::Kind,
+    search::view::SearchKind,
     texts::view::{Caret, Decorations},
 };
 
@@ -101,12 +101,17 @@ fn regex_switched_off_drops_the_error_and_finds_the_text_as_is() {
         h.key("Alt+R");
         h.type_in("a(b");
         h.work();
-        let bad = h.prompt().unwrap().bad.clone().expect("ошибка шаблона");
+        let bad = h
+            .prompt()
+            .unwrap()
+            .pattern_error
+            .clone()
+            .expect("ошибка шаблона");
         assert!(says(h, &bad), "{bad} {:?}", words(h));
         assert_eq!(marks(h, "a.txt"), []);
         h.key("Alt+R");
         h.work();
-        assert_eq!(h.prompt().unwrap().bad, None);
+        assert_eq!(h.prompt().unwrap().pattern_error, None);
         assert!(!says(h, &bad));
         assert_eq!(marks(h, "a.txt"), [(0, 0, 3)]);
     });
@@ -262,7 +267,7 @@ fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
         assert!(h.prompt().is_none());
         h.key("Ctrl+Shift+N");
         h.work();
-        assert_eq!(h.prompt().unwrap().kind, Kind::File);
+        assert_eq!(h.prompt().unwrap().kind, SearchKind::File);
         assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
         assert!(!says(h, "a.txt"), "{:?}", words(h));
         h.key("Esc");

@@ -16,7 +16,7 @@ use crate::{
 };
 
 /// Замечания серверов `served` (места - в символах текста `snapshot`) и своих проверок `own`.
-pub(super) fn merged(
+pub(super) fn merge_problems(
     served: Option<&ProblemsView>,
     own: Option<&[Problem]>,
     snapshot: &Snapshot,
@@ -41,10 +41,10 @@ pub(super) fn marks(all: &[Problem], last: usize) -> (Underlines, ProblemLines) 
 }
 
 /// Замечания открытого файла `path` для показа.
-fn shown(path: &PathBuf, seen: &ViewReader) -> Option<(Vec<Problem>, usize)> {
+fn shown_problems(path: &PathBuf, seen: &ViewReader) -> Option<(Vec<Problem>, usize)> {
     let text = seen.read::<Text>(path)?;
     let own = seen.read::<CheckProblems>(path).map(|own| &**own);
-    let all = merged(seen.read::<Problems>(path), own, &text.snapshot);
+    let all = merge_problems(seen.read::<Problems>(path), own, &text.snapshot);
 
     Some((all, text.snapshot.line_count().saturating_sub(1)))
 }
@@ -63,7 +63,7 @@ pub(super) fn problems_at(
     if spot.column >= length.max(1) {
         return None;
     }
-    let (all, _) = shown(path, seen)?;
+    let (all, _) = shown_problems(path, seen)?;
     let found: Vec<&Problem> = all.iter().filter(|problem| covers(problem, spot)).collect();
     let texts: Vec<&str> = found
         .iter()
@@ -77,7 +77,7 @@ pub(super) fn problems_at(
 
 /// Подсказка отметки строки `line` у полосы: тексты её замечаний, ошибки первыми.
 pub(super) fn mark_text(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<(String, bool)> {
-    let (all, last) = shown(path, seen)?;
+    let (all, last) = shown_problems(path, seen)?;
     let starts = starts(&all, last);
     let start = starts.iter().find(|start| start.line == line)?;
 
@@ -85,8 +85,8 @@ pub(super) fn mark_text(path: &PathBuf, line: usize, seen: &ViewReader) -> Optio
 }
 
 /// Начало первой ошибки (иначе - предупреждения) на строке `line` файла `path`.
-pub(super) fn first(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<Cursor> {
-    let (all, last) = shown(path, seen)?;
+pub(super) fn first_problem(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<Cursor> {
+    let (all, last) = shown_problems(path, seen)?;
 
     (all.iter())
         .filter(|problem| problem.start.line.min(last) == line)
@@ -96,7 +96,7 @@ pub(super) fn first(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<Cu
 
 /// Замечания серверов, накрывающие курсор `at` текста `snapshot`, - в единицах UTF-16, как их
 /// прислал сервер: контекст вопроса об исправлениях у места.
-pub(super) fn served_at(path: &PathBuf, at: Cursor, seen: &ViewReader) -> Vec<Problem> {
+pub(super) fn server_problems_at(path: &PathBuf, at: Cursor, seen: &ViewReader) -> Vec<Problem> {
     let Some((served, text)) = seen.read::<Problems>(path).zip(seen.read::<Text>(path)) else {
         return Vec::new();
     };

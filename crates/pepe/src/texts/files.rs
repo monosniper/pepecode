@@ -8,10 +8,10 @@ use pepe_ui::text::Phrase;
 
 use super::{
     Opening, Texts, msg,
-    msg::{Aim, Cause, How, Loaded, TextsEvent, TextsMsg},
-    open::{Again, Open},
+    msg::{JumpCause, JumpTarget, Loaded, OpenParams, TextsEvent, TextsMsg},
+    open::{OpenText, PendingSave},
     opening_slot,
-    places::Waits,
+    places::OpeningLayer,
     unsaved,
 };
 use crate::{
@@ -21,22 +21,25 @@ use crate::{
         view::{EDITOR, Place, PlaceId, WorkIndicator},
         work::{Answer, Query, WorkQueue},
     },
-    guard::msg::GuardMsg,
     layout::msg::LayoutMsg,
     panes::{
-        msg::{Order, PanesMsg},
+        msg::{PanesMsg, TabOrder},
         view::text_area,
     },
     session::view::ClosedFilePlacement,
     status::msg::StatusMsg,
+    unsaved_changes::msg::UnsavedChangesMsg,
 };
 
 impl Texts {
     /// Слой открытия стоит, пока что-то читается.
-    pub(super) fn wait(&mut self, cx: &mut Cx<Self>) {
-        match (self.opening.is_empty(), self.waits.get(&()).is_some()) {
-            (false, false) => _ = self.waits.insert((), Waits, cx),
-            (true, true) => _ = self.waits.remove(&(), cx),
+    pub(super) fn update_opening_layer(&mut self, cx: &mut Cx<Self>) {
+        match (
+            self.opening.is_empty(),
+            self.opening_layer.get(&()).is_some(),
+        ) {
+            (false, false) => _ = self.opening_layer.insert((), OpeningLayer, cx),
+            (true, true) => _ = self.opening_layer.remove(&(), cx),
             _ => {}
         }
     }
@@ -50,9 +53,9 @@ impl Texts {
         if asked {
             cx.emit(TextsEvent::Saving);
         }
-        open.again = during.map(|during| Again {
-            over: over || open.again.is_some_and(|again| again.over),
-            during,
+        open.pending_save = during.map(|during| PendingSave {
+            overwrite: over || open.pending_save.is_some_and(|again| again.overwrite),
+            write_version: during,
         });
         if during.is_none() && open.editor().is_dirty() {
             open.write(over, cx);
@@ -62,28 +65,39 @@ impl Texts {
     /// Запись файла кончилась, а просили ещё раз, - пишется; просьба снята, когда видно, что
     /// следующая запись началась или писать нечего.
     pub(super) fn save_again(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(again) = self.open.get(path).and_then(|open| open.again) else {
+        let Some(again) = self.open.get(path).and_then(|open| open.pending_save) else {
             return;
         };
         let writing = cx.views().version::<PendingWrite>(path);
-        if writing == Some(again.during) {
+        if writing == Some(again.write_version) {
             return;
         }
         if let Some(open) = self.open.get_mut(path, cx) {
             match writing {
-                None if open.editor().is_dirty() => open.write(again.over, cx),
-                _ => open.again = None,
+                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
+                _ => open.pending_save = None,
             }
         }
     }
 
     /// Открывает файл: второго чтения читаемого нет. Предпросмотр открытого ставит его на место и
     /// вкладок не меняет, читаемого не ради него - не трогает.
-    pub(super) fn read(&mut self, path: PathBuf, at: Option<Aim>, how: How, cx: &mut Cx<Self>) {
-        if how.peek && self.open.get(&path).is_some() {
-            return self.jump(&path, (at, true), Cause::Quiet, cx);
+    pub(super) fn read(
+        &mut self,
+        path: PathBuf,
+        at: Option<JumpTarget>,
+        how: OpenParams,
+        cx: &mut Cx<Self>,
+    ) {
+        if how.for_preview && self.open.get(&path).is_some() {
+            return self.jump(&path, (at, true), JumpCause::NoHistory, cx);
         }
-        if how.peek && self.opening.get(&path).is_some_and(|it| !it.how.peek) {
+        if how.for_preview
+            && self
+                .opening
+                .get(&path)
+                .is_some_and(|it| !it.how.for_preview)
+        {
             return;
         }
         let rescued = None;
@@ -91,7 +105,7 @@ impl Texts {
             return self.show(path, Opening { at, how, rescued }, cx);
         }
         // Клавиши - редактору сразу, а не когда файл прочтут.
-        if how.show && !how.stay && !how.peek {
+        if how.show && !how.keep_focus && !how.for_preview {
             cx.focus(EDITOR);
         }
         if let Some(opening) = self.opening.get_mut(&path) {
@@ -100,7 +114,7 @@ impl Texts {
         }
         self.opening
             .insert(path.clone(), Opening { at, how, rescued });
-        self.wait(cx);
+        self.update_opening_layer(cx);
         let (file, wanted, template) = (
             path.clone(),
             self.encodings.get(&path).copied(),
@@ -127,7 +141,7 @@ impl Texts {
         let Some(opening) = self.opening.remove(&path) else {
             return;
         };
-        self.wait(cx);
+        self.update_opening_layer(cx);
         let (buffer, stamp) = match answer {
             Answer::Fresh(Ok(read)) => read,
             Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
@@ -137,7 +151,7 @@ impl Texts {
                 return cx.send(StatusMsg::Fail(failed));
             }
         };
-        let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
+        let mut open = OpenText::new(buffer, Some(stamp), opening.how.for_preview);
         open.wraps = self.wraps.remove(&path);
         if let Some(text) = &opening.rescued {
             open.replace(text);
@@ -147,20 +161,20 @@ impl Texts {
             open.put(placement);
         }
         self.open.insert(path.clone(), open, cx);
-        self.cover(&path, cx);
-        self.lay(&path, cx);
+        self.add_places(&path, cx);
+        self.update_layout(&path, cx);
         self.show(path, opening, cx);
     }
 
     /// Вкладки прошлого сеанса: окно пустое - раскладка панелей, показанное и доля сеанса, иначе
     /// только порядок; кодировки и перенос - свои. Файлы открываются без истории переходов,
     /// показанный - первым: его чтение не ждёт остальных.
-    pub(super) fn resume(&mut self, resume: msg::Resume, cx: &mut Cx<Self>) {
-        let msg::Resume {
+    pub(super) fn resume(&mut self, resume: msg::SavedTabs, cx: &mut Cx<Self>) {
+        let msg::SavedTabs {
             tabs,
-            sides,
+            right_tabs: sides,
             shown,
-            other,
+            shown_in_other: other,
             share,
             encodings,
             wraps,
@@ -168,27 +182,27 @@ impl Texts {
         let all: Vec<PathBuf> = tabs.iter().chain(&sides).cloned().collect();
         let empty = self.open.iter().next().is_none() && self.opening.is_empty();
         let order = match empty {
-            true => Order {
+            true => TabOrder {
                 rows: [tabs, sides],
                 shown,
                 other,
             },
-            false => Order {
+            false => TabOrder {
                 rows: [all.clone(), Vec::new()],
-                ..Order::default()
+                ..TabOrder::default()
             },
         };
         if !all.is_empty() {
             if let Some(share) = share.filter(|_| empty) {
-                cx.send(LayoutMsg::Share(share));
+                cx.send(LayoutMsg::SetLeftShare(share));
             }
-            cx.send(PanesMsg::Resume(order.clone()));
+            cx.send(PanesMsg::RestoreOrder(order.clone()));
         }
         self.encodings = encodings;
         self.wraps.extend(wraps);
-        let how = How {
-            cause: Cause::Quiet,
-            ..How::default()
+        let how = OpenParams {
+            cause: JumpCause::NoHistory,
+            ..OpenParams::default()
         };
         let first = [&order.shown, &order.other].into_iter().flatten();
         let first: Vec<PathBuf> = first.filter(|path| all.contains(path)).cloned().collect();
@@ -202,14 +216,14 @@ impl Texts {
     /// открывается с ним, без истории переходов.
     pub(super) fn rescued(&mut self, path: PathBuf, text: String, cx: &mut Cx<Self>) {
         if let Some(open) = self.open.get_mut(&path, cx) {
-            open.stop(cx.now);
+            open.stop_animations(cx.now);
             open.replace(&text);
-            return self.lay(&path, cx);
+            return self.update_layout(&path, cx);
         }
-        let how = How {
+        let how = OpenParams {
             show: true,
-            cause: Cause::Quiet,
-            ..How::default()
+            cause: JumpCause::NoHistory,
+            ..OpenParams::default()
         };
         self.read(path.clone(), None, how, cx);
         if let Some(opening) = self.opening.get_mut(&path) {
@@ -220,32 +234,32 @@ impl Texts {
     /// Открытый файл - на место в нём и во вкладку.
     fn show(&mut self, path: PathBuf, Opening { at, how, .. }: Opening, cx: &mut Cx<Self>) {
         if let Some(open) = self.open.get_mut(&path, cx) {
-            open.temporary &= how.peek;
+            open.temporary &= how.for_preview;
         }
-        let How {
-            aside,
+        let OpenParams {
+            in_other_pane: aside,
             show,
-            stay,
+            keep_focus: stay,
             cause,
-            peek,
+            for_preview: peek,
             ..
         } = how;
         // Предпросмотр клавиш не уводит.
-        let cause = if peek { Cause::Quiet } else { cause };
+        let cause = if peek { JumpCause::NoHistory } else { cause };
         self.jump(&path, (at, peek), cause, cx);
         let settled = self.opening.is_empty();
-        cx.send(PanesMsg::Put {
+        cx.send(PanesMsg::PlaceTab {
             path,
-            aside,
+            in_other_pane: aside,
             show,
-            stay,
-            settled,
+            keep_focus: stay,
+            restore_done: settled,
         });
     }
 
     /// Предпросмотра у файла нет: открытое только ради него закрыто, чтение отменено.
-    pub(super) fn unpeek(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let opening = self.opening.get(path).is_some_and(|it| it.how.peek);
+    pub(super) fn close_preview_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        let opening = self.opening.get(path).is_some_and(|it| it.how.for_preview);
         if !opening && !self.open.get(path).is_some_and(|open| open.temporary) {
             return;
         }
@@ -254,7 +268,7 @@ impl Texts {
             id.area == area && cx.read::<Place>(id).is_some_and(|place| place.on_top)
         };
         if cx.ids::<Place>().find(peeked).is_none() {
-            self.drop_all(std::slice::from_ref(path), cx);
+            self.close_discarding(std::slice::from_ref(path), cx);
         }
     }
 
@@ -266,8 +280,8 @@ impl Texts {
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
         for (from, to) in moves.collect::<Vec<_>>() {
-            self.uncover(&from, cx);
-            self.cover(&to, cx);
+            self.remove_places(&from, cx);
+            self.add_places(&to, cx);
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
                 open.apply(Command::Retarget(to));
             }
@@ -277,18 +291,18 @@ impl Texts {
     pub(super) fn close(&mut self, paths: Vec<PathBuf>, cx: &mut Cx<Self>) {
         let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
         let (dirty, clean): (Vec<_>, Vec<_>) = paths.into_iter().partition(dirty);
-        self.drop_all(&clean, cx);
+        self.close_discarding(&clean, cx);
         if !dirty.is_empty() {
-            cx.send(GuardMsg::Close(dirty));
+            cx.send(UnsavedChangesMsg::Close(dirty));
         }
     }
 
-    pub(super) fn drop_all(&mut self, paths: &[PathBuf], cx: &mut Cx<Self>) {
+    pub(super) fn close_discarding(&mut self, paths: &[PathBuf], cx: &mut Cx<Self>) {
         for path in paths {
             if self.opening.remove(path).is_some() {
                 cx.cancel(opening_slot(path));
             }
-            self.uncover(path, cx);
+            self.remove_places(path, cx);
             let Some(open) = self.open.remove(path, cx) else {
                 continue;
             };
@@ -303,6 +317,6 @@ impl Texts {
                 root,
             });
         }
-        self.wait(cx);
+        self.update_opening_layer(cx);
     }
 }

@@ -11,7 +11,7 @@ use crate::{
     config::view::{CurrentSettings, WrapSetting},
     exec::{ComponentCall, ComponentId},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::Text,
     },
 };
@@ -37,9 +37,9 @@ fn theme(h: &Harness) -> String {
 
 /// Вкладка файла настроек.
 fn open_file(h: &mut Harness) {
-    let how = How {
+    let how = OpenParams {
         show: true,
-        ..How::default()
+        ..OpenParams::default()
     };
     let path = h.settings_file();
     h.exec.send(TextsMsg::Open {

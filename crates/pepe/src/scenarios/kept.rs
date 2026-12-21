@@ -271,11 +271,11 @@ fn welcomed(names: &[&str], reversed: bool) -> Harness {
 fn recent(h: &Harness) -> (Vec<String>, usize) {
     let view = h.see::<RecentProjects>(&()).unwrap();
     let names = view
-        .recent
+        .projects
         .iter()
         .map(|(path, _)| path.file_name().unwrap().to_string_lossy().into_owned());
 
-    (names.collect(), view.picked)
+    (names.collect(), view.selected)
 }
 
 /// Файл недавних.
@@ -379,7 +379,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         h.settle();
         assert!(h.popup(AreaId::Menu));
         assert_eq!(items(&h)[..2], ["p1", "p3"]);
-        assert_eq!(h.see::<OpenMenu>(&()).unwrap().picked, 1);
+        assert_eq!(h.see::<OpenMenu>(&()).unwrap().selected, 1);
         let at = cross(&mut h, &MENU, "p1");
         h.press(at, Button::Left);
         h.settle();

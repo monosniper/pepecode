@@ -18,9 +18,9 @@ use crate::{
         input::{Button, Context, Cursor, HitInfo, Input, InputSource, K},
         view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
-    files::view::{ListingView, PanelList, listing},
+    files::view::{PanelList, PanelListView, panel_list_area},
     status::msg::StatusMsg,
-    texts::msg::{Cause, How, TextsMsg},
+    texts::msg::{JumpCause, OpenParams, TextsMsg},
     widget::list::{List, Rows},
 };
 
@@ -43,8 +43,8 @@ pub(super) struct Changes {
 }
 
 impl ComputeView<PanelList> for Changes {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ListingView {
-        ListingView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
+        PanelListView {
             label: Words::Changes,
             count: self.rows.len(),
         }
@@ -69,7 +69,7 @@ impl ComputeView<Area> for Changes {
 /// Строк списка видно сразу.
 fn page(seen: &ViewReader) -> usize {
     let height = seen
-        .place(&listing(ComponentId::Vcs))
+        .place(&panel_list_area(ComponentId::Vcs))
         .map_or(0.0, |it| it.1.rect.height);
 
     (height / row_height(seen.look().scale.ui) as f64)
@@ -106,11 +106,11 @@ impl Vcs {
         let Some((_, path)) = changes.and_then(|it| it.rows.get(it.list.selected())) else {
             return;
         };
-        let how = How {
-            aside,
+        let how = OpenParams {
+            in_other_pane: aside,
             show: true,
-            cause: Cause::Jump,
-            ..How::default()
+            cause: JumpCause::Jump,
+            ..OpenParams::default()
         };
         let path = path.clone();
         cx.send(TextsMsg::Open {
@@ -139,7 +139,7 @@ impl Vcs {
 
     fn change_row(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
         let changes = self.changes.get(&())?;
-        let place = seen.place(&listing(ComponentId::Vcs))?.1.rect;
+        let place = seen.place(&panel_list_area(ComponentId::Vcs))?.1.rect;
         let size = (row_height(seen.look().scale.ui), place.height as usize);
 
         changes
@@ -200,11 +200,11 @@ impl Vcs {
     ) {
         let (Some(changes), Some((_, place))) = (
             self.changes.get(&()),
-            seen.place(&listing(ComponentId::Vcs)),
+            seen.place(&panel_list_area(ComponentId::Vcs)),
         ) else {
             return;
         };
-        let lit = match seen.hovered_source(&listing(ComponentId::Vcs)) {
+        let lit = match seen.hovered_source(&panel_list_area(ComponentId::Vcs)) {
             Some(InputSource::Row(row)) => Some(row),
             _ => None,
         };

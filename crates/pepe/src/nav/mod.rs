@@ -39,28 +39,28 @@ use crate::{
     panes::view::ShownFiles,
     servers::{
         Servers,
-        msg::{Kind, Question, Told},
+        msg::{Question, QuestionKind, ServerResponse},
     },
     status::msg::StatusMsg,
     system::ServerAnswer,
-    texts::view::{Beneath, Caret, Decorations, HoveredChar, Text, Viewport, beneath},
+    texts::view::{Caret, Decorations, HoveredChar, Text, TextPosition, Viewport, text_position},
 };
-use marks::Signs;
-use msg::{NavMsg, Word};
-use places::List;
+use marks::MethodIcons;
+use msg::{CtrlWord, NavMsg};
+use places::PlacesMenu;
 
 /// Место вопроса о слове под указателем с Ctrl.
-const TARGET: RequestSlot = RequestSlot::new("ctrl word");
+const CTRL_WORD_REQUEST: RequestSlot = RequestSlot::new("ctrl word");
 
-const TIP: AreaRef = AreaRef {
+const HINT_AREA: AreaRef = AreaRef {
     component: ComponentId::Nav,
     area: AreaId::InfoPopup,
 };
 
-const TIP_DEADLINE: &str = "подсказка о переходе";
+const HINT_DEADLINE: &str = "подсказка о переходе";
 
 /// Подсказка о переходе у курсора: текст, место, срок и первое место указателя после появления.
-struct Hint {
+struct NavigationHint {
     text: String,
     path: PathBuf,
     at: (usize, usize),
@@ -70,7 +70,7 @@ struct Hint {
 
 /// Ссылка под указателем с Ctrl: текст, слово и адрес, если это ссылка в тексте.
 #[derive(Clone, Debug, PartialEq)]
-struct Link {
+struct HoveredLink {
     path: PathBuf,
     word: (usize, usize, usize),
     url: Option<String>,
@@ -78,54 +78,54 @@ struct Link {
 
 #[derive(Default)]
 pub struct Nav {
-    decor: TrackedMap<Signs>,
-    tip: TrackedMap<Hint>,
+    decor: TrackedMap<MethodIcons>,
+    hint: TrackedMap<NavigationHint>,
     hierarchy: Hierarchy,
     /// Корень проекта, к которому относится иерархия.
     root: Option<PathBuf>,
     /// Место текста под указателем.
-    pointed: Option<(PathBuf, (usize, usize))>,
+    hovered_char: Option<(PathBuf, (usize, usize))>,
     /// Последнее прочитанное `Pointed`: место под указателем, уехавшее с прокруткой, не
     /// возвращается, пока указатель не сдвинется.
-    heard: Option<(PathBuf, (usize, usize))>,
+    last_hovered_char: Option<(PathBuf, (usize, usize))>,
     /// Верх и сдвиг вбок текста под указателем, когда он встал на это место.
     scrolled: (f64, f64),
     /// Слово под указателем с Ctrl, о котором спросили: текст, ревизия, строка и начало.
-    hovering: Option<(PathBuf, u64, usize, usize)>,
-    link: Option<Link>,
+    ctrl_word_key: Option<(PathBuf, u64, usize, usize)>,
+    link: Option<HoveredLink>,
     /// Номер последнего вопроса о местах и пришёл ли на него ответ.
-    placing: Option<(u64, bool)>,
+    places_request: Option<(u64, bool)>,
     serial: u64,
-    list: Option<List>,
+    places_menu: Option<PlacesMenu>,
     list_id: u64,
     /// Файлы, о цветах которых спросили для списка.
-    tints: Vec<PathBuf>,
+    color_requests: Vec<PathBuf>,
     /// Скрытые виды мест использования битами: помнятся до закрытия редактора.
-    hidden: u8,
+    hidden_usages: u8,
     /// Ревизия строения открытого текста, из которого взяты его типы.
     outlined: std::collections::BTreeMap<PathBuf, u64>,
     /// Номер вопроса о шаге иерархии: его место.
-    typing: u64,
+    hierarchy_request: u64,
 }
 
 views_from_state! { Nav {
-    decor: Signs[path: PathBuf] => { Decorations((ComponentId::Nav, path)) }
-    tip: Hint[id: ()] => {
-        Area(TIP),
-        Place(PlaceId { area: TIP, parent: TIP }),
+    decor: MethodIcons[path: PathBuf] => { Decorations((ComponentId::Nav, path)) }
+    hint: NavigationHint[id: ()] => {
+        Area(HINT_AREA),
+        Place(PlaceId { area: HINT_AREA, parent: HINT_AREA }),
     }
 } }
 
-impl ComputeView<Area> for Hint {
+impl ComputeView<Area> for NavigationHint {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl ComputeView<Place> for Hint {
+impl ComputeView<Place> for NavigationHint {
     /// Под курсором, пока он виден: место нижнего края его строки.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let Some(Beneath::Seen(at, _)) = beneath(&self.path, self.at, seen) else {
+        let Some(TextPosition::Visible(at, _)) = text_position(&self.path, self.at, seen) else {
             return PlaceView::default();
         };
         let line = seen.look().line() as f64;
@@ -145,21 +145,21 @@ impl Nav {
     }
 
     /// Подсказка о переходе `text` у курсора показанного текста.
-    fn tip(&mut self, text: String, cx: &mut Cx<Self>) {
+    fn show_hint(&mut self, text: String, cx: &mut Cx<Self>) {
         let Some(path) = Self::shown(cx) else {
             return;
         };
         let Some(at) = Self::cursor(&path, cx) else {
             return;
         };
-        let told = Hint {
+        let told = NavigationHint {
             text,
             path,
             at: (at.line, at.column),
             until: cx.now + TOLD,
             from: None,
         };
-        self.tip.insert((), told, cx);
+        self.hint.insert((), told, cx);
     }
 
     /// Ctrl+B (C10 шаг 1): ссылка под курсором - браузеру, часть пространства имён PHP - каталогом
@@ -207,14 +207,14 @@ impl Nav {
     /// Указатель над текстом или Ctrl сменился (C11 шаги 6, 10): ссылка в тексте под указателем
     /// с Ctrl подчёркивается, иначе о слове спрашивается сервер - есть определение, слово станет
     /// ссылкой; без Ctrl ссылки нет.
-    fn point(&mut self, cx: &mut Cx<Self>) {
+    fn update_link(&mut self, cx: &mut Cx<Self>) {
         let free = cx
             .read::<PointerTarget>(&())
             .is_none_or(|hot| hot.captured.is_none());
         let held = free && cx.views().modifiers_held(Gesture::Jump.mods());
         let shown = Self::shown(cx);
         let pointed =
-            (self.pointed.clone()).filter(|(path, _)| held && Some(path) == shown.as_ref());
+            (self.hovered_char.clone()).filter(|(path, _)| held && Some(path) == shown.as_ref());
         let text = pointed.as_ref().and_then(|(path, _)| cx.read::<Text>(path));
         let url = pointed
             .as_ref()
@@ -226,18 +226,18 @@ impl Nav {
                 };
                 let ((start, end), address) = link_at(&text.snapshot, cursor)?;
 
-                Some(Link {
+                Some(HoveredLink {
                     path: path.clone(),
                     word: (*line, start, end),
                     url: Some(address),
                 })
             });
         if url.is_some() {
-            self.hovering = None;
-            return self.light(url, cx);
+            self.ctrl_word_key = None;
+            return self.set_link(url, cx);
         }
         if self.link.as_ref().is_some_and(|link| link.url.is_some()) {
-            self.light(None, cx);
+            self.set_link(None, cx);
         }
         let word = pointed
             .zip(text)
@@ -247,7 +247,7 @@ impl Nav {
                 let asks = text.supported && text.parsed_as().is_some();
 
                 Some((
-                    Word {
+                    CtrlWord {
                         path,
                         revision,
                         line,
@@ -258,48 +258,54 @@ impl Nav {
                 ))
             });
         let key = (word.as_ref()).map(|(it, _)| (it.path.clone(), it.revision, it.line, it.start));
-        if key == self.hovering {
+        if key == self.ctrl_word_key {
             return;
         }
-        self.hovering = key;
-        self.light(None, cx);
-        cx.cancel(TARGET);
+        self.ctrl_word_key = key;
+        self.set_link(None, cx);
+        cx.cancel(CTRL_WORD_REQUEST);
         let Some((word, true)) = word else {
             return;
         };
         let question = Question {
             path: word.path.clone(),
             revision: word.revision,
-            kind: Kind::Target(Cursor {
+            kind: QuestionKind::Target(Cursor {
                 line: word.line,
                 column: word.start,
             }),
         };
-        cx.ask::<Servers>(question, TARGET, move |reply| {
-            NavMsg::Target(word.clone(), reply)
+        cx.ask::<Servers>(question, CTRL_WORD_REQUEST, move |reply| {
+            NavMsg::CtrlWordAnswered(word.clone(), reply)
         });
     }
 
     /// Ответ о слове под указателем с Ctrl (C11 шаг 7): слово - ссылка, если определение есть,
     /// текст тот же и указатель с него не ушёл.
-    fn target(&mut self, word: Word, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
+    fn ctrl_word_answered(
+        &mut self,
+        word: CtrlWord,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) = reply
+        else {
             return;
         };
         let found = matches!(&*said.found, ServerAnswer::Places(places) if !places.is_empty());
         let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
         let asked = (word.path.clone(), word.revision, word.line, word.start);
-        let pointed = self.hovering == Some(asked);
-        let link = (found && same && pointed).then_some(Link {
+        let pointed = self.ctrl_word_key == Some(asked);
+        let link = (found && same && pointed).then_some(HoveredLink {
             word: (word.line, word.start, word.end),
             path: word.path,
             url: None,
         });
-        self.light(link, cx);
+        self.set_link(link, cx);
     }
 
     /// Ссылка под указателем - `link`.
-    fn light(&mut self, link: Option<Link>, cx: &mut Cx<Self>) {
+    fn set_link(&mut self, link: Option<HoveredLink>, cx: &mut Cx<Self>) {
         if self.link == link {
             return;
         }
@@ -312,7 +318,7 @@ impl Nav {
             match self.decor.get_mut(&new.path, cx) {
                 Some(signs) => signs.decor.link = Some(new.word),
                 None => {
-                    let mut signs = Signs::default();
+                    let mut signs = MethodIcons::default();
                     signs.decor.link = Some(new.word);
                     self.decor.insert(new.path.clone(), signs, cx);
                 }
@@ -323,25 +329,25 @@ impl Nav {
 
     /// Указатель сдвинулся над текстом: ссылка заново, подсказка о переходе гаснет, если он ушёл
     /// с первого своего места после её появления.
-    fn pointed(&mut self, at: Option<&(PathBuf, (usize, usize))>, cx: &mut Cx<Self>) {
-        self.pointed = at.cloned();
+    fn handle_pointer_move(&mut self, at: Option<&(PathBuf, (usize, usize))>, cx: &mut Cx<Self>) {
+        self.hovered_char = at.cloned();
         if let Some((path, _)) = at {
             self.scrolled = Self::scroll(path, cx);
         }
-        let moved = self.tip.get(&()).map(|told| match &told.from {
+        let moved = self.hint.get(&()).map(|told| match &told.from {
             None => false,
             Some(from) => Some(from) != at,
         });
         match moved {
-            Some(true) => _ = self.tip.remove(&(), cx),
+            Some(true) => _ = self.hint.remove(&(), cx),
             Some(false) => {
-                if let Some(told) = self.tip.get_mut(&(), cx) {
+                if let Some(told) = self.hint.get_mut(&(), cx) {
                     told.from = at.cloned();
                 }
             }
             None => {}
         }
-        self.point(cx);
+        self.update_link(cx);
     }
 
     /// Верх и сдвиг вбок текста `path`.
@@ -351,7 +357,7 @@ impl Nav {
     }
 
     /// Проект сменился: иерархия прежнего забыта.
-    fn rooted(&mut self, cx: &mut Cx<Self>) {
+    fn sync_project(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned();
         if self.root != root {
             self.hierarchy = Hierarchy::default();
@@ -377,17 +383,17 @@ impl Component for Nav {
     fn handle(&mut self, msg: NavMsg, cx: &mut Cx<Self>) {
         match msg {
             NavMsg::Follow => self.follow_link(cx),
-            NavMsg::Tip(text) => self.tip(text, cx),
+            NavMsg::Tip(text) => self.show_hint(text, cx),
             NavMsg::Define(method, from) => self.define(method, from, cx),
-            NavMsg::Sign { path, line } => self.sign(&path, line, cx),
-            NavMsg::Placed(asked, reply) => self.placed(asked, reply, cx),
-            NavMsg::Target(word, reply) => self.target(word, reply, cx),
-            NavMsg::Typed(step, reply) => self.typed(step, reply, cx),
-            NavMsg::Picked(id, reply) => self.picked(id, reply, cx),
-            NavMsg::Lines(id, answer) => self.lines(id, answer, cx),
-            NavMsg::Tinted { id, path, reply } => self.tinted((id, path), reply, cx),
-            NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Show(dir)),
-            NavMsg::Namespace(Answer::Fresh(None)) => self.tip(NOTHING.into(), cx),
+            NavMsg::MethodIconPressed { path, line } => self.open_method_targets(&path, line, cx),
+            NavMsg::PlacesFound(asked, reply) => self.places_answered(asked, reply, cx),
+            NavMsg::CtrlWordAnswered(word, reply) => self.ctrl_word_answered(word, reply, cx),
+            NavMsg::HierarchyAnswered(step, reply) => self.hierarchy_answered(step, reply, cx),
+            NavMsg::Picked(id, reply) => self.handle_pick(id, reply, cx),
+            NavMsg::Lines(id, answer) => self.show_lines(id, answer, cx),
+            NavMsg::ColorsReady { id, path, reply } => self.apply_colors((id, path), reply, cx),
+            NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
+            NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(NOTHING.into(), cx),
             NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
@@ -396,7 +402,7 @@ impl Component for Nav {
     /// Клавиша, кнопка и колесо гасят подсказку о переходе.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(_)) => _ = self.tip.remove(&(), cx),
+            Event::Exec(ExecEvent::UserInput(_)) => _ = self.hint.remove(&(), cx),
             Event::Disk(DiskEvent::Changed { paths, all, .. }) => {
                 self.disk_changed(paths, *all, cx);
             }
@@ -407,33 +413,33 @@ impl Component for Nav {
     /// Правка двигает знаки и гасит ссылку; содержимое, уехавшее под указателем, гасит ссылку;
     /// новое строение - знаки заново; сервер прочёл проект - иерархия спрашивается.
     fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        self.rooted(cx);
+        self.sync_project(cx);
         match key {
             ViewId::HoveredChar(()) => {
                 let at = cx.read::<HoveredChar>(&()).cloned();
-                if at != self.heard {
-                    self.heard.clone_from(&at);
-                    self.pointed(at.as_ref(), cx);
+                if at != self.last_hovered_char {
+                    self.last_hovered_char.clone_from(&at);
+                    self.handle_pointer_move(at.as_ref(), cx);
                 }
             }
             ViewId::Text(path) => {
-                self.follow(path, cx);
+                self.sync_with_text(path, cx);
                 // Слово под указателем могло смениться.
-                if self.pointed.as_ref().is_some_and(|(at, _)| at == path) {
-                    self.point(cx);
+                if self.hovered_char.as_ref().is_some_and(|(at, _)| at == path) {
+                    self.update_link(cx);
                 }
             }
             ViewId::Viewport(path) => {
-                if self.pointed.as_ref().is_some_and(|(at, _)| at == path)
+                if self.hovered_char.as_ref().is_some_and(|(at, _)| at == path)
                     && Self::scroll(path, cx) != self.scrolled
                 {
-                    self.pointed = None;
-                    self.point(cx);
+                    self.hovered_char = None;
+                    self.update_link(cx);
                 }
             }
-            ViewId::Outline(path) => self.outlined(path, cx),
+            ViewId::Outline(path) => self.read_outline(path, cx),
             ViewId::LanguageServer(_) => self.resolve_all(cx),
-            ViewId::HeldModifiers(()) => self.point(cx),
+            ViewId::HeldModifiers(()) => self.update_link(cx),
             _ => {}
         }
     }
@@ -451,7 +457,7 @@ impl Component for Nav {
         seen: &ViewReader,
         out: &mut Display,
     ) {
-        let (Some(told), Some(window)) = (self.tip.get(&()), seen.read::<Window>(&())) else {
+        let (Some(told), Some(window)) = (self.hint.get(&()), seen.read::<Window>(&())) else {
             return;
         };
         let chip = Chip {
@@ -464,18 +470,18 @@ impl Component for Nav {
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        let told = self.tip.get(&())?;
+        let told = self.hint.get(&())?;
 
         Some(Deadline {
             at: told.until,
             redraw: RedrawNeed::Nothing,
-            name: TIP_DEADLINE,
+            name: HINT_DEADLINE,
         })
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        if self.tip.get(&()).is_some_and(|told| told.until <= cx.now) {
-            self.tip.remove(&(), cx);
+        if self.hint.get(&()).is_some_and(|told| told.until <= cx.now) {
+            self.hint.remove(&(), cx);
         }
     }
 
@@ -489,8 +495,8 @@ impl Component for Nav {
             root: self.root.take(),
             serial: self.serial,
             list_id: self.list_id,
-            hidden: self.hidden,
-            typing: self.typing,
+            hidden_usages: self.hidden_usages,
+            hierarchy_request: self.hierarchy_request,
             ..Nav::default()
         };
         self.hierarchy.forget_unanswered();

@@ -19,7 +19,9 @@ use pepe_ui::{
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::{Packed, Sheet, Shot, Shows, pdf::frame_in, unreadable, view::view_area};
+use super::{
+    ArchiveTab, PictureTab, TabContent, ViewerTab, pdf::frame_in, unreadable, view::view_area,
+};
 use crate::{
     exec::{
         ViewReader,
@@ -36,7 +38,7 @@ pub(super) fn parts(rect: Rect, seen: &ViewReader) -> (draw::Area, draw::Area) {
     let area = rect.area();
     let islands = seen.read::<PaneRects>(&());
     let sheet = islands.and_then(|islands| {
-        islands.sheets().find(|sheet| {
+        islands.pages().find(|sheet| {
             let across = sheet.left <= area.left && area.left < sheet.left + sheet.width;
             across && sheet.top <= area.top && area.top <= sheet.top + sheet.height
         })
@@ -60,24 +62,24 @@ pub(super) fn pane(path: &Path, seen: &ViewReader) -> Option<Rect> {
 }
 
 /// Подписи полосы над видом.
-struct Bar {
+struct ViewerHeader {
     name: String,
     details: Vec<String>,
     aside: String,
     actions: Vec<(BarButton, Icon, &'static str)>,
 }
 
-impl Bar {
+impl ViewerHeader {
     /// Имя, папка, у PDF - число страниц, объём и текущая страница, у видео - кнопка плеера.
-    fn new(path: &Path, sheet: &Sheet, seen: &ViewReader) -> Bar {
+    fn new(path: &Path, sheet: &ViewerTab, seen: &ViewReader) -> ViewerHeader {
         let root = seen.read::<Project>(&()).cloned().unwrap_or_default();
-        let actions = match sheet.playable(path) {
+        let actions = match sheet.is_playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(Label::OpenInPlayer))],
             false => Vec::new(),
         };
         let mut details = vec![folder(path, &root)];
         let mut aside = String::new();
-        if let Shows::Pdf(Some(book)) = &sheet.shows {
+        if let TabContent::Pdf(Some(book)) = &sheet.content {
             let count = book.pages.len();
             details.push(Phrase::Count(CountNoun::Pages, count).to_string());
             details.extend(bytes(path, seen).map(size));
@@ -88,7 +90,7 @@ impl Bar {
             .to_string();
         }
 
-        Bar {
+        ViewerHeader {
             name: name(path),
             details,
             aside,
@@ -111,7 +113,7 @@ impl Bar {
     }
 
     /// Кнопка полосы под точкой `at` от угла полосы.
-    fn under(&self, width: usize, at: (f64, f64), pen: &Pen) -> Option<usize> {
+    fn button_at(&self, width: usize, at: (f64, f64), pen: &Pen) -> Option<usize> {
         let details: Vec<&str> = Vec::new();
         let bar = ViewBar {
             name: &self.name,
@@ -125,10 +127,10 @@ impl Bar {
     }
 }
 
-impl Sheet {
+impl ViewerTab {
     /// Видео открывает программа системы.
-    pub(super) fn playable(&self, path: &Path) -> bool {
-        matches!(&self.shows, Shows::Picture(shot) if shot.video.is_some())
+    pub(super) fn is_playable(&self, path: &Path) -> bool {
+        matches!(&self.content, TabContent::Picture(shot) if shot.video.is_some())
             || ViewKind::of(path) == ViewKind::Video
     }
 }
@@ -141,7 +143,7 @@ fn bytes(path: &Path, seen: &ViewReader) -> Option<u64> {
 }
 
 /// Сведения о картинке или кадре видео: размер, формат, кадры, объём.
-fn pill(path: &Path, shot: &Shot, bytes: Option<u64>) -> String {
+fn info_text(path: &Path, shot: &PictureTab, bytes: Option<u64>) -> String {
     let picture = &shot.picture;
     let mut facts = vec![format!("{} × {}", picture.width, picture.height)];
     match &shot.video {
@@ -159,7 +161,7 @@ fn pill(path: &Path, shot: &Shot, bytes: Option<u64>) -> String {
 }
 
 /// Надпись посреди вида файла `path`: ход и отказы.
-fn note(path: &Path, shows: &Shows) -> Option<Notice> {
+fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
     let notice = |error, title: Label, detail: &str| Notice {
         sign: Icon::Film,
         error,
@@ -168,14 +170,14 @@ fn note(path: &Path, shows: &Shows) -> Option<Notice> {
     };
 
     match shows {
-        Shows::Frame(None) => Some(notice(false, Label::GettingFrame, "")),
-        Shows::Frame(Some(error)) => Some(notice(true, Label::FrameFailed, error)),
-        Shows::Broken(error) => Some(notice(true, unreadable(path), error)),
+        TabContent::Frame(None) => Some(notice(false, Label::GettingFrame, "")),
+        TabContent::Frame(Some(error)) => Some(notice(true, Label::FrameFailed, error)),
+        TabContent::Broken(error) => Some(notice(true, unreadable(path), error)),
         _ => None,
     }
 }
 
-impl Packed {
+impl ArchiveTab {
     /// Сведения об архиве объёмом `bytes`: формат, объём, число файлов, размер после распаковки.
     fn summary(&self, bytes: Option<u64>) -> String {
         let mut facts = vec![self.format.name().to_owned()];
@@ -205,7 +207,7 @@ impl Packed {
     }
 }
 
-impl Shot {
+impl PictureTab {
     /// Картинка в месте `room` в кадре `frame`.
     fn view(&self, room: (usize, usize), frame: usize) -> ImageView<'_> {
         ImageView {
@@ -226,7 +228,7 @@ pub(super) fn active(path: &Path, seen: &ViewReader) -> bool {
         .is_some_and(|it| it.as_path() == path)
 }
 
-impl Sheet {
+impl ViewerTab {
     /// Вид в месте текста `rect`: полоса и под ней картинка, надпись или архив.
     pub(super) fn paint(
         &self,
@@ -246,22 +248,22 @@ impl Sheet {
             look,
             fonts: seen.fonts(),
         };
-        Bar::new(path, self, seen).paint(bar, lit == Some(ViewSpot::Player), pen);
+        ViewerHeader::new(path, self, seen).paint(bar, lit == Some(ViewSpot::Player), pen);
         let (room, bytes) = ((area.width, area.height), bytes(path, seen));
         pen.part(area, |pen| {
             let background = pen.look.theme.background;
             pen.out
                 .fill((0.0, area.width as f32), 0, area.height, background);
-            match &self.shows {
-                Shows::Picture(shot) => {
+            match &self.content {
+                TabContent::Picture(shot) => {
                     let frame = match active {
                         true => shot.frame(now).map_or(0, |(frame, _)| frame),
                         false => 0,
                     };
                     pen.image(room, shot.view(room, frame), lit);
-                    pen.view_pill(&pill(path, shot, bytes));
+                    pen.view_pill(&info_text(path, shot, bytes));
                 }
-                Shows::Archive(packed) => {
+                TabContent::Archive(packed) => {
                     let name = name(path);
                     let (summary, button) = (packed.summary(bytes), packed.button());
                     let notice = packed.notice();
@@ -280,7 +282,7 @@ impl Sheet {
                     };
                     pen.archive(room, sheet, lit == Some(ViewSpot::Unpack));
                 }
-                Shows::Pdf(Some(book)) => {
+                TabContent::Pdf(Some(book)) => {
                     let thumb = match lit {
                         Some(ViewSpot::Thumb(page)) => Some(page),
                         _ => None,
@@ -316,13 +318,13 @@ impl Sheet {
         };
         let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             if let Some(at) = inside(bar) {
-                let button = Bar::new(path, self, seen).under(bar.width, at, pen);
+                let button = ViewerHeader::new(path, self, seen).button_at(bar.width, at, pen);
                 return button.map(|_| (ViewSpot::Player, false));
             }
             let at = inside(area)?;
             let room = (area.width, area.height);
-            match &self.shows {
-                Shows::Picture(shot) if shot.video.is_some() => {
+            match &self.content {
+                TabContent::Picture(shot) if shot.video.is_some() => {
                     let ((x, y), radius) = pen.play_place(room);
                     let play = pepe_ui::draw::Rect {
                         left: x - radius,
@@ -335,7 +337,7 @@ impl Sheet {
                         false => (ViewSpot::Picture, false),
                     })
                 }
-                Shows::Picture(shot) => {
+                TabContent::Picture(shot) => {
                     let zoom = shot.view(room, 0).zoom.scale;
                     let (_, places) = pen.zoom_places(room);
                     let button = places.into_iter().find(|(_, place)| place.contains(at));
@@ -344,13 +346,13 @@ impl Sheet {
                         None => (ViewSpot::Picture, false),
                     })
                 }
-                Shows::Archive(packed) => {
+                TabContent::Archive(packed) => {
                     let place = pen.unpack_place(area.width, &packed.button());
                     place
                         .contains(at)
                         .then_some((ViewSpot::Unpack, packed.unpacking))
                 }
-                Shows::Pdf(Some(book)) => {
+                TabContent::Pdf(Some(book)) => {
                     let frame = frame_in(area.into(), seen);
                     let page = book.thumb_at((room, frame), (at, now), pen);
                     page.map(|page| (ViewSpot::Thumb(page), false))

@@ -1,0 +1,52 @@
+pub use pepe_lib::platform::needs::Purpose;
+
+use crate::{
+    config::view::Language,
+    exec::{QuestionId, Reply, Responder, work},
+    popup::msg::PopupAnswer,
+    system::{Installed, Requirement},
+};
+
+/// О чём спрашивают.
+#[derive(Clone, Debug)]
+pub enum Question {
+    /// Есть ли программы; чат спрашивает о своей команде из настроек.
+    Programs {
+        programs: Vec<&'static str>,
+        purpose: Purpose,
+    },
+    /// Можно ли готовить сервер языка: пакет, разрешение ставить, инструменты установки.
+    Server(Language),
+}
+
+/// Ответ; `Reply::Gone` - `Need` сброшен, вопрос забыт.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum RequirementAnswer {
+    /// Есть или разрешено: делать сейчас.
+    Present,
+    /// Поставлено: делать снова.
+    Installed,
+    /// Отказ.
+    Declined,
+}
+
+#[derive(Debug)]
+pub enum RequirementsMsg {
+    Ask(Question, Responder<super::Requirements>),
+    /// Вопрос снят спросившим.
+    Withdrawn(QuestionId),
+    /// Раздел окружения показан: итога проверки нет - проверка.
+    ShowReport,
+    /// Проверить снова.
+    Recheck,
+    /// Строка нужного с этим номером - в буфер обмена: найденный путь или команда установки.
+    Copy(usize),
+    /// Нажата строка раздела "Окружение" с этим номером среди `view::rows`.
+    Row(usize),
+    CheckResult(work::Answer<Vec<Requirement>>),
+    /// Нажат вариант окошка.
+    Picked(Reply<PopupAnswer>),
+    /// Установка с этим номером кончилась.
+    Installed(u64, work::Answer<Installed>),
+    Browsed(work::Answer<Result<(), String>>),
+}

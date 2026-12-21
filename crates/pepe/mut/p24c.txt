@@ -1,6 +1,6 @@
 # c1 рисование берёт опубликованные ряды и во время доезда
 @ texts/open.rs
--            && self.corner(now) == corner
+-            && self.drawn_origin(now) == corner
 +            && true
 
 # c2 рисование берёт опубликованные ряды места другого размера
@@ -16,7 +16,7 @@
 # c4 рисование всегда раскладывает ряды само
 = ряды те же: раскладка одна, только дважды
 @ texts/mod.rs
--                rows: open.laid(path, rect, now, seen),
+-                rows: open.published_rows(path, rect, now, seen),
 +                rows: None,
 
 # c5 крошки по строению без мест

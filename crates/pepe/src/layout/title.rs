@@ -12,7 +12,7 @@ use pepe_ui::{
 use crate::exec::input::InputSource;
 
 /// Заголовок в области `area`.
-pub(super) struct Head<'a> {
+pub(super) struct TitleBar<'a> {
     pub(super) heading: Heading<'a>,
     pub(super) maximized: bool,
     pub(super) area: Area,
@@ -20,7 +20,7 @@ pub(super) struct Head<'a> {
     pub(super) fonts: &'a Fonts,
 }
 
-impl Head<'_> {
+impl TitleBar<'_> {
     /// Края кнопок проекта и ветки.
     fn places(&self) -> [(f32, f32); 2] {
         let scale = self.look.scale;
@@ -30,12 +30,12 @@ impl Head<'_> {
     }
 
     /// Края кнопок проекта и ветки от левого края заголовка.
-    pub(super) fn places_of(&self) -> [(f32, f32); 2] {
+    pub(super) fn button_places(&self) -> [(f32, f32); 2] {
         self.places()
     }
 
     /// Кнопка под точкой области.
-    pub(super) fn under(&self, (x, y): (f32, f32)) -> Option<Button> {
+    pub(super) fn button_at(&self, (x, y): (f32, f32)) -> Option<Button> {
         let (ui, height) = (self.look.scale.ui, self.area.height);
         let within = |from: f32, to: f32, (top, side): (i32, usize)| {
             (from..to).contains(&x) && (top as f32..(top as usize + side) as f32).contains(&y)

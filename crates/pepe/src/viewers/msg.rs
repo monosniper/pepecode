@@ -3,11 +3,11 @@ use std::path::PathBuf;
 use pepe_lib::viewers::{archive::Listing, pdf::Document};
 use pepe_ui::picture::Picture;
 
-use crate::{exec::Reply, exec::work::Answer, need::msg::Answer as Needed};
+use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer as Needed};
 
 /// Что сделать, когда недостающая программа есть или поставлена.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Retry {
+pub enum AfterInstall {
     /// Прочитать вид заново: только после установки.
     Reread,
     Unpack,
@@ -21,7 +21,7 @@ pub enum ViewersMsg {
         answer: Answer<Result<Picture, String>>,
     },
     /// Кадр видео и сведения о нём.
-    Framed {
+    VideoFrameReady {
         path: PathBuf,
         answer: Answer<Result<(Picture, String), String>>,
     },
@@ -41,32 +41,32 @@ pub enum ViewersMsg {
         answer: Answer<Result<(), String>>,
     },
     /// PDF разобран: документ и размеры страниц в пунктах.
-    Opened {
+    PdfParsed {
         path: PathBuf,
-        answer: Answer<Opened>,
+        answer: Answer<ParsedPdf>,
     },
     /// Страница или миниатюра PDF `document` нарисована; `None` - не нарисовать.
-    Paged {
+    PageReady {
         path: PathBuf,
         document: Document,
-        job: Job,
+        job: PageRequest,
         answer: Answer<Option<Picture>>,
     },
     /// Ответ `Need` о недостающей программе.
     Needed {
         path: PathBuf,
-        retry: Retry,
+        retry: AfterInstall,
         reply: Reply<Needed>,
     },
 }
 
 /// Разобранный PDF и размеры его страниц в пунктах либо отказ словами.
-pub type Opened = Result<(Document, Vec<(f32, f32)>), String>;
+pub type ParsedPdf = Result<(Document, Vec<(f32, f32)>), String>;
 
 /// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
 /// миниатюр (`thumb`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
-pub struct Job {
+pub struct PageRequest {
     pub page: usize,
     pub width: usize,
     pub thumb: bool,

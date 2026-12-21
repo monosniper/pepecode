@@ -5,7 +5,7 @@ use super::harness::both;
 use crate::{
     exec::{ComponentCall, ComponentId, view::WorkIndicator},
     file_ops::view::NameField,
-    need::msg::NeedMsg,
+    requirements::msg::RequirementsMsg,
     texts::msg::TextsMsg,
     viewers::view::ViewerContent,
 };
@@ -46,7 +46,7 @@ fn check_of_a_closed_text_is_dropped() {
             assert!(!check.is_empty(), "сверка идёт");
             if edited {
                 let paths = vec![h.path("a.txt")];
-                h.exec.send(TextsMsg::Drop { paths });
+                h.exec.send(TextsMsg::CloseDiscarding { paths });
             } else {
                 h.key("Ctrl+W");
             }
@@ -151,7 +151,7 @@ fn frame_of_a_closed_video_is_dropped() {
             h.open("a.txt", false);
             if absent {
                 h.absent(&["ffprobe", "ffmpeg"]);
-                h.exec.send(NeedMsg::Recheck);
+                h.exec.send(RequirementsMsg::Recheck);
                 h.settle();
             }
             h.ask_open("clip.mp4", false);

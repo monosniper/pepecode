@@ -1,0 +1,242 @@
+//! Клавиши, нажатия, протяжка и колесо экрана настроек.
+
+use super::*;
+
+impl SettingsScreen {
+    /// Клавиша экрана (не поля): Esc закрывает, Tab - разделы, стрелки и страницы - строки,
+    /// влево и вправо, Enter, пробел - значение или действие строки.
+    pub(super) fn screen_key(&mut self, act: K, cx: &mut Cx<Self>) {
+        let Some((section, row)) = self.open.get(&()).map(|it| (it.section, it.row)) else {
+            return;
+        };
+        match act {
+            K::CommonCancel => return self.close(cx),
+            // Показ вкладки открывает текст под экраном.
+            K::TabsNext | K::TabsPrev => {
+                self.close(cx);
+                return cx.act(
+                    crate::exec::input::Action::Key(act),
+                    InputSource::Keyboard,
+                    crate::exec::view::EDITOR,
+                );
+            }
+            K::FocusNext | K::FocusPrev => {
+                let step = match act {
+                    K::FocusPrev => SECTIONS.len() - 1,
+                    _ => 1,
+                };
+                return self.show((section + step) % SECTIONS.len(), cx);
+            }
+            _ => {}
+        }
+        let Some(sees) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let rows = self.rows(section, &sees, &EMPTY_INPUTS);
+        let shape = (rows.len(), self.page(&sees));
+        let skip = |at: usize| rows[at].act == RowAction::Nothing;
+        match pepe_lib::editor::list::pick(Some(act), row, shape, true, skip) {
+            Some(row) => {
+                if let Some(open) = self.open.get_mut(&(), cx) {
+                    open.row = row;
+                }
+                self.reveal(row, cx);
+            }
+            None if section == KEYS => {}
+            None => match act {
+                K::ChoicePrev => self.apply_row((section, row), (-1, None), cx),
+                K::ChoiceNext => self.apply_row((section, row), (1, None), cx),
+                _ => {}
+            },
+        }
+    }
+
+    /// Строка `row` раздела `section`: значение на шаг `step` (или карточка `card`) дальше
+    /// нынешнего либо действие строки; строку "Окружения" решает `Need`.
+    fn apply_row(
+        &mut self,
+        (section, row): (usize, usize),
+        (step, card): (isize, Option<usize>),
+        cx: &mut Cx<Self>,
+    ) {
+        if section == ENVIRONMENT {
+            return cx.send(RequirementsMsg::Row(row));
+        }
+        let Some(sees) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let rows = self.rows(section, &sees, &EMPTY_INPUTS);
+        let Some(act) = rows.get(row).map(|it| it.act) else {
+            return;
+        };
+        match row_effect(act, step, card, &sees.settings) {
+            RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
+            RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
+            RowEffect::EditGitlab(text) => {
+                if let Some(open) = self.open.get_mut(&(), cx) {
+                    open.gitlab = Some(Field::new(text));
+                }
+                self.sync(cx);
+            }
+            RowEffect::Connectors => self.check_connections(cx),
+            RowEffect::CheckCode(Some(path)) => {
+                self.close(cx);
+                cx.send(ConfigMsg::OpenCheck(path));
+            }
+            RowEffect::AddCheck => {
+                cx.send(ConfigMsg::AddCheck);
+                self.close(cx);
+            }
+            RowEffect::Nothing => {}
+        }
+    }
+
+    /// Нажатие по месту `spot`: идёт правка поля GitLab - набранное записывается (кроме нажатия в
+    /// само поле); мимо вкладки "Клавиши" - её поверхность закрыта; раздел, строка, закрытие,
+    /// файл настроек, шапка.
+    pub(super) fn click(
+        &mut self,
+        (spot, at, clicks): (Option<FormSpot>, Point, usize),
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(open) = self.open.get(&()) else {
+            return;
+        };
+        let section = open.section;
+        let editing = matches!(spot, Some(FormSpot::Field(_))) && open.gitlab.is_some();
+        if !editing {
+            self.submit_gitlab(cx);
+        }
+        let keys = matches!(spot, Some(FormSpot::Spot(Spot::Keys(_))));
+        if !keys && let Some(open) = self.open.get_mut(&(), cx) {
+            open.keys.close_popup();
+        }
+        match spot {
+            Some(FormSpot::Spot(Spot::Keys(spot))) => self.press_keys_spot(spot, cx),
+            Some(FormSpot::Spot(Spot::Section(section))) => self.show(section, cx),
+            Some(FormSpot::Spot(Spot::Row(row, part))) => {
+                if let Some(open) = self.open.get_mut(&(), cx) {
+                    open.row = row;
+                }
+                let change = match part {
+                    Some(Part::Less) => (-1, None),
+                    Some(Part::More) | None => (1, None),
+                    Some(Part::Pick(card)) => (1, Some(card)),
+                };
+                self.apply_row((section, row), change, cx);
+            }
+            Some(FormSpot::Field(index)) => self.field_press((index, at, clicks), cx),
+            Some(FormSpot::Spot(Spot::Close | Spot::Outside)) => self.close(cx),
+            Some(FormSpot::Spot(Spot::File)) => cx.send(ConfigMsg::OpenFile),
+            Some(FormSpot::Spot(Spot::Head)) => {
+                if clicks > 1 {
+                    self.dialog_offset = (0.0, 0.0);
+                    if let Some(open) = self.open.get_mut(&(), cx) {
+                        open.last_drag_point = None;
+                    }
+                } else if let Some(open) = self.open.get_mut(&(), cx) {
+                    open.last_drag_point = Some(at);
+                    cx.capture_pointer(PointerCapture::MoveDialog);
+                }
+            }
+            None => {}
+        }
+        self.sync(cx);
+    }
+
+    /// Нажатие в поле: поиск вкладки "Клавиши" или поле узла GitLab (поле не правится - строка).
+    fn field_press(&mut self, (index, at, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
+        let Some(sees) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let Some(open) = self.open.get(&()) else {
+            return;
+        };
+        let (section, editing) = (open.section, open.gitlab.is_some());
+        if section != KEYS && !editing {
+            if let Some(open) = self.open.get_mut(&(), cx) {
+                open.row = index;
+            }
+            return self.apply_row((section, index), (1, None), cx);
+        }
+        let Some(spot) = self.field_spot(open, &sees, index, cx.now) else {
+            return;
+        };
+        let by = (sees.seen.fonts(), sees.look.scale);
+        let extend = cx
+            .read::<HeldModifiers>(&())
+            .is_some_and(|mods| mods.has(pepe_ui::keys::Mods::SHIFT));
+        if let Some(open) = self.open.get_mut(&(), cx) {
+            if section == KEYS {
+                open.keys.close_popup();
+            }
+            let field = match open.gitlab.as_mut() {
+                Some(field) => field,
+                None => open.keys.field_mut(),
+            };
+            field.press((at.x, spot), (clicks, extend), by);
+            open.pressed = Some(spot);
+            cx.capture_pointer(PointerCapture::FieldSelection);
+        }
+    }
+
+    /// Протяжка: шапки - экран едет за указателем в пределах окна; поля - выделение.
+    pub(super) fn drag(&mut self, at: Point, cx: &mut Cx<Self>) {
+        let Some(sees) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let room = window(&sees.seen);
+        let by = (sees.seen.fonts(), sees.look.scale);
+        let Some(open) = self.open.get_mut(&(), cx) else {
+            return;
+        };
+        if let Some(spot) = open.pressed {
+            let field = match open.gitlab.as_mut() {
+                Some(field) => field,
+                None => open.keys.field_mut(),
+            };
+            return field.drag_selection((at.x, spot), by);
+        }
+        let Some(from) = open.last_drag_point.replace(at) else {
+            return;
+        };
+        let shift = (
+            self.dialog_offset.0 + (at.x - from.x) as f32,
+            self.dialog_offset.1 + (at.y - from.y) as f32,
+        );
+        self.dialog_offset = FormPlace::new(sees.look, room, shift).shift;
+    }
+
+    /// Колесо над колонкой раздела: сдвиг с доездом до края.
+    pub(super) fn wheel(
+        &mut self,
+        wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
+        cx: &mut Cx<Self>,
+    ) {
+        let Some(sees) = self.screen_inputs(&cx.views()) else {
+            return;
+        };
+        let Some(open) = self.open.get(&()) else {
+            return;
+        };
+        let (total, view, spans) = self.extent(open, &sees);
+        let line = f64::from(pepe_ui::draw::line_height(sees.look.scale.ui) as u32);
+        let now = cx.now;
+        if let Some(open) = self.open.get_mut(&(), cx) {
+            let rows = Rows::Uneven {
+                edges: &spans,
+                page: 1,
+                view,
+                max_top: (total - view).max(0.0),
+            };
+            open.sight.wheel(wheel, line, rows, now);
+        }
+    }
+
+    /// Зажатые модификаторы для подписи записи сочетания.
+    pub(super) fn held_modifiers(seen: &ViewReader) -> pepe_ui::keys::Mods {
+        seen.read::<HeldModifiers>(&())
+            .copied()
+            .unwrap_or(pepe_ui::keys::Mods::NONE)
+    }
+}

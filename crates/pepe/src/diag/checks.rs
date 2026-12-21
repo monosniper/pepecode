@@ -13,7 +13,7 @@ use pepe_lib::diag::{
     checks::{EDIT_PAUSE, coalesce, fits},
 };
 
-use super::{Diag, Found, msg::DiagMsg};
+use super::{CheckProblemsState, Diag, msg::DiagMsg};
 use crate::{
     config::view::CheckSettings,
     exec::{
@@ -29,24 +29,24 @@ const CHECKS: RequestSlot = RequestSlot::new("checks");
 
 /// Очередь своих проверок, сроки проверки правленых файлов и что из итогов уже показано.
 #[derive(Default)]
-pub(super) struct Queue {
+pub(super) struct CheckQueue {
     /// Задания, ждущие своего прогона, и идёт ли задание.
-    waiting: Vec<Job>,
+    pending_jobs: Vec<Job>,
     running: bool,
     /// Номер последнего задания и номер задания, чей итог показан для файла: старый итог не
     /// затирает свежий.
     generation: u64,
-    seen: HashMap<PathBuf, u64>,
+    shown_generations: HashMap<PathBuf, u64>,
     /// Последнее задание до смены проекта или проверок: итоги его и прежних отбрасываются.
-    since: u64,
+    stale_generation: u64,
     /// Сроки проверки правленых файлов после затихшего набора.
     due: HashMap<PathBuf, Instant>,
 }
 
-impl Queue {
+impl CheckQueue {
     /// Текст файла `path` правят: его проверка - после затихшего набора, если её берёт хоть
     /// одна проверка.
-    pub(super) fn soon(&mut self, cx: &Cx<Diag>, path: &Path) {
+    pub(super) fn schedule(&mut self, cx: &Cx<Diag>, path: &Path) {
         let checks = cx.read::<CheckSettings>(&());
         if checks.is_some_and(|checks| checks.list.iter().any(|check| fits(check, path))) {
             self.due.insert(path.to_owned(), cx.now + EDIT_PAUSE);
@@ -63,17 +63,21 @@ impl Diag {
     /// забываются, итоги прежних заданий отбрасываются.
     pub(super) fn forget(&mut self, cx: &mut Cx<Self>) {
         let queue = &mut self.queue;
-        queue.seen.clear();
-        queue.waiting.clear();
-        (queue.running, queue.since) = (false, queue.generation);
-        let all: Vec<PathBuf> = self.found.iter().map(|(path, _)| path.clone()).collect();
+        queue.shown_generations.clear();
+        queue.pending_jobs.clear();
+        (queue.running, queue.stale_generation) = (false, queue.generation);
+        let all: Vec<PathBuf> = self
+            .check_problems
+            .iter()
+            .map(|(path, _)| path.clone())
+            .collect();
         for path in all {
-            self.found.remove(&path, cx);
+            self.check_problems.remove(&path, cx);
         }
     }
 
     /// Затихший набор: затихшие открытые файлы - в очередь, правленые - по копии.
-    pub(super) fn ripe(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn check_settled(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
         let ripe: Vec<PathBuf> = (self.queue.due.iter())
             .filter(|&(_, &at)| at <= now)
@@ -89,35 +93,35 @@ impl Diag {
             })
             .collect();
         if !targets.is_empty() {
-            self.run((targets, false), cx);
+            self.queue_check((targets, false), cx);
         }
     }
 
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) проекта проверками
     /// из настроек в очередь.
-    fn run(&mut self, (targets, whole): (Vec<CheckTarget>, bool), cx: &mut Cx<Self>) {
+    fn queue_check(&mut self, (targets, whole): (Vec<CheckTarget>, bool), cx: &mut Cx<Self>) {
         let (Some(root), Some(checks)) = (self.root.clone(), cx.read::<CheckSettings>(&())) else {
             return;
         };
         self.queue.generation += 1;
-        self.queue.waiting.push(Job {
+        self.queue.pending_jobs.push(Job {
             root,
             checks: checks.list.to_vec(),
             targets,
             whole,
-            lines_only: !checks.whole,
+            lines_only: !checks.whole_project,
             generation: self.queue.generation,
         });
-        self.next(cx);
+        self.start_next_job(cx);
     }
 
     /// Прогона нет - ему задание: накопившиеся сливаются, проверка области - первой. Задание
     /// переживает сброс `Diag`: его итог придёт.
-    fn next(&mut self, cx: &mut Cx<Self>) {
+    fn start_next_job(&mut self, cx: &mut Cx<Self>) {
         if self.queue.running {
             return;
         }
-        let (scope, files) = coalesce(self.queue.waiting.drain(..));
+        let (scope, files) = coalesce(self.queue.pending_jobs.drain(..));
         let (job, rest) = match scope {
             Some(scope) => (scope, files),
             None => match files {
@@ -125,18 +129,18 @@ impl Diag {
                 None => return,
             },
         };
-        self.queue.waiting.extend(rest);
+        self.queue.pending_jobs.extend(rest);
         self.queue.running = true;
         let generation = job.generation;
         let query = Query::new(WorkQueue::Programs, move |world| world.run_checks(job));
         cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
-            DiagMsg::Checked { generation, answer }
+            DiagMsg::ChecksFinished { generation, answer }
         });
     }
 
     /// Проверяет файлы области из настроек: изменённые в git (без git - правленые тексты) или
     /// весь проект; правленые тексты - по копии. Проверок нет или проекта нет - ничего.
-    pub(super) fn scope(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn check_scope(&mut self, cx: &mut Cx<Self>) {
         let none = cx
             .read::<CheckSettings>(&())
             .is_none_or(|checks| checks.list.is_empty());
@@ -150,7 +154,7 @@ impl Diag {
                 text: Some(text.snapshot.clone()),
             })
             .collect();
-        self.run((dirty, true), cx);
+        self.queue_check((dirty, true), cx);
     }
 
     /// Чужие перемены файлов `paths` на диске: изменившиеся файлы без текста, а при смене
@@ -163,8 +167,8 @@ impl Diag {
         else {
             return;
         };
-        if scope && !checks.whole {
-            return self.scope(cx);
+        if scope && !checks.whole_project {
+            return self.check_scope(cx);
         }
         // Удалённые файлы отсеет прогон проверок: диск - не в обработчике.
         let targets: Vec<CheckTarget> = (paths.iter())
@@ -175,7 +179,7 @@ impl Diag {
             })
             .collect();
         if !targets.is_empty() {
-            self.run((targets, false), cx);
+            self.queue_check((targets, false), cx);
         }
     }
 
@@ -187,7 +191,7 @@ impl Diag {
         answer: Answer<CheckResults>,
         cx: &mut Cx<Self>,
     ) {
-        if generation <= self.queue.since {
+        if generation <= self.queue.stale_generation {
             return;
         }
         self.queue.running = false;
@@ -198,14 +202,14 @@ impl Diag {
                 ..CheckResults::default()
             },
         };
-        self.results(results, cx);
-        self.next(cx);
+        self.apply_results(results, cx);
+        self.start_next_job(cx);
     }
 
     /// Замечания проверок: у каждого проверенного файла они заменяют прежние, если этот итог не
     /// старше уже показанного для файла. Итог проверки всей области снимает замечания с файлов,
     /// которые из неё выпали, кроме открытых.
-    fn results(&mut self, results: CheckResults, cx: &mut Cx<Self>) {
+    fn apply_results(&mut self, results: CheckResults, cx: &mut Cx<Self>) {
         let CheckResults {
             found,
             checked,
@@ -219,39 +223,42 @@ impl Diag {
         let open: HashSet<PathBuf> = cx.ids::<Text>().cloned().collect();
         let open = |path: &PathBuf| open.contains(path);
         if whole {
-            let gone: Vec<PathBuf> = (self.found.iter())
+            let gone: Vec<PathBuf> = (self.check_problems.iter())
                 .map(|(path, _)| path)
                 .filter(|path| !checked.contains(*path) && !open(path))
-                .filter(|path| fresh(&self.queue.seen, path))
+                .filter(|path| fresh(&self.queue.shown_generations, path))
                 .cloned()
                 .collect();
             for path in gone {
-                self.found.remove(&path, cx);
+                self.check_problems.remove(&path, cx);
             }
             // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
-            (self.queue.seen).retain(|path, &mut seen| {
+            (self.queue.shown_generations).retain(|path, &mut seen| {
                 seen > generation || checked.contains(path) || open(path)
             });
         }
         for path in checked {
-            if !fresh(&self.queue.seen, &path) {
+            if !fresh(&self.queue.shown_generations, &path) {
                 continue;
             }
-            self.queue.seen.insert(path.clone(), generation);
+            self.queue
+                .shown_generations
+                .insert(path.clone(), generation);
             let problems = found.remove(&path).unwrap_or_default();
             let known = self
-                .found
+                .check_problems
                 .get(&path)
                 .map_or(&[][..], |it| it.problems.as_slice());
             if known == problems.as_slice() {
                 continue;
             }
             if problems.is_empty() {
-                self.found.remove(&path, cx);
+                self.check_problems.remove(&path, cx);
                 continue;
             }
             let revision = cx.read::<Text>(&path).map(|text| text.revision());
-            self.found.insert(path, Found { revision, problems }, cx);
+            self.check_problems
+                .insert(path, CheckProblemsState { revision, problems }, cx);
         }
     }
 }

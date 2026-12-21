@@ -15,10 +15,10 @@ pub const WELCOME: AreaRef = AreaRef {
 
 /// Недавние проекты и выбранная строка стартового экрана: ноль - "Открыть папку".
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct RecentView {
+pub struct RecentProjectsView {
     /// Каталог и его подпись.
-    pub recent: Vec<(PathBuf, String)>,
-    pub picked: usize,
+    pub projects: Vec<(PathBuf, String)>,
+    pub selected: usize,
 }
 
 pub struct RecentProjects;
@@ -26,7 +26,7 @@ pub struct RecentProjects;
 impl ViewType for RecentProjects {
     type Publisher = SinglePublisher<super::Session>;
     type Id = ();
-    type Value = RecentView;
+    type Value = RecentProjectsView;
 }
 
 /// Место закрытого файла: с ним файл и открывается.

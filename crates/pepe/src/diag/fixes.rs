@@ -14,18 +14,18 @@ use pepe_lib::{
 };
 use pepe_ui::text::{Text as Label, t};
 
-use super::{Diag, msg::Asked, msg::DiagMsg, problems::served_at};
+use super::{Diag, msg::DiagMsg, msg::FixRequest, problems::server_problems_at};
 use crate::{
     exec::{Cx, Reply, work::RequestSlot},
     nav::msg::NavMsg,
     panes::view::ShownFiles,
     popup::{
         Popup,
-        msg::{Anchor, Ask, Item, Listing, Picked, Sign},
+        msg::{Anchor, Item, MenuRequest, PopupAnswer, PopupRequest, RowIcon},
     },
     servers::{
         Servers,
-        msg::{Kind, Question, Told},
+        msg::{Question, QuestionKind, ServerResponse},
     },
     system::ServerAnswer,
     texts::{
@@ -37,14 +37,14 @@ use crate::{
 /// Место вопроса об исправлениях у курсора.
 const FIXES: RequestSlot = RequestSlot::new("fixes");
 /// Место списка исправлений.
-const MENU: RequestSlot = RequestSlot::new("fixes menu");
+const FIXES_MENU: RequestSlot = RequestSlot::new("fixes menu");
 /// Место вопроса о правках исправления.
 const RESOLVE: RequestSlot = RequestSlot::new("resolve");
 
 impl Diag {
     /// Alt+Enter: исправления у курсора текста `path` с замечаниями сервера у курсора - вопрос
     /// серверу; языка нет - исправлять нечего.
-    pub(super) fn offer(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    pub(super) fn request_fixes(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let (Some(text), Some(caret)) = (cx.read::<Text>(path), cx.read::<Caret>(path)) else {
             return;
         };
@@ -52,10 +52,10 @@ impl Diag {
             return;
         }
         if text.parsed_as().is_none() {
-            return Self::nothing(cx);
+            return Self::report_no_fixes(cx);
         }
         let at = caret.cursor;
-        let asked = Asked {
+        let asked = FixRequest {
             path: path.clone(),
             revision: text.revision(),
             at: (at.line, at.column),
@@ -63,17 +63,17 @@ impl Diag {
         let question = Question {
             path: path.clone(),
             revision: asked.revision,
-            kind: Kind::Fixes(served_at(path, at, &cx.views()), at),
+            kind: QuestionKind::Fixes(server_problems_at(path, at, &cx.views()), at),
         };
-        self.asked = Some(asked.clone());
-        self.offered = Vec::new();
+        self.fix_request = Some(asked.clone());
+        self.shown_fixes = Vec::new();
         cx.ask::<Servers>(question, FIXES, move |reply| {
-            DiagMsg::Offered(asked.clone(), reply)
+            DiagMsg::FixesReceived(asked.clone(), reply)
         });
     }
 
     /// Показан файл вопроса `asked` с тем же текстом, а курсор (если `at`) - на том же месте.
-    fn still(asked: &Asked, revision: u64, at: bool, cx: &Cx<Self>) -> bool {
+    fn is_current(asked: &FixRequest, revision: u64, at: bool, cx: &Cx<Self>) -> bool {
         let shown =
             cx.read::<ShownFiles>(&()).and_then(|shown| shown.active()) == Some(&asked.path);
         let text = cx.read::<Text>(&asked.path);
@@ -90,61 +90,78 @@ impl Diag {
 
     /// Исправления у места `asked`: курсор ушёл или текст другой - отброшены; нет - исправлять
     /// нечего; иначе список выбора у места, даже из одного.
-    pub(super) fn offered(&mut self, asked: Asked, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        if self.asked.as_ref() != Some(&asked) {
+    pub(super) fn receive_fixes(
+        &mut self,
+        asked: FixRequest,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
+        if self.fix_request.as_ref() != Some(&asked) {
             return;
         }
         let actions = match reply {
-            Reply::Answered(Told::Cached(said) | Told::Fresh(said)) => match &*said.found {
-                ServerAnswer::Fixes(actions) => actions.clone(),
-                _ => Vec::new(),
-            },
-            Reply::Answered(Told::Refused(_)) => Vec::new(),
+            Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => {
+                match &*said.found {
+                    ServerAnswer::Fixes(actions) => actions.clone(),
+                    _ => Vec::new(),
+                }
+            }
+            Reply::Answered(ServerResponse::Refused(_)) => Vec::new(),
             Reply::Withdrawn | Reply::ServiceReset => return,
         };
-        self.came(asked, actions, cx);
+        self.show_fixes(asked, actions, cx);
     }
 
-    fn came(&mut self, asked: Asked, actions: Vec<CodeActionOrCommand>, cx: &mut Cx<Self>) {
-        if !Self::still(&asked, asked.revision, true, cx) {
+    fn show_fixes(
+        &mut self,
+        asked: FixRequest,
+        actions: Vec<CodeActionOrCommand>,
+        cx: &mut Cx<Self>,
+    ) {
+        if !Self::is_current(&asked, asked.revision, true, cx) {
             return;
         }
         let list = fixes(actions);
         if list.is_empty() {
-            return Self::nothing(cx);
+            return Self::report_no_fixes(cx);
         }
         let items = (list.iter())
             .map(|fix| Item {
                 text: fix.title.clone(),
-                sign: Some(Sign::Fix),
+                icon: Some(RowIcon::Fix),
                 ..Item::default()
             })
             .collect();
-        self.offered = list;
-        let listing = Listing {
+        self.shown_fixes = list;
+        let listing = MenuRequest {
             origin: None,
             anchor: Anchor::Text(asked.path.clone(), asked.at),
             items,
-            tall: false,
+            two_line_rows: false,
             places: None,
         };
-        cx.ask::<Popup>(Ask::Menu(listing), MENU, move |reply| {
-            DiagMsg::Chosen(asked.clone(), reply)
+        cx.ask::<Popup>(PopupRequest::Menu(listing), FIXES_MENU, move |reply| {
+            DiagMsg::FixChosen(asked.clone(), reply)
         });
     }
 
     /// Выбрано исправление из списка у места `asked`: правка в действии - тексту; нет - сервер
     /// достраивает действие.
-    pub(super) fn chosen(&mut self, asked: Asked, reply: Reply<Picked>, cx: &mut Cx<Self>) {
-        let Reply::Answered(Picked::Item { item, .. }) = reply else {
+    pub(super) fn chosen(
+        &mut self,
+        asked: FixRequest,
+        reply: Reply<PopupAnswer>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Reply::Answered(PopupAnswer::Item { item, .. }) = reply else {
             return;
         };
-        if self.asked.as_ref() != Some(&asked) || item >= self.offered.len() {
+        if self.fix_request.as_ref() != Some(&asked) || item >= self.shown_fixes.len() {
             return;
         }
-        let Fix { action, .. } = self.offered.swap_remove(item);
+        let Fix { action, .. } = self.shown_fixes.swap_remove(item);
         if let Some(edit) = &action.edit {
-            return Self::amend(&asked, asked.revision, edit, cx);
+            return Self::apply_fix(&asked, asked.revision, edit, cx);
         }
         let Some(text) = cx
             .read::<Text>(&asked.path)
@@ -155,29 +172,30 @@ impl Diag {
         let question = Question {
             path: asked.path.clone(),
             revision: text.revision(),
-            kind: Kind::Resolve(Box::new(action)),
+            kind: QuestionKind::Resolve(Box::new(action)),
         };
         cx.ask::<Servers>(question, RESOLVE, move |reply| {
-            DiagMsg::Resolved(asked.clone(), reply)
+            DiagMsg::FixResolved(asked.clone(), reply)
         });
     }
 
     /// Правки исправления, достроенного сервером.
-    pub(super) fn resolved(asked: &Asked, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
+    pub(super) fn resolved(asked: &FixRequest, reply: Reply<ServerResponse>, cx: &mut Cx<Self>) {
+        let Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) = reply
+        else {
             return;
         };
         if let ServerAnswer::ResolvedFix(Some(action)) = &*said.found
             && let Some(edit) = &action.edit
         {
-            Self::amend(asked, said.revision, edit, cx);
+            Self::apply_fix(asked, said.revision, edit, cx);
         }
     }
 
     /// Правки `edit` показанного файла вопроса `asked` с текстом `revision` - одним шагом
     /// отмены; правки других файлов не применяются.
-    fn amend(asked: &Asked, revision: u64, edit: &WorkspaceEdit, cx: &mut Cx<Self>) {
-        if !Self::still(asked, revision, false, cx) {
+    fn apply_fix(asked: &FixRequest, revision: u64, edit: &WorkspaceEdit, cx: &mut Cx<Self>) {
+        if !Self::is_current(asked, revision, false, cx) {
             return;
         }
         let Some(text) = cx.read::<Text>(&asked.path) else {
@@ -200,7 +218,7 @@ impl Diag {
     }
 
     /// Исправлять нечего: подсказка у курсора - у переходов.
-    fn nothing(cx: &mut Cx<Self>) {
+    fn report_no_fixes(cx: &mut Cx<Self>) {
         cx.send(NavMsg::Tip(t(Label::NothingToFix).into()));
     }
 }

@@ -6,7 +6,7 @@ use serde_json::json;
 
 use super::harness::{Harness, LINE, both};
 use crate::{
-    completion::view::{CompletionList, OfferView},
+    completion::view::{CompletionList, CompletionListView},
     exec::{
         ComponentCall, ComponentId,
         input::Button,
@@ -14,7 +14,7 @@ use crate::{
     },
     layout::view::PROMPT,
     texts::{
-        msg::{Cause, TextsMsg},
+        msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},
     },
 };
@@ -30,7 +30,7 @@ pub(super) const LIST: AreaRef = AreaRef {
     area: AreaId::Completion,
 };
 
-fn offer(h: &Harness) -> Option<&OfferView> {
+fn offer(h: &Harness) -> Option<&CompletionListView> {
     h.see::<CompletionList>(&())
 }
 
@@ -50,10 +50,10 @@ fn caret(h: &Harness, name: &str) -> Cursor {
 fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
     h.open(name, false);
     let path = h.path(name);
-    h.exec.send(TextsMsg::Go {
+    h.exec.send(TextsMsg::MoveCursor {
         path,
         at: at.into(),
-        cause: Cause::Quiet,
+        cause: JumpCause::NoHistory,
     });
 }
 
@@ -416,7 +416,7 @@ fn closed_text_takes_the_list() {
     both(FILES, |h| {
         listed(h);
         let path = h.path("a.rs");
-        h.exec.send(TextsMsg::Drop { paths: vec![path] });
+        h.exec.send(TextsMsg::CloseDiscarding { paths: vec![path] });
         assert_eq!(labels(h), None);
         assert!(!h.visible(&LIST));
     });

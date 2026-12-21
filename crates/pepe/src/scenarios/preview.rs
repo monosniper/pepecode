@@ -16,7 +16,7 @@ use crate::{
         input::Button,
         view::{AreaRef, EDITOR, Place, PlaceId, Point, Rect},
     },
-    preview::view::{AsideView, PreviewPane, PreviewSelection, preview_area},
+    preview::view::{PreviewPane, PreviewPaneView, PreviewSelection, preview_area},
     texts::view::Viewport,
 };
 
@@ -36,7 +36,7 @@ fn area(h: &Harness, name: &str) -> AreaRef {
     preview_area(h.path(name))
 }
 
-fn aside(h: &Harness) -> Option<AsideView> {
+fn aside(h: &Harness) -> Option<PreviewPaneView> {
     h.see::<PreviewPane>(&()).cloned().flatten()
 }
 
@@ -115,7 +115,7 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
         h.open("a.rs", false);
         assert_eq!(aside(h), None);
         h.open("a.md", false);
-        assert_eq!(aside(h).map(|it| it.apart), Some(false));
+        assert_eq!(aside(h).map(|it| it.is_separate_pane), Some(false));
         h.open("a.rs", true);
         assert_eq!(aside(h), None, "активна другая панель");
         assert!(!h.visible(&area(h, "a.md")));
@@ -256,7 +256,7 @@ fn tab_line_stays_lit_while_the_preview_has_the_keys() {
         h.open("a.md", false);
         let lit = |h: &Harness| {
             let theme = h.exec.views().look().theme;
-            let strip = crate::panes::view::strip(false);
+            let strip = crate::panes::view::tab_bar_area(false);
             let fills: Vec<u32> = h
                 .exec
                 .drawn(&strip)
@@ -449,7 +449,7 @@ fn pictures_come_from_the_folder_and_from_outside_the_project() {
 fn table_is_an_island_with_its_cells() {
     both(FILES, |h| {
         h.open("a.csv", false);
-        assert_eq!(aside(h).map(|it| it.apart), Some(true));
+        assert_eq!(aside(h).map(|it| it.is_separate_pane), Some(true));
         let cells = words(h, "a.csv");
         for cell in ["id", "имя", "Иванов", "10.5"] {
             assert!(cells.contains(&cell.to_owned()), "{cell}: {cells:?}");
@@ -457,7 +457,7 @@ fn table_is_an_island_with_its_cells() {
         // Полоса вкладок - над листом текста, а не над всей панелью.
         let text = place_of_text(h, "a.csv");
         let id = PlaceId {
-            area: crate::panes::view::strip(false),
+            area: crate::panes::view::tab_bar_area(false),
             parent: EDITOR,
         };
         let tabs = h.see::<Place>(&id).unwrap().rect;

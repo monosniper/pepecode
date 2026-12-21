@@ -23,18 +23,18 @@ use crate::{
         work::{Answer, WorkQueue},
     },
     files::view::TREE,
-    guard::msg::GuardMsg,
     hints::view::SignatureHint,
     panes::view::ShownFiles,
-    popup::{msg::Picked, view::OpenMenu},
+    popup::{msg::PopupAnswer, view::OpenMenu},
     registry::default_handler,
     session::msg::SessionMsg,
-    setup::view::SettingsState,
+    settings_screen::view::SettingsState,
     texts::{
-        msg::{Cause, TextsMsg},
+        msg::{JumpCause, TextsMsg},
         view::{Caret, Text},
     },
-    viewers::view::{ViewedView, ViewerContent},
+    unsaved_changes::msg::UnsavedChangesMsg,
+    viewers::view::{ViewerContent, ViewerContentView},
 };
 
 const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
@@ -73,7 +73,7 @@ const STATES: [State; 17] = [
         editor(h);
         h.key("X");
         let path = h.path("a.txt");
-        h.exec.send(GuardMsg::Close(vec![path]));
+        h.exec.send(UnsavedChangesMsg::Close(vec![path]));
     }),
     ("вопрос о файле", |h| {
         editor(h);
@@ -154,10 +154,10 @@ fn php(h: &mut Harness, column: usize) {
     }}})));
     h.open("a.php", false);
     let (path, at) = (h.path("a.php"), (1, column).into());
-    h.exec.send(TextsMsg::Go {
+    h.exec.send(TextsMsg::MoveCursor {
         path,
         at,
-        cause: Cause::Quiet,
+        cause: JumpCause::NoHistory,
     });
 }
 
@@ -191,10 +191,10 @@ fn overloads(h: &mut Harness) {
 fn editor(h: &mut Harness) {
     h.open("a.txt", false);
     let (path, at) = (h.path("a.txt"), (1, 4).into());
-    h.exec.send(TextsMsg::Go {
+    h.exec.send(TextsMsg::MoveCursor {
         path,
         at,
-        cause: Cause::Quiet,
+        cause: JumpCause::NoHistory,
     });
 }
 
@@ -243,7 +243,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
         ("работа".into(), h.sign()),
         (
             "настройки".into(),
-            format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.at)),
+            format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.selected)),
         ),
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
@@ -259,7 +259,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
 /// Идёт ли распаковка архива показанной вкладки; не архив - `None`.
 fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
     match h.see::<ViewerContent>(active?)? {
-        ViewedView::Archive { unpacking, .. } => Some(*unpacking),
+        ViewerContentView::Archive { unpacking, .. } => Some(*unpacking),
         _ => None,
     }
 }
@@ -270,7 +270,9 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(stroke));
     let note = h.see::<ObserverRecord>(&());
-    if let Some(Reply::Answered(Picked::Forget(row))) = note.and_then(|it| it.chosen.last()) {
+    if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) =
+        note.and_then(|it| it.chosen.last())
+    {
         let mut rest = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
         rest.remove(*row);
         h.exec.send(WitnessMsg::Reload(rest));

@@ -17,7 +17,7 @@ use crate::{
     file_ops::view::{FileClipboard, NAME, NameField},
     files::{
         msg::FilesMsg,
-        view::{ExpandedFolders, FileTree, PANEL, RAIL, TREE, listing},
+        view::{COLLAPSED_PANEL, ExpandedFolders, FileTree, PANEL, TREE, panel_list_area},
     },
     layout::{msg::LayoutMsg, view::Split},
     panes::view::ShownFiles,
@@ -324,7 +324,7 @@ fn press_on_the_rail_past_a_menu_only_closes_it() {
         let text = h.text_area("a.txt");
         h.press(h.at(&text, 0, 0), Button::Right);
         assert!(h.see::<OpenMenu>(&()).is_some());
-        let rail = place_of(&h.exec, &RAIL).unwrap();
+        let rail = place_of(&h.exec, &COLLAPSED_PANEL).unwrap();
         let files = Point {
             x: rail.x + rail.width / 2.0,
             y: rail.y + 18.0,
@@ -343,15 +343,15 @@ fn press_on_the_rail_past_a_menu_only_closes_it() {
 fn found_path_goes_out_with_the_focus() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(LayoutMsg::FlipPanel);
+        h.exec.send(LayoutMsg::TogglePanel);
         let path = h.path("src/in/d.txt");
-        h.exec.send(FilesMsg::Show(path.clone()));
+        h.exec.send(FilesMsg::Reveal(path.clone()));
         h.settle();
         let tree = ["src<", " in<", "  d.txt*", " c.txt", "a.txt", "b.txt"];
         assert_eq!(h.tree(), tree);
         assert!(split(h) > 0.0);
         assert_eq!(h.focus(), h.text_area("a.txt"));
-        let found = |h: &Harness| h.see::<FileTree>(&()).unwrap().found.clone();
+        let found = |h: &Harness| h.see::<FileTree>(&()).unwrap().revealed_path.clone();
         key(h, "x");
         assert_eq!(found(h), Some(path.clone()), "набор в тексте - не уход");
         key(h, "Alt+1");
@@ -361,7 +361,7 @@ fn found_path_goes_out_with_the_focus() {
         assert_eq!(found(h), None);
         // Корень и чужое в дереве не показать.
         for path in [h.path(""), "/нет".into()] {
-            h.exec.send(FilesMsg::Show(path));
+            h.exec.send(FilesMsg::Reveal(path));
         }
         assert_eq!(found(h), None);
     });
@@ -370,7 +370,7 @@ fn found_path_goes_out_with_the_focus() {
 #[test]
 fn shown_row_stands_below_the_top() {
     long(|h| {
-        h.exec.send(FilesMsg::Show(h.path("f50")));
+        h.exec.send(FilesMsg::Reveal(h.path("f50")));
         h.settle();
         let page = place_of(&h.exec, &TREE).unwrap().height / 24.0;
         let lead = (page / 3.0).floor();
@@ -387,7 +387,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
         key(h, "Alt+1");
         assert_eq!((split(h), h.focus()), (0.0, h.text_area("a.txt")));
         // Полоска возвращает панель и даёт ей клавиши; подсказка называет сочетание.
-        let rail = place_of(&h.exec, &RAIL).unwrap();
+        let rail = place_of(&h.exec, &COLLAPSED_PANEL).unwrap();
         let files = Point {
             x: rail.x + rail.width / 2.0,
             y: rail.y + 18.0,
@@ -420,7 +420,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
 fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        let keys = |h: &Harness| h.see::<FileTree>(&()).unwrap().keys;
+        let keys = |h: &Harness| h.see::<FileTree>(&()).unwrap().has_focus;
         let drawn = |h: &Harness| h.pixels();
         let own = drawn(h);
         key(h, "Alt+1");
@@ -562,7 +562,10 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         key(h, "Insert");
         assert_eq!(h.focus(), NAME);
         let naming = h.see::<NameField>(&()).unwrap();
-        assert_eq!((naming.new, &naming.target), (Some(false), &h.path("src")));
+        assert_eq!(
+            (naming.new_is_folder, &naming.target),
+            (Some(false), &h.path("src"))
+        );
         assert_eq!(h.tree()[0], "src<*", "каталог раскрыт");
         key(h, "Enter");
         assert!(error(h).is_some(), "без имени");
@@ -728,8 +731,8 @@ fn name_field_under_the_head_is_not_pressed() {
 #[test]
 fn shown_path_of_the_former_project_is_dropped() {
     both(FILES, |h| {
-        h.exec.send(LayoutMsg::FlipPanel);
-        h.exec.send(FilesMsg::Show(h.path("src/in/d.txt")));
+        h.exec.send(LayoutMsg::TogglePanel);
+        h.exec.send(FilesMsg::Reveal(h.path("src/in/d.txt")));
         h.exec.set_project(h.path("src"));
         h.settle();
         assert_eq!(h.tree(), ["in>", "c.txt"]);
@@ -741,10 +744,10 @@ fn shown_path_of_the_former_project_is_dropped() {
 fn tree_of_another_project_keeps_the_keys() {
     both(FILES, |h| {
         key(h, "Alt+1");
-        assert!(h.see::<FileTree>(&()).unwrap().keys);
+        assert!(h.see::<FileTree>(&()).unwrap().has_focus);
         h.exec.set_project(h.path("src"));
         h.settle();
-        assert!(h.see::<FileTree>(&()).unwrap().keys);
+        assert!(h.see::<FileTree>(&()).unwrap().has_focus);
     });
 }
 
@@ -1279,7 +1282,7 @@ fn carried_rows_land_in_the_folder_under_the_pointer() {
     both(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
-        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop.clone();
+        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
         h.exec.press(h.row("a.txt"), Button::Left);
         h.exec.move_pointer(h.row("b.txt"));
         assert_eq!(drop(h), None, "файл там и лежит");
@@ -1339,7 +1342,7 @@ fn several_are_carried_together_and_esc_puts_them_back() {
         h.exec.release(h.row("src"), Button::Left);
         h.settle();
         assert_eq!(names(h, "src"), ["c.txt", "in"]);
-        assert_eq!(h.see::<FileTree>(&()).unwrap().drop, None);
+        assert_eq!(h.see::<FileTree>(&()).unwrap().drop_target, None);
         let src = h.row("src");
         h.carry("b.txt", src);
         h.settle();
@@ -1376,7 +1379,7 @@ fn tree_rolls_while_rows_are_held_at_its_edge() {
         }
         assert_eq!(top(h), rolled, "в середине стоит");
         h.exec.pointer_left();
-        assert_eq!(h.see::<FileTree>(&()).unwrap().drop, None);
+        assert_eq!(h.see::<FileTree>(&()).unwrap().drop_target, None);
     });
 }
 
@@ -1467,11 +1470,11 @@ fn other_project_starts_its_own_tree() {
 fn list_of_another_owner_takes_the_place_of_the_tree() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(LayoutMsg::FlipPanel);
+        h.exec.send(LayoutMsg::TogglePanel);
         let rows =
             |names: &[&str]| WitnessMsg::Hits(names.iter().map(|it| it.to_string()).collect());
         h.exec.send(rows(&["a.txt", "b.txt"]));
-        let area = listing(ComponentId::ObserverProbe);
+        let area = panel_list_area(ComponentId::ObserverProbe);
         assert!(split(h) > 0.0, "панель показана");
         assert_eq!(h.focus(), area);
         assert!(h.visible(&area) && !h.visible(&TREE));
@@ -1500,7 +1503,7 @@ fn list_of_another_owner_takes_the_place_of_the_tree() {
         assert_eq!(h.focus(), h.text_area("b.txt"), "клавиши - редактору");
         // Показ пути возвращает дерево сам.
         h.exec.send(rows(&["снова"]));
-        h.exec.send(FilesMsg::Show(h.path("src/c.txt")));
+        h.exec.send(FilesMsg::Reveal(h.path("src/c.txt")));
         h.settle();
         assert!(h.visible(&TREE));
     });

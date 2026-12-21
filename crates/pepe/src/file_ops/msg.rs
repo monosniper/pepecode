@@ -4,12 +4,12 @@ use pepe_lib::files::{file_moves::Transfer, file_undo::FileOpResult};
 
 use crate::{
     exec::{Reply, work::Answer},
-    popup::msg::Picked,
+    popup::msg::PopupAnswer,
     system::ClipboardRead,
 };
 
 /// Строка имени по номеру: чей это итог.
-pub type Number = u64;
+pub type NameFieldNumber = u64;
 
 #[derive(Debug)]
 pub enum FileOpsMsg {
@@ -30,31 +30,34 @@ pub enum FileOpsMsg {
     /// Запомненное - в папку `dir`.
     Paste { dir: PathBuf },
     /// Отменить (`back`) или повторить действие с файлами.
-    Undo { back: bool },
+    Undo { undo: bool },
     /// Места переноса проверены; переноса нет - отказ словами.
-    Checked {
-        name: Option<Number>,
+    TransferPlan {
+        name: Option<NameFieldNumber>,
         answer: Answer<Result<Transfer, String>>,
     },
     /// Работа с диском кончилась; `name` - поле имени, которое её просило.
     Done {
-        name: Option<Number>,
+        name: Option<NameFieldNumber>,
         answer: Answer<Result<FileOpResult, String>>,
     },
     /// Отмена или повтор (`back`) кончились.
     Undone {
-        back: bool,
+        undo: bool,
         answer: Answer<FileOpResult>,
     },
     /// Ответ, убрать ли путь в корзину.
-    Trashing {
+    TrashAnswer {
         path: PathBuf,
-        answer: Reply<Picked>,
+        answer: Reply<PopupAnswer>,
     },
     /// Ответ о занятом месте переноса с этим номером.
-    Taken { number: u64, answer: Reply<Picked> },
+    CollisionAnswer {
+        number: u64,
+        answer: Reply<PopupAnswer>,
+    },
     /// Буфер обмена прочитан для поля имени.
-    Pasted(Number, ClipboardRead),
+    Pasted(NameFieldNumber, ClipboardRead),
 }
 
 #[derive(Debug)]

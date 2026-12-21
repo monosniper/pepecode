@@ -5,7 +5,7 @@ use pepe_ui::text::Phrase;
 
 use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
-    popup::msg::Picked,
+    popup::msg::PopupAnswer,
     status::msg::StatusMsg,
     system::{DiskStamp, Replacement, WatchEvent},
 };
@@ -13,14 +13,14 @@ use crate::{
 #[derive(Debug)]
 pub enum DiskMsg {
     /// От слежки.
-    Seen(WatchEvent),
+    WatchEvent(WatchEvent),
     /// Сменилось что угодно (ветка, поставлен git): событие обо всём и сверка открытых.
-    Sweep,
+    CheckEverything,
     /// Итог сверки текста `revision`.
     Checked {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Check>,
+        answer: Answer<DiskState>,
     },
     /// Записать; с `over` - и поверх чужих перемен.
     Write {
@@ -32,29 +32,29 @@ pub enum DiskMsg {
         path: PathBuf,
         revision: u64,
         state: u64,
-        answer: Answer<Written>,
+        answer: Answer<WriteResult>,
     },
     /// Замена в файлах, которые не открыты, по одному; `done` - что уже сделано в текстах.
-    Swap {
+    ReplaceInFiles {
         files: Vec<PathBuf>,
         swap: Arc<Replacement>,
-        done: Tally,
+        done: ReplaceSummary,
     },
     /// Итог замены в файле.
-    Swapped {
+    FileReplaced {
         path: PathBuf,
         answer: Answer<Result<usize, String>>,
     },
     /// Итог записи `revision` текстом уже получен.
-    Ended {
+    WriteEnded {
         path: PathBuf,
         revision: u64,
     },
     /// Прочитано с диска, чтобы взять вместо текста `revision`.
-    Taken {
+    Reloaded {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Check>,
+        answer: Answer<DiskState>,
     },
     /// Нажата кодировка в строке статуса: меню встаёт у точки `at`.
     Encoding {
@@ -63,8 +63,8 @@ pub enum DiskMsg {
     /// Ответ меню кодировки или окошка о ней о тексте `path`.
     Picked {
         path: PathBuf,
-        pick: Pick,
-        answer: Reply<Picked>,
+        pick: EncodingQuestion,
+        answer: Reply<PopupAnswer>,
     },
     /// Прочитано в кодировке, выбранной для текста `revision`.
     Reread {
@@ -76,26 +76,26 @@ pub enum DiskMsg {
     Recheck(PathBuf),
     /// Стенограмму `path` ведёт идущий чат (`live`) или чат кончился: пока он идёт, она с диском
     /// не сверяется - вкладка полнее файла.
-    Live {
+    ChatTranscript {
         path: PathBuf,
         live: bool,
     },
     /// Записать значения в файл настроек (`None` удаляет строки ключа); ответ - новый текст
     /// файла или отказ словами.
-    Settings(Settings, Responder<super::Disk>),
+    Settings(SettingsWrite, Responder<super::Disk>),
     Withdrawn(QuestionId),
 }
 
 /// Значения файла настроек `file`.
 #[derive(Debug)]
-pub struct Settings {
+pub struct SettingsWrite {
     pub file: PathBuf,
     pub values: Vec<(String, Option<String>)>,
 }
 
 /// О чём спрошено меню или окошко кодировки.
 #[derive(Clone, Debug)]
-pub enum Pick {
+pub enum EncodingQuestion {
     /// Перечитать или сохранить в другой.
     Menu,
     /// Кодировки `list` на выбор: текст перечитывается в выбранной (`reread`) или сохраняется.
@@ -108,7 +108,7 @@ pub enum Pick {
 
 /// Что на диске против текста и его последней записи.
 #[derive(Debug)]
-pub enum Check {
+pub enum DiskState {
     /// Отметка та же, что знает текст.
     Same(Option<DiskStamp>),
     /// Файла нет.
@@ -116,22 +116,22 @@ pub enum Check {
     /// Не узнать, есть ли файл.
     Unknown,
     /// Содержимое - состояние `state` текста `revision`: нынешнего или последнего записанного.
-    Ours {
+    OurContent {
         revision: u64,
         state: u64,
         stamp: DiskStamp,
     },
     /// Чужое.
-    Other { buffer: Buffer, stamp: DiskStamp },
+    ForeignContent { buffer: Buffer, stamp: DiskStamp },
     /// Не читается; `error` - почему, если об этом ещё не сказано.
-    Unread {
+    Unreadable {
         stamp: DiskStamp,
         error: Option<String>,
     },
 }
 
 #[derive(Debug)]
-pub enum Written {
+pub enum WriteResult {
     Done(DiskStamp),
     /// Файл изменился на диске: не записан.
     Refused,
@@ -142,7 +142,7 @@ pub enum Written {
 
 /// Итог замены по проекту.
 #[derive(Debug, Default)]
-pub struct Tally {
+pub struct ReplaceSummary {
     /// Сколько мест и в скольких файлах заменено.
     pub count: usize,
     pub files: usize,
@@ -150,10 +150,10 @@ pub struct Tally {
     pub failed: Vec<String>,
 }
 
-impl Tally {
+impl ReplaceSummary {
     /// Итог - в строку статуса.
-    pub fn said(&self) -> StatusMsg {
-        let Tally { count, files, .. } = *self;
+    pub fn status_message(&self) -> StatusMsg {
+        let ReplaceSummary { count, files, .. } = *self;
         let done = Phrase::Replaced { count, files }.to_string();
         if self.failed.is_empty() {
             return StatusMsg::Done(done);
@@ -179,5 +179,5 @@ pub enum DiskEvent {
         failure: Option<String>,
     },
     /// Замена по проекту кончилась.
-    Swapped,
+    ReplaceFinished,
 }

@@ -24,9 +24,9 @@ use crate::{
         view::{AreaId, AreaRef, Point, PointerTarget},
     },
     popup::view::OpenMenu,
-    setup::view::SCREEN,
+    settings_screen::view::SCREEN,
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::Text,
     },
 };
@@ -36,9 +36,9 @@ fn settings_tab(h: &mut Harness) {
     let file = h.settings_file();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
     fs::write(&file, "").unwrap();
-    let how = How {
+    let how = OpenParams {
         show: true,
-        ..How::default()
+        ..OpenParams::default()
     };
     h.exec.send(TextsMsg::Open {
         path: file,

@@ -13,9 +13,9 @@ use crate::{
         place_of,
         view::{Area, AreaId, AreaRef, Point, PointerTarget},
     },
-    parse::msg::Question,
+    highlighting::msg::FileColorsRequest,
     status::msg::StatusMsg,
-    texts::msg::{Did, TextsMsg},
+    texts::msg::{CommandKind, TextsMsg},
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -343,9 +343,9 @@ fn text_tells_typing_from_other_commands() {
 
             note(h).did[before..].to_vec()
         };
-        assert_eq!(did(&|h| h.key("x")), [Did::Typed("x".into())]);
-        assert_eq!(did(&|h| h.key("Backspace")), [Did::Erased]);
-        assert_eq!(did(&|h| h.key("Ctrl+Z")), [Did::Other]);
+        assert_eq!(did(&|h| h.key("x")), [CommandKind::Typed("x".into())]);
+        assert_eq!(did(&|h| h.key("Backspace")), [CommandKind::Erased]);
+        assert_eq!(did(&|h| h.key("Ctrl+Z")), [CommandKind::Other]);
         assert_eq!(did(&|h| h.key("F5")), []);
     });
 }
@@ -365,7 +365,7 @@ fn edit_of_another_owner_is_about_a_revision() {
         let revision = h.see::<crate::texts::view::Text>(&path).unwrap().revision();
         h.exec.send(edit(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
-        assert_eq!(note(h).did.last(), Some(&Did::Other));
+        assert_eq!(note(h).did.last(), Some(&CommandKind::Other));
         h.exec.send(edit(revision));
         assert_eq!(h.text("a.txt"), "zalpha beta\nвторая\n");
     });
@@ -416,7 +416,8 @@ fn memory_of_a_lane_is_outdated_without_a_process() {
         let path = h.path("a.rs");
         let ask = |h: &mut Harness| {
             let (path, from_tabs) = (path.clone(), false);
-            h.exec.send(WitnessMsg::Tint(Question { path, from_tabs }));
+            h.exec
+                .send(WitnessMsg::Tint(FileColorsRequest { path, from_tabs }));
             let told = note(h).tints.len();
             h.settle();
 

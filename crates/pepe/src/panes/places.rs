@@ -8,10 +8,10 @@ use pepe_ui::{
 };
 
 use super::{
-    Band, Tab,
-    sides::Sides,
-    strip::page,
-    view::{IslandsView, PaneRects, ShownFiles, ShownView, Tabs, TabsView, text_area},
+    TabBar, TabState,
+    state::PanesState,
+    tab_bar_layout::row_count,
+    view::{PaneRects, PaneRectsView, ShownFiles, ShownFilesView, Tabs, TabsView, text_area},
 };
 use crate::{
     exec::{
@@ -24,29 +24,29 @@ use crate::{
     vcs::view::{BlameColumn, authors_width},
 };
 
-impl ComputeView<ShownFiles> for Sides {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ShownView {
-        ShownView {
+impl ComputeView<ShownFiles> for PanesState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ShownFilesView {
+        ShownFilesView {
             shown: self.shown.clone(),
-            right: self.right,
+            right_active: self.right_active,
         }
     }
 }
 
-impl ComputeView<Tabs> for Sides {
+impl ComputeView<Tabs> for PanesState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> TabsView {
         TabsView {
             rows: self.rows.clone(),
-            tops: self.tops,
+            first_visible_rows: self.first_visible_rows,
         }
     }
 }
 
-impl ComputeView<PaneRects> for Sides {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> IslandsView {
+impl ComputeView<PaneRects> for PanesState {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PaneRectsView {
         let editor = seen.place(&EDITOR).map(|(_, place)| place.rect.area());
         let Some((editor, rooms)) = editor.zip(seen.read::<WindowLayout>(&())) else {
-            return IslandsView::default();
+            return PaneRectsView::default();
         };
         let (look, fonts) = (seen.look(), seen.fonts());
         let island = |side: usize| {
@@ -56,7 +56,7 @@ impl ComputeView<PaneRects> for Sides {
                 width: column.width,
                 ..editor
             };
-            let rows = page(&self.rows[side], column.width, look, fonts);
+            let rows = row_count(&self.rows[side], column.width, look, fonts);
             let mut island = Island::new(area, look.scale.ui, rows);
             // Колонка авторов строк показанного - слева от текста.
             let authors = self.shown[side]
@@ -72,10 +72,11 @@ impl ComputeView<PaneRects> for Sides {
         };
         let mut islands = [0, 1].map(island);
         // Предпросмотр справа от текста активной панели.
-        let active = usize::from(self.right);
+        let active = usize::from(self.right_active);
         let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
         let place = aside.zip(islands[active]).map(|(aside, island)| {
-            let (cut, place, gap) = layout::aside(island, aside.share, aside.apart, look.scale.ui);
+            let (cut, place, gap) =
+                layout::aside(island, aside.share, aside.is_separate_pane, look.scale.ui);
             islands[active] = Some(cut);
             (place, gap)
         });
@@ -90,11 +91,11 @@ impl ComputeView<PaneRects> for Sides {
             }
         }
 
-        IslandsView(islands, place)
+        PaneRectsView(islands, place)
     }
 }
 
-impl ComputeView<Area> for Sides {
+impl ComputeView<Area> for PanesState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             focused_child: self.active().cloned().map(text_area),
@@ -103,7 +104,7 @@ impl ComputeView<Area> for Sides {
     }
 }
 
-impl ComputeView<Place> for Tab {
+impl ComputeView<Place> for TabState {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
         let is = |it: &Option<PathBuf>| it.as_ref() == Some(path);
         let side = (seen.read::<ShownFiles>(&())).and_then(|shown| shown.shown.iter().position(is));
@@ -116,13 +117,13 @@ impl ComputeView<Place> for Tab {
     }
 }
 
-impl ComputeView<Area> for Band {
+impl ComputeView<Area> for TabBar {
     fn compute_view(&self, _: &bool, _: &mut TrackingReader) -> AreaView {
         AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl ComputeView<Place> for Band {
+impl ComputeView<Place> for TabBar {
     fn compute_view(&self, right: &bool, seen: &mut TrackingReader) -> PlaceView {
         let island =
             (seen.read::<PaneRects>(&())).and_then(|islands| islands.0[usize::from(*right)]);

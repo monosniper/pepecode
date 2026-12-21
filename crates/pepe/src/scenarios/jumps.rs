@@ -12,7 +12,7 @@ use super::{
 use crate::{
     exec::{input::Button, view::Point},
     texts::{
-        msg::{Cause, How, TextsMsg},
+        msg::{JumpCause, OpenParams, TextsMsg},
         view::{Caret, Viewport},
     },
     vcs::msg::VcsMsg,
@@ -48,11 +48,11 @@ fn long(word: &str, count: usize) -> String {
 fn any_opening_forgets_the_unfinished_jump() {
     both(&[("here.txt", "x\n"), ("far.txt", "0\n1\n2\n3\n")], |h| {
         h.open("here.txt", false);
-        let how = How {
-            aside: true,
+        let how = OpenParams {
+            in_other_pane: true,
             show: true,
-            cause: Cause::Jump,
-            ..How::default()
+            cause: JumpCause::Jump,
+            ..OpenParams::default()
         };
         let path = h.path("far.txt");
         let at = Some((2, 0).into());

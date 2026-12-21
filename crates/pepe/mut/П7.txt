@@ -39,10 +39,10 @@
 
 # 7.08 сообщение переживает команду тексту
 @ status/mod.rs
- Event::Texts(TextsEvent::Ran { aimed: false, .. } | TextsEvent::Saving)
- if !self.fell =>
+ Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
+ if !self.shows_internal_error =>
  {
--self.hush(cx);
+-self.clear_notice(cx);
 
 # 7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
@@ -67,18 +67,18 @@
 
 # 7.13 знак вращается с начала показанной работы
 @ status/mod.rs
--self.since = lit.map(|now| self.since.unwrap_or(now));
-+self.since = lit;
+-self.indicator_since = lit.map(|now| self.indicator_since.unwrap_or(now));
++self.indicator_since = lit;
 
 # 7.14 вращение не начинается заново после перерыва
 @ status/mod.rs
--self.since = lit.map(|now| self.since.unwrap_or(now));
-+self.since = self.since.or(lit);
+-self.indicator_since = lit.map(|now| self.indicator_since.unwrap_or(now));
++self.indicator_since = self.indicator_since.or(lit);
 
 # 7.15 знак с процентами просит кадры
 @ status/mod.rs
--        lit(seen).filter(|lit| lit.percent.is_none())?;
-+        lit(seen)?;
+-        current_indicator(seen).filter(|lit| lit.percent.is_none())?;
++        current_indicator(seen)?;
 
 # 7.16 знак просит каждый кадр
 @ status/mod.rs
@@ -112,8 +112,10 @@
 
 # 7.22 отказ подсветки не показан
 @ status/mod.rs
--Event::Parse(ParseEvent::Failed(text)) => self.say(text.clone(), Tone::Error, cx),
-+Event::Parse(ParseEvent::Failed(_)) => {}
+-            Event::Highlighting(HighlightingEvent::Failed(text)) => {
+-                self.show_notice(text.clone(), Tone::Error, cx)
+-            }
++Event::Highlighting(HighlightingEvent::Failed(_)) => {}
 
 # 7.23 сбой кода вне компонентов не показан
 @ status/mod.rs
@@ -126,7 +128,7 @@
 
 # 7.25 сбой строки теряет отказ записи
 @ status/mod.rs
--            said: std::mem::take(&mut self.said),
+-            messages: std::mem::take(&mut self.messages),
 
 # 7.26 нажимается любое сообщение
 @ status/bar.rs
@@ -146,8 +148,10 @@
 
 # 7.29 нечитаемый файл назван при каждой сверке
 @ disk/check.rs
--            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: None },
-+            Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: Some("снова".into()) },
+-            Ok(Some(stamp)) if Some(stamp) == unread => {
+-                DiskState::Unreadable { stamp, error: None }
+-            }
++            Ok(Some(stamp)) if Some(stamp) == unread => DiskState::Unreadable { stamp, error: Some("снова".into()) },
 
 # 7.30 отказ взять с диска молчит
 @ disk/check.rs
@@ -156,8 +160,10 @@
 
 # 7.31 нетекст с диска встаёт вместо текста
 @ disk/check.rs
--            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
-+            Check::Other { buffer, stamp } if false && !buffer.is_supported() => {
+-            DiskState::ForeignContent { buffer, stamp }
+-                if text.supported && !buffer.is_supported() =>
+-            {
++            DiskState::ForeignContent { buffer, stamp } if false && !buffer.is_supported() => {
 
 # 7.32 чужое на диске: отказ записи молчит
 @ disk/mod.rs
@@ -181,10 +187,10 @@
 +        let closing = seen.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
 
 # 7.38 отменённое закрытие остаётся в строке
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
  Event::Exec(ExecEvent::UserInput(_)) => {
--self.quitting.remove(&(), cx);
- self.leave_failed(cx);
+-self.exit_wait.remove(&(), cx);
+ self.cancel_waiting_switch(cx);
 
 # 7.39 каталог, появившийся при подписке на предка, не слушается
 @ system/folder_watcher.rs

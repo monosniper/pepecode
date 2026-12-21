@@ -32,7 +32,7 @@ impl ViewType for Hover {
 /// Подсказка параметров у места `at` текста `path`: подпись выбранной сигнатуры, текущий параметр в
 /// ней и номер перегрузки словами.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SignedView {
+pub struct SignatureHintView {
     pub path: PathBuf,
     pub at: Cursor,
     pub label: String,
@@ -47,12 +47,12 @@ pub struct SignatureHint;
 impl ViewType for SignatureHint {
     type Publisher = SinglePublisher<super::Hints>;
     type Id = ();
-    type Value = SignedView;
+    type Value = SignatureHintView;
 }
 
 /// Подсказки в коде текста: номер текста их мест и подсказки по порядку мест.
 #[derive(Clone, Debug, PartialEq)]
-pub struct InlaidView {
+pub struct InlayHintsView {
     pub revision: u64,
     pub list: Arc<[Inlay]>,
 }
@@ -62,7 +62,7 @@ pub struct InlayHints;
 impl ViewType for InlayHints {
     type Publisher = SinglePublisher<super::Hints>;
     type Id = PathBuf;
-    type Value = InlaidView;
+    type Value = InlayHintsView;
 }
 
 /// Части строения у курсора показанного текста от внешней; экземпляр есть, пока у текста полоса

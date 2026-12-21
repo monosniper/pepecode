@@ -25,10 +25,10 @@ use crate::{
     },
     layout::view::PROMPT,
     panes::view::{ShownFiles, text_area},
-    search::view::Kind,
+    search::view::SearchKind,
     texts::{
         msg::TextsMsg,
-        view::{Caret, Decorations, Text, Viewport, peeked},
+        view::{Caret, Decorations, Text, Viewport, search_preview_text},
     },
 };
 
@@ -71,7 +71,7 @@ fn searching(h: &Harness) -> bool {
 }
 
 fn peek(h: &Harness) -> Option<String> {
-    let path = peeked(&h.exec.views())?;
+    let path = search_preview_text(&h.exec.views())?;
 
     Some(path.file_name()?.to_string_lossy().into_owned())
 }
@@ -178,25 +178,28 @@ fn selected_word_is_searched_and_the_former_text_stays_without_it() {
         h.below("a.txt");
         h.key("Ctrl+R");
         let line = h.prompt().unwrap();
-        assert_eq!((&*line.text, line.with.as_deref()), ("foobar", Some("")));
-        assert!(line.on_replace, "клавиши - пустому полю замены");
+        assert_eq!(
+            (&*line.text, line.replacement.as_deref()),
+            ("foobar", Some(""))
+        );
+        assert!(line.replace_focused, "клавиши - пустому полю замены");
         h.type_in("bar");
         h.key("Tab");
-        assert!(!h.prompt().unwrap().on_replace);
+        assert!(!h.prompt().unwrap().replace_focused);
         for key in ["Ctrl+R", "Ctrl+F"] {
             h.below("a.txt");
             h.key(key);
             let line = h.prompt().unwrap();
             assert_eq!(
-                (&*line.text, line.with.as_deref()),
+                (&*line.text, line.replacement.as_deref()),
                 ("foobar", Some("bar")),
                 "{key}"
             );
-            assert!(!line.on_replace, "{key}");
+            assert!(!line.replace_focused, "{key}");
         }
         h.key("Ctrl+R");
         assert_eq!(
-            h.prompt().unwrap().with,
+            h.prompt().unwrap().replacement,
             None,
             "из поля - закрывает поле замены"
         );
@@ -224,7 +227,7 @@ fn switches_are_one_for_all_searches_and_a_bad_pattern_is_told() {
         h.key("(");
         h.work();
         assert_eq!(marks(h, "a.txt"), []);
-        let bad = h.prompt().unwrap().bad.clone().unwrap();
+        let bad = h.prompt().unwrap().pattern_error.clone().unwrap();
         assert!(says(h, &bad), "{bad} {:?}", words(h));
         h.key("F3");
         h.key("Ctrl+Shift+F");
@@ -393,7 +396,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         }
         let expand = button(h, t(Label::ReplaceRow));
         h.press(expand, Button::Left);
-        assert_eq!(h.prompt().unwrap().with.as_deref(), Some(""));
+        assert_eq!(h.prompt().unwrap().replacement.as_deref(), Some(""));
         h.wheel(expand, 1.0);
         h.pass(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("a.txt")).unwrap().top, 3.0);
@@ -447,16 +450,16 @@ fn file_is_found_by_its_name_and_opened_at_the_place() {
         h.type_in("a.rs");
         h.work();
         let rows = h.prompt().unwrap().rows.unwrap();
-        assert_eq!((rows.count, rows.picked), (2, 0));
+        assert_eq!((rows.count, rows.selected), (2, 0));
         h.key("Down");
         h.key("Down");
-        assert_eq!(h.prompt().unwrap().rows.unwrap().picked, 1);
+        assert_eq!(h.prompt().unwrap().rows.unwrap().selected, 1);
         h.key("Ctrl+A");
         h.type_in("b.rs:3:1");
         h.work();
         assert!(says(h, ":3"), "{:?}", words(h));
         assert_eq!(
-            h.prompt().unwrap().rows.unwrap().picked,
+            h.prompt().unwrap().rows.unwrap().selected,
             0,
             "набрано другое"
         );
@@ -500,7 +503,7 @@ fn answers_about_files_come_only_to_the_open_line() {
         h.work();
         assert!(says(h, t(Label::NothingFound)));
         h.key("Enter");
-        assert_eq!(h.prompt().unwrap().kind, Kind::File);
+        assert_eq!(h.prompt().unwrap().kind, SearchKind::File);
     });
 }
 
@@ -512,13 +515,13 @@ fn files_changed_on_disk_are_listed_again_and_the_choice_stays() {
         h.work();
         h.key("Down");
         let label = |h: &Harness| h.prompt().unwrap().rows.unwrap();
-        assert_eq!((label(h).count, label(h).picked), (3, 1));
+        assert_eq!((label(h).count, label(h).selected), (3, 1));
         let picked = words(h);
         std::fs::write(h.path("rs"), "").unwrap();
         h.watched(&["rs"]);
         h.work();
         assert_eq!(label(h).count, 4);
-        assert_eq!(label(h).picked, 2, "{picked:?} {:?}", words(h));
+        assert_eq!(label(h).selected, 2, "{picked:?} {:?}", words(h));
         h.key("Esc");
         h.walks();
         h.watched(&["rs"]);
@@ -587,7 +590,7 @@ const PROJECT: &[(&str, &str)] = &[
 fn picked(h: &Harness) -> (usize, usize) {
     let rows = h.prompt().unwrap().rows.unwrap();
 
-    (rows.count, rows.picked)
+    (rows.count, rows.selected)
 }
 
 #[test]
@@ -750,7 +753,7 @@ fn find_takes_the_selection_of_the_preview() {
         let line = h.prompt().unwrap();
         assert_eq!(
             (line.kind, &*line.text),
-            (Kind::Find, ""),
+            (SearchKind::Find, ""),
             "найденное выделил не он"
         );
         h.grep("foo");
@@ -759,7 +762,7 @@ fn find_takes_the_selection_of_the_preview() {
         h.tap(at, Button::Left, 2);
         h.key("Ctrl+F");
         let line = h.prompt().unwrap();
-        assert_eq!((line.kind, &*line.text), (Kind::Find, "second"));
+        assert_eq!((line.kind, &*line.text), (SearchKind::Find, "second"));
         assert_eq!(h.text("a.txt"), "<закрыт>");
         h.key("Esc");
         h.key("Ctrl+Shift+F");

@@ -28,7 +28,8 @@ use pepe_ui::{
     text::Phrase,
 };
 use view::{
-    ACTS, AsideView, PreviewPane, PreviewSelection, PreviewState, PreviewedView, preview_area,
+    ACTS, PreviewPane, PreviewPaneView, PreviewSelection, PreviewState, PreviewStateView,
+    preview_area,
 };
 
 use crate::{
@@ -41,7 +42,7 @@ use crate::{
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::{ShownFiles, text_area},
-    search::view::{Kind, Prompt},
+    search::view::{Prompt, SearchKind},
     status::msg::StatusMsg,
     system::ClipboardText,
     texts::{msg::TextsMsg, view::Text},
@@ -49,9 +50,9 @@ use crate::{
 
 /// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
 /// ближайшие к краям.
-const SHARE: f32 = 0.5;
-const SHARE_MIN: f32 = 0.15;
-const SHARE_MAX: f32 = 0.85;
+const DEFAULT_SHARE: f32 = 0.5;
+const MIN_SHARE: f32 = 0.15;
+const MAX_SHARE: f32 = 0.85;
 
 /// Выделение в предпросмотре.
 #[derive(Debug)]
@@ -65,22 +66,22 @@ struct Selection {
 }
 
 /// Общее: включён ли, доля места, идёт ли разбор, картинки разбора, выделение.
-struct Board {
-    on: bool,
+struct PreviewData {
+    enabled: bool,
     share: f32,
     parsing: bool,
     images: Images,
-    chosen: Option<Selection>,
+    selection: Option<Selection>,
 }
 
-impl Default for Board {
+impl Default for PreviewData {
     fn default() -> Self {
-        Board {
-            on: true,
-            share: SHARE,
+        PreviewData {
+            enabled: true,
+            share: DEFAULT_SHARE,
             parsing: false,
             images: Images::default(),
-            chosen: None,
+            selection: None,
         }
     }
 }
@@ -88,96 +89,96 @@ impl Default for Board {
 /// Предпросмотр открытого текста: готовое и его ревизия, спрошенная ревизия, масштаб SVG,
 /// протяжка SVG.
 #[derive(Debug, Default)]
-struct Shot {
-    ready: Option<Ready>,
+struct TextPreview {
+    parsed: Option<Ready>,
     revision: Option<u64>,
-    asked: Option<u64>,
+    requested_revision: Option<u64>,
     zoom: Option<Zoom>,
-    pan: Option<Point>,
+    last_drag_point: Option<Point>,
 }
 
 pub struct Preview {
-    board: TrackedMap<Board>,
-    shots: TrackedMap<Shot>,
+    state: TrackedMap<PreviewData>,
+    text_previews: TrackedMap<TextPreview>,
 }
 
 impl Default for Preview {
     fn default() -> Self {
         Preview {
-            board: TrackedMap::with_initial([((), Board::default())]),
-            shots: TrackedMap::default(),
+            state: TrackedMap::with_initial([((), PreviewData::default())]),
+            text_previews: TrackedMap::default(),
         }
     }
 }
 
 views_from_state! { Preview {
-    board: Board[id: ()] => { PreviewPane(id), PreviewSelection(id) }
-    shots: Shot[path: PathBuf] => {
+    state: PreviewData[id: ()] => { PreviewPane(id), PreviewSelection(id) }
+    text_previews: TextPreview[path: PathBuf] => {
         PreviewState(path),
         Area(AreaRef { component: ComponentId::Preview, area: AreaId::Preview(path) }),
     }
 } }
 
 /// Есть ли у текста `path` предпросмотр.
-fn previewed(path: &std::path::Path, seen: &ViewReader) -> bool {
+fn has_preview(path: &std::path::Path, seen: &ViewReader) -> bool {
     preview::has(path)
         && ViewKind::of(path).edits_text()
         && seen.read::<Text>(&path.to_path_buf()).is_some()
 }
 
 /// Показанный текст активной панели с предпросмотром.
-fn shown(seen: &ViewReader) -> Option<PathBuf> {
+fn active_preview_path(seen: &ViewReader) -> Option<PathBuf> {
     let path = seen.read::<ShownFiles>(&())?.active()?;
 
-    previewed(path, seen).then(|| path.clone())
+    has_preview(path, seen).then(|| path.clone())
 }
 
-impl ComputeView<PreviewPane> for Board {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<AsideView> {
+impl ComputeView<PreviewPane> for PreviewData {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<PreviewPaneView> {
         let grepping = seen
             .read::<Prompt>(&())
-            .is_some_and(|it| it.kind == Kind::Grep);
+            .is_some_and(|it| it.kind == SearchKind::Grep);
         let path = seen.read::<ShownFiles>(&())?.active()?.clone();
         // Текст читается только у файла с предпросмотром: правка прочих вид не пересчитывает.
         let has = preview::has(&path) && ViewKind::of(&path).edits_text();
-        if !has || !self.on || grepping || seen.read::<Text>(&path).is_none() {
+        if !has || !self.enabled || grepping || seen.read::<Text>(&path).is_none() {
             return None;
         }
         let apart = preview::is_table(&path);
 
-        Some(AsideView {
+        Some(PreviewPaneView {
             path,
             share: self.share,
-            apart,
+            is_separate_pane: apart,
         })
     }
 }
 
-impl ComputeView<PreviewSelection> for Board {
+impl ComputeView<PreviewSelection> for PreviewData {
     fn compute_view(
         &self,
         (): &(),
         _: &mut TrackingReader,
     ) -> Option<(PathBuf, MarkdownSpot, MarkdownSpot)> {
-        let chosen = self.chosen.as_ref()?;
+        let chosen = self.selection.as_ref()?;
 
         Some((chosen.path.clone(), chosen.from, chosen.to))
     }
 }
 
-impl ComputeView<PreviewState> for Shot {
-    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> PreviewedView {
-        PreviewedView {
+impl ComputeView<PreviewState> for TextPreview {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> PreviewStateView {
+        PreviewStateView {
             revision: self.revision,
             zoom: self.zoom,
         }
     }
 }
 
-impl ComputeView<Area> for Shot {
+impl ComputeView<Area> for TextPreview {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
         // Клавиши - у Markdown: щелчок в нём - выделение, Ctrl+C - его копия.
-        let keys = matches!(self.ready, Some(Ready::Markdown(_))).then_some(KeyHandling {
+        let keys = matches!(self.parsed, Some(Ready::Markdown(_))).then_some(KeyHandling {
             context: Context::Viewer,
             accepts_text: false,
             sees_unhandled: false,
@@ -194,26 +195,27 @@ impl ComputeView<Area> for Shot {
 /// Разбор.
 impl Preview {
     /// Текст `path` появился, сменился или закрылся: предпросмотр встаёт или уходит.
-    fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        if previewed(path, &cx.views()) {
-            if self.shots.get(path).is_none() {
-                self.shots.insert(path.clone(), Shot::default(), cx);
+    fn update_text_preview(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+        if has_preview(path, &cx.views()) {
+            if self.text_previews.get(path).is_none() {
+                self.text_previews
+                    .insert(path.clone(), TextPreview::default(), cx);
             }
             return;
         }
-        self.shots.remove(path, cx);
-        let board = self.board.get(&()).expect("одна доска");
-        if board.chosen.as_ref().is_some_and(|it| it.path == *path) {
-            self.board.get_mut(&(), cx).expect("одна доска").chosen = None;
+        self.text_previews.remove(path, cx);
+        let board = self.state.get(&()).expect("одна доска");
+        if board.selection.as_ref().is_some_and(|it| it.path == *path) {
+            self.state.get_mut(&(), cx).expect("одна доска").selection = None;
         }
     }
 
     /// Предпросмотр показанного текста: ревизия ещё не спрошена - разбор работой (идёт разбор
     /// другого - по его ответу), крупный файл - надпись вместо разбора.
-    fn ask(&mut self, cx: &mut Cx<Self>) {
-        let board = self.board.get(&()).expect("одна доска");
+    fn request_parse(&mut self, cx: &mut Cx<Self>) {
+        let board = self.state.get(&()).expect("одна доска");
         let seen = cx.views();
-        let Some(path) = shown(&seen).filter(|_| board.on) else {
+        let Some(path) = active_preview_path(&seen).filter(|_| board.enabled) else {
             return;
         };
         let Some(snapshot) = seen.read::<Text>(&path).map(|text| text.snapshot.clone()) else {
@@ -222,19 +224,22 @@ impl Preview {
         let revision = snapshot.revision();
         let parsing = board.parsing;
         let images = board.images.clone();
-        let Some(shot) = self.shots.get(&path) else {
+        let Some(shot) = self.text_previews.get(&path) else {
             return;
         };
-        if shot.asked == Some(revision) || parsing {
+        if shot.requested_revision == Some(revision) || parsing {
             return;
         }
-        let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
-        shot.asked = Some(revision);
+        let shot = self
+            .text_previews
+            .get_mut(&path, cx)
+            .expect("предпросмотр есть");
+        shot.requested_revision = Some(revision);
         if snapshot.len_bytes() > LIMIT {
-            (shot.ready, shot.revision) = (Some(too_large()), Some(revision));
+            (shot.parsed, shot.revision) = (Some(too_large()), Some(revision));
             return;
         }
-        self.board.get_mut(&(), cx).expect("одна доска").parsing = true;
+        self.state.get_mut(&(), cx).expect("одна доска").parsing = true;
         let owned = path.clone();
         let query = Query::new(WorkQueue::Highlight, move |world| {
             world.preview(&owned, &snapshot.text(), images)
@@ -259,25 +264,28 @@ impl Preview {
             Answer::Fresh(it) | Answer::Cached(it) => (Some(it.0), it.1),
             Answer::Failed => (None, Images::default()),
         };
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
         (board.parsing, board.images) = (false, images);
         let asked = self
-            .shots
+            .text_previews
             .get(&path)
-            .is_some_and(|it| it.asked == Some(revision));
+            .is_some_and(|it| it.requested_revision == Some(revision));
         if let (true, Some(ready)) = (asked, ready) {
-            let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
-            shot.ready = Some(keep_last(shot.ready.as_ref(), ready));
+            let shot = self
+                .text_previews
+                .get_mut(&path, cx)
+                .expect("предпросмотр есть");
+            shot.parsed = Some(keep_last(shot.parsed.as_ref(), ready));
             shot.revision = Some(revision);
         }
-        self.ask(cx);
+        self.request_parse(cx);
     }
 
     /// Ctrl+Shift+V: предпросмотр справа включается или выключается.
     fn toggle(&mut self, cx: &mut Cx<Self>) {
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
-        board.on = !board.on;
-        self.ask(cx);
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
+        board.enabled = !board.enabled;
+        self.request_parse(cx);
     }
 }
 
@@ -294,9 +302,9 @@ impl Preview {
     ) {
         let seen = cx.views();
         let laid = self
-            .shots
+            .text_previews
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
+            .and_then(|shot| paint::markdown_layout(path, shot, (&seen, cx.now)));
         let picked = laid.and_then(|laid| {
             let spot = laid.spot(at, &seen)?;
             let (from, to) = match clicks {
@@ -308,12 +316,12 @@ impl Preview {
 
             Some((from, to, link))
         });
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
         let Some((from, to, link)) = picked else {
-            board.chosen = None;
-            return cx.send(TextsMsg::Keys(path.clone()));
+            board.selection = None;
+            return cx.send(TextsMsg::Focus(path.clone()));
         };
-        board.chosen = Some(Selection {
+        board.selection = Some(Selection {
             path: path.clone(),
             from,
             to,
@@ -329,22 +337,22 @@ impl Preview {
     fn drag_to(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
         let seen = cx.views();
         let laid = self
-            .shots
+            .text_previews
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
+            .and_then(|shot| paint::markdown_layout(path, shot, (&seen, cx.now)));
         let Some(spot) = laid.and_then(|laid| laid.spot(at, &seen)) else {
             return;
         };
-        let board = self.board.get(&()).expect("одна доска");
+        let board = self.state.get(&()).expect("одна доска");
         let moves = board
-            .chosen
+            .selection
             .as_ref()
             .is_some_and(|it| it.dragging && it.to != spot);
         if !moves {
             return;
         }
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
-        let chosen = board.chosen.as_mut().expect("выделение есть");
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
+        let chosen = board.selection.as_mut().expect("выделение есть");
         chosen.to = spot;
         if chosen.from != spot {
             chosen.link = None;
@@ -353,12 +361,12 @@ impl Preview {
 
     /// Кнопка отпущена: нажатие на ссылке без протяжки открывает её браузером.
     fn release(&mut self, cx: &mut Cx<Self>) {
-        let board = self.board.get(&()).expect("одна доска");
-        if !board.chosen.as_ref().is_some_and(|it| it.dragging) {
+        let board = self.state.get(&()).expect("одна доска");
+        if !board.selection.as_ref().is_some_and(|it| it.dragging) {
             return;
         }
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
-        let chosen = board.chosen.as_mut().expect("выделение есть");
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
+        let chosen = board.selection.as_mut().expect("выделение есть");
         chosen.dragging = false;
         let Some(url) = chosen.link.take() else {
             return;
@@ -374,12 +382,12 @@ impl Preview {
     /// Ctrl+C: выделенное у показанного текста - в буфер обмена; без выделения - ничего.
     fn copy(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let seen = cx.views();
-        let board = self.board.get(&()).expect("одна доска");
-        let chosen = board.chosen.as_ref().filter(|it| it.path == *path);
+        let board = self.state.get(&()).expect("одна доска");
+        let chosen = board.selection.as_ref().filter(|it| it.path == *path);
         let laid = self
-            .shots
+            .text_previews
             .get(path)
-            .and_then(|shot| paint::laid(path, shot, (&seen, cx.now)));
+            .and_then(|shot| paint::markdown_layout(path, shot, (&seen, cx.now)));
         let text = chosen
             .zip(laid)
             .map(|(chosen, laid)| laid.document.text(chosen.from, chosen.to));
@@ -393,15 +401,15 @@ impl Preview {
 
     /// Текст выбрал себя, а не предпросмотр (нажатие в текст): выделение снято.
     /// Клавиши, ушедшие к дереву и вернувшиеся, его не снимают.
-    fn left(&mut self, cx: &mut Cx<Self>) {
-        let board = self.board.get(&()).expect("одна доска");
-        let Some(path) = board.chosen.as_ref().map(|it| it.path.clone()) else {
+    fn clear_selection(&mut self, cx: &mut Cx<Self>) {
+        let board = self.state.get(&()).expect("одна доска");
+        let Some(path) = board.selection.as_ref().map(|it| it.path.clone()) else {
             return;
         };
         let seen = cx.views();
         let text = seen.read::<Area>(&text_area(path.clone()));
         if text.and_then(|it| it.focused_child.as_ref()) != Some(&preview_area(path)) {
-            self.board.get_mut(&(), cx).expect("одна доска").chosen = None;
+            self.state.get_mut(&(), cx).expect("одна доска").selection = None;
         }
     }
 }
@@ -410,13 +418,13 @@ impl Preview {
 impl Preview {
     /// Масштаб SVG текста `path` после `op` в его месте.
     fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
-        let Some(room) = paint::room(path, &cx.views()) else {
+        let Some(room) = paint::svg_area(path, &cx.views()) else {
             return;
         };
-        let Some(shot) = self.shots.get_mut(path, cx) else {
+        let Some(shot) = self.text_previews.get_mut(path, cx) else {
             return;
         };
-        let Some(Ready::Svg(svg)) = &shot.ready else {
+        let Some(Ready::Svg(svg)) = &shot.parsed else {
             return;
         };
         let Some(picture) = &svg.picture else {
@@ -447,8 +455,8 @@ impl Preview {
                 self.zoom(path, op, cx);
             }
             AsideSpot::Picture => {
-                if let Some(shot) = self.shots.get_mut(path, cx) {
-                    shot.pan = Some(at);
+                if let Some(shot) = self.text_previews.get_mut(path, cx) {
+                    shot.last_drag_point = Some(at);
                     cx.capture_pointer(PointerCapture::Drag);
                 }
             }
@@ -456,11 +464,12 @@ impl Preview {
     }
 
     /// Протяжка: граница, картинка SVG или выделение.
-    fn pull(&mut self, path: &PathBuf, (at, source): (Point, InputSource), cx: &mut Cx<Self>) {
+    fn drag(&mut self, path: &PathBuf, (at, source): (Point, InputSource), cx: &mut Cx<Self>) {
         match source {
-            InputSource::Preview(AsideSpot::Grip) => self.pull_grip(path, at.x, cx),
+            InputSource::Preview(AsideSpot::Grip) => self.drag_divider(path, at.x, cx),
             InputSource::Preview(AsideSpot::Picture) => {
-                let from = (self.shots.get_mut(path, cx)).and_then(|shot| shot.pan.replace(at));
+                let from = (self.text_previews.get_mut(path, cx))
+                    .and_then(|shot| shot.last_drag_point.replace(at));
                 if let Some(from) = from {
                     self.zoom(path, ZoomOp::Pan((at.x - from.x, at.y - from.y)), cx);
                 }
@@ -470,26 +479,27 @@ impl Preview {
     }
 
     /// Границу ведут к точке `x` окна: доля от неё до правого края предпросмотра.
-    fn pull_grip(&mut self, path: &std::path::Path, x: f64, cx: &mut Cx<Self>) {
+    fn drag_divider(&mut self, path: &std::path::Path, x: f64, cx: &mut Cx<Self>) {
         let seen = cx.views();
-        let Some((left, right)) = paint::span(path, &seen) else {
+        let Some((left, right)) = paint::divider_range(path, &seen) else {
             return;
         };
         let share = (right - x) / (right - left).max(1.0);
-        let board = self.board.get_mut(&(), cx).expect("одна доска");
-        board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
+        let board = self.state.get_mut(&(), cx).expect("одна доска");
+        board.share = (share as f32).clamp(MIN_SHARE, MAX_SHARE);
     }
 
     /// Колесо над SVG - его масштаб вокруг точки `at`, над прочим - прокрутка текста.
-    fn wheel(&mut self, path: &PathBuf, (at, wheel): (Point, WheelOf), cx: &mut Cx<Self>) {
-        let svg = |it: &Shot| matches!(&it.ready, Some(Ready::Svg(svg)) if svg.picture.is_some());
-        let svg = self.shots.get(path).is_some_and(svg);
+    fn wheel(&mut self, path: &PathBuf, (at, wheel): (Point, WheelEvent), cx: &mut Cx<Self>) {
+        let svg =
+            |it: &TextPreview| matches!(&it.parsed, Some(Ready::Svg(svg)) if svg.picture.is_some());
+        let svg = self.text_previews.get(path).is_some_and(svg);
         if !svg {
             let path = path.clone();
             return cx.send(TextsMsg::Scroll { path, wheel });
         }
         let seen = cx.views();
-        let (Some(room), line) = (paint::room(path, &seen), seen.look().line() as f64) else {
+        let (Some(room), line) = (paint::svg_area(path, &seen), seen.look().line() as f64) else {
             return;
         };
         use pepe_lib::editor::scroll::WheelInput::{Drag, Push};
@@ -500,7 +510,7 @@ impl Preview {
     }
 }
 
-type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
+type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 impl Component for Preview {
     const ID: ComponentId = ComponentId::Preview;
@@ -531,11 +541,11 @@ impl Component for Preview {
 
     fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            ViewId::Text(path) => self.follow(path, cx),
-            ViewId::Area(_) => return self.left(cx),
+            ViewId::Text(path) => self.update_text_preview(path, cx),
+            ViewId::Area(_) => return self.clear_selection(cx),
             _ => {}
         }
-        self.ask(cx);
+        self.request_parse(cx);
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
@@ -550,10 +560,10 @@ impl Component for Preview {
                 source: InputSource::Preview(spot),
                 clicks,
             } => self.press(path, (spot, at, clicks), cx),
-            Input::Drag { at, source, .. } => self.pull(path, (at, source), cx),
+            Input::Drag { at, source, .. } => self.drag(path, (at, source), cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(shot) = self.shots.get_mut(path, cx) {
-                    shot.pan = None;
+                if let Some(shot) = self.text_previews.get_mut(path, cx) {
+                    shot.last_drag_point = None;
                 }
                 self.release(cx);
             }
@@ -572,7 +582,7 @@ impl Component for Preview {
         let AreaId::Preview(path) = area else {
             return None;
         };
-        let shot = self.shots.get(path)?;
+        let shot = self.text_previews.get(path)?;
 
         Some(paint::under(path, shot, (at, now), seen))
     }
@@ -589,10 +599,10 @@ impl Component for Preview {
         let AreaId::Preview(path) = area else {
             return;
         };
-        let (Some(shot), Some(board)) = (self.shots.get(path), self.board.get(&())) else {
+        let (Some(shot), Some(board)) = (self.text_previews.get(path), self.state.get(&())) else {
             return;
         };
-        let chosen = (board.chosen.as_ref())
+        let chosen = (board.selection.as_ref())
             .filter(|it| it.path == *path)
             .map(|it| (it.from, it.to));
         paint::paint(path, (shot, chosen), now, (look, seen), out);
@@ -602,15 +612,15 @@ impl Component for Preview {
     /// заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Self {
-            board: std::mem::take(&mut self.board),
-            shots: std::mem::take(&mut self.shots),
+            state: std::mem::take(&mut self.state),
+            text_previews: std::mem::take(&mut self.text_previews),
         };
-        if let Some(board) = self.board.get_mut(&(), cx) {
-            (board.parsing, board.images, board.chosen) = (false, Images::default(), None);
+        if let Some(board) = self.state.get_mut(&(), cx) {
+            (board.parsing, board.images, board.selection) = (false, Images::default(), None);
         }
-        for path in self.shots.ids() {
-            if let Some(shot) = self.shots.get_mut(&path, cx) {
-                (shot.asked, shot.pan) = (None, None);
+        for path in self.text_previews.ids() {
+            if let Some(shot) = self.text_previews.get_mut(&path, cx) {
+                (shot.requested_revision, shot.last_drag_point) = (None, None);
             }
         }
     }

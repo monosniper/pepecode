@@ -5,11 +5,11 @@
 
 # perf2.04 отметки замечаний трогаются с каждой ревизией текста
 @ diag/mod.rs
--        if self.marks.get(path).is_none() {
-+        if self.marks.get(path).is_none() || fresh {
+-        if self.decorations.get(path).is_none() {
++        if self.decorations.get(path).is_none() || fresh {
 
 # perf2.05 журнал не помнит ревизию - места замечаний остаются прежними
-@ servers/known.rs
+@ servers/text_info.rs
 -                spots.clear();
 -                continue;
 +                continue;
@@ -20,12 +20,12 @@
 +        GrammarPool::default().parse(request, installed)
 
 # perf2.07 сдвинутые места не знают своего текста
-@ servers/known.rs
+@ servers/text_info.rs
 -        self.1 = Some(text.snapshot.clone());
 +        self.1 = None;
 
 # perf2.08 текст мест не сверяется с нынешним: замечания о нём же не берут его снимок
-@ servers/known.rs
+@ servers/text_info.rs
 -        self.1.as_ref().map(Snapshot::revision) != Some(revision)
 -            || self.0.iter().any(|(_, it)| it.revision != Some(revision))
 +        self.0.iter().any(|(_, it)| it.revision != Some(revision))

@@ -5,12 +5,12 @@ use pepe_lib::{lang::syntax::Language, lsp::Call};
 
 use crate::{
     exec::{Reply, work::Answer},
-    servers::msg::Told,
+    servers::msg::ServerResponse,
 };
 
 /// Слово текста под указателем.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Word {
+pub struct HoveredWord {
     pub path: PathBuf,
     pub revision: u64,
     /// Верх и левый край видимого, при которых слово под указателем.
@@ -22,7 +22,7 @@ pub struct Word {
 
 /// Место, о параметрах у которого спросили.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Spot {
+pub struct SignaturePosition {
     pub path: PathBuf,
     pub revision: u64,
     pub at: Cursor,
@@ -30,12 +30,12 @@ pub struct Spot {
 
 #[derive(Debug)]
 pub enum HintsMsg {
-    Answered(Word, Reply<Told>),
+    HoverAnswered(HoveredWord, Reply<ServerResponse>),
     /// Подсказка параметров у курсора текста с клавишами.
     Signature(Call),
-    Signed(Spot, Reply<Told>),
+    SignatureAnswered(SignaturePosition, Reply<ServerResponse>),
     /// Ответ о подсказках в коде строк текста языка.
-    Inlaid((PathBuf, Range<usize>, Language), Reply<Told>),
+    InlaysAnswered((PathBuf, Range<usize>, Language), Reply<ServerResponse>),
     /// Щелчок по докблоку текста с первой строкой или по его знаку.
     ToggleDoc(PathBuf, usize),
     /// Щелчок по ссылке оформленного докблока текста с первой строкой `line`.

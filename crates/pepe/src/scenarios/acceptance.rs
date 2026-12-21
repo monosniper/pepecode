@@ -9,7 +9,7 @@ use super::{
 use crate::{
     exec::view::AreaId,
     exec::{ComponentCall, ComponentId},
-    servers::{msg::Kind, view::Problems},
+    servers::{msg::QuestionKind, view::Problems},
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
@@ -214,7 +214,7 @@ fn p09_refusal_of_one_file_leaves_the_request_of_another() {
 fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.servers_die();
         h.settle();

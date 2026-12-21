@@ -5,26 +5,26 @@ use std::path::{Path, PathBuf};
 use pepe_core::{Command, Cursor, Editor};
 use pepe_ui::text::{Phrase, Text as Label};
 
-use super::{Texts, msg::TextsMsg, open::Follow, typed};
+use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
 use crate::{
     exec::Cx,
-    setup::view::SettingsState,
+    settings_screen::view::SettingsState,
     status::msg::StatusMsg,
     system::{ClipboardRead, ClipboardText},
 };
 
 /// Место, в которое ляжет вставка: текст, его состояние, курсор и выделение.
 #[derive(Clone, Debug, PartialEq)]
-pub(super) struct Spot {
+pub(super) struct PasteTarget {
     path: PathBuf,
     state: u64,
     caret: Cursor,
     selection: Option<(Cursor, Cursor)>,
 }
 
-impl Spot {
+impl PasteTarget {
     fn of(path: &Path, editor: &Editor) -> Self {
-        Spot {
+        PasteTarget {
             path: path.to_owned(),
             state: editor.state(),
             caret: editor.cursor(),
@@ -38,7 +38,7 @@ impl Texts {
     /// единственного курсора выделяется, кроме как под экраном настроек: там текст курсоров не
     /// двигает.
     pub(super) fn copy(&mut self, path: &PathBuf, cut: bool, cx: &mut Cx<Self>) {
-        if cut && Self::held(path, cx) {
+        if cut && Self::is_read_only(path, cx) {
             return cx.refuse(Label::CutNotEditable);
         }
         let Some(editor) = self.open.get(path).map(|open| open.editor()) else {
@@ -53,10 +53,10 @@ impl Texts {
             whole_lines: lines,
         });
         match (cut, lines) {
-            (true, true) => self.typed(path, Command::CutLine, Follow::Reveal, cx),
+            (true, true) => self.run_key_command(path, Command::CutLine, ScrollMode::Reveal, cx),
             (true, false) => {
                 let nothing = Command::Insert(String::new());
-                self.typed(path, nothing, Follow::Reveal, cx);
+                self.run_key_command(path, nothing, ScrollMode::Reveal, cx);
             }
             (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
                 self.select_line(path, line, cx);
@@ -67,11 +67,11 @@ impl Texts {
 
     /// Просьба вставить: ляжет в нынешнее место.
     pub(super) fn paste(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        if Self::held(path, cx) {
+        if Self::is_read_only(path, cx) {
             return cx.refuse(Label::PasteNotEditable);
         }
         if let Some(open) = self.open.get(path) {
-            self.pasting.push_back(Spot::of(path, open.editor()));
+            self.pasting.push_back(PasteTarget::of(path, open.editor()));
             cx.paste(TextsMsg::Pasted);
         }
     }
@@ -95,16 +95,16 @@ impl Texts {
             }
         };
         let path = &spot.path;
-        let here = typed(&cx.views()).filter(|typed| typed.path == path);
+        let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
         let here = here.and_then(|_| self.spot(path));
-        if here.as_ref() != Some(&spot) || Self::held(path, cx) {
+        if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
             return cx.refuse(Label::PasteDropped);
         }
         let command = match spot.selection.is_none() && lines {
             true => Command::InsertLine(text),
             false => Command::Insert(text),
         };
-        self.typed(path, command, Follow::Reveal, cx);
+        self.run_key_command(path, command, ScrollMode::Reveal, cx);
         // Просьбы, сделанные до этой вставки, - о месте после неё.
         if let Some(after) = self.spot(path) {
             let same = self.pasting.iter_mut().filter(|next| **next == spot);
@@ -112,9 +112,9 @@ impl Texts {
         }
     }
 
-    fn spot(&self, path: &PathBuf) -> Option<Spot> {
+    fn spot(&self, path: &PathBuf) -> Option<PasteTarget> {
         let open = self.open.get(path)?;
 
-        Some(Spot::of(path, open.editor()))
+        Some(PasteTarget::of(path, open.editor()))
     }
 }

@@ -20,7 +20,7 @@ use std::{
 use pepe_lib::{infra::process::LOCAL, vcs::git::Blames};
 use pepe_ui::draw::{Display, Look, pen::Pen};
 
-use crate::files::view::{FileDecorations, NamePaintView};
+use crate::files::view::{FileDecorations, FileDecorationsView};
 use crate::{
     disk::msg::DiskEvent,
     exec::{
@@ -34,19 +34,19 @@ use crate::{
         views_from_state,
         work::{Answer, RequestSlot, Subscription},
     },
-    files::view::{PanelList, PanelTab, SegmentView},
+    files::view::{PanelList, PanelTab, PanelTabView},
     layout::view::WindowLayout,
     panes::view::{ShownFiles, text_area},
     status::view::StatusInput,
     system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
 };
-use branches::{Branches, LINE};
+use branches::{BRANCHES_AREA, Branches};
 use changes::Changes;
-use link::{LINK, Link};
-use msg::{Heads, VcsMsg};
-use steps::{STEPS_AREA, Steps};
-use view::{AuthorsView, BlameColumn, BranchLabel, HeadingView, ReviewStep, authors_width};
+use link::{REVIEW_LINK_AREA, ReviewLinkLine};
+use msg::{LocalBranches, VcsMsg};
+use steps::{CurrentStep, STEPS_AREA};
+use view::{BlameColumn, BlameColumnView, BranchLabel, BranchLabelView, ReviewStep, authors_width};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
@@ -55,14 +55,14 @@ const GLIDE_DEADLINE: &str = "доезд списка";
 const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
-const HEADS: RequestSlot = RequestSlot::new("heads");
+const LOCAL_BRANCHES: RequestSlot = RequestSlot::new("heads");
 const REVIEWED: RequestSlot = RequestSlot::new("reviewed");
 const NEED: RequestSlot = RequestSlot::new("need");
 const BLAME: &str = "blame";
 const DIFF: &str = "diff";
 
 /// Сведения git о тексте: авторы строк и изменённые строки, сдвинутые до ревизии `revision`.
-struct Lines {
+struct LineInfo {
     revision: u64,
     /// Первая ревизия истории правок, о которой они: перечитанный текст спрашивает заново.
     loaded: u64,
@@ -82,12 +82,12 @@ pub struct Vcs {
     /// Корень открытого проекта; пустой - проекта нет.
     root: PathBuf,
     review: Option<Review>,
-    heads: Heads,
-    heading: TrackedMap<HeadingView>,
-    names: TrackedMap<NamePaintView>,
-    lines: TrackedMap<Lines>,
+    local_branches: LocalBranches,
+    heading: TrackedMap<BranchLabelView>,
+    names: TrackedMap<FileDecorationsView>,
+    lines: TrackedMap<LineInfo>,
     /// Колонка авторов строк включена.
-    blaming: bool,
+    blame_enabled: bool,
     /// Когда спросить состояния файлов.
     status_due: Option<Instant>,
     /// Номер последнего вопроса о состояниях: ответы на прежние не нужны.
@@ -99,80 +99,80 @@ pub struct Vcs {
     watch: Option<Subscription>,
     /// Тексты, о чьих изменённых строках git спрошен.
     diffed: BTreeSet<PathBuf>,
-    columns: TrackedMap<Column>,
+    columns: TrackedMap<BlameColumnState>,
     branches: TrackedMap<Branches>,
     /// Ветки origin для окошка веток.
-    origins: Vec<String>,
+    remote_branches: Vec<String>,
     /// Ветки с сервера пришли этому окошку: известные локально их не заменяют.
-    served: bool,
+    has_remote_branches: bool,
     /// Идёт чтение веток с сервера.
-    branching: bool,
+    is_fetching_branches: bool,
     /// Сколько окошек веток и строк ссылки открыто за всё время.
     opened: u64,
     changes: TrackedMap<Changes>,
     /// Файлы просмотра просили показать списком.
-    listing: bool,
+    show_list_pending: bool,
     /// Ширина колонки авторов, которую дотянули; `None` - обычная.
     authors: Option<f32>,
     /// Идущий шаг подготовки окна просмотра.
-    steps: TrackedMap<Steps>,
+    steps: TrackedMap<CurrentStep>,
     /// Строка ссылки на запрос в строке статуса.
-    link: TrackedMap<Link>,
+    link: TrackedMap<ReviewLinkLine>,
     /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
-    segment: TrackedMap<SegmentView>,
+    segment: TrackedMap<PanelTabView>,
 }
 
 views_from_state! { Vcs {
-    columns: Column[path: PathBuf] => {
+    columns: BlameColumnState[path: PathBuf] => {
         BlameColumn(path),
         Area(AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }),
         Place(PlaceId { area: AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
             = column_place(path),
     }
     branches: Branches[id: ()] => {
-        Area(LINE),
-        Place(PlaceId { area: LINE, parent: LINE }),
+        Area(BRANCHES_AREA),
+        Place(PlaceId { area: BRANCHES_AREA, parent: BRANCHES_AREA }),
     }
     changes: Changes[id: ()] => {
         PanelList(ComponentId::Vcs),
         Area(AreaRef { component: ComponentId::Vcs, area: AreaId::PanelList }),
     }
-    link: Link[id: ()] => {
+    link: ReviewLinkLine[id: ()] => {
         StatusInput(ComponentId::Vcs),
-        Area(LINK),
-        Place(PlaceId { area: LINK, parent: LINK }),
+        Area(REVIEW_LINK_AREA),
+        Place(PlaceId { area: REVIEW_LINK_AREA, parent: REVIEW_LINK_AREA }),
     }
-    steps: Steps[id: ()] => {
+    steps: CurrentStep[id: ()] => {
         ReviewStep(id),
         Area(STEPS_AREA),
         Place(PlaceId { area: STEPS_AREA, parent: STEPS_AREA }),
     }
-    segment: SegmentView[id: ()] => { PanelTab(ComponentId::Vcs) }
-    heading: HeadingView[id: ()] => { BranchLabel(id) }
-    names: NamePaintView[id: ComponentId] => { FileDecorations(id) }
-    lines: Lines[path: PathBuf] => { Decorations((ComponentId::Vcs, path)) }
+    segment: PanelTabView[id: ()] => { PanelTab(ComponentId::Vcs) }
+    heading: BranchLabelView[id: ()] => { BranchLabel(id) }
+    names: FileDecorationsView[id: ComponentId] => { FileDecorations(id) }
+    lines: LineInfo[path: PathBuf] => { Decorations((ComponentId::Vcs, path)) }
 } }
 
-impl ComputeView<BranchLabel> for HeadingView {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> HeadingView {
+impl ComputeView<BranchLabel> for BranchLabelView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> BranchLabelView {
         self.clone()
     }
 }
 
-impl ComputeView<PanelTab> for SegmentView {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> SegmentView {
+impl ComputeView<PanelTab> for PanelTabView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelTabView {
         self.clone()
     }
 }
 
-impl ComputeView<FileDecorations> for NamePaintView {
-    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> NamePaintView {
+impl ComputeView<FileDecorations> for FileDecorationsView {
+    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> FileDecorationsView {
         self.clone()
     }
 }
 
 /// Ширина колонки авторов при масштабе 1 и пределы, в которых её тянут.
-const AUTHORS: f32 = 160.0;
+const AUTHORS_WIDTH: f32 = 160.0;
 const AUTHORS_MIN: f32 = 80.0;
 const AUTHORS_MAX: f32 = 600.0;
 /// Место протяжки при масштабе 1 - по столько по обе стороны правого края колонки: половина
@@ -180,7 +180,7 @@ const AUTHORS_MAX: f32 = 600.0;
 const GRIP: f32 = 3.0;
 
 /// Колонка авторов строк показанного текста: её ширина при масштабе 1.
-struct Column(f32);
+struct BlameColumnState(f32);
 
 fn column_area(path: PathBuf) -> AreaRef {
     AreaRef {
@@ -200,19 +200,19 @@ fn column_place(path: PathBuf) -> PlaceId {
     }
 }
 
-impl ComputeView<BlameColumn> for Column {
-    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AuthorsView {
-        AuthorsView { width: self.0 }
+impl ComputeView<BlameColumn> for BlameColumnState {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> BlameColumnView {
+        BlameColumnView { width: self.0 }
     }
 }
 
-impl ComputeView<Area> for Column {
+impl ComputeView<Area> for BlameColumnState {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
         AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl ComputeView<Place> for Column {
+impl ComputeView<Place> for BlameColumnState {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
         let shown = seen.read::<ShownFiles>(&()).cloned();
         let side = shown.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
@@ -225,7 +225,7 @@ impl ComputeView<Place> for Column {
         let (Some(room), Some(text)) = (room, text) else {
             return PlaceView::default();
         };
-        let authors = AuthorsView { width: self.0 };
+        let authors = BlameColumnView { width: self.0 };
         let ui = seen.look().scale.ui;
         let width = authors_width(authors, ui, room) as f64;
         let grip = f64::from(GRIP * ui);
@@ -235,12 +235,12 @@ impl ComputeView<Place> for Column {
 }
 
 /// Вывод команды git; отказ - пустой: каталог вне репозитория, программы нет.
-fn said(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
+fn git_output(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
     GitOutput(Some(world.git(dir, arguments, LOCAL).unwrap_or_default()))
 }
 
 /// Сказанное git; отказ полосы - пусто.
-fn heard(answer: Answer<GitOutput>) -> String {
+fn output_or_empty(answer: Answer<GitOutput>) -> String {
     match answer {
         Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => {
             said.unwrap_or_default()
@@ -256,7 +256,7 @@ impl Vcs {
         let shown = Self::shown(cx).filter(|path| {
             let blame = self.lines.get(path).and_then(|it| it.blame.as_ref());
 
-            self.blaming && blame.is_some_and(|it| !it.is_empty())
+            self.blame_enabled && blame.is_some_and(|it| !it.is_empty())
         });
         for path in self.columns.ids() {
             if Some(&path) != shown.as_ref() {
@@ -266,17 +266,18 @@ impl Vcs {
         if let Some(path) = shown
             && self.columns.get(&path).is_none()
         {
-            self.columns.insert(path, Column(self.width()), cx);
+            self.columns
+                .insert(path, BlameColumnState(self.width()), cx);
         }
     }
 
     /// Ширина колонки авторов при масштабе 1.
     fn width(&self) -> f32 {
-        self.authors.unwrap_or(AUTHORS)
+        self.authors.unwrap_or(AUTHORS_WIDTH)
     }
 
     /// Граница колонки авторов `path` - к точке окна `x`, в своих пределах.
-    fn pull_column(&mut self, path: &PathBuf, x: f64, cx: &mut Cx<Self>) {
+    fn drag_column(&mut self, path: &PathBuf, x: f64, cx: &mut Cx<Self>) {
         let Some((_, place)) = cx.views().place(&column_area(path.clone())) else {
             return;
         };
@@ -324,18 +325,20 @@ impl Component for Vcs {
             }
             VcsMsg::Reviewed(answer) => self.reviewed(answer, cx),
             VcsMsg::Blame => {
-                self.blaming = !self.blaming;
+                self.blame_enabled = !self.blame_enabled;
                 self.blame_shown(cx);
             }
-            VcsMsg::Heads(Answer::Cached(heads) | Answer::Fresh(heads)) => self.headed(heads, cx),
-            VcsMsg::Heads(Answer::Failed) => {}
+            VcsMsg::LocalBranches(Answer::Cached(heads) | Answer::Fresh(heads)) => {
+                self.local_branches_received(heads, cx)
+            }
+            VcsMsg::LocalBranches(Answer::Failed) => {}
             VcsMsg::Statuses(asked, answer) => self.statuses(asked, answer, cx),
             VcsMsg::Blamed {
                 path,
                 revision,
                 answer,
             } => self.blamed(path, revision, answer, cx),
-            VcsMsg::Seen(watched) => self.seen(watched, cx),
+            VcsMsg::GitDirChanged(watched) => self.git_dir_changed(watched, cx),
             VcsMsg::Diffed {
                 path,
                 revision,
@@ -345,13 +348,13 @@ impl Component for Vcs {
             VcsMsg::Needed(reply) => self.needed(reply, cx),
             VcsMsg::Changes if self.review.is_none() => self.ask_link(cx),
             VcsMsg::Changes => {
-                self.listing = true;
+                self.show_list_pending = true;
                 self.review_files(cx);
             }
-            VcsMsg::Linked(number, pasted) => self.linked(number, pasted, cx),
-            VcsMsg::Ask { origin, checkout } => self.ask_branch(origin, checkout, cx),
-            VcsMsg::Known(answer) => self.known(answer, cx),
-            VcsMsg::Served(answer) => self.served(answer, cx),
+            VcsMsg::LinkPasted(number, pasted) => self.linked(number, pasted, cx),
+            VcsMsg::OpenBranches { origin, checkout } => self.ask_branch(origin, checkout, cx),
+            VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
+            VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
             VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
             VcsMsg::Step(step) => {
                 if let Some(steps) = self.steps.get_mut(&(), cx) {
@@ -371,7 +374,7 @@ impl Component for Vcs {
                 // Файл появился или пропал - могло смениться всё, что знает git о проекте.
                 self.outdate(paths, *all || !moved.is_empty(), cx);
                 if *all {
-                    self.heads(cx);
+                    self.ask_local_branches(cx);
                 }
             }
             Event::Disk(DiskEvent::Written {
@@ -403,7 +406,7 @@ impl Component for Vcs {
                     source: InputSource::DragHandle,
                     ..
                 },
-            ) => self.pull_column(path, at.x, cx),
+            ) => self.drag_column(path, at.x, cx),
             _ => {}
         }
     }
@@ -450,7 +453,7 @@ impl Component for Vcs {
         let rows = viewport
             .rows
             .iter()
-            .map(|row| (row.top, row.line, row.piece == 0));
+            .map(|row| (row.top, row.line, row.row_in_line == 0));
         let mut pen = Pen {
             out,
             look,
@@ -469,7 +472,7 @@ impl Component for Vcs {
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
-                    self.heads(cx);
+                    self.ask_local_branches(cx);
                     self.status_soon(cx);
                 }
                 self.focused = focused;
@@ -521,18 +524,18 @@ impl Component for Vcs {
         *self = Vcs {
             root: std::mem::take(&mut self.root),
             review: self.review.take(),
-            heads: std::mem::take(&mut self.heads),
+            local_branches: std::mem::take(&mut self.local_branches),
             heading: std::mem::take(&mut self.heading),
             segment: std::mem::take(&mut self.segment),
             names: std::mem::take(&mut self.names),
             lines: std::mem::take(&mut self.lines),
             columns: std::mem::take(&mut self.columns),
-            blaming: self.blaming,
+            blame_enabled: self.blame_enabled,
             status_asked: self.status_asked,
             need_asked: self.need_asked,
             focused: self.focused,
             watch: self.watch.take(),
-            origins: std::mem::take(&mut self.origins),
+            remote_branches: std::mem::take(&mut self.remote_branches),
             opened: self.opened,
             authors: self.authors,
             steps: std::mem::take(&mut self.steps),

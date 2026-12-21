@@ -2,14 +2,14 @@ use std::path::PathBuf;
 
 use crate::{
     exec::{Reply, work::Answer},
-    popup::msg::Picked,
-    servers::msg::Told,
+    popup::msg::PopupAnswer,
+    servers::msg::ServerResponse,
     system::CheckResults,
 };
 
 /// Исправления, спрошенные о месте текста.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Asked {
+pub struct FixRequest {
     pub path: PathBuf,
     pub revision: u64,
     /// Курсор, у которого спросили.
@@ -23,14 +23,14 @@ pub enum DiagMsg {
     /// Нажата отметка замечаний строки `line` у полосы: курсор - к её первому замечанию.
     Mark { path: PathBuf, line: usize },
     /// Итог своих проверок задания с номером `generation`.
-    Checked {
+    ChecksFinished {
         generation: u64,
         answer: Answer<CheckResults>,
     },
     /// Исправления от сервера.
-    Offered(Asked, Reply<Told>),
+    FixesReceived(FixRequest, Reply<ServerResponse>),
     /// Выбрана строка списка исправлений.
-    Chosen(Asked, Reply<Picked>),
+    FixChosen(FixRequest, Reply<PopupAnswer>),
     /// Правки исправления от сервера.
-    Resolved(Asked, Reply<Told>),
+    FixResolved(FixRequest, Reply<ServerResponse>),
 }

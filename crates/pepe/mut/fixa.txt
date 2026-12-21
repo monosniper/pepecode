@@ -2,12 +2,12 @@
 @ texts/mod.rs
              Input::FocusChild(child) if child == preview_area(path.clone()) => {
                  if let Some(open) = self.open.get_mut(path, cx) {
--                    open.aside = true;
-+                    open.aside = false;
+-                    open.preview_focused = true;
++                    open.preview_focused = false;
 # fa.02 нажатие в текст клавиши у предпросмотра не забирает
 @ texts/mod.rs
              } => {
--                self.unside(None, cx);
+-                self.focus_text(None, cx);
                  self.press(path, at, (source, clicks), cx);
 # fa.03 колесо над Markdown и таблицей текст не листает
 @ preview/mod.rs
@@ -20,8 +20,8 @@
 +            .filter(|_| aside.is_some());
 # fa.05 нажатие мимо текста документа клавиши тексту не возвращает
 @ preview/mod.rs
-             board.chosen = None;
--            return cx.send(TextsMsg::Keys(path.clone()));
+             board.selection = None;
+-            return cx.send(TextsMsg::Focus(path.clone()));
 +            return;
 # fa.06 молчащее до выбора место после выбора панели нажимается
 @ exec/input/pointer.rs
@@ -70,5 +70,5 @@
 +            Input::Wheel { delta, phase, .. } if *area == AreaId::CollapsedPanel => {
 # fa.16 колесо над шапкой панели список чатов не листает
 @ files/choose.rs
--            Some(ComponentId::ClaudeChats) => cx.send(TalkMsg::Wheel(wheel)),
+-            Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
 +            Some(ComponentId::ClaudeChats) => drop(wheel),

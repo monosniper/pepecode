@@ -7,16 +7,16 @@ mod grep;
 mod line;
 pub mod msg;
 mod paint;
-mod swap;
+mod replace;
 pub mod view;
 
 use std::{path::PathBuf, time::Instant};
 
-use files::{Files, RANK, WALK};
-use find::{Find, Found};
-use grep::{Grep, Peeked, Veil};
-use line::{Line, Of};
-use msg::{SearchMsg, Then};
+use files::{FileSearch, RANK, SCAN_PROJECT};
+use find::{TextMatches, TextSearch};
+use grep::{Backdrop, PreviewedFile, ProjectSearch};
+use line::{SearchLine, SearchMode};
+use msg::{AfterSearch, SearchMsg};
 use pepe_core::Flags;
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
@@ -46,7 +46,7 @@ use crate::{
     status::msg::StatusMsg,
     system::ClipboardRead,
     texts::{
-        msg::{Cause, TextsEvent},
+        msg::{JumpCause, TextsEvent},
         view::Decorations,
     },
     widget::field::{Field, FieldOutcome},
@@ -55,7 +55,7 @@ use crate::{
 #[cfg(test)]
 pub(crate) use line::ACTS;
 
-const VEIL: AreaRef = AreaRef {
+const BACKDROP: AreaRef = AreaRef {
     component: ComponentId::Search,
     area: AreaId::Backdrop,
 };
@@ -65,20 +65,20 @@ const GLIDE_DEADLINE: &str = "доезд списка";
 
 /// Что закрытая строка оставляет следующей.
 #[derive(Default)]
-struct Kept {
+struct SavedSearch {
     flags: Flags,
-    files: Files,
-    grep: Grep,
+    files: FileSearch,
+    grep: ProjectSearch,
 }
 
 #[derive(Default)]
 pub struct Search {
-    line: TrackedMap<Line>,
-    found: TrackedMap<Found>,
-    peeked: TrackedMap<Peeked>,
+    line: TrackedMap<SearchLine>,
+    found: TrackedMap<TextMatches>,
+    previewed: TrackedMap<PreviewedFile>,
     /// Есть, пока открыто окошко поиска по проекту.
-    veil: TrackedMap<Veil>,
-    kept: Kept,
+    veil: TrackedMap<Backdrop>,
+    saved: SavedSearch,
     /// Проект, о котором `kept`.
     root: Option<PathBuf>,
     /// Сколько строк открыто за всё время.
@@ -86,18 +86,18 @@ pub struct Search {
 }
 
 views_from_state! { Search {
-    line: Line[id: ()] => {
+    line: SearchLine[id: ()] => {
         Prompt(id),
         Area(AreaRef { component: ComponentId::Search, area: AreaId::InputLine }),
         Place(PlaceId { area: AreaRef { component: ComponentId::Search, area: AreaId::InputLine }, .. })
             = PlaceId::self_placed(PROMPT),
     }
-    found: Found[path: PathBuf] => { Decorations((ComponentId::Search, path)) }
-    veil: Veil[id: ()] => {
-        Area(VEIL),
-        Place(PlaceId { area: VEIL, parent: VEIL }),
+    found: TextMatches[path: PathBuf] => { Decorations((ComponentId::Search, path)) }
+    veil: Backdrop[id: ()] => {
+        Area(BACKDROP),
+        Place(PlaceId { area: BACKDROP, parent: BACKDROP }),
     }
-    peeked: Peeked[path: PathBuf] => {
+    previewed: PreviewedFile[path: PathBuf] => {
         Place(PlaceId { area: AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: PROMPT }),
     }
 } }
@@ -109,22 +109,23 @@ impl Search {
         &mut self,
         origin: Origin,
         (text, with): (String, Option<String>),
-        of: Of,
+        of: SearchMode,
         cx: &mut Cx<Self>,
     ) {
         self.opened += 1;
-        let flags = self.line.get(&()).map_or(self.kept.flags, |it| it.flags);
-        let line = Line::new((self.opened, origin), text, with, flags, of);
-        let again = matches!(line.of, Of::Find(_));
-        if matches!(line.of, Of::Grep(_)) {
-            self.veil.insert((), Veil, cx);
+        let flags = self.line.get(&()).map_or(self.saved.flags, |it| it.flags);
+        let line = SearchLine::new((self.opened, origin), text, with, flags, of);
+        let again = matches!(line.mode, SearchMode::Find(_));
+        if matches!(line.mode, SearchMode::Grep(_)) {
+            self.veil.insert((), Backdrop, cx);
         }
         match self.line.insert((), line, cx) {
             // Найденное стоит, пока ищут заново.
-            Some(Line {
-                of: Of::Find(_), ..
+            Some(SearchLine {
+                mode: SearchMode::Find(_),
+                ..
             }) if again => {}
-            Some(former) => self.shut(former, cx),
+            Some(former) => self.close_and_keep(former, cx),
             None => {}
         }
         cx.focus(PROMPT);
@@ -133,53 +134,53 @@ impl Search {
     /// Открытая строка закрыта.
     fn close(&mut self, cx: &mut Cx<Self>) {
         if let Some(line) = self.line.remove(&(), cx) {
-            self.shut(line, cx);
+            self.close_and_keep(line, cx);
         }
     }
 
     /// Работы закрытой строки не нужны, нужное следующей - остаётся.
-    fn shut(&mut self, line: Line, cx: &mut Cx<Self>) {
-        self.kept.flags = line.flags;
-        match line.of {
-            Of::Find(_) => {
+    fn close_and_keep(&mut self, line: SearchLine, cx: &mut Cx<Self>) {
+        self.saved.flags = line.flags;
+        match line.mode {
+            SearchMode::Find(_) => {
                 cx.cancel(find::FIND);
                 for path in self.found.ids() {
                     self.found.remove(&path, cx);
                 }
             }
-            Of::File(files) => {
+            SearchMode::File(files) => {
                 cx.cancel(RANK);
-                self.kept.files = files;
+                self.saved.files = files;
             }
-            Of::Grep(grep) => {
+            SearchMode::Grep(grep) => {
                 self.veil.remove(&(), cx);
-                self.rest_grep(*grep, cx);
+                self.close_project_search(*grep, cx);
             }
         }
     }
 
     /// Что остаётся после падения.
-    fn spared(&self) -> Kept {
+    fn state_after_panic(&self) -> SavedSearch {
         let line = self.line.get(&());
-        let files = match line.map(|line| &line.of) {
-            Some(Of::File(files)) => files,
-            _ => &self.kept.files,
+        let files = match line.map(|line| &line.mode) {
+            Some(SearchMode::File(files)) => files,
+            _ => &self.saved.files,
         };
 
-        Kept {
-            flags: line.map_or(self.kept.flags, |line| line.flags),
-            files: files.spared(),
-            ..Kept::default()
+        SavedSearch {
+            flags: line.map_or(self.saved.flags, |line| line.flags),
+            files: files.without_results(),
+            ..SavedSearch::default()
         }
     }
 
     /// Проект другой: строка закрыта, файлы и найденное прежнего забыты.
     fn forget_project(&mut self, cx: &mut Cx<Self>) {
         self.close(cx);
-        cx.cancel(WALK);
-        self.kept = Kept {
-            flags: self.kept.flags,
-            ..Kept::default()
+        cx.cancel(SCAN_PROJECT);
+        self.saved = SavedSearch {
+            flags: self.saved.flags,
+            ..SavedSearch::default()
         };
     }
 }
@@ -192,23 +193,24 @@ impl Search {
             return;
         };
         let (finds, files) = (
-            matches!(line.of, Of::Find(_)),
-            matches!(line.of, Of::File(_)),
+            matches!(line.mode, SearchMode::Find(_)),
+            matches!(line.mode, SearchMode::File(_)),
         );
         let aside = act == K::ListOpenAside || cx.views().modifiers_held(Gesture::Aside.mods());
         match act {
             K::CommonCancel | K::FindInFile | K::FindProject | K::FindFile => self.close(cx),
-            K::ReplaceInFile | K::ReplaceProject => self.flip_replace(cx),
-            K::FindCase => self.switch(SearchToggle::Case, cx),
-            K::FindWord => self.switch(SearchToggle::Word, cx),
-            K::FindRegex => self.switch(SearchToggle::Regex, cx),
+            K::ReplaceInFile | K::ReplaceProject => self.toggle_replace(cx),
+            K::FindCase => self.toggle(SearchToggle::Case, cx),
+            K::FindWord => self.toggle(SearchToggle::Word, cx),
+            K::FindRegex => self.toggle(SearchToggle::Regex, cx),
             K::FocusNext | K::FocusPrev => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.on_replace = line.with.is_some() && !line.on_replace;
+                    line.replace_focused =
+                        line.replacement_field.is_some() && !line.replace_focused;
                 }
             }
             K::ListAccept | K::ListOpenAside | K::FindSelectFound if finds => match act {
-                _ if line.on_replace => self.replace_one(cx),
+                _ if line.replace_focused => self.replace_one(cx),
                 K::FindSelectFound => self.select_found(cx),
                 _ => self.jump(if aside { -1 } else { 1 }, cx),
             },
@@ -230,15 +232,15 @@ impl Search {
     /// Действие списка под строкой; `false` - оно не списка.
     fn step(&mut self, act: K, cx: &mut Cx<Self>) -> bool {
         let (rows, now) = (self.file_rows(cx), cx.now);
-        match self.line.get(&()).map(|line| &line.of) {
-            Some(Of::Grep(_)) => return self.grep_step(act, cx),
-            Some(Of::File(files)) => {
+        match self.line.get(&()).map(|line| &line.mode) {
+            Some(SearchMode::Grep(_)) => return self.grep_step(act, cx),
+            Some(SearchMode::File(files)) => {
                 let Some(row) = files.list.step(act, rows, false, |_| false) else {
                     return false;
                 };
                 if row != files.list.selected()
                     && let Some(line) = self.line.get_mut(&(), cx)
-                    && let Of::File(files) = &mut line.of
+                    && let SearchMode::File(files) = &mut line.mode
                 {
                     files.list.select(row, rows, now);
                 }
@@ -258,39 +260,39 @@ impl Search {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
-        let (number, before) = (line.number, line.query.text().to_owned());
-        let edited = edit(line.typing(), number, cx) == FieldOutcome::Edited;
+        let (number, before) = (line.number, line.query_field.text().to_owned());
+        let edited = edit(line.focused_field(), number, cx) == FieldOutcome::Edited;
         // Файлы ранжируются на каждую правку.
-        if line.query.text() != before || edited && matches!(line.of, Of::File(_)) {
-            self.retyped(cx);
+        if line.query_field.text() != before || edited && matches!(line.mode, SearchMode::File(_)) {
+            self.query_changed(cx);
         }
     }
 
     /// Искомое другое.
-    fn retyped(&mut self, cx: &mut Cx<Self>) {
-        match self.line.get(&()).map(|line| &line.of) {
-            Some(Of::Find(_)) => self.seek(Then::Select, cx),
-            Some(Of::Grep(_)) => self.retype(cx),
-            Some(Of::File(_)) => self.rank(cx),
+    fn query_changed(&mut self, cx: &mut Cx<Self>) {
+        match self.line.get(&()).map(|line| &line.mode) {
+            Some(SearchMode::Find(_)) => self.run_search(AfterSearch::Select, cx),
+            Some(SearchMode::Grep(_)) => self.schedule_project_search(cx),
+            Some(SearchMode::File(_)) => self.rank_files(cx),
             None => {}
         }
     }
 
-    fn switch(&mut self, switch: SearchToggle, cx: &mut Cx<Self>) {
+    fn toggle(&mut self, switch: SearchToggle, cx: &mut Cx<Self>) {
         if let Some(line) = self.line.get_mut(&(), cx) {
-            line.flip(switch);
-            self.retyped(cx);
+            line.toggle(switch);
+            self.query_changed(cx);
         }
     }
 
-    fn flip_replace(&mut self, cx: &mut Cx<Self>) {
+    fn toggle_replace(&mut self, cx: &mut Cx<Self>) {
         if let Some(line) = self.line.get_mut(&(), cx) {
-            line.flip_replace();
+            line.toggle_replace();
         }
     }
 
     /// Указатель в точке `at` - полю `id`.
-    fn aim_field(
+    fn with_field_at(
         &mut self,
         (id, at): (usize, Point),
         cx: &mut Cx<Self>,
@@ -326,11 +328,11 @@ impl Search {
             )
         );
         if !still && let Some(grep) = self.grep_mut(cx) {
-            grep.inside = None;
+            grep.focused_preview = None;
         }
         match button {
             Some(FindButton::Close) => return self.close(cx),
-            Some(FindButton::Expand) => return self.flip_replace(cx),
+            Some(FindButton::Expand) => return self.toggle_replace(cx),
             Some(FindButton::Previous) => return self.jump(-1, cx),
             Some(FindButton::Next) => return self.jump(1, cx),
             Some(FindButton::Replace) => return self.replace_one(cx),
@@ -342,22 +344,22 @@ impl Search {
         }
         match spot {
             Some(FinderSpot::Find(FindSpot::Field(id))) => {
-                self.aim_field((id, at), cx, |field, at, by| {
+                self.with_field_at((id, at), cx, |field, at, by| {
                     field.press(at, (clicks, shift), by);
                 });
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.on_replace = id == 1;
+                    line.replace_focused = id == 1;
                 }
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
-            Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.switch(switch, cx),
-            Some(FinderSpot::Check(row)) => self.flip_check(row, cx),
+            Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.toggle(switch, cx),
+            Some(FinderSpot::Check(row)) => self.toggle_excluded(row, cx),
             Some(FinderSpot::Line(row)) if self.grep().is_some() => {
                 self.press_row(row, (clicks, shift), cx);
             }
             Some(FinderSpot::Line(row)) => {
                 if let Some(line) = self.line.get_mut(&(), cx)
-                    && let Of::File(files) = &mut line.of
+                    && let SearchMode::File(files) = &mut line.mode
                 {
                     files.list.select_in_place(row);
                 }
@@ -404,12 +406,12 @@ impl Component for Search {
                 revision,
                 then,
                 answer,
-            } => self.sought(revision, then, answer, cx),
+            } => self.matches_found(revision, then, answer, cx),
             SearchMsg::Replaced { revision, all } => self.replaced(revision, all, cx),
-            SearchMsg::Walked { root, answer } => self.walked(root, answer, cx),
+            SearchMsg::FilesListed { root, answer } => self.scan_finished(root, answer, cx),
             SearchMsg::Ranked(answer) => self.ranked(answer, cx),
-            SearchMsg::Grepped(answer) => self.grepped(answer, cx),
-            SearchMsg::Tinted { path, reply } => self.tinted(&path, reply, cx),
+            SearchMsg::ProjectMatches(answer) => self.results_received(answer, cx),
+            SearchMsg::Tinted { path, reply } => self.colors_received(&path, reply, cx),
             SearchMsg::Planned(answer) => self.planned(answer, cx),
             SearchMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
         }
@@ -420,17 +422,17 @@ impl Component for Search {
         match event {
             Event::Texts(TextsEvent::Jumped {
                 path,
-                cause: Cause::Chosen,
+                cause: JumpCause::SearchResult,
                 ..
-            }) if self.grep().is_some() && self.peeked.get(path).is_some() => self.close(cx),
+            }) if self.grep().is_some() && self.previewed.get(path).is_some() => self.close(cx),
             // Список файлов - заново, только если файлы появились или пропали.
             Event::Disk(DiskEvent::Changed { moved, .. }) => {
-                self.outdate(cx);
+                self.mark_outdated(cx);
                 if !moved.is_empty() {
                     self.files_moved(cx);
                 }
             }
-            Event::Disk(DiskEvent::Swapped) => self.swapped(cx),
+            Event::Disk(DiskEvent::ReplaceFinished) => self.replace_finished(cx),
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
                 self.grep_moved((old, new), cx);
                 self.files_moved(cx);
@@ -461,7 +463,7 @@ impl Component for Search {
             Input::Close => self.close(cx),
             Input::FocusChild(child) => {
                 if let Some(grep) = self.grep_mut(cx) {
-                    grep.inside = Some(child);
+                    grep.focused_preview = Some(child);
                 }
             }
             Input::Pointer {
@@ -474,7 +476,7 @@ impl Component for Search {
                 at,
                 source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(id))),
                 ..
-            } => self.aim_field((id, at), cx, Field::drag_selection),
+            } => self.with_field_at((id, at), cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
             _ => {}
         }
@@ -500,17 +502,17 @@ impl Component for Search {
         out: &mut Display,
     ) {
         match area {
-            AreaId::Backdrop => self.shade((look, seen), out),
+            AreaId::Backdrop => self.paint_backdrop((look, seen), out),
             _ => self.draw(now, (look, seen), out),
         }
     }
 
     /// Поиск по проекту после паузы набора; список едет - кадры.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let (list, due) = match &self.line.get(&())?.of {
-            Of::Find(_) => return None,
-            Of::File(files) => (&files.list, None),
-            Of::Grep(grep) => (&grep.list, grep.due),
+        let (list, due) = match &self.line.get(&())?.mode {
+            SearchMode::Find(_) => return None,
+            SearchMode::File(files) => (&files.list, None),
+            SearchMode::Grep(grep) => (&grep.list, grep.due),
         };
         let glide = list.due(now).map(|at| Deadline {
             at,
@@ -526,13 +528,13 @@ impl Component for Search {
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        self.grep_due(cx);
+        self.run_project_search(cx);
     }
 
     /// Строка закрыта, найденное забыто; переключатели и файлы проекта остаются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Self {
-            kept: self.spared(),
+            saved: self.state_after_panic(),
             root: self.root.take(),
             opened: self.opened,
             ..Self::default()

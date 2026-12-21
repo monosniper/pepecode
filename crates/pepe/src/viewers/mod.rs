@@ -16,8 +16,8 @@ use std::{
     time::Instant,
 };
 
-use msg::{Retry, ViewersMsg};
-use pdf::Book;
+use msg::{AfterInstall, ViewersMsg};
+use pdf::PdfTab;
 use pepe_lib::{
     infra::util::relative,
     viewers::{
@@ -35,7 +35,7 @@ use pepe_ui::{
     picture::Picture,
     text::{Phrase, Text as Label, t},
 };
-use view::{ACTS, ViewedView, ViewerContent, view_area};
+use view::{ACTS, ViewerContent, ViewerContentView, view_area};
 
 use crate::{
     exec::{
@@ -48,7 +48,7 @@ use crate::{
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    need::msg::Purpose,
+    requirements::msg::Purpose,
     status::msg::StatusMsg,
     system::DiskStamp,
     widget::list::ListScroll,
@@ -59,21 +59,21 @@ const GLIDE_DEADLINE: &str = "доезд списка архива";
 const PAGES_DEADLINE: &str = "доезд страниц PDF";
 
 /// Чтение вида файла: повторное снимает прежнее.
-fn reading(path: &Path) -> RequestSlot {
+fn read_slot(path: &Path) -> RequestSlot {
     RequestSlot::for_file("view", path)
 }
 
 /// Картинка во вкладке; `since` - начало анимации.
 #[derive(Debug)]
-struct Shot {
+struct PictureTab {
     picture: Arc<Picture>,
     zoom: Option<Zoom>,
-    since: Instant,
+    animation_start: Instant,
     video: Option<String>,
 }
 
 #[derive(Debug)]
-struct Packed {
+struct ArchiveTab {
     format: Format,
     /// `None` - читается.
     listing: Option<Result<Arc<Listing>, String>>,
@@ -83,7 +83,7 @@ struct Packed {
     target: Option<String>,
 }
 
-impl Packed {
+impl ArchiveTab {
     fn count(&self) -> usize {
         match &self.listing {
             Some(Ok(listing)) => listing.entries.len(),
@@ -102,82 +102,82 @@ impl Packed {
 }
 
 #[derive(Debug)]
-enum Shows {
+enum TabContent {
     /// Картинка читается.
     Reading,
-    Picture(Shot),
+    Picture(PictureTab),
     /// Кадр видео готовится (`None`) или не получен.
     Frame(Option<String>),
     /// Картинка или PDF не прочитались.
     Broken(String),
-    Archive(Packed),
+    Archive(ArchiveTab),
     /// PDF разбирается (`None`) или открыт: в коробке - он в разы крупнее остальных.
-    Pdf(Option<Box<Book>>),
+    Pdf(Option<Box<PdfTab>>),
 }
 
 /// Вид вкладки.
 #[derive(Debug)]
-struct Sheet {
+struct ViewerTab {
     /// Открытие текста, за которым вид едет.
     opened: u64,
     /// Отметка файла, которую видел последний начатый чтением.
     disk: Option<DiskStamp>,
-    shows: Shows,
+    content: TabContent,
     /// Прошлая точка протяжки картинки.
-    pan: Option<Point>,
+    last_drag_point: Option<Point>,
 }
 
 #[derive(Default)]
 pub struct Viewers {
-    sheets: TrackedMap<Sheet>,
+    tabs: TrackedMap<ViewerTab>,
 }
 
 views_from_state! { Viewers {
-    sheets: Sheet[path: PathBuf] => {
+    tabs: ViewerTab[path: PathBuf] => {
         ViewerContent(path),
         Area(AreaRef { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
     }
 } }
 
-impl ComputeView<ViewerContent> for Sheet {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewedView {
-        let note = |error, title: Label, detail: &str| ViewedView::Note {
+impl ComputeView<ViewerContent> for ViewerTab {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewerContentView {
+        let note = |error, title: Label, detail: &str| ViewerContentView::Note {
             error,
             title: t(title).into(),
             detail: detail.into(),
         };
-        match &self.shows {
-            Shows::Reading => ViewedView::Reading,
-            Shows::Frame(None) => note(false, Label::GettingFrame, ""),
-            Shows::Frame(Some(error)) => note(true, Label::FrameFailed, error),
-            Shows::Broken(error) => note(true, unreadable(path), error),
-            Shows::Pdf(None) => ViewedView::Pdf {
+        match &self.content {
+            TabContent::Reading => ViewerContentView::Reading,
+            TabContent::Frame(None) => note(false, Label::GettingFrame, ""),
+            TabContent::Frame(Some(error)) => note(true, Label::FrameFailed, error),
+            TabContent::Broken(error) => note(true, unreadable(path), error),
+            TabContent::Pdf(None) => ViewerContentView::Pdf {
                 pages: None,
                 current: 0,
                 top: 0.0,
-                strip: 0.0,
+                thumbnails_top: 0.0,
                 drawn: Vec::new(),
                 thumbs: Vec::new(),
             },
-            Shows::Pdf(Some(book)) => {
+            TabContent::Pdf(Some(book)) => {
                 let (drawn, thumbs) = book.pictures();
-                ViewedView::Pdf {
+                ViewerContentView::Pdf {
                     pages: Some(book.pages.len()),
                     current: book.current,
-                    top: book.sight.top(),
-                    strip: book.strip.top(),
+                    top: book.pages_scroll.top(),
+                    thumbnails_top: book.thumbnails_scroll.top(),
                     drawn,
                     thumbs,
                 }
             }
-            Shows::Picture(shot) => {
+            TabContent::Picture(shot) => {
                 // Действующий масштаб - по месту под полосой.
                 seen.read::<crate::panes::view::PaneRects>(&());
                 seen.place(&view_area(path.clone()));
-                let room = room(path, &seen.views());
+                let room = content_rect(path, &seen.views());
                 let room = room.map(|rect| (rect.width as usize, rect.height as usize));
                 let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
-                ViewedView::Picture {
+                ViewerContentView::Picture {
                     size: (shot.picture.width, shot.picture.height),
                     frames: shot.picture.frames.len(),
                     zoom: shot.zoom,
@@ -185,7 +185,7 @@ impl ComputeView<ViewerContent> for Sheet {
                     video: shot.video.clone(),
                 }
             }
-            Shows::Archive(packed) => ViewedView::Archive {
+            TabContent::Archive(packed) => ViewerContentView::Archive {
                 count: packed.listing.as_ref().map(|listing| match listing {
                     Ok(listing) => Ok(listing.count),
                     Err(error) => Err(error.clone()),
@@ -198,7 +198,7 @@ impl ComputeView<ViewerContent> for Sheet {
     }
 }
 
-impl ComputeView<Area> for Sheet {
+impl ComputeView<Area> for ViewerTab {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
         let keys = KeyHandling {
             context: Context::Viewer,
@@ -215,7 +215,7 @@ impl ComputeView<Area> for Sheet {
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
-fn room(path: &Path, seen: &ViewReader) -> Option<Rect> {
+fn content_rect(path: &Path, seen: &ViewReader) -> Option<Rect> {
     paint::pane(path, seen)
 }
 
@@ -232,26 +232,26 @@ fn failed(path: &Path) -> String {
 }
 
 /// Итог работы чтения: упавшая работа - "не прочитан".
-fn picked<V>(path: &Path, answer: Answer<Result<V, String>>) -> Result<V, String> {
+fn read_result<V>(path: &Path, answer: Answer<Result<V, String>>) -> Result<V, String> {
     match answer {
         Answer::Fresh(it) | Answer::Cached(it) => it,
         Answer::Failed => Err(failed(path)),
     }
 }
 
-impl Shot {
-    fn new(picture: Picture, video: Option<String>, since: Instant) -> Self {
-        Shot {
+impl PictureTab {
+    fn new(picture: Picture, video: Option<String>, animation_start: Instant) -> Self {
+        PictureTab {
             picture: Arc::new(picture),
             zoom: None,
-            since,
+            animation_start,
             video,
         }
     }
 
     /// Кадр анимации в `now` и когда сменится; `None` - не анимация.
     fn frame(&self, now: Instant) -> Option<(usize, Instant)> {
-        let elapsed = now.saturating_duration_since(self.since);
+        let elapsed = now.saturating_duration_since(self.animation_start);
         let (frame, left) = self.picture.frame_at(elapsed)?;
 
         Some((frame, now + left))
@@ -262,13 +262,13 @@ impl Shot {
 impl Viewers {
     /// Распаковка архива `path` в папку рядом; нужна программа - сначала вопрос о ней.
     fn unpack(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(format) = self.packed(path, cx).map(|packed| packed.format) else {
+        let Some(format) = self.archive_tab_mut(path, cx).map(|packed| packed.format) else {
             return;
         };
         match archive::program(path, format) {
             Some((program, extension)) => {
                 let purpose = Purpose::Archive(extension);
-                self.lacking(path, (vec![program], purpose), Retry::Unpack, cx);
+                self.ask_for_program(path, (vec![program], purpose), AfterInstall::Unpack, cx);
             }
             None => self.start_unpacking(path, cx),
         }
@@ -276,7 +276,9 @@ impl Viewers {
 
     /// Распаковка начинается; уже идёт - ничего.
     fn start_unpacking(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let packed = self.packed(path, cx).filter(|packed| !packed.unpacking);
+        let packed = self
+            .archive_tab_mut(path, cx)
+            .filter(|packed| !packed.unpacking);
         let Some(packed) = packed else {
             return;
         };
@@ -306,7 +308,7 @@ impl Viewers {
             Answer::Fresh(it) | Answer::Cached(it) => it,
             Answer::Failed => (Err(failed(path)), String::new()),
         };
-        if let Some(packed) = self.packed(path, cx) {
+        if let Some(packed) = self.archive_tab_mut(path, cx) {
             packed.unpacking = false;
             packed.target = Some(next).filter(|name| !name.is_empty());
         }
@@ -325,7 +327,7 @@ impl Viewers {
     /// Видео открывает программа системы.
     fn play(&mut self, path: &Path, cx: &mut Cx<Self>) {
         let playable =
-            (self.sheets.get(&path.to_owned())).is_some_and(|sheet| sheet.playable(path));
+            (self.tabs.get(&path.to_owned())).is_some_and(|sheet| sheet.is_playable(path));
         if !playable {
             return;
         }
@@ -340,11 +342,11 @@ impl Viewers {
     }
 }
 
-type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
+type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Строк списка архива в месте его вида.
 fn archive_page(path: &Path, seen: &ViewReader) -> usize {
-    let rect = room(path, seen).unwrap_or_default();
+    let rect = content_rect(path, seen).unwrap_or_default();
 
     archive_rows(rect.area(), seen.look().scale.ui).max(1)
 }
@@ -359,18 +361,18 @@ impl Component for Viewers {
     fn handle(&mut self, msg: ViewersMsg, cx: &mut Cx<Self>) {
         match msg {
             ViewersMsg::Decoded { path, answer } => self.decoded(&path, answer, cx),
-            ViewersMsg::Framed { path, answer } => self.framed(&path, answer, cx),
+            ViewersMsg::VideoFrameReady { path, answer } => self.framed(&path, answer, cx),
             ViewersMsg::Listed { path, answer } => self.listed(&path, answer, cx),
             ViewersMsg::Unpacked { path, answer } => self.unpacked(&path, answer, cx),
-            ViewersMsg::Opened { path, answer } => self.opened(&path, answer, cx),
-            ViewersMsg::Paged {
+            ViewersMsg::PdfParsed { path, answer } => self.opened(&path, answer, cx),
+            ViewersMsg::PageReady {
                 path,
                 document,
                 job,
                 answer,
             } => self.paged(&path, (&document, job), answer, cx),
             ViewersMsg::Played { path, answer } => {
-                if let Err(error) = picked(&path, answer) {
+                if let Err(error) = read_result(&path, answer) {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
@@ -396,7 +398,7 @@ impl Component for Viewers {
                 ..
             }) => self.settle(path, cx),
             ViewId::Style(()) => {
-                for path in self.books() {
+                for path in self.pdf_tabs() {
                     self.settle(&path, cx);
                 }
             }
@@ -409,11 +411,11 @@ impl Component for Viewers {
         let now = cx.now;
         let seen = cx.views();
         let due = |path: &PathBuf| {
-            room(path, &seen).is_some()
-                && matches!(&self.sheets.get(path).map(|sheet| &sheet.shows),
-                    Some(Shows::Pdf(Some(book))) if book.due(now).is_some_and(|at| at <= now))
+            content_rect(path, &seen).is_some()
+                && matches!(&self.tabs.get(path).map(|sheet| &sheet.content),
+                    Some(TabContent::Pdf(Some(book))) if book.due(now).is_some_and(|at| at <= now))
         };
-        let paths: Vec<PathBuf> = self.books().into_iter().filter(due).collect();
+        let paths: Vec<PathBuf> = self.pdf_tabs().into_iter().filter(due).collect();
         for path in paths {
             self.settle(&path, cx);
         }
@@ -433,8 +435,8 @@ impl Component for Viewers {
             } => self.press(path, (spot, at), cx),
             Input::Drag { at, .. } => self.pull(path, at, cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(sheet) = self.sheets.get_mut(path, cx) {
-                    sheet.pan = None;
+                if let Some(sheet) = self.tabs.get_mut(path, cx) {
+                    sheet.last_drag_point = None;
                 }
             }
             Input::Wheel { at, delta, phase } => self.wheel(path, (at, (delta, phase)), cx),
@@ -452,7 +454,7 @@ impl Component for Viewers {
         let AreaId::Viewer(path) = area else {
             return None;
         };
-        let sheet = self.sheets.get(path)?;
+        let sheet = self.tabs.get(path)?;
         let place = seen.place(&view_area(path.clone()))?.1.rect;
 
         Some(sheet.under(path, (place, at, now), seen))
@@ -468,7 +470,7 @@ impl Component for Viewers {
         out: &mut Display,
     ) {
         if let AreaId::Viewer(path) = area
-            && let Some(sheet) = self.sheets.get(path)
+            && let Some(sheet) = self.tabs.get(path)
         {
             sheet.paint(path, (rect, now), (look, seen), out);
         }
@@ -478,23 +480,23 @@ impl Component for Viewers {
     /// у вида на экране.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let shown = self
-            .sheets
+            .tabs
             .iter()
-            .filter(|(path, _)| room(path, seen).is_some());
-        let due = |(path, sheet): (&PathBuf, &Sheet)| match &sheet.shows {
-            Shows::Picture(shot) if paint::active(path, seen) => {
+            .filter(|(path, _)| content_rect(path, seen).is_some());
+        let due = |(path, sheet): (&PathBuf, &ViewerTab)| match &sheet.content {
+            TabContent::Picture(shot) if paint::active(path, seen) => {
                 shot.frame(now).map(|(_, at)| Deadline {
                     at,
                     redraw: RedrawNeed::AtDeadline,
                     name: FRAME_DEADLINE,
                 })
             }
-            Shows::Archive(packed) => packed.sight.animation_end(now).map(|at| Deadline {
+            TabContent::Archive(packed) => packed.sight.animation_end(now).map(|at| Deadline {
                 at,
                 redraw: RedrawNeed::UntilDeadline,
                 name: GLIDE_DEADLINE,
             }),
-            Shows::Pdf(Some(book)) => book.due(now).map(|at| Deadline {
+            TabContent::Pdf(Some(book)) => book.due(now).map(|at| Deadline {
                 at,
                 redraw: RedrawNeed::UntilDeadline,
                 name: PAGES_DEADLINE,

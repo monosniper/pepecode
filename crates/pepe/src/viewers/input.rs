@@ -12,7 +12,7 @@ use pepe_lib::{
 use pepe_ui::draw::{hits::ZoomButton, pen::ViewSpot};
 
 use super::pdf::frame_in;
-use super::{Sheet, Shows, Viewers, WheelOf, archive_page, room};
+use super::{TabContent, ViewerTab, Viewers, WheelEvent, archive_page, content_rect};
 use crate::{
     exec::{
         Cx,
@@ -26,13 +26,13 @@ use crate::{
 impl Viewers {
     /// Масштаб картинки `path` после `op` в её месте.
     fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
-        let Some(rect) = room(path, &cx.views()) else {
+        let Some(rect) = content_rect(path, &cx.views()) else {
             return;
         };
-        let Some(Sheet {
-            shows: Shows::Picture(shot),
+        let Some(ViewerTab {
+            content: TabContent::Picture(shot),
             ..
-        }) = self.sheets.get_mut(path, cx)
+        }) = self.tabs.get_mut(path, cx)
         else {
             return;
         };
@@ -43,8 +43,8 @@ impl Viewers {
     /// Клавиша вида: масштаб картинки, распаковка и листание архива.
     pub(super) fn act(&mut self, path: &PathBuf, act: K, cx: &mut Cx<Self>) {
         let picture = matches!(
-            self.sheets.get(path).map(|sheet| &sheet.shows),
-            Some(Shows::Picture(_))
+            self.tabs.get(path).map(|sheet| &sheet.content),
+            Some(TabContent::Picture(_))
         );
         if let Some(op) = zoom_key(act).filter(|_| picture) {
             return self.zoom(path, op, cx);
@@ -52,17 +52,17 @@ impl Viewers {
         if act == K::ArchiveUnpack {
             return self.unpack(path, cx);
         }
-        if let Some(rect) = room(path, &cx.views()) {
+        if let Some(rect) = content_rect(path, &cx.views()) {
             let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
             let page = (frame.view / frame.line).max(1) as f64;
             let lines = scroll_lines(Some(act), ARROW, page);
-            if let Some((book, lines)) = self.book_mut(path, cx).zip(lines) {
+            if let Some((book, lines)) = self.pdf_tab_mut(path, cx).zip(lines) {
                 book.push(lines, frame, now);
                 return self.settle(path, cx);
             }
         }
         let (now, page) = (cx.now, archive_page(path, &cx.views()));
-        let Some(packed) = self.packed(path, cx) else {
+        let Some(packed) = self.archive_tab_mut(path, cx) else {
             return;
         };
         if let Some(lines) = scroll_lines(Some(act), 1.0, page as f64) {
@@ -93,18 +93,18 @@ impl Viewers {
                 self.zoom(path, op, cx);
             }
             ViewSpot::Picture => {
-                if let Some(sheet) = self.sheets.get_mut(path, cx) {
-                    sheet.pan = Some(at);
+                if let Some(sheet) = self.tabs.get_mut(path, cx) {
+                    sheet.last_drag_point = Some(at);
                     cx.capture_pointer(PointerCapture::Drag);
                 }
             }
             ViewSpot::Unpack => self.unpack(path, cx),
             ViewSpot::Thumb(page) => {
-                let Some(rect) = room(path, &cx.views()) else {
+                let Some(rect) = content_rect(path, &cx.views()) else {
                     return;
                 };
                 let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
-                if let Some(book) = self.book_mut(path, cx) {
+                if let Some(book) = self.pdf_tab_mut(path, cx) {
                     book.go_to(page, frame, now);
                     self.settle(path, cx);
                 }
@@ -114,7 +114,8 @@ impl Viewers {
 
     /// Протяжка картинки: середина идёт за указателем.
     pub(super) fn pull(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
-        let from = (self.sheets.get_mut(path, cx)).and_then(|sheet| sheet.pan.replace(at));
+        let from =
+            (self.tabs.get_mut(path, cx)).and_then(|sheet| sheet.last_drag_point.replace(at));
         if let Some(from) = from {
             self.zoom(path, ZoomOp::Pan((at.x - from.x, at.y - from.y)), cx);
         }
@@ -124,24 +125,24 @@ impl Viewers {
     pub(super) fn wheel(
         &mut self,
         path: &PathBuf,
-        (at, wheel): (Point, WheelOf),
+        (at, wheel): (Point, WheelEvent),
         cx: &mut Cx<Self>,
     ) {
         let seen = cx.views();
-        let (Some(rect), line) = (room(path, &seen), seen.look().line() as f64) else {
+        let (Some(rect), line) = (content_rect(path, &seen), seen.look().line() as f64) else {
             return;
         };
         let (now, page) = (cx.now, archive_page(path, &seen));
-        match self.sheets.get(path).map(|sheet| &sheet.shows) {
-            Some(Shows::Picture(_)) => {
+        match self.tabs.get(path).map(|sheet| &sheet.content) {
+            Some(TabContent::Picture(_)) => {
                 use pepe_lib::editor::scroll::WheelInput::{Drag, Push};
                 if let Push(lines) | Drag(lines) = wheel_of(wheel.0, wheel.1, line) {
                     let at = (at.x - rect.x, at.y - rect.y);
                     self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
                 }
             }
-            Some(Shows::Archive(_)) => {
-                if let Some(packed) = self.packed(path, cx) {
+            Some(TabContent::Archive(_)) => {
+                if let Some(packed) = self.archive_tab_mut(path, cx) {
                     let rows = Rows::Even {
                         count: packed.count(),
                         page,
@@ -149,9 +150,9 @@ impl Viewers {
                     packed.sight.wheel(wheel, line, rows, now);
                 }
             }
-            Some(Shows::Pdf(Some(_))) => {
+            Some(TabContent::Pdf(Some(_))) => {
                 let frame = frame_in(rect, &seen);
-                if let Some(book) = self.book_mut(path, cx) {
+                if let Some(book) = self.pdf_tab_mut(path, cx) {
                     book.wheel((at.x - rect.x, wheel), (frame, line), now);
                     self.settle(path, cx);
                 }

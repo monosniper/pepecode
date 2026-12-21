@@ -40,7 +40,7 @@ use crate::{
     scenarios::harness::{Harness, outline, spot},
     servers::view::{LanguageServer, Outline, Problems},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
     },
 };
@@ -99,9 +99,9 @@ fn opened(
     rig.cycle.exec.send(ConfigMsg::Settings(settings(&rig)));
     let (path, how) = (
         rig.path(file),
-        How {
+        OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         },
     );
     rig.cycle.exec.send(TextsMsg::Open {
@@ -133,11 +133,11 @@ fn faked(h: &Harness, name: &str) -> Rig {
         woken,
         home: TempDir::new("edge-faked"),
     };
-    let (path, how) = (h.path(name), How::default());
+    let (path, how) = (h.path(name), OpenParams::default());
     rig.cycle.exec.send(TextsMsg::Open {
         path: path.clone(),
         at: None,
-        how: How { show: true, ..how },
+        how: OpenParams { show: true, ..how },
     });
     rig.until("файл открыт", |exec| {
         exec.read::<Text>(&path).is_some()
@@ -476,7 +476,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     let mut rig = faked(&h, "a.txt");
     // Чтение каталога проекта, начатое вместе с чтением файла, могло ещё не дойти.
     rig.until("начатое кончено", |exec| {
-        crate::status::view::lit(&exec.views()).is_none()
+        crate::status::view::current_indicator(&exec.views()).is_none()
     });
     rig.cycle.frame();
     let asks = rig.cycle.prepare_sleep();
@@ -734,10 +734,12 @@ fn chat_process_writes_its_script() {
     };
     let world = |state, wake| -> Arc<dyn System> { Arc::new(RealSystem::new(Some(state), wake)) };
     let mut rig = opened("edge-chat", ("a.txt", "раз"), settings, world);
-    rig.cycle.exec.send(crate::talk::msg::TalkMsg::Ask);
+    rig.cycle
+        .exec
+        .send(crate::claude_chats::msg::ClaudeChatsMsg::OpenMessageLine);
     rig.until("строка сообщения", |exec| {
         exec.read::<crate::exec::view::Stack>(&())
-            .is_some_and(|it| it.focused_area == crate::talk::view::LINE)
+            .is_some_and(|it| it.focused_area == crate::claude_chats::view::MESSAGE_LINE)
     });
     rig.type_in("да");
     rig.key("Enter");

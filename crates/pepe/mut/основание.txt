@@ -62,7 +62,7 @@
 
 # 2.4 поиск в файле закрывается нажатием мимо
 @ search/line.rs
--                closes_on_outside_click: self.kind() != Kind::Find,
+-                closes_on_outside_click: self.kind() != SearchKind::Find,
 +                closes_on_outside_click: true,
 
 # 4.1 под окошком вопроса сочетание записывается
@@ -89,11 +89,11 @@
 
 # 7.1 сообщение о сбое снимает команда, которая его вызвала
 @ status/mod.rs
--                self.fell = true;
+-                self.shows_internal_error = true;
 
 # 7.2 сообщение о сбое не снимается и следующей командой
 @ status/mod.rs
--            Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
+-            Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 
 # 7.3 просьба записать чистый текст сообщения не снимает
 @ texts/files.rs
@@ -101,13 +101,13 @@
 
 # 5.1 вставка - тоже набор
 @ texts/msg.rs
--            Command::Type(text) => Did::Typed(text.as_str().into()),
-+            Command::Type(text) | Command::Insert(text) => Did::Typed(text.as_str().into()),
+-            Command::Type(text) => CommandKind::Typed(text.as_str().into()),
++            Command::Type(text) | Command::Insert(text) => CommandKind::Typed(text.as_str().into()),
 
 # 5.2 правка чужого владельца ложится на любой текст
 @ texts/mod.rs
--                let now = |open: &Open| open.editor().buffer().revision() == revision;
-+                let now = |open: &Open| open.editor().buffer().revision() >= revision;
+-                let now = |open: &OpenText| open.editor().buffer().revision() == revision;
++                let now = |open: &OpenText| open.editor().buffer().revision() >= revision;
 
 # 11.1 место ниже края - у верха
 @ texts/view.rs
@@ -117,8 +117,8 @@
 # 11.2 подсказка наведения встаёт и у места за краем
 = слово уходит за край только с переменой Viewport или текста, а она снимает подсказку раньше её места
 @ hints/card.rs
--                Some(Beneath::Seen(at, _)) => at,
-+                Some(Beneath::Seen(at, _) | Beneath::Beyond(at)) => at,
+-                Some(TextPosition::Visible(at, _)) => at,
++                Some(TextPosition::Visible(at, _) | TextPosition::OutOfView(at)) => at,
 
 # 8.1 память разбора не стареет
 @ exec/work/cache.rs
@@ -182,7 +182,7 @@
 +        if let Some(modal) = self.waiting.pop_front() {
 
 # r.5 текст, которого не видно, не разбирается, пока его не покажут
-@ parse/mod.rs
+@ highlighting/mod.rs
 -            if !shown.is_some_and(|it| it.shown.iter().flatten().any(|it| it == path)) {
 +            if shown.is_none() {
 
@@ -206,7 +206,7 @@
 +        if !self.takes_input() || button == Button::Middle {
 
 # r.9 нажатие отложенного закрытия окна не отменяет
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -            Event::Exec(ExecEvent::UserInput(_)) => {
 +            Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => {
 

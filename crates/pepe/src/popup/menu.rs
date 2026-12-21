@@ -12,8 +12,8 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Popup,
-    msg::{Anchor, Item, Listing, Places, Sign},
-    view::{MenuView, PlacesView, Shown},
+    msg::{Anchor, Item, MenuRequest, PlacesHeader, RowIcon},
+    view::{OpenMenuView, PlacesView, VisibleItem},
 };
 use crate::{
     exec::{
@@ -25,7 +25,7 @@ use crate::{
 
 /// Виды использований в шапке списка мест по порядку, цифра - номер и единица: значок и
 /// подсказка.
-pub(super) const USAGES: [(Icon, &str); 7] = [
+pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
     (Icon::Object, t(Text::ViaThis)),
     (Icon::Class, t(Text::ViaSelf)),
     (Icon::ClassStatic, t(Text::ViaStatic)),
@@ -52,40 +52,40 @@ pub(super) const ACTS: &[K] = &[
 
 /// К чему ведёт выбор строки.
 #[derive(Debug)]
-pub(super) enum Kind {
+pub(super) enum MenuPurpose {
     /// Действие строки - области `at`.
     Acts {
         acts: Vec<K>,
-        at: AreaRef,
+        area: AreaRef,
     },
-    Asked(Responder<Popup>),
+    Answer(Responder<Popup>),
 }
 
 /// Что от меню осталось сделать его владельцу; строки - по номеру среди всех.
 #[derive(Debug, PartialEq)]
-pub(super) enum Step {
-    Stay,
+pub(super) enum MenuOutcome {
+    Nothing,
     Close,
     Choose { item: usize, aside: bool },
-    Forget(usize),
+    RemoveItem(usize),
     Filter(usize),
 }
 
 #[derive(Debug)]
 pub(super) struct Menu {
-    pub(super) kind: Kind,
+    pub(super) purpose: MenuPurpose,
     pub(super) origin: Option<Origin>,
     pub(super) anchor: Anchor,
-    tall: bool,
-    places: Option<Places>,
+    two_line_rows: bool,
+    places: Option<PlacesHeader>,
     items: Arc<[Item]>,
     typed: String,
-    shown: Arc<[Shown]>,
+    visible_items: Arc<[VisibleItem]>,
     list: List,
 }
 
 /// Номера букв `text`, совпавших с набранным `typed`.
-fn letters(text: &str, typed: &str) -> Option<Vec<usize>> {
+fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
     find(typed, text).map(|found| found.letters())
 }
 
@@ -104,34 +104,34 @@ impl Menu {
                 ..Item::default()
             }
         };
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: Some(origin),
             anchor,
             items: acts.iter().map(item).collect(),
-            tall: false,
+            two_line_rows: false,
             places: None,
         };
 
-        Self::new(listing, Kind::Acts { acts, at })
+        Self::new(listing, MenuPurpose::Acts { acts, area: at })
     }
 
-    pub(super) fn new(listing: Listing, kind: Kind) -> Self {
-        let Listing {
+    pub(super) fn new(listing: MenuRequest, kind: MenuPurpose) -> Self {
+        let MenuRequest {
             origin,
             anchor,
             items,
-            tall,
+            two_line_rows: tall,
             places,
         } = listing;
         let mut menu = Menu {
-            kind,
+            purpose: kind,
             origin,
             anchor,
-            tall,
+            two_line_rows: tall,
             places,
             items: items.into(),
             typed: String::new(),
-            shown: Arc::default(),
+            visible_items: Arc::default(),
             list: List::default(),
         };
         menu.refilter();
@@ -140,21 +140,21 @@ impl Menu {
     }
 
     /// Строк больше, чем видно: колесо его листает.
-    pub(super) fn long(&self) -> bool {
+    pub(super) fn is_scrollable(&self) -> bool {
         self.items.len() > POPUP_ROWS
     }
 
     /// Открылось: выбрано нынешнее значение.
     pub(super) fn opened(&mut self, now: Instant) {
-        let checked = |shown: &Shown| self.items[shown.item].sign == Some(Sign::Check);
-        if let Some(row) = self.shown.iter().position(checked) {
+        let checked = |shown: &VisibleItem| self.items[shown.item].icon == Some(RowIcon::Check);
+        if let Some(row) = self.visible_items.iter().position(checked) {
             self.list.select(row, self.rows(), now);
         }
     }
 
     fn rows(&self) -> Rows<'static> {
         Rows::Even {
-            count: self.shown.len(),
+            count: self.visible_items.len(),
             page: POPUP_ROWS,
         }
     }
@@ -168,8 +168,8 @@ impl Menu {
     fn refilter(&mut self) {
         let hidden = self.hidden().unwrap_or(0);
         let marks = |item: &Item| {
-            let sub = || Some((Vec::new(), letters(&item.sub, &self.typed)?));
-            let text = || Some((letters(&item.text, &self.typed)?, Vec::new()));
+            let sub = || Some((Vec::new(), matched_letters(&item.detail, &self.typed)?));
+            let text = || Some((matched_letters(&item.text, &self.typed)?, Vec::new()));
 
             match item.code {
                 Some(_) => sub(),
@@ -177,99 +177,106 @@ impl Menu {
             }
         };
         let rows = self.items.iter().enumerate();
-        self.shown = rows
-            .filter(|(_, item)| item.kinds & hidden == 0)
-            .filter_map(|(item, row)| marks(row).map(|marks| Shown { item, marks }))
+        self.visible_items = rows
+            .filter(|(_, item)| item.usage_kinds & hidden == 0)
+            .filter_map(|(item, row)| marks(row).map(|marks| VisibleItem { item, marks }))
             .collect();
         self.list = List::default();
     }
 
     /// Строки `items` вместо прежних: выбор - на строке того же места в файле, иначе на том же
     /// номере.
-    pub(super) fn reload(&mut self, items: Vec<Item>, now: Instant) {
+    pub(super) fn replace_items(&mut self, items: Vec<Item>, now: Instant) {
         let picked = self.list.selected();
-        let place = (self.shown.get(picked)).and_then(|row| self.items[row.item].place.clone());
+        let place =
+            (self.visible_items.get(picked)).and_then(|row| self.items[row.item].place.clone());
         self.items = items.into();
         self.refilter();
-        let same = |shown: &Shown| self.items[shown.item].place == place;
-        let kept = place.is_some().then(|| self.shown.iter().position(same));
+        let same = |shown: &VisibleItem| self.items[shown.item].place == place;
+        let kept = place
+            .is_some()
+            .then(|| self.visible_items.iter().position(same));
         let row = kept.flatten().unwrap_or(picked);
         self.list.select(row, self.rows(), now);
     }
 
     /// Вид использований `bit` скрыт или возвращён.
-    pub(super) fn filter(&mut self, bit: usize) -> Step {
+    pub(super) fn filter(&mut self, bit: usize) -> MenuOutcome {
         let hidden = self.places.as_mut().and_then(|it| it.hidden.as_mut());
-        let Some(hidden) = hidden.filter(|_| bit < USAGES.len()) else {
-            return Step::Stay;
+        let Some(hidden) = hidden.filter(|_| bit < USAGE_KINDS.len()) else {
+            return MenuOutcome::Nothing;
         };
         *hidden ^= 1 << bit;
         self.refilter();
 
-        Step::Filter(bit)
+        MenuOutcome::Filter(bit)
     }
 
-    pub(super) fn typed(&mut self, text: &str) -> Step {
+    pub(super) fn typed(&mut self, text: &str) -> MenuOutcome {
         // Цифра в списке использований - вид мест, а не набранное.
         let digit = text
             .parse::<usize>()
             .ok()
             .and_then(|digit| digit.checked_sub(1));
-        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGES.len()), self.hidden()) {
+        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGE_KINDS.len()), self.hidden())
+        {
             return self.filter(bit);
         }
         self.typed.push_str(text);
         self.refilter();
 
-        Step::Stay
+        MenuOutcome::Nothing
     }
 
     /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
-    pub(super) fn act(&mut self, act: K, shift: bool, now: Instant) -> Step {
-        let forgets = self.items.iter().any(|item| item.forget);
-        let picked = self.shown.get(self.list.selected()).map(|row| row.item);
+    pub(super) fn act(&mut self, act: K, shift: bool, now: Instant) -> MenuOutcome {
+        let forgets = self.items.iter().any(|item| item.removable);
+        let picked = self
+            .visible_items
+            .get(self.list.selected())
+            .map(|row| row.item);
         // Клавиша, подписанная у выбранной строки, выбирает её.
         let own = picked.filter(|&item| self.items[item].key == Some(act));
         match act {
-            K::CommonCancel => Step::Close,
-            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].forget) {
-                Some(item) => Step::Forget(item),
-                None => Step::Stay,
+            K::CommonCancel => MenuOutcome::Close,
+            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].removable) {
+                Some(item) => MenuOutcome::RemoveItem(item),
+                None => MenuOutcome::Nothing,
             },
-            _ if let Some(item) = own => Step::Choose { item, aside: false },
+            _ if let Some(item) = own => MenuOutcome::Choose { item, aside: false },
             K::EditBackspace if !self.typed.is_empty() => {
                 self.typed.pop();
                 self.refilter();
 
-                Step::Stay
+                MenuOutcome::Nothing
             }
-            K::ListAccept | K::ListOpenAside => picked.map_or(Step::Stay, |item| {
+            K::ListAccept | K::ListOpenAside => picked.map_or(MenuOutcome::Nothing, |item| {
                 let aside = shift || act == K::ListOpenAside;
 
-                Step::Choose { item, aside }
+                MenuOutcome::Choose { item, aside }
             }),
             _ => match self.list.step(act, self.rows(), true, |_| false) {
                 Some(row) => {
                     self.list.select(row, self.rows(), now);
 
-                    Step::Stay
+                    MenuOutcome::Nothing
                 }
-                None => self.passed(),
+                None => self.unhandled_key(),
             },
         }
     }
 
     /// Нажатие, которого в меню нет: закрывает его, а пустое после набора ждёт правки набранного.
-    pub(super) fn passed(&self) -> Step {
-        match self.shown.is_empty() {
-            true => Step::Stay,
-            false => Step::Close,
+    pub(super) fn unhandled_key(&self) -> MenuOutcome {
+        match self.visible_items.is_empty() {
+            true => MenuOutcome::Nothing,
+            false => MenuOutcome::Close,
         }
     }
 
     /// Номер видимой строки `row` среди всех.
     pub(super) fn item(&self, row: usize) -> Option<usize> {
-        self.shown.get(row).map(|shown| shown.item)
+        self.visible_items.get(row).map(|shown| shown.item)
     }
 
     pub(super) fn wheel(
@@ -291,33 +298,39 @@ impl Menu {
     }
 
     /// Вид меню; серое - чего сейчас не сделать, по `off`.
-    pub(super) fn view(&self, mut off: impl FnMut(K, &AreaRef) -> bool) -> MenuView {
-        let off = match &self.kind {
-            Kind::Acts { acts, at } => self
-                .shown
+    pub(super) fn view(&self, mut off: impl FnMut(K, &AreaRef) -> bool) -> OpenMenuView {
+        let off = match &self.purpose {
+            MenuPurpose::Acts { acts, area: at } => self
+                .visible_items
                 .iter()
                 .map(|row| off(acts[row.item], at))
                 .collect(),
-            Kind::Asked(_) => Vec::new(),
+            MenuPurpose::Answer(_) => Vec::new(),
         };
 
-        MenuView {
+        OpenMenuView {
             items: Arc::clone(&self.items),
-            shown: Arc::clone(&self.shown),
-            off,
-            picked: self.list.selected(),
+            visible_items: Arc::clone(&self.visible_items),
+            disabled: off,
+            selected: self.list.selected(),
             top: self.list.top(),
-            tall: self.tall,
+            two_line_rows: self.two_line_rows,
             typed: self.typed.clone(),
-            places: self.places.as_ref().map(|places| self.head(places)),
+            places: self
+                .places
+                .as_ref()
+                .map(|places| self.places_header(places)),
         }
     }
 
     /// Шапка списка мест: сколько их и сколько видно.
-    fn head(&self, places: &Places) -> PlacesView {
-        let (at, total) = (self.shown.len(), self.items.len());
+    fn places_header(&self, places: &PlacesHeader) -> PlacesView {
+        let (at, total) = (self.visible_items.len(), self.items.len());
         let bits = places.hidden.unwrap_or(0);
-        let hidden = self.items.iter().filter(|item| item.kinds & bits != 0);
+        let hidden = self
+            .items
+            .iter()
+            .filter(|item| item.usage_kinds & bits != 0);
         let counter = match hidden.count() {
             _ if at == total => total.to_string(),
             0 => Phrase::OfTotal { at, total }.to_string(),

@@ -13,8 +13,8 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Texts,
-    grid::Sheet,
-    journal::Chain,
+    grid::RowLayout,
+    journal::EditJournal,
     view::{
         Caret, CaretView, Journal, JournalView, Row, Text, TextPlacement, TextView, Viewport,
         ViewportView,
@@ -32,32 +32,32 @@ use crate::{
     widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry},
 };
 
-pub(super) struct Open {
+pub(super) struct OpenText {
     editor: Editor,
     /// Прокрутка верха текста, в рядах.
-    down: Scroll,
+    vertical: Scroll,
     /// Прокрутка вбок, в ячейках.
-    across: Scroll,
+    horizontal: Scroll,
     /// Как показать курсор, когда у текста появится место.
-    unseen: Option<Follow>,
+    pending_scroll: Option<ScrollMode>,
     /// Перенос строк, если его переключали у этого текста.
     pub(super) wraps: Option<bool>,
     disk: Option<DiskStamp>,
-    journal: Chain,
+    journal: EditJournal,
     /// Первая ревизия: у прежних открытий файла все меньше.
     opened: u64,
     /// Ревизия, с которой идёт история правок.
     loaded: u64,
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
-    pub(super) again: Option<Again>,
+    pub(super) pending_save: Option<PendingSave>,
     /// Клавиши у предпросмотра справа, а не у самого текста.
-    pub(super) aside: bool,
+    pub(super) preview_focused: bool,
 }
 
 /// Видимых ячеек, целых рядов и ширина переноса (ноль - строки не переносятся).
 #[derive(Clone, Copy, Debug)]
-pub(super) struct Room {
+pub(super) struct VisibleSize {
     pub(super) columns: f64,
     pub(super) page: f64,
     pub(super) wrap: usize,
@@ -65,45 +65,45 @@ pub(super) struct Room {
 
 /// Что делать с областью просмотра после команды.
 #[derive(Clone, Copy, Debug)]
-pub(super) enum Follow {
+pub(super) enum ScrollMode {
     /// Стоит.
     Stay,
     /// Курсор виден сразу.
     Reveal,
     /// Место перехода: ряд курсора в середине, без `center` - только виден с запасом.
-    Land { center: bool },
+    JumpTo { center: bool },
     /// Начало выделенного - в трети области, колонки - с первой.
-    Third,
+    UpperThird,
     /// Проезжает столько рядов вместе с курсором.
     Page(f64),
 }
 
 /// Просьба записать ещё раз, пока файл пишется.
 #[derive(Clone, Copy)]
-pub(super) struct Again {
+pub(super) struct PendingSave {
     /// Поверх чужого.
-    pub(super) over: bool,
+    pub(super) overwrite: bool,
     /// Версия `Writing`, при которой просили: другая - другая запись.
-    pub(super) during: u64,
+    pub(super) write_version: u64,
 }
 
-impl Open {
+impl OpenText {
     pub(super) fn new(buffer: Buffer, disk: Option<DiskStamp>, temporary: bool) -> Self {
         let opened = buffer.revision();
 
-        Open {
+        OpenText {
             editor: Editor::new(buffer),
-            down: Scroll::default(),
-            across: Scroll::default(),
-            unseen: None,
+            vertical: Scroll::default(),
+            horizontal: Scroll::default(),
+            pending_scroll: None,
             wraps: None,
             disk,
-            journal: Chain::new(opened),
+            journal: EditJournal::new(opened),
             opened,
             loaded: opened,
             temporary,
-            again: None,
-            aside: false,
+            pending_save: None,
+            preview_focused: false,
         }
     }
 
@@ -148,12 +148,15 @@ impl Open {
     }
 
     pub(super) fn moving(&self, now: Instant) -> bool {
-        self.down.moving(now) || self.across.moving(now)
+        self.vertical.moving(now) || self.horizontal.moving(now)
     }
 
     /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
     pub(super) fn due(&self, now: Instant) -> Option<(Instant, bool)> {
-        let dues = [self.down.next_redraw(now), self.across.next_redraw(now)];
+        let dues = [
+            self.vertical.next_redraw(now),
+            self.horizontal.next_redraw(now),
+        ];
         let frames = |&(at, frames): &(Instant, bool)| (!frames, at);
 
         dues.into_iter().flatten().min_by_key(frames)
@@ -165,34 +168,34 @@ impl Open {
     }
 
     /// Доезды прерваны на нарисованном в `now`.
-    pub(super) fn stop(&mut self, now: Instant) {
-        let cells = self.across.stop(self.editor.left(), now);
-        let rows = self.down.stop(self.editor.top(), now);
+    pub(super) fn stop_animations(&mut self, now: Instant) {
+        let cells = self.horizontal.stop(self.editor.left(), now);
+        let rows = self.vertical.stop(self.editor.top(), now);
         self.shift((cells, rows));
     }
 
     /// Текста не видно.
     pub(super) fn hide(&mut self, now: Instant) {
-        let cells = self.across.hide(self.editor.left(), now);
-        let rows = self.down.hide(self.editor.top(), now);
+        let cells = self.horizontal.hide(self.editor.left(), now);
+        let rows = self.vertical.hide(self.editor.top(), now);
         self.shift((cells, rows));
     }
 
     /// Команда, которая доезда не прерывает: он продолжается с нарисованного.
-    fn under_way(&mut self, command: Command, now: Instant) {
-        let (shift, paused) = self.down.pause(self.editor.top(), now);
+    fn run_keeping_scroll(&mut self, command: Command, now: Instant) {
+        let (shift, paused) = self.vertical.pause(self.editor.top(), now);
         self.shift((0.0, shift));
         self.apply(command);
-        let rows = self.down.resume(paused, self.rows_span(), now);
+        let rows = self.vertical.resume(paused, self.rows_span(), now);
         self.shift((0.0, rows));
     }
 
     /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; доезд не
     /// прерван.
-    pub(super) fn append(&mut self, text: String, room: Option<Room>, now: Instant) {
+    pub(super) fn append(&mut self, text: String, room: Option<VisibleSize>, now: Instant) {
         let (last, top) = (self.rows_span().max, self.editor.top());
-        self.under_way(Command::Append(text), now);
-        if let Some(Room { page, .. }) = room
+        self.run_keeping_scroll(Command::Append(text), now);
+        if let Some(VisibleSize { page, .. }) = room
             && last < top + page
         {
             let grown = self.rows_span().max;
@@ -201,11 +204,11 @@ impl Open {
     }
 
     /// Место текста: перенос по ширине, отложенный показ курсора.
-    pub(super) fn lay(&mut self, room: Room, now: Instant) {
+    pub(super) fn update_layout(&mut self, room: VisibleSize, now: Instant) {
         if self.editor.wrap_width() != room.wrap {
-            self.under_way(Command::Wrap(room.wrap), now);
+            self.run_keeping_scroll(Command::Wrap(room.wrap), now);
         }
-        if let Some(follow) = self.unseen.take() {
+        if let Some(follow) = self.pending_scroll.take() {
             self.follow(follow, Some(room), now);
             self.hide(now);
         }
@@ -222,14 +225,19 @@ impl Open {
     }
 
     /// Содержимое, которое при отметке `disk` совпадало с файлом.
-    pub(super) fn synced(&mut self, command: Command, disk: Option<DiskStamp>, now: Instant) {
-        self.under_way(command, now);
+    pub(super) fn apply_disk_state(
+        &mut self,
+        command: Command,
+        disk: Option<DiskStamp>,
+        now: Instant,
+    ) {
+        self.run_keeping_scroll(command, now);
         self.disk = disk;
     }
 
     /// Прочитанное с диска вместо текста: история правок - заново.
     pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<DiskStamp>, now: Instant) {
-        self.synced(Command::Reload(buffer), disk, now);
+        self.apply_disk_state(Command::Reload(buffer), disk, now);
         self.loaded = self.editor.buffer().revision();
     }
 
@@ -241,7 +249,7 @@ impl Open {
     }
 
     /// Несколько ли курсоров.
-    pub(super) fn many(&self) -> bool {
+    pub(super) fn has_multiple_carets(&self) -> bool {
         self.editor.carets().nth(1).is_some()
     }
 
@@ -273,44 +281,47 @@ impl Open {
         }
         match buffer.changes_since(before) {
             Some(changes) => self.journal.push(changes.copied(), after),
-            None => self.journal = Chain::new(after),
+            None => self.journal = EditJournal::new(after),
         }
     }
 
     /// Область ведётся за курсором: места нет - покажется с ним.
-    pub(super) fn follow(&mut self, follow: Follow, room: Option<Room>, now: Instant) {
+    pub(super) fn follow(&mut self, follow: ScrollMode, room: Option<VisibleSize>, now: Instant) {
         match (follow, room) {
-            (Follow::Stay, _) => {}
-            (Follow::Reveal | Follow::Land { .. } | Follow::Third, None) => {
-                self.unseen = Some(follow)
+            (ScrollMode::Stay, _) => {}
+            (ScrollMode::Reveal | ScrollMode::JumpTo { .. } | ScrollMode::UpperThird, None) => {
+                self.pending_scroll = Some(follow)
             }
-            (Follow::Page(_), None) => {}
-            (Follow::Reveal, Some(room)) => self.reveal(room, now),
-            (Follow::Land { center }, Some(Room { columns, page, .. })) => {
+            (ScrollMode::Page(_), None) => {}
+            (ScrollMode::Reveal, Some(room)) => self.reveal(room, now),
+            (ScrollMode::JumpTo { center }, Some(VisibleSize { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor());
-                let rows = (self.down).scroll_to_row((row, center), page, self.rows_span(), now);
+                let rows =
+                    (self.vertical).scroll_to_row((row, center), page, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
                 self.shift((cells, rows));
             }
-            (Follow::Third, Some(Room { page, .. })) => {
+            (ScrollMode::UpperThird, Some(VisibleSize { page, .. })) => {
                 let caret = self.editor.cursor();
                 let start = self.editor.selection().map_or(caret, |(start, _)| start);
                 let row = self.editor.row_at(start) as f64 - (page / 3.0).floor();
                 self.shift((-self.editor.left(), row - self.editor.top()));
             }
-            (Follow::Page(lines), Some(Room { columns, page, .. })) => {
+            (ScrollMode::Page(lines), Some(VisibleSize { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor()) as f64;
-                let rows = self.down.page((row, page), lines, self.rows_span(), now);
+                let rows = self
+                    .vertical
+                    .page((row, page), lines, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
                 self.shift((cells, rows));
             }
         }
     }
 
-    fn reveal(&mut self, Room { columns, page, .. }: Room, now: Instant) {
+    fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
         let row = self.editor.row_at(self.editor.cursor()) as f64;
         let rows = self
-            .down
+            .vertical
             .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
         let cells = self.reveal_cell(columns, now);
         self.shift((cells, rows));
@@ -319,35 +330,35 @@ impl Open {
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
         let cell = cursor_column(&self.editor);
 
-        (self.across).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
+        (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
     /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; доезды прерваны.
-    pub(super) fn nudge(&mut self, (across, down): (f64, f64), columns: f64, now: Instant) {
+    pub(super) fn scroll_by(&mut self, (across, down): (f64, f64), columns: f64, now: Instant) {
         let (cells, rows) = (self.cells_span(columns), self.rows_span());
         let mut shift = (0.0, 0.0);
         if across != 0.0 {
-            shift.0 = self.across.scroll_by(across, cells, now);
+            shift.0 = self.horizontal.scroll_by(across, cells, now);
         }
         if down != 0.0 {
-            shift.1 = self.down.scroll_by(down, rows, now);
+            shift.1 = self.vertical.scroll_by(down, rows, now);
         }
         self.shift(shift);
     }
 
     /// Ползунок полосы `bar` ведут на высоте `y` области.
     pub(super) fn drag_bar(&mut self, y: f64, bar: ScrollbarGeometry, now: Instant) {
-        let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
+        let rows = self.vertical.drag_bar(y, bar, self.editor.top(), now);
         self.shift((0.0, rows));
     }
 
     pub(super) fn release_bar(&mut self) {
-        self.down.release_bar();
+        self.vertical.release_bar();
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.
     pub(super) fn hover_bar(&mut self, hovered: bool, now: Instant) {
-        self.down.hover_bar(hovered, now);
+        self.vertical.hover_bar(hovered, now);
     }
 
     /// Колесо над текстом в области `place`; с Shift - вбок; пальцы ведут по той оси, по которой
@@ -359,7 +370,7 @@ impl Open {
         seen: &ViewReader,
         now: Instant,
     ) {
-        let grid = self.sheet(place, now, seen).grid;
+        let grid = self.row_layout(place, now, seen).grid;
         let columns = grid.columns(place.area().width);
         let delta = match delta {
             MouseScrollDelta::LineDelta(across, along)
@@ -384,52 +395,71 @@ impl Open {
             _ => Some(wheel_of(delta, phase, grid.line as f64)),
         };
         let (cells_span, rows_span) = (self.cells_span(columns), self.rows_span());
-        let cells = cells.map_or(0.0, |it| self.across.wheel(it, cells_span, now));
-        let rows = rows.map_or(0.0, |it| self.down.wheel(it, rows_span, now));
+        let cells = cells.map_or(0.0, |it| self.horizontal.wheel(it, cells_span, now));
+        let rows = rows.map_or(0.0, |it| self.vertical.wheel(it, rows_span, now));
         self.shift((cells, rows));
     }
 
     /// Видимость полосы прокрутки.
     pub(super) fn bar(&self, now: Instant) -> u32 {
-        self.down.scrollbar_alpha(now)
+        self.vertical.scrollbar_alpha(now)
     }
 
     /// Когда текст стоит: после последнего доезда.
-    pub(super) fn rests(&self) -> Option<Instant> {
-        let glides = [self.down.glide(), self.across.glide()];
+    pub(super) fn scroll_end_time(&self) -> Option<Instant> {
+        let glides = [self.vertical.glide(), self.horizontal.glide()];
 
         glides.into_iter().flatten().map(|glide| glide.end()).max()
     }
 
     /// Левая ячейка и верхний ряд, нарисованные в `now`.
-    pub(super) fn corner(&self, now: Instant) -> (f64, f64) {
-        let cell = self.across.drawn(self.editor.left(), now);
+    pub(super) fn drawn_origin(&self, now: Instant) -> (f64, f64) {
+        let cell = self.horizontal.drawn(self.editor.left(), now);
 
-        (cell, self.down.drawn(self.editor.top(), now))
+        (cell, self.vertical.drawn(self.editor.top(), now))
     }
 
     /// Граница символов под точкой `at` области `place` в `now`.
-    pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
-        self.sheet(place, now, seen).boundary(at, place)
+    pub(super) fn caret_position_at(
+        &self,
+        at: Point,
+        place: Rect,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Cursor {
+        self.row_layout(place, now, seen)
+            .caret_position_at(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`.
-    pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
-        self.sheet(place, now, seen).sign(at, place)
+    pub(super) fn char_at(
+        &self,
+        at: Point,
+        place: Rect,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Cursor {
+        self.row_layout(place, now, seen).char_at(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
-    pub(super) fn letter(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
-        self.sheet(place, now, seen).letter(at, place)
+    pub(super) fn char_for_word(
+        &self,
+        at: Point,
+        place: Rect,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Cursor {
+        self.row_layout(place, now, seen).char_for_word(at, place)
     }
 
     /// Сколько текста видно в области `place`.
-    pub(super) fn room(&self, place: Rect, seen: &ViewReader) -> Room {
+    pub(super) fn visible_size(&self, place: Rect, seen: &ViewReader) -> VisibleSize {
         let corner = (self.editor.left(), self.editor.top());
-        let sheet = Sheet::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
+        let sheet = RowLayout::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
         let columns = sheet.grid.columns(place.area().width);
 
-        Room {
+        VisibleSize {
             columns,
             page: (place.area().height / sheet.grid.line).max(1) as f64,
             wrap: match self.wrapped(seen) {
@@ -442,7 +472,7 @@ impl Open {
 
     /// Ряды, опубликованные видом `Viewport` текста `path`, если в `now` они те же, что
     /// раскладка в области `rect`: место того же размера, текст не едет, вид - о нынешнем угле.
-    pub(super) fn laid<'a>(
+    pub(super) fn published_rows<'a>(
         &self,
         path: &PathBuf,
         rect: Rect,
@@ -454,31 +484,31 @@ impl Open {
         let (area, drawn) = (place.rect.area(), rect.area());
         let view = seen.read::<Viewport>(path)?;
         let same = (area.width, area.height) == (drawn.width, drawn.height)
-            && self.corner(now) == corner
+            && self.drawn_origin(now) == corner
             && (view.left, view.top) == corner;
 
         same.then_some(&view.rows[..])
     }
 
     /// Текст, нарисованный в `now`.
-    pub(super) fn sheet<'a>(
+    pub(super) fn row_layout<'a>(
         &'a self,
         place: Rect,
         now: Instant,
         seen: &ViewReader<'a>,
-    ) -> Sheet<'a> {
+    ) -> RowLayout<'a> {
         let width = place.area().width;
 
-        Sheet::new(
+        RowLayout::new(
             &self.editor,
-            self.corner(now),
+            self.drawn_origin(now),
             (seen.look(), seen.fonts()),
             width,
         )
     }
 }
 
-impl ComputeView<Text> for Open {
+impl ComputeView<Text> for OpenText {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextView {
         let snapshot = self.editor.buffer().snapshot();
 
@@ -491,7 +521,7 @@ impl ComputeView<Text> for Open {
             disk: self.disk,
             language: seen
                 .read::<Languages>(&())
-                .and_then(|languages| languages.of(path)),
+                .and_then(|languages| languages.language_of(path)),
             supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
             wraps: self.wraps,
@@ -500,14 +530,14 @@ impl ComputeView<Text> for Open {
     }
 }
 
-impl ComputeView<Viewport> for Open {
+impl ComputeView<Viewport> for OpenText {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewportView {
         let place = seen.place(&text_area(path.clone()));
         let area = place
             .map_or(Rect::default(), |(_, place)| place.rect)
             .area();
         let corner = (self.editor.left(), self.editor.top());
-        let sheet = Sheet::new(
+        let sheet = RowLayout::new(
             &self.editor,
             corner,
             (seen.look(), seen.fonts()),
@@ -517,8 +547,8 @@ impl ComputeView<Viewport> for Open {
         ViewportView {
             top: self.editor.top(),
             left: self.editor.left(),
-            glide: self.down.glide(),
-            across: self.across.glide(),
+            vertical_animation: self.vertical.glide(),
+            horizontal_animation: self.horizontal.glide(),
             rows: sheet.rows(area.height),
             grid: sheet.grid,
             total: self.editor.rows(),
@@ -526,7 +556,7 @@ impl ComputeView<Viewport> for Open {
     }
 }
 
-impl ComputeView<Caret> for Open {
+impl ComputeView<Caret> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> CaretView {
         CaretView {
             cursor: self.editor.cursor(),
@@ -539,13 +569,13 @@ impl ComputeView<Caret> for Open {
     }
 }
 
-impl ComputeView<TextPlacement> for Open {
+impl ComputeView<TextPlacement> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<Placement> {
         Placement::of(&self.editor)
     }
 }
 
-impl ComputeView<Journal> for Open {
+impl ComputeView<Journal> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> JournalView {
         JournalView(self.journal.clone())
     }

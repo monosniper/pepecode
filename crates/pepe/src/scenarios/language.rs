@@ -35,11 +35,11 @@ use crate::{
     },
     hints::view::InlayHints,
     panes::view::ShownFiles,
-    popup::view::{MenuView, OpenMenu},
-    setup::view::SCREEN,
+    popup::view::{OpenMenu, OpenMenuView},
+    settings_screen::view::SCREEN,
     system::ServerEvent,
     texts::{
-        msg::{Cause, TextsMsg},
+        msg::{JumpCause, TextsMsg},
         view::{Caret, Decorations, Text, Viewport},
     },
 };
@@ -55,10 +55,10 @@ fn caret(h: &Harness, name: &str) -> Cursor {
 /// Курсор в тексте `name` переходом на место `at`.
 fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
     let path = h.path(name);
-    h.exec.send(TextsMsg::Go {
+    h.exec.send(TextsMsg::MoveCursor {
         path,
         at: at.into(),
-        cause: Cause::Jump,
+        cause: JumpCause::Jump,
     });
 }
 
@@ -71,15 +71,15 @@ fn shown(h: &Harness) -> (String, Cursor) {
     (name, cursor)
 }
 
-fn menu(h: &Harness) -> Option<MenuView> {
+fn menu(h: &Harness) -> Option<OpenMenuView> {
     h.see::<OpenMenu>(&()).cloned()
 }
 
 /// Подписи под строками меню.
-fn subs(menu: &MenuView) -> Vec<String> {
-    let sub = |shown: &crate::popup::view::Shown| menu.items[shown.item].sub.clone();
+fn subs(menu: &OpenMenuView) -> Vec<String> {
+    let sub = |shown: &crate::popup::view::VisibleItem| menu.items[shown.item].detail.clone();
 
-    menu.shown.iter().map(sub).collect()
+    menu.visible_items.iter().map(sub).collect()
 }
 
 /// Середина знака у строки `line` текста `name`: левее места сворачивания и полосы git.
@@ -1014,8 +1014,11 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
         assert!(panel(h) > 0.0, "панель открыта");
         assert!(!told(h), "не найдено - не сказано");
         let tree = h.see::<crate::files::view::FileTree>(&()).unwrap();
-        assert_eq!(tree.found.as_deref(), Some(h.path("Crm/Bots").as_path()));
-        assert!(!tree.keys, "клавиши у текста");
+        assert_eq!(
+            tree.revealed_path.as_deref(),
+            Some(h.path("Crm/Bots").as_path())
+        );
+        assert!(!tree.has_focus, "клавиши у текста");
         assert_eq!(h.focus(), h.text_area("a.php"));
         let rows = h.tree();
         assert!(rows.contains(&"Crm<".to_owned()), "{rows:?}");
@@ -1036,7 +1039,7 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
         assert!(rows.contains(&" Bots<".to_owned()), "{rows:?}");
         h.click(&h.text_area("a.php"), 0, 0);
         let tree = h.see::<crate::files::view::FileTree>(&()).unwrap();
-        assert_eq!(tree.found, None, "отметки найденного нет");
+        assert_eq!(tree.revealed_path, None, "отметки найденного нет");
     });
 }
 
@@ -1158,8 +1161,8 @@ fn languages(h: &mut Harness) {
     h.key("Tab");
     h.settle();
     assert_eq!(
-        h.see::<crate::setup::view::SettingsState>(&())
-            .map(|it| it.at.0),
+        h.see::<crate::settings_screen::view::SettingsState>(&())
+            .map(|it| it.selected.0),
         Some(2)
     );
 }

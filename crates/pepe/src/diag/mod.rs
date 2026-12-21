@@ -26,61 +26,61 @@ use crate::{
         views_from_state,
     },
     file_ops::msg::FileOpsEvent,
-    files::view::{FileDecorations, NamePaintView},
+    files::view::{FileDecorations, FileDecorationsView},
     servers::view::{Problems, ProblemsView},
     system::DiskStamp,
     texts::{
-        msg::{Aim, Cause, Over, TextsEvent, TextsMsg},
+        msg::{JumpCause, JumpTarget, TextPointer, TextsEvent, TextsMsg},
         view::{Decorations, Journal, Text},
     },
 };
-use checks::Queue;
-use msg::{Asked, DiagMsg};
-use problems::{merged, problems_at};
-use view::{CheckProblems, FaultView, HoveredProblem};
+use checks::CheckQueue;
+use msg::{DiagMsg, FixRequest};
+use problems::{merge_problems, problems_at};
+use view::{CheckProblems, HoveredProblem, HoveredProblemView};
 
 /// Открытый текст: подчёркивания и отметки его замечаний.
-struct Marks;
+struct ProblemDecorations;
 
 /// Замечания своих проверок к файлу.
-struct Found {
+struct CheckProblemsState {
     /// К какому тексту места; `None` - к файлу на диске.
     revision: Option<u64>,
     problems: Vec<Problem>,
 }
 
 /// Волна под именами файлов с замечаниями.
-struct Names;
+struct FileNameProblems;
 
-struct Tip(FaultView);
+struct HoveredProblemState(HoveredProblemView);
 
 pub struct Diag {
     /// Корень открытого проекта, чьи файлы проверяются.
     root: Option<PathBuf>,
     /// Версия проверок из настроек, по которым идут задания.
-    checks: Option<u64>,
-    marks: TrackedMap<Marks>,
+    checks_version: Option<u64>,
+    decorations: TrackedMap<ProblemDecorations>,
     /// Ревизия и отметка диска открытого текста, после которых его проверка уже назначена: вне
     /// отметок, чтобы правка не сводила их лишний раз.
-    seen: BTreeMap<PathBuf, (u64, Option<DiskStamp>)>,
-    found: TrackedMap<Found>,
-    names: TrackedMap<Names>,
-    tip: TrackedMap<Tip>,
-    queue: Queue,
+    scheduled_revisions: BTreeMap<PathBuf, (u64, Option<DiskStamp>)>,
+    check_problems: TrackedMap<CheckProblemsState>,
+    file_name_problems: TrackedMap<FileNameProblems>,
+    hovered_problem: TrackedMap<HoveredProblemState>,
+    queue: CheckQueue,
     /// Последний вопрос об исправлениях: ответы на прежние не нужны.
-    asked: Option<Asked>,
+    fix_request: Option<FixRequest>,
     /// Исправления в списке выбора.
-    offered: Vec<Fix>,
+    shown_fixes: Vec<Fix>,
 }
 
 views_from_state! { Diag {
-    marks: Marks[path: PathBuf] => { Decorations((ComponentId::Diag, path)) }
-    found: Found[path: PathBuf] => { CheckProblems(path) }
-    names: Names[id: ComponentId] => { FileDecorations(id) }
-    tip: Tip[id: ()] => { HoveredProblem(id) }
+    decorations: ProblemDecorations[path: PathBuf] => { Decorations((ComponentId::Diag, path)) }
+    check_problems: CheckProblemsState[path: PathBuf] => { CheckProblems(path) }
+    file_name_problems: FileNameProblems[id: ComponentId] => { FileDecorations(id) }
+    hovered_problem: HoveredProblemState[id: ()] => { HoveredProblem(id) }
 } }
 
-impl ComputeView<Decorations> for Marks {
+impl ComputeView<Decorations> for ProblemDecorations {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextDecorations {
         let (served, own) = (
             seen.read::<Problems>(path),
@@ -97,7 +97,7 @@ impl ComputeView<Decorations> for Marks {
                 None => return TextDecorations::default(),
             },
         };
-        let all = merged(served, own.map(|own| &**own), snapshot);
+        let all = merge_problems(served, own.map(|own| &**own), snapshot);
         let last = snapshot.line_count().saturating_sub(1);
         let (problems, starts) = problems::marks(&all, last);
 
@@ -109,15 +109,15 @@ impl ComputeView<Decorations> for Marks {
     }
 }
 
-impl ComputeView<CheckProblems> for Found {
+impl ComputeView<CheckProblems> for CheckProblemsState {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Arc<[Problem]> {
         self.problems.as_slice().into()
     }
 }
 
-impl ComputeView<FileDecorations> for Names {
+impl ComputeView<FileDecorations> for FileNameProblems {
     /// Файлы с замечаниями серверов и своих проверок, открытые и нет.
-    fn compute_view(&self, _: &ComponentId, seen: &mut TrackingReader) -> NamePaintView {
+    fn compute_view(&self, _: &ComponentId, seen: &mut TrackingReader) -> FileDecorationsView {
         let served: Vec<PathBuf> = seen.ids::<Problems>().cloned().collect();
         let own: Vec<PathBuf> = seen.ids::<CheckProblems>().cloned().collect();
         let mut flagged: Vec<(PathBuf, bool)> = Vec::new();
@@ -141,12 +141,12 @@ impl ComputeView<FileDecorations> for Names {
         flagged.sort_unstable();
         flagged.dedup();
 
-        NamePaintView::Problems(flagged.into())
+        FileDecorationsView::Problems(flagged.into())
     }
 }
 
-impl ComputeView<HoveredProblem> for Tip {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> FaultView {
+impl ComputeView<HoveredProblem> for HoveredProblemState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> HoveredProblemView {
         self.0.clone()
     }
 }
@@ -155,15 +155,15 @@ impl Default for Diag {
     fn default() -> Self {
         Diag {
             root: None,
-            checks: None,
-            marks: TrackedMap::default(),
-            seen: BTreeMap::new(),
-            found: TrackedMap::default(),
-            names: TrackedMap::with_initial([(ComponentId::Diag, Names)]),
-            tip: TrackedMap::default(),
-            queue: Queue::default(),
-            asked: None,
-            offered: Vec::new(),
+            checks_version: None,
+            decorations: TrackedMap::default(),
+            scheduled_revisions: BTreeMap::new(),
+            check_problems: TrackedMap::default(),
+            file_name_problems: TrackedMap::with_initial([(ComponentId::Diag, FileNameProblems)]),
+            hovered_problem: TrackedMap::default(),
+            queue: CheckQueue::default(),
+            fix_request: None,
+            shown_fixes: Vec::new(),
         }
     }
 }
@@ -173,40 +173,48 @@ impl Diag {
     /// правленый - проверяется, когда набор затихнет.
     fn text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
-            self.marks.remove(path, cx);
-            self.seen.remove(path);
-            if let Some(found) = self.found.get_mut(path, cx) {
+            self.decorations.remove(path, cx);
+            self.scheduled_revisions.remove(path);
+            if let Some(found) = self.check_problems.get_mut(path, cx) {
                 found.revision = None;
             }
-            if self.tip.get(&()).is_some_and(|tip| tip.0.path == *path) {
-                self.tip.remove(&(), cx);
+            if self
+                .hovered_problem
+                .get(&())
+                .is_some_and(|tip| tip.0.path == *path)
+            {
+                self.hovered_problem.remove(&(), cx);
             }
             return;
         };
         let revision = text.revision();
         let seen = (revision, text.disk);
-        let fresh = self.seen.insert(path.clone(), seen) != Some(seen);
-        if self.marks.get(path).is_none() {
-            self.marks.insert(path.clone(), Marks, cx);
+        let fresh = self.scheduled_revisions.insert(path.clone(), seen) != Some(seen);
+        if self.decorations.get(path).is_none() {
+            self.decorations
+                .insert(path.clone(), ProblemDecorations, cx);
         }
         if self
-            .found
+            .check_problems
             .get(path)
             .is_some_and(|it| it.revision != Some(revision))
         {
             let journal = cx.read::<Journal>(path);
-            if let Some(found) = self.found.get_mut(path, cx) {
-                found.follow(revision, journal.and_then(|it| it.since(found.revision?)));
+            if let Some(found) = self.check_problems.get_mut(path, cx) {
+                found.shift_with_edits(
+                    revision,
+                    journal.and_then(|it| it.changes_since(found.revision?)),
+                );
             }
         }
         if fresh && text.supported {
-            self.queue.soon(cx, path);
+            self.queue.schedule(cx, path);
         }
     }
 
     /// Указатель над текстом: над свободной зоной - замечания под символом, если он не за
     /// концом строки; над отметкой строки - её замечания. Тот же текст подсказку не двигает.
-    fn over(&mut self, over: Option<&Over>, cx: &mut Cx<Self>) {
+    fn pointer_moved(&mut self, over: Option<&TextPointer>, cx: &mut Cx<Self>) {
         let tip = over.and_then(|over| {
             let text = match (over.mark, over.spot) {
                 (Some(line), _) => problems::mark_text(&over.path, line, &cx.views()),
@@ -220,46 +228,54 @@ impl Diag {
             };
             let path = over.path.clone();
 
-            Some(FaultView {
+            Some(HoveredProblemView {
                 path,
                 at,
                 text,
                 error,
             })
         });
-        let same = |tip: &FaultView| self.tip.get(&()).is_some_and(|it| it.0.text == tip.text);
+        let same = |tip: &HoveredProblemView| {
+            self.hovered_problem
+                .get(&())
+                .is_some_and(|it| it.0.text == tip.text)
+        };
         match tip {
             Some(tip) if same(&tip) => {}
-            Some(tip) => _ = self.tip.insert((), Tip(tip), cx),
-            None => _ = self.tip.remove(&(), cx),
+            Some(tip) => {
+                _ = self
+                    .hovered_problem
+                    .insert((), HoveredProblemState(tip), cx)
+            }
+            None => _ = self.hovered_problem.remove(&(), cx),
         }
     }
 
     /// Нажата отметка замечаний строки `line`: курсор - к первой ошибке (иначе предупреждению)
     /// этой строки, строка - в середину экрана.
-    fn mark(path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
-        let Some(at) = problems::first(path, line, &cx.views()) else {
+    fn jump_to_problem(path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
+        let Some(at) = problems::first_problem(path, line, &cx.views()) else {
             return;
         };
-        let at = Aim {
+        let at = JumpTarget {
             at,
             end: None,
             center: true,
             utf16: false,
         };
-        let (path, cause) = (path.clone(), Cause::Jump);
-        cx.send(TextsMsg::Go { path, at, cause });
+        let (path, cause) = (path.clone(), JumpCause::Jump);
+        cx.send(TextsMsg::MoveCursor { path, at, cause });
     }
 
     /// Файл или папка `old` переехали: свои замечания о файлах под ней забыты.
     fn moved(&mut self, old: &Path, cx: &mut Cx<Self>) {
-        let gone: Vec<PathBuf> = (self.found.iter())
+        let gone: Vec<PathBuf> = (self.check_problems.iter())
             .map(|(path, _)| path)
             .filter(|path| path.starts_with(old))
             .cloned()
             .collect();
         for path in gone {
-            self.found.remove(&path, cx);
+            self.check_problems.remove(&path, cx);
         }
     }
 
@@ -273,14 +289,14 @@ impl Diag {
         }
         self.root = root.cloned();
         self.forget(cx);
-        self.scope(cx);
+        self.check_scope(cx);
     }
 }
 
-impl Found {
+impl CheckProblemsState {
     /// Места - к тексту `revision` по правкам `moves`; замечание, чьё начало заменено, снято.
     /// Журнал правок прежнего текста не помнит - места остаются.
-    fn follow(&mut self, revision: u64, moves: Option<Vec<pepe_core::TextChange>>) {
+    fn shift_with_edits(&mut self, revision: u64, moves: Option<Vec<pepe_core::TextChange>>) {
         self.revision = Some(revision);
         let Some(moves) = moves else {
             return;
@@ -312,19 +328,21 @@ impl Component for Diag {
 
     fn handle(&mut self, msg: DiagMsg, cx: &mut Cx<Self>) {
         match msg {
-            DiagMsg::Fixes { path } => self.offer(&path, cx),
-            DiagMsg::Mark { path, line } => Self::mark(&path, line, cx),
-            DiagMsg::Checked { generation, answer } => self.checked(generation, answer, cx),
-            DiagMsg::Offered(asked, reply) => self.offered(asked, reply, cx),
-            DiagMsg::Chosen(asked, reply) => self.chosen(asked, reply, cx),
-            DiagMsg::Resolved(asked, reply) => Self::resolved(&asked, reply, cx),
+            DiagMsg::Fixes { path } => self.request_fixes(&path, cx),
+            DiagMsg::Mark { path, line } => Self::jump_to_problem(&path, line, cx),
+            DiagMsg::ChecksFinished { generation, answer } => self.checked(generation, answer, cx),
+            DiagMsg::FixesReceived(asked, reply) => self.receive_fixes(asked, reply, cx),
+            DiagMsg::FixChosen(asked, reply) => self.chosen(asked, reply, cx),
+            DiagMsg::FixResolved(asked, reply) => Self::resolved(&asked, reply, cx),
         }
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Texts(TextsEvent::Over(over)) => self.over(over.as_ref(), cx),
-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
+            Event::Texts(TextsEvent::PointerMoved(over)) => self.pointer_moved(over.as_ref(), cx),
+            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {
+                _ = self.hovered_problem.remove(&(), cx)
+            }
             Event::FileOps(FileOpsEvent::Moved { old, .. }) => self.moved(old, cx),
             Event::Disk(DiskEvent::Changed {
                 paths, moved, all, ..
@@ -344,9 +362,9 @@ impl Component for Diag {
             ViewId::Project(()) => self.project(cx),
             ViewId::CheckSettings(()) => {
                 let version = cx.views().version::<CheckSettings>(&());
-                if std::mem::replace(&mut self.checks, version) != version {
+                if std::mem::replace(&mut self.checks_version, version) != version {
                     self.forget(cx);
-                    self.scope(cx);
+                    self.check_scope(cx);
                 }
             }
             _ => {}
@@ -363,7 +381,7 @@ impl Component for Diag {
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        self.ripe(cx);
+        self.check_settled(cx);
     }
 
     /// Свои замечания, очередь проверок и волна у имён остаются; подсказка и вопросы об
@@ -371,11 +389,11 @@ impl Component for Diag {
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Diag {
             root: self.root.take(),
-            checks: self.checks,
-            marks: std::mem::take(&mut self.marks),
-            seen: std::mem::take(&mut self.seen),
-            found: std::mem::take(&mut self.found),
-            names: std::mem::take(&mut self.names),
+            checks_version: self.checks_version,
+            decorations: std::mem::take(&mut self.decorations),
+            scheduled_revisions: std::mem::take(&mut self.scheduled_revisions),
+            check_problems: std::mem::take(&mut self.check_problems),
+            file_name_problems: std::mem::take(&mut self.file_name_problems),
             queue: std::mem::take(&mut self.queue),
             ..Diag::default()
         };

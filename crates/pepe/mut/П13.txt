@@ -1,9 +1,9 @@
 # 13.01 отказ одного файла закрывает окно
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -            if waiting.keys().all(|path| is_written(path, cx)) {
--                self.quitting.remove(&(), cx);
+-                self.exit_wait.remove(&(), cx);
 +            if waiting.keys().any(|path| is_written(path, cx)) {
-+                self.quitting.remove(&(), cx);
++                self.exit_wait.remove(&(), cx);
 
 # 13.02 настройки пишутся мимо полосы
 @ disk/mod.rs
@@ -13,25 +13,28 @@
 
 # 13.03 сверка стенограммы
 @ disk/check.rs
--        if self.writing_now.get(path).is_some() || self.live.contains(path) {
-+        if self.writing_now.get(path).is_some() {
+-        if self.pending_writes.get(path).is_some() || self.active_transcripts.contains(path) {
++        if self.pending_writes.get(path).is_some() {
 
 # 13.04 знак вне кодировки не проверяется до записи
 @ disk/mod.rs
 -            if let Some(sign) = snapshot.unencodable() {
--                return Written::Unencodable(sign);
+-                return WriteResult::Unencodable(sign);
 -            }
 +
 
 # 13.05 о знаке вне кодировки не спрашивают
 @ disk/mod.rs
--                self.unencodable(path.clone(), sign, cx);
+-                self.ask_save_utf8(path.clone(), sign, cx);
 +
 
 # 13.06 "Сохранить в UTF-8" не пишет
 @ disk/encoding.rs
      cx.send(TextsMsg::Encode { path, encoding });
--    cx.send(TextsMsg::Save { paths, over: false });
+-    cx.send(TextsMsg::Save {
+-        paths,
+-        overwrite: false,
+-    });
 +    drop(paths);
 
 # 13.07 перечитанное в кодировке кладётся поверх набранного
@@ -51,8 +54,10 @@
 
 # 13.10 меню кодировки: пункты перепутаны
 @ disk/encoding.rs
--            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item == 0, cx),
-+            (Pick::Menu, Picked::Item { item, .. }) => self.encodings(path, item != 0, cx),
+-            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => {
+-                self.encodings(path, item == 0, cx)
+-            }
++            (EncodingQuestion::Menu, PopupAnswer::Item { item, .. }) => self.encodings(path, item != 0, cx),
 
 # 13.11 нажатие кодировки не доходит до Disk
 @ status/mod.rs
@@ -66,36 +71,39 @@
 
 # 13.13 сброс Disk забывает стенограммы
 @ disk/mod.rs
--            live: std::mem::take(&mut self.live),
+-            active_transcripts: std::mem::take(&mut self.active_transcripts),
 +
 
 # 13.14 смена проекта не ждёт записи
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
                          }
 -                        cx.send(TextsMsg::SaveAnswered(paths));
--                        self.settle(cx);
+-                        self.complete_pending(cx);
 +                        cx.send(TextsMsg::SaveAnswered(paths));
-+                        self.left(true, cx);
++                        self.answer_switch(true, cx);
 
 # 13.15 отказ записи не отменяет смену проекта
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
                  self.closing.clear();
--                self.leave_failed(cx);
+-                self.cancel_waiting_switch(cx);
 +
 
 # 13.16 смена проекта с правками - без вопроса
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -        if dirty.is_empty() {
 +        if dirty.is_empty() || true {
  return cx.answer(asker, Reply::Answered(true));
 
 # 13.17 "не сохранять" при смене проекта - отказ
-@ guard/mod.rs
--                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(true, cx),
-+                    Reply::Answered(Picked::Option { option: DROP, .. }) => self.left(false, cx),
+@ unsaved_changes/mod.rs
+-                    Reply::Answered(PopupAnswer::Button {
+-                        option: DISCARD_BUTTON,
+-                        ..
+-                    }) => self.answer_switch(true, cx),
++                    Reply::Answered(PopupAnswer::Button { option: DISCARD_BUTTON, .. }) => self.answer_switch(false, cx),
 
 # 13.18 вопрос о смене проекта не снят, когда правки записаны
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -            if asked.keys().all(|path| !is_dirty(path, cx)) {
 +            if asked.keys().all(|path| !is_dirty(path, cx)) && false {
 
@@ -117,35 +125,40 @@
 
 # 13.r01 вопрос не узнаёт нынешнюю отметку файла (файл удалён и вернулся прежним)
 @ disk/check.rs
--        if let Some(asked) = self.asked.get_mut(&path, cx) {
--            asked.seen = seen;
+-        if let Some(asked) = self.conflicts.get_mut(&path, cx) {
+-            asked.disk_stamp = seen;
 -        }
 +
 
 # 13.r02 запись не узнаёт свою прежнюю запись на диске
 @ disk/mod.rs
--                Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
-+                Some((known, Ok(Some(now)))) if now != known && !ours() && false => return Written::Refused,
-+                Some((known, Ok(Some(now)))) if now != known => return Written::Refused,
+-                Some((known, Ok(Some(now)))) if now != known && !ours() => {
+-                    return WriteResult::Refused;
+-                }
++                Some((known, Ok(Some(now)))) if now != known && !ours() && false => return WriteResult::Refused,
++                Some((known, Ok(Some(now)))) if now != known => return WriteResult::Refused,
 
 # 13.r03 сверка не узнаёт свою прежнюю запись
 @ disk/check.rs
--        [now].into_iter().chain(own.filter(of(text))).collect()
+-        [now]
+-            .into_iter()
+-            .chain(own.filter(same_history(text)))
+-            .collect()
 +        [now].into_iter().chain(own.filter(|_| false)).collect()
 
 # 13.r04 просьба записать ещё раз не пишет
 @ texts/files.rs
--                None if open.editor().is_dirty() => open.write(again.over, cx),
-+                None if false => open.write(again.over, cx),
+-                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
++                None if false => open.write(again.overwrite, cx),
 
 # 13.r05 на диске то же, что в правленом тексте, - вопрос
 @ disk/check.rs
--            Check::Other { .. } if text.dirty => self.ask(path, seen, cx),
-+            Check::Other { .. } | Check::Ours { .. } if text.dirty => self.ask(path, seen, cx),
+-            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, seen, cx),
++            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.dirty => self.open_conflict(path, seen, cx),
 
 # 13.r06 свои записи - чужие перемены
 @ disk/check.rs
--        let foreign = |it: &&FileChange| !self.own.get(&it.path).is_some_and(recent);
+-        let foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(recent);
 +        let foreign = |_: &&FileChange| true;
 
 # 13.r07 итог сверки во время записи не отброшен
@@ -153,44 +166,44 @@
          let Some(text) = cx.read::<Text>(&path) else {
              return;
          };
--        if self.writing_now.get(&path).is_some() {
+-        if self.pending_writes.get(&path).is_some() {
 -            return;
 -        }
 -        let seen = match &check {
 +        let seen = match &check {
 
 # 13.r08 вкладка закрывается после записи, хотя набрано ещё
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -        self.closing
 -            .retain(|path, known| revision(path, cx) == Some(*known));
 +
 
 # 13.r09 действие пользователя не отменяет отложенный выход
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
              Event::Exec(ExecEvent::UserInput(_)) => {
--                self.quitting.remove(&(), cx);
-                 self.leave_failed(cx);
+-                self.exit_wait.remove(&(), cx);
+                 self.cancel_waiting_switch(cx);
 
 # 13.r10 прочитанное кладётся поверх набранного за время сверки (Disk)
 @ disk/check.rs
--            Check::Other { buffer, stamp } if text.revision() == asked => {
-+            Check::Other { buffer, stamp } if text.revision() == asked || true => {
+-            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked => {
++            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked || true => {
 
 # 13.r11 прочитанное кладётся поверх набранного (Texts)
 @ texts/mod.rs
--                let same = |open: &Open| open.editor().buffer().revision() == revision;
-+                let same = |_: &Open| true;
+-                let same = |open: &OpenText| open.editor().buffer().revision() == revision;
++                let same = |_: &OpenText| true;
 
 # 13.r12 нечитаемый файл - удалён
 @ disk/check.rs
--        Err(error) if error.kind() == io::ErrorKind::NotFound => return Check::Gone,
-+        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return Check::Gone,
+-        Err(error) if error.kind() == io::ErrorKind::NotFound => return DiskState::Gone,
++        Err(error) if error.kind() == io::ErrorKind::NotFound || true => return DiskState::Gone,
 
 # 13.r13 сброс Texts не сверяет тексты с диском
 @ disk/mod.rs
--        self.sweep = Some(cx.now);
--        self.forget_taking(cx);
-+        self.forget_taking(cx);
+-        self.full_check_at = Some(cx.now);
+-        self.forget_reloads(cx);
++        self.forget_reloads(cx);
 
 # 13.r14 итог записи: событие раньше конца записи и у удавшейся
 @ disk/mod.rs
@@ -211,22 +224,24 @@
 
 # 13.r17 в файле больше не текст - текст заменён
 @ disk/check.rs
--            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
-+            Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
+-            DiskState::ForeignContent { buffer, stamp }
+-                if text.supported && !buffer.is_supported() =>
+-            {
++            DiskState::ForeignContent { buffer, stamp } if text.supported && !buffer.is_supported() && false => {
 
 # 13.r18 не узнать отметку перед записью - пишется
 = отметку не узнать - нет прав на каталог, и запись тут же отказывает сама
 @ disk/mod.rs
--                Some((_, Err(error))) => return Written::Failed(error.to_string()),
+-                Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
 +                Some((_, Err(error))) => drop(error),
 
 # 13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
-@ guard/mod.rs
+@ unsaved_changes/mod.rs
 -        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx);
 +        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx) && false;
 
 # 13.r20 вопрос о выходе не снимается, когда всё записано
-@ guard/mod.rs
--            self.asked = None;
--            cx.cancel(ASKED);
+@ unsaved_changes/mod.rs
+-            self.open_question = None;
+-            cx.cancel(UNSAVED_QUESTION);
 +

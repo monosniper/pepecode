@@ -17,7 +17,7 @@ use crate::{
     popup::view::OpenMenu,
     search::view::Prompt,
     texts::{
-        msg::{Aim, Cause, How, TextsMsg},
+        msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
     },
 };
@@ -40,9 +40,9 @@ fn notice(h: &Harness) -> Option<String> {
     h.notice().map(|(text, _)| text.to_owned())
 }
 
-fn go(h: &mut Harness, name: &str, at: impl Into<Aim>) {
-    let (path, at, cause) = (h.path(name), at.into(), Cause::Quiet);
-    h.exec.send(TextsMsg::Go { path, at, cause });
+fn go(h: &mut Harness, name: &str, at: impl Into<JumpTarget>) {
+    let (path, at, cause) = (h.path(name), at.into(), JumpCause::NoHistory);
+    h.exec.send(TextsMsg::MoveCursor { path, at, cause });
 }
 
 /// Файл удалён с диска при правках: стоит вопрос, текст не правится.
@@ -574,7 +574,7 @@ fn jump_puts_the_line_in_the_middle_and_a_found_one_only_when_it_is_hardly_seen(
         go(h, "a.txt", (102, 0));
         assert_eq!(top_of(h, "a.txt"), top + 2.0);
 
-        let found = |line| Aim {
+        let found = |line| JumpTarget {
             center: false,
             ..(line, 0).into()
         };
@@ -599,21 +599,21 @@ fn jump_puts_the_line_in_the_middle_and_a_found_one_only_when_it_is_hardly_seen(
 fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
     both(&[("a.txt", "раз\n🙂🙂два\n")], |h| {
         let path = h.path("a.txt");
-        let aim = Aim {
+        let aim = JumpTarget {
             end: Some(Cursor { line: 1, column: 7 }),
             utf16: true,
             ..(1, 4).into()
         };
-        let how = How {
+        let how = OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         let at = Some(aim);
         h.exec.send(TextsMsg::Open { path, at, how });
         h.settle();
         assert_eq!(carets(h, "a.txt"), "1:5-1:2");
         let utf16 = false;
-        go(h, "a.txt", Aim { utf16, ..aim });
+        go(h, "a.txt", JumpTarget { utf16, ..aim });
         assert_eq!(
             carets(h, "a.txt"),
             "1:5-1:4",

@@ -23,9 +23,9 @@ use crate::{
     },
     files::view::TREE,
     layout::view::WindowLayout,
-    panes::view::strip,
+    panes::view::tab_bar_area,
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::{Decorations, Viewport},
     },
 };
@@ -287,7 +287,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         h.wait(400);
         h.settle();
         let theme = &USUAL.theme;
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         assert_eq!(color(&h, &tabs, "edited.rs"), Some(theme.modified));
         assert_eq!(color(&h, &tabs, "added.rs"), Some(theme.added));
         assert_eq!(color(&h, &tabs, "fresh.rs"), Some(theme.untracked));
@@ -667,9 +667,9 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         ] {
             h.open(name, false);
         }
-        let how = How {
+        let how = OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         let path = h.path("p/shown.rs");
         h.exec.send(TextsMsg::Open {
@@ -678,7 +678,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
             how,
         });
         h.settle();
-        let tabs = strip(false);
+        let tabs = tab_bar_area(false);
         let plain = color(&h, &tabs, "own.rs").expect("own.rs");
         assert_eq!(plain, USUAL.theme.muted);
         let foreign = blend(plain, USUAL.theme.foreign, 170);
@@ -701,7 +701,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             h.open("b.rs", split);
             let rooms = *h.see::<WindowLayout>(&()).unwrap();
             assert_eq!(rooms.columns[1].width > 0, split, "две панели");
-            let gap = rooms.gaps[0].expect("зазор панели файлов");
+            let gap = rooms.dividers[0].expect("зазор панели файлов");
             let at = Point {
                 x: gap.left as f64 + gap.width as f64 / 2.0,
                 y: gap.top as f64 + gap.height as f64 / 2.0,

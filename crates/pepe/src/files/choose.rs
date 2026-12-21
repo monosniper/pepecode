@@ -1,10 +1,11 @@
 //! Выбор строк дерева, раскрытие, шаги клавишами, открытие файлов.
 
-use super::carry::Held;
-use super::shelf::{Shelf, page};
+use super::drag::PressedRows;
+use super::tree::{TreeState, page};
 use super::view::TREE;
-use super::{Files, opened};
+use super::{Files, has_project};
 use crate::{
+    claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId, Cx, ViewReader,
         input::{K, PointerCapture},
@@ -12,8 +13,7 @@ use crate::{
     },
     file_ops::view::NameField,
     layout::msg::LayoutMsg,
-    talk::msg::TalkMsg,
-    texts::msg::{How, TextsMsg},
+    texts::msg::{OpenParams, TextsMsg},
     vcs::msg::VcsMsg,
     widget::list::step,
 };
@@ -45,32 +45,32 @@ impl Files {
             x: at.x - place.x,
             y: at.y - place.y,
         };
-        let shelf = self.shelf.get(&())?;
+        let shelf = self.tree.get(&())?;
 
         shelf.under(inside, place.area(), naming, (seen.look(), now))
     }
 
     /// Выбор меняет пользователь: ждавшее своих строк больше не выберется.
-    pub(super) fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
-        self.awaited.clear();
+    pub(super) fn tree_for_selection(&mut self, cx: &mut Cx<Self>) -> Option<&mut TreeState> {
+        self.pending_selection.clear();
 
-        self.shelf.get_mut(&(), cx)
+        self.tree.get_mut(&(), cx)
     }
 
     pub(super) fn select(&mut self, row: usize, cx: &mut Cx<Self>) {
-        if let Some(shelf) = self.choosing(cx) {
+        if let Some(shelf) = self.tree_for_selection(cx) {
             shelf.tree.select(row);
         }
     }
 
     /// Выбранная строка видна; доезд колеса прерван.
-    pub(super) fn show_chosen(&mut self, page: f64, cx: &mut Cx<Self>) {
+    pub(super) fn scroll_to_selected(&mut self, page: f64, cx: &mut Cx<Self>) {
         let now = cx.now;
-        if let Some(shelf) = self.shelf.get_mut(&(), cx) {
+        if let Some(shelf) = self.tree.get_mut(&(), cx) {
             let rows = shelf.rows(page);
             match shelf.tree.selected() {
-                Some(row) => shelf.sight.show(row, rows, now),
-                None => shelf.sight.scroll_by(0.0, rows, now),
+                Some(row) => shelf.scroll.show(row, rows, now),
+                None => shelf.scroll.scroll_by(0.0, rows, now),
             }
         }
     }
@@ -78,12 +78,12 @@ impl Files {
     /// Каталог строки `row` раскрывается и читается или сворачивается.
     pub(super) fn toggle(&mut self, row: usize, cx: &mut Cx<Self>) {
         let (page, now) = (self.page(&cx.views()), cx.now);
-        let Some(shelf) = self.shelf.get_mut(&(), cx) else {
+        let Some(shelf) = self.tree.get_mut(&(), cx) else {
             return;
         };
         let dir = shelf.tree.toggle(row).map(Path::to_owned);
         let rows = shelf.rows(page);
-        shelf.sight.scroll_by(0.0, rows, now);
+        shelf.scroll.scroll_by(0.0, rows, now);
         if let Some(dir) = dir {
             self.list(dir, true, cx);
         }
@@ -91,7 +91,7 @@ impl Files {
 
     /// Каталог строки `row` раскрывается или сворачивается, файл открывается.
     pub(super) fn enter(&mut self, row: usize, cx: &mut Cx<Self>) {
-        let node = self.shelf.get(&()).and_then(|it| it.tree.nodes().get(row));
+        let node = self.tree.get(&()).and_then(|it| it.tree.nodes().get(row));
         match node {
             Some(node) if node.dir => self.toggle(row, cx),
             Some(node) => open(node.path.clone(), false, cx),
@@ -100,8 +100,8 @@ impl Files {
     }
 
     /// Выбранный файл - в соседнюю панель редактора.
-    fn open_aside(&self, cx: &mut Cx<Self>) {
-        let chosen = self.shelf.get(&()).and_then(Shelf::chosen);
+    fn open_in_other_pane(&self, cx: &mut Cx<Self>) {
+        let chosen = self.tree.get(&()).and_then(TreeState::selected_node);
         if let Some(node) = chosen.filter(|node| !node.dir) {
             open(node.path.clone(), true, cx);
         }
@@ -109,27 +109,30 @@ impl Files {
 
     /// Клавиша дерева: ход по строкам, выделение с Shift, раскрытие, открытие; выбранная строка
     /// видна.
-    pub(super) fn walk(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn handle_tree_key(&mut self, act: K, cx: &mut Cx<Self>) {
         let page = self.page(&cx.views());
-        let Some(shelf) = self.shelf.get(&()) else {
+        let Some(shelf) = self.tree.get(&()) else {
             return;
         };
         let (row, rows) = (shelf.tree.selected(), shelf.rows(page.max(1.0)));
         // Без выбранной строки любая клавиша списка выбирает первую.
         let to = step(act, row.unwrap_or(0), rows, true, |_| false);
         let to = to.map(|to| if row.is_some() { to } else { 0 });
-        let folder = shelf.chosen().filter(|node| node.dir).map(|node| node.open);
+        let folder = shelf
+            .selected_node()
+            .filter(|node| node.dir)
+            .map(|node| node.open);
         let extends = matches!(act, K::ListExtendUp | K::ListExtendDown);
         match (act, row) {
             _ if let Some(to) = to => {
-                if let Some(shelf) = self.choosing(cx) {
+                if let Some(shelf) = self.tree_for_selection(cx) {
                     match extends {
                         true => shelf.tree.extend(to),
                         false => shelf.tree.select(to),
                     }
                 }
             }
-            (K::ListOpenAside, Some(_)) => return self.open_aside(cx),
+            (K::ListOpenAside, Some(_)) => return self.open_in_other_pane(cx),
             (K::ListAccept, Some(row)) => self.enter(row, cx),
             // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
             (K::TreeExpand, Some(row)) if folder == Some(false) => self.enter(row, cx),
@@ -145,14 +148,14 @@ impl Files {
             }
             _ => return,
         }
-        self.show_chosen(page, cx);
+        self.scroll_to_selected(page, cx);
     }
 
     /// Нажата строка `row`: Ctrl - отметка, Shift - выделение до неё, иначе её и выделенное с ней
     /// можно понести.
     pub(super) fn press(&mut self, row: usize, cx: &mut Cx<Self>) {
         let mods = cx.read::<Mods>(&()).copied().unwrap_or_default();
-        let Some(shelf) = self.choosing(cx) else {
+        let Some(shelf) = self.tree_for_selection(cx) else {
             return;
         };
         if Gesture::TreeMark.held(mods) {
@@ -167,15 +170,15 @@ impl Files {
         }
         let marked = shelf.tree.marked();
         let paths = marked.iter().map(|node| node.path.clone()).collect();
-        self.held = Some(Held::new(row, keep, paths));
+        self.pressed_rows = Some(PressedRows::new(row, keep, paths));
         cx.capture_pointer(PointerCapture::DragItem);
     }
 
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         let (page, line, now) = (self.page(&cx.views()), cx.look().line() as f64, cx.now);
-        if let Some(shelf) = self.shelf.get_mut(&(), cx) {
+        if let Some(shelf) = self.tree.get_mut(&(), cx) {
             let rows = shelf.rows(page);
-            shelf.sight.wheel(wheel, line, rows, now);
+            shelf.scroll.wheel(wheel, line, rows, now);
         }
     }
 
@@ -183,15 +186,15 @@ impl Files {
     pub(super) fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
             Some(ComponentId::Vcs) => cx.send(VcsMsg::Wheel(wheel)),
-            Some(ComponentId::ClaudeChats) => cx.send(TalkMsg::Wheel(wheel)),
+            Some(ComponentId::ClaudeChats) => cx.send(ClaudeChatsMsg::Wheel(wheel)),
             _ => {}
         }
     }
 
     /// Показать в дереве `path`: панель показана, каталоги над ним раскрыты, строка выбрана и
     /// видна, как только появится, и без клавиш у панели.
-    pub(super) fn show(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get(&()).filter(|it| opened(it)) else {
+    pub(super) fn reveal(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
+        let Some(shelf) = self.tree.get(&()).filter(|it| has_project(it)) else {
             return;
         };
         let root = shelf.tree.root().to_owned();
@@ -207,23 +210,23 @@ impl Files {
         };
         let above = path.ancestors().take_while(|dir| *dir != root);
         let above = above.filter(|dir| !open(dir)).map(Path::to_owned);
-        self.unfold.extend(above);
-        if let Some(shelf) = self.choosing(cx) {
+        self.folders_to_expand.extend(above);
+        if let Some(shelf) = self.tree_for_selection(cx) {
             shelf.tree.choose(path.clone());
-            shelf.found = Some(path.clone());
+            shelf.revealed_path = Some(path.clone());
         }
-        self.seek = Some(path);
-        self.unfold(cx);
-        self.settle(cx);
+        self.scroll_target = Some(path);
+        self.expand_pending(cx);
+        self.apply_pending_selection(cx);
     }
 }
 
 /// Открывает файл во вкладке; клавиши - ему.
 fn open(path: PathBuf, aside: bool, cx: &mut Cx<Files>) {
-    let how = How {
-        aside,
+    let how = OpenParams {
+        in_other_pane: aside,
         show: true,
-        ..How::default()
+        ..OpenParams::default()
     };
     cx.send(TextsMsg::Open {
         path,

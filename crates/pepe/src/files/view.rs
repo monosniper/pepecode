@@ -20,10 +20,10 @@ pub const PANEL: AreaRef = own(AreaId::FilesPanel);
 /// Дерево в панели.
 pub const TREE: AreaRef = own(AreaId::Tree);
 /// Полоска спрятанной панели.
-pub const RAIL: AreaRef = own(AreaId::CollapsedPanel);
+pub const COLLAPSED_PANEL: AreaRef = own(AreaId::CollapsedPanel);
 
 /// Область списка владельца `part` на месте дерева.
-pub const fn listing(part: ComponentId) -> AreaRef {
+pub const fn panel_list_area(part: ComponentId) -> AreaRef {
     AreaRef {
         component: part,
         area: AreaId::PanelList,
@@ -32,13 +32,13 @@ pub const fn listing(part: ComponentId) -> AreaRef {
 
 /// Открыта строка со своим списком или полем в строке дерева - файл по имени, окошко веток, имя
 /// в дереве: список в панели, который владелец просит показать, не показывается.
-pub fn covered(seen: &ViewReader) -> bool {
+pub fn is_covered_by_list(seen: &ViewReader) -> bool {
     let order = seen
         .read::<crate::exec::view::Stack>(&())
         .map(|it| &it.order);
     let open = |area: &AreaRef| order.is_some_and(|order| order.contains(area));
     let prompt = seen.read::<crate::search::view::Prompt>(&());
-    let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
+    let file = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
     let branches = AreaRef {
         component: ComponentId::Vcs,
         area: AreaId::InputLine,
@@ -55,7 +55,7 @@ pub fn covered(seen: &ViewReader) -> bool {
 /// из нескольких - открытый последним; его область - `listing(part)`. Убирает его владелец, по
 /// `CommonCancel` своей области тоже: так дерево возвращает сегмент шапки.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ListingView {
+pub struct PanelListView {
     /// Подпись сегмента.
     pub label: Text,
     /// Сколько в нём строк.
@@ -67,13 +67,13 @@ pub struct PanelList;
 impl ViewType for PanelList {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = ListingView;
+    type Value = PanelListView;
 }
 
 /// Сегмент шапки владельца `Part` без списка на месте дерева: нажатие - действие `act`, оно
 /// открывает список. Пока какой-нибудь список показан, сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
-pub struct SegmentView {
+pub struct PanelTabView {
     pub label: Text,
     /// Сколько строк будет в списке.
     pub count: usize,
@@ -85,7 +85,7 @@ pub struct PanelTab;
 impl ViewType for PanelTab {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = SegmentView;
+    type Value = PanelTabView;
 }
 
 /// Раскрытые в дереве каталоги.
@@ -99,7 +99,7 @@ impl ViewType for ExpandedFolders {
 
 /// Видимая строка дерева.
 #[derive(Clone, Debug, PartialEq)]
-pub struct LineView {
+pub struct TreeRowView {
     pub path: PathBuf,
     pub depth: usize,
     pub dir: bool,
@@ -107,9 +107,9 @@ pub struct LineView {
     pub marked: bool,
 }
 
-impl LineView {
+impl TreeRowView {
     pub(super) fn new(node: &Node, marked: bool) -> Self {
-        LineView {
+        TreeRowView {
             path: node.path.clone(),
             depth: node.depth,
             dir: node.dir,
@@ -121,20 +121,20 @@ impl LineView {
 
 /// Дерево в месте, где оно встанет.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct TreeView {
+pub struct FileTreeView {
     /// Сколько строк во всём дереве.
     pub count: usize,
     pub selected: Option<usize>,
     pub marked: usize,
     /// Место в строках.
     pub top: f64,
-    pub lines: Vec<LineView>,
+    pub lines: Vec<TreeRowView>,
     /// Клавиши у панели: и пока открыта строка ввода, к которой они ушли из неё.
-    pub keys: bool,
+    pub has_focus: bool,
     /// Показанный по просьбе путь: его строка видна выбранной и без клавиш у панели.
-    pub found: Option<PathBuf>,
+    pub revealed_path: Option<PathBuf>,
     /// Папка, в которую ляжет несомое.
-    pub drop: Option<PathBuf>,
+    pub drop_target: Option<PathBuf>,
 }
 
 pub struct FileTree;
@@ -142,7 +142,7 @@ pub struct FileTree;
 impl ViewType for FileTree {
     type Publisher = SinglePublisher<super::Files>;
     type Id = ();
-    type Value = TreeView;
+    type Value = FileTreeView;
 }
 
 /// Место поля имени в дереве; `None` - поля нет или его строки нет.
@@ -156,7 +156,7 @@ impl ViewType for NameFieldPlace {
 
 /// Как красить имена файлов во вкладках, дереве и списках: что знает о файлах публикующий.
 #[derive(Clone, Debug, PartialEq)]
-pub enum NamePaintView {
+pub enum FileDecorationsView {
     /// Файлы с замечаниями по порядку путей и есть ли среди замечаний ошибка: волна под именем.
     Problems(Arc<[(PathBuf, bool)]>),
     /// Состояния файлов в git проекта `root`: цвет имени.
@@ -172,17 +172,17 @@ pub struct FileDecorations;
 impl ViewType for FileDecorations {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = NamePaintView;
+    type Value = FileDecorationsView;
 }
 
 /// Файлы с замечаниями по порядку путей: волна под именем.
-pub fn flagged<'a>(seen: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
+pub fn files_with_problems<'a>(seen: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
     let painted = seen
         .ids::<FileDecorations>()
         .filter_map(|id| seen.read::<FileDecorations>(id));
     let mut problems = painted.filter_map(|paint| match paint {
-        NamePaintView::Problems(list) => Some(&**list),
-        NamePaintView::Git { .. } => None,
+        FileDecorationsView::Problems(list) => Some(&**list),
+        FileDecorationsView::Git { .. } => None,
     });
 
     problems.next().unwrap_or(&[])

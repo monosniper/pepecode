@@ -9,23 +9,23 @@ use pepe_ui::draw::{
 };
 
 use super::{
-    Board, Hints, TIP,
+    CARD_AREA, Hints, HoverCardAnchor,
     view::{Hover, HoverView},
 };
 use crate::{
-    diag::view::{FaultView, HoveredProblem},
+    diag::view::{HoveredProblem, HoveredProblemView},
     exec::{
         ComputeView, TrackingReader, ViewReader,
         view::{Place, PlaceId, PlaceView, Rect},
     },
     panes::view::text_area,
-    texts::view::{Beneath, beneath},
+    texts::view::{TextPosition, text_position},
 };
 
 /// Карточка окошка в месте текста `room`: строки подсказки о слове `hover` и строка замечания
 /// `fault`; ошибка ли замечание.
 pub(super) fn card(
-    (hover, fault): (Option<&HoverView>, Option<&FaultView>),
+    (hover, fault): (Option<&HoverView>, Option<&HoveredProblemView>),
     room: Rect,
     (look, fonts): (&Look, &Fonts),
 ) -> Option<(Card, bool)> {
@@ -39,7 +39,7 @@ pub(super) fn card(
 /// Текст, у которого стоит окошко: подсказки о слове, без неё - замечания.
 pub(super) fn card_path<'a>(
     hover: Option<&'a HoverView>,
-    fault: Option<&'a FaultView>,
+    fault: Option<&'a HoveredProblemView>,
 ) -> Option<&'a PathBuf> {
     hover
         .map(|hover| &hover.path)
@@ -68,7 +68,7 @@ fn rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
 }
 
 /// Прямоугольник в окне из места `rect` от угла `corner`.
-pub(super) fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
+pub(super) fn window_rect(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
     let (x, y) = (f64::from(rect.left), f64::from(rect.top));
 
     Rect::new(
@@ -79,19 +79,19 @@ pub(super) fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
     )
 }
 
-impl ComputeView<Place> for Board {
+impl ComputeView<Place> for HoverCardAnchor {
     /// Под словом, а не влезает - над ним. Прокрутка подсказку снимает: с текстом она не едет.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
         let at = match (hover, fault) {
-            (Some(hover), _) => match beneath(&hover.path, hover.at, seen) {
-                Some(Beneath::Seen(at, _)) => at,
+            (Some(hover), _) => match text_position(&hover.path, hover.at, seen) {
+                Some(TextPosition::Visible(at, _)) => at,
                 _ => return PlaceView::default(),
             },
             (None, Some(fault)) => {
                 let word = self.0.as_ref().filter(|(path, _)| *path == fault.path);
-                match word.and_then(|(path, at)| beneath(path, *at, seen)) {
-                    Some(Beneath::Seen(start, _)) => start,
+                match word.and_then(|(path, at)| text_position(path, *at, seen)) {
+                    Some(TextPosition::Visible(start, _)) => start,
                     _ => fault.at,
                 }
             }
@@ -114,7 +114,7 @@ impl ComputeView<Place> for Board {
         };
         let rect = card.rect((at.x - room.x, at.y - room.y), within, seen.look());
 
-        placed(rect, (room.x, room.y)).into()
+        window_rect(rect, (room.x, room.y)).into()
     }
 }
 
@@ -122,8 +122,8 @@ impl Hints {
     /// Ссылки карточки в окне и их адреса.
     pub(super) fn links(&self, seen: &ViewReader) -> Vec<(pepe_ui::draw::Rect, String)> {
         let id = PlaceId {
-            area: TIP,
-            parent: TIP,
+            area: CARD_AREA,
+            parent: CARD_AREA,
         };
         let (Some(_), Some(place)) = (self.card.get(&()), seen.read::<Place>(&id)) else {
             return Vec::new();

@@ -2,12 +2,12 @@
 //! файлами - `file_ops`.
 
 mod acts;
-mod carry;
 mod choose;
 mod dirs;
+mod drag;
 pub mod msg;
 mod panel;
-mod shelf;
+mod tree;
 pub mod view;
 
 use std::{
@@ -16,16 +16,16 @@ use std::{
     time::Instant,
 };
 
-use carry::{Carried, Held};
+use drag::{DragLabel, PressedRows};
 use msg::FilesMsg;
-use panel::{Panel, Rail, Slot};
+use panel::{CollapsedPanel, ContentPlace, Panel};
 use pepe_lib::infra::util::moved;
 use pepe_ui::draw::{
     self, Display, Look,
     pen::{Pen, TreeLit, TreeMarks},
 };
-use shelf::{Shelf, edit};
-use view::{ExpandedFolders, FileTree, NameFieldPlace, PANEL, PanelList, TREE, listing};
+use tree::{TreeState, tree_edit};
+use view::{ExpandedFolders, FileTree, NameFieldPlace, PANEL, PanelList, TREE, panel_list_area};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -78,62 +78,62 @@ const TREE_ACTS: &[K] = &[
 ];
 
 /// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
-const LEAD: f64 = 1.0 / 3.0;
+const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
 
-const UNFOLD_DEADLINE: &str = "раскрытие папки под протяжкой";
-const GLIDE_DEADLINE: &str = "доезд дерева";
+const EXPAND_DEADLINE: &str = "раскрытие папки под протяжкой";
+const SCROLL_DEADLINE: &str = "доезд дерева";
 
 /// Плашка несомых строк.
-const CARRIED: AreaRef = AreaRef {
+const DRAG_LABEL: AreaRef = AreaRef {
     component: ComponentId::Files,
     area: AreaId::DragPreview,
 };
 
 pub struct Files {
-    shelf: TrackedMap<Shelf>,
+    tree: TrackedMap<TreeState>,
     panel: TrackedMap<Panel>,
-    slots: TrackedMap<Slot>,
-    rail: TrackedMap<Rail>,
-    carried: TrackedMap<Carried>,
-    held: Option<Held>,
+    content_places: TrackedMap<ContentPlace>,
+    collapsed_panel: TrackedMap<CollapsedPanel>,
+    drag_label: TrackedMap<DragLabel>,
+    pressed_rows: Option<PressedRows>,
     /// Каталоги, которые раскроются, как только появятся в дереве.
-    unfold: HashSet<PathBuf>,
+    folders_to_expand: HashSet<PathBuf>,
     /// Путь, к строке которого дерево прокрутится, как только она появится.
-    seek: Option<PathBuf>,
+    scroll_target: Option<PathBuf>,
     /// Пути, которые выберутся, как только появятся; выбор пользователя их отменяет.
-    awaited: Vec<PathBuf>,
+    pending_selection: Vec<PathBuf>,
     /// Клавиши у окна.
     focused: bool,
 }
 
 views_from_state! { Files {
-    shelf: Shelf[id: ()] => {
+    tree: TreeState[id: ()] => {
         FileTree(id),
         ExpandedFolders(id),
         NameFieldPlace(id),
         Area(AreaRef { component: ComponentId::Files, area: AreaId::Tree }),
     }
     panel: Panel[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::FilesPanel }) }
-    slots: Slot[area: AreaRef] => { Place(PlaceId { area, parent: PANEL }) }
-    rail: Rail[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::CollapsedPanel }) }
-    carried: Carried[id: ()] => {
+    content_places: ContentPlace[area: AreaRef] => { Place(PlaceId { area, parent: PANEL }) }
+    collapsed_panel: CollapsedPanel[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::CollapsedPanel }) }
+    drag_label: DragLabel[id: ()] => {
         Area(AreaRef { component: ComponentId::Files, area: AreaId::DragPreview }),
-        Place(PlaceId { area: CARRIED, parent: CARRIED }),
+        Place(PlaceId { area: DRAG_LABEL, parent: DRAG_LABEL }),
     }
 } }
 
 impl Default for Files {
     fn default() -> Self {
         Files {
-            shelf: TrackedMap::with_initial([((), Shelf::new(PathBuf::new()))]),
+            tree: TrackedMap::with_initial([((), TreeState::new(PathBuf::new()))]),
             panel: TrackedMap::with_initial([((), Panel::default())]),
-            slots: TrackedMap::with_initial([(TREE, Slot)]),
-            rail: TrackedMap::with_initial([((), Rail)]),
-            carried: TrackedMap::default(),
-            held: None,
-            unfold: HashSet::new(),
-            seek: None,
-            awaited: Vec::new(),
+            content_places: TrackedMap::with_initial([(TREE, ContentPlace)]),
+            collapsed_panel: TrackedMap::with_initial([((), CollapsedPanel)]),
+            drag_label: TrackedMap::default(),
+            pressed_rows: None,
+            folders_to_expand: HashSet::new(),
+            scroll_target: None,
+            pending_selection: Vec::new(),
             focused: false,
         }
     }
@@ -150,34 +150,34 @@ const ROW_MENU: [K; 8] = [
     K::EditPaste,
     K::TreeDelete,
 ];
-const PATHS: [K; 3] = [K::PathCopy, K::PathCopyFromRoot, K::PathCopyName];
+const PATH_ACTIONS: [K; 3] = [K::PathCopy, K::PathCopyFromRoot, K::PathCopyName];
 
 /// Открыт ли проект.
-fn opened(shelf: &Shelf) -> bool {
+fn has_project(shelf: &TreeState) -> bool {
     !shelf.tree.root().as_os_str().is_empty()
 }
 
 /// Панель и чужие перемены.
 impl Files {
     /// Alt+1.
-    fn flip(&mut self, cx: &mut Cx<Self>) {
-        if !self.shelf.get(&()).is_some_and(opened) {
+    fn toggle_panel(&mut self, cx: &mut Cx<Self>) {
+        if !self.tree.get(&()).is_some_and(has_project) {
             return;
         }
         let hidden = cx.read::<Split>(&()).is_none_or(|split| split.panel == 0.0);
-        let keys = self.shelf.get(&()).is_some_and(|shelf| shelf.keys);
+        let keys = self.tree.get(&()).is_some_and(|shelf| shelf.has_focus);
         match (hidden, keys) {
             (true, _) => {
                 cx.send(LayoutMsg::ShowPanel);
                 cx.focus(PANEL);
             }
-            (false, true) => cx.send(LayoutMsg::FlipPanel),
+            (false, true) => cx.send(LayoutMsg::TogglePanel),
             (false, false) => cx.focus(PANEL),
         }
     }
 
     /// Список владельца `part` появился или исчез.
-    fn offered(&mut self, part: ComponentId, cx: &mut Cx<Self>) {
+    fn panel_list_changed(&mut self, part: ComponentId, cx: &mut Cx<Self>) {
         let there = cx.read::<PanelList>(&part).is_some();
         let Some(panel) = self.panel.get(&()) else {
             return;
@@ -185,16 +185,16 @@ impl Files {
         if panel.lists.contains(&part) == there {
             return;
         }
-        let area = listing(part);
+        let area = panel_list_area(part);
         if there {
-            self.slots.insert(area.clone(), Slot, cx);
+            self.content_places.insert(area.clone(), ContentPlace, cx);
             if let Some(panel) = self.panel.get_mut(&(), cx) {
                 panel.lists.push(part);
             }
             cx.send(LayoutMsg::ShowPanel);
             return cx.focus(area);
         }
-        self.slots.remove(&area, cx);
+        self.content_places.remove(&area, cx);
         if let Some(panel) = self.panel.get_mut(&(), cx) {
             panel.lists.retain(|it| *it != part);
         }
@@ -208,18 +208,22 @@ impl Files {
 
     /// Клавиши, которые взяла строка ввода, - у панели, если к ней и вернутся; ушли совсем -
     /// показанное по просьбе гаснет.
-    fn follow_keys(&mut self, cx: &mut Cx<Self>) {
+    fn update_focus(&mut self, cx: &mut Cx<Self>) {
         let Some(stack) = cx.read::<Stack>(&()) else {
             return;
         };
         let keys = *stack.focus_without_input() == PANEL;
-        if self.shelf.get(&()).is_none_or(|shelf| shelf.keys == keys) {
+        if self
+            .tree
+            .get(&())
+            .is_none_or(|shelf| shelf.has_focus == keys)
+        {
             return;
         }
-        if let Some(shelf) = self.shelf.get_mut(&(), cx) {
-            shelf.keys = keys;
+        if let Some(shelf) = self.tree.get_mut(&(), cx) {
+            shelf.has_focus = keys;
             if !keys {
-                shelf.found = None;
+                shelf.revealed_path = None;
             }
         }
     }
@@ -227,36 +231,39 @@ impl Files {
     /// Открыт другой проект.
     fn reopen(&mut self, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
-        if self.shelf.get(&()).is_some_and(|it| it.tree.root() == root) {
+        if self.tree.get(&()).is_some_and(|it| it.tree.root() == root) {
             return;
         }
-        self.put_down(cx);
-        (self.seek, self.unfold) = (None, HashSet::new());
-        self.awaited.clear();
-        let shelf = Shelf::new(root.clone());
-        if opened(&shelf) {
+        self.end_drag(cx);
+        (self.scroll_target, self.folders_to_expand) = (None, HashSet::new());
+        self.pending_selection.clear();
+        let shelf = TreeState::new(root.clone());
+        if has_project(&shelf) {
             cx.send(LayoutMsg::ShowPanel);
             self.list(root, true, cx);
         }
-        self.shelf.insert((), shelf, cx);
-        self.follow_keys(cx);
+        self.tree.insert((), shelf, cx);
+        self.update_focus(cx);
     }
 
     /// Путь `old` переехал в `new`: раскрытые каталоги и ждущее - за ним.
-    fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get_mut(&(), cx) else {
+    fn apply_move(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
+        let Some(shelf) = self.tree.get_mut(&(), cx) else {
             return;
         };
         let open = shelf.tree.nodes().iter().filter(|node| node.open);
         let open: Vec<PathBuf> = open.filter_map(|it| moved(&it.path, old, new)).collect();
         shelf.tree.moved(old, new);
-        let found = shelf.found.as_mut().into_iter();
-        for path in found.chain(&mut self.seek).chain(&mut self.awaited) {
+        let found = shelf.revealed_path.as_mut().into_iter();
+        for path in found
+            .chain(&mut self.scroll_target)
+            .chain(&mut self.pending_selection)
+        {
             if let Some(now) = moved(path, old, new) {
                 *path = now;
             }
         }
-        self.unfold = std::mem::take(&mut self.unfold)
+        self.folders_to_expand = std::mem::take(&mut self.folders_to_expand)
             .into_iter()
             .map(|path| moved(&path, old, new).unwrap_or(path))
             .chain(open)
@@ -277,26 +284,33 @@ impl Component for Files {
 
     fn handle(&mut self, msg: FilesMsg, cx: &mut Cx<Self>) {
         match msg {
-            FilesMsg::Listed { dir, loud, answer } => self.listed(dir, loud, answer, cx),
-            FilesMsg::Panel => self.flip(cx),
-            FilesMsg::Show(path) => self.show(path, cx),
-            FilesMsg::Resume(dirs) => {
-                self.unfold.extend(dirs);
-                self.unfold(cx);
+            FilesMsg::FolderContents {
+                dir,
+                report_errors: loud,
+                answer,
+            } => self.apply_folder_contents(dir, loud, answer, cx),
+            FilesMsg::TogglePanel => self.toggle_panel(cx),
+            FilesMsg::Reveal(path) => self.reveal(path, cx),
+            FilesMsg::RestoreExpanded(dirs) => {
+                self.folders_to_expand.extend(dirs);
+                self.expand_pending(cx);
             }
-            FilesMsg::Done { changed, chosen } => {
+            FilesMsg::Done {
+                changed,
+                paths_to_select: chosen,
+            } => {
                 self.reread(&changed, false, cx);
                 if !chosen.is_empty() {
-                    self.awaited = chosen;
+                    self.pending_selection = chosen;
                 }
-                self.settle(cx);
+                self.apply_pending_selection(cx);
             }
         }
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new, cx),
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.apply_move(old, new, cx),
             Event::Disk(DiskEvent::Changed { all: true, .. }) => self.list_all(cx),
             Event::Disk(DiskEvent::Changed { moved, .. }) => self.reread(moved, true, cx),
             _ => {}
@@ -307,10 +321,10 @@ impl Component for Files {
         match key {
             ViewId::Project(()) => self.reopen(cx),
             ViewId::Stack(()) => {
-                self.follow_keys(cx);
+                self.update_focus(cx);
                 self.close_covered(cx);
             }
-            ViewId::PanelList(part) => self.offered(*part, cx),
+            ViewId::PanelList(part) => self.panel_list_changed(*part, cx),
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
@@ -330,7 +344,7 @@ impl Component for Files {
                 source: InputSource::FilesPanelHeader(spot),
                 button: Button::Left,
                 ..
-            } => self.head(spot, cx),
+            } => self.press_header_button(spot, cx),
             Input::Pointer {
                 at,
                 source: InputSource::Row(row),
@@ -345,9 +359,9 @@ impl Component for Files {
                 at,
                 autoscroll_seconds: pull,
                 ..
-            } => self.pull(at, pull, cx),
-            Input::Release { at, moved, .. } => self.dropped(at, moved, cx),
-            Input::Cancel(_) => _ = self.put_down(cx),
+            } => self.drag_to(at, pull, cx),
+            Input::Release { at, moved, .. } => self.finish_drag(at, moved, cx),
+            Input::Cancel(_) => _ = self.end_drag(cx),
             Input::Wheel { delta, phase, .. } if *area != AreaId::CollapsedPanel && !listed => {
                 self.wheel((delta, phase), cx);
             }
@@ -367,12 +381,12 @@ impl Component for Files {
     ) -> Option<HitInfo> {
         match area {
             AreaId::FilesPanel => self.panel.get(&())?.under(at, seen),
-            AreaId::CollapsedPanel => Rail::under(at, seen),
+            AreaId::CollapsedPanel => CollapsedPanel::under(at, seen),
             AreaId::Tree => {
                 // Несомое ведут и мимо дерева.
-                let beyond = self.held.is_some()
+                let beyond = self.pressed_rows.is_some()
                     && seen.captured_source(&TREE).is_some()
-                    && carry::speed(at, seen) != 0.0;
+                    && drag::autoscroll_speed(at, seen) != 0.0;
                 let Some(row) = self.row_under(at, now, seen) else {
                     // Пустое место - панели: клавиш дереву оно не отдаёт.
                     return beyond.then(|| HitInfo {
@@ -403,7 +417,7 @@ impl Component for Files {
         seen: &ViewReader,
         out: &mut Display,
     ) {
-        if let (AreaId::DragPreview, Some(carried)) = (area, self.carried.get(&())) {
+        if let (AreaId::DragPreview, Some(carried)) = (area, self.drag_label.get(&())) {
             return carried.paint(rect, look, seen, out);
         }
         let fonts = seen.fonts();
@@ -414,20 +428,20 @@ impl Component for Files {
                     panel.paint(rect.area(), seen, pen);
                 }
             }
-            AreaId::CollapsedPanel => Rail::paint(rect, seen, pen),
+            AreaId::CollapsedPanel => CollapsedPanel::paint(rect, seen, pen),
             AreaId::Tree => {
-                let Some(shelf) = self.shelf.get(&()) else {
+                let Some(shelf) = self.tree.get(&()) else {
                     return;
                 };
-                let edit = edit(&shelf.tree, seen.read::<NameField>(&()));
+                let edit = tree_edit(&shelf.tree, seen.read::<NameField>(&()));
                 let cut = seen.read::<FileClipboard>(&()).filter(|clip| clip.cut);
                 let marks = TreeMarks {
                     shown: (seen.read::<ShownFiles>(&()))
                         .and_then(|shown| shown.active())
                         .map(PathBuf::as_path),
-                    found: shelf.found.as_deref(),
-                    focused: shelf.keys,
-                    drop: (shelf.drop.as_ref()).and_then(|dir| shelf.row_of(dir)),
+                    found: shelf.revealed_path.as_deref(),
+                    focused: shelf.has_focus,
+                    drop: (shelf.drop_target.as_ref()).and_then(|dir| shelf.row_of(dir)),
                     cut: cut.map_or(&[], |clip| &clip.paths),
                 };
                 let lit = match (seen.hovered_source(&TREE), seen.hovered_source(&NAME)) {
@@ -435,12 +449,12 @@ impl Component for Files {
                     (_, Some(_)) => Some(TreeLit::Field),
                     _ => None,
                 };
-                let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn_top(now));
+                let (area, top): (draw::Area, f64) = (rect.area(), shelf.scroll.drawn_top(now));
                 let names = names(seen);
                 pen.part(area, |pen| {
                     pen.tree(
                         area,
-                        (&shelf.tree, top, names, view::flagged(seen)),
+                        (&shelf.tree, top, names, view::files_with_problems(seen)),
                         edit,
                         marks,
                         lit,
@@ -453,11 +467,11 @@ impl Component for Files {
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         if let Some(at) = self
-            .shelf
+            .tree
             .get(&())
-            .and_then(|it| it.sight.animation_end(now))
+            .and_then(|it| it.scroll.animation_end(now))
         {
-            let (frames, why) = (RedrawNeed::UntilDeadline, GLIDE_DEADLINE);
+            let (frames, why) = (RedrawNeed::UntilDeadline, SCROLL_DEADLINE);
 
             return Some(Deadline {
                 at,
@@ -465,8 +479,11 @@ impl Component for Files {
                 name: why,
             });
         }
-        let at = self.held.as_ref().and_then(Held::unfolds)?;
-        let (frames, why) = (RedrawNeed::Nothing, UNFOLD_DEADLINE);
+        let at = self
+            .pressed_rows
+            .as_ref()
+            .and_then(PressedRows::expands_at)?;
+        let (frames, why) = (RedrawNeed::Nothing, EXPAND_DEADLINE);
 
         Some(Deadline {
             at,
@@ -476,20 +493,20 @@ impl Component for Files {
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        self.unfold_under(cx);
+        self.expand_hovered(cx);
     }
 
     /// Дерево, списки и то, что раскроется, остаются; несомое, чтения и показ пути отменены:
     /// каталог, чьё чтение пропало, раскрыт без строк до следующей перемены в нём.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Files {
-            shelf: std::mem::take(&mut self.shelf),
+            tree: std::mem::take(&mut self.tree),
             panel: std::mem::take(&mut self.panel),
-            slots: std::mem::take(&mut self.slots),
-            unfold: std::mem::take(&mut self.unfold),
+            content_places: std::mem::take(&mut self.content_places),
+            folders_to_expand: std::mem::take(&mut self.folders_to_expand),
             focused: self.focused,
             ..Files::default()
         };
-        self.put_down(cx);
+        self.end_drag(cx);
     }
 }

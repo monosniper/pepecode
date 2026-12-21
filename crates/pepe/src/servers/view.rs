@@ -10,16 +10,16 @@ use crate::exec::{SinglePublisher, ViewType};
 
 /// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
 #[derive(Clone, Debug)]
-pub struct Noted {
+pub struct ServerProblems {
     /// Начало, конец и номер замечания.
-    pub(super) spots: Vec<(Cursor, Cursor, usize)>,
-    pub(super) all: Arc<[Problem]>,
+    pub(super) ranges: Vec<(Cursor, Cursor, usize)>,
+    pub(super) problems: Arc<[Problem]>,
 }
 
 /// Сами замечания сравниваются по куску, а не по содержимому.
-impl PartialEq for Noted {
+impl PartialEq for ServerProblems {
     fn eq(&self, other: &Self) -> bool {
-        Arc::ptr_eq(&self.all, &other.all) && self.spots == other.spots
+        Arc::ptr_eq(&self.problems, &other.problems) && self.ranges == other.ranges
     }
 }
 
@@ -27,7 +27,7 @@ impl PartialEq for Noted {
 /// строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного текста.
 #[derive(Clone, Debug)]
 pub struct ProblemsView {
-    pub(super) noted: Vec<Noted>,
+    pub(super) server_problems: Vec<ServerProblems>,
     /// Открытый текст, к которому места; у закрытого файла - нет.
     pub(super) text: Option<Snapshot>,
 }
@@ -37,7 +37,7 @@ impl PartialEq for ProblemsView {
     fn eq(&self, other: &Self) -> bool {
         let revision = |view: &Self| view.text.as_ref().map(Snapshot::revision);
 
-        self.noted == other.noted && revision(self) == revision(other)
+        self.server_problems == other.server_problems && revision(self) == revision(other)
     }
 }
 
@@ -49,10 +49,10 @@ impl ProblemsView {
 
     /// Начало, конец и замечание.
     pub fn iter(&self) -> impl Iterator<Item = (Cursor, Cursor, &Problem)> {
-        self.noted.iter().flat_map(|noted| {
-            let spots = noted.spots.iter();
+        self.server_problems.iter().flat_map(|noted| {
+            let spots = noted.ranges.iter();
 
-            spots.map(|&(start, end, at)| (start, end, &noted.all[at]))
+            spots.map(|&(start, end, at)| (start, end, &noted.problems[at]))
         })
     }
 }
@@ -79,14 +79,14 @@ pub enum ServerState {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct ServedView {
+pub struct LanguageServerView {
     pub state: ServerState,
     /// Имя сервера, который готов к вопросам.
     pub name: Option<String>,
     /// Готовый сервер отдаёт строение файлов.
     pub symbols: bool,
     /// Сервер готов и прочёл проект: отвечает и на вопросы обо всём проекте.
-    pub scanned: bool,
+    pub project_indexed: bool,
 }
 
 /// Сервер модуля языка по номеру модуля.
@@ -95,12 +95,12 @@ pub struct LanguageServer;
 impl ViewType for LanguageServer {
     type Publisher = SinglePublisher<super::Servers>;
     type Id = usize;
-    type Value = ServedView;
+    type Value = LanguageServerView;
 }
 
 /// Чем занят процесс сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RunningView {
+pub struct ServerActivityView {
     pub ready: bool,
     pub symbols: bool,
     /// С какого времени идут его работы и первая ли это - чтение проекта.
@@ -115,7 +115,7 @@ pub struct ServerActivity;
 impl ViewType for ServerActivity {
     type Publisher = SinglePublisher<super::Servers>;
     type Id = Program;
-    type Value = RunningView;
+    type Value = ServerActivityView;
 }
 
 /// Строение текста `revision`.

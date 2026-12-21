@@ -6,7 +6,7 @@ use pepe_core::{Cursor, Snapshot, TextChange};
 use pepe_lib::session::places::Placement;
 use pepe_ui::draw::{Line, TextDecorations};
 
-use super::journal::Chain;
+use super::journal::EditJournal;
 use crate::{
     config::view::Language,
     exec::{
@@ -78,7 +78,7 @@ impl PartialEq for TextView {
 pub struct Row {
     pub line: usize,
     /// Который это ряд строки.
-    pub piece: usize,
+    pub row_in_line: usize,
     pub start: usize,
     pub end: usize,
     /// Последний ли это ряд строки.
@@ -86,22 +86,22 @@ pub struct Row {
     /// Верх от верха области текста.
     pub top: i32,
     /// Отступ продолжения перенесённой строки.
-    pub lead: f32,
+    pub continuation_indent: f32,
     /// Разложенные символы строки: от `from` до `to`.
     pub from: usize,
     pub to: usize,
     /// Место символа `from` от начала ряда.
-    pub before: f32,
+    pub first_char_x: f32,
     pub laid: Arc<Line>,
 }
 
 impl Row {
     /// Граница символа `column` от начала ряда; для символа вне окна - ближайший край окна.
-    pub fn stop(&self, column: usize) -> f32 {
+    pub fn char_edge(&self, column: usize) -> f32 {
         let stops = self.laid.stops();
         let within = column.saturating_sub(self.from).min(stops.len() - 1);
 
-        self.before + stops[within]
+        self.first_char_x + stops[within]
     }
 }
 
@@ -124,9 +124,9 @@ pub struct ViewportView {
     pub top: f64,
     pub left: f64,
     pub grid: Grid,
-    pub glide: Option<MoveAnimation>,
+    pub vertical_animation: Option<MoveAnimation>,
     /// То же у `left`, в ячейках.
-    pub across: Option<MoveAnimation>,
+    pub horizontal_animation: Option<MoveAnimation>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
     /// Рядов во всём тексте.
@@ -142,7 +142,7 @@ impl ViewportView {
         let Grid { gutter, shift, .. } = self.grid;
 
         Some(Point {
-            x: (gutter + row.lead - shift + row.stop(column)).into(),
+            x: (gutter + row.continuation_indent - shift + row.char_edge(column)).into(),
             y: row.top.into(),
         })
     }
@@ -150,15 +150,19 @@ impl ViewportView {
 
 /// Где место показанного текста.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Beneath {
+pub enum TextPosition {
     /// Видно: точка под ним и доезд текста.
-    Seen(Point, MoveAnimationXY),
+    Visible(Point, MoveAnimationXY),
     /// За верхним или нижним краем: точка под ближайшим к нему рядом за краем.
-    Beyond(Point),
+    OutOfView(Point),
 }
 
 /// Где место `at` текста `path`; `None` - текста на экране нет.
-pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut TrackingReader) -> Option<Beneath> {
+pub fn text_position(
+    path: &PathBuf,
+    at: (usize, usize),
+    seen: &mut TrackingReader,
+) -> Option<TextPosition> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
     let view = seen.read::<Viewport>(path)?;
     let first = view.rows.first()?;
@@ -171,7 +175,7 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut TrackingReader) ->
         let before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
         let cells = pepe_core::cells::advance(&before, 0) as f64;
 
-        return Some(Beneath::Beyond(Point {
+        return Some(TextPosition::OutOfView(Point {
             x: place.rect.x + f64::from(view.grid.gutter) + (cells - view.left) * cell,
             y: match above {
                 true => place.rect.y,
@@ -186,11 +190,15 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut TrackingReader) ->
         y: place.rect.y + spot.y + line + part(view.top * line),
     };
     let slide = MoveAnimationXY {
-        x: view.across.map(|glide| glide.reversed_in_units(cell)),
-        y: view.glide.map(|glide| glide.reversed_in_units(line)),
+        x: view
+            .horizontal_animation
+            .map(|glide| glide.reversed_in_units(cell)),
+        y: view
+            .vertical_animation
+            .map(|glide| glide.reversed_in_units(line)),
     };
 
-    Some(Beneath::Seen(point, slide))
+    Some(TextPosition::Visible(point, slide))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -209,12 +217,12 @@ pub struct CaretView {
 
 /// Последние правки текста.
 #[derive(Clone, Debug, PartialEq)]
-pub struct JournalView(pub(super) Chain);
+pub struct JournalView(pub(super) EditJournal);
 
 impl JournalView {
     /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.
-    pub fn since(&self, revision: u64) -> Option<Vec<TextChange>> {
-        self.0.since(revision)
+    pub fn changes_since(&self, revision: u64) -> Option<Vec<TextChange>> {
+        self.0.changes_since(revision)
     }
 
     #[cfg(test)]
@@ -234,7 +242,7 @@ impl ViewType for Decorations {
 }
 
 /// Текст, показанный предпросмотром поверх вкладок.
-pub fn peeked<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
+pub fn search_preview_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
     let over = |id: &&PlaceId| seen.read::<Place>(id).is_some_and(|it| it.on_top);
     let mut places = seen.ids::<Place>().filter(over);
 
@@ -248,8 +256,8 @@ pub fn peeked<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
 }
 
 /// Текст перед пользователем: предпросмотр, без него - вкладка активной панели.
-pub fn facing<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    peeked(seen).or_else(|| seen.read::<ShownFiles>(&())?.active())
+pub fn current_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    search_preview_text(seen).or_else(|| seen.read::<ShownFiles>(&())?.active())
 }
 
 /// Всё оформление текста `path`.

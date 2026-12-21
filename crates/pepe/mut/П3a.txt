@@ -1,6 +1,6 @@
 # 3a.01 доезд рисуется без добавки
 @ texts/open.rs
--(cell, self.down.drawn(self.editor.top(), now))
+-(cell, self.vertical.drawn(self.editor.top(), now))
 +(cell, self.editor.top())
 
 # 3a.02 кэш строк не различает масштаб
@@ -15,8 +15,11 @@
 
 # 3a.04 мигание просит кадры без фокуса
 @ texts/mod.rs
--let start = self.blinks.max(open.rests()).filter(|_| focused)?;
-+let start = self.blinks.max(open.rests())?;
+-        let start = self
+-            .blink_start
+-            .max(open.scroll_end_time())
+-            .filter(|_| focused)?;
++let start = self.blink_start.max(open.scroll_end_time())?;
 
 # 3a.05 кадр в срок не рисуется
 @ exec/mod.rs
@@ -26,24 +29,30 @@
 
 # 3a.06 мигание не ждёт конца доезда
 @ texts/mod.rs
--let start = self.blinks.max(open.rests()).filter(|_| focused)?;
-+let start = self.blinks.filter(|_| focused)?;
+-        let start = self
+-            .blink_start
+-            .max(open.scroll_end_time())
+-            .filter(|_| focused)?;
++let start = self.blink_start.filter(|_| focused)?;
 
 # 3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs
  if moved || matches!(key, ViewId::Caret(_)) {
--self.blinks = Some(cx.now);
-+self.blinks = self.blinks.or(Some(cx.now));
+-self.blink_start = Some(cx.now);
++self.blink_start = self.blink_start.or(Some(cx.now));
 
 # 3a.08 полоса и отметки у предпросмотра
 @ texts/mod.rs
--bar: (typed && !here.over).then(|| open.bar(now)),
+-bar: (typed && !here.in_preview).then(|| open.bar(now)),
 +bar: typed.then(|| open.bar(now)),
 
 # 3a.09 курсор у вкладки под предпросмотром
 @ texts/edit.rs
--return typed.then_some(Typed { path, over: true });
-+return Some(Typed { path, over: typed });
+-        return typed.then_some(CaretTarget {
+-            path,
+-            in_preview: true,
+-        });
++return Some(CaretTarget { path, in_preview: typed });
 
 # 3a.10 колонка номеров шире, перенос прежний
 @ texts/edit.rs
@@ -62,8 +71,8 @@
 
 # 3a.16 рама берёт ввод
 @ layout/mod.rs
--                if let Some(gap) = rooms.gaps.iter().position(on) {
-+                if let Some(gap) = rooms.gaps.iter().position(on).or(Some(0)) {
+-                if let Some(gap) = rooms.dividers.iter().position(on) {
++                if let Some(gap) = rooms.dividers.iter().position(on).or(Some(0)) {
 
 # 3a.17 рама под текстом
 @ exec/area_stack.rs
@@ -78,18 +87,19 @@
 
 # 3a.19 окно строки начинается не с табуляции
 @ texts/grid.rs
--let (from, before) = seek_line(self.editor, line, start / STEP * STEP);
+-let (from, before) = seek_line(self.editor, line, start / WINDOW_STEP * WINDOW_STEP);
 +let (from, before) = seek_line(self.editor, line, start);
 
 # 3a.20 наведение берёт границу символов, а не символ
 @ texts/open.rs
--self.sheet(place, now, seen).sign(at, place)
-+self.sheet(place, now, seen).boundary(at, place)
+-self.row_layout(place, now, seen).char_at(at, place)
++self.row_layout(place, now, seen).caret_position_at(at, place)
 
 # 3a.21 щелчок берёт символ, а не ближнюю границу
 @ texts/open.rs
--self.sheet(place, now, seen).boundary(at, place)
-+self.sheet(place, now, seen).sign(at, place)
+-        self.row_layout(place, now, seen)
+-            .caret_position_at(at, place)
++self.row_layout(place, now, seen).char_at(at, place)
 
 # 3a.22 место окошка округляется не туда, куда ряды
 @ exec/view.rs
@@ -157,10 +167,10 @@
 
 # 3a.33 мигание начинает прокрутка любого текста
 @ texts/mod.rs
--if !typed(&cx.views()).is_some_and(|typed| typed.path == path) {
-+if !(typed(&cx.views()).is_some() || path.is_absolute()) {
+-if !caret_target(&cx.views()).is_some_and(|typed| typed.path == path) {
++if !(caret_target(&cx.views()).is_some() || path.is_absolute()) {
 
 # 3a.34 фокус окна мигания не начинает
 @ texts/mod.rs
--ViewId::ShownFiles(()) | ViewId::Window(()) => self.blinks = Some(cx.now),
+-ViewId::ShownFiles(()) | ViewId::Window(()) => self.blink_start = Some(cx.now),
 +ViewId::ShownFiles(()) | ViewId::Window(()) => {}

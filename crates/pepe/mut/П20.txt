@@ -6,29 +6,29 @@
 @ preview/mod.rs
              shot.revision = Some(revision);
          }
--        self.ask(cx);
+-        self.request_parse(cx);
 -    }
 +    }
 # 20.03 картинка вне проекта: путь файла для картинок - от корня проекта
 @ preview/mod.rs
          let seen = cx.views();
 +        let root = seen.read::<crate::exec::view::Project>(&()).cloned().unwrap_or_default();
-         let Some(path) = shown(&seen).filter(|_| board.on) else {
+         let Some(path) = active_preview_path(&seen).filter(|_| board.enabled) else {
 @ preview/mod.rs
 -        let owned = path.clone();
 +        let owned = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
 # 20.04 предпросмотр и под окошком поиска по проекту
 @ preview/mod.rs
--        if !has || !self.on || grepping || seen.read::<Text>(&path).is_none() {
-+        if !has || !self.on || seen.read::<Text>(&path).is_none() {
+-        if !has || !self.enabled || grepping || seen.read::<Text>(&path).is_none() {
++        if !has || !self.enabled || seen.read::<Text>(&path).is_none() {
 # 20.05 предпросмотр у текста левой панели, а не активной
 @ preview/mod.rs
 -        let path = seen.read::<ShownFiles>(&())?.active()?.clone();
-+        let path = seen.read::<ShownFiles>(&())?.shown[0].clone()?;
++        let path = seen.read::<ShownFiles>(&())?.active_preview_path[0].clone()?;
 # 20.06 текст разбирается один раз: правка не разбирается
 @ preview/mod.rs
--        if shot.asked == Some(revision) || parsing {
-+        if shot.asked.is_some() || parsing {
+-        if shot.requested_revision == Some(revision) || parsing {
++        if shot.requested_revision.is_some() || parsing {
 # 20.07 крупный файл разбирается
 @ preview/mod.rs
 -        if snapshot.len_bytes() > LIMIT {
@@ -44,8 +44,8 @@
 +            chosen.dragging = true;
 # 20.10 нажатие в пустой документ оставляет клавиши предпросмотру
 @ preview/mod.rs
-             board.chosen = None;
--            return cx.send(TextsMsg::Keys(path.clone()));
+             board.selection = None;
+-            return cx.send(TextsMsg::Focus(path.clone()));
 +            return;
 # 20.12 пустое выделение затирает буфер
 @ preview/mod.rs
@@ -53,8 +53,8 @@
 +        if let Some(text) = text {
 # 20.13 доля места без пределов
 @ preview/mod.rs
--        board.share = (share as f32).clamp(SHARE_MIN, SHARE_MAX);
-+        board.share = (share as f32).clamp(SHARE_MIN, 1.0);
+-        board.share = (share as f32).clamp(MIN_SHARE, MAX_SHARE);
++        board.share = (share as f32).clamp(MIN_SHARE, 1.0);
 # 20.15 колесо над SVG не масштабирует
 @ preview/mod.rs
 -            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
@@ -69,14 +69,17 @@
 +    let rows = (view.rows.len().saturating_sub(1)).max(1) as f32;
 # 20.18 сброс включает выключенный предпросмотр
 @ preview/mod.rs
-             (board.parsing, board.images, board.chosen) = (false, Images::default(), None);
-+            board.on = true;
+             (board.parsing, board.images, board.selection) = (false, Images::default(), None);
++            board.enabled = true;
 # 20.19 ответ о не спрошенной ревизии ставит предпросмотр
 = спрошенная ревизия меняется только без идущего разбора, ответ всегда о ней; закрытый текст ответ не находит: проверка - запас, как `parsed` main
 @ preview/mod.rs
 -        if let (true, Some(ready)) = (asked, ready) {
--            let shot = self.shots.get_mut(&path, cx).expect("предпросмотр есть");
+-            let shot = self
+-                .text_previews
+-                .get_mut(&path, cx)
+-                .expect("предпросмотр есть");
 +        if let (_, Some(ready)) = (asked, ready) {
-+            let Some(shot) = self.shots.get_mut(&path, cx) else {
-+                return self.ask(cx);
++            let Some(shot) = self.text_previews.get_mut(&path, cx) else {
++                return self.request_parse(cx);
 +            };

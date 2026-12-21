@@ -17,7 +17,7 @@ use crate::{
     },
     nav::msg::NavMsg,
     panes::view::ShownFiles,
-    popup::view::{MenuView, OpenMenu},
+    popup::view::{OpenMenu, OpenMenuView},
     texts::view::{Caret, Decorations},
 };
 
@@ -79,7 +79,7 @@ fn at(line: usize, column: usize) -> Cursor {
     Cursor { line, column }
 }
 
-fn menu(h: &Harness) -> Option<MenuView> {
+fn menu(h: &Harness) -> Option<OpenMenuView> {
     h.see::<OpenMenu>(&()).cloned()
 }
 
@@ -93,13 +93,13 @@ fn link(h: &Harness, name: &str) -> Option<(usize, usize, usize)> {
 }
 
 /// Подписи строк меню и подписи под ними.
-fn rows(menu: &MenuView) -> Vec<(String, String)> {
-    let row = |shown: &crate::popup::view::Shown| {
+fn rows(menu: &OpenMenuView) -> Vec<(String, String)> {
+    let row = |shown: &crate::popup::view::VisibleItem| {
         let item = &menu.items[shown.item];
-        (item.text.clone(), item.sub.clone())
+        (item.text.clone(), item.detail.clone())
     };
 
-    menu.shown.iter().map(row).collect()
+    menu.visible_items.iter().map(row).collect()
 }
 
 /// Одно место - переход к нему; колонка от сервера - в единицах протокола.
@@ -265,8 +265,11 @@ fn fresh_answer_replaces_the_rows_of_the_open_list() {
         let list = menu(h).unwrap();
         assert_eq!(rows(&list)[0], ("fn alpha() {}".into(), "b.rs:1".into()));
         assert_eq!(list.items.len(), 3);
-        let picked = &list.items[list.shown[list.picked].item];
-        assert_eq!(picked.sub, "b.rs:4", "выбранное место остаётся выбранным");
+        let picked = &list.items[list.visible_items[list.selected].item];
+        assert_eq!(
+            picked.detail, "b.rs:4",
+            "выбранное место остаётся выбранным"
+        );
     });
 }
 
@@ -453,7 +456,7 @@ fn sign_leads_to_the_parent_method_moved_by_edits() {
         caret(h, "h/b.rs", 0, 0);
         h.key("Enter");
         let path = h.path("h/a.rs");
-        h.exec.send(NavMsg::Sign { path, line: 2 });
+        h.exec.send(NavMsg::MethodIconPressed { path, line: 2 });
         h.settle();
         assert_eq!(shown(h), ("b.rs".into(), at(2, 7)));
     });
@@ -581,7 +584,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
         let line = line.expect("знак интерфейса");
         h.answers(IMPLEMENTATION, Ok(json!([place(h, "b.rs", 2, 3)])));
         let path = h.path("t.rs");
-        h.exec.send(NavMsg::Sign { path, line });
+        h.exec.send(NavMsg::MethodIconPressed { path, line });
         h.settle();
         assert_eq!(h.heard(IMPLEMENTATION).len(), 1);
         assert_eq!(shown(h), ("b.rs".into(), at(2, 3)));

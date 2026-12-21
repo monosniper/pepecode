@@ -19,11 +19,11 @@ use crate::{
         input::Cursor,
         view::{ActivityView, Point, WorkIndicator, WorkIndicators},
     },
-    guard::view::ExitPending,
     panes::view::ShownFiles,
     registry::UNUSED_INDICATORS,
     status::{msg::StatusMsg, view::STATUS},
-    texts::msg::{Cause, How, TextsMsg},
+    texts::msg::{JumpCause, OpenParams, TextsMsg},
+    unsaved_changes::view::ExitPending,
 };
 
 /// Кадр знака.
@@ -256,10 +256,10 @@ fn jump_keeps_the_message() {
             h.open("a.txt", false);
             show(h, "сказано");
             let (path, at) = (h.path("a.txt"), (1, 0).into());
-            h.exec.send(TextsMsg::Go {
+            h.exec.send(TextsMsg::MoveCursor {
                 path,
                 at,
-                cause: Cause::Quiet,
+                cause: JumpCause::NoHistory,
             });
             assert_eq!(h.notice(), Some(("сказано", Tone::Plain)));
 
@@ -267,7 +267,7 @@ fn jump_keeps_the_message() {
             h.ask_open("b.txt", false);
             h.settle();
             assert!(h.notice().is_some(), "открыт без места");
-            let (path, how) = (h.path("a.txt"), How::default());
+            let (path, how) = (h.path("a.txt"), OpenParams::default());
             h.exec.send(TextsMsg::Open {
                 path,
                 at: Some((1, 0).into()),
@@ -391,7 +391,10 @@ fn refused_save_is_told_until_a_save_succeeds() {
 
         let paths = vec![h.path("a.txt"), h.path("b.txt")];
         let over = false;
-        h.exec.send(TextsMsg::Save { paths, over });
+        h.exec.send(TextsMsg::Save {
+            paths,
+            overwrite: over,
+        });
         h.settle();
         let many = h.notice().unwrap().0;
         assert!(
@@ -564,10 +567,10 @@ fn line_tells_about_the_shown_text() {
             ["CRLF · Таб", "1:6"],
             "таб - до своей ячейки"
         );
-        h.exec.send(TextsMsg::Go {
+        h.exec.send(TextsMsg::MoveCursor {
             path: h.path(name),
             at: (1, 5).into(),
-            cause: Cause::Quiet,
+            cause: JumpCause::NoHistory,
         });
         assert_eq!(shown(h)[3..], ["CRLF · 4", "2:8"], "широкий знак - две");
 
@@ -577,9 +580,9 @@ fn line_tells_about_the_shown_text() {
             assert_eq!(shown(h)[1], "Rust · rust");
         };
         ready(h);
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         assert_eq!(shown(h)[1], "UTF-8", "язык выключен");
-        h.exec.send(ConfigMsg::Flip(Language::Rust));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         assert_eq!(shown(h)[1], "Rust", "новый сервер ещё не готов");
         ready(h);
         h.servers_die();

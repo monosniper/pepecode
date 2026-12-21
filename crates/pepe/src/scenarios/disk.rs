@@ -11,7 +11,7 @@ use super::{
     rules::cp1251,
 };
 use crate::{
-    disk::msg::{DiskMsg, Settings},
+    disk::msg::{DiskMsg, SettingsWrite},
     exec::{Reply, view::AreaId, work::WorkQueue},
     status::view::STATUS,
     texts::view::Text,
@@ -225,7 +225,8 @@ fn settings_are_written_by_the_lane_of_the_texts() {
         h.settle();
         let file = h.path("settings.conf");
         let values = vec![("theme".to_owned(), Some("forest".to_owned()))];
-        h.exec.send(WitnessMsg::Store(Settings { file, values }));
+        h.exec
+            .send(WitnessMsg::Store(SettingsWrite { file, values }));
         let works = h.exec.take_works();
         let lanes: Vec<WorkQueue> = works.iter().map(|it| it.queue()).collect();
         assert_eq!(lanes, [WorkQueue::Writes]);
@@ -247,7 +248,8 @@ fn settings_refused_are_told() {
     both(&[], |h| {
         h.no_writes(true);
         let (file, values) = (h.path("settings.conf"), vec![("theme".into(), None)]);
-        h.exec.send(WitnessMsg::Store(Settings { file, values }));
+        h.exec
+            .send(WitnessMsg::Store(SettingsWrite { file, values }));
         h.settle();
         let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
@@ -263,7 +265,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
     both(&[("chat.md", "раз\n")], |h| {
         h.open("chat.md", false);
         let path = h.path("chat.md");
-        h.exec.send(DiskMsg::Live {
+        h.exec.send(DiskMsg::ChatTranscript {
             path: path.clone(),
             live: true,
         });
@@ -272,7 +274,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
         h.focus_window(true);
         h.settle();
         assert_eq!((h.text("chat.md"), h.questions()), ("раз\n".into(), 0));
-        h.exec.send(DiskMsg::Live { path, live: false });
+        h.exec.send(DiskMsg::ChatTranscript { path, live: false });
         h.change_on_disk("chat.md", "три\n");
         assert_eq!(h.text("chat.md"), "три\n");
     });
@@ -370,7 +372,7 @@ fn project_question_about_saved_texts_is_taken_off() {
         h.settle();
         h.exec.send(crate::texts::msg::TextsMsg::Save {
             paths: vec![h.path("a.rs")],
-            over: false,
+            overwrite: false,
         });
         h.settle();
         assert_eq!(
@@ -528,7 +530,8 @@ fn section_8_survives_a_panic_of_the_guard() {
 fn settings_write_fallen_is_a_refusal() {
     both(&[], |h| {
         let (file, values) = (h.path("упадёт.conf"), vec![("theme".into(), None)]);
-        h.exec.send(WitnessMsg::Store(Settings { file, values }));
+        h.exec
+            .send(WitnessMsg::Store(SettingsWrite { file, values }));
         h.settle();
         let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
@@ -558,14 +561,14 @@ fn transcript_stays_live_after_the_reset_of_the_disk() {
     both(&[("chat.md", "раз\n")], |h| {
         h.open("chat.md", false);
         let path = h.path("chat.md");
-        h.exec.send(DiskMsg::Live { path, live: true });
+        h.exec.send(DiskMsg::ChatTranscript { path, live: true });
         h.panic_at(
             crate::exec::ComponentId::Disk,
             crate::exec::ComponentCall::Handle,
             0,
         );
         let other = h.path("другой.md");
-        h.exec.send(DiskMsg::Live {
+        h.exec.send(DiskMsg::ChatTranscript {
             path: other,
             live: true,
         });

@@ -27,7 +27,7 @@ impl ViewType for Notice {
 
 /// Строка ввода на месте строки статуса: подпись и поле с курсором и выделением в символах.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AskingView {
+pub struct StatusInputView {
     pub label: String,
     pub text: String,
     pub caret: Option<usize>,
@@ -40,17 +40,17 @@ pub struct StatusInput;
 impl ViewType for StatusInput {
     type Publisher = AnyPublisher;
     type Id = ComponentId;
-    type Value = AskingView;
+    type Value = StatusInputView;
 }
 
 /// Открытая строка ввода на месте строки статуса.
-pub fn asking<'a>(seen: &ViewReader<'a>) -> Option<&'a AskingView> {
+pub fn open_input_line<'a>(seen: &ViewReader<'a>) -> Option<&'a StatusInputView> {
     seen.ids::<StatusInput>()
         .find_map(|id| seen.read::<StatusInput>(id))
 }
 
 /// Горящий знак: наша работа или чужой процесс, что началось раньше.
-pub(crate) fn lit(seen: &ViewReader) -> Option<ActivityView> {
+pub(crate) fn current_indicator(seen: &ViewReader) -> Option<ActivityView> {
     let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
     let ours = ours.map(|&(sign, since)| ActivityView {
         indicator: sign,

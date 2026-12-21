@@ -3,8 +3,8 @@
 //! сбоя и забывание спасённого после записи.
 
 mod choose;
-mod keep;
 pub mod msg;
+mod storage;
 pub mod view;
 
 use std::{
@@ -14,8 +14,7 @@ use std::{
 };
 
 use choose::recent;
-use keep::After;
-use msg::{Resume, SessionMsg};
+use msg::{SavedSession, SessionMsg};
 use pepe_core::Encoding;
 use pepe_lib::{
     editor::list::pick,
@@ -33,7 +32,8 @@ use pepe_ui::{
     },
     text::{Phrase, Text as Label, t},
 };
-use view::{ClosedFilePlacement, RecentProjects, RecentView, WELCOME};
+use storage::AfterSave;
+use view::{ClosedFilePlacement, RecentProjects, RecentProjectsView, WELCOME};
 
 use crate::{
     disk::msg::DiskEvent,
@@ -53,16 +53,16 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     files::{msg::FilesMsg, view::ExpandedFolders},
-    guard::{Guard, msg::Leave},
     layout::{
         msg::LayoutMsg,
-        view::{Favicon, Split, under_project},
+        view::{Favicon, Split, project_menu_point},
     },
-    panes::view::{PaneRects, ShownFiles, Tabs, pane},
+    panes::view::{PaneRects, ShownFiles, Tabs, active_text_area},
     popup::{
         Popup,
         msg::{
-            Anchor, Ask, Choice, Item, Listing, Picked, PopupMsg, Question, Sign as RowSign, Size,
+            Anchor, DialogWidth, Item, MenuRequest, PopupAnswer, PopupMsg, PopupRequest, Question,
+            QuestionOption, RowIcon as RowSign,
         },
     },
     status::msg::StatusMsg,
@@ -72,10 +72,11 @@ use crate::{
         msg::{TextsEvent, TextsMsg},
         view::{Text, TextPlacement},
     },
+    unsaved_changes::{UnsavedChanges, msg::CanSwitchProject},
 };
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
-const KEEP: Duration = Duration::from_secs(2);
+const SAVE_INTERVAL: Duration = Duration::from_secs(2);
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
 
@@ -84,13 +85,13 @@ const LEAVE: RequestSlot = RequestSlot::new("leave");
 const CHOOSE: RequestSlot = RequestSlot::new("choose");
 const READ: RequestSlot = RequestSlot::new("read");
 const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
-const RECENT_KEPT: RequestSlot = RequestSlot::new("recent-kept");
-const KEPT: RequestSlot = RequestSlot::new("kept");
-const FORGET: RequestSlot = RequestSlot::new("forget");
+const SAVE_RECENT: RequestSlot = RequestSlot::new("recent-kept");
+const SAVE_SESSION: RequestSlot = RequestSlot::new("kept");
+const FORGET_RESCUED: RequestSlot = RequestSlot::new("forget");
 const LAUNCH: RequestSlot = RequestSlot::new("launch-window");
-const ASKED: RequestSlot = RequestSlot::new("asked");
-const PROJECTS: RequestSlot = RequestSlot::new("projects");
-const RECALLED: RequestSlot = RequestSlot::new("recalled");
+const RESCUE_QUESTION: RequestSlot = RequestSlot::new("asked");
+const PROJECT_MENU: RequestSlot = RequestSlot::new("projects");
+const RECENT_MENU: RequestSlot = RequestSlot::new("recalled");
 const RESCUE: RequestSlot = RequestSlot::new("rescue");
 const KEEP_DEADLINE: &str = "запись сеанса";
 
@@ -108,30 +109,30 @@ pub struct Session {
     read: bool,
     /// Прочитанный сеанс роздан, подтверждения `Handed` ещё нет: паника до него отбросила
     /// розданное.
-    handing: bool,
+    is_restoring: bool,
     /// Записанное последним: файлы каталога состояния и их текст.
     written: Vec<(PathBuf, Vec<u8>)>,
     /// Запись окна и сеанса начата, подтверждения `Ordered` ещё нет: паника до него отбросила
     /// заказ.
-    ordering: bool,
+    is_saving: bool,
     /// Время прошлой записи; `None` - действий ещё не было.
-    checked_at: Option<Instant>,
+    last_save: Option<Instant>,
     /// С прошлой записи окно или сеанс могли измениться.
-    touched: bool,
+    is_dirty: bool,
     /// Окно, каким его видели в прошлый раз.
     window: Option<WindowView>,
     /// Недавние проекты и выбранная строка стартового экрана.
-    start: TrackedMap<Start>,
+    recent_projects: TrackedMap<RecentProjectsState>,
     /// Стартовый экран открыт.
     welcome: TrackedMap<Welcome>,
     /// Пути недавних по порядку строк открытого меню проекта.
     menu: Option<Vec<PathBuf>>,
     /// Места закрытых файлов проекта.
-    places: TrackedMap<Spot>,
+    places: TrackedMap<RememberedPlacement>,
     /// Счёт мест: давнее - меньше.
-    aged: u64,
+    age_counter: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
-    found: Vec<RescuedFile>,
+    pending_rescued: Vec<RescuedFile>,
     /// Восстановленное в этом окне спасённое: файл и его спасённый текст. Запись файла забывает
     /// спасённое, равное записанному, а в окне, которое его восстановило, - и восстановленное.
     restored: HashMap<PathBuf, String>,
@@ -141,16 +142,16 @@ pub struct Session {
 
 /// Недавние проекты: каталог и его подпись; выбранная строка стартового экрана.
 #[derive(Default)]
-struct Start {
+struct RecentProjectsState {
     recent: Vec<(PathBuf, String)>,
-    picked: usize,
+    selected: usize,
 }
 
 /// Стартовый экран.
 struct Welcome;
 
 /// Место закрытого файла и когда его запомнили.
-struct Spot {
+struct RememberedPlacement {
     placement: Placement,
     age: u64,
 }
@@ -160,18 +161,18 @@ impl Default for Session {
         Session {
             root: None,
             read: false,
-            handing: false,
+            is_restoring: false,
             written: Vec::new(),
-            ordering: false,
-            checked_at: None,
-            touched: false,
+            is_saving: false,
+            last_save: None,
+            is_dirty: false,
             window: None,
-            start: TrackedMap::with_initial([((), Start::default())]),
+            recent_projects: TrackedMap::with_initial([((), RecentProjectsState::default())]),
             welcome: TrackedMap::default(),
             menu: None,
             places: TrackedMap::default(),
-            aged: 0,
-            found: Vec::new(),
+            age_counter: 0,
+            pending_rescued: Vec::new(),
             restored: HashMap::new(),
             review: false,
         }
@@ -179,19 +180,19 @@ impl Default for Session {
 }
 
 views_from_state! { Session {
-    places: Spot[path: PathBuf] => { ClosedFilePlacement(path) }
-    start: Start[id: ()] => { RecentProjects(id) }
+    places: RememberedPlacement[path: PathBuf] => { ClosedFilePlacement(path) }
+    recent_projects: RecentProjectsState[id: ()] => { RecentProjects(id) }
     welcome: Welcome[id: ()] => {
         Area(WELCOME),
         Place(PlaceId { area: WELCOME, parent: WELCOME }),
     }
 } }
 
-impl ComputeView<RecentProjects> for Start {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> RecentView {
-        RecentView {
-            recent: self.recent.clone(),
-            picked: self.picked,
+impl ComputeView<RecentProjects> for RecentProjectsState {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> RecentProjectsView {
+        RecentProjectsView {
+            projects: self.recent.clone(),
+            selected: self.selected,
         }
     }
 }
@@ -230,11 +231,11 @@ impl ComputeView<Place> for Welcome {
         seen.read::<PaneRects>(&());
         seen.read::<ShownFiles>(&());
 
-        Rect::from(pane(&seen.views())).into()
+        Rect::from(active_text_area(&seen.views())).into()
     }
 }
 
-impl ComputeView<ClosedFilePlacement> for Spot {
+impl ComputeView<ClosedFilePlacement> for RememberedPlacement {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Placement {
         self.placement.clone()
     }
@@ -249,29 +250,29 @@ impl Component for Session {
 
     fn handle(&mut self, msg: SessionMsg, cx: &mut Cx<Self>) {
         match msg {
-            SessionMsg::Exit => self.keep(After::Exit, cx),
+            SessionMsg::Exit => self.save(AfterSave::Exit, cx),
             SessionMsg::Open(root) => self.open(root, cx),
-            SessionMsg::Left { root, reply } => {
+            SessionMsg::SwitchAnswered { root, reply } => {
                 // Неответ - не согласие: проект не меняется.
                 if let Reply::Answered(true) = reply {
-                    self.keep(After::Leave(root), cx);
+                    self.save(AfterSave::OpenProject(root), cx);
                 }
             }
             SessionMsg::Read { root, answer } => self.read(root, answer, cx),
-            SessionMsg::Handed(root) => {
-                if self.handing && self.project() == Some(&root) {
-                    (self.read, self.handing) = (true, false);
+            SessionMsg::Restored(root) => {
+                if self.is_restoring && self.project() == Some(&root) {
+                    (self.read, self.is_restoring) = (true, false);
                 }
             }
             SessionMsg::Recent(answer) => {
                 if let Answer::Fresh(recent) | Answer::Cached(recent) = answer
-                    && let Some(start) = self.start.get_mut(&(), cx)
+                    && let Some(start) = self.recent_projects.get_mut(&(), cx)
                 {
                     start.recent = recent;
                 }
             }
             SessionMsg::Choose => self.choose(cx),
-            SessionMsg::Chosen(answer) => {
+            SessionMsg::FolderChosen(answer) => {
                 let (Answer::Fresh(Some(root)) | Answer::Cached(Some(root))) = answer else {
                     return;
                 };
@@ -281,31 +282,31 @@ impl Component for Session {
                         let launch = Query::new(WorkQueue::Programs, move |world| {
                             world.open_window(&root, None, None)
                         });
-                        cx.query(launch.in_slot(LAUNCH), SessionMsg::Launched);
+                        cx.query(launch.in_slot(LAUNCH), SessionMsg::LaunchFinished);
                     }
                     None => self.open(root, cx),
                 }
             }
-            SessionMsg::Launched(answer) => {
+            SessionMsg::LaunchFinished(answer) => {
                 if let Answer::Fresh(Err(error)) = answer {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
             SessionMsg::Menu { origin, at } => self.project_menu(origin, at, cx),
-            SessionMsg::Projects(reply) => self.projects(reply, cx),
-            SessionMsg::Recalled { root, reply } => match reply {
-                Reply::Answered(Picked::Item { .. }) => self.forget(&root, cx),
+            SessionMsg::ProjectMenuAnswered(reply) => self.project_menu_answered(reply, cx),
+            SessionMsg::RecentMenuAnswered { root, reply } => match reply {
+                Reply::Answered(PopupAnswer::Item { .. }) => self.forget_recent(&root, cx),
                 // Меню недавнего - о нём одном: убранный проект его закрывает.
-                Reply::Answered(Picked::Forget(_)) => {
-                    self.forget(&root, cx);
-                    cx.cancel(RECALLED);
+                Reply::Answered(PopupAnswer::RemoveItem(_)) => {
+                    self.forget_recent(&root, cx);
+                    cx.cancel(RECENT_MENU);
                 }
                 _ => {}
             },
-            SessionMsg::Rescued { root, answer } => self.found(root, answer, cx),
-            SessionMsg::Restore(reply) => self.restore(reply, cx),
-            SessionMsg::Kept => {}
-            SessionMsg::Ordered => self.ordering = false,
+            SessionMsg::Rescued { root, answer } => self.rescued_found(root, answer, cx),
+            SessionMsg::RescueAnswered(reply) => self.restore(reply, cx),
+            SessionMsg::StateWritten => {}
+            SessionMsg::SaveQueued => self.is_saving = false,
             SessionMsg::Review => {
                 self.review = true;
                 cx.cancel(READ);
@@ -318,7 +319,7 @@ impl Component for Session {
     /// из него; файл переехал - его место тоже.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::UserInput(_)) => self.touch(cx.now),
+            Event::Exec(ExecEvent::UserInput(_)) => self.mark_dirty(cx.now),
             Event::Texts(TextsEvent::Closed {
                 path,
                 placement,
@@ -368,7 +369,7 @@ impl Component for Session {
                 let size = |window: &WindowView| (window.width, window.height, window.maximized);
                 let was = std::mem::replace(&mut self.window, window);
                 if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
-                    self.touch(cx.now);
+                    self.mark_dirty(cx.now);
                 }
             }
             _ => {}
@@ -376,7 +377,7 @@ impl Component for Session {
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        self.keep(After::Later, cx);
+        self.save(AfterSave::Nothing, cx);
     }
 
     /// Стартовый экран: клавиши, нажатие строки, крестик, правая кнопка.
@@ -385,7 +386,7 @@ impl Component for Session {
             Input::Action(K::ListAccept, InputSource::Row(index)) => self.accept(index + 1, cx),
             Input::Action(K::RecentForget, InputSource::RemoveRow(index)) => {
                 if let Some((root, _)) = self.recent().get(index).cloned() {
-                    self.forget(&root, cx);
+                    self.forget_recent(&root, cx);
                 }
             }
             Input::Action(act, _) => self.welcome_key(act, cx),
@@ -394,7 +395,7 @@ impl Component for Session {
                 button: Button::Right,
                 source: InputSource::Row(index),
                 ..
-            } => self.recall_menu(index, at, cx),
+            } => self.recent_project_menu(index, at, cx),
             _ => {}
         }
     }
@@ -455,7 +456,7 @@ impl Component for Session {
         let welcome = WelcomePlace::new(pen, area, self.recent().len());
         let hot = Self::spot(seen.hovered_source(&WELCOME));
         let logo = seen.read::<Favicon>(&()).map(|icon| &*icon.0);
-        let recent = (self.recent(), self.picked());
+        let recent = (self.recent(), self.selected());
         pen.part(area, |pen| welcome.paint(pen, recent, hot, logo));
     }
 
@@ -475,17 +476,17 @@ impl Component for Session {
         *self = Session {
             root: self.root.take(),
             read: self.read,
-            written: match self.ordering {
+            written: match self.is_saving {
                 true => Vec::new(),
                 false => std::mem::take(&mut self.written),
             },
-            checked_at: self.checked_at,
-            touched: self.touched || self.ordering,
+            last_save: self.last_save,
+            is_dirty: self.is_dirty || self.is_saving,
             window: self.window,
-            start: std::mem::take(&mut self.start),
+            recent_projects: std::mem::take(&mut self.recent_projects),
             welcome: std::mem::take(&mut self.welcome),
             places: std::mem::take(&mut self.places),
-            aged: self.aged,
+            age_counter: self.age_counter,
             restored: std::mem::take(&mut self.restored),
             review: self.review,
             ..Session::default()

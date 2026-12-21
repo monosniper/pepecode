@@ -421,7 +421,7 @@ fn resize_keeps_the_text_where_it_is() {
 fn place_asked_before_the_text_is_shown_is_seen_with_it() {
     both(&[("a.rs", &lines())], |h| {
         let (path, at) = (h.path("a.rs"), Some((150, 0).into()));
-        let how = crate::texts::msg::How {
+        let how = crate::texts::msg::OpenParams {
             show: true,
             ..Default::default()
         };

@@ -23,7 +23,7 @@ use pepe_lib::{
 };
 use serde_json::Value;
 
-use super::msg::{Kind, Step, Why};
+use super::msg::{HierarchyRequest, NoAnswerReason, QuestionKind};
 use crate::{
     exec::{
         view::WorkIndicator,
@@ -32,31 +32,37 @@ use crate::{
     system::{Inlays, ServerAnswer, ServerReply},
 };
 
-impl Kind {
+impl QuestionKind {
     /// Ответит только сервер, который прочёл проект: полсписка и "ничего нет" хуже отказа.
-    pub(super) fn scans(&self) -> bool {
+    pub(super) fn needs_indexed_project(&self) -> bool {
         matches!(
             self,
-            Kind::Places(..) | Kind::Target(_) | Kind::Info(_) | Kind::Types(_)
+            QuestionKind::Places(..)
+                | QuestionKind::Target(_)
+                | QuestionKind::Hover(_)
+                | QuestionKind::TypeHierarchy(_)
         )
     }
 
     /// Почему сервер с возможностями `it` на такое не ответит.
-    pub(super) fn refusal(&self, it: &ServerCapabilities) -> Option<Why> {
+    pub(super) fn refusal(&self, it: &ServerCapabilities) -> Option<NoAnswerReason> {
         let unable = match self {
-            Kind::Fixes(..) | Kind::Resolve(_) => !it.actions,
-            Kind::Inlays(_) => !it.inlays,
-            Kind::Types(_) => !it.hierarchy,
-            Kind::Signature(call, _) => match (&it.signature, call) {
+            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !it.actions,
+            QuestionKind::Inlays(_) => !it.inlays,
+            QuestionKind::TypeHierarchy(_) => !it.hierarchy,
+            QuestionKind::Signature(call, _) => match (&it.signature, call) {
                 (Some(signs), Call::Typed(sign)) if !signs.contains(sign) => {
-                    return Some(Why::NotTrigger);
+                    return Some(NoAnswerReason::NotTrigger);
                 }
                 (signs, _) => signs.is_none(),
             },
-            Kind::Places(..) | Kind::Target(_) | Kind::Info(_) | Kind::Complete(_) => false,
+            QuestionKind::Places(..)
+            | QuestionKind::Target(_)
+            | QuestionKind::Hover(_)
+            | QuestionKind::Complete(_) => false,
         };
 
-        unable.then_some(Why::Unable)
+        unable.then_some(NoAnswerReason::Unable)
     }
 }
 
@@ -177,11 +183,11 @@ fn places(
     }
 }
 
-fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
+fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
     let about = Some(DependsOn::Project);
     match step {
-        Step::Outline(file) => symbols(sub, &file),
-        Step::Prepare(file, at) => {
+        HierarchyRequest::Outline(file) => symbols(sub, &file),
+        HierarchyRequest::Prepare(file, at) => {
             let params = TypeHierarchyPrepareParams {
                 text_document_position_params: TextDocumentPositionParams::new(
                     TextDocumentIdentifier::new(lsp::uri(&file)),
@@ -196,7 +202,7 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
                 ServerAnswer::TypeHierarchy(items.unwrap_or_default())
             })
         }
-        Step::Supers(item) => {
+        HierarchyRequest::Supertypes(item) => {
             let params = TypeHierarchySupertypesParams {
                 item: *item,
                 work_done_progress_params: work(),
@@ -209,7 +215,7 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
                 ServerAnswer::TypeHierarchy(items.unwrap_or_default())
             })
         }
-        Step::Subs(item) => {
+        HierarchyRequest::Subtypes(item) => {
             let params = TypeHierarchySubtypesParams {
                 item: *item,
                 work_done_progress_params: work(),
@@ -227,13 +233,13 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
 
 /// Вопрос `kind` о тексте `text`. Набор и исправления спрашивают при правке текста: их ответы не
 /// помнятся.
-pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<ServerReply> {
+pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> Query<ServerReply> {
     match kind {
-        Kind::Places(method, at) => {
+        QuestionKind::Places(method, at) => {
             places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
         }
-        Kind::Target(at) => places(sub, (Places::Definition, place(text, at))),
-        Kind::Info(at) => {
+        QuestionKind::Target(at) => places(sub, (Places::Definition, place(text, at))),
+        QuestionKind::Hover(at) => {
             let params = HoverParams {
                 text_document_position_params: place(text, at),
                 work_done_progress_params: work(),
@@ -243,7 +249,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
                 ServerAnswer::Hover(lsp::parse::<HoverRequest>(result).flatten())
             })
         }
-        Kind::Complete(at) => {
+        QuestionKind::Complete(at) => {
             let params = CompletionParams {
                 text_document_position: place(text, at),
                 work_done_progress_params: work(),
@@ -258,7 +264,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
                 ServerAnswer::Completions(lsp::parse::<Completion>(result).flatten())
             })
         }
-        Kind::Signature(call, at) => {
+        QuestionKind::Signature(call, at) => {
             let params = SignatureHelpParams {
                 context: Some(call.context()),
                 text_document_position_params: place(text, at),
@@ -269,7 +275,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
                 ServerAnswer::Signature(lsp::parse::<SignatureHelpRequest>(result).flatten())
             })
         }
-        Kind::Fixes(problems, at) => {
+        QuestionKind::Fixes(problems, at) => {
             let params = fixes(place(text, at), &problems);
 
             request::<CodeActionRequest>(sub, &params, None, |result| {
@@ -278,14 +284,14 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
                 ServerAnswer::Fixes(actions.unwrap_or_default())
             })
         }
-        Kind::Resolve(action) => {
+        QuestionKind::Resolve(action) => {
             request::<CodeActionResolveRequest>(sub, &action, None, |result| {
                 let action = lsp::parse::<CodeActionResolveRequest>(result);
 
                 ServerAnswer::ResolvedFix(action.map(Box::new))
             })
         }
-        Kind::Inlays(lines) => {
+        QuestionKind::Inlays(lines) => {
             let edge = |line: usize| Position::new(line as u32, 0);
             let params = InlayHintParams {
                 work_done_progress_params: work(),
@@ -300,6 +306,6 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
                 ServerAnswer::Inlays(Inlays(hints.unwrap_or_default()))
             })
         }
-        Kind::Types(step) => types(sub, step),
+        QuestionKind::TypeHierarchy(step) => types(sub, step),
     }
 }

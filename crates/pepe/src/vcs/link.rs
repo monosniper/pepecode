@@ -23,7 +23,7 @@ use crate::{
     },
     status::{
         msg::StatusMsg,
-        view::{AskingView, STATUS, StatusInput},
+        view::{STATUS, StatusInput, StatusInputView},
     },
     system::ClipboardRead,
     widget::{
@@ -32,7 +32,7 @@ use crate::{
     },
 };
 
-pub(super) const LINK: AreaRef = AreaRef {
+pub(super) const REVIEW_LINK_AREA: AreaRef = AreaRef {
     component: ComponentId::Vcs,
     area: AreaId::Status,
 };
@@ -41,7 +41,7 @@ const OWN: &[K] = &[K::CommonCancel, K::ListAccept, K::GitReview];
 const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 /// Открытая строка ссылки.
-pub(super) struct Link {
+pub(super) struct ReviewLinkLine {
     /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
     number: u64,
     field: Field,
@@ -51,11 +51,11 @@ fn label() -> String {
     format!("{}: ", t(Words::AskReview))
 }
 
-impl ComputeView<StatusInput> for Link {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AskingView {
+impl ComputeView<StatusInput> for ReviewLinkLine {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> StatusInputView {
         let input = self.field.input();
 
-        AskingView {
+        StatusInputView {
             label: t(Words::AskReview).into(),
             text: self.field.text().to_owned(),
             caret: input.caret,
@@ -64,7 +64,7 @@ impl ComputeView<StatusInput> for Link {
     }
 }
 
-impl ComputeView<Area> for Link {
+impl ComputeView<Area> for ReviewLinkLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             key_handling: Some(KeyHandling {
@@ -83,7 +83,7 @@ impl ComputeView<Area> for Link {
     }
 }
 
-impl ComputeView<Place> for Link {
+impl ComputeView<Place> for ReviewLinkLine {
     /// Поле - в строке статуса после подписи.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let Some((_, status)) = seen.place(&STATUS) else {
@@ -114,7 +114,7 @@ impl Vcs {
             return;
         }
         self.opened += 1;
-        let link = Link {
+        let link = ReviewLinkLine {
             number: self.opened,
             field: Field::new(""),
         };
@@ -132,7 +132,7 @@ impl Vcs {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.act_with_clipboard(
                         act,
-                        move |pasted| VcsMsg::Linked(number, pasted),
+                        move |pasted| VcsMsg::LinkPasted(number, pasted),
                         cx,
                     );
                 }

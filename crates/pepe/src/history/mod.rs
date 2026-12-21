@@ -15,16 +15,16 @@ use crate::{
     },
     file_ops::msg::FileOpsEvent,
     panes::{msg::PanesEvent, view::ShownFiles},
-    search::view::searching,
+    search::view::is_searching,
     texts::{
-        msg::{Cause, How, TextsEvent, TextsMsg},
+        msg::{JumpCause, OpenParams, TextsEvent, TextsMsg},
         view::Caret,
     },
 };
 use msg::HistoryMsg;
 
 /// Сколько мест помнит история.
-const PLACES: usize = 100;
+const MAX_PLACES: usize = 100;
 
 /// Место в файле.
 type Place = (PathBuf, Cursor);
@@ -42,25 +42,25 @@ views_from_state! { History {} }
 impl History {
     /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
     /// ходят, пока ищут, истории не засоряют: в ней остаётся место, с которого искать начали.
-    fn left(&mut self, from: &Place, cause: Cause, seen: &ViewReader) {
+    fn record_leave(&mut self, from: &Place, cause: JumpCause, seen: &ViewReader) {
         let written = match cause {
-            Cause::Jump => !searching(seen),
-            Cause::Found { first } => first,
-            Cause::Chosen => true,
-            Cause::Quiet => false,
+            JumpCause::Jump => !is_searching(seen),
+            JumpCause::SearchStep { first } => first,
+            JumpCause::SearchResult => true,
+            JumpCause::NoHistory => false,
         };
         if !written || self.back.last() == Some(from) {
             return;
         }
         self.back.push(from.clone());
         self.forward.clear();
-        if self.back.len() > PLACES {
+        if self.back.len() > MAX_PLACES {
             self.back.remove(0);
         }
     }
 
     /// Место показанного.
-    fn here(seen: &ViewReader) -> Option<Place> {
+    fn current_place(seen: &ViewReader) -> Option<Place> {
         let path = seen.read::<ShownFiles>(&())?.active()?;
 
         Some((path.clone(), seen.read::<Caret>(path)?.cursor))
@@ -86,7 +86,7 @@ impl History {
     }
 
     /// Файл или папка `old` переехали в `new`: места в них ведут по новому пути.
-    fn moved(&mut self, old: &Path, new: &Path) {
+    fn move_places(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
             if let Some(to) = moved(path, old, new) {
                 *path = to;
@@ -102,12 +102,12 @@ impl Component for History {
     type Event = crate::exec::Never;
 
     fn handle(&mut self, HistoryMsg::Step { back }: HistoryMsg, cx: &mut Cx<Self>) {
-        let here = Self::here(&cx.views());
+        let here = Self::current_place(&cx.views());
         if let Some((path, cursor)) = self.step(back, here) {
-            let how = How {
+            let how = OpenParams {
                 show: true,
-                cause: Cause::Quiet,
-                ..How::default()
+                cause: JumpCause::NoHistory,
+                ..OpenParams::default()
             };
             let at = Some((cursor.line, cursor.column).into());
             cx.send(TextsMsg::Open { path, at, how });
@@ -120,15 +120,15 @@ impl Component for History {
                 from: Some(from),
                 cause,
                 ..
-            }) => self.left(from, *cause, &cx.views()),
-            Event::Panes(PanesEvent::Left { from, searching }) => {
+            }) => self.record_leave(from, *cause, &cx.views()),
+            Event::Panes(PanesEvent::PlaceLeft { from, searching }) => {
                 let cause = match searching {
-                    true => Cause::Quiet,
-                    false => Cause::Jump,
+                    true => JumpCause::NoHistory,
+                    false => JumpCause::Jump,
                 };
-                self.left(from, cause, &cx.views());
+                self.record_leave(from, cause, &cx.views());
             }
-            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new),
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_places(old, new),
             _ => {}
         }
     }
@@ -185,7 +185,7 @@ mod tests {
             forward: vec![place("/p/dir/b.rs", 0)],
             root: None,
         };
-        history.moved(Path::new("/p/dir"), Path::new("/p/new"));
+        history.move_places(Path::new("/p/dir"), Path::new("/p/new"));
         assert_eq!(
             history.back,
             [place("/p/new/a.rs", 3), place("/p/other.rs", 1)]

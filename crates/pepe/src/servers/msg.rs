@@ -9,7 +9,7 @@ use pepe_lib::{
 
 use crate::{
     exec::{QuestionId, Reply, Responder, work::Answer},
-    need,
+    requirements,
     system::{ServerAnswer, ServerEvent, ServerReply},
 };
 
@@ -18,19 +18,19 @@ use crate::{
 pub struct Question {
     pub path: PathBuf,
     pub revision: u64,
-    pub kind: Kind,
+    pub kind: QuestionKind,
 }
 
 /// Что спрашивают. Вопрос о месте сначала досылает серверу текст файла.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Kind {
+pub enum QuestionKind {
     /// Места определения, реализаций или использований. Поднимает сервер, который ждёт просьбы, и
     /// ждёт, пока сервер ставится, запускается и впервые читает проект.
     Places(Places, Cursor),
     /// Места определения слова под указателем: ответ - только от сервера, прочитавшего проект.
     Target(Cursor),
     /// Подсказка о слове: так же.
-    Info(Cursor),
+    Hover(Cursor),
     /// Варианты дополнения.
     Complete(Cursor),
     /// Параметры вызова.
@@ -43,40 +43,40 @@ pub enum Kind {
     /// он узнал.
     Inlays(Range<usize>),
     /// Иерархия типов проекта; сервер языка файла `path`, текст ему не досылается.
-    Types(Step),
+    TypeHierarchy(HierarchyRequest),
 }
 
 /// Шаг иерархии типов.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step {
+pub enum HierarchyRequest {
     /// Строение любого файла проекта.
     Outline(PathBuf),
     /// Тип, чьё имя в этом месте файла; позиция - в единицах UTF-16, как её назвал сервер.
     Prepare(PathBuf, Cursor),
-    Supers(Box<TypeHierarchyItem>),
-    Subs(Box<TypeHierarchyItem>),
+    Supertypes(Box<TypeHierarchyItem>),
+    Subtypes(Box<TypeHierarchyItem>),
 }
 
 /// Ответ. Снятому вопросу не отвечают, сброс `Servers` - `Reply::Gone`.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Told {
+pub enum ServerResponse {
     /// Сохранённый ответ; свежий - следом, если он другой. Отказ следом значит, что свежего не
     /// будет: показанного он не снимает.
-    Cached(Said),
-    Fresh(Said),
-    Refused(Why),
+    Cached(TextAnswer),
+    Fresh(TextAnswer),
+    Refused(NoAnswerReason),
 }
 
 /// Сказанное сервером о тексте `revision`; позиции в строках - в единицах UTF-16.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Said {
+pub struct TextAnswer {
     pub revision: u64,
     pub found: Arc<ServerAnswer>,
 }
 
 /// Почему ответа нет.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Why {
+pub enum NoAnswerReason {
     /// У языка нет сервера, или у файла нет языка.
     NoServer,
     /// Сервер ещё готовится, читает проект или ждёт просьбы поднять его.
@@ -101,12 +101,12 @@ pub enum ServersMsg {
     /// Окно просмотра чужого кода: настройки серверов - для него.
     Review,
     /// Можно ли ставить сервер модуля.
-    Allowed(usize, Reply<need::msg::Answer>),
+    Allowed(usize, Reply<requirements::msg::RequirementAnswer>),
     /// Команда сервера модуля готова или не нашлась.
     Provided(usize, Answer<Result<Vec<OsString>, String>>),
     Signal(Program, ServerEvent),
     /// Строение или токены текста `revision`.
-    Told {
+    TextInfoReceived {
         path: PathBuf,
         revision: u64,
         answer: Answer<ServerReply>,

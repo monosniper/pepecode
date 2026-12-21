@@ -5,12 +5,12 @@ use pepe_ui::draw::Names;
 use crate::{
     config::view::ChangedFolders,
     exec::{SinglePublisher, ViewReader, ViewType},
-    files::view::{FileDecorations, NamePaintView},
+    files::view::{FileDecorations, FileDecorationsView},
 };
 
 /// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct HeadingView {
+pub struct BranchLabelView {
     pub branch: String,
     /// Окно просмотра: ветку не сменить.
     pub review: bool,
@@ -21,7 +21,7 @@ pub struct BranchLabel;
 impl ViewType for BranchLabel {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
-    type Value = HeadingView;
+    type Value = BranchLabelView;
 }
 
 /// Чем красить имена файлов; `None` - красить некому.
@@ -31,8 +31,8 @@ pub fn names<'a>(seen: &ViewReader<'a>) -> Option<Names<'a>> {
         .filter_map(|id| seen.read::<FileDecorations>(id));
     let (root, statuses) = painted
         .filter_map(|paint| match paint {
-            NamePaintView::Git { root, statuses } => Some((root, statuses)),
-            NamePaintView::Problems(_) => None,
+            FileDecorationsView::Git { root, statuses } => Some((root, statuses)),
+            FileDecorationsView::Problems(_) => None,
         })
         .next()?;
 
@@ -43,7 +43,7 @@ pub fn names<'a>(seen: &ViewReader<'a>) -> Option<Names<'a>> {
 
 /// Колонка авторов строк у показанного текста: её ширина при масштабе 1.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct AuthorsView {
+pub struct BlameColumnView {
     pub width: f32,
 }
 
@@ -52,11 +52,11 @@ pub struct BlameColumn;
 impl ViewType for BlameColumn {
     type Publisher = SinglePublisher<super::Vcs>;
     type Id = PathBuf;
-    type Value = AuthorsView;
+    type Value = BlameColumnView;
 }
 
 /// Ширина колонки в пикселях в панели шириной `room`: не больше её половины.
-pub fn authors_width(authors: AuthorsView, ui: f32, room: usize) -> usize {
+pub fn authors_width(authors: BlameColumnView, ui: f32, room: usize) -> usize {
     ((authors.width * ui) as usize).min(room / 2)
 }
 

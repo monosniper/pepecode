@@ -29,7 +29,7 @@ impl LanguagesView {
     }
 
     /// Те же модули, а `language` - наоборот.
-    pub(super) fn flipped(&self, language: Language) -> Self {
+    pub(super) fn with_toggled(&self, language: Language) -> Self {
         let mut on = self.0.clone();
         if !on.remove(&language.module()) {
             on.insert(language.module());
@@ -44,7 +44,7 @@ impl LanguagesView {
 
     /// Язык файла `path`; модуль выключен - языка нет.
     #[expect(clippy::disallowed_methods, reason = "дом правила")]
-    pub fn of(&self, path: &Path) -> Option<Language> {
+    pub fn language_of(&self, path: &Path) -> Option<Language> {
         Language::of(path).filter(|&language| self.has(language))
     }
 }
@@ -96,13 +96,13 @@ impl ViewType for InlaySetting {
 
 /// Действующие настройки целиком и путь их файла для показа (дом - `~`): экран настроек.
 #[derive(Clone, Debug)]
-pub struct TuningView {
+pub struct CurrentSettingsView {
     pub settings: Arc<Settings>,
     pub file: Arc<str>,
 }
 
 /// Сравнивается по месту: новые настройки - всегда новое значение.
-impl PartialEq for TuningView {
+impl PartialEq for CurrentSettingsView {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.settings, &other.settings) && self.file == other.file
     }
@@ -113,12 +113,12 @@ pub struct CurrentSettings;
 impl ViewType for CurrentSettings {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
-    type Value = TuningView;
+    type Value = CurrentSettingsView;
 }
 
 /// Команды программ из настроек.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ToolsView {
+pub struct ToolCommandsView {
     /// Свои записи серверов по номерам модулей языков.
     pub servers: Arc<[Custom]>,
     /// Команда чата.
@@ -130,7 +130,7 @@ pub struct ToolCommands;
 impl ViewType for ToolCommands {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
-    type Value = ToolsView;
+    type Value = ToolCommandsView;
 }
 
 pub struct Languages;
@@ -143,10 +143,10 @@ impl ViewType for Languages {
 
 /// Свои проверки кода из настроек и их область.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct ChecksView {
+pub struct CheckSettingsView {
     pub list: Arc<[Check]>,
     /// Проверяется весь проект, а не только изменённые файлы.
-    pub whole: bool,
+    pub whole_project: bool,
 }
 
 pub struct CheckSettings;
@@ -154,5 +154,5 @@ pub struct CheckSettings;
 impl ViewType for CheckSettings {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
-    type Value = ChecksView;
+    type Value = CheckSettingsView;
 }

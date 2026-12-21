@@ -5,9 +5,11 @@ use super::*;
 impl Session {
     /// Открыть проект `root` в этом окне: о правках прежнего спросит `Guard`.
     pub(super) fn open(&mut self, root: PathBuf, cx: &mut Cx<Self>) {
-        cx.ask::<Guard>(Leave, LEAVE, move |reply| SessionMsg::Left {
-            root: root.clone(),
-            reply,
+        cx.ask::<UnsavedChanges>(CanSwitchProject, LEAVE, move |reply| {
+            SessionMsg::SwitchAnswered {
+                root: root.clone(),
+                reply,
+            }
         });
     }
 
@@ -23,16 +25,20 @@ impl Session {
         let chosen = Query::new(WorkQueue::Programs, |world| world.choose_folder());
         cx.query(
             chosen.in_slot(CHOOSE).indicator(WorkIndicator::Choosing),
-            SessionMsg::Chosen,
+            SessionMsg::FolderChosen,
         );
     }
 
     pub(super) fn recent(&self) -> &[(PathBuf, String)] {
-        self.start.get(&()).map_or(&[], |start| &start.recent)
+        self.recent_projects
+            .get(&())
+            .map_or(&[], |start| &start.recent)
     }
 
-    pub(super) fn picked(&self) -> usize {
-        self.start.get(&()).map_or(0, |start| start.picked)
+    pub(super) fn selected(&self) -> usize {
+        self.recent_projects
+            .get(&())
+            .map_or(0, |start| start.selected)
     }
 
     /// Стартовый экран есть, пока нет ни проекта, ни открытых файлов.
@@ -46,7 +52,7 @@ impl Session {
     }
 
     /// Строки меню проекта: недавние, кроме открытого, и выбор папки; пути по порядку строк.
-    fn rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
+    fn project_menu_rows(&self) -> (Vec<Item>, Vec<PathBuf>) {
         let root = self.project();
         let recent = self.recent().iter().filter(|(path, _)| Some(path) != root);
         let (mut rows, roots): (Vec<_>, Vec<_>) = (recent.take(POPUP_ROWS))
@@ -56,9 +62,9 @@ impl Session {
                     .map(|name| name.to_string_lossy().into_owned());
                 let item = Item {
                     text: name.unwrap_or_else(|| label.clone()),
-                    sub: label.clone(),
-                    sign: Some(RowSign::Folder),
-                    forget: true,
+                    detail: label.clone(),
+                    icon: Some(RowSign::Folder),
+                    removable: true,
                     ..Item::default()
                 };
 
@@ -67,9 +73,9 @@ impl Session {
             .unzip();
         rows.push(Item {
             text: t(Label::OpenFolderDots).into(),
-            sub: t(Label::InNewWindow).into(),
+            detail: t(Label::InNewWindow).into(),
             key: Some(K::ProjectOpen),
-            sign: Some(RowSign::FolderOpen),
+            icon: Some(RowSign::FolderOpen),
             ..Item::default()
         });
 
@@ -79,67 +85,71 @@ impl Session {
     /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна: недавние
     /// открываются в этом окне, выбранная папка - в новом.
     pub(super) fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
-        let (items, roots) = self.rows();
-        let mut under = under_project(&cx.views()).unwrap_or_default();
+        let (items, roots) = self.project_menu_rows();
+        let mut under = project_menu_point(&cx.views()).unwrap_or_default();
         under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: Some(origin),
             anchor,
             items,
-            tall: true,
+            two_line_rows: true,
             places: None,
         };
         self.menu = Some(roots);
-        cx.ask::<Popup>(Ask::Menu(listing), PROJECTS, SessionMsg::Projects);
+        cx.ask::<Popup>(
+            PopupRequest::Menu(listing),
+            PROJECT_MENU,
+            SessionMsg::ProjectMenuAnswered,
+        );
     }
 
     /// Ответ меню проекта: проект открывается, выбор папки, проект убирается из недавних.
-    pub(super) fn projects(&mut self, reply: Reply<Picked>, cx: &mut Cx<Self>) {
+    pub(super) fn project_menu_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         match reply {
-            Reply::Answered(Picked::Item { item, .. }) => {
+            Reply::Answered(PopupAnswer::Item { item, .. }) => {
                 let roots = self.menu.take().unwrap_or_default();
                 match roots.get(item) {
                     Some(root) => self.open(root.clone(), cx),
                     None => self.choose(cx),
                 }
             }
-            Reply::Answered(Picked::Forget(item)) => {
+            Reply::Answered(PopupAnswer::RemoveItem(item)) => {
                 let root = self
                     .menu
                     .as_ref()
                     .and_then(|roots| roots.get(item))
                     .cloned();
                 if let Some(root) = root {
-                    self.forget(&root, cx);
+                    self.forget_recent(&root, cx);
                 }
             }
-            Reply::Answered(Picked::Filter(_)) => {}
+            Reply::Answered(PopupAnswer::Filter(_)) => {}
             _ => self.menu = None,
         }
     }
 
     /// Убирает проект `root` из недавних: открытый не убирается, папка не трогается, файл
     /// списка пишется сразу. Выбор стартового экрана и меню проекта - на соседней строке.
-    pub(super) fn forget(&mut self, root: &Path, cx: &mut Cx<Self>) {
+    pub(super) fn forget_recent(&mut self, root: &Path, cx: &mut Cx<Self>) {
         if self.project().is_some_and(|open| open == root) {
             return;
         }
         let Some(index) = self.recent().iter().position(|(path, _)| path == root) else {
             return;
         };
-        if let Some(start) = self.start.get_mut(&(), cx) {
+        if let Some(start) = self.recent_projects.get_mut(&(), cx) {
             start.recent.remove(index);
             // Строка 0 - "Открыть папку", проекты - с первой.
-            if start.picked > index + 1 {
-                start.picked -= 1;
+            if start.selected > index + 1 {
+                start.selected -= 1;
             }
-            start.picked = start.picked.min(start.recent.len());
+            start.selected = start.selected.min(start.recent.len());
         }
         if self.menu.is_some() {
-            let (items, roots) = self.rows();
+            let (items, roots) = self.project_menu_rows();
             self.menu = Some(roots);
-            cx.send(PopupMsg::Reload {
+            cx.send(PopupMsg::ReplaceItems {
                 owner: ComponentId::Session,
                 items,
             });
@@ -150,13 +160,13 @@ impl Session {
             world.write_state(&[(PathBuf::from(RECENT), without(&root, &listed))]);
         };
         cx.query(
-            Query::new(WorkQueue::Writes, forgotten).in_slot(RECENT_KEPT),
-            |_| SessionMsg::Kept,
+            Query::new(WorkQueue::Writes, forgotten).in_slot(SAVE_RECENT),
+            |_| SessionMsg::StateWritten,
         );
     }
 
     /// Сколько недавних видно на стартовом экране.
-    fn fit(&self, cx: &Cx<Self>) -> usize {
+    fn visible_count(&self, cx: &Cx<Self>) -> usize {
         let Some((_, place)) = cx.views().place(&WELCOME) else {
             return 0;
         };
@@ -173,12 +183,12 @@ impl Session {
     /// Клавиша стартового экрана: стрелки двигают выбор по видимым строкам, Enter открывает
     /// выбранное, Delete убирает выбранный проект из недавних.
     pub(super) fn welcome_key(&mut self, act: K, cx: &mut Cx<Self>) {
-        let last = self.recent().len().min(self.fit(cx));
-        let picked = self.picked().min(last);
+        let last = self.recent().len().min(self.visible_count(cx));
+        let picked = self.selected().min(last);
         let shape = (last + 1, last + 1);
         if let Some(picked) = pick(Some(act), picked, shape, true, |_| false) {
-            if let Some(start) = self.start.get_mut(&(), cx) {
-                start.picked = picked;
+            if let Some(start) = self.recent_projects.get_mut(&(), cx) {
+                start.selected = picked;
             }
             return;
         }
@@ -187,7 +197,7 @@ impl Session {
             K::RecentForget => {
                 let root = picked.checked_sub(1).and_then(|at| self.recent().get(at));
                 if let Some((root, _)) = root.cloned() {
-                    self.forget(&root, cx);
+                    self.forget_recent(&root, cx);
                 }
             }
             _ => {}
@@ -196,8 +206,8 @@ impl Session {
 
     /// Строка `picked` стартового экрана: первая - выбор папки, остальные - недавние проекты.
     pub(super) fn accept(&mut self, picked: usize, cx: &mut Cx<Self>) {
-        if let Some(start) = self.start.get_mut(&(), cx) {
-            start.picked = picked;
+        if let Some(start) = self.recent_projects.get_mut(&(), cx) {
+            start.selected = picked;
         }
         match picked.checked_sub(1).and_then(|at| self.recent().get(at)) {
             Some((root, _)) => self.open(root.clone(), cx),
@@ -207,14 +217,14 @@ impl Session {
 
     /// Правая кнопка на недавнем проекте `index` стартового экрана: строка выбрана, меню - у
     /// точки `at`.
-    pub(super) fn recall_menu(&mut self, index: usize, at: Point, cx: &mut Cx<Self>) {
+    pub(super) fn recent_project_menu(&mut self, index: usize, at: Point, cx: &mut Cx<Self>) {
         let Some((root, _)) = self.recent().get(index).cloned() else {
             return;
         };
-        if let Some(start) = self.start.get_mut(&(), cx) {
-            start.picked = index + 1;
+        if let Some(start) = self.recent_projects.get_mut(&(), cx) {
+            start.selected = index + 1;
         }
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: Some(Origin {
                 action: Action::Menu,
                 source: InputSource::Row(index),
@@ -225,13 +235,13 @@ impl Session {
                 key: Some(K::RecentForget),
                 ..Item::default()
             }],
-            tall: false,
+            two_line_rows: false,
             places: None,
         };
-        cx.ask::<Popup>(Ask::Menu(listing), RECALLED, move |reply| {
+        cx.ask::<Popup>(PopupRequest::Menu(listing), RECENT_MENU, move |reply| {
             let root = root.clone();
 
-            SessionMsg::Recalled { root, reply }
+            SessionMsg::RecentMenuAnswered { root, reply }
         });
     }
 

@@ -35,101 +35,101 @@ use crate::{
     },
 };
 use check::compare;
-use msg::{Check, DiskEvent, DiskMsg, Settings, Tally, Written};
+use msg::{DiskEvent, DiskMsg, DiskState, ReplaceSummary, SettingsWrite, WriteResult};
 use view::PendingWrite;
 
 /// Сколько после записи файла его перемены считаются своими.
-const OWN: Duration = Duration::from_secs(2);
+const OWN_CHANGE_PERIOD: Duration = Duration::from_secs(2);
 
-const SWEEP_DEADLINE: &str = "полная сверка";
+const FULL_CHECK_DEADLINE: &str = "полная сверка";
 
 /// Запись файла.
-struct Pending {
+struct PendingWriteState {
     revision: u64,
 }
 
 /// Вопрос о файле.
-struct Asked {
+struct DiskConflict {
     /// Отметка, которую увидела последняя сверка; `None` - файла нет.
-    seen: Option<DiskStamp>,
+    disk_stamp: Option<DiskStamp>,
     /// Ревизия текста, вместо которого читается файл с диска.
-    taking: Option<u64>,
+    reload_revision: Option<u64>,
 }
 
 /// Содержимое текста: снимок и номер состояния в истории правок.
 #[derive(Clone)]
-struct Content {
+struct SavedContent {
     snapshot: Snapshot,
     state: u64,
 }
 
 /// Своя запись файла.
-struct Own {
+struct LastWrite {
     at: Instant,
     /// Последнее записанное; с текстом забыто.
-    last: Option<Content>,
+    content: Option<SavedContent>,
 }
 
 #[derive(Default)]
 pub struct Disk {
     /// Слежки по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
-    watch: BTreeMap<PathBuf, Subscription>,
+    folder_watches: BTreeMap<PathBuf, Subscription>,
     /// Вопросы о переменах, по одному на путь.
-    asked: TrackedMap<Asked>,
-    writing_now: TrackedMap<Pending>,
-    own: HashMap<PathBuf, Own>,
+    conflicts: TrackedMap<DiskConflict>,
+    pending_writes: TrackedMap<PendingWriteState>,
+    last_writes: HashMap<PathBuf, LastWrite>,
     /// Отметки, с которыми файл прочесть не удалось.
-    unread: HashMap<PathBuf, DiskStamp>,
+    unreadable: HashMap<PathBuf, DiskStamp>,
     /// Замена по проекту: сколько файлов впереди и что сделано.
-    swapping: Option<(usize, Tally)>,
+    project_replace: Option<(usize, ReplaceSummary)>,
     /// Срок полной сверки.
-    sweep: Option<Instant>,
+    full_check_at: Option<Instant>,
     /// Клавиши были у окна.
     focused: bool,
     /// Где встаёт меню кодировки: у неё в строке статуса.
     anchor: Option<Point>,
     /// Стенограммы идущих чатов.
-    live: BTreeSet<PathBuf>,
+    active_transcripts: BTreeSet<PathBuf>,
 }
 
 views_from_state! { Disk {
-    writing_now: Pending[path: PathBuf] => { PendingWrite(path) }
-    asked: Asked[path: PathBuf] => { FileQuestion((ComponentId::Disk, path)) }
+    pending_writes: PendingWriteState[path: PathBuf] => { PendingWrite(path) }
+    conflicts: DiskConflict[path: PathBuf] => { FileQuestion((ComponentId::Disk, path)) }
 } }
 
-impl ComputeView<PendingWrite> for Pending {
+impl ComputeView<PendingWrite> for PendingWriteState {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> u64 {
         self.revision
     }
 }
 
 #[derive(Clone, Copy)]
-enum Choice {
+enum ConflictChoice {
     /// Записать свой текст поверх.
-    Mine,
-    Take,
+    KeepMine,
+    TakeFromDisk,
     Close,
 }
 
 /// Варианты вопроса: файла нет (`gone`), в тексте правки (`dirty`).
-fn choices(gone: bool, dirty: bool) -> &'static [(Choice, Label)] {
+fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, Label)] {
     match (gone, dirty) {
         (false, _) => &[
-            (Choice::Mine, Label::WriteMine),
-            (Choice::Take, Label::TakeFromDisk),
+            (ConflictChoice::KeepMine, Label::WriteMine),
+            (ConflictChoice::TakeFromDisk, Label::TakeFromDisk),
         ],
         (true, true) => &[
-            (Choice::Mine, Label::SaveAgain),
-            (Choice::Close, Label::CloseTab),
+            (ConflictChoice::KeepMine, Label::SaveAgain),
+            (ConflictChoice::Close, Label::CloseTab),
         ],
-        (true, false) => &[(Choice::Close, Label::CloseTab)],
+        (true, false) => &[(ConflictChoice::Close, Label::CloseTab)],
     }
 }
 
-impl ComputeView<FileQuestion> for Asked {
+impl ComputeView<FileQuestion> for DiskConflict {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> FileQuestionView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
-        let gone = self.seen.is_none();
+        let gone = self.disk_stamp.is_none();
         let title = match gone {
             true => Label::FileDeletedFromDisk,
             false => Label::FileChangedOnDisk,
@@ -155,9 +155,9 @@ impl ComputeView<FileQuestion> for Asked {
 }
 
 /// Слежка за каталогом.
-struct Watch(PathBuf);
+struct FolderWatch(PathBuf);
 
-impl SubscriptionSource for Watch {
+impl SubscriptionSource for FolderWatch {
     type Item = WatchEvent;
 
     fn open(self, world: &dyn System, feed: SubscriptionSender<WatchEvent>) {
@@ -166,7 +166,7 @@ impl SubscriptionSource for Watch {
 }
 
 /// Записанное - той же истории правок, что у текста: он с тех пор не перечитан.
-fn of(text: &TextView) -> impl Fn(&Content) -> bool {
+fn same_history(text: &TextView) -> impl Fn(&SavedContent) -> bool {
     let loaded = text.loaded;
 
     move |it| it.snapshot.revision() >= loaded
@@ -174,42 +174,50 @@ fn of(text: &TextView) -> impl Fn(&Content) -> bool {
 
 /// Места работ о файле.
 const CHECK: &str = "check";
-const TAKE: &str = "take";
+const RELOAD: &str = "take";
 
 impl Disk {
     /// Запись снимка. Файла нет - он создаётся. Отметка на диске не та, что знает текст, - чужое
     /// не затирается, если там не прежняя своя запись; не узнать, что там, - отказ.
     fn write(&mut self, snapshot: Snapshot, state: u64, over: bool, cx: &mut Cx<Self>) {
         let (path, revision) = (snapshot.path().to_owned(), snapshot.revision());
-        let last = Some(Content {
+        let last = Some(SavedContent {
             snapshot: snapshot.clone(),
             state,
         });
-        let own = Own { at: cx.now, last };
-        let before = self.own.insert(path.clone(), own).and_then(|it| it.last);
-        self.writing_now
-            .insert(path.clone(), Pending { revision }, cx);
+        let own = LastWrite {
+            at: cx.now,
+            content: last,
+        };
+        let before = self
+            .last_writes
+            .insert(path.clone(), own)
+            .and_then(|it| it.content);
+        self.pending_writes
+            .insert(path.clone(), PendingWriteState { revision }, cx);
         let text = cx.read::<Text>(&path);
-        let before = before.filter(|it| text.is_some_and(|text| of(text)(it)));
+        let before = before.filter(|it| text.is_some_and(|text| same_history(text)(it)));
         let known = text.and_then(|text| text.disk).filter(|_| !over);
         let file = path.clone();
         let query = Query::new(WorkQueue::Writes, move |world| {
             let ours = || {
                 let check = compare(world, &file, before.as_slice());
 
-                matches!(check, Check::Ours { .. } | Check::Gone)
+                matches!(check, DiskState::OurContent { .. } | DiskState::Gone)
             };
             match known.map(|known| (known, world.stamp(&file))) {
-                Some((_, Err(error))) => return Written::Failed(error.to_string()),
-                Some((known, Ok(Some(now)))) if now != known && !ours() => return Written::Refused,
+                Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
+                Some((known, Ok(Some(now)))) if now != known && !ours() => {
+                    return WriteResult::Refused;
+                }
                 _ => {}
             }
             if let Some(sign) = snapshot.unencodable() {
-                return Written::Unencodable(sign);
+                return WriteResult::Unencodable(sign);
             }
             let written = world.write(&snapshot);
 
-            written.map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
+            written.map_or_else(|it| WriteResult::Failed(it.to_string()), WriteResult::Done)
         });
         cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
             DiskMsg::Written {
@@ -227,14 +235,14 @@ impl Disk {
         path: PathBuf,
         revision: u64,
         state: u64,
-        answer: Answer<Written>,
+        answer: Answer<WriteResult>,
         cx: &mut Cx<Self>,
     ) {
-        if let Some(own) = self.own.get_mut(&path) {
+        if let Some(own) = self.last_writes.get_mut(&path) {
             own.at = cx.now;
         }
         let failure = match answer {
-            Answer::Fresh(Written::Done(stamp)) => {
+            Answer::Fresh(WriteResult::Done(stamp)) => {
                 let path = path.clone();
                 cx.send(TextsMsg::Saved {
                     path,
@@ -245,22 +253,22 @@ impl Disk {
 
                 None
             }
-            Answer::Fresh(Written::Refused) => {
+            Answer::Fresh(WriteResult::Refused) => {
                 Some(Phrase::ChangedOutside(&path.display()).to_string())
             }
-            Answer::Fresh(Written::Unencodable(sign)) => {
-                self.unencodable(path.clone(), sign, cx);
+            Answer::Fresh(WriteResult::Unencodable(sign)) => {
+                self.ask_save_utf8(path.clone(), sign, cx);
 
                 Some(Phrase::Unencodable(&path.display(), sign).to_string())
             }
-            Answer::Fresh(Written::Failed(error)) => {
+            Answer::Fresh(WriteResult::Failed(error)) => {
                 let (path, error) = (&path.display(), &error);
 
                 Some(Phrase::NotSaved { path, error }.to_string())
             }
             Answer::Cached(_) | Answer::Failed => Some(NOTICE.into()),
         };
-        let ended = DiskMsg::Ended {
+        let ended = DiskMsg::WriteEnded {
             path: path.clone(),
             revision,
         };
@@ -275,14 +283,14 @@ impl Disk {
 
     /// Замена в файлах `files`: каждый пишется своей работой, если с тех пор, как его прочли для
     /// замены, он тот же; у открытого с правками файл не трогается.
-    fn swap(
+    fn replace_in_files(
         &mut self,
         files: Vec<PathBuf>,
         swap: &Arc<Replacement>,
-        done: Tally,
+        done: ReplaceSummary,
         cx: &mut Cx<Self>,
     ) {
-        let (left, tally) = self.swapping.get_or_insert_default();
+        let (left, tally) = self.project_replace.get_or_insert_default();
         tally.count += done.count;
         tally.files += done.files;
         tally.failed.extend(done.failed);
@@ -298,23 +306,23 @@ impl Disk {
                 world.replace_in_file(&file, &swap)
             });
             cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
-                DiskMsg::Swapped {
+                DiskMsg::FileReplaced {
                     path: path.clone(),
                     answer,
                 }
             });
         }
-        self.swaps_end(cx);
+        self.finish_replace(cx);
     }
 
     /// Файл `path` заменён или нет; открытый - сверяется.
-    fn swapped(
+    fn file_replaced(
         &mut self,
         path: &PathBuf,
         answer: Answer<Result<usize, String>>,
         cx: &mut Cx<Self>,
     ) {
-        if let Some((left, tally)) = &mut self.swapping {
+        if let Some((left, tally)) = &mut self.project_replace {
             *left = left.saturating_sub(1);
             match answer {
                 Answer::Fresh(Ok(0)) => {}
@@ -329,22 +337,22 @@ impl Disk {
             }
         }
         self.check(path, cx);
-        self.swaps_end(cx);
+        self.finish_replace(cx);
     }
 
     /// Заменены все файлы: итог.
-    fn swaps_end(&mut self, cx: &mut Cx<Self>) {
-        if let Some((_, tally)) = self.swapping.take_if(|(left, _)| *left == 0) {
-            cx.emit(DiskEvent::Swapped);
-            cx.send(tally.said());
+    fn finish_replace(&mut self, cx: &mut Cx<Self>) {
+        if let Some((_, tally)) = self.project_replace.take_if(|(left, _)| *left == 0) {
+            cx.emit(DiskEvent::ReplaceFinished);
+            cx.send(tally.status_message());
         }
     }
 
     /// Запись кончилась, если не начата следующая; затем сверка с тем, что сменилось за её время.
-    fn ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
-        let this = |it: &Pending| it.revision == revision;
-        if self.writing_now.get(&path).is_some_and(this) {
-            self.writing_now.remove(&path, cx);
+    fn write_ended(&mut self, path: PathBuf, revision: u64, cx: &mut Cx<Self>) {
+        let this = |it: &PendingWriteState| it.revision == revision;
+        if self.pending_writes.get(&path).is_some_and(this) {
+            self.pending_writes.remove(&path, cx);
         }
         self.check(&path, cx);
     }
@@ -363,8 +371,10 @@ impl Component for Disk {
 
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
-            DiskMsg::Seen(WatchEvent::Paths(paths)) => self.seen(paths, cx),
-            DiskMsg::Seen(WatchEvent::EventsLost) | DiskMsg::Sweep => self.sweep(cx),
+            DiskMsg::WatchEvent(WatchEvent::Paths(paths)) => self.handle_changes(paths, cx),
+            DiskMsg::WatchEvent(WatchEvent::EventsLost) | DiskMsg::CheckEverything => {
+                self.check_everything(cx)
+            }
             DiskMsg::Checked {
                 path,
                 revision,
@@ -385,14 +395,16 @@ impl Component for Disk {
                 state,
                 answer,
             } => self.written(path, revision, state, answer, cx),
-            DiskMsg::Swap { files, swap, done } => self.swap(files, &swap, done, cx),
-            DiskMsg::Swapped { path, answer } => self.swapped(&path, answer, cx),
-            DiskMsg::Ended { path, revision } => self.ended(path, revision, cx),
-            DiskMsg::Taken {
+            DiskMsg::ReplaceInFiles { files, swap, done } => {
+                self.replace_in_files(files, &swap, done, cx)
+            }
+            DiskMsg::FileReplaced { path, answer } => self.file_replaced(&path, answer, cx),
+            DiskMsg::WriteEnded { path, revision } => self.write_ended(path, revision, cx),
+            DiskMsg::Reloaded {
                 path,
                 revision,
                 answer,
-            } => self.taken(path, revision, answer, cx),
+            } => self.reloaded(path, revision, answer, cx),
             DiskMsg::Encoding { at } => self.encoding_menu(at, cx),
             DiskMsg::Picked { path, pick, answer } => self.picked(path, pick, answer, cx),
             DiskMsg::Reread {
@@ -401,9 +413,13 @@ impl Component for Disk {
                 answer,
             } => self.reread_done(path, revision, answer, cx),
             DiskMsg::Recheck(path) => self.check(&path, cx),
-            DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
-            DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
-            DiskMsg::Settings(Settings { file, values }, asker) => {
+            DiskMsg::ChatTranscript { path, live: true } => {
+                _ = self.active_transcripts.insert(path)
+            }
+            DiskMsg::ChatTranscript { path, live: false } => {
+                _ = self.active_transcripts.remove(&path)
+            }
+            DiskMsg::Settings(SettingsWrite { file, values }, asker) => {
                 let write = move |world: &dyn System| world.write_settings(&file, &values);
                 let query =
                     Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
@@ -421,11 +437,11 @@ impl Component for Disk {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
-                self.sweep = Some(cx.now);
-                self.forget_taking(cx);
+                self.full_check_at = Some(cx.now);
+                self.forget_reloads(cx);
             }
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
-                self.live.clear()
+                self.active_transcripts.clear()
             }
             _ => {}
         }
@@ -437,31 +453,33 @@ impl Component for Disk {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 let was = std::mem::replace(&mut self.focused, focused);
                 if focused && !was {
-                    self.check_all(cx);
+                    self.check_open_files(cx);
                 }
             }
-            ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.listen(cx),
+            ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.update_watches(cx),
             ViewId::Text(path) => {
                 let text = cx.read::<Text>(path);
                 let heard = path
                     .parent()
-                    .is_some_and(|dir| self.watch.contains_key(dir));
+                    .is_some_and(|dir| self.folder_watches.contains_key(dir));
                 if text.is_none() || !heard {
-                    self.listen(cx);
+                    self.update_watches(cx);
                 }
-                let solved = |asked: &Asked| text.is_none_or(|text| text.disk == asked.seen);
+                let solved =
+                    |asked: &DiskConflict| text.is_none_or(|text| text.disk == asked.disk_stamp);
                 // Взято не то, что видела сверка: файл сменился, пока его читали.
-                let passed =
-                    |asked: &Asked| asked.seen.is_some() && text.is_some_and(|text| !text.dirty);
-                if self.asked.get(path).is_some_and(solved) {
-                    self.asked.remove(path, cx);
-                } else if self.asked.get(path).is_some_and(passed) {
+                let passed = |asked: &DiskConflict| {
+                    asked.disk_stamp.is_some() && text.is_some_and(|text| !text.dirty)
+                };
+                if self.conflicts.get(path).is_some_and(solved) {
+                    self.conflicts.remove(path, cx);
+                } else if self.conflicts.get(path).is_some_and(passed) {
                     self.check(path, cx);
                 }
                 if text.is_none() {
-                    self.unread.remove(path);
-                    if let Some(own) = self.own.get_mut(path) {
-                        own.last = None;
+                    self.unreadable.remove(path);
+                    if let Some(own) = self.last_writes.get_mut(path) {
+                        own.content = None;
                     }
                 }
             }
@@ -477,62 +495,64 @@ impl Component for Disk {
         else {
             return;
         };
-        let (Some(asked), Some(text)) = (self.asked.get(&path), cx.read::<Text>(&path)) else {
+        let (Some(asked), Some(text)) = (self.conflicts.get(&path), cx.read::<Text>(&path)) else {
             return;
         };
-        let choices = choices(asked.seen.is_none(), text.dirty);
+        let choices = choices(asked.disk_stamp.is_none(), text.dirty);
         match choices.get(choice) {
-            Some((Choice::Mine, _)) => {
-                cx.cancel(RequestSlot::for_file(TAKE, &path));
-                self.asked.remove(&path, cx);
+            Some((ConflictChoice::KeepMine, _)) => {
+                cx.cancel(RequestSlot::for_file(RELOAD, &path));
+                self.conflicts.remove(&path, cx);
                 cx.send(TextsMsg::Save {
                     paths: vec![path],
-                    over: true,
+                    overwrite: true,
                 });
             }
-            Some((Choice::Take, _)) => self.take(path, cx),
-            Some((Choice::Close, _)) => cx.send(TextsMsg::Drop { paths: vec![path] }),
+            Some((ConflictChoice::TakeFromDisk, _)) => self.reload_from_disk(path, cx),
+            Some((ConflictChoice::Close, _)) => {
+                cx.send(TextsMsg::CloseDiscarding { paths: vec![path] })
+            }
             None => {}
         }
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
-        self.sweep.map(|at| Deadline {
+        self.full_check_at.map(|at| Deadline {
             at,
             redraw: RedrawNeed::Nothing,
-            name: SWEEP_DEADLINE,
+            name: FULL_CHECK_DEADLINE,
         })
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        if self.sweep.take().is_some() {
-            self.sweep(cx);
+        if self.full_check_at.take().is_some() {
+            self.check_everything(cx);
         }
     }
 
     /// Слежка, вопросы, свои записи и счёт замены, чьи файлы ещё пишутся, остаются; перемены упавшей пачки потеряны - полная сверка.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Disk {
-            watch: std::mem::take(&mut self.watch),
-            asked: std::mem::take(&mut self.asked),
-            own: std::mem::take(&mut self.own),
-            swapping: self.swapping.take(),
-            sweep: Some(cx.now),
+            folder_watches: std::mem::take(&mut self.folder_watches),
+            conflicts: std::mem::take(&mut self.conflicts),
+            last_writes: std::mem::take(&mut self.last_writes),
+            project_replace: self.project_replace.take(),
+            full_check_at: Some(cx.now),
             focused: self.focused,
-            live: std::mem::take(&mut self.live),
+            active_transcripts: std::mem::take(&mut self.active_transcripts),
             ..Disk::default()
         };
-        self.forget_taking(cx);
+        self.forget_reloads(cx);
     }
 }
 
 /// Файл настроек пишется той же полосой, что тексты: запись вкладки файла и запись значений
 /// не затирают одна другую.
 impl Service for Disk {
-    type Question = Settings;
+    type Question = SettingsWrite;
     type Reply = Result<String, String>;
 
-    fn question_msg(settings: Settings, asker: Responder<Disk>) -> DiskMsg {
+    fn question_msg(settings: SettingsWrite, asker: Responder<Disk>) -> DiskMsg {
         DiskMsg::Settings(settings, asker)
     }
 

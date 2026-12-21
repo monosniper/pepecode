@@ -14,7 +14,7 @@ pub type Loaded = Result<(Buffer, DiskStamp), String>;
 
 /// Место перехода.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Aim {
+pub struct JumpTarget {
     pub at: Cursor,
     /// Выделение от `at` до него, курсор - в нём.
     pub end: Option<Cursor>,
@@ -24,10 +24,10 @@ pub struct Aim {
     pub utf16: bool,
 }
 
-impl From<(usize, usize)> for Aim {
+impl From<(usize, usize)> for JumpTarget {
     /// Курсор на (строка, символ), строка - в середину.
     fn from((line, column): (usize, usize)) -> Self {
-        Aim {
+        JumpTarget {
             at: Cursor { line, column },
             end: None,
             center: true,
@@ -38,32 +38,32 @@ impl From<(usize, usize)> for Aim {
 
 /// Как показать открытый файл.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct How {
+pub struct OpenParams {
     /// В соседней панели.
-    pub aside: bool,
+    pub in_other_pane: bool,
     /// Показать вкладку.
     pub show: bool,
     /// Клавиши остаются, где были: открыто из списка в панели.
-    pub stay: bool,
+    pub keep_focus: bool,
     /// Только ради предпросмотра: закроется вместе с ним.
-    pub peek: bool,
-    pub cause: Cause,
+    pub for_preview: bool,
+    pub cause: JumpCause,
     /// Файла нет - он создаётся с этим текстом.
     pub template: Option<&'static str>,
 }
 
 /// Чем вызван переход: по причине история решает, писать ли уход с прежнего места.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Cause {
+pub enum JumpCause {
     /// Пользователь ушёл: файл, место, вкладка.
     #[default]
     Jump,
     /// Шаг по найденному; `first` - первый с тех пор, как искать начали.
-    Found { first: bool },
+    SearchStep { first: bool },
     /// Выбрано найденное.
-    Chosen,
+    SearchResult,
     /// Шаг самой истории, вкладка прошлого сеанса.
-    Quiet,
+    NoHistory,
 }
 
 #[derive(Debug)]
@@ -71,8 +71,8 @@ pub enum TextsMsg {
     /// Открыть файл, курсор - на место `at`; читаемому - показать его иначе.
     Open {
         path: PathBuf,
-        at: Option<Aim>,
-        how: How,
+        at: Option<JumpTarget>,
+        how: OpenParams,
     },
     Loaded {
         path: PathBuf,
@@ -81,7 +81,7 @@ pub enum TextsMsg {
     /// Закрыть тексты; о правленых спрашивает `Guard`.
     Close { paths: Vec<PathBuf> },
     /// Закрыть вместе с правками.
-    Drop { paths: Vec<PathBuf> },
+    CloseDiscarding { paths: Vec<PathBuf> },
     /// Текст с диска вместо текста `revision`.
     Reload {
         path: PathBuf,
@@ -90,7 +90,10 @@ pub enum TextsMsg {
         stamp: Option<DiskStamp>,
     },
     /// Записать; с `over` - и поверх чужих перемен на диске.
-    Save { paths: Vec<PathBuf>, over: bool },
+    Save {
+        paths: Vec<PathBuf>,
+        overwrite: bool,
+    },
     /// Записать по ответу на вопрос о правках: строку статуса запись не гасит.
     SaveAnswered(Vec<PathBuf>),
     /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
@@ -101,10 +104,10 @@ pub enum TextsMsg {
         stamp: Option<DiskStamp>,
     },
     /// Курсор - на место.
-    Go {
+    MoveCursor {
         path: PathBuf,
-        at: Aim,
-        cause: Cause,
+        at: JumpTarget,
+        cause: JumpCause,
     },
     /// Команда чужого владельца тексту `revision`; текст уже другой - ничего. `reveal` - область
     /// идёт за курсором.
@@ -131,12 +134,12 @@ pub enum TextsMsg {
         path: PathBuf,
         revision: u64,
         blocks: Arc<Vec<DocBlock>>,
-        shape: Shape,
+        shape: DocblockChange,
     },
     /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
     Rescued { path: PathBuf, text: String },
     /// Вкладки прошлого сеанса.
-    Resume(Resume),
+    RestoreTabs(SavedTabs),
     /// Дописать в конец: так пишет чат. Курсор, выделение и история правок - на местах.
     Append { path: PathBuf, text: String },
     /// Меню действий текста `path`, нажатого правой кнопкой в точке `at` мимо него.
@@ -147,14 +150,14 @@ pub enum TextsMsg {
         wheel: (MouseScrollDelta, TouchPhase),
     },
     /// Клавиши - тексту, а не его предпросмотру.
-    Keys(PathBuf),
+    Focus(PathBuf),
 }
 
 /// Что сделать с докблоками.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Shape {
+pub enum DocblockChange {
     /// Разложить оформленные; после открытия (`start`) - все, кроме блока под курсором.
-    Lay { start: bool },
+    Render { start: bool },
     /// Блок с первой строкой: оформленный - текстом, текстовый - оформленным.
     Toggle(usize),
     /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Lay` следом.
@@ -164,11 +167,11 @@ pub enum Shape {
 /// Вкладки прошлого сеанса: ряды панелей, показанное в активной и в другой, доля панелей,
 /// кодировки и перенос.
 #[derive(Debug, Default)]
-pub struct Resume {
+pub struct SavedTabs {
     pub tabs: Vec<PathBuf>,
-    pub sides: Vec<PathBuf>,
+    pub right_tabs: Vec<PathBuf>,
     pub shown: Option<PathBuf>,
-    pub other: Option<PathBuf>,
+    pub shown_in_other: Option<PathBuf>,
     pub share: Option<f32>,
     pub encodings: HashMap<PathBuf, Encoding>,
     pub wraps: Vec<(PathBuf, bool)>,
@@ -176,7 +179,7 @@ pub struct Resume {
 
 /// Чем была команда тексту: о наборе спрашивают дополнение и подсказка параметров.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Did {
+pub enum CommandKind {
     /// Набрано с клавиатуры.
     Typed(Arc<str>),
     /// Стёрто клавишей.
@@ -185,19 +188,19 @@ pub enum Did {
     Other,
 }
 
-impl From<&Command> for Did {
+impl From<&Command> for CommandKind {
     fn from(command: &Command) -> Self {
         match command {
-            Command::Type(text) => Did::Typed(text.as_str().into()),
-            Command::Delete(_) => Did::Erased,
-            _ => Did::Other,
+            Command::Type(text) => CommandKind::Typed(text.as_str().into()),
+            Command::Delete(_) => CommandKind::Erased,
+            _ => CommandKind::Other,
         }
     }
 }
 
 /// Указатель над текстом.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Over {
+pub struct TextPointer {
     pub path: PathBuf,
     /// Точка окна.
     pub at: Point,
@@ -211,22 +214,22 @@ pub struct Over {
 pub enum TextsEvent {
     /// Команда тексту исполнена; отказанная - нет. `aimed` - курсор на месте перехода: строка
     /// статуса стоит.
-    Ran {
+    CommandDone {
         path: PathBuf,
-        did: Did,
-        aimed: bool,
+        command_kind: CommandKind,
+        is_jump: bool,
     },
     /// Текст просят записать.
     Saving,
     /// Указатель сдвинулся над текстом; `None` - ушёл с него.
-    Over(Option<Over>),
+    PointerMoved(Option<TextPointer>),
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.
     Jumped {
         path: PathBuf,
         from: Option<(PathBuf, Cursor)>,
         /// Место, к которому просили.
         to: Option<Cursor>,
-        cause: Cause,
+        cause: JumpCause,
     },
     /// Текст проекта `root` закрыт; место в нём, если его стоит помнить.
     Closed {

@@ -20,13 +20,13 @@ use crate::{
     layout::view::PROMPT,
     panes::view::{ShownFiles, text_area},
     popup::{
-        msg::{Anchor, Picked, PopupMsg},
+        msg::{Anchor, PopupAnswer, PopupMsg},
         view::Dialog,
     },
     search::view::Prompt,
-    servers::{msg::Kind, view::Problems},
+    servers::{msg::QuestionKind, view::Problems},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::{Caret, Text, Viewport},
     },
 };
@@ -47,7 +47,7 @@ fn fall(h: &mut Harness, part: ComponentId) {
 
 fn drop_text(h: &mut Harness, name: &str) {
     let paths = vec![h.path(name)];
-    h.exec.send(TextsMsg::Drop { paths });
+    h.exec.send(TextsMsg::CloseDiscarding { paths });
 }
 
 fn note(h: &Harness) -> super::probes::NoteView {
@@ -71,8 +71,8 @@ fn written(h: &Harness, text: &str) {
 // Диск и запись.
 
 /// Ответ на окошко пробы.
-fn yes() -> Reply<Picked> {
-    Reply::Answered(Picked::Option {
+fn yes() -> Reply<PopupAnswer> {
+    Reply::Answered(PopupAnswer::Button {
         option: 0,
         checks: Vec::new(),
     })
@@ -167,7 +167,7 @@ fn window_stays_when_its_write_was_lost() {
             h.settle();
             h.exec.send(TextsMsg::Save {
                 paths: vec![h.path("a.rs")],
-                over: false,
+                overwrite: false,
             });
             h.settle();
             written(h, "xalpha\n");
@@ -985,7 +985,7 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
         h.settle();
         assert_eq!(
             h.prompt().unwrap().kind,
-            crate::search::view::Kind::Grep,
+            crate::search::view::SearchKind::Grep,
             "окошко поиска - тоже строка"
         );
         h.exec.send(WitnessMsg::Line);
@@ -1031,7 +1031,7 @@ fn line_over_a_screen_returns_the_keys_to_the_screen() {
 fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
     both(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(Kind::Inlays(0..1)));
+        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.settle();
         assert_eq!(note(h).answers, []);
@@ -1099,7 +1099,7 @@ fn server_that_fell_at_the_start_is_not_raised_with_its_language() {
         h.servers_die();
         h.settle();
         for _ in 0..2 {
-            h.exec.send(ConfigMsg::Flip(Language::Rust));
+            h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         }
         h.settle();
         assert_eq!((h.started(), h.servers().len()), (1, 0));
@@ -1149,7 +1149,7 @@ fn shown(h: &Harness) -> (Vec<String>, bool) {
         name.map_or(String::new(), |name| name.to_string_lossy().into())
     };
 
-    (view.shown.iter().map(name).collect(), view.right)
+    (view.shown.iter().map(name).collect(), view.right_active)
 }
 
 /// Вкладки активной панели по порядку, с показанной.
@@ -1183,7 +1183,13 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
             let text = h.see::<Text>(&path).unwrap();
             let view = h.see::<Viewport>(&path).unwrap();
 
-            (text.revision(), text.disk, text.dirty, view.top, view.glide)
+            (
+                text.revision(),
+                text.disk,
+                text.dirty,
+                view.top,
+                view.vertical_animation,
+            )
         };
         let before = known(h, "a.rs");
         assert!(before.4.is_some(), "едет");
@@ -1496,9 +1502,9 @@ fn chosen_file_opens_with_the_caret_at_its_place() {
         h.open("a.rs", false);
         for name in ["b.rs", "b.rs", "a.rs"] {
             let (path, at) = (h.path(name), Some((0, 2).into()));
-            let how = How {
+            let how = OpenParams {
                 show: true,
-                ..How::default()
+                ..OpenParams::default()
             };
             h.exec.send(TextsMsg::Open { path, at, how });
             h.settle();
@@ -1747,10 +1753,10 @@ fn waiting_window_closes_the_open_menu() {
                 action: Action::Menu,
                 source: InputSource::Keyboard,
             },
-            at: text_area(h.path("a.rs")),
+            area: text_area(h.path("a.rs")),
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
             acts: vec![K::EditUndo],
-            on: Vec::new(),
+            enabled: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");
         h.exec.send(WitnessMsg::CloseWindow);

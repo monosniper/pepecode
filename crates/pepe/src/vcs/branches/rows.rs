@@ -21,31 +21,31 @@ use crate::{
     system::GitOutput,
     vcs::{
         Vcs,
-        view::{BranchLabel, HeadingView},
+        view::{BranchLabel, BranchLabelView},
     },
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
 const RECENT: usize = 3;
 /// Сколько веток origin в списке выбора ветки для просмотра.
-const LISTED: usize = 200;
+const MAX_REMOTE_BRANCHES: usize = 200;
 
 /// Место под заголовком окна и левый край кнопки ветки в нём.
 #[derive(Clone, Copy)]
-pub(super) struct BoardAt {
+pub(super) struct BranchesAnchor {
     pub(super) top: usize,
     pub(super) area: Board,
     pub(super) left: f32,
 }
 
-pub(super) fn board(seen: &ViewReader) -> Option<BoardAt> {
+pub(super) fn branches_anchor(seen: &ViewReader) -> Option<BranchesAnchor> {
     let window = seen.read::<Window>(&())?;
     let (_, frame) = seen.place(&FRAME)?;
     let top = frame.rect.height as usize;
     let project = seen.read::<Project>(&())?.file_name()?.to_string_lossy();
     let branch = seen
         .read::<BranchLabel>(&())
-        .map_or("", |it: &HeadingView| it.branch.as_str());
+        .map_or("", |it: &BranchLabelView| it.branch.as_str());
     let (look, fonts) = (seen.look(), seen.fonts());
     let heading = Title {
         project: &project,
@@ -61,19 +61,19 @@ pub(super) fn board(seen: &ViewReader) -> Option<BoardAt> {
         height: (window.height as usize).saturating_sub(top),
     };
 
-    Some(BoardAt { top, area, left })
+    Some(BranchesAnchor { top, area, left })
 }
 
 impl Branches {
-    pub(super) fn place(&self, pen: &Pen, board: BoardAt) -> BranchesPlace {
+    pub(super) fn place(&self, pen: &Pen, board: BranchesAnchor) -> BranchesPlace {
         BranchesPlace::new(pen, board.area, (board.left, self.rows.len()))
     }
 
-    pub(super) fn title(&self, row: usize) -> bool {
+    pub(super) fn is_title(&self, row: usize) -> bool {
         matches!(self.rows.get(row), Some(Row::Title(_)))
     }
 
-    pub(super) fn picked(&self) -> Option<(&str, bool)> {
+    pub(super) fn selected_branch(&self) -> Option<(&str, bool)> {
         match self.rows.get(self.list.selected())? {
             Row::Branch { name, remote, .. } => Some((name, *remote)),
             Row::Title(_) => None,
@@ -84,9 +84,9 @@ impl Branches {
 /// Строки окошка по набранному `typed`.
 pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
     let names = match checkout {
-        true => groups(&vcs.heads.locals, &vcs.origins, typed),
+        true => groups(&vcs.local_branches.locals, &vcs.remote_branches, typed),
         false => {
-            let names = fuzzy::rank(&vcs.origins, typed, false, LISTED);
+            let names = fuzzy::rank(&vcs.remote_branches, typed, false, MAX_REMOTE_BRANCHES);
 
             (names.into_iter())
                 .map(|name| (name.clone(), Some(false)))
@@ -99,7 +99,7 @@ pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
         .map(|(label, remote)| match remote {
             None => Row::Title(label),
             Some(remote) => Row::Branch {
-                letters: (query.find(&label)).map_or(Vec::new(), |found| found.letters()),
+                matched_letters: (query.find(&label)).map_or(Vec::new(), |found| found.letters()),
                 name: label,
                 remote,
             },
@@ -135,7 +135,7 @@ fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Op
 }
 
 /// Сказанное git; отказ - `None`.
-pub(super) fn said(answer: Answer<GitOutput>) -> Option<String> {
+pub(super) fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
     match answer {
         Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => said,
         Answer::Failed => None,

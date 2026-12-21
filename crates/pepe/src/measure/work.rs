@@ -9,7 +9,7 @@ use pepe_ui::measure::{
     self, By, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, RANK, RANKED, time,
 };
 
-use super::Rig;
+use super::MeasuredWindow;
 use crate::system::System;
 use crate::texts::{
     msg::TextsMsg,
@@ -25,12 +25,12 @@ const SIZE: (usize, usize) = (1920, 1013);
 pub(super) fn completion() -> Vec<Measure> {
     let sample = measure::completion();
     let path = sample.file.clone();
-    let mut rig = Rig::new(&sample.root, &sample.state, sample.size);
+    let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
     rig.open(&path);
-    if !rig.until(|rig| rig.shown(&path)) {
+    if !rig.run_until(|rig| rig.is_shown(&path)) {
         return Vec::new();
     }
-    rig.settle();
+    rig.run_until_idle();
     let lines = rig
         .bench
         .exec
@@ -52,7 +52,7 @@ pub(super) fn completion() -> Vec<Measure> {
         command: Command::Place { cursor, select },
         reveal: true,
     });
-    rig.settle();
+    rig.run_until_idle();
     let (mut first, mut next) = (Vec::new(), Vec::new());
     for typed in COMPLETED
         .iter()
@@ -61,10 +61,10 @@ pub(super) fn completion() -> Vec<Measure> {
         for stroke in NEW_LINE {
             rig.key(stroke);
         }
-        rig.quiet();
+        rig.wait_for_quiet();
         for (index, letter) in typed.chars().enumerate() {
-            let spent = rig.timed(|rig| rig.typed(&letter.to_string()));
-            rig.quiet();
+            let spent = rig.timed(|rig| rig.type_text(&letter.to_string()));
+            rig.wait_for_quiet();
             match index {
                 0 => first.push(spent),
                 _ => next.push(spent),
@@ -86,24 +86,24 @@ pub(super) fn ranking() -> Vec<Measure> {
         .canonicalize()
         .expect("проект ранжирования");
     let (_, state) = measure::place("ranking", &[]);
-    let mut rig = Rig::new(&root, &state, SIZE);
-    rig.settle();
+    let mut rig = MeasuredWindow::new(&root, &state, SIZE);
+    rig.run_until_idle();
     let names = rig.bench.system.list_project_files(&root, &|| true).0.len();
     rig.act(Act::FindFile);
-    rig.settle();
+    rig.run_until_idle();
     let mut out = Vec::new();
     for typed in RANKED {
         let mut times = Vec::new();
         for _ in 0..20 {
             for letter in typed.chars() {
                 times.push(rig.timed(|rig| {
-                    rig.typed(&letter.to_string());
-                    rig.settle();
+                    rig.type_text(&letter.to_string());
+                    rig.run_until_idle();
                 }));
             }
             for _ in typed.chars() {
                 rig.key("Backspace");
-                rig.settle();
+                rig.run_until_idle();
             }
         }
         let name = format!("файлы, {names} имён, {typed}");
@@ -122,15 +122,15 @@ pub(super) fn grammars() -> Vec<Measure> {
         .map(|&name| (name, if name == "a.rs" { rust } else { "x" }))
         .collect();
     let (root, state) = measure::place("grammars", &files);
-    let mut rig = Rig::new(&root, &state, SIZE);
-    rig.settle();
+    let mut rig = MeasuredWindow::new(&root, &state, SIZE);
+    rig.run_until_idle();
     let (mut out, mut seen) = (Vec::new(), BTreeSet::new());
     for name in LANGUAGES {
         let path = root.join(name);
         let spent = time(|| {
             rig.open(&path);
-            rig.until(|rig| rig.shown(&path));
-            rig.settle();
+            rig.run_until(|rig| rig.is_shown(&path));
+            rig.run_until_idle();
             rig.frame();
         });
         let text = rig.bench.exec.read::<Text>(&path);

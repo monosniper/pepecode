@@ -26,7 +26,7 @@ pub fn view_area(path: PathBuf) -> AreaRef {
 
 /// Что показывает вид вкладки.
 #[derive(Clone, Debug, PartialEq)]
-pub enum ViewedView {
+pub enum ViewerContentView {
     /// Картинка читается.
     Reading,
     /// Надпись посреди вкладки: ход или отказ.
@@ -52,7 +52,7 @@ pub enum ViewedView {
         current: usize,
         /// Верх страниц и полосы миниатюр в строках - где они встанут.
         top: f64,
-        strip: f64,
+        thumbnails_top: f64,
         /// Нарисованные страницы - номер и ширина - и миниатюры.
         drawn: Vec<(usize, usize)>,
         thumbs: Vec<usize>,
@@ -73,5 +73,5 @@ pub struct ViewerContent;
 impl ViewType for ViewerContent {
     type Publisher = SinglePublisher<super::Viewers>;
     type Id = PathBuf;
-    type Value = ViewedView;
+    type Value = ViewerContentView;
 }

@@ -18,12 +18,12 @@ pub const ACTS: &[K] = &[K::EditCopy];
 
 /// Предпросмотр справа от показанного текста активной панели.
 #[derive(Clone, Debug, PartialEq)]
-pub struct AsideView {
+pub struct PreviewPaneView {
     pub path: PathBuf,
     /// Доля места текста под предпросмотром.
     pub share: f32,
     /// Отдельным островом: таблица.
-    pub apart: bool,
+    pub is_separate_pane: bool,
 }
 
 /// Предпросмотр справа; `None` - его нет: выключен, у показанного файла его не бывает или
@@ -33,12 +33,12 @@ pub struct PreviewPane;
 impl ViewType for PreviewPane {
     type Publisher = SinglePublisher<super::Preview>;
     type Id = ();
-    type Value = Option<AsideView>;
+    type Value = Option<PreviewPaneView>;
 }
 
 /// Готовое в предпросмотре текста: ревизия разобранного и масштаб SVG (`None` - вписана).
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct PreviewedView {
+pub struct PreviewStateView {
     pub revision: Option<u64>,
     pub zoom: Option<Zoom>,
 }
@@ -48,7 +48,7 @@ pub struct PreviewState;
 impl ViewType for PreviewState {
     type Publisher = SinglePublisher<super::Preview>;
     type Id = PathBuf;
-    type Value = PreviewedView;
+    type Value = PreviewStateView;
 }
 
 /// Выделенное в предпросмотре: файл, начало и конец.

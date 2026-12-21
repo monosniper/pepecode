@@ -4,7 +4,7 @@
                      return;
                  };
                  open.wheel((delta, phase), place, &cx.views(), cx.now);
--                self.stop(Some(path), cx);
+-                self.stop_animations(Some(path), cx);
 +                let others: Vec<_> = self.open.iter().map(|(it, _)| it.clone()).collect();
 +                for other in others.iter().filter(|it| *it != path) {
 +                    if let Some(open) = self.open.get_mut(other, cx) {
@@ -25,7 +25,7 @@
 # b.04 доезд не прерывается набором
 @ texts/edit.rs
              let before = open.editor().buffer().revision();
--            open.stop(cx.now);
+-            open.stop_animations(cx.now);
              open.apply(command);
 
 # b.05 прерванный доезд прыгает в конец
@@ -92,7 +92,7 @@
 
 # b.17 "показать ряд" считает строки, а не ряды
 @ texts/open.rs
-     fn reveal(&mut self, Room { columns, page, .. }: Room, now: Instant) {
+     fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
 -        let row = self.editor.row_at(self.editor.cursor()) as f64;
 +        let row = self.editor.cursor().line as f64;
 
@@ -100,7 +100,9 @@
 @ texts/open.rs
 -                let row = self.editor.row_at(self.editor.cursor()) as f64;
 +                let row = self.editor.cursor().line as f64;
-                 let rows = self.down.page((row, page), lines, self.rows_span(), now);
+                 let rows = self
+                     .vertical
+                     .page((row, page), lines, self.rows_span(), now);
 
 # b.19 курсор показывается в ряду под нижним краем
 @ texts/open.rs
@@ -109,15 +111,15 @@
 
 # b.20 курсор справа от края не показывается
 @ texts/open.rs
--        (self.across).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
-+        (self.across).scroll_into_view((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
+-        (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
++        (self.horizontal).scroll_into_view((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
 
 # b.21 страница встаёт сразу
 @ texts/edit.rs
 -K::CaretPageDown => turn(page, false),
 +K::CaretPageDown => {
 +let motion = Motion::Lines(page as isize);
-+Some((Command::Move { motion, select: false }, Follow::Reveal))
++Some((Command::Move { motion, select: false }, ScrollMode::Reveal))
 +}
 
 # b.22 колесо вбок не листает
@@ -141,7 +143,7 @@
 
 # b.26 перечитывание обрывает доезд
 @ texts/open.rs
--        let rows = self.down.resume(paused, self.rows_span(), now);
+-        let rows = self.vertical.resume(paused, self.rows_span(), now);
 +        let _ = paused;
 +        let rows = 0.0;
 
@@ -153,14 +155,14 @@
 
 # b.28 перенос по новой ширине прыгает к курсору
 @ texts/open.rs
--if let Some(follow) = self.unseen.take() {
-+let follow = self.unseen.take().unwrap_or(Follow::Reveal);
+-if let Some(follow) = self.pending_scroll.take() {
++let follow = self.pending_scroll.take().unwrap_or(ScrollMode::Reveal);
 +{
 
 # b.29 курсор текста, открытого без места, не показан
 @ texts/open.rs
--                self.unseen = Some(follow)
-+                self.unseen = Some(follow).filter(|_| false)
+-                self.pending_scroll = Some(follow)
++                self.pending_scroll = Some(follow).filter(|_| false)
 
 # b.30 полоса не гаснет
 @ widget/scroll.rs
@@ -200,8 +202,10 @@
 
 # b.37 меню у текста не едет вбок
 @ texts/view.rs
--        x: view.across.map(|glide| glide.reversed_in_units(cell)),
-+        x: view.across.map(|glide| glide.reversed_in_units(0.0)),
+-        x: view
+-            .horizontal_animation
+-            .map(|glide| glide.reversed_in_units(cell)),
++        x: view.horizontal_animation.map(|glide| glide.reversed_in_units(0.0)),
 
 # b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs
@@ -211,7 +215,7 @@
 # b.39 колесо над другим текстом не останавливает прежний
 @ texts/places.rs
                  open.wheel((delta, phase), place, &cx.views(), cx.now);
--                self.stop(Some(path), cx);
+-                self.stop_animations(Some(path), cx);
 
 # b.40 опубликован один курсор из нескольких
 @ texts/open.rs

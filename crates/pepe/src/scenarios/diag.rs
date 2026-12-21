@@ -17,8 +17,8 @@ use crate::{
         ComponentId,
         view::{AreaId, AreaRef},
     },
-    files::view::{FileDecorations, NamePaintView, TREE},
-    panes::view::strip,
+    files::view::{FileDecorations, FileDecorationsView, TREE},
+    panes::view::tab_bar_area,
     system::ServerEvent,
     texts::{
         msg::TextsMsg,
@@ -53,7 +53,8 @@ fn underlined(h: &Harness, name: &str) -> Vec<(usize, usize, usize, bool)> {
 
 /// Файлы с волной под именем: имя и ошибка ли.
 fn flagged(h: &Harness) -> Vec<(String, bool)> {
-    let Some(NamePaintView::Problems(list)) = h.see::<FileDecorations>(&ComponentId::Diag) else {
+    let Some(FileDecorationsView::Problems(list)) = h.see::<FileDecorations>(&ComponentId::Diag)
+    else {
         return Vec::new();
     };
     let name = |path: &std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
@@ -155,7 +156,7 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
         h.open("a.rs", false);
         let path = h.path("a.rs");
         let old = h.see::<Text>(&path).map(|text| text.revision());
-        h.exec.send(TextsMsg::Drop {
+        h.exec.send(TextsMsg::CloseDiscarding {
             paths: vec![path.clone()],
         });
         h.open("a.rs", false);
@@ -554,7 +555,7 @@ fn waves(h: &Harness) -> (usize, usize) {
             .sum()
     };
 
-    (count(strip(false)), count(TREE))
+    (count(tab_bar_area(false)), count(TREE))
 }
 
 #[test]

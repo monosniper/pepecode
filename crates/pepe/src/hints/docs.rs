@@ -26,13 +26,13 @@ use crate::{
     nav::msg::NavMsg,
     panes::view::{ShownFiles, text_area},
     texts::{
-        msg::{Shape, TextsMsg},
-        view::{Decorations, Text, facing},
+        msg::{DocblockChange, TextsMsg},
+        view::{Decorations, Text, current_text},
     },
 };
 
 /// Адреса ссылок, которые открывает браузер; остальные - имена кода.
-const WEB: [&str; 3] = ["http://", "https://", "file://"];
+const WEB_SCHEMES: [&str; 3] = ["http://", "https://", "file://"];
 
 /// Языки, докблоки которых оформляются.
 const DOCUMENTED: [Language; 4] = [
@@ -44,7 +44,7 @@ const DOCUMENTED: [Language; 4] = [
 
 /// Докблоки файла и их вид.
 #[derive(Default)]
-pub(super) struct Docs {
+pub(super) struct DocblocksState {
     /// Номер текста, по которому найдены блоки.
     revision: Option<u64>,
     blocks: Arc<Vec<DocBlock>>,
@@ -55,10 +55,10 @@ pub(super) struct Docs {
     /// Блоки оформлены после открытия или возврата к оформленному виду.
     started: bool,
     /// Ширина области, масштаб, размер кода и номер текста, при которых посчитаны высоты блоков.
-    laid: Option<(usize, u32, u32, u64)>,
+    layout_key: Option<(usize, u32, u32, u64)>,
 }
 
-impl ComputeView<Decorations> for Docs {
+impl ComputeView<Decorations> for DocblocksState {
     fn compute_view(
         &self,
         _: &(crate::exec::ComponentId, PathBuf),
@@ -109,11 +109,12 @@ impl Hints {
                 revision,
             );
             if self.docs.get(&id(&path)).is_none() {
-                self.docs.insert(id(&path), Docs::default(), cx);
+                self.docs.insert(id(&path), DocblocksState::default(), cx);
             }
             let known = self.docs.get(&id(&path));
             let fresh = known.is_some_and(|docs| docs.revision == Some(revision));
-            let laid = known.is_some_and(|docs| docs.raw || docs.started && docs.laid == Some(key));
+            let laid =
+                known.is_some_and(|docs| docs.raw || docs.started && docs.layout_key == Some(key));
             if fresh && laid {
                 continue;
             }
@@ -132,9 +133,9 @@ impl Hints {
                 continue;
             }
             let start = !std::mem::replace(&mut docs.started, true);
-            docs.laid = Some(key);
+            docs.layout_key = Some(key);
             let blocks = Arc::clone(&docs.blocks);
-            let shape = Shape::Lay { start };
+            let shape = DocblockChange::Render { start };
             cx.send(TextsMsg::Blocks {
                 path,
                 revision,
@@ -157,9 +158,9 @@ impl Hints {
             return;
         }
         // Высоты остальных блоков не пересчитаны.
-        (docs.raw, docs.started, docs.laid) = (false, true, None);
+        (docs.raw, docs.started, docs.layout_key) = (false, true, None);
         let blocks = Arc::clone(&docs.blocks);
-        let shape = Shape::Toggle(line);
+        let shape = DocblockChange::Toggle(line);
         cx.send(TextsMsg::Blocks {
             path,
             revision,
@@ -171,8 +172,14 @@ impl Hints {
 
     /// Ссылка оформленного докблока с первой строкой `line` текста `path`: адрес - браузеру, имя
     /// кода - вопрос об определении в месте имени в тексте блока.
-    pub(super) fn link(&mut self, path: &PathBuf, line: usize, url: String, cx: &mut Cx<Self>) {
-        if WEB.iter().any(|web| url.starts_with(web)) {
+    pub(super) fn open_doc_link(
+        &mut self,
+        path: &PathBuf,
+        line: usize,
+        url: String,
+        cx: &mut Cx<Self>,
+    ) {
+        if WEB_SCHEMES.iter().any(|web| url.starts_with(web)) {
             return Self::browse(url, cx);
         }
         let docs = self.docs.get(&id(path));
@@ -194,8 +201,8 @@ impl Hints {
 
     /// Все докблоки текста с клавишами - исходным текстом при `raw`, иначе оформленными, как после
     /// открытия.
-    pub(super) fn docs_raw(&mut self, raw: bool, cx: &mut Cx<Self>) {
-        let Some(path) = facing(&cx.views()).cloned() else {
+    pub(super) fn set_docs_raw(&mut self, raw: bool, cx: &mut Cx<Self>) {
+        let Some(path) = current_text(&cx.views()).cloned() else {
             return;
         };
         let Some(revision) = cx.read::<Text>(&path).map(|text| text.revision()) else {
@@ -207,9 +214,9 @@ impl Hints {
         if docs.blocks.is_empty() {
             return;
         }
-        (docs.raw, docs.started, docs.laid) = (raw, false, None);
+        (docs.raw, docs.started, docs.layout_key) = (raw, false, None);
         let blocks = Arc::clone(&docs.blocks);
-        let shape = Shape::Raw(raw);
+        let shape = DocblockChange::Raw(raw);
         cx.send(TextsMsg::Blocks {
             path,
             revision,

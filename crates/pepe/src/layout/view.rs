@@ -46,7 +46,7 @@ pub struct SplitView {
     /// Ширина панели файлов до масштабирования; ноль - её нет.
     pub panel: f32,
     /// Доля левой из двух панелей редактора.
-    pub share: f32,
+    pub left_share: f32,
 }
 
 pub struct Split;
@@ -59,14 +59,14 @@ impl ViewType for Split {
 
 /// Части окна между заголовком и строкой статуса; чего нет - нулевой ширины.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct RoomsView {
+pub struct WindowLayoutView {
     pub panel: Area,
     /// Полоска спрятанной панели файлов.
     pub rail: Area,
     /// Левая и правая панели редактора.
     pub columns: [Area; 2],
     /// Зазор за панелью файлов и зазор между панелями редактора: за них тянут границы.
-    pub gaps: [Option<Area>; 2],
+    pub dividers: [Option<Area>; 2],
 }
 
 pub struct WindowLayout;
@@ -74,7 +74,7 @@ pub struct WindowLayout;
 impl ViewType for WindowLayout {
     type Publisher = SinglePublisher<super::Layout>;
     type Id = ();
-    type Value = RoomsView;
+    type Value = WindowLayoutView;
 }
 
 /// Рама вокруг островов: углы листов поверх текста.
@@ -89,6 +89,6 @@ pub const PROMPT: AreaRef = AreaRef {
 };
 
 /// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
-pub fn under_project(seen: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
-    super::under_project(seen)
+pub fn project_menu_point(seen: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
+    super::project_menu_point(seen)
 }

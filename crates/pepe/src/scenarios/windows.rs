@@ -20,7 +20,10 @@ use super::{
 use crate::{
     exec::view::{AreaId, Point},
     popup::{
-        msg::{Anchor, Ask, Choice, Code, Item, Listing, Places, Question, Sign, Size},
+        msg::{
+            Anchor, CodeSnippet, DialogWidth, Item, MenuRequest, PlacesHeader, PopupRequest,
+            Question, QuestionOption, RowIcon,
+        },
         view::Dialog,
     },
 };
@@ -50,8 +53,8 @@ const LOOKS: &[(&str, f32, &[Role], bool)] = &[
 /// Окошко `name` о файлах проекта `root`.
 pub fn window(name: &str, root: &Path) -> Question {
     let path = |name: &str| root.join(name).to_string_lossy().into_owned();
-    let choice = |text| Choice::new(t(text));
-    let danger = |text| Choice::danger(t(text));
+    let choice = |text| QuestionOption::new(t(text));
+    let danger = |text| QuestionOption::danger(t(text));
     let latin = Encoding::named("windows-1251").expect("кодировка").name();
     let unsaved = |exit, title, files: &[&str]| Question {
         title: t(title).into(),
@@ -61,7 +64,7 @@ pub fn window(name: &str, root: &Path) -> Question {
         options: vec![
             danger(Text::DontSave),
             choice(Text::Cancel),
-            Choice::new(""),
+            QuestionOption::new(""),
         ],
         primary: 2,
         cancel: Some(1),
@@ -91,7 +94,7 @@ pub fn window(name: &str, root: &Path) -> Question {
         primary: 2,
         cancel: Some(3),
         warning: true,
-        size: Size::Wide,
+        size: DialogWidth::Wide,
         ..Question::default()
     };
     let need = |purpose: String, what: &str, name: &str, text, yes| {
@@ -138,7 +141,7 @@ pub fn window(name: &str, root: &Path) -> Question {
             );
 
             warned(Question {
-                size: Size::Wide,
+                size: DialogWidth::Wide,
                 ..question
             })
         }
@@ -149,7 +152,7 @@ pub fn window(name: &str, root: &Path) -> Question {
             options: vec![danger(Text::Discard), choice(Text::Restore)],
             primary: 1,
             warning: true,
-            size: Size::Wide,
+            size: DialogWidth::Wide,
             ..Question::default()
         },
         "сброс-сочетаний" => Question {
@@ -158,7 +161,7 @@ pub fn window(name: &str, root: &Path) -> Question {
             options: vec![danger(Text::ResetStroke), choice(Text::Cancel)],
             primary: 1,
             cancel: Some(1),
-            size: Size::Small,
+            size: DialogWidth::Small,
             ..Question::default()
         },
         "пакет" => {
@@ -193,37 +196,37 @@ pub fn window(name: &str, root: &Path) -> Question {
 }
 
 /// Меню `name` с данными; текст - `a.txt` проекта `root`.
-pub fn listing(name: &str, root: &Path) -> Listing {
+pub fn listing(name: &str, root: &Path) -> MenuRequest {
     let plain = |text: &str, key| Item {
         text: text.into(),
         key,
         ..Item::default()
     };
     let signed = |sign, item| Item {
-        sign: Some(sign),
+        icon: Some(sign),
         ..item
     };
     let usage = |line: usize, kinds| Item {
-        sub: format!("b.rs:{}", line + 1),
-        code: Some(Code {
+        detail: format!("b.rs:{}", line + 1),
+        code: Some(CodeSnippet {
             spans: Arc::new([]),
             found: (8, 11),
         }),
-        kinds,
+        usage_kinds: kinds,
         place: Some((root.join("b.rs"), line)),
         ..plain("    let имя = открыть(имя);", None)
     };
-    let of = |anchor, items| Listing {
+    let of = |anchor, items| MenuRequest {
         origin: None,
         anchor,
         items,
-        tall: false,
+        two_line_rows: false,
         places: None,
     };
     let window = |x, y| Anchor::Point(Point { x, y });
     let under = || Anchor::Text(root.join("a.txt"), (1, 2));
     let places = |title, hidden| {
-        Some(Places {
+        Some(PlacesHeader {
             title,
             name: "имя".into(),
             hidden,
@@ -232,15 +235,15 @@ pub fn listing(name: &str, root: &Path) -> Listing {
     match name {
         "проекты" => {
             let recent = |name| Item {
-                sub: "~/code".into(),
-                forget: true,
-                ..signed(Sign::Folder, plain(name, None))
+                detail: "~/code".into(),
+                removable: true,
+                ..signed(RowIcon::Folder, plain(name, None))
             };
             let open = plain("Открыть папку", Some(K::ProjectOpen));
-            let open = signed(Sign::FolderOpen, open);
+            let open = signed(RowIcon::FolderOpen, open);
 
-            Listing {
-                tall: true,
+            MenuRequest {
+                two_line_rows: true,
                 ..of(
                     window(60.0, 38.0),
                     vec![recent("alpha"), recent("beta"), open],
@@ -259,26 +262,26 @@ pub fn listing(name: &str, root: &Path) -> Listing {
         "кодировки" => {
             let item = |at| plain(&format!("Кодировка {at}"), None);
             let mut items: Vec<_> = (0..40).map(item).collect();
-            items[30].sign = Some(Sign::Check);
+            items[30].icon = Some(RowIcon::Check);
 
             of(window(300.0, 100.0), items)
         }
         "исправления" => {
-            let fix = |text| signed(Sign::Fix, plain(text, None));
+            let fix = |text| signed(RowIcon::Fix, plain(text, None));
 
             of(
                 under(),
                 vec![fix("Добавить точку с запятой"), fix("Убрать")],
             )
         }
-        "определения" => Listing {
+        "определения" => MenuRequest {
             places: places(Text::Definitions, None),
             ..of(under(), vec![usage(1, 0), usage(7, 0)])
         },
         "использования" => {
             let items = vec![usage(1, 1 << 6), usage(7, 1 << 5), usage(9, 1 | 1 << 5)];
 
-            Listing {
+            MenuRequest {
                 places: places(Text::Usages, Some(1 << 6)),
                 ..of(under(), items)
             }
@@ -294,7 +297,7 @@ fn window_looks_follow_from_the_question() {
         for (number, (name, width, roles, warning)) in LOOKS.iter().enumerate() {
             let question = window(name, &h.path(""));
             h.exec
-                .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
+                .send(WitnessMsg::Pop(Box::new(PopupRequest::Question(question))));
             let view = h.see::<Dialog>(&AreaId::Modal).expect("окошко");
             let shown: Vec<Role> = view.buttons.iter().map(|(_, role)| *role).collect();
             assert_eq!((view.width, &shown[..]), (*width, *roles), "{name}");

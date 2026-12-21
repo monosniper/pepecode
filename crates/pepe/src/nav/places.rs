@@ -20,7 +20,7 @@ use pepe_ui::text::{Phrase, Text as Words, t};
 
 use super::{
     Nav,
-    msg::{Asked, NavMsg},
+    msg::{NavMsg, PlacesRequest},
 };
 use crate::{
     exec::{
@@ -28,34 +28,37 @@ use crate::{
         view::Project,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    parse::{Parse, msg::Question as Tint},
+    highlighting::{Highlighting, msg::FileColorsRequest as Tint},
     popup::{
         Popup,
-        msg::{Anchor, Ask, Code, Item, Listing, Picked, Places as Head, PopupMsg},
+        msg::{
+            Anchor, CodeSnippet, Item, MenuRequest, PlacesHeader as Head, PopupAnswer, PopupMsg,
+            PopupRequest,
+        },
     },
     servers::{
         Servers,
-        msg::{Kind, Question, Told, Why},
+        msg::{NoAnswerReason, Question, QuestionKind, ServerResponse},
     },
     status::msg::StatusMsg,
     system::ServerAnswer,
     texts::{
-        msg::{Aim, Cause, How, TextsMsg},
+        msg::{JumpCause, JumpTarget, OpenParams, TextsMsg},
         view::{Journal, Text},
     },
 };
 
 /// Место вопроса о местах.
-const PLACES: RequestSlot = RequestSlot::new("places");
+const PLACES_REQUEST: RequestSlot = RequestSlot::new("places");
 /// Место списка мест у `Popup`.
-const LIST: RequestSlot = RequestSlot::new("place list");
+const MENU_REQUEST: RequestSlot = RequestSlot::new("place list");
 /// Место чтения строк кода мест.
-const LINES: RequestSlot = RequestSlot::new("place lines");
+const LINES_REQUEST: RequestSlot = RequestSlot::new("place lines");
 /// Место вопроса о цветах строк файла.
-const TINT: &str = "place tint";
+const COLORS_REQUEST: &str = "place tint";
 
 /// Список мест у `Popup`.
-pub(super) struct List {
+pub(super) struct PlacesMenu {
     /// Номер вопроса `Popup`.
     menu: u64,
     /// Номер строк: по нему приходят строки и цвета.
@@ -79,7 +82,7 @@ pub(super) fn root<C: crate::exec::Component>(cx: &Cx<C>) -> PathBuf {
 fn rows(places: &[(PathBuf, Cursor, Option<u64>)], root: &Path) -> Vec<Item> {
     let row = |(file, place, _): &(PathBuf, Cursor, Option<u64>)| Item {
         text: util::name(file),
-        sub: format!(
+        detail: format!(
             "{}:{}",
             util::relative(file, root).display(),
             place.line + 1
@@ -109,8 +112,8 @@ impl Nav {
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&why).to_string()));
         }
         self.serial += 1;
-        self.placing = Some((self.serial, false));
-        let asked = Asked {
+        self.places_request = Some((self.serial, false));
+        let asked = PlacesRequest {
             serial: self.serial,
             method,
             from,
@@ -120,22 +123,27 @@ impl Nav {
         let question = Question {
             path,
             revision: asked.revision,
-            kind: Kind::Places(method, from),
+            kind: QuestionKind::Places(method, from),
         };
-        cx.ask::<Servers>(question, PLACES, move |reply| {
-            NavMsg::Placed(asked.clone(), reply)
+        cx.ask::<Servers>(question, PLACES_REQUEST, move |reply| {
+            NavMsg::PlacesFound(asked.clone(), reply)
         });
     }
 
     /// Ответ серверов о местах (C10 шаг 4): вопрос сменился или показан другой текст - отброшен;
     /// свежий после сохранённого - новые строки открытого им списка.
-    pub(super) fn placed(&mut self, asked: Asked, reply: Reply<Told>, cx: &mut Cx<Self>) {
-        let Some((serial, answered)) = self.placing.filter(|it| it.0 == asked.serial) else {
+    pub(super) fn places_answered(
+        &mut self,
+        asked: PlacesRequest,
+        reply: Reply<ServerResponse>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some((serial, answered)) = self.places_request.filter(|it| it.0 == asked.serial) else {
             return;
         };
         let said = match reply {
-            Reply::Answered(Told::Cached(said) | Told::Fresh(said)) => said,
-            Reply::Answered(Told::Refused(why)) if !answered => {
+            Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => said,
+            Reply::Answered(ServerResponse::Refused(why)) if !answered => {
                 return self.refused(asked, why, cx);
             }
             _ => return,
@@ -148,25 +156,25 @@ impl Nav {
         if !(shown && same) {
             return;
         }
-        self.placing = Some((serial, true));
-        self.answered(asked, places.clone(), answered, cx);
+        self.places_request = Some((serial, true));
+        self.show_places(asked, places.clone(), answered, cx);
     }
 
     /// Отказ серверов: их слова - в строку статуса; текст сменился, пока сервер готовился, -
     /// вопрос заново у курсора (C10 шаг 6).
-    fn refused(&mut self, asked: Asked, why: Why, cx: &mut Cx<Self>) {
+    fn refused(&mut self, asked: PlacesRequest, why: NoAnswerReason, cx: &mut Cx<Self>) {
         match why {
-            Why::Failed(words) => cx.send(StatusMsg::Fail(words)),
-            Why::Stale if Self::shown(cx).is_some_and(|path| path == asked.path) => {
+            NoAnswerReason::Failed(words) => cx.send(StatusMsg::Fail(words)),
+            NoAnswerReason::Stale if Self::shown(cx).is_some_and(|path| path == asked.path) => {
                 self.define(asked.method, None, cx);
             }
             _ => {}
         }
     }
 
-    fn answered(
+    fn show_places(
         &mut self,
-        asked: Asked,
+        asked: PlacesRequest,
         mut places: Vec<(PathBuf, usize, usize)>,
         fresh: bool,
         cx: &mut Cx<Self>,
@@ -194,7 +202,7 @@ impl Nav {
             return self.refresh(asked.serial, places, cx);
         }
         if places.is_empty() && hidden > 0 {
-            return self.tip(Phrase::OnlyInLibraries(hidden).to_string(), cx);
+            return self.show_hint(Phrase::OnlyInLibraries(hidden).to_string(), cx);
         }
         let own = (places.iter()).map(|(file, at, _)| (file.clone(), at.line, at.column));
         let own: Vec<_> = own.collect();
@@ -202,12 +210,12 @@ impl Nav {
             return self.define(Places::References, Some(asked.from), cx);
         }
         match places.as_slice() {
-            [] => self.tip(NOTHING.into(), cx),
+            [] => self.show_hint(NOTHING.into(), cx),
             [(file, at, known)] => Self::jump((file.clone(), *at, *known), false, cx),
             _ => {
                 let name = Self::word_at(&asked.path, asked.from, cx);
                 let anchor = Anchor::Text(asked.path.clone(), (asked.from.line, asked.from.column));
-                self.list(places, (asked.method, name, Some(asked.serial)), anchor, cx);
+                self.open_menu(places, (asked.method, name, Some(asked.serial)), anchor, cx);
             }
         }
     }
@@ -236,7 +244,7 @@ impl Nav {
         aside: bool,
         cx: &mut Cx<Self>,
     ) {
-        let moves = known.and_then(|revision| cx.read::<Journal>(&path)?.since(revision));
+        let moves = known.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
         let at = match moves {
             Some(moves) => {
                 let ((line, column), _) =
@@ -245,13 +253,13 @@ impl Nav {
             }
             None => at,
         };
-        let how = How {
-            aside,
+        let how = OpenParams {
+            in_other_pane: aside,
             show: true,
-            cause: Cause::Jump,
-            ..How::default()
+            cause: JumpCause::Jump,
+            ..OpenParams::default()
         };
-        let at = Some(Aim {
+        let at = Some(JumpTarget {
             at,
             end: None,
             center: true,
@@ -262,7 +270,7 @@ impl Nav {
 
     /// Список мест вида `method` об имени `name` у якоря `anchor`; `question` - вопрос, свежий
     /// ответ на который его обновит.
-    pub(super) fn list(
+    pub(super) fn open_menu(
         &mut self,
         places: Vec<(PathBuf, Cursor, Option<u64>)>,
         (method, name, question): (Places, String, Option<u64>),
@@ -275,7 +283,7 @@ impl Nav {
             Places::Implementation => Words::Implementations,
             Places::References => Words::Usages,
         };
-        let hidden = (method == Places::References).then_some(self.hidden);
+        let hidden = (method == Places::References).then_some(self.hidden_usages);
         let head = Head {
             title,
             name: name.clone(),
@@ -283,18 +291,18 @@ impl Nav {
         };
         self.list_id += 1;
         let id = self.list_id;
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: None,
             anchor,
             items: items.clone(),
-            tall: false,
+            two_line_rows: false,
             places: Some(head),
         };
-        cx.ask::<Popup>(Ask::Menu(listing), LIST, move |reply| {
+        cx.ask::<Popup>(PopupRequest::Menu(listing), MENU_REQUEST, move |reply| {
             NavMsg::Picked(id, reply)
         });
         let spots = vec![None; places.len()];
-        self.list = Some(List {
+        self.places_menu = Some(PlacesMenu {
             menu: id,
             id,
             question,
@@ -308,7 +316,7 @@ impl Nav {
 
     /// Строки кода мест открытого списка: открытые тексты - из опубликованного, прочие - с диска.
     fn read_lines(&mut self, cx: &mut Cx<Self>) {
-        let Some(list) = &self.list else {
+        let Some(list) = &self.places_menu else {
             return;
         };
         let id = list.id;
@@ -333,7 +341,9 @@ impl Nav {
 
             read_lines(&places, known, name, text)
         });
-        cx.query(read.in_slot(LINES), move |answer| NavMsg::Lines(id, answer));
+        cx.query(read.in_slot(LINES_REQUEST), move |answer| {
+            NavMsg::Lines(id, answer)
+        });
     }
 
     /// Свежий ответ на вопрос `question`: открытый им список получает новые места.
@@ -345,7 +355,7 @@ impl Nav {
     ) {
         let items = rows(&places, &root(cx));
         let Some(list) = self
-            .list
+            .places_menu
             .as_mut()
             .filter(|it| it.question == Some(question))
         else {
@@ -355,7 +365,7 @@ impl Nav {
         list.id = self.list_id;
         list.spots = vec![None; places.len()];
         (list.places, list.items) = (places, items.clone());
-        cx.send(PopupMsg::Reload {
+        cx.send(PopupMsg::ReplaceItems {
             owner: crate::exec::ComponentId::Nav,
             items,
         });
@@ -364,11 +374,16 @@ impl Nav {
 
     /// Строки кода мест списка `id` прочитаны (C10 шаг 8): встают в его строки, цвета кусков -
     /// вопросом `Parse` о каждом файле, снизу вверх.
-    pub(super) fn lines(&mut self, id: u64, answer: Answer<Vec<PlaceLine>>, cx: &mut Cx<Self>) {
+    pub(super) fn show_lines(
+        &mut self,
+        id: u64,
+        answer: Answer<Vec<PlaceLine>>,
+        cx: &mut Cx<Self>,
+    ) {
         let (Answer::Fresh(lines) | Answer::Cached(lines)) = answer else {
             return;
         };
-        let Some(list) = self.list.as_mut().filter(|it| it.id == id) else {
+        let Some(list) = self.places_menu.as_mut().filter(|it| it.id == id) else {
             return;
         };
         for line in lines {
@@ -376,11 +391,11 @@ impl Nav {
                 continue;
             };
             item.text = line.text;
-            item.code = Some(Code {
+            item.code = Some(CodeSnippet {
                 spans: Arc::new([]),
                 found: line.found,
             });
-            item.kinds = line.kinds;
+            item.usage_kinds = line.kinds;
             list.spots[line.row] = Some((list.places[line.row].1.line, line.spot));
         }
         let items = list.items.clone();
@@ -390,38 +405,40 @@ impl Nav {
                 files.push(file.clone());
             }
         }
-        cx.send(PopupMsg::Reload {
+        cx.send(PopupMsg::ReplaceItems {
             owner: crate::exec::ComponentId::Nav,
             items,
         });
-        self.forget_tints(cx);
-        self.tints.clone_from(&files);
+        self.cancel_color_requests(cx);
+        self.color_requests.clone_from(&files);
         for path in files.into_iter().rev() {
             let question = Tint {
                 path: path.clone(),
                 from_tabs: true,
             };
-            cx.ask::<Parse>(question, RequestSlot::for_file(TINT, &path), move |reply| {
-                NavMsg::Tinted {
+            cx.ask::<Highlighting>(
+                question,
+                RequestSlot::for_file(COLORS_REQUEST, &path),
+                move |reply| NavMsg::ColorsReady {
                     id,
                     path: path.clone(),
                     reply,
-                }
-            });
+                },
+            );
         }
     }
 
     /// Цвета строк файла `path` готовы: строки кода его мест в списке `id` перекрашены.
-    pub(super) fn tinted(
+    pub(super) fn apply_colors(
         &mut self,
         (id, path): (u64, PathBuf),
-        reply: Reply<crate::parse::msg::FileTint>,
+        reply: Reply<crate::highlighting::msg::FileLineColors>,
         cx: &mut Cx<Self>,
     ) {
         let Reply::Answered(Some(colors)) = reply else {
             return;
         };
-        let Some(list) = self.list.as_mut().filter(|it| it.id == id) else {
+        let Some(list) = self.places_menu.as_mut().filter(|it| it.id == id) else {
             return;
         };
         let rows = (list.items.iter_mut()).zip(&list.places).zip(&list.spots);
@@ -437,7 +454,7 @@ impl Nav {
             }
         }
         let items = list.items.clone();
-        cx.send(PopupMsg::Reload {
+        cx.send(PopupMsg::ReplaceItems {
             owner: crate::exec::ComponentId::Nav,
             items,
         });
@@ -445,15 +462,15 @@ impl Nav {
 
     /// Выбор в списке `id` (C10 шаги 9, 10): место - переход, вид использований - помнится для
     /// следующих списков; закрытый список забыт.
-    pub(super) fn picked(&mut self, id: u64, reply: Reply<Picked>, cx: &mut Cx<Self>) {
-        if self.list.as_ref().is_none_or(|it| it.menu != id) {
+    pub(super) fn handle_pick(&mut self, id: u64, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        if self.places_menu.as_ref().is_none_or(|it| it.menu != id) {
             return;
         }
         match reply {
-            Reply::Answered(Picked::Filter(bit)) => self.hidden ^= 1 << bit,
-            Reply::Answered(Picked::Item { item, aside }) => {
+            Reply::Answered(PopupAnswer::Filter(bit)) => self.hidden_usages ^= 1 << bit,
+            Reply::Answered(PopupAnswer::Item { item, aside }) => {
                 let place = self
-                    .list
+                    .places_menu
                     .take()
                     .and_then(|it| it.places.into_iter().nth(item));
                 self.forget_list(cx);
@@ -462,7 +479,7 @@ impl Nav {
                 }
             }
             _ => {
-                self.list = None;
+                self.places_menu = None;
                 self.forget_list(cx);
             }
         }
@@ -470,13 +487,13 @@ impl Nav {
 
     /// Строки и цвета закрытого списка не нужны.
     fn forget_list(&mut self, cx: &mut Cx<Self>) {
-        cx.cancel(LINES);
-        self.forget_tints(cx);
+        cx.cancel(LINES_REQUEST);
+        self.cancel_color_requests(cx);
     }
 
-    fn forget_tints(&mut self, cx: &mut Cx<Self>) {
-        for path in std::mem::take(&mut self.tints) {
-            cx.cancel(RequestSlot::for_file(TINT, &path));
+    fn cancel_color_requests(&mut self, cx: &mut Cx<Self>) {
+        for path in std::mem::take(&mut self.color_requests) {
+            cx.cancel(RequestSlot::for_file(COLORS_REQUEST, &path));
         }
     }
 }

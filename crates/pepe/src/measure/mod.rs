@@ -27,20 +27,20 @@ use crate::{
     panes::view::ShownFiles,
     system::{HeadlessWindow, System},
     texts::{
-        msg::{How, TextsMsg},
+        msg::{OpenParams, TextsMsg},
         view::{Text, Viewport},
     },
 };
 
 /// Дольше этого тишины и первого кадра не ждут.
-const PATIENCE: Duration = Duration::from_secs(60);
+const MAX_WAIT: Duration = Duration::from_secs(60);
 /// Тишина окна без дисплея рабочего редактора: столько без итогов работ и пришедшего само.
-const QUIET: Duration = Duration::from_millis(30);
+const QUIET_PERIOD: Duration = Duration::from_millis(30);
 
 pub fn run() -> ExitCode {
     measure::run(&[
         ("frames", frames::frames),
-        ("floats", frames::floats),
+        ("floats", frames::dialog_frames),
         ("wrap", frames::wrap),
         ("completion", work::completion),
         ("ranking", work::ranking),
@@ -50,13 +50,13 @@ pub fn run() -> ExitCode {
 }
 
 /// Окно без дисплея с кадром в память.
-struct Rig {
+struct MeasuredWindow {
     bench: HeadlessWindow,
     size: (usize, usize),
     pixels: Vec<u32>,
 }
 
-impl Rig {
+impl MeasuredWindow {
     /// Проект `root`, каталог состояния `state`, окно `size`.
     fn new(root: &Path, state: &Path, size: (usize, usize)) -> Self {
         let view = WindowView {
@@ -69,13 +69,13 @@ impl Rig {
         let mut bench = HeadlessWindow::new(root.to_owned(), state.to_owned(), view);
         bench.exec.send(ConfigMsg::Settings(Box::default()));
         let home = bench.system.home();
-        bench.exec.send(ConfigMsg::File {
+        bench.exec.send(ConfigMsg::SettingsPath {
             file: None,
             home,
             shown: String::new(),
         });
 
-        Rig {
+        MeasuredWindow {
             bench,
             size,
             pixels: vec![0; size.0 * size.1],
@@ -84,9 +84,9 @@ impl Rig {
 
     /// Открыть и показать файл `path`.
     fn open(&mut self, path: &Path) {
-        let how = How {
+        let how = OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         let path = path.to_owned();
         self.bench.exec.send(TextsMsg::Open {
@@ -97,7 +97,7 @@ impl Rig {
     }
 
     /// Файл `path` открыт и показан в активной панели.
-    fn shown(&self, path: &Path) -> bool {
+    fn is_shown(&self, path: &Path) -> bool {
         let shown = self
             .bench
             .exec
@@ -110,7 +110,7 @@ impl Rig {
 
     /// Работы - полосам, итоги, пришедшее само и наступившие сроки - исполнителю, пока `done`
     /// ложно; `false` - не дождались.
-    fn until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
+    fn run_until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
         let started = Instant::now();
         loop {
             self.bench.start_works();
@@ -125,7 +125,7 @@ impl Rig {
                 self.bench.exec.wake();
                 continue;
             }
-            let Some(left) = PATIENCE.checked_sub(started.elapsed()) else {
+            let Some(left) = MAX_WAIT.checked_sub(started.elapsed()) else {
                 return false;
             };
             if self.bench.pending() == 0 {
@@ -138,7 +138,7 @@ impl Rig {
     }
 
     /// Работы - полосам, готовые итоги и пришедшее само - исполнителю, не дожидаясь.
-    fn pump(&mut self) {
+    fn process_ready(&mut self) {
         self.bench.start_works();
         while self.bench.deliver_finished() {}
         while self.bench.exec.receive_background() {}
@@ -146,9 +146,9 @@ impl Rig {
 
     /// Итоги работ и пришедшее само - исполнителю, пока они идут чаще `QUIET`, затем наступившие
     /// сроки: как ждёт окно без дисплея рабочего редактора. Работы полос не дожидаются.
-    fn quiet(&mut self) {
+    fn wait_for_quiet(&mut self) {
         let mut last = Instant::now();
-        while last.elapsed() < QUIET {
+        while last.elapsed() < QUIET_PERIOD {
             self.bench.start_works();
             if self.bench.deliver_finished() || self.bench.exec.receive_background() {
                 last = Instant::now();
@@ -164,9 +164,9 @@ impl Rig {
     }
 
     /// Работы полос кончились, наступивших сроков нет.
-    fn settle(&mut self) {
-        if !self.until(|_| false) && self.bench.pending() > 0 {
-            println!("работы полос не кончились за {PATIENCE:?}");
+    fn run_until_idle(&mut self) {
+        if !self.run_until(|_| false) && self.bench.pending() > 0 {
+            println!("работы полос не кончились за {MAX_WAIT:?}");
         }
     }
 
@@ -187,7 +187,7 @@ impl Rig {
     }
 
     /// Набор строки одним нажатием.
-    fn typed(&mut self, text: &str) {
+    fn type_text(&mut self, text: &str) {
         self.bench.exec.key(&press::text(text));
     }
 

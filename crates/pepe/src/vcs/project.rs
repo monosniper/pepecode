@@ -12,9 +12,10 @@ use pepe_lib::{
 use pepe_ui::{git_status::GitStatuses, text::Text as Words};
 
 use super::{
-    HEADS, NEED, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs, heard,
-    msg::{Heads, VcsMsg},
-    view::HeadingView,
+    LOCAL_BRANCHES, NEED, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
+    msg::{LocalBranches, VcsMsg},
+    output_or_empty,
+    view::BranchLabelView,
 };
 use crate::{
     disk::msg::DiskMsg,
@@ -27,10 +28,10 @@ use crate::{
             WorkQueue,
         },
     },
-    files::view::{NamePaintView, SegmentView},
-    need::{
-        Need,
-        msg::{Answer as Needed, Purpose, Question},
+    files::view::{FileDecorationsView, PanelTabView},
+    requirements::{
+        Requirements,
+        msg::{Purpose, Question, RequirementAnswer as Needed},
     },
     system::{GitOutput, System, WatchEvent},
 };
@@ -63,10 +64,10 @@ impl Vcs {
         self.need_asked = false;
         self.branches.remove(&(), cx);
         self.changes.remove(&(), cx);
-        self.origins.clear();
+        self.remote_branches.clear();
         self.repo(false, cx);
         self.watch = None;
-        self.heads(cx);
+        self.ask_local_branches(cx);
         self.review_files(cx);
     }
 
@@ -96,10 +97,10 @@ impl Vcs {
     }
 
     pub(super) fn reviewed(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
-        let listed = heard(answer);
+        let listed = output_or_empty(answer);
         let listed = git::statuses(&listed);
         if let Some(Review { label: Some(_), .. }) = &self.review {
-            let segment = SegmentView {
+            let segment = PanelTabView {
                 label: Words::Changes,
                 count: listed.len(),
                 act: K::GitReview,
@@ -108,7 +109,7 @@ impl Vcs {
                 self.segment.insert((), segment, cx);
             }
         }
-        if std::mem::take(&mut self.listing) {
+        if std::mem::take(&mut self.show_list_pending) {
             let rows = (listed.iter())
                 .map(|(status, file)| (format!("{status}  {file}"), self.root.join(file)));
             let rows = rows.collect();
@@ -116,7 +117,7 @@ impl Vcs {
         }
         let statuses =
             (listed.iter()).map(|(status, file)| (self.root.join(file), of_letter(status)));
-        let paint = NamePaintView::Git {
+        let paint = FileDecorationsView::Git {
             root: self.root.clone(),
             statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
         };
@@ -127,9 +128,9 @@ impl Vcs {
 
     /// Есть ли у проекта `.git`: без него ни состояний, ни авторов.
     fn repo(&mut self, repo: bool, cx: &mut Cx<Self>) {
-        self.heads.repo = repo;
+        self.local_branches.has_repo = repo;
         if !self.has_project() {
-            self.heads = Heads::default();
+            self.local_branches = LocalBranches::default();
             self.names.remove(&ComponentId::Vcs, cx);
         }
         self.publish_heading(cx);
@@ -143,12 +144,12 @@ impl Vcs {
         let heading = match &self.review {
             Some(Review {
                 label: Some(label), ..
-            }) => HeadingView {
+            }) => BranchLabelView {
                 branch: label.clone(),
                 review: true,
             },
-            review => HeadingView {
-                branch: self.heads.head.clone(),
+            review => BranchLabelView {
+                branch: self.local_branches.current_branch.clone(),
                 review: review.is_some(),
             },
         };
@@ -158,7 +159,7 @@ impl Vcs {
     }
 
     /// Текущая ветка и локальные ветки проекта; в окне просмотра их нет.
-    pub(super) fn heads(&self, cx: &mut Cx<Self>) {
+    pub(super) fn ask_local_branches(&self, cx: &mut Cx<Self>) {
         if !self.has_project() || self.review.is_some() {
             return;
         }
@@ -174,32 +175,32 @@ impl Vcs {
             let locals = world.git(&root, &locals, LOCAL).unwrap_or_default();
             let repo = world.stamp(&root.join(".git")).is_ok_and(|it| it.is_some());
 
-            Heads {
-                head: head.unwrap_or_default().trim().to_owned(),
+            LocalBranches {
+                current_branch: head.unwrap_or_default().trim().to_owned(),
                 locals: locals.lines().map(str::to_owned).collect(),
-                repo,
+                has_repo: repo,
             }
         });
-        cx.query(query.in_slot(HEADS), VcsMsg::Heads);
+        cx.query(query.in_slot(LOCAL_BRANCHES), VcsMsg::LocalBranches);
     }
 
-    pub(super) fn headed(&mut self, heads: Heads, cx: &mut Cx<Self>) {
+    pub(super) fn local_branches_received(&mut self, heads: LocalBranches, cx: &mut Cx<Self>) {
         // Окно просмотра о ветках не спрашивает: вопрос мог уйти до того, как оно это узнало.
         if self.review.is_some() {
             return;
         }
-        let found = heads.repo && !self.heads.repo;
-        self.heads = heads;
-        if self.watch.is_some() != self.heads.repo {
-            self.watch = self.heads.repo.then(|| {
+        let found = heads.has_repo && !self.local_branches.has_repo;
+        self.local_branches = heads;
+        if self.watch.is_some() != self.local_branches.has_repo {
+            self.watch = self.local_branches.has_repo.then(|| {
                 let git = self.root.join(".git");
 
-                cx.subscribe(GitWatch(git), VcsMsg::Seen)
+                cx.subscribe(GitWatch(git), VcsMsg::GitDirChanged)
             });
         }
         self.publish_heading(cx);
-        self.offer(true, cx);
-        if self.heads.repo {
+        self.update_rows(true, cx);
+        if self.local_branches.has_repo {
             self.need_git(cx);
         }
         if found {
@@ -210,7 +211,7 @@ impl Vcs {
 
     /// Состояния файлов могли смениться: спросить через `STATUS_DELAY`, если не назначено.
     pub(super) fn status_soon(&mut self, cx: &Cx<Self>) {
-        if self.heads.repo && self.review.is_none() {
+        if self.local_branches.has_repo && self.review.is_none() {
             self.status_due.get_or_insert(cx.now + STATUS_DELAY);
         }
     }
@@ -241,8 +242,11 @@ impl Vcs {
         if asked != self.status_asked || !self.has_project() {
             return;
         }
-        let statuses = Arc::new(GitStatuses::new(&self.root, parse(&heard(answer))));
-        let paint = NamePaintView::Git {
+        let statuses = Arc::new(GitStatuses::new(
+            &self.root,
+            parse(&output_or_empty(answer)),
+        ));
+        let paint = FileDecorationsView::Git {
             root: self.root.clone(),
             statuses,
         };
@@ -273,7 +277,7 @@ impl Vcs {
             programs: vec!["git"],
             purpose: Purpose::Git,
         };
-        cx.ask::<Need>(question, NEED, VcsMsg::Needed);
+        cx.ask::<Requirements>(question, NEED, VcsMsg::Needed);
     }
 
     /// Git поставлен: вопрос снова возможен, ветки заново, всё на диске сверяется.
@@ -282,21 +286,21 @@ impl Vcs {
             return;
         }
         self.need_asked = false;
-        self.heads(cx);
-        self.resync(cx);
+        self.ask_local_branches(cx);
+        self.recheck_everything(cx);
     }
 
     /// Всё на диске могло смениться: свои ответы git устарели, остальные сверяют своё.
-    pub(super) fn resync(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn recheck_everything(&mut self, cx: &mut Cx<Self>) {
         self.outdate(&[], true, cx);
-        cx.send(DiskMsg::Sweep);
+        cx.send(DiskMsg::CheckEverything);
     }
 
     /// Каталог `.git` сменился не нами: всё, что знает git, устарело.
-    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
+    pub(super) fn git_dir_changed(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
         self.outdate(&[], true, cx);
         if matches!(watched, WatchEvent::EventsLost) {
-            self.heads(cx);
+            self.ask_local_branches(cx);
         }
     }
 }

@@ -10,7 +10,7 @@ use pepe_ui::{
     measure::{self, BUDGET, By, FRAMES, Measure, WRAP, time},
 };
 
-use super::Rig;
+use super::MeasuredWindow;
 use crate::{
     exec::view::WindowView,
     texts::{msg::TextsMsg, view::Viewport},
@@ -19,25 +19,30 @@ use crate::{
 /// Окно замера кадра.
 const SIZE: (usize, usize) = (1920, 1013);
 /// Окно замера поднятых поверхностей.
-const FLOATS: (usize, usize) = (1440, 900);
+const DIALOG_WINDOW_SIZE: (usize, usize) = (1440, 900);
 /// Окно с тенью из кэша, мс: полкадра.
-const FLOAT: f64 = BUDGET / 2.0;
+const CACHED_SHADOW_BUDGET: f64 = BUDGET / 2.0;
 /// Первое окно: маска тени строится заново, мс: два кадра.
-const FIRST_FLOAT: f64 = BUDGET * 2.0;
+const FIRST_SHADOW_BUDGET: f64 = BUDGET * 2.0;
 /// Затемнение вокруг окна, мс: полкадра.
-const SCRIM: f64 = BUDGET / 2.0;
+const BACKDROP_BUDGET: f64 = BUDGET / 2.0;
 
 /// Файл `name` с текстом `text` в своём проекте открыт и показан, работы о нём кончились.
-fn opened(name: &str, file: &str, text: &str, size: (usize, usize)) -> Option<(Rig, PathBuf)> {
+fn open_sample_file(
+    name: &str,
+    file: &str,
+    text: &str,
+    size: (usize, usize),
+) -> Option<(MeasuredWindow, PathBuf)> {
     let (root, state) = measure::place(name, &[(file, text)]);
     let path = root.join(file);
-    let mut rig = Rig::new(&root, &state, size);
+    let mut rig = MeasuredWindow::new(&root, &state, size);
     rig.open(&path);
-    if !rig.until(|rig| rig.shown(&path)) {
+    if !rig.run_until(|rig| rig.is_shown(&path)) {
         println!("{file}: не показан");
         return None;
     }
-    rig.settle();
+    rig.run_until_idle();
 
     Some((rig, path))
 }
@@ -48,7 +53,7 @@ pub(super) fn frames() -> Vec<Measure> {
     let mut out = Vec::new();
     for (index, (kind, content)) in measure::frame_files().into_iter().enumerate() {
         let name = format!("frames-{index}");
-        let Some((mut rig, path)) = opened(&name, "frames.rs", &content, SIZE) else {
+        let Some((mut rig, path)) = open_sample_file(&name, "frames.rs", &content, SIZE) else {
             continue;
         };
         drop(content);
@@ -113,7 +118,7 @@ pub(super) fn frames() -> Vec<Measure> {
             let mut times = Vec::new();
             for _ in 0..FRAMES {
                 times.push(rig.timed(|rig| rig.edit(&path, Command::Type("я".into()))));
-                rig.settle();
+                rig.run_until_idle();
             }
             row(name, times, By::P50);
             let left = rig.left(&path);
@@ -131,12 +136,12 @@ fn line_repeats(index: usize) -> usize {
 
 /// Окно поиска по проекту на кадре 1440x900: тень окна первая (маска строится) и из кэша по
 /// месту настоящего окна, затемнение вокруг него - нарисованным им самим.
-pub(super) fn floats() -> Vec<Measure> {
+pub(super) fn dialog_frames() -> Vec<Measure> {
     let (root, state) = measure::place("floats", &[("a.rs", "fn main() {}\n")]);
-    let mut rig = Rig::new(&root, &state, FLOATS);
-    rig.settle();
+    let mut rig = MeasuredWindow::new(&root, &state, DIALOG_WINDOW_SIZE);
+    rig.run_until_idle();
     rig.act(Act::FindProject);
-    rig.settle();
+    rig.run_until_idle();
     let shadow = (rig.bench.exec.frame().flat_map(Display::items)).find_map(|item| match *item {
         Item::Shadow {
             edges: (left, right),
@@ -172,9 +177,10 @@ pub(super) fn floats() -> Vec<Measure> {
         fonts,
     }
     .float(rect, lift);
-    let mut pixels = vec![0x202020_u32; FLOATS.0 * FLOATS.1];
+    let mut pixels = vec![0x202020_u32; DIALOG_WINDOW_SIZE.0 * DIALOG_WINDOW_SIZE.1];
     let mut raster = Raster::default();
-    let mut draw = |list: &Display| raster.draw(list, (look, fonts), &mut pixels, FLOATS);
+    let mut draw =
+        |list: &Display| raster.draw(list, (look, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
     let first = time(|| draw(&float));
     let cached = (0..100).map(|_| time(|| draw(&float))).collect();
     let shade = (0..100).map(|_| time(|| draw(&scrim))).collect();
@@ -184,18 +190,19 @@ pub(super) fn floats() -> Vec<Measure> {
         Measure::of(
             name("первое с маской тени"),
             vec![first],
-            FIRST_FLOAT,
+            FIRST_SHADOW_BUDGET,
             By::P50,
         ),
-        Measure::of(name("тень из кэша"), cached, FLOAT, By::P99),
-        Measure::of(name("затемнение"), shade, SCRIM, By::P99),
+        Measure::of(name("тень из кэша"), cached, CACHED_SHADOW_BUDGET, By::P99),
+        Measure::of(name("затемнение"), shade, BACKDROP_BUDGET, By::P99),
     ]
 }
 
 /// Перенос строк файла в 300 тыс. строк, каждая десятая - длинная: включение и выключение
 /// командой, смена ширины окна, прокрутка, набор и вставка строк.
 pub(super) fn wrap() -> Vec<Measure> {
-    let Some((mut rig, path)) = opened("wrap", "wrap.txt", &measure::wrap_text(), SIZE) else {
+    let Some((mut rig, path)) = open_sample_file("wrap", "wrap.txt", &measure::wrap_text(), SIZE)
+    else {
         return Vec::new();
     };
     let (mut on, mut off) = (Vec::new(), Vec::new());
@@ -232,8 +239,8 @@ pub(super) fn wrap() -> Vec<Measure> {
     rig.edit(&path, Command::Place { cursor, select });
     let mut typed = Vec::new();
     for _ in 0..100 {
-        typed.push(rig.timed(|rig| rig.typed("x")));
-        rig.settle();
+        typed.push(rig.timed(|rig| rig.type_text("x")));
+        rig.run_until_idle();
     }
     let inserted = (0..100)
         .map(|_| rig.timed(|rig| rig.edit(&path, Command::Insert("a\nb\n".into()))))

@@ -33,7 +33,11 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
         );
         assert_eq!(h.see::<Caret>(&a).unwrap().cursor.line, 1);
         assert_eq!(
-            h.see::<Journal>(&a).unwrap().since(before).unwrap().len(),
+            h.see::<Journal>(&a)
+                .unwrap()
+                .changes_since(before)
+                .unwrap()
+                .len(),
             1
         );
         let texts = [
@@ -71,7 +75,7 @@ fn undo_returns_the_text_and_the_journal_goes_on() {
         assert_eq!(
             h.see::<Journal>(&h.path("a.rs"))
                 .unwrap()
-                .since(opened)
+                .changes_since(opened)
                 .unwrap()
                 .len(),
             2
@@ -88,7 +92,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
         assert_eq!(language(h, "a.py"), Some(Language::Python));
         assert_eq!(h.servers().len(), 2);
         h.exec.counts = Default::default();
-        h.exec.send(ConfigMsg::Flip(Language::Python));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Python));
         assert_eq!(language(h, "a.py"), None);
         assert_eq!(language(h, "b.rs"), Some(Language::Rust));
         assert!(!h.exec.counts.deliveries.contains_key(&ComponentId::Texts));
@@ -100,7 +104,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
         );
         assert!(h.outline("a.py").is_none());
 
-        h.exec.send(ConfigMsg::Flip(Language::Python));
+        h.exec.send(ConfigMsg::ToggleLanguage(Language::Python));
         h.settle();
         assert_eq!(language(h, "a.py"), Some(Language::Python));
         assert_eq!(h.servers().len(), 2);

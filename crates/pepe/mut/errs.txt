@@ -1,7 +1,7 @@
 # errs.01 клавиша, подписанная у выбранной строки меню, её не выбирает
 @ popup/menu.rs
--            _ if let Some(item) = own => Step::Choose { item, aside: false },
-+            _ if let Some(item) = own.filter(|_| false) => Step::Choose { item, aside: false },
+-            _ if let Some(item) = own => MenuOutcome::Choose { item, aside: false },
++            _ if let Some(item) = own.filter(|_| false) => MenuOutcome::Choose { item, aside: false },
 
 # errs.02 кнопки проигрывателя не глухи к нажатию мимо меню
 @ viewers/paint.rs
@@ -25,7 +25,7 @@
 
 # errs.06 строка со своим списком списки панели не закрывает
 @ files/acts.rs
--        if !covered(&cx.views()) {
+-        if !is_covered_by_list(&cx.views()) {
 +        if true {
 
 # errs.07 закрытие просят и у уже убранного списка
@@ -39,9 +39,9 @@
 +                if let Some(path) = moved(&line.path, old, new).filter(|_| false) {
 
 # errs.09 набранное в поиске вкладки "Клавиши" не опубликовано
-@ setup/mod.rs
--            keys: self.keys.field().text().to_owned(),
-+            keys: String::new(),
+@ settings_screen/mod.rs
+-            keys_search: self.keys.field().text().to_owned(),
++            keys_search: String::new(),
 
 # errs.10 ссылка оформленного докблока не своё место
 @ texts/pointer.rs
@@ -50,7 +50,7 @@
 
 # errs.11 адрес ссылки докблока - тоже имя кода
 @ hints/docs.rs
--        if WEB.iter().any(|web| url.starts_with(web)) {
+-        if WEB_SCHEMES.iter().any(|web| url.starts_with(web)) {
 +        if false {
 
 # errs.12 место имени ссылки - от начала текста, а не блока
@@ -79,5 +79,5 @@
                  cx.capture_pointer(PointerCapture::Drag)
              }
              (AreaId::PaneCorners, InputSource::EditorMargin) => {
-                 cx.send(PanesMsg::Side { right: true });
+                 cx.send(PanesMsg::FocusPane { right: true });
 -                cx.focus(EDITOR);

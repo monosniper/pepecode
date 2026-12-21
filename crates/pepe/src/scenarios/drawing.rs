@@ -25,7 +25,7 @@ use crate::{
     },
     layout::msg::LayoutMsg,
     texts::{
-        msg::{Cause, TextsMsg},
+        msg::{JumpCause, TextsMsg},
         view::Viewport,
     },
 };
@@ -121,7 +121,7 @@ fn caret_blinks_only_in_a_focused_window() {
         let end = h
             .see::<Viewport>(&h.path("a.txt"))
             .unwrap()
-            .glide
+            .vertical_animation
             .unwrap()
             .end();
         let left = end - h.exec.now();
@@ -383,10 +383,10 @@ fn wider_numbers_wrap_the_text_anew() {
         h.open("a.txt", false);
         let path = h.path("a.txt");
         let grid = |h: &Harness| h.see::<Viewport>(&path).unwrap().grid;
-        h.exec.send(TextsMsg::Go {
+        h.exec.send(TextsMsg::MoveCursor {
             path: path.clone(),
             at: (998, 0).into(),
-            cause: Cause::Quiet,
+            cause: JumpCause::NoHistory,
         });
         let before = grid(h).gutter;
         h.key("Enter");
@@ -397,7 +397,10 @@ fn wider_numbers_wrap_the_text_anew() {
         assert!(long.clone().count() > 1);
         for row in long {
             // Справа от ряда остаётся место курсору.
-            let right = view.grid.gutter + row.lead + row.stop(row.end) + view.grid.cell;
+            let right = view.grid.gutter
+                + row.continuation_indent
+                + row.char_edge(row.end)
+                + view.grid.cell;
             assert!(f64::from(right) <= place.width, "{row:?}");
         }
     });

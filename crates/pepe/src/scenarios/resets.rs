@@ -11,15 +11,15 @@ use super::{
     vcs::both_repo,
 };
 use crate::{
+    claude_chats::msg::ClaudeChatsMsg,
     config::view::CurrentSettings,
     exec::{
         ComponentCall, ComponentId,
         view::{WorkIndicator, WorkIndicators},
     },
-    files::view::{TREE, listing},
-    need::view::Environment,
-    search::view::Kind,
-    talk::msg::TalkMsg,
+    files::view::{TREE, panel_list_area},
+    requirements::view::Environment,
+    search::view::SearchKind,
     texts::view::Decorations,
 };
 
@@ -30,10 +30,10 @@ fn listed(h: &mut Harness) {
     let home = chat::home().unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-    h.exec.send(TalkMsg::List);
+    h.exec.send(ClaudeChatsMsg::List);
     h.settle();
     assert!(
-        h.visible(&listing(ComponentId::ClaudeChats)),
+        h.visible(&panel_list_area(ComponentId::ClaudeChats)),
         "список показан"
     );
 }
@@ -47,14 +47,14 @@ fn line_with_its_own_list_closes_the_shown_listing() {
         h.key("Ctrl+Shift+N");
         h.settle();
         assert!(
-            !h.visible(&listing(ComponentId::ClaudeChats)),
+            !h.visible(&panel_list_area(ComponentId::ClaudeChats)),
             "список под строкой файла"
         );
-        assert_eq!(h.prompt().map(|it| it.kind), Some(Kind::File));
+        assert_eq!(h.prompt().map(|it| it.kind), Some(SearchKind::File));
         h.key("Esc");
         h.settle();
         assert!(
-            !h.visible(&listing(ComponentId::ClaudeChats)),
+            !h.visible(&panel_list_area(ComponentId::ClaudeChats)),
             "список вернулся"
         );
         assert!(h.visible(&TREE));
@@ -69,7 +69,7 @@ fn reset_of_talk_closes_its_listing() {
         listed(h);
         h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
-        assert!(!h.visible(&listing(ComponentId::ClaudeChats)));
+        assert!(!h.visible(&panel_list_area(ComponentId::ClaudeChats)));
         assert!(h.visible(&TREE));
         h.key("Z");
         assert_eq!(h.text("a.txt"), "Zа\n");

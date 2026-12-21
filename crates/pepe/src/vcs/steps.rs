@@ -21,7 +21,7 @@ use crate::{
             WorkIndicators,
         },
     },
-    panes::view::{PaneRects, ShownFiles, pane},
+    panes::view::{PaneRects, ShownFiles, active_text_area},
 };
 
 pub(super) const STEPS_AREA: AreaRef = AreaRef {
@@ -31,29 +31,29 @@ pub(super) const STEPS_AREA: AreaRef = AreaRef {
 
 /// Кадры знака идущего шага и время одного кадра.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
-pub(super) const SPIN: Duration = Duration::from_millis(120);
+pub(super) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 /// Идущий шаг подготовки.
-pub(super) struct Steps(pub(super) usize);
+pub(super) struct CurrentStep(pub(super) usize);
 
-impl ComputeView<ReviewStep> for Steps {
+impl ComputeView<ReviewStep> for CurrentStep {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> usize {
         self.0
     }
 }
 
-impl ComputeView<Area> for Steps {
+impl ComputeView<Area> for CurrentStep {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl ComputeView<Place> for Steps {
+impl ComputeView<Place> for CurrentStep {
     /// Место текста активной панели.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         seen.read::<PaneRects>(&());
         seen.read::<ShownFiles>(&());
-        let area = pane(&seen.views());
+        let area = active_text_area(&seen.views());
 
         Rect::new(
             area.left as f64,
@@ -66,7 +66,7 @@ impl ComputeView<Place> for Steps {
 }
 
 /// С какого времени готовится просмотр: по нему знак вращается и идут секунды.
-fn since(seen: &ViewReader) -> Option<Instant> {
+fn preparing_since(seen: &ViewReader) -> Option<Instant> {
     let working = seen.read::<WorkIndicators>(&())?;
 
     (working.iter())
@@ -77,7 +77,7 @@ fn since(seen: &ViewReader) -> Option<Instant> {
 /// Строки окошка в `now`: шаг и подсказка справа.
 fn rows(step: usize, since: Instant, now: Instant) -> Vec<(String, String)> {
     let spent = now.saturating_duration_since(since);
-    let sign = SPINNER[(spent.as_millis() / SPIN.as_millis()) as usize % SPINNER.len()];
+    let sign = SPINNER[(spent.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
     let rows = STEPS
         .iter()
         .enumerate()
@@ -101,7 +101,8 @@ impl Vcs {
         (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
-        let (Some(Steps(step)), Some(since)) = (self.steps.get(&()), since(seen)) else {
+        let (Some(CurrentStep(step)), Some(since)) = (self.steps.get(&()), preparing_since(seen))
+        else {
             return;
         };
         let rows = rows(*step, since, now);
@@ -134,9 +135,9 @@ impl Vcs {
     /// Следующий кадр знака идущего шага.
     pub(super) fn steps_due(&self, now: Instant, seen: &ViewReader) -> Option<Instant> {
         self.steps.get(&())?;
-        let since = since(seen)?;
-        let turns = now.saturating_duration_since(since).as_millis() / SPIN.as_millis();
+        let since = preparing_since(seen)?;
+        let turns = now.saturating_duration_since(since).as_millis() / SPINNER_INTERVAL.as_millis();
 
-        Some(since + SPIN * (turns as u32 + 1))
+        Some(since + SPINNER_INTERVAL * (turns as u32 + 1))
     }
 }

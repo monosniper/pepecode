@@ -34,25 +34,25 @@
 +        if seen.modifiers_held(Mods::CTRL) && seen.modifiers_held(Mods::SUPER) {
 
 # 16.08 подсказка параметров о прежнем месте показана
-@ hints/sign.rs
--        if Self::spot(cx).as_ref() != Some(&spot) {
-+        if Self::spot(cx).is_none() {
+@ hints/signature.rs
+-        if Self::caret_position(cx).as_ref() != Some(&spot) {
++        if Self::caret_position(cx).is_none() {
 
 # 16.09 отказ сервера подсказку параметров не гасит
-@ hints/sign.rs
-             Told::Refused(_) => {
--                self.sign.remove(&(), cx);
-+                cx.cancel(SIGNING);
+@ hints/signature.rs
+             ServerResponse::Refused(_) => {
+-                self.signature.remove(&(), cx);
++                cx.cancel(SIGNATURE_REQUEST);
 
 # 16.10 сдвиг курсора видимую подсказку параметров не спрашивает
 @ hints/mod.rs
--            ViewId::Caret(path) => self.moved(path, cx),
+-            ViewId::Caret(path) => self.recheck_signature(path, cx),
 +            ViewId::Caret(_) => {}
 
 # 16.11 одна перегрузка забирает стрелки у текста
-@ hints/sign.rs
--        const ONE: &[K] = &[K::CommonCancel];
-+        const ONE: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
+@ hints/signature.rs
+-        const SINGLE_ACTIONS: &[K] = &[K::CommonCancel];
++        const SINGLE_ACTIONS: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
 
 # 16.12 подсказки в коде не едут за правками
 @ hints/inlays.rs
@@ -76,8 +76,8 @@
 
 # 16.16 возврат к оформленным докблокам их не раскладывает
 @ hints/docs.rs
--        (docs.raw, docs.started, docs.laid) = (raw, false, None);
-+        (docs.raw, docs.started, docs.laid) = (raw, true, None);
+-        (docs.raw, docs.started, docs.layout_key) = (raw, false, None);
++        (docs.raw, docs.started, docs.layout_key) = (raw, true, None);
 
 # 16.17 подсказки в коде не доходят до текста
 @ texts/mod.rs
@@ -86,5 +86,5 @@
 
 # 16.18 выключенные подсказки в коде остаются
 @ hints/mod.rs
--                    self.inlays_switched(cx);
+-                    self.reset_inlays(cx);
 +                    self.ask_inlays(cx);

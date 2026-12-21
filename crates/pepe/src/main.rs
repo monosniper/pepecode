@@ -13,7 +13,7 @@ use pepe::{
     session::msg::SessionMsg,
     status::msg::StatusMsg,
     system::{self, ApplyFn, Launch, StartupTask},
-    texts::msg::{How, TextsMsg},
+    texts::msg::{OpenParams, TextsMsg},
     vcs::msg::VcsMsg,
 };
 use pepe_lib::{
@@ -81,7 +81,7 @@ fn main() -> ExitCode {
         .unwrap_or_default();
     let run = system::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
-        exec.send(ConfigMsg::File { file, home, shown });
+        exec.send(ConfigMsg::SettingsPath { file, home, shown });
         if let Some(problem) = problems.into_iter().next() {
             exec.send(StatusMsg::Show(problem));
         }
@@ -95,9 +95,9 @@ fn main() -> ExitCode {
             exec.send(StatusMsg::Journal(path));
         }
         if let Some(path) = launch.file {
-            let how = How {
+            let how = OpenParams {
                 show: true,
-                ..How::default()
+                ..OpenParams::default()
             };
             exec.send(TextsMsg::Open {
                 path,

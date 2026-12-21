@@ -18,47 +18,47 @@ pub struct Question {
     pub checks: Vec<(String, bool)>,
     /// Строки - пути: видны именем и папкой от корня проекта.
     pub paths: bool,
-    pub options: Vec<Choice>,
+    pub options: Vec<QuestionOption>,
     /// Выбранный сначала вариант.
     pub primary: usize,
     /// Вариант Esc и крестика, может быть и не среди кнопок; `None` - Esc молчит, крестик снимает
     /// окошко без ответа.
     pub cancel: Option<usize>,
     pub warning: bool,
-    pub size: Size,
+    pub size: DialogWidth,
     /// Вариант, надпись которого - по отмеченным строкам: сохранить отмеченные (`true` - и выйти).
     pub save: Option<(usize, bool)>,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Choice {
+pub struct QuestionOption {
     pub label: String,
     /// Теряет данные.
     pub danger: bool,
 }
 
-impl Choice {
+impl QuestionOption {
     pub fn new(label: impl Into<String>) -> Self {
-        Choice {
+        QuestionOption {
             label: label.into(),
             danger: false,
         }
     }
 
     pub fn danger(label: impl Into<String>) -> Self {
-        Choice {
+        QuestionOption {
             danger: true,
-            ..Choice::new(label)
+            ..QuestionOption::new(label)
         }
     }
 }
 
 /// Насколько широко окошко.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Size {
+pub enum DialogWidth {
     Small,
     #[default]
-    Usual,
+    Medium,
     Wide,
 }
 
@@ -68,27 +68,27 @@ pub enum Anchor {
     /// Точка окна.
     Point(Point),
     /// Точка окна над областью: меню не выходит из её места, как меню текста.
-    Over(AreaRef, Point),
+    Area(AreaRef, Point),
     /// Место текста: меню в его области и едет с ним.
     Text(PathBuf, (usize, usize)),
 }
 
 /// Меню с данными: строки у спросившего, выбор - ответ ему.
 #[derive(Clone, Debug)]
-pub struct Listing {
+pub struct MenuRequest {
     /// Каким нажатием открыто: повторное нажатие туда же закрывает.
     pub origin: Option<Origin>,
     pub anchor: Anchor,
     pub items: Vec<Item>,
     /// Пункты с подписью под текстом.
-    pub tall: bool,
+    pub two_line_rows: bool,
     /// Список мест в файлах.
-    pub places: Option<Places>,
+    pub places: Option<PlacesHeader>,
 }
 
 /// Шапка списка мест.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Places {
+pub struct PlacesHeader {
     pub title: Text,
     /// Имя, о котором спросили.
     pub name: String,
@@ -101,30 +101,30 @@ pub struct Places {
 pub struct Item {
     pub text: String,
     /// Путь места, подпись под пунктом.
-    pub sub: String,
+    pub detail: String,
     /// Действие, сочетание которого подписано справа.
     pub key: Option<K>,
-    pub sign: Option<Sign>,
+    pub icon: Option<RowIcon>,
     /// `text` - код.
-    pub code: Option<Code>,
+    pub code: Option<CodeSnippet>,
     /// Виды использования битами.
-    pub kinds: u8,
+    pub usage_kinds: u8,
     /// Место в файле: по нему выбор переживает замену строк, файл даёт строке знак.
     pub place: Option<(PathBuf, usize)>,
     /// Строку можно убрать: крестик и Delete.
-    pub forget: bool,
+    pub removable: bool,
 }
 
 /// Строка кода: подсветка в байтах и найденное имя в символах.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Code {
+pub struct CodeSnippet {
     pub spans: Arc<[Span]>,
     pub found: (usize, usize),
 }
 
 /// Знак в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sign {
+pub enum RowIcon {
     Folder,
     FolderOpen,
     /// Нынешнее значение: при открытии выбрано оно.
@@ -134,40 +134,40 @@ pub enum Sign {
 
 /// О чём спрашивают `Popup`.
 #[derive(Clone, Debug)]
-pub enum Ask {
+pub enum PopupRequest {
     Question(Question),
-    Menu(Listing),
+    Menu(MenuRequest),
 }
 
 /// Ответ окошка или меню; закрыто без выбора - `Reply::Withdrawn`.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Picked {
+pub enum PopupAnswer {
     /// Вариант окошка и флажки его строк.
-    Option { option: usize, checks: Vec<bool> },
+    Button { option: usize, checks: Vec<bool> },
     /// Строка меню по номеру среди всех; `aside` - в соседнюю панель.
     Item { item: usize, aside: bool },
     /// Строку убрать; меню открыто и ждёт `PopupMsg::Reload`.
-    Forget(usize),
+    RemoveItem(usize),
     /// Вид использований скрыт или возвращён; меню открыто.
     Filter(usize),
 }
 
 #[derive(Debug)]
 pub enum PopupMsg {
-    Ask(Ask, Responder<super::Popup>),
+    Ask(PopupRequest, Responder<super::Popup>),
     /// Вопрос снят спросившим.
     Withdrawn(QuestionId),
     /// Меню действий у области `at`: там они и выполняются.
     Menu {
         origin: Origin,
-        at: AreaRef,
+        area: AreaRef,
         anchor: Anchor,
         acts: Vec<K>,
         /// Включённые переключатели из `acts`: пункт - выключить.
-        on: Vec<K>,
+        enabled: Vec<K>,
     },
     /// Другие строки открытого меню с данными, о котором спросил `owner`.
-    Reload {
+    ReplaceItems {
         owner: ComponentId,
         items: Vec<Item>,
     },

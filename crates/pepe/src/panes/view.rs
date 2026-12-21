@@ -13,7 +13,7 @@ pub fn text_area(path: PathBuf) -> AreaRef {
 }
 
 /// Полоса вкладок левой или правой (`right`) панели.
-pub const fn strip(right: bool) -> AreaRef {
+pub const fn tab_bar_area(right: bool) -> AreaRef {
     AreaRef {
         component: ComponentId::Panes,
         area: AreaId::TabBar { right },
@@ -22,15 +22,15 @@ pub const fn strip(right: bool) -> AreaRef {
 
 /// Показанное в левой и правой панели.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ShownView {
+pub struct ShownFilesView {
     pub shown: [Option<PathBuf>; 2],
-    pub right: bool,
+    pub right_active: bool,
 }
 
-impl ShownView {
+impl ShownFilesView {
     /// Файл активной панели.
     pub fn active(&self) -> Option<&PathBuf> {
-        self.shown[usize::from(self.right)].as_ref()
+        self.shown[usize::from(self.right_active)].as_ref()
     }
 }
 
@@ -39,14 +39,14 @@ pub struct ShownFiles;
 impl ViewType for ShownFiles {
     type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
-    type Value = ShownView;
+    type Value = ShownFilesView;
 }
 
 /// Вкладки панелей по порядку и верхний видимый ряд каждой полосы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabsView {
     pub rows: [Vec<PathBuf>; 2],
-    pub tops: [usize; 2],
+    pub first_visible_rows: [usize; 2],
 }
 
 pub struct Tabs;
@@ -61,14 +61,14 @@ impl ViewType for Tabs {
 /// показано. Второе - место предпросмотра справа от текста активной панели и зазор перед ним в
 /// этом месте.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct IslandsView(
+pub struct PaneRectsView(
     pub [Option<Island>; 2],
     pub Option<(pepe_ui::draw::Area, usize)>,
 );
 
-impl IslandsView {
+impl PaneRectsView {
     /// Листы островов.
-    pub fn sheets(&self) -> impl Iterator<Item = pepe_ui::draw::Area> {
+    pub fn pages(&self) -> impl Iterator<Item = pepe_ui::draw::Area> {
         self.0.into_iter().flatten().map(|island| island.sheet)
     }
 }
@@ -76,10 +76,10 @@ impl IslandsView {
 pub struct PaneRects;
 
 /// Место текста активной панели.
-pub fn pane(seen: &ViewReader) -> pepe_ui::draw::Area {
+pub fn active_text_area(seen: &ViewReader) -> pepe_ui::draw::Area {
     let right = seen
         .read::<ShownFiles>(&())
-        .is_some_and(|shown| shown.right);
+        .is_some_and(|shown| shown.right_active);
     let islands = seen.read::<PaneRects>(&());
     let island = islands.and_then(|it| it.0[usize::from(right)]);
 
@@ -89,7 +89,7 @@ pub fn pane(seen: &ViewReader) -> pepe_ui::draw::Area {
 impl ViewType for PaneRects {
     type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
-    type Value = IslandsView;
+    type Value = PaneRectsView;
 }
 
 /// Место новой панели, если протягиваемую вкладку бросят сейчас.

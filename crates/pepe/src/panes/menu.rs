@@ -16,7 +16,7 @@ use crate::{
     layout::view::WindowLayout,
     popup::{
         Popup,
-        msg::{Anchor, Ask, Item, Listing},
+        msg::{Anchor, Item, MenuRequest, PopupRequest},
     },
     status::msg::StatusMsg,
     texts::msg::TextsMsg,
@@ -28,7 +28,8 @@ const MENU: RequestSlot = RequestSlot::new("tab menu");
 impl Panes {
     /// Закрывает вкладки по пункту `action` вкладки `path`.
     pub(super) fn close(&self, path: &PathBuf, action: CloseAction, cx: &mut Cx<Self>) {
-        let paths = (self.sides.get(&())).map_or_else(Vec::new, |it| it.closing(path, action));
+        let paths =
+            (self.state.get(&())).map_or_else(Vec::new, |it| it.tabs_to_close(path, action));
         if !paths.is_empty() {
             cx.send(TextsMsg::Close { paths });
         }
@@ -43,13 +44,13 @@ impl Panes {
     }
 
     /// Правая кнопка на поле редактора в точке `at`: клавиши - панели под ней, меню - её текста.
-    pub(super) fn around(&mut self, at: Point, cx: &mut Cx<Self>) {
+    pub(super) fn margin_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
         let right = cx.read::<WindowLayout>(&()).is_some_and(|rooms| {
             let column = rooms.columns[1];
 
             column.width > 0 && at.x >= column.left as f64
         });
-        self.go(cx, |sides| sides.select(right));
+        self.switch_tab(cx, |sides| sides.select(right));
         cx.focus(EDITOR);
         if let Some(path) = self.shown() {
             cx.send(TextsMsg::Menu { path, at });
@@ -76,19 +77,18 @@ impl Panes {
             }
         };
         let act = Action::Menu;
-        let listing = Listing {
+        let listing = MenuRequest {
             origin: Some(Origin {
                 action: act,
                 source,
             }),
             anchor: Anchor::Point(at),
             items: TabAction::ALL.iter().map(item).collect(),
-            tall: false,
+            two_line_rows: false,
             places: None,
         };
-        cx.ask::<Popup>(Ask::Menu(listing), MENU, move |answer| PanesMsg::Picked {
-            opened,
-            answer,
+        cx.ask::<Popup>(PopupRequest::Menu(listing), MENU, move |answer| {
+            PanesMsg::Picked { opened, answer }
         });
     }
 
@@ -100,7 +100,7 @@ impl Panes {
             return;
         };
         match *action {
-            TabAction::Carry => self.carry(&path, None, cx),
+            TabAction::Carry => self.move_to_pane(&path, None, cx),
             TabAction::Path(form) => Self::copy_path(&path, form, cx),
             TabAction::Close | TabAction::Others | TabAction::Right | TabAction::All => {
                 if let Some(action) = action.close() {

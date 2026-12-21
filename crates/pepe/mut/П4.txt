@@ -184,8 +184,8 @@
 
 # 4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
--let word = Command::SelectWord(sheet.letter(at, place));
-+let word = Command::SelectWord(sheet.boundary(at, place));
+-let word = Command::SelectWord(sheet.char_for_word(at, place));
++let word = Command::SelectWord(sheet.caret_position_at(at, place));
 
 # 4.34 нажатие с Alt тянет выделение
 @ texts/pointer.rs
@@ -209,18 +209,22 @@
 
 # 4.38 у границы панели нет наименьшего
 @ layout/mod.rs
--self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
+-        self.resize(cx, |sizes| {
+-            sizes.panel = width.min(half).max(MIN_PANEL_WIDTH)
+-        });
 +self.resize(cx, |sizes| sizes.panel = width.min(half));
 
 # 4.39 граница уходит дальше середины
 @ layout/mod.rs
--self.resize(cx, |sizes| sizes.panel = width.min(half).max(PANEL_MIN));
-+self.resize(cx, |sizes| sizes.panel = width.max(PANEL_MIN) + half * 0.0);
+-        self.resize(cx, |sizes| {
+-            sizes.panel = width.min(half).max(MIN_PANEL_WIDTH)
+-        });
++self.resize(cx, |sizes| sizes.panel = width.max(MIN_PANEL_WIDTH) + half * 0.0);
 
 # 4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
 -            (_, InputSource::DragHandle) if clicks > 1 => {
--                self.resize(cx, |sizes| sizes.panel = WIDTH)
+-                self.resize(cx, |sizes| sizes.panel = DEFAULT_PANEL_WIDTH)
 -            }
 
 # 4.41 двойной щелчок по заголовку ведёт окно
@@ -254,7 +258,7 @@
 # 4.47 полоса прокрутки под указателем останавливает протяжку
 @ texts/pointer.rs
 -if seen.captured_source(&area) == Some(InputSource::Text) {
-+if seen.captured_source(&area) == Some(InputSource::Text) && !open.beyond(at, place, now, seen) {
++if seen.captured_source(&area) == Some(InputSource::Text) && !open.is_outside_text(at, place, now, seen) {
 
 # 4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer.rs
@@ -265,8 +269,8 @@
 
 # 4.49 колесо гасит сообщение
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Wheel)) => self.hush(cx),
- Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Wheel)) => self.clear_notice(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 
 # 4.50 размер кода меняется молча
 @ config/mod.rs
@@ -275,13 +279,15 @@
 
 # 4.51 причина отказа не говорится
 @ status/mod.rs
--Event::Exec(ExecEvent::ActionRefused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
+-            Event::Exec(ExecEvent::ActionRefused(why)) => {
+-                self.show_notice(t(*why).into(), Tone::Plain, cx)
+-            }
 +Event::Exec(ExecEvent::ActionRefused(_)) => {}
 
 # 4.52 кодировка под указателем не подсвечена
 @ status/bar.rs
--if self.hot == Some(InputSource::Encoding) {
-+if self.hot == Some(InputSource::Unnamed) {
+-if self.hovered == Some(InputSource::Encoding) {
++if self.hovered == Some(InputSource::Unnamed) {
 
 # 4.53 свёртка щелчком по знаку прокручивает к курсору и молчит
 @ texts/pointer.rs

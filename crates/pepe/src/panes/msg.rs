@@ -3,44 +3,47 @@ use std::path::PathBuf;
 use pepe_core::Cursor;
 use pepe_lib::editor::tabs::{CloseAction, PathForm};
 
-use crate::{exec::Reply, popup::msg::Picked};
+use crate::{exec::Reply, popup::msg::PopupAnswer};
 
 #[derive(Debug)]
 pub enum PanesMsg {
     /// Вкладка открытого текста: в панели клавиш или соседней (`aside`); уже стоящая остаётся
     /// на месте, а с `aside` из панели клавиш переезжает. Показанная берёт клавиши, если не
     /// `stay`.
-    Put {
+    PlaceTab {
         path: PathBuf,
-        aside: bool,
+        in_other_pane: bool,
         show: bool,
-        stay: bool,
+        keep_focus: bool,
         /// Читаемых больше нет: порядок прошлого сеанса больше не нужен.
-        settled: bool,
+        restore_done: bool,
     },
     /// Вкладки прошлого сеанса встанут по его порядку, как только откроются их тексты.
-    Resume(Order),
+    RestoreOrder(TabOrder),
     /// Закрыть вкладки панели с клавишами: какие - относительно показанной.
     Close(CloseAction),
     /// Записать показанное в активной панели.
     SaveShown,
     /// Клавиши - левой или правой панели.
-    Side { right: bool },
+    FocusPane { right: bool },
     /// Вкладка своей панели на столько дальше по кругу.
     Cycle(isize),
     /// Показанную вкладку - в левую или правую панель.
-    Carry { right: bool },
+    MoveTab { right: bool },
     /// Путь показанной вкладки - в буфер обмена.
     CopyPath(PathForm),
     /// Ответ меню вкладки, чей текст открыт под номером `opened`.
-    Picked { opened: u64, answer: Reply<Picked> },
+    Picked {
+        opened: u64,
+        answer: Reply<PopupAnswer>,
+    },
     /// Показ сменился: ряды полосы прокручиваются к показанной вкладке.
     Reveal,
 }
 
 /// Порядок вкладок прошлого сеанса: ряды панелей, показанное в активной и в другой.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Order {
+pub struct TabOrder {
     pub rows: [Vec<PathBuf>; 2],
     pub shown: Option<PathBuf>,
     pub other: Option<PathBuf>,
@@ -49,7 +52,7 @@ pub struct Order {
 #[derive(Debug)]
 pub enum PanesEvent {
     /// Пользователь ушёл с места другой вкладкой или панелью.
-    Left {
+    PlaceLeft {
         from: (PathBuf, Cursor),
         /// В нём искали: строка поиска закрывается раньше, чем о событии узнают.
         searching: bool,

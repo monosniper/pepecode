@@ -10,8 +10,9 @@ use pepe_ui::{
     text::{CountNoun, Phrase, Text as Label, t},
 };
 
-use super::view::{AskingView, NoticeView, STATUS, asking};
+use super::view::{NoticeView, STATUS, StatusInputView, open_input_line};
 use crate::{
+    claude_chats::view::PermissionRequest,
     config::view::Language,
     exec::{
         ViewReader,
@@ -20,17 +21,16 @@ use crate::{
     },
     search::view::Prompt,
     servers::view::LanguageServer,
-    talk::view::PermissionRequest,
-    texts::view::{Caret, CaretView, Text, TextView, decor, facing},
-    viewers::view::{ViewedView, ViewerContent},
+    texts::view::{Caret, CaretView, Text, TextView, current_text, decor},
+    viewers::view::{ViewerContent, ViewerContentView},
 };
 
 /// Место нажимаемого в строке: края, верх и высота.
-type Hit = (InputSource, (f32, f32), (i32, usize));
+type ClickableItem = (InputSource, (f32, f32), (i32, usize));
 
 /// Пункты показанного текста справа.
 #[derive(Default)]
-struct About {
+struct TextSummary {
     path: String,
     /// Ошибки и предупреждения.
     problems: (usize, usize),
@@ -38,28 +38,28 @@ struct About {
     /// Номер пункта с кодировкой.
     encoding: Option<usize>,
     /// Работает ли сервер языка: точка перед первым пунктом.
-    served: bool,
+    has_server: bool,
     position: String,
 }
 
 pub(super) struct Bar<'a> {
     area: Area,
-    about: About,
+    text_summary: TextSummary,
     notice: Option<&'a NoticeView>,
     /// Знак работы и кадр его вращения.
-    job: Option<(ActivityView, usize)>,
+    work_indicator: Option<(ActivityView, usize)>,
     /// Запрос разрешения чата: следом за знаком.
-    asks: Option<&'a str>,
+    permission_text: Option<&'a str>,
     /// Место строки под указателем.
-    hot: Option<InputSource>,
+    hovered: Option<InputSource>,
     /// Строка ввода на месте сообщения.
-    asking: Option<&'a AskingView>,
+    input_line: Option<&'a StatusInputView>,
     look: &'a Look,
     fonts: &'a Fonts,
 }
 
 /// Подпись знака.
-fn label(sign: WorkIndicator) -> &'static str {
+fn work_label(sign: WorkIndicator) -> &'static str {
     t(match sign {
         WorkIndicator::Chatting => return "Claude",
         WorkIndicator::Opening => Label::WorkOpening,
@@ -86,7 +86,7 @@ fn label(sign: WorkIndicator) -> &'static str {
 }
 
 /// Сколько курсоров или выделенного; выделенное при строке ввода не показано.
-fn chosen(caret: &CaretView, seen: &ViewReader) -> Option<String> {
+fn selection_text(caret: &CaretView, seen: &ViewReader) -> Option<String> {
     let count = caret.carets.len();
     if count > 1 {
         return Some(Phrase::Count(CountNoun::Carets, count).to_string());
@@ -102,17 +102,17 @@ fn chosen(caret: &CaretView, seen: &ViewReader) -> Option<String> {
         .then(|| selected.to_string())
 }
 
-fn named(language: Language, server: Option<&String>) -> String {
+fn language_label(language: Language, server: Option<&String>) -> String {
     match server {
         Some(server) => format!("{} · {server}", language.title()),
         None => language.title().to_owned(),
     }
 }
 
-impl About {
+impl TextSummary {
     /// Сведения о тексте перед пользователем; у файла не с текстом - только путь.
-    fn shown(seen: &ViewReader) -> Option<About> {
-        let file = facing(seen)?;
+    fn shown(seen: &ViewReader) -> Option<TextSummary> {
+        let file = current_text(seen)?;
         let (text, caret) = (seen.read::<Text>(file)?, seen.read::<Caret>(file)?);
         let path = seen
             .read::<Project>(&())
@@ -120,10 +120,10 @@ impl About {
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         let problems = decor(file, seen).problems;
         let errors = problems.iter().filter(|problem| problem.3).count();
-        let about = About {
+        let about = TextSummary {
             path: parts.join(" / "),
             problems: (errors, problems.len() - errors),
-            ..About::default()
+            ..TextSummary::default()
         };
 
         Some(match text.supported {
@@ -133,9 +133,9 @@ impl About {
     }
 
     /// Место во вкладке не текста: страница PDF, размер и масштаб картинки.
-    fn viewed(self, file: &std::path::PathBuf, seen: &ViewReader) -> About {
+    fn viewed(self, file: &std::path::PathBuf, seen: &ViewReader) -> TextSummary {
         let position = match seen.read::<ViewerContent>(file) {
-            Some(ViewedView::Pdf {
+            Some(ViewerContentView::Pdf {
                 pages: Some(pages),
                 current,
                 ..
@@ -144,7 +144,7 @@ impl About {
                 pages: *pages,
             }
             .to_string(),
-            Some(ViewedView::Picture {
+            Some(ViewerContentView::Picture {
                 size: (width, height),
                 scale,
                 video,
@@ -162,14 +162,19 @@ impl About {
             _ => String::new(),
         };
 
-        About { position, ..self }
+        TextSummary { position, ..self }
     }
 
-    fn text(self, text: &TextView, caret: &CaretView, seen: &ViewReader) -> About {
+    fn text(self, text: &TextView, caret: &CaretView, seen: &ViewReader) -> TextSummary {
         let server = text.language.map(Language::module);
         let server = server.and_then(|it| seen.read::<LanguageServer>(&it)?.name.as_ref());
-        let language = text.language.map(|language| named(language, server));
-        let mut items: Vec<String> = chosen(caret, seen).into_iter().chain(language).collect();
+        let language = text
+            .language
+            .map(|language| language_label(language, server));
+        let mut items: Vec<String> = selection_text(caret, seen)
+            .into_iter()
+            .chain(language)
+            .collect();
         let ending = match text.line_break {
             "\r\n" => "CRLF",
             "\r" => "CR",
@@ -185,10 +190,10 @@ impl About {
             format!("{ending} · {indent}"),
         ]);
 
-        About {
+        TextSummary {
             items,
             encoding,
-            served: server.is_some(),
+            has_server: server.is_some(),
             position: format!("{}:{}", caret.cursor.line + 1, caret.cell + 1),
             ..self
         }
@@ -202,17 +207,17 @@ impl<'a> Bar<'a> {
         job: Option<(ActivityView, usize)>,
         seen: &ViewReader<'a>,
     ) -> Self {
-        let about = About::shown(seen).unwrap_or_default();
-        let asking = asking(seen);
+        let about = TextSummary::shown(seen).unwrap_or_default();
+        let input_line = open_input_line(seen);
         // При строке ввода - только счётчики замечаний, подпись и поле.
-        let (about, notice, job) = match asking {
+        let (text_summary, notice, work_indicator) = match input_line {
             Some(_) => {
                 let problems = about.problems;
 
                 (
-                    About {
+                    TextSummary {
                         problems,
-                        ..About::default()
+                        ..TextSummary::default()
                     },
                     None,
                     None,
@@ -223,14 +228,14 @@ impl<'a> Bar<'a> {
 
         Bar {
             area,
-            about,
+            text_summary,
             notice,
-            job,
-            asking,
-            asks: seen
+            work_indicator,
+            input_line,
+            permission_text: seen
                 .read::<PermissionRequest>(&())
                 .and_then(Option::as_deref),
-            hot: seen.hovered_source(&STATUS),
+            hovered: seen.hovered_source(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
         }
@@ -284,11 +289,11 @@ impl<'a> Bar<'a> {
 
     /// Слева - путь, счётчики замечаний, сообщение и знак работы, справа - пункты и место
     /// курсора. Итог - места нажимаемого.
-    fn draw(&self, out: &mut Display) -> [Option<Hit>; 2] {
+    fn draw(&self, out: &mut Display) -> [Option<ClickableItem>; 2] {
         let (theme, ui) = (&self.look.theme, self.look.scale.ui);
         let Area { width, height, .. } = self.area;
         let gap = Sizes::GAP * ui;
-        let About { path, problems, .. } = &self.about;
+        let TextSummary { path, problems, .. } = &self.text_summary;
         out.fill((0.0, width as f32), 0, height, theme.chrome);
         let mut left = Sizes::LEFT * ui;
         if !path.is_empty() {
@@ -318,14 +323,14 @@ impl<'a> Bar<'a> {
             link = (text == NOTICE).then_some((InputSource::Notice, (start, left), (0, height)));
             left += gap;
         }
-        if let Some((lit, turn)) = self.job {
-            left = self.job(out, lit, turn, left) + gap;
+        if let Some((lit, turn)) = self.work_indicator {
+            left = self.paint_work_indicator(out, lit, turn, left) + gap;
         }
-        if let Some(asks) = self.asks {
+        if let Some(asks) = self.permission_text {
             self.write(out, Face::Caption, asks, left, theme.muted);
         }
         let encoding = self.items(out);
-        if let Some(asking) = self.asking {
+        if let Some(asking) = self.input_line {
             let label = format!("{}: ", asking.label);
             self.write(out, Face::Caption, &label, left, theme.muted);
             let (look, fonts) = (self.look, self.fonts);
@@ -347,7 +352,13 @@ impl<'a> Bar<'a> {
 
     /// Кольцо хода, подпись и проценты с левого края `left`; без процентов кольцо вращается.
     /// Итог - правый край.
-    fn job(&self, out: &mut Display, lit: ActivityView, turn: usize, left: f32) -> f32 {
+    fn paint_work_indicator(
+        &self,
+        out: &mut Display,
+        lit: ActivityView,
+        turn: usize,
+        left: f32,
+    ) -> f32 {
         let (ui, muted) = (self.look.scale.ui, self.look.theme.muted);
         let (from, sweep) = match lit.percent {
             Some(percent) => (0.0, percent.min(100) as f32 / 100.0),
@@ -365,7 +376,7 @@ impl<'a> Bar<'a> {
             });
         }
         let left = left + 12.0 * ui + 6.0 * ui;
-        let right = left + self.write(out, Face::Caption, label(lit.indicator), left, muted);
+        let right = left + self.write(out, Face::Caption, work_label(lit.indicator), left, muted);
         match lit.percent {
             Some(percent) => {
                 let percent = format!("{percent}%");
@@ -376,9 +387,9 @@ impl<'a> Bar<'a> {
     }
 
     /// Пункты справа; итог - место кодировки.
-    fn items(&self, out: &mut Display) -> Option<Hit> {
+    fn items(&self, out: &mut Display) -> Option<ClickableItem> {
         let (theme, scale) = (&self.look.theme, self.look.scale);
-        let (height, about) = (self.area.height, &self.about);
+        let (height, about) = (self.area.height, &self.text_summary);
         let measure = |text: &str| self.fonts.width(Face::Caption, text, scale);
         let mut right = self.area.width as f32 - Sizes::LEFT * scale.ui;
         right -= measure(&about.position);
@@ -392,7 +403,7 @@ impl<'a> Bar<'a> {
                 let (pad, tall) = (Sizes::ITEM_PAD * scale.ui, scale.size(Sizes::ITEM));
                 let top = (height as i32 - tall as i32) / 2;
                 let edges = (right - pad, right + width + pad);
-                if self.hot == Some(InputSource::Encoding) {
+                if self.hovered == Some(InputSource::Encoding) {
                     let radius = 4.0 * scale.ui;
                     out.round(edges, (top, tall), radius, self.look.on_frame(FILL_HOVER));
                     color = theme.text;
@@ -400,7 +411,7 @@ impl<'a> Bar<'a> {
                 encoding = Some((InputSource::Encoding, edges, (top, tall)));
             }
             self.write(out, Face::Caption, item, right, color);
-            if index == 0 && about.served {
+            if index == 0 && about.has_server {
                 let side = scale.size(6.0);
                 let dot = right - 6.0 * scale.ui - side as f32;
                 let top = (height as i32 - side as i32) / 2;

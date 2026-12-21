@@ -14,11 +14,11 @@ use crate::{
         input::{Button, InputSource},
         view::{Point, PointerTarget},
     },
-    need::{msg::NeedMsg, view::Environment},
     popup::view::OpenMenu,
-    setup::view::{SCREEN, SettingsState},
-    texts::msg::{How, TextsMsg},
-    viewers::view::{ViewedView, ViewerContent},
+    requirements::{msg::RequirementsMsg, view::Environment},
+    settings_screen::view::{SCREEN, SettingsState},
+    texts::msg::{OpenParams, TextsMsg},
+    viewers::view::{ViewerContent, ViewerContentView},
 };
 
 /// Пункт `text` открытого меню выбран клавишами и нажат; всё начатое кончено.
@@ -59,9 +59,9 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
     both(&[("src/a.rs", ""), ("b.rs", "")], |h| {
         h.open("src/a.rs", false);
         let path = outside.join("c.rs");
-        let how = How {
+        let how = OpenParams {
             show: true,
-            ..How::default()
+            ..OpenParams::default()
         };
         h.exec.send(TextsMsg::Open {
             path,
@@ -152,7 +152,7 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
 }
 
 fn screen(h: &Harness) -> Option<(usize, usize)> {
-    h.see::<SettingsState>(&()).map(|it| it.at)
+    h.see::<SettingsState>(&()).map(|it| it.selected)
 }
 
 /// Точка окна над местом с источником нажатия `wanted`: ищется указателем по сетке.
@@ -233,7 +233,7 @@ fn environment_section_sums_up_what_is_missing() {
         let all = t(Label::AllInPlace).to_owned();
         assert!(drawn(&h).contains(&all), "{:?}", drawn(&h));
         h.absent(&["ffmpeg"]);
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::Recheck);
         h.settle();
         let missing = Phrase::Missing(1).to_string();
         let words = drawn(&h);
@@ -242,7 +242,7 @@ fn environment_section_sums_up_what_is_missing() {
             "{words:?}"
         );
         let needs = h.see::<Environment>(&()).unwrap().clone();
-        let rows = crate::need::view::rows(needs.as_deref());
+        let rows = crate::requirements::view::rows(needs.as_deref());
         assert_eq!(rows[0].label, missing);
         let ffmpeg = rows
             .iter()
@@ -263,7 +263,7 @@ fn unpacking_repeats_by_itself_after_install() {
         h.open("a.7z", false);
         assert_eq!(h.title(), None);
         h.absent(&["7z"]);
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::Recheck);
         h.settle();
         h.key("Enter");
         h.settle();
@@ -279,14 +279,14 @@ fn unpacking_repeats_by_itself_after_install() {
         while h.exec.receive_background() {}
         assert_eq!(h.title(), None);
         let unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
-            Some(ViewedView::Archive { unpacking, .. }) => *unpacking,
+            Some(ViewerContentView::Archive { unpacking, .. }) => *unpacking,
             other => panic!("{other:?}"),
         };
         assert!(unpacking, "распаковка началась без второго нажатия");
         let needs = h.see::<Environment>(&()).unwrap().clone().unwrap();
         let seven = needs.iter().find(|it| it.name == "7z").expect("строка 7z");
         assert!(seven.found.is_some());
-        let rows = crate::need::view::rows(Some(&needs));
+        let rows = crate::requirements::view::rows(Some(&needs));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::Mark(true)));
         h.settle();

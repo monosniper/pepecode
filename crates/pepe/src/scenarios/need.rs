@@ -12,11 +12,11 @@ use crate::{
         ComponentId, Reply,
         view::{AreaId, WorkIndicator, WorkIndicators},
     },
-    need::{
-        msg::{Answer, NeedMsg, Purpose, Question},
+    popup::view::Dialog,
+    requirements::{
+        msg::{Purpose, Question, RequirementAnswer, RequirementsMsg},
         view::Environment,
     },
-    popup::view::Dialog,
     servers::view::{LanguageServer, ServerState},
     system::{Installed, Missing},
 };
@@ -41,7 +41,7 @@ fn ask(h: &mut Harness, question: Question) {
     h.exec.send(WitnessMsg::Need("проба", question));
 }
 
-fn needs(h: &Harness) -> Vec<Reply<Answer>> {
+fn needs(h: &Harness) -> Vec<Reply<RequirementAnswer>> {
     h.see::<ObserverRecord>(&())
         .map_or(Vec::new(), |it| it.needs.clone())
 }
@@ -63,7 +63,7 @@ fn signs(h: &Harness) -> Vec<WorkIndicator> {
 /// Окружение проверено снова: этих программ нет.
 fn without(h: &mut Harness, names: &[&str]) {
     h.absent(names);
-    h.exec.send(NeedMsg::Recheck);
+    h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
 
@@ -79,9 +79,9 @@ fn state(h: &Harness) -> Option<ServerState> {
     Some(served.state)
 }
 
-const PRESENT: Reply<Answer> = Reply::Answered(Answer::Present);
-const INSTALLED: Reply<Answer> = Reply::Answered(Answer::Installed);
-const DROPPED: Reply<Answer> = Reply::Answered(Answer::Dropped);
+const PRESENT: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Present);
+const INSTALLED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Installed);
+const DROPPED: Reply<RequirementAnswer> = Reply::Answered(RequirementAnswer::Declined);
 
 /// Отмена: сервера нет, и о нём до перезапуска не спрашивают.
 #[test]
@@ -320,20 +320,20 @@ fn question_waits_for_the_survey() {
         assert!(signs(&h).contains(&WorkIndicator::CheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
         ask(&mut h, video());
-        h.exec.send(NeedMsg::Survey);
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::ShowReport);
+        h.exec.send(RequirementsMsg::Recheck);
         assert_eq!(needs(&h), []);
         h.settle();
         assert_eq!(
             (needs(&h), signs(&h), h.surveys()),
             (vec![PRESENT], vec![], 1)
         );
-        h.exec.send(NeedMsg::Survey);
+        h.exec.send(RequirementsMsg::ShowReport);
         h.settle();
         assert_eq!(h.surveys(), 1, "итог уже есть");
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::Recheck);
         let going = h.start();
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::Recheck);
         h.finish(going);
         h.settle();
         assert_eq!(h.surveys(), 2);
@@ -344,7 +344,7 @@ fn question_waits_for_the_survey() {
 #[test]
 fn survey_is_about_the_commands_of_now() {
     both(FILES, |h| {
-        h.exec.send(NeedMsg::Recheck);
+        h.exec.send(RequirementsMsg::Recheck);
         h.configure(|it| it.claude = "мой-claude".into());
         let needs = h.see::<Environment>(&()).unwrap().as_ref().unwrap();
         assert!(needs.iter().any(|it| it.name == "мой-claude"));
@@ -361,12 +361,12 @@ fn row_of_the_environment_is_copied() {
             needs.iter().position(|it| it.name == name).unwrap()
         };
         for (name, text) in [("git", "/bin/git"), ("ffmpeg", "sudo apt install ffmpeg")] {
-            h.exec.send(NeedMsg::Copy(row(h, name)));
+            h.exec.send(RequirementsMsg::Copy(row(h, name)));
             h.settle();
             assert_eq!(h.copied().as_deref(), Some(text));
             assert_eq!(h.notice().unwrap().0, format!("скопировано: {text}"));
         }
-        h.exec.send(NeedMsg::Copy(1000));
+        h.exec.send(RequirementsMsg::Copy(1000));
         h.settle();
         assert_eq!(
             h.copied().as_deref(),

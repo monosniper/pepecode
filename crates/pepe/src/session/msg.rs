@@ -9,7 +9,7 @@ use crate::{
         view::{Origin, Point},
         work::Answer,
     },
-    popup::msg::Picked,
+    popup::msg::PopupAnswer,
     system::RescuedFile,
 };
 
@@ -20,14 +20,14 @@ pub enum SessionMsg {
     /// Открыть проект `root` в этом окне; о правках прежнего спросит `Guard`.
     Open(PathBuf),
     /// Ответ `Guard`, можно ли сменить проект на `root`.
-    Left { root: PathBuf, reply: Reply<bool> },
+    SwitchAnswered { root: PathBuf, reply: Reply<bool> },
     /// Прочитан сеанс проекта `root`.
     Read {
         root: PathBuf,
-        answer: Answer<Box<Resume>>,
+        answer: Answer<Box<SavedSession>>,
     },
     /// Прочитанный сеанс проекта `root` роздан: заказы раздачи не отброшены паникой.
-    Handed(PathBuf),
+    Restored(PathBuf),
     /// Прочитан список недавних проектов: каталог и его подпись.
     Recent(Answer<Vec<(PathBuf, String)>>),
     /// Найдено спасённое после сбоя для проекта `root`.
@@ -36,38 +36,41 @@ pub enum SessionMsg {
         answer: Answer<Vec<RescuedFile>>,
     },
     /// Ответ окошка о спасённом.
-    Restore(Reply<Picked>),
+    RescueAnswered(Reply<PopupAnswer>),
     /// Работа каталога состояния кончилась.
-    Kept,
+    StateWritten,
     /// Запись окна и сеанса заказана или не нужна: заказ не отброшен паникой.
-    Ordered,
+    SaveQueued,
     /// Выбрать папку в окошке системы.
     Choose,
     /// Ответ окошка выбора папки.
-    Chosen(Answer<Option<PathBuf>>),
+    FolderChosen(Answer<Option<PathBuf>>),
     /// Второе окно кончилось.
-    Launched(Answer<Result<(), String>>),
+    LaunchFinished(Answer<Result<(), String>>),
     /// Меню проекта: недавние проекты и выбор папки; `at` - точка нажатия кнопки.
     Menu { origin: Origin, at: Option<Point> },
     /// Ответ меню проекта.
-    Projects(Reply<Picked>),
+    ProjectMenuAnswered(Reply<PopupAnswer>),
     /// Ответ меню недавнего проекта `root` стартового экрана.
-    Recalled { root: PathBuf, reply: Reply<Picked> },
+    RecentMenuAnswered {
+        root: PathBuf,
+        reply: Reply<PopupAnswer>,
+    },
     /// Окно - просмотр ветки: сеанс проекта не читается и не пишется.
     Review,
 }
 
 /// Прочитанный сеанс проекта.
 #[derive(Debug, Default)]
-pub struct Resume {
+pub struct SavedSession {
     /// Раскрытые каталоги.
     pub dirs: Vec<PathBuf>,
     /// Вкладки левой (при одной панели - единственной) и правой панели, которые есть на диске.
     pub tabs: Vec<PathBuf>,
-    pub sides: Vec<PathBuf>,
+    pub right_tabs: Vec<PathBuf>,
     /// Показанное в активной панели и в другой.
     pub shown: Option<PathBuf>,
-    pub other: Option<PathBuf>,
+    pub shown_in_other: Option<PathBuf>,
     /// Доля левой панели.
     pub share: Option<f32>,
     /// Панель файлов спрятана в полоску.

@@ -39,16 +39,16 @@ use crate::{
         ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent, ServerStart,
         System, Target, WatchEvent,
     },
-    viewers::view::{ViewedView, ViewerContent, view_area},
+    viewers::view::{ViewerContent, ViewerContentView, view_area},
 };
 
-fn viewed(h: &Harness, name: &str) -> Option<ViewedView> {
+fn viewed(h: &Harness, name: &str) -> Option<ViewerContentView> {
     h.see::<ViewerContent>(&h.path(name)).cloned()
 }
 
 fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
     match viewed(h, name)? {
-        ViewedView::Note {
+        ViewerContentView::Note {
             error,
             title,
             detail,
@@ -76,15 +76,23 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
         assert_eq!(title, t(Label::PdfUnreadable), "PDF при любом регистре");
         h.open("a.tar.gz", false);
         assert!(
-            matches!(viewed(h, "a.tar.gz"), Some(ViewedView::Archive { .. })),
+            matches!(
+                viewed(h, "a.tar.gz"),
+                Some(ViewerContentView::Archive { .. })
+            ),
             "{:?}",
             viewed(h, "a.tar.gz")
         );
         h.open("a.mp4", false);
-        let video = |view| matches!(view, Some(ViewedView::Picture { video: Some(_), .. }));
+        let video = |view| {
+            matches!(
+                view,
+                Some(ViewerContentView::Picture { video: Some(_), .. })
+            )
+        };
         assert!(video(viewed(h, "a.mp4")), "{:?}", viewed(h, "a.mp4"));
         h.open("a.png", false);
-        let picture = |view| matches!(view, Some(ViewedView::Picture { video: None, .. }));
+        let picture = |view| matches!(view, Some(ViewerContentView::Picture { video: None, .. }));
         assert!(picture(viewed(h, "a.png")), "{:?}", viewed(h, "a.png"));
         h.open("a.php", false);
         assert_eq!(viewed(h, "a.php"), None, "текст");
@@ -93,7 +101,7 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
         h.open("a.zip", false);
         assert!(matches!(
             viewed(h, "a.zip"),
-            Some(ViewedView::Archive { .. })
+            Some(ViewerContentView::Archive { .. })
         ));
         let before = h.text("a.zip");
         h.type_in("y");

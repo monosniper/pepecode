@@ -4,26 +4,26 @@
 +true => waiting.push_back(item),
 
 # 5.02 показанная вкладка не поднимает свой разбор
-@ parse/mod.rs
--ViewId::ShownFiles(()) => self.raise(cx),
+@ highlighting/mod.rs
+-ViewId::ShownFiles(()) => self.prioritize_visible(cx),
 +ViewId::ShownFiles(()) => {}
 
 # 5.03 открытое позже обгоняет показанное
-@ parse/mod.rs
-                 self.ask(path, cx);
+@ highlighting/mod.rs
+                 self.request_parse(path, cx);
              }
--            self.raise(cx);
+-            self.prioritize_visible(cx);
 +            if shown.is_some_and(|it| it.active() == Some(path)) {
-+                self.raise(cx);
++                self.prioritize_visible(cx);
 +            }
 
 # 5.04 известное не едет за правкой
-@ parse/mod.rs
+@ highlighting/mod.rs
 -known.shift(&changes.unwrap_or_default(), revision);
 +known.shift(&[], revision);
 
 # 5.05 ответ о прежней ревизии показан без сдвига
-@ parse/mod.rs
+@ highlighting/mod.rs
 -known.shift(&changes, text.revision());
 +known.shift(&[], text.revision());
 
@@ -44,53 +44,53 @@
 +            WorkQueue::Highlight => 100,
 
 # 5.11 поставленные грамматики не готовятся заново
-@ parse/mod.rs
--self.installed += 1;
-+self.installed += 0;
+@ highlighting/mod.rs
+-self.grammar_generation += 1;
++self.grammar_generation += 0;
 
 # 5.12 ответ без новых грамматик принят за свежий
-@ parse/mod.rs
--for path in std::mem::take(&mut self.asked).into_keys() {
--cx.cancel(slot(&path));
-+for path in std::mem::take(&mut self.asked).into_keys() {
+@ highlighting/mod.rs
+-for path in std::mem::take(&mut self.requests).into_keys() {
+-cx.cancel(request_slot(&path));
++for path in std::mem::take(&mut self.requests).into_keys() {
 
 # 5.13 об отказе сказано на каждый разбор
-@ parse/mod.rs
--if self.refused.insert(asked.language) {
-+if self.refused.insert(asked.language) || true {
+@ highlighting/mod.rs
+-if self.reported_failures.insert(asked.language) {
++if self.reported_failures.insert(asked.language) || true {
 
 # 5.14 об упавшем разборе не сказано
-@ parse/mod.rs
--return cx.emit(ParseEvent::Failed(t(Words::HighlightStopped).into()));
+@ highlighting/mod.rs
+-return cx.emit(HighlightingEvent::Failed(t(Words::HighlightStopped).into()));
 +return;
 
 # 5.15 вопрос, вставший в очередь второй раз, разбирается зря
-@ parse/mod.rs
+@ highlighting/mod.rs
              // Тот же вопрос мог встать в очередь ещё раз, пока шёл этот разбор.
--            cx.cancel(slot(&path));
+-            cx.cancel(request_slot(&path));
 
 # 5.16 сброс теряет цвета
-@ parse/mod.rs
--known: std::mem::take(&mut self.known),
- installed: self.installed,
+@ highlighting/mod.rs
+-parsed_texts: std::mem::take(&mut self.parsed_texts),
+ grammar_generation: self.grammar_generation,
 
 # 5.17 закрытый текст разбора не отменяет
-@ parse/mod.rs
--if self.asked.remove(path).is_some() {
-+if self.asked.remove(path).is_some() && false {
+@ highlighting/mod.rs
+-if self.requests.remove(path).is_some() {
++if self.requests.remove(path).is_some() && false {
 
 # 5.18 куски с диска берут цвета правленого текста
-@ parse/mod.rs
+@ highlighting/mod.rs
 -let open = text.is_some_and(|text| from_tabs || !text.dirty);
 +let open = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
 
 # 5.19 куски из вкладки берут цвета с диска
-@ parse/mod.rs
+@ highlighting/mod.rs
 -let open = text.is_some_and(|text| from_tabs || !text.dirty);
 +let open = text.is_some_and(|text| !text.dirty || from_tabs && false);
 
 # 5.20 файл сменился, а цвета прежние
-@ parse/mod.rs
+@ highlighting/mod.rs
 -if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
 +if let Some(known) = known.filter(|it| it.colors.is_some()) {
 
@@ -100,18 +100,18 @@
 +([known, None], Box::new(remember))
 
 # 5.22 цвета кусков без поставленных грамматик
-@ parse/mod.rs
+@ highlighting/mod.rs
 -let question = format!("{language:?} {installed}");
 +let question = format!("{language:?}");
 
 # 5.23 куски обгоняют показанный текст
-@ parse/mod.rs
+@ highlighting/mod.rs
              Answer::Failed => None,
          });
--        self.raise(cx);
+-        self.prioritize_visible(cx);
 
 # 5.24 соседняя панель раньше активной
-@ parse/mod.rs
+@ highlighting/mod.rs
 -for path in [other, active]
 +for path in [active, other]
 
@@ -127,22 +127,22 @@
 
 # 5.27 свернуть - ехать к курсору
 @ texts/mod.rs
--self.run(&path, Command::Fold(head, last), Follow::Stay, cx);
-+self.run(&path, Command::Fold(head, last), Follow::Reveal, cx);
+-self.run(&path, Command::Fold(head, last), ScrollMode::Stay, cx);
++self.run(&path, Command::Fold(head, last), ScrollMode::Reveal, cx);
 
 # 5.28 правка без смены содержимого разбирается
-@ parse/mod.rs
+@ highlighting/mod.rs
 -.is_none_or(|it| it.revision != revision)
-+.is_none_or(|it| it.revision != revision || !it.waits)
++.is_none_or(|it| it.revision != revision || !it.is_pending)
 
 # 5.29 запись повторяет упавший разбор
-@ parse/mod.rs
+@ highlighting/mod.rs
 -Answer::Failed => {
 +Answer::Failed => {
-+self.asked.remove(&path);
++self.requests.remove(&path);
 
 # 5.30 кусок велик, а разбирается
-@ parse/mod.rs
+@ highlighting/mod.rs
 -if stamp?.1 > language.limit() as u64 {
 +if stamp?.1 > u64::MAX - 1 {
 

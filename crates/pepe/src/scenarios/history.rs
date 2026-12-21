@@ -4,7 +4,7 @@ use super::harness::{Harness, both};
 use crate::{
     exec::{ComponentCall, ComponentId, input::Button},
     texts::{
-        msg::{Cause, How, TextsMsg},
+        msg::{JumpCause, OpenParams, TextsMsg},
         view::Caret,
     },
 };
@@ -16,8 +16,8 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 fn go(h: &mut Harness, name: &str, line: usize) {
-    let (path, at, cause) = (h.path(name), (line, 0).into(), Cause::Jump);
-    h.exec.send(TextsMsg::Go { path, at, cause });
+    let (path, at, cause) = (h.path(name), (line, 0).into(), JumpCause::Jump);
+    h.exec.send(TextsMsg::MoveCursor { path, at, cause });
 }
 
 /// Показанный файл и строка курсора.
@@ -164,9 +164,9 @@ fn jumps_while_searching_leave_no_history() {
         ("место", |h| go(h, "a.txt", 3)),
         ("место в другом файле", |h| {
             let (path, at) = (h.path("c.txt"), Some((1, 0).into()));
-            let how = How {
+            let how = OpenParams {
                 show: true,
-                ..How::default()
+                ..OpenParams::default()
             };
             h.exec.send(TextsMsg::Open { path, at, how });
         }),

@@ -19,11 +19,11 @@ use crate::{
         input::{Button, InputSource},
         view::{Point, PointerTarget},
     },
-    setup::view::{SCREEN, SettingsState},
+    settings_screen::view::{SCREEN, SettingsState},
 };
 
 fn screen(h: &Harness) -> Option<(usize, usize)> {
-    h.see::<SettingsState>(&()).map(|it| it.at)
+    h.see::<SettingsState>(&()).map(|it| it.selected)
 }
 
 fn on_file(h: &Harness) -> String {
@@ -283,10 +283,10 @@ fn environment_column_follows_the_picked_row() {
         h.work();
         h.key("End");
         let needs = h
-            .see::<crate::need::view::Environment>(&())
+            .see::<crate::requirements::view::Environment>(&())
             .unwrap()
             .clone();
-        let rows = crate::need::view::rows(needs.as_deref());
+        let rows = crate::requirements::view::rows(needs.as_deref());
         let (_, row) = screen(h).unwrap();
         let label = rows[row].label.clone();
         let drawn = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());

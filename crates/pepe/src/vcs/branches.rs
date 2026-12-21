@@ -14,7 +14,7 @@ use pepe_ui::{
     keys::Mods,
     text::{Phrase, Text as Words, t},
 };
-use rows::{board, rows, said};
+use rows::{branches_anchor, output_or_none, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{Vcs, msg::VcsMsg, view::BranchLabel};
@@ -40,13 +40,13 @@ use crate::{
 };
 
 /// Область окошка веток.
-pub(super) const LINE: AreaRef = AreaRef {
+pub(super) const BRANCHES_AREA: AreaRef = AreaRef {
     component: crate::exec::ComponentId::Vcs,
     area: AreaId::InputLine,
 };
 
-const KNOWN: RequestSlot = RequestSlot::new("known");
-const SERVED: RequestSlot = RequestSlot::new("served");
+const KNOWN_BRANCHES: RequestSlot = RequestSlot::new("known");
+const REMOTE_BRANCHES: RequestSlot = RequestSlot::new("served");
 const SWITCH: RequestSlot = RequestSlot::new("switch");
 const VIEW: RequestSlot = RequestSlot::new("view");
 const LAUNCH: RequestSlot = RequestSlot::new("launch");
@@ -73,7 +73,7 @@ pub(super) enum Row {
     Branch {
         name: String,
         remote: bool,
-        letters: Vec<usize>,
+        matched_letters: Vec<usize>,
     },
 }
 
@@ -117,7 +117,7 @@ impl ComputeView<Place> for Branches {
         seen.read::<BranchLabel>(&());
         seen.place(&FRAME);
         let look = seen.look();
-        let Some(board) = board(&seen.views()) else {
+        let Some(board) = branches_anchor(&seen.views()) else {
             return PlaceView::default();
         };
         let rect = with_measuring_pen(look, seen.fonts(), |pen| self.place(pen, board).rect);
@@ -157,16 +157,16 @@ impl Vcs {
             rows: Vec::new(),
         };
         self.branches.insert((), open, cx);
-        cx.focus(LINE);
-        self.offer(false, cx);
-        self.origins_read(cx);
+        cx.focus(BRANCHES_AREA);
+        self.update_rows(false, cx);
+        self.read_remote_branches(cx);
         if checkout {
-            self.heads(cx);
+            self.ask_local_branches(cx);
         }
     }
 
     /// Список окошка заново; `kept` - набранное то же: выбор стоит на той же ветке.
-    pub(super) fn offer(&mut self, kept: bool, cx: &mut Cx<Self>) {
+    pub(super) fn update_rows(&mut self, kept: bool, cx: &mut Cx<Self>) {
         let Some(open) = self.branches.get(&()) else {
             return;
         };
@@ -195,11 +195,11 @@ impl Vcs {
 
     /// Ветки origin: известные локально, затем с сервера. Сервер только читается; пока идёт
     /// прежнее чтение, новое не начинается: список с сервера придёт от прежнего.
-    fn origins_read(&mut self, cx: &mut Cx<Self>) {
-        if std::mem::replace(&mut self.branching, true) {
+    fn read_remote_branches(&mut self, cx: &mut Cx<Self>) {
+        if std::mem::replace(&mut self.is_fetching_branches, true) {
             return;
         }
-        self.served = false;
+        self.has_remote_branches = false;
         let root = self.root.clone();
         let known = Query::new(WorkQueue::Git, move |world| {
             let known = [
@@ -210,7 +210,7 @@ impl Vcs {
 
             GitOutput(world.git(&root, &known, LOCAL).ok())
         });
-        cx.query(known.in_slot(KNOWN), VcsMsg::Known);
+        cx.query(known.in_slot(KNOWN_BRANCHES), VcsMsg::KnownRemoteBranches);
         let root = self.root.clone();
         let question = "ls-remote".to_owned();
         let served = Query::new(WorkQueue::Git, move |world| {
@@ -223,39 +223,43 @@ impl Vcs {
         let served = served
             .cached_for(about, question)
             .indicator(WorkIndicator::Branching);
-        cx.query(served.in_slot(SERVED), VcsMsg::Served);
+        cx.query(served.in_slot(REMOTE_BRANCHES), VcsMsg::RemoteBranches);
     }
 
-    pub(super) fn known(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
-        let Some(known) = said(answer).filter(|_| !self.served) else {
+    pub(super) fn known_branches_received(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
+        let Some(known) = output_or_none(answer).filter(|_| !self.has_remote_branches) else {
             return;
         };
         let names = known
             .lines()
             .filter_map(|name| name.strip_prefix("origin/"));
         let names = names.filter(|name| *name != "HEAD").map(str::to_owned);
-        self.origins = names.collect();
-        self.offer(true, cx);
+        self.remote_branches = names.collect();
+        self.update_rows(true, cx);
     }
 
-    pub(super) fn served(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
-        self.branching = false;
-        let Some(served) = said(answer) else {
+    pub(super) fn remote_branches_received(
+        &mut self,
+        answer: Answer<GitOutput>,
+        cx: &mut Cx<Self>,
+    ) {
+        self.is_fetching_branches = false;
+        let Some(served) = output_or_none(answer) else {
             return;
         };
         let names = served
             .lines()
             .filter_map(|line| line.split_once("\trefs/heads/"));
-        self.origins = names.map(|(_, name)| name.to_owned()).collect();
-        self.served = true;
-        self.offer(true, cx);
+        self.remote_branches = names.map(|(_, name)| name.to_owned()).collect();
+        self.has_remote_branches = true;
+        self.update_rows(true, cx);
     }
 
     /// Строк окошка видно сразу.
     fn page(&self, cx: &Cx<Self>) -> Rows<'static> {
         let count = self.branches.get(&()).map_or(0, |open| open.rows.len());
         let seen = cx.views();
-        let page = board(&seen)
+        let page = branches_anchor(&seen)
             .zip(self.branches.get(&()))
             .map_or(1, |(board, open)| {
                 with_measuring_pen(cx.look(), cx.fonts(), |pen| open.place(pen, board).rows())
@@ -282,7 +286,7 @@ impl Vcs {
             }
             K::ListAccept | K::ListOpenAside | K::FindSelectFound => self.submit(cx),
             _ => {
-                if let Some(row) = open.list.step(act, rows, false, |row| open.title(row)) {
+                if let Some(row) = open.list.step(act, rows, false, |row| open.is_title(row)) {
                     if let Some(open) = self.branches.get_mut(&(), cx)
                         && row != open.list.selected()
                     {
@@ -313,7 +317,7 @@ impl Vcs {
             .get(&())
             .is_some_and(|open| open.field.text() != before)
         {
-            self.offer(false, cx);
+            self.update_rows(false, cx);
         }
     }
 
@@ -338,7 +342,7 @@ impl Vcs {
             return;
         };
         let picked = open
-            .picked()
+            .selected_branch()
             .map(|(name, remote)| (name.to_owned(), remote));
         match (open.checkout, picked) {
             (true, Some((name, remote))) => self.checkout(name, remote, cx),
@@ -381,8 +385,8 @@ impl Vcs {
         answer: Answer<Result<(), String>>,
         cx: &mut Cx<Self>,
     ) {
-        self.heads(cx);
-        self.resync(cx);
+        self.ask_local_branches(cx);
+        self.recheck_everything(cx);
         let done = match answer {
             Answer::Cached(done) | Answer::Fresh(done) => done,
             Answer::Failed => Err(pepe_lib::infra::guard::NOTICE.to_owned()),
@@ -404,7 +408,7 @@ impl Vcs {
         let query = Query::with_progress(WorkQueue::Git, move |world, step| {
             world.prepare_review(root.as_deref(), &target, step)
         });
-        self.steps.insert((), super::Steps(0), cx);
+        self.steps.insert((), super::CurrentStep(0), cx);
         let query = query.indicator(WorkIndicator::Viewing).in_slot(VIEW);
         cx.query_with_progress(query, VcsMsg::Step, VcsMsg::Prepared);
     }
@@ -453,7 +457,7 @@ impl Vcs {
                 let shift = cx
                     .read::<HeldModifiers>(&())
                     .is_some_and(|held| held.has(Mods::SHIFT));
-                self.aim_field(at, cx, |field, at, by| field.press(at, (clicks, shift), by));
+                self.with_field_at(at, cx, |field, at, by| field.press(at, (clicks, shift), by));
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
             _ => {}
@@ -461,14 +465,14 @@ impl Vcs {
     }
 
     /// Указатель в точке `at` - полю.
-    fn aim_field(
+    fn with_field_at(
         &mut self,
         at: Point,
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&pepe_ui::draw::Fonts, pepe_ui::draw::Scale)),
     ) {
         let seen = cx.views();
-        let Some((board, open)) = board(&seen).zip(self.branches.get(&())) else {
+        let Some((board, open)) = branches_anchor(&seen).zip(self.branches.get(&())) else {
             return;
         };
         let spot = with_measuring_pen(cx.look(), cx.fonts(), |pen| {
@@ -503,7 +507,7 @@ impl Vcs {
                 at,
                 source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(_))),
                 ..
-            } => self.aim_field(at, cx, Field::drag_selection),
+            } => self.with_field_at(at, cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.branch_wheel((delta, phase), cx),
             _ => {}
         }
@@ -516,12 +520,12 @@ impl Vcs {
         seen: &ViewReader,
     ) -> Option<HitInfo> {
         let open = self.branches.get(&())?;
-        let board = board(seen)?;
+        let board = branches_anchor(seen)?;
         let point = (at.x, at.y - board.top as f64);
         let list = (open.list.drawn_top(now), open.rows.len());
         let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             open.place(pen, board)
-                .under(pen, point, list, |row| open.title(row))
+                .under(pen, point, list, |row| open.is_title(row))
         });
 
         Some(match spot {
@@ -547,18 +551,19 @@ impl Vcs {
         (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
-        let (Some(open), Some(board)) = (self.branches.get(&()), board(seen)) else {
+        let (Some(open), Some(board)) = (self.branches.get(&()), branches_anchor(seen)) else {
             return;
         };
-        let current =
-            |name: &str, remote: bool| open.checkout && !remote && name == self.heads.head;
+        let current = |name: &str, remote: bool| {
+            open.checkout && !remote && name == self.local_branches.current_branch
+        };
         let lines: Vec<BranchLine> = (open.rows.iter())
             .map(|row| match row {
                 Row::Title(title) => BranchLine::Group(title),
                 Row::Branch {
                     name,
                     remote,
-                    letters,
+                    matched_letters: letters,
                 } => BranchLine::Branch(name, current(name, *remote), letters),
             })
             .collect();
@@ -575,7 +580,7 @@ impl Vcs {
             picked: open.list.selected(),
             counter: &counter,
         };
-        let lit = match seen.hovered_source(&LINE) {
+        let lit = match seen.hovered_source(&BRANCHES_AREA) {
             Some(InputSource::Row(row)) => Some(row),
             _ => None,
         };

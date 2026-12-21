@@ -8,7 +8,7 @@ use crate::exec::{Reply, work::Answer};
 #[derive(Debug)]
 pub enum ConfigMsg {
     /// Включить или выключить модуль языка.
-    Flip(Language),
+    ToggleLanguage(Language),
     /// Размер кода: на столько пунктов, `None` - как у интерфейса; сразу в настройках, затем в
     /// файле.
     CodeSize { step: Option<i32> },
@@ -16,7 +16,7 @@ pub enum ConfigMsg {
     Settings(Box<Settings>),
     /// Файл настроек (`None` - каталога настроек нет), дом (от него пути проверок с `~`) и как
     /// путь файла показан на экране настроек.
-    File {
+    SettingsPath {
         file: Option<PathBuf>,
         home: Option<PathBuf>,
         shown: String,

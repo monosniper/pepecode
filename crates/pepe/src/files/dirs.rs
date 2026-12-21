@@ -1,8 +1,8 @@
 //! Чтение каталогов дерева и раскрытие папки под протяжкой.
 
 use super::msg::FilesMsg;
-use super::shelf::Shelf;
-use super::{Files, LEAD, opened};
+use super::tree::TreeState;
+use super::{Files, SPACE_ABOVE_SHARE, has_project};
 use crate::{
     exec::{
         Cx,
@@ -35,16 +35,16 @@ impl Files {
         } else {
             query
         };
-        cx.query(query, move |answer| FilesMsg::Listed {
+        cx.query(query, move |answer| FilesMsg::FolderContents {
             dir: dir.clone(),
-            loud,
+            report_errors: loud,
             answer,
         });
     }
 
     /// Корень и раскрытые каталоги - заново.
     pub(super) fn list_all(&mut self, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get(&()).filter(|it| opened(it)) else {
+        let Some(shelf) = self.tree.get(&()).filter(|it| has_project(it)) else {
             return;
         };
         let open = shelf.tree.nodes().iter().filter(|node| node.open);
@@ -61,7 +61,7 @@ impl Files {
     /// Заново - показанные каталоги, ближайшие к путям `paths`; с `direct` - только те, в которых
     /// пути лежат.
     pub(super) fn reread(&mut self, paths: &[PathBuf], direct: bool, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get(&()).filter(|it| opened(it)) else {
+        let Some(shelf) = self.tree.get(&()).filter(|it| has_project(it)) else {
             return;
         };
         let root = shelf.tree.root();
@@ -82,7 +82,7 @@ impl Files {
         }
     }
 
-    pub(super) fn listed(
+    pub(super) fn apply_folder_contents(
         &mut self,
         dir: PathBuf,
         loud: bool,
@@ -99,7 +99,7 @@ impl Files {
             Err(_) => Vec::new(),
         };
         let page = self.page(&cx.views());
-        let Some(shelf) = self.shelf.get_mut(&(), cx) else {
+        let Some(shelf) = self.tree.get_mut(&(), cx) else {
             return;
         };
         // Каталог, свёрнутый, пока читался, не трогается.
@@ -107,25 +107,25 @@ impl Files {
             return;
         };
         let rows = shelf.rows(page);
-        shelf.sight.scroll_by(0.0, rows, cx.now);
+        shelf.scroll.scroll_by(0.0, rows, cx.now);
         for dir in unread {
             self.list(dir, false, cx);
         }
-        self.unfold(cx);
-        self.settle(cx);
+        self.expand_pending(cx);
+        self.apply_pending_selection(cx);
     }
 
     /// Каталоги, ждущие раскрытия, которые уже есть в дереве, раскрываются и читаются.
-    pub(super) fn unfold(&mut self, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get(&()) else {
+    pub(super) fn expand_pending(&mut self, cx: &mut Cx<Self>) {
+        let Some(shelf) = self.tree.get(&()) else {
             return;
         };
-        let unfold = &mut self.unfold;
+        let unfold = &mut self.folders_to_expand;
         let nodes = shelf.tree.nodes().iter().enumerate();
         let waited = nodes.filter(|(_, it)| it.dir && !it.open && unfold.remove(&it.path));
         // Раскрытие строк не добавляет: номера остаются.
         for row in waited.map(|(row, _)| row).collect::<Vec<_>>() {
-            let dir = (self.shelf.get_mut(&(), cx))
+            let dir = (self.tree.get_mut(&(), cx))
                 .and_then(|shelf| shelf.tree.toggle(row).map(Path::to_owned));
             if let Some(dir) = dir {
                 self.list(dir, false, cx);
@@ -134,27 +134,31 @@ impl Files {
     }
 
     /// Ждавшие своих строк выбраны, к показываемой дерево прокручено.
-    pub(super) fn settle(&mut self, cx: &mut Cx<Self>) {
-        let Some(shelf) = self.shelf.get(&()) else {
+    pub(super) fn apply_pending_selection(&mut self, cx: &mut Cx<Self>) {
+        let Some(shelf) = self.tree.get(&()) else {
             return;
         };
         let there = |path: &PathBuf| shelf.row_of(path).is_some();
-        if self.awaited.last().is_some_and(there) {
-            let chosen = std::mem::take(&mut self.awaited);
-            if let Some(shelf) = self.shelf.get_mut(&(), cx) {
+        if self.pending_selection.last().is_some_and(there) {
+            let chosen = std::mem::take(&mut self.pending_selection);
+            if let Some(shelf) = self.tree.get_mut(&(), cx) {
                 shelf.tree.choose_all(chosen);
             }
         }
         let page = self.page(&cx.views());
-        let sought = |shelf: &Shelf| shelf.chosen().map(|node| &node.path) == self.seek.as_ref();
-        if self.seek.is_some()
-            && self.shelf.get(&()).is_some_and(sought)
-            && let Some(shelf) = self.shelf.get_mut(&(), cx)
+        let sought = |shelf: &TreeState| {
+            shelf.selected_node().map(|node| &node.path) == self.scroll_target.as_ref()
+        };
+        if self.scroll_target.is_some()
+            && self.tree.get(&()).is_some_and(sought)
+            && let Some(shelf) = self.tree.get_mut(&(), cx)
             && let Some(row) = shelf.tree.selected()
         {
-            self.seek = None;
+            self.scroll_target = None;
             let rows = shelf.rows(page);
-            shelf.sight.show_below(row, LEAD, rows, cx.now);
+            shelf
+                .scroll
+                .show_below(row, SPACE_ABOVE_SHARE, rows, cx.now);
         }
     }
 }

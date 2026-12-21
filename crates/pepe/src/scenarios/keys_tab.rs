@@ -25,7 +25,7 @@ use crate::{
         input::{Button, InputSource},
         view::{Point, PointerTarget},
     },
-    setup::view::{SCREEN, SettingsState},
+    settings_screen::view::{SCREEN, SettingsState},
 };
 
 /// Два изменённых сочетания эталона.
@@ -56,7 +56,7 @@ fn keys_tab(h: &mut Harness) {
 }
 
 fn section(h: &Harness) -> Option<usize> {
-    h.see::<SettingsState>(&()).map(|it| it.at.0)
+    h.see::<SettingsState>(&()).map(|it| it.selected.0)
 }
 
 fn strokes(h: &Harness, act: K) -> Vec<String> {

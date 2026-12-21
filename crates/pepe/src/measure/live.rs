@@ -6,16 +6,16 @@ use std::time::{Duration, Instant};
 use pepe_ui::measure::{self, By, Measure, Sample, time};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::Rig;
+use super::MeasuredWindow;
 use crate::exec::view::Point;
 
 /// Запуски, нажатия и шаги колеса на замер.
 const LAUNCHES: usize = 20;
 const KEYS: usize = 300;
-const NOTCHES: usize = 30;
+const WHEEL_STEPS: usize = 30;
 /// Сколько после шага колеса идут кадры доезда и через сколько друг за другом.
-const GLIDE: Duration = Duration::from_millis(250);
-const FRAME: Duration = Duration::from_millis(8);
+const ANIMATION_DURATION: Duration = Duration::from_millis(250);
+const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
 pub(super) fn rows() -> Vec<Measure> {
     [launch(), scroll(), typing()]
@@ -25,14 +25,14 @@ pub(super) fn rows() -> Vec<Measure> {
 }
 
 /// Окно сценария `sample` с его файлом, показанным, и тишиной полос.
-fn shown(sample: &Sample) -> Option<Rig> {
-    let mut rig = Rig::new(&sample.root, &sample.state, sample.size);
+fn open_sample(sample: &Sample) -> Option<MeasuredWindow> {
+    let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
     rig.open(&sample.file);
-    if !rig.until(|rig| rig.shown(&sample.file)) {
+    if !rig.run_until(|rig| rig.is_shown(&sample.file)) {
         println!("{}: не показан", sample.file.display());
         return None;
     }
-    rig.settle();
+    rig.run_until_idle();
 
     Some(rig)
 }
@@ -44,9 +44,9 @@ fn launch() -> Option<Measure> {
     for _ in 0..LAUNCHES {
         let mut shown = true;
         times.push(time(|| {
-            let mut rig = Rig::new(&sample.root, &sample.state, sample.size);
+            let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
             rig.open(&sample.file);
-            shown = rig.until(|rig| rig.shown(&sample.file));
+            shown = rig.run_until(|rig| rig.is_shown(&sample.file));
             rig.frame();
         }));
         if !shown {
@@ -61,31 +61,31 @@ fn launch() -> Option<Measure> {
 /// Шаги колеса вниз над текстом и кадры доезда после каждого, как у окна: едет - пробуждение.
 fn scroll() -> Option<Measure> {
     let sample = measure::scroll(false);
-    let mut rig = shown(&sample)?;
+    let mut rig = open_sample(&sample)?;
     rig.point(sample.over);
     let at = Point {
         x: sample.over.0,
         y: sample.over.1,
     };
     let mut times = Vec::new();
-    for _ in 0..NOTCHES {
+    for _ in 0..WHEEL_STEPS {
         times.push(time(|| {
             let delta = MouseScrollDelta::LineDelta(0.0, -3.0);
             rig.bench.exec.wheel(at, delta, TouchPhase::Moved);
             rig.frame();
         }));
         let began = Instant::now();
-        while began.elapsed() < GLIDE {
-            std::thread::sleep(FRAME);
+        while began.elapsed() < ANIMATION_DURATION {
+            std::thread::sleep(FRAME_INTERVAL);
             times.push(time(|| {
                 if rig.bench.exec.is_animating() {
                     rig.bench.exec.wake();
                 }
                 rig.frame();
             }));
-            rig.pump();
+            rig.process_ready();
         }
-        rig.quiet();
+        rig.wait_for_quiet();
     }
 
     Some(sample.measure("прокрутка колесом, кадр", times, By::P99))
@@ -95,15 +95,15 @@ fn scroll() -> Option<Measure> {
 /// редактора.
 fn typing() -> Option<Measure> {
     let sample = measure::scroll(true);
-    let mut rig = shown(&sample)?;
+    let mut rig = open_sample(&sample)?;
     for stroke in sample.reach {
         rig.key(stroke);
     }
-    rig.settle();
+    rig.run_until_idle();
     let mut times = Vec::new();
     for _ in 0..KEYS {
-        times.push(rig.timed(|rig| rig.typed("x")));
-        rig.quiet();
+        times.push(rig.timed(|rig| rig.type_text("x")));
+        rig.wait_for_quiet();
     }
 
     Some(sample.measure("набор буквы, нажатие и кадр", times, By::P99))

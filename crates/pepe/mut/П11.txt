@@ -28,8 +28,8 @@
 
 # 11.06 смена кодировки - правка текста
 @ texts/mod.rs
--self.run(&path, Command::Recode(encoding), Follow::Stay, cx);
-+self.run(&path, Command::Encode(encoding), Follow::Stay, cx);
+-self.run(&path, Command::Recode(encoding), ScrollMode::Stay, cx);
++self.run(&path, Command::Encode(encoding), ScrollMode::Stay, cx);
 
 # 11.07 копия во время чтения отказывает
 @ texts/clip.rs
@@ -51,18 +51,18 @@
 
 # 11.10 вставка ложится в текст под вопросом
 @ texts/clip.rs
--        if here.as_ref() != Some(&spot) || Self::held(path, cx) {
+-        if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
 +        if here.as_ref() != Some(&spot) {
 
 # 11.11 вставка ложится в текст, с которого клавиши ушли
 @ texts/clip.rs
--        let here = typed(&cx.views()).filter(|typed| typed.path == path);
-+        let here = typed(&cx.views());
+-        let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
++        let here = caret_target(&cx.views());
 
 # 11.12 вырезание под вопросом кладёт в буфер
 @ texts/clip.rs
--        if cut && Self::held(path, cx) {
-+        if cut && false && Self::held(path, cx) {
+-        if cut && Self::is_read_only(path, cx) {
++        if cut && false && Self::is_read_only(path, cx) {
 
 # 11.13 вставка под вопросом отказывает поздно
 @ texts/clip.rs
@@ -109,24 +109,24 @@
 
 # 11.22 меню уводит курсор и при выделенном
 @ texts/pointer.rs
--        if !selected && !open.many() && source != InputSource::EditorMargin {
-+        if !open.many() && source != InputSource::EditorMargin {
+-        if !selected && !open.has_multiple_carets() && source != InputSource::EditorMargin {
++        if !open.has_multiple_carets() && source != InputSource::EditorMargin {
 
 # 11.23 меню сводит курсоры
 @ texts/pointer.rs
--        if !selected && !open.many() && source != InputSource::EditorMargin {
+-        if !selected && !open.has_multiple_carets() && source != InputSource::EditorMargin {
 +        if !selected && source != InputSource::EditorMargin {
 
 # 11.24 меню под вопросом о диске
 = нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
 @ texts/pointer.rs
--        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
+-        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
 +        if !open.editor().buffer().is_supported() {
 
 # 11.25 меню у нетекста
 @ texts/pointer.rs
--        if !open.editor().buffer().is_supported() || Self::held(path, cx) {
-+        if Self::held(path, cx) {
+-        if !open.editor().buffer().is_supported() || Self::is_read_only(path, cx) {
++        if Self::is_read_only(path, cx) {
 
 # 11.26 меню не знает о включённом переносе
 @ texts/pointer.rs
@@ -135,18 +135,18 @@
 
 # 11.27 переход к видимой строке стоит на месте
 @ texts/edit.rs
--                false => Follow::Land { center },
-+                false => Follow::Land { center: center && false },
+-                false => ScrollMode::JumpTo { center },
++                false => ScrollMode::JumpTo { center: center && false },
 
 # 11.28 шаг поиска всегда ставит строку в середину
 @ texts/edit.rs
--                false => Follow::Land { center },
-+                false => Follow::Land { center: center || !peek },
+-                false => ScrollMode::JumpTo { center },
++                false => ScrollMode::JumpTo { center: center || !peek },
 
 # 11.29 место скрытого текста забыто
 @ texts/open.rs
--                self.unseen = Some(follow)
-+                self.unseen = Some(Follow::Reveal)
+-                self.pending_scroll = Some(follow)
++                self.pending_scroll = Some(ScrollMode::Reveal)
 
 # 11.30 колонки сервера приняты за символы
 @ texts/edit.rs

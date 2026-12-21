@@ -4,7 +4,7 @@ use pepe_core::Cursor;
 
 use crate::{
     exec::{Reply, view::Origin, work::Answer},
-    parse::msg::FileTint,
+    highlighting::msg::FileLineColors,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
 
@@ -34,7 +34,7 @@ pub enum SearchMsg {
     /// Вхождения в тексте `revision`.
     Found {
         revision: u64,
-        then: Then,
+        then: AfterSearch,
         answer: Answer<Vec<Place>>,
     },
     /// Замена в тексте `revision` отдана ему; `all` - сколько мест, если заменялись все.
@@ -43,47 +43,47 @@ pub enum SearchMsg {
         all: Option<usize>,
     },
     /// Файлы проекта `root`, пути от него, и обрезан ли обход.
-    Walked {
+    FilesListed {
         root: PathBuf,
         answer: Answer<(Vec<String>, bool)>,
     },
     /// Файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
-    Grepped(Answer<ProjectMatches>),
+    ProjectMatches(Answer<ProjectMatches>),
     /// Цвета файла найденных строк.
     Tinted {
         path: PathBuf,
-        reply: Reply<FileTint>,
+        reply: Reply<FileLineColors>,
     },
     /// Что менять по проекту.
-    Planned(Answer<Plan>),
+    Planned(Answer<ReplacePlan>),
     /// Буфер обмена прочитан для строки с этим номером.
     Pasted(u64, ClipboardRead),
 }
 
 /// Что сделать, когда вхождения найдены.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Then {
+pub enum AfterSearch {
     /// Выделить ближайшее.
     Select,
     /// Оставить выделение.
-    Stay,
+    KeepSelection,
     /// Выделить ближайшее и сказать, сколько мест заменено.
-    Say(usize),
+    ReportReplaced(usize),
 }
 
 /// Замена по проекту: файлы на диске и правки открытых текстов.
 #[derive(Debug)]
-pub struct Plan {
+pub struct ReplacePlan {
     pub files: Vec<PathBuf>,
-    pub texts: Vec<Edits>,
+    pub texts: Vec<TextReplacements>,
     pub swap: Arc<Replacement>,
 }
 
 /// Правки текста `revision` файла `path`.
 #[derive(Debug)]
-pub struct Edits {
+pub struct TextReplacements {
     pub path: PathBuf,
     pub revision: u64,
-    pub swaps: Vec<(Cursor, Cursor, String)>,
+    pub replacements: Vec<(Cursor, Cursor, String)>,
 }

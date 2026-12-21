@@ -22,7 +22,7 @@ use pepe_ui::{
     text::{Text as Label, t},
 };
 
-use super::{grid::Sheet, view::Row};
+use super::{grid::RowLayout, view::Row};
 use crate::{
     exec::{ViewReader, input::InputSource},
     widget::{
@@ -61,8 +61,8 @@ pub(super) fn binary(
 }
 
 /// Область текста, из которой рисуют.
-pub(super) struct Pane<'a> {
-    pub(super) sheet: Sheet<'a>,
+pub(super) struct TextPainter<'a> {
+    pub(super) layout: RowLayout<'a>,
     /// Ряды, уже разложенные видом `Viewport` для этой области; `None` - раскладка здесь.
     pub(super) rows: Option<&'a [Row]>,
     pub(super) decor: &'a TextDecorations,
@@ -71,10 +71,10 @@ pub(super) struct Pane<'a> {
     /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
     pub(super) bar: Option<u32>,
     /// Знак или плашка под указателем.
-    pub(super) hot: Option<InputSource>,
+    pub(super) hovered: Option<InputSource>,
 }
 
-impl Pane<'_> {
+impl TextPainter<'_> {
     /// Весь текст в область `area` списка `out`.
     pub(super) fn paint(&self, area: Area, out: &mut Display) {
         out.part(area, |out| {
@@ -83,20 +83,20 @@ impl Pane<'_> {
                 (0.0, width),
                 0,
                 area.height,
-                self.sheet.look.theme.background,
+                self.layout.look.theme.background,
             );
             let laid;
             let rows = match self.rows {
                 Some(rows) => rows,
                 None => {
-                    laid = self.sheet.rows(area.height);
+                    laid = self.layout.rows(area.height);
                     &laid[..]
                 }
             };
             let (first, last) = (rows.first(), rows.last());
             let seen = first.map_or(0, |row| row.line)..=last.map_or(0, |row| row.line);
             // Выделения, задевающие видимые строки: начало и конец.
-            let selected = (self.sheet.editor.carets())
+            let selected = (self.layout.editor.carets())
                 .map(|(cursor, anchor)| (cursor.min(anchor), cursor.max(anchor)))
                 .filter(|(from, to)| from != to)
                 .filter(|(from, to)| from.line <= *seen.end() && to.line >= *seen.start());
@@ -105,9 +105,9 @@ impl Pane<'_> {
                 if self.doc(row.line).is_none() {
                     self.row(row, &selected, width, out);
                 }
-                self.margin(row, out);
+                self.gutter(row, out);
             }
-            for row in rows.iter().filter(|row| row.piece == 0) {
+            for row in rows.iter().filter(|row| row.row_in_line == 0) {
                 self.docs(row, area, out);
             }
             for row in rows {
@@ -121,14 +121,14 @@ impl Pane<'_> {
 
     /// Полоса прокрутки, отметки строки курсора и замечаний; ошибки - поверх предупреждений.
     fn bar(&self, size: (usize, usize), alpha: u32, out: &mut Display) {
-        let (look, editor) = (self.sheet.look, self.editor());
+        let (look, editor) = (self.layout.look, self.editor());
         let bar = ScrollbarGeometry {
             height: size.1,
-            line: self.sheet.grid.line,
+            line: self.layout.grid.line,
             scale: look.scale.ui,
             rows: editor.rows(),
         };
-        if let Some(thumb) = bar.thumb(self.sheet.top).filter(|_| alpha > 0) {
+        if let Some(thumb) = bar.thumb(self.layout.top).filter(|_| alpha > 0) {
             scrollbar::paint(out, look, size, thumb, alpha);
         }
         let mut mark = |line, mark| {
@@ -148,35 +148,35 @@ impl Pane<'_> {
     }
 
     fn editor(&self) -> &Editor {
-        self.sheet.editor
+        self.layout.editor
     }
 
     /// Граница символа `column` ряда от левого края области.
-    fn stop(&self, row: &Row, column: usize) -> f32 {
-        self.sheet.stop(row, column)
+    fn char_edge(&self, row: &Row, column: usize) -> f32 {
+        self.layout.char_edge(row, column)
     }
 
     /// Докблок, который рисуется оформленным на месте строки `line`.
     fn doc(&self, line: usize) -> Option<&pepe_ui::draw::DocBlock> {
-        self.sheet.doc(self.decor, line)
+        self.layout.doc(self.decor, line)
     }
 
     /// Ряд без колонок слева: фоны, текст, подчёркивания, подсказки, хвост свёрнутого, курсоры.
     fn row(&self, row: &Row, selected: &[(Cursor, Cursor)], width: f32, out: &mut Display) {
-        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (look, grid) = (self.layout.look, self.layout.grid);
         let theme = &look.theme;
         let more = folded_more(self.editor(), row.line).filter(|_| row.last);
         self.backgrounds(row, more.as_deref(), width, out);
         self.selections(row, selected, out);
-        let left = grid.gutter + row.lead - grid.shift + row.before;
+        let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
         out.code(&row.laid, (left, row.top), theme.text, self.tint(row));
         self.underlines(row, out);
         for inlay in within(self.editor(), row.line, row.from, row.to) {
             self.inlay(row, inlay, out);
         }
-        if let Some(more) = more.filter(|_| self.ends(row)) {
-            let line = self.sheet.fonts.lay(Face::Code, &more, look.scale);
-            let left = self.stop(row, usize::MAX) + grid.cell;
+        if let Some(more) = more.filter(|_| self.is_line_end(row)) {
+            let line = self.layout.fonts.lay(Face::Code, &more, look.scale);
+            let left = self.char_edge(row, usize::MAX) + grid.cell;
             out.text(&line, (left, row.top), theme.dim);
         }
         if !self.caret {
@@ -186,21 +186,21 @@ impl Pane<'_> {
         let shown = row.from..row.from + row.laid.stops().len() - usize::from(!row.last);
         let here = self.editor().carets().map(|(cursor, _)| cursor);
         for cursor in here.filter(|at| at.line == row.line && shown.contains(&at.column)) {
-            let left = self.stop(row, cursor.column);
+            let left = self.char_edge(row, cursor.column);
             let thick = (CURSOR_WIDTH * look.scale.ui).round().max(1.0);
             out.fill((left, left + thick), row.top, grid.line, theme.cursor);
         }
     }
 
     /// Разложен ли в ряду конец строки.
-    fn ends(&self, row: &Row) -> bool {
-        self.sheet.ends(row)
+    fn is_line_end(&self, row: &Row) -> bool {
+        self.layout.is_line_end(row)
     }
 
     /// Фоны под текстом: строка курсора, изменённая строка, плашка свёрнутого с подписью `more`,
     /// найденное, слово-ссылка.
     fn backgrounds(&self, row: &Row, more: Option<&str>, width: f32, out: &mut Display) {
-        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (look, grid) = (self.layout.look, self.layout.grid);
         let (theme, ui) = (&look.theme, look.scale.ui);
         let (top, height) = (row.top, grid.line);
         if row.line == self.editor().cursor().line {
@@ -210,8 +210,8 @@ impl Pane<'_> {
             out.fill((grid.gutter, width), top, height, theme.changed);
         }
         if let Some(more) = more {
-            let edges = self.sheet.plate(row, more);
-            let fill = match self.hot == Some(InputSource::FoldedLines(row.line)) {
+            let edges = self.layout.folded_label_edges(row, more);
+            let fill = match self.hovered == Some(InputSource::FoldedLines(row.line)) {
                 true => FILL_ACTIVE,
                 false => FILL_SELECTED,
             };
@@ -222,13 +222,13 @@ impl Pane<'_> {
         let marks = &self.decor.marks;
         let first = marks.partition_point(|mark| mark.0 < row.line);
         for &(_, from, to) in marks[first..].iter().take_while(|mark| mark.0 == row.line) {
-            let edges = (self.stop(row, from), self.stop(row, to));
+            let edges = (self.char_edge(row, from), self.char_edge(row, to));
             out.fill(edges, top, height, theme.found);
         }
         if let Some((_, from, to)) = self.decor.link.filter(|link| link.0 == row.line) {
             let thick = ui.ceil() as usize;
             let under = top + height as i32 - 2 * thick as i32;
-            let edges = (self.stop(row, from), self.stop(row, to));
+            let edges = (self.char_edge(row, from), self.char_edge(row, to));
             out.fill(edges, top, height, theme.shown);
             out.fill(edges, under, thick, theme.text);
         }
@@ -237,7 +237,7 @@ impl Pane<'_> {
     /// Выделения ряда: отступ продолжения не выделяется, выделенный перевод строки показан ещё
     /// одной ячейкой.
     fn selections(&self, row: &Row, selected: &[(Cursor, Cursor)], out: &mut Display) {
-        let grid = self.sheet.grid;
+        let grid = self.layout.grid;
         let (start, end) = (row.from, if row.last { usize::MAX } else { row.to });
         for &(from, to) in selected {
             if !(from.line..=to.line).contains(&row.line) {
@@ -256,15 +256,15 @@ impl Pane<'_> {
             if low >= end || high <= start {
                 continue;
             }
-            let left = match low > start || row.piece > 0 {
-                true => self.stop(row, low),
+            let left = match low > start || row.row_in_line > 0 {
+                true => self.char_edge(row, low),
                 false => grid.gutter,
             };
             let right = match (high, row.last) {
-                (usize::MAX, true) => self.stop(row, usize::MAX) + grid.cell,
-                (high, _) => self.stop(row, high),
+                (usize::MAX, true) => self.char_edge(row, usize::MAX) + grid.cell,
+                (high, _) => self.char_edge(row, high),
             };
-            let color = self.sheet.look.theme.selection;
+            let color = self.layout.look.theme.selection;
             out.fill((left, right), row.top, grid.line, color);
         }
     }
@@ -293,16 +293,16 @@ impl Pane<'_> {
 
     /// Волны замечаний под строкой; конец за пределом строки - до её конца.
     fn underlines(&self, row: &Row, out: &mut Display) {
-        let (theme, grid) = (&self.sheet.look.theme, self.sheet.grid);
+        let (theme, grid) = (&self.layout.look.theme, self.layout.grid);
         let problems = &self.decor.problems;
         let first = problems.partition_point(|problem| problem.0 < row.line);
         let here = problems[first..].iter().take_while(|it| it.0 == row.line);
         // Ряд задевает место: у ряда, за которым идёт продолжение, его конец - уже следующий ряд.
-        let whole = row.piece == 0 && row.last;
+        let whole = row.row_in_line == 0 && row.last;
         let meets = |from: usize, to: usize| whole || to > row.from && (from < row.to || row.last);
         for &(_, from, to, error) in here.filter(|it| meets(it.1, it.2)) {
-            let left = self.stop(row, from);
-            let right = self.stop(row, to).min(self.stop(row, usize::MAX));
+            let left = self.char_edge(row, from);
+            let right = self.char_edge(row, to).min(self.char_edge(row, usize::MAX));
             out.push(Item::Wave {
                 edges: (left, right.max(left + grid.cell)),
                 bottom: row.top + grid.line as i32,
@@ -313,10 +313,10 @@ impl Pane<'_> {
 
     /// Плашка подсказки в коде: занимает всё своё место, кроме зазоров, подпись - посередине.
     fn inlay(&self, row: &Row, inlay: &Inlay, out: &mut Display) {
-        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (look, grid) = (self.layout.look, self.layout.grid);
         let (scale, ui) = (look.scale, look.scale.ui);
-        let line = self.sheet.fonts.lay(Face::Inlay, &inlay.label, scale);
-        let right = self.stop(row, inlay.at.column);
+        let line = self.layout.fonts.lay(Face::Inlay, &inlay.label, scale);
+        let right = self.char_edge(row, inlay.at.column);
         let room = inlay.cells() as f32 * grid.cell;
         let pad = INLAY_PAD * ui;
         let width = (room - 2.0 * (INLAY_MARGIN * ui)).max(line.width() + 2.0 * pad);
@@ -337,8 +337,8 @@ impl Pane<'_> {
 
     /// Колонки номеров и знаков поверх уехавшего под них: номер (у строки курсора - цветом
     /// `accent`, слева черта), знак реализаций, знак свёртки. У рядов продолжения их нет.
-    fn margin(&self, row: &Row, out: &mut Display) {
-        let (look, grid, line) = (self.sheet.look, self.sheet.grid, row.line);
+    fn gutter(&self, row: &Row, out: &mut Display) {
+        let (look, grid, line) = (self.layout.look, self.layout.grid, row.line);
         let (theme, scale, ui) = (&look.theme, look.scale, look.scale.ui);
         let current = line == self.editor().cursor().line;
         let (fill, color) = match current {
@@ -350,11 +350,11 @@ impl Pane<'_> {
             let thick = scale.size(2.0) as f32;
             out.fill((0.0, thick), row.top, grid.line, theme.accent);
         }
-        if row.piece > 0 {
+        if row.row_in_line > 0 {
             return;
         }
         let column = self.signs();
-        let number = (self.sheet.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
+        let number = (self.layout.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = column - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
         let lit = [
@@ -362,7 +362,7 @@ impl Pane<'_> {
             InputSource::ImplementationIcon(line),
         ]
         .map(Some)
-        .contains(&self.hot);
+        .contains(&self.hovered);
         // Знак под указателем - на подложке, цветом текста.
         let mut sign = |icon, size: Size, left: f32, room: f32, mut color| {
             if lit {
@@ -410,23 +410,23 @@ impl Pane<'_> {
 
     /// Левый край колонок знаков.
     fn signs(&self) -> f32 {
-        self.sheet.grid.gutter - (MARK + GIT + FOLD + TEXT_PAD) * self.sheet.look.scale.ui
+        self.layout.grid.gutter - (MARK + GIT + FOLD + TEXT_PAD) * self.layout.look.scale.ui
     }
 
     /// Оформленный докблок строки ряда и знак его вида: у исходного - книга, у оформленного - код.
     fn docs(&self, row: &Row, area: Area, out: &mut Display) {
-        let (look, grid) = (self.sheet.look, self.sheet.grid);
+        let (look, grid) = (self.layout.look, self.layout.grid);
         let docs = &self.decor.docs;
         let Ok(at) = docs.binary_search_by_key(&row.line, |block| block.head) else {
             return;
         };
         let tall = self.doc(row.line);
         // Знак и оформленный блок под указателем - на подложке, знак - цветом текста.
-        let lit = self.hot == Some(InputSource::Docblock(row.line));
+        let lit = self.hovered == Some(InputSource::Docblock(row.line));
         if let Some(block) = tall {
             doc::paint(
                 out,
-                (look, self.sheet.fonts),
+                (look, self.layout.fonts),
                 (self.editor(), block),
                 (area, row.top),
                 (grid.gutter, grid.shift),
@@ -452,8 +452,8 @@ impl Pane<'_> {
 
     /// Подпись после конца строки.
     fn note(&self, row: &Row, width: usize, out: &mut Display) {
-        if let Some((line, at)) = self.sheet.note(self.decor, row, width) {
-            out.text(&line, at, self.sheet.look.theme.dim);
+        if let Some((line, at)) = self.layout.note(self.decor, row, width) {
+            out.text(&line, at, self.layout.look.theme.dim);
         }
     }
 }

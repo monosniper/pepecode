@@ -4,43 +4,46 @@
 
 # 8.02 показанный путь гаснет с первым вводом
 @ files/choose.rs
- pub(super) fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
--self.awaited.clear();
-+self.awaited.clear();
-+if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.found = None; }
+ pub(super) fn tree_for_selection(&mut self, cx: &mut Cx<Self>) -> Option<&mut TreeState> {
+-self.pending_selection.clear();
++self.pending_selection.clear();
++if let Some(shelf) = self.tree.get_mut(&(), cx) { shelf.revealed_path = None; }
 
 # 8.03 показанный путь не гаснет с уходом клавиш
 @ files/mod.rs
 -            if !keys {
--                shelf.found = None;
+-                shelf.revealed_path = None;
 -            }
 
 # 8.04 Esc не прокручивает к выбранной
 @ files/acts.rs
  K::CommonCancel => {
  let page = self.page(&cx.views());
--                self.show_chosen(page, cx);
+-                self.scroll_to_selected(page, cx);
 
 # 8.05 в корзину - и файл с правками
 @ file_ops/mod.rs
  fn ask_trash(&mut self, path: PathBuf, dir: bool, cx: &mut Cx<Self>) {
--        if edited(&path, cx) {
+-        if has_unsaved_edits(&path, cx) {
 +        if false {
 
 # 8.06 перенос поверх правленого
 @ file_ops/mod.rs
--        if let Some(job) = replaced.into_iter().find(|job| edited(&job.to, cx)) {
+-        if let Some(job) = replaced
+-            .into_iter()
+-            .find(|job| has_unsaved_edits(&job.to, cx))
+-        {
 +        if let Some(job) = replaced.into_iter().find(|_| false) {
 
 # 8.08 выбор встаёт на копию, которой в дереве ещё нет
 @ files/mod.rs
--                    self.awaited = chosen;
-+                    if let Some(shelf) = self.shelf.get_mut(&(), cx) { shelf.tree.choose_all(chosen); }
+-                    self.pending_selection = chosen;
++                    if let Some(shelf) = self.tree.get_mut(&(), cx) { shelf.tree.choose_all(chosen); }
 
 # 8.09 ждущий выбор перебивает выбор пользователя
 @ files/choose.rs
- pub(super) fn choosing(&mut self, cx: &mut Cx<Self>) -> Option<&mut Shelf> {
--self.awaited.clear();
+ pub(super) fn tree_for_selection(&mut self, cx: &mut Cx<Self>) -> Option<&mut TreeState> {
+-self.pending_selection.clear();
 
 # 8.10 раскрытый каталог не слушается
 @ disk/check.rs
@@ -54,12 +57,12 @@
 
 # 8.12 слежка за закрытым остаётся
 @ disk/check.rs
--        self.watch.retain(|dir, _| wanted.contains(&**dir));
+-        self.folder_watches.retain(|dir, _| wanted.contains(&**dir));
 
 # 8.13 каждая смена каталогов заводит все слежки заново
 @ disk/check.rs
--        self.watch.retain(|dir, _| wanted.contains(&**dir));
-+        self.watch.clear();
+-        self.folder_watches.retain(|dir, _| wanted.contains(&**dir));
++        self.folder_watches.clear();
 
 # 8.14 правленый текст замещён переехавшим
 @ texts/files.rs
@@ -75,12 +78,12 @@
 
 # 8.16 отмена уносит правленую копию
 @ file_ops/mod.rs
--            Step::Trash { path, .. } if edited(path, cx) => Some(path),
-+            Step::Trash { path, .. } if edited(path, cx) && false => Some(path),
+-            Step::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
++            Step::Trash { path, .. } if has_unsaved_edits(path, cx) && false => Some(path),
 
 # 8.17 запись отмены упавшей работы потеряна
 @ file_ops/mod.rs
--        self.running = Some(record.clone());
+-        self.undo_in_progress = Some(record.clone());
 
 # 8.18 отмена не ждёт прежней
 @ file_ops/mod.rs
@@ -92,23 +95,23 @@
 
 # 8.20 сброс забывает вырезанное
 @ file_ops/mod.rs
--            clip: std::mem::take(&mut self.clip),
+-            clipboard: std::mem::take(&mut self.clipboard),
 
 # 8.21 отказ переноса - не под тем полем
 @ file_ops/field.rs
- let same = |name: &Name| Some(name.number) == number;
--        if !self.name.get(&()).is_some_and(same) {
-+        if !self.name.get(&()).is_some_and(|name| same(name) || number.is_some()) {
+ let same = |name: &NameFieldState| Some(name.number) == number;
+-        if !self.name_field.get(&()).is_some_and(same) {
++        if !self.name_field.get(&()).is_some_and(|name| same(name) || number.is_some()) {
 
 # 8.22 вырезанное после вставки не забыто
 @ file_ops/mod.rs
 -        if cut {
--            self.clip.remove(&(), cx);
+-            self.clipboard.remove(&(), cx);
 -        }
 
 # 8.23 Esc в вопросе о месте - не отмена, а пропуск
 @ file_ops/mod.rs
--        cancel: Some(TAKEN.len()),
+-        cancel: Some(COLLISION_OPTIONS.len()),
 +        cancel: Some(1),
 
 # 8.24 правка не снимает отказ под полем
@@ -118,51 +121,51 @@
 -            name.error = None;
 
 # 8.25 имя при переименовании выделено целиком
-@ file_ops/name.rs
+@ file_ops/name_field.rs
 -        field.select(0, stem(&name, dir));
 +        field.select(0, name.chars().count());
 
 # 8.26 поле имени не едет с деревом
-@ files/shelf.rs
+@ files/tree.rs
 -                y: self
--                    .sight
+-                    .scroll
 -                    .animation()
 -                    .map(|glide| glide.reversed_in_units(row)),
 +                y: None,
 
 # 8.27 поле имени нажимается и за шапкой
-@ file_ops/name.rs
--        let spot = spot(now, seen).filter(|_| tree.rect.contains(at))?;
+@ file_ops/name_field.rs
+-        let spot = field_spot(now, seen).filter(|_| tree.rect.contains(at))?;
 +        let _ = tree;
-+        let spot = spot(now, seen)?;
++        let spot = field_spot(now, seen)?;
 
 # 8.28 нажатие мимо поля имени его не закрывает
-@ file_ops/name.rs
+@ file_ops/name_field.rs
 -closes_on_outside_click: true,
 +closes_on_outside_click: false,
 
 # 8.29 несомое не раскрывает папку под собой
 @ files/mod.rs
--        self.unfold_under(cx);
+-        self.expand_hovered(cx);
 
 # 8.30 папка раскрывается сразу
-@ files/carry.rs
--const UNFOLD: Duration = Duration::from_millis(600);
-+const UNFOLD: Duration = Duration::from_millis(100);
+@ files/drag.rs
+-const EXPAND_DELAY: Duration = Duration::from_millis(600);
++const EXPAND_DELAY: Duration = Duration::from_millis(100);
 
 # 8.31 дерево у края не едет
 @ files/mod.rs
--                    && carry::speed(at, seen) != 0.0;
+-                    && drag::autoscroll_speed(at, seen) != 0.0;
 +                    && false;
 
 # 8.32 отпущенное мимо панели ложится в корень
-@ files/carry.rs
+@ files/drag.rs
 -            false => Zone::Pane,
 +            false => Zone::Panel,
 
 # 8.33 Ctrl при отпускании не смотрится
-@ files/carry.rs
--let (paths, copy) = (held.paths, copies(cx));
+@ files/drag.rs
+-let (paths, copy) = (held.paths, is_copy(cx));
 +let (paths, copy) = (held.paths, false);
 
 # 8.34 нажатая среди выделенных сразу выбирается одна
@@ -184,7 +187,7 @@
 
 # 8.37 Alt+1 не прячет панель, у которой клавиши
 @ files/mod.rs
--            (false, true) => cx.send(LayoutMsg::FlipPanel),
+-            (false, true) => cx.send(LayoutMsg::TogglePanel),
 +            (false, true) => {}
 
 # 8.38 меню предлагает вставить, когда нечего
@@ -231,8 +234,10 @@
 
 # 8.45 показанная строка - у края, а не ниже верха
 @ files/dirs.rs
--            shelf.sight.show_below(row, LEAD, rows, cx.now);
-+            shelf.sight.show(row, rows, cx.now);
+-            shelf
+-                .scroll
+-                .show_below(row, SPACE_ABOVE_SHARE, rows, cx.now);
++            shelf.scroll.show(row, rows, cx.now);
 
 # 8.46 с Shift дерево вырезает файлы
 @ exec/input/keys.rs
@@ -246,30 +251,30 @@
 
 # 8.48 дерево новой папки начинается со старой прокрутки и выбора
 @ files/mod.rs
--        (self.seek, self.unfold) = (None, HashSet::new());
+-        (self.scroll_target, self.folders_to_expand) = (None, HashSet::new());
 
 # 8.49 создание оставляет каталог свёрнутым
 @ files/acts.rs
--                if !self.shelf.get(&()).is_some_and(open) {
+-                if !self.tree.get(&()).is_some_and(open) {
 -                    self.toggle(row, cx);
 -                }
 +                let _ = open;
 
 # 8.50 сброс дерева теряет строки
 @ files/mod.rs
--            shelf: std::mem::take(&mut self.shelf),
+-            tree: std::mem::take(&mut self.tree),
 
 # 8.51 курсор в тексте рисуется, когда клавиши у дерева
 @ texts/edit.rs
--    typed.over || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
-+    typed.over || stack.is_some() || typed.over
+-    typed.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
++    typed.in_preview || stack.is_some() || typed.in_preview
 
 # 8.52 вернувшийся курсор мигает со старой фазы
 @ texts/mod.rs
--                if std::mem::replace(&mut self.away, away) && !away {
--                    self.blinks = Some(cx.now);
+-                if std::mem::replace(&mut self.focus_elsewhere, away) && !away {
+-                    self.blink_start = Some(cx.now);
 -                }
-+                self.away = away;
++                self.focus_elsewhere = away;
 
 # 8.53 занявшая место папка уносит в корзину переносимое: правка в pepe-lib, здесь - выбор "заменить"
 @ file_ops/mod.rs
