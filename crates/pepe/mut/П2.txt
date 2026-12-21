@@ -854,7 +854,7 @@
 @ texts/files.rs
 -None if open.editor().is_dirty() => open.write(again.overwrite, cx),
 +None if open.editor().is_dirty() => {
-+open.again = None;
++open.pending_save = None;
 +open.write(again.overwrite, cx);
 +}
 

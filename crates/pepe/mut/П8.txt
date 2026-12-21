@@ -74,7 +74,7 @@
 +                    open.starts_with(&path)
 @ file_ops/mod.rs
 -                    cx.send(TextsMsg::Close { paths });
-+                    cx.send(TextsMsg::Drop { paths });
++                    cx.send(TextsMsg::CloseDiscarding { paths });
 
 # 8.16 отмена уносит правленую копию
 @ file_ops/mod.rs

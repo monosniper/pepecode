@@ -208,7 +208,7 @@
 # r.9 нажатие отложенного закрытия окна не отменяет
 @ unsaved_changes/mod.rs
 -            Event::Exec(ExecEvent::UserInput(_)) => {
-+            Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => {
++            Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Key)) => {
 
 # r.10 зажатые модификаторы от окна до исполнителя не доходят
 @ system/window_loop.rs

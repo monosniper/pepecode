@@ -269,7 +269,7 @@
 
 # 4.49 колесо гасит сообщение
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Wheel)) => self.clear_notice(cx),
++Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Wheel)) => self.clear_notice(cx),
  Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 
 # 4.50 размер кода меняется молча
