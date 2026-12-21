@@ -2,21 +2,23 @@ use std::path::PathBuf;
 
 use pepe_ui::draw::pen::ZoomState;
 
-use crate::exec::{ComponentId, SinglePublisher, ViewType, input::K, view::AreaId, view::AreaRef};
+use crate::exec::{
+    ComponentId, SinglePublisher, ViewType, input::KeyAction, view::AreaId, view::AreaRef,
+};
 
 /// Действия вида: масштаб картинки, распаковка и листание архива, листание PDF. Берутся у любого
 /// вида: Enter на картинке и масштаб на архиве ничего не делают.
-pub const ACTS: &[K] = &[
-    K::ViewZoomIn,
-    K::ViewZoomOut,
-    K::ViewZoomToggle,
-    K::ArchiveUnpack,
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
+pub const ACTS: &[KeyAction] = &[
+    KeyAction::ViewZoomIn,
+    KeyAction::ViewZoomOut,
+    KeyAction::ViewZoomToggle,
+    KeyAction::ArchiveUnpack,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
 ];
 
 /// Область вида файла `path`.

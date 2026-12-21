@@ -1,7 +1,7 @@
 //! Подсказка параметров у курсора: вопрос серверу, ответ, перегрузки, её место.
 
 use pepe_lib::{hints::signature::SignatureList, lsp::SignatureTrigger};
-use pepe_ui::{draw::Signature, keys::KeyAction as K, text::Phrase};
+use pepe_ui::{draw::Signature, keys::KeyAction, text::Phrase};
 
 use super::{
     Hints,
@@ -46,8 +46,12 @@ impl ComputeView<SignatureHint> for SignatureState {
 impl ComputeView<Area> for SignatureState {
     /// Esc гасит подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        const SINGLE_ACTIONS: &[K] = &[K::CommonCancel];
-        const OVERLOAD_ACTIONS: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
+        const SINGLE_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
+        const OVERLOAD_ACTIONS: &[KeyAction] = &[
+            KeyAction::CommonCancel,
+            KeyAction::SignaturePrev,
+            KeyAction::SignatureNext,
+        ];
         let acts = match self.help.list.len() > 1 {
             true => OVERLOAD_ACTIONS,
             false => SINGLE_ACTIONS,

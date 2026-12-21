@@ -12,7 +12,7 @@ use crate::{
     disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId, MAX_STEPS, Reply,
-        input::{Action, Button, InputSource, K},
+        input::{Action, Button, InputSource, KeyAction},
         panic_injection::{self, InjectedPanic},
         view::{AreaId, FileQuestion, Origin, Point},
     },
@@ -1756,7 +1756,7 @@ fn waiting_window_closes_the_open_menu() {
             },
             area: text_area(h.path("a.rs")),
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
-            acts: vec![K::EditUndo],
+            acts: vec![KeyAction::EditUndo],
             enabled: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");

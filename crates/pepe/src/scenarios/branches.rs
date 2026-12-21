@@ -5,7 +5,7 @@ use std::{path::PathBuf, process::Command};
 use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
 use pepe_ui::{
     draw::pen::Tone,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -53,7 +53,7 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.key("Ctrl+Shift+G");
         h.work();
         let shown = words(h, &LINE);
-        for word in [t(Words::Recent), "dev", "trunk", t(Words::Current)] {
+        for word in [t(UiText::Recent), "dev", "trunk", t(UiText::Current)] {
             assert!(shown.iter().any(|it| it == word), "{word}: {shown:?}");
         }
         h.type_in("нет-такой");
@@ -88,7 +88,7 @@ fn checkout_with_edits_is_refused() {
         h.key("Enter");
         h.work();
         assert!(!calls(h).iter().any(|it| it.starts_with("checkout")));
-        assert_eq!(h.notice().map(|it| it.0), Some(t(Words::SaveBeforeBranch)));
+        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::SaveBeforeBranch)));
     });
 }
 
@@ -207,7 +207,7 @@ fn a_review_link_is_asked_in_the_status_line() {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+M");
         h.type_in("не ссылка");
-        let label = format!("{}: ", t(Words::AskReview));
+        let label = format!("{}: ", t(UiText::AskReview));
         let status = words(h, &STATUS);
         assert!(status.contains(&label), "подпись: {status:?}");
         assert!(status.contains(&"не ссылка".to_owned()), "поле: {status:?}");
@@ -217,7 +217,7 @@ fn a_review_link_is_asked_in_the_status_line() {
         );
         h.key("Enter");
         assert!(words(h, &LINK).is_empty() && !asking(h), "Enter закрывает");
-        assert_eq!(h.notice().map(|it| it.0), Some(t(Words::NotReviewLink)));
+        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::NotReviewLink)));
         h.key("Ctrl+Shift+M");
         assert!(asking(h));
         h.key("Ctrl+Shift+M");

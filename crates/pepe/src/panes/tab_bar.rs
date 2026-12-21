@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::is_outside_project;
 use pepe_lib::editor::tabs::CloseAction;
-use pepe_ui::draw::pen::{Tab as Drawn, worst_problem_under};
+use pepe_ui::draw::pen::{Tab, worst_problem_under};
 
 use super::{Panes, tab_bar_layout::TabBarLayout};
 use crate::{
@@ -119,10 +119,10 @@ impl Panes {
         name: &'a str,
         rect: pepe_ui::draw::Rect,
         seen: &ViewReader<'a>,
-    ) -> Drawn<'a> {
+    ) -> Tab<'a> {
         let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
 
-        Drawn {
+        Tab {
             name,
             rect,
             dirty: (seen.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),

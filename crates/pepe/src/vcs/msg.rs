@@ -4,7 +4,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     exec::{Reply, view::Origin, work::Answer},
-    requirements::msg::RequirementAnswer as Needed,
+    requirements::msg::RequirementAnswer,
     system::{ClipboardRead, GitOutput, PreparedReview, WatchEvent},
 };
 
@@ -40,7 +40,7 @@ pub enum VcsMsg {
     /// Слежка за каталогом `.git`.
     GitDirChanged(WatchEvent),
     /// Ответ `Need` о программе git.
-    Needed(Reply<Needed>),
+    Needed(Reply<RequirementAnswer>),
     /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
     OpenBranches { origin: Origin, checkout: bool },
     /// Ветки origin, известные локально.

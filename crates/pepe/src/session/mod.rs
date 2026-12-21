@@ -41,8 +41,8 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{
-            Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, TooltipContent,
-            TooltipText,
+            Action, Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction,
+            TooltipContent, TooltipText,
         },
         view::{
             Area, AreaId, AreaKind, AreaView, KeyHandling, Origin, Place, PlaceId, PlaceView,
@@ -62,7 +62,7 @@ use crate::{
         Popup,
         msg::{
             Anchor, DialogWidth, Item, MenuRequest, PopupAnswer, PopupMsg, PopupRequest, Question,
-            QuestionOption, RowIcon as RowSign,
+            QuestionOption, RowIcon,
         },
     },
     status::msg::StatusMsg,
@@ -198,16 +198,16 @@ impl ComputeView<RecentProjects> for RecentProjectsState {
 }
 
 /// Действия стартового экрана.
-const WELCOME_ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::RecentForget,
-    K::CommonCancel,
+const WELCOME_ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::RecentForget,
+    KeyAction::CommonCancel,
 ];
 
 impl ComputeView<Area> for Welcome {
@@ -383,8 +383,10 @@ impl Component for Session {
     /// Стартовый экран: клавиши, нажатие строки, крестик, правая кнопка.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(K::ListAccept, InputSource::Row(index)) => self.accept(index + 1, cx),
-            Input::Action(K::RecentForget, InputSource::RemoveRow(index)) => {
+            Input::Action(KeyAction::ListAccept, InputSource::Row(index)) => {
+                self.accept(index + 1, cx)
+            }
+            Input::Action(KeyAction::RecentForget, InputSource::RemoveRow(index)) => {
                 if let Some((root, _)) = self.recent().get(index).cloned() {
                     self.forget_recent(&root, cx);
                 }
@@ -411,7 +413,7 @@ impl Component for Session {
             fonts,
         };
         let welcome = WelcomeLayout::new(&pen, rect.area(), self.recent().len());
-        let hand = |act: K, source| HitInfo {
+        let hand = |act: KeyAction, source| HitInfo {
             action: Some(Action::Key(act)),
             source,
             cursor: Cursor::Pointer,
@@ -420,22 +422,22 @@ impl Component for Session {
 
         Some(match welcome.under(&pen, (at.x - rect.x, at.y - rect.y)) {
             Some(WelcomeSpot::Open) => hand(
-                K::ProjectOpen,
-                InputSource::EmptyEditorButton(K::ProjectOpen),
+                KeyAction::ProjectOpen,
+                InputSource::EmptyEditorButton(KeyAction::ProjectOpen),
             ),
             Some(WelcomeSpot::Recent(index)) => HitInfo {
                 menu_action: Some(Action::Menu),
-                ..hand(K::ListAccept, InputSource::Row(index))
+                ..hand(KeyAction::ListAccept, InputSource::Row(index))
             },
             Some(WelcomeSpot::Forget(index)) => HitInfo {
                 tooltip: Some(TooltipContent {
                     text: TooltipText::Button {
                         name: t(UiText::ForgetRecent),
-                        action: Some(K::RecentForget),
+                        action: Some(KeyAction::RecentForget),
                     },
                     anchor: rect,
                 }),
-                ..hand(K::RecentForget, InputSource::RemoveRow(index))
+                ..hand(KeyAction::RecentForget, InputSource::RemoveRow(index))
             },
             None => HitInfo::default(),
         })

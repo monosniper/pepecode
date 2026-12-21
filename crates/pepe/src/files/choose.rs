@@ -8,8 +8,8 @@ use crate::{
     claude_chats::msg::ClaudeChatsMsg,
     exec::{
         ComponentId, Cx, ViewReader,
-        input::{K, PointerCapture},
-        view::{HeldModifiers as Mods, Point},
+        input::{KeyAction, PointerCapture},
+        view::{HeldModifiers, Point},
     },
     file_ops::view::NameField,
     layout::msg::LayoutMsg,
@@ -109,7 +109,7 @@ impl Files {
 
     /// Клавиша дерева: ход по строкам, выделение с Shift, раскрытие, открытие; выбранная строка
     /// видна.
-    pub(super) fn handle_tree_key(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn handle_tree_key(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let page = self.page(&cx.views());
         let Some(shelf) = self.tree.get(&()) else {
             return;
@@ -122,7 +122,7 @@ impl Files {
             .selected_node()
             .filter(|node| node.dir)
             .map(|node| node.open);
-        let extends = matches!(act, K::ListExtendUp | K::ListExtendDown);
+        let extends = matches!(act, KeyAction::ListExtendUp | KeyAction::ListExtendDown);
         match (act, row) {
             _ if let Some(to) = to => {
                 if let Some(shelf) = self.tree_for_selection(cx) {
@@ -132,16 +132,16 @@ impl Files {
                     }
                 }
             }
-            (K::ListOpenAside, Some(_)) => return self.open_in_other_pane(cx),
-            (K::ListAccept, Some(row)) => self.enter(row, cx),
+            (KeyAction::ListOpenAside, Some(_)) => return self.open_in_other_pane(cx),
+            (KeyAction::ListAccept, Some(row)) => self.enter(row, cx),
             // Вправо: свёрнутый каталог раскрывается, с раскрытого выбор идёт внутрь.
-            (K::TreeExpand, Some(row)) if folder == Some(false) => self.enter(row, cx),
-            (K::TreeExpand, Some(row)) if shelf.tree.parent(row + 1) == Some(row) => {
+            (KeyAction::TreeExpand, Some(row)) if folder == Some(false) => self.enter(row, cx),
+            (KeyAction::TreeExpand, Some(row)) if shelf.tree.parent(row + 1) == Some(row) => {
                 self.select(row + 1, cx);
             }
             // Влево: раскрытый каталог сворачивается, с остальных строк выбор идёт на их каталог.
-            (K::TreeCollapse, Some(row)) if folder == Some(true) => self.enter(row, cx),
-            (K::TreeCollapse, Some(row)) => {
+            (KeyAction::TreeCollapse, Some(row)) if folder == Some(true) => self.enter(row, cx),
+            (KeyAction::TreeCollapse, Some(row)) => {
                 if let Some(parent) = shelf.tree.parent(row) {
                     self.select(parent, cx);
                 }
@@ -154,7 +154,7 @@ impl Files {
     /// Нажата строка `row`: Ctrl - отметка, Shift - выделение до неё, иначе её и выделенное с ней
     /// можно понести.
     pub(super) fn press(&mut self, row: usize, cx: &mut Cx<Self>) {
-        let mods = cx.read::<Mods>(&()).copied().unwrap_or_default();
+        let mods = cx.read::<HeldModifiers>(&()).copied().unwrap_or_default();
         let Some(shelf) = self.tree_for_selection(cx) else {
             return;
         };

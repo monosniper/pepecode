@@ -9,7 +9,7 @@ use crate::{
     config::view::Language,
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, K, Mods},
+        input::{Button, KeyAction, Mods},
         view::{AreaId, AreaRef, Place, PlaceId, Point},
     },
     hints::view::{InlayHints, SignatureHint},
@@ -303,7 +303,7 @@ fn php_on(h: &mut Harness) {
     });
 }
 
-fn menu_has(h: &Harness, act: K) -> Option<String> {
+fn menu_has(h: &Harness, act: KeyAction) -> Option<String> {
     let label = pepe_lib::popup::menu_label(act, false).0.to_owned();
     let menu = h.see::<OpenMenu>(&())?;
 
@@ -325,11 +325,11 @@ fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
         let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
         let at = h.at(&h.text_area("vendor/lib.php"), 0, 1);
         h.press(at, Button::Right);
-        let raw = menu_has(h, K::DocsRaw).expect("пункт `текстом`");
+        let raw = menu_has(h, KeyAction::DocsRaw).expect("пункт `текстом`");
         h.click_label(&menu, &raw);
         h.press(at, Button::Right);
-        assert_eq!(menu_has(h, K::DocsRaw), None);
-        let all = menu_has(h, K::DocsRendered).expect("пункт `оформленными`");
+        assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
+        let all = menu_has(h, KeyAction::DocsRendered).expect("пункт `оформленными`");
         h.click_label(&menu, &all);
         assert!(rendered(h, "vendor/lib.php"), "весь файл оформлен");
     });
@@ -344,7 +344,7 @@ fn project_files_keep_their_docblocks_as_text() {
         assert!(!rendered(h, "own.php"));
         let at = h.at(&h.text_area("own.php"), 0, 1);
         h.press(at, Button::Right);
-        assert_eq!(menu_has(h, K::DocsRaw), None);
+        assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
     });
 }
 

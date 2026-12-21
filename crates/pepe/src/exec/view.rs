@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use super::{
     ComponentId,
-    input::{Action, Context, InputSource, K, Mods, TooltipContent as Told},
+    input::{Action, Context, InputSource, KeyAction, Mods, TooltipContent},
     published::{AnyPublisher, ExecPublisher, HasPublisher, ViewType},
 };
 pub use crate::registry::{AreaId, WorkIndicator};
@@ -164,9 +164,9 @@ pub struct AreaView {
     /// Какой ребёнок контейнера принимает клавиши.
     pub focused_child: Option<AreaRef>,
     /// Действия раскладки, которые область берёт сейчас.
-    pub actions: &'static [K],
+    pub actions: &'static [KeyAction],
     /// Какие из них удержание клавиши не повторяет.
-    pub no_repeat: &'static [K],
+    pub no_repeat: &'static [KeyAction],
     /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
     /// окошком вопроса молчит.
     pub captures_shortcuts: bool,
@@ -348,7 +348,7 @@ impl ViewType for PointerTarget {
 }
 
 /// Подсказка места под указателем; `None` - её нет.
-pub type TooltipView = Option<Told>;
+pub type TooltipView = Option<TooltipContent>;
 
 pub struct Tooltip;
 

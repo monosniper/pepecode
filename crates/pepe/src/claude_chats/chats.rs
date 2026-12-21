@@ -165,7 +165,7 @@ impl ClaudeChats {
                 }
             }
             ChatUpdate::Ended => {
-                cx.send(StatusMsg::Show(t(Words::ChatEnded).into()));
+                cx.send(StatusMsg::Show(t(UiText::ChatEnded).into()));
                 self.stop(&script, cx);
             }
         }

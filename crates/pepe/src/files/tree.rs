@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
-use pepe_core::Tree as Core;
+use pepe_core::Tree;
 use pepe_ui::draw::{
     Area as Field, InputView, UiStyle,
     pen::{TreeEdit, row_height, tree_field_spot, tree_node, tree_rows},
@@ -23,7 +23,7 @@ use crate::{
 };
 
 pub(super) struct TreeState {
-    pub(super) tree: Core,
+    pub(super) tree: Tree,
     pub(super) scroll: ListScroll,
     pub(super) has_focus: bool,
     pub(super) revealed_path: Option<PathBuf>,
@@ -33,7 +33,7 @@ pub(super) struct TreeState {
 impl TreeState {
     pub(super) fn new(root: PathBuf) -> Self {
         TreeState {
-            tree: Core::new(root),
+            tree: Tree::new(root),
             scroll: ListScroll::default(),
             has_focus: false,
             revealed_path: None,
@@ -81,7 +81,7 @@ pub(super) fn page(height: f64, look: &UiStyle) -> f64 {
 
 /// Поле имени среди строк дерева; строки, которую переименовывают, нет - `None`.
 pub(super) fn tree_edit<'a>(
-    tree: &Core,
+    tree: &Tree,
     naming: Option<&'a NameFieldView>,
 ) -> Option<TreeEdit<'a>> {
     let naming = naming?;

@@ -28,7 +28,7 @@ use crate::{
         view::{Point, Rect},
     },
     panes::view::text_area,
-    system::DiskStamp,
+    system::FileStamp,
     widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry},
 };
 
@@ -42,7 +42,7 @@ pub(super) struct OpenText {
     pending_scroll: Option<ScrollMode>,
     /// Перенос строк, если его переключали у этого текста.
     pub(super) wraps: Option<bool>,
-    disk: Option<DiskStamp>,
+    disk: Option<FileStamp>,
     journal: EditJournal,
     /// Первая ревизия: у прежних открытий файла все меньше.
     opened: u64,
@@ -88,7 +88,7 @@ pub(super) struct PendingSave {
 }
 
 impl OpenText {
-    pub(super) fn new(buffer: Buffer, disk: Option<DiskStamp>, temporary: bool) -> Self {
+    pub(super) fn new(buffer: Buffer, disk: Option<FileStamp>, temporary: bool) -> Self {
         let opened = buffer.revision();
 
         OpenText {
@@ -228,7 +228,7 @@ impl OpenText {
     pub(super) fn apply_disk_state(
         &mut self,
         command: Command,
-        disk: Option<DiskStamp>,
+        disk: Option<FileStamp>,
         now: Instant,
     ) {
         self.run_keeping_scroll(command, now);
@@ -236,7 +236,7 @@ impl OpenText {
     }
 
     /// Прочитанное с диска вместо текста: история правок - заново.
-    pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<DiskStamp>, now: Instant) {
+    pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<FileStamp>, now: Instant) {
         self.apply_disk_state(Command::Reload(buffer), disk, now);
         self.loaded = self.editor.buffer().revision();
     }

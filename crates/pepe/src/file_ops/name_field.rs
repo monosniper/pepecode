@@ -15,7 +15,7 @@ use super::{
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, Cursor, HitInfo, K},
+        input::{Context, Cursor, HitInfo, KeyAction},
         view::{self, Area, AreaKind, AreaView, KeyHandling, PlaceView, Point},
     },
     files::view::NameFieldPlace,
@@ -26,8 +26,8 @@ use crate::{
 };
 
 /// Свои действия поля имени, кроме действий поля ввода.
-const EXTRA_ACTIONS: &[K] = &[K::CommonCancel, K::ListAccept];
-const ACTS: &[K] =
+const EXTRA_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel, KeyAction::ListAccept];
+const ACTS: &[KeyAction] =
     &concat_actions::<{ EXTRA_ACTIONS.len() + field::ACTS.len() }>(&[EXTRA_ACTIONS, field::ACTS]);
 
 pub(super) struct NameFieldState {

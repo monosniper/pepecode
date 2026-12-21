@@ -84,7 +84,7 @@ use crate::{
     status::view::Notice,
     system::{
         self, ChatEvent, ChatStart, ChatUpdate, CheckJob, CheckResults, ClipboardReadFn,
-        ClipboardText, DiskStamp, DocumentNotice, FileChange, GrammarPool, HighlightRequest,
+        ClipboardText, DocumentNotice, FileChange, FileStamp, GrammarPool, HighlightRequest,
         InstallResult, Installable, ParseResult, ProjectMatches, ProjectQuery, Replacement,
         Requirement, RescuedFile, ServerEvent, ServerStart, System, SystemClipboard, WatchEvent,
         store,
@@ -284,7 +284,7 @@ fn files(dir: &Path) -> Vec<PathBuf> {
         .collect()
 }
 
-fn stamp(file: &fs::Metadata) -> DiskStamp {
+fn stamp(file: &fs::Metadata) -> FileStamp {
     (file.modified().ok(), file.len())
 }
 
@@ -335,7 +335,7 @@ impl System for FakeSystem {
         file_ops::read(dir)
     }
 
-    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
+    fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
         match fs::metadata(path) {
             Ok(file) => Ok(Some(stamp(&file))),
             Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(None),
@@ -343,7 +343,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
@@ -414,7 +414,7 @@ impl System for FakeSystem {
         pepe_lib::editor::tabs::create(path, text)
     }
 
-    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
+    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp> {
         assert!(!snapshot.text().contains('§'), "запись упала");
         // Файл с "нельзя" в имени не пишется и у root, которому права не помеха.
         let barred = snapshot.path().to_string_lossy().contains("нельзя");

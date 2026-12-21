@@ -9,7 +9,7 @@ use pepe_ui::{
         ButtonKind,
         ButtonKind::{Danger, Primary, Secondary},
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
@@ -256,7 +256,7 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
                 removable: true,
                 ..signed(RowIcon::Folder, plain(name, None))
             };
-            let open = plain("Открыть папку", Some(K::ProjectOpen));
+            let open = plain("Открыть папку", Some(KeyAction::ProjectOpen));
             let open = signed(RowIcon::FolderOpen, open);
 
             MenuRequest {
@@ -269,8 +269,8 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
         }
         "вкладка" => {
             let items = vec![
-                plain("Закрыть", Some(K::TabsClose)),
-                plain("Найти в файле", Some(K::FindInFile)),
+                plain("Закрыть", Some(KeyAction::TabsClose)),
+                plain("Найти в файле", Some(KeyAction::FindInFile)),
                 plain("Без сочетания", None),
             ];
 

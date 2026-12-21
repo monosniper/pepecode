@@ -9,7 +9,7 @@ use crate::{
         canvas::blend,
         code::gutter::{digits, gutter_width},
         hover_card::{
-            InfoStyle, RunStyle as PieceLook,
+            InfoStyle, RunStyle,
             text_layout::{InfoColors, TextRun, TextSetter},
         },
     },
@@ -76,7 +76,7 @@ pub fn links(
     let mut found = Vec::new();
     for (from, tall, pieces) in &laid.rows {
         for piece in pieces {
-            let PieceLook::Link(url) = &piece.look else {
+            let RunStyle::Link(url) = &piece.look else {
                 continue;
             };
             let rect = Rect {
@@ -162,13 +162,13 @@ pub(crate) fn piece(
     let laid = fonts.lay(piece.face, piece.text.trim_end(), scale);
     let (mut x, width) = (left + piece.x, laid.width());
     let (color, slant) = match &piece.look {
-        PieceLook::Plain => (ink.plain, ROMAN),
-        PieceLook::Strong => (ink.strong, ROMAN),
-        PieceLook::Italic => (ink.plain, ITALIC),
-        PieceLook::Code | PieceLook::Block => (theme.text, ROMAN),
-        PieceLook::Link(_) => (theme.info, ROMAN),
+        RunStyle::Plain => (ink.plain, ROMAN),
+        RunStyle::Strong => (ink.strong, ROMAN),
+        RunStyle::Italic => (ink.plain, ITALIC),
+        RunStyle::Code | RunStyle::Block => (theme.text, ROMAN),
+        RunStyle::Link(_) => (theme.info, ROMAN),
     };
-    if piece.look == PieceLook::Code {
+    if piece.look == RunStyle::Code {
         let (pad, hair) = (prose.pad * scale.ui, scale.size(1.0));
         let place = (row + hair as i32, line.saturating_sub(2 * hair));
         out.round((x, x + width + 2.0 * pad), place, 3.0 * scale.ui, ink.fill);
@@ -181,7 +181,7 @@ pub(crate) fn piece(
         slant,
         tint: None,
     });
-    if let PieceLook::Link(_) = &piece.look {
+    if let RunStyle::Link(_) = &piece.look {
         let under = row + line as i32 - scale.size(2.0) as i32;
         out.fill((x, x + width), under, scale.size(1.0), theme.info);
     }

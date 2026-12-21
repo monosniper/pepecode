@@ -17,7 +17,7 @@ use pepe_lib::{
         self, CLAUDE_SETUP, MissingRequirement, lacking, lacking_grammar, lacking_server,
     },
 };
-use pepe_ui::text::{Phrase, UiText as Words, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use crate::{
     config::view::{Language, ToolCommands},
@@ -31,7 +31,7 @@ use crate::{
     highlighting::msg::HighlightingMsg,
     popup::{
         Popup,
-        msg::{PopupAnswer, PopupRequest as Dialog, Question as Window, QuestionOption},
+        msg::{PopupAnswer, PopupRequest, Question as Window, QuestionOption},
     },
     status::msg::StatusMsg,
     system::{InstallResult, Installable, Requirement},
@@ -138,10 +138,10 @@ fn answer(wait: PendingQuestion, answer: RequirementAnswer, cx: &mut Cx<Requirem
 /// Окошко нехватки; `terminal` - команда, которая уже скопирована для терминала.
 fn window(lack: MissingRequirement, terminal: Option<&str>) -> Window {
     let (name, text) = lack.dialog_text(terminal);
-    let options: &[Words] = match (terminal, lack.missing) {
-        (Some(_), _) => &[Words::Understood],
-        (None, Installable::Claude) => &[Words::Cancel, Words::OpenLink],
-        (None, _) => &[Words::Cancel, Words::Install],
+    let options: &[UiText] = match (terminal, lack.missing) {
+        (Some(_), _) => &[UiText::Understood],
+        (None, Installable::Claude) => &[UiText::Cancel, UiText::OpenLink],
+        (None, _) => &[UiText::Cancel, UiText::Install],
     };
     Window {
         title: lack.title(),
@@ -202,7 +202,7 @@ impl Requirements {
                         QuestionSubject::Terminal(_, command) => Some(command.as_str()),
                         _ => None,
                     };
-                    let window = Dialog::Question(window(lack, terminal));
+                    let window = PopupRequest::Question(window(lack, terminal));
                     cx.ask::<Popup>(window, DIALOG_REQUEST, RequirementsMsg::Picked);
                     self.open_dialog = Some((lack, wait));
                 }
@@ -254,7 +254,7 @@ impl Requirements {
         };
         let done = match done {
             work::Answer::Cached(done) | work::Answer::Fresh(done) => done,
-            work::Answer::Failed => InstallResult::Failed(t(Words::InstallerFailed).into()),
+            work::Answer::Failed => InstallResult::Failed(t(UiText::InstallerFailed).into()),
         };
         match done {
             InstallResult::Done => {

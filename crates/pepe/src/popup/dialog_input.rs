@@ -1,6 +1,6 @@
 //! Окошки вопросов: нажатия, клавиши, протяжка.
 
-use pepe_ui::keys::KeyAction as K;
+use pepe_ui::keys::KeyAction;
 
 use super::{
     Popup,
@@ -50,7 +50,7 @@ impl Popup {
         }
     }
 
-    pub(super) fn act(&mut self, area: &AreaId, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn act(&mut self, area: &AreaId, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(view) = cx.read::<Dialog>(area) else {
             return;
         };

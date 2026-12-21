@@ -10,9 +10,7 @@ use pepe_lib::{
     lsp::registry,
     session::projects::session_name,
 };
-use pepe_replay::{
-    DrawnEntry, FONTS, Frame, Outcome, RecordedButton as Finger, Recording, RunDir, Step,
-};
+use pepe_replay::{DrawnEntry, FONTS, Frame, Outcome, RecordedButton, Recording, RunDir, Step};
 use pepe_ui::draw::{FONT_SIZE, FontBase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -134,13 +132,13 @@ fn job(taken: &RunnableWork) -> Option<&'static str> {
     }
 }
 
-fn to_button(button: Finger) -> Button {
+fn to_button(button: RecordedButton) -> Button {
     match button {
-        Finger::Left => Button::Left,
-        Finger::Right => Button::Right,
-        Finger::Middle => Button::Middle,
-        Finger::Back => Button::Back,
-        Finger::Forward => Button::Forward,
+        RecordedButton::Left => Button::Left,
+        RecordedButton::Right => Button::Right,
+        RecordedButton::Middle => Button::Middle,
+        RecordedButton::Back => Button::Back,
+        RecordedButton::Forward => Button::Forward,
     }
 }
 

@@ -21,7 +21,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DrawList, UiStyle, pen::Pen},
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::Phrase,
 };
 
@@ -423,12 +423,16 @@ impl Component for Hints {
                     ..
                 },
             ) => Self::open_breadcrumb(path, index, cx),
-            (AreaId::Signature, Input::Action(K::CommonCancel, _)) => {
+            (AreaId::Signature, Input::Action(KeyAction::CommonCancel, _)) => {
                 cx.cancel(SIGNATURE_REQUEST);
                 self.signature.remove(&(), cx);
             }
-            (AreaId::Signature, Input::Action(K::SignaturePrev, _)) => self.switch_overload(-1, cx),
-            (AreaId::Signature, Input::Action(K::SignatureNext, _)) => self.switch_overload(1, cx),
+            (AreaId::Signature, Input::Action(KeyAction::SignaturePrev, _)) => {
+                self.switch_overload(-1, cx)
+            }
+            (AreaId::Signature, Input::Action(KeyAction::SignatureNext, _)) => {
+                self.switch_overload(1, cx)
+            }
             _ => {}
         }
     }

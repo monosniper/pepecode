@@ -11,7 +11,7 @@ use pepe_ui::{
         Area, Fonts, UiStyle,
         pen::{ButtonKind, Focus, ModalLayout},
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::Phrase,
 };
 
@@ -61,7 +61,7 @@ impl DialogState {
     /// Клавиша окошка с видом `view` и вариантом отказа `cancel`; флажки - в `checks`.
     pub(super) fn act(
         &mut self,
-        act: K,
+        act: KeyAction,
         (view, cancel): (&DialogView, Option<usize>),
         checks: &mut [(String, bool)],
     ) -> DialogOutcome {
@@ -153,8 +153,8 @@ pub(super) fn question_view(
     let focus = of.focus(question.primary);
     let note = match focus {
         Focus::Row(_) => Phrase::RowNotButton {
-            enter: &look.keys.get(K::ListAccept),
-            tab: &look.keys.get(K::FocusNext),
+            enter: &look.keys.get(KeyAction::ListAccept),
+            tab: &look.keys.get(KeyAction::FocusNext),
         }
         .to_string(),
         Focus::Button(_) => String::new(),

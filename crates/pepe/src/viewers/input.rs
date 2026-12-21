@@ -16,7 +16,7 @@ use super::{TabContent, ViewerTab, Viewers, WheelEvent, archive_page, content_re
 use crate::{
     exec::{
         Cx,
-        input::{K, PointerCapture},
+        input::{KeyAction, PointerCapture},
         view::Point,
     },
     widget::list::Rows,
@@ -41,7 +41,7 @@ impl Viewers {
     }
 
     /// Клавиша вида: масштаб картинки, распаковка и листание архива.
-    pub(super) fn act(&mut self, path: &PathBuf, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn act(&mut self, path: &PathBuf, act: KeyAction, cx: &mut Cx<Self>) {
         let picture = matches!(
             self.tabs.get(path).map(|sheet| &sheet.content),
             Some(TabContent::Picture(_))
@@ -49,7 +49,7 @@ impl Viewers {
         if let Some(op) = zoom_key(act).filter(|_| picture) {
             return self.zoom(path, op, cx);
         }
-        if act == K::ArchiveUnpack {
+        if act == KeyAction::ArchiveUnpack {
             return self.unpack(path, cx);
         }
         if let Some(rect) = content_rect(path, &cx.views()) {

@@ -8,7 +8,7 @@ use std::{
 
 use pepe_ui::{
     draw::{Item, USUAL},
-    text::{UiText as Words, t},
+    text::{UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -415,7 +415,7 @@ fn f7_without_changes_says_so() {
         h.key("F7");
         assert_eq!(line(h, "a.txt"), 0);
         let said = h.see::<Notice>(&()).cloned().flatten().map(|it| it.text);
-        assert_eq!(said.as_deref(), Some(t(Words::NoChangedLines)));
+        assert_eq!(said.as_deref(), Some(t(UiText::NoChangedLines)));
     });
 }
 
@@ -560,7 +560,7 @@ fn the_review_window_lists_its_changed_files_in_the_panel() {
             area: AreaId::PanelList,
         };
         assert_eq!(words(h, &listed), ["M  b.txt"]);
-        assert!(words(h, &crate::files::view::PANEL).contains(&t(Words::Changes).to_owned()));
+        assert!(words(h, &crate::files::view::PANEL).contains(&t(UiText::Changes).to_owned()));
         h.key("Esc");
         assert!(words(h, &listed).is_empty(), "Esc убирает список");
         let shown = |h: &Harness| {
@@ -587,7 +587,7 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
         // Счёт - цифрами приглушённым цветом: `words` их не видит.
         let drawn = h.exec.drawn(&crate::files::view::PANEL).next().unwrap();
         let shown: Vec<String> = drawn.texts().iter().map(|it| it.text.to_owned()).collect();
-        let at = shown.iter().position(|it| it == t(Words::Changes));
+        let at = shown.iter().position(|it| it == t(UiText::Changes));
         let count = at.and_then(|at| shown.get(at + 1));
         assert_eq!(count.map(String::as_str), Some("1"), "{shown:?}");
         let listed = AreaRef {
@@ -595,16 +595,16 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
             area: AreaId::PanelList,
         };
         assert!(words(h, &listed).is_empty(), "список - по просьбе");
-        h.click_label(&crate::files::view::PANEL, t(Words::Changes));
+        h.click_label(&crate::files::view::PANEL, t(UiText::Changes));
         h.work();
         assert_eq!(words(h, &listed), ["M  b.txt"], "сегмент открывает список");
-        h.click_label(&crate::files::view::PANEL, t(Words::Files));
+        h.click_label(&crate::files::view::PANEL, t(UiText::Files));
         assert!(
             words(h, &listed).is_empty(),
             "сегмент \"Файлы\" - снова дерево"
         );
         assert!(
-            panel(h).contains(&t(Words::Changes).to_owned()),
+            panel(h).contains(&t(UiText::Changes).to_owned()),
             "сегмент остался"
         );
     });
@@ -614,7 +614,7 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
 fn a_project_window_has_no_changes_segment() {
     both_repo(FILES, |h| {
         let shown = words(h, &crate::files::view::PANEL);
-        assert!(!shown.contains(&t(Words::Changes).to_owned()), "{shown:?}");
+        assert!(!shown.contains(&t(UiText::Changes).to_owned()), "{shown:?}");
     });
 }
 
@@ -623,7 +623,10 @@ fn a_review_without_changes_says_so() {
     both_reviewing(&[], |h| {
         h.key("Ctrl+Shift+M");
         h.work();
-        assert_eq!(h.notice().map(|it| it.0), Some(t(Words::NoChangesFromBase)));
+        assert_eq!(
+            h.notice().map(|it| it.0),
+            Some(t(UiText::NoChangesFromBase))
+        );
     });
 }
 

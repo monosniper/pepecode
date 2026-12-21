@@ -28,7 +28,7 @@ use crate::exec::{
     Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewReader, ViewTypeId,
     WindowOp,
     input::{
-        Action, Button as Finger, Cursor, HitInfo, Input, InputSource, K, PointerCapture,
+        Action, Button as Finger, Cursor, HitInfo, Input, InputSource, KeyAction, PointerCapture,
         ResizeDirection,
     },
     view::{
@@ -42,7 +42,7 @@ use crate::{
     panes::msg::PanesMsg,
     panes::view::{NewPanePreview, PaneRects, ShownFiles},
     status::view::STATUS,
-    vcs::view::BranchLabel as Branch,
+    vcs::view::BranchLabel,
 };
 
 /// Ширина панели файлов до масштабирования: при запуске и после двойного щелчка по её границе,
@@ -407,9 +407,10 @@ impl Layout {
 
                 Some(match button {
                     Some(Button::Project) => hand(Some(Action::MainMenu), InputSource::MenuButton),
-                    Some(Button::Branch) if head.heading.checkout => {
-                        hand(Some(Action::Key(K::GitCheckout)), InputSource::Branch)
-                    }
+                    Some(Button::Branch) if head.heading.checkout => hand(
+                        Some(Action::Key(KeyAction::GitCheckout)),
+                        InputSource::Branch,
+                    ),
                     Some(Button::Close) => hand(Some(Action::Quit), InputSource::CloseButton),
                     Some(Button::Minimize) => hand(None, InputSource::Minimize),
                     Some(Button::Maximize) => hand(None, InputSource::Maximize),
@@ -542,7 +543,9 @@ fn project_menu_point(seen: &ViewReader) -> Option<Point> {
 /// Заголовок с именем проекта `project`; окна нет - нет и его.
 fn title_bar<'a>(project: &'a str, seen: &ViewReader<'a>) -> Option<TitleBar<'a>> {
     let (_, place) = seen.place(&FRAME)?;
-    let branch = seen.read::<Branch>(&()).filter(|_| !project.is_empty());
+    let branch = seen
+        .read::<BranchLabel>(&())
+        .filter(|_| !project.is_empty());
 
     Some(TitleBar {
         heading: Heading {

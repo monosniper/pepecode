@@ -6,7 +6,7 @@ use pepe_ui::{
         Face, FontBase, Item,
         pen::{Tone, tab_row_top, tab_width},
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
@@ -511,10 +511,10 @@ fn keys_move_tabs_between_the_panels() {
 #[test]
 fn acts_close_the_tabs_of_their_panel() {
     let acts = [
-        (K::TabsCloseOthers, "!*b.txt|*d.txt"),
-        (K::TabsCloseRight, "!a.txt *b.txt|*d.txt"),
-        (K::TabsClosePane, "!*d.txt|"),
-        (K::TabsClose, "!a.txt *c.txt|*d.txt"),
+        (KeyAction::TabsCloseOthers, "!*b.txt|*d.txt"),
+        (KeyAction::TabsCloseRight, "!a.txt *b.txt|*d.txt"),
+        (KeyAction::TabsClosePane, "!*d.txt|"),
+        (KeyAction::TabsClose, "!a.txt *c.txt|*d.txt"),
     ];
     let files = [ABC, &[("d.txt", "г")]].concat();
     for (act, after) in acts {
@@ -623,9 +623,9 @@ fn path_of_the_shown_file_is_copied_by_its_keys() {
     in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         for (act, text) in [
-            (K::PathCopy, h.path("b.txt").display().to_string()),
-            (K::PathCopyFromRoot, "b.txt".into()),
-            (K::PathCopyName, "b.txt".into()),
+            (KeyAction::PathCopy, h.path("b.txt").display().to_string()),
+            (KeyAction::PathCopyFromRoot, "b.txt".into()),
+            (KeyAction::PathCopyName, "b.txt".into()),
         ] {
             h.bind(act);
             h.key("Ctrl+Alt+K");

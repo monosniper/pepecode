@@ -4,7 +4,7 @@ use pepe_ui::draw::pen::{MarkdownSpot, ZoomState};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    input::K,
+    input::KeyAction,
     view::{AreaId, AreaRef},
 };
 
@@ -14,7 +14,7 @@ pub fn preview_area(path: PathBuf) -> AreaRef {
 }
 
 /// Действия предпросмотра Markdown, в котором щёлкнули: копия выделенного.
-pub const ACTS: &[K] = &[K::EditCopy];
+pub const ACTS: &[KeyAction] = &[KeyAction::EditCopy];
 
 /// Предпросмотр справа от показанного текста активной панели.
 #[derive(Clone, Debug, PartialEq)]

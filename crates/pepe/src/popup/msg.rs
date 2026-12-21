@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::KeyAction as K, syntax::Span, text::UiText};
+use pepe_ui::{keys::KeyAction, syntax::Span, text::UiText};
 
 use crate::exec::{
     ComponentId, QuestionId, Responder,
@@ -103,7 +103,7 @@ pub struct Item {
     /// Путь места, подпись под пунктом.
     pub detail: String,
     /// Действие, сочетание которого подписано справа.
-    pub key: Option<K>,
+    pub key: Option<KeyAction>,
     pub icon: Option<RowIcon>,
     /// `text` - код.
     pub code: Option<CodeSnippet>,
@@ -162,9 +162,9 @@ pub enum PopupMsg {
         origin: Origin,
         area: AreaRef,
         anchor: Anchor,
-        acts: Vec<K>,
+        acts: Vec<KeyAction>,
         /// Включённые переключатели из `acts`: пункт - выключить.
-        enabled: Vec<K>,
+        enabled: Vec<KeyAction>,
     },
     /// Другие строки открытого меню с данными, о котором спросил `owner`.
     ReplaceItems {

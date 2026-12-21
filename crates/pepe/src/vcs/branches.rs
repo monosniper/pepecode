@@ -9,10 +9,10 @@ use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::branch_review::NETWORK};
 use pepe_ui::{
     draw::{
         Area as Board, DrawList, FieldLayout, UiStyle,
-        pen::{BranchLine, BranchSpot, BranchesView, FindSpot, FinderSpot, Pen},
+        pen::{BranchLine, BranchesSpot, BranchesView, FindSpot, FinderSpot, Pen},
     },
     keys::Mods,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 use rows::{branches_anchor, output_or_none, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -21,7 +21,9 @@ use super::{Vcs, msg::VcsMsg, view::BranchLabel};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, PointerCapture},
+        input::{
+            Action, Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction, PointerCapture,
+        },
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Origin, Place,
             PlaceView, Point, Project, Rect, Window, WorkIndicator,
@@ -51,19 +53,20 @@ const SWITCH: RequestSlot = RequestSlot::new("switch");
 const VIEW: RequestSlot = RequestSlot::new("view");
 const LAUNCH: RequestSlot = RequestSlot::new("launch");
 
-const OWN: &[K] = &[
-    K::CommonCancel,
-    K::GitBranches,
-    K::GitCheckout,
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::FindSelectFound,
+const OWN: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::GitBranches,
+    KeyAction::GitCheckout,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
 ];
-const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTS: &[KeyAction] =
+    &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 /// Строка окошка.
 #[derive(Clone, Debug, PartialEq)]
@@ -269,22 +272,24 @@ impl Vcs {
     }
 
     /// Действие окошка из места `source`.
-    fn branch_act(&mut self, act: K, source: InputSource, cx: &mut Cx<Self>) {
+    fn branch_act(&mut self, act: KeyAction, source: InputSource, cx: &mut Cx<Self>) {
         let Some(open) = self.branches.get(&()) else {
             return;
         };
         let (rows, now, number) = (self.page(cx), cx.now, open.number);
         match act {
-            K::CommonCancel => _ = self.branches.remove(&(), cx),
+            KeyAction::CommonCancel => _ = self.branches.remove(&(), cx),
             // Окошко другого вида открыло это действие: прежнее место открытия забыто.
-            K::GitBranches | K::GitCheckout => {
+            KeyAction::GitBranches | KeyAction::GitCheckout => {
                 let origin = Origin {
                     action: Action::Key(act),
                     source,
                 };
-                self.ask_branch(origin, act == K::GitCheckout, cx);
+                self.ask_branch(origin, act == KeyAction::GitCheckout, cx);
             }
-            K::ListAccept | K::ListOpenAside | K::FindSelectFound => self.submit(cx),
+            KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
+                self.submit(cx)
+            }
             _ => {
                 if let Some(row) = open.list.step(act, rows, false, |row| open.is_title(row)) {
                     if let Some(open) = self.branches.get_mut(&(), cx)
@@ -361,7 +366,7 @@ impl Vcs {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         if crate::registry::edited(&cx.views()).next().is_some() {
-            return cx.send(StatusMsg::Show(t(Words::SaveBeforeBranch).into()));
+            return cx.send(StatusMsg::Show(t(UiText::SaveBeforeBranch).into()));
         }
         let root = self.root.clone();
         let branch = name.clone();
@@ -529,19 +534,19 @@ impl Vcs {
         });
 
         Some(match spot {
-            BranchSpot::Line(row) => HitInfo {
+            BranchesSpot::Line(row) => HitInfo {
                 source: InputSource::Row(row),
                 cursor: Cursor::Pointer,
                 click_group: (1, row),
                 ..HitInfo::default()
             },
-            BranchSpot::Field => HitInfo {
+            BranchesSpot::Field => HitInfo {
                 source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(0))),
                 cursor: Cursor::Text,
                 click_group: (2, 0),
                 ..HitInfo::default()
             },
-            BranchSpot::Background | BranchSpot::Outside => HitInfo::default(),
+            BranchesSpot::Background | BranchesSpot::Outside => HitInfo::default(),
         })
     }
 

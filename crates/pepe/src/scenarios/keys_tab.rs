@@ -14,8 +14,8 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::pen::{KeySpot, SettingsPart, SettingsSpot},
-    keys::KeyAction as K,
-    text::{Phrase, UiText as Words, t},
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
 };
 
 use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
@@ -59,7 +59,7 @@ fn section(h: &Harness) -> Option<usize> {
     h.see::<SettingsState>(&()).map(|it| it.selected.0)
 }
 
-fn strokes(h: &Harness, act: K) -> Vec<String> {
+fn strokes(h: &Harness, act: KeyAction) -> Vec<String> {
     let keymap = h.see::<Keymap>(&()).unwrap();
 
     keymap
@@ -97,15 +97,15 @@ fn drawn(h: &Harness, text: &str) -> bool {
 }
 
 /// Действия, чьи имена видны в списке: правее разделов, ниже поля и отрезков.
-fn acts(h: &Harness) -> Vec<K> {
+fn acts(h: &Harness) -> Vec<KeyAction> {
     let words = words(h);
     let words: Vec<&String> = (words.iter())
         .filter(|(_, top, left)| *left > 300.0 && *top > 140)
         .map(|(it, ..)| it)
         .collect();
-    let shown = |act: &&K| words.iter().any(|it| *it == act.name());
+    let shown = |act: &&KeyAction| words.iter().any(|it| *it == act.name());
 
-    K::ALL.iter().filter(shown).copied().collect()
+    KeyAction::ALL.iter().filter(shown).copied().collect()
 }
 
 /// Место экрана под точкой.
@@ -141,7 +141,7 @@ fn found(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
 }
 
 /// Место вкладки на строке действия `act`, какое отбирает `pick`, и его точка.
-fn on_row(h: &mut Harness, act: K, pick: fn(KeySpot) -> bool) -> (KeySpot, Point) {
+fn on_row(h: &mut Harness, act: KeyAction, pick: fn(KeySpot) -> bool) -> (KeySpot, Point) {
     let words = words(h);
     let (_, top, _) = words
         .iter()
@@ -183,13 +183,15 @@ fn collision_offers_replace_and_writes_both_lines() {
         keyed(h);
         h.focus_window(true);
         keys_tab(h);
-        h.type_in(K::CodeSignature.name());
-        let (_, add) = on_row(h, K::CodeSignature, |it| matches!(it, KeySpot::Add(_)));
+        h.type_in(KeyAction::CodeSignature.name());
+        let (_, add) = on_row(h, KeyAction::CodeSignature, |it| {
+            matches!(it, KeySpot::Add(_))
+        });
         click(h, add);
         h.key("Ctrl+B");
-        let taken = Phrase::StrokeOf(&K::CodeDefinition.name()).to_string();
+        let taken = Phrase::StrokeOf(&KeyAction::CodeDefinition.name()).to_string();
         assert!(drawn(h, &taken), "{:?}", words(h));
-        assert!(drawn(h, t(Words::Replace)));
+        assert!(drawn(h, t(UiText::Replace)));
         h.key("Esc");
         assert!(!drawn(h, &taken), "запись не остановлена");
         let plus = found(h, KeySpot::PopupAdd, add).expect("поверхность закрыта");
@@ -201,11 +203,11 @@ fn collision_offers_replace_and_writes_both_lines() {
         assert_eq!(section(h), Some(1));
         click(h, add);
         h.key("Ctrl+P");
-        assert!(drawn(h, t(Words::AlreadySet)), "{:?}", words(h));
-        assert!(!drawn(h, t(Words::Replace)) && !drawn(h, t(Words::Assign)));
+        assert!(drawn(h, t(UiText::AlreadySet)), "{:?}", words(h));
+        assert!(!drawn(h, t(UiText::Replace)) && !drawn(h, t(UiText::Assign)));
         h.focus_window(false);
         h.settle();
-        assert!(!drawn(h, t(Words::AlreadySet)), "запись не прервана");
+        assert!(!drawn(h, t(UiText::AlreadySet)), "запись не прервана");
         assert!(open(h));
         h.focus_window(true);
         h.settle();
@@ -215,11 +217,11 @@ fn collision_offers_replace_and_writes_both_lines() {
         h.key("Ctrl+B");
         click_spot(h, KeySpot::Confirm, add);
         h.work();
-        assert!(strokes(h, K::CodeDefinition).is_empty());
-        assert_eq!(strokes(h, K::CodeSignature), ["Ctrl+P", "Ctrl+B"]);
+        assert!(strokes(h, KeyAction::CodeDefinition).is_empty());
+        assert_eq!(strokes(h, KeyAction::CodeSignature), ["Ctrl+P", "Ctrl+B"]);
         let stored = settings::parse(&on_file(h)).0.keymap;
-        assert!(stored.strokes(K::CodeDefinition).is_empty());
-        let stored: Vec<String> = (stored.strokes(K::CodeSignature).iter())
+        assert!(stored.strokes(KeyAction::CodeDefinition).is_empty());
+        let stored: Vec<String> = (stored.strokes(KeyAction::CodeSignature).iter())
             .map(ToString::to_string)
             .collect();
         assert_eq!(stored, ["Ctrl+P", "Ctrl+B"]);
@@ -239,7 +241,7 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
         click_spot(h, KeySpot::ByPress, HEAD);
         h.key("Ctrl+W");
         h.key("Alt+D");
-        assert_eq!(acts(h), [K::EditDuplicate]);
+        assert_eq!(acts(h), [KeyAction::EditDuplicate]);
         assert_eq!(h.tabs(), tabs, "Ctrl+W исполнено");
         click_spot(h, KeySpot::ByPress, HEAD);
         assert_eq!(acts(h), all, "поиск по нажатию не выключен");
@@ -259,29 +261,36 @@ fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
     in_both_orders(FILES, |h| {
         keyed(h);
         keys_tab(h);
-        h.type_in(K::EditDuplicate.name());
-        let (_, reset) = on_row(h, K::EditDuplicate, |it| matches!(it, KeySpot::Reset(_)));
+        h.type_in(KeyAction::EditDuplicate.name());
+        let (_, reset) = on_row(h, KeyAction::EditDuplicate, |it| {
+            matches!(it, KeySpot::Reset(_))
+        });
         click(h, reset);
         assert_eq!(h.title(), None, "окошко у сброса строки");
         let usual = Bindings::default();
-        let usual = |act: K| -> Vec<String> {
+        let usual = |act: KeyAction| -> Vec<String> {
             usual.strokes(act).iter().map(ToString::to_string).collect()
         };
-        assert_eq!(strokes(h, K::EditDuplicate), usual(K::EditDuplicate));
+        assert_eq!(
+            strokes(h, KeyAction::EditDuplicate),
+            usual(KeyAction::EditDuplicate)
+        );
         assert!(!on_file(h).contains("key.edit.duplicate"), "{}", on_file(h));
-        assert!(h.see::<Keymap>(&()).unwrap().changed(K::FindFile));
+        assert!(h.see::<Keymap>(&()).unwrap().changed(KeyAction::FindFile));
         click_spot(h, KeySpot::ResetAll, HEAD);
-        assert_eq!(h.title().as_deref(), Some(t(Words::ResetAllQuestion)));
+        assert_eq!(h.title().as_deref(), Some(t(UiText::ResetAllQuestion)));
         h.key("Left");
         h.key("Enter");
         h.work();
-        assert!(!h.see::<Keymap>(&()).unwrap().changed(K::FindFile));
+        assert!(!h.see::<Keymap>(&()).unwrap().changed(KeyAction::FindFile));
         assert!(!on_file(h).contains("key.find.file"), "{}", on_file(h));
         h.key("Ctrl+A");
-        h.type_in(K::EditRedo.name());
-        let (_, cross) = on_row(h, K::EditRedo, |it| matches!(it, KeySpot::Remove(_, 1)));
+        h.type_in(KeyAction::EditRedo.name());
+        let (_, cross) = on_row(h, KeyAction::EditRedo, |it| {
+            matches!(it, KeySpot::Remove(_, 1))
+        });
         click(h, cross);
-        assert_eq!(strokes(h, K::EditRedo), ["Ctrl+Shift+Z"]);
+        assert_eq!(strokes(h, KeyAction::EditRedo), ["Ctrl+Shift+Z"]);
         assert!(on_file(h).contains("key.edit.redo"), "{}", on_file(h));
     });
 }
@@ -309,7 +318,7 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
             problems: &problems,
         };
         let lines = KeysTab::<Field>::default().lines(facts);
-        let order: Vec<K> = lines.iter().filter_map(|it| it.act()).collect();
+        let order: Vec<KeyAction> = lines.iter().filter_map(|it| it.act()).collect();
         h.key("Down");
         h.key("Enter");
         h.key("Enter");
@@ -359,8 +368,8 @@ fn paste_goes_into_the_search_field() {
         h.work();
         assert!(drawn(h, "дубл"), "{:?}", words(h));
         let shown = acts(h);
-        assert!(shown.contains(&K::EditDuplicate), "{shown:?}");
-        assert!(!shown.contains(&K::CodeDefinition), "{shown:?}");
+        assert!(shown.contains(&KeyAction::EditDuplicate), "{shown:?}");
+        assert!(!shown.contains(&KeyAction::CodeDefinition), "{shown:?}");
         assert_eq!(h.text("a.txt"), "а\n");
     });
 }

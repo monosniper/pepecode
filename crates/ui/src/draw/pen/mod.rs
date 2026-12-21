@@ -24,7 +24,7 @@ pub(crate) mod viewer;
 pub(crate) mod welcome;
 
 pub use crate::draw::floating::anchor_by;
-pub use branches::{BranchLine, BranchesLayout, BranchesSpot as BranchSpot, BranchesView};
+pub use branches::{BranchLine, BranchesLayout, BranchesSpot, BranchesView};
 pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_spots};
 pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
 pub use empty::EmptyLayout;

@@ -16,7 +16,7 @@ use pepe_lib::{
         places::{PlaceLine, read_lines},
     },
 };
-use pepe_ui::text::{Phrase, UiText as Words, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Nav,
@@ -28,11 +28,11 @@ use crate::{
         view::Project,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    highlighting::{Highlighting, msg::FileColorsRequest as Tint},
+    highlighting::{Highlighting, msg::FileColorsRequest},
     popup::{
         Popup,
         msg::{
-            Anchor, CodeSnippet, Item, MenuRequest, PlacesHeader as Head, PopupAnswer, PopupMsg,
+            Anchor, CodeSnippet, Item, MenuRequest, PlacesHeader, PopupAnswer, PopupMsg,
             PopupRequest,
         },
     },
@@ -108,7 +108,7 @@ impl Nav {
             return;
         };
         if text.parsed_as().is_none() || !text.supported {
-            let why = t(Words::NoLanguageForFile);
+            let why = t(UiText::NoLanguageForFile);
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&why).to_string()));
         }
         self.serial += 1;
@@ -281,12 +281,12 @@ impl Nav {
     ) {
         let items = rows(&places, &root(cx));
         let title = match method {
-            PlacesKind::Definition => Words::Definitions,
-            PlacesKind::Implementation => Words::Implementations,
-            PlacesKind::References => Words::Usages,
+            PlacesKind::Definition => UiText::Definitions,
+            PlacesKind::Implementation => UiText::Implementations,
+            PlacesKind::References => UiText::Usages,
         };
         let hidden = (method == PlacesKind::References).then_some(self.hidden_usages);
-        let head = Head {
+        let head = PlacesHeader {
             title,
             name: name.clone(),
             hidden,
@@ -414,7 +414,7 @@ impl Nav {
         self.cancel_color_requests(cx);
         self.color_requests.clone_from(&files);
         for path in files.into_iter().rev() {
-            let question = Tint {
+            let question = FileColorsRequest {
                 path: path.clone(),
                 from_tabs: true,
             };

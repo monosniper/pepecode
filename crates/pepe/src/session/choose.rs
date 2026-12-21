@@ -63,7 +63,7 @@ impl Session {
                 let item = Item {
                     text: name.unwrap_or_else(|| label.clone()),
                     detail: label.clone(),
-                    icon: Some(RowSign::Folder),
+                    icon: Some(RowIcon::Folder),
                     removable: true,
                     ..Item::default()
                 };
@@ -74,8 +74,8 @@ impl Session {
         rows.push(Item {
             text: t(UiText::OpenFolderDots).into(),
             detail: t(UiText::InNewWindow).into(),
-            key: Some(K::ProjectOpen),
-            icon: Some(RowSign::FolderOpen),
+            key: Some(KeyAction::ProjectOpen),
+            icon: Some(RowIcon::FolderOpen),
             ..Item::default()
         });
 
@@ -182,7 +182,7 @@ impl Session {
 
     /// Клавиша стартового экрана: стрелки двигают выбор по видимым строкам, Enter открывает
     /// выбранное, Delete убирает выбранный проект из недавних.
-    pub(super) fn welcome_key(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn welcome_key(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let last = self.recent().len().min(self.visible_count(cx));
         let picked = self.selected().min(last);
         let shape = (last + 1, last + 1);
@@ -193,8 +193,8 @@ impl Session {
             return;
         }
         match act {
-            K::ListAccept => self.accept(picked, cx),
-            K::RecentForget => {
+            KeyAction::ListAccept => self.accept(picked, cx),
+            KeyAction::RecentForget => {
                 let root = picked.checked_sub(1).and_then(|at| self.recent().get(at));
                 if let Some((root, _)) = root.cloned() {
                     self.forget_recent(&root, cx);
@@ -232,7 +232,7 @@ impl Session {
             anchor: Anchor::Point(at),
             items: vec![Item {
                 text: t(UiText::ForgetRecent).into(),
-                key: Some(K::RecentForget),
+                key: Some(KeyAction::RecentForget),
                 ..Item::default()
             }],
             two_line_rows: false,
@@ -248,7 +248,7 @@ impl Session {
     /// Что стартового экрана под источником указателя.
     pub(super) fn spot(source: Option<InputSource>) -> Option<WelcomeSpot> {
         match source? {
-            InputSource::EmptyEditorButton(K::ProjectOpen) => Some(WelcomeSpot::Open),
+            InputSource::EmptyEditorButton(KeyAction::ProjectOpen) => Some(WelcomeSpot::Open),
             InputSource::Row(index) => Some(WelcomeSpot::Recent(index)),
             InputSource::RemoveRow(index) => Some(WelcomeSpot::Forget(index)),
             _ => None,

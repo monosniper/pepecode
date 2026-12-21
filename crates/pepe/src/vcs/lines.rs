@@ -6,7 +6,7 @@ use pepe_core::Cursor;
 use pepe_lib::vcs::{branch_review::NETWORK, git};
 use pepe_ui::{
     draw::TextDecorations,
-    text::{UiText as Words, t},
+    text::{UiText, t},
 };
 
 use super::{BLAME, DIFF, LineInfo, Review, Vcs, git_output, msg::VcsMsg, output_or_empty};
@@ -293,7 +293,7 @@ impl Vcs {
                     cause: JumpCause::Jump,
                 });
             }
-            None => cx.send(StatusMsg::Show(t(Words::NoChangedLines).into())),
+            None => cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into())),
         }
     }
 

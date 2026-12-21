@@ -35,7 +35,7 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, K, PointerCapture},
+        input::{Button, HitInfo, Input, InputSource, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaRef, HeldModifiers, Origin, Place, PlaceId, Point, Project, Rect,
         },
@@ -188,7 +188,7 @@ impl Search {
 /// Поля и кнопки.
 impl Search {
     /// Действие строки или окошка.
-    fn act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(line) = self.line.get(&()) else {
             return;
         };
@@ -196,30 +196,42 @@ impl Search {
             matches!(line.mode, SearchMode::Find(_)),
             matches!(line.mode, SearchMode::File(_)),
         );
-        let aside = act == K::ListOpenAside || cx.views().modifiers_held(Gesture::Aside.mods());
+        let aside =
+            act == KeyAction::ListOpenAside || cx.views().modifiers_held(Gesture::Aside.mods());
         match act {
-            K::CommonCancel | K::FindInFile | K::FindProject | K::FindFile => self.close(cx),
-            K::ReplaceInFile | K::ReplaceProject => self.toggle_replace(cx),
-            K::FindCase => self.toggle(SearchToggle::Case, cx),
-            K::FindWord => self.toggle(SearchToggle::Word, cx),
-            K::FindRegex => self.toggle(SearchToggle::Regex, cx),
-            K::FocusNext | K::FocusPrev => {
+            KeyAction::CommonCancel
+            | KeyAction::FindInFile
+            | KeyAction::FindProject
+            | KeyAction::FindFile => self.close(cx),
+            KeyAction::ReplaceInFile | KeyAction::ReplaceProject => self.toggle_replace(cx),
+            KeyAction::FindCase => self.toggle(SearchToggle::Case, cx),
+            KeyAction::FindWord => self.toggle(SearchToggle::Word, cx),
+            KeyAction::FindRegex => self.toggle(SearchToggle::Regex, cx),
+            KeyAction::FocusNext | KeyAction::FocusPrev => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.replace_focused =
                         line.replacement_field.is_some() && !line.replace_focused;
                 }
             }
-            K::ListAccept | K::ListOpenAside | K::FindSelectFound if finds => match act {
-                _ if line.replace_focused => self.replace_one(cx),
-                K::FindSelectFound => self.select_found(cx),
-                _ => self.jump(if aside { -1 } else { 1 }, cx),
-            },
-            K::ListAccept | K::ListOpenAside | K::FindSelectFound if files => {
+            KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound
+                if finds =>
+            {
+                match act {
+                    _ if line.replace_focused => self.replace_one(cx),
+                    KeyAction::FindSelectFound => self.select_found(cx),
+                    _ => self.jump(if aside { -1 } else { 1 }, cx),
+                }
+            }
+            KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound
+                if files =>
+            {
                 self.open_file(aside, cx);
             }
-            K::ListAccept | K::ListOpenAside | K::FindSelectFound => self.accept(aside, cx),
-            K::FindNext | K::ListDown if finds => self.jump(1, cx),
-            K::FindPrev | K::ListUp if finds => self.jump(-1, cx),
+            KeyAction::ListAccept | KeyAction::ListOpenAside | KeyAction::FindSelectFound => {
+                self.accept(aside, cx)
+            }
+            KeyAction::FindNext | KeyAction::ListDown if finds => self.jump(1, cx),
+            KeyAction::FindPrev | KeyAction::ListUp if finds => self.jump(-1, cx),
             _ if self.step(act, cx) => {}
             _ => self.edit(cx, |field, number, cx| {
                 let pasted = move |pasted| SearchMsg::Pasted(number, pasted);
@@ -230,7 +242,7 @@ impl Search {
     }
 
     /// Действие списка под строкой; `false` - оно не списка.
-    fn step(&mut self, act: K, cx: &mut Cx<Self>) -> bool {
+    fn step(&mut self, act: KeyAction, cx: &mut Cx<Self>) -> bool {
         let (rows, now) = (self.file_rows(cx), cx.now);
         match self.line.get(&()).map(|line| &line.mode) {
             Some(SearchMode::Grep(_)) => return self.grep_step(act, cx),

@@ -28,7 +28,7 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     files::view::{FileDecorations, FileDecorationsView},
     servers::view::{Problems, ProblemsView},
-    system::DiskStamp,
+    system::FileStamp,
     texts::{
         msg::{JumpCause, JumpTarget, TextPointer, TextsEvent, TextsMsg},
         view::{Decorations, Journal, Text},
@@ -62,7 +62,7 @@ pub struct Diag {
     decorations: TrackedMap<ProblemDecorations>,
     /// Ревизия и отметка диска открытого текста, после которых его проверка уже назначена: вне
     /// отметок, чтобы правка не сводила их лишний раз.
-    scheduled_revisions: BTreeMap<PathBuf, (u64, Option<DiskStamp>)>,
+    scheduled_revisions: BTreeMap<PathBuf, (u64, Option<FileStamp>)>,
     check_problems: TrackedMap<CheckProblemsState>,
     file_name_problems: TrackedMap<FileNameProblems>,
     hovered_problem: TrackedMap<HoveredProblemState>,

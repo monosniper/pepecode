@@ -17,13 +17,13 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area as Room, DrawList, FieldLayout, InputView as Typed, UiStyle,
+        Area as Room, DrawList, FieldLayout, InputView, UiStyle,
         pen::{
-            Body, Card, KeysView, Pen, RowPart, SettingRow as Row, SettingsLayout, SettingsPart,
+            Body, Card, KeysView, Pen, RowPart, SettingRow, SettingsLayout, SettingsPart,
             SettingsSpot, SettingsView, style_cards,
         },
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     theme::Theme,
 };
 use rows::{
@@ -36,8 +36,8 @@ use crate::registry::AreaId;
 use crate::{
     config::{msg::ConfigMsg, view::CurrentSettings},
     exec::{
-        Component, ComponentId as Owner, ComputeView, Cx, TrackedMap, TrackingReader, ViewId,
-        ViewReader, ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewId, ViewReader,
+        ViewTypeId,
         input::{Button, Context, Cursor, HitInfo, Input, InputSource, PointerCapture},
         view::{
             Area, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
@@ -65,25 +65,25 @@ const CONNECT: RequestSlot = RequestSlot::new("connections");
 
 /// Поле экрана.
 const FIELD_AREA: AreaRef = AreaRef {
-    component: Owner::SettingsScreen,
+    component: ComponentId::SettingsScreen,
     area: AreaId::SettingsField,
 };
 
 /// Действия экрана.
-const SCREEN_ACTS: &[K] = &[
-    K::CommonCancel,
-    K::FocusNext,
-    K::FocusPrev,
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ChoicePrev,
-    K::ChoiceNext,
-    K::TabsNext,
-    K::TabsPrev,
+const SCREEN_ACTS: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::FocusNext,
+    KeyAction::FocusPrev,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ChoicePrev,
+    KeyAction::ChoiceNext,
+    KeyAction::TabsNext,
+    KeyAction::TabsPrev,
 ];
 
 /// Что принимает поле экрана.
@@ -381,7 +381,7 @@ impl SettingsScreen {
 }
 
 impl Component for SettingsScreen {
-    const ID: Owner = Owner::SettingsScreen;
+    const ID: ComponentId = ComponentId::SettingsScreen;
     const WATCHES: &'static [ViewTypeId] = &[
         ViewTypeId::CurrentSettings,
         ViewTypeId::ShownFiles,
@@ -546,7 +546,9 @@ impl Component for SettingsScreen {
             .read::<PointerTarget>(&())
             .and_then(|hot| hot.hovered.as_ref());
         let lit = lit.and_then(|(over, source)| match source {
-            InputSource::Settings(spot) if over.component == Owner::SettingsScreen => Some(*spot),
+            InputSource::Settings(spot) if over.component == ComponentId::SettingsScreen => {
+                Some(*spot)
+            }
             _ => None,
         });
         let fonts = seen.fonts();

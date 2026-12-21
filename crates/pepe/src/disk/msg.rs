@@ -7,7 +7,7 @@ use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
     popup::msg::PopupAnswer,
     status::msg::StatusMsg,
-    system::{DiskStamp, Replacement, WatchEvent},
+    system::{FileStamp, Replacement, WatchEvent},
 };
 
 #[derive(Debug)]
@@ -70,7 +70,7 @@ pub enum DiskMsg {
     Reread {
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<(Buffer, DiskStamp), String>>,
+        answer: Answer<Result<(Buffer, FileStamp), String>>,
     },
     /// Сверить открытый файл с диском: его записали мимо текста (чат, файл настроек).
     Recheck(PathBuf),
@@ -110,7 +110,7 @@ pub enum EncodingQuestion {
 #[derive(Debug)]
 pub enum DiskState {
     /// Отметка та же, что знает текст.
-    Same(Option<DiskStamp>),
+    Same(Option<FileStamp>),
     /// Файла нет.
     Gone,
     /// Не узнать, есть ли файл.
@@ -119,20 +119,20 @@ pub enum DiskState {
     OurContent {
         revision: u64,
         state: u64,
-        stamp: DiskStamp,
+        stamp: FileStamp,
     },
     /// Чужое.
-    ForeignContent { buffer: Buffer, stamp: DiskStamp },
+    ForeignContent { buffer: Buffer, stamp: FileStamp },
     /// Не читается; `error` - почему, если об этом ещё не сказано.
     Unreadable {
-        stamp: DiskStamp,
+        stamp: FileStamp,
         error: Option<String>,
     },
 }
 
 #[derive(Debug)]
 pub enum WriteResult {
-    Done(DiskStamp),
+    Done(FileStamp),
     /// Файл изменился на диске: не записан.
     Refused,
     /// Знака нет в кодировке файла: не записан.

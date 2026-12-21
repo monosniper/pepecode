@@ -13,7 +13,7 @@ use crate::{
     },
     files::view::ExpandedFolders,
     status::msg::StatusMsg,
-    system::{DiskStamp, FileChange, System},
+    system::{FileChange, FileStamp, System},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
@@ -251,7 +251,7 @@ impl Disk {
     }
 
     /// Вопрос о файле есть.
-    fn open_conflict(&mut self, path: PathBuf, seen: Option<DiskStamp>, cx: &mut Cx<Self>) {
+    fn open_conflict(&mut self, path: PathBuf, seen: Option<FileStamp>, cx: &mut Cx<Self>) {
         if self.conflicts.get(&path).is_none() {
             let taking = None;
             self.conflicts.insert(

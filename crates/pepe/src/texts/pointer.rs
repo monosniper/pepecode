@@ -29,8 +29,8 @@ use crate::{
     exec::{
         Cx, ViewReader,
         input::{
-            Action, Cursor as Pointer, HitInfo, InputSource, K, PointerCapture, TooltipContent,
-            TooltipText,
+            Action, Cursor as Pointer, HitInfo, InputSource, KeyAction, PointerCapture,
+            TooltipContent, TooltipText,
         },
         view::{Origin, Point, Rect},
     },
@@ -382,7 +382,7 @@ impl Texts {
             }
             // Знак у метода или интерфейса - переходу.
             InputSource::ImplementationIcon(_) => cx.act(
-                Action::Key(K::CodeDefinition),
+                Action::Key(KeyAction::CodeDefinition),
                 source,
                 text_area(path.clone()),
             ),
@@ -449,7 +449,7 @@ impl Texts {
                 // Ctrl+щелчок - переход по ссылке или к определению.
                 if jump && !add {
                     cx.act(
-                        Action::Key(K::CodeDefinition),
+                        Action::Key(KeyAction::CodeDefinition),
                         InputSource::Text,
                         text_area(path.clone()),
                     );
@@ -495,21 +495,24 @@ impl Texts {
             return;
         };
         let acts = [
-            (K::GitBlame, true),
-            (K::EditCut, selected),
-            (K::EditCopy, selected),
-            (K::EditPaste, true),
-            (K::CaretSelectNext, true),
-            (K::CaretSelectEvery, true),
-            (K::CaretSingle, open.has_multiple_carets()),
-            (K::DocsRaw, self.shows_raw_docblocks(path) == Some(false)),
+            (KeyAction::GitBlame, true),
+            (KeyAction::EditCut, selected),
+            (KeyAction::EditCopy, selected),
+            (KeyAction::EditPaste, true),
+            (KeyAction::CaretSelectNext, true),
+            (KeyAction::CaretSelectEvery, true),
+            (KeyAction::CaretSingle, open.has_multiple_carets()),
             (
-                K::DocsRendered,
+                KeyAction::DocsRaw,
+                self.shows_raw_docblocks(path) == Some(false),
+            ),
+            (
+                KeyAction::DocsRendered,
                 self.shows_raw_docblocks(path) == Some(true),
             ),
-            (K::ViewWrap, true),
+            (KeyAction::ViewWrap, true),
         ];
-        let on = open.wrapped(&cx.views()).then_some(K::ViewWrap);
+        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
         let act = Action::Menu;
         cx.send(PopupMsg::Menu {
             origin: Origin {

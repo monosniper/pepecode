@@ -28,7 +28,8 @@ use crate::{
     exec::{
         ViewReader,
         input::{
-            Action, Cursor, HitInfo, InputSource, K, PassThrough, TooltipContent, TooltipText,
+            Action, Cursor, HitInfo, InputSource, KeyAction, PassThrough, TooltipContent,
+            TooltipText,
         },
         view::{Point, Project, Rect},
     },
@@ -318,7 +319,7 @@ impl Search {
                 // Мимо окошка под затемнением левая кнопка только закрывает его,
                 // правая - меню того, что под ним.
                 if !place.rect.contains(point) {
-                    let act = Some(Action::Key(K::CommonCancel));
+                    let act = Some(Action::Key(KeyAction::CommonCancel));
                     let past = PassThrough {
                         right_press: true,
                         ..PassThrough::default()

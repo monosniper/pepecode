@@ -15,7 +15,7 @@ use super::{
 use crate::{
     exec::{
         Cx, ViewReader,
-        input::{InputSource, K},
+        input::{InputSource, KeyAction},
         view::{Area, AreaId, AreaKind, AreaRef, EDITOR, Stack},
     },
     hints::view::InlayHints,
@@ -64,19 +64,19 @@ pub(super) fn shows_caret(typed: &CaretTarget, seen: &ViewReader) -> bool {
 }
 
 /// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
-pub(super) fn command(act: K, page: f64) -> Option<(Command, ScrollMode)> {
+pub(super) fn command(act: KeyAction, page: f64) -> Option<(Command, ScrollMode)> {
     let turn = |lines: f64, select| {
         let motion = Motion::Lines(lines as isize);
 
         Some((Command::Move { motion, select }, ScrollMode::Page(lines)))
     };
     match act {
-        K::CommonCancel => Some((Command::SingleCaret, ScrollMode::Reveal)),
-        K::CaretPageUp => turn(-page, false),
-        K::CaretPageDown => turn(page, false),
-        K::CaretPageUpSelect => turn(-page, true),
-        K::CaretPageDownSelect => turn(page, true),
-        K::EditSelectAll => Some((Command::SelectAll, ScrollMode::Stay)),
+        KeyAction::CommonCancel => Some((Command::SingleCaret, ScrollMode::Reveal)),
+        KeyAction::CaretPageUp => turn(-page, false),
+        KeyAction::CaretPageDown => turn(page, false),
+        KeyAction::CaretPageUpSelect => turn(-page, true),
+        KeyAction::CaretPageDownSelect => turn(page, true),
+        KeyAction::EditSelectAll => Some((Command::SelectAll, ScrollMode::Stay)),
         _ => Some((edit(act, false)?, ScrollMode::Reveal)),
     }
 }

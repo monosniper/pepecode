@@ -7,7 +7,7 @@ use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        pen::{Pen, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon as Mark},
+        pen::{Pen, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon},
     },
     text::Phrase,
 };
@@ -112,7 +112,7 @@ impl Vcs {
                 sub: "",
                 key: hint,
                 marks: (&[], &[]),
-                sign: Mark::None,
+                sign: RowIcon::None,
                 code: None,
                 forget: false,
                 disabled: false,

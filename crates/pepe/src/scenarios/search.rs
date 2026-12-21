@@ -18,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Cursor as Pointer, InputSource, K, TooltipText},
+        input::{Button, Cursor as Pointer, InputSource, KeyAction, TooltipText},
         place_of,
         view::{AreaId, AreaRef, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
         work::WorkIndicator,
@@ -381,9 +381,9 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         let text = h.text_area("a.txt");
         h.click(&text, 2, 5);
         for (name, line) in [
-            (K::FindNext.name(), 3),
-            (K::FindPrev.name(), 2),
-            (K::FindPrev.name(), 1),
+            (KeyAction::FindNext.name(), 3),
+            (KeyAction::FindPrev.name(), 2),
+            (KeyAction::FindPrev.name(), 1),
         ] {
             let at = button(h, name);
             assert_eq!(h.exec.cursor(), Pointer::Pointer);
@@ -405,7 +405,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         assert_eq!(h.focus(), PROMPT);
         h.type_in("!");
         h.work();
-        let next = button(h, K::FindNext.name());
+        let next = button(h, KeyAction::FindNext.name());
         assert_eq!(h.exec.cursor(), Pointer::Default, "идти некуда");
         h.press(next, Button::Left);
         let close = button(h, t(UiText::CloseFind));

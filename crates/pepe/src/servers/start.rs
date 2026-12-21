@@ -244,7 +244,7 @@ impl Servers {
         };
         if failure.is_none() && cx.now.saturating_duration_since(process.started) >= SHORT_LIFE {
             self.prepare_all(cx);
-            return cx.send(StatusMsg::Show(t(Words::ServerRestarted).into()));
+            return cx.send(StatusMsg::Show(t(UiText::ServerRestarted).into()));
         }
         for module in self.modules.ids() {
             if self.command(module) == Some(command) {
@@ -252,7 +252,7 @@ impl Servers {
                 self.give_up(module, &NoAnswerReason::Died, cx);
             }
         }
-        let stopped = || restart_hint(t(Words::ServerStopped), cx);
+        let stopped = || restart_hint(t(UiText::ServerStopped), cx);
         let failure = failure.unwrap_or_else(stopped);
         cx.send(StatusMsg::Fail(failure));
     }

@@ -30,7 +30,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::KeyAction,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 
 use crate::{

@@ -5,7 +5,7 @@ use pepe_ui::draw::{
     ChipState,
     pen::{
         CheckTone, KeyChipView, KeyLine, KeyRow, KeySearch, KeysView, RecordPopup,
-        ShortcutCheckView as Shown,
+        ShortcutCheckView,
     },
 };
 use pepe_ui::keys::{Context, KeyAction, Mods};
@@ -194,7 +194,9 @@ impl<F: SearchInput> KeysTab<F> {
             name: act.name().to_owned(),
             chips,
             focus: popup.record.is_none().then_some(popup.focus),
-            verdict: verdict.is_some().then_some(Shown { tone, text, note }),
+            verdict: verdict
+                .is_some()
+                .then_some(ShortcutCheckView { tone, text, note }),
             buttons: verdict.is_some(),
             confirm: main.map(|(label, off)| (label.to_owned(), off)),
         }

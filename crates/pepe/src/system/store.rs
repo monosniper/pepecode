@@ -16,7 +16,7 @@ use pepe_lib::{
     viewers::kind::ViewKind,
 };
 
-use super::DiskStamp;
+use super::FileStamp;
 
 /// Файла нет: нет его самого или каталога на пути к нему.
 fn is_not_found(error: &io::Error) -> bool {
@@ -25,7 +25,7 @@ fn is_not_found(error: &io::Error) -> bool {
     matches!(error.kind(), NotFound | NotADirectory)
 }
 
-pub(super) fn stamp(path: &Path) -> io::Result<Option<DiskStamp>> {
+pub(super) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
     match fs::metadata(path) {
         Ok(file) => Ok(Some((file.modified().ok(), file.len()))),
         Err(error) if is_not_found(&error) => Ok(None),
@@ -33,7 +33,7 @@ pub(super) fn stamp(path: &Path) -> io::Result<Option<DiskStamp>> {
     }
 }
 
-pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
 
     Ok((ViewKind::read(path, wanted)?, stamp))

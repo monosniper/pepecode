@@ -8,7 +8,7 @@ use std::{
 };
 
 use pepe_lib::keymap::key_press::press::of;
-use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
+use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
 
 use super::{
     harness::Harness,
@@ -426,25 +426,25 @@ states! {
 #[test]
 fn every_act_has_one_owner() {
     /// Действия, которые берут окошки, меню, список дополнения и подсказка параметров.
-    const POPUP: &[K] = &[
-        K::CompletionInsert,
-        K::SignaturePrev,
-        K::SignatureNext,
-        K::ChoicePrev,
-        K::ChoiceNext,
-        K::FocusNext,
-        K::FocusPrev,
-        K::ListUp,
-        K::ListDown,
-        K::ListPageUp,
-        K::ListPageDown,
-        K::ListFirst,
-        K::ListLast,
-        K::ListAccept,
-        K::ListOpenAside,
-        K::RecentForget,
-        K::UsagesFilter,
-        K::ButtonPress,
+    const POPUP: &[KeyAction] = &[
+        KeyAction::CompletionInsert,
+        KeyAction::SignaturePrev,
+        KeyAction::SignatureNext,
+        KeyAction::ChoicePrev,
+        KeyAction::ChoiceNext,
+        KeyAction::FocusNext,
+        KeyAction::FocusPrev,
+        KeyAction::ListUp,
+        KeyAction::ListDown,
+        KeyAction::ListPageUp,
+        KeyAction::ListPageDown,
+        KeyAction::ListFirst,
+        KeyAction::ListLast,
+        KeyAction::ListAccept,
+        KeyAction::ListOpenAside,
+        KeyAction::RecentForget,
+        KeyAction::UsagesFilter,
+        KeyAction::ButtonPress,
     ];
     let mut h = Harness::new(&[("a.txt", "a")], false);
     h.open("a.txt", false);
@@ -453,7 +453,7 @@ fn every_act_has_one_owner() {
         .expect("область")
         .actions;
     let tree = h.see::<Area>(&TREE).expect("дерево").actions;
-    for &act in K::ALL {
+    for &act in KeyAction::ALL {
         let home = default_handler(Action::Key(act), InputSource::Keyboard, EDITOR).is_some();
         let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act))
             || crate::viewers::view::ACTS.contains(&act);

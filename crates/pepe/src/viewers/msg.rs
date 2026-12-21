@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pepe_lib::viewers::{archive::ArchiveContents, pdf::Document};
 use pepe_ui::picture::Picture;
 
-use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer as Needed};
+use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer};
 
 /// Что сделать, когда недостающая программа есть или поставлена.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -56,7 +56,7 @@ pub enum ViewersMsg {
     Needed {
         path: PathBuf,
         retry: AfterInstall,
-        reply: Reply<Needed>,
+        reply: Reply<RequirementAnswer>,
     },
 }
 

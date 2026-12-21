@@ -15,10 +15,10 @@ use crate::{
     },
     requirements::{
         Requirements,
-        msg::{Purpose, Question, RequirementAnswer as Needed},
+        msg::{Purpose, Question, RequirementAnswer},
     },
     status::msg::StatusMsg,
-    system::DiskStamp,
+    system::FileStamp,
     texts::view::Text,
     widget::list::ListScroll,
 };
@@ -36,7 +36,7 @@ use std::{
 impl Viewers {
     /// Вид файла `path` текста `text` читается: картинка и архив - с нуля, у видео до кадра на
     /// месте надпись о ходе. Перечитываемая картинка стоит, пока не придёт новая.
-    fn read(&mut self, path: &Path, (opened, disk): (u64, Option<DiskStamp>), cx: &mut Cx<Self>) {
+    fn read(&mut self, path: &Path, (opened, disk): (u64, Option<FileStamp>), cx: &mut Cx<Self>) {
         let kind = ViewKind::of(path);
         let shows = match kind {
             ViewKind::Picture => TabContent::Reading,
@@ -358,14 +358,14 @@ impl Viewers {
         &mut self,
         path: &PathBuf,
         retry: AfterInstall,
-        answer: Needed,
+        answer: RequirementAnswer,
         cx: &mut Cx<Self>,
     ) {
         match (retry, answer) {
-            (AfterInstall::Unpack, Needed::Present | Needed::Installed) => {
+            (AfterInstall::Unpack, RequirementAnswer::Present | RequirementAnswer::Installed) => {
                 self.start_unpacking(path, cx)
             }
-            (AfterInstall::Reread, Needed::Installed) => {
+            (AfterInstall::Reread, RequirementAnswer::Installed) => {
                 let text = cx
                     .read::<Text>(path)
                     .filter(|_| self.tabs.get(path).is_some());

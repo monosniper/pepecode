@@ -26,7 +26,7 @@ use pepe_ui::{
         Area as Field, DrawList, UiStyle,
         pen::{POPUP_ROWS, Pen, PopupLayout, PopupSpot, PopupView},
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::UiText,
 };
 use view::{CompletionList, CompletionListView, Row};
@@ -75,13 +75,13 @@ const LIST: AreaRef = AreaRef {
 };
 
 /// Действия списка; прочие нажатия идут в текст, а список решает по `Input::Passed`.
-const ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::CompletionInsert,
-    K::CommonCancel,
+const ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::CompletionInsert,
+    KeyAction::CommonCancel,
 ];
 
 /// Список, кэш фраз и вставка до своей правки.
@@ -437,7 +437,7 @@ impl Completion {
         }
     }
 
-    fn act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let now = cx.now;
         let picked = match self.open_list.get_mut(&(), cx) {
             Some(open) => match open.list.step(act, open.rows(), false, |_| false) {
@@ -447,8 +447,8 @@ impl Completion {
             None => return,
         };
         match act {
-            K::CompletionInsert => self.insert(picked, cx),
-            K::CommonCancel => self.close(cx),
+            KeyAction::CompletionInsert => self.insert(picked, cx),
+            KeyAction::CommonCancel => self.close(cx),
             _ => {}
         }
     }
@@ -524,7 +524,9 @@ impl Component for Completion {
             Input::Action(act, _) => self.act(act, cx),
             // Слово и Backspace сужают список, прочее его снимает.
             Input::UnhandledKey { action: act, text } => {
-                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(is_typed_word) {
+                if act != Some(KeyAction::EditBackspace)
+                    && !text.as_deref().is_some_and(is_typed_word)
+                {
                     self.close(cx);
                 }
             }

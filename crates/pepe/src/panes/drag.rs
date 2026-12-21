@@ -7,7 +7,7 @@ use std::{
 
 use super::{
     Panes,
-    state::DropTarget as Drop,
+    state::DropTarget,
     tab_bar_layout::TabBarLayout,
     view::{NewPanePreview, PaneRects, Tabs},
 };
@@ -89,7 +89,7 @@ pub(super) struct DraggedTab {
     pub(super) path: PathBuf,
     /// Левый верх в окне, когда её вели последний раз.
     corner: TabCorner,
-    drop_target: Option<Drop>,
+    drop_target: Option<DropTarget>,
     /// Когда отпущена.
     released_at: Option<Instant>,
 }
@@ -149,7 +149,7 @@ impl ComputeView<NewPanePreview> for DraggedTab {
         let text = seen.read::<PaneRects>(&())?.0[0]?.text;
         let half = text.width / 2;
 
-        (self.drop_target == Some(Drop::NewPane)).then(|| {
+        (self.drop_target == Some(DropTarget::NewPane)).then(|| {
             pepe_ui::draw::Area {
                 left: text.left + half,
                 width: text.width - half,
@@ -191,7 +191,7 @@ impl Panes {
 
     /// Куда встанет вкладка `path`, если бросить её в точке `at`: в ряд полосы под ней, а при одной
     /// панели и на правую половину листа - в новую панель.
-    fn drop_target(&self, path: &PathBuf, at: Point, seen: &ViewReader) -> Option<Drop> {
+    fn drop_target(&self, path: &PathBuf, at: Point, seen: &ViewReader) -> Option<DropTarget> {
         let sides = self.state.get(&())?;
         let (from, index) = sides.find(path)?;
         for (side, strip) in self.tab_bar_layouts(seen).iter().enumerate() {
@@ -201,7 +201,7 @@ impl Panes {
             {
                 let slot = strip.drop_index(at, (side == from).then_some(index));
 
-                return Some(Drop::Row {
+                return Some(DropTarget::Row {
                     right: side == 1,
                     index: slot,
                 });
@@ -211,7 +211,7 @@ impl Panes {
         let half = at.x >= sheet.x + sheet.width / 2.0;
         let room = sides.is_single() && sides.rows[0].len() > 1;
 
-        (room && sheet.contains(at) && half).then_some(Drop::NewPane)
+        (room && sheet.contains(at) && half).then_some(DropTarget::NewPane)
     }
 
     /// Нажатую вкладку ведут в точку `at`.
@@ -239,7 +239,7 @@ impl Panes {
     /// Соседи протягиваемой вкладки `drag` расступаются там, куда её бросят; без неё сходятся.
     fn spread_tabs(
         &mut self,
-        drag: Option<(&PathBuf, Option<Drop>)>,
+        drag: Option<(&PathBuf, Option<DropTarget>)>,
         start: Instant,
         cx: &mut Cx<Self>,
     ) {
@@ -260,7 +260,9 @@ impl Panes {
                 .zip(from)
                 .map(|(strip, (own, at, width, landing))| {
                     let gap = match landing {
-                        Some(Drop::Row { right, index: slot }) if usize::from(right) == side => {
+                        Some(DropTarget::Row { right, index: slot })
+                            if usize::from(right) == side =>
+                        {
                             Some((slot, width))
                         }
                         _ => None,

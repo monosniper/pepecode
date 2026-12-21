@@ -17,7 +17,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DocBlock, TextDecorations},
-    text::{UiText as Words, t},
+    text::{UiText, t},
 };
 
 use super::Hints;
@@ -195,7 +195,7 @@ impl Hints {
         });
         match from {
             Some(from) => cx.send(NavMsg::Define(PlacesKind::Definition, Some(from))),
-            None => cx.send(NavMsg::Tip(t(Words::NothingFound).into())),
+            None => cx.send(NavMsg::Tip(t(UiText::NothingFound).into())),
         }
     }
 

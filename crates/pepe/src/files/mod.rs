@@ -32,7 +32,7 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Action, Button, Cursor, HitInfo, Input, InputSource, K},
+        input::{Action, Button, Cursor, HitInfo, Input, InputSource, KeyAction},
         view::{
             Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Window,
         },
@@ -48,33 +48,33 @@ use crate::{
 };
 
 /// Действия дерева.
-const TREE_ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::ListExtendUp,
-    K::ListExtendDown,
-    K::ListOpenAside,
-    K::TreeCollapse,
-    K::TreeExpand,
-    K::TreeNewFile,
-    K::TreeNewFolder,
-    K::TreeRename,
-    K::TreeDelete,
-    K::EditSelectAll,
-    K::EditCut,
-    K::EditCopy,
-    K::EditPaste,
-    K::EditUndo,
-    K::EditRedo,
-    K::PathCopy,
-    K::PathCopyFromRoot,
-    K::PathCopyName,
-    K::CommonCancel,
+const TREE_ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::ListExtendUp,
+    KeyAction::ListExtendDown,
+    KeyAction::ListOpenAside,
+    KeyAction::TreeCollapse,
+    KeyAction::TreeExpand,
+    KeyAction::TreeNewFile,
+    KeyAction::TreeNewFolder,
+    KeyAction::TreeRename,
+    KeyAction::TreeDelete,
+    KeyAction::EditSelectAll,
+    KeyAction::EditCut,
+    KeyAction::EditCopy,
+    KeyAction::EditPaste,
+    KeyAction::EditUndo,
+    KeyAction::EditRedo,
+    KeyAction::PathCopy,
+    KeyAction::PathCopyFromRoot,
+    KeyAction::PathCopyName,
+    KeyAction::CommonCancel,
 ];
 
 /// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
@@ -140,17 +140,21 @@ impl Default for Files {
 }
 
 /// Действия меню строки: для файла ли они и только ли когда есть что вставить.
-const ROW_MENU: [K; 8] = [
-    K::ListOpenAside,
-    K::TreeNewFile,
-    K::TreeNewFolder,
-    K::TreeRename,
-    K::EditCut,
-    K::EditCopy,
-    K::EditPaste,
-    K::TreeDelete,
+const ROW_MENU: [KeyAction; 8] = [
+    KeyAction::ListOpenAside,
+    KeyAction::TreeNewFile,
+    KeyAction::TreeNewFolder,
+    KeyAction::TreeRename,
+    KeyAction::EditCut,
+    KeyAction::EditCopy,
+    KeyAction::EditPaste,
+    KeyAction::TreeDelete,
 ];
-const PATH_ACTIONS: [K; 3] = [K::PathCopy, K::PathCopyFromRoot, K::PathCopyName];
+const PATH_ACTIONS: [KeyAction; 3] = [
+    KeyAction::PathCopy,
+    KeyAction::PathCopyFromRoot,
+    KeyAction::PathCopyName,
+];
 
 /// Открыт ли проект.
 fn has_project(shelf: &TreeState) -> bool {

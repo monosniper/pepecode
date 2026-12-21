@@ -5,14 +5,14 @@ use super::*;
 impl SettingsScreen {
     /// Клавиша экрана (не поля): Esc закрывает, Tab - разделы, стрелки и страницы - строки,
     /// влево и вправо, Enter, пробел - значение или действие строки.
-    pub(super) fn screen_key(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn screen_key(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some((section, row)) = self.open.get(&()).map(|it| (it.section, it.row)) else {
             return;
         };
         match act {
-            K::CommonCancel => return self.close(cx),
+            KeyAction::CommonCancel => return self.close(cx),
             // Показ вкладки открывает текст под экраном.
-            K::TabsNext | K::TabsPrev => {
+            KeyAction::TabsNext | KeyAction::TabsPrev => {
                 self.close(cx);
                 return cx.act(
                     crate::exec::input::Action::Key(act),
@@ -20,9 +20,9 @@ impl SettingsScreen {
                     crate::exec::view::EDITOR,
                 );
             }
-            K::FocusNext | K::FocusPrev => {
+            KeyAction::FocusNext | KeyAction::FocusPrev => {
                 let step = match act {
-                    K::FocusPrev => SECTIONS.len() - 1,
+                    KeyAction::FocusPrev => SECTIONS.len() - 1,
                     _ => 1,
                 };
                 return self.show((section + step) % SECTIONS.len(), cx);
@@ -44,8 +44,8 @@ impl SettingsScreen {
             }
             None if section == KEYS => {}
             None => match act {
-                K::ChoicePrev => self.apply_row((section, row), (-1, None), cx),
-                K::ChoiceNext => self.apply_row((section, row), (1, None), cx),
+                KeyAction::ChoicePrev => self.apply_row((section, row), (-1, None), cx),
+                KeyAction::ChoiceNext => self.apply_row((section, row), (1, None), cx),
                 _ => {}
             },
         }

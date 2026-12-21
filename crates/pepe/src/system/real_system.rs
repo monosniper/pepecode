@@ -16,7 +16,7 @@ use pepe_lib::{
     files::{SystemTrash, Trash, disk::save, file_ops},
     infra::{clipboard::ClipboardHandle, process},
     lang::grammars,
-    lsp::registry::{self, ServerEntry as Served},
+    lsp::registry::{self, ServerEntry},
     platform::{self, environment, requirements},
     search::files::project_files,
     vcs::{
@@ -35,8 +35,8 @@ use pepe_ui::{picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
-    ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
-    DocumentNotice, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
+    ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DocumentNotice,
+    FileStamp, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
     PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
     ReviewTarget, ServerEvent, ServerStart, System, WakeFn, WatchEvent,
     chat_processes::{self, ChatProcesses},
@@ -120,11 +120,11 @@ impl System for RealSystem {
         Instant::now()
     }
 
-    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>> {
+    fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>> {
         store::stamp(path)
     }
 
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
         store::read(path, wanted)
     }
 
@@ -132,7 +132,7 @@ impl System for RealSystem {
         pepe_lib::editor::tabs::create(path, text)
     }
 
-    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp> {
+    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp> {
         save::write(snapshot)
     }
 
@@ -254,11 +254,11 @@ impl System for RealSystem {
         chat_processes::saved_chats(home)
     }
 
-    fn find_or_install_server(&self, entry: &Served) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String> {
         registry::find_or_install(entry)
     }
 
-    fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement> {
+    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let look = |name: &str| process::tool(name, &home);

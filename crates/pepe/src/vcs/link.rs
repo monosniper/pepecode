@@ -8,14 +8,14 @@ use pepe_ui::{
         pen::{field_at, status_field},
     },
     keys::Mods,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{Vcs, msg::VcsMsg};
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Button, Context, Cursor, HitInfo, Input, K, PointerCapture},
+        input::{Button, Context, Cursor, HitInfo, Input, KeyAction, PointerCapture},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place,
             PlaceView, Point, Rect,
@@ -37,8 +37,13 @@ pub(super) const REVIEW_LINK_AREA: AreaRef = AreaRef {
     area: AreaId::Status,
 };
 
-const OWN: &[K] = &[K::CommonCancel, K::ListAccept, K::GitReview];
-const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const OWN: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::ListAccept,
+    KeyAction::GitReview,
+];
+const ACTS: &[KeyAction] =
+    &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 /// Открытая строка ссылки.
 pub(super) struct ReviewLinkLine {
@@ -48,7 +53,7 @@ pub(super) struct ReviewLinkLine {
 }
 
 fn label() -> String {
-    format!("{}: ", t(Words::AskReview))
+    format!("{}: ", t(UiText::AskReview))
 }
 
 impl ComputeView<StatusInput> for ReviewLinkLine {
@@ -56,7 +61,7 @@ impl ComputeView<StatusInput> for ReviewLinkLine {
         let input = self.field.input();
 
         StatusInputView {
-            label: t(Words::AskReview).into(),
+            label: t(UiText::AskReview).into(),
             text: self.field.text().to_owned(),
             caret: input.caret,
             selection: input.selection,
@@ -121,13 +126,13 @@ impl Vcs {
         self.link.insert((), link, cx);
     }
 
-    fn link_act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn link_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(number) = self.link.get(&()).map(|it| it.number) else {
             return;
         };
         match act {
-            K::CommonCancel | K::GitReview => _ = self.link.remove(&(), cx),
-            K::ListAccept => self.submit_link(cx),
+            KeyAction::CommonCancel | KeyAction::GitReview => _ = self.link.remove(&(), cx),
+            KeyAction::ListAccept => self.submit_link(cx),
             _ => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.act_with_clipboard(
@@ -147,7 +152,7 @@ impl Vcs {
         };
         match git::review(link.field.text()) {
             Some(review) => self.view(ReviewTarget::Review(review), cx),
-            None => cx.send(StatusMsg::Show(t(Words::NotReviewLink).into())),
+            None => cx.send(StatusMsg::Show(t(UiText::NotReviewLink).into())),
         }
     }
 

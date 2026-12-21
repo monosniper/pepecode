@@ -15,7 +15,7 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         Msg, ViewReader,
-        input::{Action, InputSource, K},
+        input::{Action, InputSource, KeyAction},
         view::{AreaRef, FileQuestionId, Origin, Point},
     },
     files::msg::FilesMsg,
@@ -284,13 +284,15 @@ pub(crate) fn edited<'a>(seen: &ViewReader<'a>) -> impl Iterator<Item = &'a Snap
 }
 
 /// Переход: у знака текста - его цели, иначе - по действию.
-fn navigation_msg(key: K, source: InputSource, at: AreaRef) -> Option<Msg> {
+fn navigation_msg(key: KeyAction, source: InputSource, at: AreaRef) -> Option<Msg> {
     Some(match (key, source, at.area) {
         (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
             NavMsg::MethodIconPressed { path, line }.into()
         }
-        (K::CodeImplementation, ..) => NavMsg::Define(PlacesKind::Implementation, None).into(),
-        (K::CodeUsages, ..) => NavMsg::Define(PlacesKind::References, None).into(),
+        (KeyAction::CodeImplementation, ..) => {
+            NavMsg::Define(PlacesKind::Implementation, None).into()
+        }
+        (KeyAction::CodeUsages, ..) => NavMsg::Define(PlacesKind::References, None).into(),
         _ => NavMsg::Follow.into(),
     })
 }
@@ -320,7 +322,10 @@ pub(crate) fn default_handler_at(
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области.
 pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> Option<Msg> {
-    if let Action::Key(key @ (K::CodeDefinition | K::CodeImplementation | K::CodeUsages)) = act {
+    if let Action::Key(
+        key @ (KeyAction::CodeDefinition | KeyAction::CodeImplementation | KeyAction::CodeUsages),
+    ) = act
+    {
         return navigation_msg(key, source, at);
     }
     let origin = Origin {
@@ -339,55 +344,55 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
     let copy = |form| PanesMsg::CopyPath(form).into();
 
     Some(match key {
-        K::FileSave => PanesMsg::SaveShown.into(),
-        K::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
-        K::DocsRaw => HintsMsg::Docs { raw: true }.into(),
-        K::DocsRendered => HintsMsg::Docs { raw: false }.into(),
-        K::ProjectOpen => SessionMsg::Choose.into(),
-        K::TabsClose => close(CloseAction::This),
-        K::TabsCloseOthers => close(CloseAction::Others),
-        K::TabsCloseRight => close(CloseAction::Right),
-        K::TabsClosePane => close(CloseAction::All),
-        K::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
-        K::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
-        K::PathCopy => copy(PathForm::Full),
-        K::PathCopyFromRoot => copy(PathForm::FromRoot),
-        K::PathCopyName => copy(PathForm::Name),
-        K::PanelFiles => FilesMsg::TogglePanel.into(),
-        K::NavBack => HistoryMsg::Step { back: true }.into(),
-        K::NavForward => HistoryMsg::Step { back: false }.into(),
-        K::CommonCancel => SearchMsg::Cancel.into(),
-        K::FindNext => SearchMsg::Step { back: false }.into(),
-        K::FindPrev => SearchMsg::Step { back: true }.into(),
-        K::FindInFile | K::ReplaceInFile => {
-            let replace = key == K::ReplaceInFile;
+        KeyAction::FileSave => PanesMsg::SaveShown.into(),
+        KeyAction::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
+        KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),
+        KeyAction::DocsRendered => HintsMsg::Docs { raw: false }.into(),
+        KeyAction::ProjectOpen => SessionMsg::Choose.into(),
+        KeyAction::TabsClose => close(CloseAction::This),
+        KeyAction::TabsCloseOthers => close(CloseAction::Others),
+        KeyAction::TabsCloseRight => close(CloseAction::Right),
+        KeyAction::TabsClosePane => close(CloseAction::All),
+        KeyAction::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
+        KeyAction::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
+        KeyAction::PathCopy => copy(PathForm::Full),
+        KeyAction::PathCopyFromRoot => copy(PathForm::FromRoot),
+        KeyAction::PathCopyName => copy(PathForm::Name),
+        KeyAction::PanelFiles => FilesMsg::TogglePanel.into(),
+        KeyAction::NavBack => HistoryMsg::Step { back: true }.into(),
+        KeyAction::NavForward => HistoryMsg::Step { back: false }.into(),
+        KeyAction::CommonCancel => SearchMsg::Cancel.into(),
+        KeyAction::FindNext => SearchMsg::Step { back: false }.into(),
+        KeyAction::FindPrev => SearchMsg::Step { back: true }.into(),
+        KeyAction::FindInFile | KeyAction::ReplaceInFile => {
+            let replace = key == KeyAction::ReplaceInFile;
 
             SearchMsg::Find { origin, replace }.into()
         }
-        K::FindProject | K::ReplaceProject => {
-            let replace = key == K::ReplaceProject;
+        KeyAction::FindProject | KeyAction::ReplaceProject => {
+            let replace = key == KeyAction::ReplaceProject;
 
             SearchMsg::Grep { origin, replace }.into()
         }
-        K::FindFile => SearchMsg::File(origin).into(),
-        K::PaneLeft => PanesMsg::FocusPane { right: false }.into(),
-        K::PaneRight => PanesMsg::FocusPane { right: true }.into(),
-        K::TabsNext => PanesMsg::Cycle(1).into(),
-        K::TabsPrev => PanesMsg::Cycle(-1).into(),
-        K::ViewWrap => TextsMsg::Wrap.into(),
-        K::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
-        K::GitBlame => VcsMsg::Blame.into(),
-        K::GitReview => VcsMsg::Changes.into(),
-        K::GitBranches | K::GitCheckout => {
-            let checkout = key == K::GitCheckout;
+        KeyAction::FindFile => SearchMsg::File(origin).into(),
+        KeyAction::PaneLeft => PanesMsg::FocusPane { right: false }.into(),
+        KeyAction::PaneRight => PanesMsg::FocusPane { right: true }.into(),
+        KeyAction::TabsNext => PanesMsg::Cycle(1).into(),
+        KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
+        KeyAction::ViewWrap => TextsMsg::Wrap.into(),
+        KeyAction::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
+        KeyAction::GitBlame => VcsMsg::Blame.into(),
+        KeyAction::GitReview => VcsMsg::Changes.into(),
+        KeyAction::GitBranches | KeyAction::GitCheckout => {
+            let checkout = key == KeyAction::GitCheckout;
 
             VcsMsg::OpenBranches { origin, checkout }.into()
         }
-        K::CodeNextChange => VcsMsg::Jump(1).into(),
-        K::CodePrevChange => VcsMsg::Jump(-1).into(),
-        K::ViewPreview => PreviewMsg::Toggle.into(),
-        K::SettingsOpen | K::SettingsConnections => {
-            let connections = key == K::SettingsConnections;
+        KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
+        KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),
+        KeyAction::ViewPreview => PreviewMsg::Toggle.into(),
+        KeyAction::SettingsOpen | KeyAction::SettingsConnections => {
+            let connections = key == KeyAction::SettingsConnections;
 
             SettingsScreenMsg::Toggle { connections }.into()
         }

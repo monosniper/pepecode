@@ -33,7 +33,7 @@ pub use pepe_lib::diag::{
     CheckResults,
     checks::{CheckJob, CheckTarget},
 };
-use pepe_lib::lsp::registry::ServerEntry as Served;
+use pepe_lib::lsp::registry::ServerEntry;
 pub use pepe_lib::platform::{
     FileChange,
     environment::Requirement,
@@ -49,7 +49,7 @@ use pepe_lib::viewers::{
 };
 pub use pepe_lib::{
     files::Trash,
-    files::disk::save::FileStamp as DiskStamp,
+    files::disk::save::FileStamp,
     lang::syntax::{HighlightRequest, Language, ParseResult},
 };
 use pepe_ui::{picture::Picture, syntax::FileHighlight};
@@ -91,7 +91,7 @@ pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 /// Цвета строк файла на диске и его отметка; `None` в цветах - их нет.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileColors {
-    pub stamp: Option<DiskStamp>,
+    pub stamp: Option<FileStamp>,
     pub colors: Option<Arc<FileHighlight>>,
 }
 
@@ -130,14 +130,14 @@ pub trait System: Trash + Send + Sync {
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
-    fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
+    fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>>;
     /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
     /// чтения; файла нет - `NotFound`.
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)>;
+    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)>;
     /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
-    fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
+    fn write(&self, snapshot: &Snapshot) -> io::Result<FileStamp>;
     /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
     /// или отказ словами.
     fn write_settings(
@@ -211,9 +211,9 @@ pub trait System: Trash + Send + Sync {
     fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
     /// Команда сервера записи `entry`: найденного или поставленного.
-    fn find_or_install_server(&self, entry: &Served) -> Result<Vec<OsString>, String>;
+    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String>;
     /// Что из нужного редактору есть на машине; `claude` - команда чата.
-    fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement>;
+    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, missing: Installable) -> InstallResult;
     /// Открывает страницу в браузере.

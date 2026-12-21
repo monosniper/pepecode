@@ -12,7 +12,7 @@ use pepe_core::TextChange;
 use pepe_lib::lang::syntax::edit_tracking::{shift_colors, shift_contracts, shift_folds};
 use pepe_ui::{
     draw::TextDecorations,
-    text::{UiText as Words, t},
+    text::{UiText, t},
 };
 
 use crate::{
@@ -233,7 +233,9 @@ impl Highlighting {
         let parsed = match answer {
             Answer::Cached(parsed) | Answer::Fresh(parsed) => parsed,
             Answer::Failed => {
-                return cx.emit(HighlightingEvent::Failed(t(Words::HighlightStopped).into()));
+                return cx.emit(HighlightingEvent::Failed(
+                    t(UiText::HighlightStopped).into(),
+                ));
             }
         };
         match parsed {

@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 use pepe_lib::chat::{self, ChatUpdate};
 use pepe_ui::{
     draw::pen::Tone,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 use serde_json::json;
 
@@ -104,7 +104,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
 
         h.claude(&script, update(ChatUpdate::Ended));
         assert!(h.chats().is_empty(), "процесс погашен");
-        assert_eq!(h.notice(), Some((t(Words::ChatEnded), Tone::Plain)));
+        assert_eq!(h.notice(), Some((t(UiText::ChatEnded), Tone::Plain)));
         assert_eq!(
             text_of(h, &script),
             format!("{}\n> сделай\n\nГотово.", title(h))
@@ -174,11 +174,11 @@ fn script_is_not_edited_by_keys() {
         let before = text_of(h, &script);
         h.key("x");
         h.settle();
-        assert_eq!(h.notice().map(|it| it.0), Some(t(Words::EditNotEditable)));
+        assert_eq!(h.notice().map(|it| it.0), Some(t(UiText::EditNotEditable)));
         h.key("Ctrl+V");
         h.settle();
         assert_eq!(text_of(h, &script), before);
-        assert_eq!(h.notice(), Some((t(Words::PasteNotEditable), Tone::Plain)));
+        assert_eq!(h.notice(), Some((t(UiText::PasteNotEditable), Tone::Plain)));
     });
 }
 
@@ -294,7 +294,7 @@ fn line_is_drawn_over_the_status_bar() {
             .into_iter()
             .map(|(_, text)| text)
             .collect();
-        assert_eq!(rows, [t(Words::ClaudeLabel), "сделай"]);
+        assert_eq!(rows, [t(UiText::ClaudeLabel), "сделай"]);
         let seen = h.exec.views();
         let rect = |area| seen.place(area).map(|(_, it)| it.rect);
         assert_eq!(rect(&MESSAGE_LINE), rect(&crate::status::view::STATUS));
@@ -479,7 +479,7 @@ fn no_saved_chats_are_reported() {
     in_both_orders(FILES, |h| {
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
-        assert_eq!(h.notice(), Some((t(Words::NoSavedChats), Tone::Plain)));
+        assert_eq!(h.notice(), Some((t(UiText::NoSavedChats), Tone::Plain)));
         assert!(!h.visible(&crate::files::view::panel_list_area(
             ComponentId::ClaudeChats
         )));

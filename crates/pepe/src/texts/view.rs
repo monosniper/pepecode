@@ -14,7 +14,7 @@ use crate::{
         view::{AreaId, AreaRef, MoveAnimationXY, Place, PlaceId, Point},
     },
     panes::view::{ShownFiles, text_area},
-    system::DiskStamp,
+    system::FileStamp,
     widget::scroll::MoveAnimation,
 };
 
@@ -32,7 +32,7 @@ pub struct TextView {
     /// Есть несохранённые правки.
     pub dirty: bool,
     /// Отметка файла, при которой содержимое и диск совпадали; `None` - файла не было.
-    pub disk: Option<DiskStamp>,
+    pub disk: Option<FileStamp>,
     pub language: Option<Language>,
     /// Прочитан ли файл как текст.
     pub supported: bool,

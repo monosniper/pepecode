@@ -50,7 +50,7 @@ use crate::{
     },
     requirements::msg::Purpose,
     status::msg::StatusMsg,
-    system::DiskStamp,
+    system::FileStamp,
     widget::list::ListScroll,
 };
 
@@ -121,7 +121,7 @@ struct ViewerTab {
     /// Открытие текста, за которым вид едет.
     opened: u64,
     /// Отметка файла, которую видел последний начатый чтением.
-    disk: Option<DiskStamp>,
+    disk: Option<FileStamp>,
     content: TabContent,
     /// Прошлая точка протяжки картинки.
     last_drag_point: Option<Point>,

@@ -3,7 +3,7 @@
 use pepe_core::{Cursor, Encoding};
 use pepe_ui::{
     draw::pen::Tone,
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 
@@ -435,8 +435,8 @@ fn items(h: &Harness) -> Vec<String> {
     })
 }
 
-fn labels(acts: &[(K, bool)]) -> Vec<String> {
-    let label = |&(act, on): &(K, bool)| pepe_lib::popup::menu_label(act, on).0.to_owned();
+fn labels(acts: &[(KeyAction, bool)]) -> Vec<String> {
+    let label = |&(act, on): &(KeyAction, bool)| pepe_lib::popup::menu_label(act, on).0.to_owned();
 
     acts.iter().map(label).collect()
 }
@@ -449,20 +449,20 @@ fn menu_of_the_text_goes_by_its_state() {
         h.press(at, Button::Right);
         assert_eq!(carets(h, "a.txt"), "2:1", "курсор под указателем");
         let usual = [
-            (K::GitBlame, false),
-            (K::EditPaste, false),
-            (K::CaretSelectNext, false),
-            (K::CaretSelectEvery, false),
+            (KeyAction::GitBlame, false),
+            (KeyAction::EditPaste, false),
+            (KeyAction::CaretSelectNext, false),
+            (KeyAction::CaretSelectEvery, false),
         ];
-        let all = |extra: &[(K, bool)]| [&usual[..], extra].concat();
-        assert_eq!(items(h), labels(&all(&[(K::ViewWrap, false)])));
+        let all = |extra: &[(KeyAction, bool)]| [&usual[..], extra].concat();
+        assert_eq!(items(h), labels(&all(&[(KeyAction::ViewWrap, false)])));
         // Нажатие в текст мимо меню закрывает его и другого не открывает.
         h.press(h.at(&h.text_area("a.txt"), 0, 0), Button::Right);
         assert!(!h.popup(AreaId::Menu));
 
         h.key("Alt+Z");
         h.press(at, Button::Right);
-        assert_eq!(items(h), labels(&all(&[(K::ViewWrap, true)])));
+        assert_eq!(items(h), labels(&all(&[(KeyAction::ViewWrap, true)])));
         let wrap = items(h).pop().unwrap();
         h.click_label(&menu_area(), &wrap);
         assert!(!h.wrapped(), "пункт выключил");
@@ -479,13 +479,16 @@ fn menu_of_the_text_goes_by_its_state() {
             Button::Right,
         );
         assert_eq!(carets(h, "a.txt"), before);
-        let mut full = all(&[(K::CaretSingle, false), (K::ViewWrap, false)]);
-        full.insert(1, (K::EditCut, false));
-        full.insert(2, (K::EditCopy, false));
+        let mut full = all(&[
+            (KeyAction::CaretSingle, false),
+            (KeyAction::ViewWrap, false),
+        ]);
+        full.insert(1, (KeyAction::EditCut, false));
+        full.insert(2, (KeyAction::EditCopy, false));
         assert_eq!(items(h), labels(&full));
         h.click_label(
             &menu_area(),
-            pepe_lib::popup::menu_label(K::EditCut, false).0,
+            pepe_lib::popup::menu_label(KeyAction::EditCut, false).0,
         );
         assert_eq!(h.copied().as_deref(), Some("ва\nри"));
         assert_eq!(h.text("a.txt"), "один\nд\nт\nчетыре");

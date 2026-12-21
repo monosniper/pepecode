@@ -6,7 +6,7 @@ use pepe_ui::{
     text::UiText,
 };
 
-use super::{Action, Context, Input, InputSource, K, Mods};
+use super::{Action, Context, Input, InputSource, KeyAction, Mods};
 use crate::{
     exec::{
         Exec, area_stack,
@@ -18,39 +18,43 @@ use crate::{
 };
 
 /// Удержание клавиши этих действий не повторяет.
-const NO_REPEAT: &[K] = &[
-    K::ProjectOpen,
-    K::FileSave,
-    K::TabsClose,
-    K::TabsClosePane,
-    K::TabsCloseOthers,
-    K::TabsCloseRight,
-    K::CodeDefinition,
-    K::CodeImplementation,
-    K::CodeUsages,
-    K::TreeDelete,
-    K::ArchiveUnpack,
-    K::RecentForget,
+const NO_REPEAT: &[KeyAction] = &[
+    KeyAction::ProjectOpen,
+    KeyAction::FileSave,
+    KeyAction::TabsClose,
+    KeyAction::TabsClosePane,
+    KeyAction::TabsCloseOthers,
+    KeyAction::TabsCloseRight,
+    KeyAction::CodeDefinition,
+    KeyAction::CodeImplementation,
+    KeyAction::CodeUsages,
+    KeyAction::TreeDelete,
+    KeyAction::ArchiveUnpack,
+    KeyAction::RecentForget,
 ];
 
 /// Правка текста: поверх экрана, который держит клавиши, её не делают.
-const EDIT_ACTIONS: &[K] = &[
-    K::EditUndo,
-    K::EditRedo,
-    K::EditSelectAll,
-    K::EditCut,
-    K::EditPaste,
-    K::EditDuplicate,
+const EDIT_ACTIONS: &[KeyAction] = &[
+    KeyAction::EditUndo,
+    KeyAction::EditRedo,
+    KeyAction::EditSelectAll,
+    KeyAction::EditCut,
+    KeyAction::EditPaste,
+    KeyAction::EditDuplicate,
 ];
 
 /// Действие с модификатором, которого в его сочетании нет, - не оно.
-fn has_extra_modifier(act: K, mods: Mods) -> bool {
+fn has_extra_modifier(act: KeyAction, mods: Mods) -> bool {
     let (ctrl, shift) = (mods.has(Mods::CTRL), mods.has(Mods::SHIFT));
     match act {
-        K::CodeSizeReset | K::PaneLeft | K::PaneRight => shift,
-        K::ViewWrap => ctrl || shift,
-        K::ViewZoomToggle => shift,
-        K::CaretSelectNext | K::CaretDropLast | K::FindCase | K::FindWord | K::FindRegex => ctrl,
+        KeyAction::CodeSizeReset | KeyAction::PaneLeft | KeyAction::PaneRight => shift,
+        KeyAction::ViewWrap => ctrl || shift,
+        KeyAction::ViewZoomToggle => shift,
+        KeyAction::CaretSelectNext
+        | KeyAction::CaretDropLast
+        | KeyAction::FindCase
+        | KeyAction::FindWord
+        | KeyAction::FindRegex => ctrl,
         _ => false,
     }
 }
@@ -83,18 +87,26 @@ fn context_priority(context: Context) -> usize {
 }
 
 /// Сочетания окна, которые экран настроек берёт молча: вкладку и поиск под ним не трогают.
-const SETTINGS_IGNORED: &[K] = &[K::TabsClose, K::FindInFile, K::ReplaceInFile];
+const SETTINGS_IGNORED: &[KeyAction] = &[
+    KeyAction::TabsClose,
+    KeyAction::FindInFile,
+    KeyAction::ReplaceInFile,
+];
 
 /// Чем экран с клавишами отказывает правке текста под ним и что он пропускает молча.
-fn refusal(context: Context) -> Option<(UiText, &'static [K])> {
+fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
     match context {
         Context::Settings => Some((
             UiText::EditInSettings,
-            &[K::CodeDefinition, K::CodeImplementation, K::EditCopy],
+            &[
+                KeyAction::CodeDefinition,
+                KeyAction::CodeImplementation,
+                KeyAction::EditCopy,
+            ],
         )),
         Context::Opening => Some((
             UiText::EditWhileOpening,
-            &[K::CodeDefinition, K::CodeImplementation],
+            &[KeyAction::CodeDefinition, KeyAction::CodeImplementation],
         )),
         Context::Tree => Some((UiText::EditInFiles, &[])),
         _ => None,
@@ -105,9 +117,9 @@ fn refusal(context: Context) -> Option<(UiText, &'static [K])> {
 #[derive(Debug, PartialEq)]
 enum KeyMeaning {
     /// Действие звена.
-    ContextAction(K),
+    ContextAction(KeyAction),
     /// Сочетание окна: оно мимо звена, если звено не держит его само.
-    GlobalAction(K),
+    GlobalAction(KeyAction),
     /// Действия нет.
     Nothing,
     /// Нажатие не этому звену.
@@ -122,7 +134,7 @@ enum Unhandled {
     /// Никуда.
     Stop,
     /// К тексту под экраном.
-    Text(K),
+    Text(KeyAction),
     Refuse(UiText),
 }
 
@@ -133,7 +145,7 @@ struct KeyLookup<'a> {
 
 impl KeyLookup<'_> {
     /// Действие нажатия в контекстах `chain`.
-    fn find(&self, chain: &[Context]) -> Option<K> {
+    fn find(&self, chain: &[Context]) -> Option<KeyAction> {
         self.bindings.find(self.shortcut?, chain)
     }
 
@@ -152,18 +164,25 @@ impl KeyLookup<'_> {
         let ctrl = self.modifiers_held(Mods::CTRL);
         let global = self.find(&[Context::Global]);
         let own = || self.find(&[context]);
-        let reading = |act: Option<K>| act.map_or(KeyMeaning::Nothing, KeyMeaning::ContextAction);
+        let reading =
+            |act: Option<KeyAction>| act.map_or(KeyMeaning::Nothing, KeyMeaning::ContextAction);
         match context {
             Context::Prompt | Context::PromptList => {
-                let global = global.filter(|act| ctrl || *act == K::PanelFiles);
+                let global = global.filter(|act| ctrl || *act == KeyAction::PanelFiles);
                 // Сочетание, которым строку открыли, - раньше сочетаний её поля.
-                let opens = |act: &K| {
+                let opens = |act: &KeyAction| {
                     matches!(
                         act,
-                        K::FindInFile | K::ReplaceInFile | K::FindProject | K::ReplaceProject
+                        KeyAction::FindInFile
+                            | KeyAction::ReplaceInFile
+                            | KeyAction::FindProject
+                            | KeyAction::ReplaceProject
                     )
                 };
-                let switch = matches!(own(), Some(K::FindCase | K::FindWord | K::FindRegex));
+                let switch = matches!(
+                    own(),
+                    Some(KeyAction::FindCase | KeyAction::FindWord | KeyAction::FindRegex)
+                );
                 match global {
                     Some(act) if opens(&act) || own().is_none() || switch => {
                         KeyMeaning::GlobalAction(act)
@@ -176,14 +195,16 @@ impl KeyLookup<'_> {
             | Context::Opening
             | Context::Tree
             | Context::Viewer => {
-                let strokes = |act: &K| self.bindings.strokes(*act);
-                let chord = |act: &K| strokes(act).iter().any(|it| it.mods.has(Mods::CTRL));
-                let window = |act: &K| ctrl && chord(act) || *act == K::PanelFiles;
+                let strokes = |act: &KeyAction| self.bindings.strokes(*act);
+                let chord = |act: &KeyAction| strokes(act).iter().any(|it| it.mods.has(Mods::CTRL));
+                let window = |act: &KeyAction| ctrl && chord(act) || *act == KeyAction::PanelFiles;
                 // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
                 let shift = context == Context::Tree && self.modifiers_held(Mods::SHIFT);
-                let text = |act: &K| shift && matches!(act, K::EditCopy | K::EditCut);
+                let text = |act: &KeyAction| {
+                    shift && matches!(act, KeyAction::EditCopy | KeyAction::EditCut)
+                };
                 // Сочетание с лишним модификатором - не действие звена: оно идёт ниже, к тексту.
-                let stray = |act: &K| {
+                let stray = |act: &KeyAction| {
                     self.shortcut
                         .is_some_and(|it| has_extra_modifier(*act, it.mods))
                 };
@@ -202,7 +223,10 @@ impl KeyLookup<'_> {
             Context::Signature => {
                 let own = own().filter(|_| {
                     let caret = self.find(&self.context_chain(Context::Editor));
-                    !matches!(caret, Some(K::CaretAddAbove | K::CaretAddBelow))
+                    !matches!(
+                        caret,
+                        Some(KeyAction::CaretAddAbove | KeyAction::CaretAddBelow)
+                    )
                 });
                 reading(own.or_else(|| self.find(&self.context_chain(context))))
             }
@@ -233,11 +257,11 @@ impl KeyLookup<'_> {
         &self,
         context: Context,
         reading: &KeyMeaning,
-        (text, silent): (UiText, &[K]),
+        (text, silent): (UiText, &[KeyAction]),
     ) -> Unhandled {
         let opening = context == Context::Opening;
         // Правка, которой список на месте дерева не берёт, - о тексте под ним.
-        let edit = |act: &K| EDIT_ACTIONS.contains(act) || *act == K::EditCopy;
+        let edit = |act: &KeyAction| EDIT_ACTIONS.contains(act) || *act == KeyAction::EditCopy;
         let passed = matches!(reading, KeyMeaning::ContextAction(act) if context == Context::Tree && edit(act));
         if *reading != KeyMeaning::Nothing && !opening && !passed {
             return Unhandled::Stop;
@@ -249,11 +273,14 @@ impl KeyLookup<'_> {
         let letter = (self.shortcut).is_some_and(|it| matches!(it.key, KeyName::Letter(_)));
         match self.find(&[Context::Editor]) {
             Some(act) if EDIT_ACTIONS.contains(&act) => Unhandled::Refuse(text),
-            Some(act @ K::EditCopy) if shift => Unhandled::Text(act),
+            Some(act @ KeyAction::EditCopy) if shift => Unhandled::Text(act),
             Some(act) if silent.contains(&act) => Unhandled::Stop,
-            Some(act @ K::ViewWrap) if !ctrl && !shift => Unhandled::Text(act),
+            Some(act @ KeyAction::ViewWrap) if !ctrl && !shift => Unhandled::Text(act),
             Some(
-                act @ (K::CodeSignature | K::EditCopy | K::CodeDefinition | K::CodeImplementation),
+                act @ (KeyAction::CodeSignature
+                | KeyAction::EditCopy
+                | KeyAction::CodeDefinition
+                | KeyAction::CodeImplementation),
             ) => Unhandled::Text(act),
             _ if ctrl && letter => Unhandled::Stop,
             _ if opening => Unhandled::Refuse(text),
@@ -266,10 +293,11 @@ impl KeyLookup<'_> {
 /// - её ввод.
 fn normalize_enter(reading: KeyMeaning, context: Context, view: &AreaView) -> KeyMeaning {
     let line = matches!(context, Context::Prompt | Context::PromptList);
-    let enter = |act: &K| matches!(act, K::FindSelectFound | K::ListOpenAside);
+    let enter =
+        |act: &KeyAction| matches!(act, KeyAction::FindSelectFound | KeyAction::ListOpenAside);
     match reading {
         KeyMeaning::ContextAction(act) if line && enter(&act) && !view.actions.contains(&act) => {
-            KeyMeaning::ContextAction(K::ListAccept)
+            KeyMeaning::ContextAction(KeyAction::ListAccept)
         }
         reading => reading,
     }
@@ -337,7 +365,7 @@ fn shortcut_capturer<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a Ar
 }
 
 /// Есть ли у действия `act` у области `at` хозяин: она сама, предок или дом.
-pub fn has_handler(seen: &mut TrackingReader, act: K, at: &AreaRef) -> bool {
+pub fn has_handler(seen: &mut TrackingReader, act: KeyAction, at: &AreaRef) -> bool {
     let mut next = Some(at);
     while let Some(area) = next {
         if seen

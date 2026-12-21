@@ -9,7 +9,7 @@ use pepe_lib::{
         status::{STATUS, of_letter, parse},
     },
 };
-use pepe_ui::{git_status::GitStatuses, text::UiText as Words};
+use pepe_ui::{git_status::GitStatuses, text::UiText};
 
 use super::{
     LOCAL_BRANCHES, NEED, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,
@@ -21,7 +21,7 @@ use crate::{
     disk::msg::DiskMsg,
     exec::{
         ComponentId, Cx, Reply,
-        input::K,
+        input::KeyAction,
         view::Project,
         work::{
             Answer, DependsOn, Invalidation, Query, SubscriptionSender, SubscriptionSource,
@@ -31,7 +31,7 @@ use crate::{
     files::view::{FileDecorationsView, PanelTabView},
     requirements::{
         Requirements,
-        msg::{Purpose, Question, RequirementAnswer as Needed},
+        msg::{Purpose, Question, RequirementAnswer},
     },
     system::{GitOutput, System, WatchEvent},
 };
@@ -103,9 +103,9 @@ impl Vcs {
         let listed = git::statuses(&listed);
         if let Some(Review { label: Some(_), .. }) = &self.review {
             let segment = PanelTabView {
-                label: Words::Changes,
+                label: UiText::Changes,
                 count: listed.len(),
-                act: K::GitReview,
+                act: KeyAction::GitReview,
             };
             if self.segment.get(&()) != Some(&segment) {
                 self.segment.insert((), segment, cx);
@@ -287,8 +287,8 @@ impl Vcs {
     }
 
     /// Git поставлен: вопрос снова возможен, ветки заново, всё на диске сверяется.
-    pub(super) fn needed(&mut self, reply: Reply<Needed>, cx: &mut Cx<Self>) {
-        if !matches!(reply, Reply::Answered(Needed::Installed)) {
+    pub(super) fn needed(&mut self, reply: Reply<RequirementAnswer>, cx: &mut Cx<Self>) {
+        if !matches!(reply, Reply::Answered(RequirementAnswer::Installed)) {
             return;
         }
         self.need_asked = false;

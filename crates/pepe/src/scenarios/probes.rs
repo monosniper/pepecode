@@ -13,7 +13,9 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Event, ExecEvent, Reply, SinglePublisher,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewType, ViewTypeId,
-        input::{Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, PointerCapture},
+        input::{
+            Action, Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction, PointerCapture,
+        },
         view::{
             Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, Place,
             PlaceId, PlaceView, Point, Project, Rect, WorkIndicator,
@@ -28,7 +30,7 @@ use crate::{
     files::view::{PanelList, PanelListView},
     highlighting::{
         Highlighting,
-        msg::{FileColorsRequest as TintQuestion, FileLineColors, HighlightingEvent},
+        msg::{FileColorsRequest, FileLineColors, HighlightingEvent},
     },
     popup::{
         Popup,
@@ -227,7 +229,7 @@ pub enum ObserverProbeMsg {
     /// Работа на этом месте не нужна.
     Drop(&'static str),
     /// Спросить цвета кусков файла.
-    Tint(TintQuestion),
+    Tint(FileColorsRequest),
     Tinted(Reply<FileLineColors>),
     /// Свой сервер.
     Serve,
@@ -403,7 +405,12 @@ impl ComputeView<Area> for Completion {
                 accepts_text: false,
                 sees_unhandled: true,
             }),
-            actions: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
+            actions: &[
+                KeyAction::ListUp,
+                KeyAction::ListDown,
+                KeyAction::CompletionInsert,
+                KeyAction::CommonCancel,
+            ],
             captures_shortcuts: self.strokes,
             ..AreaView::without_keys(AreaKind::Overlay {
                 closes_on_outside_click: dismiss,
@@ -427,7 +434,7 @@ impl ComputeView<Area> for Tree {
                 accepts_text: false,
                 sees_unhandled: false,
             }),
-            actions: &[K::NavBack, K::NavForward],
+            actions: &[KeyAction::NavBack, KeyAction::NavForward],
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
@@ -467,15 +474,15 @@ impl ComputeView<Area> for Hits {
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> AreaView {
         AreaView {
             actions: &[
-                K::ListUp,
-                K::ListDown,
-                K::ListPageUp,
-                K::ListPageDown,
-                K::ListFirst,
-                K::ListLast,
-                K::ListAccept,
-                K::ListOpenAside,
-                K::CommonCancel,
+                KeyAction::ListUp,
+                KeyAction::ListDown,
+                KeyAction::ListPageUp,
+                KeyAction::ListPageDown,
+                KeyAction::ListFirst,
+                KeyAction::ListLast,
+                KeyAction::ListAccept,
+                KeyAction::ListOpenAside,
+                KeyAction::CommonCancel,
             ],
             ..ComputeView::<Area>::compute_view(&Tree, &(), seen)
         }
@@ -483,18 +490,18 @@ impl ComputeView<Area> for Hits {
 }
 
 impl ObserverProbe {
-    fn hit(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn hit(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let Some(Hits(rows, list)) = self.hits.get_mut(&(), cx) else {
             return;
         };
         match act {
-            K::CommonCancel => _ = self.hits.remove(&(), cx),
-            K::ListAccept | K::ListOpenAside => {
+            KeyAction::CommonCancel => _ = self.hits.remove(&(), cx),
+            KeyAction::ListAccept | KeyAction::ListOpenAside => {
                 let (path, at) = (root.join(&rows[list.selected()]), None);
                 let how = OpenParams {
                     show: true,
-                    in_other_pane: act == K::ListOpenAside,
+                    in_other_pane: act == KeyAction::ListOpenAside,
                     ..OpenParams::default()
                 };
                 cx.send(TextsMsg::Open { path, at, how });
@@ -551,7 +558,7 @@ impl ComputeView<Area> for Line {
                 sees_unhandled: false,
             }),
             takes_focus: true,
-            actions: &[K::CommonCancel],
+            actions: &[KeyAction::CommonCancel],
             ..AreaView::without_keys(AreaKind::InputLine {
                 closes_on_outside_click: false,
                 keeps_focus: false,
@@ -823,7 +830,8 @@ impl Component for ObserverProbe {
         if let (AreaId::PanelList, Input::Action(act, _)) = (area, &input) {
             self.hit(*act, cx);
         }
-        if let (AreaId::InputLine, Input::Close | Input::Action(K::CommonCancel, _)) = (area, input)
+        if let (AreaId::InputLine, Input::Close | Input::Action(KeyAction::CommonCancel, _)) =
+            (area, input)
         {
             self.line.remove(&(), cx);
         }

@@ -6,9 +6,9 @@ use std::fs;
 
 use pepe_lib::config::settings;
 use pepe_ui::{
-    draw::pen::{KeySpot, RowPart as Piece, SettingsPart, SettingsSpot},
-    keys::KeyAction as K,
-    text::{UiText as Words, t},
+    draw::pen::{KeySpot, RowPart, SettingsPart, SettingsSpot},
+    keys::KeyAction,
+    text::{UiText, t},
 };
 
 use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
@@ -107,7 +107,7 @@ fn keys_pick_rows_sections_and_edits_are_refused() {
         assert_eq!(screen(h), Some((0, 1)));
         h.key("Ctrl+A");
         let refused = h.notice().map(|(text, _)| text.to_owned());
-        assert_eq!(refused.as_deref(), Some(t(Words::EditInSettings)));
+        assert_eq!(refused.as_deref(), Some(t(UiText::EditInSettings)));
         h.key("X");
         assert_eq!(h.text("a.txt"), "один\n");
     });
@@ -129,7 +129,7 @@ fn selected_value_is_stored_and_applied() {
         assert_eq!(h.see::<WrapSetting>(&()).copied(), Some(wrap));
         assert_eq!(settings::parse(&on_file(h)).0.wrap, wrap);
         let size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        click(h, spot(SettingsPart::Row(6, Some(Piece::More))));
+        click(h, spot(SettingsPart::Row(6, Some(RowPart::More))));
         h.work();
         let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         assert_eq!(now, size + 1.0);
@@ -215,7 +215,10 @@ fn environment_rows_come_from_the_need() {
 #[test]
 fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
     in_both_orders(&[], |h| {
-        let before = h.see::<Keymap>(&()).unwrap().strokes(K::EditDuplicate);
+        let before = h
+            .see::<Keymap>(&())
+            .unwrap()
+            .strokes(KeyAction::EditDuplicate);
         h.key("Ctrl+Comma");
         h.key("Tab");
         h.type_in("Дублировать");
@@ -226,14 +229,20 @@ fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
         h.work();
         let text = on_file(h);
         assert!(text.contains("key.edit.duplicate"), "{text}");
-        let now = h.see::<Keymap>(&()).unwrap().strokes(K::EditDuplicate);
+        let now = h
+            .see::<Keymap>(&())
+            .unwrap()
+            .strokes(KeyAction::EditDuplicate);
         assert_ne!(now, before);
         click(h, spot(SettingsPart::Keys(KeySpot::ResetAll)));
         assert_eq!(h.questions(), 0);
         h.key("Left");
         h.key("Enter");
         h.work();
-        let now = h.see::<Keymap>(&()).unwrap().strokes(K::EditDuplicate);
+        let now = h
+            .see::<Keymap>(&())
+            .unwrap()
+            .strokes(KeyAction::EditDuplicate);
         assert_eq!(now, before);
         assert!(!on_file(h).contains("key.edit.duplicate"));
     });
@@ -375,11 +384,11 @@ fn search_by_press_and_collision_take_the_stroke_away() {
             let texts = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());
             texts.into_iter().any(|it| it.text == name)
         };
-        let definition = K::CodeDefinition.name();
+        let definition = KeyAction::CodeDefinition.name();
         assert!(drawn(h, definition));
-        assert!(!drawn(h, K::EditDuplicate.name()));
+        assert!(!drawn(h, KeyAction::EditDuplicate.name()));
         h.key("Esc");
-        h.type_in(K::CodeSignature.name());
+        h.type_in(KeyAction::CodeSignature.name());
         h.key("Enter");
         h.key("Right");
         h.key("Enter");
@@ -387,7 +396,7 @@ fn search_by_press_and_collision_take_the_stroke_away() {
         h.key("Enter");
         h.work();
         let keymap = h.see::<Keymap>(&()).unwrap();
-        assert!(keymap.strokes(K::CodeDefinition).is_empty());
+        assert!(keymap.strokes(KeyAction::CodeDefinition).is_empty());
         let notice = h
             .notice()
             .map(|(text, _)| text.to_owned())

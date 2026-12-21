@@ -11,7 +11,7 @@ use std::{
 use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
-    lsp::registry::ServerEntry as Served,
+    lsp::registry::ServerEntry,
     viewers::{
         archive::{ArchiveContents, Format},
         pdf::Document,
@@ -34,10 +34,10 @@ use crate::{
     },
     preview::view::{PreviewPane, preview_area},
     system::{
-        ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
-        DocumentNotice, HighlightRequest, InstallResult, Installable, ParseResult, PreparedReview,
-        ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile, ReviewTarget,
-        ServerEvent, ServerStart, System, Trash, WatchEvent,
+        ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText,
+        DocumentNotice, FileStamp, HighlightRequest, InstallResult, Installable, ParseResult,
+        PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
+        ReviewTarget, ServerEvent, ServerStart, System, Trash, WatchEvent,
     },
     viewers::view::{ViewerContent, ViewerContentView, view_area},
 };
@@ -174,16 +174,16 @@ impl System for PanickingSystem {
     fn list_dir(&self, _: &Path) -> io::Result<Vec<DiskEntry>> {
         panic_always()
     }
-    fn stamp(&self, _: &Path) -> io::Result<Option<DiskStamp>> {
+    fn stamp(&self, _: &Path) -> io::Result<Option<FileStamp>> {
         panic_always()
     }
-    fn read(&self, _: &Path, _: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
+    fn read(&self, _: &Path, _: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
         panic_always()
     }
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
         panic_always()
     }
-    fn write(&self, _: &Snapshot) -> io::Result<DiskStamp> {
+    fn write(&self, _: &Snapshot) -> io::Result<FileStamp> {
         panic_always()
     }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
@@ -270,10 +270,10 @@ impl System for PanickingSystem {
     fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
         panic_always()
     }
-    fn find_or_install_server(&self, _: &Served) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, _: &ServerEntry) -> Result<Vec<OsString>, String> {
         panic_always()
     }
-    fn check_environment(&self, _: &str, _: &[Served]) -> Vec<Requirement> {
+    fn check_environment(&self, _: &str, _: &[ServerEntry]) -> Vec<Requirement> {
         panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {

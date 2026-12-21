@@ -7,7 +7,7 @@ use pepe_ui::{
         pen::{BranchesLayout, Pen},
         title::{Heading as Title, Title as Places},
     },
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{Branches, Row};
@@ -120,7 +120,7 @@ fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Op
     let counts = (local.len(), remote.len());
     let mut rows = Vec::new();
     for (title, names, far) in [
-        (t(Words::Recent).to_owned(), recent, false),
+        (t(UiText::Recent).to_owned(), recent, false),
         (Phrase::Locals(counts.0).to_string(), local, false),
         (format!("origin · {}", counts.1), remote, true),
     ] {

@@ -3,7 +3,7 @@
 
 pub(crate) mod text_layout;
 
-use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle as View, pen::Pen};
+use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle, pen::Pen};
 use crate::{
     draw::{
         Area, Elevation, FILL_ACTIVE,
@@ -135,7 +135,7 @@ impl HoverCard {
 
     /// Место под словом, левый нижний угол которого - `at` (от угла области `area`), а если снизу
     /// не хватает места - над ним.
-    pub fn rect(&self, at: (f64, f64), area: Area, look: &View) -> Rect {
+    pub fn rect(&self, at: (f64, f64), area: Area, look: &UiStyle) -> Rect {
         let ui = look.scale.ui;
         let away = ((GAP_TO_WORD * ui) as i32, MARGIN * ui);
 
@@ -143,7 +143,7 @@ impl HoverCard {
     }
 
     /// Ссылки описания на месте `rect`: прямоугольник текста ссылки и адрес.
-    pub fn links(&self, rect: Rect, look: &View, fonts: &Fonts) -> Vec<(Rect, String)> {
+    pub fn links(&self, rect: Rect, look: &UiStyle, fonts: &Fonts) -> Vec<(Rect, String)> {
         let scale = look.scale;
         let (pad_y, pad_x) = (PAD.0 * scale.ui, PAD.1 * scale.ui);
         let body = scale.line(Face::Body);

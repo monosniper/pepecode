@@ -8,7 +8,7 @@ use pepe_ui::{
             setup_button,
         },
     },
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{UiText, t},
 };
 
@@ -184,7 +184,7 @@ fn settings_button(tip: Option<TooltipContent>) -> HitInfo {
     HitInfo {
         tooltip: tip,
         ..button_under(
-            Some(Action::Key(K::SettingsOpen)),
+            Some(Action::Key(KeyAction::SettingsOpen)),
             InputSource::SettingsButton,
         )
     }
@@ -217,13 +217,13 @@ impl CollapsedPanel {
 
         Some(match index {
             0 => HitInfo {
-                tooltip: Some(tip(UiText::Files, K::PanelFiles)),
+                tooltip: Some(tip(UiText::Files, KeyAction::PanelFiles)),
                 ..button_under(
-                    Some(Action::Key(K::PanelFiles)),
+                    Some(Action::Key(KeyAction::PanelFiles)),
                     InputSource::CollapsedPanel,
                 )
             },
-            _ => settings_button(Some(tip(UiText::Settings, K::SettingsOpen))),
+            _ => settings_button(Some(tip(UiText::Settings, KeyAction::SettingsOpen))),
         })
     }
 

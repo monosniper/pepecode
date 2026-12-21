@@ -126,7 +126,10 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             assert_eq!(deleted.title, t(UiText::FileDeletedFromDisk));
             assert_eq!(deleted.text, t(UiText::DeletedWithEdits));
             assert!(deleted.text.contains(edits));
-            assert_eq!(buttons(deleted), [t(UiText::SaveAgain), t(UiText::CloseTab)]);
+            assert_eq!(
+                buttons(deleted),
+                [t(UiText::SaveAgain), t(UiText::CloseTab)]
+            );
             assert_eq!(deleted.focus, Focus::Button(1));
             let clean = question(h, "b.rs");
             assert_eq!(clean.text, t(UiText::DeletedTabCloses));

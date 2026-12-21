@@ -13,7 +13,7 @@ use crate::{
         canvas::blend,
         pen::{
             FieldState, GhostButton, KEY_CHIP, KeyChip, Pen,
-            field::FieldBorder as FieldFrame,
+            field::FieldBorder,
             settings::{
                 keys::view::{
                     BUTTON, BUTTONS, CHIP_GAP, EMPTY_TOP, KeyLine, KeyRow, KeySearch, KeySpot,
@@ -74,7 +74,7 @@ fn top(pen: &Pen, frame: SettingsColumns, view: &KeysView, body: usize) -> KeysH
         rect,
         text: (text_left, (rect.right() - pad - text_left).max(0.0)),
         face: Face::Body,
-        frame: Some(FieldFrame {
+        frame: Some(FieldBorder {
             radius: 6.0,
             surface_color: theme.background,
         }),

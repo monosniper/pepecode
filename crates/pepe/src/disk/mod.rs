@@ -28,7 +28,7 @@ use crate::{
             WorkQueue,
         },
     },
-    system::{DiskStamp, Replacement, System, WatchEvent},
+    system::{FileStamp, Replacement, System, WatchEvent},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
@@ -51,7 +51,7 @@ struct PendingWriteState {
 /// Вопрос о файле.
 struct DiskConflict {
     /// Отметка, которую увидела последняя сверка; `None` - файла нет.
-    disk_stamp: Option<DiskStamp>,
+    disk_stamp: Option<FileStamp>,
     /// Ревизия текста, вместо которого читается файл с диска.
     reload_revision: Option<u64>,
 }
@@ -79,7 +79,7 @@ pub struct Disk {
     pending_writes: TrackedMap<PendingWriteState>,
     last_writes: HashMap<PathBuf, LastWrite>,
     /// Отметки, с которыми файл прочесть не удалось.
-    unreadable: HashMap<PathBuf, DiskStamp>,
+    unreadable: HashMap<PathBuf, FileStamp>,
     /// Замена по проекту: сколько файлов впереди и что сделано.
     project_replace: Option<(usize, ReplaceSummary)>,
     /// Срок полной сверки.

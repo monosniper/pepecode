@@ -19,7 +19,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{FONT_SIZE, Scale, UiStyle},
     keys::ShortcutLabels,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 use view::{
     ChangedFolders, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
@@ -30,7 +30,7 @@ use view::{
 use crate::{
     disk::{
         Disk,
-        msg::{DiskMsg, SettingsWrite as Values},
+        msg::{DiskMsg, SettingsWrite},
     },
     exec::{
         Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewId,
@@ -283,11 +283,11 @@ impl Config {
     /// Значения - в файл настроек вопросом к `Disk`.
     fn save_values(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
         let Some(file) = self.file.clone() else {
-            return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
+            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
         // Записи идут полосой записи по одной и с `keep`: вопрос того же места прежний не снимает,
         // ответы приходят по порядку, текст поздней содержит значения ранних.
-        cx.ask::<Disk>(Values { file, values }, STORE, ConfigMsg::Stored);
+        cx.ask::<Disk>(SettingsWrite { file, values }, STORE, ConfigMsg::Stored);
     }
 
     /// Ответ записи: новый текст файла применяется, открытая вкладка файла сверяется с диском;
@@ -325,7 +325,7 @@ impl Config {
     /// Вкладка файла настроек; файла нет - с образцом, каталога настроек нет - отказ.
     fn open_file(&self, cx: &mut Cx<Self>) {
         let Some(path) = self.file.clone() else {
-            return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
+            return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
         let how = OpenParams {
             show: true,
@@ -390,7 +390,7 @@ impl Config {
         );
         let how = OpenParams {
             show: true,
-            template: Some(t(Words::CheckTemplate)),
+            template: Some(t(UiText::CheckTemplate)),
             ..OpenParams::default()
         };
         cx.send(TextsMsg::Open {

@@ -3,7 +3,7 @@
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
     draw::pen::Focus,
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{UiText, t},
 };
 
@@ -127,7 +127,7 @@ fn ask_menu(h: &mut Harness, items: Vec<Item>) {
 }
 
 /// Меню действий у текста, открытое клавишей или кнопкой `source`.
-fn acts(h: &mut Harness, acts: &[K], source: InputSource) {
+fn acts(h: &mut Harness, acts: &[KeyAction], source: InputSource) {
     let (act, area) = (Action::Menu, text_area(h.path("a.rs")));
     h.exec.send(PopupMsg::Menu {
         origin: Origin {
@@ -465,7 +465,7 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         h.exec.move_pointer(cross);
         h.settle();
         let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
-        let (name, act) = (t(UiText::ForgetRecent), Some(K::RecentForget));
+        let (name, act) = (t(UiText::ForgetRecent), Some(KeyAction::RecentForget));
         assert_eq!(tip, Some(TooltipText::Button { name, action: act }));
         h.press(cross, Button::Left);
         assert_eq!((last(h), h.popup(AreaId::Menu)), (forget(0), true));
@@ -473,7 +473,7 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         h.key("Esc");
         h.exec.send(ObserverProbeMsg::Reload(projects()));
         assert!(!h.popup(AreaId::Menu));
-        acts(h, &[K::EditUndo], InputSource::Text);
+        acts(h, &[KeyAction::EditUndo], InputSource::Text);
         h.exec.send(ObserverProbeMsg::Reload(projects()));
         assert_eq!(menu(h).texts().len(), 1);
     });
@@ -532,13 +532,13 @@ fn menu_gives_way_to_a_window_and_to_another_menu() {
         h.open("a.rs", false);
         ask_menu(h, projects());
         h.key("x");
-        acts(h, &[K::EditUndo], InputSource::Text);
+        acts(h, &[KeyAction::EditUndo], InputSource::Text);
         assert_eq!((last(h), count(h)), (Some(Reply::Withdrawn), 1));
         ask_menu(h, projects());
         h.exec.send(ObserverProbeMsg::CloseWindow);
         assert!(!h.popup(AreaId::Menu), "снял спросивший");
         assert_eq!(count(h), 1);
-        acts(h, &[K::EditUndo], InputSource::Text);
+        acts(h, &[KeyAction::EditUndo], InputSource::Text);
         ask(h, PopupRequest::Question(question()));
         assert!(!h.popup(AreaId::Menu));
         h.key("Esc");
@@ -587,7 +587,7 @@ fn menu_opened_by_keys_is_not_the_buttons() {
         h.open("a.rs", false);
         let area = text_area(h.path("a.rs"));
         let over = at(WIDTH - 100.0, HEIGHT - 60.0);
-        acts(h, &[K::EditUndo], InputSource::Keyboard);
+        acts(h, &[KeyAction::EditUndo], InputSource::Keyboard);
         h.press(over, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_ne!(menu(h).texts().len(), 1, "меню правой кнопки");

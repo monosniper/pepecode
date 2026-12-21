@@ -9,7 +9,7 @@ use super::view::MESSAGE_LINE;
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, Cursor, HitInfo, InputSource, K},
+        input::{Context, Cursor, HitInfo, InputSource, KeyAction},
         view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point},
     },
     status::view::STATUS,
@@ -21,14 +21,19 @@ use crate::{
 };
 
 /// Отправить: Enter и его сочетания строки, удержание их не повторяет.
-pub(super) const SEND: &[K] = &[K::ListAccept, K::ListOpenAside, K::FindSelectFound];
-const OWN: &[K] = &[
-    K::CommonCancel,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::FindSelectFound,
+pub(super) const SEND: &[KeyAction] = &[
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
 ];
-const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const OWN: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
+];
+const ACTS: &[KeyAction] =
+    &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 pub(super) struct MessageLine {
     /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.

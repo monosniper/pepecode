@@ -36,7 +36,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, K, PointerCapture},
+        input::{Button, HitInfo, Input, InputSource, KeyAction, PointerCapture},
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, Point, Rect},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -553,7 +553,7 @@ impl Component for Preview {
             return;
         };
         match input {
-            Input::Action(K::EditCopy, _) => self.copy(path, cx),
+            Input::Action(KeyAction::EditCopy, _) => self.copy(path, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,

@@ -7,7 +7,7 @@ use pepe_ui::{
         DrawList, UiStyle,
         pen::{Pen, row_height},
     },
-    text::{UiText as Words, t},
+    text::{UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -15,7 +15,7 @@ use super::Vcs;
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Button, Context, Cursor, HitInfo, Input, InputSource, K},
+        input::{Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction},
         view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
     files::view::{PanelList, PanelListView, panel_list_area},
@@ -24,16 +24,16 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-const ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::CommonCancel,
+const ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::CommonCancel,
 ];
 
 /// Изменённые от ревизии просмотра файлы: подпись строки и путь.
@@ -45,7 +45,7 @@ pub(super) struct Changes {
 impl ComputeView<PanelList> for Changes {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
-            label: Words::Changes,
+            label: UiText::Changes,
             count: self.rows.len(),
         }
     }
@@ -82,7 +82,7 @@ impl Vcs {
     pub(super) fn list_changes(&mut self, rows: Vec<(String, PathBuf)>, cx: &mut Cx<Self>) {
         if rows.is_empty() {
             self.changes.remove(&(), cx);
-            return cx.send(StatusMsg::Show(t(Words::NoChangesFromBase).into()));
+            return cx.send(StatusMsg::Show(t(UiText::NoChangesFromBase).into()));
         }
         let changes = Changes {
             rows,
@@ -120,11 +120,13 @@ impl Vcs {
         });
     }
 
-    fn change_act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn change_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let (rows, now) = (self.rows(&cx.views()), cx.now);
         match act {
-            K::CommonCancel => _ = self.changes.remove(&(), cx),
-            K::ListAccept | K::ListOpenAside => self.open_change(act == K::ListOpenAside, cx),
+            KeyAction::CommonCancel => _ = self.changes.remove(&(), cx),
+            KeyAction::ListAccept | KeyAction::ListOpenAside => {
+                self.open_change(act == KeyAction::ListOpenAside, cx)
+            }
             _ => {
                 let to =
                     (self.changes.get(&())).and_then(|it| it.list.step(act, rows, true, |_| false));

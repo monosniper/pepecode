@@ -12,7 +12,7 @@ use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
 use crate::{
     exec::{
         Cx,
-        input::{Action, InputSource, K},
+        input::{Action, InputSource, KeyAction},
         view::{EDITOR, Origin, Point, Rect},
     },
     file_ops::{msg::FileOpsMsg, view::FileClipboard},
@@ -24,7 +24,7 @@ use crate::{
 /// Меню и действия над выбранным.
 impl Files {
     /// Меню действий `acts` в точке `at`, открытое нажатием в `source`.
-    fn menu(acts: Vec<K>, at: Point, source: InputSource, cx: &mut Cx<Self>) {
+    fn menu(acts: Vec<KeyAction>, at: Point, source: InputSource, cx: &mut Cx<Self>) {
         let act = Action::Menu;
         cx.send(PopupMsg::Menu {
             origin: Origin {
@@ -48,9 +48,9 @@ impl Files {
         }
         let file = shelf.tree.nodes().get(row).is_some_and(|it| !it.dir);
         let clip = cx.read::<FileClipboard>(&()).is_some();
-        let on = |act: &K| match act {
-            K::ListOpenAside => file,
-            K::EditPaste => clip,
+        let on = |act: &KeyAction| match act {
+            KeyAction::ListOpenAside => file,
+            KeyAction::EditPaste => clip,
             _ => true,
         };
         let acts = ROW_MENU
@@ -72,7 +72,7 @@ impl Files {
                 };
                 let (at, acts) = (
                     Point { x, y: y + height },
-                    [K::TreeNewFile, K::TreeNewFolder],
+                    [KeyAction::TreeNewFile, KeyAction::TreeNewFolder],
                 );
                 Self::menu(acts.into(), at, InputSource::FilesPanelHeader(spot), cx);
             }
@@ -92,7 +92,11 @@ impl Files {
     pub(super) fn close_list(&self, cx: &mut Cx<Self>) {
         if let Some(&part) = self.panel.get(&()).and_then(|it| it.lists.last()) {
             let source = InputSource::FilesPanelHeader(FilesHeaderSpot::Segment(0));
-            cx.act(Action::Key(K::CommonCancel), source, panel_list_area(part));
+            cx.act(
+                Action::Key(KeyAction::CommonCancel),
+                source,
+                panel_list_area(part),
+            );
         }
     }
 
@@ -108,7 +112,7 @@ impl Files {
             .filter(|part| seen.read::<PanelList>(part).is_some())
         {
             cx.act(
-                Action::Key(K::CommonCancel),
+                Action::Key(KeyAction::CommonCancel),
                 InputSource::Unnamed,
                 panel_list_area(part),
             );
@@ -155,7 +159,7 @@ impl Files {
         cx.send(FileOpsMsg::Create { base, folder });
     }
 
-    pub(super) fn act(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(shelf) = self.tree.get(&()) else {
             return;
         };
@@ -165,34 +169,36 @@ impl Files {
             marked.iter().map(|node| node.path.clone()).collect()
         };
         match act {
-            K::CommonCancel => {
+            KeyAction::CommonCancel => {
                 let page = self.page(&cx.views());
                 self.scroll_to_selected(page, cx);
                 cx.focus(EDITOR);
             }
-            K::EditSelectAll => {
+            KeyAction::EditSelectAll => {
                 if let Some(shelf) = self.tree_for_selection(cx) {
                     shelf.tree.mark_all();
                 }
             }
-            K::TreeNewFile | K::TreeNewFolder => self.create(act == K::TreeNewFolder, cx),
-            K::TreeRename | K::TreeDelete => {
+            KeyAction::TreeNewFile | KeyAction::TreeNewFolder => {
+                self.create(act == KeyAction::TreeNewFolder, cx)
+            }
+            KeyAction::TreeRename | KeyAction::TreeDelete => {
                 if let Some(node) = shelf.selected_node() {
                     let (path, dir) = (node.path.clone(), node.dir);
                     cx.send(match act {
-                        K::TreeRename => FileOpsMsg::Rename { path, dir },
+                        KeyAction::TreeRename => FileOpsMsg::Rename { path, dir },
                         _ => FileOpsMsg::Trash { path, dir },
                     });
                 }
             }
-            K::EditUndo | K::EditRedo => cx.send(FileOpsMsg::Undo {
-                undo: act == K::EditUndo,
+            KeyAction::EditUndo | KeyAction::EditRedo => cx.send(FileOpsMsg::Undo {
+                undo: act == KeyAction::EditUndo,
             }),
-            K::EditCopy | K::EditCut => cx.send(FileOpsMsg::Clip {
+            KeyAction::EditCopy | KeyAction::EditCut => cx.send(FileOpsMsg::Clip {
                 paths: marked(),
-                cut: act == K::EditCut,
+                cut: act == KeyAction::EditCut,
             }),
-            K::EditPaste => {
+            KeyAction::EditPaste => {
                 if let Some(dir) = self.target_folder() {
                     cx.send(FileOpsMsg::Paste { dir });
                 }

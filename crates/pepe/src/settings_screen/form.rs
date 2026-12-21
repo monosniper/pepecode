@@ -9,7 +9,7 @@ impl SettingsScreen {
         section: usize,
         sees: &ScreenInputs,
         around: &RowInputs,
-    ) -> Vec<Row<RowAction>> {
+    ) -> Vec<SettingRow<RowAction>> {
         if section == ENVIRONMENT {
             let needs = sees
                 .seen
@@ -18,7 +18,7 @@ impl SettingsScreen {
             let rows = need::rows(needs).into_iter();
 
             return rows
-                .map(|row| Row {
+                .map(|row| SettingRow {
                     label: row.label,
                     caption: row.caption,
                     control: row.control,
@@ -35,8 +35,12 @@ impl SettingsScreen {
     }
 
     /// Строки раздела, какими их видит пользователь: подписи клавиш, серверы, набранное.
-    pub(super) fn shown_rows(&self, open: &OpenScreen, sees: &ScreenInputs) -> Vec<Row<RowAction>> {
-        let label = |act: K| sees.look.keys.get(act).to_owned();
+    pub(super) fn shown_rows(
+        &self,
+        open: &OpenScreen,
+        sees: &ScreenInputs,
+    ) -> Vec<SettingRow<RowAction>> {
+        let label = |act: KeyAction| sees.look.keys.get(act).to_owned();
         let served = |module: usize| sees.seen.read::<LanguageServer>(&module).cloned();
         let typed = open.gitlab.as_ref().map(Field::text);
         let around = RowInputs {
@@ -62,7 +66,7 @@ impl SettingsScreen {
         open: &OpenScreen,
         (sees, now): (&'a ScreenInputs, Instant),
         body: Body<'a, R>,
-        editing: Option<Typed<'a>>,
+        editing: Option<InputView<'a>>,
     ) -> SettingsView<'a, R> {
         SettingsView {
             sections: &SECTIONS,

@@ -7,10 +7,10 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     exec::{view::Point, work::Answer},
-    system::{ClipboardRead, DiskStamp},
+    system::{ClipboardRead, FileStamp},
 };
 
-pub type Loaded = Result<(Buffer, DiskStamp), String>;
+pub type Loaded = Result<(Buffer, FileStamp), String>;
 
 /// Место перехода.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -87,7 +87,7 @@ pub enum TextsMsg {
         path: PathBuf,
         revision: u64,
         buffer: Buffer,
-        stamp: Option<DiskStamp>,
+        stamp: Option<FileStamp>,
     },
     /// Записать; с `over` - и поверх чужих перемен на диске.
     Save {
@@ -101,7 +101,7 @@ pub enum TextsMsg {
         path: PathBuf,
         revision: u64,
         state: u64,
-        stamp: Option<DiskStamp>,
+        stamp: Option<FileStamp>,
     },
     /// Курсор - на место.
     MoveCursor {

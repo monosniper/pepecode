@@ -9,7 +9,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, Cursor, Input, K, Shortcut},
+        input::{Action, Button, Cursor, Input, KeyAction, Shortcut},
         place_of,
         view::{Area, AreaId, AreaRef, Point, PointerTarget},
     },
@@ -197,11 +197,14 @@ fn list_is_notified_what_the_passing_press_does() {
         let typed = told("x");
         assert_eq!(typed[0], passed(None, Some("x")));
         assert!(matches!(&typed[1].1, Input::Text(text) if text == "x"));
-        assert_eq!(told("Backspace")[0], passed(Some(K::EditBackspace), None));
+        assert_eq!(
+            told("Backspace")[0],
+            passed(Some(KeyAction::EditBackspace), None)
+        );
         assert_eq!(told("Home")[0].0, LIST);
         assert!(matches!(
             &told("Down")[..],
-            [(_, Input::Action(K::ListDown, _))]
+            [(_, Input::Action(KeyAction::ListDown, _))]
         ));
         h.exec.counts.inputs.clear();
         lone(h);

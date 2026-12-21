@@ -9,10 +9,7 @@ use std::{
 };
 
 use pepe_lib::{
-    chat::{
-        self, Chat as Process, ChatThreadInput as Pipes, ChatUpdate, LINE, prepare, read,
-        read_stderr,
-    },
+    chat::{self, Chat as Process, ChatThreadInput, ChatUpdate, LINE, prepare, read, read_stderr},
     infra::{panics, process, util},
 };
 use pepe_ui::text::Phrase;
@@ -82,7 +79,7 @@ impl ChatProcesses {
 
 /// Запускает claude и читает его события до конца вывода. Чат, закрытый до запуска процесса,
 /// процесс сразу гасит.
-fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatEvent)) {
+fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
     let ChatStart {
         command,
         root,

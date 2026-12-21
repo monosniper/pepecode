@@ -15,7 +15,7 @@ use super::{
 };
 use crate::{
     exec::{
-        ComponentCall as Call, ComponentId, WindowOp,
+        ComponentCall, ComponentId, WindowOp,
         input::{Button, Cursor, Input, InputSource, ResizeDirection, TooltipText},
         place_of,
         view::{AreaId, AreaRef, EDITOR, Point, Rect, Tooltip, WindowView},
@@ -287,7 +287,7 @@ fn drag_ends_with_the_panic_of_its_owner() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.press(cell(h, "a.txt", 0, 2), Button::Left);
-        h.panic_at(ComponentId::Texts, Call::Input, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Input, 0);
         h.exec.move_pointer(cell(h, "a.txt", 0, 5));
         h.assert_panicked();
         h.settle();
@@ -885,14 +885,17 @@ fn fold_sign_of_the_other_side_folds_by_the_first_press() {
 /// Кнопки мыши "назад" и "вперёд" - действия листа фокуса, где бы ни был указатель.
 #[test]
 fn back_and_forward_of_the_mouse_are_acts() {
-    use pepe_ui::keys::KeyAction as K;
+    use pepe_ui::keys::KeyAction;
 
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.send(ObserverProbeMsg::Tree);
         h.click_times(Point { x: 720.0, y: 350.0 }, Button::Left, 1);
         let spot = cell(h, "a.txt", 0, 2);
-        for (button, act) in [(Button::Back, K::NavBack), (Button::Forward, K::NavForward)] {
+        for (button, act) in [
+            (Button::Back, KeyAction::NavBack),
+            (Button::Forward, KeyAction::NavForward),
+        ] {
             let acted = (TREE, Input::Action(act, InputSource::Unnamed));
             h.exec.counts.inputs.clear();
             h.exec.press(spot, button);
@@ -999,12 +1002,15 @@ fn held_key_repeats_only_what_may_be_repeated() {
 
 #[test]
 fn own_strokes_from_the_settings_replace_the_usual() {
-    use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
+    use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
 
     in_both_orders(FILES, |h| {
         h.configure(|settings| {
             let stroke = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
-            settings.keymap.set(K::EditDuplicate, vec![stroke]).unwrap();
+            settings
+                .keymap
+                .set(KeyAction::EditDuplicate, vec![stroke])
+                .unwrap();
         });
         h.open("b.txt", false);
         h.key("Ctrl+D");
@@ -1017,7 +1023,7 @@ fn own_strokes_from_the_settings_replace_the_usual() {
 /// Сочетание, которым открывают строку, в ней её закрывает, даже если у поля на нём своё действие.
 #[test]
 fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
-    use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
+    use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
 
     in_both_orders(FILES, |h| {
         h.configure(|settings| {
@@ -1025,7 +1031,7 @@ fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
             let strokes = keys.map(|key| Shortcut::new(Mods::CTRL, key));
             settings
                 .keymap
-                .set(K::FindInFile, strokes.to_vec())
+                .set(KeyAction::FindInFile, strokes.to_vec())
                 .unwrap();
         });
         h.open("a.txt", false);

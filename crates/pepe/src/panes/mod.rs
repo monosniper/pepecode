@@ -26,7 +26,7 @@ use pepe_lib::{
 };
 use pepe_ui::draw::{
     self, DrawList, UiStyle,
-    pen::{EmptyLayout, Pen, Tab as Drawn, tab_cross},
+    pen::{EmptyLayout, Pen, Tab, tab_cross},
 };
 use state::PanesState;
 use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, tab_bar_area};
@@ -543,14 +543,14 @@ impl Component for Panes {
                         _ => None,
                     };
 
-                    Drawn {
+                    Tab {
                         shown: shown == Some(path),
                         lit: lit.is_some(),
                         close_hovered: lit == Some(true),
                         ..Self::tab_to_draw(path, name, rect, seen)
                     }
                 });
-                let tabs: Vec<Drawn> = tabs.collect();
+                let tabs: Vec<Tab> = tabs.collect();
                 let focused = *right == sides.right_active && is_editor_focused(seen);
                 let area = rect.area();
                 pen.part(area, |pen| pen.tabs(area, &tabs, focused));
@@ -574,7 +574,7 @@ impl Component for Panes {
                         height: rect.height as usize,
                     };
                     let name = name(&ghost.path);
-                    pen.tab_ghost(Drawn {
+                    pen.tab_ghost(Tab {
                         shown: true,
                         ..Self::tab_to_draw(&ghost.path, &name, rect, seen)
                     });

@@ -22,7 +22,7 @@ use crate::{
     popup::msg::Anchor,
     servers::{
         Servers,
-        msg::{HierarchyRequest as Asked, NoAnswerReason, Question, QuestionKind, ServerResponse},
+        msg::{HierarchyRequest, NoAnswerReason, Question, QuestionKind, ServerResponse},
         view::Outline,
     },
     system::ServerAnswer,
@@ -150,10 +150,14 @@ impl Nav {
         }
         for (step, item) in self.hierarchy.mark_asked(steps) {
             let asked = match (&step, item) {
-                (HierarchyStep::Outline(file), _) => Asked::Outline(file.clone()),
-                (HierarchyStep::Prepare(file, at), _) => Asked::Prepare(file.clone(), *at),
-                (HierarchyStep::Supers(_), Some(item)) => Asked::Supertypes(Box::new(item)),
-                (HierarchyStep::Subs(_), Some(item)) => Asked::Subtypes(Box::new(item)),
+                (HierarchyStep::Outline(file), _) => HierarchyRequest::Outline(file.clone()),
+                (HierarchyStep::Prepare(file, at), _) => {
+                    HierarchyRequest::Prepare(file.clone(), *at)
+                }
+                (HierarchyStep::Supers(_), Some(item)) => {
+                    HierarchyRequest::Supertypes(Box::new(item))
+                }
+                (HierarchyStep::Subs(_), Some(item)) => HierarchyRequest::Subtypes(Box::new(item)),
                 _ => continue,
             };
             let question = Question {

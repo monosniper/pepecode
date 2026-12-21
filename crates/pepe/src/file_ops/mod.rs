@@ -31,7 +31,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, Input, K, PointerCapture},
+        input::{Button, HitInfo, Input, KeyAction, PointerCapture},
         view::{Area, AreaId, AreaRef, HeldModifiers, Place, PlaceId, Point, WorkIndicator},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -208,7 +208,7 @@ impl FileOps {
         let said = Phrase::Clipped {
             cut,
             count: paths.len(),
-            paste: &cx.look().keys.get(K::EditPaste),
+            paste: &cx.look().keys.get(KeyAction::EditPaste),
         };
         cx.send(StatusMsg::Show(said.to_string()));
         self.clipboard
@@ -221,8 +221,8 @@ impl FileOps {
         else {
             let keys = &cx.look().keys;
             let said = Phrase::NothingToPaste {
-                copy: &keys.get(K::EditCopy),
-                cut: &keys.get(K::EditCut),
+                copy: &keys.get(KeyAction::EditCopy),
+                cut: &keys.get(KeyAction::EditCut),
             };
             return cx.send(StatusMsg::Show(said.to_string()));
         };
@@ -508,8 +508,10 @@ impl Component for FileOps {
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Action(K::ListAccept, _) => self.submit_name(cx),
-            Input::Action(K::CommonCancel, _) | Input::Close => _ = self.name_field.remove(&(), cx),
+            Input::Action(KeyAction::ListAccept, _) => self.submit_name(cx),
+            Input::Action(KeyAction::CommonCancel, _) | Input::Close => {
+                _ = self.name_field.remove(&(), cx)
+            }
             Input::Text(text) => self.edit(cx, |field| field.insert_typed(&text)),
             Input::Action(act, _) => {
                 let Some(name) = self.name_field.get_mut(&(), cx) else {

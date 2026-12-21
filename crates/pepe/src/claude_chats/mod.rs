@@ -20,7 +20,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{DrawList, UiStyle},
     keys::Mods,
-    text::{Phrase, UiText as Words, t},
+    text::{Phrase, UiText, t},
 };
 use serde_json::Value;
 
@@ -30,7 +30,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, K, PointerCapture},
+        input::{Button, HitInfo, Input, InputSource, KeyAction, PointerCapture},
         view::{
             Activity, ActivityView, Area, AreaId, AreaRef, HeldModifiers, Place, PlaceId, Point,
             Project, Rect, WorkIndicator,
@@ -183,9 +183,9 @@ impl ClaudeChats {
         self.line.insert((), line, cx);
     }
 
-    fn act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         match act {
-            K::CommonCancel => _ = self.line.remove(&(), cx),
+            KeyAction::CommonCancel => _ = self.line.remove(&(), cx),
             _ if SEND.contains(&act) => {
                 if let Some(line) = self.line.remove(&(), cx) {
                     self.send_message(line.field.text().to_owned(), cx);
@@ -237,7 +237,7 @@ impl ClaudeChats {
             Answer::Failed => Vec::new(),
         };
         if chats.is_empty() {
-            return cx.send(StatusMsg::Show(t(Words::NoSavedChats).into()));
+            return cx.send(StatusMsg::Show(t(UiText::NoSavedChats).into()));
         }
         if crate::files::view::is_covered_by_list(&cx.views()) {
             return;
@@ -272,12 +272,14 @@ impl ClaudeChats {
         });
     }
 
-    fn list_act(&mut self, act: K, cx: &mut Cx<Self>) {
+    fn list_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let (area, now) = (list::area(&cx.views()), cx.now);
         let look = cx.look();
         match act {
-            K::CommonCancel => _ = self.listed.remove(&(), cx),
-            K::ListAccept | K::ListOpenAside => self.open_selected(act == K::ListOpenAside, cx),
+            KeyAction::CommonCancel => _ = self.listed.remove(&(), cx),
+            KeyAction::ListAccept | KeyAction::ListOpenAside => {
+                self.open_selected(act == KeyAction::ListOpenAside, cx)
+            }
             _ => {
                 let Some(listed) = self.listed.get_mut(&(), cx) else {
                     return;

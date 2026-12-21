@@ -6,7 +6,7 @@ use crate::draw::{
     canvas::blend,
     pen::{
         FieldState, Pen,
-        field::FieldBorder as FieldFrame,
+        field::FieldBorder,
         settings::{
             layout::{RowPlacement, SettingsColumns, grid, row_placements},
             view::{
@@ -66,7 +66,7 @@ fn value_spot(pen: &Pen, (from, to, top): (f32, f32, i32), under: u32) -> FieldL
         },
         text: (from + pad, (to - from - 2.0 * pad).max(0.0)),
         face: Face::Body,
-        frame: Some(FieldFrame {
+        frame: Some(FieldBorder {
             radius: 6.0,
             surface_color: under,
         }),

@@ -35,7 +35,7 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, K},
+        input::{Button, HitInfo, Input, InputSource, KeyAction},
         view::{
             Area, AreaId, AreaKind, AreaRef, EDITOR, FileQuestion, Place, PlaceId, PlaceView,
             Point, Project, Rect, Stack, StackView, Window,
@@ -426,12 +426,14 @@ impl Component for Texts {
             Input::Text(text) => {
                 self.run_key_command(path, Command::Type(text), ScrollMode::Reveal, cx)
             }
-            Input::Action(K::FileSave, _) => self.save(path, (false, true), cx),
-            Input::Action(K::CodeFixes, _) => cx.send(DiagMsg::Fixes { path: path.clone() }),
-            Input::Action(act @ (K::EditCopy | K::EditCut), _) => {
-                self.copy(path, act == K::EditCut, cx);
+            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, true), cx),
+            Input::Action(KeyAction::CodeFixes, _) => {
+                cx.send(DiagMsg::Fixes { path: path.clone() })
             }
-            Input::Action(K::EditPaste, _) => self.paste(path, cx),
+            Input::Action(act @ (KeyAction::EditCopy | KeyAction::EditCut), _) => {
+                self.copy(path, act == KeyAction::EditCut, cx);
+            }
+            Input::Action(KeyAction::EditPaste, _) => self.paste(path, cx),
             Input::Action(act, _) => {
                 let page = self.visible_size(path, cx).map_or(1.0, |room| room.page);
                 if let Some((command, follow)) = command(act, page) {

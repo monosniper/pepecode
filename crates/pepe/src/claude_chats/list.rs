@@ -7,33 +7,33 @@ use pepe_ui::{
         Area, DrawList, UiStyle,
         pen::{Pen, row_height},
     },
-    text::UiText as Words,
+    text::UiText,
 };
 
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, HitInfo, InputSource, K},
+        input::{Context, HitInfo, InputSource, KeyAction},
         view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Point},
     },
     files::view::{PanelList, PanelListView, panel_list_area},
     widget::list::{List, Rows},
 };
 
-pub(super) const ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::CommonCancel,
+pub(super) const ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::CommonCancel,
 ];
 
 /// Выбор строки удержанием не повторяется.
-const ONCE: &[K] = &[K::ListAccept, K::ListOpenAside];
+const ONCE: &[KeyAction] = &[KeyAction::ListAccept, KeyAction::ListOpenAside];
 
 pub(super) struct SavedChats {
     /// Первая реплика и стенограмма.
@@ -44,7 +44,7 @@ pub(super) struct SavedChats {
 impl ComputeView<PanelList> for SavedChats {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
-            label: Words::List,
+            label: UiText::List,
             count: self.rows.len(),
         }
     }

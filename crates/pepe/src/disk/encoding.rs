@@ -27,7 +27,7 @@ use crate::{
         },
     },
     status::msg::StatusMsg,
-    system::{DiskStamp, System},
+    system::{FileStamp, System},
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -45,7 +45,7 @@ fn read_in(
     world: &dyn System,
     path: &Path,
     encoding: Encoding,
-) -> Result<(Buffer, DiskStamp), String> {
+) -> Result<(Buffer, FileStamp), String> {
     let (buffer, stamp) = world
         .read(path, Some(encoding))
         .map_err(|error| format!("{}: {error}", path.display()))?;
@@ -59,7 +59,13 @@ fn read_in(
 }
 
 /// Окошко с отменой и согласием `go` о файле `path`.
-fn question(title: String, path: &Path, text: UiText, go: UiText, size: DialogWidth) -> PopupRequest {
+fn question(
+    title: String,
+    path: &Path,
+    text: UiText,
+    go: UiText,
+    size: DialogWidth,
+) -> PopupRequest {
     PopupRequest::Question(Question {
         title,
         name: name(path),
@@ -239,7 +245,7 @@ impl Disk {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<Result<(Buffer, DiskStamp), String>>,
+        answer: Answer<Result<(Buffer, FileStamp), String>>,
         cx: &mut Cx<Self>,
     ) {
         let (buffer, stamp) = match answer {

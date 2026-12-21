@@ -7,7 +7,7 @@ use crate::{
     exec::{
         Cx,
         view::WorkIndicator,
-        work::{Answer, Query, RequestSlot as At, WorkQueue},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
 };
@@ -29,7 +29,7 @@ impl Files {
 
             read.map_err(|error| format!("{}: {error}", of.display()))
         });
-        let query = query.in_slot(At::for_file("dir", &dir));
+        let query = query.in_slot(RequestSlot::for_file("dir", &dir));
         let query = if loud {
             query.indicator(WorkIndicator::Listing)
         } else {

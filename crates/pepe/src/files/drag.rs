@@ -29,7 +29,7 @@ use super::{
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
-        view::{Area, AreaKind, AreaView, HeldModifiers as Mods, Place, PlaceView, Point, Rect},
+        view::{Area, AreaKind, AreaView, HeldModifiers, Place, PlaceView, Point, Rect},
     },
     file_ops::msg::FileOpsMsg,
 };
@@ -215,6 +215,6 @@ impl Files {
 
 /// Несут копию: зажат Ctrl.
 fn is_copy(cx: &Cx<Files>) -> bool {
-    cx.read::<Mods>(&())
+    cx.read::<HeldModifiers>(&())
         .is_some_and(|mods| Gesture::TreeCopy.is_held(*mods))
 }

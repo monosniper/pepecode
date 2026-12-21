@@ -10,7 +10,7 @@ use crate::{
     disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Cursor, K, TooltipText},
+        input::{Button, Cursor, KeyAction, TooltipText},
         place_of,
         view::{EDITOR, Point, Project, Tooltip},
     },
@@ -395,7 +395,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
         h.exec.move_pointer(files);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         let tip = h.see::<Tooltip>(&()).unwrap().as_ref().map(|tip| &tip.text);
-        let (name, act) = ("Файлы", Some(K::PanelFiles));
+        let (name, act) = ("Файлы", Some(KeyAction::PanelFiles));
         assert_eq!(tip, Some(&TooltipText::Button { name, action: act }));
         h.press(files, Button::Left);
         assert!(split(h) > 0.0);

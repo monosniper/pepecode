@@ -17,7 +17,7 @@ use pepe_ui::{
         Area as Field, DrawList, UiStyle,
         pen::{ModalSpot, Pen, PopupLayout, PopupSpot},
     },
-    keys::{KeyAction as K, Mods},
+    keys::{KeyAction, Mods},
     text::{UiText, t},
 };
 use view::{Dialog, DialogView, OpenMenu, OpenMenuView, lay_list, offset_rect, place_list, window};
@@ -60,20 +60,20 @@ pub struct Popup {
 const SCROLL_DEADLINE: &str = "доезд меню";
 
 /// Действия окошка.
-const ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::ChoicePrev,
-    K::ChoiceNext,
-    K::FocusPrev,
-    K::FocusNext,
-    K::ButtonPress,
-    K::CommonCancel,
+const ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::ChoicePrev,
+    KeyAction::ChoiceNext,
+    KeyAction::FocusPrev,
+    KeyAction::FocusNext,
+    KeyAction::ButtonPress,
+    KeyAction::CommonCancel,
 ];
 
 fn popup_area(area: AreaId) -> AreaRef {
@@ -101,7 +101,11 @@ views_from_state! { Popup {
     }
 } }
 
-fn overlay(context: Context, acts: &'static [K], (dismiss, passes): (bool, bool)) -> AreaView {
+fn overlay(
+    context: Context,
+    acts: &'static [KeyAction],
+    (dismiss, passes): (bool, bool),
+) -> AreaView {
     AreaView {
         key_handling: Some(KeyHandling {
             context,
@@ -452,7 +456,7 @@ impl Popup {
             }),
             PopupSpot::Forget(_) => Some(TooltipText::Button {
                 name: t(UiText::ForgetRecent),
-                action: Some(K::RecentForget),
+                action: Some(KeyAction::RecentForget),
             }),
         };
 

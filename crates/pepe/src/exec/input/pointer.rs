@@ -7,8 +7,8 @@ use std::time::{Duration, Instant};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, PassThrough, PointerCapture,
-    keys::parent_area, tooltip::TooltipTimer,
+    Action, Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction, PassThrough,
+    PointerCapture, keys::parent_area, tooltip::TooltipTimer,
 };
 use crate::{
     exec::{
@@ -121,8 +121,8 @@ impl Exec {
             Button::Left | Button::Right => self.press_at(at, button),
             Button::Back | Button::Forward => {
                 let act = match button {
-                    Button::Back => K::NavBack,
-                    _ => K::NavForward,
+                    Button::Back => KeyAction::NavBack,
+                    _ => KeyAction::NavForward,
                 };
                 self.route(Action::Key(act), InputSource::Unnamed, self.focused_area());
             }

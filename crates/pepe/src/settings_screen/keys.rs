@@ -9,7 +9,7 @@ use pepe_lib::keymap::{
 };
 use pepe_ui::{
     draw::pen::{KeySpot, KeysView},
-    keys::{KeyAction as K, KeyName, Mods, Shortcut},
+    keys::{KeyAction, KeyName, Mods, Shortcut},
     text::{Phrase, UiText, t},
 };
 
@@ -36,22 +36,22 @@ const RESET: RequestSlot = RequestSlot::new("reset keys");
 const RESET_KEYS: usize = 0;
 
 /// Что берёт поле поиска вкладки: поле, строки и страницы списка, Enter, Esc, Tab.
-pub(super) const ACTS: &[K] = &{
-    let mut acts = [K::CommonCancel; field::ACTS.len() + 8];
+pub(super) const ACTS: &[KeyAction] = &{
+    let mut acts = [KeyAction::CommonCancel; field::ACTS.len() + 8];
     let mut at = 0;
     while at < field::ACTS.len() {
         acts[at] = field::ACTS[at];
         at += 1;
     }
     let more = [
-        K::ListUp,
-        K::ListDown,
-        K::ListPageUp,
-        K::ListPageDown,
-        K::ListAccept,
-        K::CommonCancel,
-        K::FocusNext,
-        K::FocusPrev,
+        KeyAction::ListUp,
+        KeyAction::ListDown,
+        KeyAction::ListPageUp,
+        KeyAction::ListPageDown,
+        KeyAction::ListAccept,
+        KeyAction::CommonCancel,
+        KeyAction::FocusNext,
+        KeyAction::FocusPrev,
     ];
     let mut next = 0;
     while next < more.len() {
@@ -63,14 +63,14 @@ pub(super) const ACTS: &[K] = &{
 };
 
 /// Что берёт поле узла GitLab: поле, Enter и Esc.
-pub(super) const GITLAB_ACTS: &[K] = &{
-    let mut acts = [K::CommonCancel; field::ACTS.len() + 2];
+pub(super) const GITLAB_ACTS: &[KeyAction] = &{
+    let mut acts = [KeyAction::CommonCancel; field::ACTS.len() + 2];
     let mut at = 0;
     while at < field::ACTS.len() {
         acts[at] = field::ACTS[at];
         at += 1;
     }
-    acts[at] = K::ListAccept;
+    acts[at] = KeyAction::ListAccept;
 
     acts
 };
@@ -194,12 +194,12 @@ impl SettingsScreen {
     /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,
     /// Enter - поверхность записи, Esc - очистить поиск, а пустой - закрыть экран, Tab -
     /// разделы; остальное - полю.
-    pub(super) fn field_act(&mut self, act: K, cx: &mut Cx<Self>) {
+    pub(super) fn field_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(open) = self.open.get(&()) else {
             return;
         };
         if open.gitlab.is_some() {
-            if matches!(act, K::ListAccept | K::CommonCancel) {
+            if matches!(act, KeyAction::ListAccept | KeyAction::CommonCancel) {
                 return self.submit_gitlab(cx);
             }
             if let Some(field) = self.open.get_mut(&(), cx).and_then(|it| it.gitlab.as_mut()) {
@@ -211,8 +211,10 @@ impl SettingsScreen {
             return;
         };
         let step = match act {
-            K::FocusNext => KeysOutcome::ShowSection((KEYS + 1) % SECTIONS.len()),
-            K::FocusPrev => KeysOutcome::ShowSection((KEYS + SECTIONS.len() - 1) % SECTIONS.len()),
+            KeyAction::FocusNext => KeysOutcome::ShowSection((KEYS + 1) % SECTIONS.len()),
+            KeyAction::FocusPrev => {
+                KeysOutcome::ShowSection((KEYS + SECTIONS.len() - 1) % SECTIONS.len())
+            }
             _ => {
                 let page = self.keys_page(open, &sees);
                 self.keys_list(act, page, &sees, cx)
@@ -224,7 +226,7 @@ impl SettingsScreen {
     /// Действие у списка и поля поиска.
     fn keys_list(
         &mut self,
-        act: K,
+        act: KeyAction,
         page: usize,
         sees: &ScreenInputs,
         cx: &mut Cx<Self>,
@@ -244,7 +246,7 @@ impl SettingsScreen {
             return KeysOutcome::Reveal;
         }
         match act {
-            K::ListAccept => {
+            KeyAction::ListAccept => {
                 let Some(act) = lines.get(picked).and_then(KeysRow::act) else {
                     return KeysOutcome::Nothing;
                 };
@@ -254,8 +256,8 @@ impl SettingsScreen {
 
                 KeysOutcome::Reveal
             }
-            K::CommonCancel if open.keys.field().text().is_empty() => KeysOutcome::Close,
-            K::CommonCancel => {
+            KeyAction::CommonCancel if open.keys.field().text().is_empty() => KeysOutcome::Close,
+            KeyAction::CommonCancel => {
                 open.keys.field_mut().set("");
                 KeysOutcome::SearchChanged
             }

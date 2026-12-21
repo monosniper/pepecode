@@ -8,8 +8,8 @@ use pepe_ui::{
         Icon, USUAL,
         pen::{KeySpot, SettingsPart, SettingsSpot},
     },
-    keys::{Context, Group, KeyAction as K},
-    text::{Phrase, UiText as Words, t},
+    keys::{Context, Group, KeyAction},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -66,12 +66,12 @@ fn applied(h: &mut Harness, text: &str) {
 }
 
 /// Подпись сочетания действия `act` в опубликованном виде.
-fn label(h: &Harness, act: K) -> String {
+fn label(h: &Harness, act: KeyAction) -> String {
     h.exec.views().look().keys.get(act).to_owned()
 }
 
 /// Подпись действия `act` при настройках по умолчанию.
-fn usual(act: K) -> String {
+fn usual(act: KeyAction) -> String {
     let settings = pepe_lib::config::settings::Settings::default();
 
     settings.keymap.labels().get(act).to_owned()
@@ -94,16 +94,16 @@ fn texts(h: &Harness) -> Vec<String> {
 fn applied_keys_relabel_the_interface() {
     let keys = "key.find.file = Ctrl+P\nkey.project.open = none\n";
     in_both_orders(&[("a.txt", "x\n")], |h| {
-        assert_eq!(label(h, K::FindFile), "Ctrl+Shift+N");
+        assert_eq!(label(h, KeyAction::FindFile), "Ctrl+Shift+N");
         assert!(texts(h).contains(&"Ctrl+Shift+N".into()), "{:?}", texts(h));
         applied(h, keys);
-        assert_eq!(label(h, K::FindFile), "Ctrl+P");
-        assert_eq!(label(h, K::ProjectOpen), "");
+        assert_eq!(label(h, KeyAction::FindFile), "Ctrl+P");
+        assert_eq!(label(h, KeyAction::ProjectOpen), "");
         let drawn = texts(h);
         assert!(drawn.contains(&"Ctrl+P".into()), "{drawn:?}");
         assert!(!drawn.contains(&"Ctrl+Shift+N".into()), "{drawn:?}");
     });
-    let open = usual(K::ProjectOpen);
+    let open = usual(KeyAction::ProjectOpen);
     assert!(!open.is_empty());
     for reversed in [false, true] {
         let dir = Harness::folder(&[]);
@@ -120,7 +120,7 @@ fn applied_keys_relabel_the_interface() {
         };
         assert!(words(&h).contains(&open), "{:?}", words(&h));
         applied(&mut h, keys);
-        assert_eq!(label(&h, K::ProjectOpen), "");
+        assert_eq!(label(&h, KeyAction::ProjectOpen), "");
         assert!(!words(&h).contains(&open), "{:?}", words(&h));
         h.check();
     }
@@ -188,12 +188,12 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
         h.key("Ctrl+A");
         let at = h.at(&h.text_area("a.txt"), 0, 1);
         h.press(at, Button::Right);
-        let copy = pepe_lib::popup::menu_label(K::EditCopy, false).0;
+        let copy = pepe_lib::popup::menu_label(KeyAction::EditCopy, false).0;
         let menu = h.see::<OpenMenu>(&()).expect("меню");
         let item = menu.items.iter().find(|item| item.text == copy);
         assert_eq!(
             item.map(|it| it.key),
-            Some(Some(K::EditCopy)),
+            Some(Some(KeyAction::EditCopy)),
             "{:?}",
             menu.items
         );
@@ -205,8 +205,8 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
             (key.top - row.top).abs() < row.height && key.left > row.right(),
             "{key:?} {row:?}"
         );
-        assert!(find(&usual(K::EditCopy)).is_none(), "умолчания нет");
-        let blame = pepe_lib::popup::menu_label(K::GitBlame, false).0;
+        assert!(find(&usual(KeyAction::EditCopy)).is_none(), "умолчания нет");
+        let blame = pepe_lib::popup::menu_label(KeyAction::GitBlame, false).0;
         assert_eq!(find(blame).map(|it| it.color), Some(USUAL.theme.text));
     });
 }
@@ -264,11 +264,11 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         h.work();
         assert!(on_screen(h, Group::General.name()).is_some());
         assert!(on_screen(h, &Phrase::ChangedActs(2).to_string()).is_some());
-        assert!(on_screen(h, t(Words::ResetAll)).is_some());
+        assert!(on_screen(h, t(UiText::ResetAll)).is_some());
         let theme = &USUAL.theme;
-        let find = on_screen(h, K::FindFile.name()).expect("строка поиска файла");
+        let find = on_screen(h, KeyAction::FindFile.name()).expect("строка поиска файла");
         assert_eq!(find.color, theme.accent, "изменённое");
-        let save = on_screen(h, K::FileSave.name()).expect("строка записи");
+        let save = on_screen(h, KeyAction::FileSave.name()).expect("строка записи");
         assert_eq!(save.color, theme.text);
         assert!(
             on_screen(h, "Ctrl+Shift+N").is_none(),
@@ -284,7 +284,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
             "{:?}",
             under(h, middle(&chip))
         );
-        search(h, K::CodeDefinition.name());
+        search(h, KeyAction::CodeDefinition.name());
         let taken = on_screen(h, "Ctrl+B").expect("плашка умолчания");
         assert_eq!(taken.color, theme.dim, "приглушена");
         let drawn = appearance::drawn(h, &SCREEN);
@@ -299,7 +299,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
             .find(beside);
         assert!(warning.is_some(), "знак предупреждения у плашки");
         search(h, "zzzz");
-        assert!(on_screen(h, t(Words::NothingFound)).is_some());
+        assert!(on_screen(h, t(UiText::NothingFound)).is_some());
     });
 }
 
@@ -312,8 +312,8 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         h.resize(1400.0, 900.0);
         h.key("Ctrl+Comma");
         h.key("Tab");
-        search(h, K::EditDuplicate.name());
-        let usual = usual(K::EditDuplicate);
+        search(h, KeyAction::EditDuplicate.name());
+        let usual = usual(KeyAction::EditDuplicate);
         let chip = on_screen(h, &usual).expect("плашка строки");
         let spot = under(h, middle(&chip));
         assert!(
@@ -332,7 +332,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         assert_eq!(candidate.color, theme.dim);
         let why = Phrase::WorksHere {
             context: &Context::Editor.name(),
-            act: &K::TabsClose.name(),
+            act: &KeyAction::TabsClose.name(),
         }
         .to_string();
         let drawn = appearance::drawn(h, &SCREEN);
@@ -349,9 +349,9 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         }
         assert_eq!(joined, why, "{texts:?}");
         assert_ne!(texts[start], why, "итог перенесён");
-        let assign = on_screen(h, t(Words::Assign)).expect("основная кнопка");
-        let cancel = on_screen(h, t(Words::Cancel)).expect("кнопка отмены");
-        let esc = on_screen(h, &label(h, K::CommonCancel)).expect("клавиша отмены");
+        let assign = on_screen(h, t(UiText::Assign)).expect("основная кнопка");
+        let cancel = on_screen(h, t(UiText::Cancel)).expect("кнопка отмены");
+        let esc = on_screen(h, &label(h, KeyAction::CommonCancel)).expect("клавиша отмены");
         assert!(cancel.right() <= assign.left, "отмена левее");
         assert!(assign.top > chip.bottom(), "поверхность под плашкой");
         assert_eq!(under(h, middle(&assign)), Some(keys_spot(KeySpot::Confirm)));
@@ -359,10 +359,10 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         assert_eq!(under(h, middle(&esc)), Some(keys_spot(KeySpot::Cancel)));
         h.exec.key(&pepe_lib::keymap::key_press::press::unknown());
         h.work();
-        let unknown = on_screen(h, t(Words::UnknownKey)).map(|it| it.color);
+        let unknown = on_screen(h, t(UiText::UnknownKey)).map(|it| it.color);
         assert_eq!(unknown, Some(theme.error), "неопознанная клавиша");
         assert!(
-            on_screen(h, t(Words::Assign)).is_some(),
+            on_screen(h, t(UiText::Assign)).is_some(),
             "запись продолжается"
         );
     });

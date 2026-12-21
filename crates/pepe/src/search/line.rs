@@ -18,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         ComputeView, TrackingReader,
-        input::{Context, K},
+        input::{Context, KeyAction},
         view::{Area, AreaKind, AreaView, KeyHandling, Origin, Place, PlaceView},
     },
     panes::view::{PaneRects, ShownFiles},
@@ -52,54 +52,62 @@ pub(super) enum SearchMode {
 }
 
 /// Действия обеих строк с переключателями и полем замены, кроме действий поля.
-const SWITCHES: &[K] = &[
-    K::CommonCancel,
-    K::ListUp,
-    K::ListDown,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::FindSelectFound,
-    K::FocusNext,
-    K::FocusPrev,
-    K::FindCase,
-    K::FindWord,
-    K::FindRegex,
+const SWITCHES: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
+    KeyAction::FocusNext,
+    KeyAction::FocusPrev,
+    KeyAction::FindCase,
+    KeyAction::FindWord,
+    KeyAction::FindRegex,
 ];
-const FIND: &[K] = &[K::FindInFile, K::ReplaceInFile, K::FindNext, K::FindPrev];
-const PAGES: &[K] = &[K::ListPageUp, K::ListPageDown];
-const GREP: &[K] = &[K::FindProject, K::ReplaceProject];
-const FILE: &[K] = &[
-    K::CommonCancel,
-    K::FindFile,
-    K::ListUp,
-    K::ListDown,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::FindSelectFound,
+const FIND: &[KeyAction] = &[
+    KeyAction::FindInFile,
+    KeyAction::ReplaceInFile,
+    KeyAction::FindNext,
+    KeyAction::FindPrev,
 ];
-const FIND_ACTS: &[K] = &concat_actions::<{ FIND.len() + SWITCHES.len() + field::ACTS.len() }>(&[
-    FIND,
-    SWITCHES,
-    field::ACTS,
-]);
-const GREP_ACTS: &[K] = &concat_actions::<
+const PAGES: &[KeyAction] = &[KeyAction::ListPageUp, KeyAction::ListPageDown];
+const GREP: &[KeyAction] = &[KeyAction::FindProject, KeyAction::ReplaceProject];
+const FILE: &[KeyAction] = &[
+    KeyAction::CommonCancel,
+    KeyAction::FindFile,
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
+];
+const FIND_ACTS: &[KeyAction] = &concat_actions::<
+    { FIND.len() + SWITCHES.len() + field::ACTS.len() },
+>(&[FIND, SWITCHES, field::ACTS]);
+const GREP_ACTS: &[KeyAction] = &concat_actions::<
     { GREP.len() + PAGES.len() + SWITCHES.len() + field::ACTS.len() },
 >(&[GREP, PAGES, SWITCHES, field::ACTS]);
-const FILE_ACTS: &[K] = &concat_actions::<{ FILE.len() + PAGES.len() + field::ACTS.len() }>(&[
-    FILE,
-    PAGES,
-    field::ACTS,
-]);
+const FILE_ACTS: &[KeyAction] =
+    &concat_actions::<{ FILE.len() + PAGES.len() + field::ACTS.len() }>(&[
+        FILE,
+        PAGES,
+        field::ACTS,
+    ]);
 
 /// Действия строки, пока клавиши у предпросмотра.
-const PREVIEW_ACTS: &[K] = &[K::CommonCancel];
+const PREVIEW_ACTS: &[KeyAction] = &[KeyAction::CommonCancel];
 
 /// Выбор найденного по проекту: удержание Enter его не повторяет.
-const NO_REPEAT_ACTS: &[K] = &[K::ListAccept, K::ListOpenAside, K::FindSelectFound];
+const NO_REPEAT_ACTS: &[KeyAction] = &[
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::FindSelectFound,
+];
 
 /// Какие действия раскладки берёт хоть одна строка.
 #[cfg(test)]
-pub(crate) const ACTS: [&[K]; 3] = [FIND_ACTS, GREP_ACTS, FILE_ACTS];
+pub(crate) const ACTS: [&[KeyAction]; 3] = [FIND_ACTS, GREP_ACTS, FILE_ACTS];
 
 impl SearchLine {
     pub(super) fn new(

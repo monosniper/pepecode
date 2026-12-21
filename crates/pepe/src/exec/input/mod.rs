@@ -9,7 +9,7 @@ use std::sync::Arc;
 
 use pepe_ui::draw::pen::FilesHeaderSpot;
 use pepe_ui::draw::pen::{FinderSpot, PreviewSpot, SettingsSpot, ViewSpot};
-pub use pepe_ui::keys::{Context, KeyAction as K, Mods, Shortcut};
+pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
@@ -21,7 +21,7 @@ pub(super) use pointer::PointerState;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Action {
     /// Действие раскладки клавиш.
-    Key(K),
+    Key(KeyAction),
     /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `Source`, открывает его
     /// владелец области.
     Menu,
@@ -73,7 +73,7 @@ pub enum InputSource {
         cross: bool,
     },
     /// Кнопка действия в пустом редакторе.
-    EmptyEditorButton(K),
+    EmptyEditorButton(KeyAction),
     /// Знак в пустом редакторе.
     Logo,
     /// Край окна.
@@ -123,7 +123,7 @@ pub enum TooltipText {
     /// Кнопка: название и её действие, подпись сочетания - из раскладки. Сразу, справа.
     Button {
         name: &'static str,
-        action: Option<K>,
+        action: Option<KeyAction>,
     },
     /// Строка: после паузы, снизу.
     Text(Arc<str>),
@@ -240,12 +240,12 @@ pub enum PointerCapture {
 /// Ввод в область.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    Action(K, InputSource),
+    Action(KeyAction, InputSource),
     Text(String),
     /// Нажатие, которого область не берёт: действие, которое оно сделает ниже, и набранное им.
     /// Приходит раньше самого действия.
     UnhandledKey {
-        action: Option<K>,
+        action: Option<KeyAction>,
         text: Option<String>,
     },
     /// Нажатие области, которая берёт сочетания; `None` - у клавиши сочетания нет.

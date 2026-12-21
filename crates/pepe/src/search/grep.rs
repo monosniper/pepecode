@@ -14,7 +14,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use pepe_lib::{
     infra::util::{path_after_move, relative},
     search::project_search::{
-        FoundLine as Hit,
+        FoundLine,
         rows::{ResultRow, entries, entry_of},
     },
 };
@@ -28,7 +28,7 @@ use super::{
 use crate::{
     exec::{
         ComputeView, Cx, Reply, TrackingReader,
-        input::K,
+        input::KeyAction,
         view::{
             Area, AreaKind, AreaRef, AreaView, Origin, Place, PlaceView, Project, Rect, Window,
         },
@@ -59,7 +59,7 @@ const TYPING_DELAY: Duration = Duration::from_millis(120);
 #[derive(Default)]
 pub(super) struct ProjectSearch {
     /// Найденные строки, строки одного файла подряд.
-    pub(super) lines: Vec<Hit>,
+    pub(super) lines: Vec<FoundLine>,
     /// Строки списка: файлы и найденное под ними.
     pub(super) rows: Vec<ResultRow>,
     pub(super) list: List,
@@ -422,7 +422,7 @@ impl Search {
     }
 
     /// Действие списка: шаг и страница по найденному; `false` - оно не списка.
-    pub(super) fn grep_step(&mut self, act: K, cx: &mut Cx<Self>) -> bool {
+    pub(super) fn grep_step(&mut self, act: KeyAction, cx: &mut Cx<Self>) -> bool {
         let page = self.grep_page(cx);
         let to = self.grep().and_then(|(_, grep)| {
             let count = grep.lines.len();

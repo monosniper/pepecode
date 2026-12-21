@@ -5,7 +5,7 @@ use std::{sync::Arc, time::Instant};
 use pepe_lib::{popup::menu_label, search::fuzzy::find};
 use pepe_ui::{
     draw::{Icon, pen::POPUP_ROWS},
-    keys::KeyAction as K,
+    keys::KeyAction,
     text::{Phrase, UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -36,18 +36,18 @@ pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
 ];
 
 /// Действия меню; прочие его закрывают.
-pub(super) const ACTS: &[K] = &[
-    K::ListUp,
-    K::ListDown,
-    K::ListPageUp,
-    K::ListPageDown,
-    K::ListFirst,
-    K::ListLast,
-    K::ListAccept,
-    K::ListOpenAside,
-    K::RecentForget,
-    K::EditBackspace,
-    K::CommonCancel,
+pub(super) const ACTS: &[KeyAction] = &[
+    KeyAction::ListUp,
+    KeyAction::ListDown,
+    KeyAction::ListPageUp,
+    KeyAction::ListPageDown,
+    KeyAction::ListFirst,
+    KeyAction::ListLast,
+    KeyAction::ListAccept,
+    KeyAction::ListOpenAside,
+    KeyAction::RecentForget,
+    KeyAction::EditBackspace,
+    KeyAction::CommonCancel,
 ];
 
 /// К чему ведёт выбор строки.
@@ -55,7 +55,7 @@ pub(super) const ACTS: &[K] = &[
 pub(super) enum MenuPurpose {
     /// Действие строки - области `at`.
     Acts {
-        acts: Vec<K>,
+        acts: Vec<KeyAction>,
         area: AreaRef,
     },
     Answer(Responder<Popup>),
@@ -91,11 +91,11 @@ fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
 
 impl Menu {
     pub(super) fn acts(
-        (acts, on): (Vec<K>, &[K]),
+        (acts, on): (Vec<KeyAction>, &[KeyAction]),
         (origin, at): (Origin, AreaRef),
         anchor: Anchor,
     ) -> Self {
-        let item = |&act: &K| {
+        let item = |&act: &KeyAction| {
             let (text, key) = menu_label(act, on.contains(&act));
 
             Item {
@@ -229,7 +229,7 @@ impl Menu {
     }
 
     /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
-    pub(super) fn act(&mut self, act: K, shift: bool, now: Instant) -> MenuOutcome {
+    pub(super) fn act(&mut self, act: KeyAction, shift: bool, now: Instant) -> MenuOutcome {
         let forgets = self.items.iter().any(|item| item.removable);
         let picked = self
             .visible_items
@@ -238,23 +238,27 @@ impl Menu {
         // Клавиша, подписанная у выбранной строки, выбирает её.
         let own = picked.filter(|&item| self.items[item].key == Some(act));
         match act {
-            K::CommonCancel => MenuOutcome::Close,
-            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].removable) {
-                Some(item) => MenuOutcome::RemoveItem(item),
-                None => MenuOutcome::Nothing,
-            },
+            KeyAction::CommonCancel => MenuOutcome::Close,
+            KeyAction::RecentForget if forgets => {
+                match picked.filter(|&item| self.items[item].removable) {
+                    Some(item) => MenuOutcome::RemoveItem(item),
+                    None => MenuOutcome::Nothing,
+                }
+            }
             _ if let Some(item) = own => MenuOutcome::Choose { item, aside: false },
-            K::EditBackspace if !self.typed.is_empty() => {
+            KeyAction::EditBackspace if !self.typed.is_empty() => {
                 self.typed.pop();
                 self.refilter();
 
                 MenuOutcome::Nothing
             }
-            K::ListAccept | K::ListOpenAside => picked.map_or(MenuOutcome::Nothing, |item| {
-                let aside = shift || act == K::ListOpenAside;
+            KeyAction::ListAccept | KeyAction::ListOpenAside => {
+                picked.map_or(MenuOutcome::Nothing, |item| {
+                    let aside = shift || act == KeyAction::ListOpenAside;
 
-                MenuOutcome::Choose { item, aside }
-            }),
+                    MenuOutcome::Choose { item, aside }
+                })
+            }
             _ => match self.list.step(act, self.rows(), true, |_| false) {
                 Some(row) => {
                     self.list.select(row, self.rows(), now);
@@ -298,7 +302,7 @@ impl Menu {
     }
 
     /// Вид меню; серое - чего сейчас не сделать, по `off`.
-    pub(super) fn view(&self, mut off: impl FnMut(K, &AreaRef) -> bool) -> OpenMenuView {
+    pub(super) fn view(&self, mut off: impl FnMut(KeyAction, &AreaRef) -> bool) -> OpenMenuView {
         let off = match &self.purpose {
             MenuPurpose::Acts { acts, area: at } => self
                 .visible_items
