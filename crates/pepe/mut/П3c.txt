@@ -26,7 +26,7 @@
 
 # 3c.06 слежка теряет каталог после его пересоздания
 @ system/folder_watcher.rs
--            self.arm(true);
+-            self.update_watched_dirs(true);
 +            let _ = again;
 
 # 3c.07 слежка не слушает предка

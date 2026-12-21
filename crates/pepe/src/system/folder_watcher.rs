@@ -83,7 +83,7 @@ fn update_watched_dirs(
 }
 
 impl WatcherState {
-    fn arm(&mut self, again: bool) {
+    fn update_watched_dirs(&mut self, again: bool) {
         let Some(watcher) = &mut self.watcher else {
             return;
         };
@@ -119,7 +119,7 @@ impl WatcherState {
         };
         let again = self.watches.values().any(moved);
         if again {
-            self.arm(true);
+            self.update_watched_dirs(true);
         }
         let mut told = false;
         if let Some(watch) = self.watches.values().find(|watch| moved(watch)) {
@@ -176,7 +176,7 @@ impl FolderWatcher {
             }
         }
         state.watches.insert(feed.id(), Watch { root, feed });
-        state.arm(false);
+        state.update_watched_dirs(false);
     }
 
     #[cfg(test)]
@@ -188,7 +188,7 @@ impl FolderWatcher {
     pub(super) fn stop(&self, id: SubscriptionId) {
         let mut state = lock(&self.state);
         if state.watches.remove(&id).is_some() {
-            state.arm(false);
+            state.update_watched_dirs(false);
         }
     }
 }
