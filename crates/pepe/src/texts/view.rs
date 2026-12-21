@@ -261,7 +261,7 @@ pub fn current_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
 }
 
 /// Всё оформление текста `path`.
-pub(crate) fn decor(path: &PathBuf, seen: &ViewReader) -> TextDecorations {
+pub(crate) fn decorations(path: &PathBuf, seen: &ViewReader) -> TextDecorations {
     let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
 
     own.filter_map(|id| seen.read::<Decorations>(id))

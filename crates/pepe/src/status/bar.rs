@@ -21,7 +21,7 @@ use crate::{
     },
     search::view::Prompt,
     servers::view::LanguageServer,
-    texts::view::{Caret, CaretView, Text, TextView, current_text, decor},
+    texts::view::{Caret, CaretView, Text, TextView, current_text, decorations},
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
@@ -118,7 +118,7 @@ impl TextSummary {
             .read::<Project>(&())
             .map_or(&**file, |root| relative(file, root));
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
-        let problems = decor(file, seen).problems;
+        let problems = decorations(file, seen).problems;
         let errors = problems.iter().filter(|problem| problem.3).count();
         let about = TextSummary {
             path: parts.join(" / "),

@@ -20,7 +20,7 @@ use crate::{
         place_of,
         view::{AreaId, AreaRef, EDITOR, Point, Rect, Tooltip, WindowView},
     },
-    layout::view::{EDGES, FRAME, Split},
+    layout::view::{FRAME, PANE_CORNERS, Split},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -676,7 +676,7 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
         h.exec.move_pointer(grip);
         assert_eq!(h.exec.cursor(), Cursor::EwResize);
         assert_eq!(
-            h.exec.views().hovered_source(&EDGES),
+            h.exec.views().hovered_source(&PANE_CORNERS),
             Some(InputSource::DragHandle)
         );
         h.exec.press(grip, Button::Left);

@@ -8,7 +8,7 @@ use crate::exec::{
     view::{AreaId, AreaRef, PlaceView},
 };
 
-const fn own(area: AreaId) -> AreaRef {
+const fn files_area(area: AreaId) -> AreaRef {
     AreaRef {
         component: ComponentId::Files,
         area,
@@ -16,11 +16,11 @@ const fn own(area: AreaId) -> AreaRef {
 }
 
 /// Панель файлов: шапка, дерево или список, подвал.
-pub const PANEL: AreaRef = own(AreaId::FilesPanel);
+pub const PANEL: AreaRef = files_area(AreaId::FilesPanel);
 /// Дерево в панели.
-pub const TREE: AreaRef = own(AreaId::Tree);
+pub const TREE: AreaRef = files_area(AreaId::Tree);
 /// Полоска спрятанной панели.
-pub const COLLAPSED_PANEL: AreaRef = own(AreaId::CollapsedPanel);
+pub const COLLAPSED_PANEL: AreaRef = files_area(AreaId::CollapsedPanel);
 
 /// Область списка владельца `part` на месте дерева.
 pub const fn panel_list_area(part: ComponentId) -> AreaRef {

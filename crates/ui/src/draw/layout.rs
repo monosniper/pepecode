@@ -3,7 +3,7 @@
 
 use crate::draw::{
     Area,
-    pen::{files::tree::RAIL, tabs::tabs_height},
+    pen::{files::tree::COLLAPSED_PANEL_WIDTH, tabs::tabs_height},
 };
 
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
@@ -169,7 +169,7 @@ pub fn layout(
     let gap = crate::draw::geom::scaled(SPACE, scale);
     let (panel, _) = self::editor_area(width, scale, panel);
     let rail = match panel == 0 && rail {
-        true => crate::draw::geom::scaled(RAIL, scale).min(width / 2),
+        true => crate::draw::geom::scaled(COLLAPSED_PANEL_WIDTH, scale).min(width / 2),
         false => 0,
     };
     let island = match (panel, rail) {

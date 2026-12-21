@@ -24,7 +24,7 @@ const FILES: &[(&str, &str)] = &[
     ("c.txt", "c"),
 ];
 
-const GHOST: AreaRef = AreaRef {
+const DRAG_PREVIEW: AreaRef = AreaRef {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
@@ -38,7 +38,7 @@ fn drag_tab(h: &mut Harness, name: &str) -> Point {
     h.exec.move_pointer(from);
     h.exec.press(from, Button::Left);
     h.exec.move_pointer(to);
-    assert!(h.visible(&GHOST));
+    assert!(h.visible(&DRAG_PREVIEW));
 
     to
 }
@@ -54,7 +54,11 @@ fn r01_dragged_tab_does_not_hang_when_its_strip_is_closed() {
         h.key("Alt+Shift+Left");
         h.exec.release(at, Button::Left);
         h.wait(3000);
-        assert!(!h.visible(&GHOST), "вкладка висит над окном: {}", h.tabs());
+        assert!(
+            !h.visible(&DRAG_PREVIEW),
+            "вкладка висит над окном: {}",
+            h.tabs()
+        );
     });
 }
 

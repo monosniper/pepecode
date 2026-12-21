@@ -5,7 +5,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::view::{EDGES, LABEL, Split, WindowLayout};
+use super::view::{LABEL, PANE_CORNERS, Split, WindowLayout};
 use super::{DEFAULT_PANEL_WIDTH, DIVIDERS};
 use crate::exec::{
     ViewReader,
@@ -18,7 +18,10 @@ pub(super) fn paint_dividers(look: &UiStyle, seen: &ViewReader, out: &mut DrawLi
     let Some((rooms, split)) = seen.read::<WindowLayout>(&()).zip(seen.read::<Split>(&())) else {
         return;
     };
-    let (hot, held) = (seen.hovered_source(&EDGES), seen.captured_source(&EDGES));
+    let (hot, held) = (
+        seen.hovered_source(&PANE_CORNERS),
+        seen.captured_source(&PANE_CORNERS),
+    );
     let lit = |(_, grip): &(_, InputSource)| [hot, held].contains(&Some(*grip));
     let gaps = rooms.dividers.into_iter().zip(DIVIDERS);
     let gaps = gaps.filter_map(|(gap, grip)| Some((gap?, grip)));

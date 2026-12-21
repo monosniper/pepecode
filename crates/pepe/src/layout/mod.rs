@@ -20,8 +20,8 @@ use pepe_ui::{
 };
 use title::TitleBar;
 use view::{
-    EDGES, FRAME, Favicon, FaviconView, LABEL, RIM, Split, SplitView, WindowLayout,
-    WindowLayoutView,
+    FRAME, Favicon, FaviconView, LABEL, PANE_CORNERS, RESIZE_BORDER, Split, SplitView,
+    WindowLayout, WindowLayoutView,
 };
 
 use crate::exec::{
@@ -190,10 +190,12 @@ impl ComputeView<Place> for AreaPlace {
             area if *area == LABEL && seen.read::<Tooltip>(&()).is_none_or(Option::is_none) => {
                 Rect::default()
             }
-            area if [ROOT, RIM, LABEL].contains(area) => Rect::new(0.0, 0.0, width, height),
+            area if [ROOT, RESIZE_BORDER, LABEL].contains(area) => {
+                Rect::new(0.0, 0.0, width, height)
+            }
             area if *area == FRAME => Rect::new(0.0, 0.0, width, head),
             area if *area == STATUS => Rect::new(0.0, height - status, width, status),
-            area if *area == EDGES => Rect::new(0.0, head, width, middle),
+            area if *area == PANE_CORNERS => Rect::new(0.0, head, width, middle),
             _ => Rect::new(left, head, room, middle),
         };
 
@@ -223,11 +225,11 @@ impl Default for Layout {
                 [
                     ROOT,
                     FRAME,
-                    RIM,
+                    RESIZE_BORDER,
                     PANEL,
                     COLLAPSED_PANEL,
                     EDITOR,
-                    EDGES,
+                    PANE_CORNERS,
                     LABEL,
                     STATUS,
                 ]

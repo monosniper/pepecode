@@ -137,7 +137,7 @@ impl ComputeView<Place> for DraggedTab {
         );
 
         PlaceView {
-            slide,
+            animation: slide,
             ..rect.into()
         }
     }
@@ -361,7 +361,7 @@ impl Panes {
 
         Some(
             place
-                .and_then(|place| animation_end(place.slide))
+                .and_then(|place| animation_end(place.animation))
                 .unwrap_or(home),
         )
     }

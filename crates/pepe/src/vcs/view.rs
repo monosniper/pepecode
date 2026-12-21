@@ -56,7 +56,7 @@ impl ViewType for BlameColumn {
 }
 
 /// Ширина колонки в пикселях в панели шириной `room`: не больше её половины.
-pub fn authors_width(authors: BlameColumnView, ui: f32, room: usize) -> usize {
+pub fn blame_column_width(authors: BlameColumnView, ui: f32, room: usize) -> usize {
     ((authors.width * ui) as usize).min(room / 2)
 }
 

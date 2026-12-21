@@ -169,7 +169,7 @@ impl ComputeView<NameFieldPlace> for TreeState {
         );
 
         Some(PlaceView {
-            slide: MoveAnimationXY {
+            animation: MoveAnimationXY {
                 x: None,
                 y: self
                     .scroll

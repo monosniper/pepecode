@@ -61,7 +61,7 @@ use list::SavedChats;
 use msg::ClaudeChatsMsg;
 use view::{MESSAGE_LINE, PermissionRequest};
 
-const GLIDE_DEADLINE: &str = "доезд списка чатов";
+const SCROLL_DEADLINE: &str = "доезд списка чатов";
 
 pub struct ClaudeChats {
     chats: TrackedMap<RunningChats>,
@@ -465,7 +465,7 @@ impl Component for ClaudeChats {
         Some(Deadline {
             at: self.listed.get(&())?.list.due(now)?,
             redraw: RedrawNeed::UntilDeadline,
-            name: GLIDE_DEADLINE,
+            name: SCROLL_DEADLINE,
         })
     }
 

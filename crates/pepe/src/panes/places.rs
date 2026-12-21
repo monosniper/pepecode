@@ -21,7 +21,7 @@ use crate::{
     hints::view::Breadcrumbs,
     layout::view::WindowLayout,
     preview::view::PreviewPane,
-    vcs::view::{BlameColumn, authors_width},
+    vcs::view::{BlameColumn, blame_column_width},
 };
 
 impl ComputeView<ShownFiles> for PanesState {
@@ -63,7 +63,7 @@ impl ComputeView<PaneRects> for PanesState {
                 .as_ref()
                 .and_then(|it| seen.read::<BlameColumn>(it));
             if let Some(authors) = authors {
-                let width = authors_width(*authors, look.scale.ui, column.width);
+                let width = blame_column_width(*authors, look.scale.ui, column.width);
                 island.text.left += width;
                 island.text.width -= width;
             }

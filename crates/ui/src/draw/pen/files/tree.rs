@@ -43,7 +43,7 @@ pub(crate) const NAME_RIGHT: f32 = 8.0;
 /// Кнопки шапки и подвала панели: высота (`size-control-sm`) и отступ внутри.
 pub(crate) const BUTTON: f32 = 24.0;
 /// Полоска спрятанной панели файлов у левого края окна.
-pub(in crate::draw) const RAIL: f32 = 30.0;
+pub(in crate::draw) const COLLAPSED_PANEL_WIDTH: f32 = 30.0;
 
 /// Высота строки дерева, списка и шапки панели (`size-row`).
 pub fn row_height(scale: f32) -> usize {

@@ -123,7 +123,7 @@ pub const WIDEST: f32 = 1400.0;
 pub const KEPT_PAGES_AROUND: usize = 2;
 /// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
 pub const THUMB: f32 = 92.0;
-pub const STRIP: f32 = 172.0;
+pub const THUMBNAILS_WIDTH: f32 = 172.0;
 /// Промежуток между страницами (`space-4`) и под номером миниатюры (`space-3`).
 pub const PAGE_GAP: f32 = 16.0;
 pub const THUMB_GAP: f32 = 16.0;
@@ -135,7 +135,10 @@ pub const ARROW: f64 = 3.0;
 /// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
 pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> PdfLayout {
     let line = pepe_ui::draw::line_height(scale);
-    let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
+    let (thumb, column) = (
+        (THUMB * scale) as usize,
+        (THUMBNAILS_WIDTH * scale) as usize,
+    );
     let pad = column.saturating_sub(thumb) / 2;
     let strip = area.width.saturating_sub(column);
     let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;

@@ -46,12 +46,14 @@ use changes::Changes;
 use link::{REVIEW_LINK_AREA, ReviewLinkLine};
 use msg::{LocalBranches, VcsMsg};
 use steps::{CurrentStep, STEPS_AREA};
-use view::{BlameColumn, BlameColumnView, BranchLabel, BranchLabelView, ReviewStep, authors_width};
+use view::{
+    BlameColumn, BlameColumnView, BranchLabel, BranchLabelView, ReviewStep, blame_column_width,
+};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
-const GLIDE_DEADLINE: &str = "доезд списка";
+const SCROLL_DEADLINE: &str = "доезд списка";
 const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
@@ -227,7 +229,7 @@ impl ComputeView<Place> for BlameColumnState {
         };
         let authors = BlameColumnView { width: self.0 };
         let ui = seen.look().scale.ui;
-        let width = authors_width(authors, ui, room) as f64;
+        let width = blame_column_width(authors, ui, room) as f64;
         let grip = f64::from(GRIP * ui);
 
         Rect::new(text.x - width, text.y, width + grip, text.height).into()
@@ -499,7 +501,7 @@ impl Component for Vcs {
         let glide = glide.map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
-            name: GLIDE_DEADLINE,
+            name: SCROLL_DEADLINE,
         });
         let status = self.status_due.map(|at| Deadline {
             at,

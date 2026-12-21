@@ -98,7 +98,7 @@ impl ComputeView<Place> for SignatureState {
         let rect = tip.rect((at.x - room.x, at.y - room.y), within, look, fonts);
 
         PlaceView {
-            slide,
+            animation: slide,
             ..window_rect(rect, (room.x, room.y)).into()
         }
     }

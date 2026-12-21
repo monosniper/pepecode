@@ -133,8 +133,8 @@
 
 # 1.25 место не едет с текстом
 @ exec/view.rs
--y: self.rect.y + left(self.slide.y),
-+y: self.rect.y + left(self.slide.y) * 0.0,
+-y: self.rect.y + left(self.animation.y),
++y: self.rect.y + left(self.animation.y) * 0.0,
 
 # 1.26 рисуется одно место из двух
 @ exec/area_stack.rs

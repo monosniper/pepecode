@@ -40,7 +40,7 @@ fn at(line: usize, column: usize) -> Cursor {
 }
 
 /// Оформление замечаний текста `name`.
-fn decor(h: &Harness, name: &str) -> TextDecorations {
+fn decorations(h: &Harness, name: &str) -> TextDecorations {
     let id = (ComponentId::Diag, h.path(name));
 
     h.see::<Decorations>(&id).cloned().unwrap_or_default()
@@ -48,7 +48,7 @@ fn decor(h: &Harness, name: &str) -> TextDecorations {
 
 /// Подчёркнутые места текста `name`: строка, начало, конец, ошибка ли.
 fn underlined(h: &Harness, name: &str) -> Vec<(usize, usize, usize, bool)> {
-    decor(h, name).problems.to_vec()
+    decorations(h, name).problems.to_vec()
 }
 
 /// Файлы с волной под именем: имя и ошибка ли.
@@ -117,7 +117,7 @@ fn problems_of_the_server_are_underlined_marked_and_flag_the_name() {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
-        let starts = decor(h, "a.rs").problem_lines;
+        let starts = decorations(h, "a.rs").problem_lines;
         assert_eq!((starts[0].line, &*starts[0].text), (1, "не найдено b"));
         assert_eq!(flagged(h), [("a.rs".into(), true)]);
         say(h, "a.rs", &[]);
@@ -202,7 +202,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         quiet(h);
         assert_eq!(h.inspected(), 3);
         assert_eq!(underlined(h, "a.rs"), [(0, 0, usize::MAX, false)]);
-        let starts = decor(h, "a.rs").problem_lines;
+        let starts = decorations(h, "a.rs").problem_lines;
         assert_eq!(&*starts[0].text, "todo: // TODO");
         assert_eq!(flagged(h), [("a.rs".into(), false)]);
         h.key("Ctrl+Home");

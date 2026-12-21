@@ -20,7 +20,7 @@ use crate::{
     },
     layout::{
         msg::LayoutMsg,
-        view::{EDGES, Split, WindowLayout},
+        view::{PANE_CORNERS, Split, WindowLayout},
     },
     panes::view::{PaneRects, Tabs, tab_bar_area},
     popup::view::{OpenMenu, OpenMenuView},
@@ -28,7 +28,7 @@ use crate::{
 
 const ABC: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
 
-const GHOST: AreaRef = AreaRef {
+const DRAG_PREVIEW: AreaRef = AreaRef {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
@@ -302,10 +302,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         // Ближе порога - не протяжка.
         let near = Point { x: b.x + 4.0, ..b };
         drag_tab(h, "b.txt", near);
-        assert!(!h.visible(&GHOST));
+        assert!(!h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.exec.move_pointer(a);
-        assert!(h.visible(&GHOST));
+        assert!(h.visible(&DRAG_PREVIEW));
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
         // "a.txt" едет на место "b.txt" и доезжает.
@@ -315,15 +315,15 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         let there = h.tab("a.txt").x;
         assert!((there - b.x).abs() < 1.0, "{there} {}", b.x);
         // Призрак - там же относительно указателя, где его взяли.
-        assert!((place(h, &GHOST).x - (a.x - 2.0 - 34.0)).abs() < 1.0);
+        assert!((place(h, &DRAG_PREVIEW).x - (a.x - 2.0 - 34.0)).abs() < 1.0);
         h.exec.release(a, Button::Left);
         assert_eq!(h.tabs(), "!*b.txt a.txt c.txt|");
         assert_eq!(h.focus(), h.text_area("b.txt"));
         // Отпущенная доезжает, соседи уже на местах.
-        assert!(h.visible(&GHOST) && h.exec.is_animating());
+        assert!(h.visible(&DRAG_PREVIEW) && h.exec.is_animating());
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"]);
         h.wait(1000);
-        assert!(!h.visible(&GHOST) && !h.exec.is_animating());
+        assert!(!h.visible(&DRAG_PREVIEW) && !h.exec.is_animating());
         assert_eq!(drawn(h, false), ["b.txt", "a.txt", "c.txt"]);
     });
 }
@@ -344,16 +344,16 @@ fn drop_slot_is_counted_without_the_dragged_tab() {
         };
         drag_tab(h, "a.txt", to);
         h.wait(1000);
-        let flying = place(h, &GHOST);
+        let flying = place(h, &DRAG_PREVIEW);
         h.exec.release(to, Button::Left);
         assert_eq!(h.tabs(), "!b.txt c.txt *a.txt|");
         assert!(
-            (place(h, &GHOST).x - flying.x).abs() < 1.0,
+            (place(h, &DRAG_PREVIEW).x - flying.x).abs() < 1.0,
             "доезжает от точки броска"
         );
         assert!(h.exec.is_animating());
         h.wait(1000);
-        assert!(!h.visible(&GHOST));
+        assert!(!h.visible(&DRAG_PREVIEW));
         assert_eq!(drawn(h, false), ["b.txt", "c.txt", "a.txt"]);
     });
 }
@@ -409,7 +409,7 @@ fn cancelled_tab_goes_back_home() {
             assert_eq!(h.tabs(), "!a.txt b.txt *c.txt|", "{way}");
             assert!(h.exec.is_animating(), "{way}");
             h.wait(1000);
-            assert!(!h.visible(&GHOST), "{way}");
+            assert!(!h.visible(&DRAG_PREVIEW), "{way}");
             assert_eq!(h.tab("c.txt"), home, "{way}");
             assert_eq!(h.tab("a.txt"), a, "{way}");
             h.exec.release(a, Button::Left);
@@ -428,7 +428,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
             y: 250.0,
         };
         let lit = |h: &Harness| {
-            let list = h.exec.drawn(&EDGES).next().unwrap();
+            let list = h.exec.drawn(&PANE_CORNERS).next().unwrap();
 
             list.items()
                 .iter()
@@ -467,7 +467,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         drag_tab(h, "b.txt", a);
         h.rename("b.txt", "d.txt");
         h.settle();
-        assert!(h.visible(&GHOST));
+        assert!(h.visible(&DRAG_PREVIEW));
         h.exec.release(a, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt a.txt|");
         h.wait(1000);
@@ -475,7 +475,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         drag_tab(h, "a.txt", d);
         h.close("a.txt");
         h.settle();
-        assert!(!h.visible(&GHOST));
+        assert!(!h.visible(&DRAG_PREVIEW));
         h.exec.move_pointer(Point { x: 600.0, y: 250.0 });
         assert_ne!(h.exec.cursor(), Cursor::Grabbing, "нести нечего");
         h.exec.release(Point { x: 600.0, y: 250.0 }, Button::Left);
@@ -661,7 +661,11 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
         h.exec.move_pointer(to);
         assert!((gap(h).x - to.x).abs() <= 1.0);
         let left = h.see::<WindowLayout>(&()).unwrap().columns[0].width;
-        let words: Vec<String> = h.rows(&EDGES).into_iter().map(|(_, text)| text).collect();
+        let words: Vec<String> = h
+            .rows(&PANE_CORNERS)
+            .into_iter()
+            .map(|(_, text)| text)
+            .collect();
         assert_eq!(words, [format!("{left} px"), t(UiText::SplitEven).into()]);
         assert_eq!(place(h, &h.text_area("a.txt")).width, left as f64);
         for (x, limit) in [(0.0, 0.15), (800.0, 0.85)] {
@@ -781,11 +785,11 @@ fn dragged_tab_outlives_another_closed() {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let a = h.tab("a.txt");
         drag_tab(h, "b.txt", a);
-        assert!(h.visible(&GHOST));
+        assert!(h.visible(&DRAG_PREVIEW));
         h.exec.send(crate::texts::msg::TextsMsg::Close {
             paths: vec![h.path("c.txt")],
         });
         h.settle();
-        assert!(h.visible(&GHOST), "несомая - в руке");
+        assert!(h.visible(&DRAG_PREVIEW), "несомая - в руке");
     });
 }

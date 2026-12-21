@@ -55,7 +55,7 @@ use crate::{
 };
 
 const FRAME_DEADLINE: &str = "кадр анимации";
-const GLIDE_DEADLINE: &str = "доезд списка архива";
+const SCROLL_DEADLINE: &str = "доезд списка архива";
 const PAGES_DEADLINE: &str = "доезд страниц PDF";
 
 /// Чтение вида файла: повторное снимает прежнее.
@@ -495,7 +495,7 @@ impl Component for Viewers {
             TabContent::Archive(packed) => packed.sight.animation_end(now).map(|at| Deadline {
                 at,
                 redraw: RedrawNeed::UntilDeadline,
-                name: GLIDE_DEADLINE,
+                name: SCROLL_DEADLINE,
             }),
             TabContent::Pdf(Some(book)) => book.due(now).map(|at| Deadline {
                 at,

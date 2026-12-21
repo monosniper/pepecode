@@ -30,7 +30,7 @@ impl ViewType for Favicon {
 }
 
 /// Края окна поверх всего.
-pub const RIM: AreaRef = AreaRef {
+pub const RESIZE_BORDER: AreaRef = AreaRef {
     component: ComponentId::Layout,
     area: AreaId::ResizeBorder,
 };
@@ -78,7 +78,7 @@ impl ViewType for WindowLayout {
 }
 
 /// Рама вокруг островов: углы листов поверх текста.
-pub const EDGES: AreaRef = AreaRef {
+pub const PANE_CORNERS: AreaRef = AreaRef {
     component: ComponentId::Layout,
     area: AreaId::PaneCorners,
 };

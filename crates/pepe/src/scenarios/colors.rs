@@ -24,14 +24,14 @@ use crate::{
 
 const CODE: &str = "fn a() {\n    b();\n}\nfn c() {\n    d();\n}\n";
 
-fn decor<'a>(h: &'a Harness, name: &str) -> Option<&'a TextDecorations> {
+fn decorations<'a>(h: &'a Harness, name: &str) -> Option<&'a TextDecorations> {
     h.see::<Decorations>(&(ComponentId::Highlighting, h.path(name)))
 }
 
 /// Цвета строки: текст участка за участком.
 fn spans(h: &Harness, name: &str, line: usize) -> Vec<String> {
     let text = h.see::<Text>(&h.path(name)).unwrap().snapshot.line(line);
-    let tints = decor(h, name).and_then(|decor| decor.syntax_colors.clone());
+    let tints = decorations(h, name).and_then(|decor| decor.syntax_colors.clone());
     let line = tints.map_or(Arc::from([]), |tints| Arc::clone(&tints[line]));
 
     line.iter()
@@ -40,7 +40,7 @@ fn spans(h: &Harness, name: &str, line: usize) -> Vec<String> {
 }
 
 fn folds(h: &Harness, name: &str) -> Vec<(usize, usize)> {
-    decor(h, name).map_or(Vec::new(), |decor| decor.foldable.to_vec())
+    decorations(h, name).map_or(Vec::new(), |decor| decor.foldable.to_vec())
 }
 
 /// Цвета всего текста `text`, разобранного отдельно.
@@ -98,7 +98,11 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         h.settle();
         let text = h.text("a.rs");
-        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
+        let tints = decorations(h, "a.rs")
+            .unwrap()
+            .syntax_colors
+            .clone()
+            .unwrap();
         assert_eq!(*tints, fresh(Language::Rust, &text));
     });
 }
@@ -165,7 +169,7 @@ fn shown_file_is_coloured_first() {
         let order = order.concat();
         assert_eq!(order[0], "f00.rs", "{order:?}");
         assert_eq!(order.len(), 30, "каждый - один раз");
-        assert!(names.iter().all(|name| decor(h, name).is_some()));
+        assert!(names.iter().all(|name| decorations(h, name).is_some()));
     });
 }
 
@@ -214,17 +218,17 @@ fn language_switched_off_takes_the_colours_away() {
     in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        assert!(decor(h, "a.rs").is_none());
+        assert!(decorations(h, "a.rs").is_none());
         h.parsed();
         h.key("x");
         h.settle();
-        assert!(h.parsed().is_empty() && decor(h, "a.rs").is_none());
+        assert!(h.parsed().is_empty() && decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         let done = h.start();
         // Выключен посреди разбора: ответа не ждут.
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.finish(done);
-        assert!(decor(h, "a.rs").is_none());
+        assert!(decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
         assert!(spans(h, "a.rs", 1).contains(&"b".into()));
@@ -239,7 +243,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.open("b.rs", false);
         h.key("x");
         h.settle();
-        assert!(decor(h, "a.rs").is_none() && decor(h, "b.rs").is_none());
+        assert!(decorations(h, "a.rs").is_none() && decorations(h, "b.rs").is_none());
         let failures = || h.see::<ObserverRecord>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);
@@ -276,7 +280,11 @@ fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();
-        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
+        let tints = decorations(h, "a.rs")
+            .unwrap()
+            .syntax_colors
+            .clone()
+            .unwrap();
         assert_eq!(*tints, fresh(Language::Rust, CODE));
     });
 }
@@ -292,12 +300,12 @@ fn colours_of_a_closed_text_are_dropped() {
         assert_eq!(again.len(), 1, "прежний разбор нового не держит");
         let done = run(h, parses);
         h.finish(done);
-        assert!(decor(h, "a.rs").is_none());
+        assert!(decorations(h, "a.rs").is_none());
         let done = run(h, again);
         h.finish(done);
-        assert!(decor(h, "a.rs").is_some());
+        assert!(decorations(h, "a.rs").is_some());
         h.close("a.rs");
-        assert!(decor(h, "a.rs").is_none());
+        assert!(decorations(h, "a.rs").is_none());
     });
 }
 
@@ -323,7 +331,7 @@ fn moved_file_is_parsed_in_its_own_language() {
         h.open("a.rs", false);
         h.rename("a.rs", "a.txt");
         h.settle();
-        assert!(decor(h, "a.rs").is_none() && decor(h, "a.txt").is_none());
+        assert!(decorations(h, "a.rs").is_none() && decorations(h, "a.txt").is_none());
         h.rename("a.txt", "b.rs");
         h.settle();
         assert_eq!(folds(h, "b.rs"), [(0, 1), (3, 4)]);
@@ -339,7 +347,7 @@ fn text_over_the_limit_is_not_parsed() {
         assert_eq!(h.parsed(), ["a.rs"]);
         h.key("x");
         h.settle();
-        assert!(h.parsed().is_empty() && decor(h, "a.rs").is_none());
+        assert!(h.parsed().is_empty() && decorations(h, "a.rs").is_none());
         h.key("Backspace");
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
@@ -361,7 +369,11 @@ fn panicked_owner_keeps_the_colours_and_parses_again() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
-        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
+        let tints = decorations(h, "a.rs")
+            .unwrap()
+            .syntax_colors
+            .clone()
+            .unwrap();
         assert_eq!(*tints, fresh(Language::Rust, &h.text("a.rs")));
     });
 }

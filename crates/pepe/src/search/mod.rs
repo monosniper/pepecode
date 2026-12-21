@@ -61,7 +61,7 @@ const BACKDROP: AreaRef = AreaRef {
 };
 
 const TYPING_DEADLINE: &str = "набор";
-const GLIDE_DEADLINE: &str = "доезд списка";
+const SCROLL_DEADLINE: &str = "доезд списка";
 
 /// Что закрытая строка оставляет следующей.
 #[derive(Default)]
@@ -529,7 +529,7 @@ impl Component for Search {
         let glide = list.due(now).map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
-            name: GLIDE_DEADLINE,
+            name: SCROLL_DEADLINE,
         });
 
         glide.or(due.map(|at| Deadline {

@@ -54,7 +54,7 @@ use msg::{JumpTarget, OpenParams, TextPointer, TextsEvent, TextsMsg};
 use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
 use places::{HoveredCharState, OPENING, OpeningLayer, PreviewPlace, ViewerPlace};
-use view::{Caret, HoveredChar, Journal, Text, TextPlacement, Viewport, decor};
+use view::{Caret, HoveredChar, Journal, Text, TextPlacement, Viewport, decorations};
 
 use crate::widget::zoom::Zoom;
 
@@ -567,7 +567,7 @@ impl Component for Texts {
             let pane = TextPainter {
                 layout: open.row_layout(rect, now, seen),
                 rows: open.published_rows(path, rect, now, seen),
-                decor: &decor(path, seen),
+                decor: &decorations(path, seen),
                 caret: typed
                     && shows_caret(&here, seen)
                     && self.blink(open, now, seen).is_none_or(|blink| blink.0),

@@ -926,11 +926,12 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
 /// Паника в рисовании, после которой опубликовано то же, что было: следующий кадр всё равно целый.
 #[test]
 fn panic_in_paint_without_news_gives_a_whole_frame() {
-    use crate::layout::view::{EDGES, FRAME, LABEL, RIM};
+    use crate::layout::view::{FRAME, LABEL, PANE_CORNERS, RESIZE_BORDER};
     in_both_orders(FILES, |h| {
         text(h);
-        let count =
-            |h: &Harness| [FRAME, RIM, LABEL, EDGES].map(|area| h.exec.drawn(&area).count());
+        let count = |h: &Harness| {
+            [FRAME, RESIZE_BORDER, LABEL, PANE_CORNERS].map(|area| h.exec.drawn(&area).count())
+        };
         let before = count(h);
         assert_ne!(before, [0; 4]);
         h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);

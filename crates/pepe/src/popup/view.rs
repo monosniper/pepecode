@@ -292,7 +292,7 @@ pub(crate) fn place_list(
     let last = (corner.0 + room.width as f64 - rect.width).max(corner.0);
 
     PlaceView {
-        slide,
+        animation: slide,
         clamp: Some(ClampedPosition {
             left: corner.0 + at.0,
             within: (corner.0, last),

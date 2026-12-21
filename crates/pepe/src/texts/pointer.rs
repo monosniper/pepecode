@@ -21,7 +21,7 @@ use super::{
     grid::RowLayout,
     msg::{JumpCause, OpenParams, TextsMsg},
     open::{OpenText, ScrollMode},
-    view::{Row, decor, search_preview_text},
+    view::{Row, decorations, search_preview_text},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -306,7 +306,7 @@ impl Texts {
         let width = place.area().width;
         let bar = open.scrollbar(place, seen).thumb(open.drawn_origin(now).1);
         let x = (at.x - place.x) as f32;
-        let decor = decor(path, seen);
+        let decor = decorations(path, seen);
         let over = is_in_preview(seen, path);
         if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
             return hand(InputSource::ProblemMark(line));
@@ -408,7 +408,7 @@ impl Texts {
         };
         let place = place.at(now);
         let sheet = open.row_layout(place, now, &seen);
-        if let Some((_, url, _)) = sheet.link(&decor(path, &seen), at, place) {
+        if let Some((_, url, _)) = sheet.link(&decorations(path, &seen), at, place) {
             let path = path.clone();
             cx.send(HintsMsg::Link { path, line, url });
         }
@@ -535,7 +535,7 @@ impl Texts {
             return;
         };
         let sheet = open.row_layout(place, cx.now, &cx.views());
-        if let Some((head, last)) = fold_at(&sheet, &decor(path, &cx.views()), line) {
+        if let Some((head, last)) = fold_at(&sheet, &decorations(path, &cx.views()), line) {
             let path = path.clone();
             cx.send(TextsMsg::Fold { path, head, last });
         }

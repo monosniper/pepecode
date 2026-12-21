@@ -229,7 +229,7 @@ pub struct PlaceView {
     /// Место поверх остальных мест той же области.
     pub on_top: bool,
     /// Едет вместе с текстом.
-    pub slide: MoveAnimationXY,
+    pub animation: MoveAnimationXY,
     pub clamp: Option<ClampedPosition>,
 }
 
@@ -245,7 +245,7 @@ impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
         let left = |glide: Option<MoveAnimation>| glide.map_or(0.0, |glide| glide.offset(now));
-        let across = left(self.slide.x);
+        let across = left(self.animation.x);
         let x = match self.clamp {
             Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),
             None => self.rect.x + across,
@@ -253,7 +253,7 @@ impl PlaceView {
 
         Rect {
             x,
-            y: self.rect.y + left(self.slide.y),
+            y: self.rect.y + left(self.animation.y),
             ..self.rect
         }
     }

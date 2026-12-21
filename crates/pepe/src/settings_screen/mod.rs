@@ -58,7 +58,7 @@ use crate::{
     },
 };
 
-const GLIDE_DEADLINE: &str = "доезд колонки настроек";
+const SCROLL_DEADLINE: &str = "доезд колонки настроек";
 
 /// Отчёт о подключениях.
 const CONNECT: RequestSlot = RequestSlot::new("connections");
@@ -575,7 +575,7 @@ impl Component for SettingsScreen {
         Some(crate::exec::Deadline {
             at: due,
             redraw: crate::exec::RedrawNeed::UntilDeadline,
-            name: GLIDE_DEADLINE,
+            name: SCROLL_DEADLINE,
         })
     }
 
