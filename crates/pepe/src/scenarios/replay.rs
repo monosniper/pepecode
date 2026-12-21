@@ -10,13 +10,15 @@ use pepe_lib::{
     lsp::registry,
     session::projects::session_name,
 };
-use pepe_replay::{Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step};
+use pepe_replay::{
+    DrawnEntry, FONTS, Frame, Outcome, RecordedButton as Finger, Recording, RunDir, Step,
+};
 use pepe_ui::draw::{FONT_SIZE, FontBase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    harness::{Harness, Recorded, mods},
-    probes::WitnessMsg,
+    harness::{Harness, RecordedMachine, mods},
+    probes::ObserverProbeMsg,
     windows,
 };
 use crate::{
@@ -132,7 +134,7 @@ fn job(taken: &RunnableWork) -> Option<&'static str> {
     }
 }
 
-fn finger(button: Finger) -> Button {
+fn to_button(button: Finger) -> Button {
     match button {
         Finger::Left => Button::Left,
         Finger::Right => Button::Right,
@@ -153,7 +155,7 @@ fn words(op: WindowOp) -> String {
 }
 
 /// Часть редактора, которая падает на шаге `упал`.
-fn part(name: &str) -> ComponentId {
+fn component_id(name: &str) -> ComponentId {
     match name {
         "тексты" => ComponentId::Texts,
         "вкладки" => ComponentId::Panes,
@@ -186,9 +188,9 @@ struct Player {
     /// Корень проекта, как он пишется в JSON.
     address: String,
     /// Модификаторы шага `держать`.
-    held: Mods,
+    held_modifiers: Mods,
     /// Точка указателя; `None` - в окне его ещё не было.
-    at: Option<(f64, f64)>,
+    pointer: Option<(f64, f64)>,
     size: (usize, usize),
     /// Просьбы к окну на последнем шаге.
     asked: Vec<String>,
@@ -197,7 +199,7 @@ struct Player {
 }
 
 /// Исполняет `record` в каталоге `place`; итог - в каталог `out`.
-fn play(name: &str, record: &Record, place: &Path, out: &Path) {
+fn play(name: &str, record: &Recording, place: &Path, out: &Path) {
     let mut out = Outcome::new(out).expect("каталог итога");
     pepe_core::local_revisions(1);
     let mut player = Player::new(record, place);
@@ -222,7 +224,7 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
 }
 
 impl Player {
-    fn new(record: &Record, place: &Path) -> Player {
+    fn new(record: &Recording, place: &Path) -> Player {
         let root = place.join("scene");
         fs::create_dir_all(&root).expect("каталог проекта");
         for (name, text) in &record.files {
@@ -250,7 +252,7 @@ impl Player {
         let state = root.with_extension("state").join("sessions");
         fs::create_dir_all(&state).expect("каталог сеансов");
         fs::write(state.join(session_name(&root)), session).expect("файл сеанса");
-        let mut harness = Harness::of(root, window, false);
+        let mut harness = Harness::with_project(root, window, false);
         let servers = record.servers.iter().map(|server| {
             let module = registry::module(&server.language).expect("модуль языка");
             let replies = server.replies.iter().map(|(method, said)| {
@@ -261,12 +263,12 @@ impl Player {
 
             (module, replies.collect())
         });
-        harness.record(Recorded {
+        harness.record(RecordedMachine {
             programs: record.programs.clone().unwrap_or_default(),
             servers: servers.collect(),
         });
         if let Some(text) = &record.clipboard {
-            harness.foreign(text);
+            harness.copy_from_outside(text);
         }
         harness.exec.start();
         let (settings, problems) = settings::parse(&record.settings);
@@ -296,8 +298,8 @@ impl Player {
             jobs: Vec::new(),
             surveyed: record.programs.is_some(),
             address,
-            held: Mods::NONE,
-            at: None,
+            held_modifiers: Mods::NONE,
+            pointer: None,
             size: (record.width as usize, record.height as usize),
             asked: vec![format!("заголовок {title:?}")],
             listed: String::new(),
@@ -327,7 +329,7 @@ impl Player {
                 return;
             }
             for work in sent {
-                let done = work.run(&*self.harness.world);
+                let done = work.run(&*self.harness.system);
                 self.harness.exec.work_finished(done);
             }
             while self.harness.exec.receive_background() {}
@@ -349,7 +351,7 @@ impl Player {
 
     fn go(&mut self, at: (f64, f64)) -> Point {
         let (x, y) = at;
-        if self.at.replace(at) != Some(at) {
+        if self.pointer.replace(at) != Some(at) {
             self.harness.exec.move_pointer(Point { x, y });
         }
 
@@ -357,8 +359,8 @@ impl Player {
     }
 
     /// Событие `work` с зажатыми `names`: до него они нажаты, после - отпущены.
-    fn held(&mut self, names: &str, work: impl FnOnce(&mut Harness)) {
-        let (held, all) = (self.held, self.held.with(mods(names)));
+    fn with_modifiers(&mut self, names: &str, work: impl FnOnce(&mut Harness)) {
+        let (held, all) = (self.held_modifiers, self.held_modifiers.with(mods(names)));
         if all != held {
             self.harness.exec.modifiers(all);
         }
@@ -369,15 +371,20 @@ impl Player {
     }
 
     fn key(&mut self, mut press: KeyPress) {
-        press.mods = press.mods.with(self.held);
+        press.mods = press.mods.with(self.held_modifiers);
         self.harness.exec.modifiers(press.mods);
         self.harness.exec.key(&press);
-        self.harness.exec.modifiers(self.held);
+        self.harness.exec.modifiers(self.held_modifiers);
     }
 
-    fn roll(&mut self, at: (f64, f64), (delta, phase): (MouseScrollDelta, TouchPhase), mods: &str) {
+    fn scroll(
+        &mut self,
+        at: (f64, f64),
+        (delta, phase): (MouseScrollDelta, TouchPhase),
+        mods: &str,
+    ) {
         let at = self.go(at);
-        self.held(mods, |h| h.exec.wheel(at, delta, phase));
+        self.with_modifiers(mods, |h| h.exec.wheel(at, delta, phase));
     }
 
     /// Время идёт по срокам исполнителя, пока ничего не едет; кадр доезда - один, в конце.
@@ -387,9 +394,9 @@ impl Player {
         while let Some(at) = h.exec.next_deadline().filter(|at| *at <= end)
             && at > h.exec.now()
         {
-            h.pass(at - h.exec.now());
+            h.advance_and_wake(at - h.exec.now());
         }
-        h.pass(end - h.exec.now());
+        h.advance_and_wake(end - h.exec.now());
     }
 
     fn step(&mut self, step: &Step) {
@@ -413,17 +420,17 @@ impl Player {
             Step::Move(at) => _ = self.go(*at),
             Step::Press { at, button, mods } => {
                 let at = self.go(*at);
-                self.held(mods, |h| h.exec.press(at, finger(*button)));
+                self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
             }
             Step::Release { at, button } => {
                 let at = self.go(*at);
-                self.harness.exec.release(at, finger(*button));
+                self.harness.exec.release(at, to_button(*button));
             }
-            Step::Hold(names) => {
-                self.held = mods(names);
-                self.harness.exec.modifiers(self.held);
+            Step::HoldModifiers(names) => {
+                self.held_modifiers = mods(names);
+                self.harness.exec.modifiers(self.held_modifiers);
             }
-            Step::Pinch { at, by } => {
+            Step::Pinch { at, delta: by } => {
                 self.go(*at);
                 let phase = match by {
                     Some(_) => TouchPhase::Moved,
@@ -432,7 +439,7 @@ impl Player {
                 self.harness.exec.pinch(by.unwrap_or_default(), phase);
             }
             Step::Leave => {
-                self.at = None;
+                self.pointer = None;
                 h.exec.pointer_left();
             }
             Step::Resize(width, height) => {
@@ -452,8 +459,8 @@ impl Player {
             } => {
                 let at = self.go(*at);
                 for _ in 0..*times {
-                    self.held(mods, |h| h.exec.press(at, finger(*button)));
-                    self.harness.exec.release(at, finger(*button));
+                    self.with_modifiers(mods, |h| h.exec.press(at, to_button(*button)));
+                    self.harness.exec.release(at, to_button(*button));
                 }
             }
             Step::Wheel {
@@ -463,15 +470,19 @@ impl Player {
                 mods,
             } => {
                 let delta = MouseScrollDelta::LineDelta(*across, *along);
-                self.roll(*at, (delta, TouchPhase::Moved), mods);
+                self.scroll(*at, (delta, TouchPhase::Moved), mods);
             }
-            Step::Touch { at, by, mods } => {
+            Step::Touchpad {
+                at,
+                delta: by,
+                mods,
+            } => {
                 let delta = MouseScrollDelta::PixelDelta(by.unwrap_or_default().into());
                 let phase = match by {
                     Some(_) => TouchPhase::Moved,
                     None => TouchPhase::Ended,
                 };
-                self.roll(*at, (delta, phase), mods);
+                self.scroll(*at, (delta, phase), mods);
             }
             Step::Time(millis) => self.wait(Duration::from_millis(*millis)),
             Step::Work(None) => self.work(),
@@ -505,24 +516,26 @@ impl Player {
                 h.exec.panic_component(ComponentId::Popup);
                 let question = windows::window(name, &h.path(""));
                 h.exec
-                    .send(WitnessMsg::Pop(Box::new(PopupRequest::Question(question))));
+                    .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Question(
+                        question,
+                    ))));
             }
             Step::Menu(name) => {
                 h.exec.panic_component(ComponentId::Popup);
                 let listing = windows::listing(name, &h.path(""));
                 h.exec
-                    .send(WitnessMsg::Pop(Box::new(PopupRequest::Menu(listing))));
+                    .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Menu(listing))));
             }
-            Step::Fall(name) => h.exec.panic_component(part(name)),
-            Step::Replies => _ = h.release(),
-            Step::Said(said) => {
+            Step::ComponentPanics(name) => h.exec.panic_component(component_id(name)),
+            Step::DeliverReplies => _ = h.release(),
+            Step::ServerMessage(said) => {
                 let said = said.replace("<проект>", &self.address);
                 let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
-                h.said(&said);
+                h.send_server_notification(&said);
                 while h.exec.receive_background() {}
             }
             Step::Work(Some(name)) => self.work_on(name),
-            Step::Lost(_) => panic!("шаг исполнить нечем: {step:?}"),
+            Step::WorkPanics(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take();
@@ -545,7 +558,7 @@ impl Player {
             self.jobs = rest;
             let idle = named.is_empty();
             for work in named {
-                let done = work.run(&*self.harness.world);
+                let done = work.run(&*self.harness.system);
                 self.harness.exec.work_finished(done);
             }
             let arrived = self.harness.exec.receive_background();
@@ -562,7 +575,7 @@ impl Player {
             let jobs = std::mem::take(&mut self.jobs);
             let idle = jobs.is_empty();
             for job in jobs {
-                let done = job.run(&*self.harness.world);
+                let done = job.run(&*self.harness.system);
                 self.harness.exec.work_finished(done);
             }
             let arrived = self.harness.exec.receive_background();
@@ -583,7 +596,7 @@ impl Player {
             width,
             height,
             points,
-            list: draw_log::list().into_iter().map(Entry::from).collect(),
+            list: draw_log::list().into_iter().map(DrawnEntry::from).collect(),
         }
     }
 
@@ -684,14 +697,14 @@ impl Player {
 }
 
 /// Записи найденных ошибок: их исполняют и сценарии `seeded`.
-const FOUND: &str = "ошибки";
+const FOUND_BUGS: &str = "ошибки";
 
 /// Запись `replay/ошибки/<name>.txt` исполнена: наблюдаемое и кадр после последнего шага.
 pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>, Frame) {
-    let path = pepe_replay::records().join(FOUND);
+    let path = pepe_replay::recordings_dir().join(FOUND_BUGS);
     let text = fs::read_to_string(path.join(format!("{name}.txt"))).expect("запись");
     let record = pepe_replay::parse(&text).expect("запись разобрана");
-    let place = Place::take("pepe-seeded-s");
+    let place = RunDir::lock("pepe-seeded-s");
     let _ = fs::remove_dir_all(&place.dir);
     pepe_core::local_revisions(1);
     let mut player = Player::new(&record, &place.dir);
@@ -706,7 +719,7 @@ pub(super) fn played(name: &str) -> (std::collections::BTreeMap<String, String>,
 
 /// Исполняет записи каталога `records` в месте прогонов `place`, итоги - в каталог `out`.
 fn play_all(place: &str, records: &Path, out: &Path) {
-    let place = Place::take(place);
+    let place = RunDir::lock(place);
     let records = pepe_replay::read(records).expect("записи прочитаны");
     assert!(!records.is_empty(), "записей нет");
     for (name, record) in &records {
@@ -718,8 +731,8 @@ fn play_all(place: &str, records: &Path, out: &Path) {
 /// Прогон записей и записей ошибок в месте `place` совпал с принятыми итогами; с
 /// `PEPE_ACCEPT` - становится ими.
 fn against_accepted(place: &str, out: &Path) {
-    let records = pepe_replay::records();
-    for dir in [records.clone(), records.join(FOUND)] {
+    let records = pepe_replay::recordings_dir();
+    for dir in [records.clone(), records.join(FOUND_BUGS)] {
         let fresh = out.join(dir.file_name().expect("каталог записей"));
         play_all(place, &dir, &fresh);
         let accepted = dir.join("итоги");
@@ -751,7 +764,7 @@ fn copy_dir(from: &Path, to: &Path) -> std::io::Result<()> {
 #[test]
 fn replay() {
     let out = std::env::temp_dir().join(format!("pepe-replay-out-{}", std::process::id()));
-    against_accepted(Place::COMMON, &out);
+    against_accepted(RunDir::SHARED_DIR_NAME, &out);
     let _ = fs::remove_dir_all(out);
 }
 

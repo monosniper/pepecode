@@ -3,7 +3,7 @@
 
 use pepe_lib::platform::set_mode;
 
-use super::harness::both;
+use super::harness::in_both_orders;
 use crate::{
     disk::msg::DiskMsg,
     exec::{ComponentCall, ComponentId},
@@ -15,7 +15,7 @@ const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("ro/b.rs", "beta\n")];
 /// То же без прав доступа: отказ записи подложного мира, он и под root.
 #[test]
 fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
-    both(&[("a.rs", "alpha\n"), ("нельзя.rs", "beta\n")], |h| {
+    in_both_orders(&[("a.rs", "alpha\n"), ("нельзя.rs", "beta\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
         h.open("нельзя.rs", false);
@@ -41,7 +41,7 @@ fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
 /// диске, незаписанный правлен.
 #[test]
 fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.open("ro/b.rs", false);
@@ -76,7 +76,7 @@ fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
 #[test]
 fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
     for quit in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             match quit {
@@ -104,7 +104,7 @@ fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
 /// вопросов нет.
 #[test]
 fn panic_of_the_disk_during_the_write_then_save_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
@@ -112,7 +112,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
         h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         let path = h.path("ro/b.rs");
         h.exec.send(DiskMsg::ChatTranscript { path, live: false });
-        h.assert_fell();
+        h.assert_panicked();
         h.key("y");
         h.key("Ctrl+S");
         h.finish(first);
@@ -129,7 +129,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
 #[test]
 fn panic_of_the_disk_during_the_write_then_close() {
     for quit in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             h.key("Ctrl+S");
@@ -137,7 +137,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
             h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             let path = h.path("ro/b.rs");
             h.exec.send(DiskMsg::ChatTranscript { path, live: false });
-            h.assert_fell();
+            h.assert_panicked();
             h.key("y");
             match quit {
                 true => h.quit(),
@@ -158,7 +158,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
 #[test]
 fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
     for quit in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             match quit {
@@ -186,7 +186,7 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
 #[test]
 fn undone_during_the_write_is_asked_about_on_close() {
     for quit in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             h.key("Ctrl+S");
@@ -218,7 +218,7 @@ fn undone_during_the_write_is_asked_about_on_close() {
 /// Файл открытого текста стал не текстом: текст на месте и правится, об этом сказано.
 #[test]
 fn file_that_is_no_longer_text_keeps_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         std::fs::write(h.path("a.rs"), [0u8, 159, 146, 150, 0, 255, 0, 1]).unwrap();
         h.watched(&["a.rs"]);

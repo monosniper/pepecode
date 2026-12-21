@@ -16,9 +16,9 @@ use crate::Finding;
 const SRC: &str = "crates/pepe/src";
 
 /// Ячейки, которым можно лежать в модуле компонента: файл, тип, причина.
-const CELLS: &[(&str, &str, &str)] = &[];
+const ALLOWED_CELLS: &[(&str, &str, &str)] = &[];
 
-pub const NS: [&str; 6] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6"];
+pub const RULES: [&str; 6] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6"];
 
 pub struct Report {
     pub errors: Vec<Finding>,
@@ -70,7 +70,7 @@ pub fn check(root: &Path) -> Result<Report, String> {
         imports(source, &components, &mut errors);
     }
     acts(&sources, &components, &mut errors);
-    errors.sort_by(|a, b| (a.k, &a.file, a.line).cmp(&(b.k, &b.file, b.line)));
+    errors.sort_by(|a, b| (a.rule, &a.file, a.line).cmp(&(b.rule, &b.file, b.line)));
     let graph = graph(&sources, &components);
 
     Ok(Report { errors, graph })
@@ -91,9 +91,9 @@ fn load(dir: &Path, prefix: &str, out: &mut Vec<Source>) -> Result<(), String> {
         } else if name.ends_with(".rs") {
             let text = std::fs::read_to_string(&path).map_err(|e| format!("{local}: {e}"))?;
             let mut syntax = syn::parse_file(&text).map_err(|e| format!("{local}: {e}"))?;
-            untested(&mut syntax.items);
+            strip_tests(&mut syntax.items);
             let mut tokens = Vec::new();
-            flat(syntax.to_token_stream(), &mut tokens);
+            flatten_tokens(syntax.to_token_stream(), &mut tokens);
             out.push(Source {
                 local,
                 syntax,
@@ -114,7 +114,7 @@ fn is_test(attrs: &[Attribute]) -> bool {
 }
 
 /// Убирает элементы и методы под `#[cfg(test)]`.
-fn untested(items: &mut Vec<Item>) {
+fn strip_tests(items: &mut Vec<Item>) {
     items.retain_mut(|item| {
         let attrs = match item {
             Item::Mod(it) => &it.attrs,
@@ -141,7 +141,7 @@ fn untested(items: &mut Vec<Item>) {
 }
 
 /// Лексемы подряд, скобки - тоже лексемы.
-fn flat(stream: TokenStream, out: &mut Vec<(String, usize)>) {
+fn flatten_tokens(stream: TokenStream, out: &mut Vec<(String, usize)>) {
     for token in stream {
         let line = token.span().start().line;
         match token {
@@ -153,7 +153,7 @@ fn flat(stream: TokenStream, out: &mut Vec<(String, usize)>) {
                     Delimiter::None => ("", ""),
                 };
                 out.push((open.into(), line));
-                flat(group.stream(), out);
+                flatten_tokens(group.stream(), out);
                 out.push((close.into(), line));
             }
             other => out.push((other.to_string(), line)),
@@ -162,7 +162,10 @@ fn flat(stream: TokenStream, out: &mut Vec<(String, usize)>) {
 }
 
 /// Места последовательности лексем `what`.
-fn places<'a>(tokens: &'a [(String, usize)], what: &'a [&str]) -> impl Iterator<Item = usize> + 'a {
+fn token_positions<'a>(
+    tokens: &'a [(String, usize)],
+    what: &'a [&str],
+) -> impl Iterator<Item = usize> + 'a {
     let is = move |at: usize| (tokens[at..].iter().zip(what)).all(|((token, _), it)| token == it);
 
     (0..(tokens.len() + 1).saturating_sub(what.len())).filter(move |&at| is(at))
@@ -171,7 +174,7 @@ fn places<'a>(tokens: &'a [(String, usize)], what: &'a [&str]) -> impl Iterator<
 /// Тип, которому файл реализует `Component`.
 fn component(syntax: &syn::File) -> Option<String> {
     syntax.items.iter().find_map(|item| match item {
-        Item::Impl(it) if implements(it, "Component") => Some(of(it)),
+        Item::Impl(it) if implements(it, "Component") => Some(self_type_name(it)),
         _ => None,
     })
 }
@@ -182,12 +185,12 @@ fn implements(item: &syn::ItemImpl, name: &str) -> bool {
     of.is_some_and(|segment| segment.ident == name)
 }
 
-fn of(item: &syn::ItemImpl) -> String {
+fn self_type_name(item: &syn::ItemImpl) -> String {
     item.self_ty.to_token_stream().to_string()
 }
 
 /// Видно ли снаружи файла; у `mod.rs` компонента `super` - весь крейт.
-fn open(visibility: &Visibility, top: bool) -> bool {
+fn is_visible_outside(visibility: &Visibility, top: bool) -> bool {
     match visibility {
         Visibility::Inherited => false,
         Visibility::Public(_) => true,
@@ -200,7 +203,7 @@ fn open(visibility: &Visibility, top: bool) -> bool {
 fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if source.name() == "view.rs" {
         let word = |at: usize| source.tokens.get(at).map_or("", |(it, _)| it);
-        for at in places(&source.tokens, &["&"]) {
+        for at in token_positions(&source.tokens, &["&"]) {
             // `&'a mut`: апостроф и имя - две лексемы.
             let after = if word(at + 1) == "'" { at + 3 } else { at + 1 };
             if word(after) == "mut" && word(after + 1) != "TrackingReader" {
@@ -214,7 +217,7 @@ fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding
     let top = source.local == format!("{}/mod.rs", source.dir());
     let owner = components.get(source.dir()).cloned().unwrap_or_default();
     let mut found = |visibility: &Visibility, allowed: bool, what: String| {
-        if open(visibility, top) && !allowed {
+        if is_visible_outside(visibility, top) && !allowed {
             let line = visibility.span().start().line;
             errors.push(source.finding("Н1", line, format!("открыто наружу: {what}")));
         }
@@ -244,8 +247,12 @@ fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding
                         ImplItem::Const(it) => (&it.vis, it.ident.to_string()),
                         _ => continue,
                     };
-                    let allowed = top && of(block) == owner && name == "new";
-                    found(visibility, allowed, format!("{}::{name}", of(block)));
+                    let allowed = top && self_type_name(block) == owner && name == "new";
+                    found(
+                        visibility,
+                        allowed,
+                        format!("{}::{name}", self_type_name(block)),
+                    );
                 }
             }
             Item::Fn(it) => found(&it.vis, false, format!("fn {}", it.sig.ident)),
@@ -265,7 +272,8 @@ fn named(source: &Source) -> Vec<(String, usize)> {
     let tokens = &source.tokens;
     let mut named = Vec::new();
     let roots = ["crate", "super"];
-    for at in (roots.iter()).flat_map(|root| places(tokens, &[root, ":", ":"]).collect::<Vec<_>>())
+    for at in (roots.iter())
+        .flat_map(|root| token_positions(tokens, &[root, ":", ":"]).collect::<Vec<_>>())
     {
         let Some((first, line)) = tokens.get(at + 3) else {
             continue;
@@ -324,7 +332,7 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
         let lifetime = at > 0 && source.tokens[at - 1].0 == "'";
         let cell = NAMES.contains(&token.as_str()) || token.starts_with("Atomic");
         let exempt = |(file, name, _): &(&str, &str, &str)| *file == source.local && name == token;
-        if cell && !lifetime && !CELLS.iter().any(exempt) {
+        if cell && !lifetime && !ALLOWED_CELLS.iter().any(exempt) {
             errors.push(source.finding("Н4", *line, format!("{token} в модуле компонента")));
         }
     }
@@ -333,7 +341,7 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
 /// Н3 и Н5: вид сброса и разбор сообщений - в `handle` и в помощниках.
 fn calls(source: &Source, errors: &mut Vec<Finding>) {
     let mut unnamed = |sig: &syn::Signature, block: &syn::Block| {
-        for line in Wild::lines(sig, block) {
+        for line in WildcardFinder::find_lines(sig, block) {
             let text = format!("сообщения в {} разобраны не поимённо", sig.ident);
             errors.push(source.finding("Н5", line, text));
         }
@@ -393,35 +401,35 @@ fn resets(first: Option<&Stmt>) -> bool {
 
 /// Что в выражении от сообщения.
 #[derive(Clone)]
-enum Shape {
+enum MessageShape {
     Other,
     Msg,
-    Tuple(Vec<Shape>),
+    Tuple(Vec<MessageShape>),
 }
 
-impl Shape {
-    fn holds(&self) -> bool {
+impl MessageShape {
+    fn has_message(&self) -> bool {
         match self {
-            Shape::Other => false,
-            Shape::Msg => true,
-            Shape::Tuple(items) => items.iter().any(Shape::holds),
+            MessageShape::Other => false,
+            MessageShape::Msg => true,
+            MessageShape::Tuple(items) => items.iter().any(MessageShape::has_message),
         }
     }
 }
 
 /// Пропускает ли образец сообщение, не назвав варианта.
-fn skips(pat: &Pat, shape: &Shape) -> bool {
-    if !shape.holds() {
+fn ignores_message(pat: &Pat, shape: &MessageShape) -> bool {
+    if !shape.has_message() {
         return false;
     }
     match pat {
         Pat::Wild(_) | Pat::Rest(_) => true,
-        Pat::Ident(it) => (it.subpat.as_ref()).is_none_or(|(_, pat)| skips(pat, shape)),
-        Pat::Or(it) => it.cases.iter().any(|pat| skips(pat, shape)),
-        Pat::Paren(it) => skips(&it.pat, shape),
-        Pat::Reference(it) => skips(&it.pat, shape),
+        Pat::Ident(it) => (it.subpat.as_ref()).is_none_or(|(_, pat)| ignores_message(pat, shape)),
+        Pat::Or(it) => it.cases.iter().any(|pat| ignores_message(pat, shape)),
+        Pat::Paren(it) => ignores_message(&it.pat, shape),
+        Pat::Reference(it) => ignores_message(&it.pat, shape),
         Pat::Tuple(it) => {
-            let Shape::Tuple(shapes) = shape else {
+            let MessageShape::Tuple(shapes) = shape else {
                 return false;
             };
             let pats: Vec<&Pat> = it.elems.iter().collect();
@@ -432,8 +440,8 @@ fn skips(pat: &Pat, shape: &Shape) -> bool {
             let front = front.iter().zip(shapes);
             let back = back.iter().rev().zip(shapes.iter().rev());
 
-            (front.chain(back)).any(|(pat, shape)| skips(pat, shape))
-                || shapes[hidden].iter().any(Shape::holds)
+            (front.chain(back)).any(|(pat, shape)| ignores_message(pat, shape))
+                || shapes[hidden].iter().any(MessageShape::has_message)
         }
         _ => false,
     }
@@ -442,19 +450,19 @@ fn skips(pat: &Pat, shape: &Shape) -> bool {
 /// Строки функции, где её сообщение - аргумент типа `..Msg`, как бы он ни назывался, -
 /// разобрано с пропуском.
 #[derive(Default)]
-struct Wild {
-    names: BTreeMap<String, Shape>,
+struct WildcardFinder {
+    names: BTreeMap<String, MessageShape>,
     lines: Vec<usize>,
 }
 
-impl Wild {
-    fn lines(sig: &syn::Signature, block: &syn::Block) -> Vec<usize> {
-        let mut wild = Wild::default();
+impl WildcardFinder {
+    fn find_lines(sig: &syn::Signature, block: &syn::Block) -> Vec<usize> {
+        let mut wild = WildcardFinder::default();
         for input in &sig.inputs {
             if let syn::FnArg::Typed(it) = input
                 && it.ty.to_token_stream().to_string().ends_with("Msg")
             {
-                wild.bind(&it.pat, Shape::Msg);
+                wild.bind(&it.pat, MessageShape::Msg);
             }
         }
         wild.visit_block(block);
@@ -462,26 +470,28 @@ impl Wild {
         wild.lines
     }
 
-    fn shape(&self, expr: &Expr) -> Shape {
+    fn shape(&self, expr: &Expr) -> MessageShape {
         match expr {
             Expr::Path(it) => {
                 let name = it.path.get_ident().map(ToString::to_string);
                 let known = name.and_then(|name| self.names.get(&name));
 
-                known.cloned().unwrap_or(Shape::Other)
+                known.cloned().unwrap_or(MessageShape::Other)
             }
-            Expr::Tuple(it) => Shape::Tuple(it.elems.iter().map(|it| self.shape(it)).collect()),
+            Expr::Tuple(it) => {
+                MessageShape::Tuple(it.elems.iter().map(|it| self.shape(it)).collect())
+            }
             Expr::Paren(it) => self.shape(&it.expr),
             Expr::Reference(it) => self.shape(&it.expr),
-            _ => Shape::Other,
+            _ => MessageShape::Other,
         }
     }
 
-    fn bind(&mut self, pat: &Pat, shape: Shape) {
+    fn bind(&mut self, pat: &Pat, shape: MessageShape) {
         match (pat, shape) {
             (Pat::Ident(it), shape) => _ = self.names.insert(it.ident.to_string(), shape),
             (Pat::Type(it), shape) => self.bind(&it.pat, shape),
-            (Pat::Tuple(it), Shape::Tuple(shapes)) => {
+            (Pat::Tuple(it), MessageShape::Tuple(shapes)) => {
                 for (pat, shape) in it.elems.iter().zip(shapes) {
                     self.bind(pat, shape);
                 }
@@ -491,7 +501,7 @@ impl Wild {
     }
 }
 
-impl<'ast> Visit<'ast> for Wild {
+impl<'ast> Visit<'ast> for WildcardFinder {
     fn visit_block(&mut self, it: &'ast syn::Block) {
         let names = self.names.clone();
         visit::visit_block(self, it);
@@ -500,14 +510,17 @@ impl<'ast> Visit<'ast> for Wild {
 
     fn visit_expr_match(&mut self, it: &'ast syn::ExprMatch) {
         let shape = self.shape(&it.expr);
-        let arms = it.arms.iter().filter(|arm| skips(&arm.pat, &shape));
+        let arms = it
+            .arms
+            .iter()
+            .filter(|arm| ignores_message(&arm.pat, &shape));
         self.lines
             .extend(arms.map(|arm| arm.pat.span().start().line));
         visit::visit_expr_match(self, it);
     }
 
     fn visit_expr_let(&mut self, it: &'ast syn::ExprLet) {
-        if self.shape(&it.expr).holds() {
+        if self.shape(&it.expr).has_message() {
             self.lines.push(it.span().start().line);
         }
         visit::visit_expr_let(self, it);
@@ -519,7 +532,7 @@ impl<'ast> Visit<'ast> for Wild {
             return;
         };
         let shape = self.shape(&init.expr);
-        if init.diverge.is_some() && shape.holds() {
+        if init.diverge.is_some() && shape.has_message() {
             self.lines.push(it.span().start().line);
         }
         self.bind(&it.pat, shape);
@@ -528,9 +541,9 @@ impl<'ast> Visit<'ast> for Wild {
 
 /// Действия `Act::X`, у которых есть владелец.
 #[derive(Default)]
-struct Owned(BTreeSet<String>);
+struct HandledActions(BTreeSet<String>);
 
-impl Owned {
+impl HandledActions {
     fn add(&mut self, path: &syn::Path) {
         let names: Vec<String> = path
             .segments
@@ -555,7 +568,7 @@ impl Owned {
 }
 
 /// Действия, перечисленные массивом, - `acts` областей.
-impl<'ast> Visit<'ast> for Owned {
+impl<'ast> Visit<'ast> for HandledActions {
     fn visit_expr_array(&mut self, it: &'ast syn::ExprArray) {
         for element in &it.elems {
             if let Expr::Path(path) = element {
@@ -567,9 +580,9 @@ impl<'ast> Visit<'ast> for Owned {
 }
 
 /// Образцы разбора `act` в таблице домов.
-struct Homes<'a>(&'a mut Owned);
+struct DefaultHandlers<'a>(&'a mut HandledActions);
 
-impl<'ast> Visit<'ast> for Homes<'_> {
+impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
     fn visit_arm(&mut self, it: &'ast syn::Arm) {
         self.0.pattern(&it.pat);
         visit::visit_arm(self, it);
@@ -578,7 +591,7 @@ impl<'ast> Visit<'ast> for Homes<'_> {
 
 /// Н6: у каждого действия есть область, которая его берёт, или дом.
 fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) {
-    let mut owned = Owned::default();
+    let mut owned = HandledActions::default();
     for source in sources {
         if components.contains_key(source.dir()) {
             owned.visit_file(&source.syntax);
@@ -588,7 +601,7 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
                 && source.local == "registry.rs"
                 && it.sig.ident == "default_handler"
             {
-                Homes(&mut owned).visit_block(&it.block);
+                DefaultHandlers(&mut owned).visit_block(&it.block);
             }
         }
     }

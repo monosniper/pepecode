@@ -18,7 +18,7 @@ use pepe_ui::{
     text::{Phrase, UiText as Words, t},
 };
 
-use super::harness::{HEIGHT, Harness, WIDTH, both};
+use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
 use crate::{
     config::view::{CurrentSettings, Keymap},
     exec::{
@@ -179,7 +179,7 @@ fn click_spot(h: &mut Harness, wanted: KeySpot, near: Point) {
 /// прерывает запись; "+" закрывает открытую им поверхность; "Подтвердить" пишет обе строки.
 #[test]
 fn collision_offers_replace_and_writes_both_lines() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
         h.focus_window(true);
         keys_tab(h);
@@ -230,7 +230,7 @@ fn collision_offers_replace_and_writes_both_lines() {
 /// щелчок и Esc выключают поиск, вкладка остаётся.
 #[test]
 fn search_by_press_finds_the_last_stroke_and_toggles_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
         keys_tab(h);
         let tabs = h.tabs();
@@ -256,7 +256,7 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
 /// плашки снимает её сочетание.
 #[test]
 fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
         keys_tab(h);
         h.type_in(K::EditDuplicate.name());
@@ -290,7 +290,7 @@ fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
 /// получает записанное сочетание), Ctrl+, закрывает экран.
 #[test]
 fn tab_switches_sections_and_down_picks_the_next_line() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
         keys_tab(h);
         h.key("Tab");
@@ -328,7 +328,7 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
 /// пусто, буквы - по-прежнему в поле.
 #[test]
 fn search_field_takes_its_keys_and_alt_1_keeps_the_tab() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
         keys_tab(h);
         let all = acts(h);
@@ -351,9 +351,9 @@ fn search_field_takes_its_keys_and_alt_1_keeps_the_tab() {
 /// Ctrl+V на вкладке: текст буфера - в поле поиска, список по нему.
 #[test]
 fn paste_goes_into_the_search_field() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         keyed(h);
-        h.foreign("дубл");
+        h.copy_from_outside("дубл");
         keys_tab(h);
         h.key("Ctrl+V");
         h.work();

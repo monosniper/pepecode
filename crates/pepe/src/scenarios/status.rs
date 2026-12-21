@@ -9,8 +9,8 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::{HEIGHT, Harness, both},
-    probes::WitnessMsg,
+    harness::{HEIGHT, Harness, in_both_orders},
+    probes::ObserverProbeMsg,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -66,7 +66,7 @@ fn middle(h: &Harness, text: &str) -> Point {
 
 #[test]
 fn sign_goes_out_at_every_end_of_the_work() {
-    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.ask_open("a.txt", false);
         assert_eq!(signs(h), [WorkIndicator::Opening]);
         assert_eq!(shown(h), ["Открытие"]);
@@ -93,7 +93,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
         h.ask_open("b.txt", false);
         h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
         h.key("Down");
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(signs(h), [], "хозяин сброшен");
     });
 }
@@ -101,7 +101,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
 /// Чтение файлов закрываемого проекта никому не нужно.
 #[test]
 fn sign_of_the_former_project_goes_out() {
-    both(&[("a.txt", "раз\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.ask_open("a.txt", false);
         let root = h.path("другой");
         fs::create_dir_all(&root).unwrap();
@@ -114,7 +114,7 @@ fn sign_of_the_former_project_goes_out() {
 
 #[test]
 fn colours_hover_and_checks_light_nothing() {
-    both(&[("a.rs", "let имя = 1;\n")], |h| {
+    in_both_orders(&[("a.rs", "let имя = 1;\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
         assert_eq!(signs(h), [], "разбор, серверу - правка");
@@ -131,50 +131,50 @@ fn colours_hover_and_checks_light_nothing() {
 /// Из двух работ показана начатая раньше; одинаковые - один знак до конца последней.
 #[test]
 fn the_earliest_work_is_shown() {
-    both(&[("a.txt", "раз\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         let of = |h: &Harness| shown(h)[1].clone();
         h.exec
-            .send(WitnessMsg::Work(WorkIndicator::Searching, "первая"));
+            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "первая"));
         h.wait(10);
         let busy = ActivityView {
             indicator: WorkIndicator::Indexing,
             since: h.exec.now(),
             percent: Some(42),
         };
-        h.exec.send(WitnessMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
         h.wait(10);
         h.exec
-            .send(WitnessMsg::Work(WorkIndicator::Copying, "вторая"));
+            .send(ObserverProbeMsg::Work(WorkIndicator::Copying, "вторая"));
         h.exec
-            .send(WitnessMsg::Work(WorkIndicator::Searching, "третья"));
+            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "третья"));
         assert_eq!(signs(h), [WorkIndicator::Searching, WorkIndicator::Copying]);
         assert_eq!(of(h), "Поиск");
-        h.exec.send(WitnessMsg::Drop("первая"));
+        h.exec.send(ObserverProbeMsg::Drop("первая"));
         assert_eq!(signs(h), [WorkIndicator::Copying, WorkIndicator::Searching]);
         assert_eq!(shown(h)[1..3], ["Индексация", "42%"]);
-        h.exec.send(WitnessMsg::Busy(None));
+        h.exec.send(ObserverProbeMsg::Busy(None));
         assert_eq!(of(h), "Копирование");
-        h.exec.send(WitnessMsg::Drop("вторая"));
+        h.exec.send(ObserverProbeMsg::Drop("вторая"));
         assert_eq!(of(h), "Поиск");
-        h.exec.send(WitnessMsg::Drop("третья"));
+        h.exec.send(ObserverProbeMsg::Drop("третья"));
         assert_eq!(of(h), "UTF-8");
     });
 }
 
 #[test]
-fn activity_of_a_fallen_owner_is_gone() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn activity_of_a_panicked_owner_is_cleared() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         let busy = ActivityView {
             indicator: WorkIndicator::Indexing,
             since: h.exec.now(),
             percent: None,
         };
-        h.exec.send(WitnessMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
         assert_eq!(shown(h), ["Индексация"]);
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(shown(h), [NOTICE]);
     });
 }
@@ -182,24 +182,24 @@ fn activity_of_a_fallen_owner_is_gone() {
 /// Знак вращается по своему времени и кадра на ход; с процентами и без работы кадров нет.
 #[test]
 fn sign_turns_by_a_frame_at_a_time() {
-    both(&[("a.txt", "раз\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.wait(3000);
         assert_eq!(h.exec.sleep_until(), None);
         h.exec
-            .send(WitnessMsg::Work(WorkIndicator::Searching, "работа"));
+            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "работа"));
         let (start, frames) = (h.exec.now(), h.exec.frame_count());
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN));
-        h.pass(SPIN);
-        h.pass(SPIN);
+        h.advance_and_wake(SPIN);
+        h.advance_and_wake(SPIN);
         assert_eq!(h.exec.frame_count(), frames + 2);
-        h.pass(SPIN / 2);
+        h.advance_and_wake(SPIN / 2);
         assert_eq!(h.exec.frame_count(), frames + 2);
         // Работа сменилась без перерыва - вращение то же.
         h.exec
-            .send(WitnessMsg::Work(WorkIndicator::Copying, "другая"));
-        h.exec.send(WitnessMsg::Drop("работа"));
+            .send(ObserverProbeMsg::Work(WorkIndicator::Copying, "другая"));
+        h.exec.send(ObserverProbeMsg::Drop("работа"));
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN * 3));
-        h.exec.send(WitnessMsg::Drop("другая"));
+        h.exec.send(ObserverProbeMsg::Drop("другая"));
         assert_eq!(h.exec.sleep_until(), None);
 
         let mut busy = ActivityView {
@@ -207,7 +207,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             since: h.exec.now(),
             percent: None,
         };
-        h.exec.send(WitnessMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
         let start = h.exec.now();
         assert_eq!(
             h.exec.sleep_until(),
@@ -215,7 +215,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             "вращение - заново"
         );
         busy.percent = Some(0);
-        h.exec.send(WitnessMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
         assert_eq!(h.exec.sleep_until(), None);
     });
 }
@@ -223,7 +223,7 @@ fn sign_turns_by_a_frame_at_a_time() {
 #[test]
 fn message_lives_until_the_next_act() {
     let text = "строка\n".repeat(100);
-    both(&[("a.txt", &text)], |h| {
+    in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
         let area = h.text_area("a.txt");
         show(h, "сказано");
@@ -250,7 +250,7 @@ fn message_lives_until_the_next_act() {
 /// Переход ставит курсор на место, не командой: строка статуса стоит (`Texts::aim`).
 #[test]
 fn jump_keeps_the_message() {
-    both(
+    in_both_orders(
         &[("a.txt", "раз\nдва\n"), ("b.txt", "раз\nдва\n")],
         |h| {
             h.open("a.txt", false);
@@ -279,8 +279,8 @@ fn jump_keeps_the_message() {
 }
 
 #[test]
-fn unread_file_is_told_with_its_name() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn unread_file_is_reported_with_its_name() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("нет.txt", false);
         let path = h.path("нет.txt").display().to_string();
         let (text, tone) = h.notice().unwrap();
@@ -308,8 +308,8 @@ fn unread_file_is_told_with_its_name() {
 }
 
 #[test]
-fn refused_highlighting_is_told() {
-    both(&[("a.rs", "let a = 1;\n")], |h| {
+fn refused_highlighting_is_reported() {
+    in_both_orders(&[("a.rs", "let a = 1;\n")], |h| {
         h.no_grammar(Language::Rust);
         h.open("a.rs", false);
         assert_eq!(h.notice(), Some(("грамматики нет", Tone::Error)));
@@ -318,8 +318,8 @@ fn refused_highlighting_is_told() {
 
 /// В файле больше не текст: открытый текст остаётся, сказано один раз.
 #[test]
-fn file_that_is_no_longer_text_is_told() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn file_that_is_no_longer_text_is_reported() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         fs::write(h.path("a.txt"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.watched(&["a.txt"]);
@@ -345,8 +345,8 @@ fn file_that_is_no_longer_text_is_told() {
 
 /// "Взять с диска" не удалось: сказано, вопрос стоит.
 #[test]
-fn refused_take_is_told() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn refused_take_is_reported() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         h.key("x");
         h.change_on_disk("a.txt", "с диска\n");
@@ -367,8 +367,8 @@ fn refused_take_is_told() {
 }
 
 #[test]
-fn refused_save_is_told_until_a_save_succeeds() {
-    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+fn refused_save_is_reported_until_a_save_succeeds() {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         for name in ["a.txt", "b.txt"] {
             h.open(name, false);
             h.key("x");
@@ -404,7 +404,7 @@ fn refused_save_is_told_until_a_save_succeeds() {
 
         h.panic_at(ComponentId::Status, ComponentCall::OnEvent, 0);
         h.key("Down");
-        h.assert_fell();
+        h.assert_panicked();
         h.key("Down");
         assert_eq!(
             h.notice().map(|it| it.1),
@@ -421,8 +421,8 @@ fn refused_save_is_told_until_a_save_succeeds() {
 }
 
 #[test]
-fn file_changed_outside_is_not_overwritten_and_told() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn file_changed_outside_is_not_overwritten_and_reported() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         h.key("x");
         h.rewrite("a.txt", "чужое, подлиннее\n");
@@ -439,8 +439,8 @@ fn file_changed_outside_is_not_overwritten_and_told() {
 }
 
 #[test]
-fn closing_that_waits_for_a_save_is_told_over_everything() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn closing_that_waits_for_a_save_is_reported_over_everything() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         h.key("x");
         h.key("Ctrl+S");
@@ -462,7 +462,7 @@ fn closing_that_waits_for_a_save_is_told_over_everything() {
 #[test]
 fn press_or_wheel_cancels_the_closing_that_waits() {
     for wheel in [false, true] {
-        both(&[("a.txt", "раз\n")], |h| {
+        in_both_orders(&[("a.txt", "раз\n")], |h| {
             h.open("a.txt", false);
             h.key("x");
             h.key("Ctrl+S");
@@ -482,7 +482,7 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
 /// Сбой компонента или кода вне их: сообщение, нажатие по нему открывает журнал.
 #[test]
 fn failure_leads_to_the_journal() {
-    both(
+    in_both_orders(
         &[("a.txt", "раз\n"), ("pepe.log", "журнал\n")],
         |h| {
             h.open("a.txt", false);
@@ -490,7 +490,7 @@ fn failure_leads_to_the_journal() {
             for part in [ComponentId::Search, ComponentId::Status] {
                 h.panic_at(part, ComponentCall::OnEvent, 0);
                 h.key("Down");
-                h.assert_fell();
+                h.assert_panicked();
                 assert_eq!(h.notice(), Some((NOTICE, Tone::Error)), "{part:?}");
                 h.wait(20_000);
             }
@@ -522,8 +522,8 @@ fn failure_leads_to_the_journal() {
 
 /// Действия не сделать: причина - в строке.
 #[test]
-fn refusal_is_told_in_the_line() {
-    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+fn refusal_is_reported_in_the_line() {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
         h.ask_open("b.txt", true);
         h.key("x");
@@ -534,8 +534,8 @@ fn refusal_is_told_in_the_line() {
 
 /// Кодировка нажимается: подложка и рука, пока указатель на ней.
 #[test]
-fn encoding_is_lit_under_the_pointer() {
-    both(&[("a.txt", "раз\n")], |h| {
+fn encoding_is_hovered_under_the_pointer() {
+    in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         let drawn = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS).next().unwrap());
         let rest = drawn(h);
@@ -551,12 +551,12 @@ fn encoding_is_lit_under_the_pointer() {
 #[test]
 fn line_tells_about_the_shown_text() {
     let file = "\tтаб\r\nшир漢字окий\r\n    три\r\n";
-    both(&[("a.rs", file), ("b.txt", "b\n")], |h| {
+    in_both_orders(&[("a.rs", file), ("b.txt", "b\n")], |h| {
         assert!(shown(h).is_empty(), "ничего не показано");
         fs::create_dir_all(h.path("один/два")).unwrap();
         fs::rename(h.path("a.rs"), h.path("один/два/a.rs")).unwrap();
         let name = "один/два/a.rs";
-        h.greeting(None);
+        h.set_initialize_result(None);
         h.open(name, false);
         let path = "один / два / a.rs";
         assert_eq!(shown(h), [path, "Rust", "UTF-8", "CRLF · Таб", "1:1"]);
@@ -597,7 +597,7 @@ fn line_tells_about_the_shown_text() {
             ..TextDecorations::default()
         };
         let path = h.path(name);
-        h.exec.send(WitnessMsg::Decor(path, Box::new(decor)));
+        h.exec.send(ObserverProbeMsg::Decor(path, Box::new(decor)));
         assert_eq!(shown(h)[1..4], ["1", "2", "Rust"]);
         h.open("b.txt", false);
         assert_eq!(shown(h), ["b.txt", "UTF-8", "LF · 4", "1:1"]);
@@ -606,7 +606,7 @@ fn line_tells_about_the_shown_text() {
 
 #[test]
 fn line_counts_carets_and_the_selected() {
-    both(&[("a.txt", "имя имя\nимя\n")], |h| {
+    in_both_orders(&[("a.txt", "имя имя\nимя\n")], |h| {
         h.open("a.txt", false);
         h.key("Alt+j");
         assert_eq!(shown(h)[1], "выделено: 3");
@@ -624,7 +624,7 @@ fn line_counts_carets_and_the_selected() {
 /// У файла не с текстом - только путь.
 #[test]
 fn line_of_a_file_without_text_is_its_path() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         fs::write(h.path("a.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("a.bin", false);
         assert_eq!(shown(h), ["a.bin"]);
@@ -632,7 +632,7 @@ fn line_of_a_file_without_text_is_its_path() {
 }
 
 #[test]
-fn every_sign_is_lit_or_awaited() {
+fn every_sign_is_shown_or_awaited() {
     let lit = [
         WorkIndicator::Opening,
         WorkIndicator::Listing,

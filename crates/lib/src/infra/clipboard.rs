@@ -121,7 +121,9 @@ impl PendingClipboardRead {
         #[cfg(feature = "tests")]
         return Ok(self.text);
         #[cfg(not(feature = "tests"))]
-        self.pasted.recv().unwrap_or_else(|_| Err(THREAD_GONE.into()))
+        self.pasted
+            .recv()
+            .unwrap_or_else(|_| Err(THREAD_GONE.into()))
     }
 }
 
@@ -171,7 +173,9 @@ fn serve(queue: mpsc::Receiver<Request>) {
                 let pasted = match clipboard.as_ref().map(smithay_clipboard::Clipboard::load) {
                     None => Err(THREAD_GONE.into()),
                     Some(Ok(text)) => Ok(Some(text)),
-                    Some(Err(error)) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => Ok(None),
+                    Some(Err(error)) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => {
+                        Ok(None)
+                    }
                     Some(Err(error)) => Err(error.to_string()),
                 };
                 let _ = reply.send(pasted);

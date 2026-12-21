@@ -8,8 +8,8 @@ use pepe_lib::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{Harness, able, both},
-    probes::{ObserverRecord, WitnessMsg},
+    harness::{Harness, default_capabilities, in_both_orders},
+    probes::{ObserverProbeMsg, ObserverRecord},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -55,17 +55,17 @@ fn ask(h: &mut Harness, name: &str, kind: QuestionKind) {
         revision,
         kind,
     };
-    h.exec.send(WitnessMsg::AskNow(question));
+    h.exec.send(ObserverProbeMsg::AskNow(question));
 }
 
 /// Пришедшие ответы по порядку.
-fn told(h: &Harness) -> Vec<Reply<ServerResponse>> {
+fn received_replies(h: &Harness) -> Vec<Reply<ServerResponse>> {
     h.see::<ObserverRecord>(&())
         .map_or(Vec::new(), |it| it.told.clone())
 }
 
 fn refused(h: &Harness) -> Option<NoAnswerReason> {
-    match told(h).last()? {
+    match received_replies(h).last()? {
         Reply::Answered(ServerResponse::Refused(why)) => Some(why.clone()),
         _ => None,
     }
@@ -101,7 +101,7 @@ fn progress(h: &mut Harness, kind: Progress, token: &str, done: Option<u64>) {
 
 /// Возможности подложного сервера и ещё `more`.
 fn able_to(more: Value) -> Value {
-    let mut able = able();
+    let mut able = default_capabilities();
     let all = able.pointer_mut("/result/capabilities").unwrap();
     let all = all.as_object_mut().unwrap();
     all.extend(more.as_object().unwrap().clone());
@@ -118,7 +118,7 @@ const PLACE: fn() -> QuestionKind = || QuestionKind::Places(PlacesKind::Definiti
 /// Каждый отказ назван своим словом.
 #[test]
 fn every_refusal_tells_why() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.configure(|_| {});
         for name in ["a.txt", "a.json"] {
             h.open(name, false);
@@ -133,7 +133,7 @@ fn every_refusal_tells_why() {
         ask(h, "b.rs", QuestionKind::Hover(at(0, 0)));
         assert_eq!(refused(h), Some(NoAnswerReason::Stale), "файл закрыт");
 
-        h.greeting(None);
+        h.set_initialize_result(None);
         text(h);
         for kind in [
             QuestionKind::Hover(at(0, 0)),
@@ -143,9 +143,9 @@ fn every_refusal_tells_why() {
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
             QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
-            let before = told(h).len();
+            let before = received_replies(h).len();
             ask(h, "a.rs", kind.clone());
-            assert_eq!(told(h).len(), before + 1, "{kind:?}");
+            assert_eq!(received_replies(h).len(), before + 1, "{kind:?}");
             assert_eq!(refused(h), Some(NoAnswerReason::NotReady), "{kind:?}");
         }
         h.servers_ready();
@@ -155,16 +155,16 @@ fn every_refusal_tells_why() {
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
             QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
-            let before = told(h).len();
+            let before = received_replies(h).len();
             ask(h, "a.rs", kind.clone());
-            assert_eq!(told(h).len(), before + 1, "{kind:?}");
+            assert_eq!(received_replies(h).len(), before + 1, "{kind:?}");
             assert_eq!(refused(h), Some(NoAnswerReason::Unable), "{kind:?}");
         }
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).unwrap().revision();
         h.key("x");
         let kind = QuestionKind::Hover(at(0, 0));
-        h.exec.send(WitnessMsg::AskNow(Question {
+        h.exec.send(ObserverProbeMsg::AskNow(Question {
             path,
             revision,
             kind,
@@ -175,9 +175,9 @@ fn every_refusal_tells_why() {
 
 #[test]
 fn only_the_signs_of_the_server_ask_for_the_parameters() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let signs = json!({"signatureHelpProvider": {"triggerCharacters": ["("]}});
-        h.greeting(Some(able_to(signs)));
+        h.set_initialize_result(Some(able_to(signs)));
         text(h);
         ask(
             h,
@@ -192,7 +192,7 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
         ] {
             ask(h, "a.rs", QuestionKind::Signature(call, at(0, 0)));
             h.settle();
-            let heard = h.heard("textDocument/signatureHelp");
+            let heard = h.take_requests("textDocument/signatureHelp");
             let context = &heard[0]["context"];
             assert_eq!(
                 (&context["triggerKind"], &context["isRetrigger"]),
@@ -205,7 +205,7 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
 /// Сказанное отказом - слова для пользователя; сохранённого ответа отказ не снимает и не помнится.
 #[test]
 fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         h.answers(DEFINITION, Err("языковой сервер: занят"));
         ask(h, "a.rs", PLACE());
@@ -215,20 +215,20 @@ fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() 
             Some(NoAnswerReason::Failed("языковой сервер: занят".into()))
         );
         h.answers(DEFINITION, Ok(json!([])));
-        let before = told(h).len();
+        let before = received_replies(h).len();
         ask(h, "a.rs", PLACE());
-        assert_eq!(told(h).len(), before, "отказ не помнится");
+        assert_eq!(received_replies(h).len(), before, "отказ не помнится");
         h.settle();
         let fresh =
             |it: &Reply<ServerResponse>| matches!(it, Reply::Answered(ServerResponse::Fresh(_)));
-        assert!(told(h).last().is_some_and(fresh));
+        assert!(received_replies(h).last().is_some_and(fresh));
 
         h.answers(DEFINITION, Err("занят"));
         ask(h, "a.rs", PLACE());
         h.settle();
         let cached =
             |it: &Reply<ServerResponse>| matches!(it, Reply::Answered(ServerResponse::Cached(_)));
-        let all = told(h);
+        let all = received_replies(h);
         assert_eq!(all.len(), before + 2, "{all:?}");
         assert!(cached(&all[before + 1]));
     });
@@ -238,7 +238,7 @@ fn error_of_the_server_is_not_remembered_and_does_not_follow_the_saved_answer() 
 /// только если он другой.
 #[test]
 fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         let place = |h: &Harness, line: usize| {
             let start = json!({"line": line, "character": 1});
@@ -250,7 +250,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         ask(h, "a.rs", QuestionKind::Target(at(0, 0)));
         h.settle();
         ask(h, "a.rs", PLACE());
-        let all = told(h);
+        let all = received_replies(h);
         let Some(Reply::Answered(ServerResponse::Cached(said))) = all.last() else {
             panic!("{all:?}");
         };
@@ -261,12 +261,18 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         assert_eq!(said.revision, revision);
         h.settle();
-        assert_eq!(told(h).len(), all.len(), "свежий тот же");
+        assert_eq!(received_replies(h).len(), all.len(), "свежий тот же");
         h.answers(DEFINITION, Ok(place(h, 4)));
         ask(h, "a.rs", PLACE());
         h.settle();
-        assert_eq!(told(h).len(), all.len() + 2, "сохранённый и свежий");
-        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
+        assert_eq!(
+            received_replies(h).len(),
+            all.len() + 2,
+            "сохранённый и свежий"
+        );
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) =
+            received_replies(h).last().cloned()
+        else {
             panic!("свежий - последним");
         };
         assert_eq!(
@@ -279,21 +285,21 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
 /// Набор, параметры вызова и исправления спрашивают каждый раз.
 #[test]
 fn answers_given_while_typing_are_not_saved() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let more = json!({"signatureHelpProvider": {}, "codeActionProvider": true});
-        h.greeting(Some(able_to(more)));
+        h.set_initialize_result(Some(able_to(more)));
         text(h);
         for kind in [
             QuestionKind::Complete(at(0, 0)),
             QuestionKind::Signature(SignatureTrigger::Manual, at(0, 0)),
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
         ] {
-            let before = told(h).len();
+            let before = received_replies(h).len();
             for round in 1..=2 {
                 ask(h, "a.rs", kind.clone());
-                assert_eq!(told(h).len(), before + round - 1, "{kind:?}");
+                assert_eq!(received_replies(h).len(), before + round - 1, "{kind:?}");
                 h.settle();
-                assert_eq!(told(h).len(), before + round, "{kind:?}");
+                assert_eq!(received_replies(h).len(), before + round, "{kind:?}");
             }
         }
     });
@@ -301,8 +307,8 @@ fn answers_given_while_typing_are_not_saved() {
 
 #[test]
 fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
-    both(FILES, |h| {
-        h.greeting(Some(able_to(json!({"codeActionProvider": true}))));
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(able_to(json!({"codeActionProvider": true}))));
         text(h);
         let problem = Problem {
             start: at(0, 0),
@@ -315,9 +321,11 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         h.answers("textDocument/codeAction", Ok(json!([action])));
         ask(h, "a.rs", QuestionKind::Fixes(vec![problem], at(0, 1)));
         h.settle();
-        let heard = h.heard("textDocument/codeAction");
+        let heard = h.take_requests("textDocument/codeAction");
         assert_eq!(heard[0]["context"]["diagnostics"][0]["message"], "нет");
-        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) =
+            received_replies(h).last().cloned()
+        else {
             panic!("исправления");
         };
         let ServerAnswer::Fixes(actions) = &*said.found else {
@@ -330,8 +338,10 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         h.answers("codeAction/resolve", Ok(done));
         ask(h, "a.rs", QuestionKind::Resolve(Box::new(action.clone())));
         h.settle();
-        assert_eq!(h.heard("codeAction/resolve")[0]["data"], 1);
-        let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
+        assert_eq!(h.take_requests("codeAction/resolve")[0]["data"], 1);
+        let Some(Reply::Answered(ServerResponse::Fresh(said))) =
+            received_replies(h).last().cloned()
+        else {
             panic!("правки");
         };
         let edit = |action: &lsp_types::CodeAction| action.edit.is_some();
@@ -341,8 +351,8 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
 
 /// Сервер умер, не ответив; сброс `Servers` отвечает сам исполнитель.
 #[test]
-fn dead_server_and_fallen_servers_are_told_apart() {
-    both(FILES, |h| {
+fn dead_server_and_panicked_servers_are_distinguished() {
+    in_both_orders(FILES, |h| {
         text(h);
         ask(h, "a.rs", PLACE());
         h.work();
@@ -350,13 +360,13 @@ fn dead_server_and_fallen_servers_are_told_apart() {
         h.settle();
         assert_eq!(refused(h), Some(NoAnswerReason::Died));
     });
-    both(FILES, |h| {
-        h.greeting(None);
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(None);
         text(h);
         ask(h, "a.rs", PLACE());
         h.exec.panic_component(ComponentId::Servers);
-        assert_eq!(told(h), [Reply::ServiceReset]);
-        h.greeting(Some(able()));
+        assert_eq!(received_replies(h), [Reply::ServiceReset]);
+        h.set_initialize_result(Some(default_capabilities()));
         h.settle();
     });
 }
@@ -364,7 +374,7 @@ fn dead_server_and_fallen_servers_are_told_apart() {
 /// Место в тексте - в единицах UTF-16; использования - без самого определения.
 #[test]
 fn place_is_asked_in_the_units_of_the_protocol() {
-    both(&[("a.rs", "😀 имя\n")], |h| {
+    in_both_orders(&[("a.rs", "😀 имя\n")], |h| {
         text(h);
         for (method, name) in [
             (PlacesKind::Definition, DEFINITION),
@@ -373,7 +383,7 @@ fn place_is_asked_in_the_units_of_the_protocol() {
         ] {
             ask(h, "a.rs", QuestionKind::Places(method, at(0, 2)));
             h.settle();
-            let heard = h.heard(name);
+            let heard = h.take_requests(name);
             assert_eq!(heard[0]["position"], json!({"line": 0, "character": 3}));
             let declared = &heard[0]["context"]["includeDeclaration"];
             let used = method == PlacesKind::References;
@@ -383,7 +393,7 @@ fn place_is_asked_in_the_units_of_the_protocol() {
         ask(h, "a.rs", QuestionKind::Hover(at(9, 9)));
         h.settle();
         assert_eq!(
-            h.heard(HOVER)[0]["position"],
+            h.take_requests(HOVER)[0]["position"],
             json!({"line": 9, "character": 0})
         );
     });
@@ -392,8 +402,8 @@ fn place_is_asked_in_the_units_of_the_protocol() {
 /// Вопрос о местах ждёт, пока сервер найдётся, запустится и прочтёт проект.
 #[test]
 fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
-    both(FILES, |h| {
-        h.greeting(None);
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(None);
         h.ask_open("a.rs", false);
         while state(h).is_none() {
             let done = h.start();
@@ -410,24 +420,24 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         h.servers_ready();
         while h.exec.receive_background() {}
         h.work();
-        assert_eq!(h.heard(DEFINITION).len(), 1);
+        assert_eq!(h.take_requests(DEFINITION).len(), 1);
         assert!(defining(h), "вопрос у сервера");
         h.settle();
         assert!(!defining(h));
-        assert_eq!(told(h).len(), 1);
+        assert_eq!(received_replies(h).len(), 1);
 
         progress(h, Progress::Begin, "чтение", None);
         ask(h, "a.rs", PLACE());
         ask(h, "b.rs", PLACE());
         h.settle();
-        assert!(h.heard(DEFINITION).is_empty());
+        assert!(h.take_requests(DEFINITION).is_empty());
     });
 }
 
 #[test]
 fn newer_question_about_places_takes_the_place_of_the_waiting_one() {
-    both(FILES, |h| {
-        h.greeting(None);
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(None);
         text(h);
         ask(h, "a.rs", PLACE());
         ask(
@@ -437,16 +447,16 @@ fn newer_question_about_places_takes_the_place_of_the_waiting_one() {
         );
         h.servers_ready();
         h.settle();
-        assert!(h.heard(DEFINITION).is_empty());
-        assert_eq!(h.heard("textDocument/references").len(), 1);
-        assert_eq!(told(h).len(), 1);
+        assert!(h.take_requests(DEFINITION).is_empty());
+        assert_eq!(h.take_requests("textDocument/references").len(), 1);
+        assert_eq!(received_replies(h).len(), 1);
     });
 }
 
 /// Пока сервер читает проект, ответов обо всём проекте нет, а дополнение есть.
 #[test]
 fn first_reading_of_the_project_holds_the_questions_about_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         progress(h, Progress::Begin, "чтение", Some(10));
         assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(10))));
@@ -455,17 +465,17 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
             QuestionKind::Hover(at(0, 0)),
             QuestionKind::Target(at(0, 0)),
         ] {
-            let before = told(h).len();
+            let before = received_replies(h).len();
             ask(h, "a.rs", kind);
-            assert_eq!(told(h).len(), before + 1);
+            assert_eq!(received_replies(h).len(), before + 1);
             assert_eq!(refused(h), Some(NoAnswerReason::NotReady));
         }
         ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
         h.settle();
-        assert_eq!(h.heard("textDocument/completion").len(), 1);
+        assert_eq!(h.take_requests("textDocument/completion").len(), 1);
         ask(h, "a.rs", PLACE());
         h.settle();
-        assert!(h.heard(DEFINITION).is_empty());
+        assert!(h.take_requests(DEFINITION).is_empty());
         assert_eq!(
             activity(h),
             Some((WorkIndicator::Indexing, Some(10))),
@@ -482,7 +492,11 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(30))));
         progress(h, Progress::End, "чтение", None);
         h.work();
-        assert_eq!(h.heard(DEFINITION).len(), 1, "первое чтение кончилось");
+        assert_eq!(
+            h.take_requests(DEFINITION).len(),
+            1,
+            "первое чтение кончилось"
+        );
         assert!(served(h, Language::Rust).unwrap().project_indexed);
         // Дальнейшая индексация вопросов не держит, а знак вопроса важнее её знака.
         assert!(defining(h));
@@ -502,23 +516,23 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
 /// Вопрос о подсказках в коде - о тексте, который сервер узнал, и ответ называет его.
 #[test]
 fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         // Пробелы: текст серверу досылает только свой вопрос, не дополнение.
         h.key(" ");
         ask(h, "a.rs", QuestionKind::Inlays(0..2));
         h.key(" ");
         h.settle();
-        assert_eq!(told(h), []);
+        assert_eq!(received_replies(h), []);
         h.wait(300);
         h.settle();
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
-        let all = told(h);
+        let all = received_replies(h);
         let [Reply::Answered(ServerResponse::Fresh(said))] = &all[..] else {
             panic!("{all:?}");
         };
         assert_eq!(said.revision, revision);
-        let heard = h.heard("textDocument/inlayHint");
+        let heard = h.take_requests("textDocument/inlayHint");
         assert_eq!(heard[0]["range"]["end"], json!({"line": 2, "character": 0}));
 
         // Текст уже у сервера - ждать нечего, хотя пауза набора ещё идёт.
@@ -526,10 +540,10 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
         ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
         ask(h, "a.rs", QuestionKind::Inlays(0..1));
         h.settle();
-        assert_eq!(told(h).len(), 2);
+        assert_eq!(received_replies(h).len(), 2);
     });
-    both(FILES, |h| {
-        h.greeting(Some(json!({"result": {"capabilities": {}}})));
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(json!({"result": {"capabilities": {}}})));
         text(h);
         ask(h, "a.rs", QuestionKind::Inlays(0..2));
         assert_eq!(refused(h), Some(NoAnswerReason::Unable));
@@ -543,10 +557,10 @@ fn question_about_the_lines_is_asked_about_the_text_the_server_has() {
 /// Иерархия - о проекте: текст серверу не досылается.
 #[test]
 fn hierarchy_does_not_send_the_text() {
-    both(FILES, |h| {
-        h.greeting(Some(able_to(json!({"typeHierarchyProvider": true}))));
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(able_to(json!({"typeHierarchyProvider": true}))));
         text(h);
-        h.notes();
+        h.take_notices();
         h.key(" ");
         let range =
             json!({"start": {"line": 0, "character": 0}, "end": {"line": 0, "character": 1}});
@@ -569,11 +583,13 @@ fn hierarchy_does_not_send_the_text() {
         ] {
             h.answers(method, Ok(json!([item])));
             // Иерархию открытого текста спрашивает и `Nav`: его вопрос забран до просьбы.
-            h.heard(method);
+            h.take_requests(method);
             ask(h, "a.rs", QuestionKind::TypeHierarchy(step));
             h.settle();
-            assert_eq!(h.heard(method).len(), 1);
-            let Some(Reply::Answered(ServerResponse::Fresh(said))) = told(h).last().cloned() else {
+            assert_eq!(h.take_requests(method).len(), 1);
+            let Some(Reply::Answered(ServerResponse::Fresh(said))) =
+                received_replies(h).last().cloned()
+            else {
                 panic!("{method}");
             };
             assert_eq!(
@@ -581,14 +597,14 @@ fn hierarchy_does_not_send_the_text() {
                 ServerAnswer::TypeHierarchy(vec![typed.clone()])
             );
         }
-        assert!(h.notes().is_empty());
+        assert!(h.take_notices().is_empty());
         ask(
             h,
             "a.rs",
             QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         );
         h.settle();
-        let asked = h.heard("textDocument/documentSymbol");
+        let asked = h.take_requests("textDocument/documentSymbol");
         let uri = json!(pepe_lib::lsp::uri(&h.path("b.rs")));
         assert_eq!(asked.last().unwrap()["textDocument"]["uri"], uri);
     });
@@ -597,27 +613,27 @@ fn hierarchy_does_not_send_the_text() {
 /// JavaScript и TypeScript обслуживает один процесс, язык называет каждый текст.
 #[test]
 fn languages_of_one_server_share_the_process() {
-    both(&[("a.js", "a\n"), ("b.ts", "b\n"), ("c.tsx", "c\n")], |h| {
+    in_both_orders(&[("a.js", "a\n"), ("b.ts", "b\n"), ("c.tsx", "c\n")], |h| {
         h.configure(|_| {});
         for name in ["a.js", "b.ts", "c.tsx"] {
             h.open(name, false);
         }
         assert_eq!((h.started(), h.servers()), (1, vec![Language::JavaScript]));
-        let mut notes = h.notes();
+        let mut notes = h.take_notices();
         notes.sort();
         assert_eq!(notes, ["open a.js", "open b.ts", "open c.tsx"]);
         h.configure(|it| it.languages[Language::JavaScript.module()] = false);
         assert_eq!(h.started(), 1, "TypeScript он ещё нужен");
-        assert_eq!(h.notes(), ["close a.js"]);
+        assert_eq!(h.take_notices(), ["close a.js"]);
     });
 }
 
 /// Другая команда в настройках: прежний процесс погашен, тексты - новому; отложенный поднят.
 #[test]
-fn other_command_replaces_the_server_and_raises_the_fallen() {
+fn other_command_replaces_the_server_and_raises_the_panicked() {
     let python = Language::Python.module();
     for fallen in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.py", false);
             h.problems("a.py", &[0]);
             h.settle();
@@ -627,7 +643,7 @@ fn other_command_replaces_the_server_and_raises_the_fallen() {
                 h.settle();
                 assert_eq!(h.servers(), []);
             }
-            h.notes();
+            h.take_notices();
             let before = h.started();
             h.other_command("другой");
             h.settle();
@@ -637,7 +653,7 @@ fn other_command_replaces_the_server_and_raises_the_fallen() {
                 .servers;
             assert_eq!(custom[python].command, "другой");
             assert_eq!(h.started(), before + 1, "Rust прежний");
-            assert!(h.notes().contains(&"open a.py".into()));
+            assert!(h.take_notices().contains(&"open a.py".into()));
             assert!(h.see::<Problems>(&h.path("a.py")).is_none());
             assert!(served(h, Language::Python).unwrap().name.is_some());
         });
@@ -646,7 +662,7 @@ fn other_command_replaces_the_server_and_raises_the_fallen() {
 
 /// Упавший при запуске сервер поднимают просьба о местах и смена проекта.
 #[test]
-fn fallen_server_is_raised_by_the_request_and_by_another_project() {
+fn panicked_server_is_raised_by_the_request_and_by_another_project() {
     let raise: [fn(&mut Harness); 2] = [
         |h| ask(h, "a.rs", PLACE()),
         |h| {
@@ -676,7 +692,7 @@ fn fallen_server_is_raised_by_the_request_and_by_another_project() {
             h.settle();
             assert_eq!((h.started(), h.servers().len()), (2, 1), "{case}");
             if case == 0 {
-                let last = told(&h).last().cloned();
+                let last = received_replies(&h).last().cloned();
                 assert!(matches!(
                     last,
                     Some(Reply::Answered(ServerResponse::Fresh(_)))
@@ -712,8 +728,8 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
         ),
         (None, "не удалось запустить"),
     ] {
-        both(FILES, |h| {
-            h.greeting(None);
+        in_both_orders(FILES, |h| {
+            h.set_initialize_result(None);
             text(h);
             ask(h, "a.rs", PLACE());
             match greeting.clone() {
@@ -721,7 +737,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
                 None => h.signal(|| ServerEvent::NotStarted("не удалось запустить".into())),
             }
             while h.exec.receive_background() {}
-            h.fallen(Language::Rust);
+            h.fail_server_start(Language::Rust);
             assert_eq!(h.notice().unwrap().0, words);
             assert_eq!(refused(h), Some(NoAnswerReason::Died));
             h.key("x");
@@ -733,7 +749,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
 
 #[test]
 fn server_that_lived_long_comes_back_by_itself_and_tells_so() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         h.wait(60_000);
         h.servers_die();
@@ -749,7 +765,7 @@ fn server_that_lived_long_comes_back_by_itself_and_tells_so() {
 /// Команды нет: причина сказана, сервер ждёт просьбы и по ней ищется снова.
 #[test]
 fn command_not_found_waits_for_the_request() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.no_server(Some("нет сети"));
         text(h);
         assert_eq!(h.notice().unwrap().0, "нет сети");
@@ -771,7 +787,7 @@ fn command_not_found_waits_for_the_request() {
 #[test]
 fn foreign_code_is_served_without_building_it() {
     for review in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             if review {
                 h.exec.send(ServersMsg::Review);
             }
@@ -787,17 +803,17 @@ fn foreign_code_is_served_without_building_it() {
 /// Большой текст и нетекст серверу не показывают.
 #[test]
 fn server_is_not_shown_what_is_not_parsed() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
-        h.notes();
+        h.take_notices();
         let big = "я".repeat(Language::Rust.limit() / 2 + 1);
         h.key("Ctrl+A");
         h.change_on_disk("a.rs", &big);
         h.settle();
-        assert_eq!(h.notes(), ["close a.rs"], "вырос за порог");
+        assert_eq!(h.take_notices(), ["close a.rs"], "вырос за порог");
         std::fs::write(h.path("c.rs"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("c.rs", false);
-        assert!(h.notes().is_empty());
+        assert!(h.take_notices().is_empty());
         ask(h, "c.rs", QuestionKind::Hover(at(0, 0)));
         assert_eq!(refused(h), Some(NoAnswerReason::NoServer));
     });
@@ -806,7 +822,7 @@ fn server_is_not_shown_what_is_not_parsed() {
 /// Правка уходит диапазоном (его сверяет подложной сервер), целиком - когда он их не принимает.
 #[test]
 fn edit_goes_as_a_range_where_the_server_takes_them() {
-    both(&[("a.rs", "😀 раз\nдва\n")], |h| {
+    in_both_orders(&[("a.rs", "😀 раз\nдва\n")], |h| {
         text(h);
         h.key("Right");
         for key in [" ", "Enter", " ", "Backspace", "Down", " "] {
@@ -819,8 +835,8 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
         h.wait(300);
         h.settle();
     });
-    both(FILES, |h| {
-        h.greeting(Some(
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(Some(
             json!({"result": {"capabilities": {"textDocumentSync": 1}}}),
         ));
         text(h);
@@ -834,10 +850,10 @@ fn edit_goes_as_a_range_where_the_server_takes_them() {
 /// Вопрос у места досылает текст, а токены и строение спрашиваются после паузы.
 #[test]
 fn text_sent_by_the_question_is_coloured_after_the_pause() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let legend = json!({"tokenTypes": ["function"], "tokenModifiers": []});
         let more = json!({"semanticTokensProvider": {"full": true, "legend": legend}});
-        h.greeting(Some(able_to(more)));
+        h.set_initialize_result(Some(able_to(more)));
         let tokens = "textDocument/semanticTokens/full";
         h.answers(tokens, Ok(json!({"data": [0, 0, 5, 0, 0, 1, 0, 4, 0, 0]})));
         text(h);
@@ -853,19 +869,19 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
             )
         };
         assert_eq!(seen(h), Some(vec![(0, 0, 5), (1, 0, 4)]));
-        assert_eq!(h.heard(tokens).len(), 1);
-        h.notes();
+        assert_eq!(h.take_requests(tokens).len(), 1);
+        h.take_notices();
         h.key("Enter");
         assert_eq!(seen(h), Some(vec![(1, 0, 5), (2, 0, 4)]), "едут за правкой");
         ask(h, "a.rs", QuestionKind::Complete(at(0, 0)));
         h.settle();
-        assert_eq!(h.notes(), [CHANGE]);
-        assert!(h.heard(tokens).is_empty());
+        assert_eq!(h.take_notices(), [CHANGE]);
+        assert!(h.take_requests(tokens).is_empty());
         h.key("x");
         h.work();
         h.wait(300);
         h.work();
-        assert_eq!(h.heard(tokens).len(), 1);
+        assert_eq!(h.take_requests(tokens).len(), 1);
         // Ответ о прежнем тексте встаёт на места нынешнего.
         h.key("Enter");
         h.settle();
@@ -881,8 +897,8 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
 
 /// Замечания приходят и к закрытому файлу: их видно в дереве.
 #[test]
-fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
-    both(FILES, |h| {
+fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
+    in_both_orders(FILES, |h| {
         text(h);
         let path = h.path("b.rs");
         let problem = |line| Problem {
@@ -901,10 +917,14 @@ fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
             while h.exec.receive_background() {}
         };
         say(h, vec![problem(0)]);
-        assert_eq!(h.noted("b.rs"), [(0, "лишнее".into())]);
+        assert_eq!(h.problem_messages("b.rs"), [(0, "лишнее".into())]);
         h.open("b.rs", false);
         h.key("Enter");
-        assert_eq!(h.noted("b.rs"), [(1, "лишнее".into())], "едет за правкой");
+        assert_eq!(
+            h.problem_messages("b.rs"),
+            [(1, "лишнее".into())],
+            "едет за правкой"
+        );
         say(h, Vec::new());
         assert!(h.see::<Problems>(&path).is_none());
         say(h, vec![problem(0)]);
@@ -919,13 +939,13 @@ fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
 /// Строение открытого файла приходит без вопроса; сервер, который его не даёт, не спрошен.
 #[test]
 fn outline_is_asked_only_where_the_server_gives_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         text(h);
         assert!(h.outline("a.rs").is_some());
         assert!(served(h, Language::Rust).unwrap().symbols);
-        h.greeting(Some(json!({"result": {"capabilities": {}}})));
+        h.set_initialize_result(Some(json!({"result": {"capabilities": {}}})));
         h.open("a.py", false);
-        h.heard("textDocument/documentSymbol");
+        h.take_requests("textDocument/documentSymbol");
         assert_eq!(h.outline("a.py"), None);
         assert!(!served(h, Language::Python).unwrap().symbols);
     });
@@ -934,7 +954,7 @@ fn outline_is_asked_only_where_the_server_gives_it() {
 /// Языка выключили во время поиска команды: найденный сервер не запускается.
 #[test]
 fn language_turned_off_while_the_server_is_looked_for() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.ask_open("a.rs", false);
         while state(h) != Some(ServerState::Preparing) {
             let done = h.start();

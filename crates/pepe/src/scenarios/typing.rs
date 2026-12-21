@@ -1,7 +1,7 @@
 //! Набор, публикация, чтение соседом.
 
 use super::{
-    harness::{Harness, both},
+    harness::{Harness, in_both_orders},
     probes::ObserverRecord,
 };
 use crate::{
@@ -13,7 +13,7 @@ use crate::{
 
 #[test]
 fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
-    both(&[("a.rs", "fn a() {}\nlet b;\n"), ("b.rs", "b\n")], |h| {
+    in_both_orders(&[("a.rs", "fn a() {}\nlet b;\n"), ("b.rs", "b\n")], |h| {
         h.open("a.rs", false);
         h.open("b.rs", true);
         h.problems("a.rs", &[1]);
@@ -27,7 +27,7 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
 
         assert_eq!(h.text("a.rs"), "\nfn a() {}\nlet b;\n");
         assert_eq!(
-            h.noted("a.rs"),
+            h.problem_messages("a.rs"),
             [(2, "замечание 1".into())],
             "замечание сдвинуто тем же тактом"
         );
@@ -65,7 +65,7 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
 
 #[test]
 fn undo_returns_the_text_and_the_journal_goes_on() {
-    both(&[("a.rs", "ab")], |h| {
+    in_both_orders(&[("a.rs", "ab")], |h| {
         h.open("a.rs", false);
         let opened = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         h.key("x");
@@ -85,7 +85,7 @@ fn undo_returns_the_text_and_the_journal_goes_on() {
 
 #[test]
 fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
-    both(&[("a.py", "a = 1\n"), ("b.rs", "b\n")], |h| {
+    in_both_orders(&[("a.py", "a = 1\n"), ("b.rs", "b\n")], |h| {
         h.open("a.py", false);
         h.open("b.rs", false);
         let language = |h: &Harness, name| h.see::<Text>(&h.path(name)).unwrap().language;
@@ -114,7 +114,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
 
 #[test]
 fn saving_clears_the_mark_and_keeps_the_content_name() {
-    both(&[("a.rs", "a")], |h| {
+    in_both_orders(&[("a.rs", "a")], |h| {
         h.open("a.rs", false);
         h.key("x");
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
@@ -134,7 +134,7 @@ fn saving_clears_the_mark_and_keeps_the_content_name() {
 /// Получатели события читают опубликованное на начало рассылки.
 #[test]
 fn receivers_of_one_event_read_the_same_whatever_their_order() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         for _ in 0..3 {
             h.key("x");
         }
@@ -162,7 +162,7 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
 /// Кадр просит и исчезновение экземпляра: `Writing` пропал, ничего не появилось.
 #[test]
 fn vanished_instance_asks_for_a_frame() {
-    both(&[("a.txt", "a")], |h| {
+    in_both_orders(&[("a.txt", "a")], |h| {
         h.open("a.txt", false);
         h.key("x");
         h.rewrite("a.txt", "чужое");
@@ -178,14 +178,14 @@ fn vanished_instance_asks_for_a_frame() {
 /// Щелчок ставит курсор на ближнюю границу, наведение спрашивает о знаке под указателем.
 #[test]
 fn click_takes_the_near_edge_and_hover_takes_the_sign() {
-    both(&[("a.rs", "a+b\n")], |h| {
+    in_both_orders(&[("a.rs", "a+b\n")], |h| {
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
         let cell = h.at(&area, 0, 2).x - h.at(&area, 0, 1).x;
         let mut at = h.at(&area, 0, 0);
         at.x += cell / 2.0;
         h.exec.move_pointer(at);
-        h.pass(pepe_lib::hints::hover::HOVER_DELAY);
+        h.advance_and_wake(pepe_lib::hints::hover::HOVER_DELAY);
         h.settle();
         assert!(h.hint().unwrap().starts_with('a'));
         h.press(at, Button::Left);
@@ -196,7 +196,7 @@ fn click_takes_the_near_edge_and_hover_takes_the_sign() {
 
 #[test]
 fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
-    both(&[("a.rs", &"слово ".repeat(40)), ("b.rs", "b")], |h| {
+    in_both_orders(&[("a.rs", &"слово ".repeat(40)), ("b.rs", "b")], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");

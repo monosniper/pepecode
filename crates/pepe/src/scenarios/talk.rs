@@ -11,7 +11,7 @@ use pepe_ui::{
 };
 use serde_json::json;
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     claude_chats::{
         msg::ClaudeChatsMsg,
@@ -72,7 +72,7 @@ fn title(h: &Harness) -> String {
 
 #[test]
 fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         ask(h);
         assert!(h.visible(&MESSAGE_LINE), "строка сообщения открыта");
@@ -84,12 +84,12 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         let script = script(1);
         assert_eq!(text_of(h, &script), title(h));
         assert_eq!(h.tabs(), "!a.txt *1.md|");
-        let start = h.chatted().pop().expect("чат запущен");
+        let start = h.started_chats().pop().expect("чат запущен");
         assert_eq!((start.session.as_str(), &start.transcript), ("1", &script));
         assert_eq!(start.root, h.path(""));
         let claude = pepe_lib::config::settings::Settings::default().claude;
         assert_eq!(start.command, claude);
-        assert_eq!(h.told(&script).0, ["сделай"]);
+        assert_eq!(h.chat_messages(&script).0, ["сделай"]);
         assert_eq!(h.sign(), "Chatting", "ход идёт");
 
         h.claude(&script, ChatEvent::Launched(Ok(())));
@@ -116,25 +116,25 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
 /// сессией в каталоге из первой строки.
 #[test]
 fn message_in_a_shown_script_goes_to_its_chat() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         tell(h, "ещё");
-        assert_eq!(h.told(&script).0, ["сделай", "ещё"]);
-        assert_eq!(h.chatted().len(), 1, "второго процесса нет");
+        assert_eq!(h.chat_messages(&script).0, ["сделай", "ещё"]);
+        assert_eq!(h.started_chats().len(), 1, "второго процесса нет");
         h.claude(&script, update(ChatUpdate::Ended));
         tell(h, "снова");
-        let again = h.chatted().pop().unwrap();
+        let again = h.started_chats().pop().unwrap();
         assert_eq!((again.session.as_str(), again.root), ("1", h.path("")));
-        assert_eq!(h.told(&script).0, ["снова"]);
-        assert_eq!(h.chatted().len(), 2);
+        assert_eq!(h.chat_messages(&script).0, ["снова"]);
+        assert_eq!(h.started_chats().len(), 2);
     });
 }
 
 /// Пустое сообщение не уходит, Esc закрывает строку без сообщения.
 #[test]
 fn empty_message_and_esc_start_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         ask(h);
         h.type_in("  ");
@@ -145,7 +145,7 @@ fn empty_message_and_esc_start_nothing() {
         h.key("Esc");
         h.settle();
         assert!(!h.visible(&MESSAGE_LINE));
-        assert!(h.chatted().is_empty());
+        assert!(h.started_chats().is_empty());
         assert_eq!(h.tabs(), "!*a.txt|");
     });
 }
@@ -153,7 +153,7 @@ fn empty_message_and_esc_start_nothing() {
 /// Закрытая стенограмма гасит процесс своего чата; сказанное им после - отброшено.
 #[test]
 fn closed_script_puts_its_chat_out() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         h.key("Ctrl+W");
@@ -168,7 +168,7 @@ fn closed_script_puts_its_chat_out() {
 /// Стенограмма не правится с клавиатуры: правка - отказ.
 #[test]
 fn script_is_not_edited_by_keys() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         let before = text_of(h, &script);
@@ -186,7 +186,7 @@ fn script_is_not_edited_by_keys() {
 /// раньше, чем текст дошёл до вкладки, её не перечитывает.
 #[test]
 fn appended_script_is_not_a_foreign_change() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         h.claude_wrote(&script, "Готово.");
@@ -202,7 +202,7 @@ fn appended_script_is_not_a_foreign_change() {
 /// файл чужой переменой не считается, закрытие гасит процесс.
 #[test]
 fn renamed_script_keeps_its_chat() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let (script, renamed) = (script(1), chat::home().unwrap().join("переименован.md"));
         let names = [script.to_str().unwrap(), renamed.to_str().unwrap()];
@@ -225,7 +225,7 @@ fn renamed_script_keeps_its_chat() {
 /// Сброс `Talk` гасит процессы чатов, а стенограммы снова сверяются с диском.
 #[test]
 fn reset_of_talk_puts_chats_out_and_scripts_are_checked_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         h.exec.panic_component(ComponentId::ClaudeChats);
@@ -242,7 +242,7 @@ fn reset_of_talk_puts_chats_out_and_scripts_are_checked_again() {
 /// Запрос разрешения - в строке статуса, пока чат идёт; ответ уходит процессу.
 #[test]
 fn permission_request_is_shown_until_answered() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         let asked =
@@ -258,7 +258,7 @@ fn permission_request_is_shown_until_answered() {
         h.exec.send(ClaudeChatsMsg::PermissionAnswered(true));
         h.settle();
         assert_eq!(h.see::<PermissionRequest>(&()).unwrap(), &None);
-        assert_eq!(h.told(&script).1, [("r1".to_owned(), true)]);
+        assert_eq!(h.chat_messages(&script).1, [("r1".to_owned(), true)]);
         let asked = ChatUpdate::PermissionAsked("r2".into(), "Edit".into(), json!({}));
         h.claude(&script, update(asked));
         h.claude(&script, update(ChatUpdate::Ended));
@@ -273,7 +273,7 @@ fn permission_request_is_shown_until_answered() {
 /// Claude Code не запустился: отказ в строке статуса, чат остановлен.
 #[test]
 fn failed_launch_stops_the_chat() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         h.claude(&script, ChatEvent::Launched(Err("нет claude".into())));
@@ -285,7 +285,7 @@ fn failed_launch_stops_the_chat() {
 /// Строка - на месте строки статуса: подпись и набранное.
 #[test]
 fn line_is_drawn_over_the_status_bar() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         ask(h);
         h.type_in("сделай");
@@ -305,7 +305,7 @@ fn line_is_drawn_over_the_status_bar() {
 /// клавиши строке. Другая строка ввода закрывает строку сообщения.
 #[test]
 fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         ask(h);
         h.type_in("с");
@@ -328,16 +328,16 @@ fn keys_go_where_the_click_was_and_another_line_closes_this_one() {
         h.key("Ctrl+F");
         h.settle();
         assert!(!h.visible(&MESSAGE_LINE), "одна строка ввода");
-        assert!(h.chatted().is_empty());
+        assert!(h.started_chats().is_empty());
     });
 }
 
 /// Claude Code нет и его не поставили: строки нет.
 #[test]
 fn no_claude_no_line() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.absent(&["claude"]);
+        h.set_missing_programs(&["claude"]);
         h.exec
             .send(crate::requirements::msg::RequirementsMsg::Recheck);
         h.settle();
@@ -354,7 +354,7 @@ fn no_claude_no_line() {
 /// открывает выбранный, список остаётся; Esc его закрывает.
 #[test]
 fn saved_chats_are_listed_and_opened() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let home = chat::home().unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let (old, new) = (home.join("старый.md"), home.join("новый.md"));
@@ -395,7 +395,7 @@ fn saved_chats_are_listed_and_opened() {
 /// Колесо над шапкой панели листает список чатов, как над ним самим.
 #[test]
 fn the_wheel_over_the_panel_head_scrolls_the_chats() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let home = chat::home().unwrap();
         std::fs::create_dir_all(&home).unwrap();
         for number in 0..40 {
@@ -429,7 +429,7 @@ fn the_wheel_over_the_panel_head_scrolls_the_chats() {
 /// строка поиска по проекту его не держит.
 #[test]
 fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let home = chat::home().unwrap();
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
@@ -475,8 +475,8 @@ fn saved_chats_are_not_listed_under_the_branches() {
 
 /// Сохранённых чатов нет: так и сказано; без проекта списка нет.
 #[test]
-fn no_saved_chats_are_told() {
-    both(FILES, |h| {
+fn no_saved_chats_are_reported() {
+    in_both_orders(FILES, |h| {
         h.exec.send(ClaudeChatsMsg::List);
         h.settle();
         assert_eq!(h.notice(), Some((t(Words::NoSavedChats), Tone::Plain)));
@@ -489,7 +489,7 @@ fn no_saved_chats_are_told() {
 /// Показанная стенограмма, у которой виден конец, идёт за дописанным; прокрученная вверх стоит.
 #[test]
 fn shown_script_follows_its_end() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         chatting(h);
         let script = script(1);
         let top = |h: &Harness| {
@@ -512,7 +512,7 @@ fn shown_script_follows_its_end() {
 /// Чат открытой из списка стенограммы работает в каталоге её первой строки, а не проекта.
 #[test]
 fn chat_works_in_the_folder_of_its_first_line() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let home = chat::home().unwrap();
         std::fs::create_dir_all(&home).unwrap();
         let saved = home.join("сессия.md");
@@ -522,7 +522,7 @@ fn chat_works_in_the_folder_of_its_first_line() {
         h.key("Enter");
         h.settle();
         tell(h, "дальше");
-        let start = h.chatted().pop().expect("чат запущен");
+        let start = h.started_chats().pop().expect("чат запущен");
         assert_eq!(start.root, PathBuf::from("/где-то"));
         assert_eq!(
             (start.session.as_str(), start.transcript),

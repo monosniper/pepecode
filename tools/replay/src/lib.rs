@@ -13,17 +13,17 @@ use std::{
     path::{Path, PathBuf},
 };
 
-pub use compare::{Verdict, compare};
-pub use outcome::{Entry, Frame, Outcome};
-pub use record::{Button, FONTS, Point, Record, Server, Step, parse};
+pub use compare::{Comparison, compare};
+pub use outcome::{DrawnEntry, Frame, Outcome};
+pub use record::{FONTS, Point, RecordedButton, Recording, Server, Step, parse};
 
 /// Каталог записей репозитория.
-pub fn records() -> PathBuf {
+pub fn recordings_dir() -> PathBuf {
     Path::new(env!("CARGO_MANIFEST_DIR")).join("../../replay")
 }
 
 /// Записи каталога `dir` по имени файла без `.txt`; `dir` - файл: одна эта запись.
-pub fn read(dir: &Path) -> Result<Vec<(String, Record)>, String> {
+pub fn read(dir: &Path) -> Result<Vec<(String, Recording)>, String> {
     let shown = |error: std::io::Error| format!("{}: {error}", dir.display());
     let mut paths: Vec<PathBuf> = match dir.is_file() {
         true => vec![dir.to_owned()],
@@ -47,33 +47,33 @@ pub fn read(dir: &Path) -> Result<Vec<(String, Record)>, String> {
 
 /// Место прогонов: одно у всех, потому что путь проекта бывает виден в окне. Занято другим
 /// прогоном - ждёт.
-pub struct Place {
+pub struct RunDir {
     /// Каталог обстановки одной записи, перед каждой пустой. Путь - латиницей: адреса файлов в
     /// ответах серверов других знаков без кодирования не терпят.
     pub dir: PathBuf,
     _lock: File,
 }
 
-impl Place {
+impl RunDir {
     /// `name` - каталог во временном каталоге системы; обычный - `Place::COMMON`, вместо него -
     /// `PEPE_REPLAY_PLACE`, если задано: прогоны рядом не ждут друг друга.
-    pub fn take(name: &str) -> Place {
-        let own = std::env::var(Self::OWN)
+    pub fn lock(name: &str) -> RunDir {
+        let own = std::env::var(Self::DIR_VARIABLE)
             .ok()
-            .filter(|_| name == Self::COMMON);
+            .filter(|_| name == Self::SHARED_DIR_NAME);
         let dir = std::env::temp_dir().join(own.as_deref().unwrap_or(name));
         fs::create_dir_all(&dir).expect("каталог прогонов");
         let lock = File::create(dir.join(".lock")).expect("замок прогонов");
         lock.lock().expect("замок прогонов");
 
-        Place {
+        RunDir {
             dir: dir.join("record"),
             _lock: lock,
         }
     }
 
-    pub const COMMON: &str = "pepe-replay";
-    pub const OWN: &str = "PEPE_REPLAY_PLACE";
+    pub const SHARED_DIR_NAME: &str = "pepe-replay";
+    pub const DIR_VARIABLE: &str = "PEPE_REPLAY_PLACE";
 }
 
 /// Запасные шрифты прогона с размерами файлов.

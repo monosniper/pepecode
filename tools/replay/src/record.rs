@@ -62,7 +62,7 @@ pub const FONTS: [&str; 2] = [
 ];
 
 #[derive(Debug, PartialEq)]
-pub struct Record {
+pub struct Recording {
     pub width: u32,
     pub height: u32,
     pub scale: f64,
@@ -88,7 +88,7 @@ pub struct Server {
 
 /// Кнопка указателя.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Button {
+pub enum RecordedButton {
     Left,
     Right,
     Middle,
@@ -106,20 +106,20 @@ pub enum Step {
         russian: bool,
     },
     Type(String),
-    Hold(String),
+    HoldModifiers(String),
     Move(Point),
     Press {
         at: Point,
-        button: Button,
+        button: RecordedButton,
         mods: String,
     },
     Release {
         at: Point,
-        button: Button,
+        button: RecordedButton,
     },
     Click {
         at: Point,
-        button: Button,
+        button: RecordedButton,
         mods: String,
         times: u32,
     },
@@ -131,15 +131,15 @@ pub enum Step {
         mods: String,
     },
     /// Сдвиг пальцев; `None` - оторваны.
-    Touch {
+    Touchpad {
         at: Point,
-        by: Option<Point>,
+        delta: Option<Point>,
         mods: String,
     },
     /// Доля щипка; `None` - пальцы оторваны.
     Pinch {
         at: Point,
-        by: Option<f64>,
+        delta: Option<f64>,
     },
     /// Указатель ушёл из окна.
     Leave,
@@ -148,9 +148,9 @@ pub enum Step {
     /// Вся работа или первая с этим именем.
     Work(Option<String>),
     /// Работа упала.
-    Lost(String),
-    Replies,
-    Said(String),
+    WorkPanics(String),
+    DeliverReplies,
+    ServerMessage(String),
     Write {
         path: String,
         text: String,
@@ -159,7 +159,7 @@ pub enum Step {
     Rename(String, String),
     Focus(bool),
     Close,
-    Fall(String),
+    ComponentPanics(String),
     Window(String),
     Menu(String),
     Frame(String),
@@ -173,8 +173,8 @@ struct Line<'a> {
 }
 
 /// Разбор записи; ошибка - с номером строки.
-pub fn parse(text: &str) -> Result<Record, String> {
-    let mut record = Record {
+pub fn parse(text: &str) -> Result<Recording, String> {
+    let mut record = Recording {
         width: 1280,
         height: 800,
         scale: 1.0,
@@ -193,7 +193,7 @@ pub fn parse(text: &str) -> Result<Record, String> {
         if line.text == "---" && !staged {
             staged = true;
         } else if staged {
-            let step = step(&line).map_err(at)?;
+            let step = parse_step(&line).map_err(at)?;
             if let Step::Frame(name) = &step
                 && (record.steps.iter())
                     .any(|(_, known)| matches!(known, Step::Frame(other) if other == name))
@@ -202,7 +202,7 @@ pub fn parse(text: &str) -> Result<Record, String> {
             }
             record.steps.push((line.text.to_owned(), step));
         } else {
-            stage(&mut record, &line).map_err(at)?;
+            parse_setup_line(&mut record, &line).map_err(at)?;
         }
     }
     match staged {
@@ -237,7 +237,7 @@ fn lines(text: &str) -> Result<Vec<Line<'_>>, String> {
     Ok(lines)
 }
 
-fn stage(record: &mut Record, line: &Line) -> Result<(), String> {
+fn parse_setup_line(record: &mut Recording, line: &Line) -> Result<(), String> {
     let (word, rest) = split(line.text);
     let bodied = matches!(word, "настройки" | "файл" | "сеанс" | "сервер");
     if !bodied && !line.body.is_empty() {
@@ -280,7 +280,7 @@ fn stage(record: &mut Record, line: &Line) -> Result<(), String> {
     Ok(())
 }
 
-fn step(line: &Line) -> Result<Step, String> {
+fn parse_step(line: &Line) -> Result<Step, String> {
     let (word, rest) = split(line.text);
     let writes = line.text.starts_with("диск записать ");
     if !writes && !line.body.is_empty() {
@@ -293,8 +293,10 @@ fn step(line: &Line) -> Result<Step, String> {
             russian: word == "клавиша-ru",
         },
         "набрать" => Step::Type(quoted(rest)?),
-        "держать" if rest == "-" => Step::Hold(String::new()),
-        "держать" => Step::Hold(mods(rest).ok_or("надо: держать Ctrl+Shift или -")?),
+        "держать" if rest == "-" => Step::HoldModifiers(String::new()),
+        "держать" => {
+            Step::HoldModifiers(mods(rest).ok_or("надо: держать Ctrl+Shift или -")?)
+        }
         "указатель" if rest == "ушёл" => Step::Leave,
         "размер" => {
             let size = rest
@@ -307,7 +309,7 @@ fn step(line: &Line) -> Result<Step, String> {
         "щипок" => match words[..] {
             [x, y, by] => Step::Pinch {
                 at: (number(x)?, number(y)?),
-                by: match by {
+                delta: match by {
                     "конец" => None,
                     by => Some(number(by)?),
                 },
@@ -321,12 +323,12 @@ fn step(line: &Line) -> Result<Step, String> {
         "время" => Step::Time(number(rest)?),
         "работа" if rest.is_empty() => Step::Work(None),
         "работа" => Step::Work(Some(quoted(rest)?)),
-        "упала" => Step::Lost(quoted(
+        "упала" => Step::WorkPanics(quoted(
             rest.strip_prefix("работа ")
                 .ok_or("надо: упала работа \"..\"")?,
         )?),
-        "сервер" if rest.is_empty() => Step::Replies,
-        "сервер" => Step::Said(
+        "сервер" if rest.is_empty() => Step::DeliverReplies,
+        "сервер" => Step::ServerMessage(
             rest.strip_prefix("сказал ")
                 .ok_or("надо: сервер сказал {..}")?
                 .to_owned(),
@@ -345,7 +347,7 @@ fn step(line: &Line) -> Result<Step, String> {
         "закрыть" if rest.is_empty() => Step::Close,
         "окошко" if !rest.is_empty() => Step::Window(rest.to_owned()),
         "меню" if !rest.is_empty() => Step::Menu(rest.to_owned()),
-        "упал" if !rest.is_empty() => Step::Fall(rest.to_owned()),
+        "упал" if !rest.is_empty() => Step::ComponentPanics(rest.to_owned()),
         "кадр" if !rest.is_empty() && !rest.contains(['/', ' ', '.']) => {
             Step::Frame(rest.to_owned())
         }
@@ -377,14 +379,14 @@ fn pointer(word: &str, words: &[&str]) -> Result<Step, String> {
         ("колесо" | "тачпад", _) => return Err(format!("{word}: на сколько")),
         _ => (None, rest),
     };
-    let (mut button, mut held, mut times) = (Button::Left, String::new(), 1);
+    let (mut button, mut held, mut times) = (RecordedButton::Left, String::new(), 1);
     for word in rest {
         match *word {
-            "лево" => button = Button::Left,
-            "право" => button = Button::Right,
-            "середина" => button = Button::Middle,
-            "назад" => button = Button::Back,
-            "вперёд" => button = Button::Forward,
+            "лево" => button = RecordedButton::Left,
+            "право" => button = RecordedButton::Right,
+            "середина" => button = RecordedButton::Middle,
+            "назад" => button = RecordedButton::Back,
+            "вперёд" => button = RecordedButton::Forward,
             "дважды" => times = 2,
             "трижды" => times = 3,
             word => held = mods(word).ok_or_else(|| format!("лишнее: {word}"))?,
@@ -414,7 +416,11 @@ fn pointer(word: &str, words: &[&str]) -> Result<Step, String> {
                 mods: held,
             }
         }
-        "тачпад" => Step::Touch { at, by, mods: held },
+        "тачпад" => Step::Touchpad {
+            at,
+            delta: by,
+            mods: held,
+        },
         _ => return Err(format!("{word}: лишнее после точки")),
     })
 }
@@ -540,15 +546,18 @@ mod tests {
         assert_eq!(steps[1], Step::Type("a\n\"б".into()));
         let click = Step::Click {
             at: (10.0, 20.5),
-            button: Button::Right,
+            button: RecordedButton::Right,
             mods: "Ctrl+Shift".into(),
             times: 2,
         };
         assert_eq!(steps[2], click);
         assert!(matches!(steps[3], Step::Wheel { along: -3.0, .. }));
-        assert!(matches!(steps[4], Step::Touch { by: None, .. }));
+        assert!(matches!(steps[4], Step::Touchpad { delta: None, .. }));
         let (path, text) = file("c.txt", "три\n");
-        let pinch = |by| Step::Pinch { at: (1.0, 2.0), by };
+        let pinch = |by| Step::Pinch {
+            at: (1.0, 2.0),
+            delta: by,
+        };
         assert_eq!(steps[5..7], [pinch(Some(-0.08)), pinch(None)]);
         assert_eq!(steps[7..9], [Step::Leave, Step::Resize(800, 600)]);
         assert_eq!(steps[9], Step::Write { path, text });
@@ -556,7 +565,7 @@ mod tests {
     }
 
     #[test]
-    fn mistakes_are_told_with_the_line() {
+    fn mistakes_are_reported_with_the_line() {
         for (text, error) in [
             ("окно 900\n---\n", "строка 1: надо"),
             ("---\nнажать 1\n", "строка 2: надо: нажать x y"),

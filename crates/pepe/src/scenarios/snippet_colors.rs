@@ -7,7 +7,7 @@ use pepe_ui::{
     syntax::{HighlightKind, SCOPES},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{config::view::Language, layout::view::PROMPT};
 
 /// Вид подсветки класса: имя захвата.
@@ -74,7 +74,7 @@ fn whole(
 #[test]
 fn piece_takes_the_colours_of_its_place_in_the_line() {
     let rust = "fn f() {\n    let s = \"ab\"; // c\n}\n";
-    both(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
         found(h, "let s");
         let piece = painted(h, "let s = \"ab\"; // c").expect("строка найденного");
         assert_eq!(piece, whole(Language::Rust, rust, 1, 4));
@@ -98,7 +98,7 @@ fn piece_takes_the_colours_of_its_place_in_the_line() {
 #[test]
 fn php_line_without_its_own_tag_is_coloured_as_php() {
     let php = "<?php\n\nfunction f()\n{\n    $y = 'b';\n}\n";
-    both(&[("a.php", php), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.php", php), ("c.txt", "shown\n")], |h| {
         found(h, "$y");
         let piece = painted(h, "$y = 'b';").expect("строка найденного");
         assert!(
@@ -116,7 +116,7 @@ fn php_line_without_its_own_tag_is_coloured_as_php() {
 #[test]
 fn piece_inside_a_block_comment_is_a_comment() {
     let php = "<?php\n/*\n * $x = 'a';\n */\n$y = 1;\n";
-    both(&[("a.php", php), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.php", php), ("c.txt", "shown\n")], |h| {
         found(h, "$x");
         let piece = painted(h, "* $x = 'a';").expect("строка найденного");
         let text: String = piece.iter().map(|it| it.0.as_str()).collect();
@@ -132,7 +132,7 @@ fn piece_inside_a_block_comment_is_a_comment() {
 #[test]
 fn piece_inside_a_multiline_string_is_a_string() {
     let rust = "fn f() {\n    let s = \"a\n    b // c\";\n}\n";
-    both(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.rs", rust), ("c.txt", "shown\n")], |h| {
         found(h, "b // c");
         let piece = painted(h, "b // c\";").expect("строка найденного");
         assert_eq!(piece[0].0, "b // c\"", "{piece:?}");

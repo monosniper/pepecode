@@ -4,7 +4,7 @@ use pepe_lib::hints::hover::HOVER_DELAY;
 use serde_json::json;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::harness::{self, Harness, both};
+use super::harness::{self, Harness, in_both_orders};
 use crate::{
     config::view::Language,
     exec::{
@@ -48,12 +48,12 @@ fn shown(h: &mut Harness) {
 
 #[test]
 fn hint_is_asked_when_the_pointer_rests_on_the_word() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.settle();
         let at = h.at(&h.text_area("a.rs"), 0, 0);
         h.exec.move_pointer(at);
-        h.pass(HOVER_DELAY - std::time::Duration::from_millis(1));
+        h.advance_and_wake(HOVER_DELAY - std::time::Duration::from_millis(1));
         h.settle();
         assert_eq!((h.asked(), h.hint()), (0, None), "рано");
         // Указатель сдвинулся внутри слова: срок прежний.
@@ -69,7 +69,7 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
 #[test]
 fn sideways_scroll_takes_the_hint_off() {
     let long = format!("alpha {}\n", "x".repeat(400));
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         shown(h);
         let at = h.at(&h.text_area("a.rs"), 0, 3);
         h.exec.wheel(
@@ -86,14 +86,14 @@ fn sideways_scroll_takes_the_hint_off() {
 
 /// Сохранённый ответ показан, на нём `Hints` упал: свежий всё же приходит.
 #[test]
-fn fresh_answer_after_a_fall_is_asked_again() {
-    both(FILES, |h| {
+fn fresh_answer_after_a_panic_is_asked_again() {
+    in_both_orders(FILES, |h| {
         shown(h);
         h.point("a.rs", 5, 0);
         h.mark("!");
         h.panic_at(ComponentId::Hints, ComponentCall::Handle, 0);
         h.point("a.rs", 0, 1);
-        h.assert_fell();
+        h.assert_panicked();
         h.wait(HOVER_DELAY.as_millis() as u64);
         h.settle();
         let hint = h.hint().expect("подсказка после сброса");
@@ -103,7 +103,7 @@ fn fresh_answer_after_a_fall_is_asked_again() {
 
 #[test]
 fn card_holds_the_hint_under_the_pointer() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         shown(h);
         let rect = card(h).expect("карточка");
         let inside = Point {
@@ -121,7 +121,7 @@ fn card_holds_the_hint_under_the_pointer() {
 
 #[test]
 fn ctrl_takes_the_hint_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         shown(h);
         h.exec.modifiers(Mods::CTRL);
         assert_eq!(h.hint(), None);
@@ -140,7 +140,7 @@ fn php(h: &mut Harness, column: usize) {
         settings.languages[module] = true;
         settings.inlays = false;
     });
-    h.greeting(Some(json!({"result": {"capabilities": {
+    h.set_initialize_result(Some(json!({"result": {"capabilities": {
         "signatureHelpProvider": {"triggerCharacters": ["("]},
     }}})));
     let help = json!({"signatures": [{"label": "f($a)"}, {"label": "f($a, $b)",
@@ -160,18 +160,18 @@ const PHP: &[(&str, &str)] = &[("a.php", "<?php f\n")];
 
 #[test]
 fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
-    both(PHP, |h| {
+    in_both_orders(PHP, |h| {
         php(h, 7);
         h.type_in("x");
         h.settle();
         assert!(
-            h.heard("textDocument/signatureHelp").is_empty(),
+            h.take_requests("textDocument/signatureHelp").is_empty(),
             "знак не тот"
         );
         h.key("Backspace");
         h.type_in("(");
         h.settle();
-        assert_eq!(h.heard("textDocument/signatureHelp").len(), 1);
+        assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
         assert_eq!(h.signed(), "f($a) 1 из 2");
         h.key("Down");
         assert_eq!(h.signed(), "f($a, $b) 2 из 2");
@@ -182,7 +182,7 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         // Курсор сдвинулся - спрошено заново.
         h.type_in("1");
         h.settle();
-        assert_eq!(h.heard("textDocument/signatureHelp").len(), 1);
+        assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
         h.key("Esc");
         assert_eq!(h.signed(), "");
         h.key("Up");
@@ -193,7 +193,7 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
 /// Одна перегрузка: стрелки - курсору текста, подсказка их не берёт.
 #[test]
 fn one_overload_leaves_the_arrows_to_the_text() {
-    both(&[("a.php", "<?php f\n\n")], |h| {
+    in_both_orders(&[("a.php", "<?php f\n\n")], |h| {
         php(h, 7);
         let help = json!({"signatures": [{"label": "f($a)"}]});
         h.answers("textDocument/signatureHelp", Ok(help));
@@ -208,7 +208,7 @@ fn one_overload_leaves_the_arrows_to_the_text() {
 
 #[test]
 fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
-    both(PHP, |h| {
+    in_both_orders(PHP, |h| {
         php(h, 7);
         h.key("Ctrl+P");
         h.work();
@@ -247,7 +247,7 @@ fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
 
 #[test]
 fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         inlays_on(h);
         h.open("a.rs", false);
         h.settle();
@@ -315,7 +315,7 @@ fn menu_has(h: &Harness, act: K) -> Option<String> {
 
 #[test]
 fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
-    both(&[("vendor/lib.php", DOCBLOCK)], |h| {
+    in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
         php_on(h);
         h.open("vendor/lib.php", false);
         h.settle();
@@ -337,7 +337,7 @@ fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
 
 #[test]
 fn project_files_keep_their_docblocks_as_text() {
-    both(&[("own.php", DOCBLOCK)], |h| {
+    in_both_orders(&[("own.php", DOCBLOCK)], |h| {
         php_on(h);
         h.open("own.php", false);
         h.settle();
@@ -351,7 +351,7 @@ fn project_files_keep_their_docblocks_as_text() {
 /// Сменился другой текст: подсказка о слове стоит.
 #[test]
 fn hint_stays_when_another_text_changes() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         shown(h);
         h.change_on_disk("b.rs", "bb\n");
@@ -362,15 +362,15 @@ fn hint_stays_when_another_text_changes() {
 
 #[test]
 fn moved_caret_asks_the_signature_again_and_a_refusal_takes_it_off() {
-    both(PHP, |h| {
+    in_both_orders(PHP, |h| {
         php(h, 7);
         h.key("Ctrl+P");
         h.settle();
-        assert_eq!(h.heard("textDocument/signatureHelp").len(), 1);
+        assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
         h.key("Left");
         h.settle();
         assert_eq!(
-            h.heard("textDocument/signatureHelp").len(),
+            h.take_requests("textDocument/signatureHelp").len(),
             1,
             "курсор сдвинулся"
         );
@@ -384,7 +384,7 @@ fn moved_caret_asks_the_signature_again_and_a_refusal_takes_it_off() {
 
 #[test]
 fn single_signature_leaves_the_arrows_to_the_text() {
-    both(PHP, |h| {
+    in_both_orders(PHP, |h| {
         php(h, 7);
         h.answers(
             "textDocument/signatureHelp",
@@ -408,7 +408,7 @@ fn single_signature_leaves_the_arrows_to_the_text() {
 /// Ответ о прежнем тексте не ставится: подсказки стоят, где их сдвинули правки.
 #[test]
 fn inlays_of_the_former_text_are_not_shown() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         inlays_on(h);
         h.open("a.rs", false);
         h.settle();
@@ -441,7 +441,7 @@ fn block_rows(h: &Harness, name: &str) -> usize {
 fn docblock_height_follows_the_width_and_the_code_size() {
     let long = "Описание, которое при узкой области переносится на несколько строк. ".repeat(6);
     let source = DOCBLOCK.replace("Описание.", long.trim());
-    both(&[("vendor/lib.php", &source)], |h| {
+    in_both_orders(&[("vendor/lib.php", &source)], |h| {
         php_on(h);
         h.open("vendor/lib.php", false);
         h.settle();
@@ -461,7 +461,7 @@ fn docblock_height_follows_the_width_and_the_code_size() {
 
 #[test]
 fn link_of_the_card_opens_the_page() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let hover =
             json!({"contents": {"kind": "markdown", "value": "[сайт](https://x.y) и текст"}});
         h.answers("textDocument/hover", Ok(hover));
@@ -510,7 +510,7 @@ fn faults(h: &mut Harness) {
 /// окошка нет.
 #[test]
 fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.answers("textDocument/hover", Ok(json!(null)));
         h.open("a.rs", false);
         faults(h);

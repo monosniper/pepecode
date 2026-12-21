@@ -9,7 +9,7 @@ use pepe_ui::{
     text::{Phrase, UiText as Label, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, input::Button, view::Project},
     layout::view::PROMPT,
@@ -55,7 +55,7 @@ fn jump(h: &mut Harness, typed: &str) {
 /// Место в открытом файле - в истории переходов; колонка и строка за концом - у края.
 #[test]
 fn place_in_the_open_file_is_in_the_history_and_stops_at_the_edge() {
-    both(&[("a.txt", "one\ntwo\nthree\n")], |h| {
+    in_both_orders(&[("a.txt", "one\ntwo\nthree\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         h.type_in("a.txt:2:3");
@@ -78,7 +78,7 @@ fn place_in_the_open_file_is_in_the_history_and_stops_at_the_edge() {
 /// Нажатие с Shift по строке списка поиска файла открывает его рядом и закрывает строку.
 #[test]
 fn shift_press_in_the_file_list_opens_aside_and_closes_the_line() {
-    both(&[("a.txt", "a"), ("b.txt", "b")], |h| {
+    in_both_orders(&[("a.txt", "a"), ("b.txt", "b")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         h.work();
@@ -95,7 +95,7 @@ fn shift_press_in_the_file_list_opens_aside_and_closes_the_line() {
 /// Выключенный regex снимает ошибку шаблона и ищет тот же текст как есть.
 #[test]
 fn regex_switched_off_drops_the_error_and_finds_the_text_as_is() {
-    both(&[("a.txt", "a(b\n")], |h| {
+    in_both_orders(&[("a.txt", "a(b\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+F");
         h.key("Alt+R");
@@ -136,7 +136,7 @@ fn swap(h: &mut Harness, what: &str, with: &str) {
 /// трогает, и отказ сказан. Первым в списке - открытый файл: предпросмотр стоит на нём.
 #[test]
 fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
-    both(&[("a.txt", "булок\n")], |h| {
+    in_both_orders(&[("a.txt", "булок\n")], |h| {
         let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
         let encoded = |text: &str| encoded(text, cp1251);
         fs::write(h.path("z.txt"), encoded(SAMPLE)).unwrap();
@@ -175,7 +175,7 @@ fn tints(h: &Harness, text: &str) -> Vec<bool> {
 /// Строка чистой вкладки красится её цветами сразу; правленой - цветами файла с диска.
 #[test]
 fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_disk() {
-    both(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
         h.open("a.rs", false);
         h.open("c.txt", false);
         h.grep("foo");
@@ -202,9 +202,9 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
 
 /// Список, обрезанный по пределу, - с "+" в сводке; пока поиск идёт - "ищу…".
 #[test]
-fn cut_list_is_told_with_a_plus_and_the_search_in_progress_too() {
+fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
     let many = "x\n".repeat(1100);
-    both(&[("a.txt", &many), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.txt", &many), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         h.type_in("x");
@@ -226,7 +226,7 @@ fn cut_list_is_told_with_a_plus_and_the_search_in_progress_too() {
 /// поле.
 #[test]
 fn undo_in_the_search_line_leaves_the_edited_tab_alone() {
-    both(&[("a.rs", "a\n")], |h| {
+    in_both_orders(&[("a.rs", "a\n")], |h| {
         h.open("a.rs", false);
         h.key("b");
         h.key("Ctrl+F");
@@ -251,7 +251,7 @@ fn undo_in_the_search_line_leaves_the_edited_tab_alone() {
 #[test]
 fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
     let files = [("a.txt", "foo"), ("src/c.txt", "foo"), ("src/d.txt", "d")];
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         h.grep("foo");
         h.work();
         h.key("Esc");

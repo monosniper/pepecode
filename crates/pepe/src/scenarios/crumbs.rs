@@ -4,7 +4,7 @@
 use pepe_core::Cursor;
 use serde_json::{Value, json};
 
-use super::harness::{Harness, able, both};
+use super::harness::{Harness, default_capabilities, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -34,7 +34,7 @@ fn bar(h: &Harness, name: &str) -> AreaRef {
 
 /// Сервер отдаёт строение: в `a.rs` - `A` с методом `run`, в остальных - ничего.
 fn outline(h: &mut Harness) {
-    h.greeting(Some(able()));
+    h.set_initialize_result(Some(default_capabilities()));
     let range = |from: (u32, u32), to: (u32, u32)| json!({"start": {"line": from.0, "character": from.1}, "end": {"line": to.0, "character": to.1}});
     h.answers_with("textDocument/documentSymbol", move |params: &Value| {
         let uri = params["textDocument"]["uri"].as_str().unwrap_or_default();
@@ -55,7 +55,7 @@ fn caret(h: &Harness, name: &str) -> Cursor {
 /// курсор в её начало.
 #[test]
 fn press_on_a_part_leads_to_its_start() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         outline(h);
         h.open("a.rs", false);
         h.settle();
@@ -84,7 +84,7 @@ fn press_on_a_part_leads_to_its_start() {
 /// Мимо частей полосы нажатие курсор не двигает.
 #[test]
 fn press_beside_the_parts_does_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         outline(h);
         h.open("a.rs", false);
         h.settle();
@@ -106,7 +106,7 @@ fn press_beside_the_parts_does_nothing() {
 /// нет, и текст до низа острова.
 #[test]
 fn strip_stands_while_the_server_gives_the_outline() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         outline(h);
         h.open("b.rs", false);
         h.settle();
@@ -127,10 +127,10 @@ fn strip_stands_while_the_server_gives_the_outline() {
 /// Сервер без строения - полосы нет.
 #[test]
 fn server_without_outline_gives_no_strip() {
-    both(FILES, |h| {
-        let mut said = able();
+    in_both_orders(FILES, |h| {
+        let mut said = default_capabilities();
         said["result"]["capabilities"]["documentSymbolProvider"] = json!(false);
-        h.greeting(Some(said));
+        h.set_initialize_result(Some(said));
         h.open("a.rs", false);
         h.settle();
         assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_none());
@@ -140,7 +140,7 @@ fn server_without_outline_gives_no_strip() {
 /// Под окошком поиска по проекту у активной панели полосы нет, у другой - есть.
 #[test]
 fn grep_window_hides_the_strip_of_the_active_pane() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         outline(h);
         h.open("b.rs", false);
         h.open("a.rs", true);

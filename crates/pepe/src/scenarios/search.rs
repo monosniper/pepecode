@@ -12,8 +12,8 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::{self, Harness, both},
-    panics::sweep_in,
+    harness::{self, Harness, in_both_orders},
+    panics::panic_at_every_point_in,
 };
 use crate::{
     exec::{
@@ -109,7 +109,7 @@ fn button(h: &mut Harness, name: &str) -> Point {
 
 #[test]
 fn typed_selects_the_nearest_and_steps_go_in_a_circle() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         h.click(&h.text_area("a.txt"), 1, 4);
         find(h, "foo");
@@ -142,7 +142,7 @@ fn typed_selects_the_nearest_and_steps_go_in_a_circle() {
 
 #[test]
 fn answer_to_the_former_search_is_not_shown() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+F");
         h.key("x");
@@ -168,14 +168,14 @@ fn answer_to_the_former_search_is_not_shown() {
 
 #[test]
 fn selected_word_is_searched_and_the_former_text_stays_without_it() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         let at = h.at(&h.text_area("a.txt"), 1, 5);
-        h.tap(at, Button::Left, 2);
+        h.click_times(at, Button::Left, 2);
         h.key("Ctrl+F");
         h.work();
         assert_eq!(h.prompt().unwrap().text, "foobar");
-        h.below("a.txt");
+        h.focus_text_below("a.txt");
         h.key("Ctrl+R");
         let line = h.prompt().unwrap();
         assert_eq!(
@@ -187,7 +187,7 @@ fn selected_word_is_searched_and_the_former_text_stays_without_it() {
         h.key("Tab");
         assert!(!h.prompt().unwrap().replace_focused);
         for key in ["Ctrl+R", "Ctrl+F"] {
-            h.below("a.txt");
+            h.focus_text_below("a.txt");
             h.key(key);
             let line = h.prompt().unwrap();
             assert_eq!(
@@ -213,8 +213,8 @@ fn selected_word_is_searched_and_the_former_text_stays_without_it() {
 }
 
 #[test]
-fn switches_are_one_for_all_searches_and_a_bad_pattern_is_told() {
-    both(FOO, |h| {
+fn switches_are_one_for_all_searches_and_a_bad_pattern_is_reported() {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         find(h, "foo");
         h.key("Alt+C");
@@ -244,10 +244,10 @@ fn switches_are_one_for_all_searches_and_a_bad_pattern_is_told() {
 
 #[test]
 fn edit_of_the_text_searches_again_and_leaves_the_selection() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         find(h, "foo");
-        h.below("a.txt");
+        h.focus_text_below("a.txt");
         h.type_in("foo");
         h.work();
         assert_eq!(marks(h, "a.txt").len(), 5);
@@ -262,7 +262,7 @@ fn edit_of_the_text_searches_again_and_leaves_the_selection() {
 
 #[test]
 fn replace_swaps_the_selected_and_goes_to_the_next() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+R");
         h.key("Tab");
@@ -277,7 +277,7 @@ fn replace_swaps_the_selected_and_goes_to_the_next() {
         assert_eq!(h.text("a.txt"), "x bar\nFoo foobar\n\nfoo\n");
         h.work();
         assert_eq!(caret(h, "a.txt"), ((1, 0), (1, 3)));
-        h.below("a.txt");
+        h.focus_text_below("a.txt");
         let replace = h.label(&PROMPT, t(Label::Replace));
         h.press(replace, Button::Left);
         assert_eq!(h.text("a.txt"), "x bar\nFoo foobar\n\nfoo\n", "не выделено");
@@ -291,7 +291,7 @@ fn replace_swaps_the_selected_and_goes_to_the_next() {
 
 #[test]
 fn replace_all_is_one_undo_step_and_says_how_many() {
-    both(&[("a.txt", "a1 a2\nb\na3\n")], |h| {
+    in_both_orders(&[("a.txt", "a1 a2\nb\na3\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+R");
         h.type_in("<a$1>");
@@ -305,7 +305,7 @@ fn replace_all_is_one_undo_step_and_says_how_many() {
         let said = Phrase::Replaced { count: 3, files: 1 }.to_string();
         assert_eq!(h.notice(), Some((&*said, Tone::Done)));
         assert_eq!(marks(h, "a.txt").len(), 3, "ищется и в заменённом");
-        h.below("a.txt");
+        h.focus_text_below("a.txt");
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.txt"), "a1 a2\nb\na3\n");
     });
@@ -314,14 +314,14 @@ fn replace_all_is_one_undo_step_and_says_how_many() {
 /// Текст правили, а найденное ещё прежнее: замена всех ждёт нового поиска.
 #[test]
 fn replace_all_waits_for_the_search_of_the_edited_text() {
-    both(&[("a.txt", "foo\n")], |h| {
+    in_both_orders(&[("a.txt", "foo\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+R");
         h.type_in("bar");
         h.key("Tab");
         h.type_in("foo");
         h.work();
-        h.below("a.txt");
+        h.focus_text_below("a.txt");
         h.type_in("foo ");
         h.click_label(&PROMPT, t(Label::ReplaceAll));
         assert_eq!(h.text("a.txt"), "foo foo\n");
@@ -334,7 +334,7 @@ fn replace_all_waits_for_the_search_of_the_edited_text() {
 /// Под вопросом о диске текст не правится: отказанная замена не сходит за сделанную.
 #[test]
 fn refused_replace_says_nothing_and_moves_nothing() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         h.key("y");
         h.key("Ctrl+R");
@@ -358,7 +358,7 @@ fn refused_replace_says_nothing_and_moves_nothing() {
 
 #[test]
 fn alt_enter_puts_a_caret_on_every_match_and_closes_the_line() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         h.click(&h.text_area("a.txt"), 1, 4);
         find(h, "foo");
@@ -375,7 +375,7 @@ fn alt_enter_puts_a_caret_on_every_match_and_closes_the_line() {
 #[test]
 fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
     let long = "foo\n".repeat(200);
-    both(&[("a.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", &long)], |h| {
         h.open("a.txt", false);
         find(h, "foo");
         let text = h.text_area("a.txt");
@@ -398,7 +398,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         h.press(expand, Button::Left);
         assert_eq!(h.prompt().unwrap().replacement.as_deref(), Some(""));
         h.wheel(expand, 1.0);
-        h.pass(Duration::from_secs(2));
+        h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("a.txt")).unwrap().top, 3.0);
         // Поле берёт клавиши, кнопка закрытия закрывает.
         h.click_label(&PROMPT, "foo");
@@ -416,7 +416,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
 
 #[test]
 fn nothing_is_searched_where_there_is_no_text() {
-    both(FOO, |h| {
+    in_both_orders(FOO, |h| {
         h.key("Ctrl+F");
         assert!(h.prompt().is_none(), "ничего не открыто");
         std::fs::write(h.path("a.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
@@ -441,7 +441,7 @@ const TREE: &[(&str, &str)] = &[
 
 #[test]
 fn file_is_found_by_its_name_and_opened_at_the_place() {
-    both(TREE, |h| {
+    in_both_orders(TREE, |h| {
         h.key("Ctrl+Shift+N");
         assert!(says(h, t(Label::ReadingFileList)), "{:?}", words(h));
         assert!(searching(h));
@@ -480,7 +480,7 @@ fn file_is_found_by_its_name_and_opened_at_the_place() {
 
 #[test]
 fn answers_about_files_come_only_to_the_open_line() {
-    both(TREE, |h| {
+    in_both_orders(TREE, |h| {
         h.key("Ctrl+Shift+N");
         h.work();
         h.key("a");
@@ -509,7 +509,7 @@ fn answers_about_files_come_only_to_the_open_line() {
 
 #[test]
 fn files_changed_on_disk_are_listed_again_and_the_choice_stays() {
-    both(TREE, |h| {
+    in_both_orders(TREE, |h| {
         h.key("Ctrl+Shift+N");
         h.type_in("rs");
         h.work();
@@ -531,9 +531,9 @@ fn files_changed_on_disk_are_listed_again_and_the_choice_stays() {
 }
 
 #[test]
-fn fallen_or_cut_walk_is_survived() {
-    both(TREE, |h| {
-        h.cut_walks();
+fn panicked_or_cut_walk_is_survived() {
+    in_both_orders(TREE, |h| {
+        h.truncate_scans();
         h.key("Ctrl+Shift+N");
         h.work();
         let said = Phrase::WalkLimit(pepe_lib::search::files::MAX_FILES).to_string();
@@ -554,7 +554,7 @@ fn fallen_or_cut_walk_is_survived() {
 fn list_of_files_is_pressed_and_rolled_over_the_whole_pane() {
     let names: Vec<String> = (0..40).map(|at| format!("имя-{at:02}.txt")).collect();
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "текст\n")).collect();
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         h.open("имя-00.txt", false);
         h.key("Ctrl+Shift+N");
         h.work();
@@ -564,7 +564,7 @@ fn list_of_files_is_pressed_and_rolled_over_the_whole_pane() {
             y: pane.y + pane.height - 3.0,
         };
         h.wheel(beside, 1.0);
-        h.pass(Duration::from_secs(2));
+        h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.prompt().unwrap().rows.unwrap().top, 3.0);
         assert_eq!(h.see::<Viewport>(&h.path("имя-00.txt")).unwrap().top, 0.0);
         h.exec.move_pointer(beside);
@@ -587,7 +587,7 @@ const PROJECT: &[(&str, &str)] = &[
     ("c.txt", "shown\n"),
 ];
 
-fn picked(h: &Harness) -> (usize, usize) {
+fn selected_row(h: &Harness) -> (usize, usize) {
     let rows = h.prompt().unwrap().rows.unwrap();
 
     (rows.count, rows.selected)
@@ -595,7 +595,7 @@ fn picked(h: &Harness) -> (usize, usize) {
 
 #[test]
 fn project_is_searched_once_after_a_pause() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         assert!(says(h, t(Label::WhatToSearch)), "{:?}", words(h));
@@ -610,14 +610,14 @@ fn project_is_searched_once_after_a_pause() {
         h.wait(20);
         h.work();
         assert_eq!(h.walks().1, 1);
-        assert_eq!(picked(h), (3, 0));
+        assert_eq!(selected_row(h), (3, 0));
         for text in ["a.txt", "b.txt", "foo one", "third foo", "foo two"] {
             assert!(says(h, text), "{text} {:?}", words(h));
         }
         assert_eq!(peek(h).as_deref(), Some("a.txt"));
         assert_eq!(caret(h, "a.txt"), ((0, 0), (0, 3)));
         h.key("Down");
-        assert_eq!((picked(h), caret(h, "a.txt").0), ((3, 1), (2, 6)));
+        assert_eq!((selected_row(h), caret(h, "a.txt").0), ((3, 1), (2, 6)));
         h.key("Down");
         h.work();
         assert_eq!(
@@ -635,7 +635,7 @@ fn project_is_searched_once_after_a_pause() {
 
 #[test]
 fn window_opens_with_the_former_list_until_the_disk_changes() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
@@ -645,7 +645,7 @@ fn window_opens_with_the_former_list_until_the_disk_changes() {
         h.walks();
         h.key("Ctrl+Shift+F");
         assert_eq!(
-            (h.prompt().unwrap().text.as_str(), picked(h)),
+            (h.prompt().unwrap().text.as_str(), selected_row(h)),
             ("foo", (3, 1))
         );
         h.wait(500);
@@ -655,31 +655,31 @@ fn window_opens_with_the_former_list_until_the_disk_changes() {
         // Другое искомое и снова прежнее: сохранённый ответ - сразу, свежий - следом.
         h.grep("third");
         h.work();
-        assert_eq!(picked(h), (1, 0));
+        assert_eq!(selected_row(h), (1, 0));
         h.key("Ctrl+A");
         h.type_in("foo");
         h.wait(120);
-        assert_eq!(picked(h), (3, 0), "сразу");
+        assert_eq!(selected_row(h), (3, 0), "сразу");
         h.key("Down");
         std::fs::write(h.path("d.txt"), "foo\n").unwrap();
         h.work();
-        assert_eq!(picked(h), (4, 1), "выбор стоит");
+        assert_eq!(selected_row(h), (4, 1), "выбор стоит");
         h.key("Esc");
         h.watched(&["d.txt"]);
         h.work();
         h.walks();
         h.key("Ctrl+Shift+F");
-        assert_eq!(picked(h).0, 0, "диск менялся");
+        assert_eq!(selected_row(h).0, 0, "диск менялся");
         h.wait(120);
-        assert_eq!(picked(h).0, 0, "сохранённого ответа нет");
+        assert_eq!(selected_row(h).0, 0, "сохранённого ответа нет");
         h.work();
-        assert_eq!((h.walks().1, picked(h).0), (1, 4));
+        assert_eq!((h.walks().1, selected_row(h).0), (1, 4));
     });
 }
 
 #[test]
 fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         h.type_in("foo");
@@ -687,22 +687,22 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         let former = h.start();
         h.type_in(" two");
         h.finish(former);
-        assert_eq!(picked(h).0, 0);
+        assert_eq!(selected_row(h).0, 0);
         h.wait(120);
         // Снятая работа бросается на полпути.
         let works = h.exec.take_works();
         assert_eq!(works.len(), 1);
         h.key("Esc");
-        h.dropped();
+        h.stale_searches();
         for work in works {
-            let done = work.run(&*h.world);
+            let done = work.run(&*h.system);
             h.exec.work_finished(done);
         }
-        assert_eq!(h.dropped(), 1);
+        assert_eq!(h.stale_searches(), 1);
         h.key("Ctrl+Shift+F");
-        assert_eq!(picked(h).0, 0);
+        assert_eq!(selected_row(h).0, 0);
         h.wait(120);
-        assert_eq!(picked(h).0, 0, "брошенное не сохранено");
+        assert_eq!(selected_row(h).0, 0, "брошенное не сохранено");
         h.work();
     });
 }
@@ -710,7 +710,7 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
 #[test]
 fn peek_is_the_text_itself() {
     let long: String = (0..100).map(|at| format!("строка {at}\n")).collect();
-    both(&[("a.txt", &long), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.txt", &long), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         h.grep("строка 50");
         h.work();
@@ -745,7 +745,7 @@ fn peek_is_the_text_itself() {
 /// Ctrl+F из предпросмотра берёт выделенное в нём.
 #[test]
 fn find_takes_the_selection_of_the_preview() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
@@ -759,7 +759,7 @@ fn find_takes_the_selection_of_the_preview() {
         h.grep("foo");
         h.work();
         let at = h.at(&h.text_area("a.txt"), 1, 2);
-        h.tap(at, Button::Left, 2);
+        h.click_times(at, Button::Left, 2);
         h.key("Ctrl+F");
         let line = h.prompt().unwrap();
         assert_eq!((line.kind, &*line.text), (SearchKind::Find, "second"));
@@ -767,8 +767,8 @@ fn find_takes_the_selection_of_the_preview() {
         h.key("Esc");
         h.key("Ctrl+Shift+F");
         h.work();
-        h.pass(Duration::from_secs(1));
-        h.tap(h.at(&h.text_area("a.txt"), 1, 2), Button::Left, 2);
+        h.advance_and_wake(Duration::from_secs(1));
+        h.click_times(h.at(&h.text_area("a.txt"), 1, 2), Button::Left, 2);
         h.key("Ctrl+Shift+F");
         assert_eq!(h.focus(), PROMPT);
         assert_eq!(h.prompt().unwrap().text, "second", "и поиск по проекту");
@@ -777,7 +777,7 @@ fn find_takes_the_selection_of_the_preview() {
 
 #[test]
 fn ctrl_press_in_the_preview_opens_its_file_for_good() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
@@ -795,28 +795,32 @@ fn ctrl_press_in_the_preview_opens_its_file_for_good() {
 }
 
 #[test]
-fn rows_are_picked_by_one_press_and_opened_by_two() {
-    both(PROJECT, |h| {
+fn rows_are_selected_by_one_press_and_opened_by_two() {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
         let file = h.label(&PROMPT, "b.txt");
         h.press(file, Button::Left);
         h.work();
-        assert_eq!((picked(h).1, peek(h).as_deref()), (2, Some("b.txt")));
+        assert_eq!((selected_row(h).1, peek(h).as_deref()), (2, Some("b.txt")));
         h.click(&h.text_area("b.txt"), 0, 0);
         assert_eq!(h.focus(), h.text_area("b.txt"));
         h.click_label(&PROMPT, t(Label::ProjectSearch));
         assert_eq!(h.focus(), PROMPT, "окошко берёт клавиши у предпросмотра");
         h.click(&h.text_area("b.txt"), 0, 0);
         h.press(h.label(&PROMPT, "third foo"), Button::Left);
-        assert_eq!((picked(h).1, h.focus()), (1, PROMPT), "клавиши - строке");
+        assert_eq!(
+            (selected_row(h).1, h.focus()),
+            (1, PROMPT),
+            "клавиши - строке"
+        );
         h.work();
         h.hold("Shift");
-        h.pass(Duration::from_secs(1));
+        h.advance_and_wake(Duration::from_secs(1));
         // Имя файла и его первая найденная - одна и та же строка.
-        h.tap(file, Button::Left, 1);
-        h.tap(h.label(&PROMPT, "foo two"), Button::Left, 1);
+        h.click_times(file, Button::Left, 1);
+        h.click_times(h.label(&PROMPT, "foo two"), Button::Left, 1);
         h.hold("");
         h.work();
         assert!(h.prompt().is_none());
@@ -829,7 +833,7 @@ fn rows_are_picked_by_one_press_and_opened_by_two() {
 #[test]
 fn press_past_the_window_closes_it_and_presses_nothing_below() {
     let long = "shown\n".repeat(60);
-    both(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
@@ -851,7 +855,7 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
             "под затемнением наведения нет"
         );
         h.wheel(edge, 1.0);
-        h.pass(Duration::from_secs(2));
+        h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("c.txt")).unwrap().top, 0.0);
         h.press(edge, Button::Right);
         assert!(h.popup(AreaId::Menu), "меню текста");
@@ -874,7 +878,7 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
 /// Список опустел: предпросмотр остаётся с прежним файлом.
 #[test]
 fn preview_stays_while_the_list_is_empty() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
@@ -882,7 +886,7 @@ fn preview_stays_while_the_list_is_empty() {
         h.type_in("zzz");
         h.wait(120);
         h.work();
-        assert_eq!(picked(h).0, 0);
+        assert_eq!(selected_row(h).0, 0);
         assert_eq!(peek(h).as_deref(), Some("a.txt"));
         assert_ne!(h.text("a.txt"), "<закрыт>");
     });
@@ -892,7 +896,7 @@ fn preview_stays_while_the_list_is_empty() {
 #[test]
 fn no_hover_below_the_window() {
     let long = "shown\n".repeat(60);
-    both(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", "foo\n"), ("c.txt", &long)], |h| {
         h.open("c.txt", false);
         let pane = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
         let low = Point {
@@ -918,13 +922,13 @@ fn no_hover_below_the_window() {
 
 #[test]
 fn near_name_is_searched_by_enter_but_not_by_its_holding() {
-    both(&[("a.txt", "needle\n"), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.txt", "needle\n"), ("c.txt", "shown\n")], |h| {
         init(h);
         h.resize(1300.0, 800.0);
         h.open("c.txt", false);
         h.grep("neddle");
         h.work();
-        assert_eq!(picked(h).0, 0);
+        assert_eq!(selected_row(h).0, 0);
         assert!(says(h, "needle"), "{:?}", words(h));
         h.repeat("Enter");
         assert_eq!(h.prompt().unwrap().text, "neddle", "удержание");
@@ -932,7 +936,7 @@ fn near_name_is_searched_by_enter_but_not_by_its_holding() {
         assert_eq!(h.prompt().unwrap().text, "needle");
         h.wait(120);
         h.work();
-        assert_eq!(picked(h), (1, 0));
+        assert_eq!(selected_row(h), (1, 0));
         h.repeat("Enter");
         assert!(h.prompt().is_some(), "удержание не открывает");
         h.key("Ctrl+A");
@@ -954,19 +958,19 @@ fn init(h: &Harness) {
 }
 
 #[test]
-fn fallen_project_search_leaves_an_empty_list() {
-    both(PROJECT, |h| {
+fn panicked_project_search_leaves_an_empty_list() {
+    in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("¶");
         assert!(says(h, t(Label::NothingFound)), "{:?}", words(h));
         h.grep("foo");
-        assert_eq!(picked(h).0, 3);
+        assert_eq!(selected_row(h).0, 3);
     });
 }
 
 #[test]
 fn found_lines_take_the_colours_of_their_files() {
-    both(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
+    in_both_orders(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         let tints = |h: &Harness| {
             let drawn = h.exec.drawn(&PROMPT).next().unwrap().items();
@@ -1032,7 +1036,7 @@ fn failed(count: usize, files: usize, failed: &str) -> String {
 
 #[test]
 fn project_replace_edits_open_texts_and_writes_closed_files() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         assert!(says(h, "n1 id2") && says(h, "x n3"), "{:?}", words(h));
         // Флажок снимает файл с замены.
@@ -1067,7 +1071,7 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         // Ищется заново: на диске остались открытый и снятый.
         h.wait(120);
         h.work();
-        assert_eq!(picked(h).0, 2);
+        assert_eq!(selected_row(h).0, 2);
         let said = h.notice().map(|it| it.0.to_owned());
         assert_eq!(said, Some(done(4, 2)), "предпросмотр сообщения не гасит");
         h.key("Esc");
@@ -1082,11 +1086,11 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
 
 #[test]
 fn files_changed_meanwhile_are_not_overwritten() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         // Файл сменился после поиска: меняется то, что в нём есть.
         h.rewrite("skipped.txt", "id9 своё\n");
-        h.meddle("closed.txt", "чужое id7\n");
+        h.change_during_replace("closed.txt", "чужое id7\n");
         swap(h);
         let planned = h.start();
         // Текст правлен, пока замену готовили.
@@ -1114,7 +1118,7 @@ fn files_changed_meanwhile_are_not_overwritten() {
 /// Файл открыли и правят, пока его замена ждёт записи: правки целы, на диске - прежнее.
 #[test]
 fn file_opened_and_edited_before_its_turn_is_left_alone() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
         let planned = h.start();
@@ -1151,7 +1155,7 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
 fn file_without_matches_edited_meanwhile_is_not_refused() {
     let mut files = SWAPS.to_vec();
     files.push(("other.txt", "nothing\n"));
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         swapping(h);
         swap(h);
         let planned = h.start();
@@ -1168,7 +1172,7 @@ fn file_without_matches_edited_meanwhile_is_not_refused() {
 /// Файл открыли, но не правят, пока его замена ждёт записи: заменён на диске, текст - с него.
 #[test]
 fn file_opened_before_its_turn_takes_the_replaced_text() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
         let planned = h.start();
@@ -1182,8 +1186,8 @@ fn file_opened_before_its_turn_takes_the_replaced_text() {
 }
 
 #[test]
-fn every_refusal_of_a_write_is_told_and_harms_nothing() {
-    both(SWAPS, |h| {
+fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         h.no_writes(true);
         swap(h);
@@ -1216,7 +1220,7 @@ fn every_refusal_of_a_write_is_told_and_harms_nothing() {
 fn panics_amid_the_replace_leave_whole_files() {
     for part in [ComponentId::Search, ComponentId::Disk, ComponentId::Texts] {
         for turn in 0..3 {
-            both(SWAPS, |h| {
+            in_both_orders(SWAPS, |h| {
                 swapping(h);
                 swap(h);
                 for at in 0..6 {
@@ -1251,13 +1255,13 @@ fn panics_amid_the_replace_leave_whole_files() {
 
 #[test]
 fn nothing_is_replaced_while_searching_or_found_nothing() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         h.type_in("x");
         swap(h);
         h.wait(120);
         h.work();
-        assert_eq!(picked(h).0, 0);
+        assert_eq!(selected_row(h).0, 0);
         swap(h);
         h.settle();
         assert_eq!(h.on_disk("closed.txt"), "x id3\r\nid4\n");
@@ -1268,7 +1272,7 @@ fn nothing_is_replaced_while_searching_or_found_nothing() {
 /// Окно закрывают посреди замены: записи начатой доходят до конца.
 #[test]
 fn window_waits_for_the_files_being_replaced() {
-    both(SWAPS, |h| {
+    in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
         let planned = h.start();
@@ -1287,7 +1291,7 @@ fn window_waits_for_the_files_being_replaced() {
 /// Файл в предпросмотре - открытый: он правлен и остаётся вкладкой.
 #[test]
 fn replaced_in_the_preview_stays_open() {
-    both(&SWAPS[1..], |h| {
+    in_both_orders(&SWAPS[1..], |h| {
         h.open("shown.txt", false);
         h.key("Ctrl+Shift+R");
         h.type_in("z");
@@ -1311,7 +1315,7 @@ fn replaced_in_the_preview_stays_open() {
 // Паника.
 
 #[test]
-fn fallen_search_closes_its_line_and_opens_again() {
+fn panicked_search_closes_its_line_and_opens_again() {
     fn opened(h: &mut Harness) {
         h.open("c.txt", false);
     }
@@ -1340,7 +1344,7 @@ fn fallen_search_closes_its_line_and_opens_again() {
         ComponentCall::OnEvent,
         ComponentCall::Deadline,
     ] {
-        let fell = sweep_in(
+        let fell = panic_at_every_point_in(
             PROJECT,
             (ComponentId::Search, at),
             (opened, all),
@@ -1364,8 +1368,8 @@ fn fallen_search_closes_its_line_and_opens_again() {
 
 /// Переключатели переживают падение `Search`, открыта строка или закрыта.
 #[test]
-fn switches_survive_a_fallen_search() {
-    both(FOO, |h| {
+fn switches_survive_a_panicked_search() {
+    in_both_orders(FOO, |h| {
         h.open("a.txt", false);
         find(h, "foo");
         h.key("Alt+C");
@@ -1385,7 +1389,7 @@ fn switches_survive_a_fallen_search() {
 /// Предпросмотр и вкладка того же файла под затемнением рисуются оба.
 #[test]
 fn text_below_the_window_stays_drawn() {
-    both(PROJECT, |h| {
+    in_both_orders(PROJECT, |h| {
         h.open("a.txt", false);
         h.grep("foo");
         h.work();

@@ -6,7 +6,7 @@ use std::process::Command;
 use pepe_core::Cursor;
 
 use super::{
-    harness::{Harness, LINE, both},
+    harness::{Harness, LINE, in_both_orders},
     vcs::git,
 };
 use crate::{
@@ -46,7 +46,7 @@ fn long(word: &str, count: usize) -> String {
 /// соседняя панель забыты.
 #[test]
 fn any_opening_forgets_the_unfinished_jump() {
-    both(&[("here.txt", "x\n"), ("far.txt", "0\n1\n2\n3\n")], |h| {
+    in_both_orders(&[("here.txt", "x\n"), ("far.txt", "0\n1\n2\n3\n")], |h| {
         h.open("here.txt", false);
         let how = OpenParams {
             in_other_pane: true,
@@ -69,7 +69,7 @@ fn any_opening_forgets_the_unfinished_jump() {
 
 /// Просмотр ветки, в которой `hop.txt` сменился в строках 1 и 3.
 fn reviewing(reversed: bool) -> Harness {
-    let mut h = Harness::unstarted(&[("hop.txt", "a\nb\nc\nd\ne\n")], reversed);
+    let mut h = Harness::not_started(&[("hop.txt", "a\nb\nc\nd\ne\n")], reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -113,7 +113,7 @@ fn changed_line_hop_is_a_jump_back_and_forth() {
 #[test]
 fn press_in_the_text_of_the_other_pane_places_the_caret_at_once() {
     let text = long("одно", 100);
-    both(&[("a.txt", &text), ("b.txt", &text)], |h| {
+    in_both_orders(&[("a.txt", &text), ("b.txt", &text)], |h| {
         h.open("a.txt", false);
         h.open("b.txt", true);
         h.key("Ctrl+1");
@@ -144,7 +144,7 @@ fn drawn(h: &Harness, name: &str) -> f64 {
 #[test]
 fn wheel_over_the_other_pane_then_over_its_own_stops_the_other() {
     let text: String = (0..200).map(|line| format!("{line}\n")).collect();
-    both(&[("a.txt", &text), ("b.txt", &text)], |h| {
+    in_both_orders(&[("a.txt", &text), ("b.txt", &text)], |h| {
         h.open("a.txt", false);
         h.open("b.txt", true);
         let focus = h.focus();

@@ -1,6 +1,6 @@
 //! Наведение: полоса сервера, кэш по отправленному, отмена и устаревание.
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
@@ -33,7 +33,7 @@ fn learnt(h: &mut Harness) -> String {
 
 #[test]
 fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let first = learnt(h);
         h.mark("!");
         h.point("a.rs", 0, 1);
@@ -51,13 +51,17 @@ fn second_hover_is_answered_at_once_and_then_by_the_fresh_one() {
 /// последним.
 #[test]
 fn another_word_cancels_the_question_about_the_former() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
         h.work();
         h.point("a.rs", 0, 6);
         h.work();
-        assert_eq!(h.withdrawn(), 1, "серверу сказано, что ответ не нужен");
+        assert_eq!(
+            h.cancelled_requests(),
+            1,
+            "серверу сказано, что ответ не нужен"
+        );
         h.settle();
         assert!(h.hint().unwrap().starts_with("beta"));
         // Отправка идёт, а слово уже другое.
@@ -65,7 +69,7 @@ fn another_word_cancels_the_question_about_the_former() {
         let sending = h.start();
         h.point("a.rs", 0, 0);
         h.finish(sending);
-        assert_eq!(h.withdrawn(), 2);
+        assert_eq!(h.cancelled_requests(), 2);
         h.settle();
         assert!(h.hint().unwrap().starts_with("alpha"));
         // Два вопроса, не начатые: до сервера дошёл только последний.
@@ -78,8 +82,8 @@ fn another_word_cancels_the_question_about_the_former() {
 }
 
 #[test]
-fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
-    both(FILES, |h| {
+fn pointer_moved_to_the_frame_takes_the_hint_and_the_question_off() {
+    in_both_orders(FILES, |h| {
         let frame = Point { x: 400.0, y: 5.0 };
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
@@ -91,7 +95,7 @@ fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
         h.work();
         h.exec.counts = Default::default();
         h.exec.move_pointer(frame);
-        assert_eq!(h.withdrawn(), 1);
+        assert_eq!(h.cancelled_requests(), 1);
         h.settle();
         assert_eq!(h.hint(), None);
         let left = (h.text_area("a.rs"), Input::Leave(InputSource::Text));
@@ -107,9 +111,9 @@ fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
 
 /// Ответ упавшему не приходит: ни придержанный сервером, ни ещё не отправленный вопрос.
 #[test]
-fn answer_to_the_fallen_is_not_delivered() {
+fn answer_to_the_panicked_is_not_delivered() {
     for sent in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.point("a.rs", 0, 0);
             if sent {
@@ -117,7 +121,7 @@ fn answer_to_the_fallen_is_not_delivered() {
             }
             h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Down");
-            h.assert_fell();
+            h.assert_panicked();
             h.exec.counts = Default::default();
             h.settle();
             assert_eq!(h.hint(), None);
@@ -129,7 +133,7 @@ fn answer_to_the_fallen_is_not_delivered() {
 
 #[test]
 fn change_on_disk_outdates_the_answer_and_own_save_does_not() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         learnt(h);
         h.change_on_disk("c.txt", "cccc");
         h.point("a.rs", 0, 0);
@@ -154,8 +158,8 @@ fn change_on_disk_outdates_the_answer_and_own_save_does_not() {
 }
 
 #[test]
-fn file_changed_on_disk_is_reloaded_and_its_old_answer_is_gone() {
-    both(FILES, |h| {
+fn file_changed_on_disk_is_reloaded_and_its_old_answer_is_cleared() {
+    in_both_orders(FILES, |h| {
         learnt(h);
         let disk = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().disk;
         let stamp = disk(h);
@@ -171,7 +175,7 @@ fn file_changed_on_disk_is_reloaded_and_its_old_answer_is_gone() {
 
 #[test]
 fn reopened_file_shows_the_saved_answers_at_once() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let hint = learnt(h);
         let outline = h.outline("a.rs").unwrap().1;
         h.close("a.rs");
@@ -193,7 +197,7 @@ fn reopened_file_shows_the_saved_answers_at_once() {
 
 #[test]
 fn file_changed_while_closed_has_no_saved_answer() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         learnt(h);
         h.close("a.rs");
         h.settle();
@@ -210,19 +214,19 @@ fn file_changed_while_closed_has_no_saved_answer() {
 /// Замечания к прежнему тексту стоят у своих строк.
 #[test]
 fn late_problems_are_moved_by_the_journal() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.problems("a.rs", &[1]);
         h.key("Enter");
         h.settle();
-        assert_eq!(h.noted("a.rs"), [(2, "замечание 1".into())]);
+        assert_eq!(h.problem_messages("a.rs"), [(2, "замечание 1".into())]);
     });
 }
 
 /// Ответ между переменой на диске и перечитыванием: сервер ещё держит прежний текст.
 #[test]
 fn answer_from_before_the_reload_is_not_shown_after_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         learnt(h);
         h.rewrite("a.rs", "alpha and more\n");
         h.watched(&["a.rs"]);
@@ -239,7 +243,7 @@ fn answer_from_before_the_reload_is_not_shown_after_it() {
 
 #[test]
 fn pointer_on_a_closed_text_asks_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         learnt(h);
         h.point("a.rs", 0, 0);
         let at = h.at(&h.text_area("a.rs"), 0, 0);
@@ -267,7 +271,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
         },
     ];
     for (case, reload) in reloaded.into_iter().enumerate() {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             learnt(h);
             h.rewrite("a.rs", "alpha and more\n");
             h.watched(&["a.rs"]);
@@ -285,12 +289,15 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
                 if sends.is_empty() {
                     break;
                 }
-                let sends = sends.into_iter().map(|work| work.run(&*h.world)).collect();
+                let sends = sends.into_iter().map(|work| work.run(&*h.system)).collect();
                 h.finish(sends);
             }
             h.release();
             assert!(h.hint().unwrap().starts_with("alpha"));
-            let checks: Vec<_> = checks.into_iter().map(|work| work.run(&*h.world)).collect();
+            let checks: Vec<_> = checks
+                .into_iter()
+                .map(|work| work.run(&*h.system))
+                .collect();
             if case < 2 {
                 h.finish(checks);
                 reload(h);
@@ -310,7 +317,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
 
 #[test]
 fn edit_closed_inside_the_pause_outdates_the_answers() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         learnt(h);
         h.key("x");
         let paths = vec![h.path("a.rs")];
@@ -323,7 +330,7 @@ fn edit_closed_inside_the_pause_outdates_the_answers() {
 
 #[test]
 fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.key("x");
         h.settle();

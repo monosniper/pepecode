@@ -11,7 +11,7 @@ use pepe_ui::{
     text::{UiText as Words, t},
 };
 
-use super::harness::{HEIGHT, Harness, WIDTH, both};
+use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
 use crate::{
     config::view::{CurrentSettings, Keymap, WrapSetting},
     exec::{
@@ -65,7 +65,7 @@ fn spot(spot: SettingsPart) -> SettingsSpot {
 /// модалки закрывают; раздел - нажатием.
 #[test]
 fn settings_open_and_close_every_way() {
-    both(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.key("Ctrl+Comma");
@@ -92,7 +92,7 @@ fn settings_open_and_close_every_way() {
 /// Стрелки, страницы и края - строки, Tab - разделы; правка текста под экраном отклонена.
 #[test]
 fn keys_pick_rows_sections_and_edits_are_refused() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         h.key("Down");
@@ -115,8 +115,8 @@ fn keys_pick_rows_sections_and_edits_are_refused() {
 
 /// Вправо на строке переноса - значение в файл и сразу в настройки; нажатие "+" размера кода.
 #[test]
-fn chosen_value_is_stored_and_applied() {
-    both(&[("a.txt", "один\n")], |h| {
+fn selected_value_is_stored_and_applied() {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         let wrap = !h.see::<WrapSetting>(&()).copied().unwrap();
@@ -140,7 +140,7 @@ fn chosen_value_is_stored_and_applied() {
 /// Поле узла GitLab: набранное пишется при Esc, при закрытии экрана и при смене проекта.
 #[test]
 fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.key("Ctrl+Shift+Comma");
         h.work();
         assert_eq!(screen(h), Some((3, 1)));
@@ -177,7 +177,7 @@ fn gitlab(h: &Harness) -> String {
 /// Отчёт о подключениях: знак горит, пока он идёт; строки - в разделе, знак погас.
 #[test]
 fn connections_report_lights_its_sign() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
         let signs = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
         let signs: Vec<_> = signs.iter().map(|(sign, _)| *sign).collect();
@@ -196,7 +196,7 @@ fn connections_report_lights_its_sign() {
 /// "Окружение": строки - у `Need`, выбор и колонка - у экрана; строка нужного копирует.
 #[test]
 fn environment_rows_come_from_the_need() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
         assert_eq!(screen(h).map(|(section, _)| section), Some(5));
@@ -214,7 +214,7 @@ fn environment_rows_come_from_the_need() {
 /// возвращает прежнюю раскладку.
 #[test]
 fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         let before = h.see::<Keymap>(&()).unwrap().strokes(K::EditDuplicate);
         h.key("Ctrl+Comma");
         h.key("Tab");
@@ -242,11 +242,11 @@ fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
 /// `Setup` упал: экран закрыт, знак отчёта погас.
 #[test]
 fn reset_after_panic_setup_closes_the_screen() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.key("Ctrl+Shift+Comma");
         h.panic_at(ComponentId::SettingsScreen, ComponentCall::Handle, 0);
         h.work();
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(screen(h), None);
         assert_eq!(h.sign(), "");
     });
@@ -255,8 +255,8 @@ fn reset_after_panic_setup_closes_the_screen() {
 /// Два значения подряд без ожидания записи: в настройках оба, в каком бы порядке ни пришли
 /// ответы записей.
 #[test]
-fn two_values_in_a_row_are_both_kept() {
-    both(&[], |h| {
+fn two_values_in_a_row_are_both_saved() {
+    in_both_orders(&[], |h| {
         let (wrap, inlays) = {
             let now = &h.see::<CurrentSettings>(&()).unwrap().settings;
             (!now.wrap, !now.inlays)
@@ -276,8 +276,8 @@ fn two_values_in_a_row_are_both_kept() {
 
 /// "Окружение": выбранная строка внизу видна - колонка сдвинута к ней.
 #[test]
-fn environment_column_follows_the_picked_row() {
-    both(&[], |h| {
+fn environment_column_follows_the_selected_row() {
+    in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
         h.work();
@@ -300,7 +300,7 @@ fn environment_column_follows_the_picked_row() {
 /// Путь файла настроек: вкладка файла, экран закрыт.
 #[test]
 fn file_link_opens_the_settings_tab_and_closes_the_screen() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         click(h, spot(SettingsPart::File));
@@ -316,7 +316,7 @@ fn file_link_opens_the_settings_tab_and_closes_the_screen() {
 #[test]
 fn closing_the_tab_under_the_screen_keeps_it() {
     let files = [("a.txt", "а\n"), ("b.txt", "б\n"), ("c.txt", "в\n")];
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         for (name, _) in files {
             h.open(name, false);
         }
@@ -335,7 +335,7 @@ fn closing_the_tab_under_the_screen_keeps_it() {
 /// Под экраном: перенос строк доходит до текста, закрытие вкладки - молча, копия с Shift - копия.
 #[test]
 fn keys_under_the_screen_go_as_in_main() {
-    both(&[("a.txt", "один два\n")], |h| {
+    in_both_orders(&[("a.txt", "один два\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         let wrapped = h.wrapped();
@@ -366,7 +366,7 @@ fn keys_under_the_screen_go_as_in_main() {
 /// снимается с него при назначении, итог - в строке статуса.
 #[test]
 fn search_by_press_and_collision_take_the_stroke_away() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.key("Ctrl+Comma");
         h.key("Tab");
         click(h, spot(SettingsPart::Keys(KeySpot::ByPress)));
@@ -399,7 +399,7 @@ fn search_by_press_and_collision_take_the_stroke_away() {
 /// Экран, открытый из дерева, возвращает клавиши редактору.
 #[test]
 fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Alt+1");
         h.key("Ctrl+Comma");
@@ -412,7 +412,7 @@ fn screen_opened_from_the_tree_gives_the_keys_back_to_the_editor() {
 /// Ctrl+Tab при одной вкладке: показывать нечего, а экран закрыт.
 #[test]
 fn ctrl_tab_closes_the_screen_even_with_one_tab() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         h.key("Ctrl+Tab");

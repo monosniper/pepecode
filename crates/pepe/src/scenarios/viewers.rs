@@ -11,7 +11,7 @@ use pepe_ui::{
     text::{UiText as Label, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
@@ -69,7 +69,7 @@ const FILES: &[(&str, &str)] = &[
 
 /// Окружение проверено снова: этих программ нет.
 fn without(h: &mut Harness, names: &[&str]) {
-    h.absent(names);
+    h.set_missing_programs(names);
     h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
@@ -118,7 +118,7 @@ fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
 /// Картинка и анимация встают видом; не картинка - надпись с причиной и отказ в строке статуса.
 #[test]
 fn picture_is_read_on_open_and_a_broken_one_says_why() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         assert_eq!(picture(h, "a.png"), Some(((4, 2), 0, None)));
@@ -138,7 +138,7 @@ fn picture_is_read_on_open_and_a_broken_one_says_why() {
 /// Кадр видео даёт подложный ffmpeg; пока он готовится - надпись о ходе и знак работы.
 #[test]
 fn video_frame_comes_from_ffmpeg_with_its_info() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.ask_open("clip.mp4", false);
         let finished = h.start();
         h.finish(finished);
@@ -161,7 +161,7 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
 /// Без ffmpeg кадра нет, о программе спрашивают; поставленная - кадр читается снова.
 #[test]
 fn video_without_ffmpeg_asks_for_it_and_reads_again_once_installed() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         without(h, &["ffprobe", "ffmpeg"]);
         h.open("clip.mp4", false);
         let (error, title, detail) = note(h, "clip.mp4").expect("надпись");
@@ -172,7 +172,7 @@ fn video_without_ffmpeg_asks_for_it_and_reads_again_once_installed() {
             "{:?}",
             h.title()
         );
-        h.absent(&[]);
+        h.set_missing_programs(&[]);
         h.key("Enter");
         h.settle();
         assert_eq!(h.title(), None);
@@ -184,7 +184,7 @@ fn video_without_ffmpeg_asks_for_it_and_reads_again_once_installed() {
 /// отказ и вопрос о ней.
 #[test]
 fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.zip", false);
         let Some(ViewerContentView::Archive { count, button, .. }) = viewed(h, "a.zip") else {
@@ -209,7 +209,7 @@ fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
 /// Сменившаяся картинка читается заново: по слежке и, без её события, по фокусу окна.
 #[test]
 fn changed_picture_is_read_again_by_the_watch_and_on_focus() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         std::fs::write(h.path("a.png"), GIF).unwrap();
@@ -235,7 +235,7 @@ fn changed_picture_is_read_again_by_the_watch_and_on_focus() {
 /// Переименованный едет за текстом, закрытый забыт; ответ закрытому отброшен.
 #[test]
 fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.rename("a.png", "b.png");
@@ -266,13 +266,13 @@ fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
 /// Упавший просмотрщик читает виды открытых заново.
 #[test]
 fn reset_reads_the_views_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.panic_at(ComponentId::Viewers, ComponentCall::Handle, 0);
         h.open("a.gif", false);
         h.settle();
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(picture(h, "a.png").map(|it| it.0), Some((4, 2)));
         assert_eq!(picture(h, "a.gif").map(|it| it.1), Some(2));
     });
@@ -282,7 +282,7 @@ fn reset_reads_the_views_again() {
 /// строке статуса; набор текста отклонён.
 #[test]
 fn keys_zoom_the_picture_and_unpack_the_archive() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.key("Equal");
@@ -310,7 +310,7 @@ fn keys_zoom_the_picture_and_unpack_the_archive() {
 /// нём.
 #[test]
 fn status_tells_the_size_and_the_zoom_of_a_picture() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         let status = |h: &Harness| {
             let rows = h.rows(&crate::status::view::STATUS);
@@ -351,7 +351,7 @@ fn status_tells_the_size_and_the_zoom_of_a_picture() {
 /// Переименованная картинка держит масштаб.
 #[test]
 fn rename_keeps_the_zoom() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.key("Equal");
@@ -382,7 +382,7 @@ fn drawn_frame(h: &Harness, name: &str) -> Option<usize> {
 /// другой панели срока нет, там стоит первый кадр.
 #[test]
 fn animation_runs_only_on_screen() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.gif", false);
         assert_eq!(drawn_frame(h, "a.gif"), Some(0));
@@ -401,7 +401,7 @@ fn animation_runs_only_on_screen() {
 /// Кнопки вида другой панели не подсвечиваются и руки не дают.
 #[test]
 fn other_pane_view_has_no_buttons() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.open("a.txt", true);
@@ -418,7 +418,7 @@ fn other_pane_view_has_no_buttons() {
 /// Распаковка, ответ на которую пришёл после закрытия архива, не начинается.
 #[test]
 fn closed_archive_is_not_unpacked() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.7z", false);
         h.key("Enter");
         h.close("a.7z");
@@ -453,7 +453,7 @@ fn spot(h: &Harness, name: &str, text: &str) -> Point {
 /// картинкой - хватка; нажатия на кнопки масштабируют.
 #[test]
 fn picture_is_drawn_with_its_bar_pill_and_dock() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         let pill = format!("4 × 2 · PNG · {}", size(PNG.len() as u64));
@@ -506,7 +506,7 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
 /// уже кнопке.
 #[test]
 fn other_pane_zoom_button_press_only_picks_the_pane() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.png", false);
         h.open("a.txt", true);
@@ -514,7 +514,7 @@ fn other_pane_zoom_button_press_only_picks_the_pane() {
         h.press(percent, Button::Left);
         assert_eq!(h.focus(), view_area(h.path("a.png")), "панель выбрана");
         assert_eq!(zoom(h, "a.png"), None, "масштаб прежний");
-        h.pass(std::time::Duration::from_secs(1));
+        h.advance_and_wake(std::time::Duration::from_secs(1));
         h.press(percent, Button::Left);
         assert!(
             zoom(h, "a.png").is_some(),
@@ -526,7 +526,7 @@ fn other_pane_zoom_button_press_only_picks_the_pane() {
 /// Кадр видео: кнопка проигрывателя в полосе и посреди кадра отдают файл программе системы.
 #[test]
 fn video_frame_plays_from_its_buttons() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("clip.mp4", false);
         let pill = format!("2 × 1 · 0:01 · h264 · {}", size("кадр".len() as u64));
         let drawn = words(h, "clip.mp4");
@@ -560,7 +560,7 @@ fn video_frame_plays_from_its_buttons() {
 /// Архив: карточка, таблица файлов, кнопка распаковки; на время распаковки кнопка отключена.
 #[test]
 fn archive_is_drawn_and_unpacks_from_its_button() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         binary(h);
         h.open("a.zip", false);
         let Some(ViewerContentView::Archive { button, .. }) = viewed(h, "a.zip") else {
@@ -595,7 +595,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
 /// Отказ чтения - надпись посреди вида с причиной.
 #[test]
 fn broken_picture_is_drawn_as_its_notice() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("bad.png", false);
         let drawn = words(h, "bad.png");
         assert!(
@@ -716,7 +716,7 @@ fn page_widths(h: &Harness, name: &str) -> Vec<usize> {
 /// над видом - число страниц и текущая, она же - в строке статуса.
 #[test]
 fn pdf_opens_and_draws_only_what_is_seen() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let (pages, current, _, _) = book(h, "a.pdf").unwrap();
@@ -745,7 +745,7 @@ fn pdf_opens_and_draws_only_what_is_seen() {
 /// меняются сроком, пока страницы едут; далёкие забыты.
 #[test]
 fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.pages();
@@ -790,8 +790,8 @@ fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
 
 /// Страницы, которые ушли с экрана раньше, чем их нарисовали, не рисуются.
 #[test]
-fn pages_gone_from_sight_are_not_drawn() {
-    both(PDFS, |h| {
+fn pages_scrolled_out_of_sight_are_not_drawn() {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.pages();
@@ -811,7 +811,7 @@ fn pages_gone_from_sight_are_not_drawn() {
 /// Колесо листает ту часть, над которой указатель: страницы или полосу миниатюр.
 #[test]
 fn wheel_scrolls_the_part_under_the_pointer() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let first = book(h, "a.pdf").unwrap().1;
@@ -840,7 +840,7 @@ fn wheel_scrolls_the_part_under_the_pointer() {
 /// Миниатюра: рука и подсветка под указателем, нажатие ставит страницы на её страницу сразу.
 #[test]
 fn thumb_press_goes_to_its_page() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
@@ -878,7 +878,7 @@ fn thumb_press_goes_to_its_page() {
 /// Сменилась ширина страниц: страница прежней ширины не рисуется, а просится заново.
 #[test]
 fn page_of_the_previous_width_is_asked_again() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let (before, _) = sheets(h, "a.pdf");
@@ -898,7 +898,7 @@ fn page_of_the_previous_width_is_asked_again() {
 /// Сменился размер кода: ширина страниц - по ширине знака кода, они просятся заново.
 #[test]
 fn code_size_asks_pages_again() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let width = sheets(h, "a.pdf").0[0].1;
@@ -913,7 +913,7 @@ fn code_size_asks_pages_again() {
 /// Не PDF - надпись с причиной и отказ в строке статуса.
 #[test]
 fn broken_pdf_says_why() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         h.open("bad.pdf", false);
         let (error, title, _) = note(h, "bad.pdf").expect("надпись");
         assert!(error);
@@ -932,7 +932,7 @@ fn broken_pdf_says_why() {
 /// Сменившийся на диске PDF читается заново: по слежке и по фокусу окна.
 #[test]
 fn changed_pdf_is_read_again() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         std::fs::write(h.path("a.pdf"), pdf(5)).unwrap();
@@ -950,7 +950,7 @@ fn changed_pdf_is_read_again() {
 /// Страницы прежнего документа, нарисованные после перечитывания, в новый не встают.
 #[test]
 fn pages_of_the_previous_document_are_dropped() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.key("End");
@@ -971,7 +971,7 @@ fn pages_of_the_previous_document_are_dropped() {
 /// Переименованный PDF стоит на той же странице, страницы просятся под новым именем.
 #[test]
 fn rename_keeps_the_page() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
@@ -995,7 +995,7 @@ fn rename_keeps_the_page() {
 /// Скрытая вкладка PDF ничего не просит и срока не даёт; показанная - просит.
 #[test]
 fn hidden_pdf_asks_nothing() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.open("a.txt", false);
@@ -1016,7 +1016,7 @@ fn hidden_pdf_asks_nothing() {
 /// В другой панели колесо листает PDF, а миниатюры не нажимаются и руки не дают.
 #[test]
 fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         let first = book(h, "a.pdf").unwrap().1;
@@ -1042,7 +1042,7 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
 /// Нажатие на миниатюру другой панели только выбирает панель: кнопки другой панели молчат.
 #[test]
 fn other_pane_thumb_press_only_picks_the_pane() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.open("a.txt", true);
@@ -1056,7 +1056,7 @@ fn other_pane_thumb_press_only_picks_the_pane() {
 /// Закрытый PDF забыт: страницы, ответ на которые пришёл после закрытия, отброшены.
 #[test]
 fn closed_pdf_drops_late_pages() {
-    both(PDFS, |h| {
+    in_both_orders(PDFS, |h| {
         books(h);
         h.open("a.pdf", false);
         h.key("PageDown");

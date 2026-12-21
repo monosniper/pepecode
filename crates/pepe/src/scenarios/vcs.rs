@@ -11,7 +11,7 @@ use pepe_ui::{
     text::{UiText as Words, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -98,7 +98,7 @@ pub fn git(h: &Harness, arguments: &[&str]) {
 
 /// Проект `files` - репозиторий на ветке `trunk` с одним коммитом всех файлов; окно открыто.
 pub fn repo(files: &[(&str, &str)], reversed: bool) -> Harness {
-    let mut h = Harness::unstarted(files, reversed);
+    let mut h = Harness::not_started(files, reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -145,7 +145,7 @@ fn the_title_shows_the_branch_of_the_project() {
 
 #[test]
 fn without_git_the_title_has_no_branch() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let words = words(h, &FRAME);
         assert!(!words.iter().any(|it| it == "trunk"), "{words:?}");
     });
@@ -192,9 +192,9 @@ fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
 #[test]
 fn missing_git_is_asked_about_once_per_project() {
     for reversed in [false, true] {
-        let mut h = Harness::unstarted(FILES, reversed);
+        let mut h = Harness::not_started(FILES, reversed);
         git(&h, &["init", "-q", "-b", "trunk"]);
-        h.absent(&["git"]);
+        h.set_missing_programs(&["git"]);
         h.begin();
         assert!(
             h.title().is_some_and(|it| it.contains("git")),
@@ -323,7 +323,7 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
 
 /// Окно просмотра: проект `files` с коммитом `changed` поверх первого, изменения - от первого.
 fn reviewing(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -> Harness {
-    let mut h = Harness::unstarted(files, reversed);
+    let mut h = Harness::not_started(files, reversed);
     git(&h, &["init", "-q", "-b", "trunk"]);
     git(&h, &["add", "-A"]);
     git(&h, &["commit", "-q", "-m", "начало"]);
@@ -665,7 +665,7 @@ fn a_moved_cursor_stays_when_the_changes_come() {
 fn a_found_repository_paints_states_at_once() {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::unstarted(FILES, reversed);
+        let mut h = Harness::not_started(FILES, reversed);
         git(&h, &["init", "-q", "-b", "trunk"]);
         git(&h, &["add", "-A"]);
         git(&h, &["commit", "-q", "-m", "начало"]);

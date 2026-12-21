@@ -1,7 +1,7 @@
 //! Падения компонентов и потоков и поздние итоги работы: упавшее и отброшенное ничего не открывает
 //! и не теряет.
 
-use super::harness::both;
+use super::harness::in_both_orders;
 use crate::{
     exec::{ComponentCall, ComponentId, view::WorkIndicator},
     file_ops::view::NameField,
@@ -14,8 +14,8 @@ const FILES: &[(&str, &str)] = &[("a.txt", "а"), ("b.txt", "б\nв\n")];
 
 /// Поток чтения упал: файл не открыт, вкладки нет, сказано об этом с именем файла.
 #[test]
-fn fallen_reading_opens_nothing() {
-    both(FILES, |h| {
+fn panicked_reading_opens_nothing() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("упадёт.txt", false);
         assert_eq!(h.text("упадёт.txt"), "<закрыт>");
@@ -34,7 +34,7 @@ fn fallen_reading_opens_nothing() {
 #[test]
 fn check_of_a_closed_text_is_dropped() {
     for edited in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.txt", false);
             if edited {
                 h.key("x");
@@ -68,15 +68,15 @@ fn check_of_a_closed_text_is_dropped() {
 /// `FileOps` упал на Enter в поле имени: поле закрыто, ничего не начато, файл на месте; поле
 /// открывается снова.
 #[test]
-fn fall_on_the_typed_name_closes_the_field_and_starts_nothing() {
-    both(FILES, |h| {
+fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
+    in_both_orders(FILES, |h| {
         h.choose("a.txt");
         h.key("Shift+F6");
         assert!(h.see::<NameField>(&()).is_some(), "поле имени");
         h.type_in("z");
         h.panic_at(ComponentId::FileOps, ComponentCall::Input, 0);
         h.key("Enter");
-        h.assert_fell();
+        h.assert_panicked();
         assert!(h.see::<NameField>(&()).is_none(), "поле закрыто");
         assert!(h.start().is_empty(), "ничего не начато");
         h.settle();
@@ -93,14 +93,14 @@ fn fall_on_the_typed_name_closes_the_field_and_starts_nothing() {
 /// Чтение шло, `Texts` упал на другом открытии: дочитанное отброшено, знак работы погас,
 /// открывается файл снова как обычно.
 #[test]
-fn reading_finished_after_texts_fell_is_dropped() {
-    both(FILES, |h| {
+fn reading_finished_after_texts_panicked_is_dropped() {
+    in_both_orders(FILES, |h| {
         h.ask_open("b.txt", false);
         let read = h.start();
         assert_eq!(h.sign(), format!("{:?}", WorkIndicator::Opening));
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
-        h.assert_fell();
+        h.assert_panicked();
         h.finish(read);
         h.settle();
         assert_eq!(
@@ -117,13 +117,13 @@ fn reading_finished_after_texts_fell_is_dropped() {
 
 /// `Texts` упал на закрытии: оба текста и их вкладки на месте, редактор работает.
 #[test]
-fn fall_on_closing_keeps_the_texts_and_their_tabs() {
-    both(FILES, |h| {
+fn panic_on_closing_keeps_the_texts_and_their_tabs() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.key("Ctrl+W");
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         assert_eq!(
             (h.text("a.txt"), h.text("b.txt")),
@@ -147,10 +147,10 @@ const VIDEO: &[(&str, &str)] = &[("a.txt", "a\n"), ("clip.mp4", "кадр")];
 #[test]
 fn frame_of_a_closed_video_is_dropped() {
     for absent in [false, true] {
-        both(VIDEO, |h| {
+        in_both_orders(VIDEO, |h| {
             h.open("a.txt", false);
             if absent {
-                h.absent(&["ffprobe", "ffmpeg"]);
+                h.set_missing_programs(&["ffprobe", "ffmpeg"]);
                 h.exec.send(RequirementsMsg::Recheck);
                 h.settle();
             }

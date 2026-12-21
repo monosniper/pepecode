@@ -9,7 +9,7 @@ use pepe_ui::{
 };
 use serde_json::{Value, json};
 
-use super::harness::{self, Harness, able, both};
+use super::harness::{self, Harness, default_capabilities, in_both_orders};
 use crate::{
     config::msg::ConfigMsg,
     diag::view::HoveredProblem,
@@ -113,7 +113,7 @@ fn quiet(h: &mut Harness) {
 
 #[test]
 fn problems_of_the_server_are_underlined_marked_and_flag_the_name() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
@@ -128,7 +128,7 @@ fn problems_of_the_server_are_underlined_marked_and_flag_the_name() {
 
 #[test]
 fn places_of_the_server_are_shown_in_characters() {
-    both(&[("a.rs", "let ё😀 = x;\n")], |h| {
+    in_both_orders(&[("a.rs", "let ё😀 = x;\n")], |h| {
         h.open("a.rs", false);
         // 😀 - две единицы UTF-16.
         say(h, "a.rs", &[problem(0, (10, 11), "x")]);
@@ -138,7 +138,7 @@ fn places_of_the_server_are_shown_in_characters() {
 
 #[test]
 fn problems_follow_the_edits() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.key("Enter");
@@ -152,7 +152,7 @@ fn problems_follow_the_edits() {
 /// прежние места.
 #[test]
 fn problems_about_a_closed_opening_wait_for_fresh_ones() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         let path = h.path("a.rs");
         let old = h.see::<Text>(&path).map(|text| text.revision());
@@ -174,7 +174,7 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
 
 #[test]
 fn dead_server_takes_its_problems_away() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.servers_die();
@@ -186,7 +186,7 @@ fn dead_server_takes_its_problems_away() {
 
 #[test]
 fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         assert_eq!(h.inspected(), 1, "область проекта");
         h.open("a.rs", false);
@@ -213,7 +213,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
 
 #[test]
 fn checks_of_former_settings_are_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("a.rs", false);
         h.key("Ctrl+Home");
@@ -238,7 +238,7 @@ fn checks_of_former_settings_are_dropped() {
 
 #[test]
 fn own_problems_of_a_closed_file_stay_in_the_tree_and_the_server_ones_go() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
         h.type_in(" ");
@@ -263,7 +263,7 @@ fn own_problems_of_a_closed_file_stay_in_the_tree_and_the_server_ones_go() {
 
 #[test]
 fn foreign_change_on_the_disk_checks_the_changed_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, true);
         h.settle();
         h.rewrite("b.rs", "x\nTODO c\n");
@@ -277,7 +277,7 @@ fn foreign_change_on_the_disk_checks_the_changed_file() {
 
 #[test]
 fn lost_check_frees_the_queue() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
         h.open("упадёт.rs", false);
@@ -296,7 +296,7 @@ fn lost_check_frees_the_queue() {
 
 #[test]
 fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         h.point("a.rs", 1, 4);
@@ -316,7 +316,7 @@ fn tip_shows_the_problems_under_the_pointer_and_a_key_takes_it_off() {
 /// слове - у указателя.
 #[test]
 fn tip_stands_under_the_start_of_the_pointed_word() {
-    both(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
+    in_both_orders(&[("a.rs", "fn a() {\n    beta(gamma);\n}\n")], |h| {
         // Подсказки о слове нет: окошко - одно замечание.
         h.answers_with("textDocument/hover", |_| Value::Null);
         h.open("a.rs", false);
@@ -367,7 +367,7 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
 #[test]
 fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() {
     let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
             error: false,
@@ -387,10 +387,10 @@ fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() 
 
 /// Сервер Rust отдаёт исправления; курсор - у замечания.
 fn fixable(h: &mut Harness) {
-    let mut able = able();
+    let mut able = default_capabilities();
     let all = able.pointer_mut("/result/capabilities").unwrap();
     all["codeActionProvider"] = json!(true);
-    h.greeting(Some(able));
+    h.set_initialize_result(Some(able));
     h.open("a.rs", false);
     say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
     h.click(&h.text_area("a.rs"), 1, 4);
@@ -410,14 +410,14 @@ fn fix(h: &Harness, title: &str, text: &str, edit: bool) -> Value {
 }
 
 #[test]
-fn alt_enter_asks_the_server_with_its_problems_and_the_chosen_fix_edits_the_text() {
-    both(FILES, |h| {
+fn alt_enter_asks_the_server_with_its_problems_and_the_selected_fix_edits_the_text() {
+    in_both_orders(FILES, |h| {
         fixable(h);
         let answer = json!([fix(h, "Объявить b", "fn b() {}\n", true), {"title": "Другое", "kind": "refactor"}]);
         h.answers(ACTION, Ok(answer));
         h.key("Alt+Enter");
         h.settle();
-        let heard = h.heard(ACTION);
+        let heard = h.take_requests(ACTION);
         assert_eq!(
             heard[0]["context"]["diagnostics"][0]["message"],
             "не найдено b"
@@ -441,7 +441,7 @@ fn alt_enter_asks_the_server_with_its_problems_and_the_chosen_fix_edits_the_text
 
 #[test]
 fn fix_without_its_edit_is_finished_by_the_server() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fixable(h);
         h.answers(ACTION, Ok(json!([fix(h, "Объявить b", "", false)])));
         let done = json!({"title": "Объявить b", "edit": fix(h, "", "fn b() {}\n", true)["edit"]});
@@ -450,14 +450,14 @@ fn fix_without_its_edit_is_finished_by_the_server() {
         h.settle();
         h.key("Enter");
         h.settle();
-        assert_eq!(h.heard("codeAction/resolve").len(), 1);
+        assert_eq!(h.take_requests("codeAction/resolve").len(), 1);
         assert_eq!(h.text("a.rs"), "fn b() {}\nfn a() {\n    b();\n}\n");
     });
 }
 
 #[test]
 fn fix_of_the_former_text_is_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fixable(h);
         h.answers(
             ACTION,
@@ -472,8 +472,8 @@ fn fix_of_the_former_text_is_dropped() {
 }
 
 #[test]
-fn chosen_fix_of_the_former_text_is_not_applied() {
-    both(FILES, |h| {
+fn selected_fix_of_the_former_text_is_not_applied() {
+    in_both_orders(FILES, |h| {
         fixable(h);
         h.answers(ACTION, Ok(json!([fix(h, "Объявить b", "", false)])));
         h.answers("codeAction/resolve", Err("занят"));
@@ -487,17 +487,17 @@ fn chosen_fix_of_the_former_text_is_not_applied() {
 
 #[test]
 fn alt_enter_without_a_language_asks_nobody() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();
-        assert!(h.heard(ACTION).is_empty());
+        assert!(h.take_requests(ACTION).is_empty());
         assert!(!h.popup(AreaId::Menu));
     });
 }
 
 /// Подсказка переходов у курсора: её строки.
-fn told_at_the_caret(h: &Harness) -> Vec<String> {
+fn tip_at_the_caret(h: &Harness) -> Vec<String> {
     let tip = AreaRef {
         component: ComponentId::Nav,
         area: AreaId::InfoPopup,
@@ -510,27 +510,27 @@ fn told_at_the_caret(h: &Harness) -> Vec<String> {
 /// Исправлять нечего - подсказка у курсора: у текста без языка и у пустого ответа
 /// сервера; клавиша её гасит.
 #[test]
-fn nothing_to_fix_is_told_at_the_caret() {
-    both(FILES, |h| {
+fn nothing_to_fix_is_reported_at_the_caret() {
+    in_both_orders(FILES, |h| {
         let nothing = vec![t(Label::NothingToFix).to_owned()];
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();
-        assert_eq!(told_at_the_caret(h), nothing);
+        assert_eq!(tip_at_the_caret(h), nothing);
         h.key("Right");
         h.settle();
-        assert!(told_at_the_caret(h).is_empty(), "клавиша гасит");
+        assert!(tip_at_the_caret(h).is_empty(), "клавиша гасит");
         fixable(h);
         h.answers(ACTION, Ok(json!([])));
         h.key("Alt+Enter");
         h.settle();
-        assert_eq!(told_at_the_caret(h), nothing);
+        assert_eq!(tip_at_the_caret(h), nothing);
     });
 }
 
 #[test]
 fn reset_keeps_the_problems_and_the_queue() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
         h.type_in("x");
@@ -560,7 +560,7 @@ fn waves(h: &Harness) -> (usize, usize) {
 
 #[test]
 fn names_with_problems_are_waved_in_the_tabs_and_the_tree() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("Alt+1");
         h.settle();
@@ -574,7 +574,7 @@ fn names_with_problems_are_waved_in_the_tabs_and_the_tree() {
 #[test]
 fn error_mark_is_over_the_warning_mark_next_to_it() {
     let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
             error: false,
@@ -596,7 +596,7 @@ fn error_mark_is_over_the_warning_mark_next_to_it() {
 
 #[test]
 fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("a.rs", false);
         quiet(h);
@@ -612,11 +612,11 @@ fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
 
 #[test]
 fn fixes_are_asked_with_the_problems_under_the_cursor_in_the_units_of_the_server() {
-    both(&[("a.rs", "😀 b();\n")], |h| {
-        let mut able = able();
+    in_both_orders(&[("a.rs", "😀 b();\n")], |h| {
+        let mut able = default_capabilities();
         let all = able.pointer_mut("/result/capabilities").unwrap();
         all["codeActionProvider"] = json!(true);
-        h.greeting(Some(able));
+        h.set_initialize_result(Some(able));
         h.open("a.rs", false);
         // `b` - третья единица UTF-16 и второй символ.
         say(h, "a.rs", &[problem(0, (3, 4), "нет b")]);
@@ -625,14 +625,14 @@ fn fixes_are_asked_with_the_problems_under_the_cursor_in_the_units_of_the_server
         h.answers(ACTION, Ok(json!([])));
         h.key("Alt+Enter");
         h.settle();
-        let heard = h.heard(ACTION);
+        let heard = h.take_requests(ACTION);
         assert_eq!(heard[0]["context"]["diagnostics"][0]["message"], "нет b");
     });
 }
 
 #[test]
 fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("b.rs", false);
         h.type_in(" ");
@@ -652,7 +652,7 @@ fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
 
 #[test]
 fn edits_of_one_place_go_in_the_order_of_the_server() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fixable(h);
         let uri = lsp::uri(&h.path("a.rs"));
         let at = json!({"line": 0, "character": 0});
@@ -670,7 +670,7 @@ fn edits_of_one_place_go_in_the_order_of_the_server() {
 #[test]
 fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
     let long: String = (0..100).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(60, (1, 2), "ошибка")]);
         h.wait(3000);

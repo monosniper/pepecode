@@ -14,8 +14,8 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::both,
-    probes::{ObserverRecord, WitnessMsg},
+    harness::in_both_orders,
+    probes::{ObserverProbeMsg, ObserverRecord},
 };
 use crate::{
     exec::view::{AreaId, Point},
@@ -310,11 +310,13 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
 /// Ширина, значок, вид кнопок - по данным вопроса; прежнее окошко того же спросившего снято.
 #[test]
 fn window_looks_follow_from_the_question() {
-    both(&[("a.txt", "один\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n")], |h| {
         for (number, (name, width, roles, warning)) in LOOKS.iter().enumerate() {
             let question = window(name, &h.path(""));
             h.exec
-                .send(WitnessMsg::Pop(Box::new(PopupRequest::Question(question))));
+                .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Question(
+                    question,
+                ))));
             let view = h.see::<Dialog>(&AreaId::Modal).expect("окошко");
             let shown: Vec<ButtonKind> = view.buttons.iter().map(|(_, role)| *role).collect();
             assert_eq!((view.width, &shown[..]), (*width, *roles), "{name}");

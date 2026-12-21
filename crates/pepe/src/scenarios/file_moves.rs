@@ -7,7 +7,7 @@ use pepe_ui::{
     text::{Phrase, UiText as Label, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -69,8 +69,8 @@ fn buttons(dialog: &DialogView) -> Vec<&str> {
 /// Изменённый на диске файл не читается: без правок - отказ в строке статуса один раз, с
 /// правками - вопрос.
 #[test]
-fn changed_file_that_is_not_read_is_told_once_or_asked_about_with_edits() {
-    both(&[("a.rs", "alpha\n"), ("b.rs", "beta\n")], |h| {
+fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
+    in_both_orders(&[("a.rs", "alpha\n"), ("b.rs", "beta\n")], |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.key("x");
@@ -107,7 +107,7 @@ fn changed_file_that_is_not_read_is_told_once_or_asked_about_with_edits() {
 /// основная кнопка - последняя и выбрана сразу.
 #[test]
 fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
-    both(
+    in_both_orders(
         &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")],
         |h| {
             let edits = "несохранённые правки";
@@ -146,7 +146,7 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
 /// Папка над собой и над своей вложенной папкой - не место сброса; отпущенная там, она на месте.
 #[test]
 fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.click_row("src");
         h.click_row("src/in");
         let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
@@ -194,7 +194,7 @@ fn found_and_renamed(h: &mut Harness) {
 /// Найденное открывается по новому пути переименованной папки: и по проекту, и поиском файла.
 #[test]
 fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         found_and_renamed(h);
         h.watched_as(&[("src", false), ("lib", true)]);
         h.settle();
@@ -221,7 +221,7 @@ fn found_lines_lead_to_the_new_path_of_a_renamed_folder() {
 /// Строки найденного по проекту переезжают вместе с папкой сразу, до вести слежки.
 #[test]
 fn found_lines_move_with_the_renamed_folder_at_once() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         found_and_renamed(h);
         h.key("Ctrl+Shift+F");
         h.work();
@@ -235,7 +235,7 @@ fn found_lines_move_with_the_renamed_folder_at_once() {
 /// Поле имени выделяет основу без последнего расширения; у имени с точкой в начале - всё имя.
 #[test]
 fn rename_field_selects_the_stem_before_the_last_dot() {
-    both(&[("archive.tar.gz", "а"), (".env", "б")], |h| {
+    in_both_orders(&[("archive.tar.gz", "а"), (".env", "б")], |h| {
         let selection = |h: &Harness| h.see::<NameField>(&()).unwrap().selection;
         at(h, "archive.tar.gz");
         h.key("Shift+F6");
@@ -253,7 +253,7 @@ fn rename_field_selects_the_stem_before_the_last_dot() {
 /// Повтор отменённой копии возвращает её из корзины с прежним текстом.
 #[test]
 fn redo_brings_the_undone_copy_back() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Ctrl+C");
         key(h, "Ctrl+V");
@@ -274,7 +274,7 @@ fn redo_brings_the_undone_copy_back() {
 /// Отмена созданного файла убирает и созданные для него папки; повтор создаёт их снова.
 #[test]
 fn undone_creation_removes_the_new_folders_too() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         key(h, "Insert");
         name(h, "new/b.txt");

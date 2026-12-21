@@ -10,7 +10,7 @@ use pepe_ui::{
     text::{Phrase, UiText as Label, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -59,7 +59,7 @@ fn cross(h: &Harness, name: &str) -> Point {
 }
 
 /// Вкладку `name` несут в точку `to`; кнопка нажата.
-fn carry(h: &mut Harness, name: &str, to: Point) {
+fn drag_tab(h: &mut Harness, name: &str, to: Point) {
     let from = h.tab(name);
     h.exec.move_pointer(from);
     h.exec.press(from, Button::Left);
@@ -80,7 +80,7 @@ fn drawn(h: &Harness, right: bool) -> Vec<String> {
 
 #[test]
 fn press_shows_the_tab_and_its_cross_closes_it() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "|c.txt"]);
         assert_eq!(h.tabs(), "a.txt *b.txt|!*c.txt");
         let at = h.tab("a.txt");
@@ -110,8 +110,8 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
 }
 
 #[test]
-fn tab_under_the_pointer_is_lit_and_tells_its_path() {
-    both(ABC, |h| {
+fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let icons = |h: &Harness| {
             let lists = h.exec.drawn(&tab_bar_area(false)).next().unwrap();
@@ -164,7 +164,7 @@ fn tab_under_the_pointer_is_lit_and_tells_its_path() {
 
 #[test]
 fn edited_tab_has_a_dot_instead_of_the_cross() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt"]);
         let signs = |h: &Harness| {
             h.exec
@@ -215,7 +215,7 @@ fn tops(h: &Harness) -> [usize; 2] {
 
 #[test]
 fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
-    both(&many(), |h| {
+    in_both_orders(&many(), |h| {
         let height = |h: &Harness| place(h, &tab_bar_area(false)).height;
         h.open(MANY[0], false);
         let one = height(h);
@@ -261,7 +261,7 @@ fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
 
 #[test]
 fn only_the_panel_with_the_keys_rolls_and_the_other_shows_its_tab() {
-    both(&many(), |h| {
+    in_both_orders(&many(), |h| {
         opened(h, &MANY[..17]);
         h.open(MANY[17], true);
         assert!(h.tabs().ends_with("|!*18.txt"));
@@ -283,7 +283,7 @@ fn only_the_panel_with_the_keys_rolls_and_the_other_shows_its_tab() {
 
 #[test]
 fn rolled_rows_stay_when_the_tab_goes_to_the_other_panel() {
-    both(&many(), |h| {
+    in_both_orders(&many(), |h| {
         opened(h, &MANY);
         let last = tops(h)[0];
         h.key("Alt+Shift+Right");
@@ -296,12 +296,12 @@ fn rolled_rows_stay_when_the_tab_goes_to_the_other_panel() {
 
 #[test]
 fn neighbours_make_room_and_the_dropped_tab_takes_it() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let (a, b) = (h.tab("a.txt"), h.tab("b.txt"));
         // Ближе порога - не протяжка.
         let near = Point { x: b.x + 4.0, ..b };
-        carry(h, "b.txt", near);
+        drag_tab(h, "b.txt", near);
         assert!(!h.visible(&GHOST));
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.exec.move_pointer(a);
@@ -330,8 +330,8 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
 
 /// Место броска - по рядам без несомой вкладки; отпущенная доезжает от точки броска.
 #[test]
-fn drop_slot_is_counted_without_the_carried_tab() {
-    both(ABC, |h| {
+fn drop_slot_is_counted_without_the_dragged_tab() {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let (rect, _) = h
             .rows(&tab_bar_area(false))
@@ -342,7 +342,7 @@ fn drop_slot_is_counted_without_the_carried_tab() {
             x: rect.x + rect.width,
             y: rect.y + rect.height / 2.0,
         };
-        carry(h, "a.txt", to);
+        drag_tab(h, "a.txt", to);
         h.wait(1000);
         let flying = place(h, &GHOST);
         h.exec.release(to, Button::Left);
@@ -361,7 +361,7 @@ fn drop_slot_is_counted_without_the_carried_tab() {
 /// Колесо над полосой панели без клавиш не листает и полосу с клавишами.
 #[test]
 fn wheel_over_the_other_strip_leaves_the_own_rows() {
-    both(&many(), |h| {
+    in_both_orders(&many(), |h| {
         opened(h, &MANY[..17]);
         h.open(MANY[17], true);
         h.click(&h.text_area(MANY[16]), 0, 0);
@@ -381,7 +381,7 @@ fn wheel_over_the_other_strip_leaves_the_own_rows() {
 /// Ctrl+2 при одной панели клавиш не уводит.
 #[test]
 fn keys_stay_when_there_is_no_right_panel() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+2");
         h.key("x");
@@ -392,11 +392,11 @@ fn keys_stay_when_there_is_no_right_panel() {
 
 #[test]
 fn cancelled_tab_goes_back_home() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         for way in ["Esc", "окно", "мимо"] {
             let (a, home) = (h.tab("a.txt"), h.tab("c.txt"));
-            carry(h, "c.txt", a);
+            drag_tab(h, "c.txt", a);
             match way {
                 "Esc" => h.key("Esc"),
                 "окно" => h.exec.pointer_left(),
@@ -419,7 +419,7 @@ fn cancelled_tab_goes_back_home() {
 
 #[test]
 fn tab_dropped_on_the_right_half_opens_a_panel() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let sheet = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().sheet;
         let left = sheet.left as f64;
@@ -434,7 +434,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
                 .iter()
                 .any(|it| matches!(it, Item::FillAlpha { .. }))
         };
-        carry(h, "b.txt", at(0.4));
+        drag_tab(h, "b.txt", at(0.4));
         assert!(!lit(h), "левая половина - не цель");
         h.exec.move_pointer(at(0.6));
         assert!(lit(h));
@@ -444,7 +444,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
         h.wait(1000);
         // В другую полосу - перед вкладкой под указателем.
         let to = h.tab("b.txt");
-        carry(h, "a.txt", to);
+        drag_tab(h, "a.txt", to);
         assert!(!lit(h));
         h.exec.release(to, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|", "левая опустела и закрыта");
@@ -452,7 +452,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
         // Одной вкладке новая панель не нужна.
         h.close("b.txt");
         h.settle();
-        carry(h, "a.txt", at(0.6));
+        drag_tab(h, "a.txt", at(0.6));
         assert!(!lit(h));
         h.exec.release(at(0.6), Button::Left);
         assert_eq!(h.tabs(), "!*a.txt|");
@@ -461,10 +461,10 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
 
 #[test]
 fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let a = h.tab("a.txt");
-        carry(h, "b.txt", a);
+        drag_tab(h, "b.txt", a);
         h.rename("b.txt", "d.txt");
         h.settle();
         assert!(h.visible(&GHOST));
@@ -472,7 +472,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         assert_eq!(h.tabs(), "!*d.txt a.txt|");
         h.wait(1000);
         let d = h.tab("d.txt");
-        carry(h, "a.txt", d);
+        drag_tab(h, "a.txt", d);
         h.close("a.txt");
         h.settle();
         assert!(!h.visible(&GHOST));
@@ -487,7 +487,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
 
 #[test]
 fn keys_move_tabs_between_the_panels() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         h.key("Alt+Shift+Left");
         assert_eq!(h.tabs(), "!*c.txt|a.txt *b.txt");
@@ -518,7 +518,7 @@ fn acts_close_the_tabs_of_their_panel() {
     ];
     let files = [ABC, &[("d.txt", "г")]].concat();
     for (act, after) in acts {
-        both(&files, |h| {
+        in_both_orders(&files, |h| {
             opened(h, &["a.txt", "b.txt", "c.txt", "|d.txt"]);
             let b = h.tab("b.txt");
             h.press(b, Button::Left);
@@ -548,7 +548,7 @@ fn menu_of_a_tab_acts_on_that_tab() {
         (Label::CopyName, "!a.txt b.txt *c.txt|"),
     ];
     for (row, (label, after)) in items.into_iter().enumerate() {
-        both(ABC, |h| {
+        in_both_orders(ABC, |h| {
             opened(h, &["a.txt", "b.txt", "c.txt"]);
             let at = h.tab("a.txt");
             h.press(at, Button::Right);
@@ -582,7 +582,7 @@ fn menu_of_a_tab_acts_on_that_tab() {
 
 #[test]
 fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         h.resize(1600.0, 400.0);
         opened(h, &["a.txt", "b.txt", "|c.txt"]);
         let (a, b, c) = (h.tab("a.txt"), h.tab("b.txt"), h.tab("c.txt"));
@@ -608,7 +608,7 @@ fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
 
 #[test]
 fn delete_closes_a_menu_without_forget() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let at = h.tab("a.txt");
         h.press(at, Button::Right);
@@ -620,7 +620,7 @@ fn delete_closes_a_menu_without_forget() {
 
 #[test]
 fn path_of_the_shown_file_is_copied_by_its_keys() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         for (act, text) in [
             (K::PathCopy, h.path("b.txt").display().to_string()),
@@ -640,7 +640,7 @@ fn share(h: &Harness) -> f32 {
 
 #[test]
 fn border_between_the_panels_is_dragged_within_its_limits() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "|b.txt"]);
         let gap = |h: &Harness| {
             let gap = h.see::<WindowLayout>(&()).unwrap().dividers[1].unwrap();
@@ -672,14 +672,14 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
         // Второе нажатие подряд делит поровну; доля переживает закрытие панели.
         let at = gap(h);
         h.exec.move_pointer(at);
-        h.tap(at, Button::Left, 2);
+        h.click_times(at, Button::Left, 2);
         assert_eq!(share(h), 0.5);
     });
 }
 
 #[test]
 fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt"]);
         let rooms = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
         let before = rooms(h);
@@ -703,7 +703,7 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
 
 #[test]
 fn empty_editor_offers_the_searches() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         let words = |h: &Harness| -> Vec<String> {
             h.rows(&EDITOR).into_iter().map(|(_, text)| text).collect()
         };
@@ -738,7 +738,7 @@ fn empty_editor_offers_the_searches() {
 fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
     let names: Vec<String> = (0..6).map(|at| format!("漢字漢字漢字漢字{at}")).collect();
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, "x")).collect();
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         for name in &names {
             h.open(name, false);
         }
@@ -762,7 +762,7 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
 
 #[test]
 fn renamed_files_keep_their_places_in_both_panels() {
-    both(ABC, |h| {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "|c.txt"]);
         h.rename("b.txt", "e.txt");
         h.rename("c.txt", "f.txt");
@@ -776,11 +776,11 @@ fn renamed_files_keep_their_places_in_both_panels() {
 
 /// Другая вкладка закрыта посреди протяжки: несомая остаётся в руке.
 #[test]
-fn carried_tab_outlives_another_closed() {
-    both(ABC, |h| {
+fn dragged_tab_outlives_another_closed() {
+    in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt", "c.txt"]);
         let a = h.tab("a.txt");
-        carry(h, "b.txt", a);
+        drag_tab(h, "b.txt", a);
         assert!(h.visible(&GHOST));
         h.exec.send(crate::texts::msg::TextsMsg::Close {
             paths: vec![h.path("c.txt")],

@@ -6,8 +6,8 @@ use pepe_lib::lang::syntax::colors;
 use pepe_ui::{draw::TextDecorations, syntax::FileHighlight};
 
 use super::{
-    harness::{Harness, both},
-    probes::{ObserverRecord, WitnessMsg},
+    harness::{Harness, in_both_orders},
+    probes::{ObserverProbeMsg, ObserverRecord},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -58,7 +58,7 @@ fn take(h: &mut Harness) -> (Vec<RunnableWork>, Vec<RunnableWork>) {
 }
 
 fn run(h: &Harness, works: Vec<RunnableWork>) -> Vec<FinishedWork> {
-    works.into_iter().map(|work| work.run(&*h.world)).collect()
+    works.into_iter().map(|work| work.run(&*h.system)).collect()
 }
 
 /// Всё, кроме разбора, - до тишины; разборы - взятыми.
@@ -77,7 +77,7 @@ fn all_but_parsing(h: &mut Harness) -> Vec<RunnableWork> {
 
 #[test]
 fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         let (one, other) = (spans(h, "a.rs", 1), spans(h, "a.rs", 3));
@@ -105,7 +105,7 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
 
 #[test]
 fn answer_about_an_older_text_is_shown_moved() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.ask_open("a.rs", false);
         let parses = all_but_parsing(h);
         assert_eq!(parses.len(), 1);
@@ -158,7 +158,7 @@ fn shown_file_is_coloured_first() {
     // Показанный сеанс открывает первым: остальные прочитаны после него.
     let names = names(30);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         session(h, &names, "f00.rs");
         let order = steps(h);
         assert!(order.iter().all(|step| step.len() <= 4), "{order:?}");
@@ -173,7 +173,7 @@ fn shown_file_is_coloured_first() {
 fn tab_shown_later_is_coloured_next() {
     let names = names(12);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         session(h, &names, "f00.rs");
         let held = all_but_parsing(h);
         assert_eq!(held.len(), 4, "остальные ждут");
@@ -192,7 +192,7 @@ fn tab_shown_later_is_coloured_next() {
 
 #[test]
 fn text_with_the_keys_goes_before_the_neighbour() {
-    both(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
         for (name, aside) in [("a.rs", false), ("b.rs", true)] {
             h.open(name, aside);
         }
@@ -211,7 +211,7 @@ fn text_with_the_keys_goes_before_the_neighbour() {
 
 #[test]
 fn language_switched_off_takes_the_colours_away() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         assert!(decor(h, "a.rs").is_none());
@@ -233,7 +233,7 @@ fn language_switched_off_takes_the_colours_away() {
 
 #[test]
 fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
-    both(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE), ("b.rs", CODE)], |h| {
         h.no_grammar(Language::Rust);
         h.open("a.rs", false);
         h.open("b.rs", false);
@@ -251,7 +251,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
 
 #[test]
 fn installation_during_a_parse_does_not_trust_its_answer() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.no_grammar(Language::Rust);
         h.ask_open("a.rs", false);
         let parses = all_but_parsing(h);
@@ -264,8 +264,8 @@ fn installation_during_a_parse_does_not_trust_its_answer() {
 }
 
 #[test]
-fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
-    both(&[("a.rs", CODE)], |h| {
+fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.key("¶");
         h.settle();
@@ -283,7 +283,7 @@ fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
 
 #[test]
 fn colours_of_a_closed_text_are_dropped() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.ask_open("a.rs", false);
         let parses = all_but_parsing(h);
         h.close("a.rs");
@@ -303,7 +303,7 @@ fn colours_of_a_closed_text_are_dropped() {
 
 #[test]
 fn text_from_the_disk_keeps_the_colours_until_its_own() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "// один\nfn e() {\n    f();\n}\n");
         h.watched(&["a.rs"]);
@@ -319,7 +319,7 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
 
 #[test]
 fn moved_file_is_parsed_in_its_own_language() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.rename("a.rs", "a.txt");
         h.settle();
@@ -334,7 +334,7 @@ fn moved_file_is_parsed_in_its_own_language() {
 fn text_over_the_limit_is_not_parsed() {
     let long = format!("// {}\n", "x".repeat(Language::Rust.limit() - 4));
     assert_eq!(long.len(), Language::Rust.limit());
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         assert_eq!(h.parsed(), ["a.rs"]);
         h.key("x");
@@ -347,8 +347,8 @@ fn text_over_the_limit_is_not_parsed() {
 }
 
 #[test]
-fn fallen_owner_keeps_the_colours_and_parses_again() {
-    both(&[("a.rs", CODE)], |h| {
+fn panicked_owner_keeps_the_colours_and_parses_again() {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.panic_at(
             ComponentId::Highlighting,
@@ -357,7 +357,7 @@ fn fallen_owner_keeps_the_colours_and_parses_again() {
         );
         h.parsed();
         h.key("x");
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
@@ -368,7 +368,7 @@ fn fallen_owner_keeps_the_colours_and_parses_again() {
 
 #[test]
 fn saving_and_moving_the_caret_parse_nothing() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.key("x");
         h.settle();
@@ -383,7 +383,7 @@ fn saving_and_moving_the_caret_parse_nothing() {
 
 #[test]
 fn folded_lines_hide_and_come_back() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
         let shown = |h: &Harness| h.rows(&area).len();
@@ -409,8 +409,10 @@ fn folded_lines_hide_and_come_back() {
 
 fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
     let path = h.path(name);
-    h.exec
-        .send(WitnessMsg::Tint(FileColorsRequest { path, from_tabs }));
+    h.exec.send(ObserverProbeMsg::Tint(FileColorsRequest {
+        path,
+        from_tabs,
+    }));
 }
 
 /// Ответы на вопросы о кусках: число строк с цветами; `None` - цветов нет.
@@ -427,7 +429,7 @@ fn tinted(h: &Harness) -> Vec<Option<usize>> {
 #[test]
 fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
     let long = "// раз\n".repeat(Language::Rust.limit() / 10 + 1);
-    both(&[("a.rs", CODE), ("b.txt", "b"), ("long.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", CODE), ("b.txt", "b"), ("long.rs", &long)], |h| {
         for name in ["b.txt", "нет.rs", "long.rs"] {
             tint(h, name, false);
             h.settle();
@@ -456,7 +458,7 @@ fn pieces_of_a_file_on_disk_are_parsed_once_until_it_changes() {
 
 #[test]
 fn pieces_of_an_open_text_take_its_colours() {
-    both(&[("a.rs", CODE)], |h| {
+    in_both_orders(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
         h.parsed();
         tint(h, "a.rs", false);
@@ -478,7 +480,7 @@ fn pieces_of_an_open_text_take_its_colours() {
 fn pieces_do_not_outrun_the_shown_text() {
     let names = names(8);
     let files: Vec<(&str, &str)> = names.iter().map(|name| (&**name, CODE)).collect();
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         h.open("f00.rs", false);
         h.parsed();
         // Пробел: дополнение не спрашивает сервер, правка ждёт паузы набора.
@@ -496,7 +498,7 @@ fn pieces_do_not_outrun_the_shown_text() {
 /// Курсор остался за верхом экрана: свернуть - не повод к нему ехать.
 #[test]
 fn folding_does_not_scroll_to_the_caret() {
-    both(&[("a.rs", &CODE.repeat(20))], |h| {
+    in_both_orders(&[("a.rs", &CODE.repeat(20))], |h| {
         h.open("a.rs", false);
         h.wheel(h.at(&h.text_area("a.rs"), 1, 1), 5.0);
         h.wait(2000);

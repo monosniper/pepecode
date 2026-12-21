@@ -7,7 +7,7 @@ use std::fs;
 use pepe_lib::chat;
 
 use super::{
-    harness::{Harness, both},
+    harness::{Harness, in_both_orders},
     vcs::both_repo,
 };
 use crate::{
@@ -41,7 +41,7 @@ fn listed(h: &mut Harness) {
 /// Строка со своим списком, открытая поверх списка в панели, закрывает его; после неё - дерево.
 #[test]
 fn line_with_its_own_list_closes_the_shown_listing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         listed(h);
         h.key("Ctrl+Shift+N");
@@ -64,7 +64,7 @@ fn line_with_its_own_list_closes_the_shown_listing() {
 /// Сброс `Talk`, чей список в панели: список закрыт, клавиши - тексту.
 #[test]
 fn reset_of_talk_closes_its_listing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         listed(h);
         h.exec.panic_component(ComponentId::ClaudeChats);
@@ -94,7 +94,7 @@ fn panic_on_the_authors_asks_them_again() {
             let (asked, rest): (Vec<_>, Vec<_>) =
                 works.into_iter().partition(|it| it.name() == Some("blame"));
             blame = blame.or(asked.into_iter().next());
-            let done: Vec<_> = rest.into_iter().map(|it| it.run(&*h.world)).collect();
+            let done: Vec<_> = rest.into_iter().map(|it| it.run(&*h.system)).collect();
             let idle = done.is_empty();
             h.finish(done);
             if !h.exec.receive_background() && idle && blame.is_some() {
@@ -104,10 +104,10 @@ fn panic_on_the_authors_asks_them_again() {
         let blame = blame.expect("вопрос об авторах");
         assert_eq!(note(h, "a.txt"), None);
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
-        let done = blame.run(&*h.world);
+        let done = blame.run(&*h.system);
         h.exec.work_finished(done);
         while h.exec.receive_background() {}
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         assert!(
             note(h, "a.txt").is_some_and(|(line, _)| line == 0),
@@ -122,7 +122,7 @@ fn panic_on_the_authors_asks_them_again() {
 #[test]
 fn listing_of_the_former_project_is_dropped() {
     let files = &[("a.txt", "а"), ("src/c.txt", "в"), ("src/in/d.txt", "г")];
-    both(files, |h| {
+    in_both_orders(files, |h| {
         h.click_row("src");
         assert_eq!(h.tree(), ["src<*", " in>", " c.txt", "a.txt"]);
         fs::write(h.path("src/e.txt"), "д").unwrap();
@@ -147,7 +147,7 @@ fn listing_of_the_former_inner_root_is_dropped() {
         pepe_core::local_revisions(1);
         let dir = Harness::folder(files);
         let window = super::harness::window(super::harness::WIDTH, super::harness::HEIGHT);
-        let mut h = Harness::rooted(dir.clone(), dir.join("src"), window, reversed);
+        let mut h = Harness::with_root(dir.clone(), dir.join("src"), window, reversed);
         h.begin();
         assert_eq!(h.tree(), ["c.txt"]);
         fs::write(h.path("src/e.txt"), "д").unwrap();
@@ -182,13 +182,13 @@ fn theme(h: &Harness) -> String {
 /// тема - записанная.
 #[test]
 fn reread_overtaken_by_a_write_is_dropped() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = forest\n");
         h.configure(|settings| settings.theme_name = "forest".into());
         h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+Comma");
         h.key("Right");
-        h.assert_fell();
+        h.assert_panicked();
         let read = h.start();
         assert!(!read.is_empty(), "перечитывания нет");
         h.key("Right");
@@ -216,7 +216,7 @@ fn signs(h: &Harness) -> Vec<WorkIndicator> {
 /// проверка не начата.
 #[test]
 fn survey_answered_after_the_reset_of_need_is_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
@@ -227,14 +227,14 @@ fn survey_answered_after_the_reset_of_need_is_dropped() {
             "окружение проверено"
         );
         let surveys = h.surveys();
-        h.absent(&["git"]);
+        h.set_missing_programs(&["git"]);
         h.key("Enter");
         assert!(signs(h).contains(&WorkIndicator::CheckingEnvironment));
         let going = h.start();
         assert_eq!(h.surveys(), surveys + 1, "проверка начата");
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         assert!(
             !signs(h).contains(&WorkIndicator::CheckingEnvironment),
@@ -248,6 +248,6 @@ fn survey_answered_after_the_reset_of_need_is_dropped() {
             "поздний итог принят"
         );
         assert_eq!(h.surveys(), surveys + 1);
-        h.absent(&[]);
+        h.set_missing_programs(&[]);
     });
 }

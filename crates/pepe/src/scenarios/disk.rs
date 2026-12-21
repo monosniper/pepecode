@@ -6,8 +6,8 @@ use pepe_core::Encoding;
 use pepe_lib::{config::settings, files::disk::save::is_temporary};
 
 use super::{
-    harness::{Harness, both},
-    probes::{ObserverRecord, WitnessMsg},
+    harness::{Harness, in_both_orders},
+    probes::{ObserverProbeMsg, ObserverRecord},
     rules::cp1251,
 };
 use crate::{
@@ -60,7 +60,7 @@ fn choose(h: &mut Harness, item: usize, (from, to): (Encoding, Encoding)) {
 /// Знака нет в кодировке файла: файл не тронут, окошко; "Сохранить в UTF-8" - записан в ней.
 #[test]
 fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.open("a.rs", false);
         assert_eq!(encoding(h, "a.rs"), windows());
@@ -89,7 +89,7 @@ fn sign_outside_the_encoding_asks_and_utf8_saves_it() {
 /// Отмена в окошке о знаке: файл и правка те же, Ctrl+S спрашивает снова.
 #[test]
 fn sign_outside_the_encoding_cancelled_keeps_the_edit() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.open("a.rs", false);
         h.key("✓");
@@ -109,7 +109,7 @@ fn sign_outside_the_encoding_cancelled_keeps_the_edit() {
 /// Закрытие окна, "Сохранить", знака нет в кодировке: окно остаётся, правки целы.
 #[test]
 fn sign_outside_the_encoding_keeps_the_window() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.open("a.rs", false);
         h.key("✓");
@@ -125,8 +125,8 @@ fn sign_outside_the_encoding_keeps_the_window() {
 /// Файл переписан в windows-1251, у текста правки: "перечитать в" спрашивает о правках, ответ -
 /// текст файла в выбранной; байты не в UTF-8 - отказ в строке статуса, текст тот же.
 #[test]
-fn reread_asks_about_edits_and_takes_the_file_in_the_chosen_encoding() {
-    both(&[("a.rs", "x")], |h| {
+fn reread_asks_about_edits_and_takes_the_file_in_the_selected_encoding() {
+    in_both_orders(&[("a.rs", "x")], |h| {
         h.open("a.rs", false);
         h.key("y");
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
@@ -151,7 +151,7 @@ fn reread_asks_about_edits_and_takes_the_file_in_the_chosen_encoding() {
 /// Отмена вопроса о перечитывании: правки целы, файл не читается.
 #[test]
 fn reread_cancelled_keeps_the_edits() {
-    both(&[("a.rs", "x")], |h| {
+    in_both_orders(&[("a.rs", "x")], |h| {
         h.open("a.rs", false);
         h.key("y");
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
@@ -166,9 +166,9 @@ fn reread_cancelled_keeps_the_edits() {
 
 /// Правка, пока файл читается в выбранной кодировке: прочитанное не затирает набранное.
 #[test]
-fn edit_during_the_reread_is_kept() {
+fn edit_during_the_reread_is_preserved() {
     for typed_first in [true, false] {
-        both(&[("a.rs", "x")], |h| {
+        in_both_orders(&[("a.rs", "x")], |h| {
             h.open("a.rs", false);
             fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
             h.click_label(&STATUS, "UTF-8");
@@ -205,8 +205,8 @@ fn edit_during_the_reread_is_kept() {
 
 /// "Сохранить в кодировке": файл записан в выбранной, правок нет.
 #[test]
-fn save_in_writes_the_chosen_encoding() {
-    both(&[("a.rs", RUSSIAN)], |h| {
+fn save_in_writes_the_selected_encoding() {
+    in_both_orders(&[("a.rs", RUSSIAN)], |h| {
         h.open("a.rs", false);
         choose(h, 1, (Encoding::UTF8, windows()));
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
@@ -217,8 +217,8 @@ fn save_in_writes_the_chosen_encoding() {
 
 /// Значения настроек пишутся полосой записи текстов: ответ - новый текст, знак горит.
 #[test]
-fn settings_are_written_by_the_lane_of_the_texts() {
-    both(&[("settings.conf", "")], |h| {
+fn settings_are_written_by_the_queue_of_the_texts() {
+    in_both_orders(&[("settings.conf", "")], |h| {
         h.open("settings.conf", false);
         h.key("#");
         h.key("Ctrl+S");
@@ -226,12 +226,12 @@ fn settings_are_written_by_the_lane_of_the_texts() {
         let file = h.path("settings.conf");
         let values = vec![("theme".to_owned(), Some("forest".to_owned()))];
         h.exec
-            .send(WitnessMsg::Store(SettingsWrite { file, values }));
+            .send(ObserverProbeMsg::Store(SettingsWrite { file, values }));
         let works = h.exec.take_works();
         let lanes: Vec<WorkQueue> = works.iter().map(|it| it.queue()).collect();
         assert_eq!(lanes, [WorkQueue::Writes]);
         assert!(h.sign().contains("SavingSettings"), "{}", h.sign());
-        let done: Vec<_> = works.into_iter().map(|it| it.run(&*h.world)).collect();
+        let done: Vec<_> = works.into_iter().map(|it| it.run(&*h.system)).collect();
         h.finish(done);
         h.settle();
         let written = h.on_disk("settings.conf");
@@ -244,12 +244,12 @@ fn settings_are_written_by_the_lane_of_the_texts() {
 
 /// Отказ записи настроек - ответом спросившему.
 #[test]
-fn settings_refused_are_told() {
-    both(&[], |h| {
+fn settings_refused_are_reported() {
+    in_both_orders(&[], |h| {
         h.no_writes(true);
         let (file, values) = (h.path("settings.conf"), vec![("theme".into(), None)]);
         h.exec
-            .send(WitnessMsg::Store(SettingsWrite { file, values }));
+            .send(ObserverProbeMsg::Store(SettingsWrite { file, values }));
         h.settle();
         let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
@@ -262,7 +262,7 @@ fn settings_refused_are_told() {
 /// Стенограмму идущего чата с диском не сверяют; чат кончился - сверяют.
 #[test]
 fn transcript_of_a_live_chat_is_not_checked() {
-    both(&[("chat.md", "раз\n")], |h| {
+    in_both_orders(&[("chat.md", "раз\n")], |h| {
         h.open("chat.md", false);
         let path = h.path("chat.md");
         h.exec.send(DiskMsg::ChatTranscript {
@@ -283,7 +283,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
 /// Копии проверок и временные файлы записи - не перемены: о них не говорят.
 #[test]
 fn copies_of_the_checks_are_not_changes() {
-    both(&[("a.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
         let changes = |h: &Harness| h.see::<ObserverRecord>(&()).map_or(0, |it| it.changes);
         let copy = format!("{}a.rs", pepe_lib::diag::COPY_PREFIX);
@@ -306,9 +306,9 @@ fn left(h: &Harness) -> Vec<Reply<bool>> {
 /// Смена проекта без правок - сразу.
 #[test]
 fn project_changes_at_once_without_edits() {
-    both(&[("a.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Leave);
+        h.exec.send(ObserverProbeMsg::Leave);
         h.settle();
         assert_eq!(
             (left(h), h.popup(AreaId::Modal)),
@@ -325,10 +325,10 @@ fn project_change_with_edits_asks() {
         (&["Esc"][..], false, false),
         (&["Left", "Left", "Enter"][..], false, true),
     ] {
-        both(&[("a.rs", "")], |h| {
+        in_both_orders(&[("a.rs", "")], |h| {
             h.open("a.rs", false);
             h.key("x");
-            h.exec.send(WitnessMsg::Leave);
+            h.exec.send(ObserverProbeMsg::Leave);
             h.settle();
             assert!(h.popup(AreaId::Modal) && left(h).is_empty());
             for key in keys {
@@ -347,10 +347,10 @@ fn project_change_with_edits_asks() {
 /// "Сохранить", запись отказала: проект не меняется, правки целы.
 #[test]
 fn project_stays_when_the_write_fails() {
-    both(&[("a.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.exec.send(WitnessMsg::Leave);
+        h.exec.send(ObserverProbeMsg::Leave);
         h.settle();
         h.no_writes(true);
         h.key("Enter");
@@ -365,10 +365,10 @@ fn project_stays_when_the_write_fails() {
 /// Правки записаны, пока вопрос открыт: вопрос снят, проект меняется.
 #[test]
 fn project_question_about_saved_texts_is_taken_off() {
-    both(&[("a.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.exec.send(WitnessMsg::Leave);
+        h.exec.send(ObserverProbeMsg::Leave);
         h.settle();
         h.exec.send(crate::texts::msg::TextsMsg::Save {
             paths: vec![h.path("a.rs")],
@@ -450,13 +450,13 @@ fn utf8(h: &mut Harness) {
 }
 
 fn leave_saving(h: &mut Harness) {
-    h.exec.send(WitnessMsg::Leave);
+    h.exec.send(ObserverProbeMsg::Leave);
     h.settle();
     keys(h, &["Enter"]);
 }
 
 /// Пути раздела 8 о набранном и бросает ли путь набранное по просьбе пользователя.
-const WAYS: &[(&str, super::panics::Way, bool)] = &[
+const WAYS: &[(&str, super::panics::PanicCase, bool)] = &[
     ("запись", (typed, save), false),
     ("запись дважды", (typed, save_twice), false),
     ("выход с записью", (typed, quit_saving), false),
@@ -475,7 +475,7 @@ const WAYS: &[(&str, super::panics::Way, bool)] = &[
 ];
 
 /// Набранное не пропало: оно на диске или в правленом тексте; окно закрыто - только на диске.
-fn kept(h: &mut Harness, name: &str, drops: bool) {
+fn assert_typing_saved(h: &mut Harness, name: &str, drops: bool) {
     h.settle();
     h.wait(20_000);
     let on_disk = fs::read(h.path("a.rs")).unwrap_or_default().contains(&b'x');
@@ -503,8 +503,10 @@ fn section_8(part: crate::exec::ComponentId) {
             ComponentCall::Changed,
             ComponentCall::Input,
         ] {
-            let after = |h: &mut Harness, name: &str| kept(h, &format!("{way}: {name}"), *drops);
-            let fell = super::panics::sweep(part, at, *path, after);
+            let after = |h: &mut Harness, name: &str| {
+                assert_typing_saved(h, &format!("{way}: {name}"), *drops)
+            };
+            let fell = super::panics::panic_at_every_point(part, at, *path, after);
             println!("{way} {part:?}.{at:?}: {fell}");
         }
     }
@@ -527,11 +529,11 @@ fn section_8_survives_a_panic_of_the_guard() {
 
 /// Поток записи настроек упал: спросившему - отказ.
 #[test]
-fn settings_write_fallen_is_a_refusal() {
-    both(&[], |h| {
+fn settings_write_panicked_is_a_refusal() {
+    in_both_orders(&[], |h| {
         let (file, values) = (h.path("упадёт.conf"), vec![("theme".into(), None)]);
         h.exec
-            .send(WitnessMsg::Store(SettingsWrite { file, values }));
+            .send(ObserverProbeMsg::Store(SettingsWrite { file, values }));
         h.settle();
         let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
@@ -544,7 +546,7 @@ fn settings_write_fallen_is_a_refusal() {
 /// Перечитать в той же кодировке, а на диске то же: история правок цела.
 #[test]
 fn reread_of_the_same_keeps_the_undo() {
-    both(&[("a.rs", "alpha\n")], |h| {
+    in_both_orders(&[("a.rs", "alpha\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
@@ -558,7 +560,7 @@ fn reread_of_the_same_keeps_the_undo() {
 /// Сброс `Disk` стенограммы идущих чатов помнит.
 #[test]
 fn transcript_stays_live_after_the_reset_of_the_disk() {
-    both(&[("chat.md", "раз\n")], |h| {
+    in_both_orders(&[("chat.md", "раз\n")], |h| {
         h.open("chat.md", false);
         let path = h.path("chat.md");
         h.exec.send(DiskMsg::ChatTranscript { path, live: true });
@@ -572,7 +574,7 @@ fn transcript_stays_live_after_the_reset_of_the_disk() {
             path: other,
             live: true,
         });
-        h.assert_fell();
+        h.assert_panicked();
         h.wait(1000);
         h.change_on_disk("chat.md", "два\n");
         assert_eq!(h.text("chat.md"), "раз\n");

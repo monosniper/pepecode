@@ -7,7 +7,7 @@ use pepe_ui::{
     text::{Phrase, UiText as Label, t},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
@@ -55,9 +55,9 @@ fn question(h: &mut Harness, name: &str) {
 
 #[test]
 fn copy_waits_for_the_paste_in_progress() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
-        h.foreign("чужое");
+        h.copy_from_outside("чужое");
         h.key("Ctrl+A");
         h.key("Ctrl+V");
         h.key("Ctrl+C");
@@ -82,12 +82,12 @@ fn copy_waits_for_the_paste_in_progress() {
 
 #[test]
 fn two_pastes_in_a_row_both_land() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
-        h.foreign("раз");
+        h.copy_from_outside("раз");
         h.key("Ctrl+V");
         h.key("Ctrl+V");
-        h.foreign("два ");
+        h.copy_from_outside("два ");
         h.key("Ctrl+V");
         h.work();
         assert_eq!(h.text("a.txt"), "разраздва один\nдва\nтри\nчетыре");
@@ -101,14 +101,14 @@ fn two_pastes_in_a_row_both_land() {
 }
 
 #[test]
-fn clipboard_error_is_told_as_it_is() {
-    both(ONE, |h| {
+fn clipboard_error_is_reported_as_it_is() {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         let told = |h: &Harness, error: &str| {
             let error = Phrase::Clipboard(&error).to_string();
             assert_eq!(h.notice(), Some((&*error, Tone::Error)));
         };
-        h.break_board("дисплей закрыт");
+        h.break_clipboard("дисплей закрыт");
         h.key("Ctrl+V");
         h.work();
         told(h, "дисплей закрыт");
@@ -117,7 +117,7 @@ fn clipboard_error_is_told_as_it_is() {
         h.work();
         told(h, "дисплей закрыт");
         h.key("Esc");
-        h.break_board("");
+        h.break_clipboard("");
         h.key("Ctrl+V");
         h.work();
         told(h, t(Label::ClipboardStopped));
@@ -127,7 +127,7 @@ fn clipboard_error_is_told_as_it_is() {
 
 #[test]
 fn empty_clipboard_pastes_nothing_and_says_nothing() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+V");
         h.work();
@@ -139,7 +139,7 @@ fn empty_clipboard_pastes_nothing_and_says_nothing() {
 /// Строка, скопированная без выделения, и то же выделенное следом: вставка - по последней копии.
 #[test]
 fn copied_selection_like_the_copied_line_pastes_as_text() {
-    both(&[("a.txt", "ab\ncd\n")], |h| {
+    in_both_orders(&[("a.txt", "ab\ncd\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+C");
         // Скопированная строка выделена: копия её же - выделенного.
@@ -154,7 +154,7 @@ fn copied_selection_like_the_copied_line_pastes_as_text() {
 /// Правая кнопка при нескольких курсорах их не сводит.
 #[test]
 fn menu_keeps_several_carets() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Alt+Down");
         let before = carets(h, "a.txt");
@@ -169,7 +169,7 @@ fn menu_keeps_several_carets() {
 /// Под вопросом о диске меню текста не открывается, и из панели без клавиш.
 #[test]
 fn no_menu_under_a_disk_question() {
-    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
         h.key("x");
         h.open("b.txt", true);
@@ -183,10 +183,10 @@ fn no_menu_under_a_disk_question() {
 
 /// Вставка, которую ждали до падения `Texts`, после него места не занимает.
 #[test]
-fn paste_asked_before_a_fall_is_forgotten() {
-    both(ONE, |h| {
+fn paste_asked_before_a_panic_is_forgotten() {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
-        h.foreign("чужое");
+        h.copy_from_outside("чужое");
         h.key("Ctrl+V");
         h.exec.panic_component(ComponentId::Texts);
         h.settle();
@@ -200,7 +200,7 @@ fn paste_asked_before_a_fall_is_forgotten() {
 
 #[test]
 fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         let area = h.text_area("a.txt");
         let at = h.at(&area, 2, 0);
@@ -219,7 +219,7 @@ fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
 
 #[test]
 fn copied_line_is_selected_and_pasted_above_until_another_copy() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", (1, 2));
         h.key("Ctrl+C");
@@ -237,7 +237,7 @@ fn copied_line_is_selected_and_pasted_above_until_another_copy() {
         assert_eq!(carets(h, "a.txt"), "3:1", "курсор у своего текста");
 
         // Чужой текст целыми строками не вставляется.
-        h.foreign("чужое\n");
+        h.copy_from_outside("чужое\n");
         h.key("Ctrl+V");
         h.work();
         assert_eq!(h.text("a.txt"), "один\nдва\nдва\nтчужое\nри\nчетыре");
@@ -263,9 +263,9 @@ fn paste_after_the_place_changed_is_dropped() {
         ("файл закрыт", |h| h.key("Ctrl+W")),
     ];
     for (why, leave) in leaves {
-        both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+        in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
             h.open("a.txt", false);
-            h.foreign("P");
+            h.copy_from_outside("P");
             h.key("Ctrl+V");
             // Чтение буфера не кончилось, а место другое.
             let finished = h.start();
@@ -286,9 +286,9 @@ fn paste_after_the_place_changed_is_dropped() {
 
 #[test]
 fn text_under_a_question_is_copied_but_not_cut_and_not_pasted_into() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
-        h.foreign("P");
+        h.copy_from_outside("P");
         h.key("x");
         h.key("Ctrl+V");
         let finished = h.start();
@@ -309,15 +309,15 @@ fn text_under_a_question_is_copied_but_not_cut_and_not_pasted_into() {
 }
 
 #[test]
-fn fallen_paste_keeps_the_text_and_the_next_one_lands() {
-    both(ONE, |h| {
+fn panicked_paste_keeps_the_text_and_the_next_one_lands() {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
-        h.foreign("P");
+        h.copy_from_outside("P");
         h.key("Ctrl+V");
         h.key("Ctrl+V");
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.work();
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(h.text("a.txt"), ONE[0].1, "обе забыты");
         h.key("Ctrl+V");
         h.work();
@@ -327,7 +327,7 @@ fn fallen_paste_keeps_the_text_and_the_next_one_lands() {
 
 #[test]
 fn input_line_copies_cuts_and_takes_only_its_own_paste() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         let line = |h: &Harness| h.see::<Prompt>(&()).map(|line| line.text.clone());
         h.open("a.txt", false);
         h.key("Ctrl+F");
@@ -369,7 +369,7 @@ fn pieces(h: &Harness, name: &str) -> usize {
 #[test]
 fn wrap_is_switched_for_the_text_and_goes_by_its_place() {
     let long = "слово ".repeat(60);
-    both(
+    in_both_orders(
         &[("a.txt", &long), ("b.txt", &long), ("c.txt", &long)],
         |h| {
             h.open("a.txt", false);
@@ -403,9 +403,9 @@ fn wrap_is_switched_for_the_text_and_goes_by_its_place() {
 }
 
 #[test]
-fn switched_wrap_outlives_the_tab_the_rename_and_a_fall() {
+fn switched_wrap_outlives_the_tab_the_rename_and_a_panic() {
     let long = "слово ".repeat(60);
-    both(&[("a.txt", &long), ("b.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", &long), ("b.txt", &long)], |h| {
         h.open("a.txt", false);
         h.key("Alt+Z");
         h.close("a.txt");
@@ -419,7 +419,7 @@ fn switched_wrap_outlives_the_tab_the_rename_and_a_fall() {
         h.close("c.txt");
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.key("Alt+Z");
-        h.assert_fell();
+        h.assert_panicked();
         assert!(!h.wrapped(), "переключение упало");
         h.open("c.txt", false);
         assert!(h.wrapped(), "память о закрытом цела");
@@ -443,7 +443,7 @@ fn labels(acts: &[(K, bool)]) -> Vec<String> {
 
 #[test]
 fn menu_of_the_text_goes_by_its_state() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         let at = h.at(&h.text_area("a.txt"), 2, 1);
         h.press(at, Button::Right);
@@ -498,7 +498,7 @@ fn menu_area() -> crate::exec::view::AreaRef {
 
 #[test]
 fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
-    both(&[("a.txt", "раз\n"), ("b.bin", "")], |h| {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.bin", "")], |h| {
         std::fs::write(h.path("b.bin"), [0x00, 0xff, 0xfe, b'a']).unwrap();
         h.open("b.bin", false);
         assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().supported);
@@ -506,7 +506,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
         h.press(at, Button::Right);
         assert!(!h.popup(AreaId::Menu));
         // Нетекст не правится, чем бы ни правили.
-        h.foreign("P");
+        h.copy_from_outside("P");
         h.key("x");
         h.key("Ctrl+V");
         h.work();
@@ -522,7 +522,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
 
 #[test]
 fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
-    both(&[("a.rs", "fn a() {\n    b();\n}\n")], |h| {
+    in_both_orders(&[("a.rs", "fn a() {\n    b();\n}\n")], |h| {
         h.open("a.rs", false);
         h.settle();
         let text = h.text_area("a.rs");
@@ -545,7 +545,7 @@ fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
 
 #[test]
 fn right_press_in_the_other_pane_brings_the_keys_and_the_menu_there() {
-    both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
         h.open("b.txt", true);
         let at = h.at(&h.text_area("a.txt"), 0, 2);
@@ -564,7 +564,7 @@ fn top_of(h: &Harness, name: &str) -> f64 {
 #[test]
 fn jump_puts_the_line_in_the_middle_and_a_found_one_only_when_it_is_hardly_seen() {
     let lines: String = (0..200).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.txt", &lines), ("b.txt", &lines)], |h| {
+    in_both_orders(&[("a.txt", &lines), ("b.txt", &lines)], |h| {
         h.open("a.txt", false);
         let page = h.see::<Viewport>(&h.path("a.txt")).unwrap().rows.len();
         go(h, "a.txt", (100, 2));
@@ -600,7 +600,7 @@ fn jump_puts_the_line_in_the_middle_and_a_found_one_only_when_it_is_hardly_seen(
 
 #[test]
 fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
-    both(&[("a.txt", "раз\n🙂🙂два\n")], |h| {
+    in_both_orders(&[("a.txt", "раз\n🙂🙂два\n")], |h| {
         let path = h.path("a.txt");
         let aim = JumpTarget {
             end: Some(Cursor { line: 1, column: 7 }),
@@ -627,12 +627,12 @@ fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
 
 #[test]
 fn encoding_change_is_not_an_edit() {
-    both(&[("a.rs", "fn a() {}\n"), ("b.rs", "")], |h| {
+    in_both_orders(&[("a.rs", "fn a() {}\n"), ("b.rs", "")], |h| {
         h.open("a.rs", false);
         h.settle();
         h.key("x");
         h.settle();
-        h.notes();
+        h.take_notices();
         h.parsed();
         let path = h.path("a.rs");
         let before = h.see::<Text>(&path).unwrap().clone();
@@ -640,7 +640,11 @@ fn encoding_change_is_not_an_edit() {
         let path = path.clone();
         h.exec.send(TextsMsg::Encode { path, encoding });
         h.settle();
-        assert_eq!((h.notes(), h.parsed()), (vec![], vec![]), "текст тот же");
+        assert_eq!(
+            (h.take_notices(), h.parsed()),
+            (vec![], vec![]),
+            "текст тот же"
+        );
         let after = h.see::<Text>(&h.path("a.rs")).unwrap();
         assert_eq!(after.revision(), before.revision());
         assert_eq!(after.snapshot.encoding(), encoding);
@@ -660,7 +664,7 @@ fn encoding_change_is_not_an_edit() {
 
 #[test]
 fn file_changed_while_it_was_read_is_read_again() {
-    both(ONE, |h| {
+    in_both_orders(ONE, |h| {
         h.ask_open("a.txt", false);
         let finished = h.start();
         h.rewrite("a.txt", "другое длиннее прежнего текста\n");
@@ -690,7 +694,7 @@ fn every_edit_key_acts_at_every_caret() {
         ("x", "ааx бб\nввx гг\n", "0:3 1:3"),
     ];
     for &(key, then, at) in steps {
-        both(&[("a.txt", text)], |h| {
+        in_both_orders(&[("a.txt", text)], |h| {
             h.open("a.txt", false);
             go(h, "a.txt", (0, 2));
             h.key("Ctrl+Alt+Down");

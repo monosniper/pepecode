@@ -54,21 +54,21 @@ use crate::{
 pub struct ActionCount;
 
 impl ViewType for ActionCount {
-    type Publisher = SinglePublisher<Echo>;
+    type Publisher = SinglePublisher<EchoProbe>;
     type Id = ();
     type Value = usize;
 }
 
 /// Пробный владелец: на каждое действие пользователя меняет своё опубликованное.
 #[derive(Default)]
-pub struct Echo {
+pub struct EchoProbe {
     count: TrackedMap<Count>,
 }
 
 #[derive(Default)]
 struct Count(usize);
 
-views_from_state! { Echo {
+views_from_state! { EchoProbe {
     count: Count[id: ()] => { ActionCount(id) }
 } }
 
@@ -78,7 +78,7 @@ impl ComputeView<ActionCount> for Count {
     }
 }
 
-impl Component for Echo {
+impl Component for EchoProbe {
     const ID: ComponentId = ComponentId::EchoProbe;
     const WATCHES: &'static [ViewTypeId] = &[];
     type Msg = crate::exec::Never;
@@ -100,13 +100,13 @@ impl Component for Echo {
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Echo::default();
+        *self = EchoProbe::default();
     }
 }
 
 /// Что запомнил `Witness`.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct NoteView {
+pub struct ObserverRecordView {
     /// `Mark` на каждом действии пользователя.
     pub marks: Vec<Option<usize>>,
     /// Ответы сервера по порядку; отказ - `None`.
@@ -138,22 +138,22 @@ pub struct NoteView {
 pub struct ObserverRecord;
 
 impl ViewType for ObserverRecord {
-    type Publisher = SinglePublisher<Witness>;
+    type Publisher = SinglePublisher<ObserverProbe>;
     type Id = ();
-    type Value = NoteView;
+    type Value = ObserverRecordView;
 }
 
 /// Есть ли текст, по мнению вида другого компонента.
 pub struct TextPresence;
 
 impl ViewType for TextPresence {
-    type Publisher = SinglePublisher<Witness>;
+    type Publisher = SinglePublisher<ObserverProbe>;
     type Id = PathBuf;
     type Value = bool;
 }
 
 #[derive(Debug)]
-pub enum WitnessMsg {
+pub enum ObserverProbeMsg {
     /// Спрашивать сервер о месте правленого текста.
     Ask(QuestionKind),
     /// Спросить сервер сейчас.
@@ -257,8 +257,8 @@ fn window(title: &str) -> PopupRequest {
 
 /// Пробный наблюдатель.
 #[derive(Default)]
-pub struct Witness {
-    note: TrackedMap<NoteView>,
+pub struct ObserverProbe {
+    note: TrackedMap<ObserverRecordView>,
     has: TrackedMap<Watched>,
     tree: TrackedMap<Tree>,
     list: TrackedMap<Completion>,
@@ -350,8 +350,8 @@ pub const LINE_AREA: AreaRef = AreaRef {
     area: AreaId::InputLine,
 };
 
-views_from_state! { Witness {
-    note: NoteView[id: ()] => { ObserverRecord(id) }
+views_from_state! { ObserverProbe {
+    note: ObserverRecordView[id: ()] => { ObserverRecord(id) }
     has: Watched[path: PathBuf] => { TextPresence(path) }
     tree: Tree[id: ()] => {
         Area(TREE),
@@ -381,8 +381,8 @@ views_from_state! { Witness {
     paints: Paints[path: PathBuf] => { Decorations((ComponentId::ObserverProbe, path)) }
 } }
 
-impl ComputeView<ObserverRecord> for NoteView {
-    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> NoteView {
+impl ComputeView<ObserverRecord> for ObserverRecordView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ObserverRecordView {
         self.clone()
     }
 }
@@ -482,7 +482,7 @@ impl ComputeView<Area> for Hits {
     }
 }
 
-impl Witness {
+impl ObserverProbe {
     fn hit(&mut self, act: K, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let Some(Hits(rows, list)) = self.hits.get_mut(&(), cx) else {
@@ -567,153 +567,163 @@ impl ComputeView<Place> for Line {
     }
 }
 
-impl Witness {
-    fn note(&mut self, cx: &mut Cx<Self>) -> Option<&mut NoteView> {
+impl ObserverProbe {
+    fn observed(&mut self, cx: &mut Cx<Self>) -> Option<&mut ObserverRecordView> {
         if self.note.get(&()).is_none() {
-            self.note.insert((), NoteView::default(), cx);
+            self.note.insert((), ObserverRecordView::default(), cx);
         }
 
         self.note.get_mut(&(), cx)
     }
 }
 
-impl Component for Witness {
+impl Component for ObserverProbe {
     const ID: ComponentId = ComponentId::ObserverProbe;
     const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text];
-    type Msg = WitnessMsg;
+    type Msg = ObserverProbeMsg;
     type Event = FileOpsEvent;
 
-    fn handle(&mut self, msg: WitnessMsg, cx: &mut Cx<Self>) {
+    fn handle(&mut self, msg: ObserverProbeMsg, cx: &mut Cx<Self>) {
         match msg {
-            WitnessMsg::Ask(kind) => self.ask = Some(kind),
-            WitnessMsg::AskNow(question) => {
-                cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
+            ObserverProbeMsg::Ask(kind) => self.ask = Some(kind),
+            ObserverProbeMsg::AskNow(question) => {
+                cx.ask::<Servers>(question, ASKED, ObserverProbeMsg::Answered);
             }
-            WitnessMsg::Need(name, question) => {
-                cx.ask::<Requirements>(question, RequestSlot::new(name), WitnessMsg::Needed);
+            ObserverProbeMsg::Need(name, question) => {
+                cx.ask::<Requirements>(question, RequestSlot::new(name), ObserverProbeMsg::Needed);
             }
-            WitnessMsg::Store(settings) => {
-                cx.ask::<Disk>(settings, RequestSlot::new("settings"), WitnessMsg::Stored);
+            ObserverProbeMsg::Store(settings) => {
+                cx.ask::<Disk>(
+                    settings,
+                    RequestSlot::new("settings"),
+                    ObserverProbeMsg::Stored,
+                );
             }
-            WitnessMsg::Stored(said) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Stored(said) => {
+                if let Some(note) = self.observed(cx) {
                     note.stored.push(said);
                 }
             }
-            WitnessMsg::Leave => cx.ask::<UnsavedChanges>(
+            ObserverProbeMsg::Leave => cx.ask::<UnsavedChanges>(
                 CanSwitchProject,
                 RequestSlot::new("leave"),
-                WitnessMsg::Left,
+                ObserverProbeMsg::Left,
             ),
-            WitnessMsg::Left(said) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Left(said) => {
+                if let Some(note) = self.observed(cx) {
                     note.left.push(said);
                 }
             }
-            WitnessMsg::Needed(said) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Needed(said) => {
+                if let Some(note) = self.observed(cx) {
                     note.needs.push(said);
                 }
             }
-            WitnessMsg::Answered(said) => {
+            ObserverProbeMsg::Answered(said) => {
                 let words = match &said {
                     Reply::Answered(ServerResponse::Cached(it) | ServerResponse::Fresh(it)) => {
                         Some(words(&it.found))
                     }
                     _ => None,
                 };
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.answers.push(words);
                     note.told.push(said);
                 }
             }
-            WitnessMsg::Write(path) => self.write = Some(path),
-            WitnessMsg::Now => {
+            ObserverProbeMsg::Write(path) => self.write = Some(path),
+            ObserverProbeMsg::Now => {
                 let Some(path) = self.write.take() else {
                     return;
                 };
                 let write = Query::new(WorkQueue::Writes, move |_| {
                     std::fs::write(path, "след").is_ok()
                 });
-                cx.query(write, |_| WitnessMsg::Done);
+                cx.query(write, |_| ObserverProbeMsg::Done);
             }
-            WitnessMsg::Done => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Done => {
+                if let Some(note) = self.observed(cx) {
                     note.written += 1;
                 }
             }
-            WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
-            WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
-            WitnessMsg::List { strokes } => _ = self.list.insert((), Completion { strokes }, cx),
-            WitnessMsg::Outdate(path) => {
+            ObserverProbeMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
+            ObserverProbeMsg::Tree => _ = self.tree.insert((), Tree, cx),
+            ObserverProbeMsg::List { strokes } => {
+                _ = self.list.insert((), Completion { strokes }, cx)
+            }
+            ObserverProbeMsg::Outdate(path) => {
                 cx.invalidate_answers(WorkQueue::Highlight, Invalidation::File(path))
             }
-            WitnessMsg::Keep => {
+            ObserverProbeMsg::Keep => {
                 let work = Query::new(WorkQueue::Reads, |_| ()).must_finish();
                 cx.query(work.in_slot(RequestSlot::new("хранит")), |_| {
-                    WitnessMsg::Nothing
+                    ObserverProbeMsg::Nothing
                 });
             }
-            WitnessMsg::Cancel => cx.cancel(ASKED),
-            WitnessMsg::Window => {
-                self.note(cx);
-                cx.ask::<Popup>(window("проба"), WINDOW, WitnessMsg::Chosen);
+            ObserverProbeMsg::Cancel => cx.cancel(ASKED),
+            ObserverProbeMsg::Window => {
+                self.observed(cx);
+                cx.ask::<Popup>(window("проба"), WINDOW, ObserverProbeMsg::Chosen);
             }
-            WitnessMsg::OtherWindow => {
+            ObserverProbeMsg::OtherWindow => {
                 let slot = RequestSlot::new("другое окошко");
-                cx.ask::<Popup>(window("другая проба"), slot, WitnessMsg::Chosen);
+                cx.ask::<Popup>(window("другая проба"), slot, ObserverProbeMsg::Chosen);
             }
-            WitnessMsg::Chosen(reply) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Chosen(reply) => {
+                if let Some(note) = self.observed(cx) {
                     note.chosen.push(reply);
                 }
             }
-            WitnessMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, WitnessMsg::Chosen),
-            WitnessMsg::Reload(items) => {
+            ObserverProbeMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, ObserverProbeMsg::Chosen),
+            ObserverProbeMsg::Reload(items) => {
                 let owner = ComponentId::ObserverProbe;
                 cx.send(PopupMsg::ReplaceItems { owner, items });
             }
-            WitnessMsg::CloseWindow => cx.cancel(WINDOW),
-            WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
-            WitnessMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
-            WitnessMsg::Line => _ = self.line.insert((), Line, cx),
-            WitnessMsg::Screen => _ = self.screen.insert((), Screen, cx),
-            WitnessMsg::Decor(path, decor) => _ = self.paints.insert(path, Paints(*decor), cx),
-            WitnessMsg::Busy(Some(busy)) => _ = self.busy.insert((), Busy(busy), cx),
-            WitnessMsg::Busy(None) => _ = self.busy.remove(&(), cx),
-            WitnessMsg::Work(sign, slot) => {
+            ObserverProbeMsg::CloseWindow => cx.cancel(WINDOW),
+            ObserverProbeMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
+            ObserverProbeMsg::Drawer => _ = self.drawer.insert((), Drawer, cx),
+            ObserverProbeMsg::Line => _ = self.line.insert((), Line, cx),
+            ObserverProbeMsg::Screen => _ = self.screen.insert((), Screen, cx),
+            ObserverProbeMsg::Decor(path, decor) => {
+                _ = self.paints.insert(path, Paints(*decor), cx)
+            }
+            ObserverProbeMsg::Busy(Some(busy)) => _ = self.busy.insert((), Busy(busy), cx),
+            ObserverProbeMsg::Busy(None) => _ = self.busy.remove(&(), cx),
+            ObserverProbeMsg::Work(sign, slot) => {
                 let work = Query::new(WorkQueue::Reads, |_| ()).indicator(sign);
                 cx.query(work.in_slot(RequestSlot::new(slot)), |_| {
-                    WitnessMsg::Nothing
+                    ObserverProbeMsg::Nothing
                 });
             }
-            WitnessMsg::Drop(slot) => cx.cancel(RequestSlot::new(slot)),
-            WitnessMsg::Tint(question) => {
+            ObserverProbeMsg::Drop(slot) => cx.cancel(RequestSlot::new(slot)),
+            ObserverProbeMsg::Tint(question) => {
                 let slot = RequestSlot::for_file("куски", &question.path);
-                cx.ask::<Highlighting>(question, slot, WitnessMsg::Tinted);
+                cx.ask::<Highlighting>(question, slot, ObserverProbeMsg::Tinted);
             }
-            WitnessMsg::Tinted(reply) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Tinted(reply) => {
+                if let Some(note) = self.observed(cx) {
                     note.tints.push(reply);
                 }
             }
-            WitnessMsg::Circle => {
-                cx.send(WitnessMsg::Nothing);
-                cx.send(WitnessMsg::Nothing);
-                cx.send(WitnessMsg::Circle);
+            ObserverProbeMsg::Circle => {
+                cx.send(ObserverProbeMsg::Nothing);
+                cx.send(ObserverProbeMsg::Nothing);
+                cx.send(ObserverProbeMsg::Circle);
             }
-            WitnessMsg::Nothing => {}
-            WitnessMsg::CloseAfter { left: 0, path } => {
+            ObserverProbeMsg::Nothing => {}
+            ObserverProbeMsg::CloseAfter { left: 0, path } => {
                 cx.send(TextsMsg::CloseDiscarding { paths: vec![path] })
             }
-            WitnessMsg::CloseAfter { left, path } => cx.send(WitnessMsg::CloseAfter {
+            ObserverProbeMsg::CloseAfter { left, path } => cx.send(ObserverProbeMsg::CloseAfter {
                 left: left - 1,
                 path,
             }),
-            WitnessMsg::CircleOnWritten => self.circle = true,
-            WitnessMsg::Serve => self.sub = Some(cx.subscribe(Serve, |_| WitnessMsg::Signal)),
-            WitnessMsg::Signal => {}
-            WitnessMsg::Recall { cancel } => {
+            ObserverProbeMsg::CircleOnWritten => self.circle = true,
+            ObserverProbeMsg::Serve => {
+                self.sub = Some(cx.subscribe(Serve, |_| ObserverProbeMsg::Signal))
+            }
+            ObserverProbeMsg::Signal => {}
+            ObserverProbeMsg::Recall { cancel } => {
                 let Some(sub) = &self.sub else {
                     return;
                 };
@@ -724,53 +734,55 @@ impl Component for Witness {
                 })
                 .cached_for(DependsOn::Project, "вопрос".into());
                 if cancel {
-                    cx.send(WitnessMsg::CancelRecall);
+                    cx.send(ObserverProbeMsg::CancelRecall);
                 }
-                cx.query(query.in_slot(RECALL), WitnessMsg::Recalled);
+                cx.query(query.in_slot(RECALL), ObserverProbeMsg::Recalled);
             }
-            WitnessMsg::Recalled(_) => {
-                if let Some(note) = self.note(cx) {
+            ObserverProbeMsg::Recalled(_) => {
+                if let Some(note) = self.observed(cx) {
                     note.written += 1;
                 }
             }
-            WitnessMsg::CancelRecall => cx.cancel(RECALL),
-            WitnessMsg::Hits(rows) => _ = self.hits.insert((), Hits(rows, List::default()), cx),
+            ObserverProbeMsg::CancelRecall => cx.cancel(RECALL),
+            ObserverProbeMsg::Hits(rows) => {
+                _ = self.hits.insert((), Hits(rows, List::default()), cx)
+            }
         }
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Highlighting(HighlightingEvent::Failed(error)) => {
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.failures.push(error.clone());
                 }
             }
             Event::Texts(TextsEvent::CommandDone {
                 command_kind: did, ..
             }) => {
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.did.push(did.clone());
                 }
             }
             Event::Exec(ExecEvent::UserInput(_)) => {
                 let mark = cx.read::<ActionCount>(&()).copied();
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.marks.push(mark);
                 }
             }
             Event::Exec(ExecEvent::ActionRefused(why)) => {
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.refused.push(*why);
                 }
             }
             Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
-                cx.send(WitnessMsg::Now);
+                cx.send(ObserverProbeMsg::Now);
             }
             Event::Disk(DiskEvent::Written { .. }) if std::mem::take(&mut self.circle) => {
-                cx.send(WitnessMsg::Circle);
+                cx.send(ObserverProbeMsg::Circle);
             }
             Event::Disk(DiskEvent::Changed { .. }) => {
-                if let Some(note) = self.note(cx) {
+                if let Some(note) = self.observed(cx) {
                     note.changes += 1;
                 }
             }
@@ -792,7 +804,7 @@ impl Component for Witness {
                 revision,
                 kind,
             };
-            cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
+            cx.ask::<Servers>(question, ASKED, ObserverProbeMsg::Answered);
         }
     }
 
@@ -828,6 +840,6 @@ impl Component for Witness {
     }
 
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
-        *self = Witness::default();
+        *self = ObserverProbe::default();
     }
 }

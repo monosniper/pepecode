@@ -11,7 +11,7 @@ use pepe_ui::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{Harness, able, both, window},
+    harness::{Harness, default_capabilities, in_both_orders, window},
     vcs::{both_repo, git},
 };
 use crate::{
@@ -269,7 +269,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
     ];
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::unstarted(&files, reversed);
+        let mut h = Harness::not_started(&files, reversed);
         std::fs::write(h.path(".gitignore"), "*.log\n").unwrap();
         git(&h, &["init", "-q", "-b", "trunk"]);
         let mut add = vec!["add", "--"];
@@ -345,7 +345,7 @@ fn interface_signs_are_icons_and_never_glyphs_of_an_icon_font() {
     });
     for reversed in [false, true] {
         let dir = Harness::folder(&[]);
-        let mut h = Harness::rooted(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
+        let mut h = Harness::with_root(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
         h.begin();
         signs_are_icons(&h, "стартовый");
         h.check();
@@ -367,8 +367,8 @@ fn bar(h: &Harness, name: &str) -> AreaRef {
 /// Части крошек: последняя, у курсора, - цветом текста, внешняя приглушена, между ними шеврон.
 #[test]
 fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
-    both(CRUMBED, |h| {
-        h.greeting(Some(able()));
+    in_both_orders(CRUMBED, |h| {
+        h.set_initialize_result(Some(default_capabilities()));
         let range = |from: (u32, u32), to: (u32, u32)| json!({"start": {"line": from.0, "character": from.1}, "end": {"line": to.0, "character": to.1}});
         h.answers_with("textDocument/documentSymbol", move |_| {
             let run = json!({"name": "run", "kind": 6, "range": range((2, 4), (4, 5)), "selectionRange": range((2, 7), (2, 10))});
@@ -410,9 +410,9 @@ const TYPES: &[(&str, &str)] = &[
 
 /// Подложной сервер иерархии `TYPES`: у каждого файла один тип с методами.
 fn hierarchy(h: &mut Harness) {
-    let mut able = able();
+    let mut able = default_capabilities();
     able["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
-    h.greeting(Some(able));
+    h.set_initialize_result(Some(able));
     let range = |line: u32, column: u32| json!({"start": {"line": line, "character": column}, "end": {"line": line, "character": column + 1}});
     // Имя, вид, файл, строка имени, методы со строками.
     type Known = (
@@ -534,7 +534,7 @@ fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
 /// знака нет.
 #[test]
 fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() {
-    both(TYPES, |h| {
+    in_both_orders(TYPES, |h| {
         hierarchy(h);
         h.open("h/c.rs", false);
         h.settle();
@@ -585,7 +585,7 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
     let source = format!(
         "<?php\nclass A\n{{\n    /**\n     * {long}\n     *\n     * @param int $a number\n     */\n    function a($a) {{}}\n}}\n"
     );
-    both(&[("vendor/lib.php", &source)], |h| {
+    in_both_orders(&[("vendor/lib.php", &source)], |h| {
         h.resize(2400.0, 800.0);
         let module = crate::config::view::Language::Php.module();
         h.configure(|settings| {
@@ -656,7 +656,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         pepe_core::local_revisions(1);
         let dir = Harness::folder(files);
         let root = dir.join("p");
-        let mut h = Harness::rooted(dir, root, window(1600.0, 600.0), reversed);
+        let mut h = Harness::with_root(dir, root, window(1600.0, 600.0), reversed);
         h.begin();
         for name in [
             "p/shown.rs",
@@ -695,7 +695,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
 #[test]
 fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
     for split in [false, true] {
-        both(&[("a.rs", "x\n"), ("b.rs", "x\n")], |h| {
+        in_both_orders(&[("a.rs", "x\n"), ("b.rs", "x\n")], |h| {
             h.resize(1400.0, 600.0);
             h.open("a.rs", false);
             h.open("b.rs", split);

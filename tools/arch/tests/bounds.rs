@@ -4,9 +4,9 @@
 use std::fs;
 use std::path::PathBuf;
 
-use pepe_arch::{NS, check};
+use pepe_arch::{RULES, check};
 
-const OK: &[(&str, &str)] = &[
+const VALID_SOURCES: &[(&str, &str)] = &[
     (
         "src/exec/input.rs",
         "use crate::registry::default_handler;
@@ -95,7 +95,7 @@ impl Component for UnsavedChanges {
 ];
 
 /// Правка дерева: файл, что, на что, ожидаемое нарушение.
-const BAD: &[(&str, &str, &str, &str)] = &[
+const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
     // Н1: видимость.
     ("src/texts/mod.rs", "mod open;", "pub mod open;", "Н1:2"),
     ("src/texts/mod.rs", "const ACTS", "pub const ACTS", "Н1:5"),
@@ -255,7 +255,7 @@ const BAD: &[(&str, &str, &str, &str)] = &[
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let root: PathBuf = std::env::temp_dir().join(name);
-    for (file, text) in OK {
+    for (file, text) in VALID_SOURCES {
         let text = match edit {
             Some((of, from, to)) if of == *file => {
                 assert_eq!(text.matches(from).count(), 1, "{file}: {from}");
@@ -271,7 +271,7 @@ fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     fs::remove_dir_all(&root).unwrap();
     let errors = report.unwrap().errors;
 
-    let lines = errors.iter().map(|it| format!("{}:{}", it.k, it.line));
+    let lines = errors.iter().map(|it| format!("{}:{}", it.rule, it.line));
     lines.collect::<Vec<_>>().join(" ")
 }
 
@@ -282,13 +282,13 @@ fn ok_is_clean() {
 
 #[test]
 fn each_fixture_gives_its_error() {
-    for (number, (file, from, to, expected)) in BAD.iter().enumerate() {
+    for (number, (file, from, to, expected)) in VIOLATIONS.iter().enumerate() {
         let got = errors(number + 1, Some((file, from, to)));
         assert_eq!(got, *expected, "{file}: {to}");
     }
-    for k in NS {
+    for k in RULES {
         assert!(
-            BAD.iter().any(|(.., it)| it.starts_with(k)),
+            VIOLATIONS.iter().any(|(.., it)| it.starts_with(k)),
             "нет образца {k}"
         );
     }

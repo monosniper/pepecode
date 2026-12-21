@@ -48,7 +48,7 @@ use crate::{
 /// Дольше этого ждать нечего.
 const LIMIT: Duration = Duration::from_secs(20);
 
-struct Rig {
+struct LoopFixture {
     home: TempDir,
     cycle: WindowLoop,
     woken: Receiver<()>,
@@ -82,16 +82,16 @@ fn view() -> WindowView {
 fn opened(
     name: &str,
     (file, text): (&str, &str),
-    settings: impl FnOnce(&Rig) -> Box<Settings>,
+    settings: impl FnOnce(&LoopFixture) -> Box<Settings>,
     edge: impl FnOnce(PathBuf, WakeFn) -> Arc<dyn System>,
-) -> Rig {
+) -> LoopFixture {
     let home = TempDir::new(name);
     let root = home.join("p");
     fs::create_dir_all(root.join(file).parent().unwrap()).unwrap();
     fs::write(root.join(file), text).unwrap();
     let (wake, woken) = wake();
     let world = edge(home.join("state"), wake.clone());
-    let mut rig = Rig {
+    let mut rig = LoopFixture {
         cycle: WindowLoop::new(world, root, view(), wake),
         woken,
         home,
@@ -116,7 +116,7 @@ fn opened(
     rig
 }
 
-fn plain(name: &str, file: (&str, &str)) -> Rig {
+fn plain(name: &str, file: (&str, &str)) -> LoopFixture {
     opened(
         name,
         file,
@@ -126,10 +126,10 @@ fn plain(name: &str, file: (&str, &str)) -> Rig {
 }
 
 /// Цикл проекта обвязки с подложным краем: диск не ждёт, часы стоят. Файл `name` открыт.
-fn faked(h: &Harness, name: &str) -> Rig {
+fn faked(h: &Harness, name: &str) -> LoopFixture {
     let (wake, woken) = wake();
-    let mut rig = Rig {
-        cycle: WindowLoop::new(h.world.clone(), h.path(""), view(), wake),
+    let mut rig = LoopFixture {
+        cycle: WindowLoop::new(h.system.clone(), h.path(""), view(), wake),
         woken,
         home: TempDir::new("edge-faked"),
     };
@@ -146,7 +146,7 @@ fn faked(h: &Harness, name: &str) -> Rig {
     rig
 }
 
-impl Rig {
+impl LoopFixture {
     fn path(&self, name: &str) -> PathBuf {
         self.home.join("p").join(name)
     }
@@ -333,7 +333,7 @@ fn neighbours_of_the_project_wake_nobody() {
 
 /// Край и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
 /// каталоге, за которым не следят.
-fn deaf(name: &str) -> (Rig, Arc<RealSystem>) {
+fn deaf(name: &str) -> (LoopFixture, Arc<RealSystem>) {
     let mut kept = None;
     let rig = opened(
         name,
@@ -393,7 +393,7 @@ fn closed_directory_is_not_a_deleted_file() {
 }
 
 #[test]
-fn fallen_lane_thread_fails_its_work_only() {
+fn panicked_queue_thread_fails_its_work_only() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let (mut rig, path) = (faked(&h, "a.txt"), h.path("a.txt"));
     let written = |exec: &Exec| exec.read::<PendingWrite>(&path).is_none();
@@ -426,7 +426,7 @@ fn window_closes_after_the_started_write() {
 }
 
 /// Цикл кончился за `LIMIT`; не кончился - он ждёт работ, которых никто не кончит.
-fn ended(rig: Rig) -> Rig {
+fn ended(rig: LoopFixture) -> LoopFixture {
     let (done, end) = mpsc::channel();
     std::thread::spawn(move || {
         let mut rig = rig;
@@ -438,7 +438,7 @@ fn ended(rig: Rig) -> Rig {
         .expect("цикл не кончился: ждёт работ, о конце которых исполнителю не сказано")
 }
 
-fn rescued(rig: &Rig) -> Vec<String> {
+fn rescued(rig: &LoopFixture) -> Vec<String> {
     let name = pepe_lib::session::projects::session_name(&rig.home.join("p"));
     let found = rescue_files::read(&rig.home.join("state/recovery").join(name));
 
@@ -490,7 +490,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     // Кадр - к своему времени, а не к последнему пробуждению.
     assert!(rig.cycle.prepare_sleep().redraw);
     let (before, step) = (rig.cycle.exec.now(), Duration::from_millis(5));
-    h.tick(step);
+    h.advance_clock(step);
     rig.cycle.frame();
     assert_eq!(rig.cycle.exec.now(), before + step);
     // Кадров композитор не даёт: доезд будит не чаще своего шага.
@@ -501,9 +501,9 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
             asks.sleep_until,
             Some(rig.cycle.exec.now() + MIN_WAKE_INTERVAL)
         );
-        h.tick(MIN_WAKE_INTERVAL);
+        h.advance_clock(MIN_WAKE_INTERVAL);
     }
-    h.tick(Duration::from_secs(5));
+    h.advance_clock(Duration::from_secs(5));
     rig.cycle.prepare_sleep();
     rig.cycle.frame();
     let asks = rig.cycle.prepare_sleep();
@@ -511,7 +511,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
 }
 
 #[test]
-fn frame_is_asked_when_the_drawn_is_gone() {
+fn frame_is_asked_when_the_drawn_is_removed() {
     let mut rig = plain("edge-frame", ("a.txt", "раз"));
     rig.calm();
     rig.key("Ctrl+W");
@@ -553,12 +553,12 @@ fn pointer_events_reach_the_text() {
     assert_eq!(rig.cycle.prepare_sleep().cursor, None, "вид курсора тот же");
     rig.event(pressed(MouseButton::Middle));
     let path = rig.path("a.txt");
-    let caret = |rig: &Rig| rig.cycle.exec.read::<Caret>(&path).unwrap().cursor;
+    let caret = |rig: &LoopFixture| rig.cycle.exec.read::<Caret>(&path).unwrap().cursor;
     assert_eq!(caret(&rig).line, 0);
     rig.event(pressed(MouseButton::Left));
     assert_eq!((caret(&rig).line, caret(&rig).column), (2, 3));
 
-    let top = |rig: &Rig| rig.cycle.exec.read::<Viewport>(&path).unwrap().top;
+    let top = |rig: &LoopFixture| rig.cycle.exec.read::<Viewport>(&path).unwrap().top;
     rig.event(wheel(
         MouseScrollDelta::LineDelta(0.0, -1.0),
         TouchPhase::Moved,
@@ -584,7 +584,7 @@ fn pointer_events_reach_the_text() {
 fn keys_act_in_any_layout_and_type_only_plain_text() {
     let mut rig = plain("edge-keys", ("a.txt", ""));
     let path = rig.path("a.txt");
-    let text = |rig: &Rig| read(&rig.cycle.exec, &path).unwrap();
+    let text = |rig: &LoopFixture| read(&rig.cycle.exec, &path).unwrap();
     for letter in ["я", " ", "é"] {
         rig.type_in(letter);
     }
@@ -599,7 +599,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
         rig.cycle.exec.views().modifiers_held(Mods::SUPER),
         "зажатое - исполнителю"
     );
-    let typed = |rig: &Rig, text: &str| {
+    let typed = |rig: &LoopFixture, text: &str| {
         let mut pressed: KeyPress = press::text(text);
         pressed.mods = rig.cycle.mods();
 
@@ -615,7 +615,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
 }
 
 /// Настройки, в которых сервер Python - `SERVER` рядом с проектом.
-fn python(rig: &Rig) -> Box<Settings> {
+fn python(rig: &LoopFixture) -> Box<Settings> {
     let file = rig.home.join("server.py");
     fs::write(&file, SERVER).unwrap();
     let (mut settings, python) = (plainly(), Language::Python.module());
@@ -635,7 +635,7 @@ fn alive(pid: &str) -> bool {
 }
 
 #[test]
-fn language_server_is_told_asked_and_put_out() {
+fn language_server_is_notified_asked_and_put_out() {
     let mut kept = None;
     let mut rig = opened(
         "edge-server",
@@ -727,7 +727,7 @@ fn chat_process_writes_its_script() {
         r#"{"type":"stream_event","event":{"delta":{"type":"text_delta","text":"Привет"}}}"#;
     fs::write(&fake, format!("printf '%s\\n' '{event}'\n")).unwrap();
     let command = format!("sh {}", fake.display());
-    let settings = move |_: &Rig| {
+    let settings = move |_: &LoopFixture| {
         let mut settings = plainly();
         settings.claude = command.clone();
         settings

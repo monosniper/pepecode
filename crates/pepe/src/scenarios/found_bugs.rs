@@ -413,7 +413,7 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
 /// Двойное нажатие на ветку при вопросе о файле - выбор ветки: вопрос о файле нажатия к строкам
 /// ввода пропускает.
 #[test]
-fn branch_chosen_under_the_disk_question() {
+fn branch_selected_under_the_disk_question() {
     let (seen, _) = played("двойное-нажатие-в-окошке-веток-под-вопросом");
     assert_eq!(seen["строка"], "");
     let told = "есть несохранённые файлы";
@@ -480,7 +480,7 @@ fn press_by_the_right_edge_takes_the_keys_from_the_tree() {
 
 /// Перечитанный текст мигание начинает заново: курсор виден.
 #[test]
-fn caret_is_lit_after_a_reload() {
+fn caret_is_shown_after_a_reload() {
     let (_, frame) = played("мигание-после-перечитывания");
     let caret = frame
         .list

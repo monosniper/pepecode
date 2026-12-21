@@ -3,9 +3,9 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::{
-    harness::{CLOSE, Harness, both},
-    panics::sweep,
-    probes::{LINE_AREA, ObserverRecord, SCREEN, TREE, WitnessMsg},
+    harness::{CLOSE, Harness, in_both_orders},
+    panics::panic_at_every_point,
+    probes::{LINE_AREA, ObserverProbeMsg, ObserverRecord, SCREEN, TREE},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -39,10 +39,10 @@ fn edited(h: &mut Harness) {
 }
 
 /// `part` падает на нажатии, которое текста не меняет.
-fn fall(h: &mut Harness, part: ComponentId) {
+fn panic_on_key(h: &mut Harness, part: ComponentId) {
     h.panic_at(part, ComponentCall::OnEvent, 0);
     h.key("Esc");
-    h.assert_fell();
+    h.assert_panicked();
 }
 
 fn drop_text(h: &mut Harness, name: &str) {
@@ -50,7 +50,7 @@ fn drop_text(h: &mut Harness, name: &str) {
     h.exec.send(TextsMsg::CloseDiscarding { paths });
 }
 
-fn note(h: &Harness) -> super::probes::NoteView {
+fn note(h: &Harness) -> super::probes::ObserverRecordView {
     h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
 }
 
@@ -80,7 +80,7 @@ fn yes() -> Reply<PopupAnswer> {
 
 #[test]
 fn answer_given_before_the_lost_batch_is_not_shown() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
         h.settle();
@@ -90,7 +90,7 @@ fn answer_given_before_the_lost_batch_is_not_shown() {
         h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         h.watched(&["c.rs"]);
         h.settle();
-        h.assert_fell();
+        h.assert_panicked();
         h.wait(0);
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None, "о перемене серверу не сказано");
@@ -99,11 +99,11 @@ fn answer_given_before_the_lost_batch_is_not_shown() {
 
 #[test]
 fn own_write_is_own_after_the_reset_of_disk() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
-        fall(h, ComponentId::Disk);
+        panic_on_key(h, ComponentId::Disk);
         h.wait(0);
         h.settle();
         let before = note(h).changes;
@@ -119,7 +119,7 @@ fn own_write_is_own_after_the_reset_of_disk() {
 
 #[test]
 fn own_write_of_the_closed_file_is_own() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+W");
         h.key("Enter");
@@ -136,16 +136,16 @@ fn own_write_of_the_closed_file_is_own() {
 #[test]
 fn tab_stays_when_its_write_was_lost() {
     for part in [ComponentId::Disk, ComponentId::Texts] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.key("Ctrl+W");
             if part == ComponentId::Texts {
                 h.panic_at(part, ComponentCall::Handle, 0);
                 h.key("Enter");
-                h.assert_fell();
+                h.assert_panicked();
             } else {
                 h.key("Enter");
-                fall(h, part);
+                panic_on_key(h, part);
             }
             h.key("Ctrl+S");
             h.settle();
@@ -158,12 +158,12 @@ fn tab_stays_when_its_write_was_lost() {
 #[test]
 fn window_stays_when_its_write_was_lost() {
     for part in [ComponentId::Disk, ComponentId::Texts] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.quit();
             h.panic_at(part, ComponentCall::Handle, 0);
             h.key("Enter");
-            h.assert_fell();
+            h.assert_panicked();
             h.settle();
             h.exec.send(TextsMsg::Save {
                 paths: vec![h.path("a.rs")],
@@ -180,7 +180,7 @@ fn window_stays_when_its_write_was_lost() {
 #[test]
 fn file_moved_away_and_back_leaves_no_question() {
     for dirty in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             if dirty {
                 h.key("x");
@@ -199,7 +199,7 @@ fn file_moved_away_and_back_leaves_no_question() {
 
 #[test]
 fn question_about_the_deleted_file_without_edits_has_one_choice() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         fs::remove_file(h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
@@ -215,7 +215,7 @@ fn question_about_the_deleted_file_without_edits_has_one_choice() {
 /// Запись идёт, просили "Записать мой", затем Ctrl+S: вторая - поверх того, что легло после первой.
 #[test]
 fn save_asked_again_remembers_over() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.change_on_disk("a.rs", "чужое\n");
@@ -238,7 +238,7 @@ fn save_asked_again_remembers_over() {
 /// Решено "Записать мой", а итог сверки, начатой до этого, пришёл посреди записи.
 #[test]
 fn check_overtaken_by_the_answer_does_not_ask_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "чужое\n");
         h.rewrite("a.rs", "чужое другое\n");
@@ -257,7 +257,7 @@ fn check_overtaken_by_the_answer_does_not_ask_again() {
 /// Отказ снимает просьбу записать ещё раз, даже поверх.
 #[test]
 fn refused_write_takes_the_second_request_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "чужое\n");
         h.key("Ctrl+S");
@@ -272,13 +272,13 @@ fn refused_write_takes_the_second_request_off() {
 #[test]
 fn write_whose_end_was_lost_is_recognized_by_its_content() {
     for checked in [true, false] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.key("Ctrl+S");
             let written_first = h.start();
             h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             h.finish(written_first);
-            h.assert_fell();
+            h.assert_panicked();
             h.key("y");
             if checked {
                 h.wait(0);
@@ -295,10 +295,10 @@ fn write_whose_end_was_lost_is_recognized_by_its_content() {
 /// Запись, которая ещё стоит в очереди, сброс хозяина не снимает.
 #[test]
 fn write_not_yet_begun_outlives_the_reset_of_disk() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        fall(h, ComponentId::Disk);
+        panic_on_key(h, ComponentId::Disk);
         h.settle();
         written(h, "xalpha\n");
     });
@@ -306,13 +306,13 @@ fn write_not_yet_begun_outlives_the_reset_of_disk() {
 
 #[test]
 fn save_asked_again_outlives_the_reset_of_disk() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
         h.key("y");
         h.key("Ctrl+S");
-        fall(h, ComponentId::Disk);
+        panic_on_key(h, ComponentId::Disk);
         h.finish(first);
         h.settle();
         written(h, "xyalpha\n");
@@ -328,7 +328,7 @@ fn save_asked_again_outlives_the_reset_of_texts() {
         h.key("y");
         h.key("Ctrl+S");
     }
-    let fell = sweep(
+    let fell = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::Changed,
         (twice, Harness::settle),
@@ -346,7 +346,7 @@ fn save_asked_again_outlives_the_reset_of_texts() {
 /// Просьба исполнена второй записью: набранное за её время само не пишется.
 #[test]
 fn typed_during_the_second_write_is_not_written() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.key("y");
@@ -366,11 +366,11 @@ fn typed_during_the_second_write_is_not_written() {
 /// он не метит, диск читается.
 #[test]
 fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
-        fall(h, ComponentId::Disk);
+        panic_on_key(h, ComponentId::Disk);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.rewrite("a.rs", "чужое\n");
         h.wait(0);
@@ -389,7 +389,7 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
 /// На диск вернулась своя запись, сделанная до перечитывания: следующая запись её не затирает.
 #[test]
 fn own_write_before_the_reload_is_not_overwritten() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
@@ -405,11 +405,11 @@ fn own_write_before_the_reload_is_not_overwritten() {
 /// Итог прежней записи не кончает следующую.
 #[test]
 fn end_of_the_former_write_leaves_the_next_one() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
-        fall(h, ComponentId::Disk);
+        panic_on_key(h, ComponentId::Disk);
         h.key("y");
         h.key("Ctrl+S");
         h.finish(first);
@@ -424,7 +424,7 @@ fn end_of_the_former_write_leaves_the_next_one() {
 
 #[test]
 fn same_text_written_by_another_clears_the_mark_and_keeps_the_history() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "xalpha\n");
         written(h, "xalpha\n");
@@ -450,7 +450,7 @@ const RUSSIAN: &str = "Привет, мир: это проверка кодир�
 
 #[test]
 fn same_text_in_another_encoding_is_read_again() {
-    both(&[("a.rs", RUSSIAN)], |h| {
+    in_both_orders(&[("a.rs", RUSSIAN)], |h| {
         h.open("a.rs", false);
         let encoding = |h: &Harness| h.see::<Text>(&h.path("a.rs")).unwrap().snapshot.encoding();
         let before = encoding(h);
@@ -465,7 +465,7 @@ fn same_text_in_another_encoding_is_read_again() {
 /// Файл тронут, а по байтам кодировку текста не узнать: читается в ней же, история цела.
 #[test]
 fn touched_file_is_read_in_the_encoding_of_its_text() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         fs::write(h.path("a.rs"), cp1251(RUSSIAN)).unwrap();
         h.open("a.rs", false);
         assert_eq!(h.text("a.rs"), RUSSIAN);
@@ -488,7 +488,7 @@ fn touched_file_is_read_in_the_encoding_of_its_text() {
 /// Текст взял чужое, затем на диске снова лежит последняя своя запись.
 #[test]
 fn own_write_returned_after_a_foreign_one_is_read() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
@@ -506,7 +506,7 @@ fn own_write_returned_after_a_foreign_one_is_read() {
 /// Своя запись прежнего открытия новому открытию ничего не говорит.
 #[test]
 fn own_write_of_the_former_opening_is_foreign_to_the_new_one() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
@@ -523,7 +523,7 @@ fn own_write_of_the_former_opening_is_foreign_to_the_new_one() {
 #[test]
 fn unreadable_mark_is_forgotten_with_the_text() {
     use std::os::unix::fs::PermissionsExt;
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "закрыт от чтения\n");
         let allow = |h: &Harness, mode| {
@@ -547,13 +547,13 @@ fn unreadable_mark_is_forgotten_with_the_text() {
 
 /// `Texts` упал, пока читается "взять с диска": прочитанное не нужно, вопрос ждёт ответа.
 #[test]
-fn taking_is_forgotten_when_texts_fall() {
-    both(FILES, |h| {
+fn taking_is_forgotten_when_texts_panic() {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
         let taken = h.start();
-        fall(h, ComponentId::Texts);
+        panic_on_key(h, ComponentId::Texts);
         h.finish(taken);
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
         h.wait(0);
@@ -566,8 +566,8 @@ fn taking_is_forgotten_when_texts_fall() {
 
 /// Пока читалось чужое, на диск вернулось известное: вопроса нет, и прочитанное не нужно.
 #[test]
-fn taken_after_the_question_is_gone_is_dropped() {
-    both(FILES, |h| {
+fn taken_after_the_question_is_closed_is_dropped() {
+    in_both_orders(FILES, |h| {
         edited(h);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.change_on_disk("a.rs", "чужое\n");
@@ -587,7 +587,7 @@ fn taken_after_the_question_is_gone_is_dropped() {
 /// Вместо удалённого появился нечитаемый: спрашивать не о чем, правок нет.
 #[test]
 fn unreadable_file_in_place_of_the_deleted_asks_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         fs::remove_file(h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
@@ -603,7 +603,7 @@ fn unreadable_file_in_place_of_the_deleted_asks_nothing() {
 /// Текст сменился, пока читали диск, и правок в нём снова нет: диск читается ещё раз.
 #[test]
 fn check_of_the_former_text_is_repeated() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "с диска\n");
         h.watched(&["a.rs"]);
@@ -620,7 +620,7 @@ fn check_of_the_former_text_is_repeated() {
 /// Чтение отказало - ожидание кончилось: второе нажатие читает и берёт.
 #[test]
 fn refused_take_lets_take_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
@@ -639,7 +639,7 @@ fn refused_take_lets_take_again() {
 /// Взятый файл удалён, пока его читали, слежка молчит: вопрос говорит об удалении.
 #[test]
 fn file_deleted_before_it_is_taken_is_checked_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         let title = |h: &Harness| {
@@ -660,7 +660,7 @@ fn file_deleted_before_it_is_taken_is_checked_again() {
 #[test]
 fn file_changed_again_while_taken_is_read_again() {
     for checked_first in [true, false] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.change_on_disk("a.rs", "раз\n");
             h.key("Enter");
@@ -688,7 +688,7 @@ fn file_changed_again_while_taken_is_read_again() {
 #[test]
 fn own_write_returned_while_the_foreign_is_taken_is_read() {
     for checked_first in [true, false] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.key("Ctrl+S");
             h.settle();
@@ -725,7 +725,7 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
 /// Пока пишется, правка отменена и снова просят записать: на диске то, что в тексте.
 #[test]
 fn undone_while_written_is_written_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
@@ -741,7 +741,7 @@ fn undone_while_written_is_written_again() {
 /// Ctrl+S чистого текста файл не трогает, и повторная просьба о записанном - тоже.
 #[test]
 fn clean_text_is_not_written() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.rewrite("a.rs", "чужое\n");
         h.key("Ctrl+S");
@@ -771,7 +771,7 @@ fn clean_text_is_not_written() {
 /// Спрошенное о закрытии вкладки записано, пока вопрос стоял: вопрос снят, вкладка на месте.
 #[test]
 fn question_about_saved_texts_is_taken_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.key("y");
@@ -791,7 +791,7 @@ fn question_about_saved_texts_is_taken_off() {
 /// Под вопросом о закрытии окна то же записал другой: вопрос снят, окно открыто.
 #[test]
 fn question_about_the_text_written_by_another_is_taken_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.quit();
         assert!(h.popup(AreaId::Modal));
@@ -805,7 +805,7 @@ fn question_about_the_text_written_by_another_is_taken_off() {
 #[test]
 fn renamed_text_under_the_question_is_saved() {
     for key in [CLOSE, "Ctrl+W"] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.act(key);
             h.rename("a.rs", "d.rs");
@@ -823,7 +823,7 @@ fn renamed_text_under_the_question_is_saved() {
 /// первый закрыт - спрашивать не о чем.
 #[test]
 fn question_stands_while_a_taken_text_is_under_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
@@ -843,7 +843,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
 
 #[test]
 fn both_saved_tabs_close_and_the_edited_one_stays() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         for name in ["c.rs", "b.rs", "a.rs"] {
             h.open(name, false);
             h.key("x");
@@ -870,7 +870,7 @@ fn both_saved_tabs_close_and_the_edited_one_stays() {
 /// Правлена после ответа "Сохранить": вкладка остаётся и после следующей записи.
 #[test]
 fn tab_edited_since_the_answer_stays() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+W");
         h.key("Enter");
@@ -887,7 +887,7 @@ fn tab_edited_since_the_answer_stays() {
 
 #[test]
 fn tab_edited_since_the_write_is_asked_about() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         h.key("y");
@@ -901,9 +901,9 @@ fn tab_edited_since_the_write_is_asked_about() {
 
 #[test]
 fn window_of_another_asker_waits_for_its_turn() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.exec.close_requested();
         assert_eq!(h.title().as_deref(), Some("проба"));
         h.key("Enter");
@@ -918,13 +918,13 @@ fn window_of_another_asker_waits_for_its_turn() {
 #[test]
 fn window_of_the_same_asker_replaces_the_former() {
     for waiting in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             if waiting {
                 h.quit();
             }
-            h.exec.send(WitnessMsg::Window);
-            h.exec.send(WitnessMsg::OtherWindow);
+            h.exec.send(ObserverProbeMsg::Window);
+            h.exec.send(ObserverProbeMsg::OtherWindow);
             assert_eq!(note(h).chosen, [Reply::Withdrawn]);
             if waiting {
                 h.key("Esc");
@@ -939,11 +939,11 @@ fn window_of_the_same_asker_replaces_the_former() {
 
 #[test]
 fn waiting_window_taken_off_is_never_shown() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.quit();
-        h.exec.send(WitnessMsg::Window);
-        h.exec.send(WitnessMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::CloseWindow);
         h.key("Esc");
         assert_eq!(h.title(), None);
         assert_eq!(note(h).chosen, []);
@@ -953,9 +953,9 @@ fn waiting_window_taken_off_is_never_shown() {
 /// Закрытое нажатием мимо меню сдвинуло область: нажатие - тому, что под точкой после него.
 #[test]
 fn press_past_the_menu_goes_to_what_is_there_after_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Drawer);
+        h.exec.send(ObserverProbeMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
         h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
@@ -966,18 +966,18 @@ fn press_past_the_menu_goes_to_what_is_there_after_it() {
 
 #[test]
 fn second_line_of_input_closes_the_first_whoever_owns_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("Ctrl+F");
         h.key("q");
-        h.exec.send(WitnessMsg::Line);
+        h.exec.send(ObserverProbeMsg::Line);
         assert!(h.see::<Prompt>(&()).is_none());
         assert_eq!(h.focus(), LINE_AREA);
         h.key("z");
         assert_eq!(h.text("a.rs"), "alpha\n");
         h.key("Esc");
         assert_eq!(h.focus(), h.text_area("a.rs"));
-        h.exec.send(WitnessMsg::Line);
+        h.exec.send(ObserverProbeMsg::Line);
         h.key("Ctrl+F");
         assert!(!h.visible(&LINE_AREA));
         assert_eq!(h.focus(), PROMPT);
@@ -988,7 +988,7 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
             crate::search::view::SearchKind::Grep,
             "окошко поиска - тоже строка"
         );
-        h.exec.send(WitnessMsg::Line);
+        h.exec.send(ObserverProbeMsg::Line);
         assert!(h.prompt().is_none());
         assert_eq!(h.text("b.rs"), "<закрыт>");
         h.key("Esc");
@@ -998,12 +998,12 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
 
 #[test]
 fn second_line_returns_the_keys_to_where_the_first_took_them() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Tree);
+        h.exec.send(ObserverProbeMsg::Tree);
         h.click(&TREE, 0, 0);
         h.key("Ctrl+F");
-        h.exec.send(WitnessMsg::Line);
+        h.exec.send(ObserverProbeMsg::Line);
         h.key("Esc");
         assert_eq!(h.focus(), TREE);
     });
@@ -1012,13 +1012,13 @@ fn second_line_returns_the_keys_to_where_the_first_took_them() {
 /// Экран, взявший клавиши, остаётся под строкой: она вернёт их ему, а не прежнему хозяину.
 #[test]
 fn line_over_a_screen_returns_the_keys_to_the_screen() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Tree);
+        h.exec.send(ObserverProbeMsg::Tree);
         h.click(&TREE, 0, 0);
-        h.exec.send(WitnessMsg::Screen);
+        h.exec.send(ObserverProbeMsg::Screen);
         assert_eq!(h.focus(), SCREEN);
-        h.exec.send(WitnessMsg::Line);
+        h.exec.send(ObserverProbeMsg::Line);
         assert_eq!(h.focus(), LINE_AREA);
         h.key("Esc");
         assert_eq!(h.focus(), SCREEN);
@@ -1029,9 +1029,10 @@ fn line_over_a_screen_returns_the_keys_to_the_screen() {
 
 #[test]
 fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
+        h.exec
+            .send(ObserverProbeMsg::Ask(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.settle();
         assert_eq!(note(h).answers, []);
@@ -1042,17 +1043,17 @@ fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
 
 #[test]
 fn server_that_lived_long_is_raised_with_all_its_texts() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.problems("a.rs", &[0]);
         h.settle();
         h.wait(60_000);
-        h.notes();
+        h.take_notices();
         h.servers_die();
         h.work();
         assert!(h.see::<Problems>(&h.path("a.rs")).is_none());
-        let mut notes = h.notes();
+        let mut notes = h.take_notices();
         notes.sort();
         assert_eq!(
             (h.started(), notes),
@@ -1063,8 +1064,8 @@ fn server_that_lived_long_is_raised_with_all_its_texts() {
 
 /// Упавший при запуске сервер сам не поднимается, что бы ни делалось с файлами.
 #[test]
-fn server_that_fell_at_the_start_is_not_raised() {
-    both(FILES, |h| {
+fn server_that_panicked_at_the_start_is_not_raised() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.wait(59_000);
@@ -1085,7 +1086,7 @@ fn server_that_fell_at_the_start_is_not_raised() {
         h.settle();
         assert_eq!(h.hint(), None);
         down(h);
-        fall(h, ComponentId::Servers);
+        panic_on_key(h, ComponentId::Servers);
         h.settle();
         down(h);
     });
@@ -1093,8 +1094,8 @@ fn server_that_fell_at_the_start_is_not_raised() {
 
 /// Выключенный и включённый язык упавший при запуске сервер не поднимает.
 #[test]
-fn server_that_fell_at_the_start_is_not_raised_with_its_language() {
-    both(FILES, |h| {
+fn server_that_panicked_at_the_start_is_not_raised_with_its_language() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.servers_die();
         h.settle();
@@ -1110,7 +1111,7 @@ fn server_that_fell_at_the_start_is_not_raised_with_its_language() {
 #[test]
 fn any_key_takes_the_hint_and_the_question_off() {
     for answered in [true, false] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.point("a.rs", 0, 0);
             h.work();
@@ -1128,7 +1129,7 @@ fn any_key_takes_the_hint_and_the_question_off() {
 /// Подсказка и вопрос - о том, что под указателем сейчас; одно колесо без клавиш их снимает.
 #[test]
 fn wheel_takes_the_question_off() {
-    both(&[("a.rs", &"alpha beta\n".repeat(60))], |h| {
+    in_both_orders(&[("a.rs", &"alpha beta\n".repeat(60))], |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
         h.work();
@@ -1169,7 +1170,7 @@ fn row(h: &mut Harness) -> Vec<String> {
 #[test]
 fn renamed_file_is_the_same_text_in_the_same_tab() {
     let lines: String = (0..200).map(|at| format!("{at}\n")).collect();
-    both(&[("a.rs", &lines), ("b.rs", "b"), ("c.rs", "c")], |h| {
+    in_both_orders(&[("a.rs", &lines), ("b.rs", "b"), ("c.rs", "c")], |h| {
         for name in ["b.rs", "a.rs", "c.rs"] {
             h.open(name, false);
         }
@@ -1218,7 +1219,7 @@ fn renamed_file_is_the_same_text_in_the_same_tab() {
 
 #[test]
 fn renamed_folder_takes_its_files_in_both_panels() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fs::create_dir(h.path("old")).unwrap();
         for (name, text) in [("old/e.rs", "e"), ("old/f.rs", "f"), ("older.rs", "g")] {
             h.rewrite(name, text);
@@ -1245,7 +1246,7 @@ fn renamed_folder_takes_its_files_in_both_panels() {
 /// Переименован поверх открытого без правок: остаётся переименованный, на своём месте.
 #[test]
 fn file_renamed_over_an_open_one_takes_its_name() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         for name in ["b.rs", "c.rs", "a.rs"] {
             h.open(name, false);
         }
@@ -1262,7 +1263,7 @@ fn file_renamed_over_an_open_one_takes_its_name() {
 
 #[test]
 fn renamed_tab_still_closes_after_its_write() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+W");
         h.key("Enter");
@@ -1284,7 +1285,7 @@ fn renamed_tab_still_closes_after_its_write() {
 #[test]
 fn window_waits_for_the_renamed_text() {
     for written_first in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             h.quit();
             h.key("Enter");
@@ -1301,7 +1302,7 @@ fn window_waits_for_the_renamed_text() {
 }
 
 #[test]
-fn rename_is_survived_wherever_panes_or_texts_fall() {
+fn rename_is_survived_wherever_panes_or_texts_panic() {
     let rename: fn(&mut Harness) = |h| h.rename("a.rs", "d.rs");
     fn ready(h: &mut Harness) {
         h.open("b.rs", false);
@@ -1309,7 +1310,7 @@ fn rename_is_survived_wherever_panes_or_texts_fall() {
         h.key("x");
         h.open("c.rs", true);
     }
-    let fell = sweep(
+    let fell = panic_at_every_point(
         ComponentId::Panes,
         ComponentCall::Changed,
         (ready, rename),
@@ -1326,7 +1327,7 @@ fn rename_is_survived_wherever_panes_or_texts_fall() {
         },
     );
     assert!(fell > 6, "{fell}");
-    let fell = sweep(
+    let fell = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::OnEvent,
         (ready, rename),
@@ -1369,12 +1370,12 @@ fn text_opened_for_the_preview_goes_with_it() {
         |h| {
             h.panic_at(ComponentId::Search, ComponentCall::Paint, 0);
             h.resize(700.0, 300.0);
-            h.assert_fell();
+            h.assert_panicked();
         },
     ];
     for read_first in [true, false] {
         for (case, leave) in leave.into_iter().enumerate() {
-            both(FILES, |h| {
+            in_both_orders(FILES, |h| {
                 h.open("a.rs", false);
                 peek(h, "b.rs");
                 let read = h.start();
@@ -1386,7 +1387,7 @@ fn text_opened_for_the_preview_goes_with_it() {
                     leave(h);
                     h.finish(read);
                     h.work();
-                    let opened = h.notes().contains(&"open b.rs".into());
+                    let opened = h.take_notices().contains(&"open b.rs".into());
                     assert!(!opened, "{case}: чтение не отменено");
                 }
                 h.settle();
@@ -1404,7 +1405,7 @@ fn text_opened_for_the_preview_goes_with_it() {
 }
 
 #[test]
-fn text_of_the_preview_stays_when_edited_or_chosen() {
+fn text_of_the_preview_stays_when_edited_or_selected() {
     let keep: [fn(&mut Harness); 3] = [
         |h| {
             h.click(&h.text_area("b.rs"), 0, 0);
@@ -1422,7 +1423,7 @@ fn text_of_the_preview_stays_when_edited_or_chosen() {
         },
     ];
     for (case, keep) in keep.into_iter().enumerate() {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             peek(h, "b.rs");
             h.settle();
@@ -1443,7 +1444,7 @@ fn text_of_the_preview_stays_when_edited_or_chosen() {
 #[test]
 fn file_read_for_the_preview_and_asked_for_stays() {
     for peek_first in [true, false] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             if peek_first {
                 peek(h, "b.rs");
@@ -1467,7 +1468,7 @@ fn file_read_for_the_preview_and_asked_for_stays() {
 
 #[test]
 fn preview_of_an_open_file_leaves_its_tab() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.open("a.rs", false);
         peek(h, "b.rs");
@@ -1483,7 +1484,7 @@ fn preview_of_an_open_file_leaves_its_tab() {
 /// Окно сжато до точки: предпросмотр не закрыт, его текст цел.
 #[test]
 fn preview_squeezed_to_nothing_keeps_its_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         peek(h, "b.rs");
         h.settle();
@@ -1497,8 +1498,8 @@ fn preview_squeezed_to_nothing_keeps_its_text() {
 }
 
 #[test]
-fn chosen_file_opens_with_the_caret_at_its_place() {
-    both(FILES, |h| {
+fn selected_file_opens_with_the_caret_at_its_place() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         for name in ["b.rs", "b.rs", "a.rs"] {
             let (path, at) = (h.path(name), Some((0, 2).into()));
@@ -1519,7 +1520,7 @@ fn chosen_file_opens_with_the_caret_at_its_place() {
 #[test]
 fn edits_are_rescued_after_every_panic() {
     for panics in [1, 3] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             for name in ["c.rs", "b.rs", "a.rs"] {
                 h.open(name, false);
             }
@@ -1527,7 +1528,7 @@ fn edits_are_rescued_after_every_panic() {
             h.key("Ctrl+Tab");
             h.key("y");
             for _ in 0..panics {
-                fall(h, ComponentId::Hints);
+                panic_on_key(h, ComponentId::Hints);
             }
             assert_eq!(h.exec.should_close(), panics == 3);
             let rescued = ["a.rs", "b.rs", "c.rs"].map(|name| h.rescued(name));
@@ -1542,9 +1543,9 @@ fn edits_are_rescued_after_every_panic() {
 
 /// Правка сделана той же доставкой, что упала: спасено то, что осталось в тексте.
 #[test]
-fn edit_of_the_fallen_delivery_is_rescued() {
+fn edit_of_the_panicked_delivery_is_rescued() {
     let letter: fn(&mut Harness) = |h| h.key("y");
-    let fell = sweep(
+    let fell = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::Input,
         (edited, letter),
@@ -1557,8 +1558,8 @@ fn edit_of_the_fallen_delivery_is_rescued() {
 
 /// Упал и сброшенный вид: спасено последнее опубликованное, окно закрыто.
 #[test]
-fn view_that_always_falls_is_the_exit_with_the_rescue() {
-    both(FILES, |h| {
+fn view_that_always_panics_is_the_exit_with_the_rescue() {
+    in_both_orders(FILES, |h| {
         edited(h);
         panic_injection::inject(Some(InjectedPanic {
             component: ComponentId::Texts,
@@ -1576,9 +1577,9 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
 
 #[test]
 fn rescued_is_forgotten_after_the_write() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
-        fall(h, ComponentId::Hints);
+        panic_on_key(h, ComponentId::Hints);
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.rescued("a.rs"), None);
@@ -1588,30 +1589,30 @@ fn rescued_is_forgotten_after_the_write() {
 /// Смену проекта спросили, правленый текст ещё открыт: спасён под своим проектом.
 #[test]
 fn text_of_the_project_being_left_is_rescued() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         fs::create_dir(h.path("другой")).unwrap();
         h.exec
             .send(crate::session::msg::SessionMsg::Open(h.path("другой")));
         h.settle();
-        fall(h, ComponentId::Hints);
+        panic_on_key(h, ComponentId::Hints);
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
 
 #[test]
 fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         for _ in 0..2 {
-            h.exec.send(WitnessMsg::Circle);
+            h.exec.send(ObserverProbeMsg::Circle);
             assert!(!h.exec.should_close());
             h.key("y");
         }
         assert_eq!(h.text("a.rs"), "xyyalpha\n");
         assert!(h.rescued("a.rs").is_some());
         h.check();
-        h.exec.send(WitnessMsg::Circle);
+        h.exec.send(ObserverProbeMsg::Circle);
         assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xyyalpha\n"));
     });
@@ -1619,10 +1620,10 @@ fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
 
 #[test]
 fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.rewrite("a.rs", "чужое\n");
-        h.exec.send(WitnessMsg::CircleOnWritten);
+        h.exec.send(ObserverProbeMsg::CircleOnWritten);
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
@@ -1637,7 +1638,7 @@ fn circle_cut_on_the_closing_tells_everyone() {
         let mut h = Harness::new(FILES, false);
         h.open("a.rs", false);
         let path = h.path("a.rs");
-        h.exec.send(WitnessMsg::CloseAfter { left, path });
+        h.exec.send(ObserverProbeMsg::CloseAfter { left, path });
         h.settle();
         let open = h.see::<Text>(&h.path("a.rs")).is_some();
         assert_eq!(h.exec.tabs().len(), usize::from(open), "{left}");
@@ -1650,9 +1651,9 @@ fn circle_cut_on_the_closing_tells_everyone() {
 /// Запись шла дольше, чем помнится своё: событие слежки о ней - не чужая перемена.
 #[test]
 fn slow_write_is_not_a_foreign_change() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.key("Esc");
         h.key("Ctrl+S");
         let written = h.start();
@@ -1675,7 +1676,7 @@ fn standing(h: &Harness, name: &str) -> Option<String> {
 /// Не узнать, есть ли файл: вопрос о нём прежний, запись - отказ, правки целы.
 #[test]
 fn unreachable_file_changes_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let dir = h.path("d");
         let mode = |mode| fs::set_permissions(&dir, fs::Permissions::from_mode(mode)).unwrap();
         fs::create_dir(&dir).unwrap();
@@ -1704,16 +1705,16 @@ fn unreachable_file_changes_nothing() {
 
 /// Файл исчез между отметкой и чтением: он удалён, а не нечитаем.
 #[test]
-fn file_gone_before_the_reading_is_gone() {
-    both(FILES, |h| {
+fn file_deleted_before_the_reading_is_closed() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.vanish_on_read();
+        h.delete_on_next_read();
         h.change_on_disk("a.rs", "чужое\n");
         assert_eq!(h.questions(), 1);
         h.open("b.rs", false);
         h.key("y");
         h.rewrite("b.rs", "чужое\n");
-        h.vanish_on_read();
+        h.delete_on_next_read();
         h.key("Ctrl+S");
         h.settle();
         assert_eq!((h.on_disk("b.rs"), h.questions()), ("ybeta\n".into(), 1));
@@ -1723,10 +1724,10 @@ fn file_gone_before_the_reading_is_gone() {
 /// Слежка потеряла события: сверены все открытые, о переменах сказано всем.
 #[test]
 fn lost_watch_events_are_a_full_check() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         edited(h);
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.key("Esc");
         h.rewrite("a.rs", "чужое\n");
         h.rewrite("b.rs", "чужое\n");
@@ -1743,9 +1744,9 @@ fn lost_watch_events_are_a_full_check() {
 /// Ждущее окошко встаёт на место снятого: открытое меню закрыто, а не остаётся над ним.
 #[test]
 fn waiting_window_closes_the_open_menu() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.close("a.rs");
         // Рамка под окошком не нажимается: меню действий - сообщением текста.
         h.exec.send(PopupMsg::Menu {
@@ -1759,7 +1760,7 @@ fn waiting_window_closes_the_open_menu() {
             enabled: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");
-        h.exec.send(WitnessMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::CloseWindow);
         assert!(h.title().is_some(), "вопрос о правках показан");
         assert!(!h.popup(AreaId::Menu));
     });
@@ -1768,11 +1769,11 @@ fn waiting_window_closes_the_open_menu() {
 /// Закрытое нажатием мимо меню сдвинуло область: клавиши - тому, что под точкой после него.
 #[test]
 fn keys_go_to_what_is_under_the_press_after_the_menu_closes() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("Alt+1");
         assert_ne!(h.focus(), h.text_area("a.rs"));
-        h.exec.send(WitnessMsg::Drawer);
+        h.exec.send(ObserverProbeMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
         h.press(Point { x: 550.0, y: 110.0 }, Button::Left);

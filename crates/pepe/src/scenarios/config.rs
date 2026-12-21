@@ -6,7 +6,7 @@ use std::fs;
 use pepe_lib::config::settings;
 use pepe_ui::draw::pen::Tone;
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     config::view::{CurrentSettings, WrapSetting},
     exec::{ComponentCall, ComponentId},
@@ -53,7 +53,7 @@ fn open_file(h: &mut Harness) {
 /// Ctrl+0: размер кода как у интерфейса - сразу, затем строкой в файле.
 #[test]
 fn code_size_reset_is_stored_in_the_file() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = forest\n");
         h.configure(|settings| settings.code_size = Some(16.0));
         h.key("Ctrl+0");
@@ -72,8 +72,8 @@ fn code_size_reset_is_stored_in_the_file() {
 
 /// Отказ записи - в строке статуса; действующие настройки прежние.
 #[test]
-fn refused_write_is_told() {
-    both(&[], |h| {
+fn refused_write_is_reported() {
+    in_both_orders(&[], |h| {
         h.configure(|settings| settings.code_size = Some(16.0));
         h.no_writes(true);
         h.key("Ctrl+0");
@@ -88,7 +88,7 @@ fn refused_write_is_told() {
 /// диска - тоже.
 #[test]
 fn settings_tab_is_applied_when_written_and_reread() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = dark\n");
         open_file(h);
         assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
@@ -116,7 +116,7 @@ fn settings_tab_is_applied_when_written_and_reread() {
 /// Записанное значение перечитывает открытую вкладку файла: она без правок, текст - с диска.
 #[test]
 fn stored_value_rereads_the_open_tab() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = forest\n");
         open_file(h);
         h.configure(|settings| settings.code_size = Some(16.0));
@@ -136,7 +136,7 @@ fn stored_value_rereads_the_open_tab() {
 /// Файла настроек нет: вкладка - по образцу, файл создан.
 #[test]
 fn missing_settings_file_opens_from_the_template() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.exec.send(crate::config::msg::ConfigMsg::OpenFile);
         h.work();
         let file = h.settings_file();
@@ -151,13 +151,13 @@ fn missing_settings_file_opens_from_the_template() {
 /// Сброс `Config`: настройки остаются, файл перечитывается и применяется заново.
 #[test]
 fn reset_after_panic_config_rereads_the_file() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = forest\n");
         h.configure(|settings| settings.code_size = Some(16.0));
         h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+0");
         h.settle();
-        h.assert_fell();
+        h.assert_panicked();
         h.work();
         assert_eq!(theme(h), "forest");
     });
@@ -166,7 +166,7 @@ fn reset_after_panic_config_rereads_the_file() {
 /// Только что открытая вкладка файла настроек не применяет его текст.
 #[test]
 fn opened_settings_tab_is_not_applied() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         written(h, "theme = forest\n");
         open_file(h);
         assert_eq!(theme(h), settings::Settings::default().theme_name);

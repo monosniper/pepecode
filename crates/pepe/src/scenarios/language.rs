@@ -21,7 +21,7 @@ use pepe_ui::{
 use serde_json::{Value, json};
 
 use super::{
-    harness::{self, Harness, able, both},
+    harness::{self, Harness, default_capabilities, in_both_orders},
     vcs::{both_repo, git, words},
 };
 use crate::{
@@ -99,11 +99,11 @@ fn php(h: &mut Harness, capabilities: Value) {
         settings.languages[module] = true;
         settings.inlays = false;
     });
-    let mut able = able();
+    let mut able = default_capabilities();
     for (key, value) in capabilities.as_object().unwrap() {
         able["result"]["capabilities"][key] = value.clone();
     }
-    h.greeting(Some(able));
+    h.set_initialize_result(Some(able));
 }
 
 // Свои проверки и исправления.
@@ -138,7 +138,7 @@ fn checked(h: &Harness, name: &str) -> Vec<usize> {
 /// правки; файл, который не берёт ни одна проверка, не проверяется.
 #[test]
 fn each_edited_file_is_checked_after_its_own_pause() {
-    both(CHECKED, |h| {
+    in_both_orders(CHECKED, |h| {
         checking(h);
         h.open("a.rs", false);
         h.open("b.rs", false);
@@ -186,10 +186,10 @@ const ACTION: &str = "textDocument/codeAction";
 #[test]
 fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
     let line = format!("{}\n", "x".repeat(100));
-    both(&[("a.rs", &line)], |h| {
-        let mut able = able();
+    in_both_orders(&[("a.rs", &line)], |h| {
+        let mut able = default_capabilities();
         able["result"]["capabilities"]["codeActionProvider"] = json!(true);
-        h.greeting(Some(able));
+        h.set_initialize_result(Some(able));
         h.open("a.rs", false);
         let warning = Problem {
             start: at(0, 62),
@@ -224,7 +224,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
             h.key("Alt+Enter");
             h.settle();
             h.key("Esc");
-            let heard = h.heard(ACTION);
+            let heard = h.take_requests(ACTION);
             assert_eq!(heard.len(), 1, "курсор на {column}");
             let all = heard[0]["context"]["diagnostics"].as_array().cloned();
             let all = all.unwrap_or_default().into_iter();
@@ -260,13 +260,13 @@ fn completing(h: &mut Harness, item: Value) {
 /// место `$1` шаблона - тоже по вставленным строкам.
 #[test]
 fn caret_stands_after_the_inserted_lines() {
-    both(COMPLETED, |h| {
+    in_both_orders(COMPLETED, |h| {
         completing(h, json!({"label": "alpha", "insertText": "alpha(\n    1)"}));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha(\n    1)\n");
         assert_eq!(caret(h, "a.rs"), at(2, 6));
     });
-    both(COMPLETED, |h| {
+    in_both_orders(COMPLETED, |h| {
         let snippet = "alpha(\n  $1\n)";
         completing(
             h,
@@ -282,7 +282,7 @@ fn caret_stands_after_the_inserted_lines() {
 /// только под меню.
 #[test]
 fn press_on_the_tree_past_the_completion_reaches_the_row() {
-    both(COMPLETED, |h| {
+    in_both_orders(COMPLETED, |h| {
         completing(h, json!({"label": "alpha"}));
         h.press(h.row("a.rs"), Button::Left);
         assert!(
@@ -310,10 +310,10 @@ fn every_way_of_closing_the_list_withdraws_its_question() {
         }),
     ];
     for (way, close) in ways {
-        both(COMPLETED, |h| {
+        in_both_orders(COMPLETED, |h| {
             completing(h, json!({"label": "alpha"}));
             h.key("h");
-            let withdrawn = h.withdrawn();
+            let withdrawn = h.cancelled_requests();
             h.work();
             close(h);
             assert_eq!(
@@ -321,7 +321,7 @@ fn every_way_of_closing_the_list_withdraws_its_question() {
                 None,
                 "{way}"
             );
-            assert!(h.withdrawn() > withdrawn, "{way}: вопрос снят");
+            assert!(h.cancelled_requests() > withdrawn, "{way}: вопрос снят");
             h.settle();
             assert_eq!(
                 h.see::<crate::completion::view::CompletionList>(&()),
@@ -360,7 +360,7 @@ fn tall(h: &Harness, name: &str, (head, last): (usize, usize)) -> bool {
 #[test]
 fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
     let name = "vendor/lib.php";
-    both(&[(name, DOCBLOCK)], |h| {
+    in_both_orders(&[(name, DOCBLOCK)], |h| {
         php_on(h);
         h.open(name, false);
         h.settle();
@@ -402,7 +402,7 @@ const TWO_BLOCKS: &str = "<?php\nclass A\n{\n    /**\n     * Один.\n     */\
 #[test]
 fn sign_of_a_docblock_shown_as_text_renders_only_it_again() {
     let name = "vendor/two.php";
-    both(&[(name, TWO_BLOCKS)], |h| {
+    in_both_orders(&[(name, TWO_BLOCKS)], |h| {
         php_on(h);
         h.open(name, false);
         h.settle();
@@ -439,23 +439,23 @@ fn drawn(h: &Harness, name: &str, part: &str) -> Point {
 fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
     let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
     let name = "vendor/links.php";
-    both(&[(name, source)], |h| {
+    in_both_orders(&[(name, source)], |h| {
         php(h, json!({}));
-        h.greeting(None);
+        h.set_initialize_result(None);
         h.open(name, false);
         h.settle();
         assert!(tall(h, name, (3, 7)));
         h.press(drawn(h, name, "Builder"), Button::Left);
         h.settle();
         assert!(
-            h.heard("textDocument/definition").is_empty(),
+            h.take_requests("textDocument/definition").is_empty(),
             "сервер не готов"
         );
         assert_eq!(caret(h, name), at(0, 0));
         assert!(tall(h, name, (3, 7)), "блок оформлен");
         h.servers_ready();
         h.settle();
-        let asked = h.heard("textDocument/definition");
+        let asked = h.take_requests("textDocument/definition");
         assert_eq!(asked.len(), 1, "вопрос дождался сервера");
         assert_eq!(asked[0]["position"], json!({"line": 6, "character": 21}));
         h.press(drawn(h, name, "сайт"), Button::Left);
@@ -488,7 +488,7 @@ fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
 /// ответа подсказки едут за правкой, у удалённого символа - пропадают.
 #[test]
 fn inlays_take_characters_and_label_parts_and_go_with_their_sign() {
-    both(&[("a.rs", "<?php\nf($a, '😀', $b);\n")], |h| {
+    in_both_orders(&[("a.rs", "<?php\nf($a, '😀', $b);\n")], |h| {
         inlays_on(h);
         let hint = |character: usize, label: Value| json!({"position": {"line": 1, "character": character}, "label": label, "kind": 2});
         let parts = json!([{"value": "z", "tooltip": "имя"}, {"value": ":"}]);
@@ -523,7 +523,7 @@ fn inlays_take_characters_and_label_parts_and_go_with_their_sign() {
 #[test]
 fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
     let long = "x\n".repeat(45);
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         inlays_on(h);
         // Правило ответа по спрошенным строкам `start..end`.
         type Rule = fn(usize, usize) -> Vec<usize>;
@@ -549,7 +549,7 @@ fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
         };
         h.open("a.rs", false);
         h.settle();
-        let asked = h.heard("textDocument/inlayHint");
+        let asked = h.take_requests("textDocument/inlayHint");
         assert_eq!(asked.len(), 1);
         let (start, end) = range(&asked[0]);
         assert_eq!(start, 0);
@@ -564,13 +564,13 @@ fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
         h.wait(1000);
         h.settle();
         assert!(
-            h.heard("textDocument/inlayHint").is_empty(),
+            h.take_requests("textDocument/inlayHint").is_empty(),
             "строки уже спрошены"
         );
         h.key("Ctrl+End");
         h.wait(1000);
         h.settle();
-        let asked = h.heard("textDocument/inlayHint");
+        let asked = h.take_requests("textDocument/inlayHint");
         assert_eq!(asked.len(), 1);
         let (again, _) = range(&asked[0]);
         assert!(again > 0 && again < end - 1, "{again} {end}");
@@ -813,7 +813,7 @@ fn targets(h: &mut Harness, line: usize) -> Vec<String> {
 /// интерфейс, наследники по глубине.
 #[test]
 fn signs_come_from_the_type_hierarchy_of_the_server() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         typed(h, TYPES, true);
         let run = "Переопределяет A::run; Реализует I::run; Переопределён в 2 классах";
         let stop = "Переопределяет B::stop; Реализует I::stop";
@@ -835,7 +835,7 @@ fn signs_come_from_the_type_hierarchy_of_the_server() {
 /// Одна цель знака - переход к ней, несколько - список мест "определения run".
 #[test]
 fn press_on_a_sign_goes_to_the_only_method_and_lists_several() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         typed(h, TYPES, true);
         h.press(sign(h, "C.php", 5), Button::Left);
         h.settle();
@@ -874,7 +874,7 @@ fn interface_only_sign_is_up_but_not_inherited() {
             subs: &[],
         },
     ];
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         typed(h, ONLY, true);
         assert_eq!(
             signs(h, "C.php"),
@@ -924,7 +924,7 @@ fn heirs_in_libraries_and_in_the_same_file_are_left_out() {
             subs: &[],
         },
     ];
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         typed(h, HEIRS, true);
         assert_eq!(targets(h, 3), ["D.php:3:4"]);
     });
@@ -933,10 +933,13 @@ fn heirs_in_libraries_and_in_the_same_file_are_left_out() {
 /// Сервер без иерархии типов о ней не спрашивается, знаков нет.
 #[test]
 fn server_without_type_hierarchy_is_not_asked_and_gives_no_signs() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         typed(h, TYPES, false);
-        assert!(h.heard("textDocument/prepareTypeHierarchy").is_empty());
-        assert!(h.heard("typeHierarchy/supertypes").is_empty());
+        assert!(
+            h.take_requests("textDocument/prepareTypeHierarchy")
+                .is_empty()
+        );
+        assert!(h.take_requests("typeHierarchy/supertypes").is_empty());
         assert_eq!(signs(h, "C.php"), []);
     });
 }
@@ -957,7 +960,7 @@ fn changed_parent_file_on_disk_is_asked_again() {
         TYPES[5],
         TYPES[6],
     ];
-    both(&[("Other.php", "<?php\n")], |h| {
+    in_both_orders(&[("Other.php", "<?php\n")], |h| {
         let types = typed(h, TYPES, true);
         let hierarchy = |h: &Harness| {
             let asked = [
@@ -966,7 +969,7 @@ fn changed_parent_file_on_disk_is_asked_again() {
             ];
             asked
                 .iter()
-                .map(|method| h.heard(method).len())
+                .map(|method| h.take_requests(method).len())
                 .sum::<usize>()
         };
         // Вопросы при открытии - не в счёт.
@@ -991,7 +994,7 @@ const TIP: AreaRef = AreaRef {
     area: AreaId::InfoPopup,
 };
 
-fn told(h: &Harness) -> bool {
+fn is_tip_shown(h: &Harness) -> bool {
     h.see::<crate::exec::view::Area>(&TIP).is_some()
 }
 
@@ -999,12 +1002,12 @@ fn told(h: &Harness) -> bool {
 /// видна выбранной, клавиши - у текста; раскрыты только родители; первая клавиша дерева снимает
 /// отметку найденного.
 #[test]
-fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
+fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_selected() {
     let files = &[
         ("a.php", "<?php\nnamespace Crm\\Bots\\Model;\n"),
         ("Crm/Bots/Model/x.txt", ""),
     ];
-    both(files, |h| {
+    in_both_orders(files, |h| {
         php_on(h);
         h.open("a.php", false);
         let panel = |h: &Harness| h.see::<crate::layout::view::Split>(&()).unwrap().panel;
@@ -1019,7 +1022,7 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
         h.key("Ctrl+B");
         h.settle();
         assert!(panel(h) > 0.0, "панель открыта");
-        assert!(!told(h), "не найдено - не сказано");
+        assert!(!is_tip_shown(h), "не найдено - не сказано");
         let tree = h.see::<crate::files::view::FileTree>(&()).unwrap();
         assert_eq!(
             tree.revealed_path.as_deref(),
@@ -1053,30 +1056,30 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
 /// Подсказка у курсора гаснет от указателя только дальше дрожания от его первой точки.
 #[test]
 fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
-    both(&[("a.rs", "fn main() {\n    beta();\n}\n")], |h| {
+    in_both_orders(&[("a.rs", "fn main() {\n    beta();\n}\n")], |h| {
         h.open("a.rs", false);
         h.click(&h.text_area("a.rs"), 1, 6);
         h.answers("textDocument/definition", Ok(json!([])));
         h.key("Ctrl+B");
         h.settle();
-        assert!(told(h));
+        assert!(is_tip_shown(h));
         let first = h.at(&h.text_area("a.rs"), 0, 3);
         h.exec.move_pointer(first);
         h.settle();
-        assert!(told(h), "первая точка указателя");
+        assert!(is_tip_shown(h), "первая точка указателя");
         let jitter = pepe_lib::nav::HINT_POINTER_SLACK;
         h.exec.move_pointer(Point {
             x: first.x + jitter / 2.0,
             ..first
         });
         h.settle();
-        assert!(told(h), "дрожание");
+        assert!(is_tip_shown(h), "дрожание");
         h.exec.move_pointer(Point {
             x: first.x + 2.0 * jitter,
             ..first
         });
         h.settle();
-        assert!(!told(h), "указатель ушёл");
+        assert!(!is_tip_shown(h), "указатель ушёл");
     });
 }
 
@@ -1087,7 +1090,7 @@ fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
 #[test]
 fn interface_signs_below_an_inserted_line_follow_their_text() {
     let source = "<?php\ninterface A\n{\n    function a();\n}\n";
-    both(&[("marks.php", source)], |h| {
+    in_both_orders(&[("marks.php", source)], |h| {
         php_on(h);
         let decor = |h: &Harness| {
             let decor = h
@@ -1120,7 +1123,7 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
         let held = held_parses(h);
         assert!(!held.is_empty(), "разбор взят");
         h.key("Enter");
-        let done: Vec<_> = held.into_iter().map(|work| work.run(&*h.world)).collect();
+        let done: Vec<_> = held.into_iter().map(|work| work.run(&*h.system)).collect();
         h.finish(done);
         while h.exec.receive_background() {}
         assert_eq!(decor(h), below(1), "ответ о прежнем тексте");
@@ -1140,7 +1143,7 @@ fn held_parses(h: &mut Harness) -> Vec<crate::exec::work::RunnableWork> {
         if rest.is_empty() && !h.exec.receive_background() {
             return held;
         }
-        let done = rest.into_iter().map(|work| work.run(&*h.world)).collect();
+        let done = rest.into_iter().map(|work| work.run(&*h.system)).collect();
         h.finish(done);
     }
 }
@@ -1179,7 +1182,7 @@ fn languages(h: &mut Harness) {
 #[test]
 fn language_row_tells_what_its_server_is_doing() {
     let files = &[("a.py", "x = 1\n")];
-    both(files, |h| {
+    in_both_orders(files, |h| {
         let markdown = Language::Markdown.module();
         let php = Language::Php.module();
         let change = |settings: &mut Settings| {
@@ -1206,14 +1209,14 @@ fn language_row_tells_what_its_server_is_doing() {
             if rest.is_empty() && !h.exec.receive_background() {
                 break;
             }
-            let done = rest.into_iter().map(|work| work.run(&*h.world)).collect();
+            let done = rest.into_iter().map(|work| work.run(&*h.system)).collect();
             h.finish(done);
         }
         assert!(!tools.is_empty(), "поиск команды");
         languages(h);
         assert_eq!(language_row(h, "python"), t(Label::PreparingServer));
         h.key("Esc");
-        let done = tools.into_iter().map(|work| work.run(&*h.world)).collect();
+        let done = tools.into_iter().map(|work| work.run(&*h.system)).collect();
         h.finish(done);
         h.settle();
         languages(h);
@@ -1231,7 +1234,7 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
         let files = &[("a.txt", "1\n2\n3\n4\n5\n"), ("b.txt", "б\n")];
-        let mut h = Harness::unstarted(files, reversed);
+        let mut h = Harness::not_started(files, reversed);
         git(&h, &["init", "-q", "-b", "trunk"]);
         git(&h, &["add", "-A"]);
         git(&h, &["commit", "-q", "-m", "начало"]);
@@ -1290,13 +1293,13 @@ const BRANCH_LINE: AreaRef = AreaRef {
 /// `Vcs` падает на приходе веток в открытое окошко: после сброса строка окошка закрыта, а не
 /// висит; окошко открывается снова.
 #[test]
-fn fall_on_the_arriving_branches_closes_the_branch_line() {
+fn panic_on_the_arriving_branches_closes_the_branch_line() {
     both_repo(&[("a.txt", "один\n")], |h| {
         git(h, &["branch", "dev"]);
         h.key("Ctrl+Shift+G");
         h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         h.work();
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         assert!(words(h, &BRANCH_LINE).is_empty(), "строка закрыта");
         h.key("Ctrl+Shift+G");

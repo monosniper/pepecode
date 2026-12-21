@@ -1,7 +1,7 @@
 //! Фокус, окошки поверх, меню, рамка.
 
-use super::harness::{HEIGHT, Harness, both};
-use super::probes::{TREE, WitnessMsg};
+use super::harness::{HEIGHT, Harness, in_both_orders};
+use super::probes::{ObserverProbeMsg, TREE};
 use pepe_ui::draw::{Face, Scale};
 
 use crate::{
@@ -32,13 +32,13 @@ fn sides(h: &mut Harness) {
 
 #[test]
 fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         sides(h);
         h.key("Ctrl+F");
         assert_eq!(h.focus(), PROMPT);
         h.key("f");
         assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f");
-        h.below("a.rs");
+        h.focus_text_below("a.rs");
         h.key("x");
         assert_eq!(h.text("a.rs"), "xa\n");
         assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f", "строка открыта");
@@ -56,8 +56,8 @@ fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
 }
 
 #[test]
-fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
-    both(TWO, |h| {
+fn panel_selected_while_searching_keeps_the_keys_after_esc() {
+    in_both_orders(TWO, |h| {
         sides(h);
         h.key("Ctrl+Shift+N");
         h.key("Ctrl+2");
@@ -77,8 +77,8 @@ fn panel_chosen_while_searching_keeps_the_keys_after_esc() {
 }
 
 #[test]
-fn panel_chosen_by_keys_after_a_click_gets_the_typing() {
-    both(TWO, |h| {
+fn panel_selected_by_keys_after_a_click_gets_the_typing() {
+    in_both_orders(TWO, |h| {
         sides(h);
         h.key("Ctrl+2");
         h.key("x");
@@ -94,7 +94,7 @@ fn panel_chosen_by_keys_after_a_click_gets_the_typing() {
 
 #[test]
 fn search_line_stands_over_the_text_and_does_not_narrow_it() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         let height = |h: &Harness| crate::exec::place_of(&h.exec, &EDITOR).unwrap().height;
         let before = height(h);
@@ -108,7 +108,7 @@ fn search_line_stands_over_the_text_and_does_not_narrow_it() {
 
 #[test]
 fn save_question_holds_the_keys_and_the_window_button_still_works() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.quit();
@@ -142,7 +142,7 @@ fn save_question_holds_the_keys_and_the_window_button_still_works() {
 
 #[test]
 fn window_button_works_over_an_open_menu() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
@@ -154,7 +154,7 @@ fn window_button_works_over_an_open_menu() {
 
 #[test]
 fn answer_dont_save_closes_the_tab_without_writing() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+W");
@@ -181,7 +181,7 @@ fn three_questions(h: &mut Harness) {
 
 #[test]
 fn disk_question_holds_the_keys_and_the_edits() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         three_questions(h);
         assert!(h.visible(&h.question("a.rs")));
         h.key("y");
@@ -209,7 +209,7 @@ fn disk_question_holds_the_keys_and_the_edits() {
 
 #[test]
 fn every_file_has_its_own_question_that_follows_its_tab() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         three_questions(h);
         let shown = |h: &Harness| ["a.rs", "b.rs", "c.rs"].map(|name| h.visible(&h.question(name)));
         assert_eq!(shown(h), [true, false, false]);
@@ -238,7 +238,7 @@ fn every_file_has_its_own_question_that_follows_its_tab() {
 
 #[test]
 fn hidden_disk_question_does_not_lock_the_save_question() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         three_questions(h);
         h.open("d.rs", false);
         h.key("y");
@@ -253,7 +253,7 @@ fn hidden_disk_question_does_not_lock_the_save_question() {
 
 #[test]
 fn menu_closes_by_its_own_button_and_by_a_press_outside() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
@@ -272,7 +272,7 @@ fn menu_closes_by_its_own_button_and_by_a_press_outside() {
 
 #[test]
 fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert!(h.popup(AreaId::Menu));
@@ -283,7 +283,7 @@ fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
 
 #[test]
 fn menu_row_does_the_same_as_its_key() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         let wrapped = |h: &Harness| {
             h.see::<crate::texts::view::Text>(&h.path("a.rs"))
@@ -305,10 +305,10 @@ fn menu_row_does_the_same_as_its_key() {
 
 #[test]
 fn esc_in_the_text_closes_the_open_search_line() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         sides(h);
         h.key("Ctrl+F");
-        h.below("a.rs");
+        h.focus_text_below("a.rs");
         h.key("Esc");
         assert!(h.see::<Prompt>(&()).is_none());
         h.key("Esc");
@@ -318,7 +318,7 @@ fn esc_in_the_text_closes_the_open_search_line() {
 
 #[test]
 fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
-    both(&[("a.rs", "ab\n\nab ab\n")], |h| {
+    in_both_orders(&[("a.rs", "ab\n\nab ab\n")], |h| {
         h.open("a.rs", false);
         h.key("Ctrl+F");
         h.key("b");
@@ -336,7 +336,7 @@ fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
         h.key("Shift+F3");
         h.key("F3");
         assert_eq!((caret(h), h.focus()), ((0, 2), PROMPT));
-        h.below("a.rs");
+        h.focus_text_below("a.rs");
         h.key("Down");
         h.key("F3");
         assert_eq!((caret(h), h.focus()), ((2, 2), h.text_area("a.rs")));
@@ -350,10 +350,10 @@ fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
 
 #[test]
 fn esc_drops_the_carets_before_the_search_line() {
-    both(&[("a.rs", "ab ab\n")], |h| {
+    in_both_orders(&[("a.rs", "ab ab\n")], |h| {
         h.open("a.rs", false);
         h.key("Ctrl+F");
-        h.below("a.rs");
+        h.focus_text_below("a.rs");
         h.key("Alt+J");
         h.key("Alt+J");
         h.key("x");
@@ -369,7 +369,7 @@ fn esc_drops_the_carets_before_the_search_line() {
 
 #[test]
 fn esc_under_a_window_leaves_the_search_line() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+F");
@@ -387,9 +387,9 @@ fn esc_under_a_window_leaves_the_search_line() {
 
 #[test]
 fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Tree);
+        h.exec.send(ObserverProbeMsg::Tree);
         assert_eq!(
             h.focus(),
             h.text_area("a.rs"),
@@ -402,7 +402,7 @@ fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since()
         h.key("Esc");
         assert_eq!(h.focus(), TREE, "вернулись туда, откуда взяты");
         h.key("Ctrl+F");
-        h.below("a.rs");
+        h.focus_text_below("a.rs");
         h.key("Ctrl+F");
         assert_eq!(h.focus(), PROMPT);
         h.key("Esc");
@@ -411,10 +411,10 @@ fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since()
 }
 
 #[test]
-fn panel_chosen_from_the_tree_takes_the_keys_at_once() {
-    both(TWO, |h| {
+fn panel_selected_from_the_tree_takes_the_keys_at_once() {
+    in_both_orders(TWO, |h| {
         sides(h);
-        h.exec.send(WitnessMsg::Tree);
+        h.exec.send(ObserverProbeMsg::Tree);
         h.click(&TREE, 0, 0);
         h.key("Ctrl+2");
         assert_eq!(h.focus(), h.text_area("b.rs"));
@@ -426,7 +426,7 @@ fn panel_chosen_from_the_tree_takes_the_keys_at_once() {
 
 #[test]
 fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         three_questions(h);
         h.key("Ctrl+S");
         assert!(
@@ -442,7 +442,7 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
         assert_eq!(h.questions(), 3);
         h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("Ctrl+Z");
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         h.key("Ctrl+Z");
         assert_eq!((h.text("a.rs"), h.questions()), ("xa\n".into(), 3));
@@ -453,14 +453,14 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
 
 #[test]
 fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         let paste = |h: &mut Harness| {
             h.key("Down");
             h.key("Enter");
             h.work();
         };
         h.open("a.rs", false);
-        h.foreign("P");
+        h.copy_from_outside("P");
         h.key("Ctrl+F");
         h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert_eq!(h.focus(), PROMPT);
@@ -480,7 +480,7 @@ fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
 
 #[test]
 fn file_is_opened_and_closed_by_keys() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         h.open_typed("a.rs");
         h.settle();
         assert_eq!(
@@ -496,7 +496,7 @@ fn file_is_opened_and_closed_by_keys() {
 /// Строка поиска - общее поле: ходит, выделяет, стирает, отменяет, слушается указателя.
 #[test]
 fn search_line_is_edited_as_a_field() {
-    both(TWO, |h| {
+    in_both_orders(TWO, |h| {
         let typed = |h: &Harness| h.see::<Prompt>(&()).unwrap().clone();
         h.open("a.rs", false);
         h.key("Ctrl+F");
@@ -532,13 +532,13 @@ fn search_line_is_edited_as_a_field() {
         h.exec.move_pointer(cell(h, 4.0));
         h.exec.release(cell(h, 4.0), Button::Left);
         assert_eq!(typed(h).selection, Some((1, 4)));
-        h.pass(std::time::Duration::from_secs(1));
+        h.advance_and_wake(std::time::Duration::from_secs(1));
         // Подряд, но в разных местах - не двойное.
-        h.tap(cell(h, 1.0), Button::Left, 1);
-        h.tap(cell(h, 4.0), Button::Left, 1);
+        h.click_times(cell(h, 1.0), Button::Left, 1);
+        h.click_times(cell(h, 4.0), Button::Left, 1);
         assert_eq!((typed(h).caret, typed(h).selection), (Some(4), None));
-        h.pass(std::time::Duration::from_secs(1));
-        h.tap(cell(h, 3.0), Button::Left, 2);
+        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.click_times(cell(h, 3.0), Button::Left, 2);
         assert_eq!(typed(h).selection, Some((2, 5)));
         h.key("Delete");
         assert_eq!(typed(h).text, "x ");

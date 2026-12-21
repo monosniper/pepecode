@@ -61,8 +61,8 @@ macro_rules! components {
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
             ClaudeChats: claude_chats = crate::claude_chats::ClaudeChats;
-            #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::Echo;
-            #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::Witness;
+            #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::EchoProbe;
+            #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::ObserverProbe;
         }
     };
 }

@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
+use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -59,8 +59,8 @@ fn settled(h: &Harness) {
 }
 
 #[test]
-fn file_shortened_after_the_glide_is_drawn_from_its_top() {
-    both(&[("a.rs", &lines())], |h| {
+fn file_shortened_after_the_animation_is_drawn_from_its_top() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         scroll(h, 33.0);
         h.wait(1000);
@@ -72,8 +72,8 @@ fn file_shortened_after_the_glide_is_drawn_from_its_top() {
 }
 
 #[test]
-fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
-    both(&[("a.rs", &lines())], |h| {
+fn file_shortened_in_the_middle_of_the_animation_is_never_an_empty_screen() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         scroll(h, 33.0);
         h.wait(1000);
@@ -89,8 +89,8 @@ fn file_shortened_in_the_middle_of_the_glide_is_never_an_empty_screen() {
 }
 
 #[test]
-fn edit_in_the_middle_of_the_glide_stops_it_where_it_is_drawn() {
-    both(&[("a.rs", &lines())], |h| {
+fn edit_in_the_middle_of_the_animation_stops_it_where_it_is_drawn() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         scroll(h, 3.0);
         h.wait(30);
@@ -108,8 +108,8 @@ fn edit_in_the_middle_of_the_glide_stops_it_where_it_is_drawn() {
 }
 
 #[test]
-fn last_frame_of_the_glide_shows_its_end() {
-    both(&[("a.rs", &lines())], |h| {
+fn last_frame_of_the_animation_shows_its_end() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         scroll(h, 3.0);
         h.wait(80);
@@ -123,8 +123,8 @@ fn last_frame_of_the_glide_shows_its_end() {
 }
 
 #[test]
-fn wheel_over_another_text_stops_the_former_glide() {
-    both(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
+fn wheel_over_another_text_stops_the_former_animation() {
+    in_both_orders(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.open("b.rs", true);
         scroll(h, 3.0);
@@ -172,7 +172,7 @@ fn menu_by_its_line(h: &Harness) -> Rect {
 /// Верх текста и его доезд - не на целых точках.
 #[test]
 fn menu_keeps_to_its_line_to_a_point() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.exec.window(WindowView {
             scale: 1.25,
             ..harness::window(WIDTH, 2.0 * HEIGHT)
@@ -196,7 +196,7 @@ fn menu_keeps_to_its_line_to_a_point() {
         let top = |h: &Harness| h.rows(&MENU)[0].0.y;
         let start = top(h);
         for _ in 0..40 {
-            h.pass(Duration::from_millis(7));
+            h.advance_and_wake(Duration::from_millis(7));
             assert_eq!(together(h), 1.25 * (LINE + TOP));
         }
         assert!(top(h) < start - 50.0, "меню ехало");
@@ -205,7 +205,7 @@ fn menu_keeps_to_its_line_to_a_point() {
 
 #[test]
 fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         menu_at_the_caret(h);
         let before = menu_by_its_line(h);
         scroll(h, 1.0);
@@ -228,7 +228,7 @@ fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
 
 #[test]
 fn pointer_is_rechecked_when_a_window_opens_under_it() {
-    both(&[("a.rs", "a\n")], |h| {
+    in_both_orders(&[("a.rs", "a\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
         h.exec.move_pointer(Point {
@@ -249,8 +249,8 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
 }
 
 #[test]
-fn pointer_is_rechecked_on_every_frame_of_the_glide() {
-    both(&[("a.rs", &lines())], |h| {
+fn pointer_is_rechecked_on_every_frame_of_the_animation() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         menu_at_the_caret(h);
         let menu = menu_by_its_line(h);
         let at = Point {
@@ -284,7 +284,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
 
 #[test]
 fn targets_of_one_area_get_leave_and_enter() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         let frame = |x| Point { x, y: HEAD };
         h.exec.move_pointer(frame(5.0));
         h.exec.counts = Default::default();
@@ -315,7 +315,7 @@ fn targets_of_one_area_get_leave_and_enter() {
 #[test]
 fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
     let long = "слово ".repeat(8);
-    both(&[("a.rs", &long), ("b.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long), ("b.rs", &long)], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let area = h.text_area("a.rs");
@@ -353,6 +353,6 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         assert_eq!(shown, Some(h.path("a.rs")));
         h.key("Esc");
         assert!(!h.visible(&h.text_area("b.rs")));
-        h.pass(Duration::ZERO);
+        h.advance_and_wake(Duration::ZERO);
     });
 }

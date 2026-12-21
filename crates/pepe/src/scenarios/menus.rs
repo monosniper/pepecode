@@ -8,7 +8,7 @@ use pepe_ui::{
 };
 use serde_json::{Value, json};
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         input::{Button, InputSource},
@@ -56,7 +56,7 @@ fn copied_by(h: &mut Harness, at: Point, text: &str) -> Option<String> {
 fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
     let outside = Harness::folder(&[("c.rs", "")]);
     let outside = &outside;
-    both(&[("src/a.rs", ""), ("b.rs", "")], |h| {
+    in_both_orders(&[("src/a.rs", ""), ("b.rs", "")], |h| {
         h.open("src/a.rs", false);
         let path = outside.join("c.rs");
         let how = OpenParams {
@@ -112,7 +112,7 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
         ("a.rs", "fn main() {\n    beta();\n}\n"),
         ("b.rs", "fn beta() {}\n/*\n beta\n*/\n"),
     ];
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         h.open("a.rs", false);
         h.click(&h.text_area("a.rs"), 1, 6);
         let places = json!([place(h, "b.rs", 2, 1), place(h, "b.rs", 0, 3)]);
@@ -182,7 +182,7 @@ fn find(h: &mut Harness, wanted: InputSource) -> Point {
 /// обычно.
 #[test]
 fn settings_button_of_the_footer_opens_and_closes_the_screen() {
-    both(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
+    in_both_orders(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
         let footer = find(h, InputSource::SettingsButton);
         h.press(footer, Button::Left);
@@ -221,7 +221,7 @@ fn drawn(h: &Harness) -> Vec<String> {
 fn environment_section_sums_up_what_is_missing() {
     for reversed in [false, true] {
         pepe_core::local_revisions(1);
-        let mut h = Harness::unstarted(&[], reversed);
+        let mut h = Harness::not_started(&[], reversed);
         h.exec.start();
         assert_eq!(h.see::<Environment>(&()), Some(&None), "проверки ещё нет");
         h.key("Ctrl+Comma");
@@ -232,7 +232,7 @@ fn environment_section_sums_up_what_is_missing() {
         h.settle();
         let all = t(Label::AllInPlace).to_owned();
         assert!(drawn(&h).contains(&all), "{:?}", drawn(&h));
-        h.absent(&["ffmpeg"]);
+        h.set_missing_programs(&["ffmpeg"]);
         h.exec.send(RequirementsMsg::Recheck);
         h.settle();
         let missing = Phrase::Missing(1).to_string();
@@ -259,10 +259,10 @@ fn environment_section_sums_up_what_is_missing() {
 /// в "Окружении" 7z найден.
 #[test]
 fn unpacking_repeats_by_itself_after_install() {
-    both(&[("a.txt", "a\n"), ("a.7z", "7z")], |h| {
+    in_both_orders(&[("a.txt", "a\n"), ("a.7z", "7z")], |h| {
         h.open("a.7z", false);
         assert_eq!(h.title(), None);
-        h.absent(&["7z"]);
+        h.set_missing_programs(&["7z"]);
         h.exec.send(RequirementsMsg::Recheck);
         h.settle();
         h.key("Enter");
@@ -272,7 +272,7 @@ fn unpacking_repeats_by_itself_after_install() {
             "{:?}",
             h.title()
         );
-        h.absent(&[]);
+        h.set_missing_programs(&[]);
         h.key("Enter");
         let installed = h.start();
         h.finish(installed);

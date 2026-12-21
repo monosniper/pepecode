@@ -7,7 +7,7 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::{Harness, both},
+    harness::{Harness, in_both_orders},
     viewers::PNG,
 };
 use crate::{
@@ -80,7 +80,7 @@ fn at(h: &Harness, name: &str, text: &str, x: f64) -> Point {
 /// возвращает его.
 #[test]
 fn markdown_stands_right_of_the_text_and_toggles() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let text = place_of_text(h, "a.md");
         assert!(h.visible(&area(h, "a.md")));
@@ -111,7 +111,7 @@ fn place_of_text(h: &Harness, name: &str) -> Rect {
 /// поиска по проекту.
 #[test]
 fn preview_is_for_the_shown_text_of_the_active_pane_only() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         assert_eq!(aside(h), None);
         h.open("a.md", false);
@@ -132,7 +132,7 @@ fn preview_is_for_the_shown_text_of_the_active_pane_only() {
 /// Правка во время разбора: ответ о прежней ревизии показан, за ним разбирается последняя.
 #[test]
 fn parse_follows_the_text_typed_while_it_ran() {
-    both(&[("a.md", "текст\n")], |h| {
+    in_both_orders(&[("a.md", "текст\n")], |h| {
         h.open("a.md", false);
         h.key("а");
         let ran = h.start();
@@ -150,7 +150,7 @@ fn parse_follows_the_text_typed_while_it_ran() {
 /// Разбор, пришедший после закрытия вкладки, отброшен; вновь открытый файл разбирается заново.
 #[test]
 fn parse_of_a_closed_text_is_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         h.key("Ctrl+Shift+V");
         h.key("Ctrl+Shift+V");
@@ -176,7 +176,7 @@ fn parse_of_a_closed_text_is_dropped() {
 #[test]
 fn large_file_says_it_is_too_large() {
     let big = "строка\n".repeat(40_000);
-    both(&[("a.md", &big)], |h| {
+    in_both_orders(&[("a.md", &big)], |h| {
         h.open("a.md", false);
         let note = Phrase::PreviewTooBig(256).to_string();
         let shown = words(h, "a.md");
@@ -191,7 +191,7 @@ fn large_file_says_it_is_too_large() {
 /// слово, тройное - абзац.
 #[test]
 fn drag_selects_and_ctrl_c_copies_the_shown_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let from = at(h, "a.md", "Заголовок", 0.0);
         let to = at(h, "a.md", "пункт", 1.0);
@@ -204,11 +204,11 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         let all = "Заголовок\n\nАбзац со ссылкой и словом.\n\nпункт";
         assert_eq!(h.copied().as_deref(), Some(all));
         let word = at(h, "a.md", " и словом.", 0.6);
-        h.tap(word, Button::Left, 2);
+        h.click_times(word, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
-        h.pass(std::time::Duration::from_secs(1));
-        h.tap(word, Button::Left, 3);
+        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.click_times(word, Button::Left, 3);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
         // Одиночное нажатие - пустое выделение: копировать нечего.
@@ -222,17 +222,17 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
 /// предпросмотра его не берёт.
 #[test]
 fn ctrl_c_copies_what_has_the_keys() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let word = at(h, "a.md", " и словом.", 0.6);
-        h.tap(word, Button::Left, 2);
+        h.click_times(word, Button::Left, 2);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("словом"));
         h.click(&h.text_area("a.md"), 0, 1);
         assert_eq!(selected(h, "a.md"), None, "клавиши ушли - выделение снято");
         h.key("Ctrl+C");
         assert_eq!(line(h), "# Заголовок", "клавиши у текста");
-        h.tap(word, Button::Left, 2);
+        h.click_times(word, Button::Left, 2);
         h.key("Alt+1");
         h.key("Ctrl+C");
         assert_eq!(line(h), "# Заголовок", "дерево свой файл не кладёт");
@@ -251,8 +251,8 @@ fn ctrl_c_copies_what_has_the_keys() {
 /// Клавиши у предпросмотра рядом с текстом - черта показанной вкладки цвета фокуса: выделение в
 /// предпросмотре клавиш у редактора не берёт; у дерева - приглушённая.
 #[test]
-fn tab_line_stays_lit_while_the_preview_has_the_keys() {
-    both(FILES, |h| {
+fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let lit = |h: &Harness| {
             let theme = h.exec.views().look().theme;
@@ -270,7 +270,7 @@ fn tab_line_stays_lit_while_the_preview_has_the_keys() {
         };
         assert_eq!(lit(h), (true, false), "клавиши у текста");
         let word = at(h, "a.md", " и словом.", 0.6);
-        h.tap(word, Button::Left, 2);
+        h.click_times(word, Button::Left, 2);
         assert_eq!(h.focus(), area(h, "a.md"));
         assert_eq!(lit(h), (true, false), "клавиши у предпросмотра");
         h.key("Alt+1");
@@ -282,10 +282,10 @@ fn tab_line_stays_lit_while_the_preview_has_the_keys() {
 #[test]
 fn selection_stays_while_the_text_scrolls() {
     let long = format!("{MD}{}", "\nабзац\n".repeat(80));
-    both(&[("a.md", &long)], |h| {
+    in_both_orders(&[("a.md", &long)], |h| {
         h.open("a.md", false);
         let word = at(h, "a.md", " и словом.", 0.6);
-        h.tap(word, Button::Left, 2);
+        h.click_times(word, Button::Left, 2);
         let before = selected(h, "a.md");
         let text = place_of_text(h, "a.md");
         let middle = Point {
@@ -314,7 +314,7 @@ fn selection_stays_while_the_text_scrolls() {
 #[test]
 fn markdown_follows_the_share_of_the_text_scroll() {
     let long = format!("{MD}{}\nконец\n", "\nабзац\n".repeat(80));
-    both(&[("a.md", &long)], |h| {
+    in_both_orders(&[("a.md", &long)], |h| {
         h.open("a.md", false);
         let text = place_of_text(h, "a.md");
         let middle = Point {
@@ -335,7 +335,7 @@ fn markdown_follows_the_share_of_the_text_scroll() {
 /// Выключенный предпросмотр и доля места переживают падение `Preview`.
 #[test]
 fn toggle_and_share_survive_a_panic() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let grip = place(h, &area(h, "a.md"));
         let at = Point {
@@ -350,14 +350,14 @@ fn toggle_and_share_survive_a_panic() {
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(aside(h).map(|it| it.share), Some(0.85));
         h.key("Ctrl+Shift+V");
         assert_eq!(aside(h), None);
         h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(aside(h), None);
     });
 }
@@ -384,7 +384,7 @@ fn selected(h: &Harness, name: &str) -> Option<i32> {
 /// Нажатие на ссылку без протяжки открывает её браузером; протяжка от ссылки - выделение.
 #[test]
 fn press_on_a_link_opens_it_only_without_a_drag() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let link = at(h, "a.md", "ссылкой", 0.5);
         h.press(link, Button::Left);
@@ -393,7 +393,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         let said = Phrase::Opening(&"https://example.org").to_string();
         assert_eq!(h.notice().map(|it| it.0.to_owned()), Some(said));
         let to = at(h, "a.md", " и словом.", 0.5);
-        h.pass(std::time::Duration::from_secs(1));
+        h.advance_and_wake(std::time::Duration::from_secs(1));
         h.exec.press(link, Button::Left);
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
@@ -409,7 +409,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
 /// Нажатие в пустой документ - мимо текста: клавиши остаются у текста, Ctrl+C - о нём.
 #[test]
 fn press_into_an_empty_document_leaves_the_keys_to_the_text() {
-    both(&[("a.md", "\n")], |h| {
+    in_both_orders(&[("a.md", "\n")], |h| {
         h.open("a.md", false);
         let preview = place(h, &area(h, "a.md"));
         let middle = Point {
@@ -425,7 +425,7 @@ fn press_into_an_empty_document_leaves_the_keys_to_the_text() {
 /// заглушкой с подписью.
 #[test]
 fn pictures_come_from_the_folder_and_from_outside_the_project() {
-    both(&[("a.md", "")], |h| {
+    in_both_orders(&[("a.md", "")], |h| {
         std::fs::create_dir_all(h.path("img")).unwrap();
         std::fs::write(h.path("img/a.png"), PNG).unwrap();
         let outside = h.path("").with_extension("png");
@@ -447,7 +447,7 @@ fn pictures_come_from_the_folder_and_from_outside_the_project() {
 /// Таблица - отдельным островом: полоса вкладок уже, в предпросмотре шапка и ячейки.
 #[test]
 fn table_is_an_island_with_its_cells() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.csv", false);
         assert_eq!(aside(h).map(|it| it.is_separate_pane), Some(true));
         let cells = words(h, "a.csv");
@@ -469,7 +469,7 @@ fn table_is_an_island_with_its_cells() {
 /// SVG - картинкой с масштабом: кнопка и колесо его меняют; кривой - надпись.
 #[test]
 fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.svg", false);
         let zoom = |h: &Harness| {
             items(h, "a.svg").iter().find_map(|item| match item {
@@ -494,7 +494,7 @@ fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
 /// Границу тянут: доля места меняется в пределах, двойной щелчок её возвращает.
 #[test]
 fn grip_pulls_the_share_and_double_press_keeps_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let preview = place(h, &area(h, "a.md"));
         let grip = Point {
@@ -512,7 +512,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
         h.settle();
         assert!(share(h) > 0.5);
         let far = Point { x: 0.0, ..grip };
-        h.pass(std::time::Duration::from_secs(1));
+        h.advance_and_wake(std::time::Duration::from_secs(1));
         h.exec.press(
             Point {
                 x: place(h, &area(h, "a.md")).x + 1.0,
@@ -528,8 +528,8 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             x: place(h, &area(h, "a.md")).x + 1.0,
             ..grip
         };
-        h.pass(std::time::Duration::from_secs(1));
-        h.tap(grip, Button::Left, 2);
+        h.advance_and_wake(std::time::Duration::from_secs(1));
+        h.click_times(grip, Button::Left, 2);
         assert_eq!(
             share(h),
             0.85,
@@ -547,7 +547,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
                 y: drawn.y - 10.0,
             },
         ] {
-            h.pass(std::time::Duration::from_secs(1));
+            h.advance_and_wake(std::time::Duration::from_secs(1));
             h.exec.move_pointer(at);
             assert_eq!(
                 h.exec.cursor(),
@@ -559,8 +559,8 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             h.exec.release(far, Button::Left);
             h.settle();
             assert_eq!(share(h), 0.85, "{at:?}");
-            h.pass(std::time::Duration::from_secs(1));
-            h.tap(grip, Button::Left, 2);
+            h.advance_and_wake(std::time::Duration::from_secs(1));
+            h.click_times(grip, Button::Left, 2);
         }
         // Над предпросмотром вне границы - не он: указатель и нажатие идут ниже.
         let above = Point {
@@ -582,7 +582,7 @@ fn drawn(h: &Harness) -> Rect {
 /// Набор после щелчка в предпросмотр правит текст под ним.
 #[test]
 fn typing_after_a_press_in_the_preview_edits_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         h.press(at(h, "a.md", "Заголовок", 0.5), Button::Left);
         assert_eq!(h.focus(), area(h, "a.md"));
@@ -604,7 +604,7 @@ fn typing_after_a_press_in_the_preview_edits_the_text() {
 #[test]
 fn wheel_over_the_markdown_scrolls_the_text() {
     let long = format!("{MD}{}", "\nабзац\n".repeat(80));
-    both(&[("a.md", &long)], |h| {
+    in_both_orders(&[("a.md", &long)], |h| {
         h.open("a.md", false);
         let preview = place(h, &area(h, "a.md"));
         let middle = Point {
@@ -616,7 +616,7 @@ fn wheel_over_the_markdown_scrolls_the_text() {
         assert!(scrolled(h) > 0.0);
     });
     let long = format!("{CSV}{}", "3;Сидоров;1\n".repeat(80));
-    both(&[("a.csv", &long)], |h| {
+    in_both_orders(&[("a.csv", &long)], |h| {
         h.open("a.csv", false);
         let preview = place(h, &area(h, "a.csv"));
         let middle = Point {

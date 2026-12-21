@@ -1,4 +1,4 @@
-//! Каждое сочетание в состояниях окна - против принятой таблицы `keys_today/<состояние>.txt`:
+//! Каждое сочетание в состояниях окна - против принятой таблицы `keys_table/<состояние>.txt`:
 //! что сменило нажатие и какие работы начало. `PEPE_ACCEPT=1` - принять нынешние итоги.
 
 use std::{
@@ -12,7 +12,7 @@ use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
 
 use super::{
     harness::Harness,
-    probes::{ObserverRecord, WitnessMsg},
+    probes::{ObserverProbeMsg, ObserverRecord},
 };
 use crate::{
     config::view::Language,
@@ -110,7 +110,7 @@ const STATES: [State; 17] = [
     ("список найденного", |h| {
         editor(h);
         h.exec
-            .send(WitnessMsg::Hits(vec!["a.txt".into(), "b.txt".into()]));
+            .send(ObserverProbeMsg::Hits(vec!["a.txt".into(), "b.txt".into()]));
     }),
     ("дополнение", completion),
     ("картинка", |h| viewing(h, "pic.png", PNG)),
@@ -148,7 +148,7 @@ fn php(h: &mut Harness, column: usize) {
         settings.servers[module].command = "intelephense --stdio".into();
         settings.languages[module] = true;
     });
-    h.greeting(Some(serde_json::json!({"result": {"capabilities": {
+    h.set_initialize_result(Some(serde_json::json!({"result": {"capabilities": {
         "signatureHelpProvider": {"triggerCharacters": ["("]},
         "completionProvider": {},
     }}})));
@@ -275,7 +275,7 @@ fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
     {
         let mut rest = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
         rest.remove(*row);
-        h.exec.send(WitnessMsg::Reload(rest));
+        h.exec.send(ObserverProbeMsg::Reload(rest));
     }
     let after = observed(h, &before["список"]);
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
@@ -285,7 +285,7 @@ fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
             (WorkQueue::Server(_), _) => continue,
             // Каталога состояния нет: сеанс и недавние не пишутся.
             (WorkQueue::Writes, Some("kept" | "recent-kept")) => {
-                h.exec.work_finished(work.run(&*h.world));
+                h.exec.work_finished(work.run(&*h.system));
                 continue;
             }
             // Разбор PHP состояния "дополнение" в таблицу не входит.
@@ -313,7 +313,7 @@ fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
         if let Some(name) = name {
             changed.insert(name.into(), String::new());
         }
-        h.exec.work_finished(work.run(&*h.world));
+        h.exec.work_finished(work.run(&*h.system));
     }
 
     changed
@@ -349,7 +349,7 @@ fn check(name: &str) {
             now += &format!("{} | {}\n", stroke.file_name(), line(&changed));
         }
     }
-    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_today");
+    let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
     let path = path.join(format!("{name}.txt"));
     if std::env::var_os("PEPE_ACCEPT").is_some() {
         fs::create_dir_all(path.parent().expect("каталог таблиц")).expect("каталог таблиц");

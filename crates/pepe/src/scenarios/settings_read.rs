@@ -13,8 +13,8 @@ use pepe_ui::{
 };
 
 use super::{
-    harness::{Harness, both, window},
-    looks::{self, Mark, Piece},
+    appearance::{self, Mark, Piece},
+    harness::{Harness, in_both_orders, window},
 };
 use crate::{
     disk::msg::DiskMsg,
@@ -79,7 +79,7 @@ fn usual(act: K) -> String {
 
 /// Надписи всего кадра.
 fn texts(h: &Harness) -> Vec<String> {
-    let frame = looks::frame(h);
+    let frame = appearance::frame(h);
 
     frame
         .iter()
@@ -93,7 +93,7 @@ fn texts(h: &Harness) -> Vec<String> {
 #[test]
 fn applied_keys_relabel_the_interface() {
     let keys = "key.find.file = Ctrl+P\nkey.project.open = none\n";
-    both(&[("a.txt", "x\n")], |h| {
+    in_both_orders(&[("a.txt", "x\n")], |h| {
         assert_eq!(label(h, K::FindFile), "Ctrl+Shift+N");
         assert!(texts(h).contains(&"Ctrl+Shift+N".into()), "{:?}", texts(h));
         applied(h, keys);
@@ -107,11 +107,11 @@ fn applied_keys_relabel_the_interface() {
     assert!(!open.is_empty());
     for reversed in [false, true] {
         let dir = Harness::folder(&[]);
-        let mut h = Harness::rooted(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
+        let mut h = Harness::with_root(dir, PathBuf::new(), window(1400.0, 800.0), reversed);
         h.begin();
         let welcome = crate::session::view::WELCOME;
         let words = |h: &Harness| -> Vec<String> {
-            let drawn = looks::drawn(h, &welcome);
+            let drawn = appearance::drawn(h, &welcome);
             drawn
                 .iter()
                 .filter_map(Piece::text)
@@ -132,7 +132,7 @@ fn applied_keys_relabel_the_interface() {
 #[test]
 fn same_settings_text_is_applied_once() {
     let text = "theme = нет-такой\n";
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         settings_tab(h);
         on_disk(h, text);
         let told = h.notice().map(|(text, _)| text.to_owned());
@@ -182,7 +182,7 @@ fn menu_area() -> AreaRef {
 /// Строки меню текста подписаны сочетаниями из файла настроек, а не умолчаниями.
 #[test]
 fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
-    both(&[("a.txt", "one two\n")], |h| {
+    in_both_orders(&[("a.txt", "one two\n")], |h| {
         applied(h, "key.edit.copy = Ctrl+Alt+K\n");
         h.open("a.txt", false);
         h.key("Ctrl+A");
@@ -197,7 +197,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
             "{:?}",
             menu.items
         );
-        let drawn = looks::drawn(h, &menu_area());
+        let drawn = appearance::drawn(h, &menu_area());
         let find = |text: &str| drawn.iter().find(|it| it.text() == Some(text)).cloned();
         let row = find(copy).expect("строка копии");
         let key = find("Ctrl+Alt+K").expect("клавиша из раскладки");
@@ -237,7 +237,7 @@ fn keys_spot(spot: KeySpot) -> SettingsSpot {
 
 /// Надпись `text` экрана настроек.
 fn on_screen(h: &Harness, text: &str) -> Option<Piece> {
-    let drawn = looks::drawn(h, &SCREEN);
+    let drawn = appearance::drawn(h, &SCREEN);
 
     drawn.into_iter().find(|it| it.text() == Some(text))
 }
@@ -256,7 +256,7 @@ fn search(h: &mut Harness, text: &str) {
 /// приглушённая плашка со знаком предупреждения; поиск без совпадений - надпись пустого списка.
 #[test]
 fn keys_tab_shows_groups_changed_names_and_taken_chips() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.resize(1400.0, 900.0);
         applied(h, "key.find.file = Ctrl+P\nkey.code.signature = Ctrl+B\n");
         h.key("Ctrl+Comma");
@@ -287,7 +287,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         search(h, K::CodeDefinition.name());
         let taken = on_screen(h, "Ctrl+B").expect("плашка умолчания");
         assert_eq!(taken.color, theme.dim, "приглушена");
-        let drawn = looks::drawn(h, &SCREEN);
+        let drawn = appearance::drawn(h, &SCREEN);
         let beside = |it: &&Piece| {
             let gap = (it.left - taken.right()).max(taken.left - it.right());
             let y = taken.top + taken.height / 2.0;
@@ -308,7 +308,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
 /// под плашкой. Неопознанная клавиша - итог цветом ошибки.
 #[test]
 fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
-    both(&[], |h| {
+    in_both_orders(&[], |h| {
         h.resize(1400.0, 900.0);
         h.key("Ctrl+Comma");
         h.key("Tab");
@@ -335,7 +335,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
             act: &K::TabsClose.name(),
         }
         .to_string();
-        let drawn = looks::drawn(h, &SCREEN);
+        let drawn = appearance::drawn(h, &SCREEN);
         let texts: Vec<&str> = drawn.iter().filter_map(Piece::text).collect();
         let start = (texts.iter())
             .rposition(|text| !text.is_empty() && why.starts_with(text))
@@ -383,7 +383,7 @@ fn answers_over_the_limit_push_out_the_longest_unused() {
         .zip(texts.iter().map(String::as_str))
         .collect();
     files.push(("shown.rs", "x\n"));
-    both(&files, |h| {
+    in_both_orders(&files, |h| {
         h.open("shown.rs", false);
         let count = |h: &Harness| h.prompt().and_then(|it| it.rows).map(|it| it.count);
         // Искомое набрано, пауза прошла, найденного свежим поиском ещё нет.

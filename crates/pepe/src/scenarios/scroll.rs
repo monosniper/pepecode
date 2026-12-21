@@ -1,6 +1,6 @@
 //! Прокрутка текста: колесо, пальцы, предел, показ курсора, полоса.
 
-use super::harness::{Harness, LINE, both};
+use super::harness::{Harness, LINE, in_both_orders};
 use crate::{
     exec::view::Point,
     texts::view::{Caret, Viewport},
@@ -44,7 +44,7 @@ fn left(ms: f64) -> f64 {
 
 #[test]
 fn clicks_add_up_and_the_way_fades() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         h.wheel(at, 3.0);
@@ -64,7 +64,7 @@ fn clicks_add_up_and_the_way_fades() {
 
 #[test]
 fn fingers_move_at_once_and_their_speed_fades() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         h.touch(at, Some((0.0, -40.0)));
@@ -95,7 +95,7 @@ fn fingers_move_at_once_and_their_speed_fades() {
 
 #[test]
 fn fingers_stop_the_wheel_where_it_is_drawn() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         h.wheel(at, 3.0);
@@ -110,8 +110,8 @@ fn fingers_stop_the_wheel_where_it_is_drawn() {
 
 /// До предела текст доезжает с той же скоростью, что без него, и стоит.
 #[test]
-fn glide_hits_the_end_of_the_file() {
-    both(&[("a.rs", &lines())], |h| {
+fn animation_hits_the_end_of_the_file() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         let last = COUNT as f64 - 1.0;
@@ -136,7 +136,7 @@ fn glide_hits_the_end_of_the_file() {
 
 #[test]
 fn wheel_rolls_the_shown_text_only() {
-    both(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines()), ("b.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.wheel(over(h, "a.rs"), 3.0);
         h.wait(16);
@@ -158,8 +158,8 @@ fn wheel_rolls_the_shown_text_only() {
 }
 
 #[test]
-fn typing_stops_the_glide_and_shows_the_caret_at_once() {
-    both(&[("a.rs", &lines())], |h| {
+fn typing_stops_the_animation_and_shows_the_caret_at_once() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.wheel(over(h, "a.rs"), 10.0);
         h.wait(1000);
@@ -175,8 +175,8 @@ fn typing_stops_the_glide_and_shows_the_caret_at_once() {
 
 /// Набор и любая команда тексту останавливают доезд там, где он нарисован, и когда курсор виден.
 #[test]
-fn typing_stops_the_glide_where_it_is_drawn() {
-    both(&[("a.rs", &lines())], |h| {
+fn typing_stops_the_animation_where_it_is_drawn() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.click(&h.text_area("a.rs"), 5, 0);
         h.wheel(over(h, "a.rs"), 1.0);
@@ -200,7 +200,7 @@ fn typing_stops_the_glide_where_it_is_drawn() {
 #[test]
 fn caret_in_a_wrapped_line_is_shown_by_its_row() {
     let long = format!("{}\n{}", "слово ".repeat(2000), lines());
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
@@ -221,8 +221,8 @@ fn caret_in_a_wrapped_line_is_shown_by_its_row() {
 }
 
 #[test]
-fn page_glides_with_the_caret() {
-    both(&[("a.rs", &lines())], |h| {
+fn page_scrolls_with_the_caret() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
         let page = (place.height / LINE).floor();
@@ -244,8 +244,8 @@ fn page_glides_with_the_caret() {
 
 /// Перечитанный с диска текст едет дальше со своего места.
 #[test]
-fn reload_does_not_stop_the_glide() {
-    both(&[("a.rs", &lines())], |h| {
+fn reload_does_not_stop_the_animation() {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         h.wheel(over(h, "a.rs"), 10.0);
         h.wait(16);
@@ -260,7 +260,7 @@ fn reload_does_not_stop_the_glide() {
 /// Угасание полосы просит кадры, до него окно спит, после - ничего не ждёт.
 #[test]
 fn bar_goes_out_after_the_scroll() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         assert!(
             h.exec
@@ -294,7 +294,7 @@ fn columns(h: &Harness, name: &str) -> f64 {
 #[test]
 fn text_rolls_sideways_to_its_longest_line() {
     let long = format!("{}\n{}", "x".repeat(300), lines());
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         let last = 301.0 - columns(h, "a.rs");
@@ -329,7 +329,7 @@ fn text_rolls_sideways_to_its_longest_line() {
 #[test]
 fn caret_beyond_the_right_edge_is_shown() {
     let long = "слово ".repeat(60);
-    both(&[("a.rs", &format!("{long}\nx"))], |h| {
+    in_both_orders(&[("a.rs", &format!("{long}\nx"))], |h| {
         h.open("a.rs", false);
         for _ in 0..150 {
             h.key("Right");
@@ -342,7 +342,7 @@ fn caret_beyond_the_right_edge_is_shown() {
 #[test]
 fn menu_at_the_text_rides_sideways() {
     let long = "x".repeat(300);
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         for _ in 0..20 {
             h.key("Right");
@@ -370,7 +370,7 @@ fn menu_at_the_text_rides_sideways() {
 #[test]
 fn menu_at_the_edge_waits_for_its_place_of_the_text() {
     let long = "x".repeat(300);
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         for _ in 0..40 {
             h.key("Right");
@@ -406,7 +406,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
 /// Окно другого размера и перенос к курсору не прыгают.
 #[test]
 fn resize_keeps_the_text_where_it_is() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         h.wheel(over(h, "a.rs"), 10.0);
@@ -419,7 +419,7 @@ fn resize_keeps_the_text_where_it_is() {
 /// Место, названное до того, как текст показан, видно вместе с ним; полосы от этого нет.
 #[test]
 fn place_asked_before_the_text_is_shown_is_seen_with_it() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         let (path, at) = (h.path("a.rs"), Some((150, 0).into()));
         let how = crate::texts::msg::OpenParams {
             show: true,
@@ -437,7 +437,7 @@ fn place_asked_before_the_text_is_shown_is_seen_with_it() {
 /// Скорость - сумма недавних движений; второй отрыв её не повторяет.
 #[test]
 fn speed_is_the_recent_way_and_is_spent_once() {
-    both(&[("a.rs", &lines())], |h| {
+    in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let at = over(h, "a.rs");
         h.touch(at, Some((0.0, -40.0)));
@@ -455,7 +455,7 @@ fn speed_is_the_recent_way_and_is_spent_once() {
 #[test]
 fn page_of_a_wrapped_text_is_counted_in_rows() {
     let long = format!("{}\n{}", "слово ".repeat(2000), lines());
-    both(&[("a.rs", &long)], |h| {
+    in_both_orders(&[("a.rs", &long)], |h| {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
@@ -473,7 +473,7 @@ fn page_of_a_wrapped_text_is_counted_in_rows() {
 /// Опубликованы все курсоры, главный - последним.
 #[test]
 fn every_caret_is_seen() {
-    both(&[("a.rs", "aa aa aa")], |h| {
+    in_both_orders(&[("a.rs", "aa aa aa")], |h| {
         h.open("a.rs", false);
         for _ in 0..3 {
             h.key("Alt+J");

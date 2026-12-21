@@ -4,7 +4,7 @@
 use pepe_core::Cursor;
 use serde_json::json;
 
-use super::harness::{Harness, LINE, both};
+use super::harness::{Harness, LINE, in_both_orders};
 use crate::{
     completion::view::{CompletionList, CompletionListView},
     exec::{
@@ -99,7 +99,7 @@ pub(super) fn over_list(h: &mut Harness) {
 
 #[test]
 fn typed_letter_opens_the_list_of_the_server_and_tab_inserts() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         serves(h, &["alpha", "alpine"]);
         go(h, "a.rs", (1, 2));
         h.key("p");
@@ -117,7 +117,7 @@ fn typed_letter_opens_the_list_of_the_server_and_tab_inserts() {
 /// Нажатие идёт мимо списка в текст: слово сужает список, Backspace - тоже.
 #[test]
 fn letter_reaches_the_text_and_narrows_the_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         h.key("h");
         assert_eq!(h.text("a.rs"), "alpha\nalph\n");
@@ -133,14 +133,14 @@ fn letter_reaches_the_text_and_narrows_the_list() {
 #[test]
 fn other_key_closes_the_list_and_goes_on() {
     for key in ["Left", "Enter", "Ctrl+A", "Alt+A"] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             listed(h);
             h.key("h");
-            let withdrawn = h.withdrawn();
+            let withdrawn = h.cancelled_requests();
             h.work();
             h.key(key);
             assert_eq!(labels(h), None, "{key}");
-            assert!(h.withdrawn() > withdrawn, "{key}: вопрос снят");
+            assert!(h.cancelled_requests() > withdrawn, "{key}: вопрос снят");
             h.settle();
             assert_eq!(labels(h), None, "{key}: ответ не открыл");
         });
@@ -149,7 +149,7 @@ fn other_key_closes_the_list_and_goes_on() {
 
 #[test]
 fn down_picks_the_next_and_esc_closes() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         h.key("Down");
         assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 1)));
@@ -175,7 +175,7 @@ fn listed_again(h: &mut Harness) {
 /// Щелчок по строке вставляет её, мимо списка - снимает его.
 #[test]
 fn press_on_a_row_inserts_it_and_beside_closes() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         h.click_label(&LIST, "alpine");
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
@@ -193,7 +193,7 @@ fn press_on_a_row_inserts_it_and_beside_closes() {
 /// Ответ о тексте, который другой владелец уже поправил, - не о нынешнем: списка нет.
 #[test]
 fn answer_about_the_former_text_is_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         serves(h, &["alpha", "alpine"]);
         go(h, "a.rs", (1, 2));
         h.key("p");
@@ -218,7 +218,7 @@ fn answer_about_the_former_text_is_dropped() {
 /// Вставка - в нынешний текст: набранное после ответа заменяется целиком.
 #[test]
 fn insertion_takes_the_word_typed_after_the_answer() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         serves(h, &[]);
         h.key("i");
@@ -232,7 +232,7 @@ fn insertion_takes_the_word_typed_after_the_answer() {
 /// Текст поправлен мимо списка (другим владельцем): Tab не вставляет по прежнему месту слова.
 #[test]
 fn insertion_into_a_text_edited_aside_does_not_take_the_old_place() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).unwrap().revision();
@@ -251,7 +251,7 @@ fn insertion_into_a_text_edited_aside_does_not_take_the_old_place() {
 /// Без сервера - слова файла; список стоит у начала слова.
 #[test]
 fn text_without_a_server_lists_its_words() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         go(h, "c.txt", (1, 2));
         h.key("о");
         assert_eq!(labels(h), Some((vec!["слово", "словарь"], 0)));
@@ -265,7 +265,7 @@ fn text_without_a_server_lists_its_words() {
 /// Пустой после набора список свёрнут, но вопрос стоит: ответ его открывает.
 #[test]
 fn folded_list_keeps_the_question_and_the_answer_opens_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         serves(h, &["alpzen"]);
         h.key("z");
@@ -311,8 +311,8 @@ fn long(h: &mut Harness, row: impl FnOnce(&Harness) -> usize) -> String {
 }
 
 #[test]
-fn list_rides_with_the_text_while_it_glides() {
-    both(FILES, |h| {
+fn list_rides_with_the_text_while_it_scrolls() {
+    in_both_orders(FILES, |h| {
         let text = long(h, |_| 8);
         let way = under_its_line(h, &text);
         let at = h.at(&h.text_area("a.rs"), 2, 2);
@@ -331,7 +331,7 @@ fn list_rides_with_the_text_while_it_glides() {
 /// У нижнего края список встаёт над словом.
 #[test]
 fn list_at_the_bottom_stands_above_the_word() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let text = long(h, |h| h.rows(&h.text_area("a.rs")).len() - 2);
         let area = h.text_area("a.rs");
         let rows = h.rows(&area);
@@ -345,7 +345,7 @@ fn list_at_the_bottom_stands_above_the_word() {
 /// Alt+1 снимает список, как любая другая клавиша; окно поуже - список у своего слова.
 #[test]
 fn narrowed_editor_keeps_the_list_at_its_word() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         let way = under_its_line(h, "alp");
         h.resize(500.0, 300.0);
@@ -364,7 +364,7 @@ fn narrowed_editor_keeps_the_list_at_its_word() {
 /// Список поверх строки поиска; набор в тексте при открытой строке.
 #[test]
 fn list_stands_over_the_find_line() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let text = long(h, |_| 8);
         h.key("Ctrl+F");
         h.click(&h.text_area("a.rs"), 8, 2);
@@ -386,7 +386,7 @@ fn list_stands_over_the_find_line() {
 /// Окошко поверх списка снимает его; под окошком список не открывается.
 #[test]
 fn window_over_the_list_takes_it_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         h.quit();
         assert!(h.title().is_some());
@@ -399,7 +399,7 @@ fn window_over_the_list_takes_it_off() {
 /// Ответ, пришедший под окошко, списка не открывает.
 #[test]
 fn answer_under_a_window_opens_no_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         serves(h, &["alpha", "alpine"]);
         go(h, "a.rs", (1, 2));
         h.key("p");
@@ -413,7 +413,7 @@ fn answer_under_a_window_opens_no_list() {
 /// Закрытый текст уносит список.
 #[test]
 fn closed_text_takes_the_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         let path = h.path("a.rs");
         h.exec.send(TextsMsg::CloseDiscarding { paths: vec![path] });
@@ -430,12 +430,12 @@ fn panic_in_the_middle_of_typing_loses_only_the_list() {
         (ComponentCall::OnEvent, Some((vec!["alpha"], 0))),
         (ComponentCall::Handle, None),
     ] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             listed(h);
             h.panic_at(ComponentId::Completion, at, 0);
             h.key("h");
             h.settle();
-            h.assert_fell();
+            h.assert_panicked();
             assert_eq!(h.text("a.rs"), "alpha\nalph\n");
             assert_eq!(labels(h), after, "{at:?}");
             h.key("Backspace");
@@ -451,7 +451,7 @@ fn panic_in_the_middle_of_typing_loses_only_the_list() {
 /// Правка сервера в другом месте (импорт) встаёт вместе со словом.
 #[test]
 fn edits_elsewhere_come_with_the_word() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let edit = json!({"range": {"start": {"line": 0, "character": 0},
             "end": {"line": 0, "character": 0}}, "newText": "use a;\n"});
         let items = json!([{"label": "alpine", "additionalTextEdits": [edit]}]);
@@ -467,7 +467,7 @@ fn edits_elsewhere_come_with_the_word() {
 
 #[test]
 fn pointer_over_a_row_lights_it_and_is_a_hand() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         listed(h);
         let at = h.label(&LIST, "alpine");
         h.exec.move_pointer(at);
@@ -480,7 +480,7 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
 /// Короткий список колесом не листается: колесо над ним - тексту.
 #[test]
 fn wheel_over_a_short_list_rolls_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         long(h, |_| 2);
         let over = h.label(&LIST, "alpine");
         let top = |h: &Harness| h.see::<Viewport>(&h.path("a.rs")).unwrap().top;
@@ -493,7 +493,7 @@ fn wheel_over_a_short_list_rolls_the_text() {
 /// Правая кнопка в текст закрывает список: открывается меню текста.
 #[test]
 fn right_press_in_the_text_closes_the_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         long(h, |_| 2);
         assert!(h.visible(&LIST));
         let at = h.at(&h.text_area("a.rs"), 8, 3);

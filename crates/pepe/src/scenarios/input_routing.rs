@@ -3,8 +3,8 @@
 use pepe_lib::keymap::key_press::press;
 
 use super::{
-    harness::{HEAD, Harness, WIDTH, both, pressed},
-    probes::{LIST, NoteView, ObserverRecord, WitnessMsg},
+    harness::{HEAD, Harness, WIDTH, in_both_orders, pressed},
+    probes::{LIST, ObserverProbeMsg, ObserverRecord, ObserverRecordView},
 };
 use crate::{
     exec::{
@@ -29,7 +29,7 @@ const GHOST: AreaRef = AreaRef {
     area: AreaId::DragPreview,
 };
 
-fn carry(h: &mut Harness, name: &str) -> Point {
+fn drag_tab(h: &mut Harness, name: &str) -> Point {
     let from = h.tab(name);
     let to = Point {
         x: from.x + 40.0,
@@ -46,11 +46,11 @@ fn carry(h: &mut Harness, name: &str) -> Point {
 /// Вкладку несут из правой панели, а она единственная и ушла в левую клавишей: полосы, которая
 /// держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не остаётся.
 #[test]
-fn r01_carried_tab_does_not_hang_when_its_strip_is_gone() {
-    both(FILES, |h| {
+fn r01_dragged_tab_does_not_hang_when_its_strip_is_closed() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("c.txt", true);
-        let at = carry(h, "c.txt");
+        let at = drag_tab(h, "c.txt");
         h.key("Alt+Shift+Left");
         h.exec.release(at, Button::Left);
         h.wait(3000);
@@ -60,11 +60,11 @@ fn r01_carried_tab_does_not_hang_when_its_strip_is_gone() {
 
 /// Владелец узнаёт, что захвата нет, вводом, а не догадкой.
 #[test]
-fn r02_owner_is_told_when_the_grab_is_gone_with_its_area() {
-    both(FILES, |h| {
+fn r02_owner_is_notified_when_the_grab_is_closed_with_its_area() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("c.txt", true);
-        carry(h, "c.txt");
+        drag_tab(h, "c.txt");
         h.key("Alt+Shift+Left");
         let told = |(area, input): &(AreaRef, Input)| {
             area.component == ComponentId::Panes
@@ -77,7 +77,7 @@ fn r02_owner_is_told_when_the_grab_is_gone_with_its_area() {
 /// Нажатие мимо строки файла её закрывает и срабатывает (`OUTSIDE`).
 #[test]
 fn r03_press_outside_closes_the_line_of_files() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         assert!(h.visible(&crate::layout::view::PROMPT));
@@ -86,7 +86,7 @@ fn r03_press_outside_closes_the_line_of_files() {
     });
 }
 
-fn note(h: &Harness) -> NoteView {
+fn note(h: &Harness) -> ObserverRecordView {
     h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
 }
 
@@ -98,9 +98,9 @@ fn lone(h: &mut Harness) {
 /// Список дополнения - оверлей с `passing`, набор идёт в текст.
 #[test]
 fn r04_letter_passes_the_list_of_completion_to_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(WitnessMsg::List { strokes: false });
+        h.exec.send(ObserverProbeMsg::List { strokes: false });
         assert!(h.visible(&LIST));
         h.key("x");
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
@@ -111,7 +111,7 @@ fn r04_letter_passes_the_list_of_completion_to_the_text() {
 /// идёт тем же `Exec::key`.
 #[test]
 fn r05_key_without_an_act_leaves_the_message() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.send(StatusMsg::Show("сказано".into()));
         h.key("F5");
@@ -121,10 +121,10 @@ fn r05_key_without_an_act_leaves_the_message() {
 
 /// Работу с `keep` отменить нельзя.
 #[test]
-fn r06_kept_work_is_not_taken_off_by_its_slot() {
-    both(FILES, |h| {
-        h.exec.send(WitnessMsg::Keep);
-        h.exec.send(WitnessMsg::Drop("хранит"));
+fn r06_retained_work_is_not_taken_off_by_its_slot() {
+    in_both_orders(FILES, |h| {
+        h.exec.send(ObserverProbeMsg::Keep);
+        h.exec.send(ObserverProbeMsg::Drop("хранит"));
         assert_eq!(h.start().len(), 1);
     });
 }
@@ -133,7 +133,7 @@ fn r06_kept_work_is_not_taken_off_by_its_slot() {
 #[test]
 fn r07_menu_of_a_place_off_the_screen_is_seen() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", &long)], |h| {
         h.open("a.txt", false);
         let over = h.at(&h.text_area("a.txt"), 5, 5);
         h.wheel(over, 10.0);
@@ -158,7 +158,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
 /// Под окошком текст указателю не отвечает.
 #[test]
 fn r08_text_under_a_window_does_not_answer_the_pointer() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         h.key("Ctrl+W");
@@ -179,10 +179,10 @@ fn r08_text_under_a_window_does_not_answer_the_pointer() {
 
 /// Список дополнения решает по нажатию: слово и Backspace его не трогают, прочее снимает.
 #[test]
-fn list_is_told_what_the_passing_press_does() {
-    both(FILES, |h| {
+fn list_is_notified_what_the_passing_press_does() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(WitnessMsg::List { strokes: false });
+        h.exec.send(ObserverProbeMsg::List { strokes: false });
         let mut told = |name: &str| {
             h.exec.counts.inputs.clear();
             h.key(name);
@@ -212,10 +212,10 @@ fn list_is_told_what_the_passing_press_does() {
 /// Запись сочетания берёт нажатие раньше раскладки, окошко вопроса - раньше неё.
 #[test]
 fn recording_takes_strokes_instead_of_acts() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
-        h.exec.send(WitnessMsg::List { strokes: true });
+        h.exec.send(ObserverProbeMsg::List { strokes: true });
         h.exec.counts.inputs.clear();
         lone(h);
         h.key("Ctrl+Z");
@@ -228,7 +228,7 @@ fn recording_takes_strokes_instead_of_acts() {
         };
         assert_eq!(h.exec.counts.inputs, [heard("Ctrl+Z"), heard("Esc")]);
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.exec.counts.inputs.clear();
         h.key("Esc");
         let strokes = |(_, input): &(AreaRef, Input)| matches!(input, Input::Shortcut(_));
@@ -239,7 +239,7 @@ fn recording_takes_strokes_instead_of_acts() {
 /// `OUTSIDE`: строку закрывает левая кнопка мимо неё, а поиск в файле - ничто.
 #[test]
 fn line_is_closed_only_by_a_left_press_outside() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let prompt = crate::layout::view::PROMPT;
         let text = h.text_area("a.txt");
@@ -273,7 +273,7 @@ fn line_is_closed_only_by_a_left_press_outside() {
 /// Масштаб вокруг точки: колесо и щипок говорят, где указатель.
 #[test]
 fn wheel_and_pinch_tell_where_the_pointer_is() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let over = h.at(&h.text_area("a.txt"), 1, 2);
         h.exec.move_pointer(over);
@@ -296,7 +296,7 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
 /// Отказ под вопросом о файле остаётся, что бы под ним ни нажимали.
 #[test]
 fn message_outlives_keys_that_do_not_reach_the_text() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Shift+Right");
         h.exec.send(StatusMsg::Show("сказано".into()));
@@ -321,11 +321,11 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
 /// Компонент, упавший на правке, - от неё же и сказан.
 #[test]
 fn failure_by_an_edit_is_seen_after_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.panic_at(ComponentId::Highlighting, ComponentCall::Changed, 0);
         h.key("x");
-        h.assert_fell();
+        h.assert_panicked();
         assert!(h.notice().is_some());
         h.key("y");
         assert!(h.notice().is_none());
@@ -335,7 +335,7 @@ fn failure_by_an_edit_is_seen_after_it() {
 /// Дополнение и подсказка параметров спрашиваются о наборе, а не о вставке, отмене и чужой правке.
 #[test]
 fn text_tells_typing_from_other_commands() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let mut did = |act: &dyn Fn(&mut Harness)| {
             let before = note(h).did.len();
@@ -353,7 +353,7 @@ fn text_tells_typing_from_other_commands() {
 /// Правка чужого владельца - о ревизии: текст сменился - её нет.
 #[test]
 fn edit_of_another_owner_is_about_a_revision() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let path = h.path("a.txt");
         let edit = |revision| TextsMsg::Edit {
@@ -375,7 +375,7 @@ fn edit_of_another_owner_is_about_a_revision() {
 #[test]
 fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
-    both(&[("a.txt", &long)], |h| {
+    in_both_orders(&[("a.txt", &long)], |h| {
         h.open("a.txt", false);
         let over = h.at(&h.text_area("a.txt"), 5, 5);
         h.wheel(over, 30.0);
@@ -401,30 +401,32 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
 
 /// Повторная работа на том же месте начатую перемену мира не выбрасывает.
 #[test]
-fn kept_work_is_not_taken_off_by_another_in_its_slot() {
-    both(FILES, |h| {
-        h.exec.send(WitnessMsg::Keep);
-        h.exec.send(WitnessMsg::Keep);
+fn retained_work_is_not_taken_off_by_another_in_its_slot() {
+    in_both_orders(FILES, |h| {
+        h.exec.send(ObserverProbeMsg::Keep);
+        h.exec.send(ObserverProbeMsg::Keep);
         assert_eq!(h.start().len(), 2);
     });
 }
 
 /// Память полосы старит её хозяин и без процесса: команда git, чужая перемена.
 #[test]
-fn memory_of_a_lane_is_outdated_without_a_process() {
-    both(&[("a.rs", "fn a() {}\n")], |h| {
+fn memory_of_a_queue_is_outdated_without_a_process() {
+    in_both_orders(&[("a.rs", "fn a() {}\n")], |h| {
         let path = h.path("a.rs");
         let ask = |h: &mut Harness| {
             let (path, from_tabs) = (path.clone(), false);
-            h.exec
-                .send(WitnessMsg::Tint(FileColorsRequest { path, from_tabs }));
+            h.exec.send(ObserverProbeMsg::Tint(FileColorsRequest {
+                path,
+                from_tabs,
+            }));
             let told = note(h).tints.len();
             h.settle();
 
             told
         };
         assert_eq!([ask(h), ask(h)], [0, 2], "второй ответ - из памяти");
-        h.exec.send(WitnessMsg::Outdate(path.clone()));
+        h.exec.send(ObserverProbeMsg::Outdate(path.clone()));
         assert_eq!(ask(h), 2, "память устарела");
         assert_eq!(note(h).tints.len(), 3);
     });
@@ -433,7 +435,7 @@ fn memory_of_a_lane_is_outdated_without_a_process() {
 /// Меню под точкой - одно действие у всех: нажатие приходит владельцу области, а не дому.
 #[test]
 fn menu_under_the_pointer_is_asked_of_the_owner() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let places = [(h.tab("a.txt"), ComponentId::Panes), {
             let text = h.text_area("a.txt");
@@ -461,7 +463,7 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
 /// Рамка окна под окошком не отвечает: окошко закрывает и её.
 #[test]
 fn title_does_not_answer_the_pointer_under_a_window() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         h.key("Ctrl+W");
@@ -478,7 +480,7 @@ fn title_does_not_answer_the_pointer_under_a_window() {
 #[test]
 fn thumb_is_let_go_when_its_text_is_hidden() {
     let long = "строка\n".repeat(300);
-    both(&[("a.txt", &long), ("b.txt", "b")], |h| {
+    in_both_orders(&[("a.txt", &long), ("b.txt", "b")], |h| {
         h.open("b.txt", false);
         h.open("a.txt", false);
         let place = place_of(&h.exec, &h.text_area("a.txt")).unwrap();
@@ -506,7 +508,7 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
 /// Отпускание правой кнопки посреди протяжки левой её не кончает.
 #[test]
 fn release_of_the_right_button_does_not_end_the_left_drag() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let area = h.text_area("a.txt");
         let (from, mid, to) = (h.at(&area, 0, 0), h.at(&area, 0, 3), h.at(&area, 0, 8));

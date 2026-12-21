@@ -25,7 +25,7 @@ use pepe_ui::{
 };
 use serde_json::Value;
 
-use super::harness::{self, Harness, both};
+use super::harness::{self, Harness, in_both_orders};
 use crate::{
     exec::{
         input::Button,
@@ -68,7 +68,7 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
         ("a.php", "<?php\n"),
         ("a.zip", "не архив"),
     ];
-    both(files, |h| {
+    in_both_orders(files, |h| {
         std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
         h.open("a.PDF", false);
         let (error, title, _) = note(h, "a.PDF").expect("надпись PDF");
@@ -120,7 +120,7 @@ fn spot(h: &Harness, name: &str, text: &str) -> Point {
 /// проигрыватель не запускается.
 #[test]
 fn player_under_a_menu_is_not_started() {
-    both(&[("clip.mp4", "кадр")], |h| {
+    in_both_orders(&[("clip.mp4", "кадр")], |h| {
         h.open("clip.mp4", false);
         let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
         let place = h
@@ -151,97 +151,97 @@ fn player_under_a_menu_is_not_started() {
 }
 
 /// Край, у которого любое обращение роняет поток работы.
-struct Fallen;
+struct PanickingSystem;
 
-fn fall<T>() -> T {
+fn panic_always<T>() -> T {
     panic!("поток упал")
 }
 
-impl Trash for Fallen {
+impl Trash for PanickingSystem {
     fn trash(&self, _: &Path) -> Result<Option<OsString>, String> {
-        fall()
+        panic_always()
     }
 
     fn restore(&self, _: &OsStr) -> Result<(), String> {
-        fall()
+        panic_always()
     }
 }
 
-impl System for Fallen {
+impl System for PanickingSystem {
     fn now(&self) -> Instant {
-        fall()
+        panic_always()
     }
     fn list_dir(&self, _: &Path) -> io::Result<Vec<DiskEntry>> {
-        fall()
+        panic_always()
     }
     fn stamp(&self, _: &Path) -> io::Result<Option<DiskStamp>> {
-        fall()
+        panic_always()
     }
     fn read(&self, _: &Path, _: Option<Encoding>) -> io::Result<(Buffer, DiskStamp)> {
-        fall()
+        panic_always()
     }
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
-        fall()
+        panic_always()
     }
     fn write(&self, _: &Snapshot) -> io::Result<DiskStamp> {
-        fall()
+        panic_always()
     }
     fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
-        fall()
+        panic_always()
     }
     fn rescue(&self, _: &Path, _: &Snapshot) {
-        fall()
+        panic_always()
     }
     fn rescued(&self, _: &Path) -> Vec<RescuedFile> {
-        fall()
+        panic_always()
     }
     fn forget_rescued(&self, _: &Path, _: &[RescuedFile]) {
-        fall()
+        panic_always()
     }
     fn read_state(&self, _: &Path) -> Option<Vec<u8>> {
-        fall()
+        panic_always()
     }
     fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) {
-        fall()
+        panic_always()
     }
     fn is_dir(&self, _: &Path) -> bool {
-        fall()
+        panic_always()
     }
     fn home(&self) -> Option<PathBuf> {
-        fall()
+        panic_always()
     }
     fn choose_folder(&self) -> Option<PathBuf> {
-        fall()
+        panic_always()
     }
     fn highlight(&self, _: &HighlightRequest, _: u64) -> Result<ParseResult, String> {
-        fall()
+        panic_always()
     }
     fn copy(&self, _: ClipboardText) {
-        fall()
+        panic_always()
     }
     fn paste(&self) -> ClipboardReadFn {
-        fall()
+        panic_always()
     }
     fn list_project_files(&self, _: &Path, _: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
-        fall()
+        panic_always()
     }
     fn search_project(&self, _: &ProjectQuery, _: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {
-        fall()
+        panic_always()
     }
     fn has_matches(&self, _: &Path, _: &Replacement) -> bool {
-        fall()
+        panic_always()
     }
     fn replace_in_file(&self, _: &Path, _: &Replacement) -> Result<usize, String> {
-        fall()
+        panic_always()
     }
     fn watch(&self, _: PathBuf, _: SubscriptionSender<WatchEvent>) {
-        fall()
+        panic_always()
     }
     fn start_server(&self, _: ServerStart, _: SubscriptionSender<ServerEvent>) {
-        fall()
+        panic_always()
     }
     fn notify_server(&self, _: SubscriptionId, _: DocumentNotice) {
-        fall()
+        panic_always()
     }
     fn ask_server(
         &self,
@@ -250,61 +250,61 @@ impl System for Fallen {
         _: Value,
         _: PendingReply<Result<Value, String>>,
     ) {
-        fall()
+        panic_always()
     }
     fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
-        fall()
+        panic_always()
     }
     fn create_transcript(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
-        fall()
+        panic_always()
     }
     fn start_chat(&self, _: ChatStart, _: SubscriptionSender<ChatEvent>) {
-        fall()
+        panic_always()
     }
     fn send_to_chat(&self, _: SubscriptionId, _: &str) {
-        fall()
+        panic_always()
     }
     fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
-        fall()
+        panic_always()
     }
     fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
-        fall()
+        panic_always()
     }
     fn find_or_install_server(&self, _: &Served) -> Result<Vec<OsString>, String> {
-        fall()
+        panic_always()
     }
     fn check_environment(&self, _: &str, _: &[Served]) -> Vec<Requirement> {
-        fall()
+        panic_always()
     }
     fn install(&self, _: Installable) -> InstallResult {
-        fall()
+        panic_always()
     }
     fn open_url(&self, _: &str) -> Result<(), String> {
-        fall()
+        panic_always()
     }
     fn run_checks(&self, _: CheckJob) -> CheckResults {
-        fall()
+        panic_always()
     }
     fn picture(&self, _: &Path) -> Result<Picture, String> {
-        fall()
+        panic_always()
     }
     fn video_preview(&self, _: &Path) -> Result<(Picture, String), String> {
-        fall()
+        panic_always()
     }
     fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, String>, String) {
-        fall()
+        panic_always()
     }
     fn unpack(&self, _: &Path, _: Format) -> (Result<PathBuf, String>, String) {
-        fall()
+        panic_always()
     }
     fn open_externally(&self, _: &Path) -> Result<(), String> {
-        fall()
+        panic_always()
     }
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
-        fall()
+        panic_always()
     }
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
-        fall()
+        panic_always()
     }
     fn prepare_review(
         &self,
@@ -312,25 +312,25 @@ impl System for Fallen {
         _: &ReviewTarget,
         _: &dyn Fn(usize),
     ) -> PreparedReview {
-        fall()
+        panic_always()
     }
     fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
-        fall()
+        panic_always()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (Preview, Images) {
-        fall()
+        panic_always()
     }
     fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {
-        fall()
+        panic_always()
     }
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {
-        fall()
+        panic_always()
     }
     fn connections_report(&self, _: Option<&Path>, _: &str) -> String {
-        fall()
+        panic_always()
     }
     fn stop_subscription(&self, _: SubscriptionId) {
-        fall()
+        panic_always()
     }
 }
 
@@ -345,9 +345,9 @@ fn work_losing(h: &mut Harness, lost: &str) -> usize {
             .map(|work| match work.name() == Some(lost) {
                 true => {
                     fallen += 1;
-                    work.run(&Fallen)
+                    work.run(&PanickingSystem)
                 }
-                false => work.run(&*h.world),
+                false => work.run(&*h.system),
             });
         let done: Vec<_> = done.collect();
         h.finish(done);
@@ -360,7 +360,7 @@ fn work_losing(h: &mut Harness, lost: &str) -> usize {
 /// Поток кадра видео потерян: вкладка говорит "кадр не получен" и держит это.
 #[test]
 fn video_tab_keeps_the_failure_of_a_lost_frame() {
-    both(&[("a.txt", "а\n"), ("clip.mp4", "кадр")], |h| {
+    in_both_orders(&[("a.txt", "а\n"), ("clip.mp4", "кадр")], |h| {
         h.ask_open("clip.mp4", false);
         let getting = |h: &Harness| note(h, "clip.mp4").map(|(error, title, _)| (error, title));
         assert_eq!(work_losing(h, "view"), 1, "поток кадра потерян");
@@ -383,7 +383,7 @@ fn binary_file_without_its_own_view_tells_its_format_and_size() {
     let font: Vec<u8> = (0..15_872)
         .map(|at| [0x00, 0xff, 0x80, 0x01][at % 4])
         .collect();
-    both(&[("a.txt", "а\n")], |h| {
+    in_both_orders(&[("a.txt", "а\n")], |h| {
         std::fs::create_dir_all(h.path("fonts")).unwrap();
         std::fs::write(h.path("fonts/a.woff2"), &font).unwrap();
         h.open("fonts/a.woff2", false);
@@ -410,7 +410,7 @@ fn previews(h: &mut Harness) -> usize {
             .iter()
             .filter(|it| it.name() == Some("preview"))
             .count();
-        let done: Vec<_> = works.into_iter().map(|work| work.run(&*h.world)).collect();
+        let done: Vec<_> = works.into_iter().map(|work| work.run(&*h.system)).collect();
         h.finish(done);
         if !h.exec.receive_background() && idle {
             return count;
@@ -422,7 +422,7 @@ fn previews(h: &mut Harness) -> usize {
 /// один раз.
 #[test]
 fn hidden_preview_parses_nothing_and_shown_again_parses_the_text_once() {
-    both(&[("a.md", "# а\n")], |h| {
+    in_both_orders(&[("a.md", "# а\n")], |h| {
         h.open("a.md", false);
         assert!(
             h.see::<PreviewPane>(&()).is_some_and(Option::is_some),

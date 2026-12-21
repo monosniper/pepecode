@@ -173,7 +173,7 @@
 # 12.30 протяжка с первого движения
 @ panes/tab_bar.rs
 -                cx.capture_pointer(PointerCapture::DragItem);
-+                cx.capture_pointer(PointerCapture::Hold);
++                cx.capture_pointer(PointerCapture::Drag);
 
 # 12.31 соседи встают сразу
 @ panes/drag.rs

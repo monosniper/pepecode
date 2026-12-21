@@ -61,7 +61,7 @@ fn screenshot() {
         fs::create_dir_all(path.parent().unwrap()).unwrap();
         fs::write(path, text).unwrap();
     }
-    let mut h = Harness::of(dir, window(SIZE.0 as f64, SIZE.1 as f64), false);
+    let mut h = Harness::with_project(dir, window(SIZE.0 as f64, SIZE.1 as f64), false);
     h.begin();
     for name in &FILES[1..3] {
         h.open(name, false);

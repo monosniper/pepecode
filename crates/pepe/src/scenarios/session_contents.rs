@@ -13,7 +13,7 @@ use pepe_lib::session::{
 };
 use pepe_ui::text::{UiText as Label, t};
 
-use super::harness::{self, Harness, both};
+use super::harness::{self, Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -72,7 +72,7 @@ fn numbered(count: usize, line: impl Fn(usize) -> String) -> String {
 fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
     let text = "строка 1\nстрока 2\n";
     for reversed in [false, true] {
-        let mut h = Harness::unstarted(&[("a.txt", text)], reversed);
+        let mut h = Harness::not_started(&[("a.txt", text)], reversed);
         let mut kept = numbered(500, |at| format!("place 0.0-1.2;0.0;0;0; <проект>/f{at}"));
         kept.push_str("place мусор <проект>/x\n");
         write_session(&h, &kept);
@@ -103,7 +103,7 @@ fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
 #[test]
 fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
     let long = numbered(40, |at| format!("строка {at}"));
-    both(&[("a.txt", &long), ("b.txt", "b\n")], |h| {
+    in_both_orders(&[("a.txt", &long), ("b.txt", "b\n")], |h| {
         h.open("a.txt", false);
         for _ in 0..30 {
             h.key("Down");
@@ -175,7 +175,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let mut h = Harness::new(&files, reversed);
         h.open("a.rs", false);
         let total = placed(&h, "a.rs").3;
-        h.tap(fold_sign(&h, "a.rs", 0.0), Button::Left, 1);
+        h.click_times(fold_sign(&h, "a.rs", 0.0), Button::Left, 1);
         assert!(placed(&h, "a.rs").3 < total, "свёрнуто");
         let area = h.text_area("a.rs");
         h.click(&area, 3, 2);
@@ -185,7 +185,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         let at = h.at(&area, 2, 2);
         h.wheel(at, 1.0);
         h.sideways(at, 1.0);
-        h.pass(Duration::from_secs(2));
+        h.advance_and_wake(Duration::from_secs(2));
         h.settle();
         let before = placed(&h, "a.rs");
         assert_eq!(before.0.len(), 2, "{before:?}");
@@ -198,7 +198,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         h.settle();
         assert!(h.exec.should_close());
         let text = session(&h).unwrap();
-        let mut again = Harness::of(
+        let mut again = Harness::with_project(
             h.path("").components().collect(),
             harness::window(harness::WIDTH, harness::HEIGHT),
             reversed,
@@ -218,7 +218,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
 #[test]
 fn wrap_off_of_the_session_beats_the_setting_and_is_written_back() {
     for reversed in [false, true] {
-        let mut h = Harness::unstarted(&[("a.rs", "alpha\n")], reversed);
+        let mut h = Harness::not_started(&[("a.rs", "alpha\n")], reversed);
         write_session(
             &h,
             "tab <проект>/a.rs\nshown <проект>/a.rs\nwrap off <проект>/a.rs\n",
@@ -262,7 +262,7 @@ fn welcomed(names: &[&str], reversed: bool) -> Harness {
     fs::create_dir_all(&state).unwrap();
     fs::write(state.join("recent"), listed.concat()).unwrap();
     let window = harness::window(harness::WIDTH, 700.0);
-    let mut h = Harness::rooted(dir, PathBuf::new(), window, reversed);
+    let mut h = Harness::with_root(dir, PathBuf::new(), window, reversed);
     h.begin();
 
     h
@@ -413,7 +413,7 @@ fn delete_in_the_row_menu_of_the_welcome_forgets_the_project() {
 /// Смена проекта не меняет ширину панели файлов, и спрятанная показывается той же ширины.
 #[test]
 fn project_switch_keeps_the_width_of_the_files_panel() {
-    both(
+    in_both_orders(
         &[("a.txt", "а"), ("src/c.txt", "в"), ("lib/d.txt", "г")],
         |h| {
             h.open("a.txt", false);

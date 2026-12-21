@@ -5,7 +5,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, ViewId, work::WorkQueue},
     texts::view::{Text, Viewport},
@@ -28,7 +28,7 @@ fn opened(open: usize, wide: bool) -> Harness {
     h.problems("big.rs", &(0..100).map(|at| at * 1000).collect::<Vec<_>>());
     h.settle();
     assert_eq!((h.started(), h.focus()), (1, h.text_area("big.rs")));
-    h.notes();
+    h.take_notices();
 
     h
 }
@@ -74,7 +74,7 @@ fn key_press_touches_one_text_out_of_three_hundred() {
     h.exec.counts = Default::default();
     h.key("x");
     assert!(h.exec.take_works().is_empty(), "в полосы ничего не легло");
-    assert!(h.notes().is_empty());
+    assert!(h.take_notices().is_empty());
     let path = h.path("big.rs");
     let counts = &h.exec.counts;
     let views: usize = counts.views.values().sum();
@@ -117,8 +117,8 @@ fn key_press_touches_one_text_out_of_three_hundred() {
 }
 
 #[test]
-fn glide_wakes_the_watchers_once_and_moves_by_time() {
-    both(&[("a.rs", &"строка\n".repeat(200))], |h| {
+fn animation_wakes_the_watchers_once_and_moves_by_time() {
+    in_both_orders(&[("a.rs", &"строка\n".repeat(200))], |h| {
         h.open("a.rs", false);
         let (path, area) = (h.path("a.rs"), h.text_area("a.rs"));
         let at = h.at(&area, 0, 0);
@@ -130,7 +130,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         let version = |h: &Harness| h.exec.views().version::<Viewport>(&path);
         let seen = version(h);
         assert!(h.exec.sleep_until().is_some());
-        h.pass(Duration::from_millis(30));
+        h.advance_and_wake(Duration::from_millis(30));
         assert_ne!(drawn(h), first, "кадр доезда");
         assert_eq!(version(h), seen, "наблюдателей будят один раз");
         // Щелчок попадает в нарисованное, а не в конечное.
@@ -154,7 +154,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
 
 /// Работа полосы уходит на настоящий поток.
 #[test]
-fn lane_works_run_on_threads() {
+fn queue_works_run_on_threads() {
     let mut h = Harness::new(&[("a.rs", "a")], false);
     h.ask_open("a.rs", false);
     let works = h.exec.take_works();
@@ -162,7 +162,7 @@ fn lane_works_run_on_threads() {
         works.iter().map(|work| work.queue()).collect::<Vec<_>>(),
         [WorkQueue::Reads]
     );
-    let world = h.world.clone();
+    let world = h.system.clone();
     let done = std::thread::spawn(move || {
         works
             .into_iter()
@@ -177,7 +177,7 @@ fn lane_works_run_on_threads() {
 /// листом, которую закроет его фон, - лишний проход кадра по всему окну.
 #[test]
 fn window_backdrop_fills_each_point_once() {
-    both(&[("a.rs", "текст\n")], |h| {
+    in_both_orders(&[("a.rs", "текст\n")], |h| {
         h.open("a.rs", false);
         let root = crate::exec::view::ROOT;
         let window = crate::exec::place_of(&h.exec, &root).unwrap();
@@ -197,7 +197,7 @@ fn window_backdrop_fills_each_point_once() {
 /// Окно перед кадром не чистится: корень закрашивает каждую точку, прежних точек не видно.
 #[test]
 fn frame_covers_the_window_without_a_clear() {
-    both(&[("a.rs", "текст\n")], |h| {
+    in_both_orders(&[("a.rs", "текст\n")], |h| {
         h.open("a.rs", false);
         let root = crate::exec::view::ROOT;
         let window = crate::exec::place_of(&h.exec, &root).unwrap();
@@ -215,7 +215,7 @@ fn frame_covers_the_window_without_a_clear() {
 #[test]
 fn key_press_merges_problem_marks_once() {
     let text = "строка\n".repeat(1000);
-    both(&[("a.rs", &text)], |h| {
+    in_both_orders(&[("a.rs", &text)], |h| {
         h.open("a.rs", false);
         h.problems("a.rs", &(0..100).map(|at| at * 10).collect::<Vec<_>>());
         h.settle();
@@ -228,14 +228,14 @@ fn key_press_merges_problem_marks_once() {
             let counts = &h.exec.counts.views;
             assert_eq!(counts.get(&marks), Some(&1), "{stroke}: {counts:?}");
         }
-        assert_eq!(h.noted("a.rs").len(), 100);
+        assert_eq!(h.problem_messages("a.rs").len(), 100);
     });
 }
 
 /// Нажатие в тексте без замечаний их отметок не сводит.
 #[test]
 fn key_press_without_problems_leaves_their_marks_alone() {
-    both(&[("a.rs", "строка\n")], |h| {
+    in_both_orders(&[("a.rs", "строка\n")], |h| {
         h.open("a.rs", false);
         h.settle();
         let marks = ViewId::Decorations((ComponentId::Diag, h.path("a.rs")));

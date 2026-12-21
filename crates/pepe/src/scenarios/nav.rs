@@ -9,7 +9,7 @@ use pepe_core::Cursor;
 use pepe_lib::lsp;
 use serde_json::{Value, json};
 
-use super::harness::{Harness, able, both};
+use super::harness::{Harness, default_capabilities, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
@@ -83,7 +83,7 @@ fn menu(h: &Harness) -> Option<OpenMenuView> {
     h.see::<OpenMenu>(&()).cloned()
 }
 
-fn told(h: &Harness) -> bool {
+fn is_tip_shown(h: &Harness) -> bool {
     h.see::<Area>(&TIP).is_some()
 }
 
@@ -105,13 +105,13 @@ fn rows(menu: &OpenMenuView) -> Vec<(String, String)> {
 /// Одно место - переход к нему; колонка от сервера - в единицах протокола.
 #[test]
 fn ctrl_b_with_one_place_goes_there() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.key("Ctrl+B");
         h.settle();
         assert_eq!(shown(h), ("b.rs".into(), at(2, 3)));
-        assert!(menu(h).is_none() && !told(h));
+        assert!(menu(h).is_none() && !is_tip_shown(h));
     });
 }
 
@@ -119,7 +119,7 @@ fn ctrl_b_with_one_place_goes_there() {
 /// выбор - переход.
 #[test]
 fn several_places_are_listed_with_lines_of_a_closed_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         let places = json!([place(h, "b.rs", 2, 3), place(h, "b.rs", 3, 13)]);
         h.answers(DEFINITION, Ok(places));
@@ -149,7 +149,7 @@ fn several_places_are_listed_with_lines_of_a_closed_file() {
 /// Строки кода мест расцвечены по разбору их файла.
 #[test]
 fn place_lines_are_colored_after_the_list_is_shown() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         let places = json!([place(h, "b.rs", 2, 3), place(h, "b.rs", 3, 13)]);
         h.answers(DEFINITION, Ok(places));
@@ -166,23 +166,23 @@ fn place_lines_are_colored_after_the_list_is_shown() {
 
 /// Ничего не найдено - подсказка у курсора: её гасят клавиша и срок.
 #[test]
-fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
-    both(FILES, |h| {
+fn nothing_found_is_reported_at_the_cursor_until_a_key_or_its_time() {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         h.answers(DEFINITION, Ok(json!([])));
         h.key("Ctrl+B");
         h.settle();
-        assert!(told(h));
+        assert!(is_tip_shown(h));
         assert_eq!(shown(h), ("a.rs".into(), at(1, 6)));
         h.key("Right");
-        assert!(!told(h));
+        assert!(!is_tip_shown(h));
         h.key("Ctrl+B");
         h.settle();
-        assert!(told(h));
-        h.pass(Duration::from_millis(1400));
-        assert!(told(h));
-        h.pass(Duration::from_millis(200));
-        assert!(!told(h));
+        assert!(is_tip_shown(h));
+        h.advance_and_wake(Duration::from_millis(1400));
+        assert!(is_tip_shown(h));
+        h.advance_and_wake(Duration::from_millis(200));
+        assert!(!is_tip_shown(h));
         h.key("Ctrl+B");
         h.settle();
         // Без покоя указателя: подсказка гаснет от него, а не по сроку.
@@ -193,9 +193,9 @@ fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
         };
         point(h, 0, 1);
         point(h, 0, 1);
-        assert!(told(h), "первое место указателя");
+        assert!(is_tip_shown(h), "первое место указателя");
         point(h, 2, 0);
-        assert!(!told(h), "указатель ушёл");
+        assert!(!is_tip_shown(h), "указатель ушёл");
     });
 }
 
@@ -203,7 +203,7 @@ fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
 /// виды помнятся до следующего списка.
 #[test]
 fn own_definition_asks_for_usages_and_hidden_kinds_are_remembered() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "b.rs", 2, 5);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         let usages = json!([place(h, "b.rs", 2, 3), place(h, "b.rs", 3, 13)]);
@@ -225,13 +225,13 @@ fn own_definition_asks_for_usages_and_hidden_kinds_are_remembered() {
 
 /// Реализации в библиотеках из файла проекта не показаны: подсказка, сколько их там.
 #[test]
-fn implementations_only_in_libraries_are_told_and_not_listed() {
-    both(FILES, |h| {
+fn implementations_only_in_libraries_are_reported_and_not_listed() {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         h.answers(IMPLEMENTATION, Ok(json!([place(h, "vendor/c.rs", 0, 3)])));
         h.key("Ctrl+Alt+B");
         h.settle();
-        assert!(told(h) && menu(h).is_none());
+        assert!(is_tip_shown(h) && menu(h).is_none());
         assert_eq!(shown(h).0, "a.rs");
         let places = json!([place(h, "vendor/c.rs", 0, 3), place(h, "b.rs", 2, 3)]);
         h.answers(IMPLEMENTATION, Ok(places));
@@ -245,7 +245,7 @@ fn implementations_only_in_libraries_are_told_and_not_listed() {
 /// Свежий ответ после сохранённого обновляет открытый список.
 #[test]
 fn fresh_answer_replaces_the_rows_of_the_open_list() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         let two = json!([place(h, "b.rs", 2, 3), place(h, "b.rs", 3, 13)]);
         h.answers(DEFINITION, Ok(two));
@@ -277,7 +277,7 @@ fn fresh_answer_replaces_the_rows_of_the_open_list() {
 /// местом - ссылки нет.
 #[test]
 fn word_under_ctrl_with_a_definition_is_a_link_until_ctrl_goes() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.point("a.rs", 1, 6);
@@ -299,7 +299,7 @@ fn word_under_ctrl_with_a_definition_is_a_link_until_ctrl_goes() {
 /// Над ссылкой под Ctrl указатель - рука; без ссылки - текстовый.
 #[test]
 fn pointer_over_a_link_is_a_hand() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.point("a.rs", 1, 6);
@@ -324,7 +324,7 @@ fn pointer_over_a_link_is_a_hand() {
 /// Ссылка в тексте под Ctrl подчёркнута сразу, сервер не спрошен; Ctrl+B открывает её браузером.
 #[test]
 fn address_in_the_text_is_a_link_at_once_and_ctrl_b_opens_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.md", false);
         h.hold("Ctrl");
         h.point("a.md", 0, 8);
@@ -335,14 +335,14 @@ fn address_in_the_text_is_a_link_at_once_and_ctrl_b_opens_it() {
         h.key("Ctrl+B");
         h.settle();
         assert_eq!(h.browsed(), ["https://example.com/x"]);
-        assert!(h.heard(DEFINITION).is_empty());
+        assert!(h.take_requests(DEFINITION).is_empty());
     });
 }
 
 /// Ctrl+B на пространстве имён PHP - его каталог в дереве; каталога нет - подсказка.
 #[test]
-fn php_namespace_is_shown_in_the_tree_or_told_missing() {
-    both(FILES, |h| {
+fn php_namespace_is_shown_in_the_tree_or_reported_missing() {
+    in_both_orders(FILES, |h| {
         caret(h, "a.php", 1, 11);
         h.key("Ctrl+B");
         h.settle();
@@ -351,19 +351,19 @@ fn php_namespace_is_shown_in_the_tree_or_told_missing() {
             "{:?}",
             h.tree()
         );
-        assert!(!told(h));
+        assert!(!is_tip_shown(h));
         caret(h, "a.php", 2, 11);
         h.key("Ctrl+B");
         h.settle();
-        assert!(told(h));
+        assert!(is_tip_shown(h));
     });
 }
 
 /// Подложной сервер иерархии: `A` в `a.rs` наследует `B` из `b.rs`, у обоих метод `run`.
 fn hierarchy(h: &mut Harness) {
-    let mut able = able();
+    let mut able = default_capabilities();
     able["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
-    h.greeting(Some(able));
+    h.set_initialize_result(Some(able));
     let (a, b) = (lsp::uri(&h.path("h/a.rs")), lsp::uri(&h.path("h/b.rs")));
     let range = |line: u32, column: u32| json!({"start": {"line": line, "character": column}, "end": {"line": line, "character": column + 1}});
     let item = move |name: &str| {
@@ -430,7 +430,7 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool)> {
 /// правкой.
 #[test]
 fn method_signs_come_from_the_hierarchy_and_follow_edits() {
-    both(TYPES, |h| {
+    in_both_orders(TYPES, |h| {
         hierarchy(h);
         h.open("h/a.rs", false);
         h.settle();
@@ -448,7 +448,7 @@ fn method_signs_come_from_the_hierarchy_and_follow_edits() {
 /// правкой.
 #[test]
 fn sign_leads_to_the_parent_method_moved_by_edits() {
-    both(TYPES, |h| {
+    in_both_orders(TYPES, |h| {
         hierarchy(h);
         h.open("h/a.rs", false);
         h.open("h/b.rs", true);
@@ -465,7 +465,7 @@ fn sign_leads_to_the_parent_method_moved_by_edits() {
 /// Нажатие знака у метода мышью ведёт туда же.
 #[test]
 fn press_on_the_sign_leads_to_the_parent_method() {
-    both(TYPES, |h| {
+    in_both_orders(TYPES, |h| {
         hierarchy(h);
         h.open("h/a.rs", false);
         h.settle();
@@ -482,7 +482,7 @@ fn press_on_the_sign_leads_to_the_parent_method() {
 /// Ctrl+щелчок по слову - переход к определению.
 #[test]
 fn ctrl_click_goes_to_the_definition() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.hold("Ctrl");
@@ -496,7 +496,7 @@ fn ctrl_click_goes_to_the_definition() {
 /// Для имени после `new` сервер называет класс и конструктор: переход - к первому.
 #[test]
 fn name_after_new_goes_to_the_first_place() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "n.rs", 1, 9);
         let places = json!([place(h, "b.rs", 2, 3), place(h, "b.rs", 3, 13)]);
         h.answers(DEFINITION, Ok(places));
@@ -510,8 +510,8 @@ fn name_after_new_goes_to_the_first_place() {
 /// Текст правили, пока сервер готовился: вопрос заново - у курсора.
 #[test]
 fn text_edited_while_the_server_comes_asks_again_at_the_cursor() {
-    both(FILES, |h| {
-        h.greeting(None);
+    in_both_orders(FILES, |h| {
+        h.set_initialize_result(None);
         caret(h, "a.rs", 1, 6);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.key("Ctrl+B");
@@ -521,7 +521,7 @@ fn text_edited_while_the_server_comes_asks_again_at_the_cursor() {
         h.servers_ready();
         h.settle();
         assert_eq!(shown(h), ("b.rs".into(), at(2, 3)));
-        let asked = h.heard(DEFINITION);
+        let asked = h.take_requests(DEFINITION);
         assert_eq!(asked.last().unwrap()["position"]["character"], 7);
     });
 }
@@ -529,7 +529,7 @@ fn text_edited_while_the_server_comes_asks_again_at_the_cursor() {
 /// Ответ о местах, пришедший, когда показан другой текст, отброшен.
 #[test]
 fn places_of_a_text_no_longer_shown_are_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 6);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.key("Ctrl+B");
@@ -543,7 +543,7 @@ fn places_of_a_text_no_longer_shown_are_dropped() {
 /// Ctrl+Z под указателем с Ctrl: слово под ним спрошено заново, ссылка - на нынешнем месте.
 #[test]
 fn edit_under_ctrl_asks_about_the_word_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         caret(h, "a.rs", 1, 0);
         h.key("x");
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
@@ -559,8 +559,8 @@ fn edit_under_ctrl_asks_about_the_word_again() {
 
 /// Содержимое уехало из-под неподвижного указателя с Ctrl - ссылка гаснет.
 #[test]
-fn content_gone_from_under_the_pointer_takes_the_link() {
-    both(FILES, |h| {
+fn content_removed_from_under_the_pointer_takes_the_link() {
+    in_both_orders(FILES, |h| {
         h.open("long.rs", false);
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.hold("Ctrl");
@@ -576,7 +576,7 @@ fn content_gone_from_under_the_pointer_takes_the_link() {
 /// Знак интерфейса - его реализации от места имени.
 #[test]
 fn sign_of_an_interface_asks_for_its_implementations() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("t.rs", false);
         h.settle();
         let contracts = h.see::<Decorations>(&(ComponentId::Highlighting, h.path("t.rs")));
@@ -586,7 +586,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
         let path = h.path("t.rs");
         h.exec.send(NavMsg::MethodIconPressed { path, line });
         h.settle();
-        assert_eq!(h.heard(IMPLEMENTATION).len(), 1);
+        assert_eq!(h.take_requests(IMPLEMENTATION).len(), 1);
         assert_eq!(shown(h), ("b.rs".into(), at(2, 3)));
     });
 }
@@ -594,7 +594,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
 /// Строение, пришедшее о прежнем тексте, знаков не ставит: они бы встали на прежние строки.
 #[test]
 fn outline_of_a_former_text_raises_no_signs() {
-    both(TYPES, |h| {
+    in_both_orders(TYPES, |h| {
         hierarchy(h);
         h.ask_open("h/a.rs", false);
         h.work();

@@ -3,8 +3,8 @@
 use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::{
-    harness::{Harness, both},
-    probes::{ObserverRecord, WitnessMsg},
+    harness::{Harness, in_both_orders},
+    probes::{ObserverProbeMsg, ObserverRecord},
 };
 use crate::{
     exec::view::AreaId,
@@ -31,7 +31,7 @@ fn on_disk(h: &Harness, name: &str) -> Option<String> {
 #[test]
 fn p01_ctrl_s_writes_the_deleted_file() {
     for watched in [false, true] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             edited(h);
             remove(h, "a.rs");
             if watched {
@@ -53,7 +53,7 @@ fn p01_ctrl_s_writes_the_deleted_file() {
 /// Файл удалён, Ctrl+Q, "Сохранить": файл пишется, окно закрывается.
 #[test]
 fn p02_save_on_quit_writes_the_deleted_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
@@ -72,7 +72,7 @@ fn p02_save_on_quit_writes_the_deleted_file() {
 /// Каталог на время закрыт: файл есть, но отметки не взять: файл "не изменился".
 #[test]
 fn p03_unreachable_file_is_not_deleted() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         let dir = h.path("d");
         fs::create_dir(&dir).unwrap();
         fs::write(dir.join("e.rs"), "delta\n").unwrap();
@@ -92,7 +92,7 @@ fn p03_unreachable_file_is_not_deleted() {
 /// Ctrl+S, ещё правка, Ctrl+Q: после записи спрошено об остатке, правка не теряется.
 #[test]
 fn p04_edit_since_the_save_is_asked_about_on_quit() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
@@ -114,7 +114,7 @@ fn p04_edit_since_the_save_is_asked_about_on_quit() {
 /// вопрос стоят; ответ "Записать мой" окна не закрывает.
 #[test]
 fn p05_refusal_of_one_of_two_keeps_the_window() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.key("y");
         edited(h);
@@ -138,7 +138,7 @@ fn p05_refusal_of_one_of_two_keeps_the_window() {
 /// То же без щелчков: чужой записал ровно наш текст - окно не закрывается само.
 #[test]
 fn p06_window_does_not_close_long_after_the_refusal() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.rewrite("a.rs", "чужое\n");
         h.quit();
@@ -157,7 +157,7 @@ fn p06_window_does_not_close_long_after_the_refusal() {
 /// Вкладка с отказом записи не закрывается позже, когда текст сойдётся с диском.
 #[test]
 fn p07_tab_does_not_close_long_after_the_refusal() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.rewrite("a.rs", "чужое\n");
         h.key("Ctrl+W");
@@ -174,7 +174,7 @@ fn p07_tab_does_not_close_long_after_the_refusal() {
 /// Файл под вопросом переехал: вопроса нет, правится, чужое молча не затирается.
 #[test]
 fn p08_renamed_under_the_question_does_not_overwrite() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.change_on_disk("a.rs", "чужое\n");
         assert_eq!(h.questions(), 1);
@@ -190,7 +190,7 @@ fn p08_renamed_under_the_question_does_not_overwrite() {
 /// Две записи двух файлов; у первого просили ещё раз, второму отказано.
 #[test]
 fn p09_refusal_of_one_file_leaves_the_request_of_another() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.key("y");
         h.rewrite("b.rs", "чужое\n");
@@ -212,9 +212,10 @@ fn p09_refusal_of_one_file_leaves_the_request_of_another() {
 /// Сервер умер в паузе набора: ждавшему ответа о строении - отказ.
 #[test]
 fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec.send(WitnessMsg::Ask(QuestionKind::Inlays(0..1)));
+        h.exec
+            .send(ObserverProbeMsg::Ask(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.servers_die();
         h.settle();
@@ -228,14 +229,14 @@ fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
 /// Падения раз в минуту - не череда.
 #[test]
 fn p11_rare_panics_are_not_a_series() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         for _ in 0..5 {
             h.wait(60_000);
             h.settle();
             h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Esc");
-            h.assert_fell();
+            h.assert_panicked();
             h.settle();
         }
         h.key("y");
@@ -249,7 +250,7 @@ fn p11_rare_panics_are_not_a_series() {
 /// Клавиша "правая панель", когда панель одна: набор остаётся в тексте.
 #[test]
 fn p12_right_panel_that_is_not_there() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("Ctrl+2");
         h.key("x");
@@ -259,8 +260,8 @@ fn p12_right_panel_that_is_not_there() {
 
 /// Замечания упавшего при запуске сервера забыты.
 #[test]
-fn p13_problems_go_with_the_server_that_fell_at_the_start() {
-    both(FILES, |h| {
+fn p13_problems_go_with_the_server_that_panicked_at_the_start() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.problems("a.rs", &[0]);
         h.settle();
@@ -276,20 +277,20 @@ fn p13_problems_go_with_the_server_that_fell_at_the_start() {
 fn p14_saved_answer_is_not_delivered_to_the_cancelled() {
     let count = |h: &Harness| h.see::<ObserverRecord>(&()).map_or(0, |it| it.written);
     let mut h = Harness::new(FILES, false);
-    h.exec.send(WitnessMsg::Serve);
-    h.exec.send(WitnessMsg::Recall { cancel: false });
+    h.exec.send(ObserverProbeMsg::Serve);
+    h.exec.send(ObserverProbeMsg::Recall { cancel: false });
     h.settle();
     assert_eq!(count(&h), 1, "первый ответ - свежий");
-    h.exec.send(WitnessMsg::Recall { cancel: false });
+    h.exec.send(ObserverProbeMsg::Recall { cancel: false });
     assert_eq!(count(&h), 2, "второй - сохранённый, сразу");
-    h.exec.send(WitnessMsg::Recall { cancel: true });
+    h.exec.send(ObserverProbeMsg::Recall { cancel: true });
     assert_eq!(count(&h), 2, "отменённому ничего");
 }
 
 /// "Закрыть вкладку" удалённого файла с правками закрывает её без второго вопроса.
 #[test]
 fn p15_close_tab_of_the_deleted_asks_nothing_more() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         remove(h, "a.rs");
         h.watched(&["a.rs"]);
@@ -305,8 +306,8 @@ fn p15_close_tab_of_the_deleted_asks_nothing_more() {
 
 /// Работа записи упала: отказ, а не вечная запись.
 #[test]
-fn p16_fallen_write_is_a_refusal() {
-    both(FILES, |h| {
+fn p16_panicked_write_is_a_refusal() {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("§");
         h.key("Ctrl+S");
@@ -323,7 +324,7 @@ fn p16_fallen_write_is_a_refusal() {
 /// Пишутся оба: отказ по `b.rs` приходит, пока у `a.rs` просят записать ещё раз.
 #[test]
 fn p17_refusal_of_one_file_while_another_is_asked_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.key("y");
@@ -345,7 +346,7 @@ fn p17_refusal_of_one_file_while_another_is_asked_again() {
 /// Ctrl+S, ещё правка, Ctrl+W, "Сохранить" - пока пишется первая: записано последнее.
 #[test]
 fn p18_save_on_close_during_the_write_writes_the_latest() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
@@ -364,12 +365,12 @@ fn p18_save_on_close_during_the_write_writes_the_latest() {
 /// Открытое окошко снял сам спросивший: показано ждавшее чужое.
 #[test]
 fn p19_waiting_window_follows_the_one_taken_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(WitnessMsg::Window);
+        h.exec.send(ObserverProbeMsg::Window);
         h.close("a.rs");
         assert_eq!(h.title().as_deref(), Some("проба"));
-        h.exec.send(WitnessMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::CloseWindow);
         assert!(h.title().is_some(), "вопрос о правках не показан");
         h.key("Esc");
     });
@@ -378,7 +379,7 @@ fn p19_waiting_window_follows_the_one_taken_off() {
 /// Подсказку прячут клавиша и прокрутка, щелчок её не трогает.
 #[test]
 fn p20_click_keeps_the_hint() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 1);
         h.settle();

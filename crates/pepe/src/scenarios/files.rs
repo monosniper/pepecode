@@ -3,8 +3,8 @@
 use std::{fs, os::unix::fs::PermissionsExt, path::Path};
 
 use super::{
-    harness::{Harness, both, mods},
-    probes::WitnessMsg,
+    harness::{Harness, in_both_orders, mods},
+    probes::ObserverProbeMsg,
 };
 use crate::{
     disk::view::PendingWrite,
@@ -90,7 +90,7 @@ fn names(h: &Harness, dir: &str) -> Vec<String> {
 
 #[test]
 fn click_unfolds_a_folder_and_opens_a_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         assert_eq!(h.tree(), ["src>", "a.txt", "b.txt"]);
         let at = h.row("src");
         h.exec.move_pointer(at);
@@ -114,7 +114,7 @@ fn click_unfolds_a_folder_and_opens_a_file() {
 /// Каталог свёрнут и раскрыт заново, пока читался; свёрнутый, пока читался, не раскрывается.
 #[test]
 fn late_listing_of_a_folded_folder_changes_nothing() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.press(h.row("src"), Button::Left);
         let first = h.start();
         h.press(h.row("src"), Button::Left);
@@ -132,8 +132,8 @@ fn late_listing_of_a_folded_folder_changes_nothing() {
 }
 
 #[test]
-fn unreadable_folder_is_told_only_when_asked_for() {
-    both(FILES, |h| {
+fn unreadable_folder_is_reported_only_when_asked_for() {
+    in_both_orders(FILES, |h| {
         let closed = fs::Permissions::from_mode(0o000);
         let open = fs::metadata(h.path("src")).unwrap().permissions();
         fs::set_permissions(h.path("src"), closed).unwrap();
@@ -155,8 +155,8 @@ fn unreadable_folder_is_told_only_when_asked_for() {
 }
 
 #[test]
-fn lost_reading_is_told_and_its_sign_goes_out() {
-    both(FILES, |h| {
+fn lost_reading_is_reported_and_its_sign_goes_out() {
+    in_both_orders(FILES, |h| {
         fs::create_dir(h.path("упадёт")).unwrap();
         h.watched(&["упадёт"]);
         h.settle();
@@ -168,7 +168,7 @@ fn lost_reading_is_told_and_its_sign_goes_out() {
 
 #[test]
 fn keys_walk_the_tree() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         key(h, "Alt+1");
         assert_eq!((h.focus(), h.tree()[0].as_str()), (TREE, "src>"));
         key(h, "Down");
@@ -209,7 +209,7 @@ fn keys_walk_the_tree() {
 fn long(scenario: impl Fn(&mut Harness)) {
     let names: Vec<String> = (10..60).map(|it| format!("f{it}")).collect();
     let files: Vec<(&str, &str)> = names.iter().map(|it| (it.as_str(), "")).collect();
-    both(&files, scenario);
+    in_both_orders(&files, scenario);
 }
 
 fn top(h: &Harness) -> f64 {
@@ -217,7 +217,7 @@ fn top(h: &Harness) -> f64 {
 }
 
 #[test]
-fn chosen_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
+fn selected_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
     long(|h| {
         key(h, "Alt+1");
         for _ in 0..3 {
@@ -264,7 +264,7 @@ fn chosen_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
 
 /// Esc возвращает клавиши редактору, а выбранная строка остаётся на виду.
 #[test]
-fn esc_in_the_tree_scrolls_to_the_chosen() {
+fn esc_in_the_tree_scrolls_to_the_selected() {
     long(|h| {
         h.open("f10", false);
         at(h, "f11");
@@ -286,7 +286,7 @@ fn esc_in_the_tree_scrolls_to_the_chosen() {
 /// (панель под меню нажатий не берёт).
 #[test]
 fn press_past_a_menu_selects_the_row() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.press(h.row("b.txt"), Button::Right);
         assert!(h.see::<OpenMenu>(&()).is_some());
         let (tree, was) = (h.tree(), shown(h));
@@ -316,7 +316,7 @@ fn press_past_a_menu_selects_the_row() {
 /// возвращает панель.
 #[test]
 fn press_on_the_rail_past_a_menu_only_closes_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         key(h, "Alt+1");
         key(h, "Alt+1");
@@ -341,7 +341,7 @@ fn press_on_the_rail_past_a_menu_only_closes_it() {
 /// дерево, а гаснет, когда клавиши из него уходят.
 #[test]
 fn found_path_goes_out_with_the_focus() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.send(LayoutMsg::TogglePanel);
         let path = h.path("src/in/d.txt");
@@ -380,7 +380,7 @@ fn shown_row_stands_below_the_top() {
 
 #[test]
 fn panel_hides_comes_back_and_takes_the_keys() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         key(h, "Alt+1");
         assert_eq!(h.focus(), TREE);
@@ -418,7 +418,7 @@ fn panel_hides_comes_back_and_takes_the_keys() {
 /// возвращает.
 #[test]
 fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let keys = |h: &Harness| h.see::<FileTree>(&()).unwrap().has_focus;
         let drawn = |h: &Harness| h.pixels();
@@ -460,7 +460,7 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
 /// Нажатие в пустом месте панели клавиш у редактора не забирает.
 #[test]
 fn press_in_the_empty_panel_leaves_the_keys() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let tree = place_of(&h.exec, &TREE).unwrap();
         let empty = Point {
@@ -483,7 +483,7 @@ fn offered(h: &Harness) -> Vec<String> {
 
 #[test]
 fn row_menu_keeps_the_marked_and_offers_paste_after_a_copy() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.hold("Ctrl");
         h.press(h.row("b.txt"), Button::Left);
@@ -516,7 +516,7 @@ fn row_menu_keeps_the_marked_and_offers_paste_after_a_copy() {
 
 #[test]
 fn paths_of_the_marked_rows_are_copied() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Ctrl+A");
         h.press(h.row("a.txt"), Button::Right);
@@ -530,7 +530,7 @@ fn paths_of_the_marked_rows_are_copied() {
 
 #[test]
 fn plus_button_makes_a_file_in_the_root() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         let panel = place_of(&h.exec, &PANEL).unwrap();
         let add = Point {
@@ -557,7 +557,7 @@ fn plus_button_makes_a_file_in_the_root() {
 /// правкой.
 #[test]
 fn name_field_makes_files_and_folders_and_shows_refusals() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "src");
         key(h, "Insert");
         assert_eq!(h.focus(), NAME);
@@ -598,7 +598,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
 /// Поле имени закрывает нажатие мимо; в самом поле указатель ставит курсор.
 #[test]
 fn name_field_is_pointed_and_closed_by_a_press_past_it() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.txt", false);
         at(h, "a.txt");
         h.key("Shift+F6");
@@ -617,7 +617,7 @@ fn name_field_is_pointed_and_closed_by_a_press_past_it() {
         h.press(left, Button::Left);
         let naming = h.see::<NameField>(&()).unwrap();
         assert_eq!((naming.caret, naming.selection), (Some(0), None));
-        h.tap(left, Button::Left, 3);
+        h.click_times(left, Button::Left, 3);
         assert_eq!(h.see::<NameField>(&()).unwrap().selection, Some((0, 5)));
         h.exec.press(left, Button::Left);
         h.exec.move_pointer(Point { x: 700.0, ..left });
@@ -639,9 +639,9 @@ fn name_field_is_pointed_and_closed_by_a_press_past_it() {
 /// Вставка в поле: прочитанное достаётся тому полю, которое просило.
 #[test]
 fn pasted_name_goes_to_the_field_that_asked() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
-        h.foreign("имя.txt\nвторая");
+        h.copy_from_outside("имя.txt\nвторая");
         h.key("Shift+F6");
         h.key("Ctrl+A");
         key(h, "Ctrl+V");
@@ -730,7 +730,7 @@ fn name_field_under_the_head_is_not_pressed() {
 /// Показ в дереве прежнего проекта не доходит до дерева нового.
 #[test]
 fn shown_path_of_the_former_project_is_dropped() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.exec.send(LayoutMsg::TogglePanel);
         h.exec.send(FilesMsg::Reveal(h.path("src/in/d.txt")));
         h.exec.set_project(h.path("src"));
@@ -742,7 +742,7 @@ fn shown_path_of_the_former_project_is_dropped() {
 /// Другой проект, пока клавиши у дерева: новое дерево знает, что они у него.
 #[test]
 fn tree_of_another_project_keeps_the_keys() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         key(h, "Alt+1");
         assert!(h.see::<FileTree>(&()).unwrap().has_focus);
         h.exec.set_project(h.path("src"));
@@ -754,7 +754,7 @@ fn tree_of_another_project_keeps_the_keys() {
 /// Переименованный открытый файл уносит вкладку, правки и историю отмены.
 #[test]
 fn renamed_open_file_keeps_its_tab_and_edits() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         at(h, "a.txt");
@@ -784,7 +784,7 @@ fn renamed_open_file_keeps_its_tab_and_edits() {
 
 #[test]
 fn renamed_folder_takes_its_tabs_and_open_folders_along() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         unfold(h, "src");
         unfold(h, "src/in");
         h.open("src/in/d.txt", false);
@@ -807,14 +807,14 @@ fn renamed_folder_takes_its_tabs_and_open_folders_along() {
 
 /// Паника каждого, кто следует за переездом: текст цел, файл на диске - тоже.
 #[test]
-fn text_survives_a_fall_of_anyone_who_follows_a_rename() {
+fn text_survives_a_panic_of_anyone_who_follows_a_rename() {
     for part in [
         ComponentId::Texts,
         ComponentId::Panes,
         ComponentId::Files,
         ComponentId::History,
     ] {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("a.txt", false);
             h.key("x");
             at(h, "a.txt");
@@ -826,7 +826,7 @@ fn text_survives_a_fall_of_anyone_who_follows_a_rename() {
             let moved = h.start();
             h.panic_at(part, ComponentCall::OnEvent, 0);
             h.finish(moved);
-            h.assert_fell();
+            h.assert_panicked();
             h.settle();
             h.wait(20_000);
             h.settle();
@@ -854,8 +854,8 @@ fn text_survives_a_fall_of_anyone_who_follows_a_rename() {
 
 /// `FileOps` упал на итоге: сделанное на диске остаётся, набранное в тексте - тоже.
 #[test]
-fn fall_on_the_result_of_a_rename_loses_nothing() {
-    both(FILES, |h| {
+fn panic_on_the_result_of_a_rename_loses_nothing() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         at(h, "a.txt");
@@ -867,7 +867,7 @@ fn fall_on_the_result_of_a_rename_loses_nothing() {
         let moved = h.start();
         h.panic_at(ComponentId::FileOps, ComponentCall::Handle, 0);
         h.finish(moved);
-        h.assert_fell();
+        h.assert_panicked();
         h.settle();
         assert!(h.see::<NameField>(&()).is_none());
         assert_eq!((h.text("a.txt"), h.dirty("a.txt")), ("xа".into(), true));
@@ -880,7 +880,7 @@ fn fall_on_the_result_of_a_rename_loses_nothing() {
 
 #[test]
 fn trash_asks_and_takes_the_clean_tabs_away() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("src/c.txt", false);
         h.open("b.txt", false);
         at(h, "src");
@@ -905,7 +905,7 @@ fn trash_asks_and_takes_the_clean_tabs_away() {
 /// Под путём несохранённые правки - вопроса нет, файл на месте.
 #[test]
 fn unsaved_edits_are_never_thrown_away() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("src/c.txt", false);
         h.key("x");
         at(h, "src");
@@ -922,7 +922,7 @@ fn unsaved_edits_are_never_thrown_away() {
 /// Правки появились, пока файл уносили в корзину: текст остаётся открытым.
 #[test]
 fn edits_typed_while_the_file_goes_to_the_trash_stay() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("b.txt", false);
         at(h, "a.txt");
@@ -942,7 +942,7 @@ fn edits_typed_while_the_file_goes_to_the_trash_stay() {
 
 #[test]
 fn refused_trash_leaves_everything() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         at(h, "a.txt");
         h.no_bin(true);
@@ -957,8 +957,8 @@ fn refused_trash_leaves_everything() {
 }
 
 #[test]
-fn cut_and_copied_are_pasted_into_the_chosen_folder() {
-    both(FILES, |h| {
+fn cut_and_copied_are_pasted_into_the_selected_folder() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         at(h, "a.txt");
         key(h, "Ctrl+V");
@@ -991,7 +991,7 @@ fn cut_and_copied_are_pasted_into_the_chosen_folder() {
 /// копию, только когда она есть в дереве.
 #[test]
 fn third_paste_goes_beside_the_second() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         unfold(h, "src");
         at(h, "src/c.txt");
         h.key("Ctrl+C");
@@ -1019,7 +1019,7 @@ fn third_paste_goes_beside_the_second() {
 /// Выбор пользователя, сделанный, пока копия ещё не видна, остаётся.
 #[test]
 fn choice_made_meanwhile_is_not_taken_by_the_copy() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Ctrl+C");
         h.key("Ctrl+V");
@@ -1048,7 +1048,7 @@ fn collide(h: &mut Harness) {
 
 #[test]
 fn taken_places_are_asked_about_one_by_one_or_at_once() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         collide(h);
         // Стоит "оставить оба"; слева - "пропустить", ещё левее - "заменить".
         h.key("Left");
@@ -1059,7 +1059,7 @@ fn taken_places_are_asked_about_one_by_one_or_at_once() {
         assert_eq!(h.on_disk("src/b копия.txt"), "б");
         assert_eq!(h.on_disk("src/b.txt"), "прежний");
     });
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         collide(h);
         for key in ["Tab", "Space", "Tab", "Enter"] {
             h.key(key);
@@ -1075,7 +1075,7 @@ fn taken_places_are_asked_about_one_by_one_or_at_once() {
         assert_eq!(h.on_disk("src/a.txt"), "прежний");
         assert_eq!(h.on_disk("a.txt"), "а");
     });
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         collide(h);
         key(h, "Esc");
         assert!(h.title().is_none(), "о втором не спрошено");
@@ -1087,7 +1087,7 @@ fn taken_places_are_asked_about_one_by_one_or_at_once() {
 /// Файл с правками не замещается; без правок - его вкладка уступает приехавшей.
 #[test]
 fn moved_file_never_replaces_unsaved_edits() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fs::write(h.path("src/a.txt"), "прежний").unwrap();
         h.open("src/a.txt", false);
         h.key("x");
@@ -1124,7 +1124,7 @@ fn moved_file_never_replaces_unsaved_edits() {
 /// Правки в тексте, чьё место уже занимают: оба текста целы.
 #[test]
 fn edits_typed_while_the_place_is_taken_stay() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fs::write(h.path("src/a.txt"), "прежний").unwrap();
         h.open("a.txt", false);
         h.open("src/a.txt", false);
@@ -1151,7 +1151,7 @@ fn edits_typed_while_the_place_is_taken_stay() {
 /// Отказ посередине: унесённое раньше - на новом месте и отменяется, остальное не тронуто.
 #[test]
 fn refusal_in_the_middle_keeps_what_is_done_and_what_is_not() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("b.txt", false);
         at(h, "a.txt");
         h.key("Shift+Down");
@@ -1180,7 +1180,7 @@ fn refusal_in_the_middle_keeps_what_is_done_and_what_is_not() {
 /// Место занято папкой, в которой лежит само переносимое: заменить её - унести в корзину и его.
 #[test]
 fn folder_with_the_moved_inside_is_not_replaced() {
-    both(&[("in/in/x.txt", "х")], |h| {
+    in_both_orders(&[("in/in/x.txt", "х")], |h| {
         unfold(h, "in");
         at(h, "in/in");
         h.key("Ctrl+X");
@@ -1190,7 +1190,7 @@ fn folder_with_the_moved_inside_is_not_replaced() {
             y: empty.y + empty.height - 40.0,
         };
         h.key("Esc");
-        h.carry("in/in", root);
+        h.drag_row("in/in", root);
         h.settle();
         assert!(h.title().is_some());
         for key in ["Left", "Left", "Enter"] {
@@ -1204,7 +1204,7 @@ fn folder_with_the_moved_inside_is_not_replaced() {
 
 #[test]
 fn undo_goes_back_and_forth_and_waits_for_itself() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         at(h, "a.txt");
         h.key("Ctrl+X");
@@ -1236,7 +1236,7 @@ fn undo_goes_back_and_forth_and_waits_for_itself() {
 /// Отмена копии: правленая во вкладке или на диске не убирается.
 #[test]
 fn undo_of_a_copy_spares_the_changed_one() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Ctrl+C");
         key(h, "Ctrl+V");
@@ -1264,22 +1264,22 @@ fn undo_of_a_copy_spares_the_changed_one() {
 /// Работа отмены упала: запись остаётся, и её можно повторить.
 #[test]
 fn undo_lost_with_its_thread_can_be_done_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Delete");
         key(h, "Enter");
-        h.bin_falls(true);
+        h.make_bin_panic(true);
         key(h, "Ctrl+Z");
         assert!(said(h).is_some());
-        h.bin_falls(false);
+        h.make_bin_panic(false);
         key(h, "Ctrl+Z");
         assert_eq!(h.on_disk("a.txt"), "а");
     });
 }
 
 #[test]
-fn carried_rows_land_in_the_folder_under_the_pointer() {
-    both(FILES, |h| {
+fn dragged_rows_land_in_the_folder_under_the_pointer() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
@@ -1321,18 +1321,18 @@ fn carried_rows_land_in_the_folder_under_the_pointer() {
         assert!(exists(h, "c.txt") && exists(h, "src/c.txt"));
         // Мимо панели бросать некуда.
         let out = Point { x: 600.0, ..root };
-        h.carry("b.txt", out);
+        h.drag_row("b.txt", out);
         h.settle();
         assert!(exists(h, "b.txt"));
-        h.carry("src/in", out);
+        h.drag_row("src/in", out);
         h.settle();
         assert!(exists(h, "src/in") && !exists(h, "in"), "и вложенное");
     });
 }
 
 #[test]
-fn several_are_carried_together_and_esc_puts_them_back() {
-    both(FILES, |h| {
+fn several_are_dragged_together_and_esc_puts_them_back() {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.key("Shift+Down");
         h.exec.press(h.row("b.txt"), Button::Left);
@@ -1344,7 +1344,7 @@ fn several_are_carried_together_and_esc_puts_them_back() {
         assert_eq!(names(h, "src"), ["c.txt", "in"]);
         assert_eq!(h.see::<FileTree>(&()).unwrap().drop_target, None);
         let src = h.row("src");
-        h.carry("b.txt", src);
+        h.drag_row("b.txt", src);
         h.settle();
         assert_eq!(names(h, "src"), ["a.txt", "b.txt", "c.txt", "in"]);
         // Нажатая среди выделенных и не унесённая - выбрана одна.
@@ -1387,7 +1387,7 @@ fn tree_rolls_while_rows_are_held_at_its_edge() {
 /// замечена сразу.
 #[test]
 fn change_below_the_root_is_noticed_at_once() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         fs::write(h.path("src/раз.txt"), "").unwrap();
         h.watched(&["src/раз.txt"]);
         h.settle();
@@ -1427,7 +1427,7 @@ fn change_below_the_root_is_noticed_at_once() {
 /// Переписанный файл каталога не перечитывает, потерянные события - все показанные.
 #[test]
 fn folders_are_read_again_only_when_their_names_could_change() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         unfold(h, "src");
         h.listed();
         h.watched_as(&[("a.txt", false)]);
@@ -1451,7 +1451,7 @@ fn folders_are_read_again_only_when_their_names_could_change() {
 
 #[test]
 fn other_project_starts_its_own_tree() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         unfold(h, "src");
         key(h, "Alt+1");
         assert_eq!(split(h), 0.0);
@@ -1468,11 +1468,12 @@ fn other_project_starts_its_own_tree() {
 /// Список владельца стоит на месте дерева, берёт клавиши и возвращает дерево.
 #[test]
 fn list_of_another_owner_takes_the_place_of_the_tree() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.send(LayoutMsg::TogglePanel);
-        let rows =
-            |names: &[&str]| WitnessMsg::Hits(names.iter().map(|it| it.to_string()).collect());
+        let rows = |names: &[&str]| {
+            ObserverProbeMsg::Hits(names.iter().map(|it| it.to_string()).collect())
+        };
         h.exec.send(rows(&["a.txt", "b.txt"]));
         let area = panel_list_area(ComponentId::ObserverProbe);
         assert!(split(h) > 0.0, "панель показана");
@@ -1510,8 +1511,8 @@ fn list_of_another_owner_takes_the_place_of_the_tree() {
 }
 
 #[test]
-fn fallen_tree_keeps_its_rows_and_drops_what_it_carried() {
-    both(FILES, |h| {
+fn panicked_tree_keeps_its_rows_and_drops_what_it_dragged() {
+    in_both_orders(FILES, |h| {
         unfold(h, "src");
         h.exec.press(h.row("a.txt"), Button::Left);
         h.exec.move_pointer(h.row("src"));
@@ -1542,7 +1543,7 @@ fn fallen_tree_keeps_its_rows_and_drops_what_it_carried() {
 /// Запись правок, начатая до переезда, доходит, а набранное после - едет с текстом.
 #[test]
 fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
         h.key("Ctrl+S");
@@ -1564,7 +1565,7 @@ fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
 /// Подсказка места и модификаторы: у кнопки шапки подписи нет.
 #[test]
 fn ctrl_marks_and_a_second_ctrl_takes_the_mark_off() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         at(h, "a.txt");
         h.exec.modifiers(mods("Ctrl"));
         h.press(h.row("b.txt"), Button::Left);

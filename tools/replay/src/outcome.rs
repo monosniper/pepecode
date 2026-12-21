@@ -12,13 +12,13 @@ use pepe_ui::draw::draw_log::{DrawnItem, Kind};
 
 /// Нарисованное: что, где (левый, верхний, правый, нижний край) и каким цветом.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
+pub struct DrawnEntry {
     pub what: String,
     pub place: [f32; 4],
     pub color: u32,
 }
 
-impl From<DrawnItem> for Entry {
+impl From<DrawnItem> for DrawnEntry {
     fn from(DrawnItem { kind, place, color }: DrawnItem) -> Self {
         let what = match kind {
             Kind::Rect => "прямоугольник".into(),
@@ -33,11 +33,11 @@ impl From<DrawnItem> for Entry {
         };
         let place = [place.left, place.top, place.right, place.bottom];
 
-        Entry { what, place, color }
+        DrawnEntry { what, place, color }
     }
 }
 
-impl Display for Entry {
+impl Display for DrawnEntry {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let [left, top, right, bottom] = self.place;
         let color = self.color;
@@ -50,15 +50,15 @@ impl Display for Entry {
     }
 }
 
-impl Entry {
-    fn read(line: &str) -> Option<Entry> {
+impl DrawnEntry {
+    fn read(line: &str) -> Option<DrawnEntry> {
         let mut parts = line.rsplitn(3, '\t');
         let color = u32::from_str_radix(parts.next()?, 16).ok()?;
         let place: Vec<f32> = (parts.next()?.split(' '))
             .map(|side| side.parse().ok())
             .collect::<Option<_>>()?;
 
-        Some(Entry {
+        Some(DrawnEntry {
             what: parts.next()?.to_owned(),
             place: place.try_into().ok()?,
             color,
@@ -72,7 +72,7 @@ pub struct Frame {
     pub width: usize,
     pub height: usize,
     pub points: Vec<u32>,
-    pub list: Vec<Entry>,
+    pub list: Vec<DrawnEntry>,
 }
 
 impl Frame {
@@ -87,9 +87,9 @@ impl Frame {
     }
 
     /// Список нарисованного кадра `name` из каталога итога.
-    pub fn list(dir: &Path, name: &str) -> io::Result<Vec<Entry>> {
+    pub fn list(dir: &Path, name: &str) -> io::Result<Vec<DrawnEntry>> {
         let list = fs::read_to_string(dir.join(format!("{name}.list")))?;
-        let list: Option<Vec<Entry>> = list.lines().map(Entry::read).collect();
+        let list: Option<Vec<DrawnEntry>> = list.lines().map(DrawnEntry::read).collect();
 
         list.ok_or_else(|| io::Error::other(format!("кадр {name} испорчен")))
     }
@@ -106,7 +106,7 @@ impl Frame {
 pub struct Outcome {
     dir: PathBuf,
     text: String,
-    seen: Vec<(String, String)>,
+    last_observed: Vec<(String, String)>,
 }
 
 impl Outcome {
@@ -120,7 +120,7 @@ impl Outcome {
         Ok(Outcome {
             dir: dir.to_owned(),
             text: String::new(),
-            seen: Vec::new(),
+            last_observed: Vec::new(),
         })
     }
 
@@ -128,15 +128,18 @@ impl Outcome {
     /// с прошлого шага; пропавшее - "нет".
     pub fn step(&mut self, step: &str, seen: Vec<(String, String)>) {
         let _ = writeln!(self.text, "== {step}");
-        for (name, value) in seen.iter().filter(|field| !self.seen.contains(field)) {
+        for (name, value) in seen
+            .iter()
+            .filter(|field| !self.last_observed.contains(field))
+        {
             let _ = writeln!(self.text, "  {name}: {}", value.replace('\n', "\\n"));
         }
-        for (name, _) in &self.seen {
+        for (name, _) in &self.last_observed {
             if !seen.iter().any(|(now, _)| now == name) {
                 let _ = writeln!(self.text, "  {name} - нет");
             }
         }
-        self.seen = seen;
+        self.last_observed = seen;
     }
 
     pub fn frame(&self, name: &str, frame: &Frame) -> io::Result<()> {

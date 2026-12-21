@@ -1,6 +1,6 @@
 //! Назад и вперёд: кто пишет уход с места, шаги, переименование, смена проекта.
 
-use super::harness::{Harness, both};
+use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentCall, ComponentId, input::Button},
     texts::{
@@ -53,7 +53,7 @@ fn at(name: &str, line: usize) -> (String, usize) {
 
 #[test]
 fn steps_lead_back_and_forward_through_files_and_places() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         h.open("b.txt", false);
@@ -87,7 +87,7 @@ fn steps_lead_back_and_forward_through_files_and_places() {
 
 #[test]
 fn closed_file_of_the_history_is_read_again() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         h.open("b.txt", false);
@@ -122,7 +122,7 @@ fn every_choice_of_a_tab_or_a_panel_is_a_leaving() {
         }),
     ];
     for (name, choose) in choices {
-        both(FILES, |h| {
+        in_both_orders(FILES, |h| {
             h.open("b.txt", false);
             h.open("c.txt", true);
             h.key("Ctrl+1");
@@ -138,7 +138,7 @@ fn every_choice_of_a_tab_or_a_panel_is_a_leaving() {
 
 #[test]
 fn closing_and_moving_a_tab_is_not_a_leaving() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.open("c.txt", false);
@@ -172,7 +172,7 @@ fn jumps_while_searching_leave_no_history() {
         }),
         // Из поля Ctrl+Tab ходит по частям строки: вкладки листаются из текста.
         ("следующая вкладка", |h| {
-            h.below("a.txt");
+            h.focus_text_below("a.txt");
             h.key("Down");
             h.key("Ctrl+Tab");
         }),
@@ -183,7 +183,7 @@ fn jumps_while_searching_leave_no_history() {
     ];
     for (name, jump) in sources {
         for searching in [false, true] {
-            both(FILES, |h| {
+            in_both_orders(FILES, |h| {
                 h.open("c.txt", false);
                 h.open("a.txt", false);
                 go(h, "a.txt", 1);
@@ -209,7 +209,7 @@ fn jumps_while_searching_leave_no_history() {
 
 #[test]
 fn search_leaves_the_place_it_began_at() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 1);
         h.key("Ctrl+F");
@@ -232,8 +232,8 @@ fn search_leaves_the_place_it_began_at() {
 }
 
 #[test]
-fn chosen_in_the_preview_is_a_leaving_and_the_preview_is_not() {
-    both(FILES, |h| {
+fn selected_in_the_preview_is_a_leaving_and_the_preview_is_not() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         h.peek("b.txt");
@@ -255,7 +255,7 @@ fn chosen_in_the_preview_is_a_leaving_and_the_preview_is_not() {
 
 #[test]
 fn places_follow_the_renamed_file() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         h.open("b.txt", false);
@@ -270,7 +270,7 @@ fn places_follow_the_renamed_file() {
 
 #[test]
 fn another_project_has_its_own_history() {
-    both(FILES, |h| {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         let (root, other) = (h.path(""), h.path("другой"));
@@ -288,13 +288,13 @@ fn another_project_has_its_own_history() {
 }
 
 #[test]
-fn history_outlives_its_fall() {
-    both(FILES, |h| {
+fn history_outlives_its_panic() {
+    in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
         h.panic_at(ComponentId::History, ComponentCall::Handle, 0);
         h.key("Alt+Left");
-        h.assert_fell();
+        h.assert_panicked();
         assert_eq!(here(h), at("a.txt", 3));
         h.key("Alt+Left");
         assert_eq!(here(h), at("a.txt", 0));
@@ -304,7 +304,7 @@ fn history_outlives_its_fall() {
 #[test]
 fn history_remembers_a_hundred_places() {
     let text = "x\n".repeat(150);
-    both(&[("a.txt", &text)], |h| {
+    in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
         for line in 1..=120 {
             go(h, "a.txt", line);
