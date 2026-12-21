@@ -52,11 +52,11 @@
 -        if let Some(text) = text.filter(|text| !text.is_empty()) {
 +        if let Some(text) = text {
 # 20.13 доля места без пределов
-@ preview/mod.rs
+@ preview/pointer.rs
 -        board.share = (share as f32).clamp(MIN_SHARE, MAX_SHARE);
 +        board.share = (share as f32).clamp(MIN_SHARE, 1.0);
 # 20.15 колесо над SVG не масштабирует
-@ preview/mod.rs
+@ preview/pointer.rs
 -            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
 +            let _ = (at, lines);
 # 20.16 таблица - не отдельным островом

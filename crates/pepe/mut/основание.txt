@@ -1,5 +1,5 @@
 # 6.1 область с захватом ушла с экрана - владельцу ничего
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -            self.handle_pointer_lost();
 -            self.run();
 +            self.pointer.captured = None;
@@ -77,7 +77,7 @@
 +            if true {
 
 # 10.1 под окошком текст отвечает указателю
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -        let hit = hit.filter(|(area, _)| !self.is_blocked_by_overlay(area));
 
 # 10.2 под окошком отвечает и рамка

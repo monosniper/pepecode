@@ -10,7 +10,7 @@
 -                self.focus_text(None, cx);
                  self.press(path, at, (source, clicks), cx);
 # fa.03 колесо над Markdown и таблицей текст не листает
-@ preview/mod.rs
+@ preview/pointer.rs
              let path = path.clone();
 -            return cx.send(TextsMsg::Scroll { path, wheel });
 +            return drop((path, wheel));

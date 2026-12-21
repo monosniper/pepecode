@@ -13,7 +13,7 @@
 +                }
 
 # b.02 скрытый текст едет дальше
-@ texts/mod.rs
+@ texts/visibility.rs
 -                None => open.hide(cx.now),
 +                None => {}
 

@@ -24,7 +24,7 @@
 -            self.hover();
 
 # 1.05 Leave не доставляется
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -self.push(Step::Input(area, Input::Leave(source)));
 +let _ = (area, source);
 
@@ -324,7 +324,7 @@
 +        if self.full_check_at.take().is_some() && false {
 
 # 1.65 Enter при смене цели не доставляется
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -self.push(Step::Input(area, Input::Enter(source)));
 +let _ = (area, source);
 
@@ -337,7 +337,7 @@
 +        let (text, with, stepped) = open.unwrap_or_default();
 
 # 1.67 вид места текста у Viewport от одной вкладки
-@ texts/mod.rs
+@ texts/visibility.rs
 -let (_, place) = cx.views().place(&text_area(path.to_owned()))?;
 +let id = PlaceId {
 +area: text_area(path.to_owned()),

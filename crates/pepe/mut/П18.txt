@@ -85,7 +85,7 @@
 +                        (&shelf.tree, top, None, view::files_with_problems(seen)),
 
 # 18.16 заголовок без ветки
-@ layout/mod.rs
+@ layout/geometry.rs
 -            branch: branch.map_or("", |it| it.branch.as_str()),
 +            branch: "",
 

@@ -19,7 +19,7 @@
 +                match picked.filter(|&item| forgets && self.items[item].removable) {
 
 # 6.04 серый пункт выбирается: меню закрыто, причины нет
-@ popup/mod.rs
+@ popup/menu_input.rs
 -                false => cx.refuse(UiText::NotNow),
 +                false => cx.act(Action::Key(acts[item]), InputSource::Row(item), at),
 
@@ -162,7 +162,7 @@
 +                None => text(),
 
 # 6.26 Shift соседнюю панель не выбирает
-@ popup/mod.rs
+@ popup/menu_input.rs
              .read::<HeldModifiers>(&())
 -            .is_some_and(|mods| mods.has(Mods::SHIFT));
 +            .is_some_and(|mods| mods.has(Mods::ALT));
@@ -175,7 +175,7 @@
 +                if self.menu.get(&()).is_some()
 
 # 6.29 нажатие, которого в меню нет, меню не закрывает
-@ popup/mod.rs
+@ popup/menu_input.rs
 -Input::UnhandledKey { .. } => menu.unhandled_key(),
 +Input::UnhandledKey { .. } => menu::MenuOutcome::Nothing,
 
@@ -202,7 +202,7 @@
 +    rect.y += 0.0;
 
 # 6.34 меню рисуется без доезда
-@ popup/mod.rs
+@ popup/menu_input.rs
 -            (rect, menu.drawn(now)),
 +            (rect, view.top),
 
@@ -267,7 +267,7 @@
 -                click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
 
 # 6.47 пока шапку ведут, указатель - прежний
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -            PointerCapture::MoveDialog => true,
 +            PointerCapture::MoveDialog => false,
 

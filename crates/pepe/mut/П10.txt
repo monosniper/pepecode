@@ -1,5 +1,5 @@
 # 10.01 нажатие не доходит до текста: список берёт набор сам
-@ completion/mod.rs
+@ completion/list_views.rs
  context: Context::Completion,
 -                accepts_text: false,
 +                accepts_text: true,

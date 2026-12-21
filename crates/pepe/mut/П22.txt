@@ -38,7 +38,7 @@
 +        let under = |_: &RunningChats| false;
 
 # 22.07 стенограмма правится с клавиатуры
-@ texts/mod.rs
+@ texts/visibility.rs
  || !ViewKind::of(path).edits_text()
 -|| is_transcript(path)
 +|| is_transcript(path) && false

@@ -84,7 +84,7 @@
 -self.finish_drag_in_place();
 
 # 4.16 захват переживает область, которой нет на экране
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -if self.pointer.captured.as_ref().is_some_and(gone) {
 +if false && self.pointer.captured.as_ref().is_some_and(gone) {
 
@@ -114,7 +114,7 @@
 +        let Some(lines) = past else {
 
 # 4.21 вид указателя меняется посреди протяжки
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -Some(_) if !field => {}
 +Some(_) if !field => self.pointer.cursor = cursor,
 
@@ -233,12 +233,12 @@
 +0 => WindowOp::DragMove,
 
 # 4.42 края есть и у развёрнутого окна
-@ layout/mod.rs
+@ layout/geometry.rs
 -let window = seen.read::<Window>(&()).filter(|it| !it.maximized)?;
 +let window = seen.read::<Window>(&())?;
 
 # 4.43 угол окна - сторона
-@ layout/mod.rs
+@ layout/geometry.rs
 -(_, true, _, true) => SouthEast,
 
 # 4.44 остаток пути колеса на шаг размера теряется
@@ -261,7 +261,7 @@
 +if seen.captured_source(&area) == Some(InputSource::Text) && !open.is_outside_text(at, place, now, seen) {
 
 # 4.48 после отпускания вид указателя - ещё захваченного
-@ exec/input/pointer.rs
+@ exec/input/pointer/hover.rs
 -        let told = self
 -            .read::<PointerTarget>(&())
 -            .filter(|hot| hot.captured != held);

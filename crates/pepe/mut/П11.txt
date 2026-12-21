@@ -169,7 +169,7 @@
 +                let _ = cut;
 
 # 11.33 упавшее чтение молчит
-@ exec/component.rs
+@ exec/component/context.rs
 -Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
 +Answer::Failed => Ok(None),
 

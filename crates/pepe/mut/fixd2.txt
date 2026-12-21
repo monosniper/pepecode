@@ -84,7 +84,7 @@
 +        let torn = std::mem::take(&mut self.key_since_click);
 
 # e17 окошко веток - под экраном настроек
-@ vcs/branches.rs
+@ vcs/branches/views.rs
 -                above_backdrop: true,
 +                above_backdrop: false,
 

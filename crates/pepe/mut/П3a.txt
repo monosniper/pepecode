@@ -14,7 +14,7 @@
 +let part = &mut canvas.sub_area(area.left, area.top, usize::MAX, usize::MAX);
 
 # 3a.04 мигание просит кадры без фокуса
-@ texts/mod.rs
+@ texts/visibility.rs
 -        let start = self
 -            .blink_start
 -            .max(open.scroll_end_time())
@@ -28,7 +28,7 @@
 +if moved || self.painted_version != Some(self.published.version()) {
 
 # 3a.06 мигание не ждёт конца доезда
-@ texts/mod.rs
+@ texts/visibility.rs
 -        let start = self
 -            .blink_start
 -            .max(open.scroll_end_time())
