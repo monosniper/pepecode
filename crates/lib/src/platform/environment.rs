@@ -79,6 +79,7 @@ pub fn check_environment(
     servers: &[Entry],
     look: impl Fn(&str) -> Option<PathBuf>,
     has: impl Fn(&Path) -> bool,
+    grammar: impl Fn(&str) -> Option<PathBuf>,
     data: &Path,
 ) -> Vec<Requirement> {
     let module = |name: &str| Language::MODULES.iter().position(|known| *known == name);
@@ -145,14 +146,13 @@ pub fn check_environment(
             install: entry.install_command(&place),
         });
     }
-    let grammars = data.join("grammars");
     for (name, languages) in Language::grammars() {
         needs.push(Requirement {
             name: name.to_owned(),
             kind: Kind::Grammar,
             purpose: Phrase::HighlightFor(&languages[0].title()).to_string(),
             modules: languages.iter().map(|language| language.module()).collect(),
-            found: file(grammars.join(format!("{name}.so"))),
+            found: grammar(name),
             install: "tools/grammars.py".into(),
         });
     }
@@ -171,12 +171,13 @@ mod tests {
                 .contains(&name.to_owned())
                 .then(|| PathBuf::from("/usr/bin").join(name))
         };
-        let has = |path: &Path| path.ends_with("grammars/php.so");
+        let has = |_: &Path| false;
+        let grammar = |name: &str| (name == "php").then(|| PathBuf::from("/d/grammars/php.so"));
 
         let servers =
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
-        check_environment("claude --x", &servers, look, has, Path::new("/d"))
+        check_environment("claude --x", &servers, look, has, grammar, Path::new("/d"))
     }
 
     #[test]
