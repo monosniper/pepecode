@@ -27,19 +27,19 @@ use super::{
 use crate::{
     config::view::Language,
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Button,
         place_of,
         view::{AreaId, AreaRef, Point},
-        work::Lane,
+        work::WorkQueue,
     },
-    hints::view::Inlaid,
-    panes::view::Shown,
-    popup::view::{Listed, MenuView},
+    hints::view::InlayHints,
+    panes::view::ShownFiles,
+    popup::view::{MenuView, OpenMenu},
     setup::view::SCREEN,
     texts::{
         msg::{Cause, TextsMsg},
-        view::{Caret, Decor, Text, Viewport},
+        view::{Caret, Decorations, Text, Viewport},
     },
     world::ServerSignal,
 };
@@ -64,7 +64,7 @@ fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
 
 /// Показанный текст и курсор в нём.
 fn shown(h: &Harness) -> (String, Cursor) {
-    let path = h.see::<Shown>(&()).and_then(|it| it.active()).unwrap();
+    let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
     let cursor = h.see::<Caret>(path).unwrap().cursor;
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
 
@@ -72,7 +72,7 @@ fn shown(h: &Harness) -> (String, Cursor) {
 }
 
 fn menu(h: &Harness) -> Option<MenuView> {
-    h.see::<Listed>(&()).cloned()
+    h.see::<OpenMenu>(&()).cloned()
 }
 
 /// Подписи под строками меню.
@@ -128,7 +128,7 @@ fn checking(h: &mut Harness) {
 
 /// Строки подчёркнутых своими проверками мест текста `name`.
 fn checked(h: &Harness, name: &str) -> Vec<usize> {
-    let decor = h.see::<Decor>(&(Part::Diag, h.path(name)));
+    let decor = h.see::<Decorations>(&(ComponentId::Diag, h.path(name)));
     let lines = decor.map(|it| it.problems.iter().map(|problem| problem.0).collect());
 
     lines.unwrap_or_default()
@@ -250,7 +250,10 @@ fn completing(h: &mut Harness, item: Value) {
     go(h, "a.rs", (1, 2));
     h.key("p");
     h.settle();
-    assert!(h.see::<crate::completion::view::Offer>(&()).is_some());
+    assert!(
+        h.see::<crate::completion::view::CompletionList>(&())
+            .is_some()
+    );
 }
 
 /// Вставка с переводом строки ставит курсор за вставленным: на последней вставленной строке;
@@ -282,7 +285,10 @@ fn press_on_the_tree_past_the_completion_reaches_the_row() {
     both(COMPLETED, |h| {
         completing(h, json!({"label": "alpha"}));
         h.press(h.row("a.rs"), Button::Left);
-        assert!(h.see::<crate::completion::view::Offer>(&()).is_none());
+        assert!(
+            h.see::<crate::completion::view::CompletionList>(&())
+                .is_none()
+        );
         assert_eq!(h.tree(), ["a.rs*"]);
     });
 }
@@ -310,11 +316,15 @@ fn every_way_of_closing_the_list_withdraws_its_question() {
             let withdrawn = h.withdrawn();
             h.work();
             close(h);
-            assert_eq!(h.see::<crate::completion::view::Offer>(&()), None, "{way}");
+            assert_eq!(
+                h.see::<crate::completion::view::CompletionList>(&()),
+                None,
+                "{way}"
+            );
             assert!(h.withdrawn() > withdrawn, "{way}: вопрос снят");
             h.settle();
             assert_eq!(
-                h.see::<crate::completion::view::Offer>(&()),
+                h.see::<crate::completion::view::CompletionList>(&()),
                 None,
                 "{way}: ответ не открыл"
             );
@@ -466,7 +476,9 @@ fn inlays_on(h: &mut Harness) {
 }
 
 fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
-    let list = h.see::<Inlaid>(&h.path(name)).map(|it| it.list.to_vec());
+    let list = h
+        .see::<InlayHints>(&h.path(name))
+        .map(|it| it.list.to_vec());
     let place = |it: pepe_core::Inlay| (it.at.line, it.at.column, it.label.to_string());
 
     list.unwrap_or_default().into_iter().map(place).collect()
@@ -766,7 +778,7 @@ fn typed(h: &mut Harness, types: &'static [Type], hierarchy: bool) -> Arc<Mutex<
 
 /// Знаки у методов текста `name`: строка, вверх ли, унаследован ли, подсказка.
 fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
-    let decor = h.see::<Decor>(&(Part::Nav, h.path(name)));
+    let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
         let all = it.method_signs.iter();
         all.map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
@@ -968,8 +980,8 @@ fn changed_parent_file_on_disk_is_asked_again() {
 // Переходы.
 
 const TIP: AreaRef = AreaRef {
-    part: Part::Nav,
-    area: AreaId::Tip,
+    component: ComponentId::Nav,
+    area: AreaId::InfoPopup,
 };
 
 fn told(h: &Harness) -> bool {
@@ -1001,7 +1013,7 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
         h.settle();
         assert!(panel(h) > 0.0, "панель открыта");
         assert!(!told(h), "не найдено - не сказано");
-        let tree = h.see::<crate::files::view::Tree>(&()).unwrap();
+        let tree = h.see::<crate::files::view::FileTree>(&()).unwrap();
         assert_eq!(tree.found.as_deref(), Some(h.path("Crm/Bots").as_path()));
         assert!(!tree.keys, "клавиши у текста");
         assert_eq!(h.focus(), h.text_area("a.php"));
@@ -1023,7 +1035,7 @@ fn found_namespace_dir_opens_the_panel_and_its_row_is_seen_chosen() {
         );
         assert!(rows.contains(&" Bots<".to_owned()), "{rows:?}");
         h.click(&h.text_area("a.php"), 0, 0);
-        let tree = h.see::<crate::files::view::Tree>(&()).unwrap();
+        let tree = h.see::<crate::files::view::FileTree>(&()).unwrap();
         assert_eq!(tree.found, None, "отметки найденного нет");
     });
 }
@@ -1039,17 +1051,17 @@ fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
         h.settle();
         assert!(told(h));
         let first = h.at(&h.text_area("a.rs"), 0, 3);
-        h.exec.pointer(first);
+        h.exec.move_pointer(first);
         h.settle();
         assert!(told(h), "первая точка указателя");
         let jitter = pepe_lib::nav::JITTER;
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: first.x + jitter / 2.0,
             ..first
         });
         h.settle();
         assert!(told(h), "дрожание");
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: first.x + 2.0 * jitter,
             ..first
         });
@@ -1068,7 +1080,9 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
     both(&[("marks.php", source)], |h| {
         php_on(h);
         let decor = |h: &Harness| {
-            let decor = h.see::<Decor>(&(Part::Parse, h.path("marks.php"))).unwrap();
+            let decor = h
+                .see::<Decorations>(&(ComponentId::Highlighting, h.path("marks.php")))
+                .unwrap();
             let contracts: Vec<(usize, usize)> = (decor.contracts.iter())
                 .map(|it| (it.line, it.column))
                 .collect();
@@ -1098,7 +1112,7 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
         h.key("Enter");
         let done: Vec<_> = held.into_iter().map(|work| work.run(&*h.world)).collect();
         h.finish(done);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         assert_eq!(decor(h), below(1), "ответ о прежнем тексте");
         h.settle();
         assert_eq!(decor(h), below(1));
@@ -1106,13 +1120,14 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
 }
 
 /// Всё, кроме разбора, - до тишины; разборы - взятыми.
-fn held_parses(h: &mut Harness) -> Vec<crate::exec::work::Taken> {
+fn held_parses(h: &mut Harness) -> Vec<crate::exec::work::RunnableWork> {
     let mut held = Vec::new();
     loop {
         let works = h.exec.take_works().into_iter();
-        let (parses, rest): (Vec<_>, Vec<_>) = works.partition(|it| it.lane() == Lane::Highlight);
+        let (parses, rest): (Vec<_>, Vec<_>) =
+            works.partition(|it| it.queue() == WorkQueue::Highlight);
         held.extend(parses);
-        if rest.is_empty() && !h.exec.arrive() {
+        if rest.is_empty() && !h.exec.receive_background() {
             return held;
         }
         let done = rest.into_iter().map(|work| work.run(&*h.world)).collect();
@@ -1143,7 +1158,8 @@ fn languages(h: &mut Harness) {
     h.key("Tab");
     h.settle();
     assert_eq!(
-        h.see::<crate::setup::view::Screen>(&()).map(|it| it.at.0),
+        h.see::<crate::setup::view::SettingsState>(&())
+            .map(|it| it.at.0),
         Some(2)
     );
 }
@@ -1174,9 +1190,10 @@ fn language_row_tells_what_its_server_is_doing() {
         let mut tools = Vec::new();
         loop {
             let works = h.exec.take_works().into_iter();
-            let (found, rest): (Vec<_>, Vec<_>) = works.partition(|it| it.lane() == Lane::Tools);
+            let (found, rest): (Vec<_>, Vec<_>) =
+                works.partition(|it| it.queue() == WorkQueue::Programs);
             tools.extend(found);
-            if rest.is_empty() && !h.exec.arrive() {
+            if rest.is_empty() && !h.exec.receive_background() {
                 break;
             }
             let done = rest.into_iter().map(|work| work.run(&*h.world)).collect();
@@ -1224,17 +1241,17 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
         h.key("Ctrl+Alt+A");
         h.settle();
         let changed = |h: &Harness| {
-            let decor = h.see::<Decor>(&(Part::Vcs, h.path("a.txt")));
+            let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
             decor.map(|it| it.changed.to_vec()).unwrap_or_default()
         };
         let column = AreaRef {
-            part: Part::Vcs,
+            component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
         };
         // Строки текста, у которых в колонке есть подпись.
         let signed = |h: &Harness| {
             let top = place_of(&h.exec, &column).unwrap().y;
-            let line = h.exec.seen().look().line() as f64;
+            let line = h.exec.views().look().line() as f64;
             let mut rows: Vec<usize> = (h.rows(&column).iter())
                 .map(|(rect, _)| ((rect.y - top) / line) as usize)
                 .collect();
@@ -1254,8 +1271,8 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
 }
 
 const BRANCH_LINE: AreaRef = AreaRef {
-    part: Part::Vcs,
-    area: AreaId::Prompt,
+    component: ComponentId::Vcs,
+    area: AreaId::InputLine,
 };
 
 /// `Vcs` падает на приходе веток в открытое окошко: после сброса строка окошка закрыта, а не
@@ -1265,7 +1282,7 @@ fn fall_on_the_arriving_branches_closes_the_branch_line() {
     both_repo(&[("a.txt", "один\n")], |h| {
         git(h, &["branch", "dev"]);
         h.key("Ctrl+Shift+G");
-        h.panic_at(Part::Vcs, At::Handle, 0);
+        h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         h.work();
         h.assert_fell();
         h.settle();

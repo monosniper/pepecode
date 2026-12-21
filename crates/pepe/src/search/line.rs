@@ -17,11 +17,11 @@ use super::{
 };
 use crate::{
     exec::{
-        Reader, View,
+        ComputeView, TrackingReader,
         input::{Context, K},
-        view::{Area, AreaKind, AreaView, Keys, Origin, Place, PlaceView},
+        view::{Area, AreaKind, AreaView, KeyHandling, Origin, Place, PlaceView},
     },
-    panes::view::{Islands, Shown},
+    panes::view::{PaneRects, ShownFiles},
     widget::{
         field::{self, Field},
         joined,
@@ -188,8 +188,8 @@ impl Line {
     }
 }
 
-impl View<Prompt> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> PromptView {
+impl ComputeView<Prompt> for Line {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PromptView {
         let typing = match &self.with {
             Some(with) if self.on_replace => with,
             _ => &self.query,
@@ -222,52 +222,52 @@ impl View<Prompt> for Line {
     }
 }
 
-impl View<Area> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Line {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         let peeking = self.peeking();
 
         AreaView {
             origin: Some(self.origin.clone()),
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: if peeking {
                     Context::Peek
                 } else {
                     Context::Prompt
                 },
-                text: !peeking,
-                passing: false,
+                accepts_text: !peeking,
+                sees_unhandled: false,
             }),
-            take: true,
-            active: match &self.of {
+            takes_focus: true,
+            focused_child: match &self.of {
                 Of::Grep(grep) => grep.inside.clone(),
                 _ => None,
             },
-            acts: match self.of {
+            actions: match self.of {
                 _ if peeking => PEEK_ACTS,
                 Of::Find(_) => FIND_ACTS,
                 Of::File(_) => FILE_ACTS,
                 Of::Grep(_) => GREP_ACTS,
             },
-            once: match self.of {
+            no_repeat: match self.of {
                 Of::Grep(_) => CHOICE,
                 _ => &[],
             },
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: self.kind() != Kind::Find,
-                keeps: false,
-                high: false,
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: self.kind() != Kind::Find,
+                keeps_focus: false,
+                above_backdrop: false,
             })
         }
     }
 }
 
-impl View<Place> for Line {
+impl ComputeView<Place> for Line {
     /// Поиск в тексте - в углу текста активной панели, окошки - над всем её текстом.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        seen.see::<Islands>(&());
-        seen.see::<Shown>(&());
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        seen.read::<PaneRects>(&());
+        seen.read::<ShownFiles>(&());
         let look = seen.look();
 
-        paint::place(self, look, &seen.seen()).into()
+        paint::place(self, look, &seen.views()).into()
     }
 }

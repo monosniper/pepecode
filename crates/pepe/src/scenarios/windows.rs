@@ -15,7 +15,7 @@ use pepe_ui::{
 
 use super::{
     harness::both,
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     exec::view::{AreaId, Point},
@@ -299,7 +299,9 @@ fn window_looks_follow_from_the_question() {
             let shown: Vec<Role> = view.buttons.iter().map(|(_, role)| *role).collect();
             assert_eq!((view.width, &shown[..]), (*width, *roles), "{name}");
             assert_eq!((view.close, view.warning), (true, *warning), "{name}");
-            let answers = h.see::<Note>(&()).map_or(0, |note| note.chosen.len());
+            let answers = h
+                .see::<ObserverRecord>(&())
+                .map_or(0, |note| note.chosen.len());
             assert_eq!(answers, 0, "{name}: {number}");
         }
     });

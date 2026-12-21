@@ -4,8 +4,8 @@
              }
          }
          let items = list.items.clone();
--        cx.to(PopupMsg::Reload {
--            owner: crate::exec::Part::Nav,
+-        cx.send(PopupMsg::Reload {
+-            owner: crate::exec::ComponentId::Nav,
 -            items,
 -        });
 +        let _ = items;
@@ -13,13 +13,13 @@
 
 # 17.02 ссылка под неподвижным указателем не гаснет с Ctrl
 @ nav/mod.rs
--            KeyRef::Held(()) => self.point(cx),
-+            KeyRef::Held(()) if cx.seen().held(Gesture::Jump.mods()) => self.point(cx),
+-            ViewId::HeldModifiers(()) => self.point(cx),
++            ViewId::HeldModifiers(()) if cx.views().modifiers_held(Gesture::Jump.mods()) => self.point(cx),
 
 # 17.03 переход по месту в правленом файле без сдвига
 @ nav/places.rs
--        let moves = known.and_then(|revision| cx.see::<Journal>(&path)?.since(revision));
-+        let moves = known.and(None::<Vec<pepe_core::Change>>).filter(|_| cx.see::<Journal>(&path).is_some());
+-        let moves = known.and_then(|revision| cx.read::<Journal>(&path)?.since(revision));
++        let moves = known.and(None::<Vec<pepe_core::Change>>).filter(|_| cx.read::<Journal>(&path).is_some());
 
 # 17.04 строки кода мест не встают в список
 @ nav/places.rs
@@ -33,7 +33,7 @@
 
 # 17.06 ссылка без Ctrl
 @ nav/mod.rs
--        let held = free && cx.seen().held(Gesture::Jump.mods());
+-        let held = free && cx.views().modifiers_held(Gesture::Jump.mods());
 +        let held = free;
 
 # 17.07 имя после new ведёт к списку
@@ -73,8 +73,8 @@
 
 # 17.14 подсказка не гаснет от клавиши
 @ nav/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => _ = self.tip.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(_)) => {}
+-            Event::Exec(ExecEvent::UserInput(_)) => _ = self.tip.remove(&(), cx),
++            Event::Exec(ExecEvent::UserInput(_)) => {}
 
 # 17.15 подсказка не гаснет сроком
 @ nav/mod.rs
@@ -134,8 +134,8 @@
 # 17.24 место ответа о ссылке без ревизии
 = правка снимает вопрос о слове и задаёт новый (место `TARGET`): ответ о прежней ревизии не приходит
 @ nav/mod.rs
--        let same = cx.see::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
-+        let same = cx.see::<Text>(&word.path).is_some();
+-        let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
++        let same = cx.read::<Text>(&word.path).is_some();
 
 # 17.25 Ctrl+B в PHP не ищет пространство имён
 @ nav/mod.rs
@@ -149,8 +149,12 @@
 
 # 17.28 нажатие знака у метода не ведёт к переходу
 @ texts/pointer.rs
--            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
-+            Source::Sign(_) => {}
+-            InputSource::ImplementationIcon(_) => cx.act(
+-                Action::Key(K::CodeDefinition),
+-                source,
+-                text_area(path.clone()),
+-            ),
++            InputSource::ImplementationIcon(_) => {}
 
 # 17.29 Ctrl+щелчок только ставит курсор
 @ texts/pointer.rs

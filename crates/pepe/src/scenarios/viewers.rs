@@ -14,12 +14,12 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        At, Part,
-        input::{Button, Cursor, Source},
-        view::{Hot, Point, Sign},
+        ComponentCall, ComponentId,
+        input::{Button, Cursor, InputSource},
+        view::{Point, PointerTarget, WorkIndicator},
     },
     need::msg::NeedMsg,
-    viewers::view::{Viewed, ViewedView, view_area},
+    viewers::view::{ViewedView, ViewerContent, view_area},
 };
 
 /// Картинка 4 на 2.
@@ -82,7 +82,7 @@ fn binary(h: &Harness) {
 }
 
 fn viewed(h: &Harness, name: &str) -> Option<ViewedView> {
-    h.see::<Viewed>(&h.path(name)).cloned()
+    h.see::<ViewerContent>(&h.path(name)).cloned()
 }
 
 fn picture(h: &Harness, name: &str) -> Option<((usize, usize), usize, Option<String>)> {
@@ -144,7 +144,7 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
         h.finish(finished);
         let getting = (false, t(Label::GettingFrame).to_owned(), String::new());
         assert_eq!(note(h, "clip.mp4"), Some(getting));
-        assert_eq!(h.sign(), format!("{:?}", Sign::ReadingVideoFrame));
+        assert_eq!(h.sign(), format!("{:?}", WorkIndicator::ReadingVideoFrame));
         h.settle();
         assert_eq!(
             picture(h, "clip.mp4"),
@@ -269,7 +269,7 @@ fn reset_reads_the_views_again() {
     both(FILES, |h| {
         binary(h);
         h.open("a.png", false);
-        h.panic_at(Part::Viewers, At::Handle, 0);
+        h.panic_at(ComponentId::Viewers, ComponentCall::Handle, 0);
         h.open("a.gif", false);
         h.settle();
         h.assert_fell();
@@ -406,10 +406,12 @@ fn other_pane_view_has_no_buttons() {
         h.open("a.png", false);
         h.open("a.txt", true);
         let fit = spot(h, "a.png", t(Label::Fit));
-        h.exec.pointer(fit);
+        h.exec.move_pointer(fit);
         assert_eq!(h.exec.cursor(), Cursor::Default);
-        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
-        assert!(!matches!(hot, Some((_, Source::View(_)))), "{hot:?}");
+        let hot = h
+            .see::<PointerTarget>(&())
+            .and_then(|hot| hot.hovered.clone());
+        assert!(!matches!(hot, Some((_, InputSource::Viewer(_)))), "{hot:?}");
     });
 }
 
@@ -461,7 +463,7 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
         }
         assert!(!drawn.iter().any(|it| it == t(Label::OpenInPlayer)));
         let area = view_area(h.path("a.png"));
-        let place = h.exec.seen().place(&area).expect("место вида").1.rect;
+        let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let rows = h.rows(&area);
         let name = rows
             .iter()
@@ -474,17 +476,19 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
         );
         let fit = spot(h, "a.png", t(Label::Fit));
         let quiet = items(h, "a.png");
-        h.exec.pointer(fit);
+        h.exec.move_pointer(fit);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         assert_eq!(
             items(h, "a.png"),
             quiet + 1,
             "подложка кнопки под указателем"
         );
-        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
-        let fit_source = Source::View(ViewSpot::Zoom(ZoomButton::Fit));
+        let hot = h
+            .see::<PointerTarget>(&())
+            .and_then(|hot| hot.hovered.clone());
+        let fit_source = InputSource::Viewer(ViewSpot::Zoom(ZoomButton::Fit));
         assert_eq!(hot, Some((view_area(h.path("a.png")), fit_source)));
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: fit.x,
             y: fit.y - 100.0,
         });
@@ -534,18 +538,18 @@ fn video_frame_plays_from_its_buttons() {
             "у кадра нет масштаба"
         );
         let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
-        h.exec.pointer(player);
+        h.exec.move_pointer(player);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.press(player, Button::Left);
         h.settle();
         assert_eq!(h.played(), [h.path("clip.mp4")]);
         let area = view_area(h.path("clip.mp4"));
-        let place = h.exec.seen().place(&area).expect("место вида").1.rect;
+        let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let middle = Point {
             x: place.x + place.width / 2.0,
             y: place.y + place.height / 2.0 + 15.0,
         };
-        h.exec.pointer(middle);
+        h.exec.move_pointer(middle);
         assert_eq!(h.exec.cursor(), Cursor::Pointer, "кнопка посреди кадра");
         h.press(middle, Button::Left);
         h.settle();
@@ -567,7 +571,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
             assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
         }
         let unpack = spot(h, "a.zip", &button);
-        h.exec.pointer(unpack);
+        h.exec.move_pointer(unpack);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.press(unpack, Button::Left);
         let busy = matches!(
@@ -578,7 +582,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
             })
         );
         assert!(busy, "распаковка идёт");
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: unpack.x + 1.0,
             y: unpack.y,
         });
@@ -676,7 +680,7 @@ fn sheets(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
 fn view_rect(h: &Harness, name: &str) -> crate::exec::view::Rect {
     let area = view_area(h.path(name));
 
-    h.exec.seen().place(&area).expect("место вида").1.rect
+    h.exec.views().place(&area).expect("место вида").1.rect
 }
 
 /// Середина номера миниатюры `number` в нарисованном виде файла `name`: номера, кроме
@@ -841,10 +845,12 @@ fn thumb_press_goes_to_its_page() {
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
         let quiet = items(h, "a.pdf");
-        h.exec.pointer(third);
+        h.exec.move_pointer(third);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
-        let thumb = Source::View(ViewSpot::Thumb(2));
+        let hot = h
+            .see::<PointerTarget>(&())
+            .and_then(|hot| hot.hovered.clone());
+        let thumb = InputSource::Viewer(ViewSpot::Thumb(2));
         assert_eq!(hot, Some((view_area(h.path("a.pdf")), thumb)));
         assert_eq!(
             items(h, "a.pdf"),
@@ -861,7 +867,7 @@ fn thumb_press_goes_to_its_page() {
         let shown = format!("стр. {} из 30", current + 1);
         assert!(words.contains(&shown), "{words:?}");
         let rect = view_rect(h, "a.pdf");
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: rect.x + 40.0,
             y: rect.y + 40.0,
         });
@@ -1016,7 +1022,7 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
         let first = book(h, "a.pdf").unwrap().1;
         h.open("a.txt", true);
         let third = thumb(h, "a.pdf", 3);
-        h.exec.pointer(third);
+        h.exec.move_pointer(third);
         assert_eq!(h.exec.cursor(), Cursor::Default);
         let rect = view_rect(h, "a.pdf");
         h.wheel(

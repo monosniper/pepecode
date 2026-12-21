@@ -2,7 +2,7 @@
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{At, Part, input::Button},
+    exec::{ComponentCall, ComponentId, input::Button},
     texts::{
         msg::{Cause, How, TextsMsg},
         view::Caret,
@@ -22,7 +22,7 @@ fn go(h: &mut Harness, name: &str, line: usize) {
 
 /// Показанный файл и строка курсора.
 fn here(h: &Harness) -> (String, usize) {
-    let shown = h.see::<crate::panes::view::Shown>(&()).unwrap();
+    let shown = h.see::<crate::panes::view::ShownFiles>(&()).unwrap();
     let path = shown.active().unwrap();
     let line = h.see::<Caret>(path).unwrap().cursor.line;
 
@@ -275,14 +275,14 @@ fn another_project_has_its_own_history() {
         go(h, "a.txt", 3);
         let (root, other) = (h.path(""), h.path("другой"));
         std::fs::create_dir_all(&other).unwrap();
-        h.exec.project(other);
+        h.exec.set_project(other);
         h.settle();
         // Тексты прежнего проекта закрыты, а истории у нового нет: шаг назад - никуда.
         h.key("Alt+Left");
         h.settle();
-        let shown = h.see::<crate::panes::view::Shown>(&()).unwrap();
+        let shown = h.see::<crate::panes::view::ShownFiles>(&()).unwrap();
         assert_eq!(shown.active(), None);
-        h.exec.project(root);
+        h.exec.set_project(root);
         h.settle();
     });
 }
@@ -292,7 +292,7 @@ fn history_outlives_its_fall() {
     both(FILES, |h| {
         h.open("a.txt", false);
         go(h, "a.txt", 3);
-        h.panic_at(Part::History, At::Handle, 0);
+        h.panic_at(ComponentId::History, ComponentCall::Handle, 0);
         h.key("Alt+Left");
         h.assert_fell();
         assert_eq!(here(h), at("a.txt", 3));

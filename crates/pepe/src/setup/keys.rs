@@ -20,7 +20,7 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
-    exec::{Cx, Reply, work::Slot},
+    exec::{Cx, Reply, work::RequestSlot},
     popup::{
         Popup,
         msg::{Ask, Choice, Picked, Question, Size},
@@ -31,7 +31,7 @@ use crate::{
 };
 
 /// Окошко сброса всех сочетаний.
-const RESET: Slot = Slot::new("reset keys");
+const RESET: RequestSlot = RequestSlot::new("reset keys");
 /// Кнопка "Сбросить" окошка.
 const RESET_KEYS: usize = 0;
 
@@ -119,7 +119,7 @@ impl Setup {
         match step {
             Step::Nothing => {}
             Step::Reveal => {
-                let Some(sees) = self.sees(&cx.seen()) else {
+                let Some(sees) = self.sees(&cx.views()) else {
                     return;
                 };
                 let picked = self.open.get(&()).and_then(|open| view(open, &sees).picked);
@@ -134,9 +134,9 @@ impl Setup {
                 }
             }
             Step::Store(values, notice) => {
-                cx.to(ConfigMsg::Store(values));
+                cx.send(ConfigMsg::Store(values));
                 if let Some(notice) = notice {
-                    cx.to(StatusMsg::Done(notice));
+                    cx.send(StatusMsg::Done(notice));
                 }
             }
             Step::AskResetAll(count) => {
@@ -167,13 +167,13 @@ impl Setup {
         else {
             return;
         };
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         if let Some(open) = self.open.get_mut(&(), cx) {
             open.keys.close_popup();
         }
-        cx.to(ConfigMsg::Store(tab::reset_all(facts(&sees))));
+        cx.send(ConfigMsg::Store(tab::reset_all(facts(&sees))));
     }
 
     /// Строк 32 в видимой части списка вкладки: страница PgUp и PgDn.
@@ -200,7 +200,7 @@ impl Setup {
             }
             return;
         }
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let step = match act {
@@ -273,7 +273,7 @@ impl Setup {
         let text = match pasted {
             Ok(Some(clip)) => clip.text,
             Ok(None) => return,
-            Err(_) => return cx.to(StatusMsg::Show(t(Text::ClipboardBusy).into())),
+            Err(_) => return cx.send(StatusMsg::Show(t(Text::ClipboardBusy).into())),
         };
         let Some(open) = self.open.get_mut(&(), cx) else {
             return;
@@ -301,7 +301,7 @@ impl Setup {
             };
             return self.keys_step(Step::Section((KEYS + step) % SECTIONS.len()), cx);
         }
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let keymap = &sees.settings.keymap;
@@ -342,7 +342,7 @@ impl Setup {
 
     /// Щелчок по месту `spot` вкладки; мимо поверхности записи - она закрыта.
     pub(super) fn keys_spot(&mut self, spot: KeySpot, cx: &mut Cx<Self>) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let settings = std::sync::Arc::clone(&sees.settings);

@@ -27,22 +27,22 @@ fn session_file(root: &Path) -> PathBuf {
 
 /// Часть сеанса `Files`, `Panes` и `Layout` из опубликованного: раскрытые каталоги, вкладки
 /// панелей, показанные, доля панелей при двух, спрятанная панель файлов.
-fn layout_part(seen: &Seen) -> Vec<u8> {
+fn layout_part(seen: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
-    for dir in seen.see::<Folders>(&()).into_iter().flatten() {
+    for dir in seen.read::<ExpandedFolders>(&()).into_iter().flatten() {
         text.extend(entry("dir", dir));
     }
-    let rows = seen.see::<Tabs>(&()).map(|tabs| &tabs.rows);
+    let rows = seen.read::<Tabs>(&()).map(|tabs| &tabs.rows);
     for (kind, row) in ["tab", "side"].into_iter().zip(rows.into_iter().flatten()) {
         text.extend(row.iter().flat_map(|path| entry(kind, path)));
     }
-    if let Some(shown) = seen.see::<Shown>(&()) {
+    if let Some(shown) = seen.read::<ShownFiles>(&()) {
         let right = usize::from(shown.right);
         for (kind, at) in [("shown", right), ("other", 1 - right)] {
             text.extend(shown.shown[at].iter().flat_map(|path| entry(kind, path)));
         }
     }
-    let split = seen.see::<Split>(&());
+    let split = seen.read::<Split>(&());
     let two = rows.is_some_and(|rows| !rows[1].is_empty());
     if let Some(split) = split.filter(|_| two) {
         text.extend(format!("share {}\n", split.share).into_bytes());
@@ -56,10 +56,10 @@ fn layout_part(seen: &Seen) -> Vec<u8> {
 
 /// Часть сеанса `Texts`: кодировки текстов не в UTF-8, перенос, где его переключали, места
 /// открытых текстов.
-fn texts_part(seen: &Seen) -> Vec<u8> {
+fn texts_part(seen: &ViewReader) -> Vec<u8> {
     let mut text = Vec::new();
     let texts: Vec<_> = (seen.ids::<Text>())
-        .filter_map(|path| Some((path, seen.see::<Text>(path)?)))
+        .filter_map(|path| Some((path, seen.read::<Text>(path)?)))
         .collect();
     for (path, view) in &texts {
         let encoding = view.snapshot.encoding();
@@ -74,7 +74,7 @@ fn texts_part(seen: &Seen) -> Vec<u8> {
         }
     }
     for (path, _) in &texts {
-        if let Some(Some(placement)) = seen.see::<Kept>(path) {
+        if let Some(Some(placement)) = seen.read::<TextPlacement>(path) {
             text.extend(place_entry(path, placement));
         }
     }
@@ -101,9 +101,9 @@ impl Session {
     }
 
     /// Текст сеанса: части в постоянном порядке, места закрытых - до мест открытых.
-    fn text(&self, seen: &Seen) -> Vec<u8> {
+    fn text(&self, seen: &ViewReader) -> Vec<u8> {
         let mut text = layout_part(seen);
-        let open = |path: &PathBuf| seen.see::<Text>(path).is_some();
+        let open = |path: &PathBuf| seen.read::<Text>(path).is_some();
         let mut closed: Vec<_> = self.places.iter().filter(|(path, _)| !open(path)).collect();
         closed.sort_by_key(|(_, spot)| spot.age);
         text.extend(
@@ -119,29 +119,31 @@ impl Session {
     /// Окно и сеанс (прочитанного проекта) - в полосу записи, если они другие, затем `after`.
     pub(super) fn keep(&mut self, after: After, cx: &mut Cx<Self>) {
         (self.checked_at, self.touched, self.ordering) = (Some(cx.now), false, true);
-        let window = cx.see::<Window>(&()).and_then(window_text);
+        let window = cx.read::<Window>(&()).and_then(window_text);
         let mut files: Vec<(PathBuf, Vec<u8>)> = Vec::new();
         files.extend(window.map(|window| (PathBuf::from(WINDOW), window)));
         if let Some(root) = self.project().filter(|_| self.read) {
-            files.push((session_file(root), self.text(&cx.seen())));
+            files.push((session_file(root), self.text(&cx.views())));
         }
         if files != self.written {
             self.written.clone_from(&files);
             let job = move |world: &dyn crate::world::World| world.keep(&files);
-            cx.query(Query::new(Lane::Writes, job).at(KEPT), |_| SessionMsg::Kept);
+            cx.query(Query::new(WorkQueue::Writes, job).in_slot(KEPT), |_| {
+                SessionMsg::Kept
+            });
         }
-        cx.to(SessionMsg::Ordered);
+        cx.send(SessionMsg::Ordered);
         match after {
             After::Later => {}
             After::Exit => cx.exit(),
-            After::Leave(root) => cx.project(root),
+            After::Leave(root) => cx.set_project(root),
         }
     }
 
     /// Проект другой: места и прочитанность сеанса - о нём; спасённое (и окна без проекта),
     /// недавние и сеанс ищутся.
     pub(super) fn opened(&mut self, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let first = self.root.is_none();
         if self.root.as_ref() == Some(&root) {
             return;
@@ -153,11 +155,12 @@ impl Session {
         cx.cancel(RESCUE);
         cx.cancel(ASKED);
         if first {
-            let listed = Query::new(Lane::Tools, recent).at(RECENT_LIST);
+            let listed = Query::new(WorkQueue::Programs, recent).in_slot(RECENT_LIST);
             cx.query(listed, SessionMsg::Recent);
         }
         let (lost, file) = (root.clone(), root.clone());
-        let found = Query::new(Lane::Tools, move |world| world.rescued(&file)).at(RESCUE);
+        let found =
+            Query::new(WorkQueue::Programs, move |world| world.rescued(&file)).in_slot(RESCUE);
         cx.query(found, move |answer| SessionMsg::Rescued {
             root: lost.clone(),
             answer,
@@ -170,9 +173,10 @@ impl Session {
             let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
             world.keep(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
         };
-        cx.query(Query::new(Lane::Writes, promoted).at(RECENT_KEPT), |_| {
-            SessionMsg::Kept
-        });
+        cx.query(
+            Query::new(WorkQueue::Writes, promoted).in_slot(RECENT_KEPT),
+            |_| SessionMsg::Kept,
+        );
         self.read_session(root, cx);
     }
 
@@ -182,12 +186,12 @@ impl Session {
             return;
         }
         let file = (session_file(&root), root.clone());
-        let read = Query::new(Lane::Tools, move |world| {
+        let read = Query::new(WorkQueue::Programs, move |world| {
             let text = world.recall(&file.0).unwrap_or_default();
 
             Box::new(resume(&text, world))
         })
-        .at(READ);
+        .in_slot(READ);
         cx.query(read, move |answer| SessionMsg::Read {
             root: root.clone(),
             answer,
@@ -220,13 +224,15 @@ impl Session {
         } = resume;
         self.resume_places(places, cx);
         if !dirs.is_empty() {
-            cx.to(FilesMsg::Resume(dirs));
+            cx.send(FilesMsg::Resume(dirs));
         }
-        let shown_panel = cx.see::<Split>(&()).is_some_and(|split| split.panel != 0.0);
+        let shown_panel = cx
+            .read::<Split>(&())
+            .is_some_and(|split| split.panel != 0.0);
         if hidden && shown_panel {
-            cx.to(LayoutMsg::HidePanel);
+            cx.send(LayoutMsg::HidePanel);
         }
-        cx.to(TextsMsg::Resume(texts::msg::Resume {
+        cx.send(TextsMsg::Resume(texts::msg::Resume {
             tabs,
             sides,
             shown,
@@ -235,7 +241,7 @@ impl Session {
             encodings,
             wraps,
         }));
-        cx.to(SessionMsg::Handed(root));
+        cx.send(SessionMsg::Handed(root));
     }
 
     /// Места прошлого сеанса - давнее мест, запомненных до его прочтения.
@@ -335,7 +341,7 @@ impl Session {
             RESTORE => {
                 for RescuedFile { path, text } in found {
                     self.restored.insert(path.clone(), text.clone());
-                    cx.to(TextsMsg::Rescued { path, text });
+                    cx.send(TextsMsg::Rescued { path, text });
                 }
             }
             DISCARD => self.forget_rescued(found, cx),
@@ -350,7 +356,7 @@ impl Session {
             return;
         };
         let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
-        cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| {
+        cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET), |_| {
             SessionMsg::Kept
         });
     }

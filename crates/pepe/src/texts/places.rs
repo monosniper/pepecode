@@ -9,15 +9,17 @@ use pepe_lib::{
 };
 use pepe_ui::draw::layout::SPACE;
 
-use super::{Texts, open::Open, view::Pointed};
+use super::{Texts, open::Open, view::HoveredChar};
 use crate::{
     exec::{
-        Cx, Part, Reader, View,
+        ComponentId, ComputeView, Cx, TrackingReader,
         input::Context,
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Keys, Place, PlaceView, Rect},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, KeyHandling, Place, PlaceView, Rect,
+        },
     },
-    panes::view::{Islands, text_area},
-    preview::view::Aside,
+    panes::view::{PaneRects, text_area},
+    preview::view::PreviewPane,
 };
 
 /// Место текста под указателем.
@@ -29,8 +31,8 @@ pub(super) struct Waits;
 /// Вид вкладки не текста стоит на месте текста.
 pub(super) struct Cover;
 
-impl View<Place> for Cover {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Cover {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
         let place = seen.place(&text_area(path.clone()));
 
         place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
@@ -40,12 +42,12 @@ impl View<Place> for Cover {
 /// Предпросмотр справа от текста: место его даёт текст, пока предпросмотр стоит у него.
 pub(super) struct Side;
 
-impl View<Place> for Side {
+impl ComputeView<Place> for Side {
     /// Место предпросмотра с его границей: от заголовка окна до строки статуса, у Markdown - ещё
     /// половина зазора над текстом.
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let aside = seen.see::<Aside>(&()).cloned().flatten();
-        let place = (seen.see::<Islands>(&()))
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
+        let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
+        let place = (seen.read::<PaneRects>(&()))
             .and_then(|islands| islands.1)
             .filter(|_| aside.is_some_and(|aside| aside.path == *path));
         let (Some((area, gap)), Some((_, editor))) = (place, seen.place(&EDITOR)) else {
@@ -93,7 +95,7 @@ impl Texts {
 
     /// Колесо над текстом `path` или его предпросмотром: прокрутка, с Ctrl - размер кода.
     pub(super) fn wheel(&mut self, path: &PathBuf, (delta, phase): Wheel, cx: &mut Cx<Self>) {
-        if cx.seen().held(Gesture::CodeSize.mods()) {
+        if cx.views().modifiers_held(Gesture::CodeSize.mods()) {
             let line = cx.look().line() as f64;
             return Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
         }
@@ -101,42 +103,45 @@ impl Texts {
         let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
             return;
         };
-        open.wheel((delta, phase), place, &cx.seen(), cx.now);
+        open.wheel((delta, phase), place, &cx.views(), cx.now);
         self.stop(Some(path), cx);
     }
 }
 
 pub(super) type Wheel = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
-impl View<Pointed> for Pointing {
-    fn view(&self, (): &(), _: &mut Reader) -> (PathBuf, (usize, usize)) {
+impl ComputeView<HoveredChar> for Pointing {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> (PathBuf, (usize, usize)) {
         self.0.clone()
     }
 }
 
 pub(super) const OPENING: AreaRef = AreaRef {
-    part: Part::Texts,
+    component: ComponentId::Texts,
     area: AreaId::Opening,
 };
 
-impl View<Area> for Waits {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Waits {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         let (dismiss, passes) = (false, true);
 
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Opening,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+            ..AreaView::without_keys(AreaKind::Overlay {
+                closes_on_outside_click: dismiss,
+                click_through: passes,
+            })
         }
     }
 }
 
-impl View<Place> for Waits {
+impl ComputeView<Place> for Waits {
     /// Над редактором; указателя не берёт.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let editor = seen.place(&EDITOR);
 
         editor.map_or(PlaceView::default(), |(_, place)| place.rect.into())

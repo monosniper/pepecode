@@ -4,7 +4,7 @@ use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_ui::text::Phrase;
 
 use crate::{
-    exec::{AskId, Asker, Reply, view::Point, work::Answer},
+    exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
     popup::msg::Picked,
     status::msg::StatusMsg,
     world::{DiskStamp, Swap, Watched},
@@ -82,8 +82,8 @@ pub enum DiskMsg {
     },
     /// Записать значения в файл настроек (`None` удаляет строки ключа); ответ - новый текст
     /// файла или отказ словами.
-    Settings(Settings, Asker<super::Disk>),
-    Withdrawn(AskId),
+    Settings(Settings, Responder<super::Disk>),
+    Withdrawn(QuestionId),
 }
 
 /// Значения файла настроек `file`.

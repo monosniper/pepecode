@@ -6,15 +6,15 @@ use pepe_lib::config::settings::Check;
 use super::{
     completion,
     harness::{CLOSE, Harness, both, owners},
-    probes::{Has, Note, WitnessMsg},
+    probes::{ObserverRecord, TextPresence, WitnessMsg},
     talk,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        At, Part,
-        fuse::{self, Bomb},
+        ComponentCall, ComponentId,
         input::Button,
+        panic_injection::{self, InjectedPanic},
         view::{AreaId, Point},
     },
     layout::{msg::LayoutMsg, view::PROMPT},
@@ -98,7 +98,7 @@ fn opening(h: &mut Harness) {
 
 fn frame(h: &mut Harness) {
     for x in [5.0, 400.0] {
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x,
             y: super::harness::HEAD,
         });
@@ -131,7 +131,7 @@ fn line(h: &mut Harness) {
 
 /// Указатель над строкой ввода под рамкой.
 fn over_line(h: &mut Harness) {
-    h.exec.pointer(Point { x: 400.0, y: 106.0 });
+    h.exec.move_pointer(Point { x: 400.0, y: 106.0 });
 }
 
 fn quitting(h: &mut Harness) {
@@ -153,7 +153,7 @@ fn asked(h: &mut Harness) {
 
 /// Указатель над окошком посреди окна.
 fn over_window(h: &mut Harness) {
-    h.exec.pointer(Point { x: 400.0, y: 201.0 });
+    h.exec.move_pointer(Point { x: 400.0, y: 201.0 });
 }
 
 fn saving(h: &mut Harness) {
@@ -200,7 +200,7 @@ fn hinted(h: &mut Harness) {
 /// Указатель ушёл со слова на подсказку под ним.
 fn over_tip(h: &mut Harness) {
     let at = h.at(&h.text_area("a.rs"), 0, 0);
-    h.exec.pointer(Point {
+    h.exec.move_pointer(Point {
         y: at.y + super::harness::LINE,
         ..at
     });
@@ -222,7 +222,7 @@ fn language(h: &mut Harness) {
 /// `Disk` сброшен: полная сверка ждёт своего срока.
 fn fallen_disk(h: &mut Harness) {
     text(h);
-    h.panic_at(Part::Disk, At::On, 0);
+    h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
     h.key("Down");
     h.assert_fell();
 }
@@ -230,7 +230,7 @@ fn fallen_disk(h: &mut Harness) {
 fn other_project(h: &mut Harness) {
     let root = h.path("другой");
     std::fs::create_dir_all(&root).unwrap();
-    h.exec.project(root);
+    h.exec.set_project(root);
 }
 
 /// Проект стал репозиторием, редактор ещё не знает.
@@ -282,7 +282,7 @@ fn dragging(h: &mut Harness) {
     other_side(h);
     let (from, to) = (h.tab("b.rs"), h.tab("a.rs"));
     h.exec.press(from, Button::Left);
-    h.exec.pointer(to);
+    h.exec.move_pointer(to);
     h.exec.release(to, Button::Left);
 }
 
@@ -326,7 +326,7 @@ fn over_status(h: &mut Harness) {
         x: 20.0,
         y: super::harness::HEIGHT - 10.0,
     };
-    h.exec.pointer(at);
+    h.exec.move_pointer(at);
     h.press(at, Button::Left);
 }
 
@@ -349,7 +349,7 @@ fn to_tree(h: &mut Harness) {
 fn renaming(h: &mut Harness) {
     h.key("Alt+1");
     let at = h.row("b.rs");
-    h.exec.pointer(at);
+    h.exec.move_pointer(at);
     h.exec.press(at, Button::Right);
     for key in ["Esc", "Shift+F6", "d", "Enter"] {
         h.key(key);
@@ -361,7 +361,7 @@ fn renaming(h: &mut Harness) {
 fn naming(h: &mut Harness) {
     h.key("Alt+1");
     let at = h.row("b.rs");
-    h.exec.pointer(at);
+    h.exec.move_pointer(at);
     h.exec.press(at, Button::Right);
     for key in ["Esc", "Shift+F6"] {
         h.key(key);
@@ -380,7 +380,7 @@ fn folder(h: &mut Harness) {
 fn carrying(h: &mut Harness) {
     let to = h.row("папка");
     h.exec.press(h.row("c.rs"), Button::Left);
-    h.exec.pointer(to);
+    h.exec.move_pointer(to);
     h.wait(700);
     h.settle();
     h.exec.release(to, Button::Left);
@@ -417,223 +417,265 @@ fn into_preview(h: &mut Harness) {
 }
 
 /// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
-fn way(part: Part, at: At) -> Result<Way, &'static str> {
+fn way(part: ComponentId, at: ComponentCall) -> Result<Way, &'static str> {
     const NO_AREA: &str = "областей нет";
     const NO_DEADLINE: &str = "своего срока нет";
     const NO_WATCH: &str = "ни за чем не следит";
 
     Ok(match (part, at) {
         // Событие рассылается всем, срок спрашивают у всех.
-        (_, At::On) => (edited, saving),
-        (_, At::Due) => (text, letter),
+        (_, ComponentCall::OnEvent) => (edited, saving),
+        (_, ComponentCall::NextDeadline) => (text, letter),
 
-        (Part::Layout, At::Handle) => (text, hiding),
-        (Part::Files | Part::FileOps, At::Handle | At::Input) => (two_sides, renaming),
-        (Part::FileOps, At::View | At::Paint) => (two_sides, renaming),
-        (Part::FileOps, At::Under) => (text, naming),
-        (Part::Files, At::Under) => (two_sides, renaming),
-        (Part::Files, At::Changed | At::View | At::Paint) => (text, to_tree),
-        (Part::Files, At::Deadline) => (folder, carrying),
-        (Part::History, At::Handle) => (two_sides, back),
-        (Part::Config, At::Handle) => (text, language),
-        (Part::Panes | Part::Texts, At::Handle) => (nothing, opening),
-        (Part::Disk, At::Handle) => (edited, saving),
-        (Part::Parse, At::Handle) => (text, letter),
-        (Part::Need, At::Handle) => (nothing, recheck),
-        (Part::Servers | Part::Hints, At::Handle) => (edited, pointing),
-        (Part::Search, At::Handle) => (text, search),
-        (Part::Popup, At::Handle) => (edited, quitting),
-        (Part::Completion, At::Handle | At::View | At::Paint) => {
-            (completion::served, completion::typed)
+        (ComponentId::Layout, ComponentCall::Handle) => (text, hiding),
+        (
+            ComponentId::Files | ComponentId::FileOps,
+            ComponentCall::Handle | ComponentCall::Input,
+        ) => (two_sides, renaming),
+        (ComponentId::FileOps, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (two_sides, renaming)
         }
-        (Part::Completion, At::Changed) => (completion::offered, |h| h.key("b")),
-        (Part::Completion, At::Input) => (completion::offered, |h| h.key("Down")),
-        (Part::Completion, At::Under) => (completion::offered, completion::over_list),
-        (Part::Guard, At::Handle) => (edited, closing),
-        (Part::Status, At::Handle) => (failing, speaking),
-        (Part::Viewers, At::Handle | At::Changed | At::View) => (nothing, video),
-        (Part::Viewers, At::Input | At::Paint) => (picture, |h| h.key("Equal")),
-        (Part::Viewers, At::Under) => (picture, |h| {
-            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+        (ComponentId::FileOps, ComponentCall::HitTest) => (text, naming),
+        (ComponentId::Files, ComponentCall::HitTest) => (two_sides, renaming),
+        (
+            ComponentId::Files,
+            ComponentCall::Changed | ComponentCall::ComputeView | ComponentCall::Paint,
+        ) => (text, to_tree),
+        (ComponentId::Files, ComponentCall::Deadline) => (folder, carrying),
+        (ComponentId::History, ComponentCall::Handle) => (two_sides, back),
+        (ComponentId::Config, ComponentCall::Handle) => (text, language),
+        (ComponentId::Panes | ComponentId::Texts, ComponentCall::Handle) => (nothing, opening),
+        (ComponentId::Disk, ComponentCall::Handle) => (edited, saving),
+        (ComponentId::Highlighting, ComponentCall::Handle) => (text, letter),
+        (ComponentId::Requirements, ComponentCall::Handle) => (nothing, recheck),
+        (ComponentId::Servers | ComponentId::Hints, ComponentCall::Handle) => (edited, pointing),
+        (ComponentId::Search, ComponentCall::Handle) => (text, search),
+        (ComponentId::Popup, ComponentCall::Handle) => (edited, quitting),
+        (
+            ComponentId::Completion,
+            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
+        ) => (completion::served, completion::typed),
+        (ComponentId::Completion, ComponentCall::Changed) => (completion::offered, |h| h.key("b")),
+        (ComponentId::Completion, ComponentCall::Input) => (completion::offered, |h| h.key("Down")),
+        (ComponentId::Completion, ComponentCall::HitTest) => {
+            (completion::offered, completion::over_list)
+        }
+        (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edited, closing),
+        (ComponentId::Status, ComponentCall::Handle) => (failing, speaking),
+        (
+            ComponentId::Viewers,
+            ComponentCall::Handle | ComponentCall::Changed | ComponentCall::ComputeView,
+        ) => (nothing, video),
+        (ComponentId::Viewers, ComponentCall::Input | ComponentCall::Paint) => {
+            (picture, |h| h.key("Equal"))
+        }
+        (ComponentId::Viewers, ComponentCall::HitTest) => (picture, |h| {
+            h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (Part::Preview, At::Handle) => (markdown, |h| h.key("Ctrl+Shift+V")),
-        (Part::Preview, At::Changed | At::View | At::Paint) => (markdown, letter),
-        (Part::Preview, At::Input) => (markdown, into_preview),
-        (Part::Preview, At::Under) => (markdown, |h| {
+        (ComponentId::Preview, ComponentCall::Handle) => (markdown, |h| h.key("Ctrl+Shift+V")),
+        (
+            ComponentId::Preview,
+            ComponentCall::Changed | ComponentCall::ComputeView | ComponentCall::Paint,
+        ) => (markdown, letter),
+        (ComponentId::Preview, ComponentCall::Input) => (markdown, into_preview),
+        (ComponentId::Preview, ComponentCall::HitTest) => (markdown, |h| {
             let area = crate::preview::view::preview_area(h.path("a.md"));
             let at = h.label(&area, "текст");
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             h.settle();
         }),
-        (Part::Viewers, At::Deadline) => {
+        (ComponentId::Viewers, ComponentCall::Deadline) => {
             return Err("срок кадра и доезда - только кадры, доставки у него нет");
         }
-        (Part::Vcs, At::Handle | At::View | At::Subscribed) => (unborn, found),
-        (Part::Vcs, At::Changed) => (nothing, opening),
-        (Part::Vcs, At::Deadline) => (repo, |h| {
+        (
+            ComponentId::Vcs,
+            ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Subscribed,
+        ) => (unborn, found),
+        (ComponentId::Vcs, ComponentCall::Changed) => (nothing, opening),
+        (ComponentId::Vcs, ComponentCall::Deadline) => (repo, |h| {
             h.focus_window(false);
             h.focus_window(true);
             h.wait(400);
         }),
-        (Part::Vcs, At::Paint) => (repo, |h| {
+        (ComponentId::Vcs, ComponentCall::Paint) => (repo, |h| {
             h.open("a.rs", false);
             h.key("Ctrl+Alt+A");
             h.settle();
         }),
-        (Part::Vcs, At::Input | At::Under) => return Err("колонка авторов ввода не берёт"),
-        (Part::Diag, At::Handle) => (text, fixing),
-        (Part::Nav, At::Handle) => (text, told),
-        (Part::Nav, At::Changed) => (nothing, opening),
-        (Part::Nav, At::Input | At::Under) => {
+        (ComponentId::Vcs, ComponentCall::Input | ComponentCall::HitTest) => {
+            return Err("колонка авторов ввода не берёт");
+        }
+        (ComponentId::Diag, ComponentCall::Handle) => (text, fixing),
+        (ComponentId::Nav, ComponentCall::Handle) => (text, told),
+        (ComponentId::Nav, ComponentCall::Changed) => (nothing, opening),
+        (ComponentId::Nav, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("подсказка о переходе указателя не берёт");
         }
-        (Part::Nav, At::Deadline) => (text, told_out),
-        (Part::Nav, At::View | At::Paint) => (text, told),
-        (Part::Talk, At::Handle) => (text, talk::ask),
-        (Part::Talk, At::Changed) => (talk::chatting, |h| h.key("Ctrl+W")),
-        (Part::Talk, At::Input) => (talk_line, |h| h.type_in("да")),
-        (Part::Talk, At::View | At::Paint) => (text, talk::ask),
-        (Part::Talk, At::Under) => (talk_line, over_talk),
-        (Part::Talk, At::Subscribed) => (text, |h| talk::tell(h, "да")),
+        (ComponentId::Nav, ComponentCall::Deadline) => (text, told_out),
+        (ComponentId::Nav, ComponentCall::ComputeView | ComponentCall::Paint) => (text, told),
+        (ComponentId::ClaudeChats, ComponentCall::Handle) => (text, talk::ask),
+        (ComponentId::ClaudeChats, ComponentCall::Changed) => (talk::chatting, |h| h.key("Ctrl+W")),
+        (ComponentId::ClaudeChats, ComponentCall::Input) => (talk_line, |h| h.type_in("да")),
+        (ComponentId::ClaudeChats, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (text, talk::ask)
+        }
+        (ComponentId::ClaudeChats, ComponentCall::HitTest) => (talk_line, over_talk),
+        (ComponentId::ClaudeChats, ComponentCall::Subscribed) => (text, |h| talk::tell(h, "да")),
 
-        (Part::Layout | Part::FileOps, At::Changed) => return Err(NO_WATCH),
-        (Part::Guard, At::Changed) => (edited, closing),
-        (Part::Search, At::Changed) => (text, search),
+        (ComponentId::Layout | ComponentId::FileOps, ComponentCall::Changed) => {
+            return Err(NO_WATCH);
+        }
+        (ComponentId::UnsavedChanges, ComponentCall::Changed) => (edited, closing),
+        (ComponentId::Search, ComponentCall::Changed) => (text, search),
         (
-            Part::Config
-            | Part::Panes
-            | Part::Texts
-            | Part::Need
-            | Part::Servers
-            | Part::Parse
-            | Part::Status
-            | Part::Diag,
-            At::Changed,
+            ComponentId::Config
+            | ComponentId::Panes
+            | ComponentId::Texts
+            | ComponentId::Requirements
+            | ComponentId::Servers
+            | ComponentId::Highlighting
+            | ComponentId::Status
+            | ComponentId::Diag,
+            ComponentCall::Changed,
         ) => (nothing, opening),
-        (Part::Disk, At::Changed) => (held, dropping),
-        (Part::History, At::Changed) => (two_sides, other_project),
-        (Part::Hints, At::Changed) => (hinted, letter),
-        (Part::Popup, At::Changed) => (edited, foreign),
+        (ComponentId::Disk, ComponentCall::Changed) => (held, dropping),
+        (ComponentId::History, ComponentCall::Changed) => (two_sides, other_project),
+        (ComponentId::Hints, ComponentCall::Changed) => (hinted, letter),
+        (ComponentId::Popup, ComponentCall::Changed) => (edited, foreign),
 
         (
-            Part::Config
-            | Part::Need
-            | Part::Servers
-            | Part::Guard
-            | Part::Parse
-            | Part::History
-            | Part::Diag,
-            At::Input,
+            ComponentId::Config
+            | ComponentId::Requirements
+            | ComponentId::Servers
+            | ComponentId::UnsavedChanges
+            | ComponentId::Highlighting
+            | ComponentId::History
+            | ComponentId::Diag,
+            ComponentCall::Input,
         ) => {
             return Err(NO_AREA);
         }
-        (Part::Layout, At::Input) => (text, frame),
-        (Part::Status, At::Input | At::Under) => (failing, over_status),
-        (Part::Status, At::View | At::Paint) => (failing, speaking),
-        (Part::Panes, At::Input) => (two_sides, dragging),
-        (Part::Texts, At::Input) => (text, letter),
-        (Part::Disk, At::Input) => (held, enter),
-        (Part::Hints, At::Input) => (hinted, over_tip),
-        (Part::Search, At::Input) => (text, search),
-        (Part::Popup, At::Input) => (edited, quitting),
+        (ComponentId::Layout, ComponentCall::Input) => (text, frame),
+        (ComponentId::Status, ComponentCall::Input | ComponentCall::HitTest) => {
+            (failing, over_status)
+        }
+        (ComponentId::Status, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (failing, speaking)
+        }
+        (ComponentId::Panes, ComponentCall::Input) => (two_sides, dragging),
+        (ComponentId::Texts, ComponentCall::Input) => (text, letter),
+        (ComponentId::Disk, ComponentCall::Input) => (held, enter),
+        (ComponentId::Hints, ComponentCall::Input) => (hinted, over_tip),
+        (ComponentId::Search, ComponentCall::Input) => (text, search),
+        (ComponentId::Popup, ComponentCall::Input) => (edited, quitting),
 
-        (Part::Disk, At::Deadline) => (fallen_disk, pause),
-        (Part::Session, At::Deadline) => (text, |h| {
+        (ComponentId::Disk, ComponentCall::Deadline) => (fallen_disk, pause),
+        (ComponentId::Session, ComponentCall::Deadline) => (text, |h| {
             h.key("x");
             h.wait(2100);
         }),
-        (Part::Servers, At::Deadline) => (edited, pause),
-        (Part::Diag, At::Deadline) => (checking, quiet),
-        (Part::Search, At::Deadline) => (text, grep),
-        (Part::Panes, At::Deadline) => (dragged, |h| h.wait(1000)),
-        (Part::Texts, At::Deadline) => {
+        (ComponentId::Servers, ComponentCall::Deadline) => (edited, pause),
+        (ComponentId::Diag, ComponentCall::Deadline) => (checking, quiet),
+        (ComponentId::Search, ComponentCall::Deadline) => (text, grep),
+        (ComponentId::Panes, ComponentCall::Deadline) => (dragged, |h| h.wait(1000)),
+        (ComponentId::Texts, ComponentCall::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
         }
-        (Part::Status, At::Deadline) => {
+        (ComponentId::Status, ComponentCall::Deadline) => {
             return Err("срок - только кадр знака, доставлять ему нечего");
         }
-        (_, At::Deadline) => return Err(NO_DEADLINE),
+        (_, ComponentCall::Deadline) => return Err(NO_DEADLINE),
 
-        (Part::History, At::View) => return Err("видов нет"),
-        (Part::Guard, At::View) => (edited, quitting_after_save),
-        (Part::Config, At::View) => (text, language),
-        (Part::Layout, At::View) => (text, resize),
-        (Part::Panes | Part::Texts | Part::Servers | Part::Parse | Part::Diag, At::View) => {
-            (nothing, opening)
-        }
-        (Part::Disk, At::View) => (edited, foreign),
-        (Part::Need, At::View) => (nothing, recheck),
-        (Part::Hints, At::View) => (text, pointing),
-        (Part::Search, At::View) => (text, search),
-        (Part::Popup, At::View) => (edited, quitting),
+        (ComponentId::History, ComponentCall::ComputeView) => return Err("видов нет"),
+        (ComponentId::UnsavedChanges, ComponentCall::ComputeView) => (edited, quitting_after_save),
+        (ComponentId::Config, ComponentCall::ComputeView) => (text, language),
+        (ComponentId::Layout, ComponentCall::ComputeView) => (text, resize),
+        (
+            ComponentId::Panes
+            | ComponentId::Texts
+            | ComponentId::Servers
+            | ComponentId::Highlighting
+            | ComponentId::Diag,
+            ComponentCall::ComputeView,
+        ) => (nothing, opening),
+        (ComponentId::Disk, ComponentCall::ComputeView) => (edited, foreign),
+        (ComponentId::Requirements, ComponentCall::ComputeView) => (nothing, recheck),
+        (ComponentId::Hints, ComponentCall::ComputeView) => (text, pointing),
+        (ComponentId::Search, ComponentCall::ComputeView) => (text, search),
+        (ComponentId::Popup, ComponentCall::ComputeView) => (edited, quitting),
 
         (
-            Part::Config
-            | Part::Disk
-            | Part::Need
-            | Part::Servers
-            | Part::Guard
-            | Part::Parse
-            | Part::History
-            | Part::Diag,
-            At::Under | At::Paint,
+            ComponentId::Config
+            | ComponentId::Disk
+            | ComponentId::Requirements
+            | ComponentId::Servers
+            | ComponentId::UnsavedChanges
+            | ComponentId::Highlighting
+            | ComponentId::History
+            | ComponentId::Diag,
+            ComponentCall::HitTest | ComponentCall::Paint,
         ) => {
             return Err(NO_AREA);
         }
-        (Part::Layout, At::Under) => (text, frame),
-        (Part::Panes, At::Under) => (nothing, |h| {
-            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+        (ComponentId::Layout, ComponentCall::HitTest) => (text, frame),
+        (ComponentId::Panes, ComponentCall::HitTest) => (nothing, |h| {
+            h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (Part::Texts, At::Under) => (text, pointing),
-        (Part::Hints, At::Under) => (hinted, over_tip),
-        (Part::Search, At::Under) => (line, over_line),
-        (Part::Popup, At::Under) => (asked, over_window),
-        (Part::Layout | Part::Panes | Part::Texts, At::Paint) => (text, letter),
-        (Part::Hints, At::Paint) => (text, pointing),
-        (Part::Search, At::Paint) => (text, search),
-        (Part::Popup, At::Paint) => (edited, quitting),
-        (Part::Disk, At::Subscribed) => (text, other_project),
-        (Part::Servers, At::Subscribed) => (nothing, opening),
-        (_, At::Subscribed) => return Err("подписок нет"),
-        (Part::Session, At::Handle) => (text, |h| {
+        (ComponentId::Texts, ComponentCall::HitTest) => (text, pointing),
+        (ComponentId::Hints, ComponentCall::HitTest) => (hinted, over_tip),
+        (ComponentId::Search, ComponentCall::HitTest) => (line, over_line),
+        (ComponentId::Popup, ComponentCall::HitTest) => (asked, over_window),
+        (ComponentId::Layout | ComponentId::Panes | ComponentId::Texts, ComponentCall::Paint) => {
+            (text, letter)
+        }
+        (ComponentId::Hints, ComponentCall::Paint) => (text, pointing),
+        (ComponentId::Search, ComponentCall::Paint) => (text, search),
+        (ComponentId::Popup, ComponentCall::Paint) => (edited, quitting),
+        (ComponentId::Disk, ComponentCall::Subscribed) => (text, other_project),
+        (ComponentId::Servers, ComponentCall::Subscribed) => (nothing, opening),
+        (_, ComponentCall::Subscribed) => return Err("подписок нет"),
+        (ComponentId::Session, ComponentCall::Handle) => (text, |h| {
             let root = h.path("другой");
             std::fs::create_dir_all(&root).unwrap();
             h.exec.send(crate::session::msg::SessionMsg::Open(root));
             h.settle();
         }),
-        (Part::Session, At::Changed) => (two_sides, other_project),
-        (Part::Session, At::Input | At::Under | At::Paint) => {
+        (ComponentId::Session, ComponentCall::Changed) => (two_sides, other_project),
+        (
+            ComponentId::Session,
+            ComponentCall::Input | ComponentCall::HitTest | ComponentCall::Paint,
+        ) => {
             return Err("область - стартовый экран без проекта: его паники - в session.rs");
         }
-        (Part::Session, At::View) => (text, |h| {
+        (ComponentId::Session, ComponentCall::ComputeView) => (text, |h| {
             h.key("End");
             h.close("a.rs");
             h.settle();
         }),
-        (Part::Setup, At::Handle) => (text, settings),
-        (Part::Setup, At::Changed) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Handle) => (text, settings),
+        (ComponentId::SettingsScreen, ComponentCall::Changed) => (settings, |h| {
             h.resize(700.0, 380.0);
             h.settle();
         }),
-        (Part::Setup, At::Input) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Input) => (settings, |h| {
             h.key("Down");
             h.settle();
         }),
-        (Part::Setup, At::View) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::ComputeView) => (settings, |h| {
             h.key("Tab");
             h.settle();
         }),
-        (Part::Setup, At::Under) => (settings, |h| {
-            h.exec.pointer(Point { x: 300.0, y: 200.0 });
+        (ComponentId::SettingsScreen, ComponentCall::HitTest) => (settings, |h| {
+            h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (Part::Setup, At::Paint) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Paint) => (settings, |h| {
             h.key("Down");
             h.settle();
         }),
-        (Part::Echo | Part::Witness, _) => return Err("пробный"),
+        (ComponentId::EchoProbe | ComponentId::ObserverProbe, _) => return Err("пробный"),
     })
 }
 
@@ -650,7 +692,7 @@ fn talk_line(h: &mut Harness) {
 }
 
 fn over_talk(h: &mut Harness) {
-    h.exec.pointer(Point {
+    h.exec.move_pointer(Point {
         x: 300.0,
         y: super::harness::HEIGHT - 10.0,
     });
@@ -662,7 +704,7 @@ pub(super) fn whole(h: &mut Harness, name: &str) {
     h.settle();
     h.wait(20_000);
     h.check();
-    assert!(!h.exec.closed(), "{name}");
+    assert!(!h.exec.should_close(), "{name}");
     for _ in 0..3 {
         h.key("Esc");
     }
@@ -684,14 +726,19 @@ pub(super) fn whole(h: &mut Harness, name: &str) {
 }
 
 /// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
-pub fn sweep(part: Part, at: At, way: Way, after: impl Fn(&mut Harness, &str)) -> usize {
+pub fn sweep(
+    part: ComponentId,
+    at: ComponentCall,
+    way: Way,
+    after: impl Fn(&mut Harness, &str),
+) -> usize {
     sweep_in(FILES, (part, at), way, after)
 }
 
 /// То же в проекте из файлов `files`.
 pub fn sweep_in(
     files: &[(&str, &str)],
-    (part, at): (Part, At),
+    (part, at): (ComponentId, ComponentCall),
     (setup, act): Way,
     after: impl Fn(&mut Harness, &str),
 ) -> usize {
@@ -704,16 +751,16 @@ pub fn sweep_in(
                 let mut h = Harness::new(files, reversed);
                 setup(&mut h);
                 let times = 1;
-                fuse::arm(Some(Bomb {
-                    part,
-                    at,
-                    call,
-                    step,
+                panic_injection::inject(Some(InjectedPanic {
+                    component: part,
+                    method: at,
+                    call_number: call,
+                    checkpoint: step,
                     times,
                 }));
                 act(&mut h);
-                if fuse::armed().is_some() {
-                    fuse::arm(None);
+                if panic_injection::pending().is_some() {
+                    panic_injection::inject(None);
                     break;
                 }
                 after(
@@ -731,7 +778,7 @@ pub fn sweep_in(
     fell
 }
 
-fn every_owner_survives(at: At) {
+fn every_owner_survives(at: ComponentCall) {
     for part in owners() {
         match way(part, at) {
             Ok(way) => {
@@ -749,10 +796,10 @@ fn every_owner_survives(at: At) {
                     h.panic_at(part, at, 0);
                     act(&mut h);
                     assert!(
-                        fuse::armed().is_some(),
+                        panic_injection::pending().is_some(),
                         "{part:?}.{at:?} бывает, а сказано: {why}"
                     );
-                    fuse::arm(None);
+                    panic_injection::inject(None);
                 }
             }
         }
@@ -763,39 +810,44 @@ macro_rules! every_call {
     ($($name:ident: $at:ident),+ $(,)?) => {
         $(#[test]
         fn $name() {
-            every_owner_survives(At::$at);
+            every_owner_survives(ComponentCall::$at);
         })+
 
         #[test]
         fn every_call_is_swept() {
-            assert_eq!([$(At::$at),+], At::ALL);
+            assert_eq!([$(ComponentCall::$at),+], ComponentCall::ALL);
         }
     };
 }
 
 every_call! {
     every_owner_survives_a_panic_in_handle: Handle,
-    every_owner_survives_a_panic_in_on: On,
+    every_owner_survives_a_panic_in_on: OnEvent,
     every_owner_survives_a_panic_in_changed: Changed,
     every_owner_survives_a_panic_in_input: Input,
     every_owner_survives_a_panic_in_deadline: Deadline,
-    every_owner_survives_a_panic_in_view: View,
-    every_owner_survives_a_panic_in_under: Under,
+    every_owner_survives_a_panic_in_view: ComputeView,
+    every_owner_survives_a_panic_in_under: HitTest,
     every_owner_survives_a_panic_in_paint: Paint,
-    every_owner_survives_a_panic_in_next_deadline: Due,
+    every_owner_survives_a_panic_in_next_deadline: NextDeadline,
     every_owner_survives_a_panic_before_the_sub_is_kept: Subscribed,
 }
 
 #[test]
 fn texts_keep_the_edit_made_before_the_panic() {
-    let fell = sweep(Part::Texts, At::Input, (text, letter), |h, name| {
-        let text = h.text("a.rs");
-        assert!(["alpha\n", "xalpha\n"].contains(&&*text), "{name}");
-        sane(h, &text);
-        // Правка упавшей доставки - в истории.
-        h.key("Ctrl+Z");
-        assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
-    });
+    let fell = sweep(
+        ComponentId::Texts,
+        ComponentCall::Input,
+        (text, letter),
+        |h, name| {
+            let text = h.text("a.rs");
+            assert!(["alpha\n", "xalpha\n"].contains(&&*text), "{name}");
+            sane(h, &text);
+            // Правка упавшей доставки - в истории.
+            h.key("Ctrl+Z");
+            assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
+        },
+    );
     assert!(fell > 4, "{fell}");
 }
 
@@ -813,16 +865,16 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
         static VERSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     }
     fn has(h: &Harness) -> Option<u64> {
-        h.exec.seen().version::<Has>(&h.path("a.rs"))
+        h.exec.views().version::<TextPresence>(&h.path("a.rs"))
     }
     let mut h = Harness::new(FILES, false);
     watched(&mut h);
-    let before = h.exec.seen().version::<Text>(&h.path("a.rs"));
+    let before = h.exec.views().version::<Text>(&h.path("a.rs"));
     h.key("x");
-    assert_ne!(h.exec.seen().version::<Text>(&h.path("a.rs")), before);
+    assert_ne!(h.exec.views().version::<Text>(&h.path("a.rs")), before);
     let fell = sweep(
-        Part::Texts,
-        At::View,
+        ComponentId::Texts,
+        ComponentCall::ComputeView,
         (watched, |h| h.key("x")),
         |h, name| {
             assert_eq!(has(h), VERSION.get(), "{name}");
@@ -838,7 +890,7 @@ fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
 fn panic_in_under_cancels_this_press_only() {
     both(FILES, |h| {
         text(h);
-        h.panic_at(Part::Texts, At::Under, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::HitTest, 0);
         h.click(&h.text_area("a.rs"), 0, 3);
         h.assert_fell();
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 0);
@@ -852,7 +904,7 @@ fn panic_in_under_cancels_this_press_only() {
 fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
     both(FILES, |h| {
         text(h);
-        h.panic_at(Part::Texts, At::Paint, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Paint, 0);
         h.key("x");
         h.assert_fell();
         assert_eq!(
@@ -862,7 +914,7 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
         );
         sane(h, "xalpha\n");
         h.key("Ctrl+F");
-        h.panic_at(Part::Search, At::Paint, 0);
+        h.panic_at(ComponentId::Search, ComponentCall::Paint, 0);
         h.key("f");
         h.assert_fell();
         assert!(h.see::<Prompt>(&()).is_none(), "сброшен");
@@ -881,14 +933,14 @@ fn panic_in_paint_without_news_gives_a_whole_frame() {
             |h: &Harness| [FRAME, RIM, LABEL, EDGES].map(|area| h.exec.drawn(&area).count());
         let before = count(h);
         assert_ne!(before, [0; 4]);
-        h.panic_at(Part::Layout, At::Paint, 0);
+        h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);
         h.key("Right");
         h.assert_fell();
         assert_eq!(count(h), before);
         // Сбой уже сказан, а указатель клавишей не считается: падение ничего нового не публикует.
-        h.panic_at(Part::Layout, At::Paint, 0);
+        h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);
         let tab = h.tab("a.rs");
-        h.exec.pointer(tab);
+        h.exec.move_pointer(tab);
         h.assert_fell();
         assert_eq!(count(h), before);
     });
@@ -897,12 +949,12 @@ fn panic_in_paint_without_news_gives_a_whole_frame() {
 #[test]
 fn panic_of_the_popup_is_a_refusal_for_the_asker() {
     let fell = sweep(
-        Part::Popup,
-        At::Handle,
+        ComponentId::Popup,
+        ComponentCall::Handle,
         (edited, |h| h.quit()),
         |h, name| {
             h.settle();
-            assert!(!h.popup(AreaId::Modal) && !h.exec.closed(), "{name}");
+            assert!(!h.popup(AreaId::Modal) && !h.exec.should_close(), "{name}");
             sane(h, "xalpha\n");
             h.quit();
             assert!(h.popup(AreaId::Modal), "следующее окошко открывается");
@@ -916,7 +968,7 @@ fn panic_of_the_popup_is_a_refusal_for_the_asker() {
 fn question_of_the_fallen_asker_does_not_reach_the_service() {
     both(FILES, |h| {
         text(h);
-        h.panic_at(Part::Witness, At::View, 0);
+        h.panic_at(ComponentId::ObserverProbe, ComponentCall::ComputeView, 0);
         h.exec.send(WitnessMsg::Window);
         h.assert_fell();
         assert!(!h.popup(AreaId::Modal));
@@ -930,7 +982,7 @@ fn question_of_the_fallen_asker_does_not_reach_the_service() {
 fn reset_of_the_asker_takes_its_question_off() {
     both(FILES, |h| {
         asked(h);
-        h.panic_at(Part::Guard, At::On, 0);
+        h.panic_at(ComponentId::UnsavedChanges, ComponentCall::OnEvent, 0);
         h.key("Left");
         h.assert_fell();
         assert!(!h.popup(AreaId::Modal));
@@ -949,12 +1001,12 @@ fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
             h.change_on_disk(name, "с диска");
         }
         assert_eq!(h.questions(), 3);
-        h.panic_at(Part::Disk, At::Handle, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         h.change_on_disk("a.rs", "с диска 2");
         h.assert_fell();
         assert_eq!(h.questions(), 3);
         assert!(h.visible(&h.question("a.rs")));
-        h.panic_at(Part::Popup, At::Input, 0);
+        h.panic_at(ComponentId::Popup, ComponentCall::Input, 0);
         h.key("Left");
         h.assert_fell();
         assert_eq!(h.questions(), 3);
@@ -967,14 +1019,19 @@ fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
 #[test]
 fn watch_survives_the_reset_and_lost_changes_are_checked() {
     let foreign: fn(&mut Harness) = |h| h.change_on_disk("a.rs", "один\n");
-    let fell = sweep(Part::Disk, At::Handle, (text, foreign), |h, name| {
-        // Доставка упала вместе с заказанной сверкой: полная сверка по сроку.
-        h.wait(0);
-        h.settle();
-        assert_eq!(h.text("a.rs"), "один\n", "{name}");
-        h.change_on_disk("a.rs", "два\n");
-        assert_eq!(h.text("a.rs"), "два\n", "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Disk,
+        ComponentCall::Handle,
+        (text, foreign),
+        |h, name| {
+            // Доставка упала вместе с заказанной сверкой: полная сверка по сроку.
+            h.wait(0);
+            h.settle();
+            assert_eq!(h.text("a.rs"), "один\n", "{name}");
+            h.change_on_disk("a.rs", "два\n");
+            assert_eq!(h.text("a.rs"), "два\n", "{name}");
+        },
+    );
     assert!(fell > 0);
 }
 
@@ -984,7 +1041,7 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
         h.open("a.rs", false);
         h.open("b.rs", false);
         assert_eq!(h.started(), 1);
-        h.panic_at(Part::Servers, At::Changed, 0);
+        h.panic_at(ComponentId::Servers, ComponentCall::Changed, 0);
         h.key("x");
         h.assert_fell();
         h.settle();
@@ -1000,7 +1057,7 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
 fn watch_ordered_and_not_kept_is_never_opened() {
     for reversed in [false, true] {
         let mut h = Harness::unstarted(FILES, reversed);
-        h.panic_at(Part::Disk, At::Subscribed, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::Subscribed, 0);
         h.exec.start();
         h.assert_fell();
         h.settle();
@@ -1016,10 +1073,10 @@ fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
         let mut step = 0;
         loop {
             let mut h = Harness::unstarted(FILES, reversed);
-            h.panic_at(Part::Disk, At::Changed, step);
+            h.panic_at(ComponentId::Disk, ComponentCall::Changed, step);
             h.exec.start();
-            if fuse::armed().is_some() {
-                fuse::arm(None);
+            if panic_injection::pending().is_some() {
+                panic_injection::inject(None);
                 break;
             }
             h.settle();
@@ -1037,12 +1094,19 @@ fn watch_ordered_by_a_fallen_delivery_is_opened_once() {
 /// Общая сверка `whole` требует ровно одну слежку - за нынешним корнем.
 #[test]
 fn changed_root_moves_the_watch_wherever_disk_falls() {
-    assert!(sweep(Part::Disk, At::Changed, (text, other_project), whole) > 3);
+    assert!(
+        sweep(
+            ComponentId::Disk,
+            ComponentCall::Changed,
+            (text, other_project),
+            whole
+        ) > 3
+    );
 }
 
 #[test]
 fn tabs_follow_the_texts_wherever_panes_falls() {
-    for at in [At::Handle, At::Changed] {
+    for at in [ComponentCall::Handle, ComponentCall::Changed] {
         let close: fn(&mut Harness) = |h| {
             h.close("b.rs");
             h.settle();
@@ -1051,11 +1115,11 @@ fn tabs_follow_the_texts_wherever_panes_falls() {
             (nothing as fn(&mut Harness), opening as fn(&mut Harness)),
             (two_sides, close),
         ] {
-            let fell = sweep(Part::Panes, at, way, |h, name| {
+            let fell = sweep(ComponentId::Panes, at, way, |h, name| {
                 h.check();
                 whole(h, name);
             });
-            assert!(fell > 0 || at == At::Handle);
+            assert!(fell > 0 || at == ComponentCall::Handle);
         }
     }
 }
@@ -1075,28 +1139,38 @@ fn question_of_a_closed_file_does_not_return_with_it() {
         let paths = ["a.rs", "b.rs"].map(|name| h.path(name)).into();
         h.exec.send(TextsMsg::Drop { paths });
     };
-    let fell = sweep(Part::Disk, At::Changed, (two_held, close), |h, name| {
-        h.settle();
-        h.wait(1000);
-        h.settle();
-        for file in ["a.rs", "b.rs"] {
-            h.open(file, false);
-            assert_eq!((h.questions(), h.dirty(file)), (0, false), "{name}");
-        }
-    });
+    let fell = sweep(
+        ComponentId::Disk,
+        ComponentCall::Changed,
+        (two_held, close),
+        |h, name| {
+            h.settle();
+            h.wait(1000);
+            h.settle();
+            for file in ["a.rs", "b.rs"] {
+                h.open(file, false);
+                assert_eq!((h.questions(), h.dirty(file)), (0, false), "{name}");
+            }
+        },
+    );
     assert!(fell > 8, "{fell}");
 }
 
 /// Вопрос снят, а перечитывание пропало вместе с доставкой.
 #[test]
 fn file_taken_from_disk_is_taken_or_asked_about_again() {
-    let fell = sweep(Part::Disk, At::Handle, (held, enter), |h, name| {
-        h.settle();
-        h.wait(0);
-        h.settle();
-        let taken = h.text("a.rs") == "с диска\n";
-        assert_eq!(h.questions(), usize::from(!taken), "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Disk,
+        ComponentCall::Handle,
+        (held, enter),
+        |h, name| {
+            h.settle();
+            h.wait(0);
+            h.settle();
+            let taken = h.text("a.rs") == "с диска\n";
+            assert_eq!(h.questions(), usize::from(!taken), "{name}");
+        },
+    );
     assert!(fell > 2, "{fell}");
 }
 
@@ -1108,14 +1182,23 @@ fn question_to_the_fallen_servers_is_refused_and_the_process_is_one() {
         h.exec
             .send(WitnessMsg::Ask(Kind::Info(Cursor { line: 0, column: 0 })));
     }
-    let fell = sweep(Part::Servers, At::Handle, (asking, letter), |h, name| {
-        h.settle();
-        assert_eq!(h.see::<Note>(&()).unwrap().answers.len(), 1, "{name}");
-        assert_eq!(h.servers(), [Language::Rust], "{name}");
-        h.point("a.rs", 0, 0);
-        h.settle();
-        assert!(h.hint().unwrap().starts_with("xalpha"), "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Servers,
+        ComponentCall::Handle,
+        (asking, letter),
+        |h, name| {
+            h.settle();
+            assert_eq!(
+                h.see::<ObserverRecord>(&()).unwrap().answers.len(),
+                1,
+                "{name}"
+            );
+            assert_eq!(h.servers(), [Language::Rust], "{name}");
+            h.point("a.rs", 0, 0);
+            h.settle();
+            assert!(h.hint().unwrap().starts_with("xalpha"), "{name}");
+        },
+    );
     assert!(fell > 3, "{fell}");
 }
 
@@ -1123,12 +1206,17 @@ fn question_to_the_fallen_servers_is_refused_and_the_process_is_one() {
 #[test]
 fn file_is_opened_again_after_the_fallen_opening() {
     let ask: fn(&mut Harness) = |h| h.ask_open("a.rs", false);
-    let fell = sweep(Part::Texts, At::Handle, (nothing, ask), |h, name| {
-        h.settle();
-        h.ask_open("a.rs", false);
-        h.settle();
-        assert_eq!(h.text("a.rs"), "alpha\n", "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Texts,
+        ComponentCall::Handle,
+        (nothing, ask),
+        |h, name| {
+            h.settle();
+            h.ask_open("a.rs", false);
+            h.settle();
+            assert_eq!(h.text("a.rs"), "alpha\n", "{name}");
+        },
+    );
     assert!(fell > 1, "{fell}");
 }
 
@@ -1139,17 +1227,17 @@ fn second_panic_in_a_row_is_survived() {
         text(h);
         h.ask_open("b.rs", false);
         let read = h.start();
-        fuse::arm(Some(Bomb {
-            part: Part::Panes,
-            at: At::Changed,
-            call: 0,
-            step: 0,
+        panic_injection::inject(Some(InjectedPanic {
+            component: ComponentId::Panes,
+            method: ComponentCall::Changed,
+            call_number: 0,
+            checkpoint: 0,
             times: 2,
         }));
         h.finish(read);
         h.assert_fell();
         h.settle();
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         let before = h.text("a.rs");
         h.key("z");
         assert_eq!(h.text("a.rs"), before, "клавиши у b.rs");
@@ -1162,15 +1250,19 @@ fn third_panic_of_anyone_is_the_exit() {
     for (pause, exits) in [(0, true), (6_000, false)] {
         both(FILES, |h| {
             text(h);
-            for part in [Part::Search, Part::Hints, Part::Servers] {
-                assert!(!h.exec.closed());
+            for part in [
+                ComponentId::Search,
+                ComponentId::Hints,
+                ComponentId::Servers,
+            ] {
+                assert!(!h.exec.should_close());
                 h.wait(pause);
-                h.panic_at(part, At::On, 0);
+                h.panic_at(part, ComponentCall::OnEvent, 0);
                 h.key("Left");
                 h.assert_fell();
             }
             h.settle();
-            assert_eq!(h.exec.closed(), exits);
+            assert_eq!(h.exec.should_close(), exits);
         });
     }
 }
@@ -1179,10 +1271,10 @@ fn third_panic_of_anyone_is_the_exit() {
 fn press_works_after_the_owner_of_the_window_fell() {
     both(FILES, |h| {
         asked(h);
-        h.panic_at(Part::Popup, At::Paint, 0);
+        h.panic_at(ComponentId::Popup, ComponentCall::Paint, 0);
         h.key("Right");
         h.assert_fell();
-        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
         h.press(h.at(&h.text_area("a.rs"), 0, 2), Button::Left);
         assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 2);
     });
@@ -1195,7 +1287,7 @@ fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
         edited(h);
         h.key("Ctrl+S");
         let written = h.start();
-        h.panic_at(Part::Disk, At::On, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_fell();
         h.finish(written);

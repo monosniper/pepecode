@@ -103,7 +103,9 @@ impl Strip {
     pub(super) fn inside(&self, at: Point) -> Option<(f64, f64)> {
         let place = crate::exec::view::Rect::from(self.area);
 
-        place.has(at).then_some((at.x - place.x, at.y - place.y))
+        place
+            .contains(at)
+            .then_some((at.x - place.x, at.y - place.y))
     }
 
     /// Перед какой вкладкой встанет брошенная в точке полосы; `dragged` - она сама, если отсюда.

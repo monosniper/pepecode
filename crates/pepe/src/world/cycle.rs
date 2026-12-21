@@ -131,7 +131,7 @@ impl Cycle {
 
     fn point(&mut self, at: Point) {
         self.at = at;
-        self.exec.pointer(at);
+        self.exec.move_pointer(at);
     }
 
     pub(super) fn mods(&self) -> Mods {
@@ -145,17 +145,17 @@ impl Cycle {
     /// Разбудили: итоги работ и пришедшее само - исполнителю.
     pub(super) fn news(&mut self) {
         while let Some(done) = self.lanes.ready() {
-            self.exec.done(done);
+            self.exec.work_finished(done);
         }
-        while self.exec.arrive() {}
+        while self.exec.receive_background() {}
     }
 
     /// Композитор ждёт кадра: едущее - на своё место к этому времени.
     pub(super) fn frame(&mut self) {
-        if self.exec.moving() {
+        if self.exec.is_animating() {
             self.wake();
         }
-        self.shown = self.exec.frames();
+        self.shown = self.exec.frame_count();
     }
 
     fn wake(&mut self) {
@@ -188,30 +188,30 @@ impl Cycle {
 
         Asks {
             until,
-            redraw: self.exec.moving() || self.exec.frames() != self.shown,
+            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown,
             cursor,
-            window: self.exec.take_window(),
-            exit: self.exec.closed(),
+            window: self.exec.take_window_ops(),
+            exit: self.exec.should_close(),
         }
     }
 
     /// Цикл кончился: начатые записи доходят до конца. Выхода не просили - окно пропало само,
     /// правки спасены.
     pub(super) fn end(&mut self) {
-        if !self.exec.closed() {
-            self.exec.abandon();
+        if !self.exec.should_close() {
+            self.exec.handle_window_lost();
         }
         loop {
             for work in self.exec.take_works() {
                 self.lanes.start(work);
             }
-            if self.exec.closed() {
+            if self.exec.should_close() {
                 return;
             }
             let Some(done) = self.lanes.wait() else {
                 return;
             };
-            self.exec.done(done);
+            self.exec.work_finished(done);
         }
     }
 }

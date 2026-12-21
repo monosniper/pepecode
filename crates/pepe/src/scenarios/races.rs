@@ -4,11 +4,11 @@ use pepe_core::Cursor;
 
 use super::{
     harness::{CLOSE, Harness, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
-    exec::{view::AreaId, work::Lane},
-    panes::view::Shown,
+    exec::{view::AreaId, work::WorkQueue},
+    panes::view::ShownFiles,
     servers::msg::Kind,
     texts::{msg::TextsMsg, view::Text},
 };
@@ -19,7 +19,7 @@ const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n")];
 fn project(h: &mut Harness, name: &str) {
     let root = h.path(name);
     std::fs::create_dir_all(&root).unwrap();
-    h.exec.project(root);
+    h.exec.set_project(root);
 }
 
 /// Закрыть текст вместе с правками, не спрашивая.
@@ -29,7 +29,7 @@ fn drop_text(h: &mut Harness, name: &str) {
 }
 
 fn answers(h: &Harness) -> Vec<Option<String>> {
-    h.see::<Note>(&())
+    h.see::<ObserverRecord>(&())
         .map_or(Vec::new(), |note| note.answers.clone())
 }
 
@@ -76,7 +76,7 @@ fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
         h.finish(read);
         h.settle();
         assert_eq!(h.reads(), 2);
-        let shown = h.see::<Shown>(&()).unwrap();
+        let shown = h.see::<ShownFiles>(&()).unwrap();
         assert_eq!(
             (shown.right, &shown.shown[1]),
             (true, &Some(h.path("a.rs")))
@@ -158,7 +158,7 @@ fn check_overtaken_by_the_reload_asks_nothing() {
         h.key("Enter");
         let taken = h.start();
         h.watched(&["a.rs"]);
-        assert!(h.exec.arrive());
+        assert!(h.exec.receive_background());
         let check = h.start();
         h.finish(taken);
         h.key("y");
@@ -242,17 +242,17 @@ fn check_overtaken_by_our_own_write_asks_nothing() {
             h.open("a.rs", false);
             h.key("x");
             h.watched_as(&[("a.rs", false)]);
-            assert!(h.exec.arrive());
+            assert!(h.exec.receive_background());
             h.key("Ctrl+S");
             let works = h.exec.take_works();
             let (writes, rest): (Vec<_>, Vec<_>) = works
                 .into_iter()
-                .partition(|work| work.lane() == Lane::Writes);
+                .partition(|work| work.queue() == WorkQueue::Writes);
             let (checks, sends) = rest
                 .into_iter()
-                .partition(|work| work.lane() == Lane::Reads);
-            let run = |h: &Harness, works: Vec<crate::exec::work::Taken>| {
-                let run = |work: crate::exec::work::Taken| work.run(&*h.world);
+                .partition(|work| work.queue() == WorkQueue::Reads);
+            let run = |h: &Harness, works: Vec<crate::exec::work::RunnableWork>| {
+                let run = |work: crate::exec::work::RunnableWork| work.run(&*h.world);
 
                 works.into_iter().map(run).collect::<Vec<_>>()
             };
@@ -286,9 +286,9 @@ fn save_asked_while_writing_writes_the_latest_text() {
         h.key("Ctrl+S");
         h.quit();
         h.finish(first);
-        assert!(!h.exec.closed(), "вторая запись впереди");
+        assert!(!h.exec.should_close(), "вторая запись впереди");
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.on_disk("a.rs"), "xyalpha\n");
     });
 }
@@ -404,9 +404,9 @@ fn quit_right_after_the_save_waits_for_it() {
         h.key("Ctrl+S");
         h.quit();
         assert!(!h.popup(AreaId::Modal), "правки уже пишутся");
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");
     });
 }
@@ -420,7 +420,7 @@ fn action_after_the_quit_keeps_the_window() {
         h.quit();
         h.key("Left");
         h.settle();
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
     });
 }
 
@@ -434,7 +434,7 @@ fn refused_write_keeps_the_window_and_the_tab() {
             h.key("Ctrl+S");
             h.act(act);
             h.settle();
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
             assert_eq!(h.text("a.rs"), "xalpha\n");
             assert_eq!((h.questions(), h.on_disk("a.rs")), (1, "чужое\n".into()));
         });
@@ -470,12 +470,12 @@ fn exit_lets_the_rest_of_the_receivers_finish() {
         h.key("Enter");
         let write = h.start();
         h.finish(write);
-        assert!(!h.exec.closed(), "запись получателя не кончилась");
+        assert!(!h.exec.should_close(), "запись получателя не кончилась");
         h.key("y");
         assert_eq!(h.text("a.rs"), "xalpha\n", "ввод не берётся");
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(std::fs::read_to_string(trace).unwrap(), "след");
-        assert_eq!(h.see::<Note>(&()).unwrap().written, 1);
+        assert_eq!(h.see::<ObserverRecord>(&()).unwrap().written, 1);
     });
 }

@@ -13,10 +13,10 @@ use serde_json::json;
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{Part, view::Stack},
+    exec::{ComponentId, view::Stack},
     talk::{
         msg::TalkMsg,
-        view::{LINE, Permit},
+        view::{LINE, PermissionRequest},
     },
     world::ChatSignal,
 };
@@ -76,7 +76,7 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         h.open("a.txt", false);
         ask(h);
         assert!(h.visible(&LINE), "строка сообщения открыта");
-        assert_eq!(h.see::<Stack>(&()).unwrap().focus, LINE);
+        assert_eq!(h.see::<Stack>(&()).unwrap().focused_area, LINE);
         h.type_in("сделай");
         h.key("Enter");
         assert!(!h.visible(&LINE), "Enter закрыл строку");
@@ -228,7 +228,7 @@ fn reset_of_talk_puts_chats_out_and_scripts_are_checked_again() {
     both(FILES, |h| {
         chatting(h);
         let script = script(1);
-        h.exec.fell(Part::Talk);
+        h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
         assert!(h.chats().is_empty(), "процесс пережил сброс");
         assert_eq!(h.sign(), "");
@@ -250,20 +250,20 @@ fn permission_request_is_shown_until_answered() {
         h.claude(&script, update(asked));
         let line = Phrase::ClaudeAsks(&"Bash: ls").to_string();
         assert_eq!(
-            h.see::<Permit>(&()).unwrap().as_deref(),
+            h.see::<PermissionRequest>(&()).unwrap().as_deref(),
             Some(line.as_str())
         );
         let status = h.rows(&crate::status::view::STATUS);
         assert!(status.iter().any(|(_, it)| *it == line), "{status:?}");
         h.exec.send(TalkMsg::Permit(true));
         h.settle();
-        assert_eq!(h.see::<Permit>(&()).unwrap(), &None);
+        assert_eq!(h.see::<PermissionRequest>(&()).unwrap(), &None);
         assert_eq!(h.told(&script).1, [("r1".to_owned(), true)]);
         let asked = ChatUpdate::PermissionAsked("r2".into(), "Edit".into(), json!({}));
         h.claude(&script, update(asked));
         h.claude(&script, update(ChatUpdate::Ended));
         assert_eq!(
-            h.see::<Permit>(&()).unwrap(),
+            h.see::<PermissionRequest>(&()).unwrap(),
             &None,
             "запрос кончившегося чата"
         );
@@ -291,7 +291,7 @@ fn line_is_drawn_over_the_status_bar() {
         h.type_in("сделай");
         let rows: Vec<String> = h.rows(&LINE).into_iter().map(|(_, text)| text).collect();
         assert_eq!(rows, [t(Words::ClaudeLabel), "сделай"]);
-        let seen = h.exec.seen();
+        let seen = h.exec.views();
         let rect = |area| seen.place(area).map(|(_, it)| it.rect);
         assert_eq!(rect(&LINE), rect(&crate::status::view::STATUS));
     });
@@ -360,9 +360,13 @@ fn saved_chats_are_listed_and_opened() {
             .unwrap();
         h.exec.send(TalkMsg::List);
         h.settle();
-        let area = crate::files::view::listing(Part::Talk);
+        let area = crate::files::view::listing(ComponentId::ClaudeChats);
         assert!(h.visible(&area));
-        assert_eq!(h.see::<Stack>(&()).unwrap().focus, area, "клавиши - списку");
+        assert_eq!(
+            h.see::<Stack>(&()).unwrap().focused_area,
+            area,
+            "клавиши - списку"
+        );
         let rows: Vec<String> = h.rows(&area).into_iter().map(|(_, it)| it).collect();
         assert_eq!(rows, ["сейчас", "раньше"]);
         h.key("Down");
@@ -391,13 +395,13 @@ fn the_wheel_over_the_panel_head_scrolls_the_chats() {
         }
         h.exec.send(TalkMsg::List);
         h.settle();
-        let area = crate::files::view::listing(Part::Talk);
+        let area = crate::files::view::listing(ComponentId::ClaudeChats);
         let first = |h: &Harness| h.rows(&area).first().map(|(_, it)| it.clone());
         let top = first(h);
         assert!(top.is_some());
         let panel = h
             .exec
-            .seen()
+            .views()
             .place(&crate::files::view::PANEL)
             .unwrap()
             .1
@@ -420,7 +424,7 @@ fn saved_chats_are_not_listed_under_a_line_with_its_own_list() {
         let home = chat::home().unwrap();
         std::fs::create_dir_all(&home).unwrap();
         std::fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
-        let area = crate::files::view::listing(Part::Talk);
+        let area = crate::files::view::listing(ComponentId::ClaudeChats);
         h.key("Ctrl+Shift+N");
         h.settle();
         h.exec.send(TalkMsg::List);
@@ -454,7 +458,7 @@ fn saved_chats_are_not_listed_under_the_branches() {
         h.work();
         h.exec.send(TalkMsg::List);
         h.settle();
-        assert!(!h.visible(&crate::files::view::listing(Part::Talk)));
+        assert!(!h.visible(&crate::files::view::listing(ComponentId::ClaudeChats)));
     });
 }
 
@@ -465,7 +469,7 @@ fn no_saved_chats_are_told() {
         h.exec.send(TalkMsg::List);
         h.settle();
         assert_eq!(h.notice(), Some((t(Words::NoSavedChats), Tone::Plain)));
-        assert!(!h.visible(&crate::files::view::listing(Part::Talk)));
+        assert!(!h.visible(&crate::files::view::listing(ComponentId::ClaudeChats)));
     });
 }
 

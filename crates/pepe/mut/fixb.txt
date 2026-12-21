@@ -9,8 +9,11 @@
 
 # b1.03 полоса и у сервера без строения
 @ hints/crumbs.rs
--    module.is_some_and(|module| seen.see::<Served>(&module).is_some_and(|it| it.symbols))
-+    module.is_some_and(|module| seen.see::<Served>(&module).is_some())
+-    module.is_some_and(|module| {
+-        seen.read::<LanguageServer>(&module)
+-            .is_some_and(|it| it.symbols)
+-    })
++    module.is_some_and(|module| seen.read::<LanguageServer>(&module).is_some())
 
 # b1.04 щелчок ведёт к следующей части
 @ hints/crumbs.rs
@@ -24,8 +27,8 @@
 
 # b1.06 нажатие мимо части - тоже часть
 @ hints/crumbs.rs
--            None => Under::default(),
-+            None => Under { source: Source::Row(0), ..Under::default() },
+-            None => HitInfo::default(),
++            None => HitInfo { source: InputSource::Row(0), ..HitInfo::default() },
 
 # b2.01 строка статуса картинки без масштаба
 @ status/bar.rs
@@ -53,8 +56,8 @@
 
 # b5.01 список чатов и под строкой со своим списком
 @ talk/mod.rs
--        if crate::files::view::covered(&cx.seen()) {
-+        if crate::files::view::covered(&cx.seen()) && false {
+-        if crate::files::view::covered(&cx.views()) {
++        if crate::files::view::covered(&cx.views()) && false {
 
 # b5.02 строка файла по имени список чатов не держит
 @ files/view.rs
@@ -104,5 +107,8 @@
 
 # b7.01 клавиши у предпросмотра гасят черту показанной вкладки
 @ panes/mod.rs
--    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
-+    stack.is_none_or(|stack| *stack.ground() == EDITOR)
+-    stack.is_none_or(|stack| {
+-        *stack.focus_without_input() == EDITOR
+-            || stack.focus_without_input().component == ComponentId::Preview
+-    })
++    stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)

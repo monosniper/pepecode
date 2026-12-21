@@ -9,7 +9,7 @@ use pepe_lib::{
 };
 use pepe_ui::draw::Look;
 
-use crate::exec::{Key, One};
+use crate::exec::{SinglePublisher, ViewType};
 pub use crate::world::Language;
 
 /// Номера включённых модулей языков.
@@ -52,8 +52,8 @@ impl LanguagesView {
 /// Вид интерфейса: цвета, размеры с масштабом окна, подписи клавиш.
 pub struct Style;
 
-impl Key for Style {
-    type Pub = One<super::Config>;
+impl ViewType for Style {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = Arc<Look>;
 }
@@ -61,17 +61,17 @@ impl Key for Style {
 /// Раскладка клавиш: умолчания и переопределения пользователя.
 pub struct Keymap;
 
-impl Key for Keymap {
-    type Pub = One<super::Config>;
+impl ViewType for Keymap {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = Arc<Bindings>;
 }
 
 /// Переносятся ли строки текстов по ширине.
-pub struct Wraps;
+pub struct WrapSetting;
 
-impl Key for Wraps {
-    type Pub = One<super::Config>;
+impl ViewType for WrapSetting {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = bool;
 }
@@ -79,8 +79,8 @@ impl Key for Wraps {
 /// Папки с изменениями внутри - цветом изменённого.
 pub struct ChangedFolders;
 
-impl Key for ChangedFolders {
-    type Pub = One<super::Config>;
+impl ViewType for ChangedFolders {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = bool;
 }
@@ -88,8 +88,8 @@ impl Key for ChangedFolders {
 /// Показываются ли подсказки в коде.
 pub struct InlaySetting;
 
-impl Key for InlaySetting {
-    type Pub = One<super::Config>;
+impl ViewType for InlaySetting {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = bool;
 }
@@ -108,10 +108,10 @@ impl PartialEq for TuningView {
     }
 }
 
-pub struct Tuning;
+pub struct CurrentSettings;
 
-impl Key for Tuning {
-    type Pub = One<super::Config>;
+impl ViewType for CurrentSettings {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = TuningView;
 }
@@ -125,18 +125,18 @@ pub struct ToolsView {
     pub claude: String,
 }
 
-pub struct Tools;
+pub struct ToolCommands;
 
-impl Key for Tools {
-    type Pub = One<super::Config>;
+impl ViewType for ToolCommands {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = ToolsView;
 }
 
 pub struct Languages;
 
-impl Key for Languages {
-    type Pub = One<super::Config>;
+impl ViewType for Languages {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = LanguagesView;
 }
@@ -149,10 +149,10 @@ pub struct ChecksView {
     pub whole: bool,
 }
 
-pub struct Checks;
+pub struct CheckSettings;
 
-impl Key for Checks {
-    type Pub = One<super::Config>;
+impl ViewType for CheckSettings {
+    type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = ChecksView;
 }

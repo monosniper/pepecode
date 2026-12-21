@@ -14,11 +14,11 @@ use super::{
 use crate::{
     exec::{
         Cx, Reply,
-        input::{Act, Source},
+        input::{Action, InputSource},
         view::{Origin, Point},
-        work::{Answer, Lane, Query, Slot},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    panes::view::Shown,
+    panes::view::ShownFiles,
     popup::{
         Popup,
         msg::{Anchor, Ask, Choice, Item, Listing, Picked, Question, Sign, Size},
@@ -73,8 +73,11 @@ fn question(title: String, path: &Path, text: Label, go: Label, size: Size) -> A
 impl Disk {
     /// Меню у кодировки показанного текста: перечитать в другой, сохранить в другой.
     pub(super) fn encoding_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let shown = cx.see::<Shown>(&()).and_then(|shown| shown.active());
-        let Some(path) = shown.filter(|path| cx.see::<Text>(path).is_some()).cloned() else {
+        let shown = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let Some(path) = shown
+            .filter(|path| cx.read::<Text>(path).is_some())
+            .cloned()
+        else {
             return;
         };
         self.anchor = Some(at);
@@ -88,7 +91,7 @@ impl Disk {
     /// Кодировки, в которые текст `path` перечитывается (`reread`) или сохраняется; нынешняя
     /// отмечена.
     fn encodings(&mut self, path: PathBuf, reread: bool, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let encoding = text.snapshot.encoding();
@@ -112,8 +115,8 @@ impl Disk {
         };
         let listing = Listing {
             origin: Some(Origin {
-                act: Act::Menu,
-                source: Source::Encoding,
+                action: Action::Menu,
+                source: InputSource::Encoding,
             }),
             anchor: Anchor::Point(at),
             items,
@@ -124,7 +127,7 @@ impl Disk {
     }
 
     fn pick(&mut self, path: PathBuf, ask: Ask, slot: &'static str, pick: Pick, cx: &mut Cx<Self>) {
-        let slot = Slot::of(slot, &path);
+        let slot = RequestSlot::for_file(slot, &path);
         cx.ask::<Popup>(ask, slot, move |answer| DiskMsg::Picked {
             path: path.clone(),
             pick: pick.clone(),
@@ -164,7 +167,7 @@ impl Disk {
 
     /// Перечитать текст `path` в `encoding`: с правками - после вопроса.
     fn reread_in(&mut self, path: PathBuf, encoding: Encoding, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         if !text.dirty {
@@ -183,13 +186,15 @@ impl Disk {
 
     /// Чтение файла `path` в `encoding` вместо нынешнего текста.
     fn reread(&mut self, path: PathBuf, encoding: Encoding, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (revision, file) = (text.revision(), path.clone());
-        let query = Query::new(Lane::Reads, move |world| read_in(world, &file, encoding));
-        let slot = Slot::of(REREAD, &path);
-        cx.query(query.at(slot), move |answer| DiskMsg::Reread {
+        let query = Query::new(WorkQueue::Reads, move |world| {
+            read_in(world, &file, encoding)
+        });
+        let slot = RequestSlot::for_file(REREAD, &path);
+        cx.query(query.in_slot(slot), move |answer| DiskMsg::Reread {
             path: path.clone(),
             revision,
             answer,
@@ -207,11 +212,11 @@ impl Disk {
     ) {
         let (buffer, stamp) = match answer {
             Answer::Fresh(Ok(read)) => read,
-            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
-            Answer::Cached(_) | Answer::Failed => return cx.to(StatusMsg::Fail(NOTICE.into())),
+            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
+            Answer::Cached(_) | Answer::Failed => return cx.send(StatusMsg::Fail(NOTICE.into())),
         };
         let Some(text) = cx
-            .see::<Text>(&path)
+            .read::<Text>(&path)
             .filter(|text| text.revision() == revision)
         else {
             return;
@@ -219,7 +224,7 @@ impl Disk {
         let stamp = Some(stamp);
         if buffer.same_as(&text.snapshot) {
             let state = text.state;
-            return cx.to(TextsMsg::Saved {
+            return cx.send(TextsMsg::Saved {
                 path,
                 revision,
                 state,
@@ -227,11 +232,11 @@ impl Disk {
             });
         }
         if !buffer.is_supported() {
-            return cx.to(StatusMsg::Show(
+            return cx.send(StatusMsg::Show(
                 Phrase::NoLongerText(&path.display()).to_string(),
             ));
         }
-        cx.to(TextsMsg::Reload {
+        cx.send(TextsMsg::Reload {
             path,
             revision,
             buffer,
@@ -241,7 +246,7 @@ impl Disk {
 
     /// Запись отказала: знака `sign` нет в кодировке текста `path` - окошко, сохранить ли в UTF-8.
     pub(super) fn unencodable(&mut self, path: PathBuf, sign: char, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let encoding = text.snapshot.encoding().name();
@@ -258,6 +263,6 @@ impl Disk {
 /// Текст `path` пишется в `encoding`: кодировка - правка текста, затем запись.
 fn save_in(path: PathBuf, encoding: Encoding, cx: &mut Cx<Disk>) {
     let paths = vec![path.clone()];
-    cx.to(TextsMsg::Encode { path, encoding });
-    cx.to(TextsMsg::Save { paths, over: false });
+    cx.send(TextsMsg::Encode { path, encoding });
+    cx.send(TextsMsg::Save { paths, over: false });
 }

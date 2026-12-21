@@ -10,11 +10,11 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Button,
         view::{AreaId, Point},
     },
-    popup::view::Listed,
+    popup::view::OpenMenu,
     search::view::Prompt,
     texts::{
         msg::{Aim, Cause, How, TextsMsg},
@@ -188,7 +188,7 @@ fn paste_asked_before_a_fall_is_forgotten() {
         h.open("a.txt", false);
         h.foreign("чужое");
         h.key("Ctrl+V");
-        h.exec.fell(Part::Texts);
+        h.exec.panic_component(ComponentId::Texts);
         h.settle();
         assert_eq!(h.text("a.txt"), ONE[0].1);
         h.click(&h.text_area("a.txt"), 2, 0);
@@ -315,7 +315,7 @@ fn fallen_paste_keeps_the_text_and_the_next_one_lands() {
         h.foreign("P");
         h.key("Ctrl+V");
         h.key("Ctrl+V");
-        h.panic_at(Part::Texts, At::Handle, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.work();
         h.assert_fell();
         assert_eq!(h.text("a.txt"), ONE[0].1, "обе забыты");
@@ -417,7 +417,7 @@ fn switched_wrap_outlives_the_tab_the_rename_and_a_fall() {
         assert!(h.wrapped() && pieces(h, "c.txt") > 1);
 
         h.close("c.txt");
-        h.panic_at(Part::Texts, At::Handle, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.key("Alt+Z");
         h.assert_fell();
         assert!(!h.wrapped(), "переключение упало");
@@ -428,7 +428,7 @@ fn switched_wrap_outlives_the_tab_the_rename_and_a_fall() {
 
 /// Пункты меню без подписей сочетаний.
 fn items(h: &Harness) -> Vec<String> {
-    let menu = h.see::<Listed>(&());
+    let menu = h.see::<OpenMenu>(&());
 
     menu.map_or(Vec::new(), |menu| {
         menu.items.iter().map(|item| item.text.clone()).collect()
@@ -490,7 +490,7 @@ fn menu_of_the_text_goes_by_its_state() {
 }
 
 fn menu_area() -> crate::exec::view::AreaRef {
-    crate::exec::view::AreaRef::new(Part::Popup, AreaId::Menu)
+    crate::exec::view::AreaRef::new(ComponentId::Popup, AreaId::Menu)
 }
 
 #[test]
@@ -530,7 +530,7 @@ fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
             ..at
         });
         let over = |h: &mut Harness, at| {
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             h.exec.cursor() == crate::exec::input::Cursor::Pointer
         };
         let sign = sign.into_iter().find(|at| over(h, *at)).expect("знак");

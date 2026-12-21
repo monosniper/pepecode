@@ -10,7 +10,7 @@ use pepe_lib::session::{
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{Part, view::Project},
+    exec::{ComponentId, view::Project},
     session::msg::SessionMsg,
 };
 
@@ -85,7 +85,7 @@ fn window_that_changed_only_its_size_is_kept_and_survives_a_crash() {
         due(h);
         assert_eq!(state(h, "window").as_deref(), Some("600 300"));
         for _ in 0..3 {
-            h.exec.stumbled();
+            h.exec.handle_internal_panic();
         }
         assert!(h.exec.crashed());
         assert_eq!(state(h, "window").as_deref(), Some("600 300"));
@@ -98,10 +98,10 @@ fn exit_waits_for_the_write_of_the_session() {
         h.open("a.rs", false);
         h.settle();
         h.close_button();
-        assert!(!h.exec.closed(), "запись сеанса ещё идёт");
+        assert!(!h.exec.should_close(), "запись сеанса ещё идёт");
         assert_eq!(session(h), None);
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         let a = h.path("a.rs").display().to_string();
         assert!(session(h).unwrap().contains(&format!("tab {a}\n")));
     });
@@ -162,7 +162,7 @@ fn panic_of_the_guard_keeps_the_project() {
         h.key("x");
         h.exec.send(SessionMsg::Open(other(h)));
         h.settle();
-        h.exec.fell(Part::Guard);
+        h.exec.panic_component(ComponentId::UnsavedChanges);
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert_eq!(h.text("a.rs"), "xalpha\n");
@@ -239,7 +239,7 @@ fn discarded_rescue_is_forgotten() {
 fn rescued_is_kept_while_the_question_is_not_answered() {
     for reversed in [false, true] {
         let mut h = rescued(reversed);
-        h.exec.fell(Part::Popup);
+        h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
     }
@@ -311,7 +311,7 @@ fn write_of_the_session_survives_a_panic_of_its_owner() {
         h.key("F9");
         h.tick(Duration::from_secs(2));
         h.exec.wake();
-        h.exec.fell(Part::Session);
+        h.exec.panic_component(ComponentId::Session);
         h.settle();
         assert!(session(h).is_some());
     });
@@ -410,7 +410,7 @@ fn review_window_neither_reads_nor_writes_the_session() {
         assert_eq!(fs::read_to_string(&file).unwrap(), text, "сеанс не записан");
         assert_eq!(state(&h, "window").as_deref(), Some("800 400"));
         // Другой проект в окне просмотра - и после сброса `Session` его сеанс не читается.
-        h.exec.fell(Part::Session);
+        h.exec.panic_component(ComponentId::Session);
         h.settle();
         let other = other(&h);
         fs::write(other.join("x.rs"), "x\n").unwrap();
@@ -435,18 +435,18 @@ fn review_window_neither_reads_nor_writes_the_session() {
 fn project_menu_without_a_point_stands_at_the_left_edge() {
     both(FILES, |h| {
         let origin = crate::exec::view::Origin {
-            act: crate::exec::input::Act::MainMenu,
-            source: crate::exec::input::Source::Keyboard,
+            action: crate::exec::input::Action::MainMenu,
+            source: crate::exec::input::InputSource::Keyboard,
         };
         h.exec
             .send(crate::session::msg::SessionMsg::Menu { origin, at: None });
         h.settle();
         let menu = crate::exec::view::AreaRef {
-            part: Part::Popup,
+            component: ComponentId::Popup,
             area: crate::exec::view::AreaId::Menu,
         };
         let menu = crate::exec::place_of(&h.exec, &menu).expect("меню");
-        let head = crate::layout::view::under_project(&h.exec.seen()).unwrap();
+        let head = crate::layout::view::under_project(&h.exec.views()).unwrap();
         assert!(head.x > 0.0, "кнопка проекта не у края: {head:?}");
         assert_eq!(menu.y, head.y, "под заголовком");
         assert!(
@@ -473,7 +473,7 @@ fn session_written_by_main_is_read() {
         );
         let a = h.see::<crate::texts::view::Text>(&h.path("a.rs")).unwrap();
         assert_eq!(a.snapshot.encoding().name(), "windows-1251");
-        let open = h.see::<crate::files::view::Folders>(&()).unwrap();
+        let open = h.see::<crate::files::view::ExpandedFolders>(&()).unwrap();
         assert!(open.contains(&h.path("sub")), "{open:?}");
         h.check();
     }
@@ -521,7 +521,7 @@ fn written_session_is_read_back_the_same() {
         h.key("Alt+Z");
         h.close_button();
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         let text = session(&h).unwrap();
         let dir = h.path("");
         let mut again = Harness::of(
@@ -587,7 +587,7 @@ fn welcomed(reversed: bool) -> Harness {
 }
 
 fn recent(h: &Harness) -> (Vec<String>, usize) {
-    let view = h.see::<crate::session::view::Recent>(&()).unwrap();
+    let view = h.see::<crate::session::view::RecentProjects>(&()).unwrap();
     let names = view
         .recent
         .iter()
@@ -689,10 +689,10 @@ fn second_folder_choice_waits_for_the_first() {
         let mut h = welcomed(reversed);
         h.key("Ctrl+O");
         let signs = |h: &Harness| {
-            let working = h.see::<crate::exec::view::Working>(&()).unwrap();
+            let working = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
             let choosing = working
                 .iter()
-                .filter(|(sign, _)| *sign == crate::list::Sign::Choosing);
+                .filter(|(sign, _)| *sign == crate::registry::WorkIndicator::Choosing);
 
             choosing.count()
         };
@@ -721,7 +721,7 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
         h.menu_button();
         h.settle();
         let items = |h: &Harness| {
-            let menu = h.see::<crate::popup::view::Listed>(&()).unwrap();
+            let menu = h.see::<crate::popup::view::OpenMenu>(&()).unwrap();
 
             menu.items
                 .iter()
@@ -751,14 +751,19 @@ fn project_menu_opens_a_recent_project_and_forgets_one() {
 
 #[test]
 fn welcome_survives_its_panics() {
-    use crate::exec::At;
-    for at in [At::Input, At::Under, At::Paint, At::View] {
+    use crate::exec::ComponentCall;
+    for at in [
+        ComponentCall::Input,
+        ComponentCall::HitTest,
+        ComponentCall::Paint,
+        ComponentCall::ComputeView,
+    ] {
         for reversed in [false, true] {
             let mut h = welcomed(reversed);
             h.key("Down");
-            h.panic_at(Part::Session, at, 0);
+            h.panic_at(ComponentId::Session, at, 0);
             let p1 = h.label(&WELCOME, "p1");
-            h.exec.pointer(p1);
+            h.exec.move_pointer(p1);
             h.key("Down");
             h.settle();
             h.assert_fell();
@@ -822,7 +827,7 @@ fn places_survive_a_panic_of_the_session() {
         h.key("Down");
         h.close("c.rs");
         h.settle();
-        h.exec.fell(Part::Session);
+        h.exec.panic_component(ComponentId::Session);
         h.settle();
         h.open("c.rs", false);
         let c = h.path("c.rs");
@@ -848,12 +853,12 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
         h.key("x");
         let text = h.text("a.rs");
         for _ in 0..3 {
-            h.exec.stumbled();
+            h.exec.handle_internal_panic();
         }
         assert!(h.exec.crashed());
         assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()), "спасено");
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(
             h.rescued("a.rs").as_deref(),
             Some(text.as_str()),
@@ -880,7 +885,7 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
         h.key("Left");
         h.key("Enter");
         for _ in 0..3 {
-            h.exec.stumbled();
+            h.exec.handle_internal_panic();
         }
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
         h.settle();
@@ -899,7 +904,7 @@ fn rescue_after_a_discard_outlives_the_forget_of_the_discarded() {
 fn rescue_not_restored_outlives_a_write_of_the_file() {
     for reversed in [false, true] {
         let mut h = rescued(reversed);
-        h.exec.fell(Part::Popup);
+        h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!(h.title(), None);
         assert_eq!(h.text("a.rs"), "<закрыт>");
@@ -970,10 +975,10 @@ fn rescue_without_a_project_is_asked_about_again() {
         open(&mut h);
         h.key("x");
         for _ in 0..3 {
-            h.exec.stumbled();
+            h.exec.handle_internal_panic();
         }
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"), "спасено");
         let mut again = Harness::rooted(dir, std::path::PathBuf::new(), window, reversed);
         again.begin();
@@ -1013,8 +1018,8 @@ fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
 #[test]
 fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
     use crate::exec::{
-        At,
-        fuse::{self, Bomb},
+        ComponentCall,
+        panic_injection::{self, InjectedPanic},
     };
     let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
     for reversed in [false, true] {
@@ -1025,16 +1030,16 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
                 let file = h.state_file("sessions").join(session_name(&root));
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
-                fuse::arm(Some(Bomb {
-                    part: Part::Session,
-                    at: At::Handle,
-                    call,
-                    step,
+                panic_injection::inject(Some(InjectedPanic {
+                    component: ComponentId::Session,
+                    method: ComponentCall::Handle,
+                    call_number: call,
+                    checkpoint: step,
                     times: 1,
                 }));
                 h.begin();
-                let blown = fuse::armed().is_none();
-                fuse::arm(None);
+                let blown = panic_injection::pending().is_none();
+                panic_injection::inject(None);
                 h.key("F9");
                 due(&mut h);
                 let open = h.tabs().contains("a.rs");
@@ -1055,8 +1060,8 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
 #[test]
 fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
     use crate::exec::{
-        At,
-        fuse::{self, Bomb},
+        ComponentCall,
+        panic_injection::{self, InjectedPanic},
     };
     let text = "tab <проект>/a.rs\nshown <проект>/a.rs\n";
     for reversed in [false, true] {
@@ -1067,15 +1072,15 @@ fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
                 let file = h.state_file("sessions").join(session_name(&root));
                 fs::create_dir_all(file.parent().unwrap()).unwrap();
                 fs::write(&file, text.replace("<проект>", root.to_str().unwrap())).unwrap();
-                fuse::arm(Some(Bomb {
-                    part: Part::Session,
-                    at: At::Handle,
-                    call,
-                    step,
+                panic_injection::inject(Some(InjectedPanic {
+                    component: ComponentId::Session,
+                    method: ComponentCall::Handle,
+                    call_number: call,
+                    checkpoint: step,
                     times: 1,
                 }));
                 h.begin();
-                fuse::arm(None);
+                panic_injection::inject(None);
                 h.settle();
                 assert!(
                     h.tabs().contains("a.rs"),
@@ -1103,10 +1108,10 @@ fn write_in_a_second_window_keeps_the_rescue_of_the_first() {
         first.open("a.rs", false);
         first.key("x");
         for _ in 0..3 {
-            first.exec.stumbled();
+            first.exec.handle_internal_panic();
         }
         first.settle();
-        assert!(first.exec.closed());
+        assert!(first.exec.should_close());
         assert_eq!(first.rescued("a.rs").as_deref(), Some("xalpha\n"));
         second.key("y");
         second.key("Ctrl+S");
@@ -1137,8 +1142,8 @@ fn project_left_and_reopened_at_once_reads_its_kept_session() {
 #[test]
 fn panic_while_the_session_is_kept_does_not_count_it_written() {
     use crate::exec::{
-        At,
-        fuse::{self, Bomb},
+        ComponentCall,
+        panic_injection::{self, InjectedPanic},
     };
     for reversed in [false, true] {
         for step in 0..12 {
@@ -1147,19 +1152,19 @@ fn panic_while_the_session_is_kept_does_not_count_it_written() {
             h.open("a.rs", false);
             h.settle();
             h.key("F9");
-            fuse::arm(Some(Bomb {
-                part: Part::Session,
-                at: At::Deadline,
-                call: 0,
-                step,
+            panic_injection::inject(Some(InjectedPanic {
+                component: ComponentId::Session,
+                method: ComponentCall::Deadline,
+                call_number: 0,
+                checkpoint: step,
                 times: 1,
             }));
             due(&mut h);
-            let blown = fuse::armed().is_none();
-            fuse::arm(None);
+            let blown = panic_injection::pending().is_none();
+            panic_injection::inject(None);
             h.close_button();
             h.settle();
-            assert!(h.exec.closed());
+            assert!(h.exec.should_close());
             let a = h.path("a.rs").display().to_string();
             let kept = session_of(&h, &root).unwrap_or_default();
             assert!(
@@ -1175,8 +1180,8 @@ fn panic_while_the_session_is_kept_does_not_count_it_written() {
 #[test]
 fn panic_while_the_session_is_kept_writes_it_on_the_next_deadline() {
     use crate::exec::{
-        At,
-        fuse::{self, Bomb},
+        ComponentCall,
+        panic_injection::{self, InjectedPanic},
     };
     for reversed in [false, true] {
         for step in 0..12 {
@@ -1184,15 +1189,15 @@ fn panic_while_the_session_is_kept_writes_it_on_the_next_deadline() {
             h.open("a.rs", false);
             h.settle();
             h.key("F9");
-            fuse::arm(Some(Bomb {
-                part: Part::Session,
-                at: At::Deadline,
-                call: 0,
-                step,
+            panic_injection::inject(Some(InjectedPanic {
+                component: ComponentId::Session,
+                method: ComponentCall::Deadline,
+                call_number: 0,
+                checkpoint: step,
                 times: 1,
             }));
             due(&mut h);
-            fuse::arm(None);
+            panic_injection::inject(None);
             due(&mut h);
             let a = h.path("a.rs").display().to_string();
             let kept = session(&h).unwrap_or_default();
@@ -1266,7 +1271,7 @@ fn restored_rescue_edited_before_its_write_is_forgotten() {
             h.settle();
             // Паника переписывает спасённое нынешним текстом: правка - после неё.
             if fall {
-                h.exec.fell(Part::Session);
+                h.exec.panic_component(ComponentId::Session);
                 h.settle();
             }
             h.key("x");
@@ -1289,7 +1294,7 @@ fn rescue_of_the_edit_made_during_the_write_stays() {
         let works = h.start();
         h.key("x");
         let text = h.text("a.rs");
-        h.exec.stumbled();
+        h.exec.handle_internal_panic();
         h.finish(works);
         h.settle();
         assert!(h.dirty("a.rs"));

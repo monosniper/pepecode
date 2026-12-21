@@ -27,26 +27,28 @@ use pepe_ui::{
     theme::Theme,
 };
 use rows::{Around, BARE, CONNECTIONS, Change, ENVIRONMENT, KEYS, RowAction, SECTIONS, change};
-use view::{SCREEN, Screen, ScreenView};
+use view::{SCREEN, ScreenView, SettingsState};
 
-use crate::list::AreaId;
+use crate::registry::AreaId;
 use crate::{
-    config::{msg::ConfigMsg, view::Tuning},
+    config::{msg::ConfigMsg, view::CurrentSettings},
     exec::{
-        Component, Cx, Family, KeyRef, Part as Owner, Reader, Seen, Tracked, View, feeds,
-        input::{Button, Context, Cursor, Grab, Input, Source, Under},
+        Component, ComponentId as Owner, ComputeView, Cx, TrackedMap, TrackingReader, ViewId,
+        ViewReader, ViewTypeId,
+        input::{Button, Context, Cursor, HitInfo, Input, InputSource, PointerCapture},
         view::{
-            Area, AreaKind, AreaRef, AreaView, Held, Hot, Keys, Place, PlaceId, PlaceView, Point,
-            Project, Rect, Sign, Window,
+            Area, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
+            PlaceView, Point, PointerTarget, Project, Rect, Window, WorkIndicator,
         },
-        work::{Answer, Lane, Query, Slot},
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     need::{
         msg::NeedMsg,
         view::{self as need, Environment},
     },
-    panes::view::{Shown, Tabs},
-    servers::view::Served,
+    panes::view::{ShownFiles, Tabs},
+    servers::view::LanguageServer,
     widget::{
         field::Field,
         list::{Rows, Sight},
@@ -56,12 +58,12 @@ use crate::{
 const GLIDE_DEADLINE: &str = "доезд колонки настроек";
 
 /// Отчёт о подключениях.
-const CONNECT: Slot = Slot::new("connections");
+const CONNECT: RequestSlot = RequestSlot::new("connections");
 
 /// Поле экрана.
 const TYPING: AreaRef = AreaRef {
-    part: Owner::Setup,
-    area: AreaId::SetupField,
+    component: Owner::SettingsScreen,
+    area: AreaId::SettingsField,
 };
 
 /// Действия экрана.
@@ -91,28 +93,28 @@ enum Typing {
     Gitlab,
 }
 
-impl View<Area> for Typing {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Typing {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         let (acts, strokes) = match *self {
             Typing::Keys { strokes } => (keys::ACTS, strokes),
             Typing::Gitlab => (keys::GITLAB_ACTS, false),
         };
 
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            acts,
-            strokes,
-            ..AreaView::plain(AreaKind::Pane)
+            actions: acts,
+            captures_shortcuts: strokes,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Place> for Typing {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Typing {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         whole(seen)
     }
 }
@@ -151,30 +153,30 @@ impl Open {
     }
 }
 
-impl View<Area> for Open {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Open {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Settings,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            take: true,
-            active: self.typing().map(|_| TYPING),
-            acts: SCREEN_ACTS,
-            ..AreaView::plain(AreaKind::Veil)
+            takes_focus: true,
+            focused_child: self.typing().map(|_| TYPING),
+            actions: SCREEN_ACTS,
+            ..AreaView::without_keys(AreaKind::Backdrop)
         }
     }
 }
 
-impl View<Place> for Open {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Open {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         whole(seen)
     }
 }
 
-impl View<Screen> for Open {
-    fn view(&self, (): &(), _: &mut Reader) -> ScreenView {
+impl ComputeView<SettingsState> for Open {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ScreenView {
         ScreenView {
             at: (self.section, self.row),
             gitlab: self.gitlab.as_ref().map(|field| field.text().to_owned()),
@@ -184,16 +186,16 @@ impl View<Screen> for Open {
 }
 
 /// Всё окно.
-fn whole(seen: &mut Reader) -> PlaceView {
-    let window = seen.see::<Window>(&());
+fn whole(seen: &mut TrackingReader) -> PlaceView {
+    let window = seen.read::<Window>(&());
 
     window.map_or(PlaceView::default(), |it| {
         Rect::new(0.0, 0.0, it.width, it.height).into()
     })
 }
 
-fn window(seen: &Seen) -> Room {
-    let window = seen.see::<Window>(&());
+fn window(seen: &ViewReader) -> Room {
+    let window = seen.read::<Window>(&());
 
     window
         .map_or(Rect::default(), |it| {
@@ -204,7 +206,7 @@ fn window(seen: &Seen) -> Room {
 
 /// Чтение экрана: показ, место, высоты.
 struct Sees<'a> {
-    seen: Seen<'a>,
+    seen: ViewReader<'a>,
     look: &'a Look,
     settings: Arc<Settings>,
     file: Arc<str>,
@@ -212,8 +214,8 @@ struct Sees<'a> {
 
 #[derive(Default)]
 pub struct Setup {
-    open: Tracked<Open>,
-    typing: Tracked<Typing>,
+    open: TrackedMap<Open>,
+    typing: TrackedMap<Typing>,
     /// Сдвиг модалки от места посреди окна: помнится между открытиями.
     shift: (f32, f32),
     /// Карточки стилей подсветки и тема, для которой они собраны.
@@ -224,14 +226,14 @@ pub struct Setup {
     connecting: bool,
 }
 
-feeds! { Setup {
-    open: Open[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, by: SCREEN }), Screen(id) }
-    typing: Typing[id: ()] => { Area(TYPING), Place(PlaceId { area: TYPING, by: SCREEN }) }
+views_from_state! { Setup {
+    open: Open[id: ()] => { Area(SCREEN), Place(PlaceId { area: SCREEN, parent: SCREEN }), SettingsState(id) }
+    typing: Typing[id: ()] => { Area(TYPING), Place(PlaceId { area: TYPING, parent: SCREEN }) }
 } }
 
 impl Setup {
-    fn sees<'a>(&self, seen: &Seen<'a>) -> Option<Sees<'a>> {
-        let tuning = seen.see::<Tuning>(&())?;
+    fn sees<'a>(&self, seen: &ViewReader<'a>) -> Option<Sees<'a>> {
+        let tuning = seen.read::<CurrentSettings>(&())?;
 
         Some(Sees {
             seen: *seen,
@@ -252,7 +254,7 @@ impl Setup {
     /// Экран на разделе `section`: первая выбираемая строка, колонка с начала; "Подключения"
     /// без отчёта - отчёт; "Окружение" без итога - проверка.
     fn show(&mut self, section: usize, cx: &mut Cx<Self>) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         self.card_styles(&sees.settings);
@@ -261,8 +263,10 @@ impl Setup {
         let first = nearest_selectable(0, 1, last, |row| {
             rows.get(row).is_some_and(|it| it.act == RowAction::Nothing)
         });
-        let under = cx.see::<Shown>(&()).and_then(|it| it.active().cloned());
-        let project = cx.see::<Project>(&()).cloned();
+        let under = cx
+            .read::<ShownFiles>(&())
+            .and_then(|it| it.active().cloned());
+        let project = cx.read::<Project>(&()).cloned();
         match self.open.get_mut(&(), cx) {
             Some(open) => {
                 open.section = section;
@@ -292,7 +296,7 @@ impl Setup {
             self.connect(cx);
         }
         if section == ENVIRONMENT {
-            cx.to(NeedMsg::Survey);
+            cx.send(NeedMsg::Survey);
         }
         self.sync(cx);
     }
@@ -329,7 +333,7 @@ impl Setup {
             return;
         };
         let gitlab = field.text().trim().to_owned();
-        cx.to(ConfigMsg::Store(vec![("gitlab".into(), Some(gitlab))]));
+        cx.send(ConfigMsg::Store(vec![("gitlab".into(), Some(gitlab))]));
         self.report.clear();
         self.sync(cx);
     }
@@ -339,18 +343,21 @@ impl Setup {
         if self.connecting {
             return;
         }
-        let Some(gitlab) = cx.see::<Tuning>(&()).map(|it| it.settings.gitlab.clone()) else {
+        let Some(gitlab) = cx
+            .read::<CurrentSettings>(&())
+            .map(|it| it.settings.gitlab.clone())
+        else {
             return;
         };
         self.connecting = true;
-        let root = cx.see::<Project>(&()).cloned();
-        let report = Query::new(Lane::Tools, move |world| {
+        let root = cx.read::<Project>(&()).cloned();
+        let report = Query::new(WorkQueue::Programs, move |world| {
             let report = world.connections(root.as_deref(), &gitlab);
 
             report.lines().map(str::to_owned).collect::<Vec<_>>()
         });
         cx.query(
-            report.at(CONNECT).sign(Sign::Connecting),
+            report.in_slot(CONNECT).indicator(WorkIndicator::Connecting),
             SetupMsg::Reported,
         );
     }
@@ -366,12 +373,12 @@ impl Setup {
 }
 
 impl Component for Setup {
-    const PART: Owner = Owner::Setup;
-    const WATCHES: &'static [Family] = &[
-        Family::Tuning,
-        Family::Shown,
-        Family::Project,
-        Family::Window,
+    const ID: Owner = Owner::SettingsScreen;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::CurrentSettings,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Project,
+        ViewTypeId::Window,
     ];
     type Msg = SetupMsg;
     type Event = crate::exec::Never;
@@ -386,10 +393,12 @@ impl Component for Setup {
         self.sync(cx);
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Tuning(()) => {
-                if let Some(settings) = cx.see::<Tuning>(&()).map(|it| Arc::clone(&it.settings))
+            ViewId::CurrentSettings(()) => {
+                if let Some(settings) = cx
+                    .read::<CurrentSettings>(&())
+                    .map(|it| Arc::clone(&it.settings))
                     && self.open.get(&()).is_some()
                 {
                     self.card_styles(&settings);
@@ -397,10 +406,12 @@ impl Component for Setup {
             }
             // Показ другой вкладки и смена проекта закрывают экран; закрытие вкладки под ним - нет,
             // он остаётся над соседней.
-            KeyRef::Shown(()) => {
-                let shown = cx.see::<Shown>(&()).and_then(|it| it.active().cloned());
+            ViewId::ShownFiles(()) => {
+                let shown = cx
+                    .read::<ShownFiles>(&())
+                    .and_then(|it| it.active().cloned());
                 let under = self.open.get(&()).map(|open| open.under.clone());
-                let tabs = cx.see::<Tabs>(&());
+                let tabs = cx.read::<Tabs>(&());
                 let open = |path: &PathBuf| {
                     tabs.is_some_and(|it| it.rows.iter().flatten().any(|tab| tab == path))
                 };
@@ -417,8 +428,8 @@ impl Component for Setup {
                     }
                 }
             }
-            KeyRef::Project(()) => {
-                let project = cx.see::<Project>(&()).cloned();
+            ViewId::Project(()) => {
+                let project = cx.read::<Project>(&()).cloned();
                 if self
                     .open
                     .get(&())
@@ -427,8 +438,8 @@ impl Component for Setup {
                     self.close(cx);
                 }
             }
-            KeyRef::Window(()) => {
-                let focused = cx.see::<Window>(&()).is_some_and(|it| it.focused);
+            ViewId::Window(()) => {
+                let focused = cx.read::<Window>(&()).is_some_and(|it| it.focused);
                 if !focused
                     && let Some(open) = self.open.get_mut(&(), cx)
                     && open.keys.recording()
@@ -442,12 +453,12 @@ impl Component for Setup {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        let typing = *area == AreaId::SetupField;
+        let typing = *area == AreaId::SettingsField;
         match input {
-            Input::Act(act, _) if typing => self.field_act(act, cx),
-            Input::Act(act, _) => self.screen_key(act, cx),
+            Input::Action(act, _) if typing => self.field_act(act, cx),
+            Input::Action(act, _) => self.screen_key(act, cx),
             Input::Text(text) if typing => self.typed(&text, cx),
-            Input::Stroke(stroke) => self.stroke(stroke, cx),
+            Input::Shortcut(stroke) => self.stroke(stroke, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
@@ -455,13 +466,13 @@ impl Component for Setup {
                 clicks,
             } => {
                 let spot = match source {
-                    Source::Form(spot) => Some(spot),
+                    InputSource::Settings(spot) => Some(spot),
                     _ => None,
                 };
                 self.click((spot, at, clicks), cx);
             }
             Input::Drag { at, .. } => self.drag(at, cx),
-            Input::Drop { .. } | Input::Cancel(_) => {
+            Input::Release { .. } | Input::Cancel(_) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     (open.moving, open.pressed) = (None, None);
                 }
@@ -473,8 +484,14 @@ impl Component for Setup {
         self.sync(cx);
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        if !matches!(area, AreaId::Setup | AreaId::SetupField) {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
+        if !matches!(area, AreaId::Settings | AreaId::SettingsField) {
             return None;
         }
         let open = self.open.get(&())?;
@@ -489,16 +506,16 @@ impl Component for Setup {
             Some(_) => Cursor::Pointer,
         };
 
-        Some(Under {
-            source: spot.map_or(Source::Nowhere, Source::Form),
+        Some(HitInfo {
+            source: spot.map_or(InputSource::Unnamed, InputSource::Settings),
             cursor,
             // Нажатия подряд по шапке и по полю - свои.
-            spot: match spot {
+            click_group: match spot {
                 Some(FormSpot::Spot(Spot::Head)) => (1, 0),
                 Some(FormSpot::Field(index)) => (2, index),
                 _ => (0, 0),
             },
-            ..Under::default()
+            ..HitInfo::default()
         })
     }
 
@@ -508,18 +525,20 @@ impl Component for Setup {
         _: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
-        if *area != AreaId::Setup {
+        if *area != AreaId::Settings {
             return;
         }
         let (Some(open), Some(sees)) = (self.open.get(&()), self.sees(seen)) else {
             return;
         };
-        let lit = seen.see::<Hot>(&()).and_then(|hot| hot.over.as_ref());
+        let lit = seen
+            .read::<PointerTarget>(&())
+            .and_then(|hot| hot.hovered.as_ref());
         let lit = lit.and_then(|(over, source)| match source {
-            Source::Form(spot) if over.part == Owner::Setup => Some(*spot),
+            InputSource::Settings(spot) if over.component == Owner::SettingsScreen => Some(*spot),
             _ => None,
         });
         let fonts = seen.fonts();
@@ -540,13 +559,13 @@ impl Component for Setup {
         }
     }
 
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<crate::exec::Due> {
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
         let due = self.open.get(&())?.sight.due(now)?;
 
-        Some(crate::exec::Due {
+        Some(crate::exec::Deadline {
             at: due,
-            frames: crate::exec::Frames::Until,
-            why: GLIDE_DEADLINE,
+            redraw: crate::exec::RedrawNeed::UntilDeadline,
+            name: GLIDE_DEADLINE,
         })
     }
 

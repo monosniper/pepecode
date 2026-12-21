@@ -24,7 +24,7 @@ use pepe_ui::{
 
 use super::{grid::Sheet, view::Row};
 use crate::{
-    exec::{Seen, input::Source},
+    exec::{ViewReader, input::InputSource},
     widget::{
         bar::{self, Mark},
         scroll::Bar,
@@ -36,7 +36,7 @@ use crate::{
 pub(super) fn binary(
     (path, bytes): (&Path, Option<u64>),
     area: Area,
-    (look, seen): (&Look, &Seen),
+    (look, seen): (&Look, &ViewReader),
     out: &mut Display,
 ) {
     let facts = [format_of(path), bytes.map(size).unwrap_or_default()];
@@ -71,7 +71,7 @@ pub(super) struct Pane<'a> {
     /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
     pub(super) bar: Option<u32>,
     /// Знак или плашка под указателем.
-    pub(super) hot: Option<Source>,
+    pub(super) hot: Option<InputSource>,
 }
 
 impl Pane<'_> {
@@ -211,7 +211,7 @@ impl Pane<'_> {
         }
         if let Some(more) = more {
             let edges = self.sheet.plate(row, more);
-            let fill = match self.hot == Some(Source::Plate(row.line)) {
+            let fill = match self.hot == Some(InputSource::FoldedLines(row.line)) {
                 true => FILL_ACTIVE,
                 false => FILL_SELECTED,
             };
@@ -357,9 +357,12 @@ impl Pane<'_> {
         let number = (self.sheet.fonts).lay(Face::Code, &(line + 1).to_string(), scale);
         let left = column - NUMBER_PAD * ui - number.width();
         out.text(&number, (left, row.top), color);
-        let lit = [Source::Fold(line), Source::Sign(line)]
-            .map(Some)
-            .contains(&self.hot);
+        let lit = [
+            InputSource::Fold(line),
+            InputSource::ImplementationIcon(line),
+        ]
+        .map(Some)
+        .contains(&self.hot);
         // Знак под указателем - на подложке, цветом текста.
         let mut sign = |icon, size: Size, left: f32, room: f32, mut color| {
             if lit {
@@ -419,7 +422,7 @@ impl Pane<'_> {
         };
         let tall = self.doc(row.line);
         // Знак и оформленный блок под указателем - на подложке, знак - цветом текста.
-        let lit = self.hot == Some(Source::Doc(row.line));
+        let lit = self.hot == Some(InputSource::Docblock(row.line));
         if let Some(block) = tall {
             doc::paint(
                 out,

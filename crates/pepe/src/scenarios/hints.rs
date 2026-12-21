@@ -8,12 +8,12 @@ use super::harness::{self, Harness, both};
 use crate::{
     config::view::Language,
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::{Button, K, Mods},
         view::{AreaId, AreaRef, Place, PlaceId, Point},
     },
-    hints::view::{Inlaid, Signed},
-    popup::view::Listed,
+    hints::view::{InlayHints, SignatureHint},
+    popup::view::OpenMenu,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -24,13 +24,16 @@ use crate::{
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha beta\ngamma\n"), ("b.rs", "b\n")];
 
 const TIP: AreaRef = AreaRef {
-    part: Part::Hints,
-    area: AreaId::Tip,
+    component: ComponentId::Hints,
+    area: AreaId::InfoPopup,
 };
 
 /// Место карточки подсказки о слове.
 fn card(h: &Harness) -> Option<crate::exec::view::Rect> {
-    let id = PlaceId { area: TIP, by: TIP };
+    let id = PlaceId {
+        area: TIP,
+        parent: TIP,
+    };
 
     h.see::<Place>(&id).map(|place| place.rect)
 }
@@ -49,13 +52,13 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
         h.open("a.rs", false);
         h.settle();
         let at = h.at(&h.text_area("a.rs"), 0, 0);
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.pass(REST - std::time::Duration::from_millis(1));
         h.settle();
         assert_eq!((h.asked(), h.hint()), (0, None), "рано");
         // Указатель сдвинулся внутри слова: срок прежний.
         let inside = h.at(&h.text_area("a.rs"), 0, 2);
-        h.exec.pointer(inside);
+        h.exec.move_pointer(inside);
         h.wait(1);
         h.settle();
         assert_eq!(h.asked(), 1);
@@ -88,7 +91,7 @@ fn fresh_answer_after_a_fall_is_asked_again() {
         shown(h);
         h.point("a.rs", 5, 0);
         h.mark("!");
-        h.panic_at(Part::Hints, At::Handle, 0);
+        h.panic_at(ComponentId::Hints, ComponentCall::Handle, 0);
         h.point("a.rs", 0, 1);
         h.assert_fell();
         h.wait(REST.as_millis() as u64);
@@ -107,11 +110,11 @@ fn card_holds_the_hint_under_the_pointer() {
             x: rect.x + rect.width / 2.0,
             y: rect.y + rect.height / 2.0,
         };
-        h.exec.pointer(inside);
+        h.exec.move_pointer(inside);
         h.settle();
         assert!(h.hint().is_some(), "над карточкой");
         // Мимо текста и карточки - снята.
-        h.exec.pointer(Point { x: 400.0, y: 5.0 });
+        h.exec.move_pointer(Point { x: 400.0, y: 5.0 });
         assert_eq!(h.hint(), None);
     });
 }
@@ -172,7 +175,7 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         assert_eq!(h.signed(), "f($a) 1 из 2");
         h.key("Down");
         assert_eq!(h.signed(), "f($a, $b) 2 из 2");
-        let active = h.see::<Signed>(&()).and_then(|it| it.active.clone());
+        let active = h.see::<SignatureHint>(&()).and_then(|it| it.active.clone());
         assert_eq!(active, Some(6..8), "текущий параметр");
         h.key("Up");
         assert_eq!(h.signed(), "f($a) 1 из 2");
@@ -183,7 +186,7 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         h.key("Esc");
         assert_eq!(h.signed(), "");
         h.key("Up");
-        assert_eq!(h.see::<Signed>(&()), None, "стрелка - курсору");
+        assert_eq!(h.see::<SignatureHint>(&()), None, "стрелка - курсору");
     });
 }
 
@@ -234,7 +237,9 @@ fn inlays_on(h: &mut Harness) {
 
 /// Подложной сервер отвечает одной подсказкой в начале текста: сколько в нём байт.
 fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
-    let list = h.see::<Inlaid>(&h.path(name)).map(|it| it.list.to_vec());
+    let list = h
+        .see::<InlayHints>(&h.path(name))
+        .map(|it| it.list.to_vec());
     let place = |it: pepe_core::Inlay| (it.at.line, it.at.column, it.label.into_string());
 
     list.unwrap_or_default().into_iter().map(place).collect()
@@ -300,7 +305,7 @@ fn php_on(h: &mut Harness) {
 
 fn menu_has(h: &Harness, act: K) -> Option<String> {
     let label = pepe_lib::popup::label(act, false).0.to_owned();
-    let menu = h.see::<Listed>(&())?;
+    let menu = h.see::<OpenMenu>(&())?;
 
     menu.items
         .iter()
@@ -317,7 +322,7 @@ fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
         assert!(rendered(h, "vendor/lib.php"), "после открытия");
         h.click(&h.text_area("vendor/lib.php"), 3, 6);
         assert!(!rendered(h, "vendor/lib.php"), "щелчок - текстом");
-        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
         let at = h.at(&h.text_area("vendor/lib.php"), 0, 1);
         h.press(at, Button::Right);
         let raw = menu_has(h, K::DocsRaw).expect("пункт `текстом`");
@@ -497,7 +502,7 @@ fn faults(h: &mut Harness) {
         revision,
         problems: problems.clone(),
     });
-    while h.exec.arrive() {}
+    while h.exec.receive_background() {}
 }
 
 /// Замечание под указателем рисует окошко подсказки о слове, одно на обоих: без

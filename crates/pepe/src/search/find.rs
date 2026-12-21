@@ -13,21 +13,21 @@ use super::{
 };
 use crate::{
     exec::{
-        Cx, Reader, Seen, View,
-        view::{AreaRef, Origin, Sign, Stack},
-        work::{Answer, Lane, Query, Slot},
+        ComputeView, Cx, TrackingReader, ViewReader,
+        view::{AreaRef, Origin, Stack, WorkIndicator},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     layout::view::PROMPT,
-    panes::view::Shown,
+    panes::view::ShownFiles,
     status::msg::StatusMsg,
     texts::{
         msg::{Aim, Cause, TextsMsg},
-        view::{Caret, Decor, Text, TextView, peeked},
+        view::{Caret, Decorations, Text, TextView, peeked},
     },
 };
 
 /// Место поиска в тексте.
-pub(super) const FIND: Slot = Slot::new("find");
+pub(super) const FIND: RequestSlot = RequestSlot::new("find");
 
 /// Строка поиска в тексте.
 pub(super) struct Find {
@@ -45,8 +45,8 @@ pub(super) struct Found {
     revision: u64,
 }
 
-impl View<Decor> for Found {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Found {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         TextDecorations {
             marks: self.places.clone(),
             ..TextDecorations::default()
@@ -55,23 +55,23 @@ impl View<Decor> for Found {
 }
 
 /// Клавиши - у области `area`.
-pub(super) fn focused(area: &AreaRef, seen: &Seen) -> bool {
-    seen.see::<Stack>(&())
-        .is_some_and(|stack| stack.focus == *area)
+pub(super) fn focused(area: &AreaRef, seen: &ViewReader) -> bool {
+    seen.read::<Stack>(&())
+        .is_some_and(|stack| stack.focused_area == *area)
 }
 
 /// Выделенное в одну строку в тексте `path`.
-fn selected(path: &PathBuf, seen: &Seen) -> Option<String> {
-    let (text, caret) = (seen.see::<Text>(path)?, seen.see::<Caret>(path)?);
+fn selected(path: &PathBuf, seen: &ViewReader) -> Option<String> {
+    let (text, caret) = (seen.read::<Text>(path)?, seen.read::<Caret>(path)?);
 
     selected_line(caret.selection, &text.snapshot)
 }
 
 impl Found {
     /// Номер вхождения, которое выделено, и сколько их.
-    pub(super) fn counter(&self, path: &PathBuf, seen: &Seen) -> (Option<usize>, usize) {
+    pub(super) fn counter(&self, path: &PathBuf, seen: &ViewReader) -> (Option<usize>, usize) {
         let start = seen
-            .see::<Caret>(path)
+            .read::<Caret>(path)
             .and_then(|caret| caret.selection)
             .map(|(start, _)| (start.line, start.column));
         let key = |&(line, column, _): &Place| (line, column);
@@ -86,7 +86,7 @@ impl Search {
     /// поля окошка поиска по проекту, а в предпросмотре найденное - его выделение не
     /// пользователя.
     pub(super) fn picked_up(&self, cx: &Cx<Self>) -> Option<String> {
-        let seen = cx.seen();
+        let seen = cx.views();
         let grepping = self
             .line
             .get(&())
@@ -94,7 +94,7 @@ impl Search {
         let path = match peeked(&seen) {
             Some(_) if grepping && focused(&PROMPT, &seen) => return None,
             Some(path) => path,
-            None => seen.see::<Shown>(&())?.active()?,
+            None => seen.read::<ShownFiles>(&())?.active()?,
         };
 
         selected(path, &seen)
@@ -104,8 +104,8 @@ impl Search {
     /// по просьбе или если было открыто. Не у текста её нет.
     pub(super) fn open_find(&mut self, origin: Origin, replace: bool, cx: &mut Cx<Self>) {
         let picked = self.picked_up(cx);
-        let path = cx.see::<Shown>(&()).and_then(|shown| shown.active());
-        let shown = path.filter(|path| cx.see::<Text>(path).is_some_and(|text| text.supported));
+        let path = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let shown = path.filter(|path| cx.read::<Text>(path).is_some_and(|text| text.supported));
         let open = match self.line.get(&()) {
             Some(Line {
                 of: Of::Find(find),
@@ -159,7 +159,7 @@ impl Search {
         let Of::Find(find) = &mut line.of else {
             return;
         };
-        let text = cx.see::<Text>(&find.path);
+        let text = cx.read::<Text>(&find.path);
         find.asked = text.map_or(0, TextView::revision);
         let Some((query, text)) = wanted.zip(text) else {
             let path = find.path.clone();
@@ -167,18 +167,19 @@ impl Search {
             return cx.cancel(FIND);
         };
         let (snapshot, revision) = (text.snapshot.clone(), text.revision());
-        let seek = Query::droppable(Lane::Search, move |_, wanted| {
-            let found = snapshot.find(&query, || wanted.still());
+        let seek = Query::cancellable(WorkQueue::Search, move |_, wanted| {
+            let found = snapshot.find(&query, || wanted.is_needed());
 
             found.unwrap_or_default()
         });
-        cx.query(seek.at(FIND).sign(Sign::Searching), move |answer| {
-            SearchMsg::Found {
+        cx.query(
+            seek.in_slot(FIND).indicator(WorkIndicator::Searching),
+            move |answer| SearchMsg::Found {
                 revision,
                 then,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Найденное в тексте: подсвечено, ближайшее выделено.
@@ -203,13 +204,13 @@ impl Search {
         // Выделение гасит сообщение: сказано после него.
         if let Then::Say(count) = then {
             let said = Phrase::Replaced { count, files: 1 }.to_string();
-            cx.to(StatusMsg::Done(said));
+            cx.send(StatusMsg::Done(said));
         }
     }
 
     /// Место, от которого шагают: начало выделения или курсор.
     fn from(path: &PathBuf, cx: &Cx<Self>) -> (usize, usize) {
-        let caret = cx.see::<Caret>(path);
+        let caret = cx.read::<Caret>(path);
         let at = caret.map(|it| it.selection.map_or(it.cursor, |(start, _)| start));
 
         at.map_or((0, 0), |at| (at.line, at.column))
@@ -239,7 +240,7 @@ impl Search {
             ..(line, start).into()
         };
         let cause = Cause::Found { first };
-        cx.to(TextsMsg::Go { path, at, cause });
+        cx.send(TextsMsg::Go { path, at, cause });
     }
 
     /// Найденное можно менять: поле замены открыто, найдено в нынешнем тексте.
@@ -250,7 +251,7 @@ impl Search {
     ) -> Option<Vec<(Cursor, Cursor, String)>> {
         let (line, find) = self.find()?;
         let (query, with) = (line.wanted.as_ref()?, line.with.as_ref()?);
-        let text = cx.see::<Text>(&find.path)?;
+        let text = cx.read::<Text>(&find.path)?;
         if self.found.get(&find.path)?.revision != text.revision() {
             return None;
         }
@@ -267,7 +268,7 @@ impl Search {
             return;
         };
         let path = self.find().map(|(_, find)| &find.path);
-        let at = path.and_then(|path| found.counter(path, &cx.seen()).0);
+        let at = path.and_then(|path| found.counter(path, &cx.views()).0);
         let Some((line, start, end)) = at.map(|at| found.places[at]) else {
             return self.jump(0, cx);
         };
@@ -300,23 +301,23 @@ impl Search {
         let Some(path) = self.find().map(|(_, find)| find.path.clone()) else {
             return;
         };
-        let Some(revision) = cx.see::<Text>(&path).map(TextView::revision) else {
+        let Some(revision) = cx.read::<Text>(&path).map(TextView::revision) else {
             return;
         };
-        cx.to(TextsMsg::Edit {
+        cx.send(TextsMsg::Edit {
             path,
             revision,
             command: Command::Replace(swaps),
             reveal: true,
         });
-        cx.to(SearchMsg::Replaced { revision, all });
+        cx.send(SearchMsg::Replaced { revision, all });
     }
 
     /// Замена в тексте `revision` отдана ему: принял - поиск дальше, отказал (вопрос о диске) -
     /// ничего.
     pub(super) fn replaced(&mut self, revision: u64, all: Option<usize>, cx: &mut Cx<Self>) {
         let path = self.find().map(|(_, find)| &find.path);
-        let now = path.and_then(|path| cx.see::<Text>(path));
+        let now = path.and_then(|path| cx.read::<Text>(path));
         if now.is_some_and(|text| text.revision() != revision) {
             self.seek(all.map_or(Then::Select, Then::Say), cx);
         }
@@ -328,7 +329,7 @@ impl Search {
             return;
         };
         let found = self.found.get(&path).filter(|it| !it.places.is_empty());
-        let Some((found, text)) = found.zip(cx.see::<Text>(&path)) else {
+        let Some((found, text)) = found.zip(cx.read::<Text>(&path)) else {
             return;
         };
         let spots = found.places.iter().map(|&(line, start, end)| {
@@ -341,7 +342,7 @@ impl Search {
         let main = spots.remove(next(&found.places, Self::from(&path, cx), 0));
         spots.push(main);
         self.close(cx);
-        cx.to(TextsMsg::Edit {
+        cx.send(TextsMsg::Edit {
             path,
             revision: text.revision(),
             command: Command::Carets(spots),
@@ -352,7 +353,7 @@ impl Search {
     /// Текст, в котором ищут, сменился: ищется заново, выделение стоит.
     pub(super) fn text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let asked = self.find().filter(|(_, find)| find.path == *path);
-        let now = cx.see::<Text>(path).map(TextView::revision);
+        let now = cx.read::<Text>(path).map(TextView::revision);
         if let Some((_, find)) = asked
             && now.is_some_and(|now| now != find.asked)
         {
@@ -362,7 +363,7 @@ impl Search {
 
     /// Показан другой файл: искали не в нём.
     pub(super) fn shown_changed(&mut self, cx: &mut Cx<Self>) {
-        let active = cx.see::<Shown>(&()).and_then(|shown| shown.active());
+        let active = cx.read::<ShownFiles>(&()).and_then(|shown| shown.active());
         if self
             .find()
             .is_some_and(|(_, find)| Some(&find.path) != active)

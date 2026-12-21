@@ -9,28 +9,28 @@ use pepe_ui::{
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     exec::{
-        Part, Reply,
-        input::{Act, Button, Cursor, Source, TipText},
-        view::{AreaId, AreaRef, Origin, Point, Rect, Tip},
+        ComponentId, Reply,
+        input::{Action, Button, Cursor, InputSource, TooltipText},
+        view::{AreaId, AreaRef, Origin, Point, Rect, Tooltip},
     },
     panes::view::text_area,
     popup::{
         msg::{Anchor, Ask, Choice, Item, Listing, Picked, Places, PopupMsg, Question, Sign},
-        view::{Dialog, DialogView, Listed, MenuView},
+        view::{Dialog, DialogView, MenuView, OpenMenu},
     },
     status::msg::StatusMsg,
 };
 
 const MODAL: AreaRef = AreaRef {
-    part: Part::Popup,
+    component: ComponentId::Popup,
     area: AreaId::Modal,
 };
 const MENU: AreaRef = AreaRef {
-    part: Part::Popup,
+    component: ComponentId::Popup,
     area: AreaId::Menu,
 };
 const ONE: &[(&str, &str)] = &[("a.rs", "один\nдва\nтри\n")];
@@ -44,7 +44,7 @@ fn ask(h: &mut Harness, ask: Ask) {
 }
 
 fn menu(h: &Harness) -> &MenuView {
-    h.see::<Listed>(&()).expect("меню нет")
+    h.see::<OpenMenu>(&()).expect("меню нет")
 }
 
 fn dialog(h: &Harness) -> &DialogView {
@@ -53,13 +53,14 @@ fn dialog(h: &Harness) -> &DialogView {
 
 /// Последний ответ пробе.
 fn last(h: &Harness) -> Option<Reply<Picked>> {
-    let note = h.see::<Note>(&())?;
+    let note = h.see::<ObserverRecord>(&())?;
 
     note.chosen.last().cloned()
 }
 
 fn count(h: &Harness) -> usize {
-    h.see::<Note>(&()).map_or(0, |note| note.chosen.len())
+    h.see::<ObserverRecord>(&())
+        .map_or(0, |note| note.chosen.len())
 }
 
 fn picked(option: usize, checks: &[bool]) -> Option<Reply<Picked>> {
@@ -123,10 +124,13 @@ fn ask_menu(h: &mut Harness, items: Vec<Item>) {
 }
 
 /// Меню действий у текста, открытое клавишей или кнопкой `source`.
-fn acts(h: &mut Harness, acts: &[K], source: Source) {
-    let (act, area) = (Act::Menu, text_area(h.path("a.rs")));
+fn acts(h: &mut Harness, acts: &[K], source: InputSource) {
+    let (act, area) = (Action::Menu, text_area(h.path("a.rs")));
     h.exec.send(PopupMsg::Menu {
-        origin: Origin { act, source },
+        origin: Origin {
+            action: act,
+            source,
+        },
         at: area,
         anchor: Anchor::Point(at(100.0, 60.0)),
         acts: acts.to_vec(),
@@ -195,7 +199,7 @@ fn window_without_a_refusal_is_dropped_only_by_its_cross() {
 fn window_is_pressed_where_it_is_drawn() {
     both(ONE, |h| {
         ask(h, Ask::Question(question()));
-        h.exec.pointer(h.label(&MODAL, "вторая"));
+        h.exec.move_pointer(h.label(&MODAL, "вторая"));
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.click_label(&MODAL, "вторая");
         assert!(dialog(h).checks[1].2);
@@ -214,10 +218,10 @@ fn button_under_the_pointer_is_lit() {
     both(ONE, |h| {
         ask(h, Ask::Question(question()));
         let quiet = h.pixels();
-        h.exec.pointer(h.label(&MODAL, "Отмена"));
+        h.exec.move_pointer(h.label(&MODAL, "Отмена"));
         h.settle();
         assert!(h.pixels() != quiet);
-        h.exec.pointer(h.label(&MODAL, "пояснение"));
+        h.exec.move_pointer(h.label(&MODAL, "пояснение"));
         h.settle();
         assert!(h.pixels() == quiet);
     });
@@ -235,19 +239,19 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         h.click_label(&MODAL, "вторая");
         h.exec.press(head, Button::Left);
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
-        h.exec.pointer(moved(20.0));
+        h.exec.move_pointer(moved(20.0));
         assert_eq!(place(h).x, middle.x + 20.0);
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
-        h.exec.pointer(moved(30.0));
+        h.exec.move_pointer(moved(30.0));
         assert_eq!((place(h).x, place(h).y), (middle.x + 30.0, middle.y + 30.0));
         // За краем упирается и возвращается сразу, а не на тот же путь.
-        h.exec.pointer(moved(5000.0));
+        h.exec.move_pointer(moved(5000.0));
         assert_eq!(place(h).x, WIDTH - middle.width);
-        h.exec.pointer(moved(4990.0));
+        h.exec.move_pointer(moved(4990.0));
         assert_eq!(place(h).x, WIDTH - middle.width - 10.0);
         h.exec.release(moved(4990.0), Button::Left);
         let left = place(h);
-        h.exec.pointer(moved(0.0));
+        h.exec.move_pointer(moved(0.0));
         assert_eq!(place(h), left, "отпущено");
         assert_ne!(h.exec.cursor(), Cursor::Grabbing);
         // Двойное нажатие возвращает посреди окна.
@@ -262,10 +266,10 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         h.pass(std::time::Duration::from_secs(1));
         let head = at(middle.x + 150.0, middle.y + 8.0);
         h.exec.press(head, Button::Left);
-        h.exec.pointer(at(head.x + 40.0, head.y));
+        h.exec.move_pointer(at(head.x + 40.0, head.y));
         h.key("Esc");
         ask(h, Ask::Question(question()));
-        h.exec.pointer(at(head.x + 80.0, head.y));
+        h.exec.move_pointer(at(head.x + 80.0, head.y));
         assert_eq!(place(h), middle);
     });
 }
@@ -330,7 +334,7 @@ fn unsaved_window_names_files_and_saves_the_checked_ones() {
         h.work();
         assert_eq!(h.on_disk("a.rs"), "xa\n");
         assert_eq!(h.on_disk("src/b.rs"), "b\n");
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
     });
 }
 
@@ -396,9 +400,9 @@ fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
         h.wait(40);
         let way = over.y - h.label(&MENU, "строка 9").y + 4.0 * 24.0;
         assert!(way > 10.0 && way < 6.0 * 24.0 - 10.0, "едет: {way}");
-        assert!(h.exec.moving());
+        assert!(h.exec.is_animating());
         h.wait(2000);
-        assert!(!h.exec.moving());
+        assert!(!h.exec.is_animating());
         assert_eq!((menu(h).picked, menu(h).top), (15, 7.0));
         h.click_label(&MENU, "строка 8");
         assert_eq!(last(h), chosen(8, false));
@@ -455,18 +459,18 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         let row = h.label(&MENU, "alpha");
         let place = crate::exec::place_of(&h.exec, &MENU).unwrap();
         let cross = at(place.x + place.width - 20.0, row.y);
-        h.exec.pointer(cross);
+        h.exec.move_pointer(cross);
         h.settle();
-        let tip = h.see::<Tip>(&()).cloned().flatten().map(|tip| tip.text);
+        let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
         let (name, act) = (t(Text::ForgetRecent), Some(K::RecentForget));
-        assert_eq!(tip, Some(TipText::Button { name, act }));
+        assert_eq!(tip, Some(TooltipText::Button { name, action: act }));
         h.press(cross, Button::Left);
         assert_eq!((last(h), h.popup(AreaId::Menu)), (forget(0), true));
         // Чужие строки - не его.
         h.key("Esc");
         h.exec.send(WitnessMsg::Reload(projects()));
         assert!(!h.popup(AreaId::Menu));
-        acts(h, &[K::EditUndo], Source::Text);
+        acts(h, &[K::EditUndo], InputSource::Text);
         h.exec.send(WitnessMsg::Reload(projects()));
         assert_eq!(menu(h).texts().len(), 1);
     });
@@ -525,13 +529,13 @@ fn menu_gives_way_to_a_window_and_to_another_menu() {
         h.open("a.rs", false);
         ask_menu(h, projects());
         h.key("x");
-        acts(h, &[K::EditUndo], Source::Text);
+        acts(h, &[K::EditUndo], InputSource::Text);
         assert_eq!((last(h), count(h)), (Some(Reply::Withdrawn), 1));
         ask_menu(h, projects());
         h.exec.send(WitnessMsg::CloseWindow);
         assert!(!h.popup(AreaId::Menu), "снял спросивший");
         assert_eq!(count(h), 1);
-        acts(h, &[K::EditUndo], Source::Text);
+        acts(h, &[K::EditUndo], InputSource::Text);
         ask(h, Ask::Question(question()));
         assert!(!h.popup(AreaId::Menu));
         h.key("Esc");
@@ -547,7 +551,7 @@ fn message_outlives_what_goes_to_a_menu_or_a_window() {
         let said = |h: &Harness| h.notice().is_some();
         // Окно сообщает о движении раньше нажатия.
         let click = |h: &mut Harness, at: Point| {
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             h.press(at, Button::Left);
         };
         ask_menu(h, projects());
@@ -580,7 +584,7 @@ fn menu_opened_by_keys_is_not_the_buttons() {
         h.open("a.rs", false);
         let area = text_area(h.path("a.rs"));
         let over = at(WIDTH - 100.0, HEIGHT - 60.0);
-        acts(h, &[K::EditUndo], Source::Keyboard);
+        acts(h, &[K::EditUndo], InputSource::Keyboard);
         h.press(over, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_ne!(menu(h).texts().len(), 1, "меню правой кнопки");
@@ -731,7 +735,7 @@ fn window_edge_lies_over_a_menu_at_the_edge() {
         ask(h, Ask::Menu(listing));
         let place = crate::exec::place_of(&h.exec, &MENU).unwrap();
         let edge = at(WIDTH - 1.0, place.y + place.height / 2.0);
-        h.exec.pointer(edge);
+        h.exec.move_pointer(edge);
         assert_eq!(h.exec.cursor(), Cursor::from(ResizeDirection::East));
     });
 }

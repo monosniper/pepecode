@@ -22,15 +22,15 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Style},
     exec::{
-        Part, WindowOp,
+        ComponentId, WindowOp,
         input::{Button, Mods},
         view::{Point, Window, WindowView},
-        work::{Lane, Taken},
+        work::{RunnableWork, WorkQueue},
     },
-    panes::view::Shown,
+    panes::view::ShownFiles,
     popup::msg::Ask,
     texts::view::{Caret, Text, peeked},
-    viewers::view::{Viewed, ViewedView},
+    viewers::view::{ViewedView, ViewerContent},
 };
 
 /// Имена работ: места запросов и слово итога.
@@ -73,31 +73,31 @@ pub fn session_work(name: &str) -> Option<&'static str> {
 }
 
 /// Имя работы в итогах; уведомления серверам языков не показываются.
-fn job(taken: &Taken) -> Option<&'static str> {
-    match (taken.lane(), taken.name()) {
+fn job(taken: &RunnableWork) -> Option<&'static str> {
+    match (taken.queue(), taken.name()) {
         // Страницы PDF рисует поток его чтения: в итоге это не работа.
-        (Lane::Server(_) | Lane::Pages, _) => None,
-        (Lane::Tools, Some("server")) => Some("сервер языка"),
+        (WorkQueue::Server(_) | WorkQueue::PdfPages, _) => None,
+        (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
         // Окно просмотра - не работа, а просьба окну.
-        (Lane::Tools, Some("launch")) => None,
-        (Lane::Tools, Some("checks")) => Some("проверки"),
-        (Lane::Tools, Some(name)) if session_work(name).is_some() => session_work(name),
-        (Lane::Tools, Some("connections")) => Some("подключения"),
-        (Lane::Tools, Some(_)) => Some("проверка окружения"),
-        (Lane::Tools, None) => Some("установка"),
-        (Lane::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
-        (Lane::Writes, Some("settings")) => Some("запись настроек"),
-        (Lane::Writes, _) => Some("запись файлов"),
-        (Lane::Highlight, Some("preview")) => Some("предпросмотр"),
-        (Lane::Highlight, _) => Some("подсветка"),
-        (Lane::Clipboard, _) => Some("чтение буфера"),
-        (Lane::Search, name) => {
+        (WorkQueue::Programs, Some("launch")) => None,
+        (WorkQueue::Programs, Some("checks")) => Some("проверки"),
+        (WorkQueue::Programs, Some(name)) if session_work(name).is_some() => session_work(name),
+        (WorkQueue::Programs, Some("connections")) => Some("подключения"),
+        (WorkQueue::Programs, Some(_)) => Some("проверка окружения"),
+        (WorkQueue::Programs, None) => Some("установка"),
+        (WorkQueue::Writes, Some(name)) if session_work(name).is_some() => session_work(name),
+        (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
+        (WorkQueue::Writes, _) => Some("запись файлов"),
+        (WorkQueue::Highlight, Some("preview")) => Some("предпросмотр"),
+        (WorkQueue::Highlight, _) => Some("подсветка"),
+        (WorkQueue::Clipboard, _) => Some("чтение буфера"),
+        (WorkQueue::Search, name) => {
             let name = name.expect("у поиска есть место");
             let known = SEARCHES.iter().find(|(own, _)| *own == name);
 
             Some(known.unwrap_or_else(|| panic!("поиска `{name}` нет")).1)
         }
-        (Lane::Files, name) => Some(match name.expect("у работы с файлами есть место")
+        (WorkQueue::FileOps, name) => Some(match name.expect("у работы с файлами есть место")
         {
             "create" => "создание",
             "places" => "проверка мест",
@@ -106,7 +106,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "undo" => "отмена",
             other => panic!("работы `{other}` нет"),
         }),
-        (Lane::Git, name) => Some(match name.expect("у git есть место") {
+        (WorkQueue::Git, name) => Some(match name.expect("у git есть место") {
             "blame" => "авторы строк",
             "status" => "состояния файлов",
             "heads" => "текущая ветка",
@@ -119,7 +119,7 @@ fn job(taken: &Taken) -> Option<&'static str> {
             "view" => "просмотр ветки",
             other => panic!("работы git `{other}` нет"),
         }),
-        (Lane::Reads, name) => {
+        (WorkQueue::Reads, name) => {
             let name = name.expect("у чтения есть место");
             let known = JOBS.iter().find(|(own, _)| *own == name);
 
@@ -153,25 +153,25 @@ fn words(op: WindowOp) -> String {
 }
 
 /// Часть редактора, которая падает на шаге `упал`.
-fn part(name: &str) -> Part {
+fn part(name: &str) -> ComponentId {
     match name {
-        "тексты" => Part::Texts,
-        "вкладки" => Part::Panes,
-        "история" => Part::History,
-        "закрытие" => Part::Guard,
-        "раскладка" => Part::Layout,
-        "подсказки" => Part::Hints,
-        "серверы" => Part::Servers,
-        "проверки" => Part::Diag,
-        "настройки" => Part::Config,
-        "экран настроек" => Part::Setup,
-        "меню" => Part::Popup,
-        "разбор" => Part::Parse,
-        "диск" => Part::Disk,
-        "поиск" => Part::Search,
-        "дерево" => Part::Files,
-        "файлы" => Part::FileOps,
-        "чаты" => Part::Talk,
+        "тексты" => ComponentId::Texts,
+        "вкладки" => ComponentId::Panes,
+        "история" => ComponentId::History,
+        "закрытие" => ComponentId::UnsavedChanges,
+        "раскладка" => ComponentId::Layout,
+        "подсказки" => ComponentId::Hints,
+        "серверы" => ComponentId::Servers,
+        "проверки" => ComponentId::Diag,
+        "настройки" => ComponentId::Config,
+        "экран настроек" => ComponentId::SettingsScreen,
+        "меню" => ComponentId::Popup,
+        "разбор" => ComponentId::Highlighting,
+        "диск" => ComponentId::Disk,
+        "поиск" => ComponentId::Search,
+        "дерево" => ComponentId::Files,
+        "файлы" => ComponentId::FileOps,
+        "чаты" => ComponentId::ClaudeChats,
         _ => panic!("части `{name}` нет"),
     }
 }
@@ -180,7 +180,7 @@ fn part(name: &str) -> Part {
 struct Player {
     harness: Harness,
     /// Взятые работы: ждут шага `работа`.
-    jobs: Vec<Taken>,
+    jobs: Vec<RunnableWork>,
     /// Программы машины названы в записи.
     surveyed: bool,
     /// Корень проекта, как он пишется в JSON.
@@ -207,7 +207,10 @@ fn play(name: &str, record: &Record, place: &Path, out: &Path) {
     for (number, (line, step)) in record.steps.iter().enumerate() {
         // Вывод виден только у упавшего теста.
         println!("{name}, шаг {}: {line}", number + 1);
-        assert!(!player.harness.exec.closed(), "окно закрыто, а шаги есть");
+        assert!(
+            !player.harness.exec.should_close(),
+            "окно закрыто, а шаги есть"
+        );
         if let Step::Frame(name) = step {
             out.frame(name, &player.picture()).expect("кадр записан");
             continue;
@@ -300,7 +303,7 @@ impl Player {
             listed: String::new(),
         };
         // До первого движения указатель в углу окна.
-        player.harness.exec.pointer(Point::default());
+        player.harness.exec.move_pointer(Point::default());
         player.take();
         player.work();
         player.harness.release();
@@ -314,20 +317,20 @@ impl Player {
     fn take(&mut self) {
         loop {
             let taken = self.harness.exec.take_works();
-            let idle = |work: &Taken| work.name() == Some("survey") && !self.surveyed;
+            let idle = |work: &RunnableWork| work.name() == Some("survey") && !self.surveyed;
             // Уведомления и вопросы серверу языка уходят сразу, а не потоком.
-            let (sent, jobs): (Vec<Taken>, Vec<Taken>) = (taken.into_iter())
+            let (sent, jobs): (Vec<RunnableWork>, Vec<RunnableWork>) = (taken.into_iter())
                 .filter(|work| !idle(work))
-                .partition(|work| matches!(work.lane(), Lane::Server(_)));
+                .partition(|work| matches!(work.queue(), WorkQueue::Server(_)));
             self.jobs.extend(jobs);
             if sent.is_empty() {
                 return;
             }
             for work in sent {
                 let done = work.run(&*self.harness.world);
-                self.harness.exec.done(done);
+                self.harness.exec.work_finished(done);
             }
-            while self.harness.exec.arrive() {}
+            while self.harness.exec.receive_background() {}
         }
     }
 
@@ -347,7 +350,7 @@ impl Player {
     fn go(&mut self, at: (f64, f64)) -> Point {
         let (x, y) = at;
         if self.at.replace(at) != Some(at) {
-            self.harness.exec.pointer(Point { x, y });
+            self.harness.exec.move_pointer(Point { x, y });
         }
 
         Point { x, y }
@@ -381,7 +384,7 @@ impl Player {
     fn wait(&mut self, time: Duration) {
         let h = &mut self.harness;
         let end = h.exec.now() + time;
-        while let Some(at) = h.exec.next_due().filter(|at| *at <= end)
+        while let Some(at) = h.exec.next_deadline().filter(|at| *at <= end)
             && at > h.exec.now()
         {
             h.pass(at - h.exec.now());
@@ -499,37 +502,37 @@ impl Player {
             }
             Step::Close => h.exec.close_requested(),
             Step::Window(name) => {
-                h.exec.fell(Part::Popup);
+                h.exec.panic_component(ComponentId::Popup);
                 let question = windows::window(name, &h.path(""));
                 h.exec
                     .send(WitnessMsg::Pop(Box::new(Ask::Question(question))));
             }
             Step::Menu(name) => {
-                h.exec.fell(Part::Popup);
+                h.exec.panic_component(ComponentId::Popup);
                 let listing = windows::listing(name, &h.path(""));
                 h.exec.send(WitnessMsg::Pop(Box::new(Ask::Menu(listing))));
             }
-            Step::Fall(name) => h.exec.fell(part(name)),
+            Step::Fall(name) => h.exec.panic_component(part(name)),
             Step::Replies => _ = h.release(),
             Step::Said(said) => {
                 let said = said.replace("<проект>", &self.address);
                 let said: serde_json::Value = serde_json::from_str(&said).expect("JSON");
                 h.said(&said);
-                while h.exec.arrive() {}
+                while h.exec.receive_background() {}
             }
             Step::Work(Some(name)) => self.work_on(name),
             Step::Lost(_) => panic!("шаг исполнить нечем: {step:?}"),
             Step::Frame(_) => unreachable!("кадр берёт `play`"),
         }
         self.take();
-        let asked = self.harness.exec.take_window();
+        let asked = self.harness.exec.take_window_ops();
         self.asked = asked.into_iter().map(words).collect();
     }
 
     /// Слежка за диском сообщила о переменах; с каждой - сменилось ли само имя.
     fn changed(&mut self, names: &[(&str, bool)]) {
         self.harness.watched_as(names);
-        while self.harness.exec.arrive() {}
+        while self.harness.exec.receive_background() {}
     }
 
     /// Работа с именем `name` по порядку, пока её не станет; прочая ждёт.
@@ -542,9 +545,9 @@ impl Player {
             let idle = named.is_empty();
             for work in named {
                 let done = work.run(&*self.harness.world);
-                self.harness.exec.done(done);
+                self.harness.exec.work_finished(done);
             }
-            let arrived = self.harness.exec.arrive();
+            let arrived = self.harness.exec.receive_background();
             self.take();
             if idle && !arrived {
                 return;
@@ -559,9 +562,9 @@ impl Player {
             let idle = jobs.is_empty();
             for job in jobs {
                 let done = job.run(&*self.harness.world);
-                self.harness.exec.done(done);
+                self.harness.exec.work_finished(done);
             }
-            let arrived = self.harness.exec.arrive();
+            let arrived = self.harness.exec.receive_background();
             self.take();
             if idle && !arrived && self.jobs.is_empty() {
                 return;
@@ -594,8 +597,8 @@ impl Player {
 
             path.display().to_string()
         };
-        let shown = h.see::<Shown>(&()).expect("панели");
-        let peeked = peeked(&h.exec.seen());
+        let shown = h.see::<ShownFiles>(&()).expect("панели");
+        let peeked = peeked(&h.exec.views());
         let rows = h.exec.rows();
         let tab = |(side, path): (usize, &std::path::PathBuf)| {
             let text = h.see::<Text>(path).expect("текст вкладки");
@@ -640,7 +643,9 @@ impl Player {
             .notice()
             .map_or(String::new(), |(text, _)| text.to_owned());
         seen.push(("статус".into(), notice));
-        let screen = h.see::<crate::setup::view::Screen>(&()).map(|it| it.at);
+        let screen = h
+            .see::<crate::setup::view::SettingsState>(&())
+            .map(|it| it.at);
         seen.push(("настройки".into(), format!("{screen:?}")));
         seen.push(("масштаб".into(), self.sizes()));
         seen.push(("перенос".into(), h.wrapped().to_string()));
@@ -651,13 +656,13 @@ impl Player {
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));
         // Идёт ли распаковка показанного архива.
-        let shown = h.see::<Shown>(&()).and_then(|it| it.active()).cloned();
-        let archive = shown.and_then(|path| match h.see::<Viewed>(&path) {
+        let shown = h.see::<ShownFiles>(&()).and_then(|it| it.active()).cloned();
+        let archive = shown.and_then(|path| match h.see::<ViewerContent>(&path) {
             Some(ViewedView::Archive { unpacking, .. }) => Some(*unpacking),
             _ => None,
         });
         seen.push(("распаковка".into(), format!("{archive:?}")));
-        seen.push(("выход".into(), h.exec.closed().to_string()));
+        seen.push(("выход".into(), h.exec.should_close().to_string()));
         seen.push(("указатель".into(), h.exec.cursor().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));
         let mut jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();

@@ -55,7 +55,7 @@
 +            }) if false => HeadingView {
 
 # 18.10 F7 идёт назад
-@ list.rs
+@ registry.rs
 -        K::CodeNextChange => VcsMsg::Jump(1).into(),
 +        K::CodeNextChange => VcsMsg::Jump(-1).into(),
 
@@ -66,7 +66,7 @@
 
 # 18.12 F7 без изменённых мест молчит
 @ vcs/lines.rs
--            None => cx.to(StatusMsg::Show(t(Words::NoChangedLines).into())),
+-            None => cx.send(StatusMsg::Show(t(Words::NoChangedLines).into())),
 +            None => {}
 
 # 18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
@@ -109,8 +109,8 @@
 # 18.20 после перехода на ветку ответы git не устарели: состояние и авторы - из кэша
 @ vcs/project.rs
 -        self.outdate(&[], true, cx);
--        cx.to(DiskMsg::Sweep);
-+        cx.to(DiskMsg::Sweep);
+-        cx.send(DiskMsg::Sweep);
++        cx.send(DiskMsg::Sweep);
 @ vcs/mod.rs
 -                self.outdate(paths, *all || !moved.is_empty(), cx);
 +                self.outdate(paths, !moved.is_empty(), cx);
@@ -121,13 +121,13 @@
 
 # 18.22 переход на ветку с правками в открытых текстах
 @ vcs/branches.rs
--        if crate::list::edited(&cx.seen()).next().is_some() {
-+        if crate::list::edited(&cx.seen()).next().is_some() && false {
+-        if crate::registry::edited(&cx.views()).next().is_some() {
++        if crate::registry::edited(&cx.views()).next().is_some() && false {
 
 # 18.23 переход на ветку не сверяет открытые тексты с диском
 @ vcs/project.rs
 -        self.outdate(&[], true, cx);
--        cx.to(DiskMsg::Sweep);
+-        cx.send(DiskMsg::Sweep);
 +        self.outdate(&[], true, cx);
 
 # 18.24 ветки с сервера заменяются известными локально, пришедшими позже
@@ -157,7 +157,7 @@
 
 # 18.29 подсветка папок не слушает настройку
 @ vcs/view.rs
--    let folders = seen.see::<ChangedFolders>(&()).copied().unwrap_or(true);
+-    let folders = seen.read::<ChangedFolders>(&()).copied().unwrap_or(true);
 +    let folders = true;
 
 # 18.30 Esc не убирает список изменений
@@ -172,8 +172,8 @@
 
 # 18.32 шаг снятой работы с ходом доходит до хозяина
 @ exec/work/works.rs
--            Arrival::Step(id, msg) => self.table.contains_key(&id).then_some(msg),
-+            Arrival::Step(_, msg) => Some(msg),
+-            BackgroundMessage::Progress(id, msg) => self.requests.contains_key(&id).then_some(msg),
++            BackgroundMessage::Progress(_, msg) => Some(msg),
 
 # 18.33 подготовка просмотра шагов не отдаёт
 @ vcs/branches.rs
@@ -197,8 +197,8 @@
 
 # 18.37 нажатие мимо закрывает строку ссылки
 @ vcs/link.rs
--                dismiss: false,
-+                dismiss: true,
+-                closes_on_outside_click: false,
++                closes_on_outside_click: true,
 
 # 18.38 при строке ссылки в строке статуса остаётся путь
 @ status/bar.rs
@@ -223,18 +223,18 @@
 
 # 18.40 сегмента "Изменения" без списка нет
 @ files/panel.rs
--        .find_map(|part| seen.see::<Segment>(part))
+-        .find_map(|part| seen.read::<PanelTab>(part))
 +        .find_map(|_| None)
 
 # 18.41 нажатие сегмента без списка ничего не делает
 @ files/acts.rs
--                    cx.act(Act::Key(act), Source::Head(spot), PANEL);
+-                    cx.act(Action::Key(act), InputSource::FilesPanelHeader(spot), PANEL);
 +                    drop(act);
 
 # 18.42 место протяжки колонки - только в ней
 @ vcs/mod.rs
--            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => Under {
-+            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => Under {
+-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
++            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => HitInfo {
 
 # 18.43 место колонки без половины протяжки над текстом
 @ vcs/mod.rs

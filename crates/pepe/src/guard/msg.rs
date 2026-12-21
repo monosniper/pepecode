@@ -1,7 +1,7 @@
 use std::path::PathBuf;
 
 use crate::{
-    exec::{AskId, Asker, Reply},
+    exec::{QuestionId, Reply, Responder},
     popup::msg::Picked,
 };
 
@@ -16,10 +16,10 @@ pub enum GuardMsg {
     /// Ответ о правках при закрытии вкладок.
     CloseAnswered(Reply<Picked>),
     /// Сменить проект: можно ли - ответ, когда правок нет, они записаны или брошены.
-    Leave(Asker<super::Guard>),
+    Leave(Responder<super::Guard>),
     /// Ответ о правках при смене проекта.
     LeaveAnswered(Reply<Picked>),
-    Withdrawn(AskId),
+    Withdrawn(QuestionId),
 }
 
 /// Вопрос о смене проекта.

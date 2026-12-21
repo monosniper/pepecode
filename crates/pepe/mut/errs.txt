@@ -10,8 +10,8 @@
 
 # errs.03 глухая точка не держит нажатие мимо меню
 @ exec/input/pointer.rs
--        let deaf = under.deaf_under_menu || self.deaf_under_menu(area);
-+        let deaf = self.deaf_under_menu(area);
+-        let deaf = under.click_only_closes_menu || self.click_only_closes_menu(area);
++        let deaf = self.click_only_closes_menu(area);
 
 # errs.04 двоичный файл рисуется пустым текстом
 @ texts/mod.rs
@@ -25,12 +25,12 @@
 
 # errs.06 строка со своим списком списки панели не закрывает
 @ files/acts.rs
--        if !covered(&cx.seen()) {
+-        if !covered(&cx.views()) {
 +        if true {
 
 # errs.07 закрытие просят и у уже убранного списка
 @ files/acts.rs
--            .filter(|part| seen.see::<Listing>(part).is_some())
+-            .filter(|part| seen.read::<PanelList>(part).is_some())
 +            .filter(|_| true)
 
 # errs.08 найденное по проекту не переезжает с папкой
@@ -76,5 +76,8 @@
 
 # errs.16 нажатие в поле окна у редактора клавиш не отдаёт
 @ layout/mod.rs
-                 cx.to(PanesMsg::Side { right: true });
+                 cx.capture_pointer(PointerCapture::Drag)
+             }
+             (AreaId::PaneCorners, InputSource::EditorMargin) => {
+                 cx.send(PanesMsg::Side { right: true });
 -                cx.focus(EDITOR);

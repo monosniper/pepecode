@@ -78,7 +78,7 @@ fn scroll() -> Option<Measure> {
         while began.elapsed() < GLIDE {
             std::thread::sleep(FRAME);
             times.push(time(|| {
-                if rig.bench.exec.moving() {
+                if rig.bench.exec.is_animating() {
                     rig.bench.exec.wake();
                 }
                 rig.frame();

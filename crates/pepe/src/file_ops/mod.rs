@@ -27,10 +27,12 @@ use pepe_ui::{
 
 use crate::{
     exec::{
-        Component, Cx, Family, Part, Reader, Reply, Seen, Tracked, View, feeds,
-        input::{Button, Grab, Input, K, Under},
-        view::{Area, AreaId, AreaRef, Held, Place, PlaceId, Point, Sign},
-        work::{Answer, Lane, Query, Slot},
+        Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewReader,
+        ViewTypeId,
+        input::{Button, HitInfo, Input, K, PointerCapture},
+        view::{Area, AreaId, AreaRef, HeldModifiers, Place, PlaceId, Point, WorkIndicator},
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::msg::FilesMsg,
     popup::{
@@ -47,15 +49,15 @@ use crate::{
 };
 use msg::{FileOpsEvent, FileOpsMsg, Number};
 use name::Name;
-use view::{Clip, ClipView, NAME, Naming};
+use view::{ClipView, FileClipboard, NAME, NameField};
 
 /// Запомненное до вставки.
 struct Kept(ClipView);
 
 #[derive(Default)]
 pub struct FileOps {
-    name: Tracked<Name>,
-    clip: Tracked<Kept>,
+    name: TrackedMap<Name>,
+    clip: TrackedMap<Kept>,
     history: History,
     /// Отмена или повтор на диске: упавшая работа не сделала ничего, и запись вернётся.
     running: Option<Record>,
@@ -65,17 +67,17 @@ pub struct FileOps {
     last: u64,
 }
 
-feeds! { FileOps {
+views_from_state! { FileOps {
     name: Name[id: ()] => {
-        Naming(id),
-        Area(AreaRef { part: Part::FileOps, area: AreaId::Name }),
-        Place(PlaceId { area: NAME, by: NAME }),
+        NameField(id),
+        Area(AreaRef { component: ComponentId::FileOps, area: AreaId::NameField }),
+        Place(PlaceId { area: NAME, parent: NAME }),
     }
-    clip: Kept[id: ()] => { Clip(id) }
+    clip: Kept[id: ()] => { FileClipboard(id) }
 } }
 
-impl View<Clip> for Kept {
-    fn view(&self, (): &(), _: &mut Reader) -> ClipView {
+impl ComputeView<FileClipboard> for Kept {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ClipView {
         self.0.clone()
     }
 }
@@ -136,7 +138,7 @@ fn taken(transfer: &Transfer) -> Question {
 
 /// Файл с несохранёнными правками под путём `path`.
 fn edited(path: &Path, cx: &Cx<FileOps>) -> bool {
-    let dirty = |open: &&PathBuf| cx.see::<Text>(open).is_some_and(|text| text.dirty);
+    let dirty = |open: &&PathBuf| cx.read::<Text>(open).is_some_and(|text| text.dirty);
 
     cx.ids::<Text>()
         .filter(|open| open.starts_with(path))
@@ -146,7 +148,7 @@ fn edited(path: &Path, cx: &Cx<FileOps>) -> bool {
 /// Отказ: в `path` несохранённые правки.
 fn unsaved(path: &Path, cx: &mut Cx<FileOps>) {
     let said = Phrase::UnsavedIn(&name_of(path)).to_string();
-    cx.to(StatusMsg::Show(said));
+    cx.send(StatusMsg::Show(said));
 }
 
 /// Работа с диском `job`: ни повтор, ни сброс её не снимают, окно ждёт её конца.
@@ -154,7 +156,9 @@ fn work<V: Send + 'static>(
     name: &'static str,
     job: impl FnOnce(&dyn crate::world::World) -> V + Send + 'static,
 ) -> Query<V> {
-    Query::new(Lane::Files, job).at(Slot::new(name)).keep()
+    Query::new(WorkQueue::FileOps, job)
+        .in_slot(RequestSlot::new(name))
+        .must_finish()
 }
 
 /// Корзина, перенос, буфер файлов, отмена.
@@ -163,7 +167,7 @@ impl FileOps {
         if edited(&path, cx) {
             return unsaved(&path, cx);
         }
-        let (question, slot) = (trashing(&path, dir), Slot::of("trash", &path));
+        let (question, slot) = (trashing(&path, dir), RequestSlot::for_file("trash", &path));
         cx.ask::<Popup>(Ask::Question(question), slot, move |answer| {
             let path = path.clone();
 
@@ -173,7 +177,7 @@ impl FileOps {
 
     fn transfer(&mut self, paths: &[PathBuf], dir: &Path, copy: bool, cx: &mut Cx<Self>) {
         match plan(paths, dir, copy) {
-            Err(refusal) => cx.to(StatusMsg::Show(refusal.into())),
+            Err(refusal) => cx.send(StatusMsg::Show(refusal.into())),
             Ok(jobs) if jobs.is_empty() => {}
             Ok(jobs) => {
                 let jobs = work("places", move |_| {
@@ -196,7 +200,7 @@ impl FileOps {
             count: paths.len(),
             paste: &cx.look().keys.get(K::EditPaste),
         };
-        cx.to(StatusMsg::Show(said.to_string()));
+        cx.send(StatusMsg::Show(said.to_string()));
         self.clip.insert((), Kept(ClipView { paths, cut }), cx);
     }
 
@@ -208,7 +212,7 @@ impl FileOps {
                 copy: &keys.get(K::EditCopy),
                 cut: &keys.get(K::EditCut),
             };
-            return cx.to(StatusMsg::Show(said.to_string()));
+            return cx.send(StatusMsg::Show(said.to_string()));
         };
         let (paths, cut) = (paths.clone(), *cut);
         if cut {
@@ -222,7 +226,7 @@ impl FileOps {
     fn proceed(&mut self, name: Option<Number>, transfer: Transfer, cx: &mut Cx<Self>) {
         if transfer.taken().is_some() {
             let (question, number) = (taken(&transfer), self.number());
-            let slot = Slot::of("taken", Path::new(&number.to_string()));
+            let slot = RequestSlot::for_file("taken", Path::new(&number.to_string()));
             self.asked.insert(number, (name, transfer));
             return cx.ask::<Popup>(Ask::Question(question), slot, move |answer| {
                 FileOpsMsg::Taken { number, answer }
@@ -236,11 +240,11 @@ impl FileOps {
             return unsaved(&job.to, cx);
         }
         let sign = match transfer.copy {
-            true => Sign::Copying,
-            false => Sign::Moving,
+            true => WorkIndicator::Copying,
+            false => WorkIndicator::Moving,
         };
         let job = work("transfer", move |world| Ok(moved(transfer, world)));
-        cx.query(job.sign(sign), move |answer| FileOpsMsg::Done {
+        cx.query(job.indicator(sign), move |answer| FileOpsMsg::Done {
             name,
             answer,
         });
@@ -261,7 +265,7 @@ impl FileOps {
 
     fn undo(&mut self, back: bool, cx: &mut Cx<Self>) {
         if self.history.busy {
-            return cx.to(StatusMsg::Show(t(Label::UndoBusy).into()));
+            return cx.send(StatusMsg::Show(t(Label::UndoBusy).into()));
         }
         let stack = match back {
             true => &mut self.history.undo,
@@ -272,7 +276,7 @@ impl FileOps {
                 true => Label::NothingToUndo,
                 false => Label::NothingToRedo,
             };
-            return cx.to(StatusMsg::Show(t(nothing).into()));
+            return cx.send(StatusMsg::Show(t(nothing).into()));
         };
         let lost = record.steps.iter().find_map(|step| match step {
             Step::Trash { path, .. } if edited(path, cx) => Some(path),
@@ -330,7 +334,7 @@ impl FileOps {
             self.made(None, effect, cx);
         }
         let what = &what;
-        cx.to(match ran.failed {
+        cx.send(match ran.failed {
             Some(reason) => {
                 let reason = &reason;
 
@@ -361,14 +365,14 @@ impl FileOps {
                 self.history.record(act(Label::ActCreating, &path), undo);
                 self.close_name(name, cx);
                 let (changed, chosen) = (vec![path.clone()], vec![path.clone()]);
-                cx.to(FilesMsg::Done { changed, chosen });
+                cx.send(FilesMsg::Done { changed, chosen });
                 if !dir {
                     let (at, show) = (None, true);
                     let how = How {
                         show,
                         ..How::default()
                     };
-                    cx.to(TextsMsg::Open { path, at, how });
+                    cx.send(TextsMsg::Open { path, at, how });
                 }
             }
             FileOpResult::Transferred {
@@ -392,7 +396,7 @@ impl FileOps {
                     changed.push(new.clone());
                 }
                 let chosen = pairs.into_iter().map(|(_, new)| new).collect();
-                cx.to(FilesMsg::Done { changed, chosen });
+                cx.send(FilesMsg::Done { changed, chosen });
                 match failed.is_empty() {
                     true => self.close_name(name, cx),
                     false => self.refused(name, failed.join("; "), cx),
@@ -403,14 +407,14 @@ impl FileOps {
                 self.history.record(act(Label::ActDeleting, &path), undo);
                 // Текст, в котором тем временем появились правки, остаётся: они больше нигде.
                 let clean = cx.ids::<Text>().filter(|open| {
-                    open.starts_with(&path) && cx.see::<Text>(open).is_some_and(|it| !it.dirty)
+                    open.starts_with(&path) && cx.read::<Text>(open).is_some_and(|it| !it.dirty)
                 });
                 let paths: Vec<PathBuf> = clean.cloned().collect();
                 if !paths.is_empty() {
-                    cx.to(TextsMsg::Close { paths });
+                    cx.send(TextsMsg::Close { paths });
                 }
                 let (changed, chosen) = (vec![path], Vec::new());
-                cx.to(FilesMsg::Done { changed, chosen });
+                cx.send(FilesMsg::Done { changed, chosen });
             }
             FileOpResult::DestinationsChecked(_) | FileOpResult::Undone(_) => {}
         }
@@ -418,8 +422,8 @@ impl FileOps {
 }
 
 impl Component for FileOps {
-    const PART: Part = Part::FileOps;
-    const WATCHES: &'static [Family] = &[];
+    const ID: ComponentId = ComponentId::FileOps;
+    const WATCHES: &'static [ViewTypeId] = &[];
     type Msg = FileOpsMsg;
     type Event = FileOpsEvent;
 
@@ -460,10 +464,10 @@ impl Component for FileOps {
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(K::ListAccept, _) => self.typed(cx),
-            Input::Act(K::CommonCancel, _) | Input::Close => _ = self.name.remove(&(), cx),
+            Input::Action(K::ListAccept, _) => self.typed(cx),
+            Input::Action(K::CommonCancel, _) | Input::Close => _ = self.name.remove(&(), cx),
             Input::Text(text) => self.edit(cx, |field| field.typed(&text)),
-            Input::Act(act, _) => {
+            Input::Action(act, _) => {
                 let Some(name) = self.name.get_mut(&(), cx) else {
                     return;
                 };
@@ -479,18 +483,20 @@ impl Component for FileOps {
                 clicks,
                 ..
             } => {
-                let extend = cx.see::<Held>(&()).is_some_and(|it| it.has(Mods::SHIFT));
+                let extend = cx
+                    .read::<HeldModifiers>(&())
+                    .is_some_and(|it| it.has(Mods::SHIFT));
                 self.point(at, cx, |field, at, by| {
                     field.press(at, (clicks, extend), by);
                 });
-                cx.grab(Grab::Field);
+                cx.capture_pointer(PointerCapture::FieldSelection);
             }
             Input::Drag { at, .. } => self.point(at, cx, Field::pull),
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
         self.under_name(at, now, seen)
     }
 

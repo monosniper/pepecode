@@ -10,15 +10,15 @@ use pepe_ui::draw::{
 
 use super::{
     TREE_ACTS,
-    view::{Folders, LineView, NamePlace, TREE, Tree, TreeView},
+    view::{ExpandedFolders, FileTree, LineView, NameFieldPlace, TREE, TreeView},
 };
 use crate::{
     exec::{
-        Reader, View,
+        ComputeView, TrackingReader,
         input::Context,
-        view::{Area, AreaKind, AreaView, Keys, PlaceView, Point, Rect, Slide},
+        view::{Area, AreaKind, AreaView, KeyHandling, MoveAnimationXY, PlaceView, Point, Rect},
     },
-    file_ops::view::{Naming, NamingView},
+    file_ops::view::{NameField, NamingView},
     widget::list::{Rows, Sight},
 };
 
@@ -102,16 +102,16 @@ pub(super) fn edit<'a>(tree: &Core, naming: Option<&'a NamingView>) -> Option<Tr
     })
 }
 
-impl View<Folders> for Shelf {
-    fn view(&self, (): &(), _: &mut Reader) -> BTreeSet<PathBuf> {
+impl ComputeView<ExpandedFolders> for Shelf {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> BTreeSet<PathBuf> {
         let open = self.tree.nodes().iter().filter(|node| node.open);
 
         open.map(|node| node.path.clone()).collect()
     }
 }
 
-impl View<Tree> for Shelf {
-    fn view(&self, (): &(), seen: &mut Reader) -> TreeView {
+impl ComputeView<FileTree> for Shelf {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> TreeView {
         let height = seen
             .place(&TREE)
             .map_or(0.0, |(_, place)| place.rect.height);
@@ -135,24 +135,24 @@ impl View<Tree> for Shelf {
     }
 }
 
-impl View<Area> for Shelf {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Shelf {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Tree,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            acts: TREE_ACTS,
-            ..AreaView::plain(AreaKind::Pane)
+            actions: TREE_ACTS,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<NamePlace> for Shelf {
+impl ComputeView<NameFieldPlace> for Shelf {
     /// Едет вместе с деревом.
-    fn view(&self, (): &(), seen: &mut Reader) -> Option<PlaceView> {
-        let edit = edit(&self.tree, seen.see::<Naming>(&()))?;
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<PlaceView> {
+        let edit = edit(&self.tree, seen.read::<NameField>(&()))?;
         let (_, place) = seen.place(&TREE)?;
         let (area, scale) = (place.rect, seen.look().scale);
         let row = row_height(scale.ui) as f64;
@@ -166,9 +166,9 @@ impl View<NamePlace> for Shelf {
         );
 
         Some(PlaceView {
-            slide: Slide {
-                across: None,
-                down: self.sight.glide().map(|glide| glide.against(row)),
+            slide: MoveAnimationXY {
+                x: None,
+                y: self.sight.glide().map(|glide| glide.against(row)),
             },
             ..rect.into()
         })

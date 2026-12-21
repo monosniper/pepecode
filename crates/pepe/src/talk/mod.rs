@@ -25,25 +25,29 @@ use pepe_ui::{
 use serde_json::Value;
 
 use crate::{
-    config::view::Tools,
+    config::view::ToolCommands,
     disk::msg::DiskMsg,
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen, Tracked,
-        View, feeds,
-        input::{Button, Grab, Input, K, Source, Under},
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap,
+        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::{Button, HitInfo, Input, InputSource, K, PointerCapture},
         view::{
-            Activity, ActivityView, Area, AreaId, AreaRef, Held, Place, PlaceId, Point, Project,
-            Rect, Sign,
+            Activity, ActivityView, Area, AreaId, AreaRef, HeldModifiers, Place, PlaceId, Point,
+            Project, Rect, WorkIndicator,
         },
-        work::{Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
+        views_from_state,
+        work::{
+            Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
+            SubscriptionSource, WorkQueue,
+        },
     },
     file_ops::msg::FileOpsEvent,
-    files::view::Listing,
+    files::view::PanelList,
     need::{
         Need,
         msg::{self as need, Purpose, Question},
     },
-    panes::view::Shown,
+    panes::view::ShownFiles,
     status::msg::StatusMsg,
     texts::{
         msg::{How, TextsMsg},
@@ -55,15 +59,15 @@ use crate::{
 use line::{Line, SEND};
 use list::Listed;
 use msg::TalkMsg;
-use view::{LINE, Permit};
+use view::{LINE, PermissionRequest};
 
 const GLIDE_DEADLINE: &str = "доезд списка чатов";
 
 pub struct Talk {
-    chats: Tracked<Chats>,
-    line: Tracked<Line>,
+    chats: TrackedMap<Chats>,
+    line: TrackedMap<Line>,
     /// Сохранённые чаты списком в панели.
-    listed: Tracked<Listed>,
+    listed: TrackedMap<Listed>,
     /// Новые чаты, ждущие открытия своей стенограммы: каталог и первое сообщение.
     waiting: BTreeMap<PathBuf, (PathBuf, String)>,
     /// Сколько строк и чатов открыто за всё время: прочитанное из буфера и сказанное процессом -
@@ -74,9 +78,9 @@ pub struct Talk {
 impl Default for Talk {
     fn default() -> Self {
         Talk {
-            chats: Tracked::starting([((), Chats::default())]),
-            line: Tracked::default(),
-            listed: Tracked::default(),
+            chats: TrackedMap::with_initial([((), Chats::default())]),
+            line: TrackedMap::default(),
+            listed: TrackedMap::default(),
             waiting: BTreeMap::new(),
             opened: 0,
         }
@@ -95,7 +99,7 @@ struct Chats {
 /// Процесс чата и сколько ходов он не кончил.
 struct Chat {
     number: u64,
-    sub: Sub,
+    sub: Subscription,
     turns: usize,
 }
 
@@ -107,30 +111,30 @@ struct Ask {
     input: Value,
 }
 
-feeds! { Talk {
-    chats: Chats[id: ()] => { Activity(Part::Talk), Permit(id) }
+views_from_state! { Talk {
+    chats: Chats[id: ()] => { Activity(ComponentId::ClaudeChats), PermissionRequest(id) }
     line: Line[id: ()] => {
         Area(LINE),
-        Place(PlaceId { area: LINE, by: LINE }),
+        Place(PlaceId { area: LINE, parent: LINE }),
     }
     listed: Listed[id: ()] => {
-        Listing(Part::Talk),
-        Area(AreaRef { part: Part::Talk, area: AreaId::Listing }),
+        PanelList(ComponentId::ClaudeChats),
+        Area(AreaRef { component: ComponentId::ClaudeChats, area: AreaId::PanelList }),
     }
 } }
 
-impl View<Activity> for Chats {
-    fn view(&self, (): &(), _: &mut Reader) -> Option<ActivityView> {
+impl ComputeView<Activity> for Chats {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<ActivityView> {
         Some(ActivityView {
-            sign: Sign::Chatting,
+            indicator: WorkIndicator::Chatting,
             since: self.since?,
             percent: None,
         })
     }
 }
 
-impl View<Permit> for Chats {
-    fn view(&self, (): &(), _: &mut Reader) -> Option<String> {
+impl ComputeView<PermissionRequest> for Chats {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<String> {
         let ask = self.asks.front()?;
 
         Some(Phrase::ClaudeAsks(&ask.about).to_string())
@@ -157,10 +161,10 @@ impl Chats {
 /// Процесс чата у края.
 struct Converse(ChatStart);
 
-impl Stream for Converse {
+impl SubscriptionSource for Converse {
     type Item = ChatSignal;
 
-    fn open(self, world: &dyn World, feed: Feed<ChatSignal>) {
+    fn open(self, world: &dyn World, feed: SubscriptionSender<ChatSignal>) {
         world.chat(self.0, feed);
     }
 }
@@ -203,7 +207,7 @@ impl Talk {
                 }
             }
             Ok(_) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }
@@ -212,11 +216,11 @@ impl Talk {
 impl Talk {
     /// Сохранённые чаты читаются, свежие сверху; без проекта - ничего.
     fn list(&mut self, cx: &mut Cx<Self>) {
-        let (Some(home), Some(_)) = (chat::home(), cx.see::<Project>(&())) else {
+        let (Some(home), Some(_)) = (chat::home(), cx.read::<Project>(&())) else {
             return;
         };
-        let read = Query::new(Lane::Reads, move |world| world.chats(&home));
-        cx.query(read.sign(Sign::Searching), TalkMsg::Chats);
+        let read = Query::new(WorkQueue::Reads, move |world| world.chats(&home));
+        cx.query(read.indicator(WorkIndicator::Searching), TalkMsg::Chats);
     }
 
     /// Сохранённые чаты прочитаны: пусто - так и сказано, иначе список в панели файлов; при строке
@@ -227,9 +231,9 @@ impl Talk {
             Answer::Failed => Vec::new(),
         };
         if chats.is_empty() {
-            return cx.to(StatusMsg::Show(t(Words::NoSavedChats).into()));
+            return cx.send(StatusMsg::Show(t(Words::NoSavedChats).into()));
         }
-        if crate::files::view::covered(&cx.seen()) {
+        if crate::files::view::covered(&cx.views()) {
             return;
         }
         let rows = chats
@@ -255,7 +259,7 @@ impl Talk {
             stay: true,
             ..How::default()
         };
-        cx.to(TextsMsg::Open {
+        cx.send(TextsMsg::Open {
             path: path.clone(),
             at: None,
             how,
@@ -263,7 +267,7 @@ impl Talk {
     }
 
     fn list_act(&mut self, act: K, cx: &mut Cx<Self>) {
-        let (area, now) = (list::area(&cx.seen()), cx.now);
+        let (area, now) = (list::area(&cx.views()), cx.now);
         let look = cx.look();
         match act {
             K::CommonCancel => _ = self.listed.remove(&(), cx),
@@ -286,7 +290,7 @@ impl Talk {
         wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
         cx: &mut Cx<Self>,
     ) {
-        let (area, now, look) = (list::area(&cx.seen()), cx.now, cx.look());
+        let (area, now, look) = (list::area(&cx.views()), cx.now, cx.look());
         let line = look.line() as f64;
         if let Some(listed) = self.listed.get_mut(&(), cx) {
             let rows = listed.shape(area, look);
@@ -296,13 +300,13 @@ impl Talk {
 
     fn list_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, _) => self.list_act(act, cx),
+            Input::Action(act, _) => self.list_act(act, cx),
             Input::Pointer {
                 button: Button::Left,
-                source: Source::Row(row),
+                source: InputSource::Row(row),
                 ..
             } => {
-                let held = cx.see::<Held>(&());
+                let held = cx.read::<HeldModifiers>(&());
                 let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
                 if let Some(listed) = self.listed.get_mut(&(), cx) {
                     listed.list.mark(row);
@@ -316,8 +320,8 @@ impl Talk {
 }
 
 impl Component for Talk {
-    const PART: Part = Part::Talk;
-    const WATCHES: &'static [Family] = &[Family::Text];
+    const ID: ComponentId = ComponentId::ClaudeChats;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text];
     type Msg = TalkMsg;
     type Event = crate::exec::Never;
 
@@ -329,7 +333,7 @@ impl Component for Talk {
                     programs: vec!["claude"],
                     purpose: Purpose::Chat,
                 };
-                cx.ask::<Need>(question, Slot::new("claude"), TalkMsg::Present);
+                cx.ask::<Need>(question, RequestSlot::new("claude"), TalkMsg::Present);
             }
             TalkMsg::Present(Reply::Answered(need::Answer::Present | need::Answer::Installed)) => {
                 self.open_line(cx);
@@ -350,18 +354,18 @@ impl Component for Talk {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        if let KeyRef::Text(path) = key {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
+        if let ViewId::Text(path) = key {
             self.text_changed(path, cx);
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        if *area == AreaId::Listing {
+        if *area == AreaId::PanelList {
             return self.list_input(input, cx);
         }
         match input {
-            Input::Act(act, _) => self.act(act, cx),
+            Input::Action(act, _) => self.act(act, cx),
             Input::Text(text) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.field.typed(&text);
@@ -371,27 +375,27 @@ impl Component for Talk {
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source: Source::Text,
+                source: InputSource::Text,
                 clicks,
             } => {
-                let held = cx.see::<Held>(&());
+                let held = cx.read::<HeldModifiers>(&());
                 let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
-                let Some((spot, area)) = line::spot(&cx.seen()) else {
+                let Some((spot, area)) = line::spot(&cx.views()) else {
                     return;
                 };
                 let by = (cx.fonts(), cx.look().scale);
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     let x = at.x - area.left as f64;
                     line.field.press((x, spot), (clicks, shift), by);
-                    cx.grab(Grab::Field);
+                    cx.capture_pointer(PointerCapture::FieldSelection);
                 }
             }
             Input::Drag {
                 at,
-                source: Source::Text,
+                source: InputSource::Text,
                 ..
             } => {
-                let Some((spot, area)) = line::spot(&cx.seen()) else {
+                let Some((spot, area)) = line::spot(&cx.views()) else {
                     return;
                 };
                 let by = (cx.fonts(), cx.look().scale);
@@ -403,9 +407,15 @@ impl Component for Talk {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
         match area {
-            AreaId::Listing => Some(self.listed.get(&())?.under(at, now, seen)),
+            AreaId::PanelList => Some(self.listed.get(&())?.under(at, now, seen)),
             _ => Some(self.line.get(&())?.under(at, seen)),
         }
     }
@@ -416,11 +426,11 @@ impl Component for Talk {
         _: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         match area {
-            AreaId::Listing => {
+            AreaId::PanelList => {
                 if let Some(listed) = self.listed.get(&()) {
                     listed.paint(now, (look, seen), out);
                 }
@@ -434,11 +444,11 @@ impl Component for Talk {
     }
 
     /// Список едет - кадры.
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
-        Some(Due {
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
+        Some(Deadline {
             at: self.listed.get(&())?.list.due(now)?,
-            frames: Frames::Until,
-            why: GLIDE_DEADLINE,
+            redraw: RedrawNeed::UntilDeadline,
+            name: GLIDE_DEADLINE,
         })
     }
 

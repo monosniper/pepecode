@@ -8,9 +8,9 @@ use pepe_ui::{
 use super::view::LINE;
 use crate::{
     exec::{
-        Reader, Seen, View,
-        input::{Context, Cursor, K, Source, Under},
-        view::{Area as AreaKey, AreaKind, AreaView, Keys, Place, PlaceView, Point},
+        ComputeView, TrackingReader, ViewReader,
+        input::{Context, Cursor, HitInfo, InputSource, K},
+        view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point},
     },
     status::view::STATUS,
     widget::{
@@ -35,29 +35,29 @@ pub(super) struct Line {
     pub(super) field: Field,
 }
 
-impl View<AreaKey> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<AreaKey> for Line {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: ACTS,
-            once: SEND,
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: false,
-                keeps: true,
-                high: false,
+            takes_focus: true,
+            actions: ACTS,
+            no_repeat: SEND,
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: false,
+                keeps_focus: true,
+                above_backdrop: false,
             })
         }
     }
 }
 
-impl View<Place> for Line {
+impl ComputeView<Place> for Line {
     /// Строка статуса целиком.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let status = seen.place(&STATUS);
 
         status.map_or(PlaceView::default(), |(_, place)| place.rect.into())
@@ -65,14 +65,14 @@ impl View<Place> for Line {
 }
 
 /// Место строки в окне.
-fn area(seen: &Seen) -> Option<Area> {
+fn area(seen: &ViewReader) -> Option<Area> {
     let rect = seen.place(&LINE)?.1.rect;
 
     Some(rect.area()).filter(|area| area.width > 0 && area.height > 0)
 }
 
 /// Поле в окне и угол строки.
-pub(super) fn spot(seen: &Seen) -> Option<(FieldSpot, Area)> {
+pub(super) fn spot(seen: &ViewReader) -> Option<(FieldSpot, Area)> {
     let area = area(seen)?;
     let label = t(Text::ClaudeLabel);
     let spot = measured(seen.look(), seen.fonts(), |pen| {
@@ -84,9 +84,9 @@ pub(super) fn spot(seen: &Seen) -> Option<(FieldSpot, Area)> {
 
 impl Line {
     /// Над полем - курсор текста, нажатия считаются в символ; остальное нажатие клавиш не берёт.
-    pub(super) fn under(&self, at: Point, seen: &Seen) -> Under {
+    pub(super) fn under(&self, at: Point, seen: &ViewReader) -> HitInfo {
         let Some((spot, area)) = spot(seen) else {
-            return Under::default();
+            return HitInfo::default();
         };
         let x = at.x - area.left as f64;
         let y = (at.y - area.top as f64) as f32;
@@ -94,29 +94,29 @@ impl Line {
         let inside = (rect.left..rect.right()).contains(&(x as f32))
             && (rect.top as f32..rect.top as f32 + rect.height as f32).contains(&y);
         if !inside {
-            return Under {
-                still: true,
-                ..Under::default()
+            return HitInfo {
+                keeps_focus: true,
+                ..HitInfo::default()
             };
         }
         let by = (seen.fonts(), seen.look().scale);
 
-        Under {
-            source: Source::Text,
+        HitInfo {
+            source: InputSource::Text,
             cursor: Cursor::Text,
-            spot: (
+            click_group: (
                 0,
                 pepe_ui::draw::pen::field_at(by, spot, self.field.input(), x),
             ),
-            ..Under::default()
+            ..HitInfo::default()
         }
     }
 
-    pub(super) fn paint(&self, (look, seen): (&Look, &Seen), out: &mut Display) {
+    pub(super) fn paint(&self, (look, seen): (&Look, &ViewReader), out: &mut Display) {
         let Some(area) = area(seen) else {
             return;
         };
-        let lit = seen.hot(&LINE) == Some(Source::Text);
+        let lit = seen.hovered_source(&LINE) == Some(InputSource::Text);
         let (label, input) = (t(Text::ClaudeLabel), self.field.input());
         out.part(area, |out| {
             let mut pen = Pen {

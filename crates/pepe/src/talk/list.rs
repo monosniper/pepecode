@@ -12,11 +12,11 @@ use pepe_ui::{
 
 use crate::{
     exec::{
-        Reader, Seen, View,
-        input::{Context, K, Source, Under},
-        view::{Area as AreaKey, AreaKind, AreaView, Keys, Point},
+        ComputeView, TrackingReader, ViewReader,
+        input::{Context, HitInfo, InputSource, K},
+        view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Point},
     },
-    files::view::{Listing, ListingView, listing},
+    files::view::{ListingView, PanelList, listing},
     widget::list::{List, Rows},
 };
 
@@ -41,8 +41,8 @@ pub(super) struct Listed {
     pub(super) list: List,
 }
 
-impl View<Listing> for Listed {
-    fn view(&self, (): &(), _: &mut Reader) -> ListingView {
+impl ComputeView<PanelList> for Listed {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ListingView {
         ListingView {
             label: Words::List,
             count: self.rows.len(),
@@ -50,24 +50,27 @@ impl View<Listing> for Listed {
     }
 }
 
-impl View<AreaKey> for Listed {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<AreaKey> for Listed {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Tree,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            acts: ACTS,
-            once: ONCE,
-            ..AreaView::plain(AreaKind::Pane)
+            actions: ACTS,
+            no_repeat: ONCE,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 /// Место списка в окне.
-pub(super) fn area(seen: &Seen) -> Option<Area> {
-    let rect = seen.place(&listing(crate::exec::Part::Talk))?.1.rect;
+pub(super) fn area(seen: &ViewReader) -> Option<Area> {
+    let rect = seen
+        .place(&listing(crate::exec::ComponentId::ClaudeChats))?
+        .1
+        .rect;
 
     Some(rect.area()).filter(|area| area.width > 0 && area.height > 0)
 }
@@ -85,7 +88,7 @@ impl Listed {
     }
 
     /// Строка под точкой окна.
-    pub(super) fn row(&self, at: Point, now: Instant, seen: &Seen) -> Option<usize> {
+    pub(super) fn row(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
         let area = area(seen)?;
         let y = at.y - area.top as f64;
         let size = (row_height(seen.look().scale.ui), area.height);
@@ -93,23 +96,28 @@ impl Listed {
         self.list.under(y, size, self.rows.len(), now)
     }
 
-    pub(super) fn under(&self, at: Point, now: Instant, seen: &Seen) -> Under {
+    pub(super) fn under(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
         match self.row(at, now, seen) {
-            Some(row) => Under {
-                source: Source::Row(row),
-                spot: (0, row),
-                ..Under::default()
+            Some(row) => HitInfo {
+                source: InputSource::Row(row),
+                click_group: (0, row),
+                ..HitInfo::default()
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         }
     }
 
-    pub(super) fn paint(&self, now: Instant, (look, seen): (&Look, &Seen), out: &mut Display) {
+    pub(super) fn paint(
+        &self,
+        now: Instant,
+        (look, seen): (&Look, &ViewReader),
+        out: &mut Display,
+    ) {
         let Some(area) = area(seen) else {
             return;
         };
-        let lit = match seen.hot(&listing(crate::exec::Part::Talk)) {
-            Some(Source::Row(row)) => Some(row),
+        let lit = match seen.hovered_source(&listing(crate::exec::ComponentId::ClaudeChats)) {
+            Some(InputSource::Row(row)) => Some(row),
             _ => None,
         };
         let rows = self

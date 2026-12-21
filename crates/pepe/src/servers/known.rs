@@ -14,13 +14,13 @@ use pepe_ui::draw::TextDecorations;
 
 use super::view::{Noted, Outline, OutlineView, Problems, ProblemsView};
 use crate::{
-    exec::{Reader, View, work::SubId},
-    texts::view::{Decor, JournalView, TextView},
+    exec::{ComputeView, TrackingReader, work::SubscriptionId},
+    texts::view::{Decorations, JournalView, TextView},
 };
 
 /// Замечания серверов к файлу и открытый текст, к которому их места.
 #[derive(Default)]
-pub(super) struct Held(Vec<(SubId, Remarks)>, Option<Snapshot>);
+pub(super) struct Held(Vec<(SubscriptionId, Remarks)>, Option<Snapshot>);
 
 struct Remarks {
     /// К какому тексту места; `None` - к файлу на диске, который сервер читал сам.
@@ -30,7 +30,12 @@ struct Remarks {
 
 impl Held {
     /// Замечания сервера `from` вместо его прежних; `false` - замечаний у файла нет.
-    pub(super) fn said(&mut self, from: SubId, revision: Option<u64>, all: Vec<Problem>) -> bool {
+    pub(super) fn said(
+        &mut self,
+        from: SubscriptionId,
+        revision: Option<u64>,
+        all: Vec<Problem>,
+    ) -> bool {
         self.forget(from);
         if !all.is_empty() {
             let spots = all.iter().enumerate();
@@ -44,13 +49,13 @@ impl Held {
     }
 
     /// Замечания сервера `from` забыты; `false` - других нет.
-    pub(super) fn forget(&mut self, from: SubId) -> bool {
+    pub(super) fn forget(&mut self, from: SubscriptionId) -> bool {
         self.0.retain(|(server, _)| *server != from);
 
         !self.0.is_empty()
     }
 
-    pub(super) fn from(&self, server: SubId) -> bool {
+    pub(super) fn from(&self, server: SubscriptionId) -> bool {
         self.0.iter().any(|(from, _)| *from == server)
     }
 
@@ -87,8 +92,8 @@ impl Held {
     }
 }
 
-impl View<Problems> for Held {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> ProblemsView {
+impl ComputeView<Problems> for Held {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> ProblemsView {
         ProblemsView {
             noted: self.0.iter().map(|(_, it)| it.noted.clone()).collect(),
             text: self.1.clone(),
@@ -133,8 +138,8 @@ impl Tokens {
     }
 }
 
-impl View<Decor> for Tokens {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Tokens {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         TextDecorations {
             tokens: Some(self.list.clone()),
             ..TextDecorations::default()
@@ -144,8 +149,8 @@ impl View<Decor> for Tokens {
 
 pub(super) struct Shape(pub(super) OutlineView);
 
-impl View<Outline> for Shape {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> OutlineView {
+impl ComputeView<Outline> for Shape {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> OutlineView {
         self.0.clone()
     }
 }

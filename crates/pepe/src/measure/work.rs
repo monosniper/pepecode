@@ -34,12 +34,12 @@ pub(super) fn completion() -> Vec<Measure> {
     let lines = rig
         .bench
         .exec
-        .see::<Viewport>(&path)
+        .read::<Viewport>(&path)
         .map_or(0, |view| view.total);
     let revision = rig
         .bench
         .exec
-        .see::<Text>(&path)
+        .read::<Text>(&path)
         .map_or(0, TextView::revision);
     let cursor = Cursor {
         line: lines / 2,
@@ -133,7 +133,7 @@ pub(super) fn grammars() -> Vec<Measure> {
             rig.settle();
             rig.frame();
         });
-        let text = rig.bench.exec.see::<Text>(&path);
+        let text = rig.bench.exec.read::<Text>(&path);
         let language = text.and_then(|text| text.language);
         let Some((grammar, _)) = language.and_then(|language| language.grammar_name()) else {
             continue;

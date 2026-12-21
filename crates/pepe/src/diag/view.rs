@@ -2,13 +2,13 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_lib::diag::Problem;
 
-use crate::exec::{Key, One, view::Point};
+use crate::exec::{SinglePublisher, ViewType, view::Point};
 
 /// Замечания своих проверок к файлу; места - в символах, у открытого - к нынешнему тексту.
-pub struct Checked;
+pub struct CheckProblems;
 
-impl Key for Checked {
-    type Pub = One<super::Diag>;
+impl ViewType for CheckProblems {
+    type Publisher = SinglePublisher<super::Diag>;
     type Id = PathBuf;
     type Value = Arc<[Problem]>;
 }
@@ -25,10 +25,10 @@ pub struct FaultView {
     pub error: bool,
 }
 
-pub struct Fault;
+pub struct HoveredProblem;
 
-impl Key for Fault {
-    type Pub = One<super::Diag>;
+impl ViewType for HoveredProblem {
+    type Publisher = SinglePublisher<super::Diag>;
     type Id = ();
     type Value = FaultView;
 }

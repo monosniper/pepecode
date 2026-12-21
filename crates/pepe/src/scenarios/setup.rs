@@ -13,17 +13,17 @@ use pepe_ui::{
 
 use super::harness::{HEIGHT, Harness, WIDTH, both};
 use crate::{
-    config::view::{Keymap, Tuning, Wraps},
+    config::view::{CurrentSettings, Keymap, WrapSetting},
     exec::{
-        At, Part,
-        input::{Button, Source},
-        view::{Hot, Point},
+        ComponentCall, ComponentId,
+        input::{Button, InputSource},
+        view::{Point, PointerTarget},
     },
-    setup::view::{SCREEN, Screen},
+    setup::view::{SCREEN, SettingsState},
 };
 
 fn screen(h: &Harness) -> Option<(usize, usize)> {
-    h.see::<Screen>(&()).map(|it| it.at)
+    h.see::<SettingsState>(&()).map(|it| it.at)
 }
 
 fn on_file(h: &Harness) -> String {
@@ -38,9 +38,11 @@ fn find(h: &mut Harness, wanted: FormSpot) -> Point {
                 x: x as f64 + 0.5,
                 y: y as f64 + 0.5,
             };
-            h.exec.pointer(at);
-            let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
-            if over.is_some_and(|(_, source)| source == Source::Form(wanted)) {
+            h.exec.move_pointer(at);
+            let over = h
+                .see::<PointerTarget>(&())
+                .and_then(|hot| hot.hovered.clone());
+            if over.is_some_and(|(_, source)| source == InputSource::Settings(wanted)) {
                 return at;
             }
         }
@@ -117,19 +119,19 @@ fn chosen_value_is_stored_and_applied() {
     both(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
-        let wrap = !h.see::<Wraps>(&()).copied().unwrap();
+        let wrap = !h.see::<WrapSetting>(&()).copied().unwrap();
         h.key("End");
         h.key("Up");
         h.key("Up");
         assert_eq!(screen(h), Some((0, 9)));
         h.key("Right");
         h.work();
-        assert_eq!(h.see::<Wraps>(&()).copied(), Some(wrap));
+        assert_eq!(h.see::<WrapSetting>(&()).copied(), Some(wrap));
         assert_eq!(settings::parse(&on_file(h)).0.wrap, wrap);
-        let size = h.see::<Tuning>(&()).unwrap().settings.code_size();
+        let size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         click(h, spot(Spot::Row(6, Some(Piece::More))));
         h.work();
-        let now = h.see::<Tuning>(&()).unwrap().settings.code_size();
+        let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         assert_eq!(now, size + 1.0);
         assert_eq!(screen(h), Some((0, 6)));
     });
@@ -161,7 +163,7 @@ fn typed_gitlab_is_stored_on_esc_close_and_project_change() {
         h.type_in("git.three");
         let other = h.path("other");
         fs::create_dir_all(&other).unwrap();
-        h.exec.project(other);
+        h.exec.set_project(other);
         h.work();
         assert_eq!(screen(h), None);
         assert_eq!(gitlab(h), "git.three");
@@ -177,9 +179,9 @@ fn gitlab(h: &Harness) -> String {
 fn connections_report_lights_its_sign() {
     both(&[], |h| {
         h.exec.key(&super::harness::pressed("Ctrl+Shift+Comma"));
-        let signs = h.see::<crate::exec::view::Working>(&()).unwrap();
+        let signs = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
         let signs: Vec<_> = signs.iter().map(|(sign, _)| *sign).collect();
-        assert_eq!(signs, [crate::exec::view::Sign::Connecting]);
+        assert_eq!(signs, [crate::exec::view::WorkIndicator::Connecting]);
         h.work();
         assert_eq!(h.sign(), "");
         let drawn = h
@@ -242,7 +244,7 @@ fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
 fn reset_after_panic_setup_closes_the_screen() {
     both(&[], |h| {
         h.key("Ctrl+Shift+Comma");
-        h.panic_at(Part::Setup, At::Handle, 0);
+        h.panic_at(ComponentId::SettingsScreen, ComponentCall::Handle, 0);
         h.work();
         h.assert_fell();
         assert_eq!(screen(h), None);
@@ -256,7 +258,7 @@ fn reset_after_panic_setup_closes_the_screen() {
 fn two_values_in_a_row_are_both_kept() {
     both(&[], |h| {
         let (wrap, inlays) = {
-            let now = &h.see::<Tuning>(&()).unwrap().settings;
+            let now = &h.see::<CurrentSettings>(&()).unwrap().settings;
             (!now.wrap, !now.inlays)
         };
         h.key("Ctrl+Comma");
@@ -267,7 +269,7 @@ fn two_values_in_a_row_are_both_kept() {
         h.exec.key(&super::harness::pressed("Down"));
         h.exec.key(&super::harness::pressed("Right"));
         h.work();
-        let now = &h.see::<Tuning>(&()).unwrap().settings;
+        let now = &h.see::<CurrentSettings>(&()).unwrap().settings;
         assert_eq!((now.wrap, now.inlays), (wrap, inlays));
     });
 }
@@ -304,7 +306,7 @@ fn file_link_opens_the_settings_tab_and_closes_the_screen() {
         click(h, spot(Spot::File));
         h.work();
         assert_eq!(screen(h), None);
-        let shown = h.see::<crate::panes::view::Shown>(&()).unwrap();
+        let shown = h.see::<crate::panes::view::ShownFiles>(&()).unwrap();
         assert_eq!(shown.active(), Some(&h.settings_file()));
     });
 }

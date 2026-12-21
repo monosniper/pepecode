@@ -4,11 +4,11 @@ use std::{fs, os::unix::fs::PermissionsExt};
 
 use super::{
     harness::{Harness, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     exec::view::AreaId,
-    exec::{At, Part},
+    exec::{ComponentCall, ComponentId},
     servers::{msg::Kind, view::Problems},
 };
 
@@ -63,7 +63,7 @@ fn p02_save_on_quit_writes_the_deleted_file() {
         h.key("Enter");
         h.settle();
         assert_eq!(
-            (on_disk(h, "a.rs"), h.exec.closed()),
+            (on_disk(h, "a.rs"), h.exec.should_close()),
             (Some("xalpha\n".into()), true)
         );
     });
@@ -100,11 +100,11 @@ fn p04_edit_since_the_save_is_asked_about_on_quit() {
         h.quit();
         h.finish(first);
         h.settle();
-        assert!(!h.exec.closed() && h.popup(AreaId::Modal));
+        assert!(!h.exec.should_close() && h.popup(AreaId::Modal));
         h.key("Enter");
         h.settle();
         assert_eq!(
-            (h.on_disk("a.rs"), h.exec.closed()),
+            (h.on_disk("a.rs"), h.exec.should_close()),
             ("xyalpha\n".into(), true)
         );
     });
@@ -126,12 +126,12 @@ fn p05_refusal_of_one_of_two_keeps_the_window() {
             (h.on_disk("a.rs"), h.on_disk("b.rs")),
             ("чужое\n".into(), "ybeta\n".into())
         );
-        assert_eq!((h.questions(), h.exec.closed()), (1, false));
+        assert_eq!((h.questions(), h.exec.should_close()), (1, false));
         h.key("Left");
         h.key("Enter");
         h.settle();
         assert_eq!((h.on_disk("a.rs"), h.questions()), ("xalpha\n".into(), 0));
-        assert!(!h.exec.closed(), "закрытие отменено отказом");
+        assert!(!h.exec.should_close(), "закрытие отменено отказом");
     });
 }
 
@@ -146,7 +146,7 @@ fn p06_window_does_not_close_long_after_the_refusal() {
         h.settle();
         h.change_on_disk("a.rs", "xalpha\n");
         assert_eq!(
-            (h.questions(), h.dirty("a.rs"), h.exec.closed()),
+            (h.questions(), h.dirty("a.rs"), h.exec.should_close()),
             (0, false, false)
         );
         h.key("z");
@@ -220,7 +220,7 @@ fn p10_server_dead_inside_the_pause_refuses_the_waiting() {
         h.settle();
         h.wait(1_000);
         h.settle();
-        let answers = h.see::<Note>(&()).map(|it| it.answers.clone());
+        let answers = h.see::<ObserverRecord>(&()).map(|it| it.answers.clone());
         assert_eq!(answers.unwrap_or_default().last(), Some(&None));
     });
 }
@@ -233,14 +233,14 @@ fn p11_rare_panics_are_not_a_series() {
         for _ in 0..5 {
             h.wait(60_000);
             h.settle();
-            h.panic_at(Part::Hints, At::On, 0);
+            h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Esc");
             h.assert_fell();
             h.settle();
         }
         h.key("y");
         assert_eq!(
-            (h.text("a.rs"), h.exec.closed()),
+            (h.text("a.rs"), h.exec.should_close()),
             ("xyalpha\n".into(), false)
         );
     });
@@ -274,7 +274,7 @@ fn p13_problems_go_with_the_server_that_fell_at_the_start() {
 /// 2.10: сохранённый ответ на вопрос, который отменили прежним шагом той же доставки.
 #[test]
 fn p14_saved_answer_is_not_delivered_to_the_cancelled() {
-    let count = |h: &Harness| h.see::<Note>(&()).map_or(0, |it| it.written);
+    let count = |h: &Harness| h.see::<ObserverRecord>(&()).map_or(0, |it| it.written);
     let mut h = Harness::new(FILES, false);
     h.exec.send(WitnessMsg::Serve);
     h.exec.send(WitnessMsg::Recall { cancel: false });

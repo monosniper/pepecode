@@ -2,7 +2,7 @@ pub use pepe_lib::platform::needs::Purpose;
 
 use crate::{
     config::view::Language,
-    exec::{AskId, Asker, Reply, work},
+    exec::{QuestionId, Reply, Responder, work},
     popup::msg::Picked,
     world::{Installed, Requirement},
 };
@@ -32,9 +32,9 @@ pub enum Answer {
 
 #[derive(Debug)]
 pub enum NeedMsg {
-    Ask(Question, Asker<super::Need>),
+    Ask(Question, Responder<super::Need>),
     /// Вопрос снят спросившим.
-    Withdrawn(AskId),
+    Withdrawn(QuestionId),
     /// Раздел окружения показан: итога проверки нет - проверка.
     Survey,
     /// Проверить снова.

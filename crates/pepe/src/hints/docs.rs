@@ -22,12 +22,12 @@ use pepe_ui::{
 
 use super::Hints;
 use crate::{
-    exec::{Cx, Reader, View, view::Project},
+    exec::{ComputeView, Cx, TrackingReader, view::Project},
     nav::msg::NavMsg,
-    panes::view::{Shown, text_area},
+    panes::view::{ShownFiles, text_area},
     texts::{
         msg::{Shape, TextsMsg},
-        view::{Decor, Text, facing},
+        view::{Decorations, Text, facing},
     },
 };
 
@@ -58,21 +58,25 @@ pub(super) struct Docs {
     laid: Option<(usize, u32, u32, u64)>,
 }
 
-impl View<Decor> for Docs {
-    fn view(&self, _: &(crate::exec::Part, PathBuf), _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Docs {
+    fn compute_view(
+        &self,
+        _: &(crate::exec::ComponentId, PathBuf),
+        _: &mut TrackingReader,
+    ) -> TextDecorations {
         self.decor.clone()
     }
 }
 
-fn id(path: &Path) -> (crate::exec::Part, PathBuf) {
-    (crate::exec::Part::Hints, path.to_owned())
+fn id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
+    (crate::exec::ComponentId::Hints, path.to_owned())
 }
 
 impl Hints {
     /// Оформляются ли докблоки текста: файл вне проекта на языке с докблоками.
     fn documented(path: &PathBuf, cx: &Cx<Self>) -> bool {
-        let language = cx.see::<Text>(path).and_then(|text| text.parsed_as());
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let language = cx.read::<Text>(path).and_then(|text| text.parsed_as());
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
 
         is_outside_project(path, &root) && language.is_some_and(|it| DOCUMENTED.contains(&it))
     }
@@ -81,7 +85,7 @@ impl Hints {
     /// области, масштаб или размер кода сменились, текст новый) - `Texts` раскладывает их; после
     /// открытия оформляются все, кроме блока под курсором.
     pub(super) fn lay_docs(&mut self, cx: &mut Cx<Self>) {
-        let shown = cx.see::<Shown>(&()).map(|shown| shown.shown.clone());
+        let shown = cx.read::<ShownFiles>(&()).map(|shown| shown.shown.clone());
         for path in shown.into_iter().flatten().flatten() {
             if !Self::documented(&path, cx) {
                 if self.docs.get(&id(&path)).is_some() {
@@ -90,8 +94,8 @@ impl Hints {
                 continue;
             }
             let (Some(text), Some((_, place))) = (
-                cx.see::<Text>(&path),
-                cx.seen().place(&text_area(path.clone())),
+                cx.read::<Text>(&path),
+                cx.views().place(&text_area(path.clone())),
             ) else {
                 continue;
             };
@@ -131,7 +135,7 @@ impl Hints {
             docs.laid = Some(key);
             let blocks = Arc::clone(&docs.blocks);
             let shape = Shape::Lay { start };
-            cx.to(TextsMsg::Blocks {
+            cx.send(TextsMsg::Blocks {
                 path,
                 revision,
                 blocks,
@@ -143,7 +147,7 @@ impl Hints {
     /// Щелчок по докблоку с первой строкой `line` или по его знаку: блок есть - `Texts`
     /// переключает его вид и раскладывает оформленные заново; файл больше не весь текстом.
     pub(super) fn toggle_doc(&mut self, path: PathBuf, line: usize, cx: &mut Cx<Self>) {
-        let Some(revision) = cx.see::<Text>(&path).map(|text| text.revision()) else {
+        let Some(revision) = cx.read::<Text>(&path).map(|text| text.revision()) else {
             return;
         };
         let Some(docs) = self.docs.get_mut(&id(&path), cx) else {
@@ -156,7 +160,7 @@ impl Hints {
         (docs.raw, docs.started, docs.laid) = (false, true, None);
         let blocks = Arc::clone(&docs.blocks);
         let shape = Shape::Toggle(line);
-        cx.to(TextsMsg::Blocks {
+        cx.send(TextsMsg::Blocks {
             path,
             revision,
             blocks,
@@ -173,7 +177,7 @@ impl Hints {
         }
         let docs = self.docs.get(&id(path));
         let block = docs.and_then(|docs| docs.blocks.iter().find(|block| block.head == line));
-        let from = cx.see::<Text>(path).zip(block).and_then(|(text, block)| {
+        let from = cx.read::<Text>(path).zip(block).and_then(|(text, block)| {
             let lines = (line..=block.last).map(|at| text.snapshot.line(at));
             let (down, column) = reference_at(lines, &url)?;
 
@@ -183,18 +187,18 @@ impl Hints {
             })
         });
         match from {
-            Some(from) => cx.to(NavMsg::Define(Places::Definition, Some(from))),
-            None => cx.to(NavMsg::Tip(t(Words::NothingFound).into())),
+            Some(from) => cx.send(NavMsg::Define(Places::Definition, Some(from))),
+            None => cx.send(NavMsg::Tip(t(Words::NothingFound).into())),
         }
     }
 
     /// Все докблоки текста с клавишами - исходным текстом при `raw`, иначе оформленными, как после
     /// открытия.
     pub(super) fn docs_raw(&mut self, raw: bool, cx: &mut Cx<Self>) {
-        let Some(path) = facing(&cx.seen()).cloned() else {
+        let Some(path) = facing(&cx.views()).cloned() else {
             return;
         };
-        let Some(revision) = cx.see::<Text>(&path).map(|text| text.revision()) else {
+        let Some(revision) = cx.read::<Text>(&path).map(|text| text.revision()) else {
             return;
         };
         let Some(docs) = self.docs.get_mut(&id(&path), cx) else {
@@ -206,7 +210,7 @@ impl Hints {
         (docs.raw, docs.started, docs.laid) = (raw, false, None);
         let blocks = Arc::clone(&docs.blocks);
         let shape = Shape::Raw(raw);
-        cx.to(TextsMsg::Blocks {
+        cx.send(TextsMsg::Blocks {
             path,
             revision,
             blocks,

@@ -33,16 +33,20 @@ use view::Prompt;
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
-        input::{Button, Grab, Input, K, Source, Under},
-        view::{Area, AreaId, AreaRef, Held, Origin, Place, PlaceId, Point, Project, Rect},
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
+        ViewTypeId,
+        input::{Button, HitInfo, Input, InputSource, K, PointerCapture},
+        view::{
+            Area, AreaId, AreaRef, HeldModifiers, Origin, Place, PlaceId, Point, Project, Rect,
+        },
+        views_from_state,
     },
     file_ops::msg::FileOpsEvent,
     layout::view::PROMPT,
     status::msg::StatusMsg,
     texts::{
         msg::{Cause, TextsEvent},
-        view::Decor,
+        view::Decorations,
     },
     widget::field::{Field, Outcome},
     world::Pasted,
@@ -52,8 +56,8 @@ use crate::{
 pub(crate) use line::ACTS;
 
 const VEIL: AreaRef = AreaRef {
-    part: Part::Search,
-    area: AreaId::Veil,
+    component: ComponentId::Search,
+    area: AreaId::Backdrop,
 };
 
 const TYPING_DEADLINE: &str = "набор";
@@ -69,11 +73,11 @@ struct Kept {
 
 #[derive(Default)]
 pub struct Search {
-    line: Tracked<Line>,
-    found: Tracked<Found>,
-    peeked: Tracked<Peeked>,
+    line: TrackedMap<Line>,
+    found: TrackedMap<Found>,
+    peeked: TrackedMap<Peeked>,
     /// Есть, пока открыто окошко поиска по проекту.
-    veil: Tracked<Veil>,
+    veil: TrackedMap<Veil>,
     kept: Kept,
     /// Проект, о котором `kept`.
     root: Option<PathBuf>,
@@ -81,20 +85,20 @@ pub struct Search {
     opened: u64,
 }
 
-feeds! { Search {
+views_from_state! { Search {
     line: Line[id: ()] => {
         Prompt(id),
-        Area(AreaRef { part: Part::Search, area: AreaId::Prompt }),
-        Place(PlaceId { area: AreaRef { part: Part::Search, area: AreaId::Prompt }, .. })
-            = PlaceId::own(PROMPT),
+        Area(AreaRef { component: ComponentId::Search, area: AreaId::InputLine }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Search, area: AreaId::InputLine }, .. })
+            = PlaceId::self_placed(PROMPT),
     }
-    found: Found[path: PathBuf] => { Decor((Part::Search, path)) }
+    found: Found[path: PathBuf] => { Decorations((ComponentId::Search, path)) }
     veil: Veil[id: ()] => {
         Area(VEIL),
-        Place(PlaceId { area: VEIL, by: VEIL }),
+        Place(PlaceId { area: VEIL, parent: VEIL }),
     }
     peeked: Peeked[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: PROMPT }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: PROMPT }),
     }
 } }
 
@@ -191,7 +195,7 @@ impl Search {
             matches!(line.of, Of::Find(_)),
             matches!(line.of, Of::File(_)),
         );
-        let aside = act == K::ListOpenAside || cx.seen().held(Gesture::Aside.mods());
+        let aside = act == K::ListOpenAside || cx.views().modifiers_held(Gesture::Aside.mods());
         match act {
             K::CommonCancel | K::FindInFile | K::FindProject | K::FindFile => self.close(cx),
             K::ReplaceInFile | K::ReplaceProject => self.flip_replace(cx),
@@ -292,7 +296,7 @@ impl Search {
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
     ) {
-        let Some((spot, left)) = self.field_spot(id, &cx.seen()) else {
+        let Some((spot, left)) = self.field_spot(id, &cx.views()) else {
             return;
         };
         let by = (cx.fonts(), cx.look().scale);
@@ -302,12 +306,12 @@ impl Search {
     }
 
     /// Нажатие в место `source`, `clicks`-е подряд.
-    fn press(&mut self, at: Point, (source, clicks): (Source, usize), cx: &mut Cx<Self>) {
+    fn press(&mut self, at: Point, (source, clicks): (InputSource, usize), cx: &mut Cx<Self>) {
         let shift = cx
-            .see::<Held>(&())
+            .read::<HeldModifiers>(&())
             .is_some_and(|held| held.has(Mods::SHIFT));
         let spot = match source {
-            Source::Finder(spot) => Some(spot),
+            InputSource::Finder(spot) => Some(spot),
             _ => None,
         };
         let button = match spot {
@@ -344,7 +348,7 @@ impl Search {
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.on_replace = id == 1;
                 }
-                cx.grab(Grab::Field);
+                cx.capture_pointer(PointerCapture::FieldSelection);
             }
             Some(FinderSpot::Find(FindSpot::Switch(switch))) => self.switch(switch, cx),
             Some(FinderSpot::Check(row)) => self.flip_check(row, cx),
@@ -374,14 +378,18 @@ impl Search {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }
 
 impl Component for Search {
-    const PART: Part = Part::Search;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown, Family::Project];
+    const ID: ComponentId = ComponentId::Search;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Project,
+    ];
     type Msg = SearchMsg;
     type Event = crate::exec::Never;
 
@@ -431,12 +439,12 @@ impl Component for Search {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Text(path) => self.text_changed(path, cx),
-            KeyRef::Shown(()) => self.shown_changed(cx),
-            KeyRef::Project(()) => {
-                let root = cx.see::<Project>(&()).cloned();
+            ViewId::Text(path) => self.text_changed(path, cx),
+            ViewId::ShownFiles(()) => self.shown_changed(cx),
+            ViewId::Project(()) => {
+                let root = cx.read::<Project>(&()).cloned();
                 if root != self.root {
                     self.root = root;
                     self.forget_project(cx);
@@ -448,10 +456,10 @@ impl Component for Search {
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, _) => self.act(act, cx),
+            Input::Action(act, _) => self.act(act, cx),
             Input::Text(text) => self.edit(cx, |field, _, _| field.typed(&text)),
             Input::Close => self.close(cx),
-            Input::Activate(child) => {
+            Input::FocusChild(child) => {
                 if let Some(grep) = self.grep_mut(cx) {
                     grep.inside = Some(child);
                 }
@@ -464,7 +472,7 @@ impl Component for Search {
             } => self.press(at, (source, clicks), cx),
             Input::Drag {
                 at,
-                source: Source::Finder(FinderSpot::Find(FindSpot::Field(id))),
+                source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(id))),
                 ..
             } => self.aim_field((id, at), cx, Field::pull),
             Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
@@ -472,8 +480,14 @@ impl Component for Search {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        (*area == AreaId::Prompt).then(|| self.point(at, now, seen))
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
+        (*area == AreaId::InputLine).then(|| self.point(at, now, seen))
     }
 
     fn paint(
@@ -482,32 +496,32 @@ impl Component for Search {
         _: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         match area {
-            AreaId::Veil => self.shade((look, seen), out),
+            AreaId::Backdrop => self.shade((look, seen), out),
             _ => self.draw(now, (look, seen), out),
         }
     }
 
     /// Поиск по проекту после паузы набора; список едет - кадры.
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let (list, due) = match &self.line.get(&())?.of {
             Of::Find(_) => return None,
             Of::File(files) => (&files.list, None),
             Of::Grep(grep) => (&grep.list, grep.due),
         };
-        let glide = list.due(now).map(|at| Due {
+        let glide = list.due(now).map(|at| Deadline {
             at,
-            frames: Frames::Until,
-            why: GLIDE_DEADLINE,
+            redraw: RedrawNeed::UntilDeadline,
+            name: GLIDE_DEADLINE,
         });
 
-        glide.or(due.map(|at| Due {
+        glide.or(due.map(|at| Deadline {
             at,
-            frames: Frames::No,
-            why: TYPING_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: TYPING_DEADLINE,
         }))
     }
 

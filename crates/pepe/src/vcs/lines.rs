@@ -12,26 +12,28 @@ use pepe_ui::{
 use super::{BLAME, DIFF, Lines, Review, Vcs, heard, msg::VcsMsg, said};
 use crate::{
     exec::{
-        Cx, Reader, View,
-        work::{About, Answer, Lane, Query, Slot},
+        ComputeView, Cx, TrackingReader,
+        work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
-    panes::view::Shown,
+    panes::view::ShownFiles,
     status::msg::StatusMsg,
     texts::{
         msg::{Aim, Cause, TextsMsg},
-        view::{Caret, Decor, Journal, Text},
+        view::{Caret, Decorations, Journal, Text},
     },
     world::GitSaid,
 };
 
-impl View<Decor> for Lines {
+impl ComputeView<Decorations> for Lines {
     /// Подпись строки курсора и изменённые строки - у показанного текста.
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> TextDecorations {
-        let shown = seen.see::<Shown>(&()).and_then(|shown| shown.active());
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextDecorations {
+        let shown = seen
+            .read::<ShownFiles>(&())
+            .and_then(|shown| shown.active());
         if shown != Some(path) {
             return TextDecorations::default();
         }
-        let line = seen.see::<Caret>(path).map(|caret| caret.cursor.line);
+        let line = seen.read::<Caret>(path).map(|caret| caret.cursor.line);
         let blame = self.blame.as_ref().zip(line);
         let note = blame.and_then(|(blames, line)| {
             let blame = blames.get(line)?.as_ref()?;
@@ -54,7 +56,7 @@ impl View<Decor> for Lines {
 /// Авторы строк.
 impl Vcs {
     pub(super) fn shown(cx: &Cx<Self>) -> Option<PathBuf> {
-        cx.see::<Shown>(&())?.active().cloned()
+        cx.read::<ShownFiles>(&())?.active().cloned()
     }
 
     /// Показанному тексту без авторов строк они нужны.
@@ -74,7 +76,7 @@ impl Vcs {
     /// Авторы строк текста `path` заново: показанный - вопрос git, скрытый - прежние забыты до
     /// показа. О тексте с правками git не спрашивают: он знает только записанный.
     fn ask_blame(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             return;
         };
         if !self.heads.repo || !text.supported || text.dirty {
@@ -88,7 +90,7 @@ impl Vcs {
             return;
         }
         let file = path.clone();
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
                 return GitSaid(Some(String::new()));
             };
@@ -96,15 +98,16 @@ impl Vcs {
 
             said(world, dir, &["blame", "--porcelain", "--", &name])
         });
-        let query = query.about(About::File(path.clone()), BLAME.into());
+        let query = query.cached_for(DependsOn::File(path.clone()), BLAME.into());
         let path = path.clone();
-        cx.query(query.at(Slot::of(BLAME, &path)), move |answer| {
-            VcsMsg::Blamed {
+        cx.query(
+            query.in_slot(RequestSlot::for_file(BLAME, &path)),
+            move |answer| VcsMsg::Blamed {
                 path: path.clone(),
                 revision,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Ответ git о строках текста `revision`: сдвинут вслед за правками с тех пор.
@@ -115,10 +118,10 @@ impl Vcs {
         answer: Answer<GitSaid>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let Some(moves) = cx.see::<Journal>(&path).and_then(|it| it.since(revision)) else {
+        let Some(moves) = cx.read::<Journal>(&path).and_then(|it| it.since(revision)) else {
             return;
         };
         let blames = git::blame(&heard(answer));
@@ -144,7 +147,7 @@ impl Vcs {
     /// Текст сменился, появился или закрыт: сведения едут за правками; перечитанный с диска -
     /// авторы заново.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             self.lines.remove(path, cx);
             self.diffed.remove(path);
             return;
@@ -163,7 +166,7 @@ impl Vcs {
             return;
         }
         let moves = cx
-            .see::<Journal>(path)
+            .read::<Journal>(path)
             .and_then(|it| it.since(known.revision));
         let Some(lines) = self.lines.get_mut(path, cx) else {
             return;
@@ -181,14 +184,14 @@ impl Vcs {
         let Some(Review { base, .. }) = &self.review else {
             return;
         };
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             return;
         };
         if !self.diffed.insert(path.clone()) {
             return;
         }
         let (file, base, revision) = (path.clone(), base.clone(), text.revision());
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
                 return GitSaid(Some(String::new()));
             };
@@ -199,15 +202,16 @@ impl Vcs {
             GitSaid(Some(world.git(dir, &diff, NETWORK).unwrap_or_default()))
         });
         let question = format!("diff {}", self.review.as_ref().map_or("", |it| &it.base));
-        let query = query.about(About::File(path.clone()), question);
+        let query = query.cached_for(DependsOn::File(path.clone()), question);
         let path = path.clone();
-        cx.query(query.at(Slot::of(DIFF, &path)), move |answer| {
-            VcsMsg::Diffed {
+        cx.query(
+            query.in_slot(RequestSlot::for_file(DIFF, &path)),
+            move |answer| VcsMsg::Diffed {
                 path: path.clone(),
                 revision,
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Строки, изменённые от ревизии просмотра, о тексте `revision`; курсор только что открытого и
@@ -219,10 +223,10 @@ impl Vcs {
         answer: Answer<GitSaid>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        let Some(moves) = cx.see::<Journal>(&path).and_then(|it| it.since(revision)) else {
+        let Some(moves) = cx.read::<Journal>(&path).and_then(|it| it.since(revision)) else {
             return;
         };
         let (now, loaded, count) = (text.revision(), text.loaded, text.snapshot.line_count());
@@ -231,7 +235,7 @@ impl Vcs {
         let start = Cursor { line: 0, column: 0 };
         let fresh = Self::shown(cx).as_ref() == Some(&path)
             && cx
-                .see::<Caret>(&path)
+                .read::<Caret>(&path)
                 .is_some_and(|caret| caret.cursor == start);
         let first = changes.first().copied().filter(|_| fresh);
         match self.lines.get_mut(&path, cx) {
@@ -253,7 +257,7 @@ impl Vcs {
                 center: false,
                 utf16: false,
             };
-            cx.to(TextsMsg::Go {
+            cx.send(TextsMsg::Go {
                 path,
                 at,
                 cause: Cause::Quiet,
@@ -268,7 +272,7 @@ impl Vcs {
             return;
         };
         let changes = self.lines.get(&path).map(|it| Arc::clone(&it.changes));
-        let line = cx.see::<Caret>(&path).map_or(0, |caret| caret.cursor.line);
+        let line = cx.read::<Caret>(&path).map_or(0, |caret| caret.cursor.line);
         match git::next_change(&changes.unwrap_or_default(), line, step) {
             Some(line) => {
                 let at = Aim {
@@ -277,13 +281,13 @@ impl Vcs {
                     center: true,
                     utf16: false,
                 };
-                cx.to(TextsMsg::Go {
+                cx.send(TextsMsg::Go {
                     path,
                     at,
                     cause: Cause::Jump,
                 });
             }
-            None => cx.to(StatusMsg::Show(t(Words::NoChangedLines).into())),
+            None => cx.send(StatusMsg::Show(t(Words::NoChangedLines).into())),
         }
     }
 

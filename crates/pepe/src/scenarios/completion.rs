@@ -6,9 +6,9 @@ use serde_json::json;
 
 use super::harness::{Harness, LINE, both};
 use crate::{
-    completion::view::{Offer, OfferView},
+    completion::view::{CompletionList, OfferView},
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Button,
         view::{AreaId, AreaRef, Rect},
     },
@@ -26,12 +26,12 @@ pub(super) const FILES: &[(&str, &str)] = &[
 ];
 
 pub(super) const LIST: AreaRef = AreaRef {
-    part: Part::Completion,
+    component: ComponentId::Completion,
     area: AreaId::Completion,
 };
 
 fn offer(h: &Harness) -> Option<&OfferView> {
-    h.see::<Offer>(&())
+    h.see::<CompletionList>(&())
 }
 
 /// Подписи строк открытого списка и выбранная.
@@ -94,7 +94,7 @@ pub(super) fn offered(h: &mut Harness) {
 /// Указатель над второй строкой списка.
 pub(super) fn over_list(h: &mut Harness) {
     let at = h.label(&LIST, "alpine");
-    h.exec.pointer(at);
+    h.exec.move_pointer(at);
 }
 
 #[test]
@@ -426,10 +426,13 @@ fn closed_text_takes_the_list() {
 /// спрашивает. Упавший на нажатии (`Acted`) спрашивает уже о нём.
 #[test]
 fn panic_in_the_middle_of_typing_loses_only_the_list() {
-    for (at, after) in [(At::On, Some((vec!["alpha"], 0))), (At::Handle, None)] {
+    for (at, after) in [
+        (ComponentCall::OnEvent, Some((vec!["alpha"], 0))),
+        (ComponentCall::Handle, None),
+    ] {
         both(FILES, |h| {
             listed(h);
-            h.panic_at(Part::Completion, at, 0);
+            h.panic_at(ComponentId::Completion, at, 0);
             h.key("h");
             h.settle();
             h.assert_fell();
@@ -467,7 +470,7 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
     both(FILES, |h| {
         listed(h);
         let at = h.label(&LIST, "alpine");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), crate::exec::input::Cursor::Pointer);
         h.press(at, Button::Left);
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");

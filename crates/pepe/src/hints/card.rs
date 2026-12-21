@@ -13,9 +13,9 @@ use super::{
     view::{Hover, HoverView},
 };
 use crate::{
-    diag::view::{Fault, FaultView},
+    diag::view::{FaultView, HoveredProblem},
     exec::{
-        Reader, Seen, View,
+        ComputeView, TrackingReader, ViewReader,
         view::{Place, PlaceId, PlaceView, Rect},
     },
     panes::view::text_area,
@@ -47,8 +47,8 @@ pub(super) fn card_path<'a>(
 }
 
 /// Окошко в нарисованном кадре: карточка, место текста и ошибка ли замечание.
-fn drawn_card(seen: &Seen) -> Option<(Card, Rect, bool)> {
-    let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
+fn drawn_card(seen: &ViewReader) -> Option<(Card, Rect, bool)> {
+    let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
     let (_, room) = seen.place(&text_area(card_path(hover, fault)?.clone()))?;
     let (card, error) = card((hover, fault), room.rect, (seen.look(), seen.fonts()))?;
 
@@ -79,10 +79,10 @@ pub(super) fn placed(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
     )
 }
 
-impl View<Place> for Board {
+impl ComputeView<Place> for Board {
     /// Под словом, а не влезает - над ним. Прокрутка подсказку снимает: с текстом она не едет.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
         let at = match (hover, fault) {
             (Some(hover), _) => match beneath(&hover.path, hover.at, seen) {
                 Some(Beneath::Seen(at, _)) => at,
@@ -120,9 +120,12 @@ impl View<Place> for Board {
 
 impl Hints {
     /// Ссылки карточки в окне и их адреса.
-    pub(super) fn links(&self, seen: &Seen) -> Vec<(pepe_ui::draw::Rect, String)> {
-        let id = PlaceId { area: TIP, by: TIP };
-        let (Some(_), Some(place)) = (self.card.get(&()), seen.see::<Place>(&id)) else {
+    pub(super) fn links(&self, seen: &ViewReader) -> Vec<(pepe_ui::draw::Rect, String)> {
+        let id = PlaceId {
+            area: TIP,
+            parent: TIP,
+        };
+        let (Some(_), Some(place)) = (self.card.get(&()), seen.read::<Place>(&id)) else {
             return Vec::new();
         };
         let (look, fonts) = (seen.look(), seen.fonts());

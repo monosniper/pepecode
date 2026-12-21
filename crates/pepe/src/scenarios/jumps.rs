@@ -119,11 +119,11 @@ fn press_in_the_text_of_the_other_pane_places_the_caret_at_once() {
         h.key("Ctrl+1");
         assert_eq!(h.focus(), h.text_area("a.txt"));
         let (from, to) = (cell(h, "b.txt", 2, 3), cell(h, "b.txt", 4, 3));
-        h.exec.pointer(from);
+        h.exec.move_pointer(from);
         h.exec.press(from, Button::Left);
         assert_eq!(h.focus(), h.text_area("b.txt"));
         assert_eq!(caret(h, "b.txt"), at(2, 3));
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(selected(h, "b.txt"), Some((at(2, 3), at(4, 3))));
         assert_eq!(caret(h, "b.txt"), at(4, 3));

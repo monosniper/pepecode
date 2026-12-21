@@ -14,12 +14,12 @@ use super::{
 };
 use crate::{
     exec::{
-        Cx, Seen,
-        input::{K, Source},
+        Cx, ViewReader,
+        input::{InputSource, K},
         view::{Area, AreaId, AreaKind, AreaRef, EDITOR, Stack},
     },
-    hints::view::Inlaid,
-    panes::view::{Shown, text_area},
+    hints::view::InlayHints,
+    panes::view::{ShownFiles, text_area},
 };
 
 /// Место текста, в котором рисуется курсор: предпросмотр поверх вкладок, если клавиши в нём, без
@@ -30,31 +30,31 @@ pub(super) struct Typed<'a> {
     pub(super) over: bool,
 }
 
-pub(super) fn typed<'a>(seen: &Seen<'a>) -> Option<Typed<'a>> {
+pub(super) fn typed<'a>(seen: &ViewReader<'a>) -> Option<Typed<'a>> {
     if let Some(path) = peeked(seen) {
-        let typed = seen.see::<Stack>(&())?.focus == text_area(path.clone());
+        let typed = seen.read::<Stack>(&())?.focused_area == text_area(path.clone());
 
         return typed.then_some(Typed { path, over: true });
     }
     // Затемнение окошка поиска по проекту; экран настроек текст под собой не прячет.
     let veils = |area: &AreaRef| {
-        let view = seen.see::<Area>(area);
+        let view = seen.read::<Area>(area);
 
-        area.area == AreaId::Veil && view.is_some_and(|view| view.kind == AreaKind::Veil)
+        area.area == AreaId::Backdrop && view.is_some_and(|view| view.kind == AreaKind::Backdrop)
     };
-    if seen.see::<Stack>(&())?.order.iter().any(veils) {
+    if seen.read::<Stack>(&())?.order.iter().any(veils) {
         return None;
     }
-    let path = seen.see::<Shown>(&())?.active()?;
+    let path = seen.read::<ShownFiles>(&())?.active()?;
 
     Some(Typed { path, over: false })
 }
 
 /// Рисуется ли курсор в тексте `typed`: клавиши у него или у строки ввода, взявшей их у редактора.
-pub(super) fn written(typed: &Typed, seen: &Seen) -> bool {
-    let stack = seen.see::<Stack>(&());
+pub(super) fn written(typed: &Typed, seen: &ViewReader) -> bool {
+    let stack = seen.read::<Stack>(&());
 
-    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
+    typed.over || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
 }
 
 /// Команда текста по действию и как за ней идёт область; `page` - рядов на странице.
@@ -78,7 +78,7 @@ pub(super) fn command(act: K, page: f64) -> Option<(Command, Follow)> {
 impl Texts {
     /// Текст дописан в конец: показанный, у которого был виден конец, идёт за ним.
     pub(super) fn append(&mut self, path: &PathBuf, text: String, cx: &mut Cx<Self>) {
-        let shown = cx.see::<Shown>(&()).and_then(|it| it.active()) == Some(path);
+        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()) == Some(path);
         let room = self.room(path, cx).filter(|_| shown);
         if let Some(open) = self.open.get_mut(path, cx) {
             open.append(text, room, cx.now);
@@ -113,7 +113,7 @@ impl Texts {
             open.stop(cx.now);
             open.apply(command);
             // Ширина колонки номеров - от числа строк.
-            let room = place.map(|place| open.room(place, &cx.seen()));
+            let room = place.map(|place| open.room(place, &cx.views()));
             if let Some(room) = room.filter(|room| room.wrap != open.editor().wrap_width()) {
                 open.apply(Command::Wrap(room.wrap));
             }
@@ -136,7 +136,7 @@ impl Texts {
         else {
             return;
         };
-        let list = match cx.see::<Inlaid>(path) {
+        let list = match cx.read::<InlayHints>(path) {
             Some(inlaid) if inlaid.revision != revision => return,
             Some(inlaid) => inlaid.list.to_vec(),
             None => Vec::new(),
@@ -154,8 +154,8 @@ impl Texts {
         follow: Follow,
         cx: &mut Cx<Self>,
     ) {
-        if cx.seen().grabbed(&text_area(path.clone())) == Some(Source::Text) {
-            cx.let_go();
+        if cx.views().captured_source(&text_area(path.clone())) == Some(InputSource::Text) {
+            cx.release_pointer();
         }
         self.run(path, command, follow, cx);
     }
@@ -174,18 +174,18 @@ impl Texts {
 
     /// Перенос строк текста с клавишами - противоположный нынешнему.
     pub(super) fn wrap(&mut self, cx: &mut Cx<Self>) {
-        let Some(path) = typed(&cx.seen()).map(|typed| typed.path.clone()) else {
+        let Some(path) = typed(&cx.views()).map(|typed| typed.path.clone()) else {
             return;
         };
         if let Some(open) = self.open.get_mut(&path, cx) {
-            open.wraps = Some(!open.wrapped(&cx.seen()));
+            open.wraps = Some(!open.wrapped(&cx.views()));
             self.lay(&path, cx);
         }
     }
 
     /// Показанное место: файл с клавишами и курсор в нём.
     fn here(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
-        let path = cx.see::<Shown>(&())?.active()?;
+        let path = cx.read::<ShownFiles>(&())?.active()?;
 
         Some((path.clone(), self.open.get(path)?.editor().cursor()))
     }

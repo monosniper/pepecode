@@ -6,7 +6,7 @@ use lsp_types::DocumentSymbolResponse;
 use pepe_core::{Cursor, Snapshot};
 use pepe_lib::{diag::Problem, hints::crumbs::Symbol, lsp::Program};
 
-use crate::exec::{Key, One};
+use crate::exec::{SinglePublisher, ViewType};
 
 /// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
 #[derive(Clone, Debug)]
@@ -59,8 +59,8 @@ impl ProblemsView {
 
 pub struct Problems;
 
-impl Key for Problems {
-    type Pub = One<super::Servers>;
+impl ViewType for Problems {
+    type Publisher = SinglePublisher<super::Servers>;
     type Id = PathBuf;
     type Value = ProblemsView;
 }
@@ -90,10 +90,10 @@ pub struct ServedView {
 }
 
 /// Сервер модуля языка по номеру модуля.
-pub struct Served;
+pub struct LanguageServer;
 
-impl Key for Served {
-    type Pub = One<super::Servers>;
+impl ViewType for LanguageServer {
+    type Publisher = SinglePublisher<super::Servers>;
     type Id = usize;
     type Value = ServedView;
 }
@@ -110,10 +110,10 @@ pub struct RunningView {
 }
 
 /// Процесс сервера по его команде: модули с одной командой делят один.
-pub struct Running;
+pub struct ServerActivity;
 
-impl Key for Running {
-    type Pub = One<super::Servers>;
+impl ViewType for ServerActivity {
+    type Publisher = SinglePublisher<super::Servers>;
     type Id = Program;
     type Value = RunningView;
 }
@@ -136,8 +136,8 @@ impl PartialEq for OutlineView {
 /// Строение открытого файла: спрашивается о каждом тексте, который сервер узнал после паузы набора.
 pub struct Outline;
 
-impl Key for Outline {
-    type Pub = One<super::Servers>;
+impl ViewType for Outline {
+    type Publisher = SinglePublisher<super::Servers>;
     type Id = PathBuf;
     type Value = OutlineView;
 }

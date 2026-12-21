@@ -7,23 +7,23 @@ use pepe_ui::text::{Text, t};
 use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
     exec::{
-        Part,
-        input::{Cursor, Input, Source},
+        ComponentId,
+        input::{Cursor, Input, InputSource},
         view::{AreaId, AreaRef, Point, Rect, WindowView},
     },
     layout::view::FRAME,
     layout::view::PROMPT,
-    panes::view::Shown,
+    panes::view::ShownFiles,
     texts::view::{Caret, Viewport},
 };
 
 const MENU: AreaRef = AreaRef {
-    part: Part::Popup,
+    component: ComponentId::Popup,
     area: AreaId::Menu,
 };
 
 const MODAL: AreaRef = AreaRef {
-    part: Part::Popup,
+    component: ComponentId::Popup,
     area: AreaId::Modal,
 };
 
@@ -116,9 +116,9 @@ fn last_frame_of_the_glide_shows_its_end() {
         assert_ne!(first(h).1, "9");
         h.wait(500);
         settled(h);
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         h.wait(500);
-        assert_eq!(h.exec.frames(), frames, "дальше кадров нет");
+        assert_eq!(h.exec.frame_count(), frames, "дальше кадров нет");
     });
 }
 
@@ -231,7 +231,7 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
     both(&[("a.rs", "a\n")], |h| {
         h.open("a.rs", false);
         h.key("x");
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: WIDTH / 2.0,
             y: HEIGHT / 2.0 + 1.0,
         });
@@ -239,7 +239,7 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
         h.quit();
         let button = h.label(&MODAL, t(Text::Cancel));
         h.key("Esc");
-        h.exec.pointer(button);
+        h.exec.move_pointer(button);
         assert_eq!(h.exec.cursor(), Cursor::Text);
         h.quit();
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
@@ -266,10 +266,10 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
             // Строки - внутри отступа сверху и снизу.
             let inside = [-4.0, 4.0]
                 .iter()
-                .all(|by| menu.has(Point { y: at.y + by, ..at }));
+                .all(|by| menu.contains(Point { y: at.y + by, ..at }));
             let expected = if inside {
                 Cursor::Pointer
-            } else if menu.has(at) {
+            } else if menu.contains(at) {
                 Cursor::Default
             } else {
                 Cursor::Text
@@ -286,9 +286,9 @@ fn pointer_is_rechecked_on_every_frame_of_the_glide() {
 fn targets_of_one_area_get_leave_and_enter() {
     both(&[], |h| {
         let frame = |x| Point { x, y: HEAD };
-        h.exec.pointer(frame(5.0));
+        h.exec.move_pointer(frame(5.0));
         h.exec.counts = Default::default();
-        h.exec.pointer(frame(6.0));
+        h.exec.move_pointer(frame(6.0));
         let inputs = |h: &Harness| -> Vec<Input> {
             let edge = |it: &Input| matches!(it, Input::Enter(_) | Input::Leave(_));
             let of = h
@@ -301,12 +301,12 @@ fn targets_of_one_area_get_leave_and_enter() {
             of.map(|(_, it)| it.clone()).filter(edge).collect()
         };
         assert_eq!(inputs(h), [], "цель та же");
-        h.exec.pointer(frame(WIDTH - 16.0));
+        h.exec.move_pointer(frame(WIDTH - 16.0));
         assert_eq!(
             inputs(h),
             [
-                Input::Leave(Source::MenuButton),
-                Input::Enter(Source::CloseButton)
+                Input::Leave(InputSource::MenuButton),
+                Input::Enter(InputSource::CloseButton)
             ]
         );
     });
@@ -349,7 +349,7 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         h.settle();
         assert_eq!(rows(h, "b.rs"), 3);
         assert_eq!(h.exec.drawn(&h.text_area("b.rs")).count(), 1);
-        let shown = h.see::<Shown>(&()).unwrap().active().cloned();
+        let shown = h.see::<ShownFiles>(&()).unwrap().active().cloned();
         assert_eq!(shown, Some(h.path("a.rs")));
         h.key("Esc");
         assert!(!h.visible(&h.text_area("b.rs")));

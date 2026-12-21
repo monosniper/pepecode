@@ -16,19 +16,19 @@ use pepe_ui::text::{Text as Label, t};
 use super::harness::{self, Harness, both};
 use crate::{
     exec::{
-        Part,
-        input::{Button, TipText},
+        ComponentId,
+        input::{Button, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, Project, Tip},
+        view::{AreaId, AreaRef, EDITOR, Point, Project, Tooltip},
     },
     layout::view::Split,
-    popup::view::Listed,
-    session::view::{Recent, WELCOME},
+    popup::view::OpenMenu,
+    session::view::{RecentProjects, WELCOME},
     texts::view::{Caret, Text, Viewport},
 };
 
 const MENU: AreaRef = AreaRef {
-    part: Part::Popup,
+    component: ComponentId::Popup,
     area: AreaId::Menu,
 };
 
@@ -196,7 +196,7 @@ fn session_keeps_carets_scroll_and_folds_and_the_tab_gets_them_back() {
         assert!(before.1 > 0.0 && before.2 > 0.0, "{before:?}");
         h.close_button();
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         let text = session(&h).unwrap();
         let mut again = Harness::of(
             h.path("").components().collect(),
@@ -269,7 +269,7 @@ fn welcomed(names: &[&str], reversed: bool) -> Harness {
 }
 
 fn recent(h: &Harness) -> (Vec<String>, usize) {
-    let view = h.see::<Recent>(&()).unwrap();
+    let view = h.see::<RecentProjects>(&()).unwrap();
     let names = view
         .recent
         .iter()
@@ -284,7 +284,7 @@ fn listed(h: &Harness) -> Vec<PathBuf> {
 }
 
 fn items(h: &Harness) -> Vec<String> {
-    let menu = h.see::<Listed>(&()).unwrap();
+    let menu = h.see::<OpenMenu>(&()).unwrap();
 
     menu.items.iter().map(|item| item.text.clone()).collect()
 }
@@ -334,10 +334,10 @@ fn cross(h: &mut Harness, area: &AreaRef, text: &str) -> Point {
         y: row.y,
     };
     while at.x > row.x {
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.settle();
-        let tip = h.see::<Tip>(&()).cloned().flatten().map(|tip| tip.text);
-        if matches!(tip, Some(TipText::Button { name, .. }) if name == t(Label::ForgetRecent)) {
+        let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
+        if matches!(tip, Some(TooltipText::Button { name, .. }) if name == t(Label::ForgetRecent)) {
             return at;
         }
         at.x -= 4.0;
@@ -379,7 +379,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         h.settle();
         assert!(h.popup(AreaId::Menu));
         assert_eq!(items(&h)[..2], ["p1", "p3"]);
-        assert_eq!(h.see::<Listed>(&()).unwrap().picked, 1);
+        assert_eq!(h.see::<OpenMenu>(&()).unwrap().picked, 1);
         let at = cross(&mut h, &MENU, "p1");
         h.press(at, Button::Left);
         h.settle();
@@ -422,21 +422,21 @@ fn project_switch_keeps_the_width_of_the_files_panel() {
                 x: editor - 3.0,
                 y: 200.0,
             };
-            h.exec.pointer(grip);
+            h.exec.move_pointer(grip);
             h.exec.press(grip, Button::Left);
             let to = Point { x: 209.0, y: 200.0 };
-            h.exec.pointer(to);
+            h.exec.move_pointer(to);
             h.exec.release(to, Button::Left);
             let panel = |h: &Harness| h.see::<Split>(&()).unwrap().panel;
             assert_eq!(panel(h), 200.0);
-            h.exec.project(h.path("src"));
+            h.exec.set_project(h.path("src"));
             h.settle();
             assert_eq!(panel(h), 200.0);
             h.choose("src/c.txt");
             h.key("Alt+1");
             h.settle();
             assert_eq!(panel(h), 0.0);
-            h.exec.project(h.path("lib"));
+            h.exec.set_project(h.path("lib"));
             h.settle();
             assert_eq!(h.see::<Project>(&()), Some(&h.path("lib")));
             assert_eq!(panel(h), 200.0);

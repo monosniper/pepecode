@@ -1,6 +1,6 @@
 use crate::{
     exec::{
-        Key, One, Seen,
+        SinglePublisher, ViewReader, ViewType,
         view::{Stack, StackView},
     },
     layout::view::PROMPT,
@@ -50,16 +50,16 @@ pub struct RowsView {
 /// Открытая строка поиска.
 pub struct Prompt;
 
-impl Key for Prompt {
-    type Pub = One<super::Search>;
+impl ViewType for Prompt {
+    type Publisher = SinglePublisher<super::Search>;
     type Id = ();
     type Value = PromptView;
 }
 
 /// Ищут ли в тексте: открыта строка поиска в файле или окошко поиска по проекту.
-pub fn searching(seen: &Seen) -> bool {
+pub fn searching(seen: &ViewReader) -> bool {
     let finds = |line: &PromptView| line.kind != Kind::File;
     let open = |stack: &StackView| stack.order.contains(&PROMPT);
 
-    seen.see::<Prompt>(&()).is_some_and(finds) && seen.see::<Stack>(&()).is_some_and(open)
+    seen.read::<Prompt>(&()).is_some_and(finds) && seen.read::<Stack>(&()).is_some_and(open)
 }

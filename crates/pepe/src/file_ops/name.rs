@@ -10,15 +10,15 @@ use pepe_ui::draw::{
 
 use super::{
     FileOps,
-    view::{NAME, Naming, NamingView},
+    view::{NAME, NameField, NamingView},
 };
 use crate::{
     exec::{
-        Reader, Seen, View,
-        input::{Context, Cursor, K, Under},
-        view::{self, Area, AreaKind, AreaView, Keys, PlaceView, Point},
+        ComputeView, TrackingReader, ViewReader,
+        input::{Context, Cursor, HitInfo, K},
+        view::{self, Area, AreaKind, AreaView, KeyHandling, PlaceView, Point},
     },
-    files::view::NamePlace,
+    files::view::NameFieldPlace,
     widget::{
         field::{self, Field},
         joined,
@@ -66,8 +66,8 @@ impl Name {
     }
 }
 
-impl View<Naming> for Name {
-    fn view(&self, (): &(), _: &mut Reader) -> NamingView {
+impl ComputeView<NameField> for Name {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> NamingView {
         let input = self.field.input();
 
         NamingView {
@@ -81,29 +81,29 @@ impl View<Naming> for Name {
     }
 }
 
-impl View<Area> for Name {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Name {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: ACTS,
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: true,
-                keeps: false,
-                high: false,
+            takes_focus: true,
+            actions: ACTS,
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: true,
+                keeps_focus: false,
+                above_backdrop: false,
             })
         }
     }
 }
 
-impl View<view::Place> for Name {
+impl ComputeView<view::Place> for Name {
     /// Строка поля - в дереве: где она, знает оно.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let place = seen.see::<NamePlace>(&()).copied().flatten();
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        let place = seen.read::<NameFieldPlace>(&()).copied().flatten();
 
         place.unwrap_or_default()
     }
@@ -117,7 +117,7 @@ impl FileOps {
         cx: &mut crate::exec::Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
     ) {
-        let (by, seen) = ((cx.fonts(), cx.look().scale), cx.seen());
+        let (by, seen) = ((cx.fonts(), cx.look().scale), cx.views());
         let spot = spot(cx.now, &seen);
         if let Some((name, spot)) = self.name.get_mut(&(), cx).zip(spot) {
             give(&mut name.field, (at.x, spot), by);
@@ -125,22 +125,22 @@ impl FileOps {
     }
 
     /// Нажатия подряд считаются в одно место поля. Над шапкой и подвалом поля нет: дерево уехало.
-    pub(super) fn under_name(&self, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    pub(super) fn under_name(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
         let name = self.name.get(&())?;
         let (_, tree) = seen.place(&crate::files::view::TREE)?;
-        let spot = spot(now, seen).filter(|_| tree.rect.has(at))?;
+        let spot = spot(now, seen).filter(|_| tree.rect.contains(at))?;
         let by = (seen.fonts(), seen.look().scale);
 
-        Some(Under {
+        Some(HitInfo {
             cursor: Cursor::Text,
-            spot: (0, field_at(by, spot, name.field.input(), at.x)),
-            ..Under::default()
+            click_group: (0, field_at(by, spot, name.field.input(), at.x)),
+            ..HitInfo::default()
         })
     }
 }
 
 /// Место поля в окне.
-fn spot(now: Instant, seen: &Seen) -> Option<FieldSpot> {
+fn spot(now: Instant, seen: &ViewReader) -> Option<FieldSpot> {
     let place = seen.place(&NAME)?.1.at(now);
     let rect = Place {
         left: place.x as f32,

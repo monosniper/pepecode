@@ -25,23 +25,24 @@ use pepe_ui::{
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
-        Tracked, View, feeds,
-        input::Under,
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::HitInfo,
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Hot, Place, PlaceId, PlaceView, Point,
-            Project, Rect, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point,
+            PointerTarget, Project, Rect, Window,
         },
-        work::{Answer, Lane, Query, Slot},
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     files::msg::FilesMsg,
-    panes::view::Shown,
+    panes::view::ShownFiles,
     servers::{
         Servers,
         msg::{Kind, Question, Told},
     },
     status::msg::StatusMsg,
-    texts::view::{Beneath, Caret, Decor, Pointed, Text, Viewport, beneath},
+    texts::view::{Beneath, Caret, Decorations, HoveredChar, Text, Viewport, beneath},
     world::Found,
 };
 use marks::Signs;
@@ -49,11 +50,11 @@ use msg::{NavMsg, Word};
 use places::List;
 
 /// Место вопроса о слове под указателем с Ctrl.
-const TARGET: Slot = Slot::new("ctrl word");
+const TARGET: RequestSlot = RequestSlot::new("ctrl word");
 
 const TIP: AreaRef = AreaRef {
-    part: Part::Nav,
-    area: AreaId::Tip,
+    component: ComponentId::Nav,
+    area: AreaId::InfoPopup,
 };
 
 const TIP_DEADLINE: &str = "подсказка о переходе";
@@ -77,8 +78,8 @@ struct Link {
 
 #[derive(Default)]
 pub struct Nav {
-    decor: Tracked<Signs>,
-    tip: Tracked<Hint>,
+    decor: TrackedMap<Signs>,
+    tip: TrackedMap<Hint>,
     hierarchy: Hierarchy,
     /// Корень проекта, к которому относится иерархия.
     root: Option<PathBuf>,
@@ -107,23 +108,23 @@ pub struct Nav {
     typing: u64,
 }
 
-feeds! { Nav {
-    decor: Signs[path: PathBuf] => { Decor((Part::Nav, path)) }
+views_from_state! { Nav {
+    decor: Signs[path: PathBuf] => { Decorations((ComponentId::Nav, path)) }
     tip: Hint[id: ()] => {
         Area(TIP),
-        Place(PlaceId { area: TIP, by: TIP }),
+        Place(PlaceId { area: TIP, parent: TIP }),
     }
 } }
 
-impl View<Area> for Hint {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Tip)
+impl ComputeView<Area> for Hint {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl View<Place> for Hint {
+impl ComputeView<Place> for Hint {
     /// Под курсором, пока он виден: место нижнего края его строки.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let Some(Beneath::Seen(at, _)) = beneath(&self.path, self.at, seen) else {
             return PlaceView::default();
         };
@@ -136,11 +137,11 @@ impl View<Place> for Hint {
 impl Nav {
     /// Текст активной панели.
     fn shown(cx: &Cx<Self>) -> Option<PathBuf> {
-        cx.see::<Shown>(&())?.active().cloned()
+        cx.read::<ShownFiles>(&())?.active().cloned()
     }
 
     fn cursor(path: &PathBuf, cx: &Cx<Self>) -> Option<Cursor> {
-        Some(cx.see::<Caret>(path)?.cursor)
+        Some(cx.read::<Caret>(path)?.cursor)
     }
 
     /// Подсказка о переходе `text` у курсора показанного текста.
@@ -167,12 +168,12 @@ impl Nav {
         let Some(path) = Self::shown(cx) else {
             return;
         };
-        let (Some(text), Some(cursor)) = (cx.see::<Text>(&path), Self::cursor(&path, cx)) else {
+        let (Some(text), Some(cursor)) = (cx.read::<Text>(&path), Self::cursor(&path, cx)) else {
             return;
         };
         if let Some((_, address)) = link_at(&text.snapshot, cursor) {
-            cx.to(StatusMsg::Show(Phrase::Opening(&address).to_string()));
-            let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
+            cx.send(StatusMsg::Show(Phrase::Opening(&address).to_string()));
+            let browse = Query::new(WorkQueue::Programs, move |world| world.browse(&address));
             return cx.query(browse, NavMsg::Browsed);
         }
         #[expect(
@@ -185,7 +186,7 @@ impl Nav {
             return self.define(Places::Definition, None, cx);
         };
         let root = places::root(cx);
-        let find = Query::new(Lane::Reads, move |world| {
+        let find = Query::new(WorkQueue::Reads, move |world| {
             let read = |file: &Path| {
                 let (buffer, _) = world.read(file, None).ok()?;
                 let text = buffer.snapshot();
@@ -197,19 +198,24 @@ impl Nav {
 
             namespace_dir((&root, &path, &namespace), read, is_dir)
         });
-        cx.query(find.at(Slot::new("namespace")), NavMsg::Namespace);
+        cx.query(
+            find.in_slot(RequestSlot::new("namespace")),
+            NavMsg::Namespace,
+        );
     }
 
     /// Указатель над текстом или Ctrl сменился (C11 шаги 6, 10): ссылка в тексте под указателем
     /// с Ctrl подчёркивается, иначе о слове спрашивается сервер - есть определение, слово станет
     /// ссылкой; без Ctrl ссылки нет.
     fn point(&mut self, cx: &mut Cx<Self>) {
-        let free = cx.see::<Hot>(&()).is_none_or(|hot| hot.held.is_none());
-        let held = free && cx.seen().held(Gesture::Jump.mods());
+        let free = cx
+            .read::<PointerTarget>(&())
+            .is_none_or(|hot| hot.captured.is_none());
+        let held = free && cx.views().modifiers_held(Gesture::Jump.mods());
         let shown = Self::shown(cx);
         let pointed =
             (self.pointed.clone()).filter(|(path, _)| held && Some(path) == shown.as_ref());
-        let text = pointed.as_ref().and_then(|(path, _)| cx.see::<Text>(path));
+        let text = pointed.as_ref().and_then(|(path, _)| cx.read::<Text>(path));
         let url = pointed
             .as_ref()
             .zip(text)
@@ -281,7 +287,7 @@ impl Nav {
             return;
         };
         let found = matches!(&*said.found, Found::Places(places) if !places.is_empty());
-        let same = cx.see::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
+        let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
         let asked = (word.path.clone(), word.revision, word.line, word.start);
         let pointed = self.hovering == Some(asked);
         let link = (found && same && pointed).then_some(Link {
@@ -340,13 +346,13 @@ impl Nav {
 
     /// Верх и сдвиг вбок текста `path`.
     fn scroll(path: &PathBuf, cx: &Cx<Self>) -> (f64, f64) {
-        cx.see::<Viewport>(path)
+        cx.read::<Viewport>(path)
             .map_or((0.0, 0.0), |it| (it.top, it.left))
     }
 
     /// Проект сменился: иерархия прежнего забыта.
     fn rooted(&mut self, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned();
+        let root = cx.read::<Project>(&()).cloned();
         if self.root != root {
             self.hierarchy = Hierarchy::default();
             self.root = root;
@@ -355,15 +361,15 @@ impl Nav {
 }
 
 impl Component for Nav {
-    const PART: Part = Part::Nav;
-    const WATCHES: &'static [Family] = &[
-        Family::Text,
-        Family::Viewport,
-        Family::Pointed,
-        Family::Outline,
-        Family::Served,
-        Family::Held,
-        Family::Project,
+    const ID: ComponentId = ComponentId::Nav;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::Viewport,
+        ViewTypeId::HoveredChar,
+        ViewTypeId::Outline,
+        ViewTypeId::LanguageServer,
+        ViewTypeId::HeldModifiers,
+        ViewTypeId::Project,
     ];
     type Msg = NavMsg;
     type Event = crate::exec::Never;
@@ -380,9 +386,9 @@ impl Component for Nav {
             NavMsg::Picked(id, reply) => self.picked(id, reply, cx),
             NavMsg::Lines(id, answer) => self.lines(id, answer, cx),
             NavMsg::Tinted { id, path, reply } => self.tinted((id, path), reply, cx),
-            NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.to(FilesMsg::Show(dir)),
+            NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Show(dir)),
             NavMsg::Namespace(Answer::Fresh(None)) => self.tip(NOTHING.into(), cx),
-            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.to(StatusMsg::Fail(error)),
+            NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
     }
@@ -390,7 +396,7 @@ impl Component for Nav {
     /// Клавиша, кнопка и колесо гасят подсказку о переходе.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => _ = self.tip.remove(&(), cx),
+            Event::Exec(ExecEvent::UserInput(_)) => _ = self.tip.remove(&(), cx),
             Event::Disk(DiskEvent::Changed { paths, all, .. }) => {
                 self.disk_changed(paths, *all, cx);
             }
@@ -400,24 +406,24 @@ impl Component for Nav {
 
     /// Правка двигает знаки и гасит ссылку; содержимое, уехавшее под указателем, гасит ссылку;
     /// новое строение - знаки заново; сервер прочёл проект - иерархия спрашивается.
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         self.rooted(cx);
         match key {
-            KeyRef::Pointed(()) => {
-                let at = cx.see::<Pointed>(&()).cloned();
+            ViewId::HoveredChar(()) => {
+                let at = cx.read::<HoveredChar>(&()).cloned();
                 if at != self.heard {
                     self.heard.clone_from(&at);
                     self.pointed(at.as_ref(), cx);
                 }
             }
-            KeyRef::Text(path) => {
+            ViewId::Text(path) => {
                 self.follow(path, cx);
                 // Слово под указателем могло смениться.
                 if self.pointed.as_ref().is_some_and(|(at, _)| at == path) {
                     self.point(cx);
                 }
             }
-            KeyRef::Viewport(path) => {
+            ViewId::Viewport(path) => {
                 if self.pointed.as_ref().is_some_and(|(at, _)| at == path)
                     && Self::scroll(path, cx) != self.scrolled
                 {
@@ -425,14 +431,14 @@ impl Component for Nav {
                     self.point(cx);
                 }
             }
-            KeyRef::Outline(path) => self.outlined(path, cx),
-            KeyRef::Served(_) => self.resolve_all(cx),
-            KeyRef::Held(()) => self.point(cx),
+            ViewId::Outline(path) => self.outlined(path, cx),
+            ViewId::LanguageServer(_) => self.resolve_all(cx),
+            ViewId::HeldModifiers(()) => self.point(cx),
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, _: Point, _: Instant, _: &Seen) -> Option<Under> {
+    fn hit_test(&self, _: &AreaId, _: Point, _: Instant, _: &ViewReader) -> Option<HitInfo> {
         None
     }
 
@@ -442,10 +448,10 @@ impl Component for Nav {
         rect: Rect,
         _: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
-        let (Some(told), Some(window)) = (self.tip.get(&()), seen.see::<Window>(&())) else {
+        let (Some(told), Some(window)) = (self.tip.get(&()), seen.read::<Window>(&())) else {
             return;
         };
         let chip = Chip {
@@ -457,13 +463,13 @@ impl Component for Nav {
         chip.below(out, look, seen.fonts(), rect.area(), window.area());
     }
 
-    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
         let told = self.tip.get(&())?;
 
-        Some(Due {
+        Some(Deadline {
             at: told.until,
-            frames: Frames::No,
-            why: TIP_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: TIP_DEADLINE,
         })
     }
 

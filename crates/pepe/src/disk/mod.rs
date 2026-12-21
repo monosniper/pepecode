@@ -18,11 +18,15 @@ use pepe_ui::text::{Phrase, Text as Label, t};
 
 use crate::{
     exec::{
-        AskId, Asker, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader,
-        Seen, Service, Tracked, View, feeds,
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, QuestionId,
+        RedrawNeed, Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::Input,
-        view::{AreaId, Point, Sign, Standing, StandingView, Window},
-        work::{Answer, Feed, Lane, Query, Slot, Stream, Sub},
+        view::{AreaId, FileQuestion, FileQuestionView, Point, Window, WorkIndicator},
+        views_from_state,
+        work::{
+            Answer, Query, RequestSlot, Subscription, SubscriptionSender, SubscriptionSource,
+            WorkQueue,
+        },
     },
     texts::{
         msg::TextsMsg,
@@ -32,7 +36,7 @@ use crate::{
 };
 use check::compare;
 use msg::{Check, DiskEvent, DiskMsg, Settings, Tally, Written};
-use view::Writing;
+use view::PendingWrite;
 
 /// Сколько после записи файла его перемены считаются своими.
 const OWN: Duration = Duration::from_secs(2);
@@ -69,10 +73,10 @@ struct Own {
 #[derive(Default)]
 pub struct Disk {
     /// Слежки по каталогам: корень проекта, раскрытые в дереве и каталоги открытых текстов.
-    watch: BTreeMap<PathBuf, Sub>,
+    watch: BTreeMap<PathBuf, Subscription>,
     /// Вопросы о переменах, по одному на путь.
-    asked: Tracked<Asked>,
-    writing_now: Tracked<Pending>,
+    asked: TrackedMap<Asked>,
+    writing_now: TrackedMap<Pending>,
     own: HashMap<PathBuf, Own>,
     /// Отметки, с которыми файл прочесть не удалось.
     unread: HashMap<PathBuf, DiskStamp>,
@@ -88,13 +92,13 @@ pub struct Disk {
     live: BTreeSet<PathBuf>,
 }
 
-feeds! { Disk {
-    writing_now: Pending[path: PathBuf] => { Writing(path) }
-    asked: Asked[path: PathBuf] => { Standing((Part::Disk, path)) }
+views_from_state! { Disk {
+    writing_now: Pending[path: PathBuf] => { PendingWrite(path) }
+    asked: Asked[path: PathBuf] => { FileQuestion((ComponentId::Disk, path)) }
 } }
 
-impl View<Writing> for Pending {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> u64 {
+impl ComputeView<PendingWrite> for Pending {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> u64 {
         self.revision
     }
 }
@@ -122,15 +126,15 @@ fn choices(gone: bool, dirty: bool) -> &'static [(Choice, Label)] {
     }
 }
 
-impl View<Standing> for Asked {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> StandingView {
+impl ComputeView<FileQuestion> for Asked {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> FileQuestionView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let gone = self.seen.is_none();
         let title = match gone {
             true => Label::FileDeletedFromDisk,
             false => Label::FileChangedOnDisk,
         };
-        let dirty = seen.see::<Text>(path).is_some_and(|text| text.dirty);
+        let dirty = seen.read::<Text>(path).is_some_and(|text| text.dirty);
         let choices = choices(gone, dirty);
         let text = match (gone, dirty) {
             (false, true) => Label::ChangedWithEdits,
@@ -139,7 +143,7 @@ impl View<Standing> for Asked {
             (true, false) => Label::DeletedTabCloses,
         };
 
-        StandingView {
+        FileQuestionView {
             title: t(title).into(),
             name: name.into_owned(),
             text: t(text).into(),
@@ -153,10 +157,10 @@ impl View<Standing> for Asked {
 /// Слежка за каталогом.
 struct Watch(PathBuf);
 
-impl Stream for Watch {
+impl SubscriptionSource for Watch {
     type Item = Watched;
 
-    fn open(self, world: &dyn World, feed: Feed<Watched>) {
+    fn open(self, world: &dyn World, feed: SubscriptionSender<Watched>) {
         world.watch(self.0, feed);
     }
 }
@@ -185,11 +189,11 @@ impl Disk {
         let before = self.own.insert(path.clone(), own).and_then(|it| it.last);
         self.writing_now
             .insert(path.clone(), Pending { revision }, cx);
-        let text = cx.see::<Text>(&path);
+        let text = cx.read::<Text>(&path);
         let before = before.filter(|it| text.is_some_and(|text| of(text)(it)));
         let known = text.and_then(|text| text.disk).filter(|_| !over);
         let file = path.clone();
-        let query = Query::new(Lane::Writes, move |world| {
+        let query = Query::new(WorkQueue::Writes, move |world| {
             let ours = || {
                 let check = compare(world, &file, before.as_slice());
 
@@ -207,11 +211,13 @@ impl Disk {
 
             written.map_or_else(|it| Written::Failed(it.to_string()), Written::Done)
         });
-        cx.query(query.sign(Sign::Saving), move |answer| DiskMsg::Written {
-            path: path.clone(),
-            revision,
-            state,
-            answer,
+        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
+            DiskMsg::Written {
+                path: path.clone(),
+                revision,
+                state,
+                answer,
+            }
         });
     }
 
@@ -230,7 +236,7 @@ impl Disk {
         let failure = match answer {
             Answer::Fresh(Written::Done(stamp)) => {
                 let path = path.clone();
-                cx.to(TextsMsg::Saved {
+                cx.send(TextsMsg::Saved {
                     path,
                     revision,
                     state,
@@ -260,9 +266,9 @@ impl Disk {
         };
         if failure.is_some() {
             cx.emit(DiskEvent::Written { path, failure });
-            cx.to(ended);
+            cx.send(ended);
         } else {
-            cx.to(ended);
+            cx.send(ended);
             cx.emit(DiskEvent::Written { path, failure });
         }
     }
@@ -275,15 +281,15 @@ impl Disk {
         tally.files += done.files;
         tally.failed.extend(done.failed);
         for path in files {
-            if cx.see::<Text>(&path).is_some_and(|text| text.dirty) {
+            if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
                 let why = t(Label::ChangedMeanwhile);
                 tally.failed.push(swap.refused(&path, why));
                 continue;
             }
             *left += 1;
             let (file, swap) = (path.clone(), swap.clone());
-            let query = Query::new(Lane::Writes, move |world| world.swap(&file, &swap));
-            cx.query(query.sign(Sign::Replacing), move |answer| {
+            let query = Query::new(WorkQueue::Writes, move |world| world.swap(&file, &swap));
+            cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
                 DiskMsg::Swapped {
                     path: path.clone(),
                     answer,
@@ -322,7 +328,7 @@ impl Disk {
     fn swaps_end(&mut self, cx: &mut Cx<Self>) {
         if let Some((_, tally)) = self.swapping.take_if(|(left, _)| *left == 0) {
             cx.emit(DiskEvent::Swapped);
-            cx.to(tally.said());
+            cx.send(tally.said());
         }
     }
 
@@ -337,12 +343,12 @@ impl Disk {
 }
 
 impl Component for Disk {
-    const PART: Part = Part::Disk;
-    const WATCHES: &'static [Family] = &[
-        Family::Window,
-        Family::Project,
-        Family::Folders,
-        Family::Text,
+    const ID: ComponentId = ComponentId::Disk;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Window,
+        ViewTypeId::Project,
+        ViewTypeId::ExpandedFolders,
+        ViewTypeId::Text,
     ];
     type Msg = DiskMsg;
     type Event = DiskEvent;
@@ -391,8 +397,9 @@ impl Component for Disk {
             DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
             DiskMsg::Settings(Settings { file, values }, asker) => {
                 let write = move |world: &dyn World| world.settings(&file, &values);
-                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
-                cx.relay(asker, query, |answer| match answer {
+                let query =
+                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
+                cx.answer_with_query(asker, query, |answer| match answer {
                     Answer::Fresh(written) => written,
                     Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
                 });
@@ -405,27 +412,29 @@ impl Component for Disk {
     /// `Talk` снова сверяются с диском.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Failed(Part::Texts)) => {
+            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
                 self.sweep = Some(cx.now);
                 self.forget_taking(cx);
             }
-            Event::Exec(ExecEvent::Failed(Part::Talk)) => self.live.clear(),
+            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
+                self.live.clear()
+            }
             _ => {}
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Window(()) => {
-                let focused = cx.see::<Window>(&()).is_some_and(|window| window.focused);
+            ViewId::Window(()) => {
+                let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 let was = std::mem::replace(&mut self.focused, focused);
                 if focused && !was {
                     self.check_all(cx);
                 }
             }
-            KeyRef::Project(()) | KeyRef::Folders(()) => self.listen(cx),
-            KeyRef::Text(path) => {
-                let text = cx.see::<Text>(path);
+            ViewId::Project(()) | ViewId::ExpandedFolders(()) => self.listen(cx),
+            ViewId::Text(path) => {
+                let text = cx.read::<Text>(path);
                 let heard = path
                     .parent()
                     .is_some_and(|dir| self.watch.contains_key(dir));
@@ -453,37 +462,37 @@ impl Component for Disk {
     }
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        let Input::Chosen {
+        let Input::FileQuestionAnswered {
             key: (_, path),
             choice,
         } = input
         else {
             return;
         };
-        let (Some(asked), Some(text)) = (self.asked.get(&path), cx.see::<Text>(&path)) else {
+        let (Some(asked), Some(text)) = (self.asked.get(&path), cx.read::<Text>(&path)) else {
             return;
         };
         let choices = choices(asked.seen.is_none(), text.dirty);
         match choices.get(choice) {
             Some((Choice::Mine, _)) => {
-                cx.cancel(Slot::of(TAKE, &path));
+                cx.cancel(RequestSlot::for_file(TAKE, &path));
                 self.asked.remove(&path, cx);
-                cx.to(TextsMsg::Save {
+                cx.send(TextsMsg::Save {
                     paths: vec![path],
                     over: true,
                 });
             }
             Some((Choice::Take, _)) => self.take(path, cx),
-            Some((Choice::Close, _)) => cx.to(TextsMsg::Drop { paths: vec![path] }),
+            Some((Choice::Close, _)) => cx.send(TextsMsg::Drop { paths: vec![path] }),
             None => {}
         }
     }
 
-    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
-        self.sweep.map(|at| Due {
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
+        self.sweep.map(|at| Deadline {
             at,
-            frames: Frames::No,
-            why: SWEEP_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: SWEEP_DEADLINE,
         })
     }
 
@@ -515,11 +524,11 @@ impl Service for Disk {
     type Question = Settings;
     type Reply = Result<String, String>;
 
-    fn asked(settings: Settings, asker: Asker<Disk>) -> DiskMsg {
+    fn question_msg(settings: Settings, asker: Responder<Disk>) -> DiskMsg {
         DiskMsg::Settings(settings, asker)
     }
 
-    fn withdrawn(id: AskId) -> DiskMsg {
+    fn withdrawn_msg(id: QuestionId) -> DiskMsg {
         DiskMsg::Withdrawn(id)
     }
 }

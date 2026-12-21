@@ -30,15 +30,17 @@ use pepe_ui::draw::{Display, Look};
 
 use crate::{
     diag::msg::DiagMsg,
-    disk::{msg::DiskEvent, view::Writing},
+    disk::{msg::DiskEvent, view::PendingWrite},
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
-        input::{Button, Input, K, Source, Under},
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
+        ViewTypeId,
+        input::{Button, HitInfo, Input, InputSource, K},
         view::{
-            Area, AreaId, AreaKind, AreaRef, EDITOR, Place, PlaceId, PlaceView, Point, Project,
-            Rect, Stack, StackView, Standing, Window,
+            Area, AreaId, AreaKind, AreaRef, EDITOR, FileQuestion, Place, PlaceId, PlaceView,
+            Point, Project, Rect, Stack, StackView, Window,
         },
-        work::Slot,
+        views_from_state,
+        work::RequestSlot,
     },
     file_ops::msg::FileOpsEvent,
     panes::view::text_area,
@@ -52,18 +54,18 @@ use msg::{Aim, How, Over, TextsEvent, TextsMsg};
 use open::{Follow, Open, Room};
 use paint::Pane;
 use places::{Cover, OPENING, Pointing, Side, Waits};
-use view::{Caret, Journal, Kept, Pointed, Text, Viewport, decor};
+use view::{Caret, HoveredChar, Journal, Text, TextPlacement, Viewport, decor};
 
 use crate::widget::zoom::Zoom;
 
 /// Текст `path` не сохранён: правлен после записанного или пишется не он.
 fn unsaved(path: &PathBuf, open: &Open, cx: &Cx<Texts>) -> bool {
-    open.unsaved(cx.see::<Writing>(path).copied())
+    open.unsaved(cx.read::<PendingWrite>(path).copied())
 }
 
 /// Место чтения открываемого файла.
-fn opening_slot(path: &Path) -> Slot {
-    Slot::of("open", path)
+fn opening_slot(path: &Path) -> RequestSlot {
+    RequestSlot::for_file("open", path)
 }
 
 const BLINK_DEADLINE: &str = "мигание курсора";
@@ -71,15 +73,15 @@ const SCROLL_DEADLINE: &str = "прокрутка и полоса";
 
 #[derive(Default)]
 pub struct Texts {
-    open: Tracked<Open>,
+    open: TrackedMap<Open>,
     /// Тексты, вместо которых во вкладке вид: им место текста.
-    covers: Tracked<Cover>,
+    covers: TrackedMap<Cover>,
     /// Тексты с предпросмотром справа: им его место.
-    sides: Tracked<Side>,
+    sides: TrackedMap<Side>,
     /// Читаемые файлы.
     opening: HashMap<PathBuf, Opening>,
     /// Есть, пока читается хоть один.
-    waits: Tracked<Waits>,
+    waits: TrackedMap<Waits>,
     zoom: Zoom,
     /// Перенос закрытых файлов, у которых его переключали.
     wraps: HashMap<PathBuf, bool>,
@@ -92,7 +94,7 @@ pub struct Texts {
     sight: Option<(PathBuf, Range<usize>)>,
     /// Клавиши у соседа редактора: курсора в тексте нет.
     away: bool,
-    pointed: Tracked<Pointing>,
+    pointed: TrackedMap<Pointing>,
     /// Тексты с докблоками: показаны ли они исходным текстом.
     docs: HashMap<PathBuf, bool>,
     /// Проект, файлы которого открыты.
@@ -109,35 +111,35 @@ struct Opening {
     rescued: Option<String>,
 }
 
-feeds! { Texts {
+views_from_state! { Texts {
     open: Open[path: PathBuf] => {
         Text(path),
         Viewport(path),
         Caret(path),
         Journal(path),
-        Kept(path),
-        Area(AreaRef { part: Part::Texts, area: AreaId::Text(path) }),
+        TextPlacement(path),
+        Area(AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }),
     }
     covers: Cover[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { part: Part::Viewers, area: AreaId::View(path) }, .. })
-            = PlaceId { area: view_area(path.clone()), by: text_area(path) },
+        Place(PlaceId { area: AreaRef { component: ComponentId::Viewers, area: AreaId::Viewer(path) }, .. })
+            = PlaceId { area: view_area(path.clone()), parent: text_area(path) },
     }
     sides: Side[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { part: Part::Preview, area: AreaId::Preview(path) }, .. })
-            = PlaceId { area: preview_area(path.clone()), by: text_area(path) },
+        Place(PlaceId { area: AreaRef { component: ComponentId::Preview, area: AreaId::Preview(path) }, .. })
+            = PlaceId { area: preview_area(path.clone()), parent: text_area(path) },
     }
     waits: Waits[id: ()] => {
         Area(OPENING),
-        Place(PlaceId { area: OPENING, by: OPENING }),
+        Place(PlaceId { area: OPENING, parent: OPENING }),
     }
-    pointed: Pointing[id: ()] => { Pointed(id) }
+    pointed: Pointing[id: ()] => { HoveredChar(id) }
 } }
 
 impl Texts {
     /// Виден ли в `now` мигающий курсор текста `open` и когда фаза сменится; в окне без фокуса не
     /// мигает - `None`. Мигание начинает всё, что сменило курсор, видимое или показанный текст.
-    fn blink(&self, open: &Open, now: Instant, seen: &Seen) -> Option<(bool, Instant)> {
-        let focused = seen.see::<Window>(&())?.focused;
+    fn blink(&self, open: &Open, now: Instant, seen: &ViewReader) -> Option<(bool, Instant)> {
+        let focused = seen.read::<Window>(&())?.focused;
         let start = self.blinks.max(open.rests()).filter(|_| focused)?;
         let elapsed = now.saturating_duration_since(start);
 
@@ -158,7 +160,7 @@ impl Texts {
 
     /// Видимое место текста, кто бы его ни дал; есть и до того, как текст открыт.
     fn place(path: &Path, cx: &Cx<Self>) -> Option<Rect> {
-        let (_, place) = cx.seen().place(&text_area(path.to_owned()))?;
+        let (_, place) = cx.views().place(&text_area(path.to_owned()))?;
 
         Some(place.rect).filter(|rect| !rect.is_empty())
     }
@@ -168,7 +170,7 @@ impl Texts {
         Some(
             self.open
                 .get(path)?
-                .room(Self::place(path, cx)?, &cx.seen()),
+                .room(Self::place(path, cx)?, &cx.views()),
         )
     }
 
@@ -186,7 +188,7 @@ impl Texts {
     /// Текст не правится: он под вопросом о диске, вместо него во вкладке вид или это
     /// стенограмма чата.
     fn held(path: &Path, cx: &Cx<Self>) -> bool {
-        (cx.see::<Standing>(&(Part::Disk, path.to_owned()))).is_some()
+        (cx.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
             || !ViewKind::of(path).edits_text()
             || is_script(path)
     }
@@ -214,19 +216,19 @@ impl Texts {
 }
 
 impl Component for Texts {
-    const PART: Part = Part::Texts;
-    const WATCHES: &'static [Family] = &[
-        Family::Project,
-        Family::Place,
-        Family::Style,
-        Family::Wraps,
-        Family::Writing,
-        Family::Caret,
-        Family::Viewport,
-        Family::Shown,
-        Family::Window,
-        Family::Stack,
-        Family::Inlaid,
+    const ID: ComponentId = ComponentId::Texts;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Project,
+        ViewTypeId::Place,
+        ViewTypeId::Style,
+        ViewTypeId::WrapSetting,
+        ViewTypeId::PendingWrite,
+        ViewTypeId::Caret,
+        ViewTypeId::Viewport,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Window,
+        ViewTypeId::Stack,
+        ViewTypeId::InlayHints,
     ];
     type Msg = TextsMsg;
     type Event = TextsEvent;
@@ -310,7 +312,7 @@ impl Component for Texts {
             TextsMsg::Rescued { path, text } => self.rescued(path, text, cx),
             TextsMsg::Resume(resume) => self.resume(resume, cx),
             TextsMsg::Append { path, text } => self.append(&path, text, cx),
-            TextsMsg::Menu { path, at } => self.menu(&path, at, Source::Around, cx),
+            TextsMsg::Menu { path, at } => self.menu(&path, at, InputSource::EditorMargin, cx),
             TextsMsg::Scroll { path, wheel } => self.wheel(&path, wheel, cx),
             TextsMsg::Keys(path) => self.unside(Some(&path), cx),
         }
@@ -335,36 +337,37 @@ impl Component for Texts {
     /// Место текста другое: перенос по его ширине, курсор на экране; предпросмотра нет - нет и
     /// открытого ради него. Запись кончилась - просили ли ещё раз. Проект другой: файлы прежнего
     /// не открываются.
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Caret(path) | KeyRef::Viewport(path) => {
-                if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
+            ViewId::Caret(path) | ViewId::Viewport(path) => {
+                if !typed(&cx.views()).is_some_and(|typed| typed.path == path) {
                     return;
                 }
                 let sight = self.sight(path, cx).map(|lines| (path.clone(), lines));
                 let moved = std::mem::replace(&mut self.sight, sight) != self.sight;
-                if moved || matches!(key, KeyRef::Caret(_)) {
+                if moved || matches!(key, ViewId::Caret(_)) {
                     self.blinks = Some(cx.now);
                 }
             }
-            KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
-            KeyRef::Stack(()) => {
-                let stack = cx.see::<Stack>(&());
+            ViewId::ShownFiles(()) | ViewId::Window(()) => self.blinks = Some(cx.now),
+            ViewId::Stack(()) => {
+                let stack = cx.read::<Stack>(&());
                 // Экран настроек наверху - клавиши не у текста, хоть и вернутся к нему.
                 let veiled = |stack: &StackView| {
-                    let top = cx.see::<Area>(&stack.top);
+                    let top = cx.read::<Area>(&stack.focused_root_child);
 
-                    top.is_some_and(|view| view.kind == AreaKind::Veil)
+                    top.is_some_and(|view| view.kind == AreaKind::Backdrop)
                 };
-                let away = stack.is_some_and(|stack| *stack.ground() != EDITOR || veiled(stack));
+                let away = stack
+                    .is_some_and(|stack| *stack.focus_without_input() != EDITOR || veiled(stack));
                 if std::mem::replace(&mut self.away, away) && !away {
                     self.blinks = Some(cx.now);
                 }
             }
-            KeyRef::Place(PlaceId {
+            ViewId::Place(PlaceId {
                 area:
                     AreaRef {
-                        part: Part::Texts,
+                        component: ComponentId::Texts,
                         area: AreaId::Text(path),
                     },
                 ..
@@ -372,16 +375,16 @@ impl Component for Texts {
                 self.lay(path, cx);
                 self.unpeek(path, cx);
             }
-            KeyRef::Style(()) | KeyRef::Wraps(()) => {
+            ViewId::Style(()) | ViewId::WrapSetting(()) => {
                 let paths: Vec<PathBuf> = self.open.iter().map(|(path, _)| path.clone()).collect();
                 for path in &paths {
                     self.lay(path, cx);
                 }
             }
-            KeyRef::Writing(path) => self.save_again(path, cx),
-            KeyRef::Inlaid(path) => self.inlays(path, cx),
-            KeyRef::Project(()) => {
-                let root = cx.see::<Project>(&());
+            ViewId::PendingWrite(path) => self.save_again(path, cx),
+            ViewId::InlayHints(path) => self.inlays(path, cx),
+            ViewId::Project(()) => {
+                let root = cx.read::<Project>(&());
                 let foreign =
                     |path: &PathBuf, _: &mut _| root.is_none_or(|root| !path.starts_with(root));
                 for (path, _) in self.opening.extract_if(foreign) {
@@ -407,19 +410,19 @@ impl Component for Texts {
         };
         match input {
             Input::Text(text) => self.typed(path, Command::Type(text), Follow::Reveal, cx),
-            Input::Act(K::FileSave, _) => self.save(path, (false, true), cx),
-            Input::Act(K::CodeFixes, _) => cx.to(DiagMsg::Fixes { path: path.clone() }),
-            Input::Act(act @ (K::EditCopy | K::EditCut), _) => {
+            Input::Action(K::FileSave, _) => self.save(path, (false, true), cx),
+            Input::Action(K::CodeFixes, _) => cx.send(DiagMsg::Fixes { path: path.clone() }),
+            Input::Action(act @ (K::EditCopy | K::EditCut), _) => {
                 self.copy(path, act == K::EditCut, cx);
             }
-            Input::Act(K::EditPaste, _) => self.paste(path, cx),
-            Input::Act(act, _) => {
+            Input::Action(K::EditPaste, _) => self.paste(path, cx),
+            Input::Action(act, _) => {
                 let page = self.room(path, cx).map_or(1.0, |room| room.page);
                 if let Some((command, follow)) = command(act, page) {
                     self.typed(path, command, follow, cx);
                 }
             }
-            Input::Activate(child) if child == preview_area(path.clone()) => {
+            Input::FocusChild(child) if child == preview_area(path.clone()) => {
                 if let Some(open) = self.open.get_mut(path, cx) {
                     open.aside = true;
                 }
@@ -439,25 +442,32 @@ impl Component for Texts {
                 source,
                 ..
             } => self.menu(path, at, source, cx),
-            Input::Drag { at, source, pull } => self.drag(path, at, (source, pull), cx),
-            Input::Drop {
-                source: Source::Scrollbar,
+            Input::Drag {
+                at,
+                source,
+                autoscroll_seconds: pull,
+            } => self.drag(path, at, (source, pull), cx),
+            Input::Release {
+                source: InputSource::Scrollbar,
                 ..
             } => self.thumb(path, None, cx),
             Input::Moved { at } => {
-                let hot = cx.seen().hot(&text_area(path.clone()));
-                let open = self.open.get(path).filter(|_| hot == Some(Source::Text));
+                let hot = cx.views().hovered_source(&text_area(path.clone()));
+                let open = self
+                    .open
+                    .get(path)
+                    .filter(|_| hot == Some(InputSource::Text));
                 let place = Self::place(path, cx);
                 let (sign, letter) = match open.zip(place) {
                     Some((open, place)) => {
-                        let seen = cx.seen();
+                        let seen = cx.views();
                         let sign = open.sign(at, place, cx.now, &seen);
                         (Some(sign), Some(open.letter(at, place, cx.now, &seen)))
                     }
                     None => (None, None),
                 };
                 let mark = match hot {
-                    Some(Source::Mark(line)) => Some(line),
+                    Some(InputSource::ProblemMark(line)) => Some(line),
                     _ => None,
                 };
                 match sign {
@@ -476,9 +486,11 @@ impl Component for Texts {
                 })));
             }
             // Отметка у полосы - часть полосы.
-            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
+            Input::Enter(InputSource::Scrollbar | InputSource::ProblemMark(_)) => {
+                self.hover_bar(path, true, cx)
+            }
             Input::Leave(source) => {
-                if matches!(source, Source::Scrollbar | Source::Mark(_)) {
+                if matches!(source, InputSource::Scrollbar | InputSource::ProblemMark(_)) {
                     self.hover_bar(path, false, cx);
                 }
                 self.pointed.remove(&(), cx);
@@ -490,7 +502,13 @@ impl Component for Texts {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
         match area {
             AreaId::Text(path) => Some(self.point_at(path, at, now, seen)),
             _ => None,
@@ -503,7 +521,7 @@ impl Component for Texts {
         rect: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         let AreaId::Text(path) = area else {
@@ -517,7 +535,7 @@ impl Component for Texts {
             if !open.editor().buffer().is_supported() {
                 return paint::binary((path, open.bytes()), rect.area(), (look, seen), out);
             }
-            let over = |place: &PlaceView| place.over && place.at(now) == rect;
+            let over = |place: &PlaceView| place.on_top && place.at(now) == rect;
             let here = Typed {
                 path,
                 over: (seen.place(&text_area(path.clone()))).is_some_and(|(_, place)| over(place)),
@@ -532,27 +550,31 @@ impl Component for Texts {
                     && written(&here, seen)
                     && self.blink(open, now, seen).is_none_or(|blink| blink.0),
                 bar: (typed && !here.over).then(|| open.bar(now)),
-                hot: seen.hot(&area).filter(|_| typed),
+                hot: seen.hovered_source(&area).filter(|_| typed),
             };
             pane.paint(rect.area(), out);
         }
     }
 
     /// Доезды, угасание полос, мигание курсора; едущий раньше ждущего.
-    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let dues = self.open.iter().filter_map(|(_, open)| open.due(now));
         let scroll = dues.map(|(at, moves)| match moves {
-            true => (Frames::Until, at, SCROLL_DEADLINE),
-            false => (Frames::Once, at, SCROLL_DEADLINE),
+            true => (RedrawNeed::UntilDeadline, at, SCROLL_DEADLINE),
+            false => (RedrawNeed::AtDeadline, at, SCROLL_DEADLINE),
         });
         let typed = typed(seen).filter(|typed| written(typed, seen));
         let typed = typed.and_then(|typed| self.open.get(typed.path));
         let blink = typed.and_then(|open| self.blink(open, now, seen));
-        let blink = blink.map(|(_, at)| (Frames::Once, at, BLINK_DEADLINE));
-        let (frames, at, why) =
-            (scroll.chain(blink)).min_by_key(|&(frames, at, _)| (frames != Frames::Until, at))?;
+        let blink = blink.map(|(_, at)| (RedrawNeed::AtDeadline, at, BLINK_DEADLINE));
+        let (frames, at, why) = (scroll.chain(blink))
+            .min_by_key(|&(frames, at, _)| (frames != RedrawNeed::UntilDeadline, at))?;
 
-        Some(Due { at, frames, why })
+        Some(Deadline {
+            at,
+            redraw: frames,
+            name: why,
+        })
     }
 
     /// Тексты и их перенос остаются, доезды прерваны.

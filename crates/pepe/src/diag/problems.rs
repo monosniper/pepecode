@@ -8,9 +8,9 @@ use pepe_lib::diag::{
     marks::{ProblemLines, Underlines, chars, covers, starts, underlines},
 };
 
-use super::view::Checked;
+use super::view::CheckProblems;
 use crate::{
-    exec::Seen,
+    exec::ViewReader,
     servers::view::{Problems, ProblemsView},
     texts::view::Text,
 };
@@ -41,19 +41,23 @@ pub(super) fn marks(all: &[Problem], last: usize) -> (Underlines, ProblemLines) 
 }
 
 /// Замечания открытого файла `path` для показа.
-fn shown(path: &PathBuf, seen: &Seen) -> Option<(Vec<Problem>, usize)> {
-    let text = seen.see::<Text>(path)?;
-    let own = seen.see::<Checked>(path).map(|own| &**own);
-    let all = merged(seen.see::<Problems>(path), own, &text.snapshot);
+fn shown(path: &PathBuf, seen: &ViewReader) -> Option<(Vec<Problem>, usize)> {
+    let text = seen.read::<Text>(path)?;
+    let own = seen.read::<CheckProblems>(path).map(|own| &**own);
+    let all = merged(seen.read::<Problems>(path), own, &text.snapshot);
 
     Some((all, text.snapshot.line_count().saturating_sub(1)))
 }
 
 /// Тексты замечаний файла `path`, накрывающих символ `spot` не за концом строки (у пустой -
 /// одна ячейка: там рисуется волна замечания к ней), и есть ли среди них ошибка.
-pub(super) fn problems_at(path: &PathBuf, spot: Cursor, seen: &Seen) -> Option<(String, bool)> {
+pub(super) fn problems_at(
+    path: &PathBuf,
+    spot: Cursor,
+    seen: &ViewReader,
+) -> Option<(String, bool)> {
     let text = seen
-        .see::<Text>(path)
+        .read::<Text>(path)
         .filter(|it| spot.line < it.snapshot.line_count())?;
     let length = text.snapshot.line(spot.line).chars().count();
     if spot.column >= length.max(1) {
@@ -72,7 +76,7 @@ pub(super) fn problems_at(path: &PathBuf, spot: Cursor, seen: &Seen) -> Option<(
 }
 
 /// Подсказка отметки строки `line` у полосы: тексты её замечаний, ошибки первыми.
-pub(super) fn mark_text(path: &PathBuf, line: usize, seen: &Seen) -> Option<(String, bool)> {
+pub(super) fn mark_text(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<(String, bool)> {
     let (all, last) = shown(path, seen)?;
     let starts = starts(&all, last);
     let start = starts.iter().find(|start| start.line == line)?;
@@ -81,7 +85,7 @@ pub(super) fn mark_text(path: &PathBuf, line: usize, seen: &Seen) -> Option<(Str
 }
 
 /// Начало первой ошибки (иначе - предупреждения) на строке `line` файла `path`.
-pub(super) fn first(path: &PathBuf, line: usize, seen: &Seen) -> Option<Cursor> {
+pub(super) fn first(path: &PathBuf, line: usize, seen: &ViewReader) -> Option<Cursor> {
     let (all, last) = shown(path, seen)?;
 
     (all.iter())
@@ -92,8 +96,8 @@ pub(super) fn first(path: &PathBuf, line: usize, seen: &Seen) -> Option<Cursor> 
 
 /// Замечания серверов, накрывающие курсор `at` текста `snapshot`, - в единицах UTF-16, как их
 /// прислал сервер: контекст вопроса об исправлениях у места.
-pub(super) fn served_at(path: &PathBuf, at: Cursor, seen: &Seen) -> Vec<Problem> {
-    let Some((served, text)) = seen.see::<Problems>(path).zip(seen.see::<Text>(path)) else {
+pub(super) fn served_at(path: &PathBuf, at: Cursor, seen: &ViewReader) -> Vec<Problem> {
+    let Some((served, text)) = seen.read::<Problems>(path).zip(seen.read::<Text>(path)) else {
         return Vec::new();
     };
     let line = match at.line < text.snapshot.line_count() {

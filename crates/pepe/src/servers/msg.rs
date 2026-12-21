@@ -8,7 +8,7 @@ use pepe_lib::{
 };
 
 use crate::{
-    exec::{AskId, Asker, Reply, work::Answer},
+    exec::{QuestionId, Reply, Responder, work::Answer},
     need,
     world::{Found, ServerReply, ServerSignal},
 };
@@ -95,9 +95,9 @@ pub enum Why {
 
 #[derive(Debug)]
 pub enum ServersMsg {
-    Ask(Question, Asker<super::Servers>),
+    Ask(Question, Responder<super::Servers>),
     /// Вопрос снят спросившим.
-    Withdrawn(AskId),
+    Withdrawn(QuestionId),
     /// Окно просмотра чужого кода: настройки серверов - для него.
     Review,
     /// Можно ли ставить сервер модуля.

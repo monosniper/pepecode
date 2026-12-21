@@ -4,14 +4,14 @@ use pepe_lib::keymap::pressed::press;
 
 use super::{
     harness::{HEAD, Harness, WIDTH, both, pressed},
-    probes::{LIST, Note, NoteView, WitnessMsg},
+    probes::{LIST, NoteView, ObserverRecord, WitnessMsg},
 };
 use crate::{
     exec::{
-        At, Part,
-        input::{Act, Button, Cursor, Input, K, Stroke},
+        ComponentCall, ComponentId,
+        input::{Action, Button, Cursor, Input, K, Stroke},
         place_of,
-        view::{Area, AreaId, AreaRef, Hot, Point},
+        view::{Area, AreaId, AreaRef, Point, PointerTarget},
     },
     parse::msg::Question,
     status::msg::StatusMsg,
@@ -25,8 +25,8 @@ const FILES: &[(&str, &str)] = &[
 ];
 
 const GHOST: AreaRef = AreaRef {
-    part: Part::Panes,
-    area: AreaId::Ghost,
+    component: ComponentId::Panes,
+    area: AreaId::DragPreview,
 };
 
 fn carry(h: &mut Harness, name: &str) -> Point {
@@ -35,9 +35,9 @@ fn carry(h: &mut Harness, name: &str) -> Point {
         x: from.x + 40.0,
         y: from.y + 60.0,
     };
-    h.exec.pointer(from);
+    h.exec.move_pointer(from);
     h.exec.press(from, Button::Left);
-    h.exec.pointer(to);
+    h.exec.move_pointer(to);
     assert!(h.visible(&GHOST));
 
     to
@@ -67,7 +67,8 @@ fn r02_owner_is_told_when_the_grab_is_gone_with_its_area() {
         carry(h, "c.txt");
         h.key("Alt+Shift+Left");
         let told = |(area, input): &(AreaRef, Input)| {
-            area.part == Part::Panes && matches!(input, Input::Cancel(_) | Input::Drop { .. })
+            area.component == ComponentId::Panes
+                && matches!(input, Input::Cancel(_) | Input::Release { .. })
         };
         assert!(h.exec.counts.inputs.iter().any(told));
     });
@@ -86,7 +87,7 @@ fn r03_press_outside_closes_the_line_of_files() {
 }
 
 fn note(h: &Harness) -> NoteView {
-    h.see::<Note>(&()).cloned().unwrap_or_default()
+    h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
 }
 
 /// Нажат один модификатор.
@@ -139,7 +140,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
         h.wait(3000);
         h.menu_at_caret("a.txt");
         let menu = AreaRef {
-            part: Part::Popup,
+            component: ComponentId::Popup,
             area: AreaId::Menu,
         };
         let seen = h.visible(&menu);
@@ -169,9 +170,9 @@ fn r08_text_under_a_window_does_not_answer_the_pointer() {
             x: place.x + 150.0,
             y: place.y + place.height - 5.0,
         };
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Cursor::Default);
-        let text = |(area, _): &(AreaRef, Input)| area.part == Part::Texts;
+        let text = |(area, _): &(AreaRef, Input)| area.component == ComponentId::Texts;
         assert!(!h.exec.counts.inputs.iter().any(text));
     });
 }
@@ -191,7 +192,7 @@ fn list_is_told_what_the_passing_press_does() {
         let passed = |act, text: Option<&str>| {
             let text = text.map(str::to_owned);
 
-            (LIST, Input::Passed { act, text })
+            (LIST, Input::UnhandledKey { action: act, text })
         };
         let typed = told("x");
         assert_eq!(typed[0], passed(None, Some("x")));
@@ -200,7 +201,7 @@ fn list_is_told_what_the_passing_press_does() {
         assert_eq!(told("Home")[0].0, LIST);
         assert!(matches!(
             &told("Down")[..],
-            [(_, Input::Act(K::ListDown, _))]
+            [(_, Input::Action(K::ListDown, _))]
         ));
         h.exec.counts.inputs.clear();
         lone(h);
@@ -223,14 +224,14 @@ fn recording_takes_strokes_instead_of_acts() {
             let stroke: Option<Stroke> = pressed(name).stroke();
             assert!(stroke.is_some());
 
-            (LIST, Input::Stroke(stroke))
+            (LIST, Input::Shortcut(stroke))
         };
         assert_eq!(h.exec.counts.inputs, [heard("Ctrl+Z"), heard("Esc")]);
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
         h.exec.send(WitnessMsg::Window);
         h.exec.counts.inputs.clear();
         h.key("Esc");
-        let strokes = |(_, input): &(AreaRef, Input)| matches!(input, Input::Stroke(_));
+        let strokes = |(_, input): &(AreaRef, Input)| matches!(input, Input::Shortcut(_));
         assert!(!h.exec.counts.inputs.iter().any(strokes));
     });
 }
@@ -247,7 +248,7 @@ fn line_is_closed_only_by_a_left_press_outside() {
         h.key("Esc");
         assert!(h.visible(&prompt), "правая кнопка");
         h.press(h.at(&text, 12, 2), Button::Right);
-        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
         let place = place_of(&h.exec, &menu).unwrap();
         let row = Point {
             x: place.x + 20.0,
@@ -275,7 +276,7 @@ fn wheel_and_pinch_tell_where_the_pointer_is() {
     both(FILES, |h| {
         h.open("a.txt", false);
         let over = h.at(&h.text_area("a.txt"), 1, 2);
-        h.exec.pointer(over);
+        h.exec.move_pointer(over);
         h.exec.counts.inputs.clear();
         h.wheel(over, 1.0);
         h.exec.pinch(0.1, winit::event::TouchPhase::Moved);
@@ -322,7 +323,7 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
 fn failure_by_an_edit_is_seen_after_it() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        h.panic_at(Part::Parse, At::Changed, 0);
+        h.panic_at(ComponentId::Highlighting, ComponentCall::Changed, 0);
         h.key("x");
         h.assert_fell();
         assert!(h.notice().is_some());
@@ -383,7 +384,7 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
         h.wheel(over, -1000.0);
         h.wait(3000);
         h.menu_at_caret("a.txt");
-        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
         let (text, place) = (
             place_of(&h.exec, &h.text_area("a.txt")).unwrap(),
             place_of(&h.exec, &menu).unwrap(),
@@ -433,10 +434,10 @@ fn memory_of_a_lane_is_outdated_without_a_process() {
 fn menu_under_the_pointer_is_asked_of_the_owner() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        let places = [(h.tab("a.txt"), Part::Panes), {
+        let places = [(h.tab("a.txt"), ComponentId::Panes), {
             let text = h.text_area("a.txt");
 
-            (h.at(&text, 1, 2), Part::Texts)
+            (h.at(&text, 1, 2), ComponentId::Texts)
         }];
         for (at, part) in places {
             h.exec.counts.inputs.clear();
@@ -444,13 +445,13 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
             let right = |(area, input): &(AreaRef, Input)| {
                 let button = Button::Right;
 
-                area.part == part
+                area.component == part
                     && matches!(input, Input::Pointer { button: it, .. } if *it == button)
             };
             assert!(h.exec.counts.inputs.iter().any(right));
-            let menu = AreaRef::new(Part::Popup, AreaId::Menu);
+            let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
             let origin = h.see::<Area>(&menu).and_then(|it| it.origin.clone());
-            assert_eq!(origin.map(|it| it.act), Some(Act::Menu));
+            assert_eq!(origin.map(|it| it.action), Some(Action::Menu));
             h.key("Esc");
         }
     });
@@ -464,8 +465,8 @@ fn title_does_not_answer_the_pointer_under_a_window() {
         h.key("x");
         h.key("Ctrl+W");
         let (x, y) = (WIDTH - 88.0, HEAD);
-        h.exec.pointer(Point { x, y });
-        let hot = h.see::<Hot>(&()).unwrap().over.clone();
+        h.exec.move_pointer(Point { x, y });
+        let hot = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
         assert_eq!(hot, None);
         h.press(Point { x, y }, Button::Left);
         assert!(h.title().is_some(), "окошко на месте");
@@ -484,9 +485,9 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
             x: place.x + place.width - 7.0,
             y: place.y + y,
         };
-        h.exec.pointer(on(5.0));
+        h.exec.move_pointer(on(5.0));
         h.exec.press(on(5.0), Button::Left);
-        h.exec.pointer(on(105.0));
+        h.exec.move_pointer(on(105.0));
         h.key("Ctrl+Tab");
         h.settle();
         assert!(!h.visible(&h.text_area("a.txt")));
@@ -495,7 +496,7 @@ fn thumb_is_let_go_when_its_text_is_hidden() {
         h.settle();
         let top = h.top("a.txt");
         assert!(top > 0.0);
-        h.exec.pointer(on(112.0));
+        h.exec.move_pointer(on(112.0));
         h.exec.press(on(112.0), Button::Left);
         assert_eq!(h.top("a.txt"), top);
     });
@@ -508,11 +509,11 @@ fn release_of_the_right_button_does_not_end_the_left_drag() {
         h.open("a.txt", false);
         let area = h.text_area("a.txt");
         let (from, mid, to) = (h.at(&area, 0, 0), h.at(&area, 0, 3), h.at(&area, 0, 8));
-        h.exec.pointer(from);
+        h.exec.move_pointer(from);
         h.exec.press(from, Button::Left);
-        h.exec.pointer(mid);
+        h.exec.move_pointer(mid);
         h.exec.release(mid, Button::Right);
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         let caret = h
             .see::<crate::texts::view::Caret>(&h.path("a.txt"))

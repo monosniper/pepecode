@@ -19,7 +19,7 @@ use super::{
     msg::{Choice, Question, Size},
     view::DialogView,
 };
-use crate::exec::view::{Point, StandingView};
+use crate::exec::view::{FileQuestionView, Point};
 
 /// Ширина при масштабе 1: по размеру, со строками-путями, у стоящего вопроса.
 const SMALL: f32 = 380.0;
@@ -182,7 +182,7 @@ pub(super) fn question(
 }
 
 /// Вид окошка стоящего вопроса: закрыть его нельзя, только ответить.
-pub(super) fn standing(asked: &StandingView, of: &Dialogue) -> DialogView {
+pub(super) fn standing(asked: &FileQuestionView, of: &Dialogue) -> DialogView {
     let question = Question {
         options: asked.options.iter().map(Choice::new).collect(),
         primary: asked.primary,

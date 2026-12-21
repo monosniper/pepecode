@@ -1,13 +1,13 @@
 # 10.01 нажатие не доходит до текста: список берёт набор сам
 @ completion/mod.rs
  context: Context::Completion,
--                text: false,
-+                text: true,
+-                accepts_text: false,
++                accepts_text: true,
 
 # 10.02 список не двигается с доездом
 @ popup/view.rs
 -        Some(Beneath::Seen(at, slide)) => (at, slide),
-+        Some(Beneath::Seen(at, _)) => (at, Slide::default()),
++        Some(Beneath::Seen(at, _)) => (at, MoveAnimationXY::default()),
 
 # 10.03 поздний ответ о прежнем тексте показан
 @ completion/mod.rs
@@ -63,7 +63,7 @@
 
 # 10.14 курсор после вставки остаётся в начале слова
 @ completion/mod.rs
--        cx.to(place(from, false));
+-        cx.send(place(from, false));
 +        let _ = from;
 
 # 10.15 правка вставки не узнана: курсор не ставится
@@ -78,13 +78,13 @@
 
 # 10.17 окошко над открытым списком его не снимает
 @ completion/mod.rs
--            KeyRef::Listed(()) | KeyRef::Dialog(AreaId::Modal) => covered(cx),
-+            KeyRef::Listed(()) | KeyRef::Dialog(AreaId::Modal) => false,
+-            ViewId::OpenMenu(()) | ViewId::Dialog(AreaId::Modal) => covered(cx),
++            ViewId::OpenMenu(()) | ViewId::Dialog(AreaId::Modal) => false,
 
 # 10.18 закрытый текст оставляет список
 @ completion/mod.rs
--            KeyRef::Text(path) => *path == open.completing.file && cx.see::<Text>(path).is_none(),
-+            KeyRef::Text(_) => false,
+-            ViewId::Text(path) => *path == open.completing.file && cx.read::<Text>(path).is_none(),
++            ViewId::Text(_) => false,
 
 # 10.19 нажатие мимо списка его не снимает
 @ completion/mod.rs

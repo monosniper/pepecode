@@ -13,8 +13,8 @@ use super::{
 };
 use crate::{
     exec::{
-        Key, One, Reader, Seen,
-        view::{AreaId, Pinned, PlaceView, Rect, Slide, Window},
+        SinglePublisher, TrackingReader, ViewReader, ViewType,
+        view::{AreaId, ClampedPosition, MoveAnimationXY, PlaceView, Rect, Window},
     },
     panes::view::text_area,
     texts::view::{Beneath, beneath},
@@ -206,23 +206,23 @@ fn sign(item: &Item) -> Mark<'_> {
 
 pub struct Dialog;
 
-impl Key for Dialog {
-    type Pub = One<super::Popup>;
+impl ViewType for Dialog {
+    type Publisher = SinglePublisher<super::Popup>;
     type Id = AreaId;
     type Value = DialogView;
 }
 
-pub struct Listed;
+pub struct OpenMenu;
 
-impl Key for Listed {
-    type Pub = One<super::Popup>;
+impl ViewType for OpenMenu {
+    type Publisher = SinglePublisher<super::Popup>;
     type Id = ();
     type Value = MenuView;
 }
 
 /// Окно целиком.
-pub(super) fn window(seen: &Seen) -> Field {
-    let window = seen.see::<Window>(&());
+pub(super) fn window(seen: &ViewReader) -> Field {
+    let window = seen.read::<Window>(&());
 
     let window = window.map_or(Rect::default(), |it| {
         Rect::new(0.0, 0.0, it.width, it.height)
@@ -238,7 +238,7 @@ pub(super) fn spot(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
 }
 
 /// Область, в которой стоит меню: у места текста - его, над областью - её, иначе всё окно.
-fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
+fn room(anchor: &Anchor, seen: &ViewReader) -> Option<Field> {
     match anchor {
         Anchor::Point(_) => Some(window(seen)),
         Anchor::Over(area, _) => Some(seen.place(area)?.1.rect.area()),
@@ -252,23 +252,27 @@ fn room(anchor: &Anchor, seen: &Seen) -> Option<Field> {
 
 /// Место списка `view` у якоря `anchor`: под своим местом текста и едет с ним; место за краем -
 /// у края текста.
-pub(crate) fn place_list(anchor: &Anchor, view: &impl Lists, seen: &mut Reader) -> PlaceView {
+pub(crate) fn place_list(
+    anchor: &Anchor,
+    view: &impl Lists,
+    seen: &mut TrackingReader,
+) -> PlaceView {
     let (at, slide) = match anchor {
         Anchor::Point(at) => {
-            seen.see::<Window>(&());
-            (*at, Slide::default())
+            seen.read::<Window>(&());
+            (*at, MoveAnimationXY::default())
         }
         Anchor::Over(area, at) => {
             seen.place(area);
-            (*at, Slide::default())
+            (*at, MoveAnimationXY::default())
         }
         Anchor::Text(path, at) => match beneath(path, *at, seen) {
             Some(Beneath::Seen(at, slide)) => (at, slide),
-            Some(Beneath::Beyond(at)) => (at, Slide::default()),
+            Some(Beneath::Beyond(at)) => (at, MoveAnimationXY::default()),
             None => return PlaceView::default(),
         },
     };
-    let Some(room) = room(anchor, &seen.seen()) else {
+    let Some(room) = room(anchor, &seen.views()) else {
         return PlaceView::default();
     };
     let by = (seen.look(), seen.fonts());
@@ -282,7 +286,7 @@ pub(crate) fn place_list(anchor: &Anchor, view: &impl Lists, seen: &mut Reader) 
 
     PlaceView {
         slide,
-        pinned: Some(Pinned {
+        clamp: Some(ClampedPosition {
             left: corner.0 + at.0,
             within: (corner.0, last),
         }),
@@ -294,7 +298,7 @@ pub(crate) fn place_list(anchor: &Anchor, view: &impl Lists, seen: &mut Reader) 
 pub(crate) fn lay_list<R>(
     (anchor, view): (&Anchor, &impl Lists),
     (rect, scrolled): (Rect, f64),
-    (look, seen): (&Look, &Seen),
+    (look, seen): (&Look, &ViewReader),
     using: impl FnOnce(&pepe_ui::draw::pen::PopupView, PopupPlace, Field) -> R,
 ) -> Option<R> {
     let room = room(anchor, seen)?;

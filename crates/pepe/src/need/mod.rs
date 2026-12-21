@@ -18,12 +18,13 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, Text as Words, t};
 
 use crate::{
-    config::view::{Language, Tools},
+    config::view::{Language, ToolCommands},
     exec::{
-        AskId, Asker, Component, Cx, Family, KeyRef, Part, Reader, Reply, Service, Tracked, View,
-        feeds,
-        view::Sign,
-        work::{self, Lane, Query, Slot},
+        Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
+        TrackingReader, ViewId, ViewTypeId,
+        view::WorkIndicator,
+        views_from_state,
+        work::{self, Query, RequestSlot, WorkQueue},
     },
     parse::msg::ParseMsg,
     popup::{
@@ -37,8 +38,8 @@ use crate::{
 use msg::{Answer, NeedMsg, Purpose, Question};
 use view::Environment;
 
-const SURVEY: Slot = Slot::new("survey");
-const WINDOW: Slot = Slot::new("lack");
+const SURVEY: RequestSlot = RequestSlot::new("survey");
+const WINDOW: RequestSlot = RequestSlot::new("lack");
 
 /// Варианты окошка: отмена и установка, у Claude Code - ссылка.
 const BACK: usize = 0;
@@ -57,7 +58,7 @@ enum Ask {
 /// Вопрос и кому ответ; `None` - вопрос свой или спросивший его снял.
 struct Wait {
     ask: Ask,
-    asker: Option<Asker<Need>>,
+    asker: Option<Responder<Need>>,
 }
 
 enum Verdict {
@@ -74,7 +75,7 @@ pub struct Need {
     declined: HashSet<Lack>,
     /// Серверы языков, которые разрешено ставить.
     allowed: HashSet<&'static str>,
-    survey: Tracked<Survey>,
+    survey: TrackedMap<Survey>,
     surveying: bool,
     /// Ждущие вопросы в порядке прихода.
     pending: VecDeque<Wait>,
@@ -87,12 +88,12 @@ pub struct Need {
     met: BTreeMap<PathBuf, u64>,
 }
 
-feeds! { Need {
+views_from_state! { Need {
     survey: Survey[id: ()] => { Environment(id) }
 } }
 
-impl View<Environment> for Survey {
-    fn view(&self, (): &(), _: &mut Reader) -> Option<Arc<[Requirement]>> {
+impl ComputeView<Environment> for Survey {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<Arc<[Requirement]>> {
         self.0.clone()
     }
 }
@@ -102,7 +103,7 @@ impl Default for Need {
         Need {
             declined: HashSet::new(),
             allowed: HashSet::new(),
-            survey: Tracked::starting([((), Survey(None))]),
+            survey: TrackedMap::with_initial([((), Survey(None))]),
             surveying: false,
             pending: VecDeque::new(),
             asking: None,
@@ -117,11 +118,11 @@ impl Service for Need {
     type Question = Question;
     type Reply = Answer;
 
-    fn asked(question: Question, asker: Asker<Need>) -> NeedMsg {
+    fn question_msg(question: Question, asker: Responder<Need>) -> NeedMsg {
         NeedMsg::Ask(question, asker)
     }
 
-    fn withdrawn(id: AskId) -> NeedMsg {
+    fn withdrawn_msg(id: QuestionId) -> NeedMsg {
         NeedMsg::Withdrawn(id)
     }
 }
@@ -160,7 +161,7 @@ impl Need {
         if let Ask::Terminal(lack, _) = ask {
             return Verdict::Lack(*lack);
         }
-        let Some((needs, tools)) = self.needs().zip(cx.see::<Tools>(&())) else {
+        let Some((needs, tools)) = self.needs().zip(cx.read::<ToolCommands>(&())) else {
             return Verdict::Wait;
         };
         let lack = match ask {
@@ -215,7 +216,7 @@ impl Need {
         let terminal = matches!(wait.ask, Ask::Terminal(..));
         match (option, terminal, lack.missing) {
             (GO, false, Missing::Claude) => {
-                let browse = Query::new(Lane::Tools, |world| world.browse(CLAUDE_SETUP));
+                let browse = Query::new(WorkQueue::Programs, |world| world.browse(CLAUDE_SETUP));
                 cx.query(browse, NeedMsg::Browsed);
                 answer(wait, Answer::Dropped, cx);
             }
@@ -226,8 +227,8 @@ impl Need {
             (GO, false, missing) => {
                 self.number += 1;
                 let number = self.number;
-                let install = Query::new(Lane::Tools, move |world| world.install(missing));
-                cx.query(install.sign(Sign::Installing), move |done| {
+                let install = Query::new(WorkQueue::Programs, move |world| world.install(missing));
+                cx.query(install.indicator(WorkIndicator::Installing), move |done| {
                     NeedMsg::Installed(number, done)
                 });
                 self.installing.insert(number, (lack, wait));
@@ -257,13 +258,13 @@ impl Need {
                 }
                 self.check(cx);
                 if let Missing::Grammar(_) = lack.missing {
-                    cx.to(ParseMsg::Restart);
+                    cx.send(ParseMsg::Restart);
                 }
                 answer(wait, Answer::Installed, cx);
             }
             Installed::Failed(error) => {
                 let failed = Phrase::NotInstalledBecause(&error).to_string();
-                cx.to(StatusMsg::Fail(failed));
+                cx.send(StatusMsg::Fail(failed));
                 answer(wait, Answer::Dropped, cx);
             }
             Installed::Terminal(command) => {
@@ -279,13 +280,17 @@ impl Need {
 
     /// Проверка окружения; уже идёт - второй нет.
     fn check(&mut self, cx: &mut Cx<Self>) {
-        let Some(tools) = cx.see::<Tools>(&()).filter(|_| !self.surveying) else {
+        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| !self.surveying) else {
             return;
         };
         self.surveying = true;
         let (claude, servers) = (tools.claude.clone(), registry::entries(&tools.servers));
-        let survey = Query::new(Lane::Tools, move |world| world.survey(&claude, &servers));
-        let survey = survey.at(SURVEY).sign(Sign::CheckingEnvironment);
+        let survey = Query::new(WorkQueue::Programs, move |world| {
+            world.survey(&claude, &servers)
+        });
+        let survey = survey
+            .in_slot(SURVEY)
+            .indicator(WorkIndicator::CheckingEnvironment);
         cx.query(survey, NeedMsg::Surveyed);
     }
 
@@ -305,7 +310,7 @@ impl Need {
 
     /// Грамматика языка текста `path` - в очередь, если о ней ещё не спрошено.
     fn grammar(&mut self, path: &PathBuf, cx: &Cx<Self>) {
-        let Some(language) = cx.see::<Text>(path).and_then(|text| text.language) else {
+        let Some(language) = cx.read::<Text>(path).and_then(|text| text.language) else {
             return;
         };
         let asked = |wait: &Wait| matches!(wait.ask, Ask::Grammar(known) if known == language);
@@ -318,7 +323,7 @@ impl Need {
     }
 
     /// Спросивший снял вопрос: ждущий забыт, его окошко закрыто; установка идёт, ответ её некому.
-    fn withdrawn(&mut self, id: AskId, cx: &mut Cx<Self>) {
+    fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
         let its = |wait: &Wait| wait.asker.as_ref().is_some_and(|asker| asker.id() == id);
         self.pending.retain(|wait| !its(wait));
         for (_, wait) in self.installing.values_mut() {
@@ -334,8 +339,12 @@ impl Need {
 }
 
 impl Component for Need {
-    const PART: Part = Part::Need;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Tools, Family::Text];
+    const ID: ComponentId = ComponentId::Requirements;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Project,
+        ViewTypeId::ToolCommands,
+        ViewTypeId::Text,
+    ];
     type Msg = NeedMsg;
     type Event = crate::exec::Never;
 
@@ -367,21 +376,21 @@ impl Component for Need {
                     Some(path) => path.display().to_string(),
                     None => need.install.clone(),
                 };
-                cx.to(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
+                cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
                 cx.copy(text);
             }
             NeedMsg::Surveyed(done) => self.surveyed(done, cx),
             NeedMsg::Picked(said) => self.picked(said, cx),
             NeedMsg::Installed(number, done) => self.installed(number, done, cx),
-            NeedMsg::Browsed(work::Answer::Fresh(Err(error))) => cx.to(StatusMsg::Fail(error)),
+            NeedMsg::Browsed(work::Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
             NeedMsg::Browsed(_) => {}
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Text(path) => {
-                let opened = cx.see::<Text>(path).map(|text| text.opened);
+            ViewId::Text(path) => {
+                let opened = cx.read::<Text>(path).map(|text| text.opened);
                 let Some(opened) = opened else {
                     self.met.remove(path);
                     return;
@@ -391,9 +400,9 @@ impl Component for Need {
                     self.next(cx);
                 }
             }
-            KeyRef::Project(()) if self.needs().is_none() => self.check(cx),
+            ViewId::Project(()) if self.needs().is_none() => self.check(cx),
             // Начатая проверка - о прежних командах.
-            KeyRef::Tools(()) if self.surveying => {
+            ViewId::ToolCommands(()) if self.surveying => {
                 self.surveying = false;
                 self.check(cx);
             }

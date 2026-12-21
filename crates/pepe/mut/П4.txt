@@ -1,131 +1,137 @@
 # 4.1 захват не отдаёт отпускание
-@ exec/input/pointer/grab.rs
--self.push(Step::Input(area.clone(), Input::Drop { at, source, moved }));
+@ exec/input/pointer/capture.rs
+-        self.push(Step::Input(
+-            area.clone(),
+-            Input::Release { at, source, moved },
+-        ));
 +let _ = moved;
 
 # 4.2 Esc не снимает протяжку
 @ exec/input/pointer.rs
--(self.grabbed.as_ref()).is_some_and(|it| it.grab == Grab::Carry)
+-(self.captured.as_ref()).is_some_and(|it| it.capture == PointerCapture::DragItem)
 +false
 
 # 4.3 модальность раньше переключателя
 @ exec/input/pointer.rs
--let act = under.act(button);
+-let act = under.button_action(button);
 -if let Some(act) = act
 -&& let Some(open) = self.opened_by(act, under.source)
 -{
-+let act = under.act(button);
-+let _ = self.press_past(&area, button);
++let act = under.button_action(button);
++let _ = self.close_on_outside_press(&area, button);
 +if let Some(act) = act
 +&& let Some(open) = self.opened_by(act, under.source)
 +{
 
 # 4.4 вопрос о файле держит и сочетания с Ctrl
 @ exec/input/keys.rs
--Context::Question if ctrl => Reading::Past,
+-Context::Question if ctrl => KeyMeaning::NotForContext,
 
 # 4.5 счёт нажатий переживает движение
 @ exec/input/pointer.rs
--&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
-+&& (self.last.as_ref()).is_some_and(|(at, _)| now - *at < DOUBLE);
+-            && (self.last_click.as_ref())
+-                .is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE_CLICK_TIME);
++&& (self.last_click.as_ref()).is_some_and(|(at, _)| now - *at < DOUBLE_CLICK_TIME);
 
 # 4.6 автопрокрутка без срока
 @ exec/input/pointer.rs
--let pull = self.grabbed.as_ref().and_then(|it| it.beyond);
+-let pull = self.captured.as_ref().and_then(|it| it.last_autoscroll);
 +let pull: Option<Instant> = None;
 
 # 4.7 счёт нажатий без времени
 @ exec/input/pointer.rs
--&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE);
-+&& (self.last.as_ref()).is_some_and(|(at, was)| *was == spot && now >= *at);
+-            && (self.last_click.as_ref())
+-                .is_some_and(|(at, was)| *was == spot && now - *at < DOUBLE_CLICK_TIME);
++&& (self.last_click.as_ref()).is_some_and(|(at, was)| *was == spot && now >= *at);
 
 # 4.8 клавиша между нажатиями счёт не рвёт
 @ exec/input/pointer.rs
- pub(super) fn keyed(&mut self) {
--self.keyed = true;
+ pub(super) fn note_key(&mut self) {
+-self.key_since_click = true;
 
 # 4.9 порога начала нет
-@ exec/input/pointer/grab.rs
--held.moved |= held.grab != Grab::Carry || path > far;
+@ exec/input/pointer/capture.rs
+-held.moved |= held.capture != PointerCapture::DragItem || path > far;
 +held.moved |= path >= 0.0 * far;
 
 # 4.10 порог не растёт с масштабом
-@ exec/input/pointer/grab.rs
+@ exec/input/pointer/capture.rs
 -.map_or(1.0, |it| it.scale);
 +.map_or(1.0, |_| 1.0);
 
 # 4.11 захват переживает сброс владельца
 @ exec/input/pointer.rs
--self.grabbed.take_if(|it| it.area.part == part);
+-self.captured.take_if(|it| it.area.component == part);
 
 # 4.12 сброс чужого компонента снимает захват
 @ exec/input/pointer.rs
--self.grabbed.take_if(|it| it.area.part == part);
-+self.grabbed = None;
+-self.captured.take_if(|it| it.area.component == part);
++self.captured = None;
 
 # 4.13 ушедший указатель несомое кладёт, а не отменяет
-@ exec/input/pointer/grab.rs
--true => self.cancel_grab(),
-+true => self.lost(),
+@ exec/input/pointer/capture.rs
+-true => self.cancel_drag(),
++true => self.finish_drag_in_place(),
 
 # 4.14 ушедший указатель захвата не кончает
-@ exec/input/pointer/grab.rs
--false => self.lost(),
+@ exec/input/pointer/capture.rs
+-false => self.finish_drag_in_place(),
 +false => {}
 
 # 4.15 нажатие не кончает захват, чьё отпускание потеряно
 @ exec/input/pointer.rs
  if button == Button::Left {
--self.lost();
+-self.finish_drag_in_place();
 
 # 4.16 захват переживает область, которой нет на экране
 @ exec/input/pointer.rs
--if self.pointing.grabbed.as_ref().is_some_and(gone) {
-+if false && self.pointing.grabbed.as_ref().is_some_and(gone) {
+-if self.pointer.captured.as_ref().is_some_and(gone) {
++if false && self.pointer.captured.as_ref().is_some_and(gone) {
 
 # 4.17 за краем едет и без шага времени - с каждым движением срок заново
-@ exec/input/pointer/grab.rs
--None => beyond.then(|| held.beyond.unwrap_or(now)),
+@ exec/input/pointer/capture.rs
+-None => beyond.then(|| held.last_autoscroll.unwrap_or(now)),
 +None => beyond.then_some(now),
 
 # 4.18 долгий промежуток за краем едет целиком
-@ exec/input/pointer/grab.rs
--let pull = since.map(|since| (now - since).min(PULL_MOST).as_secs_f64());
-+let pull = since.map(|since| (now - since).max(PULL_MOST).as_secs_f64());
+@ exec/input/pointer/capture.rs
+-let pull = since.map(|since| (now - since).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
++let pull = since.map(|since| (now - since).max(AUTOSCROLL_MAX_STEP).as_secs_f64());
 
 # 4.19 после отпускания за краем последнего шага нет
-@ exec/input/pointer/grab.rs
--if beyond.is_some() && self.shows(&area) {
+@ exec/input/pointer/capture.rs
+-if beyond.is_some() && self.is_on_screen(&area) {
 +if beyond.is_some() && moved && !moved {
 
 # 4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs
--        let Some(lines) = self.press_past((&area, &under), button, act.is_some()) else {
-+        let past = match self.framed(&area) {
+-        let Some(lines) = self.close_on_outside_press((&area, &under), button, act.is_some())
+-        else {
++        let past = match self.is_window_frame(&area) {
 +            true => Some(Vec::new()),
-+            false => self.press_past((&area, &under), button, act.is_some()),
++            false => self.close_on_outside_press((&area, &under), button, act.is_some()),
 +        };
 +        let Some(lines) = past else {
 
 # 4.21 вид указателя меняется посреди протяжки
 @ exec/input/pointer.rs
 -Some(_) if !field => {}
-+Some(_) if !field => self.pointing.cursor = cursor,
++Some(_) if !field => self.pointer.cursor = cursor,
 
 # 4.22 подсказка-строка без паузы
-@ exec/input/tips.rs
--TipText::Text(_) => DELAY,
-+TipText::Text(_) => Duration::ZERO,
+@ exec/input/tooltip.rs
+-TooltipText::Text(_) => TOOLTIP_DELAY,
++TooltipText::Text(_) => Duration::ZERO,
 
 # 4.23 после соседней подсказки пауза полная
-@ exec/input/tips.rs
--let warm = self.shown.is_some_and(|at| now - at < delay);
+@ exec/input/tooltip.rs
+-let warm = self.last_shown.is_some_and(|at| now - at < delay);
 +let warm = false;
 
 # 4.24 колесо идёт области с фокусом, а не под указателем
 @ exec/input/pointer.rs
--        if let Some(area) = self.rolled(at) {
-+        if let Some(area) = Some(self.leaf()) {
+-        if let Some(area) = self.wheel_target(at) {
++        if let Some(area) = Some(self.focused_area()) {
 
 # 4.25 "назад" и "вперёд" перепутаны
 @ exec/input/pointer.rs
@@ -136,12 +142,14 @@
 
 # 4.26 удержание повторяет любое действие
 @ exec/input/keys.rs
--let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
-+let silent = |act| once.is_empty() || strays(act, press.mods);
+-        let silent =
+-            |act| press.repeat && once.contains(&act) || has_extra_modifier(act, press.mods);
++let silent = |act| once.is_empty() || has_extra_modifier(act, press.mods);
 
 # 4.27 лишний модификатор действию не мешает
 @ exec/input/keys.rs
--let silent = |act| press.repeat && once.contains(&act) || strays(act, press.mods);
+-        let silent =
+-            |act| press.repeat && once.contains(&act) || has_extra_modifier(act, press.mods);
 +let silent = |act| press.repeat && once.contains(&act);
 
 # 4.28 набор с Ctrl+Alt идёт в текст
@@ -151,8 +159,8 @@
 
 # 4.29 переопределённые клавиши не читаются
 @ exec/input/keys.rs
--bindings: seen.see::<Keymap>(&()).map_or(&usual, |it| it),
-+bindings: seen.see::<Keymap>(&()).map_or(&usual, |_| &usual),
+-bindings: seen.read::<Keymap>(&()).map_or(&usual, |it| it),
++bindings: seen.read::<Keymap>(&()).map_or(&usual, |_| &usual),
 
 # 4.30 отказ под экраном молчит
 @ exec/input/keys.rs
@@ -162,13 +170,17 @@
 
 # 4.31 открывающее строку сочетание уступает её полю
 @ exec/input/keys.rs
--Some(act) if opens(&act) || own().is_none() || switch => Reading::Window(act),
-+Some(act) if opens(&act) && false || own().is_none() || switch => Reading::Window(act),
+-                    Some(act) if opens(&act) || own().is_none() || switch => {
+-                        KeyMeaning::GlobalAction(act)
+-                    }
++Some(act) if opens(&act) && false || own().is_none() || switch => KeyMeaning::GlobalAction(act),
 
 # 4.32 переключатель поиска сильнее сочетания окна
 @ exec/input/keys.rs
--Some(act) if opens(&act) || own().is_none() || switch => Reading::Window(act),
-+Some(act) if opens(&act) || own().is_none() || switch && false => Reading::Window(act),
+-                    Some(act) if opens(&act) || own().is_none() || switch => {
+-                        KeyMeaning::GlobalAction(act)
+-                    }
++Some(act) if opens(&act) || own().is_none() || switch && false => KeyMeaning::GlobalAction(act),
 
 # 4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
@@ -207,7 +219,9 @@
 
 # 4.40 двойной щелчок по границе ширины не возвращает
 @ layout/mod.rs
--(_, Source::Grip) if clicks > 1 => self.resize(cx, |sizes| sizes.panel = WIDTH),
+-            (_, InputSource::DragHandle) if clicks > 1 => {
+-                self.resize(cx, |sizes| sizes.panel = WIDTH)
+-            }
 
 # 4.41 двойной щелчок по заголовку ведёт окно
 @ layout/mod.rs
@@ -216,8 +230,8 @@
 
 # 4.42 края есть и у развёрнутого окна
 @ layout/mod.rs
--let window = seen.see::<Window>(&()).filter(|it| !it.maximized)?;
-+let window = seen.see::<Window>(&())?;
+-let window = seen.read::<Window>(&()).filter(|it| !it.maximized)?;
++let window = seen.read::<Window>(&())?;
 
 # 4.43 угол окна - сторона
 @ layout/mod.rs
@@ -234,47 +248,49 @@
 +(step.is_none() || size > now * 0.0).then_some(size)
 
 # 4.46 действие без хозяина не названо
-@ list.rs
+@ registry.rs
 -K::ProjectOpen => SessionMsg::Choose.into(),
 
 # 4.47 полоса прокрутки под указателем останавливает протяжку
 @ texts/pointer.rs
--if seen.grabbed(&area) == Some(Source::Text) {
-+if seen.grabbed(&area) == Some(Source::Text) && !open.beyond(at, place, now, seen) {
+-if seen.captured_source(&area) == Some(InputSource::Text) {
++if seen.captured_source(&area) == Some(InputSource::Text) && !open.beyond(at, place, now, seen) {
 
 # 4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer.rs
--let told = self.see::<Hot>(&()).filter(|hot| hot.held != held);
-+let told = self.see::<Hot>(&()).filter(|_| false);
+-        let told = self
+-            .read::<PointerTarget>(&())
+-            .filter(|hot| hot.captured != held);
++let told = self.read::<PointerTarget>(&()).filter(|_| false);
 
 # 4.49 колесо гасит сообщение
 @ status/mod.rs
-+Event::Exec(ExecEvent::Acted(crate::exec::Action::Wheel)) => self.hush(cx),
- Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Wheel)) => self.hush(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
 
 # 4.50 размер кода меняется молча
 @ config/mod.rs
--cx.to(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
+-cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
 +let _ = (StatusMsg::Show(String::new()), Phrase::CodeSizeIs(&size));
 
 # 4.51 причина отказа не говорится
 @ status/mod.rs
--Event::Exec(ExecEvent::Refused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
-+Event::Exec(ExecEvent::Refused(_)) => {}
+-Event::Exec(ExecEvent::ActionRefused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
++Event::Exec(ExecEvent::ActionRefused(_)) => {}
 
 # 4.52 кодировка под указателем не подсвечена
 @ status/bar.rs
--if self.hot == Some(Source::Encoding) {
-+if self.hot == Some(Source::Nowhere) {
+-if self.hot == Some(InputSource::Encoding) {
++if self.hot == Some(InputSource::Unnamed) {
 
 # 4.53 свёртка щелчком по знаку прокручивает к курсору и молчит
 @ texts/pointer.rs
--cx.to(TextsMsg::Fold { path, head, last });
+-cx.send(TextsMsg::Fold { path, head, last });
 +_ = (path, head, last, cx);
 
 # 4.54 нажатие в другой текст - по ответу, данному до перехода клавиш
 @ exec/input/pointer.rs
  // Область с клавишами отвечает о точке иначе, чем без них.
--let Some((area, under)) = self.hit(at, pressed) else {
+-let Some((area, under)) = self.area_at(at, pressed) else {
 -return;
 -};

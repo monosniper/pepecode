@@ -20,24 +20,25 @@ use std::{
 use pepe_lib::{infra::process::LOCAL, vcs::git::Blames};
 use pepe_ui::draw::{Display, Look, pen::Pen};
 
-use crate::files::view::{NamePaint, NamePaintView};
+use crate::files::view::{FileDecorations, NamePaintView};
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Seen, Tracked, View,
-        feeds,
-        input::{Button, Cursor as Pointer, Grab, Input, Source, Under},
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, TrackedMap,
+        TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::{Button, Cursor as Pointer, HitInfo, Input, InputSource, PointerCapture},
         view::{
             Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point, Rect,
             Window,
         },
-        work::{Answer, Slot, Sub},
+        views_from_state,
+        work::{Answer, RequestSlot, Subscription},
     },
-    files::view::{Listing, Segment, SegmentView},
-    layout::view::Rooms,
-    panes::view::{Shown, text_area},
-    status::view::Asking,
-    texts::view::{Decor, Viewport},
+    files::view::{PanelList, PanelTab, SegmentView},
+    layout::view::WindowLayout,
+    panes::view::{ShownFiles, text_area},
+    status::view::StatusInput,
+    texts::view::{Decorations, Viewport},
     world::{GitSaid, World},
 };
 use branches::{Branches, LINE};
@@ -45,7 +46,7 @@ use changes::Changes;
 use link::{LINK, Link};
 use msg::{Heads, VcsMsg};
 use steps::{STEPS_AREA, Steps};
-use view::{Authors, AuthorsView, Heading, HeadingView, Preparing, authors_width};
+use view::{AuthorsView, BlameColumn, BranchLabel, HeadingView, ReviewStep, authors_width};
 
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
@@ -53,10 +54,10 @@ const STATUS_DEADLINE: &str = "состояния файлов";
 const GLIDE_DEADLINE: &str = "доезд списка";
 const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
-const STATUSES: Slot = Slot::new("status");
-const HEADS: Slot = Slot::new("heads");
-const REVIEWED: Slot = Slot::new("reviewed");
-const NEED: Slot = Slot::new("need");
+const STATUSES: RequestSlot = RequestSlot::new("status");
+const HEADS: RequestSlot = RequestSlot::new("heads");
+const REVIEWED: RequestSlot = RequestSlot::new("reviewed");
+const NEED: RequestSlot = RequestSlot::new("need");
 const BLAME: &str = "blame";
 const DIFF: &str = "diff";
 
@@ -82,9 +83,9 @@ pub struct Vcs {
     root: PathBuf,
     review: Option<Review>,
     heads: Heads,
-    heading: Tracked<HeadingView>,
-    names: Tracked<NamePaintView>,
-    lines: Tracked<Lines>,
+    heading: TrackedMap<HeadingView>,
+    names: TrackedMap<NamePaintView>,
+    lines: TrackedMap<Lines>,
     /// Колонка авторов строк включена.
     blaming: bool,
     /// Когда спросить состояния файлов.
@@ -95,11 +96,11 @@ pub struct Vcs {
     need_asked: bool,
     focused: bool,
     /// Слежка за каталогом `.git` проекта.
-    watch: Option<Sub>,
+    watch: Option<Subscription>,
     /// Тексты, о чьих изменённых строках git спрошен.
     diffed: BTreeSet<PathBuf>,
-    columns: Tracked<Column>,
-    branches: Tracked<Branches>,
+    columns: TrackedMap<Column>,
+    branches: TrackedMap<Branches>,
     /// Ветки origin для окошка веток.
     origins: Vec<String>,
     /// Ветки с сервера пришли этому окошку: известные локально их не заменяют.
@@ -108,64 +109,64 @@ pub struct Vcs {
     branching: bool,
     /// Сколько окошек веток и строк ссылки открыто за всё время.
     opened: u64,
-    changes: Tracked<Changes>,
+    changes: TrackedMap<Changes>,
     /// Файлы просмотра просили показать списком.
     listing: bool,
     /// Ширина колонки авторов, которую дотянули; `None` - обычная.
     authors: Option<f32>,
     /// Идущий шаг подготовки окна просмотра.
-    steps: Tracked<Steps>,
+    steps: TrackedMap<Steps>,
     /// Строка ссылки на запрос в строке статуса.
-    link: Tracked<Link>,
+    link: TrackedMap<Link>,
     /// Сегмент "Изменения" в шапке панели файлов окна просмотра.
-    segment: Tracked<SegmentView>,
+    segment: TrackedMap<SegmentView>,
 }
 
-feeds! { Vcs {
+views_from_state! { Vcs {
     columns: Column[path: PathBuf] => {
-        Authors(path),
-        Area(AreaRef { part: Part::Vcs, area: AreaId::Blame(path) }),
-        Place(PlaceId { area: AreaRef { part: Part::Vcs, area: AreaId::Blame(path) }, .. })
+        BlameColumn(path),
+        Area(AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
             = column_place(path),
     }
     branches: Branches[id: ()] => {
         Area(LINE),
-        Place(PlaceId { area: LINE, by: LINE }),
+        Place(PlaceId { area: LINE, parent: LINE }),
     }
     changes: Changes[id: ()] => {
-        Listing(Part::Vcs),
-        Area(AreaRef { part: Part::Vcs, area: AreaId::Listing }),
+        PanelList(ComponentId::Vcs),
+        Area(AreaRef { component: ComponentId::Vcs, area: AreaId::PanelList }),
     }
     link: Link[id: ()] => {
-        Asking(Part::Vcs),
+        StatusInput(ComponentId::Vcs),
         Area(LINK),
-        Place(PlaceId { area: LINK, by: LINK }),
+        Place(PlaceId { area: LINK, parent: LINK }),
     }
     steps: Steps[id: ()] => {
-        Preparing(id),
+        ReviewStep(id),
         Area(STEPS_AREA),
-        Place(PlaceId { area: STEPS_AREA, by: STEPS_AREA }),
+        Place(PlaceId { area: STEPS_AREA, parent: STEPS_AREA }),
     }
-    segment: SegmentView[id: ()] => { Segment(Part::Vcs) }
-    heading: HeadingView[id: ()] => { Heading(id) }
-    names: NamePaintView[id: Part] => { NamePaint(id) }
-    lines: Lines[path: PathBuf] => { Decor((Part::Vcs, path)) }
+    segment: SegmentView[id: ()] => { PanelTab(ComponentId::Vcs) }
+    heading: HeadingView[id: ()] => { BranchLabel(id) }
+    names: NamePaintView[id: ComponentId] => { FileDecorations(id) }
+    lines: Lines[path: PathBuf] => { Decorations((ComponentId::Vcs, path)) }
 } }
 
-impl View<Heading> for HeadingView {
-    fn view(&self, (): &(), _: &mut Reader) -> HeadingView {
+impl ComputeView<BranchLabel> for HeadingView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> HeadingView {
         self.clone()
     }
 }
 
-impl View<Segment> for SegmentView {
-    fn view(&self, (): &(), _: &mut Reader) -> SegmentView {
+impl ComputeView<PanelTab> for SegmentView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> SegmentView {
         self.clone()
     }
 }
 
-impl View<NamePaint> for NamePaintView {
-    fn view(&self, _: &Part, _: &mut Reader) -> NamePaintView {
+impl ComputeView<FileDecorations> for NamePaintView {
+    fn compute_view(&self, _: &ComponentId, _: &mut TrackingReader) -> NamePaintView {
         self.clone()
     }
 }
@@ -183,7 +184,7 @@ struct Column(f32);
 
 fn column_area(path: PathBuf) -> AreaRef {
     AreaRef {
-        part: Part::Vcs,
+        component: ComponentId::Vcs,
         area: AreaId::Blame(path),
     }
 }
@@ -194,29 +195,29 @@ fn column_place(path: PathBuf) -> PlaceId {
     let area = column_area(path);
 
     PlaceId {
-        by: area.clone(),
+        parent: area.clone(),
         area,
     }
 }
 
-impl View<Authors> for Column {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AuthorsView {
+impl ComputeView<BlameColumn> for Column {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AuthorsView {
         AuthorsView { width: self.0 }
     }
 }
 
-impl View<Area> for Column {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+impl ComputeView<Area> for Column {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl View<Place> for Column {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
-        let shown = seen.see::<Shown>(&()).cloned();
+impl ComputeView<Place> for Column {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
+        let shown = seen.read::<ShownFiles>(&()).cloned();
         let side = shown.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
         let room = side
-            .zip(seen.see::<Rooms>(&()))
+            .zip(seen.read::<WindowLayout>(&()))
             .map(|(side, rooms)| rooms.columns[side].width);
         let text = seen
             .place(&text_area(path.clone()))
@@ -274,7 +275,7 @@ impl Vcs {
 
     /// Граница колонки авторов `path` - к точке окна `x`, в своих пределах.
     fn pull_column(&mut self, path: &PathBuf, x: f64, cx: &mut Cx<Self>) {
-        let Some((_, place)) = cx.seen().place(&column_area(path.clone())) else {
+        let Some((_, place)) = cx.views().place(&column_area(path.clone())) else {
             return;
         };
         let width = ((x - place.rect.x) / f64::from(cx.look().scale.ui)) as f32;
@@ -286,24 +287,28 @@ impl Vcs {
     }
 
     /// Место протяжки по обе стороны правого края колонки.
-    fn column_under(path: &Path, at: Point, seen: &Seen) -> Under {
+    fn column_under(path: &Path, at: Point, seen: &ViewReader) -> HitInfo {
         let place = seen.place(&column_area(path.to_owned()));
         let grip = f64::from(GRIP * seen.look().scale.ui);
         match place {
-            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => Under {
-                source: Source::Grip,
+            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
+                source: InputSource::DragHandle,
                 cursor: Pointer::EwResize,
-                ..Under::default()
+                ..HitInfo::default()
             },
-            _ => Under::default(),
+            _ => HitInfo::default(),
         }
     }
 }
 
 impl Component for Vcs {
-    const PART: Part = Part::Vcs;
-    const WATCHES: &'static [Family] =
-        &[Family::Project, Family::Window, Family::Text, Family::Shown];
+    const ID: ComponentId = ComponentId::Vcs;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Project,
+        ViewTypeId::Window,
+        ViewTypeId::Text,
+        ViewTypeId::ShownFiles,
+    ];
     type Msg = VcsMsg;
     type Event = crate::exec::Never;
 
@@ -378,22 +383,22 @@ impl Component for Vcs {
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match (area, input) {
-            (AreaId::Prompt, input) => self.branch_input(input, cx),
-            (AreaId::Listing, input) => self.change_input(input, cx),
+            (AreaId::InputLine, input) => self.branch_input(input, cx),
+            (AreaId::PanelList, input) => self.change_input(input, cx),
             (AreaId::Status, input) => self.link_input(input, cx),
             (
                 AreaId::Blame(_),
                 Input::Pointer {
                     button: Button::Left,
-                    source: Source::Grip,
+                    source: InputSource::DragHandle,
                     ..
                 },
-            ) => cx.grab(Grab::Hold),
+            ) => cx.capture_pointer(PointerCapture::Drag),
             (
                 AreaId::Blame(path),
                 Input::Drag {
                     at,
-                    source: Source::Grip,
+                    source: InputSource::DragHandle,
                     ..
                 },
             ) => self.pull_column(path, at.x, cx),
@@ -401,10 +406,16 @@ impl Component for Vcs {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
         match area {
-            AreaId::Prompt => self.branch_under(at, now, seen),
-            AreaId::Listing => Some(self.change_under(at, now, seen)),
+            AreaId::InputLine => self.branch_under(at, now, seen),
+            AreaId::PanelList => Some(self.change_under(at, now, seen)),
             AreaId::Status => self.link_under(at, seen),
             AreaId::Blame(path) => Some(Self::column_under(path, at, seen)),
             _ => None,
@@ -418,20 +429,20 @@ impl Component for Vcs {
         rect: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         let AreaId::Blame(path) = area else {
             match area {
-                AreaId::Prompt => self.branch_paint(now, (look, seen), out),
-                AreaId::Listing => self.change_paint(now, (look, seen), out),
-                AreaId::Tip => self.steps_paint(rect, now, (look, seen), out),
+                AreaId::InputLine => self.branch_paint(now, (look, seen), out),
+                AreaId::PanelList => self.change_paint(now, (look, seen), out),
+                AreaId::InfoPopup => self.steps_paint(rect, now, (look, seen), out),
                 _ => {}
             }
             return;
         };
         let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
-        let (Some(blames), Some(viewport)) = (blames, seen.see::<Viewport>(path)) else {
+        let (Some(blames), Some(viewport)) = (blames, seen.read::<Viewport>(path)) else {
             return;
         };
         let rows = viewport
@@ -449,20 +460,20 @@ impl Component for Vcs {
         pen.part(area, |pen| pen.authors(area, look.line(), blames, rows));
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Project(()) => self.project(cx),
+            ViewId::Project(()) => self.project(cx),
             // Окно получило фокус: в git могли что-то сделать вне редактора.
-            KeyRef::Window(()) => {
-                let focused = cx.see::<Window>(&()).is_some_and(|window| window.focused);
+            ViewId::Window(()) => {
+                let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
                     self.heads(cx);
                     self.status_soon(cx);
                 }
                 self.focused = focused;
             }
-            KeyRef::Text(path) => self.follow(path, cx),
-            KeyRef::Shown(()) => self.blame_shown(cx),
+            ViewId::Text(path) => self.follow(path, cx),
+            ViewId::ShownFiles(()) => self.blame_shown(cx),
             _ => {}
         }
         self.columns(cx);
@@ -476,22 +487,22 @@ impl Component for Vcs {
 
     /// Вопрос о состояниях файлов; список окошка веток едет и знак шага подготовки вращается -
     /// кадры.
-    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let glide = self.branch_due(now).or(self.change_due(now));
-        let glide = glide.map(|at| Due {
+        let glide = glide.map(|at| Deadline {
             at,
-            frames: Frames::Until,
-            why: GLIDE_DEADLINE,
+            redraw: RedrawNeed::UntilDeadline,
+            name: GLIDE_DEADLINE,
         });
-        let status = self.status_due.map(|at| Due {
+        let status = self.status_due.map(|at| Deadline {
             at,
-            frames: Frames::No,
-            why: STATUS_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: STATUS_DEADLINE,
         });
-        let steps = self.steps_due(now, seen).map(|at| Due {
+        let steps = self.steps_due(now, seen).map(|at| Deadline {
             at,
-            frames: Frames::Once,
-            why: STEPS_DEADLINE,
+            redraw: RedrawNeed::AtDeadline,
+            name: STEPS_DEADLINE,
         });
 
         glide.or_else(|| {

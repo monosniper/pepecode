@@ -3,10 +3,10 @@
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        At, Part,
-        input::{Button, Input, Source},
+        ComponentCall, ComponentId,
+        input::{Button, Input, InputSource},
         view::Point,
-        work::Lane,
+        work::WorkQueue,
     },
     layout::view::FRAME,
     texts::{msg::TextsMsg, view::Text},
@@ -85,22 +85,22 @@ fn pointer_gone_to_the_frame_takes_the_hint_and_the_question_off() {
         h.point("a.rs", 0, 0);
         h.settle();
         assert!(h.hint().is_some());
-        h.exec.pointer(frame);
+        h.exec.move_pointer(frame);
         assert_eq!(h.hint(), None);
         h.point("a.rs", 0, 6);
         h.work();
         h.exec.counts = Default::default();
-        h.exec.pointer(frame);
+        h.exec.move_pointer(frame);
         assert_eq!(h.withdrawn(), 1);
         h.settle();
         assert_eq!(h.hint(), None);
-        let left = (h.text_area("a.rs"), Input::Leave(Source::Text));
+        let left = (h.text_area("a.rs"), Input::Leave(InputSource::Text));
         assert!(h.exec.counts.inputs.contains(&left));
         assert!(
             h.exec
                 .counts
                 .inputs
-                .contains(&(FRAME, Input::Enter(Source::Nowhere)))
+                .contains(&(FRAME, Input::Enter(InputSource::Unnamed)))
         );
     });
 }
@@ -115,13 +115,13 @@ fn answer_to_the_fallen_is_not_delivered() {
             if sent {
                 h.work();
             }
-            h.panic_at(Part::Hints, At::On, 0);
+            h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Down");
             h.assert_fell();
             h.exec.counts = Default::default();
             h.settle();
             assert_eq!(h.hint(), None);
-            assert!(!h.exec.counts.deliveries.contains_key(&Part::Hints));
+            assert!(!h.exec.counts.deliveries.contains_key(&ComponentId::Hints));
             assert_eq!(h.asked(), usize::from(sent));
         });
     }
@@ -226,7 +226,7 @@ fn answer_from_before_the_reload_is_not_shown_after_it() {
         learnt(h);
         h.rewrite("a.rs", "alpha and more\n");
         h.watched(&["a.rs"]);
-        assert!(h.exec.arrive());
+        assert!(h.exec.receive_background());
         // Сверка с диском идёт, сервер отвечает о прежнем тексте.
         h.point("a.rs", 0, 0);
         assert_eq!(h.hint(), None, "перемена сделала ответ старым");
@@ -271,7 +271,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
             learnt(h);
             h.rewrite("a.rs", "alpha and more\n");
             h.watched(&["a.rs"]);
-            assert!(h.exec.arrive());
+            assert!(h.exec.receive_background());
             h.point("a.rs", 0, 0);
             // Вопрос отправлен и отвечен раньше, чем кончилась сверка.
             let mut checks = Vec::new();
@@ -280,7 +280,7 @@ fn answer_given_before_the_reload_is_not_shown_for_the_file_opened_again() {
                     .exec
                     .take_works()
                     .into_iter()
-                    .partition(|work| work.lane() == Lane::Reads);
+                    .partition(|work| work.queue() == WorkQueue::Reads);
                 checks.extend(reads);
                 if sends.is_empty() {
                     break;

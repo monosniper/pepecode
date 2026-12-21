@@ -115,7 +115,7 @@
 -        }
 
 # 12.21 предыдущая - следующая
-@ list.rs
+@ registry.rs
 -K::TabsPrev => PanesMsg::Cycle(-1).into(),
 +K::TabsPrev => PanesMsg::Cycle(1).into(),
 
@@ -167,24 +167,24 @@
 
 # 12.29 размер окна рядов не меняет
 @ panes/mod.rs
--KeyRef::Rooms(()) | KeyRef::Style(()) => self.roll(0, false, cx),
-+KeyRef::Rooms(()) | KeyRef::Style(()) => {}
+-ViewId::WindowLayout(()) | ViewId::Style(()) => self.roll(0, false, cx),
++ViewId::WindowLayout(()) | ViewId::Style(()) => {}
 
 # 12.30 протяжка с первого движения
 @ panes/band.rs
--                cx.grab(Grab::Carry);
-+                cx.grab(Grab::Hold);
+-                cx.capture_pointer(PointerCapture::DragItem);
++                cx.capture_pointer(PointerCapture::Hold);
 
 # 12.31 соседи встают сразу
 @ panes/drag.rs
 -                let slide = slide(from, to, start);
-+                let slide = Slide::default();
++                let slide = MoveAnimationXY::default();
 +                let _ = (from, start);
 
 # 12.32 отпущенная не доезжает
 @ panes/drag.rs
 -            Some(start) => (home, slide(self.spot, home, start)),
-+            Some(_) => (home, Slide::default()),
++            Some(_) => (home, MoveAnimationXY::default()),
 
 # 12.33 призрак остаётся над окном
 @ panes/mod.rs
@@ -230,15 +230,15 @@
 
 # 12.41 повторное нажатие открывает меню заново
 @ panes/mod.rs
--                    menu: Some(Act::Menu),
-+                    menu: None,
-                     spot: (index, usize::from(cross)),
+-                    menu_action: Some(Action::Menu),
++                    menu_action: None,
+                     click_group: (index, usize::from(cross)),
 
 # 12.42 меню левой и правой вкладки - одно место
 @ panes/mod.rs
--                let source = Source::Tab {
+-                let source = InputSource::Tab {
 -                    right: *right,
-+                let source = Source::Tab {
++                let source = InputSource::Tab {
 +                    right: false,
 
 # 12.43 крестик показывает, а не закрывает
@@ -270,7 +270,9 @@
 
 # 12.48 двойной щелчок по границе панелей молчит
 @ layout/mod.rs
--            (_, Source::PaneGrip) if clicks > 1 => self.resize(cx, |sizes| sizes.share = SHARE),
+-            (_, InputSource::PaneDivider) if clicks > 1 => {
+-                self.resize(cx, |sizes| sizes.share = SHARE)
+-            }
 
 # 12.49 спрятанная панель теряет ширину редактора
 @ layout/mod.rs
@@ -278,8 +280,8 @@
 +            panel: self.panel,
 +            // `there` не в счёт
 @ layout/mod.rs
--        let there = !self.hidden && opened(seen.see::<Project>(&()));
-+        let _ = (self.hidden, opened(seen.see::<Project>(&())));
+-        let there = !self.hidden && opened(seen.read::<Project>(&()));
++        let _ = (self.hidden, opened(seen.read::<Project>(&())));
 
 # 12.50 путь в буфере - всегда полный
 @ panes/menu.rs

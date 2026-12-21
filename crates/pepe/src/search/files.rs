@@ -18,8 +18,8 @@ use super::{
 use crate::{
     exec::{
         Cx,
-        view::{Origin, Project, Sign},
-        work::{Answer, Lane, Query, Slot},
+        view::{Origin, Project, WorkIndicator},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
     texts::msg::{Cause, How, TextsMsg},
@@ -27,8 +27,8 @@ use crate::{
 };
 
 /// Места обхода проекта и ранжирования.
-pub(super) const WALK: Slot = Slot::new("walk");
-pub(super) const RANK: Slot = Slot::new("rank");
+pub(super) const WALK: RequestSlot = RequestSlot::new("walk");
+pub(super) const RANK: RequestSlot = RequestSlot::new("rank");
 
 /// Файлы проекта и подходящие из них.
 #[derive(Default)]
@@ -102,7 +102,7 @@ impl Search {
             self.close(cx);
             return;
         }
-        if cx.see::<Project>(&()).is_none() {
+        if cx.read::<Project>(&()).is_none() {
             return;
         }
         self.close(cx);
@@ -131,12 +131,12 @@ impl Search {
 
     /// Обходит проект.
     fn walk(&mut self, cx: &mut Cx<Self>) {
-        let Some(root) = cx.see::<Project>(&()).cloned() else {
+        let Some(root) = cx.read::<Project>(&()).cloned() else {
             return;
         };
         let of = root.clone();
-        let walk = Query::droppable(Lane::Search, move |world, wanted| {
-            let (files, cut) = world.files(&root, &|| wanted.still());
+        let walk = Query::cancellable(WorkQueue::Search, move |world, wanted| {
+            let (files, cut) = world.files(&root, &|| wanted.is_needed());
             let names = files.into_iter();
 
             (
@@ -144,12 +144,13 @@ impl Search {
                 cut,
             )
         });
-        cx.query(walk.at(WALK).sign(Sign::Searching), move |answer| {
-            SearchMsg::Walked {
+        cx.query(
+            walk.in_slot(WALK).indicator(WorkIndicator::Searching),
+            move |answer| SearchMsg::Walked {
                 root: of.clone(),
                 answer,
-            }
-        });
+            },
+        );
     }
 
     /// Файлы появились, пропали или переехали, а их список открыт.
@@ -166,7 +167,7 @@ impl Search {
         answer: Answer<(Vec<String>, bool)>,
         cx: &mut Cx<Self>,
     ) {
-        if cx.see::<Project>(&()) != Some(&root) {
+        if cx.read::<Project>(&()) != Some(&root) {
             return;
         }
         let (names, cut) = match answer {
@@ -174,7 +175,7 @@ impl Search {
             Answer::Failed => Default::default(),
         };
         if cut {
-            cx.to(StatusMsg::Show(Phrase::WalkLimit(WALKED).to_string()));
+            cx.send(StatusMsg::Show(Phrase::WalkLimit(WALKED).to_string()));
         }
         let Some((_, files)) = self.files() else {
             self.kept.files.names = Arc::new(names);
@@ -191,14 +192,14 @@ impl Search {
 
     /// Файлы, подходящие под набранное, лучшие первыми.
     pub(super) fn rank(&mut self, cx: &mut Cx<Self>) {
-        let Some(((line, files), root)) = self.files().zip(cx.see::<Project>(&())) else {
+        let Some(((line, files), root)) = self.files().zip(cx.read::<Project>(&())) else {
             return;
         };
         let (names, text) = (files.names.clone(), line.query.text());
         let absolute = text.trim_start().starts_with('/');
         let typed = split_place(text, root).0.to_owned();
-        let rank = Query::droppable(Lane::Search, move |_, wanted| {
-            if !wanted.still() {
+        let rank = Query::cancellable(WorkQueue::Search, move |_, wanted| {
+            if !wanted.is_needed() {
                 return Vec::new();
             }
             let mut found = match absolute {
@@ -213,13 +214,13 @@ impl Search {
 
             found.into_iter().cloned().collect()
         });
-        cx.query(rank.at(RANK), SearchMsg::Ranked);
+        cx.query(rank.in_slot(RANK), SearchMsg::Ranked);
     }
 
     /// Список - с буквами набранного и местом из него; выбор - на прежней строке, если набранное
     /// то же, иначе на первой.
     pub(super) fn ranked(&mut self, answer: Answer<Vec<String>>, cx: &mut Cx<Self>) {
-        let Some(((line, _), root)) = self.files().zip(cx.see::<Project>(&())) else {
+        let Some(((line, _), root)) = self.files().zip(cx.read::<Project>(&())) else {
             return;
         };
         let names = match answer {
@@ -258,14 +259,14 @@ impl Search {
             ..How::default()
         };
         let at = at.map(|at| (at.line, at.column).into());
-        cx.to(TextsMsg::Open { path, at, how });
+        cx.send(TextsMsg::Open { path, at, how });
     }
 
     /// Строки списка файлов и сколько их видно.
     pub(super) fn file_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
         Rows::Even {
             count: self.files().map_or(0, |(_, files)| files.rows.len()),
-            page: paint::files_page(cx.look(), &cx.seen()),
+            page: paint::files_page(cx.look(), &cx.views()),
         }
     }
 }

@@ -18,19 +18,19 @@ use pepe_ui::{
 use crate::{
     config::view::{Language, Languages},
     exec::{
-        AskId, Asker, Component, Cx, Family, KeyRef, Part, Reader, Reply, Service, Tracked, View,
-        feeds,
-        work::{About, Answer, Lane, Query, Slot},
+        Component, ComponentId, ComputeView, Cx, QuestionId, Reply, Responder, Service, TrackedMap,
+        TrackingReader, ViewId, ViewTypeId, views_from_state,
+        work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
-    panes::view::Shown,
-    texts::view::{Decor, Journal, Text},
+    panes::view::ShownFiles,
+    texts::view::{Decorations, Journal, Text},
     world::{FileColors, ParseResult, Request, World},
 };
 use msg::{FileTint, ParseEvent, ParseMsg, Question};
 
 #[derive(Default)]
 pub struct Parse {
-    known: Tracked<Known>,
+    known: TrackedMap<Known>,
     asked: BTreeMap<PathBuf, Asked>,
     /// Номер установки грамматик.
     installed: u64,
@@ -51,12 +51,12 @@ struct Asked {
     waits: bool,
 }
 
-feeds! { Parse {
-    known: Known[path: PathBuf] => { Decor((Part::Parse, path)) }
+views_from_state! { Parse {
+    known: Known[path: PathBuf] => { Decorations((ComponentId::Highlighting, path)) }
 } }
 
-impl View<Decor> for Known {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Known {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         self.decor.clone()
     }
 }
@@ -93,8 +93,8 @@ impl Known {
     }
 }
 
-fn slot(path: &Path) -> Slot {
-    Slot::of("colors", path)
+fn slot(path: &Path) -> RequestSlot {
+    RequestSlot::for_file("colors", path)
 }
 
 /// Цвета файла на диске; `known` - прежние: файл тот же - они и есть.
@@ -124,7 +124,7 @@ fn file_colors(
 impl Parse {
     /// Текст сменился, появился или закрыт: известное едет за правками, разбор - заново.
     fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let text = cx.see::<Text>(path);
+        let text = cx.read::<Text>(path);
         let Some((text, language)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
             return self.forget(path, cx);
         };
@@ -133,7 +133,7 @@ impl Parse {
             && at != revision
         {
             // Журнал той ревизии не помнит: известное стоит как есть до свежего разбора.
-            let journal = cx.see::<Journal>(path);
+            let journal = cx.read::<Journal>(path);
             let changes = journal.and_then(|journal| journal.since(at));
             if let Some(known) = self.known.get_mut(path, cx) {
                 known.shift(&changes.unwrap_or_default(), revision);
@@ -150,7 +150,7 @@ impl Parse {
                 waits: true,
             };
             self.asked.insert(path.clone(), asked);
-            let shown = cx.see::<Shown>(&());
+            let shown = cx.read::<ShownFiles>(&());
             if !shown.is_some_and(|it| it.shown.iter().flatten().any(|it| it == path)) {
                 self.ask(path, cx);
             }
@@ -167,7 +167,7 @@ impl Parse {
 
     /// Нынешний текст - разбору, раньше всех спрошенных прежде.
     fn ask(&self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some((asked, text)) = self.asked.get(path).zip(cx.see::<Text>(path)) else {
+        let Some((asked, text)) = self.asked.get(path).zip(cx.read::<Text>(path)) else {
             return;
         };
         let (revision, installed) = (asked.revision, self.installed);
@@ -175,11 +175,11 @@ impl Parse {
             language: asked.language,
             text: text.snapshot.clone(),
         };
-        let parse = Query::new(Lane::Highlight, move |world| {
+        let parse = Query::new(WorkQueue::Highlight, move |world| {
             world.highlight(&request, installed)
         });
         let file = path.clone();
-        cx.query(parse.at(slot(path)), move |answer| {
+        cx.query(parse.in_slot(slot(path)), move |answer| {
             let path = file.clone();
 
             ParseMsg::Parsed {
@@ -192,7 +192,7 @@ impl Parse {
 
     /// Показанные тексты, которые ждут разбора, - первыми, текст с клавишами - раньше соседнего.
     fn raise(&self, cx: &mut Cx<Self>) {
-        let Some(shown) = cx.see::<Shown>(&()) else {
+        let Some(shown) = cx.read::<ShownFiles>(&()) else {
             return;
         };
         let (active, other) = (usize::from(shown.right), usize::from(!shown.right));
@@ -229,9 +229,9 @@ impl Parse {
         };
         match parsed {
             Ok(parsed) => {
-                let journal = cx.see::<Journal>(&path);
+                let journal = cx.read::<Journal>(&path);
                 let changes = journal.and_then(|journal| journal.since(revision));
-                if let Some((changes, text)) = changes.zip(cx.see::<Text>(&path)) {
+                if let Some((changes, text)) = changes.zip(cx.read::<Text>(&path)) {
                     let mut known = Known::new(revision, parsed);
                     known.shift(&changes, text.revision());
                     self.known.insert(path, known, cx);
@@ -257,13 +257,13 @@ impl Parse {
 
     /// Цвета кускам файла: из разбора открытого текста, если куски из него или на диске то же;
     /// иначе - с диска.
-    fn tint(&mut self, question: Question, asker: Asker<Self>, cx: &mut Cx<Self>) {
+    fn tint(&mut self, question: Question, asker: Responder<Self>, cx: &mut Cx<Self>) {
         let Question { path, from_tabs } = question;
-        let language = cx.see::<Languages>(&()).and_then(|on| on.of(&path));
+        let language = cx.read::<Languages>(&()).and_then(|on| on.of(&path));
         let Some(language) = language else {
             return cx.answer(asker, Reply::Answered(None));
         };
-        let text = cx.see::<Text>(&path);
+        let text = cx.read::<Text>(&path);
         let open = text.is_some_and(|text| from_tabs || !text.dirty);
         let known = self.known.get(&path).filter(|_| open);
         if let Some(tints) = known.and_then(|known| known.decor.tints.clone()) {
@@ -271,11 +271,13 @@ impl Parse {
         }
         let installed = self.installed;
         let question = format!("{language:?} {installed}");
-        let about = About::File(path.clone());
-        let colors = Query::again(Lane::Highlight, (about, question), move |world, known| {
-            file_colors(world, &path, (language, installed), known)
-        });
-        cx.relay(asker, colors, |answer| match answer {
+        let about = DependsOn::File(path.clone());
+        let colors = Query::revalidating(
+            WorkQueue::Highlight,
+            (about, question),
+            move |world, known| file_colors(world, &path, (language, installed), known),
+        );
+        cx.answer_with_query(asker, colors, |answer| match answer {
             Answer::Cached(file) | Answer::Fresh(file) => file.colors,
             Answer::Failed => None,
         });
@@ -287,18 +289,18 @@ impl Service for Parse {
     type Question = Question;
     type Reply = FileTint;
 
-    fn asked(question: Question, asker: Asker<Parse>) -> ParseMsg {
+    fn question_msg(question: Question, asker: Responder<Parse>) -> ParseMsg {
         ParseMsg::Ask(question, asker)
     }
 
-    fn withdrawn(id: AskId) -> ParseMsg {
+    fn withdrawn_msg(id: QuestionId) -> ParseMsg {
         ParseMsg::Withdrawn(id)
     }
 }
 
 impl Component for Parse {
-    const PART: Part = Part::Parse;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Shown];
+    const ID: ComponentId = ComponentId::Highlighting;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text, ViewTypeId::ShownFiles];
     type Msg = ParseMsg;
     type Event = ParseEvent;
 
@@ -316,10 +318,10 @@ impl Component for Parse {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Text(path) => self.follow(path, cx),
-            KeyRef::Shown(()) => self.raise(cx),
+            ViewId::Text(path) => self.follow(path, cx),
+            ViewId::ShownFiles(()) => self.raise(cx),
             _ => {}
         }
     }

@@ -3,11 +3,11 @@
 use std::{path::PathBuf, time::Instant};
 
 use super::{
-    Part,
-    input::{Act, Context, K, Mods, Source, Tip as Told},
-    key::{ByExec, Key, Many, Owned},
+    ComponentId,
+    input::{Action, Context, InputSource, K, Mods, TooltipContent as Told},
+    published::{AnyPublisher, ExecPublisher, HasPublisher, ViewType},
 };
-pub use crate::list::{AreaId, Sign};
+pub use crate::registry::{AreaId, WorkIndicator};
 use crate::widget::scroll::Glide;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
@@ -38,7 +38,7 @@ impl Rect {
         self.width <= 0.0 || self.height <= 0.0
     }
 
-    pub fn has(&self, at: Point) -> bool {
+    pub fn contains(&self, at: Point) -> bool {
         (self.x..self.x + self.width).contains(&at.x)
             && (self.y..self.y + self.height).contains(&at.y)
     }
@@ -75,37 +75,37 @@ impl From<pepe_ui::draw::Area> for Rect {
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct AreaRef {
-    pub part: Part,
+    pub component: ComponentId,
     pub area: AreaId,
 }
 
 impl AreaRef {
-    pub fn new(part: Part, area: AreaId) -> Self {
-        AreaRef { part, area }
+    pub fn new(component: ComponentId, area: AreaId) -> Self {
+        AreaRef { component, area }
     }
 }
 
-impl Owned for AreaRef {
-    fn part(&self) -> Part {
-        self.part
+impl HasPublisher for AreaRef {
+    fn publisher(&self) -> ComponentId {
+        self.component
     }
 }
 
 /// Корень дерева областей: окно.
 pub const ROOT: AreaRef = AreaRef {
-    part: Part::Layout,
+    component: ComponentId::Layout,
     area: AreaId::Root,
 };
 
 /// Наименьшая по порядку: с неё начинается перебор мест области.
-pub(super) const FIRST: AreaRef = AreaRef {
-    part: Part::ALL[0],
+pub(super) const MIN_AREA_REF: AreaRef = AreaRef {
+    component: ComponentId::ALL[0],
     area: AreaId::Root,
 };
 
 /// Область редактора: сюда клавиши возвращаются, когда некуда больше.
 pub const EDITOR: AreaRef = AreaRef {
-    part: Part::Panes,
+    component: ComponentId::Panes,
     area: AreaId::Editor,
 };
 
@@ -115,111 +115,111 @@ pub enum AreaKind {
     /// пропускает нажатий, держит и её.
     Frame,
     /// Края окна: поверх всего, модальность их не держит.
-    Rim,
+    ResizeBorder,
     Pane,
     /// Строка ввода; `dismiss` - её закрывает нажатие левой кнопкой мимо неё и её детей.
-    Line {
-        dismiss: bool,
+    InputLine {
+        closes_on_outside_click: bool,
         /// Нажатие мимо клавиш у неё не отнимает: строки ссылки и сообщения.
-        keeps: bool,
+        keeps_focus: bool,
         /// Над затемнением и экраном настроек: окошко веток.
-        high: bool,
+        above_backdrop: bool,
     },
     Overlay {
         /// Нажатие мимо закрывает.
-        dismiss: bool,
+        closes_on_outside_click: bool,
         /// Нажатие мимо идёт дальше.
-        passes: bool,
+        click_through: bool,
     },
-    Tip,
+    Floating,
     /// Рисуется поверх обычных областей и строк ввода и под остальными: рама.
-    Cover,
+    PaneCorners,
     /// Затемнение окна вместе с рамкой, под меню и окошками; указателя не берёт.
-    Veil,
+    Backdrop,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Keys {
+pub struct KeyHandling {
     pub context: Context,
     /// Принимает набор текста.
-    pub text: bool,
+    pub accepts_text: bool,
     /// Видит нажатия, которых не берёт, кроме одних модификаторов (`Input::Passed`).
-    pub passing: bool,
+    pub sees_unhandled: bool,
 }
 
 /// Каким действием и откуда открыта область.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Origin {
-    pub act: Act,
-    pub source: Source,
+    pub action: Action,
+    pub source: InputSource,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaView {
     pub kind: AreaKind,
     pub origin: Option<Origin>,
-    pub keys: Option<Keys>,
+    pub key_handling: Option<KeyHandling>,
     /// Появившись, область берёт клавиши.
-    pub take: bool,
+    pub takes_focus: bool,
     /// Какой ребёнок контейнера принимает клавиши.
-    pub active: Option<AreaRef>,
+    pub focused_child: Option<AreaRef>,
     /// Действия раскладки, которые область берёт сейчас.
-    pub acts: &'static [K],
+    pub actions: &'static [K],
     /// Какие из них удержание клавиши не повторяет.
-    pub once: &'static [K],
+    pub no_repeat: &'static [K],
     /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
     /// окошком вопроса молчит.
-    pub strokes: bool,
+    pub captures_shortcuts: bool,
     /// Левое нажатие мимо открытого меню в область и её детей только закрывает меню: панель
     /// файлов.
-    pub deaf_under_menu: bool,
+    pub click_only_closes_menu: bool,
 }
 
 impl AreaView {
     /// Область `kind` без клавиш.
-    pub fn plain(kind: AreaKind) -> Self {
+    pub fn without_keys(kind: AreaKind) -> Self {
         AreaView {
             kind,
             origin: None,
-            keys: None,
-            take: false,
-            active: None,
-            acts: &[],
-            once: &[],
-            strokes: false,
-            deaf_under_menu: false,
+            key_handling: None,
+            takes_focus: false,
+            focused_child: None,
+            actions: &[],
+            no_repeat: &[],
+            captures_shortcuts: false,
+            click_only_closes_menu: false,
         }
     }
 }
 
 pub struct Area;
 
-impl Key for Area {
-    type Pub = Many;
+impl ViewType for Area {
+    type Publisher = AnyPublisher;
     type Id = AreaRef;
     type Value = AreaView;
 }
 
 /// Доезд текста, с которым едет место, в точках.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Slide {
-    pub across: Option<Glide>,
-    pub down: Option<Glide>,
+pub struct MoveAnimationXY {
+    pub x: Option<Glide>,
+    pub y: Option<Glide>,
 }
 
 /// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlaceId {
     pub area: AreaRef,
-    pub by: AreaRef,
+    pub parent: AreaRef,
 }
 
 impl PlaceId {
     /// Область ставит себя сама.
-    pub fn own(area: AreaRef) -> Self {
-        let by = area.clone();
+    pub fn self_placed(area: AreaRef) -> Self {
+        let parent = area.clone();
 
-        PlaceId { area, by }
+        PlaceId { area, parent }
     }
 }
 
@@ -227,16 +227,16 @@ impl PlaceId {
 pub struct PlaceView {
     pub rect: Rect,
     /// Место поверх остальных мест той же области.
-    pub over: bool,
+    pub on_top: bool,
     /// Едет вместе с текстом.
-    pub slide: Slide,
-    pub pinned: Option<Pinned>,
+    pub slide: MoveAnimationXY,
+    pub clamp: Option<ClampedPosition>,
 }
 
 /// Место, которое держат края: без них его левый край был бы в `left`, с ними он не выходит из
 /// `within`.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Pinned {
+pub struct ClampedPosition {
     pub left: f64,
     pub within: (f64, f64),
 }
@@ -245,15 +245,15 @@ impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
         let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now));
-        let across = left(self.slide.across);
-        let x = match self.pinned {
-            Some(Pinned { left, within }) => (left + across).clamp(within.0, within.1),
+        let across = left(self.slide.x);
+        let x = match self.clamp {
+            Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),
             None => self.rect.x + across,
         };
 
         Rect {
             x,
-            y: self.rect.y + left(self.slide.down),
+            y: self.rect.y + left(self.slide.y),
             ..self.rect
         }
     }
@@ -271,30 +271,30 @@ impl From<Rect> for PlaceView {
 /// Место области.
 pub struct Place;
 
-impl Key for Place {
-    type Pub = Many;
+impl ViewType for Place {
+    type Publisher = AnyPublisher;
     type Id = PlaceId;
     type Value = PlaceView;
 }
 
-impl Owned for PlaceId {
-    fn part(&self) -> Part {
-        self.by.part
+impl HasPublisher for PlaceId {
+    fn publisher(&self) -> ComponentId {
+        self.parent.component
     }
 }
 
 /// Стоящий вопрос владельца `Part` о пути.
-pub type StandingId = (Part, PathBuf);
+pub type FileQuestionId = (ComponentId, PathBuf);
 
-impl Owned for StandingId {
-    fn part(&self) -> Part {
+impl HasPublisher for FileQuestionId {
+    fn publisher(&self) -> ComponentId {
         self.0
     }
 }
 
 /// Вопрос, который ждёт решения, пока не разрешён факт.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct StandingView {
+pub struct FileQuestionView {
     pub title: String,
     /// Имя плашкой в начале пояснения.
     pub name: String,
@@ -306,12 +306,12 @@ pub struct StandingView {
     pub shown: PathBuf,
 }
 
-pub struct Standing;
+pub struct FileQuestion;
 
-impl Key for Standing {
-    type Pub = Many;
-    type Id = StandingId;
-    type Value = StandingView;
+impl ViewType for FileQuestion {
+    type Publisher = AnyPublisher;
+    type Id = FileQuestionId;
+    type Value = FileQuestionView;
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -326,43 +326,43 @@ pub struct WindowView {
 
 pub struct Window;
 
-impl Key for Window {
-    type Pub = ByExec;
+impl ViewType for Window {
+    type Publisher = ExecPublisher;
     type Id = ();
     type Value = WindowView;
 }
 
 /// Что под указателем и что он захватил: область и место в ней.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct HotView {
-    pub over: Option<(AreaRef, Source)>,
-    pub held: Option<(AreaRef, Source)>,
+pub struct PointerTargetView {
+    pub hovered: Option<(AreaRef, InputSource)>,
+    pub captured: Option<(AreaRef, InputSource)>,
 }
 
-pub struct Hot;
+pub struct PointerTarget;
 
-impl Key for Hot {
-    type Pub = ByExec;
+impl ViewType for PointerTarget {
+    type Publisher = ExecPublisher;
     type Id = ();
-    type Value = HotView;
+    type Value = PointerTargetView;
 }
 
 /// Подсказка места под указателем; `None` - её нет.
-pub type TipView = Option<Told>;
+pub type TooltipView = Option<Told>;
 
-pub struct Tip;
+pub struct Tooltip;
 
-impl Key for Tip {
-    type Pub = ByExec;
+impl ViewType for Tooltip {
+    type Publisher = ExecPublisher;
     type Id = ();
-    type Value = TipView;
+    type Value = TooltipView;
 }
 
 /// Зажатые модификаторы.
-pub struct Held;
+pub struct HeldModifiers;
 
-impl Key for Held {
-    type Pub = ByExec;
+impl ViewType for HeldModifiers {
+    type Publisher = ExecPublisher;
     type Id = ();
     type Value = Mods;
 }
@@ -370,25 +370,25 @@ impl Key for Held {
 /// Корень проекта.
 pub struct Project;
 
-impl Key for Project {
-    type Pub = ByExec;
+impl ViewType for Project {
+    type Publisher = ExecPublisher;
     type Id = ();
     type Value = PathBuf;
 }
 
 /// Знаки наших работ: вид и с какого времени горит.
-pub struct Working;
+pub struct WorkIndicators;
 
-impl Key for Working {
-    type Pub = ByExec;
+impl ViewType for WorkIndicators {
+    type Publisher = ExecPublisher;
     type Id = ();
-    type Value = Vec<(Sign, Instant)>;
+    type Value = Vec<(WorkIndicator, Instant)>;
 }
 
 /// Что делают чужие процессы, за которыми следит компонент.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct ActivityView {
-    pub sign: Sign,
+    pub indicator: WorkIndicator,
     pub since: Instant,
     /// Сделанная доля в процентах, если процесс её сказал.
     pub percent: Option<u64>,
@@ -397,14 +397,14 @@ pub struct ActivityView {
 /// Знак чужих процессов компонента `Part`; `None` - они стоят.
 pub struct Activity;
 
-impl Key for Activity {
-    type Pub = Many;
-    type Id = Part;
+impl ViewType for Activity {
+    type Publisher = AnyPublisher;
+    type Id = ComponentId;
     type Value = Option<ActivityView>;
 }
 
-impl Owned for Part {
-    fn part(&self) -> Part {
+impl HasPublisher for ComponentId {
+    fn publisher(&self) -> ComponentId {
         *self
     }
 }
@@ -414,24 +414,26 @@ pub struct StackView {
     /// Видимые области сверху вниз.
     pub order: Vec<AreaRef>,
     /// Выбранный ребёнок корня.
-    pub top: AreaRef,
+    pub focused_root_child: AreaRef,
     /// Лист спуска от `top`.
-    pub focus: AreaRef,
+    pub focused_area: AreaRef,
     /// Куда клавиши вернутся от `top`, который их взял.
-    pub beneath: Option<AreaRef>,
+    pub focus_return: Option<AreaRef>,
 }
 
 impl StackView {
     /// У кого клавиши, если не считать строки ввода, которая их взяла.
-    pub fn ground(&self) -> &AreaRef {
-        self.beneath.as_ref().unwrap_or(&self.top)
+    pub fn focus_without_input(&self) -> &AreaRef {
+        self.focus_return
+            .as_ref()
+            .unwrap_or(&self.focused_root_child)
     }
 }
 
 pub struct Stack;
 
-impl Key for Stack {
-    type Pub = ByExec;
+impl ViewType for Stack {
+    type Publisher = ExecPublisher;
     type Id = ();
     type Value = StackView;
 }

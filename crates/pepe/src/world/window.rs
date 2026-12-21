@@ -173,7 +173,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
                 event_loop.exit();
             }
             None => match &mut self.cycle {
-                Some(cycle) => cycle.exec.stumbled(),
+                Some(cycle) => cycle.exec.handle_internal_panic(),
                 None => {
                     self.failed = Some(t(Text::InternalError).into());
                     event_loop.exit();
@@ -192,7 +192,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
             return event_loop.exit();
         }
         // Заголовок - за корнем проекта; спросить его у окна нельзя: Wayland не отвечает.
-        let root = cycle.exec.see::<Project>(&()).cloned().unwrap_or_default();
+        let root = cycle.exec.read::<Project>(&()).cloned().unwrap_or_default();
         if self.titled.as_ref() != Some(&root) {
             surface.window().set_title(&title(&root));
             self.titled = Some(root);

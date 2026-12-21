@@ -35,14 +35,18 @@ use pepe_ui::{
     picture::Picture,
     text::{Phrase, Text as Label, t},
 };
-use view::{ACTS, Viewed, ViewedView, view_area};
+use view::{ACTS, ViewedView, ViewerContent, view_area};
 
 use crate::{
     exec::{
-        Component, Cx, Due, Family, Frames, KeyRef, Part, Reader, Seen, Tracked, View, feeds,
-        input::{Button, Input, Source, Under},
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Keys, PlaceId, Point, Project, Rect},
-        work::{Answer, Lane, Query, Slot},
+        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
+        ViewId, ViewReader, ViewTypeId,
+        input::{Button, HitInfo, Input, InputSource},
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, PlaceId, Point, Project, Rect,
+        },
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     need::msg::Purpose,
     status::msg::StatusMsg,
@@ -55,8 +59,8 @@ const GLIDE_DEADLINE: &str = "доезд списка архива";
 const PAGES_DEADLINE: &str = "доезд страниц PDF";
 
 /// Чтение вида файла: повторное снимает прежнее.
-fn reading(path: &Path) -> Slot {
-    Slot::of("view", path)
+fn reading(path: &Path) -> RequestSlot {
+    RequestSlot::for_file("view", path)
 }
 
 /// Картинка во вкладке; `since` - начало анимации.
@@ -125,18 +129,18 @@ struct Sheet {
 
 #[derive(Default)]
 pub struct Viewers {
-    sheets: Tracked<Sheet>,
+    sheets: TrackedMap<Sheet>,
 }
 
-feeds! { Viewers {
+views_from_state! { Viewers {
     sheets: Sheet[path: PathBuf] => {
-        Viewed(path),
-        Area(AreaRef { part: Part::Viewers, area: AreaId::View(path) }),
+        ViewerContent(path),
+        Area(AreaRef { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
     }
 } }
 
-impl View<Viewed> for Sheet {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewedView {
+impl ComputeView<ViewerContent> for Sheet {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewedView {
         let note = |error, title: Label, detail: &str| ViewedView::Note {
             error,
             title: t(title).into(),
@@ -168,9 +172,9 @@ impl View<Viewed> for Sheet {
             }
             Shows::Picture(shot) => {
                 // Действующий масштаб - по месту под полосой.
-                seen.see::<crate::panes::view::Islands>(&());
+                seen.read::<crate::panes::view::PaneRects>(&());
                 seen.place(&view_area(path.clone()));
-                let room = room(path, &seen.seen());
+                let room = room(path, &seen.views());
                 let room = room.map(|rect| (rect.width as usize, rect.height as usize));
                 let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
                 ViewedView::Picture {
@@ -194,24 +198,24 @@ impl View<Viewed> for Sheet {
     }
 }
 
-impl View<Area> for Sheet {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AreaView {
-        let keys = Keys {
+impl ComputeView<Area> for Sheet {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
+        let keys = KeyHandling {
             context: Context::Viewer,
-            text: false,
-            passing: false,
+            accepts_text: false,
+            sees_unhandled: false,
         };
 
         AreaView {
-            keys: Some(keys),
-            acts: ACTS,
-            ..AreaView::plain(AreaKind::Pane)
+            key_handling: Some(keys),
+            actions: ACTS,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
-fn room(path: &Path, seen: &Seen) -> Option<Rect> {
+fn room(path: &Path, seen: &ViewReader) -> Option<Rect> {
     paint::pane(path, seen)
 }
 
@@ -278,8 +282,12 @@ impl Viewers {
         };
         packed.unpacking = true;
         let (owned, format) = (path.clone(), packed.format);
-        let query = Query::new(Lane::Files, move |world| world.unpack(&owned, format));
-        let query = query.at(Slot::of("unpack", path)).keep();
+        let query = Query::new(WorkQueue::FileOps, move |world| {
+            world.unpack(&owned, format)
+        });
+        let query = query
+            .in_slot(RequestSlot::for_file("unpack", path))
+            .must_finish();
         let path = path.clone();
         cx.query(query, move |answer| ViewersMsg::Unpacked {
             path: path.clone(),
@@ -304,13 +312,13 @@ impl Viewers {
         }
         match done {
             Ok(target) => {
-                let root = cx.see::<Project>(&());
+                let root = cx.read::<Project>(&());
                 let shown = root.map_or(&*target, |root| relative(&target, root));
-                cx.to(StatusMsg::Done(
+                cx.send(StatusMsg::Done(
                     Phrase::Unpacked(&shown.display()).to_string(),
                 ));
             }
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::NotUnpacked(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::NotUnpacked(&error).to_string())),
         }
     }
 
@@ -322,7 +330,7 @@ impl Viewers {
             return;
         }
         let (owned, path) = (path.to_owned(), path.to_owned());
-        let query = Query::new(Lane::Tools, move |world| world.play(&owned));
+        let query = Query::new(WorkQueue::Programs, move |world| world.play(&owned));
         cx.query(query, move |answer| ViewersMsg::Played {
             path: path.clone(),
             answer,
@@ -333,15 +341,16 @@ impl Viewers {
 type WheelOf = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Строк списка архива в месте его вида.
-fn archive_page(path: &Path, seen: &Seen) -> usize {
+fn archive_page(path: &Path, seen: &ViewReader) -> usize {
     let rect = room(path, seen).unwrap_or_default();
 
     archive_rows(rect.area(), seen.look().scale.ui).max(1)
 }
 
 impl Component for Viewers {
-    const PART: Part = Part::Viewers;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Place, Family::Style];
+    const ID: ComponentId = ComponentId::Viewers;
+    const WATCHES: &'static [ViewTypeId] =
+        &[ViewTypeId::Text, ViewTypeId::Place, ViewTypeId::Style];
     type Msg = ViewersMsg;
     type Event = crate::exec::Never;
 
@@ -360,7 +369,7 @@ impl Component for Viewers {
             } => self.paged(&path, (&document, job), answer, cx),
             ViewersMsg::Played { path, answer } => {
                 if let Err(error) = picked(&path, answer) {
-                    cx.to(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error));
                 }
             }
             ViewersMsg::Needed { path, retry, reply } => {
@@ -373,18 +382,18 @@ impl Component for Viewers {
 
     /// Текст сменился - вид за ним; место вида или размеры вида (масштаб, размер кода)
     /// сменились - видимое у PDF.
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Text(path) => self.follow(path, cx),
-            KeyRef::Place(PlaceId {
+            ViewId::Text(path) => self.follow(path, cx),
+            ViewId::Place(PlaceId {
                 area:
                     AreaRef {
-                        part: Part::Viewers,
-                        area: AreaId::View(path),
+                        component: ComponentId::Viewers,
+                        area: AreaId::Viewer(path),
                     },
                 ..
             }) => self.settle(path, cx),
-            KeyRef::Style(()) => {
+            ViewId::Style(()) => {
                 for path in self.books() {
                     self.settle(&path, cx);
                 }
@@ -396,7 +405,7 @@ impl Component for Viewers {
     /// Шаг доезда страниц PDF на экране.
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let seen = cx.seen();
+        let seen = cx.views();
         let due = |path: &PathBuf| {
             room(path, &seen).is_some()
                 && matches!(&self.sheets.get(path).map(|sheet| &sheet.shows),
@@ -409,19 +418,19 @@ impl Component for Viewers {
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        let AreaId::View(path) = area else {
+        let AreaId::Viewer(path) = area else {
             return;
         };
         match input {
-            Input::Act(act, _) => self.act(path, act, cx),
+            Input::Action(act, _) => self.act(path, act, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source: Source::View(spot),
+                source: InputSource::Viewer(spot),
                 ..
             } => self.press(path, (spot, at), cx),
             Input::Drag { at, .. } => self.pull(path, at, cx),
-            Input::Drop { .. } | Input::Cancel(_) => {
+            Input::Release { .. } | Input::Cancel(_) => {
                 if let Some(sheet) = self.sheets.get_mut(path, cx) {
                     sheet.pan = None;
                 }
@@ -431,8 +440,14 @@ impl Component for Viewers {
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        let AreaId::View(path) = area else {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
+        let AreaId::Viewer(path) = area else {
             return None;
         };
         let sheet = self.sheets.get(path)?;
@@ -447,10 +462,10 @@ impl Component for Viewers {
         rect: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
-        if let AreaId::View(path) = area
+        if let AreaId::Viewer(path) = area
             && let Some(sheet) = self.sheets.get(path)
         {
             sheet.paint(path, (rect, now), (look, seen), out);
@@ -459,28 +474,28 @@ impl Component for Viewers {
 
     /// Смена кадра анимации - только у вида активной панели, доезд списка архива и страниц PDF -
     /// у вида на экране.
-    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let shown = self
             .sheets
             .iter()
             .filter(|(path, _)| room(path, seen).is_some());
         let due = |(path, sheet): (&PathBuf, &Sheet)| match &sheet.shows {
             Shows::Picture(shot) if paint::active(path, seen) => {
-                shot.frame(now).map(|(_, at)| Due {
+                shot.frame(now).map(|(_, at)| Deadline {
                     at,
-                    frames: Frames::Once,
-                    why: FRAME_DEADLINE,
+                    redraw: RedrawNeed::AtDeadline,
+                    name: FRAME_DEADLINE,
                 })
             }
-            Shows::Archive(packed) => packed.sight.due(now).map(|at| Due {
+            Shows::Archive(packed) => packed.sight.due(now).map(|at| Deadline {
                 at,
-                frames: Frames::Until,
-                why: GLIDE_DEADLINE,
+                redraw: RedrawNeed::UntilDeadline,
+                name: GLIDE_DEADLINE,
             }),
-            Shows::Pdf(Some(book)) => book.due(now).map(|at| Due {
+            Shows::Pdf(Some(book)) => book.due(now).map(|at| Deadline {
                 at,
-                frames: Frames::Until,
-                why: PAGES_DEADLINE,
+                redraw: RedrawNeed::UntilDeadline,
+                name: PAGES_DEADLINE,
             }),
             _ => None,
         };

@@ -10,10 +10,10 @@ use super::journal::Chain;
 use crate::{
     config::view::Language,
     exec::{
-        Key, Many, One, Part, Reader, Seen,
-        view::{AreaId, AreaRef, Place, PlaceId, Point, Slide},
+        AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
+        view::{AreaId, AreaRef, MoveAnimationXY, Place, PlaceId, Point},
     },
-    panes::view::{Shown, text_area},
+    panes::view::{ShownFiles, text_area},
     widget::scroll::Glide,
     world::DiskStamp,
 };
@@ -152,20 +152,20 @@ impl ViewportView {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Beneath {
     /// Видно: точка под ним и доезд текста.
-    Seen(Point, Slide),
+    Seen(Point, MoveAnimationXY),
     /// За верхним или нижним краем: точка под ближайшим к нему рядом за краем.
     Beyond(Point),
 }
 
 /// Где место `at` текста `path`; `None` - текста на экране нет.
-pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<Beneath> {
+pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut TrackingReader) -> Option<Beneath> {
     let (_, place) = seen.place(&text_area(path.clone()))?;
-    let view = seen.see::<Viewport>(path)?;
+    let view = seen.read::<Viewport>(path)?;
     let first = view.rows.first()?;
     let (cell, line) = (f64::from(view.grid.cell), view.grid.line as f64);
     let Some(spot) = view.find(at) else {
         let above = at < (first.line, first.start);
-        let text = (seen.see::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
+        let text = (seen.read::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
         // ponytail: у продолжения перенесённой строки ячейка - от начала всей строки; край текста
         // её всё равно держит. Мешает - взять ряд у `Texts`.
         let before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
@@ -185,9 +185,9 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut Reader) -> Option<
         x: place.rect.x + spot.x + part(view.left * cell),
         y: place.rect.y + spot.y + line + part(view.top * line),
     };
-    let slide = Slide {
-        across: view.across.map(|glide| glide.against(cell)),
-        down: view.glide.map(|glide| glide.against(line)),
+    let slide = MoveAnimationXY {
+        x: view.across.map(|glide| glide.against(cell)),
+        y: view.glide.map(|glide| glide.against(line)),
     };
 
     Some(Beneath::Seen(point, slide))
@@ -225,22 +225,22 @@ impl JournalView {
 
 /// Оформление текста `PathBuf` от владельца `Part`: подсветка, замечания, найденное, знаки, подпись
 /// строки. `Texts` рисует опубликованное всеми и не знает, чьё оно.
-pub struct Decor;
+pub struct Decorations;
 
-impl Key for Decor {
-    type Pub = Many;
-    type Id = (Part, PathBuf);
+impl ViewType for Decorations {
+    type Publisher = AnyPublisher;
+    type Id = (ComponentId, PathBuf);
     type Value = TextDecorations;
 }
 
 /// Текст, показанный предпросмотром поверх вкладок.
-pub fn peeked<'a>(seen: &Seen<'a>) -> Option<&'a PathBuf> {
-    let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+pub fn peeked<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    let over = |id: &&PlaceId| seen.read::<Place>(id).is_some_and(|it| it.on_top);
     let mut places = seen.ids::<Place>().filter(over);
 
     places.find_map(|id| match &id.area {
         AreaRef {
-            part: Part::Texts,
+            component: ComponentId::Texts,
             area: AreaId::Text(path),
         } => Some(path),
         _ => None,
@@ -248,59 +248,59 @@ pub fn peeked<'a>(seen: &Seen<'a>) -> Option<&'a PathBuf> {
 }
 
 /// Текст перед пользователем: предпросмотр, без него - вкладка активной панели.
-pub fn facing<'a>(seen: &Seen<'a>) -> Option<&'a PathBuf> {
-    peeked(seen).or_else(|| seen.see::<Shown>(&())?.active())
+pub fn facing<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    peeked(seen).or_else(|| seen.read::<ShownFiles>(&())?.active())
 }
 
 /// Всё оформление текста `path`.
-pub(crate) fn decor(path: &PathBuf, seen: &Seen) -> TextDecorations {
-    let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
+pub(crate) fn decor(path: &PathBuf, seen: &ViewReader) -> TextDecorations {
+    let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
 
-    own.filter_map(|id| seen.see::<Decor>(id))
+    own.filter_map(|id| seen.read::<Decorations>(id))
         .fold(TextDecorations::default(), TextDecorations::or)
 }
 
 pub struct Text;
 pub struct Viewport;
 /// Место текста под свободным указателем: файл, строка, символ.
-pub struct Pointed;
+pub struct HoveredChar;
 pub struct Caret;
 pub struct Journal;
 /// Место в тексте для сеанса: курсоры, прокрутка, свёртки; `None` - помнить нечего.
-pub struct Kept;
+pub struct TextPlacement;
 
-impl Key for Kept {
-    type Pub = One<super::Texts>;
+impl ViewType for TextPlacement {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
     type Value = Option<Placement>;
 }
 
-impl Key for Text {
-    type Pub = One<super::Texts>;
+impl ViewType for Text {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
     type Value = TextView;
 }
 
-impl Key for Viewport {
-    type Pub = One<super::Texts>;
+impl ViewType for Viewport {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
     type Value = ViewportView;
 }
 
-impl Key for Caret {
-    type Pub = One<super::Texts>;
+impl ViewType for Caret {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
     type Value = CaretView;
 }
 
-impl Key for Pointed {
-    type Pub = One<super::Texts>;
+impl ViewType for HoveredChar {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = ();
     type Value = (PathBuf, (usize, usize));
 }
 
-impl Key for Journal {
-    type Pub = One<super::Texts>;
+impl ViewType for Journal {
+    type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
     type Value = JournalView;
 }

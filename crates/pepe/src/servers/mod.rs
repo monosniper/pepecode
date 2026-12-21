@@ -34,22 +34,29 @@ use pepe_ui::{
 };
 
 use crate::{
-    config::view::{Language, Languages, Tools},
+    config::view::{Language, Languages, ToolCommands},
     disk::msg::DiskEvent,
     exec::{
-        AskId, Asker, Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
-        Service, Tracked, View, feeds,
-        view::{Activity, ActivityView, Project, Sign, Working},
-        work::{Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, QuestionId, RedrawNeed, Reply,
+        Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
+        view::{Activity, ActivityView, Project, WorkIndicator, WorkIndicators},
+        views_from_state,
+        work::{
+            Answer, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
+            SubscriptionSource, WorkQueue,
+        },
     },
     need::{Need, msg as need},
     status::msg::StatusMsg,
-    texts::view::{Decor, Journal, Text, TextView},
+    texts::view::{Decorations, Journal, Text, TextView},
     world::{Abilities, Found, Note, ServerReply, ServerSignal, Start, World},
 };
 use known::{Held, Shape, Tokens};
 use msg::{Kind, Question, Said, ServersMsg, Told, Why};
-use view::{Outline, OutlineView, Problems, Running, RunningView, Served, ServedView, ServerState};
+use view::{
+    LanguageServer, Outline, OutlineView, Problems, RunningView, ServedView, ServerActivity,
+    ServerState,
+};
 
 /// Пауза набора, после которой правка уходит серверу.
 const TYPING: Duration = Duration::from_millis(300);
@@ -82,7 +89,7 @@ struct Module {
 
 /// Процесс сервера и тексты, которые он знает.
 struct Process {
-    sub: Sub,
+    sub: Subscription,
     started: Instant,
     /// `None` - на приветствие не ответил.
     abilities: Option<Box<Abilities>>,
@@ -103,7 +110,7 @@ struct Sent {
 /// Вопрос, который ждёт сервера или текста у него.
 struct Wait {
     question: Question,
-    asker: Asker<Servers>,
+    asker: Responder<Servers>,
     since: Instant,
     /// Модуль языка.
     module: usize,
@@ -113,35 +120,35 @@ struct Wait {
 struct Waiting(Vec<Wait>);
 
 pub struct Servers {
-    modules: Tracked<Module>,
-    processes: Tracked<Process>,
-    waiting: Tracked<Waiting>,
+    modules: TrackedMap<Module>,
+    processes: TrackedMap<Process>,
+    waiting: TrackedMap<Waiting>,
     /// Правленые тексты и конец паузы набора.
     due: BTreeMap<PathBuf, Instant>,
     /// Открытия текстов, ради которых серверы уже готовились.
     met: BTreeMap<PathBuf, u64>,
-    problems: Tracked<Held>,
-    outlines: Tracked<Shape>,
-    tokens: Tracked<Tokens>,
+    problems: TrackedMap<Held>,
+    outlines: TrackedMap<Shape>,
+    tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
     /// Открыт чужой код.
     review: bool,
 }
 
-feeds! { Servers {
-    modules: Module[module: usize] => { Served(module) }
-    processes: Process[command: Program] => { Running(command) }
-    waiting: Waiting[id: ()] => { Activity(Part::Servers) }
+views_from_state! { Servers {
+    modules: Module[module: usize] => { LanguageServer(module) }
+    processes: Process[command: Program] => { ServerActivity(command) }
+    waiting: Waiting[id: ()] => { Activity(ComponentId::Servers) }
     problems: Held[path: PathBuf] => { Problems(path) }
     outlines: Shape[path: PathBuf] => { Outline(path) }
-    tokens: Tokens[path: PathBuf] => { Decor((Part::Servers, path)) }
+    tokens: Tokens[path: PathBuf] => { Decorations((ComponentId::Servers, path)) }
 } }
 
-impl View<Served> for Module {
-    fn view(&self, _: &usize, seen: &mut Reader) -> ServedView {
+impl ComputeView<LanguageServer> for Module {
+    fn compute_view(&self, _: &usize, seen: &mut TrackingReader) -> ServedView {
         let command = self.command.as_ref();
-        let running = command.and_then(|command| seen.see::<Running>(command));
+        let running = command.and_then(|command| seen.read::<ServerActivity>(command));
         let state = match (self.stage, command) {
             (Stage::Providing, _) => ServerState::Preparing,
             (_, Some(command)) if command.is_empty() => ServerState::Absent,
@@ -159,8 +166,8 @@ impl View<Served> for Module {
     }
 }
 
-impl View<Running> for Process {
-    fn view(&self, _: &Program, _: &mut Reader) -> RunningView {
+impl ComputeView<ServerActivity> for Process {
+    fn compute_view(&self, _: &Program, _: &mut TrackingReader) -> RunningView {
         RunningView {
             ready: self.abilities.is_some(),
             symbols: self.abilities.as_ref().is_some_and(|it| it.own.symbols),
@@ -170,12 +177,14 @@ impl View<Running> for Process {
     }
 }
 
-impl View<Activity> for Waiting {
+impl ComputeView<Activity> for Waiting {
     /// Чтение проекта важнее вопроса о местах, а тот - дальнейшей индексации; знак вопроса,
     /// который ушёл серверу, горит сам.
-    fn view(&self, (): &(), seen: &mut Reader) -> Option<ActivityView> {
-        let all: Vec<_> = seen.ids::<Running>().collect();
-        let all = all.into_iter().filter_map(|id| seen.see::<Running>(id));
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<ActivityView> {
+        let all: Vec<_> = seen.ids::<ServerActivity>().collect();
+        let all = all
+            .into_iter()
+            .filter_map(|id| seen.read::<ServerActivity>(id));
         let busy: Vec<_> = all.filter_map(|it| Some((it.busy?, it.percent))).collect();
         let work = |sign, first| {
             let mine = busy.iter().filter(|((_, scan), _)| *scan == first);
@@ -183,43 +192,45 @@ impl View<Activity> for Waiting {
             let &((since, _), percent) = found;
 
             Some(ActivityView {
-                sign,
+                indicator: sign,
                 since,
                 percent,
             })
         };
         let mut started = |wait: &&Wait| {
-            let served = seen.see::<Served>(&wait.module);
+            let served = seen.read::<LanguageServer>(&wait.module);
 
             matches!(wait.question.kind, Kind::Places(..))
                 && served.is_some_and(|it| it.state == ServerState::Running)
         };
         let wanted = self.0.iter().find(&mut started).map(|wait| ActivityView {
-            sign: Sign::Defining,
+            indicator: WorkIndicator::Defining,
             since: wait.since,
             percent: None,
         });
-        if let Some(lit) = work(Sign::Indexing, true).or(wanted) {
+        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted) {
             return Some(lit);
         }
-        let ours = seen.see::<Working>(&()).into_iter().flatten();
-        let asked = ours.into_iter().any(|(sign, _)| *sign == Sign::Defining);
+        let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
+        let asked = ours
+            .into_iter()
+            .any(|(sign, _)| *sign == WorkIndicator::Defining);
 
-        work(Sign::Referencing, false).filter(|_| !asked)
+        work(WorkIndicator::Referencing, false).filter(|_| !asked)
     }
 }
 
 impl Default for Servers {
     fn default() -> Self {
         Servers {
-            modules: Tracked::default(),
-            processes: Tracked::default(),
-            waiting: Tracked::starting([((), Waiting::default())]),
+            modules: TrackedMap::default(),
+            processes: TrackedMap::default(),
+            waiting: TrackedMap::with_initial([((), Waiting::default())]),
             due: BTreeMap::new(),
             met: BTreeMap::new(),
-            problems: Tracked::default(),
-            outlines: Tracked::default(),
-            tokens: Tracked::default(),
+            problems: TrackedMap::default(),
+            outlines: TrackedMap::default(),
+            tokens: TrackedMap::default(),
             root: None,
             review: false,
         }
@@ -228,10 +239,10 @@ impl Default for Servers {
 
 struct Serve(Start);
 
-impl Stream for Serve {
+impl SubscriptionSource for Serve {
     type Item = ServerSignal;
 
-    fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
+    fn open(self, world: &dyn World, feed: SubscriptionSender<ServerSignal>) {
         world.serve(self.0, feed);
     }
 }
@@ -242,9 +253,9 @@ impl Process {
         self.indexing.busy() && !self.indexing.scanned
     }
 
-    fn note(&self, touch: Touch, note: Note, cx: &mut Cx<Servers>) {
+    fn note(&self, touch: Invalidation, note: Note, cx: &mut Cx<Servers>) {
         let server = self.sub.id();
-        cx.tell(&self.sub, touch, move |world| world.note(server, note));
+        cx.notify(&self.sub, touch, move |world| world.note(server, note));
     }
 
     /// Нынешний текст отправлен; `false` - сервер его уже знал.
@@ -264,7 +275,7 @@ impl Process {
         }
         let (note, touch, same) = match known {
             Some(known) => {
-                let journal = cx.see::<Journal>(path);
+                let journal = cx.read::<Journal>(path);
                 let part = ranged(abilities.own.sync, known, &snapshot, |known, most| {
                     joined(&journal?.since(known)?, most)
                 });
@@ -273,7 +284,7 @@ impl Process {
                     part,
                 };
 
-                (note, Touch::File(path.clone()), false)
+                (note, Invalidation::File(path.clone()), false)
             }
             None => {
                 let note = Note::Open {
@@ -281,7 +292,7 @@ impl Process {
                     language: language.id(),
                 };
 
-                (note, Touch::Nothing, !text.dirty)
+                (note, Invalidation::Nothing, !text.dirty)
             }
         };
         self.note(touch, note, cx);
@@ -299,21 +310,21 @@ impl Service for Servers {
     type Question = Question;
     type Reply = Told;
 
-    fn asked(question: Question, asker: Asker<Servers>) -> ServersMsg {
+    fn question_msg(question: Question, asker: Responder<Servers>) -> ServersMsg {
         ServersMsg::Ask(question, asker)
     }
 
-    fn withdrawn(id: AskId) -> ServersMsg {
+    fn withdrawn_msg(id: QuestionId) -> ServersMsg {
         ServersMsg::Withdrawn(id)
     }
 }
 
 /// Место работ и вопроса `Need` о сервере модуля.
-fn slot(module: usize) -> Slot {
-    Slot::of("server", Path::new(Language::MODULES[module]))
+fn slot(module: usize) -> RequestSlot {
+    RequestSlot::for_file("server", Path::new(Language::MODULES[module]))
 }
 
-fn refuse(asker: Asker<Servers>, why: Why, cx: &mut Cx<Servers>) {
+fn refuse(asker: Responder<Servers>, why: Why, cx: &mut Cx<Servers>) {
     cx.answer(asker, Reply::Answered(Told::Refused(why)));
 }
 
@@ -332,10 +343,10 @@ fn restarts_by(failure: &str, cx: &Cx<Servers>) -> String {
 fn texts<'a>(
     cx: &Cx<'a, Servers>,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a TextView, Language)> + use<'a> {
-    let seen = cx.seen();
+    let seen = cx.views();
 
     seen.ids::<Text>().filter_map(move |path| {
-        let text = seen.see::<Text>(path)?;
+        let text = seen.read::<Text>(path)?;
 
         Some((path, text, served(text)?))
     })
@@ -347,12 +358,12 @@ fn served(text: &TextView) -> Option<Language> {
 }
 
 impl Component for Servers {
-    const PART: Part = Part::Servers;
-    const WATCHES: &'static [Family] = &[
-        Family::Project,
-        Family::Languages,
-        Family::Tools,
-        Family::Text,
+    const ID: ComponentId = ComponentId::Servers;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Project,
+        ViewTypeId::Languages,
+        ViewTypeId::ToolCommands,
+        ViewTypeId::Text,
     ];
     type Msg = ServersMsg;
     type Event = crate::exec::Never;
@@ -390,19 +401,19 @@ impl Component for Servers {
                 sent.same &= !all && !paths.contains(path);
             }
             if *all {
-                cx.outdate(process.sub.lane(), Touch::All);
+                cx.invalidate_answers(process.sub.queue(), Invalidation::All);
             }
             for path in paths {
-                cx.outdate(process.sub.lane(), Touch::File(path.clone()));
+                cx.invalidate_answers(process.sub.queue(), Invalidation::File(path.clone()));
             }
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Text(path) => self.changed_text(path, cx),
-            KeyRef::Project(()) => {
-                let root = cx.see::<Project>(&());
+            ViewId::Text(path) => self.changed_text(path, cx),
+            ViewId::Project(()) => {
+                let root = cx.read::<Project>(&());
                 if self.root.as_ref() == root {
                     return;
                 }
@@ -425,11 +436,11 @@ impl Component for Servers {
         }
     }
 
-    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
-        Some(Due {
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
+        Some(Deadline {
             at: *self.due.values().min()?,
-            frames: Frames::No,
-            why: TYPING_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: TYPING_DEADLINE,
         })
     }
 

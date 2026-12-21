@@ -14,11 +14,11 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use super::Vcs;
 use crate::{
     exec::{
-        Cx, Part, Reader, Seen, View,
-        input::{Button, Context, Cursor, Input, K, Source, Under},
-        view::{Area, AreaKind, AreaView, Keys, Point},
+        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
+        input::{Button, Context, Cursor, HitInfo, Input, InputSource, K},
+        view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
-    files::view::{Listing, ListingView, listing},
+    files::view::{ListingView, PanelList, listing},
     status::msg::StatusMsg,
     texts::msg::{Cause, How, TextsMsg},
     widget::list::{List, Rows},
@@ -42,8 +42,8 @@ pub(super) struct Changes {
     list: List,
 }
 
-impl View<Listing> for Changes {
-    fn view(&self, (): &(), _: &mut Reader) -> ListingView {
+impl ComputeView<PanelList> for Changes {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ListingView {
         ListingView {
             label: Words::Changes,
             count: self.rows.len(),
@@ -51,25 +51,25 @@ impl View<Listing> for Changes {
     }
 }
 
-impl View<Area> for Changes {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Changes {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Tree,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: ACTS,
-            ..AreaView::plain(AreaKind::Pane)
+            takes_focus: true,
+            actions: ACTS,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 /// Строк списка видно сразу.
-fn page(seen: &Seen) -> usize {
+fn page(seen: &ViewReader) -> usize {
     let height = seen
-        .place(&listing(Part::Vcs))
+        .place(&listing(ComponentId::Vcs))
         .map_or(0.0, |it| it.1.rect.height);
 
     (height / row_height(seen.look().scale.ui) as f64)
@@ -82,7 +82,7 @@ impl Vcs {
     pub(super) fn list_changes(&mut self, rows: Vec<(String, PathBuf)>, cx: &mut Cx<Self>) {
         if rows.is_empty() {
             self.changes.remove(&(), cx);
-            return cx.to(StatusMsg::Show(t(Words::NoChangesFromBase).into()));
+            return cx.send(StatusMsg::Show(t(Words::NoChangesFromBase).into()));
         }
         let changes = Changes {
             rows,
@@ -91,7 +91,7 @@ impl Vcs {
         self.changes.insert((), changes, cx);
     }
 
-    fn rows(&self, seen: &Seen) -> Rows<'static> {
+    fn rows(&self, seen: &ViewReader) -> Rows<'static> {
         let count = self.changes.get(&()).map_or(0, |it| it.rows.len());
 
         Rows::Even {
@@ -113,7 +113,7 @@ impl Vcs {
             ..How::default()
         };
         let path = path.clone();
-        cx.to(TextsMsg::Open {
+        cx.send(TextsMsg::Open {
             path,
             at: None,
             how,
@@ -121,7 +121,7 @@ impl Vcs {
     }
 
     fn change_act(&mut self, act: K, cx: &mut Cx<Self>) {
-        let (rows, now) = (self.rows(&cx.seen()), cx.now);
+        let (rows, now) = (self.rows(&cx.views()), cx.now);
         match act {
             K::CommonCancel => _ = self.changes.remove(&(), cx),
             K::ListAccept | K::ListOpenAside => self.open_change(act == K::ListOpenAside, cx),
@@ -137,9 +137,9 @@ impl Vcs {
         }
     }
 
-    fn change_row(&self, at: Point, now: Instant, seen: &Seen) -> Option<usize> {
+    fn change_row(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
         let changes = self.changes.get(&())?;
-        let place = seen.place(&listing(Part::Vcs))?.1.rect;
+        let place = seen.place(&listing(ComponentId::Vcs))?.1.rect;
         let size = (row_height(seen.look().scale.ui), place.height as usize);
 
         changes
@@ -149,13 +149,15 @@ impl Vcs {
 
     pub(super) fn change_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, _) => self.change_act(act, cx),
+            Input::Action(act, _) => self.change_act(act, cx),
             Input::Pointer {
                 button: Button::Left,
-                source: Source::Row(row),
+                source: InputSource::Row(row),
                 ..
             } => {
-                let shift = cx.seen().held(pepe_lib::keymap::Gesture::Aside.mods());
+                let shift = cx
+                    .views()
+                    .modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
                 if let Some(changes) = self.changes.get_mut(&(), cx) {
                     changes.list.mark(row);
                 }
@@ -171,38 +173,39 @@ impl Vcs {
         wheel: (MouseScrollDelta, TouchPhase),
         cx: &mut Cx<Self>,
     ) {
-        let (rows, now) = (self.rows(&cx.seen()), cx.now);
+        let (rows, now) = (self.rows(&cx.views()), cx.now);
         let line = cx.look().line() as f64;
         if let Some(changes) = self.changes.get_mut(&(), cx) {
             changes.list.wheel(wheel, line, rows, now);
         }
     }
 
-    pub(super) fn change_under(&self, at: Point, now: Instant, seen: &Seen) -> Under {
+    pub(super) fn change_under(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
         match self.change_row(at, now, seen) {
-            Some(row) => Under {
-                source: Source::Row(row),
+            Some(row) => HitInfo {
+                source: InputSource::Row(row),
                 cursor: Cursor::Pointer,
-                spot: (1, row),
-                ..Under::default()
+                click_group: (1, row),
+                ..HitInfo::default()
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         }
     }
 
     pub(super) fn change_paint(
         &self,
         now: Instant,
-        (look, seen): (&Look, &Seen),
+        (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
-        let (Some(changes), Some((_, place))) =
-            (self.changes.get(&()), seen.place(&listing(Part::Vcs)))
-        else {
+        let (Some(changes), Some((_, place))) = (
+            self.changes.get(&()),
+            seen.place(&listing(ComponentId::Vcs)),
+        ) else {
             return;
         };
-        let lit = match seen.hot(&listing(Part::Vcs)) {
-            Some(Source::Row(row)) => Some(row),
+        let lit = match seen.hovered_source(&listing(ComponentId::Vcs)) {
+            Some(InputSource::Row(row)) => Some(row),
             _ => None,
         };
         let rows = changes

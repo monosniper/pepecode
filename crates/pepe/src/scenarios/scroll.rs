@@ -143,7 +143,9 @@ fn wheel_rolls_the_shown_text_only() {
         let stopped = drawn(h, "a.rs");
         h.open("b.rs", false);
         assert!(
-            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none(),
             "скрытый текст не едет и полосы у него нет"
         );
         h.wheel(over(h, "b.rs"), 4.0);
@@ -260,16 +262,24 @@ fn reload_does_not_stop_the_glide() {
 fn bar_goes_out_after_the_scroll() {
     both(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
-        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
+        assert!(
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none()
+        );
         h.touch(over(h, "a.rs"), Some((0.0, -40.0)));
-        let before = h.exec.frames();
+        let before = h.exec.frame_count();
         h.wait(900);
-        assert_eq!(h.exec.frames() - before, 0, "полоса ещё видна целиком");
+        assert_eq!(h.exec.frame_count() - before, 0, "полоса ещё видна целиком");
         h.wait(150);
-        assert_eq!(h.exec.frames() - before, 1, "гаснет");
+        assert_eq!(h.exec.frame_count() - before, 1, "гаснет");
         h.wait(200);
-        assert_eq!(h.exec.frames() - before, 2, "погасла");
-        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
+        assert_eq!(h.exec.frame_count() - before, 2, "погасла");
+        assert!(
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none()
+        );
     });
 }
 
@@ -339,7 +349,7 @@ fn menu_at_the_text_rides_sideways() {
         }
         h.menu_at_caret("a.rs");
         let menu = crate::exec::view::AreaRef::new(
-            crate::exec::Part::Popup,
+            crate::exec::ComponentId::Popup,
             crate::exec::view::AreaId::Menu,
         );
         let left = |h: &Harness| crate::exec::place_of(&h.exec, &menu).unwrap().x;
@@ -367,7 +377,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
         }
         h.menu_at_caret("a.rs");
         let menu = crate::exec::view::AreaRef::new(
-            crate::exec::Part::Popup,
+            crate::exec::ComponentId::Popup,
             crate::exec::view::AreaId::Menu,
         );
         let left = |h: &Harness| crate::exec::place_of(&h.exec, &menu).unwrap().x;
@@ -388,7 +398,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
             "{:?} {:?} {:?}",
             view(h, "a.rs"),
             crate::exec::place_of(&h.exec, &h.text_area("a.rs")),
-            h.exec.seen().place(&menu)
+            h.exec.views().place(&menu)
         );
     });
 }

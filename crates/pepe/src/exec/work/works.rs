@@ -6,178 +6,202 @@ use std::{
     time::Instant,
 };
 
-use super::{Arrival, Asked, Caches, Done, Lane, Process, Run, Sign, Slot, Start, SubId, WorkOp};
+use super::{
+    AnswerCaches, BackgroundMessage, OpenQuestion, PreparedQuery, RequestSlot, RunFn,
+    ServerProcess, SubscriptionId, WorkIndicator, WorkOp, WorkOutcome, WorkQueue,
+};
 use crate::{
     exec::{
-        Msg, Part,
-        ask::AskId,
-        component::{Step, withdrawn},
+        ComponentId, Msg,
+        ask::QuestionId,
+        component::{Step, withdrawn_msg},
         work::RequestId,
     },
     world::World,
 };
 
 struct Request {
-    owner: Part,
+    owner: ComponentId,
     _alive: Arc<()>,
-    lane: Lane,
-    slot: Option<Slot>,
-    lost: Box<dyn FnOnce() -> Msg + Send>,
-    keep: bool,
+    queue: WorkQueue,
+    slot: Option<RequestSlot>,
+    on_failure: Box<dyn FnOnce() -> Msg + Send>,
+    must_finish: bool,
     /// Знак и с какого времени он горит.
-    sign: Option<(Sign, Instant)>,
+    indicator: Option<(WorkIndicator, Instant)>,
     /// Работа взята из полосы.
-    taken: bool,
+    is_running: bool,
     /// Вопрос ушёл процессу.
-    sent: bool,
+    is_sent: bool,
 }
 
-struct Item {
+struct QueuedWork {
     /// Запрос; `None` - уведомление.
     id: Option<RequestId>,
-    keep: bool,
-    run: Run,
+    must_finish: bool,
+    run: RunFn,
 }
 
 #[derive(Default)]
-struct Queue {
-    waiting: VecDeque<Item>,
+struct QueueState {
+    waiting: VecDeque<QueuedWork>,
     running: usize,
     /// Сколько из идущих держат окно.
-    kept: usize,
+    running_must_finish: usize,
 }
 
 /// Работа, взятая из полосы.
-pub struct Taken {
+pub struct RunnableWork {
     id: Option<RequestId>,
     /// Имя места запроса.
     name: Option<&'static str>,
-    lane: Lane,
-    keep: bool,
-    run: Run,
+    queue: WorkQueue,
+    must_finish: bool,
+    run: RunFn,
 }
 
 /// Конец взятой работы; `None` в `done` - она упала.
-pub struct Finished {
+pub struct FinishedWork {
     id: Option<RequestId>,
-    lane: Lane,
-    keep: bool,
-    done: Option<Done>,
+    queue: WorkQueue,
+    must_finish: bool,
+    outcome: Option<WorkOutcome>,
 }
 
-impl Taken {
+impl RunnableWork {
     pub fn name(&self) -> Option<&'static str> {
         self.name
     }
 
-    pub fn lane(&self) -> Lane {
-        self.lane
+    pub fn queue(&self) -> WorkQueue {
+        self.queue
     }
 
     /// Исполняет работу; на любом потоке.
-    pub fn run(self, world: &dyn World) -> Finished {
-        let Taken {
+    pub fn run(self, world: &dyn World) -> FinishedWork {
+        let RunnableWork {
             id,
-            lane,
-            keep,
+            queue: lane,
+            must_finish: keep,
             run,
             ..
         } = self;
         let run = std::panic::AssertUnwindSafe(|| run(world));
         let done = std::panic::catch_unwind(run).ok();
 
-        Finished {
+        FinishedWork {
             id,
-            lane,
-            keep,
-            done,
+            queue: lane,
+            must_finish: keep,
+            outcome: done,
         }
     }
 }
 
 /// Идёт ли другой запрос того же места в ту же полосу: у полосы, где начатому дают кончиться.
-fn busy(table: &BTreeMap<RequestId, Request>, item: &Item) -> bool {
+fn slot_is_running(table: &BTreeMap<RequestId, Request>, item: &QueuedWork) -> bool {
     let Some(request) = item.id.and_then(|id| table.get(&id)) else {
         return false;
     };
-    let place = |it: &Request| (it.owner, it.lane, it.slot.clone());
+    let place = |it: &Request| (it.owner, it.queue, it.slot.clone());
 
-    request.lane.newest_first()
+    request.queue.newest_first()
         && request.slot.is_some()
         && table
             .values()
-            .any(|it| it.taken && place(it) == place(request))
+            .any(|it| it.is_running && place(it) == place(request))
 }
 
 /// Учёт работ, вопросов и подписок по хозяину.
 pub(in crate::exec) struct Works {
-    table: BTreeMap<RequestId, Request>,
-    asks: BTreeMap<AskId, Asked>,
-    lanes: BTreeMap<Lane, Queue>,
-    subs: BTreeMap<SubId, Weak<()>>,
-    caches: Caches,
-    arrivals: Sender<Arrival>,
+    requests: BTreeMap<RequestId, Request>,
+    open_questions: BTreeMap<QuestionId, OpenQuestion>,
+    queues: BTreeMap<WorkQueue, QueueState>,
+    subscriptions: BTreeMap<SubscriptionId, Weak<()>>,
+    caches: AnswerCaches,
+    background_sender: Sender<BackgroundMessage>,
 }
 
 impl Works {
-    pub(in crate::exec) fn new(arrivals: Sender<Arrival>) -> Self {
+    pub(in crate::exec) fn new(background_sender: Sender<BackgroundMessage>) -> Self {
         Works {
-            table: BTreeMap::new(),
-            asks: BTreeMap::new(),
-            lanes: BTreeMap::new(),
-            subs: BTreeMap::new(),
-            caches: Caches::default(),
-            arrivals,
+            requests: BTreeMap::new(),
+            open_questions: BTreeMap::new(),
+            queues: BTreeMap::new(),
+            subscriptions: BTreeMap::new(),
+            caches: AnswerCaches::default(),
+            background_sender,
         }
     }
 
     /// Исполняет заказанное; что из него сразу следует - в `steps`.
     pub(in crate::exec) fn apply(&mut self, op: WorkOp, world: &dyn World, steps: &mut Vec<Step>) {
         match op {
-            WorkOp::Start { id, owner, start } => self.begin(id, owner, start, world, steps),
-            WorkOp::Tell { lane, touch, run } => {
-                if !self.open(lane) {
+            WorkOp::Start {
+                id,
+                owner,
+                query: start,
+            } => self.begin(id, owner, start, world, steps),
+            WorkOp::Notify {
+                queue: lane,
+                invalidation: touch,
+                run,
+            } => {
+                if !self.accepts_work(lane) {
                     return;
                 }
-                self.caches.touch(lane, touch);
+                self.caches.invalidate(lane, touch);
                 let run = Box::new(move |world: &dyn World| {
                     run(world);
 
-                    Done::Sent
+                    WorkOutcome::Sent
                 });
-                self.lanes.entry(lane).or_default().waiting.push_back(Item {
-                    id: None,
-                    keep: false,
-                    run,
-                });
+                self.queues
+                    .entry(lane)
+                    .or_default()
+                    .waiting
+                    .push_back(QueuedWork {
+                        id: None,
+                        must_finish: false,
+                        run,
+                    });
             }
-            WorkOp::Outdate { lane, touch } => self.caches.touch(lane, touch),
-            WorkOp::Ask { id, asked } => {
-                self.vacate(asked.owner, &asked.slot, |_| false, world, steps);
-                self.asks.insert(id, asked);
+            WorkOp::Invalidate {
+                queue: lane,
+                invalidation: touch,
+            } => self.caches.invalidate(lane, touch),
+            WorkOp::Ask {
+                id,
+                question: asked,
+            } => {
+                self.cancel_slot(asked.owner, &asked.slot, |_| false, world, steps);
+                self.open_questions.insert(id, asked);
             }
-            WorkOp::Relay { ask, mut start } => {
-                if let Some(asked) = self.asks.remove(&ask) {
+            WorkOp::AnswerWithQuery {
+                question: ask,
+                query: mut start,
+            } => {
+                if let Some(asked) = self.open_questions.remove(&ask) {
                     start.slot = Some(asked.slot);
                     self.begin(RequestId(ask.0), asked.owner, start, world, steps);
                 }
             }
             WorkOp::Cancel { owner, slot } => {
-                self.vacate(owner, &slot, |_| false, world, steps);
+                self.cancel_slot(owner, &slot, |_| false, world, steps);
             }
-            WorkOp::Open(open) => {
+            WorkOp::Subscribe(open) => {
                 if open.alive.strong_count() > 0 {
-                    self.subs.insert(open.id, open.alive);
-                    (open.open)(world, self.arrivals.clone());
+                    self.subscriptions.insert(open.id, open.alive);
+                    (open.open)(world, self.background_sender.clone());
                 }
             }
         }
     }
 
     /// Принимает ли полоса работу.
-    fn open(&self, lane: Lane) -> bool {
+    fn accepts_work(&self, lane: WorkQueue) -> bool {
         match lane {
-            Lane::Server(Process(server)) => self.subs.contains_key(&server),
+            WorkQueue::Server(ServerProcess(server)) => self.subscriptions.contains_key(&server),
             _ => true,
         }
     }
@@ -185,47 +209,47 @@ impl Works {
     fn begin(
         &mut self,
         id: RequestId,
-        owner: Part,
-        start: Start,
+        owner: ComponentId,
+        start: PreparedQuery,
         world: &dyn World,
         steps: &mut Vec<Step>,
     ) {
-        let Start {
-            lane,
-            alive,
+        let PreparedQuery {
+            queue: lane,
+            needed: alive,
             slot,
-            keep,
-            sign,
+            must_finish: keep,
+            indicator: sign,
             begin,
-            lost,
+            on_failure: lost,
         } = start;
         if let Some(slot) = &slot {
-            let going = |it: &Request| it.taken && it.lane == lane && lane.newest_first();
-            self.vacate(owner, slot, going, world, steps);
+            let going = |it: &Request| it.is_running && it.queue == lane && lane.newest_first();
+            self.cancel_slot(owner, slot, going, world, steps);
         }
-        if !self.open(lane) {
+        if !self.accepts_work(lane) {
             return steps.push(Step::Msg(lost()));
         }
-        let (first, run) = begin(&mut self.caches, id, self.arrivals.clone(), world);
-        steps.extend(first.map(|msg| Step::Ready { id, msg }));
+        let (first, run) = begin(&mut self.caches, id, self.background_sender.clone(), world);
+        steps.extend(first.map(|msg| Step::CachedAnswer { id, msg }));
         let request = Request {
             owner,
             _alive: alive,
-            lane,
+            queue: lane,
             slot,
-            lost,
-            keep,
-            sign: sign.map(|sign| (sign, world.now())),
-            taken: false,
-            sent: false,
+            on_failure: lost,
+            must_finish: keep,
+            indicator: sign.map(|sign| (sign, world.now())),
+            is_running: false,
+            is_sent: false,
         };
-        self.table.insert(id, request);
-        let item = Item {
+        self.requests.insert(id, request);
+        let item = QueuedWork {
             id: Some(id),
-            keep,
+            must_finish: keep,
             run,
         };
-        let waiting = &mut self.lanes.entry(lane).or_default().waiting;
+        let waiting = &mut self.queues.entry(lane).or_default().waiting;
         match lane.newest_first() {
             true => waiting.push_front(item),
             false => waiting.push_back(item),
@@ -233,34 +257,34 @@ impl Works {
     }
 
     /// Освобождает место: запрос, кроме `but` и меняющего мир, и вопрос, которые его держат, сняты.
-    fn vacate(
+    fn cancel_slot(
         &mut self,
-        owner: Part,
-        slot: &Slot,
+        owner: ComponentId,
+        slot: &RequestSlot,
         but: impl Fn(&Request) -> bool,
         world: &dyn World,
         steps: &mut Vec<Step>,
     ) {
         self.drop_requests(
-            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.keep && !but(it),
+            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.must_finish && !but(it),
             world,
         );
         let closed = self
-            .asks
+            .open_questions
             .extract_if(.., |_, it| it.owner == owner && it.slot == *slot);
-        steps.extend(closed.filter_map(|(id, it)| withdrawn(it.service, id).map(Step::Msg)));
+        steps.extend(closed.filter_map(|(id, it)| withdrawn_msg(it.service, id).map(Step::Msg)));
     }
 
     fn drop_requests(&mut self, dropped: impl Fn(&Request) -> bool, world: &dyn World) {
-        for (id, request) in self.table.extract_if(.., |_, it| dropped(it)) {
-            if let Lane::Server(Process(server)) = request.lane
-                && request.sent
+        for (id, request) in self.requests.extract_if(.., |_, it| dropped(it)) {
+            if let WorkQueue::Server(ServerProcess(server)) = request.queue
+                && request.is_sent
             {
                 world.withdraw(server, id);
             }
         }
-        let table = &self.table;
-        for queue in self.lanes.values_mut() {
+        let table = &self.requests;
+        for queue in self.queues.values_mut() {
             queue
                 .waiting
                 .retain(|it| it.id.is_none_or(|id| table.contains_key(&id)));
@@ -269,70 +293,85 @@ impl Works {
 
     /// Хозяин сброшен: его запросы, кроме меняющих мир, и вопросы сняты, вопросам к нему -
     /// `Gone`.
-    pub(in crate::exec) fn forget(&mut self, part: Part, world: &dyn World) -> Vec<Step> {
-        self.drop_requests(|it| it.owner == part && !it.keep, world);
+    pub(in crate::exec) fn cancel_all_of(
+        &mut self,
+        part: ComponentId,
+        world: &dyn World,
+    ) -> Vec<Step> {
+        self.drop_requests(|it| it.owner == part && !it.must_finish, world);
         let closed = self
-            .asks
+            .open_questions
             .extract_if(.., |_, it| it.owner == part || it.service == part);
 
         closed
             .filter_map(|(id, it)| match it.owner == part {
-                true => withdrawn(it.service, id),
-                false => Some(it.gone),
+                true => withdrawn_msg(it.service, id),
+                false => Some(it.on_service_reset),
             })
             .map(Step::Msg)
             .collect()
     }
 
     /// Кончает подписки, чьё значение хозяин уронил; запросам в их полосы - отказ.
-    pub(in crate::exec) fn end_dropped(&mut self, world: &dyn World, steps: &mut Vec<Step>) {
+    pub(in crate::exec) fn close_dropped_subscriptions(
+        &mut self,
+        world: &dyn World,
+        steps: &mut Vec<Step>,
+    ) {
         let ended = self
-            .subs
+            .subscriptions
             .extract_if(.., |_, alive| alive.strong_count() == 0);
         for (id, _) in ended.collect::<Vec<_>>() {
-            let lane = Lane::Server(Process(id));
-            self.lanes.remove(&lane);
+            let lane = WorkQueue::Server(ServerProcess(id));
+            self.queues.remove(&lane);
             self.caches.server.remove(&id);
             world.stop(id);
-            let gone = self.table.extract_if(.., |_, it| it.lane == lane);
-            steps.extend(gone.map(|(_, it)| Step::Msg((it.lost)())));
+            let gone = self.requests.extract_if(.., |_, it| it.queue == lane);
+            steps.extend(gone.map(|(_, it)| Step::Msg((it.on_failure)())));
         }
     }
 
     /// Ждёт ли вопрос ответа.
-    pub(in crate::exec) fn asking(&self, id: AskId) -> bool {
-        self.asks.contains_key(&id)
+    pub(in crate::exec) fn is_question_open(&self, id: QuestionId) -> bool {
+        self.open_questions.contains_key(&id)
     }
 
     /// Последний ответ дан; `false` - вопрос уже снят.
-    pub(in crate::exec) fn answered(&mut self, id: AskId) -> bool {
-        self.asks.remove(&id).is_some()
+    pub(in crate::exec) fn close_question(&mut self, id: QuestionId) -> bool {
+        self.open_questions.remove(&id).is_some()
     }
 
     /// Не отменён ли запрос.
-    pub(in crate::exec) fn wanted(&self, id: RequestId) -> bool {
-        self.table.contains_key(&id)
+    pub(in crate::exec) fn is_request_active(&self, id: RequestId) -> bool {
+        self.requests.contains_key(&id)
     }
 
     /// Следующие работы полос в пределах их параллельности.
-    pub(in crate::exec) fn take(&mut self) -> Vec<Taken> {
-        let (table, mut taken) = (&mut self.table, Vec::new());
-        for (&lane, queue) in &mut self.lanes {
+    pub(in crate::exec) fn take(&mut self) -> Vec<RunnableWork> {
+        let (table, mut taken) = (&mut self.requests, Vec::new());
+        for (&lane, queue) in &mut self.queues {
             while queue.running < lane.limit()
-                && let Some(next) = queue.waiting.iter().position(|it| !busy(table, it))
-                && let Some(Item { id, keep, run }) = queue.waiting.remove(next)
+                && let Some(next) = queue
+                    .waiting
+                    .iter()
+                    .position(|it| !slot_is_running(table, it))
+                && let Some(QueuedWork {
+                    id,
+                    must_finish: keep,
+                    run,
+                }) = queue.waiting.remove(next)
             {
                 queue.running += 1;
-                queue.kept += usize::from(keep);
+                queue.running_must_finish += usize::from(keep);
                 let mut request = id.and_then(|id| table.get_mut(&id));
                 if let Some(request) = &mut request {
-                    request.taken = true;
+                    request.is_running = true;
                 }
-                taken.push(Taken {
+                taken.push(RunnableWork {
                     id,
                     name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
-                    lane,
-                    keep,
+                    queue: lane,
+                    must_finish: keep,
                     run,
                 });
             }
@@ -342,9 +381,9 @@ impl Works {
     }
 
     /// Знаки работ по порядку; у вида работ - с начала первой.
-    pub(in crate::exec) fn signs(&self) -> Vec<(Sign, Instant)> {
-        let mut signs: Vec<(Sign, Instant)> = Vec::new();
-        for (sign, since) in self.table.values().filter_map(|it| it.sign) {
+    pub(in crate::exec) fn indicators(&self) -> Vec<(WorkIndicator, Instant)> {
+        let mut signs: Vec<(WorkIndicator, Instant)> = Vec::new();
+        for (sign, since) in self.requests.values().filter_map(|it| it.indicator) {
             if !signs.iter().any(|(known, _)| *known == sign) {
                 signs.push((sign, since));
             }
@@ -354,45 +393,51 @@ impl Works {
     }
 
     /// Есть ли работы, до конца которых окно не закрывается.
-    pub(in crate::exec) fn keeping(&self) -> bool {
-        let keeps = |queue: &Queue| queue.kept > 0 || queue.waiting.iter().any(|it| it.keep);
+    pub(in crate::exec) fn has_must_finish_work(&self) -> bool {
+        let keeps = |queue: &QueueState| {
+            queue.running_must_finish > 0 || queue.waiting.iter().any(|it| it.must_finish)
+        };
 
-        self.lanes.values().any(keeps)
+        self.queues.values().any(keeps)
     }
 
     /// Конец работы: сообщение хозяину; у отменённой и у отправки - ничего.
-    pub(in crate::exec) fn finished(&mut self, done: Finished, world: &dyn World) -> Option<Msg> {
-        if let Some(queue) = self.lanes.get_mut(&done.lane) {
+    pub(in crate::exec) fn finish_work(
+        &mut self,
+        done: FinishedWork,
+        world: &dyn World,
+    ) -> Option<Msg> {
+        if let Some(queue) = self.queues.get_mut(&done.queue) {
             queue.running -= 1;
-            queue.kept -= usize::from(done.keep);
+            queue.running_must_finish -= usize::from(done.must_finish);
         }
         let id = done.id?;
-        match done.done {
-            Some(Done::Answer(finish)) => {
-                self.table.remove(&id)?;
+        match done.outcome {
+            Some(WorkOutcome::Answer(finish)) => {
+                self.requests.remove(&id)?;
 
                 finish(&mut self.caches)
             }
-            Some(Done::Sent) => {
-                match (self.table.get_mut(&id), done.lane) {
-                    (Some(request), _) => request.sent = true,
-                    (None, Lane::Server(Process(server))) => world.withdraw(server, id),
+            Some(WorkOutcome::Sent) => {
+                match (self.requests.get_mut(&id), done.queue) {
+                    (Some(request), _) => request.is_sent = true,
+                    (None, WorkQueue::Server(ServerProcess(server))) => world.withdraw(server, id),
                     (None, _) => {}
                 }
 
                 None
             }
-            None => Some((self.table.remove(&id)?.lost)()),
+            None => Some((self.requests.remove(&id)?.on_failure)()),
         }
     }
 
     /// Пришедшее само: сообщение хозяину; от конченой подписки и отменённому вопросу - ничего.
-    pub(in crate::exec) fn arrived(&mut self, arrival: Arrival) -> Option<Msg> {
+    pub(in crate::exec) fn accept_background(&mut self, arrival: BackgroundMessage) -> Option<Msg> {
         match arrival {
-            Arrival::Item(id, msg) => self.subs.contains_key(&id).then_some(msg),
-            Arrival::Step(id, msg) => self.table.contains_key(&id).then_some(msg),
-            Arrival::Reply(id, finish) => {
-                self.table.remove(&id)?;
+            BackgroundMessage::Item(id, msg) => self.subscriptions.contains_key(&id).then_some(msg),
+            BackgroundMessage::Progress(id, msg) => self.requests.contains_key(&id).then_some(msg),
+            BackgroundMessage::Reply(id, finish) => {
+                self.requests.remove(&id)?;
 
                 finish(&mut self.caches)
             }
@@ -401,7 +446,7 @@ impl Works {
 
     /// Открытые подписки.
     #[cfg(test)]
-    pub(in crate::exec) fn subs(&self) -> Vec<SubId> {
-        self.subs.keys().copied().collect()
+    pub(in crate::exec) fn subscriptions(&self) -> Vec<SubscriptionId> {
+        self.subscriptions.keys().copied().collect()
     }
 }

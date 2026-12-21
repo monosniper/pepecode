@@ -12,18 +12,21 @@ use pepe_ui::{
     text::Phrase,
 };
 
-use super::{Vcs, view::Preparing};
+use super::{Vcs, view::ReviewStep};
 use crate::{
     exec::{
-        Part, Reader, Seen, View,
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Rect, Sign, Working},
+        ComponentId, ComputeView, TrackingReader, ViewReader,
+        view::{
+            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Rect, WorkIndicator,
+            WorkIndicators,
+        },
     },
-    panes::view::{Islands, Shown, pane},
+    panes::view::{PaneRects, ShownFiles, pane},
 };
 
 pub(super) const STEPS_AREA: AreaRef = AreaRef {
-    part: Part::Vcs,
-    area: AreaId::Tip,
+    component: ComponentId::Vcs,
+    area: AreaId::InfoPopup,
 };
 
 /// Кадры знака идущего шага и время одного кадра.
@@ -33,24 +36,24 @@ pub(super) const SPIN: Duration = Duration::from_millis(120);
 /// Идущий шаг подготовки.
 pub(super) struct Steps(pub(super) usize);
 
-impl View<Preparing> for Steps {
-    fn view(&self, (): &(), _: &mut Reader) -> usize {
+impl ComputeView<ReviewStep> for Steps {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> usize {
         self.0
     }
 }
 
-impl View<Area> for Steps {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Tip)
+impl ComputeView<Area> for Steps {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl View<Place> for Steps {
+impl ComputeView<Place> for Steps {
     /// Место текста активной панели.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        seen.see::<Islands>(&());
-        seen.see::<Shown>(&());
-        let area = pane(&seen.seen());
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        seen.read::<PaneRects>(&());
+        seen.read::<ShownFiles>(&());
+        let area = pane(&seen.views());
 
         Rect::new(
             area.left as f64,
@@ -63,11 +66,11 @@ impl View<Place> for Steps {
 }
 
 /// С какого времени готовится просмотр: по нему знак вращается и идут секунды.
-fn since(seen: &Seen) -> Option<Instant> {
-    let working = seen.see::<Working>(&())?;
+fn since(seen: &ViewReader) -> Option<Instant> {
+    let working = seen.read::<WorkIndicators>(&())?;
 
     (working.iter())
-        .find(|(sign, _)| *sign == Sign::Viewing)
+        .find(|(sign, _)| *sign == WorkIndicator::Viewing)
         .map(|&(_, since)| since)
 }
 
@@ -95,7 +98,7 @@ impl Vcs {
         &self,
         rect: Rect,
         now: Instant,
-        (look, seen): (&Look, &Seen),
+        (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
         let (Some(Steps(step)), Some(since)) = (self.steps.get(&()), since(seen)) else {
@@ -129,7 +132,7 @@ impl Vcs {
     }
 
     /// Следующий кадр знака идущего шага.
-    pub(super) fn steps_due(&self, now: Instant, seen: &Seen) -> Option<Instant> {
+    pub(super) fn steps_due(&self, now: Instant, seen: &ViewReader) -> Option<Instant> {
         self.steps.get(&())?;
         let since = since(seen)?;
         let turns = now.saturating_duration_since(since).as_millis() / SPIN.as_millis();

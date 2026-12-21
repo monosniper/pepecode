@@ -1,6 +1,6 @@
 # 8.01 прочитанное прежним запросом доходит: у чтения каталога нет места
 @ files/dirs.rs
--let query = query.at(At::of("dir", &dir));
+-let query = query.in_slot(At::for_file("dir", &dir));
 
 # 8.02 показанный путь гаснет с первым вводом
 @ files/choose.rs
@@ -18,7 +18,7 @@
 # 8.04 Esc не прокручивает к выбранной
 @ files/acts.rs
  K::CommonCancel => {
- let page = self.page(&cx.seen());
+ let page = self.page(&cx.views());
 -                self.show_chosen(page, cx);
 
 # 8.05 в корзину - и файл с правками
@@ -44,8 +44,8 @@
 
 # 8.10 раскрытый каталог не слушается
 @ disk/check.rs
--let folders = cx.see::<Folders>(&()).into_iter().flatten();
-+let folders = cx.see::<Folders>(&()).into_iter().flatten().take(0);
+-let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
++let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten().take(0);
 
 # 8.11 каталог открытого файла не слушается
 @ disk/check.rs
@@ -67,11 +67,11 @@
 
 # 8.15 в корзину закрываются и правленые
 @ file_ops/mod.rs
--                    open.starts_with(&path) && cx.see::<Text>(open).is_some_and(|it| !it.dirty)
+-                    open.starts_with(&path) && cx.read::<Text>(open).is_some_and(|it| !it.dirty)
 +                    open.starts_with(&path)
 @ file_ops/mod.rs
--                    cx.to(TextsMsg::Close { paths });
-+                    cx.to(TextsMsg::Drop { paths });
+-                    cx.send(TextsMsg::Close { paths });
++                    cx.send(TextsMsg::Drop { paths });
 
 # 8.16 отмена уносит правленую копию
 @ file_ops/mod.rs
@@ -124,19 +124,19 @@
 
 # 8.26 поле имени не едет с деревом
 @ files/shelf.rs
--                down: self.sight.glide().map(|glide| glide.against(row)),
-+                down: None,
+-                y: self.sight.glide().map(|glide| glide.against(row)),
++                y: None,
 
 # 8.27 поле имени нажимается и за шапкой
 @ file_ops/name.rs
--        let spot = spot(now, seen).filter(|_| tree.rect.has(at))?;
+-        let spot = spot(now, seen).filter(|_| tree.rect.contains(at))?;
 +        let _ = tree;
 +        let spot = spot(now, seen)?;
 
 # 8.28 нажатие мимо поля имени его не закрывает
 @ file_ops/name.rs
--dismiss: true,
-+dismiss: false,
+-closes_on_outside_click: true,
++closes_on_outside_click: false,
 
 # 8.29 несомое не раскрывает папку под собой
 @ files/mod.rs
@@ -176,12 +176,12 @@
 
 # 8.36 пустое место дерева забирает клавиши
 @ files/mod.rs
--                    return beyond.then(|| Under {
-+                    return Some(Under {
+-                    return beyond.then(|| HitInfo {
++                    return Some(HitInfo {
 
 # 8.37 Alt+1 не прячет панель, у которой клавиши
 @ files/mod.rs
--            (false, true) => cx.to(LayoutMsg::FlipPanel),
+-            (false, true) => cx.send(LayoutMsg::FlipPanel),
 +            (false, true) => {}
 
 # 8.38 меню предлагает вставить, когда нечего
@@ -191,7 +191,7 @@
 
 # 8.39 появившийся список панель не показывает
 @ files/mod.rs
--            cx.to(LayoutMsg::ShowPanel);
+-            cx.send(LayoutMsg::ShowPanel);
 -            return cx.focus(area);
 +            return cx.focus(area);
 
@@ -202,7 +202,10 @@
 
 # 8.41 закрытый список оставляет клавиши дереву
 @ files/mod.rs
--        if cx.see::<Stack>(&()).is_some_and(|it| it.top == PANEL) {
+-        if cx
+-            .read::<Stack>(&())
+-            .is_some_and(|it| it.focused_root_child == PANEL)
+-        {
 -            cx.focus(EDITOR);
 -        }
 
@@ -221,7 +224,7 @@
 
 # 8.44 о нечитаемом каталоге молчат
 @ files/dirs.rs
--            Err(error) if loud => return cx.to(StatusMsg::Fail(error)),
+-            Err(error) if loud => return cx.send(StatusMsg::Fail(error)),
 
 # 8.45 показанная строка - у края, а не ниже верха
 @ files/dirs.rs
@@ -230,13 +233,13 @@
 
 # 8.46 с Shift дерево вырезает файлы
 @ exec/input/keys.rs
--                let shift = context == Context::Tree && self.held(Mods::SHIFT);
+-                let shift = context == Context::Tree && self.modifiers_held(Mods::SHIFT);
 +                let shift = false;
 
 # 8.47 правка над списком найденного молчит
 @ exec/input/keys.rs
--        let passed = matches!(reading, Reading::Own(act) if context == Context::Tree && edit(act));
-+        let passed = false && matches!(reading, Reading::Own(act) if edit(act));
+-        let passed = matches!(reading, KeyMeaning::ContextAction(act) if context == Context::Tree && edit(act));
++        let passed = false && matches!(reading, KeyMeaning::ContextAction(act) if edit(act));
 
 # 8.48 дерево новой папки начинается со старой прокрутки и выбора
 @ files/mod.rs
@@ -255,7 +258,7 @@
 
 # 8.51 курсор в тексте рисуется, когда клавиши у дерева
 @ texts/edit.rs
--    typed.over || stack.is_none_or(|stack| *stack.ground() == EDITOR)
+-    typed.over || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
 +    typed.over || stack.is_some() || typed.over
 
 # 8.52 вернувшийся курсор мигает со старой фазы

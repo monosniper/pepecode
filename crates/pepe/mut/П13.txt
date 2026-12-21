@@ -7,8 +7,9 @@
 
 # 13.02 настройки пишутся мимо полосы
 @ disk/mod.rs
--                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
-+                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
+-                let query =
+-                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
++                let query = Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
 
 # 13.03 сверка стенограммы
 @ disk/check.rs
@@ -29,8 +30,8 @@
 
 # 13.06 "Сохранить в UTF-8" не пишет
 @ disk/encoding.rs
-     cx.to(TextsMsg::Encode { path, encoding });
--    cx.to(TextsMsg::Save { paths, over: false });
+     cx.send(TextsMsg::Encode { path, encoding });
+-    cx.send(TextsMsg::Save { paths, over: false });
 +    drop(paths);
 
 # 13.07 перечитанное в кодировке кладётся поверх набранного
@@ -55,7 +56,7 @@
 
 # 13.11 нажатие кодировки не доходит до Disk
 @ status/mod.rs
--                cx.to(DiskMsg::Encoding { at });
+-                cx.send(DiskMsg::Encoding { at });
 +                drop(at);
 
 # 13.12 копии проверок - перемены
@@ -71,9 +72,9 @@
 # 13.14 смена проекта не ждёт записи
 @ guard/mod.rs
                          }
--                        cx.to(TextsMsg::SaveAnswered(paths));
+-                        cx.send(TextsMsg::SaveAnswered(paths));
 -                        self.settle(cx);
-+                        cx.to(TextsMsg::SaveAnswered(paths));
++                        cx.send(TextsMsg::SaveAnswered(paths));
 +                        self.left(true, cx);
 
 # 13.15 отказ записи не отменяет смену проекта
@@ -100,8 +101,9 @@
 
 # 13.19 знак записи настроек не горит
 @ disk/mod.rs
--                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
-+                let query = Query::new(Lane::Writes, write);
+-                let query =
+-                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
++                let query = Query::new(WorkQueue::Writes, write);
 
 # 13.20 отказ записи настроек не доходит
 @ disk/mod.rs
@@ -148,7 +150,7 @@
 
 # 13.r07 итог сверки во время записи не отброшен
 @ disk/check.rs
-         let Some(text) = cx.see::<Text>(&path) else {
+         let Some(text) = cx.read::<Text>(&path) else {
              return;
          };
 -        if self.writing_now.get(&path).is_some() {
@@ -165,7 +167,7 @@
 
 # 13.r09 действие пользователя не отменяет отложенный выход
 @ guard/mod.rs
-             Event::Exec(ExecEvent::Acted(_)) => {
+             Event::Exec(ExecEvent::UserInput(_)) => {
 -                self.quitting.remove(&(), cx);
                  self.leave_failed(cx);
 
@@ -192,10 +194,10 @@
 
 # 13.r14 итог записи: событие раньше конца записи и у удавшейся
 @ disk/mod.rs
--            cx.to(ended);
+-            cx.send(ended);
 -            cx.emit(DiskEvent::Written { path, failure });
 +            cx.emit(DiskEvent::Written { path, failure });
-+            cx.to(ended);
++            cx.send(ended);
 
 # 13.r15 каталоги открытых текстов не слышны
 @ disk/check.rs
@@ -220,8 +222,8 @@
 
 # 13.r19 закрытие вкладки, чьё нынешнее пишется, - с вопросом
 @ guard/mod.rs
--        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx);
-+        let written = |path: &PathBuf| cx.see::<Writing>(path).copied() == revision(path, cx) && false;
+-        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx);
++        let written = |path: &PathBuf| cx.read::<PendingWrite>(path).copied() == revision(path, cx) && false;
 
 # 13.r20 вопрос о выходе не снимается, когда всё записано
 @ guard/mod.rs

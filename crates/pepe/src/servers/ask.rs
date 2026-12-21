@@ -26,8 +26,8 @@ use serde_json::Value;
 use super::msg::{Kind, Step, Why};
 use crate::{
     exec::{
-        view::Sign,
-        work::{About, Query, Sub},
+        view::WorkIndicator,
+        work::{DependsOn, Query, Subscription},
     },
     world::{Found, Inlays, ServerReply},
 };
@@ -62,23 +62,23 @@ impl Kind {
 
 /// Вопрос `R` серверу подписки `sub`; `about` - от чего зависит ответ, `None` - он не помнится.
 fn request<R: Request>(
-    sub: &Sub,
+    sub: &Subscription,
     params: &R::Params,
-    about: Option<About>,
+    about: Option<DependsOn>,
     read: impl FnOnce(Value) -> Found + Send + 'static,
 ) -> Query<ServerReply> {
     let server = sub.id();
     let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
     let question = format!("{} {params}", R::METHOD);
-    let query = Query::to(sub, move |world, answer| {
-        let answer = answer.reading(|said: Result<Value, String>| {
+    let query = Query::to_process(sub, move |world, answer| {
+        let answer = answer.map(|said: Result<Value, String>| {
             ServerReply(said.map(|result| Arc::new(read(result))))
         });
         world.ask(server, R::METHOD, params, answer);
     });
 
     match about {
-        Some(about) => query.about(about, question),
+        Some(about) => query.cached_for(about, question),
         None => query,
     }
 }
@@ -107,13 +107,13 @@ fn partial() -> PartialResultParams {
 }
 
 /// Строение файла `file`.
-pub(super) fn symbols(sub: &Sub, file: &std::path::Path) -> Query<ServerReply> {
+pub(super) fn symbols(sub: &Subscription, file: &std::path::Path) -> Query<ServerReply> {
     let params = DocumentSymbolParams {
         text_document: TextDocumentIdentifier::new(lsp::uri(file)),
         work_done_progress_params: work(),
         partial_result_params: partial(),
     };
-    let about = Some(About::File(file.to_owned()));
+    let about = Some(DependsOn::File(file.to_owned()));
 
     request::<DocumentSymbolRequest>(sub, &params, about, |result| {
         let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
@@ -124,7 +124,7 @@ pub(super) fn symbols(sub: &Sub, file: &std::path::Path) -> Query<ServerReply> {
 
 /// Токены текста `text`; `legend` - цвета их видов.
 pub(super) fn tokens(
-    sub: &Sub,
+    sub: &Subscription,
     text: &Snapshot,
     legend: Arc<[Option<Class>]>,
 ) -> Query<ServerReply> {
@@ -133,7 +133,7 @@ pub(super) fn tokens(
         partial_result_params: partial(),
         text_document: document(text),
     };
-    let about = Some(About::File(text.path().to_owned()));
+    let about = Some(DependsOn::File(text.path().to_owned()));
 
     request::<SemanticTokensFullRequest>(sub, &params, about, move |result| {
         let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
@@ -146,8 +146,11 @@ pub(super) fn tokens(
     })
 }
 
-fn places(sub: &Sub, (method, at): (Places, TextDocumentPositionParams)) -> Query<ServerReply> {
-    let about = Some(About::Project);
+fn places(
+    sub: &Subscription,
+    (method, at): (Places, TextDocumentPositionParams),
+) -> Query<ServerReply> {
+    let about = Some(DependsOn::Project);
     let read = move |result| Found::Places(lsp::locations(lsp::places(method, result)));
     let goto = |at| GotoDefinitionParams {
         text_document_position_params: at,
@@ -174,8 +177,8 @@ fn places(sub: &Sub, (method, at): (Places, TextDocumentPositionParams)) -> Quer
     }
 }
 
-fn types(sub: &Sub, step: Step) -> Query<ServerReply> {
-    let about = Some(About::Project);
+fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
+    let about = Some(DependsOn::Project);
     match step {
         Step::Outline(file) => symbols(sub, &file),
         Step::Prepare(file, at) => {
@@ -224,9 +227,11 @@ fn types(sub: &Sub, step: Step) -> Query<ServerReply> {
 
 /// Вопрос `kind` о тексте `text`. Набор и исправления спрашивают при правке текста: их ответы не
 /// помнятся.
-pub(super) fn query(sub: &Sub, text: &Snapshot, kind: Kind) -> Query<ServerReply> {
+pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<ServerReply> {
     match kind {
-        Kind::Places(method, at) => places(sub, (method, place(text, at))).sign(Sign::Defining),
+        Kind::Places(method, at) => {
+            places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
+        }
         Kind::Target(at) => places(sub, (Places::Definition, place(text, at))),
         Kind::Info(at) => {
             let params = HoverParams {
@@ -234,7 +239,7 @@ pub(super) fn query(sub: &Sub, text: &Snapshot, kind: Kind) -> Query<ServerReply
                 work_done_progress_params: work(),
             };
 
-            request::<HoverRequest>(sub, &params, Some(About::Project), |result| {
+            request::<HoverRequest>(sub, &params, Some(DependsOn::Project), |result| {
                 Found::Info(lsp::parse::<HoverRequest>(result).flatten())
             })
         }
@@ -287,7 +292,7 @@ pub(super) fn query(sub: &Sub, text: &Snapshot, kind: Kind) -> Query<ServerReply
                 text_document: document(text),
                 range: Range::new(edge(lines.start), edge(lines.end)),
             };
-            let about = Some(About::File(text.path().to_owned()));
+            let about = Some(DependsOn::File(text.path().to_owned()));
 
             request::<InlayHintRequest>(sub, &params, about, |result| {
                 let hints = lsp::parse::<InlayHintRequest>(result).flatten();

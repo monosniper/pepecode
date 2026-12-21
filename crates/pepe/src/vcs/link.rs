@@ -14,15 +14,16 @@ use pepe_ui::{
 use super::{Vcs, msg::VcsMsg};
 use crate::{
     exec::{
-        Cx, Part, Reader, Seen, View,
-        input::{Button, Context, Cursor, Grab, Input, K, Under},
+        ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
+        input::{Button, Context, Cursor, HitInfo, Input, K, PointerCapture},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Keys, Place, PlaceView, Point, Rect,
+            Area, AreaId, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place,
+            PlaceView, Point, Rect,
         },
     },
     status::{
         msg::StatusMsg,
-        view::{Asking, AskingView, STATUS},
+        view::{AskingView, STATUS, StatusInput},
     },
     widget::{
         field::{self, Field},
@@ -32,7 +33,7 @@ use crate::{
 };
 
 pub(super) const LINK: AreaRef = AreaRef {
-    part: Part::Vcs,
+    component: ComponentId::Vcs,
     area: AreaId::Status,
 };
 
@@ -50,8 +51,8 @@ fn label() -> String {
     format!("{}: ", t(Words::AskReview))
 }
 
-impl View<Asking> for Link {
-    fn view(&self, (): &(), _: &mut Reader) -> AskingView {
+impl ComputeView<StatusInput> for Link {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AskingView {
         let input = self.field.input();
 
         AskingView {
@@ -63,33 +64,33 @@ impl View<Asking> for Link {
     }
 }
 
-impl View<Area> for Link {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Link {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: ACTS,
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: false,
-                keeps: true,
-                high: false,
+            takes_focus: true,
+            actions: ACTS,
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: false,
+                keeps_focus: true,
+                above_backdrop: false,
             })
         }
     }
 }
 
-impl View<Place> for Link {
+impl ComputeView<Place> for Link {
     /// Поле - в строке статуса после подписи.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let Some((_, status)) = seen.place(&STATUS) else {
             return PlaceView::default();
         };
         let status = status.rect;
-        let spot = spot(&seen.seen(), status);
+        let spot = spot(&seen.views(), status);
 
         Rect::new(
             status.x + f64::from(spot.rect.left),
@@ -102,7 +103,7 @@ impl View<Place> for Link {
 }
 
 /// Поле в строке статуса на месте `status`, от его угла.
-fn spot(seen: &Seen, status: Rect) -> FieldSpot {
+fn spot(seen: &ViewReader, status: Rect) -> FieldSpot {
     status_field((seen.look(), seen.fonts()), status.width as usize, &label())
 }
 
@@ -143,7 +144,7 @@ impl Vcs {
         };
         match git::review(link.field.text()) {
             Some(review) => self.view(Target::Review(review), cx),
-            None => cx.to(StatusMsg::Show(t(Words::NotReviewLink).into())),
+            None => cx.send(StatusMsg::Show(t(Words::NotReviewLink).into())),
         }
     }
 
@@ -155,7 +156,7 @@ impl Vcs {
                 }
             }
             Ok(_) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 
@@ -166,11 +167,11 @@ impl Vcs {
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
     ) {
-        let Some((_, status)) = cx.seen().place(&STATUS) else {
+        let Some((_, status)) = cx.views().place(&STATUS) else {
             return;
         };
         let status = status.rect;
-        let spot = spot(&cx.seen(), status);
+        let spot = spot(&cx.views(), status);
         let (fonts, scale) = (cx.fonts(), cx.look().scale);
         if let Some(link) = self.link.get_mut(&(), cx) {
             give(&mut link.field, (at.x - status.x, spot), (fonts, scale));
@@ -179,7 +180,7 @@ impl Vcs {
 
     pub(super) fn link_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, _) => self.link_act(act, cx),
+            Input::Action(act, _) => self.link_act(act, cx),
             Input::Text(text) => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
                     link.field.typed(&text);
@@ -193,12 +194,12 @@ impl Vcs {
                 ..
             } => {
                 let shift = cx
-                    .see::<Held>(&())
+                    .read::<HeldModifiers>(&())
                     .is_some_and(|held| held.has(Mods::SHIFT));
                 self.aim_link(at, cx, |field, at, by| {
                     field.press(at, (clicks, shift), by);
                 });
-                cx.grab(Grab::Field);
+                cx.capture_pointer(PointerCapture::FieldSelection);
             }
             Input::Drag { at, .. } => self.aim_link(at, cx, Field::pull),
             _ => {}
@@ -206,16 +207,16 @@ impl Vcs {
     }
 
     /// Нажатия подряд считаются в один символ поля.
-    pub(super) fn link_under(&self, at: Point, seen: &Seen) -> Option<Under> {
+    pub(super) fn link_under(&self, at: Point, seen: &ViewReader) -> Option<HitInfo> {
         let link = self.link.get(&())?;
         let status = seen.place(&STATUS)?.1.rect;
         let by = (seen.fonts(), seen.look().scale);
         let spot = spot(seen, status);
 
-        Some(Under {
+        Some(HitInfo {
             cursor: Cursor::Text,
-            spot: (0, field_at(by, spot, link.field.input(), at.x - status.x)),
-            ..Under::default()
+            click_group: (0, field_at(by, spot, link.field.input(), at.x - status.x)),
+            ..HitInfo::default()
         })
     }
 }

@@ -2,47 +2,47 @@
 
 use std::time::{Duration, Instant};
 
-use super::{Source, TipText};
+use super::{InputSource, TooltipText};
 use crate::exec::view::AreaRef;
 
 /// Сколько указатель стоит на месте до подсказки-строки.
-const DELAY: Duration = Duration::from_millis(500);
+const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
-type Place = (AreaRef, Source);
+type HoveredSpot = (AreaRef, InputSource);
 
 #[derive(Default)]
-pub(super) struct TipWait {
+pub(super) struct TooltipTimer {
     /// Место под указателем и срок его подсказки.
-    over: Option<(Place, Instant)>,
+    hovered: Option<(HoveredSpot, Instant)>,
     /// Когда подсказку показывали последний раз.
-    shown: Option<Instant>,
+    last_shown: Option<Instant>,
 }
 
-impl TipWait {
+impl TooltipTimer {
     /// Когда показать подсказку `text` места `place`: не позже `now` - уже показывать. Сразу
     /// после соседней пауза не выдерживается.
-    pub(super) fn due(
+    pub(super) fn show_at(
         &mut self,
-        under: Option<(Place, &TipText)>,
+        under: Option<(HoveredSpot, &TooltipText)>,
         now: Instant,
     ) -> Option<Instant> {
         let Some((place, text)) = under else {
-            self.over = None;
+            self.hovered = None;
             return None;
         };
         let delay = match text {
-            TipText::Button { .. } => Duration::ZERO,
-            TipText::Text(_) => DELAY,
+            TooltipText::Button { .. } => Duration::ZERO,
+            TooltipText::Text(_) => TOOLTIP_DELAY,
         };
-        let warm = self.shown.is_some_and(|at| now - at < delay);
-        let at = match self.over.take() {
+        let warm = self.last_shown.is_some_and(|at| now - at < delay);
+        let at = match self.hovered.take() {
             Some((over, at)) if over == place => at,
             _ if warm => now,
             _ => now + delay,
         };
-        self.over = Some((place, at));
+        self.hovered = Some((place, at));
         if at <= now {
-            self.shown = Some(now);
+            self.last_shown = Some(now);
         }
 
         Some(at)

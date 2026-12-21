@@ -11,10 +11,10 @@ use pepe_ui::{
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{Part, input::Button, view::Project},
+    exec::{ComponentId, input::Button, view::Project},
     layout::view::PROMPT,
     search::view::Kind,
-    texts::view::{Caret, Decor},
+    texts::view::{Caret, Decorations},
 };
 
 /// Курсор текста.
@@ -26,7 +26,7 @@ fn caret(h: &Harness, name: &str) -> (usize, usize) {
 
 /// Подсвеченные вхождения.
 fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
-    let decor = h.see::<Decor>(&(Part::Search, h.path(name)));
+    let decor = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
     decor.map_or(Vec::new(), |decor| decor.marks.to_vec())
 }
@@ -253,7 +253,7 @@ fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
         h.key("Ctrl+Shift+N");
         let late = h.start();
         let root = h.path("src");
-        h.exec.project(root.clone());
+        h.exec.set_project(root.clone());
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert!(h.prompt().is_none());

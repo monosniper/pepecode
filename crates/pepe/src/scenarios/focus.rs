@@ -5,9 +5,9 @@ use super::probes::{TREE, WitnessMsg};
 use pepe_ui::draw::{Face, Scale};
 
 use crate::{
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Button,
         view::{AreaId, EDITOR, Point},
     },
@@ -126,16 +126,16 @@ fn save_question_holds_the_keys_and_the_window_button_still_works() {
         );
         // Крестик при окошке: спрошено заново, окошко одно.
         h.close_button();
-        assert!(h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(h.popup(AreaId::Modal) && !h.exec.should_close());
         h.key("Esc");
-        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
         h.key("z");
         assert_eq!(h.text("a.rs"), "xza\n");
         h.exec.close_requested();
         h.key("Enter");
-        assert!(!h.exec.closed(), "запись не кончилась");
+        assert!(!h.exec.should_close(), "запись не кончилась");
         h.settle();
-        assert!(h.exec.closed(), "записано - выход");
+        assert!(h.exec.should_close(), "записано - выход");
         assert_eq!(std::fs::read_to_string(h.path("a.rs")).unwrap(), "xza\n");
     });
 }
@@ -148,7 +148,7 @@ fn window_button_works_over_an_open_menu() {
         assert!(h.popup(AreaId::Menu));
         h.close_button();
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
     });
 }
 
@@ -292,7 +292,7 @@ fn menu_row_does_the_same_as_its_key() {
         };
         let at = h.at(&h.text_area("a.rs"), 0, 0);
         h.press(at, Button::Right);
-        let menu = crate::exec::view::AreaRef::new(Part::Popup, AreaId::Menu);
+        let menu = crate::exec::view::AreaRef::new(ComponentId::Popup, AreaId::Menu);
         h.click_label(&menu, "Переносить строки");
         let once = wrapped(h);
         assert!(once.is_some(), "перенос переключён");
@@ -429,7 +429,10 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
     both(TWO, |h| {
         three_questions(h);
         h.key("Ctrl+S");
-        assert!(h.see::<Writing>(&h.path("a.rs")).is_some(), "Ctrl+S дошёл");
+        assert!(
+            h.see::<PendingWrite>(&h.path("a.rs")).is_some(),
+            "Ctrl+S дошёл"
+        );
         h.settle();
         assert_eq!(
             h.on_disk("a.rs"),
@@ -437,7 +440,7 @@ fn ctrl_acts_pass_the_disk_question_and_its_refusal_outlives_the_owner() {
             "чужое без ответа не затёрто"
         );
         assert_eq!(h.questions(), 3);
-        h.panic_at(Part::Disk, At::On, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("Ctrl+Z");
         h.assert_fell();
         h.settle();
@@ -517,7 +520,7 @@ fn search_line_is_edited_as_a_field() {
         let left = left.iter().find(|(_, text)| text == "x два").unwrap().0.x;
         let cell = |h: &Harness, at: f64| {
             let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
-            let seen = h.exec.seen();
+            let seen = h.exec.views();
             let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::USUAL));
 
             Point {
@@ -526,7 +529,7 @@ fn search_line_is_edited_as_a_field() {
             }
         };
         h.exec.press(cell(h, 1.0), Button::Left);
-        h.exec.pointer(cell(h, 4.0));
+        h.exec.move_pointer(cell(h, 4.0));
         h.exec.release(cell(h, 4.0), Button::Left);
         assert_eq!(typed(h).selection, Some((1, 4)));
         h.pass(std::time::Duration::from_secs(1));

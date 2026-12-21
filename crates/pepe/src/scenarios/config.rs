@@ -8,8 +8,8 @@ use pepe_ui::draw::pen::Tone;
 
 use super::harness::{Harness, both};
 use crate::{
-    config::view::{Tuning, Wraps},
-    exec::{At, Part},
+    config::view::{CurrentSettings, WrapSetting},
+    exec::{ComponentCall, ComponentId},
     texts::{
         msg::{How, TextsMsg},
         view::Text,
@@ -28,7 +28,11 @@ fn on_file(h: &Harness) -> String {
 }
 
 fn theme(h: &Harness) -> String {
-    h.see::<Tuning>(&()).unwrap().settings.theme_name.clone()
+    h.see::<CurrentSettings>(&())
+        .unwrap()
+        .settings
+        .theme_name
+        .clone()
 }
 
 /// Вкладка файла настроек.
@@ -54,7 +58,7 @@ fn code_size_reset_is_stored_in_the_file() {
         h.configure(|settings| settings.code_size = Some(16.0));
         h.key("Ctrl+0");
         h.settle();
-        let now = h.see::<Tuning>(&()).unwrap().settings.code_size();
+        let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         assert_eq!(now, 13.0);
         h.work();
         let text = on_file(h);
@@ -87,21 +91,25 @@ fn settings_tab_is_applied_when_written_and_reread() {
     both(&[], |h| {
         written(h, "theme = dark\n");
         open_file(h);
-        assert_eq!(h.see::<Wraps>(&()), Some(&false));
+        assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
         h.type_in("wrap = on");
         h.key("Enter");
         h.settle();
-        assert_eq!(h.see::<Wraps>(&()), Some(&false), "правка не применяется");
+        assert_eq!(
+            h.see::<WrapSetting>(&()),
+            Some(&false),
+            "правка не применяется"
+        );
         h.key("Ctrl+S");
         h.work();
-        assert_eq!(h.see::<Wraps>(&()), Some(&true));
+        assert_eq!(h.see::<WrapSetting>(&()), Some(&true));
         // Перемена на диске перечитывает вкладку и применяется.
         written(h, "wrap = off\ntheme = forest\n");
         h.exec
             .send(crate::disk::msg::DiskMsg::Recheck(h.settings_file()));
         h.work();
         assert_eq!(theme(h), "forest");
-        assert_eq!(h.see::<Wraps>(&()), Some(&false));
+        assert_eq!(h.see::<WrapSetting>(&()), Some(&false));
     });
 }
 
@@ -146,7 +154,7 @@ fn reset_after_panic_config_rereads_the_file() {
     both(&[], |h| {
         written(h, "theme = forest\n");
         h.configure(|settings| settings.code_size = Some(16.0));
-        h.panic_at(Part::Config, At::Handle, 0);
+        h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+0");
         h.settle();
         h.assert_fell();

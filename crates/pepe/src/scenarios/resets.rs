@@ -11,16 +11,16 @@ use super::{
     vcs::both_repo,
 };
 use crate::{
-    config::view::Tuning,
+    config::view::CurrentSettings,
     exec::{
-        At, Part,
-        view::{Sign, Working},
+        ComponentCall, ComponentId,
+        view::{WorkIndicator, WorkIndicators},
     },
     files::view::{TREE, listing},
     need::view::Environment,
     search::view::Kind,
     talk::msg::TalkMsg,
-    texts::view::Decor,
+    texts::view::Decorations,
 };
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
@@ -32,7 +32,10 @@ fn listed(h: &mut Harness) {
     fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
     h.exec.send(TalkMsg::List);
     h.settle();
-    assert!(h.visible(&listing(Part::Talk)), "список показан");
+    assert!(
+        h.visible(&listing(ComponentId::ClaudeChats)),
+        "список показан"
+    );
 }
 
 /// Строка со своим списком, открытая поверх списка в панели, закрывает его; после неё - дерево.
@@ -43,11 +46,17 @@ fn line_with_its_own_list_closes_the_shown_listing() {
         listed(h);
         h.key("Ctrl+Shift+N");
         h.settle();
-        assert!(!h.visible(&listing(Part::Talk)), "список под строкой файла");
+        assert!(
+            !h.visible(&listing(ComponentId::ClaudeChats)),
+            "список под строкой файла"
+        );
         assert_eq!(h.prompt().map(|it| it.kind), Some(Kind::File));
         h.key("Esc");
         h.settle();
-        assert!(!h.visible(&listing(Part::Talk)), "список вернулся");
+        assert!(
+            !h.visible(&listing(ComponentId::ClaudeChats)),
+            "список вернулся"
+        );
         assert!(h.visible(&TREE));
     });
 }
@@ -58,9 +67,9 @@ fn reset_of_talk_closes_its_listing() {
     both(FILES, |h| {
         h.open("a.txt", false);
         listed(h);
-        h.exec.fell(Part::Talk);
+        h.exec.panic_component(ComponentId::ClaudeChats);
         h.settle();
-        assert!(!h.visible(&listing(Part::Talk)));
+        assert!(!h.visible(&listing(ComponentId::ClaudeChats)));
         assert!(h.visible(&TREE));
         h.key("Z");
         assert_eq!(h.text("a.txt"), "Zа\n");
@@ -69,7 +78,7 @@ fn reset_of_talk_closes_its_listing() {
 
 /// Подпись строки курсора текста `name`: строка и слова.
 fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
-    let decor = h.see::<Decor>(&(Part::Vcs, h.path(name)))?;
+    let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
 
     decor.note.clone()
 }
@@ -88,16 +97,16 @@ fn panic_on_the_authors_asks_them_again() {
             let done: Vec<_> = rest.into_iter().map(|it| it.run(&*h.world)).collect();
             let idle = done.is_empty();
             h.finish(done);
-            if !h.exec.arrive() && idle && blame.is_some() {
+            if !h.exec.receive_background() && idle && blame.is_some() {
                 break;
             }
         }
         let blame = blame.expect("вопрос об авторах");
         assert_eq!(note(h, "a.txt"), None);
-        h.panic_at(Part::Vcs, At::Handle, 0);
+        h.panic_at(ComponentId::Vcs, ComponentCall::Handle, 0);
         let done = blame.run(&*h.world);
-        h.exec.done(done);
-        while h.exec.arrive() {}
+        h.exec.work_finished(done);
+        while h.exec.receive_background() {}
         h.assert_fell();
         h.settle();
         assert!(
@@ -119,10 +128,10 @@ fn listing_of_the_former_project_is_dropped() {
         fs::write(h.path("src/e.txt"), "д").unwrap();
         fs::write(h.path("f.txt"), "е").unwrap();
         h.watched(&["src/e.txt", "f.txt"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let read = h.start();
         assert!(!read.is_empty(), "чтений нет");
-        h.exec.project(h.path("src/in"));
+        h.exec.set_project(h.path("src/in"));
         h.finish(read);
         h.settle();
         assert_eq!(h.tree(), ["d.txt"]);
@@ -143,10 +152,10 @@ fn listing_of_the_former_inner_root_is_dropped() {
         assert_eq!(h.tree(), ["c.txt"]);
         fs::write(h.path("src/e.txt"), "д").unwrap();
         h.watched(&["src/e.txt"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let read = h.start();
         assert!(!read.is_empty(), "чтений нет");
-        h.exec.project(dir.clone());
+        h.exec.set_project(dir.clone());
         h.finish(read);
         h.settle();
         assert_eq!(h.tree(), ["src>", "a.txt"]);
@@ -162,7 +171,11 @@ fn written(h: &Harness, text: &str) {
 }
 
 fn theme(h: &Harness) -> String {
-    h.see::<Tuning>(&()).unwrap().settings.theme_name.clone()
+    h.see::<CurrentSettings>(&())
+        .unwrap()
+        .settings
+        .theme_name
+        .clone()
 }
 
 /// После сброса `Config` перечитывание файла обогнала запись новой темы: прочитанное устарело,
@@ -172,7 +185,7 @@ fn reread_overtaken_by_a_write_is_dropped() {
     both(&[], |h| {
         written(h, "theme = forest\n");
         h.configure(|settings| settings.theme_name = "forest".into());
-        h.panic_at(Part::Config, At::Handle, 0);
+        h.panic_at(ComponentId::Config, ComponentCall::Handle, 0);
         h.key("Ctrl+Comma");
         h.key("Right");
         h.assert_fell();
@@ -193,8 +206,8 @@ fn reread_overtaken_by_a_write_is_dropped() {
     });
 }
 
-fn signs(h: &Harness) -> Vec<Sign> {
-    let signs = h.see::<Working>(&()).unwrap();
+fn signs(h: &Harness) -> Vec<WorkIndicator> {
+    let signs = h.see::<WorkIndicators>(&()).unwrap();
 
     signs.iter().map(|(sign, _)| *sign).collect()
 }
@@ -216,14 +229,17 @@ fn survey_answered_after_the_reset_of_need_is_dropped() {
         let surveys = h.surveys();
         h.absent(&["git"]);
         h.key("Enter");
-        assert!(signs(h).contains(&Sign::CheckingEnvironment));
+        assert!(signs(h).contains(&WorkIndicator::CheckingEnvironment));
         let going = h.start();
         assert_eq!(h.surveys(), surveys + 1, "проверка начата");
-        h.panic_at(Part::Need, At::Handle, 0);
+        h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");
         h.assert_fell();
         h.settle();
-        assert!(!signs(h).contains(&Sign::CheckingEnvironment), "знак горит");
+        assert!(
+            !signs(h).contains(&WorkIndicator::CheckingEnvironment),
+            "знак горит"
+        );
         h.finish(going);
         h.settle();
         assert_eq!(

@@ -21,15 +21,16 @@ use view::{Notice, NoticeView, STATUS, lit};
 use crate::{
     disk::{
         msg::{DiskEvent, DiskMsg},
-        view::Writing,
+        view::PendingWrite,
     },
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
-        View, feeds,
-        input::{Act, Button, Cursor, Input, Source, Under},
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::{Action, Button, Cursor, HitInfo, Input, InputSource},
         view::{Area, AreaId, AreaKind, AreaView, Point, Rect},
+        views_from_state,
     },
-    guard::view::Quitting,
+    guard::view::ExitPending,
     parse::msg::ParseEvent,
     texts::msg::{How, TextsEvent, TextsMsg},
 };
@@ -50,8 +51,8 @@ struct Said {
 struct Zone;
 
 pub struct Status {
-    said: Tracked<Said>,
-    zone: Tracked<Zone>,
+    said: TrackedMap<Said>,
+    zone: TrackedMap<Zone>,
     /// Отказы идущих записей.
     failures: Vec<String>,
     /// С какого времени без перерыва горит какой-нибудь знак: по нему знак вращается.
@@ -61,14 +62,14 @@ pub struct Status {
     fell: bool,
 }
 
-feeds! { Status {
+views_from_state! { Status {
     said: Said[id: ()] => { Notice(id) }
     zone: Zone[id: ()] => { Area(STATUS) }
 } }
 
-impl View<Notice> for Said {
-    fn view(&self, (): &(), seen: &mut Reader) -> Option<NoticeView> {
-        let closing = seen.see::<Quitting>(&()).map(|()| NoticeView {
+impl ComputeView<Notice> for Said {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<NoticeView> {
+        let closing = seen.read::<ExitPending>(&()).map(|()| NoticeView {
             text: t(Label::WindowClosesAfterSave).into(),
             tone: Tone::Plain,
         });
@@ -83,17 +84,17 @@ impl View<Notice> for Said {
     }
 }
 
-impl View<Area> for Zone {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+impl ComputeView<Area> for Zone {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Pane)
     }
 }
 
 impl Default for Status {
     fn default() -> Self {
         Status {
-            said: Tracked::starting([((), Said::default())]),
-            zone: Tracked::starting([((), Zone)]),
+            said: TrackedMap::with_initial([((), Said::default())]),
+            zone: TrackedMap::with_initial([((), Zone)]),
             failures: Vec::new(),
             since: None,
             journal: None,
@@ -143,17 +144,21 @@ impl Status {
     }
 
     /// Строка в месте `rect`.
-    fn bar<'a>(&self, rect: Rect, now: Instant, seen: &Seen<'a>) -> Bar<'a> {
+    fn bar<'a>(&self, rect: Rect, now: Instant, seen: &ViewReader<'a>) -> Bar<'a> {
         let turn = self.turn(now) as usize;
-        let notice = seen.see::<Notice>(&()).and_then(Option::as_ref);
+        let notice = seen.read::<Notice>(&()).and_then(Option::as_ref);
 
         Bar::new(rect.area(), notice, lit(seen).map(|lit| (lit, turn)), seen)
     }
 }
 
 impl Component for Status {
-    const PART: Part = Part::Status;
-    const WATCHES: &'static [Family] = &[Family::Writing, Family::Working, Family::Activity];
+    const ID: ComponentId = ComponentId::Status;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::PendingWrite,
+        ViewTypeId::WorkIndicators,
+        ViewTypeId::Activity,
+    ];
     type Msg = StatusMsg;
     type Event = crate::exec::Never;
 
@@ -168,17 +173,17 @@ impl Component for Status {
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
+            Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
             Event::Texts(TextsEvent::Ran { aimed: false, .. } | TextsEvent::Saving)
                 if !self.fell =>
             {
                 self.hush(cx);
             }
-            Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
+            Event::Exec(ExecEvent::ComponentPanicked(_) | ExecEvent::InternalError) => {
                 self.say(NOTICE.into(), Tone::Error, cx);
                 self.fell = true;
             }
-            Event::Exec(ExecEvent::Refused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
+            Event::Exec(ExecEvent::ActionRefused(why)) => self.say(t(*why).into(), Tone::Plain, cx),
             Event::Parse(ParseEvent::Failed(text)) => self.say(text.clone(), Tone::Error, cx),
             Event::Disk(DiskEvent::Written {
                 failure: Some(text),
@@ -188,11 +193,13 @@ impl Component for Status {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Writing(_) if cx.ids::<Writing>().next().is_none() => self.written(cx),
-            KeyRef::Working(()) | KeyRef::Activity(_) => {
-                let lit = lit(&cx.seen()).map(|_| cx.now);
+            ViewId::PendingWrite(_) if cx.ids::<PendingWrite>().next().is_none() => {
+                self.written(cx)
+            }
+            ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
+                let lit = lit(&cx.views()).map(|_| cx.now);
                 self.since = lit.map(|now| self.since.unwrap_or(now));
             }
             _ => {}
@@ -209,16 +216,16 @@ impl Component for Status {
         else {
             return;
         };
-        if source == Source::Encoding {
-            let place = cx.seen().place(&STATUS).map(|(_, place)| place.rect);
-            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.seen()).corner(source));
+        if source == InputSource::Encoding {
+            let place = cx.views().place(&STATUS).map(|(_, place)| place.rect);
+            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(source));
             if let Some(mut at) = corner {
                 at.y += cx.look().line() as f64;
-                cx.to(DiskMsg::Encoding { at });
+                cx.send(DiskMsg::Encoding { at });
             }
             return;
         }
-        if source != Source::Notice {
+        if source != InputSource::Notice {
             return;
         }
         if let Some(path) = self.journal.clone() {
@@ -226,7 +233,7 @@ impl Component for Status {
                 show: true,
                 ..How::default()
             };
-            cx.to(TextsMsg::Open {
+            cx.send(TextsMsg::Open {
                 path,
                 at: None,
                 how,
@@ -234,22 +241,22 @@ impl Component for Status {
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
         let place = seen.place(&STATUS).map(|(_, place)| place.rect);
         let spot = place.and_then(|rect| self.bar(rect, now, seen).under(at));
 
         let under = match spot {
             // Нажатие на кодировку при её меню закрывает его.
-            Some(source) => Under {
-                act: (source == Source::Encoding).then_some(Act::Menu),
+            Some(source) => HitInfo {
+                action: (source == InputSource::Encoding).then_some(Action::Menu),
                 cursor: Cursor::Pointer,
                 source,
-                ..Under::default()
+                ..HitInfo::default()
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         };
 
-        Some(under.rolls_text())
+        Some(under.with_wheel_to_text())
     }
 
     fn paint(
@@ -258,20 +265,20 @@ impl Component for Status {
         rect: Rect,
         now: Instant,
         _: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         self.bar(rect, now, seen).paint(out);
     }
 
     /// Знак с процентами не вращается.
-    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         lit(seen).filter(|lit| lit.percent.is_none())?;
 
-        Some(Due {
+        Some(Deadline {
             at: self.since? + SPIN * (self.turn(now) + 1),
-            frames: Frames::Once,
-            why: SPIN_DEADLINE,
+            redraw: RedrawNeed::AtDeadline,
+            name: SPIN_DEADLINE,
         })
     }
 

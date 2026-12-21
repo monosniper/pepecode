@@ -19,10 +19,13 @@ use super::{
 use crate::{
     disk::msg::DiskMsg,
     exec::{
-        Cx, Part, Reply,
+        ComponentId, Cx, Reply,
         input::K,
         view::Project,
-        work::{About, Answer, Feed, Lane, Query, Stream, Touch},
+        work::{
+            Answer, DependsOn, Invalidation, Query, SubscriptionSender, SubscriptionSource,
+            WorkQueue,
+        },
     },
     files::view::{NamePaintView, SegmentView},
     need::{
@@ -35,10 +38,10 @@ use crate::{
 /// Слежка за каталогом `.git`.
 struct GitWatch(PathBuf);
 
-impl Stream for GitWatch {
+impl SubscriptionSource for GitWatch {
     type Item = Watched;
 
-    fn open(self, world: &dyn World, feed: Feed<Watched>) {
+    fn open(self, world: &dyn World, feed: SubscriptionSender<Watched>) {
         world.watch(self.0, feed);
     }
 }
@@ -52,7 +55,7 @@ impl Vcs {
     /// Открыт проект: другой корень - ветки, состояния и слежка заново, вопрос о git снова
     /// возможен.
     pub(super) fn project(&mut self, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         if root == self.root {
             return;
         }
@@ -76,7 +79,7 @@ impl Vcs {
             return;
         }
         let (root, base) = (self.root.clone(), base.clone());
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             let range = [
                 "diff",
                 "--relative",
@@ -89,7 +92,7 @@ impl Vcs {
 
             GitSaid(Some(world.git(&root, &range, LOCAL).unwrap_or_default()))
         });
-        cx.query(query.at(REVIEWED), VcsMsg::Reviewed);
+        cx.query(query.in_slot(REVIEWED), VcsMsg::Reviewed);
     }
 
     pub(super) fn reviewed(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
@@ -117,8 +120,8 @@ impl Vcs {
             root: self.root.clone(),
             statuses: Arc::new(GitStatuses::new(&self.root, statuses)),
         };
-        if self.names.get(&Part::Vcs) != Some(&paint) {
-            self.names.insert(Part::Vcs, paint, cx);
+        if self.names.get(&ComponentId::Vcs) != Some(&paint) {
+            self.names.insert(ComponentId::Vcs, paint, cx);
         }
     }
 
@@ -127,7 +130,7 @@ impl Vcs {
         self.heads.repo = repo;
         if !self.has_project() {
             self.heads = Heads::default();
-            self.names.remove(&Part::Vcs, cx);
+            self.names.remove(&ComponentId::Vcs, cx);
         }
         self.publish_heading(cx);
     }
@@ -160,7 +163,7 @@ impl Vcs {
             return;
         }
         let root = self.root.clone();
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             let head = world.git(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL);
             let locals = [
                 "for-each-ref",
@@ -177,7 +180,7 @@ impl Vcs {
                 repo,
             }
         });
-        cx.query(query.at(HEADS), VcsMsg::Heads);
+        cx.query(query.in_slot(HEADS), VcsMsg::Heads);
     }
 
     pub(super) fn headed(&mut self, heads: Heads, cx: &mut Cx<Self>) {
@@ -221,14 +224,16 @@ impl Vcs {
         self.status_asked += 1;
         let (asked, root) = (self.status_asked, self.root.clone());
         let question = format!("status {}", root.display());
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             let top = world.git(&root, &["rev-parse", "--show-toplevel"], LOCAL);
             let listed = top.and_then(|top| Ok((top, world.git(&root, &STATUS, LOCAL)?)));
             let said = listed.map(|(top, listed)| format!("{}\0{listed}", top.trim_end()));
 
             GitSaid(Some(said.unwrap_or_default()))
         });
-        let query = query.about(About::Project, question).at(STATUSES);
+        let query = query
+            .cached_for(DependsOn::Project, question)
+            .in_slot(STATUSES);
         cx.query(query, move |answer| VcsMsg::Statuses(asked, answer));
     }
 
@@ -241,18 +246,18 @@ impl Vcs {
             root: self.root.clone(),
             statuses,
         };
-        if self.names.get(&Part::Vcs) != Some(&paint) {
-            self.names.insert(Part::Vcs, paint, cx);
+        if self.names.get(&ComponentId::Vcs) != Some(&paint) {
+            self.names.insert(ComponentId::Vcs, paint, cx);
         }
     }
 
     /// Ответы git о путях `paths` устарели; `all` - обо всём, и сам git.
     pub(super) fn outdate(&mut self, paths: &[PathBuf], all: bool, cx: &mut Cx<Self>) {
         match all {
-            true => cx.outdate(Lane::Git, Touch::All),
+            true => cx.invalidate_answers(WorkQueue::Git, Invalidation::All),
             false => {
                 for path in paths {
-                    cx.outdate(Lane::Git, Touch::File(path.clone()));
+                    cx.invalidate_answers(WorkQueue::Git, Invalidation::File(path.clone()));
                 }
             }
         }
@@ -284,7 +289,7 @@ impl Vcs {
     /// Всё на диске могло смениться: свои ответы git устарели, остальные сверяют своё.
     pub(super) fn resync(&mut self, cx: &mut Cx<Self>) {
         self.outdate(&[], true, cx);
-        cx.to(DiskMsg::Sweep);
+        cx.send(DiskMsg::Sweep);
     }
 
     /// Каталог `.git` сменился не нами: всё, что знает git, устарело.

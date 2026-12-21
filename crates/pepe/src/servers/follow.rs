@@ -20,7 +20,7 @@ impl Servers {
     /// Готовый сервер узнаёт нынешний текст, и его спрашивают о токенах и строении.
     pub(super) fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         self.due.remove(path);
-        let text = cx.see::<Text>(path);
+        let text = cx.read::<Text>(path);
         let Some((text, language)) = text.and_then(|text| Some((text, served(text)?))) else {
             return;
         };
@@ -38,11 +38,11 @@ impl Servers {
         if !abilities.legend.is_empty() {
             let legend = abilities.legend.clone();
             let tokens = ask::tokens(&process.sub, &text.snapshot, legend);
-            asks.push(tokens.at(Slot::of("tokens", path)));
+            asks.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
         }
         if abilities.own.symbols {
             let outline = ask::symbols(&process.sub, path);
-            asks.push(outline.at(Slot::of("outline", path)));
+            asks.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
         let revision = text.revision();
         for query in asks {
@@ -72,8 +72,8 @@ impl Servers {
             };
             if let Some(sent) = process.docs.remove(path) {
                 let touch = match sent.same && !late {
-                    true => Touch::Nothing,
-                    false => Touch::File(path.clone()),
+                    true => Invalidation::Nothing,
+                    false => Invalidation::File(path.clone()),
                 };
                 process.note(touch, Note::Close(path.clone()), cx);
             }
@@ -83,7 +83,7 @@ impl Servers {
     /// Текст сменился, появился или закрыт: новый для сервера уходит сразу, правка - после паузы
     /// набора.
     pub(super) fn changed_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let text = cx.see::<Text>(path);
+        let text = cx.read::<Text>(path);
         let language = text.and_then(served);
         let but = language.and_then(|it| self.command(it.module()).cloned());
         self.close(path, but.as_ref(), cx);
@@ -110,7 +110,7 @@ impl Servers {
         self.due.remove(path);
         self.met.remove(path);
         for name in ["tokens", "outline"] {
-            cx.cancel(Slot::of(name, path));
+            cx.cancel(RequestSlot::for_file(name, path));
         }
         self.problems.remove(path, cx);
         self.outlines.remove(path, cx);
@@ -124,10 +124,10 @@ impl Servers {
 
     /// Места замечаний и токенов - к нынешнему тексту.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             return;
         };
-        let (revision, journal) = (text.revision(), cx.see::<Journal>(path));
+        let (revision, journal) = (text.revision(), cx.read::<Journal>(path));
         if self
             .problems
             .get(path)
@@ -161,7 +161,7 @@ impl Servers {
         else {
             return;
         };
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         match &*found {

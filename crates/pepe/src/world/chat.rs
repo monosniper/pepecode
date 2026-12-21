@@ -16,10 +16,10 @@ use pepe_ui::text::Phrase;
 use serde_json::Value;
 
 use super::{ChatSignal, ChatStart, Wake};
-use crate::exec::work::{Feed, SubId};
+use crate::exec::work::{SubscriptionId, SubscriptionSender};
 
 pub(super) struct Chatting {
-    chats: Mutex<BTreeMap<SubId, Process>>,
+    chats: Mutex<BTreeMap<SubscriptionId, Process>>,
     wake: Wake,
 }
 
@@ -31,12 +31,12 @@ impl Chatting {
         }
     }
 
-    fn chats(&self) -> MutexGuard<'_, BTreeMap<SubId, Process>> {
+    fn chats(&self) -> MutexGuard<'_, BTreeMap<SubscriptionId, Process>> {
         self.chats.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Поток чата: запуск, события до конца вывода, последним - `Ended`.
-    pub(super) fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+    pub(super) fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
         let (chat, pipes) = Process::new();
         self.chats().insert(feed.id(), chat);
         let wake = self.wake.clone();
@@ -52,20 +52,20 @@ impl Chatting {
         });
     }
 
-    pub(super) fn say(&self, chat: SubId, text: &str) {
+    pub(super) fn say(&self, chat: SubscriptionId, text: &str) {
         if let Some(chat) = self.chats().get(&chat) {
             chat.send_user_message(text);
         }
     }
 
-    pub(super) fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+    pub(super) fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
         if let Some(chat) = self.chats().get(&chat) {
             chat.answer(id, input);
         }
     }
 
     /// Процесс гаснет вместе с чатом.
-    pub(super) fn stop(&self, chat: SubId) {
+    pub(super) fn stop(&self, chat: SubscriptionId) {
         let chat = self.chats().remove(&chat);
         drop(chat);
     }

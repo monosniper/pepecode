@@ -4,8 +4,8 @@ use pepe_ui::draw::Names;
 
 use crate::{
     config::view::ChangedFolders,
-    exec::{Key, One, Seen},
-    files::view::{NamePaint, NamePaintView},
+    exec::{SinglePublisher, ViewReader, ViewType},
+    files::view::{FileDecorations, NamePaintView},
 };
 
 /// Подпись кнопки ветки в заголовке: текущая ветка, в окне просмотра - что просматривается.
@@ -16,19 +16,19 @@ pub struct HeadingView {
     pub review: bool,
 }
 
-pub struct Heading;
+pub struct BranchLabel;
 
-impl Key for Heading {
-    type Pub = One<super::Vcs>;
+impl ViewType for BranchLabel {
+    type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = HeadingView;
 }
 
 /// Чем красить имена файлов; `None` - красить некому.
-pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
+pub fn names<'a>(seen: &ViewReader<'a>) -> Option<Names<'a>> {
     let painted = seen
-        .ids::<NamePaint>()
-        .filter_map(|id| seen.see::<NamePaint>(id));
+        .ids::<FileDecorations>()
+        .filter_map(|id| seen.read::<FileDecorations>(id));
     let (root, statuses) = painted
         .filter_map(|paint| match paint {
             NamePaintView::Git { root, statuses } => Some((root, statuses)),
@@ -36,7 +36,7 @@ pub fn names<'a>(seen: &Seen<'a>) -> Option<Names<'a>> {
         })
         .next()?;
 
-    let folders = seen.see::<ChangedFolders>(&()).copied().unwrap_or(true);
+    let folders = seen.read::<ChangedFolders>(&()).copied().unwrap_or(true);
 
     Some((root.as_path(), &**statuses, folders))
 }
@@ -47,10 +47,10 @@ pub struct AuthorsView {
     pub width: f32,
 }
 
-pub struct Authors;
+pub struct BlameColumn;
 
-impl Key for Authors {
-    type Pub = One<super::Vcs>;
+impl ViewType for BlameColumn {
+    type Publisher = SinglePublisher<super::Vcs>;
     type Id = PathBuf;
     type Value = AuthorsView;
 }
@@ -61,10 +61,10 @@ pub fn authors_width(authors: AuthorsView, ui: f32, room: usize) -> usize {
 }
 
 /// Идущий шаг подготовки окна просмотра (`branch_review::STEPS`); нет - она не идёт.
-pub struct Preparing;
+pub struct ReviewStep;
 
-impl Key for Preparing {
-    type Pub = One<super::Vcs>;
+impl ViewType for ReviewStep {
+    type Publisher = SinglePublisher<super::Vcs>;
     type Id = ();
     type Value = usize;
 }

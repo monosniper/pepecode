@@ -6,11 +6,11 @@ use super::view::TREE;
 use super::{Files, opened};
 use crate::{
     exec::{
-        Cx, Part, Seen,
-        input::{Grab, K},
-        view::{Held as Mods, Point},
+        ComponentId, Cx, ViewReader,
+        input::{K, PointerCapture},
+        view::{HeldModifiers as Mods, Point},
     },
-    file_ops::view::Naming,
+    file_ops::view::NameField,
     layout::msg::LayoutMsg,
     talk::msg::TalkMsg,
     texts::msg::{How, TextsMsg},
@@ -27,7 +27,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 /// Выбор и раскрытие.
 impl Files {
     /// Сколько строк дерева видно.
-    pub(super) fn page(&self, seen: &Seen) -> f64 {
+    pub(super) fn page(&self, seen: &ViewReader) -> f64 {
         let place = seen.place(&TREE);
 
         place.map_or(0.0, |(_, place)| page(place.rect.height, seen.look()))
@@ -35,12 +35,12 @@ impl Files {
 
     /// Строка дерева в точке `at` окна.
     pub(super) fn row_at(&self, at: Point, cx: &Cx<Self>) -> Option<usize> {
-        self.row_under(at, cx.now, &cx.seen())
+        self.row_under(at, cx.now, &cx.views())
     }
 
-    pub(super) fn row_under(&self, at: Point, now: Instant, seen: &Seen) -> Option<usize> {
+    pub(super) fn row_under(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
         let place = seen.place(&TREE)?.1.rect;
-        let naming = seen.see::<Naming>(&());
+        let naming = seen.read::<NameField>(&());
         let inside = Point {
             x: at.x - place.x,
             y: at.y - place.y,
@@ -77,7 +77,7 @@ impl Files {
 
     /// Каталог строки `row` раскрывается и читается или сворачивается.
     pub(super) fn toggle(&mut self, row: usize, cx: &mut Cx<Self>) {
-        let (page, now) = (self.page(&cx.seen()), cx.now);
+        let (page, now) = (self.page(&cx.views()), cx.now);
         let Some(shelf) = self.shelf.get_mut(&(), cx) else {
             return;
         };
@@ -110,7 +110,7 @@ impl Files {
     /// Клавиша дерева: ход по строкам, выделение с Shift, раскрытие, открытие; выбранная строка
     /// видна.
     pub(super) fn walk(&mut self, act: K, cx: &mut Cx<Self>) {
-        let page = self.page(&cx.seen());
+        let page = self.page(&cx.views());
         let Some(shelf) = self.shelf.get(&()) else {
             return;
         };
@@ -151,7 +151,7 @@ impl Files {
     /// Нажата строка `row`: Ctrl - отметка, Shift - выделение до неё, иначе её и выделенное с ней
     /// можно понести.
     pub(super) fn press(&mut self, row: usize, cx: &mut Cx<Self>) {
-        let mods = cx.see::<Mods>(&()).copied().unwrap_or_default();
+        let mods = cx.read::<Mods>(&()).copied().unwrap_or_default();
         let Some(shelf) = self.choosing(cx) else {
             return;
         };
@@ -168,11 +168,11 @@ impl Files {
         let marked = shelf.tree.marked();
         let paths = marked.iter().map(|node| node.path.clone()).collect();
         self.held = Some(Held::new(row, keep, paths));
-        cx.grab(Grab::Carry);
+        cx.capture_pointer(PointerCapture::DragItem);
     }
 
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let (page, line, now) = (self.page(&cx.seen()), cx.look().line() as f64, cx.now);
+        let (page, line, now) = (self.page(&cx.views()), cx.look().line() as f64, cx.now);
         if let Some(shelf) = self.shelf.get_mut(&(), cx) {
             let rows = shelf.rows(page);
             shelf.sight.wheel(wheel, line, rows, now);
@@ -182,8 +182,8 @@ impl Files {
     /// Колесо над шапкой и подвалом при показанном списке - его владельцу, как над самим списком.
     pub(super) fn list_wheel(&self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         match self.panel.get(&()).and_then(|it| it.lists.last()) {
-            Some(Part::Vcs) => cx.to(VcsMsg::Wheel(wheel)),
-            Some(Part::Talk) => cx.to(TalkMsg::Wheel(wheel)),
+            Some(ComponentId::Vcs) => cx.send(VcsMsg::Wheel(wheel)),
+            Some(ComponentId::ClaudeChats) => cx.send(TalkMsg::Wheel(wheel)),
             _ => {}
         }
     }
@@ -199,7 +199,7 @@ impl Files {
             return;
         }
         self.close_list(cx);
-        cx.to(LayoutMsg::ShowPanel);
+        cx.send(LayoutMsg::ShowPanel);
         let open = |dir: &&Path| {
             shelf
                 .row_of(dir)
@@ -225,7 +225,7 @@ fn open(path: PathBuf, aside: bool, cx: &mut Cx<Files>) {
         show: true,
         ..How::default()
     };
-    cx.to(TextsMsg::Open {
+    cx.send(TextsMsg::Open {
         path,
         at: None,
         how,

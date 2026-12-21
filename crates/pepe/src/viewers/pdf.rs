@@ -20,9 +20,9 @@ use pepe_ui::{
 use super::msg::{Job, Opened, ViewersMsg};
 use crate::{
     exec::{
-        Cx, Seen,
+        Cx, ViewReader,
         view::Rect,
-        work::{Answer, Lane, Query, Slot},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     widget::list::{Rows, Sight},
 };
@@ -32,13 +32,13 @@ pub(super) const GLIDE_EVERY: Duration = Duration::from_millis(16);
 
 impl Job {
     /// Место запроса: у страницы и у миниатюры свои, ширина места не меняет.
-    fn slot(self, path: &Path) -> Slot {
+    fn slot(self, path: &Path) -> RequestSlot {
         let name = match self.thumb {
             true => "pdf thumb",
             false => "pdf page",
         };
 
-        Slot::at(name, path, self.page)
+        RequestSlot::indexed(name, path, self.page)
     }
 }
 
@@ -65,7 +65,7 @@ pub(super) struct Book {
 }
 
 /// Рамка PDF в месте `room`: строка - строка кода по виду, а не по общему размеру кода.
-pub(super) fn frame_in(room: Rect, seen: &Seen) -> Frame {
+pub(super) fn frame_in(room: Rect, seen: &ViewReader) -> Frame {
     let look = seen.look();
     let cell = seen.fonts().cell(look.scale);
     let frame = pdf_frame(room.area(), look.scale.ui, cell);
@@ -276,7 +276,7 @@ impl Book {
             let (document, asked) = (self.document.clone(), self.document.clone());
             let draw =
                 move |world: &dyn crate::world::World| world.page(&document, job.page, job.width);
-            let query = Query::new(Lane::Pages, draw).at(job.slot(path));
+            let query = Query::new(WorkQueue::PdfPages, draw).in_slot(job.slot(path));
             let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::Paged {
                 path: path.clone(),

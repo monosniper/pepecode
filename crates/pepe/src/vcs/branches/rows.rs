@@ -13,14 +13,14 @@ use pepe_ui::{
 use super::{Branches, Row};
 use crate::{
     exec::{
-        Seen,
+        ViewReader,
         view::{Project, Window},
         work::Answer,
     },
     layout::view::FRAME,
     vcs::{
         Vcs,
-        view::{Heading, HeadingView},
+        view::{BranchLabel, HeadingView},
     },
     world::GitSaid,
 };
@@ -38,13 +38,13 @@ pub(super) struct BoardAt {
     pub(super) left: f32,
 }
 
-pub(super) fn board(seen: &Seen) -> Option<BoardAt> {
-    let window = seen.see::<Window>(&())?;
+pub(super) fn board(seen: &ViewReader) -> Option<BoardAt> {
+    let window = seen.read::<Window>(&())?;
     let (_, frame) = seen.place(&FRAME)?;
     let top = frame.rect.height as usize;
-    let project = seen.see::<Project>(&())?.file_name()?.to_string_lossy();
+    let project = seen.read::<Project>(&())?.file_name()?.to_string_lossy();
     let branch = seen
-        .see::<Heading>(&())
+        .read::<BranchLabel>(&())
         .map_or("", |it: &HeadingView| it.branch.as_str());
     let (look, fonts) = (seen.look(), seen.fonts());
     let heading = Title {

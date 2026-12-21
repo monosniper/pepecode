@@ -52,33 +52,33 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::probes::WitnessMsg;
 use crate::{
-    completion::view::Offer,
+    completion::view::CompletionList,
     config::{
         msg::ConfigMsg,
-        view::{Language, Tools, Wraps},
+        view::{Language, ToolCommands, WrapSetting},
     },
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
-        At, Exec, Part, Stored,
-        fuse::{self, Bomb},
-        input::{self, Act as Action, Button},
+        ComponentCall, ComponentId, Exec, StoredView,
+        input::{self, Action, Button},
+        panic_injection::{self, InjectedPanic},
         place_of,
         view::{
-            Area, AreaId, AreaRef, EDITOR, Origin, Place, PlaceId, Point, Project, Rect, Stack,
-            Standing, Window, WindowView,
+            Area, AreaId, AreaRef, EDITOR, FileQuestion, Origin, Place, PlaceId, Point, Project,
+            Rect, Stack, Window, WindowView,
         },
-        work::{Feed, Finished, Later, RequestId, SubId},
+        work::{FinishedWork, PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     },
-    file_ops::view::Naming,
-    files::view::{Folders, LineView, TREE, Tree},
-    hints::view::{Hover, Signed},
+    file_ops::view::NameField,
+    files::view::{ExpandedFolders, FileTree, LineView, TREE},
+    hints::view::{Hover, SignatureHint},
     layout::view::{PROMPT, Split},
-    panes::view::{Shown, Tabs, strip, text_area},
+    panes::view::{ShownFiles, Tabs, strip, text_area},
     popup::{
         msg::{Anchor, PopupMsg},
-        view::{Dialog, Listed},
+        view::{Dialog, OpenMenu},
     },
-    preview::view::Aside,
+    preview::view::PreviewPane,
     search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
@@ -117,7 +117,7 @@ struct Server {
     start: Start,
     since: Instant,
     docs: BTreeMap<PathBuf, Snapshot>,
-    feed: Feed<ServerSignal>,
+    feed: SubscriptionSender<ServerSignal>,
 }
 
 impl Server {
@@ -149,20 +149,20 @@ struct Held {
 /// Процесс чата: запуск, сказанное ему, ответы на запросы разрешений.
 struct Chat {
     start: ChatStart,
-    feed: Feed<ChatSignal>,
+    feed: SubscriptionSender<ChatSignal>,
     said: Vec<String>,
     permits: Vec<(String, bool)>,
 }
 
 struct State {
     now: Instant,
-    watches: BTreeMap<SubId, (PathBuf, Feed<Watched>)>,
-    chats: BTreeMap<SubId, Chat>,
+    watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<Watched>)>,
+    chats: BTreeMap<SubscriptionId, Chat>,
     /// Номер последней сессии чата.
     sessions: u64,
     /// Запуски чатов по порядку.
     chatted: Vec<ChatStart>,
-    services: BTreeMap<SubId, Server>,
+    services: BTreeMap<SubscriptionId, Server>,
     held: Vec<Held>,
     /// Снятые вопросы, ответ на которые ещё держался.
     withdrawn: usize,
@@ -261,7 +261,7 @@ impl Fake {
     }
 
     /// Байт во всём, что знает сервер: открытые им тексты и остальное с диска.
-    fn known(&self, server: SubId) -> u64 {
+    fn known(&self, server: SubscriptionId) -> u64 {
         let state = self.state();
         let docs = state.services.get(&server).map(|service| &service.docs);
         let size = |path: &PathBuf| match docs.and_then(|docs| docs.get(path)) {
@@ -501,13 +501,13 @@ impl World for Fake {
         })
     }
 
-    fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
+    fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
         let mut state = self.state();
         state.watched += 1;
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
+    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
         let mut state = self.state();
         state.started += 1;
         state.starts.push(start.clone());
@@ -532,7 +532,7 @@ impl World for Fake {
     }
 
     /// Правка диапазоном обязана давать тот же текст, что и целиком.
-    fn note(&self, server: SubId, note: Note) {
+    fn note(&self, server: SubscriptionId, note: Note) {
         let mut state = self.state();
         let what = match &note {
             Note::Open { .. } => "open",
@@ -569,10 +569,10 @@ impl World for Fake {
 
     fn ask(
         &self,
-        server: SubId,
+        server: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: Later<Result<Value, String>>,
+        answer: PendingReply<Result<Value, String>>,
     ) {
         let known = self.known(server);
         let mut state = self.state();
@@ -780,7 +780,7 @@ impl World for Fake {
         format!("git: есть\nGitLab {gitlab}: нет ключа")
     }
 
-    fn withdraw(&self, _: SubId, request: RequestId) {
+    fn withdraw(&self, _: SubscriptionId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
         state.held.retain(|held| held.id != request);
@@ -799,7 +799,7 @@ impl World for Fake {
         Ok(script)
     }
 
-    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
         let mut state = self.state();
         state.chatted.push(start.clone());
         let chat = Chat {
@@ -811,13 +811,13 @@ impl World for Fake {
         state.chats.insert(chat.feed.id(), chat);
     }
 
-    fn say(&self, chat: SubId, text: &str) {
+    fn say(&self, chat: SubscriptionId, text: &str) {
         if let Some(chat) = self.state().chats.get_mut(&chat) {
             chat.said.push(text.to_owned());
         }
     }
 
-    fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
         if let Some(chat) = self.state().chats.get_mut(&chat) {
             chat.permits.push((id.to_owned(), input.is_some()));
         }
@@ -827,7 +827,7 @@ impl World for Fake {
         world::saved(home)
     }
 
-    fn stop(&self, id: SubId) {
+    fn stop(&self, id: SubscriptionId) {
         let mut state = self.state();
         assert!(
             state.services.remove(&id).is_some()
@@ -871,7 +871,7 @@ fn offset(text: &str, at: Position) -> usize {
 
 impl State {
     /// Ответ записи на вопрос `method`.
-    fn recorded(&self, server: SubId, method: &str) -> Option<Value> {
+    fn recorded(&self, server: SubscriptionId, method: &str) -> Option<Value> {
         let module = self.services.get(&server)?.language().module();
 
         self.recorded.as_ref()?.servers[&module]
@@ -881,7 +881,7 @@ impl State {
 
     /// Подсказка - слово и сколько байт во всём проекте видит сервер, строение и подсказки в коде -
     /// сколько байт в тексте.
-    fn said(&self, server: SubId, (method, params): (&str, &Value), known: u64) -> Value {
+    fn said(&self, server: SubscriptionId, (method, params): (&str, &Value), known: u64) -> Value {
         let mark = self.mark;
         let uri = params["textDocument"]["uri"].as_str().and_then(lsp::path);
         let doc = uri.and_then(|path| self.services.get(&server)?.docs.get(&path));
@@ -967,10 +967,14 @@ pub fn lines(list: &Display) -> Vec<(Rect, String)> {
 }
 
 /// Компоненты редактора, без пробных.
-pub fn owners() -> impl Iterator<Item = Part> {
-    let probe = |part: &Part| [Part::Echo, Part::Witness].contains(part);
+pub fn owners() -> impl Iterator<Item = ComponentId> {
+    let probe =
+        |part: &ComponentId| [ComponentId::EchoProbe, ComponentId::ObserverProbe].contains(part);
 
-    Part::ALL.iter().copied().filter(move |part| !probe(part))
+    ComponentId::ALL
+        .iter()
+        .copied()
+        .filter(move |part| !probe(part))
 }
 
 /// Сценарий в двух порядках получателей и итогов работы; после него - общая сверка.
@@ -1008,11 +1012,11 @@ pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
     let place = place_of(exec, area).unwrap();
     assert!(!place.is_empty(), "область {area:?} скрыта");
 
-    let seen = exec.seen();
+    let seen = exec.views();
     let width = f64::from(seen.fonts().cell(seen.look().scale));
     let left = match &area.area {
         AreaId::Text(path) => seen
-            .see::<Viewport>(path)
+            .read::<Viewport>(path)
             .map_or(0.0, |it| it.grid.gutter.into()),
         _ => 0.0,
     };
@@ -1099,7 +1103,7 @@ impl Harness {
 
     /// Окно `window` с корнем проекта `root`, каталог сценария - `dir`.
     pub fn rooted(dir: PathBuf, root: PathBuf, window: WindowView, reversed: bool) -> Self {
-        fuse::arm(None);
+        panic_injection::inject(None);
         // Стенограммы чатов потока теста - заново.
         pepe_lib::chat::fresh();
         let state = State {
@@ -1176,70 +1180,73 @@ impl Harness {
     /// `changed` повторяем.
     pub fn check(&mut self) {
         self.settle();
-        if self.exec.closed() {
+        if self.exec.should_close() {
             return;
         }
-        let parts: Vec<Part> = owners().collect();
+        let parts: Vec<ComponentId> = owners().collect();
         assert!(
-            self.exec.repeats(&parts),
+            self.exec.resend_changes_nothing(&parts),
             "повтор changed сменил опубликованное"
         );
         self.settle();
 
-        let seen = self.exec.seen();
+        let seen = self.exec.views();
         let texts: BTreeSet<&PathBuf> = seen.ids::<Text>().collect();
         let tab = |id: &PlaceId| match &id.area.area {
-            AreaId::Text(path) if id.by == EDITOR => Some(path.clone()),
+            AreaId::Text(path) if id.parent == EDITOR => Some(path.clone()),
             _ => None,
         };
         let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
         for (path, opened) in self.exec.tabs() {
-            assert_eq!(seen.see::<Text>(&path).unwrap().opened, opened, "{path:?}");
+            assert_eq!(seen.read::<Text>(&path).unwrap().opened, opened, "{path:?}");
         }
         let peeked = |path: &PathBuf| {
             let mut places = seen.ids::<Place>();
-            let over = |id: &&PlaceId| seen.see::<Place>(id).is_some_and(|it| it.over);
+            let over = |id: &&PlaceId| seen.read::<Place>(id).is_some_and(|it| it.on_top);
 
             places.any(|id| id.area == text_area(path.clone()) && over(&id))
         };
         for path in &texts {
-            let temporary = seen.see::<Text>(path).unwrap().temporary;
+            let temporary = seen.read::<Text>(path).unwrap().temporary;
             assert!(
                 !temporary || peeked(path),
                 "временный без предпросмотра {path:?}"
             );
         }
-        let shown = seen.see::<Shown>(&()).unwrap().shown.iter().flatten();
+        let shown = seen.read::<ShownFiles>(&()).unwrap().shown.iter().flatten();
         for path in shown {
             assert!(texts.contains(path), "показан закрытый {path:?}");
         }
-        for (_, path) in seen.ids::<Standing>() {
+        for (_, path) in seen.ids::<FileQuestion>() {
             assert!(texts.contains(path), "вопрос о закрытом {path:?}");
         }
         assert!(
-            seen.ids::<Writing>().next().is_none(),
+            seen.ids::<PendingWrite>().next().is_none(),
             "запись не кончилась"
         );
 
         let state = self.world.state();
-        let opened: BTreeSet<SubId> = state
+        let opened: BTreeSet<SubscriptionId> = state
             .watches
             .keys()
             .chain(state.services.keys())
             .chain(state.chats.keys())
             .copied()
             .collect();
-        assert!(opened.iter().eq(self.exec.subs().iter()), "подписки");
+        assert!(
+            opened.iter().eq(self.exec.subscriptions().iter()),
+            "подписки"
+        );
         // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
-        let git = seen.see::<Project>(&()).map(|root| root.join(".git"));
+        let git = seen.read::<Project>(&()).map(|root| root.join(".git"));
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
         // Без проекта слушать нечего.
-        let root = seen.see::<Project>(&()).into_iter();
+        let root = seen.read::<Project>(&()).into_iter();
         let root = root.filter(|root| !root.as_os_str().is_empty());
-        let shown = root.chain(seen.see::<Folders>(&()).unwrap());
+        let shown = root.chain(seen.read::<ExpandedFolders>(&()).unwrap());
         let shown = shown.map(PathBuf::as_path);
         let shown: BTreeSet<&Path> = shown
             .chain(texts.iter().filter_map(|it| it.parent()))
@@ -1254,11 +1261,11 @@ impl Harness {
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
         for path in texts {
-            let language = seen.see::<Text>(path).and_then(|text| text.language);
+            let language = seen.read::<Text>(path).and_then(|text| text.language);
             let Some(language) = language.filter(|_| state.no_server.is_none()) else {
                 continue;
             };
-            let custom = &seen.see::<Tools>(&()).unwrap().servers;
+            let custom = &seen.read::<ToolCommands>(&()).unwrap().servers;
             let Some(entry) = registry::entry(language.module(), custom) else {
                 continue;
             };
@@ -1309,7 +1316,10 @@ impl Harness {
 
     /// Вкладки панелей: "a *b|c" - показанные со звёздочкой, активная панель с "!".
     pub fn tabs(&self) -> String {
-        let (tabs, shown) = self.see::<Tabs>(&()).zip(self.see::<Shown>(&())).unwrap();
+        let (tabs, shown) = self
+            .see::<Tabs>(&())
+            .zip(self.see::<ShownFiles>(&()))
+            .unwrap();
         let row = |side: usize| {
             let names = tabs.rows[side].iter().map(|path| {
                 let star = if shown.shown[side].as_ref() == Some(path) {
@@ -1347,14 +1357,14 @@ impl Harness {
         let mut last = Vec::new();
         for _ in 0..ROUNDS {
             let works = self.exec.take_works();
-            let names: Vec<_> = works.iter().map(|it| (it.lane(), it.name())).collect();
+            let names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let finished: Vec<_> = works
                 .into_iter()
                 .map(|work| work.run(&*self.world))
                 .collect();
             let idle = finished.is_empty();
             self.finish(finished);
-            if !self.exec.arrive() && idle {
+            if !self.exec.receive_background() && idle {
                 return;
             }
             last = names;
@@ -1378,7 +1388,7 @@ impl Harness {
         }
         let any = !held.is_empty();
         held.into_iter().for_each(|held| (held.send)());
-        while self.exec.arrive() {}
+        while self.exec.receive_background() {}
 
         any
     }
@@ -1390,7 +1400,7 @@ impl Harness {
     }
 
     /// Работы полос исполнены, итоги ещё не доставлены.
-    pub fn start(&mut self) -> Vec<Finished> {
+    pub fn start(&mut self) -> Vec<FinishedWork> {
         self.exec
             .take_works()
             .into_iter()
@@ -1398,12 +1408,12 @@ impl Harness {
             .collect()
     }
 
-    pub fn finish(&mut self, mut finished: Vec<Finished>) {
+    pub fn finish(&mut self, mut finished: Vec<FinishedWork>) {
         if self.reversed {
             finished.reverse();
         }
         for done in finished {
-            self.exec.done(done);
+            self.exec.work_finished(done);
         }
     }
 
@@ -1471,12 +1481,12 @@ impl Harness {
         let word = text.split(word).find(|it| !it.is_empty()).unwrap();
         self.grep(word);
         for _ in 0..self.prompt().unwrap().rows.unwrap().count {
-            if peeked(&self.exec.seen()) == Some(&path) {
+            if peeked(&self.exec.views()) == Some(&path) {
                 return;
             }
             self.key("Down");
         }
-        assert_eq!(peeked(&self.exec.seen()), Some(&path), "не найден");
+        assert_eq!(peeked(&self.exec.views()), Some(&path), "не найден");
     }
 
     /// Слова строки ввода и её списка для итогов записей; `was` - прежние слова списка: он
@@ -1485,7 +1495,7 @@ impl Harness {
         if let Some(words) = self.branches() {
             return [("строка", words), ("список", String::new())];
         }
-        if let Some(asking) = crate::status::view::asking(&self.exec.seen()) {
+        if let Some(asking) = crate::status::view::asking(&self.exec.views()) {
             let (label, text) = (&asking.label, &asking.text);
             let words = format!("{label} {text:?} [false, false, false] замена в фокусе false");
 
@@ -1493,13 +1503,13 @@ impl Harness {
         }
         let Some(line) = self.prompt() else {
             // Поле имени в дереве - такая же строка.
-            let naming = self.see::<Naming>(&()).map(|naming| {
+            let naming = self.see::<NameField>(&()).map(|naming| {
                 let (label, text) = (t(Label::Name), &naming.text);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
             // Поле узла GitLab - тоже строка.
-            let screen = self.see::<crate::setup::view::Screen>(&());
+            let screen = self.see::<crate::setup::view::SettingsState>(&());
             let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
                 let label = t(Label::AskGitlab);
 
@@ -1533,11 +1543,11 @@ impl Harness {
     /// Окошко веток словами строки ввода: вид и набранное; без git веток в нём нет.
     fn branches(&self) -> Option<String> {
         let line = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Prompt,
+            component: ComponentId::Vcs,
+            area: AreaId::InputLine,
         };
         let origin = self.see::<Area>(&line)?.origin.as_ref()?;
-        let label = match origin.act {
+        let label = match origin.action {
             Action::Key(Act::GitBranches) => Label::AskBranch,
             _ => Label::AskCheckout,
         };
@@ -1583,8 +1593,8 @@ impl Harness {
         self.exec.send(TextsMsg::Close { paths });
     }
 
-    pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&K::Value> {
-        self.exec.see::<K>(id)
+    pub fn see<K: StoredView>(&self, id: &K::Id) -> Option<&K::Value> {
+        self.exec.read::<K>(id)
     }
 
     pub fn text(&self, name: &str) -> String {
@@ -1599,7 +1609,7 @@ impl Harness {
 
     /// Видимые строки дерева: "src>" - свёрнут, "src<" - раскрыт, "*" - выделена; отступ - уровень.
     pub fn tree(&self) -> Vec<String> {
-        let lines = self.see::<Tree>(&()).expect("дерево").lines.iter();
+        let lines = self.see::<FileTree>(&()).expect("дерево").lines.iter();
         let line = |line: &LineView| {
             let name = line.path.file_name().unwrap().to_string_lossy();
             let sign = match (line.dir, line.open) {
@@ -1617,7 +1627,7 @@ impl Harness {
 
     /// Дерево и панель файлов словами итогов записей.
     pub fn tree_words(&self) -> String {
-        let tree = self.see::<Tree>(&()).expect("дерево");
+        let tree = self.see::<FileTree>(&()).expect("дерево");
 
         format!(
             "клавиши {}, строк {}, выбрана {:?}, отмечено {}",
@@ -1627,7 +1637,7 @@ impl Harness {
 
     /// Панель файлов и есть ли предпросмотр справа.
     pub fn panel_words(&self) -> String {
-        let previewed = self.see::<Aside>(&()).is_some_and(Option::is_some);
+        let previewed = self.see::<PreviewPane>(&()).is_some_and(Option::is_some);
 
         format!(
             "{} {previewed}",
@@ -1637,11 +1647,11 @@ impl Harness {
 
     /// Точка строки дерева с путём `name` от корня.
     pub fn row(&self, name: &str) -> Point {
-        let (tree, path) = (self.see::<Tree>(&()).expect("дерево"), self.path(name));
+        let (tree, path) = (self.see::<FileTree>(&()).expect("дерево"), self.path(name));
         let place = place_of(&self.exec, &TREE).expect("место дерева");
         let line = tree.lines.iter().position(|line| line.path == path);
         let line = line.unwrap_or_else(|| panic!("{name}: {:?}", self.tree()));
-        let row = row_height(self.exec.seen().look().scale.ui) as f64;
+        let row = row_height(self.exec.views().look().scale.ui) as f64;
 
         Point {
             x: place.x + 100.0,
@@ -1667,7 +1677,7 @@ impl Harness {
     /// Строку `from` несут к `to` и отпускают.
     pub fn carry(&mut self, from: &str, to: Point) {
         self.exec.press(self.row(from), Button::Left);
-        self.exec.pointer(to);
+        self.exec.move_pointer(to);
         self.exec.release(to, Button::Left);
     }
 
@@ -1792,7 +1802,7 @@ impl Harness {
     /// Указатель над местом текста и постоял там, сколько ждёт подсказка о слове.
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
-        self.exec.pointer(at);
+        self.exec.move_pointer(at);
         self.pass(pepe_lib::hints::hover::REST);
     }
 
@@ -1819,7 +1829,7 @@ impl Harness {
             .unwrap()
             .snapshot
             .line_count();
-        let seen = self.exec.seen();
+        let seen = self.exec.views();
         let look = seen.look();
         let height = place.area().height;
         let top =
@@ -1837,8 +1847,8 @@ impl Harness {
         let path = self.path(name);
         let caret = self.see::<Caret>(&path).unwrap().cursor;
         let origin = Origin {
-            act: input::Act::Key(Act::CodeFixes),
-            source: input::Source::Keyboard,
+            action: input::Action::Key(Act::CodeFixes),
+            source: input::InputSource::Keyboard,
         };
         self.exec.send(PopupMsg::Menu {
             origin,
@@ -1904,7 +1914,7 @@ impl Harness {
     }
 
     /// Слежки по каталогам.
-    fn feeds(&self) -> Vec<(PathBuf, Feed<Watched>)> {
+    fn feeds(&self) -> Vec<(PathBuf, SubscriptionSender<Watched>)> {
         self.world.state().watches.values().cloned().collect()
     }
 
@@ -2014,9 +2024,9 @@ impl Harness {
 
     /// Переносятся ли строки показанного текста.
     pub fn wrapped(&self) -> bool {
-        let path = self.see::<Shown>(&()).and_then(|shown| shown.active());
+        let path = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
         let text = path.and_then(|path| self.see::<Text>(path));
-        let usual = self.see::<Wraps>(&()).is_some_and(|wraps| *wraps);
+        let usual = self.see::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
         text.is_some_and(|text| text.wraps.unwrap_or(usual))
     }
@@ -2246,9 +2256,9 @@ impl Harness {
 
     /// Знак работы в строке статуса.
     pub fn sign(&self) -> String {
-        let lit = crate::status::view::lit(&self.exec.seen());
+        let lit = crate::status::view::lit(&self.exec.views());
 
-        lit.map_or(String::new(), |lit| format!("{:?}", lit.sign))
+        lit.map_or(String::new(), |lit| format!("{:?}", lit.indicator))
     }
 
     /// Все серверы прислали уведомление `said`.
@@ -2322,8 +2332,10 @@ impl Harness {
 
     /// Подсказка параметров у текста с клавишами: подпись и номер перегрузки.
     pub fn signed(&self) -> String {
-        let shown = self.see::<Shown>(&()).and_then(|shown| shown.active());
-        let signed = self.see::<Signed>(&()).filter(|it| Some(&it.path) == shown);
+        let shown = self.see::<ShownFiles>(&()).and_then(|shown| shown.active());
+        let signed = self
+            .see::<SignatureHint>(&())
+            .filter(|it| Some(&it.path) == shown);
 
         signed.map_or(String::new(), |it| format!("{} {}", it.label, it.hint))
     }
@@ -2333,7 +2345,7 @@ impl Harness {
     }
 
     pub fn focus(&self) -> AreaRef {
-        self.see::<Stack>(&()).unwrap().focus.clone()
+        self.see::<Stack>(&()).unwrap().focused_area.clone()
     }
 
     pub fn visible(&self, area: &AreaRef) -> bool {
@@ -2341,16 +2353,19 @@ impl Harness {
     }
 
     pub fn popup(&self, area: AreaId) -> bool {
-        self.visible(&AreaRef::new(Part::Popup, area))
+        self.visible(&AreaRef::new(ComponentId::Popup, area))
     }
 
     /// Окошко вопроса о диске у файла `name`.
     pub fn question(&self, name: &str) -> AreaRef {
-        AreaRef::new(Part::Popup, AreaId::Standing((Part::Disk, self.path(name))))
+        AreaRef::new(
+            ComponentId::Popup,
+            AreaId::FileQuestion((ComponentId::Disk, self.path(name))),
+        )
     }
 
     pub fn questions(&self) -> usize {
-        self.exec.seen().ids::<Standing>().count()
+        self.exec.views().ids::<FileQuestion>().count()
     }
 
     /// Заголовок открытого окошка вопроса.
@@ -2361,14 +2376,14 @@ impl Harness {
 
     /// Меню, окошко и видимый вопрос о диске словами эталонов; чего нет - пусто.
     pub fn popups(&self) -> [(&'static str, String); 3] {
-        let menu = self.see::<Listed>(&()).map(|menu| {
+        let menu = self.see::<OpenMenu>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
             let (count, at, typed) = (menu.shown.len(), menu.picked, &menu.typed);
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр {typed:?}")
         });
         // Список дополнения - тоже меню: набранное идёт в текст, а не в его фильтр.
-        let completion = self.see::<Offer>(&()).map(|offer| {
+        let completion = self.see::<CompletionList>(&()).map(|offer| {
             let first = offer.rows.first().map_or("", |row| &row.label);
             let (count, at) = (offer.rows.len(), offer.picked);
 
@@ -2382,8 +2397,8 @@ impl Harness {
         });
         let order = &self.see::<Stack>(&()).expect("области").order;
         let question = order.iter().find_map(|area| match &area.area {
-            AreaId::Standing(key) => {
-                self.see::<Standing>(key)?;
+            AreaId::FileQuestion(key) => {
+                self.see::<FileQuestion>(key)?;
                 self.see::<Dialog>(&area.area)
             }
             _ => None,
@@ -2402,7 +2417,7 @@ impl Harness {
         let size = (WIDTH as usize, HEIGHT as usize);
         let (mut pixels, mut raster) = (vec![0; size.0 * size.1], Raster::default());
         for list in self.exec.frame() {
-            let by = (&pepe_ui::draw::USUAL, self.exec.seen().fonts());
+            let by = (&pepe_ui::draw::USUAL, self.exec.views().fonts());
             raster.draw(list, by, &mut pixels, size);
         }
 
@@ -2410,18 +2425,18 @@ impl Harness {
     }
 
     /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
-    pub fn panic_at(&mut self, part: Part, at: At, step: usize) {
-        fuse::arm(Some(Bomb {
-            part,
-            at,
-            call: 0,
-            step,
+    pub fn panic_at(&mut self, part: ComponentId, at: ComponentCall, step: usize) {
+        panic_injection::inject(Some(InjectedPanic {
+            component: part,
+            method: at,
+            call_number: 0,
+            checkpoint: step,
             times: 1,
         }));
     }
 
     pub fn assert_fell(&self) {
-        assert_eq!(fuse::armed(), None, "паника не случилась");
+        assert_eq!(panic_injection::pending(), None, "паника не случилась");
     }
 }
 

@@ -12,8 +12,8 @@ use pepe_ui::draw::pen::{Tab as Drawn, flag_of};
 use super::{Panes, strip::Strip};
 use crate::{
     exec::{
-        Cx, Seen,
-        input::{Button, Grab, Source},
+        Cx, ViewReader,
+        input::{Button, InputSource, PointerCapture},
         view::{EDITOR, Point, Project},
     },
     files::view::flagged,
@@ -28,7 +28,7 @@ impl Panes {
         let Some(sides) = self.sides.get(&()) else {
             return;
         };
-        let strips = self.strips(&cx.seen());
+        let strips = self.strips(&cx.views());
         let mut tops = sides.tops;
         for (side, strip) in strips.iter().enumerate() {
             let (Some(strip), own) = (strip, side == sides.own()) else {
@@ -58,11 +58,11 @@ impl Panes {
     pub(super) fn press(
         &mut self,
         right: bool,
-        (at, source): (Point, Source),
+        (at, source): (Point, InputSource),
         button: Button,
         cx: &mut Cx<Self>,
     ) {
-        let Source::Tab { index, cross, .. } = source else {
+        let InputSource::Tab { index, cross, .. } = source else {
             self.go(cx, |sides| sides.select(right));
             return cx.focus(EDITOR);
         };
@@ -77,7 +77,7 @@ impl Panes {
             Button::Left => {
                 self.take(path.clone(), at, cx);
                 self.go(cx, |sides| sides.show(&path));
-                cx.grab(Grab::Carry);
+                cx.capture_pointer(PointerCapture::DragItem);
             }
             Button::Right => {
                 self.go(cx, |sides| sides.select(right));
@@ -93,7 +93,7 @@ impl Panes {
         &self,
         right: bool,
         now: Instant,
-        seen: &Seen,
+        seen: &ViewReader,
     ) -> Vec<(usize, &PathBuf, pepe_ui::draw::Rect)> {
         let side = usize::from(right);
         let strip: Option<Strip> = self.strips(seen).into_iter().nth(side).flatten();
@@ -117,14 +117,14 @@ impl Panes {
         path: &'a Path,
         name: &'a str,
         rect: pepe_ui::draw::Rect,
-        seen: &Seen<'a>,
+        seen: &ViewReader<'a>,
     ) -> Drawn<'a> {
-        let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
+        let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
 
         Drawn {
             name,
             rect,
-            dirty: (seen.see::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
+            dirty: (seen.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
             tint: names(seen).map(|names| (path, names)),
             flagged: flag_of(flagged(seen), path, false),

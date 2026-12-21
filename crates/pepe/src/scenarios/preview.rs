@@ -12,11 +12,11 @@ use super::{
 };
 use crate::{
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Button,
         view::{AreaRef, EDITOR, Place, PlaceId, Point, Rect},
     },
-    preview::view::{Aside, AsideView, Chosen, preview_area},
+    preview::view::{AsideView, PreviewPane, PreviewSelection, preview_area},
     texts::view::Viewport,
 };
 
@@ -37,11 +37,11 @@ fn area(h: &Harness, name: &str) -> AreaRef {
 }
 
 fn aside(h: &Harness) -> Option<AsideView> {
-    h.see::<Aside>(&()).cloned().flatten()
+    h.see::<PreviewPane>(&()).cloned().flatten()
 }
 
 fn place(h: &Harness, area: &AreaRef) -> Rect {
-    let seen = h.exec.seen();
+    let seen = h.exec.views();
 
     seen.place(area).map_or(Rect::default(), |(_, it)| it.rect)
 }
@@ -101,7 +101,7 @@ fn place_of_text(h: &Harness, name: &str) -> Rect {
     let text = h.text_area(name);
     let id = PlaceId {
         area: text,
-        by: EDITOR,
+        parent: EDITOR,
     };
 
     h.see::<Place>(&id).unwrap().rect
@@ -196,7 +196,7 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         let from = at(h, "a.md", "Заголовок", 0.0);
         let to = at(h, "a.md", "пункт", 1.0);
         h.exec.press(from, Button::Left);
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
         assert_eq!(h.focus(), area(h, "a.md"));
@@ -255,7 +255,7 @@ fn tab_line_stays_lit_while_the_preview_has_the_keys() {
     both(FILES, |h| {
         h.open("a.md", false);
         let lit = |h: &Harness| {
-            let theme = h.exec.seen().look().theme;
+            let theme = h.exec.views().look().theme;
             let strip = crate::panes::view::strip(false);
             let fills: Vec<u32> = h
                 .exec
@@ -295,7 +295,7 @@ fn selection_stays_while_the_text_scrolls() {
         h.wheel(middle, 3.0);
         h.wait(1000);
         assert_eq!(h.focus(), area(h, "a.md"));
-        let chosen = h.see::<Chosen>(&()).cloned().flatten();
+        let chosen = h.see::<PreviewSelection>(&()).cloned().flatten();
         assert!(
             chosen.is_some_and(|it| it.1 != it.2),
             "выделение уехало вместе с текстом"
@@ -344,17 +344,17 @@ fn toggle_and_share_survive_a_panic() {
         };
         h.exec.press(at, Button::Left);
         let to = Point { x: 0.0, ..at };
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
-        h.panic_at(Part::Preview, At::Handle, 0);
+        h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_fell();
         assert_eq!(aside(h).map(|it| it.share), Some(0.85));
         h.key("Ctrl+Shift+V");
         assert_eq!(aside(h), None);
-        h.panic_at(Part::Preview, At::Handle, 0);
+        h.panic_at(ComponentId::Preview, ComponentCall::Handle, 0);
         h.key("Ctrl+Shift+V");
         h.settle();
         h.assert_fell();
@@ -395,7 +395,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
         let to = at(h, "a.md", " и словом.", 0.5);
         h.pass(std::time::Duration::from_secs(1));
         h.exec.press(link, Button::Left);
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
         assert_eq!(
@@ -458,7 +458,7 @@ fn table_is_an_island_with_its_cells() {
         let text = place_of_text(h, "a.csv");
         let id = PlaceId {
             area: crate::panes::view::strip(false),
-            by: EDITOR,
+            parent: EDITOR,
         };
         let tabs = h.see::<Place>(&id).unwrap().rect;
         assert_eq!(tabs.width, text.width);
@@ -507,7 +507,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             x: preview.x - 100.0,
             ..grip
         };
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         h.settle();
         assert!(share(h) > 0.5);
@@ -520,7 +520,7 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             },
             Button::Left,
         );
-        h.exec.pointer(far);
+        h.exec.move_pointer(far);
         h.exec.release(far, Button::Left);
         h.settle();
         assert_eq!(share(h), 0.85);
@@ -548,14 +548,14 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             },
         ] {
             h.pass(std::time::Duration::from_secs(1));
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             assert_eq!(
                 h.exec.cursor(),
                 crate::exec::input::Cursor::EwResize,
                 "{at:?}"
             );
             h.exec.press(at, Button::Left);
-            h.exec.pointer(far);
+            h.exec.move_pointer(far);
             h.exec.release(far, Button::Left);
             h.settle();
             assert_eq!(share(h), 0.85, "{at:?}");
@@ -567,14 +567,14 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             x: drawn.x + drawn.width / 2.0,
             y: drawn.y - 10.0,
         };
-        h.exec.pointer(above);
-        assert_eq!(h.exec.seen().hot(&area(h, "a.md")), None);
+        h.exec.move_pointer(above);
+        assert_eq!(h.exec.views().hovered_source(&area(h, "a.md")), None);
     });
 }
 
 /// Нарисованное место предпросмотра: без границы над текстом и над вкладками.
 fn drawn(h: &Harness) -> Rect {
-    let islands = h.see::<crate::panes::view::Islands>(&()).unwrap();
+    let islands = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
 
     islands.1.map_or(Rect::default(), |(area, _)| area.into())
 }

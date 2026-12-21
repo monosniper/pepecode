@@ -6,7 +6,7 @@ use pepe_lib::platform::set_mode;
 use super::harness::both;
 use crate::{
     disk::msg::DiskMsg,
-    exec::{At, Part},
+    exec::{ComponentCall, ComponentId},
     texts::view::Text,
 };
 
@@ -24,7 +24,7 @@ fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
         h.key("Enter");
         h.settle();
         assert!(
-            !h.exec.closed(),
+            !h.exec.should_close(),
             "окно закрыто с незаписанным: {:?}",
             h.notice()
         );
@@ -58,7 +58,7 @@ fn quit_with_one_unwritable_file_keeps_the_window_and_the_edits() {
             h.dirty("ro/b.rs"),
         );
         assert!(
-            !h.exec.closed(),
+            !h.exec.should_close(),
             "окно закрыто с незаписанным: {state:?} {:?}",
             h.notice()
         );
@@ -87,7 +87,7 @@ fn foreign_change_before_the_confirmed_write_is_not_overwritten() {
             h.rewrite("a.rs", "чужое, длиннее\n");
             h.key("Enter");
             h.settle();
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
             assert_eq!(h.on_disk("a.rs"), "чужое, длиннее\n");
             assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("xalpha\n".into(), true));
             assert_eq!(h.questions(), 1, "вопрос о перемене");
@@ -109,7 +109,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
         h.key("x");
         h.key("Ctrl+S");
         let first = h.start();
-        h.panic_at(Part::Disk, At::Handle, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         let path = h.path("ro/b.rs");
         h.exec.send(DiskMsg::Live { path, live: false });
         h.assert_fell();
@@ -134,7 +134,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
             h.key("x");
             h.key("Ctrl+S");
             let first = h.start();
-            h.panic_at(Part::Disk, At::Handle, 0);
+            h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             let path = h.path("ro/b.rs");
             h.exec.send(DiskMsg::Live { path, live: false });
             h.assert_fell();
@@ -171,7 +171,7 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
             h.key("y");
             h.finish(first);
             h.settle();
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
             assert_eq!(h.on_disk("a.rs"), "xalpha\n");
             assert_eq!(
                 (h.text("a.rs"), h.dirty("a.rs")),
@@ -200,7 +200,7 @@ fn undone_during_the_write_is_asked_about_on_close() {
             }
             h.finish(first);
             h.settle();
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
             assert_eq!(h.text("a.rs"), "alpha\n", "вкладка на месте");
             assert!(h.title().is_some(), "о правках спрошено");
             h.key("Enter");
@@ -208,7 +208,7 @@ fn undone_during_the_write_is_asked_about_on_close() {
             h.wait(3000);
             assert_eq!(h.on_disk("a.rs"), "alpha\n", "записано нынешнее");
             match quit {
-                true => assert!(h.exec.closed()),
+                true => assert!(h.exec.should_close()),
                 false => assert!(h.see::<Text>(&h.path("a.rs")).is_none()),
             }
         });

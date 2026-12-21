@@ -9,22 +9,22 @@ use pepe_arch::{NS, check};
 const OK: &[(&str, &str)] = &[
     (
         "src/exec/input.rs",
-        "use crate::list::home;
-pub enum Act { Save, Quit, Undo }
+        "use crate::registry::default_handler;
+pub enum Action { Save, Quit, Undo }
 ",
     ),
     (
         "src/world/mod.rs",
-        "use crate::{exec::work::{Feed, Later}, list};
+        "use crate::{exec::work::{SubscriptionSender, PendingReply}, registry};
 pub trait World {}
 ",
     ),
     (
-        "src/list.rs",
+        "src/registry.rs",
         "use crate::{guard::msg::GuardMsg, texts::msg::TextsMsg};
-fn home(act: Act) -> Option<Msg> {
+fn default_handler(act: Action) -> Option<Msg> {
     Some(match act {
-        Act::Quit => GuardMsg::Quit.into(),
+        Action::Quit => GuardMsg::Quit.into(),
         _ => return None,
     })
 }
@@ -35,8 +35,8 @@ fn home(act: Act) -> Option<Msg> {
         "pub mod msg;
 mod open;
 pub mod view;
-pub struct Texts { open: Tracked<Open>, left: usize }
-const ACTS: &[Act] = &[Act::Save, Act::Undo];
+pub struct Texts { open: TrackedMap<Open>, left: usize }
+const ACTS: &[Action] = &[Action::Save, Action::Undo];
 impl Texts {
     pub fn new() -> Self { Texts::default() }
     fn go(&mut self, name: &'static str) {}
@@ -45,7 +45,7 @@ impl Component for Texts {
     fn handle(&mut self, msg: TextsMsg, cx: &mut Cx<Self>) {
         match msg {
             TextsMsg::Open => {}
-            TextsMsg::Close => match self.left { 0 => {} _ => cx.to(GuardMsg::Quit) },
+            TextsMsg::Close => match self.left { 0 => {} _ => cx.send(GuardMsg::Quit) },
         }
     }
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
@@ -70,7 +70,7 @@ impl Open { pub(super) fn go(&mut self) {} }
     (
         "src/texts/view.rs",
         "pub struct TextView { pub dirty: bool }
-pub fn beneath(seen: &mut Reader) {}
+pub fn beneath(seen: &mut TrackingReader) {}
 ",
     ),
     (
@@ -119,23 +119,28 @@ const BAD: &[(&str, &str, &str, &str)] = &[
         "Н1:1",
     ),
     ("src/texts/open.rs", "pub(super) fn", "pub fn", "Н1:2"),
-    ("src/texts/view.rs", "&mut Reader", "&mut TextView", "Н1:2"),
     (
         "src/texts/view.rs",
-        "&mut Reader",
+        "&mut TrackingReader",
+        "&mut TextView",
+        "Н1:2",
+    ),
+    (
+        "src/texts/view.rs",
+        "&mut TrackingReader",
         "&'a mut TextView",
         "Н1:2",
     ),
     // Н2: импорты.
     (
         "src/exec/input.rs",
-        "crate::list::home",
+        "crate::registry::default_handler",
         "crate::texts::Texts",
         "Н2:1",
     ),
     (
         "src/exec/input.rs",
-        "crate::list::home",
+        "crate::registry::default_handler",
         "super::super::texts::Texts",
         "Н2:1",
     ),
@@ -145,7 +150,12 @@ const BAD: &[(&str, &str, &str, &str)] = &[
         "use super::{guard::msg::GuardMsg, exec",
         "Н2:1",
     ),
-    ("src/world/mod.rs", "list}", "guard::msg::GuardMsg}", "Н2:1"),
+    (
+        "src/world/mod.rs",
+        "registry}",
+        "guard::msg::GuardMsg}",
+        "Н2:1",
+    ),
     // Н3: сброс.
     (
         "src/guard/mod.rs",
@@ -233,7 +243,12 @@ const BAD: &[(&str, &str, &str, &str)] = &[
     ),
     // Н6: действие без владельца.
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
-    ("src/list.rs", "Act::Quit =>", "Act::Save =>", "Н6:2"),
+    (
+        "src/registry.rs",
+        "Action::Quit =>",
+        "Action::Save =>",
+        "Н6:2",
+    ),
 ];
 
 /// Нарушения дерева `OK` с правкой `edit`: "Н1:строка файла" через пробел.

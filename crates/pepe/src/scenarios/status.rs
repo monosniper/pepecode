@@ -15,13 +15,13 @@ use super::{
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::Cursor,
-        view::{ActivityView, Point, Sign, Working},
+        view::{ActivityView, Point, WorkIndicator, WorkIndicators},
     },
-    guard::view::Quitting,
-    list::UNLIT,
-    panes::view::Shown,
+    guard::view::ExitPending,
+    panes::view::ShownFiles,
+    registry::UNUSED_INDICATORS,
     status::{msg::StatusMsg, view::STATUS},
     texts::msg::{Cause, How, TextsMsg},
 };
@@ -41,8 +41,8 @@ fn shown(h: &Harness) -> Vec<String> {
 }
 
 /// Горящие знаки наших работ.
-fn signs(h: &Harness) -> Vec<Sign> {
-    let working = h.see::<Working>(&()).unwrap().iter();
+fn signs(h: &Harness) -> Vec<WorkIndicator> {
+    let working = h.see::<WorkIndicators>(&()).unwrap().iter();
 
     working.map(|(sign, _)| *sign).collect()
 }
@@ -68,7 +68,7 @@ fn middle(h: &Harness, text: &str) -> Point {
 fn sign_goes_out_at_every_end_of_the_work() {
     both(&[("a.txt", "раз\n"), ("b.txt", "два\n")], |h| {
         h.ask_open("a.txt", false);
-        assert_eq!(signs(h), [Sign::Opening]);
+        assert_eq!(signs(h), [WorkIndicator::Opening]);
         assert_eq!(shown(h), ["Открытие"]);
         h.work();
         assert_eq!(signs(h), [], "ответ");
@@ -76,7 +76,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
 
         h.ask_open("b.txt", false);
         let taken = h.start();
-        assert_eq!(signs(h), [Sign::Opening], "чтение идёт");
+        assert_eq!(signs(h), [WorkIndicator::Opening], "чтение идёт");
         h.close("b.txt");
         assert_eq!(signs(h), [], "отмена");
         h.finish(taken);
@@ -84,14 +84,14 @@ fn sign_goes_out_at_every_end_of_the_work() {
 
         h.key("§");
         h.key("Ctrl+S");
-        assert_eq!(signs(h), [Sign::Saving]);
+        assert_eq!(signs(h), [WorkIndicator::Saving]);
         h.settle();
         assert_eq!(signs(h), [], "поток упал");
         assert_eq!(h.notice(), Some((NOTICE, Tone::Error)));
         h.key("Ctrl+Z");
 
         h.ask_open("b.txt", false);
-        h.panic_at(Part::Texts, At::On, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_fell();
         assert_eq!(signs(h), [], "хозяин сброшен");
@@ -105,8 +105,8 @@ fn sign_of_the_former_project_goes_out() {
         h.ask_open("a.txt", false);
         let root = h.path("другой");
         fs::create_dir_all(&root).unwrap();
-        h.exec.project(root);
-        assert_eq!(signs(h), [Sign::Listing], "каталог нового");
+        h.exec.set_project(root);
+        assert_eq!(signs(h), [WorkIndicator::Listing], "каталог нового");
         h.settle();
         assert_eq!(h.text("a.txt"), "<закрыт>");
     });
@@ -123,7 +123,7 @@ fn colours_hover_and_checks_light_nothing() {
         h.work();
         assert_eq!(signs(h), [], "ответ сервера держится");
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         assert_eq!(signs(h), [], "сверка с диском");
     });
 }
@@ -134,21 +134,24 @@ fn the_earliest_work_is_shown() {
     both(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         let of = |h: &Harness| shown(h)[1].clone();
-        h.exec.send(WitnessMsg::Work(Sign::Searching, "первая"));
+        h.exec
+            .send(WitnessMsg::Work(WorkIndicator::Searching, "первая"));
         h.wait(10);
         let busy = ActivityView {
-            sign: Sign::Indexing,
+            indicator: WorkIndicator::Indexing,
             since: h.exec.now(),
             percent: Some(42),
         };
         h.exec.send(WitnessMsg::Busy(Some(busy)));
         h.wait(10);
-        h.exec.send(WitnessMsg::Work(Sign::Copying, "вторая"));
-        h.exec.send(WitnessMsg::Work(Sign::Searching, "третья"));
-        assert_eq!(signs(h), [Sign::Searching, Sign::Copying]);
+        h.exec
+            .send(WitnessMsg::Work(WorkIndicator::Copying, "вторая"));
+        h.exec
+            .send(WitnessMsg::Work(WorkIndicator::Searching, "третья"));
+        assert_eq!(signs(h), [WorkIndicator::Searching, WorkIndicator::Copying]);
         assert_eq!(of(h), "Поиск");
         h.exec.send(WitnessMsg::Drop("первая"));
-        assert_eq!(signs(h), [Sign::Copying, Sign::Searching]);
+        assert_eq!(signs(h), [WorkIndicator::Copying, WorkIndicator::Searching]);
         assert_eq!(shown(h)[1..3], ["Индексация", "42%"]);
         h.exec.send(WitnessMsg::Busy(None));
         assert_eq!(of(h), "Копирование");
@@ -163,13 +166,13 @@ fn the_earliest_work_is_shown() {
 fn activity_of_a_fallen_owner_is_gone() {
     both(&[("a.txt", "раз\n")], |h| {
         let busy = ActivityView {
-            sign: Sign::Indexing,
+            indicator: WorkIndicator::Indexing,
             since: h.exec.now(),
             percent: None,
         };
         h.exec.send(WitnessMsg::Busy(Some(busy)));
         assert_eq!(shown(h), ["Индексация"]);
-        h.panic_at(Part::Witness, At::On, 0);
+        h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_fell();
         assert_eq!(shown(h), [NOTICE]);
@@ -182,23 +185,25 @@ fn sign_turns_by_a_frame_at_a_time() {
     both(&[("a.txt", "раз\n")], |h| {
         h.wait(3000);
         assert_eq!(h.exec.sleep_until(), None);
-        h.exec.send(WitnessMsg::Work(Sign::Searching, "работа"));
-        let (start, frames) = (h.exec.now(), h.exec.frames());
+        h.exec
+            .send(WitnessMsg::Work(WorkIndicator::Searching, "работа"));
+        let (start, frames) = (h.exec.now(), h.exec.frame_count());
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN));
         h.pass(SPIN);
         h.pass(SPIN);
-        assert_eq!(h.exec.frames(), frames + 2);
+        assert_eq!(h.exec.frame_count(), frames + 2);
         h.pass(SPIN / 2);
-        assert_eq!(h.exec.frames(), frames + 2);
+        assert_eq!(h.exec.frame_count(), frames + 2);
         // Работа сменилась без перерыва - вращение то же.
-        h.exec.send(WitnessMsg::Work(Sign::Copying, "другая"));
+        h.exec
+            .send(WitnessMsg::Work(WorkIndicator::Copying, "другая"));
         h.exec.send(WitnessMsg::Drop("работа"));
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN * 3));
         h.exec.send(WitnessMsg::Drop("другая"));
         assert_eq!(h.exec.sleep_until(), None);
 
         let mut busy = ActivityView {
-            sign: Sign::Indexing,
+            indicator: WorkIndicator::Indexing,
             since: h.exec.now(),
             percent: None,
         };
@@ -394,7 +399,7 @@ fn refused_save_is_told_until_a_save_succeeds() {
             "{many}"
         );
 
-        h.panic_at(Part::Status, At::On, 0);
+        h.panic_at(ComponentId::Status, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_fell();
         h.key("Down");
@@ -438,7 +443,7 @@ fn closing_that_waits_for_a_save_is_told_over_everything() {
         h.key("Ctrl+S");
         show(h, "сказано");
         h.exec.close_requested();
-        assert!(h.see::<Quitting>(&()).is_some());
+        assert!(h.see::<ExitPending>(&()).is_some());
         assert_eq!(
             h.notice(),
             Some(("окно закроется, когда файлы запишутся", Tone::Plain))
@@ -446,7 +451,7 @@ fn closing_that_waits_for_a_save_is_told_over_everything() {
         h.key("Down");
         assert_eq!(h.notice(), None);
         h.settle();
-        assert!(!h.exec.closed(), "действие отменило закрытие");
+        assert!(!h.exec.should_close(), "действие отменило закрытие");
     });
 }
 
@@ -459,14 +464,14 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
             h.key("x");
             h.key("Ctrl+S");
             h.exec.close_requested();
-            assert!(h.see::<Quitting>(&()).is_some());
+            assert!(h.see::<ExitPending>(&()).is_some());
             let at = h.at(&h.text_area("a.txt"), 0, 1);
             match wheel {
                 true => h.wheel(at, 1.0),
                 false => h.press(at, crate::exec::input::Button::Left),
             }
             h.settle();
-            assert!(!h.exec.closed(), "колесо: {wheel}");
+            assert!(!h.exec.should_close(), "колесо: {wheel}");
         });
     }
 }
@@ -479,8 +484,8 @@ fn failure_leads_to_the_journal() {
         |h| {
             h.open("a.txt", false);
             h.exec.send(StatusMsg::Journal(h.path("pepe.log")));
-            for part in [Part::Search, Part::Status] {
-                h.panic_at(part, At::On, 0);
+            for part in [ComponentId::Search, ComponentId::Status] {
+                h.panic_at(part, ComponentCall::OnEvent, 0);
                 h.key("Down");
                 h.assert_fell();
                 assert_eq!(h.notice(), Some((NOTICE, Tone::Error)), "{part:?}");
@@ -488,25 +493,25 @@ fn failure_leads_to_the_journal() {
             }
             h.key("Down");
             assert_eq!(h.notice(), None);
-            h.exec.stumbled();
+            h.exec.handle_internal_panic();
             h.exec.sleep_until();
             assert_eq!(h.notice(), Some((NOTICE, Tone::Error)));
 
             let path = middle(h, "a.txt");
-            h.exec.pointer(path);
+            h.exec.move_pointer(path);
             assert_eq!(h.exec.cursor(), Cursor::Default);
             let at = middle(h, NOTICE);
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             assert_eq!(h.exec.cursor(), Cursor::Pointer);
             h.press(at, crate::exec::input::Button::Left);
             h.settle();
-            let shown = h.see::<Shown>(&()).unwrap();
+            let shown = h.see::<ShownFiles>(&()).unwrap();
             assert_eq!(shown.active(), Some(&h.path("pepe.log")));
             assert_eq!(h.focus(), h.text_area("pepe.log"));
 
             // Прочие сообщения не нажимаются.
             show(h, "сказано");
-            h.exec.pointer(middle(h, "сказано"));
+            h.exec.move_pointer(middle(h, "сказано"));
             assert_eq!(h.exec.cursor(), Cursor::Default);
         },
     );
@@ -532,10 +537,10 @@ fn encoding_is_lit_under_the_pointer() {
         let drawn = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS).next().unwrap());
         let rest = drawn(h);
         let at = middle(h, "UTF-8");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         assert_ne!(drawn(h), rest);
-        h.exec.pointer(Point { x: at.x, y: 200.0 });
+        h.exec.move_pointer(Point { x: at.x, y: 200.0 });
         assert_eq!(drawn(h), rest);
     });
 }
@@ -568,7 +573,7 @@ fn line_tells_about_the_shown_text() {
 
         let ready = |h: &mut Harness| {
             h.servers_ready();
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
             assert_eq!(shown(h)[1], "Rust · rust");
         };
         ready(h);
@@ -626,29 +631,31 @@ fn line_of_a_file_without_text_is_its_path() {
 #[test]
 fn every_sign_is_lit_or_awaited() {
     let lit = [
-        Sign::Opening,
-        Sign::Listing,
-        Sign::Moving,
-        Sign::Copying,
-        Sign::Saving,
-        Sign::SavingSettings,
-        Sign::Searching,
-        Sign::Replacing,
-        Sign::Defining,
-        Sign::Providing,
-        Sign::Indexing,
-        Sign::Referencing,
-        Sign::CheckingEnvironment,
-        Sign::Installing,
-        Sign::ReadingVideoFrame,
-        Sign::Branching,
-        Sign::Viewing,
-        Sign::Switching,
-        Sign::Choosing,
-        Sign::Connecting,
-        Sign::Chatting,
+        WorkIndicator::Opening,
+        WorkIndicator::Listing,
+        WorkIndicator::Moving,
+        WorkIndicator::Copying,
+        WorkIndicator::Saving,
+        WorkIndicator::SavingSettings,
+        WorkIndicator::Searching,
+        WorkIndicator::Replacing,
+        WorkIndicator::Defining,
+        WorkIndicator::Providing,
+        WorkIndicator::Indexing,
+        WorkIndicator::Referencing,
+        WorkIndicator::CheckingEnvironment,
+        WorkIndicator::Installing,
+        WorkIndicator::ReadingVideoFrame,
+        WorkIndicator::Branching,
+        WorkIndicator::Viewing,
+        WorkIndicator::Switching,
+        WorkIndicator::Choosing,
+        WorkIndicator::Connecting,
+        WorkIndicator::Chatting,
     ];
-    let awaited = UNLIT.iter().flat_map(|(_, signs)| signs.iter().copied());
+    let awaited = UNUSED_INDICATORS
+        .iter()
+        .flat_map(|(_, signs)| signs.iter().copied());
     let mut known: Vec<String> = lit
         .into_iter()
         .chain(awaited)

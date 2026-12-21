@@ -6,77 +6,81 @@ use std::{
 };
 
 use super::{
-    At, Exec,
-    component::{Step, Torn},
-    fuse,
+    ComponentCall, Exec,
+    component::{InterruptedDelivery, Step},
     input::Input,
-    key::{Family, KeyRef, Put, Read, Reader, Stored, Value},
+    panic_injection,
+    published::{Dependency, PutResult, StoredView, TrackingReader, ViewId, ViewTypeId, ViewValue},
     view::{Area, AreaRef, Place, StackView},
 };
 
 /// Пересчётов одного экземпляра за публикацию; больше - круг видов.
-const ROUNDS: usize = 64;
+const MAX_RECOMPUTES: usize = 64;
 
 /// Кто из видов что прочёл.
 #[derive(Default)]
-pub(super) struct Readers {
-    by_read: BTreeMap<Read, BTreeSet<KeyRef>>,
-    of: BTreeMap<KeyRef, Vec<Read>>,
+pub(super) struct DependencyGraph {
+    dependents: BTreeMap<Dependency, BTreeSet<ViewId>>,
+    dependencies: BTreeMap<ViewId, Vec<Dependency>>,
 }
 
-impl Readers {
+impl DependencyGraph {
     /// Экземпляр `key` прочёл `reads`; пусто - экземпляра нет.
-    fn set(&mut self, key: &KeyRef, mut reads: Vec<Read>) {
+    fn set(&mut self, key: &ViewId, mut reads: Vec<Dependency>) {
         reads.sort();
         reads.dedup();
-        if self.of.get(key).is_some_and(|before| *before == reads) {
+        if self
+            .dependencies
+            .get(key)
+            .is_some_and(|before| *before == reads)
+        {
             return;
         }
-        for read in self.of.remove(key).unwrap_or_default() {
-            if let Some(readers) = self.by_read.get_mut(&read) {
+        for read in self.dependencies.remove(key).unwrap_or_default() {
+            if let Some(readers) = self.dependents.get_mut(&read) {
                 readers.remove(key);
                 if readers.is_empty() {
-                    self.by_read.remove(&read);
+                    self.dependents.remove(&read);
                 }
             }
         }
         for read in &reads {
-            self.by_read
+            self.dependents
                 .entry(read.clone())
                 .or_default()
                 .insert(key.clone());
         }
         if !reads.is_empty() {
-            self.of.insert(key.clone(), reads);
+            self.dependencies.insert(key.clone(), reads);
         }
     }
 
-    fn of(&self, read: &Read) -> impl Iterator<Item = &KeyRef> {
-        self.by_read.get(read).into_iter().flatten()
+    fn dependents_of(&self, read: &Dependency) -> impl Iterator<Item = &ViewId> {
+        self.dependents.get(read).into_iter().flatten()
     }
 }
 
 /// Одна публикация.
 #[derive(Default)]
-struct Round {
-    queue: BTreeSet<KeyRef>,
-    changed: BTreeSet<KeyRef>,
-    times: BTreeMap<KeyRef, usize>,
-    stack: bool,
+struct Publication {
+    queue: BTreeSet<ViewId>,
+    changed: BTreeSet<ViewId>,
+    recomputes: BTreeMap<ViewId, usize>,
+    stack_changed: bool,
     /// Строки ввода, вместо которых появилась другая.
-    lines: Vec<AreaRef>,
+    replaced_inputs: Vec<AreaRef>,
 }
 
 impl Exec {
     /// Публикует тронутое `touched` и своё `own`; наблюдателям - один шаг на публикацию.
     pub(super) fn publish(
         &mut self,
-        touched: impl IntoIterator<Item = KeyRef>,
-        own: Vec<(KeyRef, Value)>,
+        touched: impl IntoIterator<Item = ViewId>,
+        own: Vec<(ViewId, ViewValue)>,
     ) {
-        let mut round = Round {
+        let mut round = Publication {
             queue: touched.into_iter().collect(),
-            ..Round::default()
+            ..Publication::default()
         };
         let mut fallen = BTreeSet::new();
         for (key, value) in own {
@@ -84,87 +88,95 @@ impl Exec {
         }
         loop {
             while let Some(key) = round.queue.pop_first() {
-                let Some(part) = key.part() else {
+                let Some(part) = key.publisher() else {
                     continue;
                 };
-                let times = round.times.entry(key.clone()).or_default();
+                let times = round.recomputes.entry(key.clone()).or_default();
                 *times += 1;
-                assert!(*times < ROUNDS, "круг видов у {key:?}");
+                assert!(*times < MAX_RECOMPUTES, "круг видов у {key:?}");
                 #[cfg(test)]
                 {
                     *self.counts.views.entry(key.clone()).or_default() += 1;
                 }
-                let mut reader = Reader {
-                    seen: self.seen(),
-                    reads: Vec::new(),
+                let mut reader = TrackingReader {
+                    views: self.views(),
+                    dependencies: Vec::new(),
                 };
                 let view = catch_unwind(AssertUnwindSafe(|| {
-                    fuse::call(part, At::View, || self.parts.view(part, &key, &mut reader))
+                    panic_injection::call(part, ComponentCall::ComputeView, || {
+                        self.components.compute_view(part, &key, &mut reader)
+                    })
                 }));
-                let reads = reader.reads;
+                let reads = reader.dependencies;
                 match view {
                     Ok(view) => {
-                        self.readers.set(&key, reads);
+                        self.dependency_graph.set(&key, reads);
                         self.put(&key, view, &mut round);
                     }
                     // Прошлое опубликованное остаётся до пересчёта после сброса.
                     Err(_) => _ = fallen.insert(part),
                 }
             }
-            if !std::mem::take(&mut round.stack) {
+            if !std::mem::take(&mut round.stack_changed) {
                 break;
             }
             let (view, lines) = self.stack_view();
-            round.lines.extend(lines);
-            self.put(&KeyRef::Stack(()), Some(Value::Stack(view)), &mut round);
+            round.replaced_inputs.extend(lines);
+            self.put(&ViewId::Stack(()), Some(ViewValue::Stack(view)), &mut round);
         }
         if !round.changed.is_empty() {
             self.push(Step::Changed(round.changed.into_iter().collect()));
         }
-        for line in round.lines {
+        for line in round.replaced_inputs {
             self.push(Step::Input(line, Input::Close));
         }
         for part in fallen {
-            self.fall(part, Torn::default());
+            self.reset_panicked(part, InterruptedDelivery::default());
         }
     }
 
     /// `Stack` после выбора верхнего уровня.
     pub(super) fn republish_stack(&mut self) {
         let (view, _) = self.stack_view();
-        self.publish([], vec![(KeyRef::Stack(()), Value::Stack(view))]);
+        self.publish([], vec![(ViewId::Stack(()), ViewValue::Stack(view))]);
     }
 
     fn stack_view(&mut self) -> (StackView, Vec<AreaRef>) {
         let fonts = &self.fonts;
-        let seen = super::Seen {
+        let seen = super::ViewReader {
             published: &self.published,
             fonts,
         };
 
-        self.stack_state.recompute(&seen)
+        self.area_stack.recompute(&seen)
     }
 
-    fn put(&mut self, key: &KeyRef, value: Option<Value>, round: &mut Round) {
+    fn put(&mut self, key: &ViewId, value: Option<ViewValue>, round: &mut Publication) {
         let put = self.published.put(key, value);
-        if put == Put::Same {
+        if put == PutResult::Unchanged {
             return;
         }
         round.changed.insert(key.clone());
-        round
-            .queue
-            .extend(self.readers.of(&Read::One(key.clone())).cloned());
-        if let KeyRef::Place(id) = key {
-            round
-                .queue
-                .extend(self.readers.of(&Read::Place(id.area.clone())).cloned());
+        round.queue.extend(
+            self.dependency_graph
+                .dependents_of(&Dependency::View(key.clone()))
+                .cloned(),
+        );
+        if let ViewId::Place(id) = key {
+            round.queue.extend(
+                self.dependency_graph
+                    .dependents_of(&Dependency::AreaPlace(id.area.clone()))
+                    .cloned(),
+            );
         }
-        let family: Family = key.family();
-        if put == Put::Listed {
-            round
-                .queue
-                .extend(self.readers.of(&Read::List(family)).cloned());
+        let family: ViewTypeId = key.view_type();
+        if put == PutResult::AddedOrRemoved {
+            round.queue.extend(
+                self.dependency_graph
+                    .dependents_of(&Dependency::ViewList(family))
+                    .cloned(),
+            );
         }
-        round.stack |= [Area::FAMILY, Place::FAMILY].contains(&family);
+        round.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&family);
     }
 }

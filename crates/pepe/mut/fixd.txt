@@ -15,19 +15,20 @@
 
 # d04 место подписи - во всю ширину после конца строки
 @ texts/pointer.rs
--        spot.has(at).then(|| Tip {
-+        (at.x >= spot.x && spot.y <= at.y && at.y < spot.y + spot.height).then(|| Tip {
+-        spot.contains(at).then(|| TooltipContent {
++        (at.x >= spot.x && spot.y <= at.y && at.y < spot.y + spot.height).then(|| TooltipContent {
 
 # d05 колесо рамки, статуса, окошек - тому, что под точкой
 @ exec/input/pointer.rs
--        Some(match under.past.text || self.barred(&area) {
-+        Some(match self.barred(&area) {
+-        Some(
+-            match under.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
++        Some(match self.is_blocked_by_overlay(&area) {
 
 # d06 короткое меню колесо берёт себе
 @ popup/mod.rs
--            _ => under.rolls_text(),
+-            _ => under.with_wheel_to_text(),
 +            _ if *area == AreaId::Menu => under,
-+            _ => under.rolls_text(),
++            _ => under.with_wheel_to_text(),
 
 # d07 длинное меню колесо отдаёт тексту
 @ popup/mod.rs
@@ -36,49 +37,56 @@
 
 # d08 короткий список дополнения колесо берёт себе
 @ completion/mod.rs
--        Some(if long { under } else { under.rolls_text() })
+-        Some(if long {
+-            under
+-        } else {
+-            under.with_wheel_to_text()
+-        })
 +        Some(under)
 
 # d09 строка статуса колесо берёт себе
 @ status/mod.rs
--        Some(under.rolls_text())
+-        Some(under.with_wheel_to_text())
 +        Some(under)
 
 # d10 мигание начинает всякая перемена вида
 @ texts/mod.rs
--                if moved || matches!(key, KeyRef::Caret(_)) {
+-                if moved || matches!(key, ViewId::Caret(_)) {
 +                if moved || true {
 
 # d11 мигание не начинает и смена курсора
 @ texts/mod.rs
--                if moved || matches!(key, KeyRef::Caret(_)) {
+-                if moved || matches!(key, ViewId::Caret(_)) {
 +                if moved {
 
 # d12 рамка над затемнением и оверлеями
-@ exec/stack.rs
--const FRAME: usize = 3;
-+const FRAME: usize = 9;
+@ exec/area_stack.rs
+-const FRAME_LEVEL: usize = 3;
++const FRAME_LEVEL: usize = 9;
 
 # d13 нажатие рамки не держит окошко
 @ exec/input/pointer.rs
--        let Some(lines) = self.press_past((&area, &under), button, act.is_some()) else {
+-        let Some(lines) = self.close_on_outside_press((&area, &under), button, act.is_some())
+-        else {
 -            return;
 -        };
-+        let lines = self.press_past((&area, &under), button, act.is_some());
-+        if lines.is_none() && !self.framed(&area) {
++        let lines = self.close_on_outside_press((&area, &under), button, act.is_some());
++        if lines.is_none() && !self.is_window_frame(&area) {
 +            return;
 +        }
 +        let lines = lines.unwrap_or_default();
 
 # d14 под окошком рамка отвечает указателю
 @ exec/input/pointer.rs
--        self.missed(area).iter().any(|(_, (_, passes))| !passes)
-+        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
+-        self.overlays_above(area)
+-            .iter()
+-            .any(|(_, (_, passes))| !passes)
++        !self.is_window_frame(area) && self.overlays_above(area).iter().any(|(_, (_, passes))| !passes)
 
 # d15 края окна под окошком и меню
-@ exec/stack.rs
--const RIM: usize = 10;
-+const RIM: usize = 3;
+@ exec/area_stack.rs
+-const RESIZE_BORDER_LEVEL: usize = 10;
++const RESIZE_BORDER_LEVEL: usize = 3;
 
 # d16 края окна держит окошко
 @ exec/input/pointer.rs
@@ -104,13 +112,13 @@
 # d20 поле вокруг текста меню не даёт
 = нажатие правой кнопкой доходит до поля и без меню под точкой, открытое им меню заменяет прежнее
 @ panes/mod.rs
--                        menu: Some(Act::Menu),
--                        source: Source::Around,
-+                        source: Source::Around,
+-                        menu_action: Some(Action::Menu),
+-                        source: InputSource::EditorMargin,
++                        source: InputSource::EditorMargin,
 
 # d21 правая кнопка на поле ставит курсор
 @ texts/pointer.rs
--        if !selected && !open.many() && source != Source::Around {
+-        if !selected && !open.many() && source != InputSource::EditorMargin {
 +        if !selected && !open.many() {
 
 # d22 правая кнопка на поле другой панели - меню текста с клавишами
@@ -120,13 +128,13 @@
 
 # d23 Enter с лишними модификаторами в строке - ничего
 @ exec/input/keys.rs
--            let reading = accepted(table.read(keys.context), keys.context, view);
-+            let reading = table.read(keys.context);
+-            let reading = normalize_enter(table.interpret(keys.context), keys.context, view);
++            let reading = table.interpret(keys.context);
 
 # d24 Shift+Enter у строки, которая его берёт, - тоже ввод
 @ exec/input/keys.rs
--        Reading::Own(act) if line && enter(&act) && !view.acts.contains(&act) => {
-+        Reading::Own(act) if line && enter(&act) => {
+-        KeyMeaning::ContextAction(act) if line && enter(&act) && !view.actions.contains(&act) => {
++        KeyMeaning::ContextAction(act) if line && enter(&act) => {
 
 # d25 доезд, прерванный до первого шага, показывает полосу
 @ widget/scroll.rs
@@ -145,8 +153,8 @@
 
 # d28 запись по Ctrl+S строку статуса не гасит
 @ texts/mod.rs
--            Input::Act(K::FileSave, _) => self.save(path, (false, true), cx),
-+            Input::Act(K::FileSave, _) => self.save(path, (false, false), cx),
+-            Input::Action(K::FileSave, _) => self.save(path, (false, true), cx),
++            Input::Action(K::FileSave, _) => self.save(path, (false, false), cx),
 
 # d29 клавиши - тексту, только когда файл прочтён
 @ texts/files.rs
@@ -175,8 +183,8 @@
 
 # d34 протяжка выделения текста ведёт вид указателя за местом
 @ exec/input/pointer.rs
--        let field = grabbed.is_some_and(|it| it.grab == Grab::Field);
-+        let field = grabbed.is_some_and(|it| it.grab != Grab::Carry);
+-        let field = grabbed.is_some_and(|it| it.capture == PointerCapture::FieldSelection);
++        let field = grabbed.is_some_and(|it| it.capture != PointerCapture::DragItem);
 
 # d35 строка броска из дерева - по одной высоте и над текстом
 @ files/carry.rs
@@ -185,5 +193,6 @@
 
 # d36 под окошком колесо - тому, что под точкой
 @ exec/input/pointer.rs
--        Some(match under.past.text || self.barred(&area) {
-+        Some(match under.past.text {
+-        Some(
+-            match under.passes_through.wheel_to_text || self.is_blocked_by_overlay(&area) {
++        Some(match under.passes_through.wheel_to_text {

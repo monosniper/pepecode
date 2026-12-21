@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_ui::syntax::Colors;
 
 use crate::{
-    exec::{AskId, Asker, work::Answer},
+    exec::{QuestionId, Responder, work::Answer},
     world::ParseResult,
 };
 
@@ -29,9 +29,9 @@ pub enum ParseMsg {
     },
     /// Поставлены грамматики: все тексты разбираются заново.
     Restart,
-    Ask(Question, Asker<super::Parse>),
+    Ask(Question, Responder<super::Parse>),
     /// Вопрос снят спросившим.
-    Withdrawn(AskId),
+    Withdrawn(QuestionId),
 }
 
 #[derive(Debug)]

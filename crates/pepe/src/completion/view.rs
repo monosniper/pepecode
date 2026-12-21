@@ -9,7 +9,7 @@ use pepe_ui::{
 };
 
 use crate::{
-    exec::{Key, One},
+    exec::{SinglePublisher, ViewType},
     popup::view::Lists,
 };
 
@@ -76,10 +76,10 @@ impl Lists for OfferView {
     }
 }
 
-pub struct Offer;
+pub struct CompletionList;
 
-impl Key for Offer {
-    type Pub = One<super::Completion>;
+impl ViewType for CompletionList {
+    type Publisher = SinglePublisher<super::Completion>;
     type Id = ();
     type Value = OfferView;
 }

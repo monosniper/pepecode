@@ -19,11 +19,11 @@ use super::{
 use crate::{
     disk::msg::DiskMsg,
     exec::{
-        Part,
-        input::{Button, Source},
-        view::{AreaId, AreaRef, Hot, Point},
+        ComponentId,
+        input::{Button, InputSource},
+        view::{AreaId, AreaRef, Point, PointerTarget},
     },
-    popup::view::Listed,
+    popup::view::OpenMenu,
     setup::view::SCREEN,
     texts::{
         msg::{How, TextsMsg},
@@ -67,7 +67,7 @@ fn applied(h: &mut Harness, text: &str) {
 
 /// Подпись сочетания действия `act` в опубликованном виде.
 fn label(h: &Harness, act: K) -> String {
-    h.exec.seen().look().keys.get(act).to_owned()
+    h.exec.views().look().keys.get(act).to_owned()
 }
 
 /// Подпись действия `act` при настройках по умолчанию.
@@ -150,7 +150,7 @@ fn same_settings_text_is_applied_once() {
             }
             let done = h.start();
             h.finish(done);
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
         }
         let now = h.notice().map(|(text, _)| text.to_owned());
         assert_eq!(now, told, "ответ записи применён");
@@ -176,7 +176,7 @@ impl Harness {
 }
 
 fn menu_area() -> AreaRef {
-    AreaRef::new(Part::Popup, AreaId::Menu)
+    AreaRef::new(ComponentId::Popup, AreaId::Menu)
 }
 
 /// Строки меню текста подписаны сочетаниями из файла настроек, а не умолчаниями.
@@ -189,7 +189,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
         let at = h.at(&h.text_area("a.txt"), 0, 1);
         h.press(at, Button::Right);
         let copy = pepe_lib::popup::label(K::EditCopy, false).0;
-        let menu = h.see::<Listed>(&()).expect("меню");
+        let menu = h.see::<OpenMenu>(&()).expect("меню");
         let item = menu.items.iter().find(|item| item.text == copy);
         assert_eq!(
             item.map(|it| it.key),
@@ -213,11 +213,13 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
 
 /// Что под точкой `at` экрана настроек.
 fn under(h: &mut Harness, at: Point) -> Option<FormSpot> {
-    h.exec.pointer(at);
-    let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+    h.exec.move_pointer(at);
+    let over = h
+        .see::<PointerTarget>(&())
+        .and_then(|hot| hot.hovered.clone());
 
     match over {
-        Some((_, Source::Form(spot))) => Some(spot),
+        Some((_, InputSource::Settings(spot))) => Some(spot),
         _ => None,
     }
 }

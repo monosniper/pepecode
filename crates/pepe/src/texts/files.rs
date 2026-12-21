@@ -15,11 +15,11 @@ use super::{
     unsaved,
 };
 use crate::{
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
         Cx,
-        view::{EDITOR, Place, PlaceId, Sign},
-        work::{Answer, Lane, Query},
+        view::{EDITOR, Place, PlaceId, WorkIndicator},
+        work::{Answer, Query, WorkQueue},
     },
     guard::msg::GuardMsg,
     layout::msg::LayoutMsg,
@@ -27,7 +27,7 @@ use crate::{
         msg::{Order, PanesMsg},
         view::text_area,
     },
-    session::view::Closed,
+    session::view::ClosedFilePlacement,
     status::msg::StatusMsg,
 };
 
@@ -43,7 +43,7 @@ impl Texts {
 
     /// Запись нынешнего текста, если он правлен; файл уже пишется - ещё раз после неё.
     pub(super) fn save(&mut self, path: &PathBuf, (over, asked): (bool, bool), cx: &mut Cx<Self>) {
-        let during = cx.seen().version::<Writing>(path);
+        let during = cx.views().version::<PendingWrite>(path);
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
@@ -65,7 +65,7 @@ impl Texts {
         let Some(again) = self.open.get(path).and_then(|open| open.again) else {
             return;
         };
-        let writing = cx.seen().version::<Writing>(path);
+        let writing = cx.views().version::<PendingWrite>(path);
         if writing == Some(again.during) {
             return;
         }
@@ -106,13 +106,15 @@ impl Texts {
             self.encodings.get(&path).copied(),
             how.template,
         );
-        let read = Query::new(Lane::Reads, move |world| {
+        let read = Query::new(WorkQueue::Reads, move |world| {
             let created = template.map_or(Ok(()), |template| world.create(&file, template));
             let read = created.and_then(|()| world.read(&file, wanted));
 
             read.map_err(|error| format!("{}: {error}", file.display()))
         });
-        let read = read.at(opening_slot(&path)).sign(Sign::Opening);
+        let read = read
+            .in_slot(opening_slot(&path))
+            .indicator(WorkIndicator::Opening);
         cx.query(read, move |answer| {
             let path = path.clone();
 
@@ -128,11 +130,11 @@ impl Texts {
         self.wait(cx);
         let (buffer, stamp) = match answer {
             Answer::Fresh(Ok(read)) => read,
-            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
+            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
             Answer::Cached(_) | Answer::Failed => {
                 let failed = Phrase::ReadFailed(&path.display()).to_string();
 
-                return cx.to(StatusMsg::Fail(failed));
+                return cx.send(StatusMsg::Fail(failed));
             }
         };
         let mut open = Open::new(buffer, Some(stamp), opening.how.peek);
@@ -141,7 +143,7 @@ impl Texts {
             open.replace(text);
         }
         // Место прошлого закрытия; цель перехода важнее его курсора.
-        if let Some(placement) = cx.see::<Closed>(&path) {
+        if let Some(placement) = cx.read::<ClosedFilePlacement>(&path) {
             open.put(placement);
         }
         self.open.insert(path.clone(), open, cx);
@@ -178,9 +180,9 @@ impl Texts {
         };
         if !all.is_empty() {
             if let Some(share) = share.filter(|_| empty) {
-                cx.to(LayoutMsg::Share(share));
+                cx.send(LayoutMsg::Share(share));
             }
-            cx.to(PanesMsg::Resume(order.clone()));
+            cx.send(PanesMsg::Resume(order.clone()));
         }
         self.encodings = encodings;
         self.wraps.extend(wraps);
@@ -232,7 +234,7 @@ impl Texts {
         let cause = if peek { Cause::Quiet } else { cause };
         self.jump(&path, (at, peek), cause, cx);
         let settled = self.opening.is_empty();
-        cx.to(PanesMsg::Put {
+        cx.send(PanesMsg::Put {
             path,
             aside,
             show,
@@ -248,8 +250,9 @@ impl Texts {
             return;
         }
         let area = text_area(path.clone());
-        let peeked =
-            |id: &&PlaceId| id.area == area && cx.see::<Place>(id).is_some_and(|place| place.over);
+        let peeked = |id: &&PlaceId| {
+            id.area == area && cx.read::<Place>(id).is_some_and(|place| place.on_top)
+        };
         if cx.ids::<Place>().find(peeked).is_none() {
             self.drop_all(std::slice::from_ref(path), cx);
         }
@@ -276,7 +279,7 @@ impl Texts {
         let (dirty, clean): (Vec<_>, Vec<_>) = paths.into_iter().partition(dirty);
         self.drop_all(&clean, cx);
         if !dirty.is_empty() {
-            cx.to(GuardMsg::Close(dirty));
+            cx.send(GuardMsg::Close(dirty));
         }
     }
 

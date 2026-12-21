@@ -17,31 +17,31 @@ use pepe_ui::draw::{
 use super::{Shot, view::preview_area};
 use crate::{
     exec::{
-        Seen,
-        input::{Cursor, Past, Source, Under},
+        ViewReader,
+        input::{Cursor, HitInfo, InputSource, PassThrough},
         view::{Point, Rect},
     },
-    panes::view::{Islands, text_area},
+    panes::view::{PaneRects, text_area},
     texts::view::{Caret, Text, Viewport},
     widget::measured,
 };
 
 /// Место предпросмотра `path` без границы над текстом и зазор перед ним; нет места - не на
 /// экране.
-fn place(path: &Path, seen: &Seen) -> Option<(Rect, usize)> {
+fn place(path: &Path, seen: &ViewReader) -> Option<(Rect, usize)> {
     seen.place(&preview_area(path.to_owned()))?;
-    let (area, gap) = seen.see::<Islands>(&())?.1?;
+    let (area, gap) = seen.read::<PaneRects>(&())?.1?;
 
     Some((area.into(), gap))
 }
 
 /// Место картинки SVG `path`.
-pub(super) fn room(path: &Path, seen: &Seen) -> Option<Rect> {
+pub(super) fn room(path: &Path, seen: &ViewReader) -> Option<Rect> {
     place(path, seen).map(|(rect, _)| rect)
 }
 
 /// Левый край текста и правый край предпросмотра `path`: по ним ведут границу.
-pub(super) fn span(path: &Path, seen: &Seen) -> Option<(f64, f64)> {
+pub(super) fn span(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
     let (rect, _) = place(path, seen)?;
     let text = seen.place(&text_area(path.to_owned()))?.1.rect;
 
@@ -49,8 +49,8 @@ pub(super) fn span(path: &Path, seen: &Seen) -> Option<(f64, f64)> {
 }
 
 /// Доля прокрутки текста `path` в `now`: нарисованный верх (с доездом) к последнему ряду.
-fn share(path: &PathBuf, seen: &Seen, now: Instant) -> f32 {
-    let Some(view) = seen.see::<Viewport>(path) else {
+fn share(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
+    let Some(view) = seen.read::<Viewport>(path) else {
         return 0.0;
     };
     let rows = (view.total.saturating_sub(1)).max(1) as f32;
@@ -67,7 +67,11 @@ pub(super) struct Laid {
 }
 
 /// Раскладка Markdown текста `path` по его месту; не Markdown или нет места - `None`.
-pub(super) fn laid(path: &PathBuf, shot: &Shot, (seen, now): (&Seen, Instant)) -> Option<Laid> {
+pub(super) fn laid(
+    path: &PathBuf,
+    shot: &Shot,
+    (seen, now): (&ViewReader, Instant),
+) -> Option<Laid> {
     let Some(Ready::Markdown(blocks)) = &shot.ready else {
         return None;
     };
@@ -91,7 +95,7 @@ impl Laid {
     }
 
     /// Место текста под точкой окна `at`.
-    pub(super) fn spot(&self, at: Point, seen: &Seen) -> Option<MarkdownSpot> {
+    pub(super) fn spot(&self, at: Point, seen: &ViewReader) -> Option<MarkdownSpot> {
         let local = self.local(at);
 
         measured(seen.look(), seen.fonts(), |pen| {
@@ -99,7 +103,7 @@ impl Laid {
         })
     }
 
-    fn pointed(&self, at: Point, seen: &Seen) -> Pointed {
+    fn pointed(&self, at: Point, seen: &ViewReader) -> Pointed {
         let local = self.local(at);
 
         measured(seen.look(), seen.fonts(), |pen| {
@@ -108,7 +112,7 @@ impl Laid {
     }
 
     /// Адрес ссылки под точкой окна `at`.
-    pub(super) fn link(&self, at: Point, seen: &Seen) -> Option<String> {
+    pub(super) fn link(&self, at: Point, seen: &ViewReader) -> Option<String> {
         match self.pointed(at, seen) {
             Pointed::Link(url) => Some(url),
             _ => None,
@@ -122,15 +126,15 @@ pub(super) fn under(
     path: &PathBuf,
     shot: &Shot,
     (at, now): (Point, Instant),
-    seen: &Seen,
-) -> Under {
+    seen: &ViewReader,
+) -> HitInfo {
     let Some((rect, gap)) = place(path, seen) else {
-        return Under::default();
+        return HitInfo::default();
     };
-    let at_spot = |source, cursor| Under {
-        source: Source::Aside(source),
+    let at_spot = |source, cursor| HitInfo {
+        source: InputSource::Preview(source),
         cursor,
-        ..Under::default()
+        ..HitInfo::default()
     };
     // Граница во всю высоту: зазор перед островом таблицы или по половине зазора у текста.
     let grip = match gap {
@@ -140,22 +144,22 @@ pub(super) fn under(
     if at.x - rect.x < grip {
         return at_spot(AsideSpot::Grip, Cursor::EwResize);
     }
-    if !rect.has(at) {
-        let past = Past {
+    if !rect.contains(at) {
+        let past = PassThrough {
             press: true,
             hover: true,
             wheel: true,
-            ..Past::default()
+            ..PassThrough::default()
         };
-        return Under {
-            past,
-            ..Under::default()
+        return HitInfo {
+            passes_through: past,
+            ..HitInfo::default()
         };
     }
     match &shot.ready {
         Some(Ready::Markdown(_)) => {
             let Some(laid) = laid(path, shot, (seen, now)) else {
-                return Under::default();
+                return HitInfo::default();
             };
             let spot = laid
                 .spot(at, seen)
@@ -166,26 +170,26 @@ pub(super) fn under(
                 Pointed::Nothing => (AsideSpot::Text, Cursor::Default),
             };
 
-            Under {
-                spot,
+            HitInfo {
+                click_group: spot,
                 ..at_spot(source, cursor)
             }
         }
         Some(Ready::Svg(svg)) => {
             let Some(picture) = &svg.picture else {
-                return Under::default();
+                return HitInfo::default();
             };
             let room = (rect.width as usize, rect.height as usize);
             let zoom = zoom_in(picture, shot.zoom, room).scale;
             let local = (at.x - rect.x, at.y - rect.y);
             let (_, places) = measured(seen.look(), seen.fonts(), |pen| pen.zoom_places(room));
             match places.into_iter().find(|(_, place)| place.contains(local)) {
-                Some((button, _)) if zoom_off(button, zoom) => Under::default(),
+                Some((button, _)) if zoom_off(button, zoom) => HitInfo::default(),
                 Some((button, _)) => at_spot(AsideSpot::Zoom(button), Cursor::Pointer),
                 None => at_spot(AsideSpot::Picture, Cursor::Grab),
             }
         }
-        _ => Under::default(),
+        _ => HitInfo::default(),
     }
 }
 
@@ -195,7 +199,7 @@ pub(super) fn paint(
     path: &PathBuf,
     (shot, chosen): (&Shot, Option<(MarkdownSpot, MarkdownSpot)>),
     now: Instant,
-    (look, seen): (&Look, &Seen),
+    (look, seen): (&Look, &ViewReader),
     out: &mut Display,
 ) {
     let Some((rect, gap)) = place(path, seen) else {
@@ -216,9 +220,9 @@ pub(super) fn paint(
     match &shot.ready {
         Some(Ready::Table(shape)) => {
             let (Some(text), Some(view), Some(caret)) = (
-                seen.see::<Text>(path),
-                seen.see::<Viewport>(path),
-                seen.see::<Caret>(path),
+                seen.read::<Text>(path),
+                seen.read::<Viewport>(path),
+                seen.read::<Caret>(path),
             ) else {
                 return;
             };
@@ -238,8 +242,8 @@ pub(super) fn paint(
             pen.part(area, |pen| pen.table(room, &sheet));
         }
         Some(Ready::Svg(svg)) => {
-            let lit = match seen.hot(&preview_area(path.clone())) {
-                Some(Source::Aside(AsideSpot::Zoom(button))) => Some(ViewSpot::Zoom(button)),
+            let lit = match seen.hovered_source(&preview_area(path.clone())) {
+                Some(InputSource::Preview(AsideSpot::Zoom(button))) => Some(ViewSpot::Zoom(button)),
                 _ => None,
             };
             let shot_view = svg.picture.as_ref().map(|picture| ImageView {

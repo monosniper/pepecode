@@ -7,9 +7,9 @@ use pepe_lib::viewers::kind::ViewKind;
 use super::open::Open;
 use crate::{
     exec::{
-        Reader, View,
+        ComputeView, TrackingReader,
         input::{Context, K},
-        view::{Area, AreaKind, AreaView, Keys},
+        view::{Area, AreaKind, AreaView, KeyHandling},
     },
     preview::view::preview_area,
     viewers::view::view_area,
@@ -66,21 +66,21 @@ const ACTS: &[K] = &[
     K::CaretSingle,
 ];
 
-impl View<Area> for Open {
-    fn view(&self, path: &PathBuf, _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Open {
+    fn compute_view(&self, path: &PathBuf, _: &mut TrackingReader) -> AreaView {
         let active = match ViewKind::of(path).edits_text() {
             false => Some(view_area(path.clone())),
             true => self.aside.then(|| preview_area(path.clone())),
         };
         AreaView {
-            active,
-            keys: Some(Keys {
+            focused_child: active,
+            key_handling: Some(KeyHandling {
                 context: Context::Editor,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            acts: if self.many() { ACTS } else { &ACTS[1..] },
-            ..AreaView::plain(AreaKind::Pane)
+            actions: if self.many() { ACTS } else { &ACTS[1..] },
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }

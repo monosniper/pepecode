@@ -6,8 +6,8 @@ use super::*;
 /// Вопросы.
 impl Servers {
     /// Просьба о местах поднимает и сервер, который ждал её.
-    pub(super) fn asked(&mut self, question: Question, asker: Asker<Self>, cx: &mut Cx<Self>) {
-        let text = cx.see::<Text>(&question.path);
+    pub(super) fn asked(&mut self, question: Question, asker: Responder<Self>, cx: &mut Cx<Self>) {
+        let text = cx.read::<Text>(&question.path);
         if let (Kind::Places(..), Some(language)) = (&question.kind, text.and_then(served)) {
             let module = language.module();
             if self
@@ -26,21 +26,21 @@ impl Servers {
     pub(super) fn put(
         &mut self,
         question: Question,
-        asker: Asker<Self>,
+        asker: Responder<Self>,
         since: Instant,
         cx: &mut Cx<Self>,
     ) {
-        let Some(text) = cx.see::<Text>(&question.path) else {
+        let Some(text) = cx.read::<Text>(&question.path) else {
             return refuse(asker, Why::Stale, cx);
         };
         let language = served(text);
         let places = matches!(question.kind, Kind::Places(..));
-        let custom = cx.see::<Tools>(&()).map(|tools| &tools.servers);
+        let custom = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
         let entry = |language: Language| registry::entry(language.module(), custom?);
         let Some(language) = language.filter(|&language| entry(language).is_some()) else {
             if let Some(language) = language.filter(|_| places) {
                 let none = Phrase::NoServerFor(&language.id()).to_string();
-                cx.to(StatusMsg::Show(none));
+                cx.send(StatusMsg::Show(none));
             }
 
             return refuse(asker, Why::NoServer, cx);
@@ -84,7 +84,7 @@ impl Servers {
         }
         let revision = text.revision();
         let query = ask::query(&process.sub, &text.snapshot, question.kind);
-        cx.relay(asker, query, move |answer| {
+        cx.answer_with_query(asker, query, move |answer| {
             let said = |found| Said { revision, found };
             match answer {
                 Answer::Cached(ServerReply(Ok(found))) => Told::Cached(said(found)),

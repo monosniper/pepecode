@@ -1,6 +1,6 @@
 # fa.01 нажатие в предпросмотр клавиш ему не отдаёт: текст не держит выбор ребёнка
 @ texts/mod.rs
-             Input::Activate(child) if child == preview_area(path.clone()) => {
+             Input::FocusChild(child) if child == preview_area(path.clone()) => {
                  if let Some(open) = self.open.get_mut(path, cx) {
 -                    open.aside = true;
 +                    open.aside = false;
@@ -12,7 +12,7 @@
 # fa.03 колесо над Markdown и таблицей текст не листает
 @ preview/mod.rs
              let path = path.clone();
--            return cx.to(TextsMsg::Scroll { path, wheel });
+-            return cx.send(TextsMsg::Scroll { path, wheel });
 +            return drop((path, wheel));
 # fa.04 место предпросмотра у каждого текста с ним, а не у показанного
 @ texts/places.rs
@@ -21,17 +21,17 @@
 # fa.05 нажатие мимо текста документа клавиши тексту не возвращает
 @ preview/mod.rs
              board.chosen = None;
--            return cx.to(TextsMsg::Keys(path.clone()));
+-            return cx.send(TextsMsg::Keys(path.clone()));
 +            return;
 # fa.06 молчащее до выбора место после выбора панели нажимается
 @ exec/input/pointer.rs
-             if under.source == Source::Nowhere && self.leaf() != before {
+             if under.source == InputSource::Unnamed && self.focused_area() != before {
 -                return;
 +                log!("выбрана");
              }
 # fa.07 текст, не тот, что пишется, в опубликованном - сохранён
 @ texts/open.rs
--            dirty: self.unsaved(seen.see::<Writing>(path).copied()),
+-            dirty: self.unsaved(seen.read::<PendingWrite>(path).copied()),
 +            dirty: self.unsaved(None),
 # fa.08 закрытие вкладки во время записи смотрит только на правки после записанного
 @ texts/files.rs
@@ -39,7 +39,7 @@
 +        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| it.unsaved(None));
 # fa.09 выделение предпросмотра снимается с любой сменой областей
 @ preview/mod.rs
--        if text.and_then(|it| it.active.as_ref()) != Some(&preview_area(path)) {
+-        if text.and_then(|it| it.focused_child.as_ref()) != Some(&preview_area(path)) {
 +        if text.is_some() || path.exists() {
 # fa.10 граница предпросмотра - только правая половина зазора
 @ texts/places.rs
@@ -51,24 +51,24 @@
 +        Rect::new(rect.x - half, rect.y, width, rect.height.min(editor.height)).into()
 # fa.12 место границы над вкладками берёт и то, что не граница
 @ preview/paint.rs
--    if !rect.has(at) {
-+    if !rect.has(at) && false {
+-    if !rect.contains(at) {
++    if !rect.contains(at) && false {
 # fa.13 нажатие мимо окошка поиска по проекту срабатывает и в тексте под ним
 @ search/paint.rs
--                    let act = Some(Act::Key(K::CommonCancel));
+-                    let act = Some(Action::Key(K::CommonCancel));
 +                    let act = None;
 @ search/paint.rs
--                        right: true,
+-                        right_press: true,
 +                        press: true,
 # fa.14 правая кнопка мимо окошка поиска по проекту до текста не доходит
 @ exec/input/mod.rs
--        self.press || button == Button::Right && self.right
-+        self.press || button == Button::Middle && self.right
+-        self.press || button == Button::Right && self.right_press
++        self.press || button == Button::Middle && self.right_press
 # fa.15 колесо над шапкой и подвалом панели показанный список не листает
 @ files/mod.rs
--            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {
-+            Input::Wheel { delta, phase, .. } if *area == AreaId::Rail => {
+-            Input::Wheel { delta, phase, .. } if *area == AreaId::FilesPanel => {
++            Input::Wheel { delta, phase, .. } if *area == AreaId::CollapsedPanel => {
 # fa.16 колесо над шапкой панели список чатов не листает
 @ files/choose.rs
--            Some(Part::Talk) => cx.to(TalkMsg::Wheel(wheel)),
-+            Some(Part::Talk) => drop(wheel),
+-            Some(ComponentId::ClaudeChats) => cx.send(TalkMsg::Wheel(wheel)),
++            Some(ComponentId::ClaudeChats) => drop(wheel),

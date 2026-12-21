@@ -54,7 +54,7 @@ impl FileOps {
     pub(super) fn refused(&mut self, number: Option<Number>, error: String, cx: &mut Cx<Self>) {
         match self.named(number, cx) {
             Some(name) => name.error = Some(error),
-            None => cx.to(StatusMsg::Fail(error)),
+            None => cx.send(StatusMsg::Fail(error)),
         }
     }
 
@@ -93,7 +93,7 @@ impl FileOps {
                 }
             }
             Ok(None) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 }

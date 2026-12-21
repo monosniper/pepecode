@@ -1,12 +1,12 @@
 use std::path::PathBuf;
 
-use crate::exec::{Key, One};
+use crate::exec::{SinglePublisher, ViewType};
 
 /// Файл в полосе записи или пишется; значение - ревизия записываемого.
-pub struct Writing;
+pub struct PendingWrite;
 
-impl Key for Writing {
-    type Pub = One<super::Disk>;
+impl ViewType for PendingWrite {
+    type Publisher = SinglePublisher<super::Disk>;
     type Id = PathBuf;
     type Value = u64;
 }

@@ -12,13 +12,13 @@ use serde_json::{Value, json};
 use super::harness::{Harness, able, both};
 use crate::{
     exec::{
-        Part,
+        ComponentId,
         view::{Area, AreaId, AreaRef},
     },
     nav::msg::NavMsg,
-    panes::view::Shown,
-    popup::view::{Listed, MenuView},
-    texts::view::{Caret, Decor},
+    panes::view::ShownFiles,
+    popup::view::{MenuView, OpenMenu},
+    texts::view::{Caret, Decorations},
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -48,8 +48,8 @@ const IMPLEMENTATION: &str = "textDocument/implementation";
 const REFERENCES: &str = "textDocument/references";
 
 const TIP: AreaRef = AreaRef {
-    part: Part::Nav,
-    area: AreaId::Tip,
+    component: ComponentId::Nav,
+    area: AreaId::InfoPopup,
 };
 
 /// Место протокола в файле `name`.
@@ -68,7 +68,7 @@ fn caret(h: &mut Harness, name: &str, row: usize, cell: usize) {
 
 /// Показанный текст и курсор в нём.
 fn shown(h: &Harness) -> (String, Cursor) {
-    let path = h.see::<Shown>(&()).and_then(|it| it.active()).unwrap();
+    let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
     let cursor = h.see::<Caret>(path).unwrap().cursor;
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
 
@@ -80,7 +80,7 @@ fn at(line: usize, column: usize) -> Cursor {
 }
 
 fn menu(h: &Harness) -> Option<MenuView> {
-    h.see::<Listed>(&()).cloned()
+    h.see::<OpenMenu>(&()).cloned()
 }
 
 fn told(h: &Harness) -> bool {
@@ -88,7 +88,8 @@ fn told(h: &Harness) -> bool {
 }
 
 fn link(h: &Harness, name: &str) -> Option<(usize, usize, usize)> {
-    h.see::<Decor>(&(Part::Nav, h.path(name)))?.link
+    h.see::<Decorations>(&(ComponentId::Nav, h.path(name)))?
+        .link
 }
 
 /// Подписи строк меню и подписи под ними.
@@ -187,7 +188,7 @@ fn nothing_found_is_told_at_the_cursor_until_a_key_or_its_time() {
         // Без покоя указателя: подсказка гаснет от него, а не по сроку.
         let point = |h: &mut Harness, row, cell| {
             let at = h.at(&h.text_area("a.rs"), row, cell);
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             h.settle();
         };
         point(h, 0, 1);
@@ -411,7 +412,7 @@ const TYPES: &[(&str, &str)] = &[
 ];
 
 fn signs(h: &Harness, name: &str) -> Vec<(usize, bool)> {
-    let decor = h.see::<Decor>(&(Part::Nav, h.path(name)));
+    let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
         it.method_signs
             .iter()
@@ -575,7 +576,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
     both(FILES, |h| {
         h.open("t.rs", false);
         h.settle();
-        let contracts = h.see::<Decor>(&(Part::Parse, h.path("t.rs")));
+        let contracts = h.see::<Decorations>(&(ComponentId::Highlighting, h.path("t.rs")));
         let line = contracts.and_then(|it| it.contracts.first().map(|place| place.line));
         let line = line.expect("знак интерфейса");
         h.answers(IMPLEMENTATION, Ok(json!([place(h, "b.rs", 2, 3)])));

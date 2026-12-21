@@ -27,12 +27,12 @@ use super::{
 };
 use crate::{
     exec::{
-        Cx, Reader, Reply, View,
+        ComputeView, Cx, Reply, TrackingReader,
         input::K,
         view::{
             Area, AreaKind, AreaRef, AreaView, Origin, Place, PlaceView, Project, Rect, Window,
         },
-        work::{About, Answer, Lane, Query, Slot},
+        work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     parse::{
         Parse,
@@ -47,7 +47,7 @@ use crate::{
     world::{self, Grepped},
 };
 
-const GREP: Slot = Slot::new("grep");
+const GREP: RequestSlot = RequestSlot::new("grep");
 
 /// Место вопроса о цветах файла.
 const TINT: &str = "tint";
@@ -89,15 +89,15 @@ pub(super) struct Grep {
 /// Затемнение окна вокруг окошка.
 pub(super) struct Veil;
 
-impl View<Area> for Veil {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Veil)
+impl ComputeView<Area> for Veil {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Backdrop)
     }
 }
 
-impl View<Place> for Veil {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let window = seen.see::<Window>(&());
+impl ComputeView<Place> for Veil {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        let window = seen.read::<Window>(&());
 
         window.map_or(PlaceView::default(), |it| {
             Rect::new(0.0, 0.0, it.width, it.height).into()
@@ -108,18 +108,18 @@ impl View<Place> for Veil {
 /// Файл в предпросмотре.
 pub(super) struct Peeked;
 
-impl View<Place> for Peeked {
+impl ComputeView<Place> for Peeked {
     /// В своей части окошка; список пуст - места нет, а предпросмотр остаётся.
-    fn view(&self, _: &PathBuf, seen: &mut Reader) -> PlaceView {
-        seen.see::<crate::panes::view::Islands>(&());
-        seen.see::<crate::panes::view::Shown>(&());
-        let prompt = seen.see::<Prompt>(&());
+    fn compute_view(&self, _: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
+        seen.read::<crate::panes::view::PaneRects>(&());
+        seen.read::<crate::panes::view::ShownFiles>(&());
+        let prompt = seen.read::<Prompt>(&());
         let full = prompt.filter(|it| it.rows.is_some_and(|rows| rows.count > 0));
         let look = seen.look();
-        let rect = full.map(|it| paint::peek(it.with.is_some(), look, &seen.seen()));
+        let rect = full.map(|it| paint::peek(it.with.is_some(), look, &seen.views()));
 
         PlaceView {
-            over: true,
+            on_top: true,
             ..rect.unwrap_or_default().into()
         }
     }
@@ -160,7 +160,7 @@ impl Search {
 
     /// Окошко поиска по проекту: с выделенным, без него - с прежним искомым и его списком.
     pub(super) fn open_grep(&mut self, origin: Origin, replace: bool, cx: &mut Cx<Self>) {
-        if cx.see::<Project>(&()).is_none() {
+        if cx.read::<Project>(&()).is_none() {
             return;
         }
         let picked = self.picked_up(cx);
@@ -231,7 +231,7 @@ impl Search {
         if let Some(grep) = self.grep_mut(cx) {
             grep.due = None;
         }
-        let Some((root, (line, _))) = cx.see::<Project>(&()).zip(self.grep()) else {
+        let Some((root, (line, _))) = cx.read::<Project>(&()).zip(self.grep()) else {
             return;
         };
         let Some(query) = line.wanted.clone() else {
@@ -239,7 +239,7 @@ impl Search {
         };
         let text = line.query.text().to_owned();
         let open = cx.ids::<Text>().filter_map(|path| {
-            let encoding = cx.see::<Text>(path)?.snapshot.encoding();
+            let encoding = cx.read::<Text>(path)?.snapshot.encoding();
 
             (encoding != Encoding::UTF8).then(|| (path.clone(), encoding))
         });
@@ -250,11 +250,11 @@ impl Search {
             text,
             encodings: open.collect(),
         };
-        let query = Query::droppable(Lane::Search, move |world, wanted| {
-            world.grep(&grep, &|| wanted.still())
+        let query = Query::cancellable(WorkQueue::Search, move |world, wanted| {
+            world.grep(&grep, &|| wanted.is_needed())
         });
         cx.query(
-            query.about(About::Project, question).at(GREP),
+            query.cached_for(DependsOn::Project, question).in_slot(GREP),
             SearchMsg::Grepped,
         );
     }
@@ -311,7 +311,7 @@ impl Search {
                     path: path.clone(),
                     from_tabs: false,
                 },
-                Slot::of(TINT, path),
+                RequestSlot::for_file(TINT, path),
             );
             let path = path.clone();
             cx.ask::<Parse>(question, slot, move |reply| SearchMsg::Tinted {
@@ -327,7 +327,7 @@ impl Search {
             .grep_mut(cx)
             .map(|grep| std::mem::take(&mut grep.tinted));
         for path in tinted.unwrap_or_default() {
-            cx.cancel(Slot::of(TINT, &path));
+            cx.cancel(RequestSlot::for_file(TINT, &path));
         }
     }
 
@@ -373,7 +373,7 @@ impl Search {
             cause: Cause::Quiet,
             ..How::default()
         };
-        cx.to(TextsMsg::Open { path, at, how });
+        cx.send(TextsMsg::Open { path, at, how });
     }
 
     /// Предпросмотра нет: текст, открытый ради него, закроет его владелец.
@@ -387,7 +387,7 @@ impl Search {
     pub(super) fn rest_grep(&mut self, grep: Grep, cx: &mut Cx<Self>) {
         cx.cancel(GREP);
         for path in &grep.tinted {
-            cx.cancel(Slot::of(TINT, path));
+            cx.cancel(RequestSlot::for_file(TINT, path));
         }
         self.unpeek(cx);
         self.kept.grep = grep.rest();
@@ -412,7 +412,7 @@ impl Search {
     }
 
     fn grep_page(&self, cx: &Cx<Self>) -> usize {
-        paint::grep_page(cx.look(), &cx.seen())
+        paint::grep_page(cx.look(), &cx.views())
     }
 
     /// Действие списка: шаг и страница по найденному; `false` - оно не списка.
@@ -507,8 +507,8 @@ impl Search {
             ..How::default()
         };
         let at = Some(at.into());
-        cx.to(TextsMsg::Open { path, at, how });
-        cx.to(SearchMsg::Cancel);
+        cx.send(TextsMsg::Open { path, at, how });
+        cx.send(SearchMsg::Cancel);
     }
 
     /// Флажок замены у строки файла `row`.
@@ -550,7 +550,7 @@ impl Search {
     /// Диск сменился: найденное могло устареть. Показанный список остаётся, но то же искомое в
     /// другой раз ищется заново.
     pub(super) fn outdate(&mut self, cx: &mut Cx<Self>) {
-        cx.outdate(Lane::Search, crate::exec::work::Touch::All);
+        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
         self.kept.grep.stale = true;
         if let Some(grep) = self.grep_mut(cx) {
             grep.stale = true;

@@ -3,12 +3,12 @@ use std::sync::Arc;
 use pepe_ui::{draw::Area, picture::Picture};
 
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaRef},
 };
 
 pub const FRAME: AreaRef = AreaRef {
-    part: Part::Layout,
+    component: ComponentId::Layout,
     area: AreaId::Frame,
 };
 /// Значок приложения; сравнивается по адресу.
@@ -23,21 +23,21 @@ impl PartialEq for FaviconView {
 
 pub struct Favicon;
 
-impl Key for Favicon {
-    type Pub = One<super::Layout>;
+impl ViewType for Favicon {
+    type Publisher = SinglePublisher<super::Layout>;
     type Id = ();
     type Value = FaviconView;
 }
 
 /// Края окна поверх всего.
 pub const RIM: AreaRef = AreaRef {
-    part: Part::Layout,
-    area: AreaId::Rim,
+    component: ComponentId::Layout,
+    area: AreaId::ResizeBorder,
 };
 /// Подсказка места под указателем.
 pub const LABEL: AreaRef = AreaRef {
-    part: Part::Layout,
-    area: AreaId::Label,
+    component: ComponentId::Layout,
+    area: AreaId::Tooltip,
 };
 
 /// Как поделено окно.
@@ -51,8 +51,8 @@ pub struct SplitView {
 
 pub struct Split;
 
-impl Key for Split {
-    type Pub = One<super::Layout>;
+impl ViewType for Split {
+    type Publisher = SinglePublisher<super::Layout>;
     type Id = ();
     type Value = SplitView;
 }
@@ -69,26 +69,26 @@ pub struct RoomsView {
     pub gaps: [Option<Area>; 2],
 }
 
-pub struct Rooms;
+pub struct WindowLayout;
 
-impl Key for Rooms {
-    type Pub = One<super::Layout>;
+impl ViewType for WindowLayout {
+    type Publisher = SinglePublisher<super::Layout>;
     type Id = ();
     type Value = RoomsView;
 }
 
 /// Рама вокруг островов: углы листов поверх текста.
 pub const EDGES: AreaRef = AreaRef {
-    part: Part::Layout,
-    area: AreaId::Edges,
+    component: ComponentId::Layout,
+    area: AreaId::PaneCorners,
 };
 /// Строка ввода над редактором.
 pub const PROMPT: AreaRef = AreaRef {
-    part: Part::Search,
-    area: AreaId::Prompt,
+    component: ComponentId::Search,
+    area: AreaId::InputLine,
 };
 
 /// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
-pub fn under_project(seen: &crate::exec::Seen) -> Option<crate::exec::view::Point> {
+pub fn under_project(seen: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
     super::under_project(seen)
 }

@@ -4,48 +4,48 @@ use pepe_core::Node;
 use pepe_ui::{git_status::GitStatuses, keys::Act, text::Text};
 
 use crate::exec::{
-    Key, Many, One, Part, Seen,
+    AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
     view::{AreaId, AreaRef, PlaceView},
 };
 
 const fn own(area: AreaId) -> AreaRef {
     AreaRef {
-        part: Part::Files,
+        component: ComponentId::Files,
         area,
     }
 }
 
 /// Панель файлов: шапка, дерево или список, подвал.
-pub const PANEL: AreaRef = own(AreaId::Panel);
+pub const PANEL: AreaRef = own(AreaId::FilesPanel);
 /// Дерево в панели.
 pub const TREE: AreaRef = own(AreaId::Tree);
 /// Полоска спрятанной панели.
-pub const RAIL: AreaRef = own(AreaId::Rail);
+pub const RAIL: AreaRef = own(AreaId::CollapsedPanel);
 
 /// Область списка владельца `part` на месте дерева.
-pub const fn listing(part: Part) -> AreaRef {
+pub const fn listing(part: ComponentId) -> AreaRef {
     AreaRef {
-        part,
-        area: AreaId::Listing,
+        component: part,
+        area: AreaId::PanelList,
     }
 }
 
 /// Открыта строка со своим списком или полем в строке дерева - файл по имени, окошко веток, имя
 /// в дереве: список в панели, который владелец просит показать, не показывается.
-pub fn covered(seen: &Seen) -> bool {
+pub fn covered(seen: &ViewReader) -> bool {
     let order = seen
-        .see::<crate::exec::view::Stack>(&())
+        .read::<crate::exec::view::Stack>(&())
         .map(|it| &it.order);
     let open = |area: &AreaRef| order.is_some_and(|order| order.contains(area));
-    let prompt = seen.see::<crate::search::view::Prompt>(&());
+    let prompt = seen.read::<crate::search::view::Prompt>(&());
     let file = prompt.is_some_and(|it| it.kind == crate::search::view::Kind::File);
     let branches = AreaRef {
-        part: Part::Vcs,
-        area: AreaId::Prompt,
+        component: ComponentId::Vcs,
+        area: AreaId::InputLine,
     };
     let name = AreaRef {
-        part: Part::FileOps,
-        area: AreaId::Name,
+        component: ComponentId::FileOps,
+        area: AreaId::NameField,
     };
 
     (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
@@ -62,11 +62,11 @@ pub struct ListingView {
     pub count: usize,
 }
 
-pub struct Listing;
+pub struct PanelList;
 
-impl Key for Listing {
-    type Pub = Many;
-    type Id = Part;
+impl ViewType for PanelList {
+    type Publisher = AnyPublisher;
+    type Id = ComponentId;
     type Value = ListingView;
 }
 
@@ -80,19 +80,19 @@ pub struct SegmentView {
     pub act: Act,
 }
 
-pub struct Segment;
+pub struct PanelTab;
 
-impl Key for Segment {
-    type Pub = Many;
-    type Id = Part;
+impl ViewType for PanelTab {
+    type Publisher = AnyPublisher;
+    type Id = ComponentId;
     type Value = SegmentView;
 }
 
 /// Раскрытые в дереве каталоги.
-pub struct Folders;
+pub struct ExpandedFolders;
 
-impl Key for Folders {
-    type Pub = One<super::Files>;
+impl ViewType for ExpandedFolders {
+    type Publisher = SinglePublisher<super::Files>;
     type Id = ();
     type Value = BTreeSet<PathBuf>;
 }
@@ -137,19 +137,19 @@ pub struct TreeView {
     pub drop: Option<PathBuf>,
 }
 
-pub struct Tree;
+pub struct FileTree;
 
-impl Key for Tree {
-    type Pub = One<super::Files>;
+impl ViewType for FileTree {
+    type Publisher = SinglePublisher<super::Files>;
     type Id = ();
     type Value = TreeView;
 }
 
 /// Место поля имени в дереве; `None` - поля нет или его строки нет.
-pub struct NamePlace;
+pub struct NameFieldPlace;
 
-impl Key for NamePlace {
-    type Pub = One<super::Files>;
+impl ViewType for NameFieldPlace {
+    type Publisher = SinglePublisher<super::Files>;
     type Id = ();
     type Value = Option<PlaceView>;
 }
@@ -167,19 +167,19 @@ pub enum NamePaintView {
 }
 
 /// Цвет имён файлов от знающего: id - кто.
-pub struct NamePaint;
+pub struct FileDecorations;
 
-impl Key for NamePaint {
-    type Pub = Many;
-    type Id = Part;
+impl ViewType for FileDecorations {
+    type Publisher = AnyPublisher;
+    type Id = ComponentId;
     type Value = NamePaintView;
 }
 
 /// Файлы с замечаниями по порядку путей: волна под именем.
-pub fn flagged<'a>(seen: &Seen<'a>) -> &'a [(PathBuf, bool)] {
+pub fn flagged<'a>(seen: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
     let painted = seen
-        .ids::<NamePaint>()
-        .filter_map(|id| seen.see::<NamePaint>(id));
+        .ids::<FileDecorations>()
+        .filter_map(|id| seen.read::<FileDecorations>(id));
     let mut problems = painted.filter_map(|paint| match paint {
         NamePaintView::Problems(list) => Some(&**list),
         NamePaintView::Git { .. } => None,

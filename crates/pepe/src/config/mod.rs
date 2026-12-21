@@ -22,8 +22,8 @@ use pepe_ui::{
     text::{Phrase, Text as Words, t},
 };
 use view::{
-    ChangedFolders, Checks, ChecksView, InlaySetting, Keymap, Language, Languages, LanguagesView,
-    Style, Tools, ToolsView, Tuning, TuningView, Wraps,
+    ChangedFolders, CheckSettings, ChecksView, CurrentSettings, InlaySetting, Keymap, Language,
+    Languages, LanguagesView, Style, ToolCommands, ToolsView, TuningView, WrapSetting,
 };
 
 use crate::{
@@ -32,9 +32,11 @@ use crate::{
         msg::{DiskMsg, Settings as Values},
     },
     exec::{
-        Component, Cx, Family, KeyRef, Part, Reader, Reply, Tracked, View, feeds,
+        Component, ComponentId, ComputeView, Cx, Reply, TrackedMap, TrackingReader, ViewId,
+        ViewTypeId,
         view::{Project, Window},
-        work::{Answer, Lane, Query, Slot},
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
     texts::{
@@ -44,9 +46,9 @@ use crate::{
 };
 
 /// Запись значений в файл настроек.
-const STORE: Slot = Slot::new("settings");
+const STORE: RequestSlot = RequestSlot::new("settings");
 /// Чтение файла настроек после сброса.
-const REREAD: Slot = Slot::new("reread settings");
+const REREAD: RequestSlot = RequestSlot::new("reread settings");
 
 struct Modules {
     on: LanguagesView,
@@ -116,10 +118,10 @@ struct Tab {
 }
 
 pub struct Config {
-    commands: Tracked<Commands>,
-    checking: Tracked<Checking>,
-    modules: Tracked<Modules>,
-    taste: Tracked<Taste>,
+    commands: TrackedMap<Commands>,
+    checking: TrackedMap<Checking>,
+    modules: TrackedMap<Modules>,
+    taste: TrackedMap<Taste>,
     /// Файл настроек; `None` - каталога настроек нет.
     file: Option<PathBuf>,
     home: Option<PathBuf>,
@@ -131,41 +133,41 @@ pub struct Config {
     tab: Option<Tab>,
 }
 
-feeds! { Config {
-    commands: Commands[id: ()] => { Tools(id) }
-    checking: Checking[id: ()] => { Checks(id) }
+views_from_state! { Config {
+    commands: Commands[id: ()] => { ToolCommands(id) }
+    checking: Checking[id: ()] => { CheckSettings(id) }
     modules: Modules[id: ()] => { Languages(id) }
     taste: Taste[id: ()] => {
         Style(id),
-        Wraps(id),
+        WrapSetting(id),
         Keymap(id),
         ChangedFolders(id),
         InlaySetting(id),
-        Tuning(id),
+        CurrentSettings(id),
     }
 } }
 
-impl View<Tools> for Commands {
-    fn view(&self, (): &(), _: &mut Reader) -> ToolsView {
+impl ComputeView<ToolCommands> for Commands {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ToolsView {
         self.0.clone()
     }
 }
 
-impl View<Checks> for Checking {
-    fn view(&self, (): &(), _: &mut Reader) -> ChecksView {
+impl ComputeView<CheckSettings> for Checking {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ChecksView {
         self.0.clone()
     }
 }
 
-impl View<Languages> for Modules {
-    fn view(&self, (): &(), _: &mut Reader) -> LanguagesView {
+impl ComputeView<Languages> for Modules {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> LanguagesView {
         self.on.clone()
     }
 }
 
-impl View<Style> for Taste {
-    fn view(&self, (): &(), seen: &mut Reader) -> Arc<Look> {
-        let window = seen.see::<Window>(&()).map_or(1.0, |window| window.scale);
+impl ComputeView<Style> for Taste {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Arc<Look> {
+        let window = seen.read::<Window>(&()).map_or(1.0, |window| window.scale);
 
         Arc::new(Look {
             theme: self.settings.theme,
@@ -178,32 +180,32 @@ impl View<Style> for Taste {
     }
 }
 
-impl View<Wraps> for Taste {
-    fn view(&self, (): &(), _: &mut Reader) -> bool {
+impl ComputeView<WrapSetting> for Taste {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.wrap
     }
 }
 
-impl View<ChangedFolders> for Taste {
-    fn view(&self, (): &(), _: &mut Reader) -> bool {
+impl ComputeView<ChangedFolders> for Taste {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.changed_folders
     }
 }
 
-impl View<InlaySetting> for Taste {
-    fn view(&self, (): &(), _: &mut Reader) -> bool {
+impl ComputeView<InlaySetting> for Taste {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.inlays
     }
 }
 
-impl View<Keymap> for Taste {
-    fn view(&self, (): &(), _: &mut Reader) -> Arc<Bindings> {
+impl ComputeView<Keymap> for Taste {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Arc<Bindings> {
         Arc::clone(&self.keymap)
     }
 }
 
-impl View<Tuning> for Taste {
-    fn view(&self, (): &(), _: &mut Reader) -> TuningView {
+impl ComputeView<CurrentSettings> for Taste {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> TuningView {
         TuningView {
             settings: Arc::clone(&self.settings),
             file: Arc::clone(&self.shown),
@@ -218,10 +220,10 @@ impl Default for Config {
         let settings = Settings::default();
 
         Config {
-            commands: Tracked::starting([((), Commands::from(&settings))]),
-            checking: Tracked::starting([((), Checking::from(&settings))]),
-            modules: Tracked::starting([((), Modules { on })]),
-            taste: Tracked::starting([((), Taste::new(settings, "".into()))]),
+            commands: TrackedMap::with_initial([((), Commands::from(&settings))]),
+            checking: TrackedMap::with_initial([((), Checking::from(&settings))]),
+            modules: TrackedMap::with_initial([((), Modules { on })]),
+            taste: TrackedMap::with_initial([((), Taste::new(settings, "".into()))]),
             file: None,
             home: None,
             applied: String::new(),
@@ -270,14 +272,14 @@ impl Config {
             log!("{problem}");
         }
         if let Some(problem) = problems.into_iter().next() {
-            cx.to(StatusMsg::Show(problem));
+            cx.send(StatusMsg::Show(problem));
         }
     }
 
     /// Значения - в файл настроек вопросом к `Disk`.
     fn store(&mut self, values: Vec<(String, Option<String>)>, cx: &mut Cx<Self>) {
         let Some(file) = self.file.clone() else {
-            return cx.to(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
+            return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
         // Записи идут полосой записи по одной и с `keep`: вопрос того же места прежний не снимает,
         // ответы приходят по порядку, текст поздней содержит значения ранних.
@@ -291,11 +293,11 @@ impl Config {
             Reply::Answered(Ok(text)) => {
                 self.apply(text, cx);
                 if let Some(file) = self.file.clone().filter(|_| self.tab.is_some()) {
-                    cx.to(DiskMsg::Recheck(file));
+                    cx.send(DiskMsg::Recheck(file));
                 }
             }
-            Reply::Answered(Err(error)) => cx.to(StatusMsg::Fail(error)),
-            Reply::Withdrawn | Reply::Gone => {}
+            Reply::Answered(Err(error)) => cx.send(StatusMsg::Fail(error)),
+            Reply::Withdrawn | Reply::ServiceReset => {}
         }
     }
 
@@ -309,21 +311,21 @@ impl Config {
         };
         next.code_size = Some(size);
         self.replace(next, cx);
-        cx.to(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
+        cx.send(StatusMsg::Show(Phrase::CodeSizeIs(&size).to_string()));
         self.store(vec![("code_size".into(), Some(size.to_string()))], cx);
     }
 
     /// Вкладка файла настроек; файла нет - с образцом, каталога настроек нет - отказ.
     fn open_file(&self, cx: &mut Cx<Self>) {
         let Some(path) = self.file.clone() else {
-            return cx.to(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
+            return cx.send(StatusMsg::Fail(t(Words::NoSettingsDir).into()));
         };
         let how = How {
             show: true,
             template: Some(settings::TEMPLATE),
             ..How::default()
         };
-        cx.to(TextsMsg::Open {
+        cx.send(TextsMsg::Open {
             path,
             at: None,
             how,
@@ -335,7 +337,7 @@ impl Config {
     fn open_check(&self, path: &str, cx: &mut Cx<Self>) {
         let home = self.home.clone().unwrap_or_default();
         let path = PathBuf::from(expand_home(path, &home));
-        let path = match cx.see::<Project>(&()) {
+        let path = match cx.read::<Project>(&()) {
             Some(root) => root.join(path),
             None => path,
         };
@@ -343,7 +345,7 @@ impl Config {
             show: true,
             ..How::default()
         };
-        cx.to(TextsMsg::Open {
+        cx.send(TextsMsg::Open {
             path,
             at: None,
             how,
@@ -384,7 +386,7 @@ impl Config {
             template: Some(t(Words::CheckTemplate)),
             ..How::default()
         };
-        cx.to(TextsMsg::Open {
+        cx.send(TextsMsg::Open {
             path: script,
             at: None,
             how,
@@ -394,7 +396,7 @@ impl Config {
     /// Вкладка файла настроек сменилась: записанная без правок или перечитанная - применить.
     /// Только что открытая - запомнить.
     fn tab(&mut self, path: &Path, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path.to_path_buf()) else {
+        let Some(text) = cx.read::<Text>(&path.to_path_buf()) else {
             self.tab = None;
             return;
         };
@@ -416,19 +418,21 @@ impl Config {
             return;
         };
         let applies = self.applies;
-        let read = Query::new(Lane::Reads, move |world| match world.read(&file, None) {
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
-            read => read.ok().map(|(buffer, _)| buffer.snapshot().text()),
+        let read = Query::new(WorkQueue::Reads, move |world| {
+            match world.read(&file, None) {
+                Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
+                read => read.ok().map(|(buffer, _)| buffer.snapshot().text()),
+            }
         });
-        cx.query(read.at(REREAD), move |answer| {
+        cx.query(read.in_slot(REREAD), move |answer| {
             ConfigMsg::Reread(applies, answer)
         });
     }
 }
 
 impl Component for Config {
-    const PART: Part = Part::Config;
-    const WATCHES: &'static [Family] = &[Family::Text];
+    const ID: ComponentId = ComponentId::Config;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text];
     type Msg = ConfigMsg;
     type Event = crate::exec::Never;
 
@@ -459,8 +463,8 @@ impl Component for Config {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        if let KeyRef::Text(path) = key
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
+        if let ViewId::Text(path) = key
             && self.file.as_ref() == Some(path)
         {
             let path = path.clone();

@@ -3,7 +3,7 @@ use std::{ops::Range, path::PathBuf, sync::Arc};
 use pepe_core::{Cursor, Inlay};
 use pepe_lib::hints::hover::InfoLine;
 
-use crate::exec::{Key, One};
+use crate::exec::{SinglePublisher, ViewType};
 
 /// Показанная подсказка о слове: файл, начало слова, разметка ответа и её строки.
 #[derive(Clone, Debug)]
@@ -23,8 +23,8 @@ impl PartialEq for HoverView {
 
 pub struct Hover;
 
-impl Key for Hover {
-    type Pub = One<super::Hints>;
+impl ViewType for Hover {
+    type Publisher = SinglePublisher<super::Hints>;
     type Id = ();
     type Value = HoverView;
 }
@@ -42,10 +42,10 @@ pub struct SignedView {
     pub overloads: bool,
 }
 
-pub struct Signed;
+pub struct SignatureHint;
 
-impl Key for Signed {
-    type Pub = One<super::Hints>;
+impl ViewType for SignatureHint {
+    type Publisher = SinglePublisher<super::Hints>;
     type Id = ();
     type Value = SignedView;
 }
@@ -57,20 +57,20 @@ pub struct InlaidView {
     pub list: Arc<[Inlay]>,
 }
 
-pub struct Inlaid;
+pub struct InlayHints;
 
-impl Key for Inlaid {
-    type Pub = One<super::Hints>;
+impl ViewType for InlayHints {
+    type Publisher = SinglePublisher<super::Hints>;
     type Id = PathBuf;
     type Value = InlaidView;
 }
 
 /// Части строения у курсора показанного текста от внешней; экземпляр есть, пока у текста полоса
 /// крошек.
-pub struct Crumbs;
+pub struct Breadcrumbs;
 
-impl Key for Crumbs {
-    type Pub = One<super::Hints>;
+impl ViewType for Breadcrumbs {
+    type Publisher = SinglePublisher<super::Hints>;
     type Id = PathBuf;
     type Value = Vec<String>;
 }

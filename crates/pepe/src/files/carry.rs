@@ -28,8 +28,8 @@ use super::{
 };
 use crate::{
     exec::{
-        Cx, Reader, Seen, View,
-        view::{Area, AreaKind, AreaView, Held as Mods, Place, PlaceView, Point, Rect},
+        ComputeView, Cx, TrackingReader, ViewReader,
+        view::{Area, AreaKind, AreaView, HeldModifiers as Mods, Place, PlaceView, Point, Rect},
     },
     file_ops::msg::FileOpsMsg,
 };
@@ -75,15 +75,15 @@ pub(super) struct Carried {
     more: String,
 }
 
-impl View<Area> for Carried {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Tip)
+impl ComputeView<Area> for Carried {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl View<Place> for Carried {
+impl ComputeView<Place> for Carried {
     /// Левый верх; размер плашки - по её словам.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let shift = SHIFT * f64::from(seen.look().scale.ui);
 
         Rect::new(self.at.x + shift, self.at.y + shift, 1.0, 1.0).into()
@@ -91,7 +91,7 @@ impl View<Place> for Carried {
 }
 
 impl Carried {
-    pub(super) fn paint(&self, rect: Rect, look: &Look, seen: &Seen, out: &mut Display) {
+    pub(super) fn paint(&self, rect: Rect, look: &Look, seen: &ViewReader, out: &mut Display) {
         let chip = Chip {
             face: Face::Body,
             text: &self.name,
@@ -104,7 +104,7 @@ impl Carried {
 
 /// Скорость прокрутки дерева, в строках в секунду, пока несомое держат в точке `at`: у верхнего и
 /// нижнего края дерева, иначе ноль.
-pub(super) fn speed(at: Point, seen: &Seen) -> f64 {
+pub(super) fn speed(at: Point, seen: &ViewReader) -> f64 {
     let (Some((_, panel)), Some((_, tree))) = (seen.place(&PANEL), seen.place(&TREE)) else {
         return 0.0;
     };
@@ -121,8 +121,8 @@ impl Files {
     /// Несомое - в точке `at`: папка броска - строки под ней, файла - его папка, остальной панели -
     /// корень. `pull` - указатель стоит за краем столько секунд: дерево едет.
     pub(super) fn pull(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
-        let panel = cx.seen().place(&PANEL);
-        let zone = match panel.is_some_and(|(_, place)| place.rect.has(at)) {
+        let panel = cx.views().place(&PANEL);
+        let zone = match panel.is_some_and(|(_, place)| place.rect.contains(at)) {
             true => Zone::Panel,
             false => Zone::Pane,
         };
@@ -146,13 +146,13 @@ impl Files {
         shelf.drop = dir;
         if let Some(seconds) = pull {
             let page = cx
-                .seen()
+                .views()
                 .place(&TREE)
                 .map_or(0.0, |(_, place)| page(place.rect.height, cx.look()));
             let rows = shelf.rows(page);
             shelf
                 .sight
-                .roll(speed(at, &cx.seen()) * seconds, rows, cx.now);
+                .roll(speed(at, &cx.views()) * seconds, rows, cx.now);
         }
         let more = match held.paths.len() {
             0 | 1 => String::new(),
@@ -177,7 +177,7 @@ impl Files {
         if moved {
             if let Some(dir) = dir {
                 let (paths, copy) = (held.paths, copies(cx));
-                cx.to(FileOpsMsg::Transfer { paths, dir, copy });
+                cx.send(FileOpsMsg::Transfer { paths, dir, copy });
             }
             return;
         }
@@ -211,6 +211,6 @@ impl Files {
 
 /// Несут копию: зажат Ctrl.
 fn copies(cx: &Cx<Files>) -> bool {
-    cx.see::<Mods>(&())
+    cx.read::<Mods>(&())
         .is_some_and(|mods| Gesture::TreeCopy.held(*mods))
 }

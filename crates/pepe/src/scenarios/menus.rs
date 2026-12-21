@@ -11,20 +11,20 @@ use serde_json::{Value, json};
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        input::{Button, Source},
-        view::{Hot, Point},
+        input::{Button, InputSource},
+        view::{Point, PointerTarget},
     },
     need::{msg::NeedMsg, view::Environment},
-    popup::view::Listed,
-    setup::view::{SCREEN, Screen},
+    popup::view::OpenMenu,
+    setup::view::{SCREEN, SettingsState},
     texts::msg::{How, TextsMsg},
-    viewers::view::{Viewed, ViewedView},
+    viewers::view::{ViewedView, ViewerContent},
 };
 
 /// Пункт `text` открытого меню выбран клавишами и нажат; всё начатое кончено.
 fn pick(h: &mut Harness, text: &str) {
     let items: Vec<String> = h
-        .see::<Listed>(&())
+        .see::<OpenMenu>(&())
         .expect("меню")
         .items
         .iter()
@@ -39,7 +39,7 @@ fn pick(h: &mut Harness, text: &str) {
     }
     h.key("Enter");
     h.settle();
-    assert!(h.see::<Listed>(&()).is_none(), "меню закрыто");
+    assert!(h.see::<OpenMenu>(&()).is_none(), "меню закрыто");
 }
 
 /// Правая кнопка в точке `at`, затем пункт `text`: что скопировано.
@@ -119,7 +119,7 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
         h.answers(DEFINITION, Ok(places));
         h.key("Ctrl+B");
         h.settle();
-        let list = h.see::<Listed>(&()).expect("список мест");
+        let list = h.see::<OpenMenu>(&()).expect("список мест");
         let inside = list.items.iter().find(|it| {
             it.place
                 .as_ref()
@@ -152,19 +152,21 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
 }
 
 fn screen(h: &Harness) -> Option<(usize, usize)> {
-    h.see::<Screen>(&()).map(|it| it.at)
+    h.see::<SettingsState>(&()).map(|it| it.at)
 }
 
 /// Точка окна над местом с источником нажатия `wanted`: ищется указателем по сетке.
-fn find(h: &mut Harness, wanted: Source) -> Point {
+fn find(h: &mut Harness, wanted: InputSource) -> Point {
     for y in (2..super::harness::HEIGHT as usize).step_by(4) {
         for x in (2..super::harness::WIDTH as usize).step_by(4) {
             let at = Point {
                 x: x as f64 + 0.5,
                 y: y as f64 + 0.5,
             };
-            h.exec.pointer(at);
-            let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+            h.exec.move_pointer(at);
+            let over = h
+                .see::<PointerTarget>(&())
+                .and_then(|hot| hot.hovered.clone());
             if over.is_some_and(|(_, source)| source == wanted) {
                 return at;
             }
@@ -182,7 +184,7 @@ fn find(h: &mut Harness, wanted: Source) -> Point {
 fn settings_button_of_the_footer_opens_and_closes_the_screen() {
     both(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
-        let footer = find(h, Source::Footer);
+        let footer = find(h, InputSource::SettingsButton);
         h.press(footer, Button::Left);
         h.settle();
         assert!(screen(h).is_some(), "открыт кнопкой");
@@ -274,9 +276,9 @@ fn unpacking_repeats_by_itself_after_install() {
         h.key("Enter");
         let installed = h.start();
         h.finish(installed);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         assert_eq!(h.title(), None);
-        let unpacking = match h.see::<Viewed>(&h.path("a.7z")) {
+        let unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
             Some(ViewedView::Archive { unpacking, .. }) => *unpacking,
             other => panic!("{other:?}"),
         };

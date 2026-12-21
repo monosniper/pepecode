@@ -9,17 +9,17 @@ use pepe_ui::{
     text::{Text, t},
 };
 
-use super::view::{Listing, PANEL, RAIL, Segment, SegmentView, TREE, listing};
+use super::view::{PANEL, PanelList, PanelTab, RAIL, SegmentView, TREE, listing};
 use crate::exec::{
-    Part, Reader, Seen, View,
-    input::{Act, Cursor, Source, Tip, TipText, Under},
+    ComponentId, ComputeView, TrackingReader, ViewReader,
+    input::{Action, Cursor, HitInfo, InputSource, TooltipContent, TooltipText},
     view::{Area, AreaKind, AreaRef, AreaView, Place, PlaceView, Point, Rect},
 };
 
 /// Списки на месте дерева, открытый последним - последний.
 #[derive(Debug, Default)]
 pub(super) struct Panel {
-    pub(super) lists: Vec<Part>,
+    pub(super) lists: Vec<ComponentId>,
 }
 
 /// Дерево или список в панели.
@@ -27,29 +27,31 @@ pub(super) struct Slot;
 
 pub(super) struct Rail;
 
-impl View<Area> for Panel {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Panel {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            active: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
-            deaf_under_menu: true,
-            ..AreaView::plain(AreaKind::Pane)
+            focused_child: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+            click_only_closes_menu: true,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Area> for Rail {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Rail {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            deaf_under_menu: true,
-            ..AreaView::plain(AreaKind::Pane)
+            click_only_closes_menu: true,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Place> for Slot {
+impl ComputeView<Place> for Slot {
     /// Место между шапкой и подвалом - у выбранного в панели.
-    fn view(&self, area: &AreaRef, seen: &mut Reader) -> PlaceView {
-        let active = seen.see::<Area>(&PANEL).and_then(|it| it.active.as_ref());
+    fn compute_view(&self, area: &AreaRef, seen: &mut TrackingReader) -> PlaceView {
+        let active = seen
+            .read::<Area>(&PANEL)
+            .and_then(|it| it.focused_child.as_ref());
         let panel = seen.place(&PANEL).filter(|_| active == Some(area));
         let side = footer_height(seen.look().scale.ui) as f64;
 
@@ -67,18 +69,18 @@ impl View<Place> for Slot {
 }
 
 /// Сегмент владельца без списка; при показанном списке его нет.
-pub(super) fn segment<'a>(lists: &[Part], seen: &Seen<'a>) -> Option<&'a SegmentView> {
+pub(super) fn segment<'a>(lists: &[ComponentId], seen: &ViewReader<'a>) -> Option<&'a SegmentView> {
     if !lists.is_empty() {
         return None;
     }
 
-    seen.ids::<Segment>()
-        .find_map(|part| seen.see::<Segment>(part))
+    seen.ids::<PanelTab>()
+        .find_map(|part| seen.read::<PanelTab>(part))
 }
 
 /// Сегменты шапки: дерево и показанный список или сегмент без списка.
-fn segments(lists: &[Part], seen: &Seen) -> Vec<(String, Option<usize>)> {
-    let list = lists.last().and_then(|part| seen.see::<Listing>(part));
+fn segments(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<usize>)> {
+    let list = lists.last().and_then(|part| seen.read::<PanelList>(part));
     let list = list.map(|it| (it.label, it.count));
     let list = list.or_else(|| segment(lists, seen).map(|it| (it.label, it.count)));
     let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
@@ -91,7 +93,7 @@ fn segments(lists: &[Part], seen: &Seen) -> Vec<(String, Option<usize>)> {
 
 impl Panel {
     /// Вызывает `work` с шапкой: кнопка нового файла - над деревом.
-    fn head<R>(&self, seen: &Seen, work: impl FnOnce(&Head) -> R) -> R {
+    fn head<R>(&self, seen: &ViewReader, work: impl FnOnce(&Head) -> R) -> R {
         let segments = segments(&self.lists, seen);
 
         work(&Head {
@@ -102,7 +104,7 @@ impl Panel {
     }
 
     /// Место кнопки шапки `spot` в окне.
-    pub(super) fn button(&self, spot: HeadSpot, seen: &Seen) -> Option<Rect> {
+    pub(super) fn button(&self, spot: HeadSpot, seen: &ViewReader) -> Option<Rect> {
         let panel = seen.place(&PANEL)?.1.rect;
         let by = (seen.look(), seen.fonts());
         let place = self.head(seen, |head| HeadPlace::new(by, panel.width as usize, head));
@@ -110,7 +112,7 @@ impl Panel {
         Some(within(panel, place.rect(spot)?))
     }
 
-    pub(super) fn under(&self, at: Point, seen: &Seen) -> Option<Under> {
+    pub(super) fn under(&self, at: Point, seen: &ViewReader) -> Option<HitInfo> {
         let panel = seen.place(&PANEL)?.1.rect;
         let by = (seen.look(), seen.fonts());
         let point = (at.x - panel.x, at.y - panel.y);
@@ -119,24 +121,24 @@ impl Panel {
         }
         let place = self.head(seen, |head| HeadPlace::new(by, panel.width as usize, head));
         let Some(spot) = place.under(point) else {
-            return Some(Under::default());
+            return Some(HitInfo::default());
         };
 
         Some(match spot {
-            HeadSpot::Add => hand(Some(Act::Menu), Source::Head(spot)),
-            _ => hand(None, Source::Head(spot)),
+            HeadSpot::Add => hand(Some(Action::Menu), InputSource::FilesPanelHeader(spot)),
+            _ => hand(None, InputSource::FilesPanelHeader(spot)),
         })
     }
 
-    pub(super) fn paint(&self, panel: draw::Area, seen: &Seen, pen: &mut Pen) {
-        let hot = seen.hot(&PANEL);
+    pub(super) fn paint(&self, panel: draw::Area, seen: &ViewReader, pen: &mut Pen) {
+        let hot = seen.hovered_source(&PANEL);
         let lit = match hot {
-            Some(Source::Head(spot)) => Some(spot),
+            Some(InputSource::FilesPanelHeader(spot)) => Some(spot),
             _ => None,
         };
         pen.part(panel, |pen| {
             self.head(seen, |head| pen.files_head(panel.width, head, lit));
-            pen.files_footer(panel, hot == Some(Source::Footer));
+            pen.files_footer(panel, hot == Some(InputSource::SettingsButton));
         });
     }
 }
@@ -150,20 +152,23 @@ fn within(area: Rect, rect: draw::Rect) -> Rect {
     )
 }
 
-fn hand(act: Option<Act>, source: Source) -> Under {
-    Under {
-        act,
+fn hand(act: Option<Action>, source: InputSource) -> HitInfo {
+    HitInfo {
+        action: act,
         source,
         cursor: Cursor::Pointer,
-        ..Under::default()
+        ..HitInfo::default()
     }
 }
 
 /// Кнопка настроек.
-fn setup(tip: Option<Tip>) -> Under {
-    Under {
-        tip,
-        ..hand(Some(Act::Key(K::SettingsOpen)), Source::Footer)
+fn setup(tip: Option<TooltipContent>) -> HitInfo {
+    HitInfo {
+        tooltip: tip,
+        ..hand(
+            Some(Action::Key(K::SettingsOpen)),
+            InputSource::SettingsButton,
+        )
     }
 }
 
@@ -177,34 +182,37 @@ impl Rail {
         }
     }
 
-    pub(super) fn under(at: Point, seen: &Seen) -> Option<Under> {
+    pub(super) fn under(at: Point, seen: &ViewReader) -> Option<HitInfo> {
         let rail = seen.place(&RAIL)?.1.rect;
         let buttons = rail_buttons(seen.look(), Self::inside(rail));
         let point = (at.x - rail.x, at.y - rail.y);
         let Some(index) = buttons.iter().position(|rect| rect.contains(point)) else {
-            return Some(Under::default());
+            return Some(HitInfo::default());
         };
-        let tip = |name, act| Tip {
-            text: TipText::Button {
+        let tip = |name, act| TooltipContent {
+            text: TooltipText::Button {
                 name: t(name),
-                act: Some(act),
+                action: Some(act),
             },
-            spot: within(rail, buttons[index]),
+            anchor: within(rail, buttons[index]),
         };
 
         Some(match index {
-            0 => Under {
-                tip: Some(tip(Text::Files, K::PanelFiles)),
-                ..hand(Some(Act::Key(K::PanelFiles)), Source::Rail)
+            0 => HitInfo {
+                tooltip: Some(tip(Text::Files, K::PanelFiles)),
+                ..hand(
+                    Some(Action::Key(K::PanelFiles)),
+                    InputSource::CollapsedPanel,
+                )
             },
             _ => setup(Some(tip(Text::Settings, K::SettingsOpen))),
         })
     }
 
-    pub(super) fn paint(rail: Rect, seen: &Seen, pen: &mut Pen) {
-        let lit = match seen.hot(&RAIL) {
-            Some(Source::Rail) => Some(0),
-            Some(Source::Footer) => Some(1),
+    pub(super) fn paint(rail: Rect, seen: &ViewReader, pen: &mut Pen) {
+        let lit = match seen.hovered_source(&RAIL) {
+            Some(InputSource::CollapsedPanel) => Some(0),
+            Some(InputSource::SettingsButton) => Some(1),
             _ => None,
         };
         pen.part(rail.area(), |pen| pen.files_rail(Self::inside(rail), lit));

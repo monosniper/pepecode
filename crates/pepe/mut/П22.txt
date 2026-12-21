@@ -6,7 +6,7 @@
 # 22.02 дописанное в стенограмму считается чужой переменой
 @ talk/chats.rs
 -            chats.by.insert(script.clone(), chat);
--            cx.to(DiskMsg::Live {
+-            cx.send(DiskMsg::Live {
 -                path: script.clone(),
 -                live: true,
 -            });
@@ -19,16 +19,18 @@
 
 # 22.04 сброс Talk не снимает стенограммы у Disk
 @ disk/mod.rs
--            Event::Exec(ExecEvent::Failed(Part::Talk)) => self.live.clear(),
-+            Event::Exec(ExecEvent::Failed(Part::Talk)) => {}
+-            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {
+-                self.live.clear()
+-            }
++            Event::Exec(ExecEvent::ComponentPanicked(ComponentId::ClaudeChats)) => {}
 
 # 22.05 переименованная стенограмма сверяется с диском, пока чат идёт
 @ talk/chats.rs
--            cx.to(DiskMsg::Live {
+-            cx.send(DiskMsg::Live {
 -                path: to,
 -                live: true,
 -            });
-+            drop(to);
++            drop(send);
 
 # 22.06 чат переименованной стенограммы остаётся под прежним путём
 @ talk/chats.rs
@@ -48,8 +50,8 @@
 
 # 22.09 сообщение в показанную стенограмму начинает новый чат
 @ talk/chats.rs
--        let shown = cx.see::<Shown>(&()).and_then(|it| it.active());
-+        let shown = cx.see::<Shown>(&()).and_then(|it| it.active()).filter(|_| false);
+-        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
++        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active()).filter(|_| false);
 
 # 22.10 чат работает в каталоге проекта, а не первой строки стенограммы
 @ talk/chats.rs
@@ -58,7 +60,9 @@
 
 # 22.11 сообщение не уходит процессу
 @ talk/chats.rs
--        cx.tell(&chat.sub, Touch::Nothing, move |world| world.say(id, &text));
+-        cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
+-            world.say(id, &text)
+-        });
 +        drop((id, text));
 
 # 22.12 ответ на запрос разрешения не уходит процессу

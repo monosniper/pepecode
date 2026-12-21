@@ -25,8 +25,11 @@ use crate::{
     config::msg::ConfigMsg,
     diag::msg::DiagMsg,
     exec::{
-        Cx, Seen,
-        input::{Act, Cursor as Pointer, Grab, K, Source, Tip, TipText, Under},
+        Cx, ViewReader,
+        input::{
+            Action, Cursor as Pointer, HitInfo, InputSource, K, PointerCapture, TooltipContent,
+            TooltipText,
+        },
         view::{Origin, Point, Rect},
     },
     hints::msg::HintsMsg,
@@ -65,12 +68,12 @@ impl Sheet<'_> {
         decor: &TextDecorations,
         at: Point,
         place: Rect,
-    ) -> Option<(Source, Edges, Row)> {
+    ) -> Option<(InputSource, Edges, Row)> {
         let (x, down) = ((at.x - place.x) as f32, at.y - place.y);
         let row = self.row_under(down)?;
         // Ссылки оформленного блока - поверх него.
         if let Some((index, _, edges)) = self.link(decor, at, place) {
-            return Some((Source::Link(row.line, index), edges, row));
+            return Some((InputSource::DocblockLink(row.line, index), edges, row));
         }
         let (ui, gutter, line) = (self.look.scale.ui, self.grid.gutter, row.line);
         let first = row.piece == 0;
@@ -84,15 +87,19 @@ impl Sheet<'_> {
         };
         let signed = || decor.method_sign(line).is_some() || contract();
         let fold = (first && fold_at(self, decor, line).is_some())
-            .then_some((Source::Fold(line), (right - FOLD * ui, right)));
+            .then_some((InputSource::Fold(line), (right - FOLD * ui, right)));
         let documented = || (decor.docs.binary_search_by_key(&line, |block| block.head)).is_ok();
-        let doc = (first && documented()).then_some((Source::Doc(line), (sign, sign + MARK * ui)));
-        let sign = (first && signed()).then_some((Source::Sign(line), (sign, sign + MARK * ui)));
+        let doc = (first && documented())
+            .then_some((InputSource::Docblock(line), (sign, sign + MARK * ui)));
+        let sign = (first && signed()).then_some((
+            InputSource::ImplementationIcon(line),
+            (sign, sign + MARK * ui),
+        ));
         let more = folded_more(self.editor, line).filter(|_| row.last);
-        let plate = more.map(|more| (Source::Plate(line), self.plate(&row, &more)));
+        let plate = more.map(|more| (InputSource::FoldedLines(line), self.plate(&row, &more)));
         // Оформленный блок нажимается весь.
         let tall = documented() && self.editor.is_tall(line);
-        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
+        let block = tall.then_some((InputSource::Docblock(line), (gutter, f32::INFINITY)));
         let mut marks = [fold, doc, sign, block, plate].into_iter().flatten();
         let (source, edges) = marks.find(|(_, (left, right))| (*left..*right).contains(&x))?;
 
@@ -135,7 +142,12 @@ impl Sheet<'_> {
     }
 
     /// Подсказка подписи после конца строки, если точка на ней.
-    fn note_under(&self, decor: &TextDecorations, at: Point, place: Rect) -> Option<Tip> {
+    fn note_under(
+        &self,
+        decor: &TextDecorations,
+        at: Point,
+        place: Rect,
+    ) -> Option<TooltipContent> {
         let row = self.row_under(at.y - place.y)?;
         let (line, (left, _)) = self.note(decor, &row, place.area().width)?;
         let (_, text) = decor.note.as_ref()?;
@@ -146,9 +158,9 @@ impl Sheet<'_> {
             self.grid.line as f64,
         );
 
-        spot.has(at).then(|| Tip {
-            text: TipText::Text(text.as_str().into()),
-            spot,
+        spot.contains(at).then(|| TooltipContent {
+            text: TooltipText::Text(text.as_str().into()),
+            anchor: spot,
         })
     }
 }
@@ -166,7 +178,7 @@ fn inside(at: Point, place: Rect) -> Point {
 impl Open {
     /// Точка за краем текста: выше или ниже области, правее начала полосы прокрутки, левее первой
     /// колонки.
-    fn beyond(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> bool {
+    fn beyond(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> bool {
         let (x, y) = (at.x - place.x, at.y - place.y);
         let bar = bar::left(place.area().width, seen.look().scale) as f64;
         if !(0.0..=place.height).contains(&y) || x > bar {
@@ -184,7 +196,7 @@ impl Open {
         decor: &TextDecorations,
         at: Point,
         place: Rect,
-        seen: &Seen,
+        seen: &ViewReader,
     ) -> Option<usize> {
         let (editor, area) = (self.editor(), place.area());
         let point = ((at.x - place.x) as f32, (at.y - place.y) as i32);
@@ -205,7 +217,7 @@ impl Open {
     }
 
     /// Полоса прокрутки области `place`.
-    fn scrollbar(&self, place: Rect, seen: &Seen) -> Bar {
+    fn scrollbar(&self, place: Rect, seen: &ViewReader) -> Bar {
         Bar {
             height: place.area().height,
             line: seen.look().line(),
@@ -215,7 +227,7 @@ impl Open {
     }
 
     /// Текст едет к точке `at` за его краем `seconds` секунд.
-    fn pull(&mut self, at: Point, seconds: f64, place: Rect, seen: &Seen, now: Instant) {
+    fn pull(&mut self, at: Point, seconds: f64, place: Rect, seen: &ViewReader, now: Instant) {
         let grid = self.sheet(place, now, seen).grid;
         let width = place.area().width;
         let (x, y) = (at.x - place.x, at.y - place.y);
@@ -232,41 +244,47 @@ impl Open {
 impl Texts {
     /// Что под точкой `at` текста `path`. Полоса, знаки и выбор места - у текста, который
     /// принимает клавиши: нажатие в другой сперва отдаёт ему клавиши.
-    pub(super) fn point_at(&self, path: &PathBuf, at: Point, now: Instant, seen: &Seen) -> Under {
-        let text = Under {
-            menu: Some(Act::Menu),
-            source: Source::Text,
-            ..Under::default()
+    pub(super) fn point_at(
+        &self,
+        path: &PathBuf,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> HitInfo {
+        let text = HitInfo {
+            menu_action: Some(Action::Menu),
+            source: InputSource::Text,
+            ..HitInfo::default()
         };
         let area = text_area(path.clone());
         let Some((open, (_, place))) = self.open.get(path).zip(seen.place(&area)) else {
             return text;
         };
-        let here = typed(seen).is_some_and(|it| it.path == path && it.over == place.over);
+        let here = typed(seen).is_some_and(|it| it.path == path && it.over == place.on_top);
         // Текст без клавиш - одно место; над ним указатель текстовый, как у текста с клавишами.
         if !here {
             let cursor = match open.editor().buffer().is_supported() {
                 true => Pointer::Text,
                 false => Pointer::Default,
             };
-            return Under { cursor, ..text };
+            return HitInfo { cursor, ..text };
         }
         let place = place.at(now);
         // Пока выделение ведут, полоса и знаки под указателем ни при чём.
-        if seen.grabbed(&area) == Some(Source::Text) {
-            return Under {
+        if seen.captured_source(&area) == Some(InputSource::Text) {
+            return HitInfo {
                 cursor: Pointer::Text,
-                beyond: open.beyond(at, place, now, seen),
+                autoscrolls: open.beyond(at, place, now, seen),
                 ..text
             };
         }
         // Нажатия по полосе и знакам считаются не в месте текста: нажатие в текст после них -
         // первое.
-        let hand = |source| Under {
+        let hand = |source| HitInfo {
             source,
             cursor: Pointer::Pointer,
-            spot: (usize::MAX, usize::MAX),
-            ..Under::default()
+            click_group: (usize::MAX, usize::MAX),
+            ..HitInfo::default()
         };
         let width = place.area().width;
         let bar = open.scrollbar(place, seen).thumb(open.corner(now).1);
@@ -274,19 +292,19 @@ impl Texts {
         let decor = decor(path, seen);
         let over = place_over(seen, path);
         if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
-            return hand(Source::Mark(line));
+            return hand(InputSource::ProblemMark(line));
         }
         if !over && bar.is_some() && x >= bar::left(width, seen.look().scale) as f32 {
-            return hand(Source::Scrollbar);
+            return hand(InputSource::Scrollbar);
         }
         let sheet = open.sheet(place, now, seen);
         if let Some((source, (left, right), row)) = sheet.mark(&decor, at, place) {
             let sign = decor.method_sign(row.line);
             let tip = sign
-                .filter(|_| source == Source::Sign(row.line))
-                .map(|sign| Tip {
-                    text: TipText::Text(sign.tip.clone()),
-                    spot: Rect::new(
+                .filter(|_| source == InputSource::ImplementationIcon(row.line))
+                .map(|sign| TooltipContent {
+                    text: TooltipText::Text(sign.tip.clone()),
+                    anchor: Rect::new(
                         place.x + f64::from(left),
                         place.y + f64::from(row.top),
                         f64::from(right - left),
@@ -294,15 +312,17 @@ impl Texts {
                     ),
                 });
 
-            return Under {
-                tip,
+            return HitInfo {
+                tooltip: tip,
                 ..hand(source)
             };
         }
         if let Some(tip) = sheet.note_under(&decor, at, place) {
-            return Under {
-                source: Source::Note(sheet.row_under(at.y - place.y).map_or(0, |row| row.line)),
-                tip: Some(tip),
+            return HitInfo {
+                source: InputSource::LineEndNote(
+                    sheet.row_under(at.y - place.y).map_or(0, |row| row.line),
+                ),
+                tooltip: Some(tip),
                 ..text
             };
         }
@@ -318,9 +338,9 @@ impl Texts {
             false => Pointer::Text,
         };
 
-        Under {
+        HitInfo {
             cursor,
-            spot: (spot.line, spot.column),
+            click_group: (spot.line, spot.column),
             ..text
         }
     }
@@ -330,24 +350,28 @@ impl Texts {
         &mut self,
         path: &PathBuf,
         at: Point,
-        (source, clicks): (Source, usize),
+        (source, clicks): (InputSource, usize),
         cx: &mut Cx<Self>,
     ) {
         match source {
-            Source::Scrollbar => {
-                cx.grab(Grab::Hold);
+            InputSource::Scrollbar => {
+                cx.capture_pointer(PointerCapture::Drag);
                 self.thumb(path, Some(at), cx);
             }
-            Source::Fold(line) | Source::Plate(line) => self.flip(path, line, cx),
+            InputSource::Fold(line) | InputSource::FoldedLines(line) => self.flip(path, line, cx),
             // Знак у метода или интерфейса - переходу.
-            Source::Sign(_) => cx.act(Act::Key(K::CodeDefinition), source, text_area(path.clone())),
-            Source::Mark(line) => cx.to(DiagMsg::Mark {
+            InputSource::ImplementationIcon(_) => cx.act(
+                Action::Key(K::CodeDefinition),
+                source,
+                text_area(path.clone()),
+            ),
+            InputSource::ProblemMark(line) => cx.send(DiagMsg::Mark {
                 path: path.clone(),
                 line,
             }),
-            Source::Doc(line) => cx.to(HintsMsg::ToggleDoc(path.clone(), line)),
-            Source::Link(line, _) => self.press_link(path, line, at, cx),
-            Source::Text => self.press_text(path, at, clicks, cx),
+            InputSource::Docblock(line) => cx.send(HintsMsg::ToggleDoc(path.clone(), line)),
+            InputSource::DocblockLink(line, _) => self.press_link(path, line, at, cx),
+            InputSource::Text => self.press_text(path, at, clicks, cx),
             _ => {}
         }
     }
@@ -355,7 +379,7 @@ impl Texts {
     /// Нажата ссылка оформленного докблока с первой строкой `line` в точке `at`: адрес -
     /// подсказкам.
     fn press_link(&self, path: &PathBuf, line: usize, at: Point, cx: &mut Cx<Self>) {
-        let (seen, now) = (cx.seen(), cx.now);
+        let (seen, now) = (cx.views(), cx.now);
         let (Some(open), Some((_, place))) =
             (self.open.get(path), seen.place(&text_area(path.clone())))
         else {
@@ -365,7 +389,7 @@ impl Texts {
         let sheet = open.sheet(place, now, &seen);
         if let Some((_, url, _)) = sheet.link(&decor(path, &seen), at, place) {
             let path = path.clone();
-            cx.to(HintsMsg::Link { path, line, url });
+            cx.send(HintsMsg::Link { path, line, url });
         }
     }
 
@@ -375,8 +399,8 @@ impl Texts {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
         };
-        let held = |gesture: Gesture| cx.seen().held(gesture.mods());
-        let sheet = open.sheet(place, cx.now, &cx.seen());
+        let held = |gesture: Gesture| cx.views().modifiers_held(gesture.mods());
+        let sheet = open.sheet(place, cx.now, &cx.views());
         let cursor = sheet.boundary(at, place);
         let line = cursor.line;
         match clicks {
@@ -388,24 +412,24 @@ impl Texts {
                     false => Command::Place { cursor, select },
                 };
                 if !add && !jump {
-                    cx.grab(Grab::Hold);
+                    cx.capture_pointer(PointerCapture::Drag);
                 }
                 self.run(path, command, Follow::Stay, cx);
                 // Переход из предпросмотра: его файл открыт насовсем.
-                if jump && peeked(&cx.seen()) == Some(path) {
+                if jump && peeked(&cx.views()) == Some(path) {
                     let how = How {
                         show: true,
                         cause: Cause::Chosen,
                         ..How::default()
                     };
                     let (path, at) = (path.clone(), Some((line, cursor.column).into()));
-                    cx.to(TextsMsg::Open { path, at, how });
+                    cx.send(TextsMsg::Open { path, at, how });
                 }
                 // Ctrl+щелчок - переход по ссылке или к определению.
                 if jump && !add {
                     cx.act(
-                        Act::Key(K::CodeDefinition),
-                        Source::Text,
+                        Action::Key(K::CodeDefinition),
+                        InputSource::Text,
                         text_area(path.clone()),
                     );
                 }
@@ -420,7 +444,13 @@ impl Texts {
 
     /// Правая кнопка нажата у точки `at`: одинокий курсор без выделения встаёт под неё, если она над
     /// текстом, и открывается меню действий. Не у текста и под вопросом о диске меню нет.
-    pub(super) fn menu(&mut self, path: &PathBuf, at: Point, source: Source, cx: &mut Cx<Self>) {
+    pub(super) fn menu(
+        &mut self,
+        path: &PathBuf,
+        at: Point,
+        source: InputSource,
+        cx: &mut Cx<Self>,
+    ) {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
         };
@@ -428,8 +458,8 @@ impl Texts {
             return;
         }
         let selected = open.editor().has_selection();
-        if !selected && !open.many() && source != Source::Around {
-            let (cursor, select) = (open.locate(at, place, cx.now, &cx.seen()), false);
+        if !selected && !open.many() && source != InputSource::EditorMargin {
+            let (cursor, select) = (open.locate(at, place, cx.now, &cx.views()), false);
             self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
         }
         let Some(open) = self.open.get(path) else {
@@ -447,10 +477,13 @@ impl Texts {
             (K::DocsRendered, self.docs_raw(path) == Some(true)),
             (K::ViewWrap, true),
         ];
-        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
-        let act = Act::Menu;
-        cx.to(PopupMsg::Menu {
-            origin: Origin { act, source },
+        let on = open.wrapped(&cx.views()).then_some(K::ViewWrap);
+        let act = Action::Menu;
+        cx.send(PopupMsg::Menu {
+            origin: Origin {
+                action: act,
+                source,
+            },
             at: text_area(path.clone()),
             anchor: Anchor::Over(text_area(path.clone()), at),
             acts: acts
@@ -466,10 +499,10 @@ impl Texts {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
         };
-        let sheet = open.sheet(place, cx.now, &cx.seen());
-        if let Some((head, last)) = fold_at(&sheet, &decor(path, &cx.seen()), line) {
+        let sheet = open.sheet(place, cx.now, &cx.views());
+        if let Some((head, last)) = fold_at(&sheet, &decor(path, &cx.views()), line) {
             let path = path.clone();
-            cx.to(TextsMsg::Fold { path, head, last });
+            cx.send(TextsMsg::Fold { path, head, last });
         }
     }
 
@@ -478,19 +511,19 @@ impl Texts {
         &mut self,
         path: &PathBuf,
         at: Point,
-        (source, pull): (Source, Option<f64>),
+        (source, pull): (InputSource, Option<f64>),
         cx: &mut Cx<Self>,
     ) {
-        if source == Source::Scrollbar {
+        if source == InputSource::Scrollbar {
             return self.thumb(path, Some(at), cx);
         }
         let place = Self::place(path, cx);
         let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
             return;
         };
-        let cursor = open.locate(inside(at, place), place, cx.now, &cx.seen());
+        let cursor = open.locate(inside(at, place), place, cx.now, &cx.views());
         if let Some(seconds) = pull {
-            open.pull(at, seconds, place, &cx.seen(), cx.now);
+            open.pull(at, seconds, place, &cx.views(), cx.now);
         }
         let select = true;
         self.run(path, Command::Place { cursor, select }, Follow::Stay, cx);
@@ -505,21 +538,21 @@ impl Texts {
         let Some((at, place)) = at.zip(place) else {
             return open.release_bar();
         };
-        let bar = open.scrollbar(place, &cx.seen());
+        let bar = open.scrollbar(place, &cx.views());
         open.drag_bar(at.y - place.y, bar, cx.now);
     }
 
     /// Размер кода - на `step` пунктов.
     pub(super) fn zoom(step: Option<i32>, cx: &mut Cx<Self>) {
         if step.is_some() {
-            cx.to(ConfigMsg::CodeSize { step });
+            cx.send(ConfigMsg::CodeSize { step });
         }
     }
 }
 
 /// Стоит ли текст в предпросмотре: полосы у него там нет.
-fn place_over(seen: &Seen, path: &Path) -> bool {
+fn place_over(seen: &ViewReader, path: &Path) -> bool {
     let place = seen.place(&text_area(path.to_owned()));
 
-    place.is_some_and(|(_, place)| place.over)
+    place.is_some_and(|(_, place)| place.on_top)
 }

@@ -7,12 +7,12 @@ use serde_json::{Value, json};
 use super::harness::{Harness, able, both};
 use crate::{
     exec::{
-        Part,
+        ComponentId,
         input::Button,
         place_of,
         view::{AreaId, AreaRef, Point},
     },
-    hints::view::Crumbs,
+    hints::view::Breadcrumbs,
     texts::view::Caret,
 };
 
@@ -27,8 +27,8 @@ const FILES: &[(&str, &str)] = &[
 
 fn bar(h: &Harness, name: &str) -> AreaRef {
     AreaRef {
-        part: Part::Hints,
-        area: AreaId::Crumbs(h.path(name)),
+        component: ComponentId::Hints,
+        area: AreaId::Breadcrumbs(h.path(name)),
     }
 }
 
@@ -63,7 +63,7 @@ fn press_on_a_part_leads_to_its_start() {
         h.click(&area, 3, 9);
         h.settle();
         assert_eq!(caret(h, "a.rs"), Cursor { line: 3, column: 9 });
-        let parts = h.see::<Crumbs>(&h.path("a.rs")).cloned();
+        let parts = h.see::<Breadcrumbs>(&h.path("a.rs")).cloned();
         assert_eq!(parts, Some(vec!["A".into(), "run".into()]));
         let text = place_of(&h.exec, &area).unwrap();
         let strip = place_of(&h.exec, &bar(h, "a.rs")).unwrap();
@@ -75,7 +75,7 @@ fn press_on_a_part_leads_to_its_start() {
         h.settle();
         assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 0 });
         assert_eq!(
-            h.see::<Crumbs>(&h.path("a.rs")).cloned(),
+            h.see::<Breadcrumbs>(&h.path("a.rs")).cloned(),
             Some(vec!["A".into()])
         );
     });
@@ -110,13 +110,13 @@ fn strip_stands_while_the_server_gives_the_outline() {
         outline(h);
         h.open("b.rs", false);
         h.settle();
-        assert_eq!(h.see::<Crumbs>(&h.path("b.rs")).cloned(), Some(vec![]));
+        assert_eq!(h.see::<Breadcrumbs>(&h.path("b.rs")).cloned(), Some(vec![]));
         let with = place_of(&h.exec, &h.text_area("b.rs")).unwrap();
         h.open("c.txt", false);
         h.settle();
-        assert!(h.see::<Crumbs>(&h.path("c.txt")).is_none());
+        assert!(h.see::<Breadcrumbs>(&h.path("c.txt")).is_none());
         assert!(
-            h.see::<Crumbs>(&h.path("b.rs")).is_none(),
+            h.see::<Breadcrumbs>(&h.path("b.rs")).is_none(),
             "полоса только у показанного"
         );
         let without = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
@@ -133,7 +133,7 @@ fn server_without_outline_gives_no_strip() {
         h.greeting(Some(said));
         h.open("a.rs", false);
         h.settle();
-        assert!(h.see::<Crumbs>(&h.path("a.rs")).is_none());
+        assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_none());
     });
 }
 
@@ -145,15 +145,15 @@ fn grep_window_hides_the_strip_of_the_active_pane() {
         h.open("b.rs", false);
         h.open("a.rs", true);
         h.settle();
-        assert!(h.see::<Crumbs>(&h.path("a.rs")).is_some());
-        assert!(h.see::<Crumbs>(&h.path("b.rs")).is_some());
+        assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_some());
+        assert!(h.see::<Breadcrumbs>(&h.path("b.rs")).is_some());
         h.grep("go");
         h.settle();
-        assert!(h.see::<Crumbs>(&h.path("a.rs")).is_none(), "активная");
-        assert!(h.see::<Crumbs>(&h.path("b.rs")).is_some());
+        assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_none(), "активная");
+        assert!(h.see::<Breadcrumbs>(&h.path("b.rs")).is_some());
         h.key("Esc");
         h.settle();
-        assert!(h.see::<Crumbs>(&h.path("a.rs")).is_some());
+        assert!(h.see::<Breadcrumbs>(&h.path("a.rs")).is_some());
     });
 }
 
@@ -167,7 +167,7 @@ fn strip_runs_under_the_authors_column() {
         h.key("Ctrl+Alt+A");
         h.work();
         let column = AreaRef {
-            part: Part::Vcs,
+            component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.rs")),
         };
         let (column, text) = (

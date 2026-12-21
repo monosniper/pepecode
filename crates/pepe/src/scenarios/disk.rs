@@ -7,12 +7,12 @@ use pepe_lib::{config::settings, files::disk::save::is_temporary};
 
 use super::{
     harness::{Harness, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
     rules::cp1251,
 };
 use crate::{
     disk::msg::{DiskMsg, Settings},
-    exec::{Reply, view::AreaId, work::Lane},
+    exec::{Reply, view::AreaId, work::WorkQueue},
     status::view::STATUS,
     texts::view::Text,
 };
@@ -116,7 +116,7 @@ fn sign_outside_the_encoding_keeps_the_window() {
         h.quit();
         h.key("Enter");
         h.settle();
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         assert!(h.dirty("a.rs"));
         assert_eq!(fs::read(h.path("a.rs")).unwrap(), cp1251(RUSSIAN));
     });
@@ -227,8 +227,8 @@ fn settings_are_written_by_the_lane_of_the_texts() {
         let values = vec![("theme".to_owned(), Some("forest".to_owned()))];
         h.exec.send(WitnessMsg::Store(Settings { file, values }));
         let works = h.exec.take_works();
-        let lanes: Vec<Lane> = works.iter().map(|it| it.lane()).collect();
-        assert_eq!(lanes, [Lane::Writes]);
+        let lanes: Vec<WorkQueue> = works.iter().map(|it| it.queue()).collect();
+        assert_eq!(lanes, [WorkQueue::Writes]);
         assert!(h.sign().contains("SavingSettings"), "{}", h.sign());
         let done: Vec<_> = works.into_iter().map(|it| it.run(&*h.world)).collect();
         h.finish(done);
@@ -236,7 +236,7 @@ fn settings_are_written_by_the_lane_of_the_texts() {
         let written = h.on_disk("settings.conf");
         assert!(written.starts_with('#'), "запись вкладки цела: {written}");
         assert_eq!(settings::parse(&written).0.theme_name, "forest");
-        let stored = h.see::<Note>(&()).unwrap().stored.clone();
+        let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert_eq!(stored, [Reply::Answered(Ok(written))]);
     });
 }
@@ -249,7 +249,7 @@ fn settings_refused_are_told() {
         let (file, values) = (h.path("settings.conf"), vec![("theme".into(), None)]);
         h.exec.send(WitnessMsg::Store(Settings { file, values }));
         h.settle();
-        let stored = h.see::<Note>(&()).unwrap().stored.clone();
+        let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
             matches!(stored[..], [Reply::Answered(Err(_))]),
             "{stored:?}"
@@ -283,7 +283,7 @@ fn transcript_of_a_live_chat_is_not_checked() {
 fn copies_of_the_checks_are_not_changes() {
     both(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
-        let changes = |h: &Harness| h.see::<Note>(&()).map_or(0, |it| it.changes);
+        let changes = |h: &Harness| h.see::<ObserverRecord>(&()).map_or(0, |it| it.changes);
         let copy = format!("{}a.rs", pepe_lib::diag::COPY);
         fs::write(h.path(&copy), "копия").unwrap();
         assert!(!is_temporary(copy.as_ref()));
@@ -297,7 +297,8 @@ fn copies_of_the_checks_are_not_changes() {
 }
 
 fn left(h: &Harness) -> Vec<Reply<bool>> {
-    h.see::<Note>(&()).map_or(Vec::new(), |it| it.left.clone())
+    h.see::<ObserverRecord>(&())
+        .map_or(Vec::new(), |it| it.left.clone())
 }
 
 /// Смена проекта без правок - сразу.
@@ -477,7 +478,7 @@ fn kept(h: &mut Harness, name: &str, drops: bool) {
     h.wait(20_000);
     let on_disk = fs::read(h.path("a.rs")).unwrap_or_default().contains(&b'x');
     let in_text = h.text("a.rs").contains('x') && h.dirty("a.rs");
-    if h.exec.closed() {
+    if h.exec.should_close() {
         assert!(on_disk, "{name}: окно закрыто, набранного на диске нет");
         return;
     }
@@ -491,10 +492,15 @@ fn kept(h: &mut Harness, name: &str, drops: bool) {
 }
 
 /// Паника `part` в каждой точке вызовов `at` на каждом пути раздела 8.
-fn section_8(part: crate::exec::Part) {
-    use crate::exec::At;
+fn section_8(part: crate::exec::ComponentId) {
+    use crate::exec::ComponentCall;
     for (way, path, drops) in WAYS {
-        for at in [At::Handle, At::On, At::Changed, At::Input] {
+        for at in [
+            ComponentCall::Handle,
+            ComponentCall::OnEvent,
+            ComponentCall::Changed,
+            ComponentCall::Input,
+        ] {
             let after = |h: &mut Harness, name: &str| kept(h, &format!("{way}: {name}"), *drops);
             let fell = super::panics::sweep(part, at, *path, after);
             println!("{way} {part:?}.{at:?}: {fell}");
@@ -504,17 +510,17 @@ fn section_8(part: crate::exec::Part) {
 
 #[test]
 fn section_8_survives_a_panic_of_the_disk() {
-    section_8(crate::exec::Part::Disk);
+    section_8(crate::exec::ComponentId::Disk);
 }
 
 #[test]
 fn section_8_survives_a_panic_of_the_texts() {
-    section_8(crate::exec::Part::Texts);
+    section_8(crate::exec::ComponentId::Texts);
 }
 
 #[test]
 fn section_8_survives_a_panic_of_the_guard() {
-    section_8(crate::exec::Part::Guard);
+    section_8(crate::exec::ComponentId::UnsavedChanges);
 }
 
 /// Поток записи настроек упал: спросившему - отказ.
@@ -524,7 +530,7 @@ fn settings_write_fallen_is_a_refusal() {
         let (file, values) = (h.path("упадёт.conf"), vec![("theme".into(), None)]);
         h.exec.send(WitnessMsg::Store(Settings { file, values }));
         h.settle();
-        let stored = h.see::<Note>(&()).unwrap().stored.clone();
+        let stored = h.see::<ObserverRecord>(&()).unwrap().stored.clone();
         assert!(
             matches!(stored[..], [Reply::Answered(Err(_))]),
             "{stored:?}"
@@ -553,7 +559,11 @@ fn transcript_stays_live_after_the_reset_of_the_disk() {
         h.open("chat.md", false);
         let path = h.path("chat.md");
         h.exec.send(DiskMsg::Live { path, live: true });
-        h.panic_at(crate::exec::Part::Disk, crate::exec::At::Handle, 0);
+        h.panic_at(
+            crate::exec::ComponentId::Disk,
+            crate::exec::ComponentCall::Handle,
+            0,
+        );
         let other = h.path("другой.md");
         h.exec.send(DiskMsg::Live {
             path: other,

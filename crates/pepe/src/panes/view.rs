@@ -3,20 +3,20 @@ use std::path::PathBuf;
 use pepe_ui::draw::layout::Island;
 
 use crate::exec::{
-    Key, One, Part, Seen,
+    ComponentId, SinglePublisher, ViewReader, ViewType,
     view::{AreaId, AreaRef, Rect},
 };
 
 /// Область текста файла `path`.
 pub fn text_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(Part::Texts, AreaId::Text(path))
+    AreaRef::new(ComponentId::Texts, AreaId::Text(path))
 }
 
 /// Полоса вкладок левой или правой (`right`) панели.
 pub const fn strip(right: bool) -> AreaRef {
     AreaRef {
-        part: Part::Panes,
-        area: AreaId::Strip { right },
+        component: ComponentId::Panes,
+        area: AreaId::TabBar { right },
     }
 }
 
@@ -34,10 +34,10 @@ impl ShownView {
     }
 }
 
-pub struct Shown;
+pub struct ShownFiles;
 
-impl Key for Shown {
-    type Pub = One<super::Panes>;
+impl ViewType for ShownFiles {
+    type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = ShownView;
 }
@@ -51,8 +51,8 @@ pub struct TabsView {
 
 pub struct Tabs;
 
-impl Key for Tabs {
-    type Pub = One<super::Panes>;
+impl ViewType for Tabs {
+    type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = TabsView;
 }
@@ -73,28 +73,30 @@ impl IslandsView {
     }
 }
 
-pub struct Islands;
+pub struct PaneRects;
 
 /// Место текста активной панели.
-pub fn pane(seen: &Seen) -> pepe_ui::draw::Area {
-    let right = seen.see::<Shown>(&()).is_some_and(|shown| shown.right);
-    let islands = seen.see::<Islands>(&());
+pub fn pane(seen: &ViewReader) -> pepe_ui::draw::Area {
+    let right = seen
+        .read::<ShownFiles>(&())
+        .is_some_and(|shown| shown.right);
+    let islands = seen.read::<PaneRects>(&());
     let island = islands.and_then(|it| it.0[usize::from(right)]);
 
     island.map_or(Default::default(), |island| island.text)
 }
 
-impl Key for Islands {
-    type Pub = One<super::Panes>;
+impl ViewType for PaneRects {
+    type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = IslandsView;
 }
 
 /// Место новой панели, если протягиваемую вкладку бросят сейчас.
-pub struct Landing;
+pub struct NewPanePreview;
 
-impl Key for Landing {
-    type Pub = One<super::Panes>;
+impl ViewType for NewPanePreview {
+    type Publisher = SinglePublisher<super::Panes>;
     type Id = ();
     type Value = Option<Rect>;
 }

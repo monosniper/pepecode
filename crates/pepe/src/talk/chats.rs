@@ -12,10 +12,10 @@ impl Talk {
         let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
             return;
         };
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
-        let shown = cx.see::<Shown>(&()).and_then(|it| it.active());
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
+        let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
         if let Some(script) = shown.filter(|path| path.starts_with(&home)).cloned() {
-            let text_view = cx.see::<Text>(&script);
+            let text_view = cx.read::<Text>(&script);
             let first = text_view.map(|it| it.snapshot.line(0));
             let named = first.and_then(|first| {
                 let named = first.trim_end().strip_prefix(chat::TITLE)?;
@@ -25,7 +25,7 @@ impl Talk {
             return self.say(script, named.unwrap_or(root), &text, cx);
         }
         let title = format!("{}{}\n", chat::TITLE, root.display());
-        let made = Query::new(Lane::Files, move |world| world.script(&home, &title));
+        let made = Query::new(WorkQueue::FileOps, move |world| world.script(&home, &title));
         cx.query(made, move |answer| TalkMsg::Made {
             root: root.clone(),
             text: text.clone(),
@@ -51,13 +51,13 @@ impl Talk {
                     show: true,
                     ..How::default()
                 };
-                cx.to(TextsMsg::Open {
+                cx.send(TextsMsg::Open {
                     path: script,
                     at: None,
                     how,
                 });
             }
-            Err(error) => cx.to(StatusMsg::Fail(error)),
+            Err(error) => cx.send(StatusMsg::Fail(error)),
         }
     }
 
@@ -72,7 +72,7 @@ impl Talk {
             None => {
                 self.opened += 1;
                 let number = self.opened;
-                let command = cx.see::<Tools>(&()).map(|it| it.claude.clone());
+                let command = cx.read::<ToolCommands>(&()).map(|it| it.claude.clone());
                 let session = (script.file_stem().unwrap_or_default())
                     .to_string_lossy()
                     .into_owned();
@@ -96,7 +96,7 @@ impl Talk {
                 turns: 0,
             };
             chats.by.insert(script.clone(), chat);
-            cx.to(DiskMsg::Live {
+            cx.send(DiskMsg::Live {
                 path: script.clone(),
                 live: true,
             });
@@ -105,7 +105,9 @@ impl Talk {
             return;
         };
         let id = chat.sub.id();
-        cx.tell(&chat.sub, Touch::Nothing, move |world| world.say(id, &text));
+        cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
+            world.say(id, &text)
+        });
         chat.turns += 1;
         chats.busy(now);
     }
@@ -119,14 +121,14 @@ impl Talk {
         let update = match signal {
             ChatSignal::Launched(Ok(())) => return log!("чат Claude: {}", script.display()),
             ChatSignal::Launched(Err(error)) => {
-                cx.to(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error));
                 return self.stop(&script, cx);
             }
             ChatSignal::Update(update) => update,
         };
         match update {
-            ChatUpdate::Appended(text) => cx.to(TextsMsg::Append { path: script, text }),
-            ChatUpdate::FileEdited(path) => cx.to(DiskMsg::Recheck(path)),
+            ChatUpdate::Appended(text) => cx.send(TextsMsg::Append { path: script, text }),
+            ChatUpdate::FileEdited(path) => cx.send(DiskMsg::Recheck(path)),
             ChatUpdate::PermissionAsked(id, about, input) => {
                 log!("Claude просит разрешения: {about}");
                 if let Some(chats) = self.chats.get_mut(&(), cx) {
@@ -149,7 +151,7 @@ impl Talk {
                 }
             }
             ChatUpdate::Ended => {
-                cx.to(StatusMsg::Show(t(Words::ChatEnded).into()));
+                cx.send(StatusMsg::Show(t(Words::ChatEnded).into()));
                 self.stop(&script, cx);
             }
         }
@@ -169,7 +171,7 @@ impl Talk {
         chats.by.remove(script);
         chats.asks.retain(|ask| ask.script != script);
         chats.busy(now);
-        cx.to(DiskMsg::Live {
+        cx.send(DiskMsg::Live {
             path: script.to_owned(),
             live: false,
         });
@@ -191,7 +193,7 @@ impl Talk {
         if let Some(chat) = chats.by.get(&ask.script) {
             let (sub, id) = (chat.sub.id(), ask.id);
             let input = allowed.then_some(ask.input);
-            cx.tell(&chat.sub, Touch::Nothing, move |world| {
+            cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
                 world.permit(sub, &id, input);
             });
         }
@@ -228,11 +230,11 @@ impl Talk {
                 continue;
             };
             chats.by.insert(to.clone(), chat);
-            cx.to(DiskMsg::Live {
+            cx.send(DiskMsg::Live {
                 path: from,
                 live: false,
             });
-            cx.to(DiskMsg::Live {
+            cx.send(DiskMsg::Live {
                 path: to,
                 live: true,
             });
@@ -247,7 +249,7 @@ impl Talk {
     /// Текст стенограммы открылся - ждавший её чат запускается; закрылся - его чат
     /// останавливается, ждавший не начнётся.
     pub(super) fn text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        if cx.see::<Text>(path).is_none() {
+        if cx.read::<Text>(path).is_none() {
             self.waiting.remove(path);
             return self.stop(path, cx);
         }

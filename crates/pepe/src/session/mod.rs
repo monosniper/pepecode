@@ -33,28 +33,32 @@ use pepe_ui::{
     },
     text::{Phrase, Text as Label, t},
 };
-use view::{Closed, Recent, RecentView, WELCOME};
+use view::{ClosedFilePlacement, RecentProjects, RecentView, WELCOME};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
-        Tracked, View, feeds,
-        input::{Act, Button, Context, Cursor, Input, K, Source, Tip, TipText, Under},
-        view::{
-            Area, AreaId, AreaKind, AreaView, Keys, Origin, Place, PlaceId, PlaceView, Point,
-            Project, Rect, Sign, Window, WindowView, Working,
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
+        input::{
+            Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, TooltipContent,
+            TooltipText,
         },
-        work::{Answer, Lane, Query, Slot},
+        view::{
+            Area, AreaId, AreaKind, AreaView, KeyHandling, Origin, Place, PlaceId, PlaceView,
+            Point, Project, Rect, Window, WindowView, WorkIndicator, WorkIndicators,
+        },
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     file_ops::msg::FileOpsEvent,
-    files::{msg::FilesMsg, view::Folders},
+    files::{msg::FilesMsg, view::ExpandedFolders},
     guard::{Guard, msg::Leave},
     layout::{
         msg::LayoutMsg,
         view::{Favicon, Split, under_project},
     },
-    panes::view::{Islands, Shown, Tabs, pane},
+    panes::view::{PaneRects, ShownFiles, Tabs, pane},
     popup::{
         Popup,
         msg::{
@@ -65,7 +69,7 @@ use crate::{
     texts::{
         self,
         msg::{TextsEvent, TextsMsg},
-        view::{Kept, Text},
+        view::{Text, TextPlacement},
     },
     world::{RescuedFile, store::WINDOW},
 };
@@ -75,19 +79,19 @@ const KEEP: Duration = Duration::from_secs(2);
 /// Сколько закрытых файлов проекта помнят своё место.
 const PLACES: usize = 500;
 
-const LEAVE: Slot = Slot::new("leave");
+const LEAVE: RequestSlot = RequestSlot::new("leave");
 /// Места работ; их слова в итогах записей - `scenarios::replay::SESSION`.
-const CHOOSE: Slot = Slot::new("choose");
-const READ: Slot = Slot::new("read");
-const RECENT_LIST: Slot = Slot::new("recent");
-const RECENT_KEPT: Slot = Slot::new("recent-kept");
-const KEPT: Slot = Slot::new("kept");
-const FORGET: Slot = Slot::new("forget");
-const LAUNCH: Slot = Slot::new("launch-window");
-const ASKED: Slot = Slot::new("asked");
-const PROJECTS: Slot = Slot::new("projects");
-const RECALLED: Slot = Slot::new("recalled");
-const RESCUE: Slot = Slot::new("rescue");
+const CHOOSE: RequestSlot = RequestSlot::new("choose");
+const READ: RequestSlot = RequestSlot::new("read");
+const RECENT_LIST: RequestSlot = RequestSlot::new("recent");
+const RECENT_KEPT: RequestSlot = RequestSlot::new("recent-kept");
+const KEPT: RequestSlot = RequestSlot::new("kept");
+const FORGET: RequestSlot = RequestSlot::new("forget");
+const LAUNCH: RequestSlot = RequestSlot::new("launch-window");
+const ASKED: RequestSlot = RequestSlot::new("asked");
+const PROJECTS: RequestSlot = RequestSlot::new("projects");
+const RECALLED: RequestSlot = RequestSlot::new("recalled");
+const RESCUE: RequestSlot = RequestSlot::new("rescue");
 const KEEP_DEADLINE: &str = "запись сеанса";
 
 /// Кнопки окошка о спасённом.
@@ -117,13 +121,13 @@ pub struct Session {
     /// Окно, каким его видели в прошлый раз.
     window: Option<WindowView>,
     /// Недавние проекты и выбранная строка стартового экрана.
-    start: Tracked<Start>,
+    start: TrackedMap<Start>,
     /// Стартовый экран открыт.
-    welcome: Tracked<Welcome>,
+    welcome: TrackedMap<Welcome>,
     /// Пути недавних по порядку строк открытого меню проекта.
     menu: Option<Vec<PathBuf>>,
     /// Места закрытых файлов проекта.
-    places: Tracked<Spot>,
+    places: TrackedMap<Spot>,
     /// Счёт мест: давнее - меньше.
     aged: u64,
     /// Найденное после сбоя, о котором спрашивает окошко.
@@ -162,10 +166,10 @@ impl Default for Session {
             checked_at: None,
             touched: false,
             window: None,
-            start: Tracked::starting([((), Start::default())]),
-            welcome: Tracked::default(),
+            start: TrackedMap::with_initial([((), Start::default())]),
+            welcome: TrackedMap::default(),
             menu: None,
-            places: Tracked::default(),
+            places: TrackedMap::default(),
             aged: 0,
             found: Vec::new(),
             restored: HashMap::new(),
@@ -174,17 +178,17 @@ impl Default for Session {
     }
 }
 
-feeds! { Session {
-    places: Spot[path: PathBuf] => { Closed(path) }
-    start: Start[id: ()] => { Recent(id) }
+views_from_state! { Session {
+    places: Spot[path: PathBuf] => { ClosedFilePlacement(path) }
+    start: Start[id: ()] => { RecentProjects(id) }
     welcome: Welcome[id: ()] => {
         Area(WELCOME),
-        Place(PlaceId { area: WELCOME, by: WELCOME }),
+        Place(PlaceId { area: WELCOME, parent: WELCOME }),
     }
 } }
 
-impl View<Recent> for Start {
-    fn view(&self, (): &(), _: &mut Reader) -> RecentView {
+impl ComputeView<RecentProjects> for Start {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> RecentView {
         RecentView {
             recent: self.recent.clone(),
             picked: self.picked,
@@ -205,40 +209,41 @@ const WELCOME_ACTS: &[K] = &[
     K::CommonCancel,
 ];
 
-impl View<Area> for Welcome {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Welcome {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Welcome,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: WELCOME_ACTS,
-            ..AreaView::plain(AreaKind::Pane)
+            takes_focus: true,
+            actions: WELCOME_ACTS,
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Place> for Welcome {
+impl ComputeView<Place> for Welcome {
     /// На месте текста активной панели.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        seen.see::<Islands>(&());
-        seen.see::<Shown>(&());
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        seen.read::<PaneRects>(&());
+        seen.read::<ShownFiles>(&());
 
-        Rect::from(pane(&seen.seen())).into()
+        Rect::from(pane(&seen.views())).into()
     }
 }
 
-impl View<Closed> for Spot {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> Placement {
+impl ComputeView<ClosedFilePlacement> for Spot {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Placement {
         self.placement.clone()
     }
 }
 
 impl Component for Session {
-    const PART: Part = Part::Session;
-    const WATCHES: &'static [Family] = &[Family::Project, Family::Window, Family::Text];
+    const ID: ComponentId = ComponentId::Session;
+    const WATCHES: &'static [ViewTypeId] =
+        &[ViewTypeId::Project, ViewTypeId::Window, ViewTypeId::Text];
     type Msg = SessionMsg;
     type Event = crate::exec::Never;
 
@@ -273,16 +278,17 @@ impl Component for Session {
                 match self.project() {
                     // В открытом проекте папка открывается в новом окне.
                     Some(_) => {
-                        let launch =
-                            Query::new(Lane::Tools, move |world| world.launch(&root, None, None));
-                        cx.query(launch.at(LAUNCH), SessionMsg::Launched);
+                        let launch = Query::new(WorkQueue::Programs, move |world| {
+                            world.launch(&root, None, None)
+                        });
+                        cx.query(launch.in_slot(LAUNCH), SessionMsg::Launched);
                     }
                     None => self.open(root, cx),
                 }
             }
             SessionMsg::Launched(answer) => {
                 if let Answer::Fresh(Err(error)) = answer {
-                    cx.to(StatusMsg::Fail(error));
+                    cx.send(StatusMsg::Fail(error));
                 }
             }
             SessionMsg::Menu { origin, at } => self.project_menu(origin, at, cx),
@@ -312,7 +318,7 @@ impl Component for Session {
     /// из него; файл переехал - его место тоже.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(_)) => self.touch(cx.now),
+            Event::Exec(ExecEvent::UserInput(_)) => self.touch(cx.now),
             Event::Texts(TextsEvent::Closed {
                 path,
                 placement,
@@ -326,7 +332,7 @@ impl Component for Session {
                 path,
                 failure: None,
             }) => {
-                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
+                let clean = cx.read::<Text>(path).filter(|text| !text.dirty);
                 if let Some(text) = clean {
                     let restored = self.restored.remove(path);
                     let texts = std::iter::once(text.snapshot.text()).chain(restored);
@@ -350,15 +356,15 @@ impl Component for Session {
     }
 
     /// Проект другой - его сеанс; окно другого размера - запись по сроку.
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Project(()) => {
+            ViewId::Project(()) => {
                 self.opened(cx);
                 self.welcome(cx);
             }
-            KeyRef::Text(_) => self.welcome(cx),
-            KeyRef::Window(()) => {
-                let window = cx.see::<Window>(&()).copied();
+            ViewId::Text(_) => self.welcome(cx),
+            ViewId::Window(()) => {
+                let window = cx.read::<Window>(&()).copied();
                 let size = |window: &WindowView| (window.width, window.height, window.maximized);
                 let was = std::mem::replace(&mut self.window, window);
                 if was.is_some() && was.as_ref().map(size) != window.as_ref().map(size) {
@@ -376,24 +382,24 @@ impl Component for Session {
     /// Стартовый экран: клавиши, нажатие строки, крестик, правая кнопка.
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(K::ListAccept, Source::Row(index)) => self.accept(index + 1, cx),
-            Input::Act(K::RecentForget, Source::Forget(index)) => {
+            Input::Action(K::ListAccept, InputSource::Row(index)) => self.accept(index + 1, cx),
+            Input::Action(K::RecentForget, InputSource::RemoveRow(index)) => {
                 if let Some((root, _)) = self.recent().get(index).cloned() {
                     self.forget(&root, cx);
                 }
             }
-            Input::Act(act, _) => self.welcome_key(act, cx),
+            Input::Action(act, _) => self.welcome_key(act, cx),
             Input::Pointer {
                 at,
                 button: Button::Right,
-                source: Source::Row(index),
+                source: InputSource::Row(index),
                 ..
             } => self.recall_menu(index, at, cx),
             _ => {}
         }
     }
 
-    fn under(&self, _: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(&self, _: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
         let (_, place) = seen.place(&WELCOME)?;
         let rect = place.rect;
         let mut out = Display::default();
@@ -404,30 +410,33 @@ impl Component for Session {
             fonts,
         };
         let welcome = WelcomePlace::new(&pen, rect.area(), self.recent().len());
-        let hand = |act: K, source| Under {
-            act: Some(Act::Key(act)),
+        let hand = |act: K, source| HitInfo {
+            action: Some(Action::Key(act)),
             source,
             cursor: Cursor::Pointer,
-            ..Under::default()
+            ..HitInfo::default()
         };
 
         Some(match welcome.under(&pen, (at.x - rect.x, at.y - rect.y)) {
-            Some(WelcomeSpot::Open) => hand(K::ProjectOpen, Source::Empty(K::ProjectOpen)),
-            Some(WelcomeSpot::Recent(index)) => Under {
-                menu: Some(Act::Menu),
-                ..hand(K::ListAccept, Source::Row(index))
+            Some(WelcomeSpot::Open) => hand(
+                K::ProjectOpen,
+                InputSource::EmptyEditorButton(K::ProjectOpen),
+            ),
+            Some(WelcomeSpot::Recent(index)) => HitInfo {
+                menu_action: Some(Action::Menu),
+                ..hand(K::ListAccept, InputSource::Row(index))
             },
-            Some(WelcomeSpot::Forget(index)) => Under {
-                tip: Some(Tip {
-                    text: TipText::Button {
+            Some(WelcomeSpot::Forget(index)) => HitInfo {
+                tooltip: Some(TooltipContent {
+                    text: TooltipText::Button {
                         name: t(Label::ForgetRecent),
-                        act: Some(K::RecentForget),
+                        action: Some(K::RecentForget),
                     },
-                    spot: rect,
+                    anchor: rect,
                 }),
-                ..hand(K::RecentForget, Source::Forget(index))
+                ..hand(K::RecentForget, InputSource::RemoveRow(index))
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         })
     }
 
@@ -437,24 +446,24 @@ impl Component for Session {
         rect: Rect,
         _: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         let fonts = seen.fonts();
         let pen = &mut Pen { out, look, fonts };
         let area = rect.area();
         let welcome = WelcomePlace::new(pen, area, self.recent().len());
-        let hot = Self::spot(seen.hot(&WELCOME));
-        let logo = seen.see::<Favicon>(&()).map(|icon| &*icon.0);
+        let hot = Self::spot(seen.hovered_source(&WELCOME));
+        let logo = seen.read::<Favicon>(&()).map(|icon| &*icon.0);
         let recent = (self.recent(), self.picked());
         pen.part(area, |pen| welcome.paint(pen, recent, hot, logo));
     }
 
-    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
-        self.due().map(|at| Due {
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
+        self.due().map(|at| Deadline {
             at,
-            frames: Frames::No,
-            why: KEEP_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: KEEP_DEADLINE,
         })
     }
 

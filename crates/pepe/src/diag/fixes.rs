@@ -16,9 +16,9 @@ use pepe_ui::text::{Text as Label, t};
 
 use super::{Diag, msg::Asked, msg::DiagMsg, problems::served_at};
 use crate::{
-    exec::{Cx, Reply, work::Slot},
+    exec::{Cx, Reply, work::RequestSlot},
     nav::msg::NavMsg,
-    panes::view::Shown,
+    panes::view::ShownFiles,
     popup::{
         Popup,
         msg::{Anchor, Ask, Item, Listing, Picked, Sign},
@@ -35,17 +35,17 @@ use crate::{
 };
 
 /// Место вопроса об исправлениях у курсора.
-const FIXES: Slot = Slot::new("fixes");
+const FIXES: RequestSlot = RequestSlot::new("fixes");
 /// Место списка исправлений.
-const MENU: Slot = Slot::new("fixes menu");
+const MENU: RequestSlot = RequestSlot::new("fixes menu");
 /// Место вопроса о правках исправления.
-const RESOLVE: Slot = Slot::new("resolve");
+const RESOLVE: RequestSlot = RequestSlot::new("resolve");
 
 impl Diag {
     /// Alt+Enter: исправления у курсора текста `path` с замечаниями сервера у курсора - вопрос
     /// серверу; языка нет - исправлять нечего.
     pub(super) fn offer(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let (Some(text), Some(caret)) = (cx.see::<Text>(path), cx.see::<Caret>(path)) else {
+        let (Some(text), Some(caret)) = (cx.read::<Text>(path), cx.read::<Caret>(path)) else {
             return;
         };
         if !text.supported {
@@ -63,7 +63,7 @@ impl Diag {
         let question = Question {
             path: path.clone(),
             revision: asked.revision,
-            kind: Kind::Fixes(served_at(path, at, &cx.seen()), at),
+            kind: Kind::Fixes(served_at(path, at, &cx.views()), at),
         };
         self.asked = Some(asked.clone());
         self.offered = Vec::new();
@@ -74,9 +74,10 @@ impl Diag {
 
     /// Показан файл вопроса `asked` с тем же текстом, а курсор (если `at`) - на том же месте.
     fn still(asked: &Asked, revision: u64, at: bool, cx: &Cx<Self>) -> bool {
-        let shown = cx.see::<Shown>(&()).and_then(|shown| shown.active()) == Some(&asked.path);
-        let text = cx.see::<Text>(&asked.path);
-        let caret = cx.see::<Caret>(&asked.path).map(|caret| caret.cursor);
+        let shown =
+            cx.read::<ShownFiles>(&()).and_then(|shown| shown.active()) == Some(&asked.path);
+        let text = cx.read::<Text>(&asked.path);
+        let caret = cx.read::<Caret>(&asked.path).map(|caret| caret.cursor);
         let here = Cursor {
             line: asked.at.0,
             column: asked.at.1,
@@ -99,7 +100,7 @@ impl Diag {
                 _ => Vec::new(),
             },
             Reply::Answered(Told::Refused(_)) => Vec::new(),
-            Reply::Withdrawn | Reply::Gone => return,
+            Reply::Withdrawn | Reply::ServiceReset => return,
         };
         self.came(asked, actions, cx);
     }
@@ -146,7 +147,7 @@ impl Diag {
             return Self::amend(&asked, asked.revision, edit, cx);
         }
         let Some(text) = cx
-            .see::<Text>(&asked.path)
+            .read::<Text>(&asked.path)
             .filter(|text| text.parsed_as().is_some())
         else {
             return;
@@ -179,7 +180,7 @@ impl Diag {
         if !Self::still(asked, revision, false, cx) {
             return;
         }
-        let Some(text) = cx.see::<Text>(&asked.path) else {
+        let Some(text) = cx.read::<Text>(&asked.path) else {
             return;
         };
         let mut lines = HashMap::new();
@@ -190,7 +191,7 @@ impl Diag {
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
-        cx.to(TextsMsg::Edit {
+        cx.send(TextsMsg::Edit {
             path: asked.path.clone(),
             revision,
             command: Command::Amend(edits),
@@ -200,6 +201,6 @@ impl Diag {
 
     /// Исправлять нечего: подсказка у курсора - у переходов.
     fn nothing(cx: &mut Cx<Self>) {
-        cx.to(NavMsg::Tip(t(Label::NothingToFix).into()));
+        cx.send(NavMsg::Tip(t(Label::NothingToFix).into()));
     }
 }

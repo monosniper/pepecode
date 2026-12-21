@@ -13,24 +13,24 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        Part,
-        input::{Button, Cursor, Source},
+        ComponentId,
+        input::{Button, Cursor, InputSource},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tip},
+        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tooltip},
     },
     layout::{
         msg::LayoutMsg,
-        view::{EDGES, Rooms, Split},
+        view::{EDGES, Split, WindowLayout},
     },
-    panes::view::{Islands, Tabs, strip},
-    popup::view::{Listed, MenuView},
+    panes::view::{PaneRects, Tabs, strip},
+    popup::view::{MenuView, OpenMenu},
 };
 
 const ABC: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
 
 const GHOST: AreaRef = AreaRef {
-    part: Part::Panes,
-    area: AreaId::Ghost,
+    component: ComponentId::Panes,
+    area: AreaId::DragPreview,
 };
 
 /// Файлы открыты по порядку; со знаком "|" в начале - в соседней панели.
@@ -61,9 +61,9 @@ fn cross(h: &Harness, name: &str) -> Point {
 /// Вкладку `name` несут в точку `to`; кнопка нажата.
 fn carry(h: &mut Harness, name: &str, to: Point) {
     let from = h.tab(name);
-    h.exec.pointer(from);
+    h.exec.move_pointer(from);
     h.exec.press(from, Button::Left);
-    h.exec.pointer(to);
+    h.exec.move_pointer(to);
 }
 
 fn place(h: &Harness, area: &AreaRef) -> Rect {
@@ -127,26 +127,33 @@ fn tab_under_the_pointer_is_lit_and_tells_its_path() {
 
             crosses.count()
         };
-        h.exec.pointer(Point { x: 5.0, y: 5.0 });
+        h.exec.move_pointer(Point { x: 5.0, y: 5.0 });
         assert_eq!(icons(h), 1, "крестик - у показанной");
         let at = h.tab("a.txt");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(icons(h), 2);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        assert_eq!(h.see::<Tip>(&()), Some(&None), "подсказка - после паузы");
+        assert_eq!(
+            h.see::<Tooltip>(&()),
+            Some(&None),
+            "подсказка - после паузы"
+        );
         h.wait(600);
-        let tip = h.see::<Tip>(&()).cloned().flatten().unwrap();
-        assert_eq!(tip.text, crate::exec::input::TipText::Text("a.txt".into()));
+        let tip = h.see::<Tooltip>(&()).cloned().flatten().unwrap();
+        assert_eq!(
+            tip.text,
+            crate::exec::input::TooltipText::Text("a.txt".into())
+        );
         // У крестика её нет.
         let at = cross(h, "a.txt");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.wait(600);
-        assert_eq!(h.see::<Tip>(&()), Some(&None));
-        let seen = h.exec.seen();
-        let hot = seen.hot(&strip(false));
+        assert_eq!(h.see::<Tooltip>(&()), Some(&None));
+        let seen = h.exec.views();
+        let hot = seen.hovered_source(&strip(false));
         assert!(matches!(
             hot,
-            Some(Source::Tab {
+            Some(InputSource::Tab {
                 index: 0,
                 cross: true,
                 ..
@@ -160,7 +167,7 @@ fn edited_tab_has_a_dot_instead_of_the_cross() {
     both(ABC, |h| {
         opened(h, &["a.txt"]);
         let signs = |h: &Harness| h.exec.drawn(&strip(false)).next().unwrap().items().len();
-        h.exec.pointer(Point { x: 5.0, y: 5.0 });
+        h.exec.move_pointer(Point { x: 5.0, y: 5.0 });
         let cross = |h: &Harness| {
             let list = h.exec.drawn(&strip(false)).next().unwrap();
 
@@ -180,7 +187,7 @@ fn edited_tab_has_a_dot_instead_of_the_cross() {
         assert!(!cross(h));
         assert_eq!(signs(h), before);
         let at = h.tab("a.txt");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert!(cross(h), "под указателем - крестик");
         h.key("Ctrl+Z");
     });
@@ -222,7 +229,7 @@ fn rows_of_tabs_are_three_at_most_and_roll_by_whole_rows() {
         };
         h.wheel(at, -1.0);
         assert_eq!(tops(h)[0], last - 1);
-        assert!(!h.exec.moving());
+        assert!(!h.exec.is_animating());
         h.wheel(at, -9.0);
         h.wheel(at, -1.0);
         h.wheel(at, -1.0);
@@ -290,7 +297,7 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         carry(h, "b.txt", near);
         assert!(!h.visible(&GHOST));
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        h.exec.pointer(a);
+        h.exec.move_pointer(a);
         assert!(h.visible(&GHOST));
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
@@ -306,10 +313,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         assert_eq!(h.tabs(), "!*b.txt a.txt c.txt|");
         assert_eq!(h.focus(), h.text_area("b.txt"));
         // Отпущенная доезжает, соседи уже на местах.
-        assert!(h.visible(&GHOST) && h.exec.moving());
+        assert!(h.visible(&GHOST) && h.exec.is_animating());
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"]);
         h.wait(1000);
-        assert!(!h.visible(&GHOST) && !h.exec.moving());
+        assert!(!h.visible(&GHOST) && !h.exec.is_animating());
         assert_eq!(drawn(h, false), ["b.txt", "a.txt", "c.txt"]);
     });
 }
@@ -337,7 +344,7 @@ fn drop_slot_is_counted_without_the_carried_tab() {
             (place(h, &GHOST).x - flying.x).abs() < 1.0,
             "доезжает от точки броска"
         );
-        assert!(h.exec.moving());
+        assert!(h.exec.is_animating());
         h.wait(1000);
         assert!(!h.visible(&GHOST));
         assert_eq!(drawn(h, false), ["b.txt", "c.txt", "a.txt"]);
@@ -388,12 +395,12 @@ fn cancelled_tab_goes_back_home() {
                 "окно" => h.exec.pointer_left(),
                 _ => {
                     let text = Point { x: 300.0, y: 300.0 };
-                    h.exec.pointer(text);
+                    h.exec.move_pointer(text);
                     h.exec.release(text, Button::Left);
                 }
             }
             assert_eq!(h.tabs(), "!a.txt b.txt *c.txt|", "{way}");
-            assert!(h.exec.moving(), "{way}");
+            assert!(h.exec.is_animating(), "{way}");
             h.wait(1000);
             assert!(!h.visible(&GHOST), "{way}");
             assert_eq!(h.tab("c.txt"), home, "{way}");
@@ -407,7 +414,7 @@ fn cancelled_tab_goes_back_home() {
 fn tab_dropped_on_the_right_half_opens_a_panel() {
     both(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
-        let sheet = h.see::<Islands>(&()).unwrap().0[0].unwrap().sheet;
+        let sheet = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().sheet;
         let left = sheet.left as f64;
         let at = |share: f64| Point {
             x: left + sheet.width as f64 * share,
@@ -422,7 +429,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
         };
         carry(h, "b.txt", at(0.4));
         assert!(!lit(h), "левая половина - не цель");
-        h.exec.pointer(at(0.6));
+        h.exec.move_pointer(at(0.6));
         assert!(lit(h));
         h.exec.release(at(0.6), Button::Left);
         assert!(!lit(h));
@@ -462,12 +469,12 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         h.close("a.txt");
         h.settle();
         assert!(!h.visible(&GHOST));
-        h.exec.pointer(Point { x: 600.0, y: 250.0 });
+        h.exec.move_pointer(Point { x: 600.0, y: 250.0 });
         assert_ne!(h.exec.cursor(), Cursor::Grabbing, "нести нечего");
         h.exec.release(Point { x: 600.0, y: 250.0 }, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt|");
         h.wait(1000);
-        assert!(!h.exec.moving());
+        assert!(!h.exec.is_animating());
     });
 }
 
@@ -517,7 +524,7 @@ fn acts_close_the_tabs_of_their_panel() {
 }
 
 fn menu(h: &Harness) -> Option<&MenuView> {
-    h.see::<Listed>(&())
+    h.see::<OpenMenu>(&())
 }
 
 #[test]
@@ -629,7 +636,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
     both(ABC, |h| {
         opened(h, &["a.txt", "|b.txt"]);
         let gap = |h: &Harness| {
-            let gap = h.see::<Rooms>(&()).unwrap().gaps[1].unwrap();
+            let gap = h.see::<WindowLayout>(&()).unwrap().gaps[1].unwrap();
 
             Point {
                 x: gap.left as f64 + 3.0,
@@ -637,27 +644,27 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
             }
         };
         let at = gap(h);
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Cursor::EwResize);
         h.exec.press(at, Button::Left);
         let to = Point {
             x: at.x + 100.0,
             ..at
         };
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         assert!((gap(h).x - to.x).abs() <= 1.0);
-        let left = h.see::<Rooms>(&()).unwrap().columns[0].width;
+        let left = h.see::<WindowLayout>(&()).unwrap().columns[0].width;
         let words: Vec<String> = h.rows(&EDGES).into_iter().map(|(_, text)| text).collect();
         assert_eq!(words, [format!("{left} px"), t(Label::SplitEven).into()]);
         assert_eq!(place(h, &h.text_area("a.txt")).width, left as f64);
         for (x, limit) in [(0.0, 0.15), (800.0, 0.85)] {
-            h.exec.pointer(Point { x, ..at });
+            h.exec.move_pointer(Point { x, ..at });
             assert_eq!(share(h), limit);
         }
         h.exec.release(to, Button::Left);
         // Второе нажатие подряд делит поровну; доля переживает закрытие панели.
         let at = gap(h);
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.tap(at, Button::Left, 2);
         assert_eq!(share(h), 0.5);
     });
@@ -667,7 +674,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
 fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
     both(ABC, |h| {
         opened(h, &["a.txt"]);
-        let rooms = |h: &Harness| *h.see::<Rooms>(&()).unwrap();
+        let rooms = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
         let before = rooms(h);
         assert_eq!((before.panel.width, before.rail.width), (272, 0));
         h.exec.send(LayoutMsg::ShowPanel);
@@ -680,10 +687,10 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
         h.exec.send(LayoutMsg::ShowPanel);
         assert_eq!(rooms(h), before);
         // Проекта нет - нет ни её, ни полоски.
-        h.exec.project("".into());
+        h.exec.set_project("".into());
         assert_eq!((rooms(h).panel.width, rooms(h).rail.width), (0, 0));
         let root = h.path("");
-        h.exec.project(root);
+        h.exec.set_project(root);
     });
 }
 
@@ -703,7 +710,7 @@ fn empty_editor_offers_the_searches() {
             x: rect.x + 3.0,
             y: rect.y + 5.0,
         };
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.press(at, Button::Left);
         let line = h.see::<crate::search::view::Prompt>(&());
@@ -733,8 +740,8 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         h.exec.system_fonts(&fonts);
-        let seen = h.exec.seen();
-        let island = h.see::<Islands>(&()).unwrap().0[0].unwrap();
+        let seen = h.exec.views();
+        let island = h.see::<PaneRects>(&()).unwrap().0[0].unwrap();
         let wide = |name: &String| {
             let name = seen.fonts().width(Face::Body, name, seen.look().scale);
 

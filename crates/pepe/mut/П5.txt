@@ -5,8 +5,8 @@
 
 # 5.02 показанная вкладка не поднимает свой разбор
 @ parse/mod.rs
--KeyRef::Shown(()) => self.raise(cx),
-+KeyRef::Shown(()) => {}
+-ViewId::ShownFiles(()) => self.raise(cx),
++ViewId::ShownFiles(()) => {}
 
 # 5.03 открытое позже обгоняет показанное
 @ parse/mod.rs
@@ -29,19 +29,19 @@
 
 # 5.07 начатый разбор отменён новым вопросом
 @ exec/work/works.rs
--let going = |it: &Request| it.taken && it.lane == lane && lane.newest_first();
-+let going = |it: &Request| it.taken && it.lane == lane && false;
+-let going = |it: &Request| it.is_running && it.queue == lane && lane.newest_first();
++let going = |it: &Request| it.is_running && it.queue == lane && false;
 
 # 5.08 два разбора одного текста сразу
 @ exec/work/works.rs
--.any(|it| it.taken && place(it) == place(request))
-+.any(|it| it.taken && false && place(it) == place(request))
+-.any(|it| it.is_running && place(it) == place(request))
++.any(|it| it.is_running && false && place(it) == place(request))
 
 # 5.09 пула нет
 @ exec/work.rs
--            Lane::Reads | Lane::Highlight => 4,
-+            Lane::Reads => 4,
-+            Lane::Highlight => 100,
+-            WorkQueue::Reads | WorkQueue::Highlight => 4,
++            WorkQueue::Reads => 4,
++            WorkQueue::Highlight => 100,
 
 # 5.11 поставленные грамматики не готовятся заново
 @ parse/mod.rs

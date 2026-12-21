@@ -7,25 +7,25 @@ use pepe_ui::{draw::TextDecorations, syntax::Colors};
 
 use super::{
     harness::{Harness, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        Part, Reply,
-        work::{Finished, Lane, Taken},
+        ComponentId, Reply,
+        work::{FinishedWork, RunnableWork, WorkQueue},
     },
     parse::msg::{ParseMsg, Question},
     texts::{
         msg::{How, TextsMsg},
-        view::{Decor, Text, Viewport},
+        view::{Decorations, Text, Viewport},
     },
 };
 
 const CODE: &str = "fn a() {\n    b();\n}\nfn c() {\n    d();\n}\n";
 
 fn decor<'a>(h: &'a Harness, name: &str) -> Option<&'a TextDecorations> {
-    h.see::<Decor>(&(Part::Parse, h.path(name)))
+    h.see::<Decorations>(&(ComponentId::Highlighting, h.path(name)))
 }
 
 /// Цвета строки: текст участка за участком.
@@ -51,23 +51,23 @@ fn fresh(language: Language, text: &str) -> Colors {
 }
 
 /// Взятые работы: разбор и остальное.
-fn take(h: &mut Harness) -> (Vec<Taken>, Vec<Taken>) {
+fn take(h: &mut Harness) -> (Vec<RunnableWork>, Vec<RunnableWork>) {
     let works = h.exec.take_works().into_iter();
 
-    works.partition(|work| work.lane() == Lane::Highlight)
+    works.partition(|work| work.queue() == WorkQueue::Highlight)
 }
 
-fn run(h: &Harness, works: Vec<Taken>) -> Vec<Finished> {
+fn run(h: &Harness, works: Vec<RunnableWork>) -> Vec<FinishedWork> {
     works.into_iter().map(|work| work.run(&*h.world)).collect()
 }
 
 /// Всё, кроме разбора, - до тишины; разборы - взятыми.
-fn all_but_parsing(h: &mut Harness) -> Vec<Taken> {
+fn all_but_parsing(h: &mut Harness) -> Vec<RunnableWork> {
     let mut held = Vec::new();
     loop {
         let (parses, rest) = take(h);
         held.extend(parses);
-        if rest.is_empty() && !h.exec.arrive() {
+        if rest.is_empty() && !h.exec.receive_background() {
             return held;
         }
         let done = run(h, rest);
@@ -145,7 +145,7 @@ fn steps(h: &mut Harness) -> Vec<Vec<String>> {
     let mut order = Vec::new();
     loop {
         let done = h.start();
-        if done.is_empty() && !h.exec.arrive() {
+        if done.is_empty() && !h.exec.receive_background() {
             return order;
         }
         h.finish(done);
@@ -240,7 +240,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.key("x");
         h.settle();
         assert!(decor(h, "a.rs").is_none() && decor(h, "b.rs").is_none());
-        let failures = || h.see::<Note>(&()).unwrap().failures.clone();
+        let failures = || h.see::<ObserverRecord>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(ParseMsg::Restart);
         h.settle();
@@ -271,7 +271,7 @@ fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
         h.settle();
         h.key("Ctrl+S");
         h.settle();
-        let failures = h.see::<Note>(&()).unwrap().failures.len();
+        let failures = h.see::<ObserverRecord>(&()).unwrap().failures.len();
         assert_eq!(failures, 1, "запись его не повторяет");
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
@@ -307,7 +307,7 @@ fn text_from_the_disk_keeps_the_colours_until_its_own() {
         h.open("a.rs", false);
         h.rewrite("a.rs", "// один\nfn e() {\n    f();\n}\n");
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let parses = all_but_parsing(h);
         assert_eq!(h.text("a.rs").lines().count(), 4);
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
@@ -350,7 +350,11 @@ fn text_over_the_limit_is_not_parsed() {
 fn fallen_owner_keeps_the_colours_and_parses_again() {
     both(&[("a.rs", CODE)], |h| {
         h.open("a.rs", false);
-        h.panic_at(Part::Parse, crate::exec::At::Changed, 0);
+        h.panic_at(
+            ComponentId::Highlighting,
+            crate::exec::ComponentCall::Changed,
+            0,
+        );
         h.parsed();
         h.key("x");
         h.assert_fell();
@@ -410,7 +414,7 @@ fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
 
 /// Ответы на вопросы о кусках: число строк с цветами; `None` - цветов нет.
 fn tinted(h: &Harness) -> Vec<Option<usize>> {
-    let answers = h.see::<Note>(&()).unwrap().tints.iter();
+    let answers = h.see::<ObserverRecord>(&()).unwrap().tints.iter();
     let lines = answers.map(|it| match it {
         Reply::Answered(colors) => colors.as_ref().map(|it| it.len()),
         other => panic!("{other:?}"),

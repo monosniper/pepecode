@@ -9,11 +9,11 @@ use super::{Panes, msg::PanesMsg};
 use crate::{
     exec::{
         Cx,
-        input::{Act, Source},
+        input::{Action, InputSource},
         view::{EDITOR, Origin, Point, Project},
-        work::Slot,
+        work::RequestSlot,
     },
-    layout::view::Rooms,
+    layout::view::WindowLayout,
     popup::{
         Popup,
         msg::{Anchor, Ask, Item, Listing},
@@ -23,28 +23,28 @@ use crate::{
 };
 
 /// Место вопроса меню вкладки.
-const MENU: Slot = Slot::new("tab menu");
+const MENU: RequestSlot = RequestSlot::new("tab menu");
 
 impl Panes {
     /// Закрывает вкладки по пункту `action` вкладки `path`.
     pub(super) fn close(&self, path: &PathBuf, action: CloseAction, cx: &mut Cx<Self>) {
         let paths = (self.sides.get(&())).map_or_else(Vec::new, |it| it.closing(path, action));
         if !paths.is_empty() {
-            cx.to(TextsMsg::Close { paths });
+            cx.send(TextsMsg::Close { paths });
         }
     }
 
     /// Путь вкладки `path` в виде `form` - в буфер обмена.
     pub(super) fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).map_or(Path::new(""), |root| root);
+        let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
         let text = form.of(path, root);
-        cx.to(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
+        cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
         cx.copy(text);
     }
 
     /// Правая кнопка на поле редактора в точке `at`: клавиши - панели под ней, меню - её текста.
     pub(super) fn around(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let right = cx.see::<Rooms>(&()).is_some_and(|rooms| {
+        let right = cx.read::<WindowLayout>(&()).is_some_and(|rooms| {
             let column = rooms.columns[1];
 
             column.width > 0 && at.x >= column.left as f64
@@ -52,7 +52,7 @@ impl Panes {
         self.go(cx, |sides| sides.select(right));
         cx.focus(EDITOR);
         if let Some(path) = self.shown() {
-            cx.to(TextsMsg::Menu { path, at });
+            cx.send(TextsMsg::Menu { path, at });
         }
     }
 
@@ -60,7 +60,7 @@ impl Panes {
         &self,
         path: &PathBuf,
         right: bool,
-        (at, source): (Point, Source),
+        (at, source): (Point, InputSource),
         cx: &mut Cx<Self>,
     ) {
         let Some(opened) = self.tabs.get(path).map(|tab| tab.opened) else {
@@ -75,9 +75,12 @@ impl Panes {
                 ..Item::default()
             }
         };
-        let act = Act::Menu;
+        let act = Action::Menu;
         let listing = Listing {
-            origin: Some(Origin { act, source }),
+            origin: Some(Origin {
+                action: act,
+                source,
+            }),
             anchor: Anchor::Point(at),
             items: TabAction::ALL.iter().map(item).collect(),
             tall: false,

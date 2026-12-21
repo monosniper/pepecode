@@ -14,9 +14,9 @@ use super::{
 use crate::{
     disk::msg::{DiskMsg, Tally},
     exec::{
-        Cx, Part,
-        view::{Project, Sign, Standing},
-        work::{Answer, Lane, Query, Slot, Wanted},
+        ComponentId, Cx,
+        view::{FileQuestion, Project, WorkIndicator},
+        work::{Answer, CancelToken, Query, RequestSlot, WorkQueue},
     },
     texts::{
         msg::TextsMsg,
@@ -25,7 +25,7 @@ use crate::{
     world::{Swap, World},
 };
 
-const SWAP: Slot = Slot::new("swap");
+const SWAP: RequestSlot = RequestSlot::new("swap");
 
 /// Обходит проект: правки открытых текстов `open` и файлы, в которых есть что менять.
 fn plan(
@@ -33,14 +33,14 @@ fn plan(
     swap: Arc<Swap>,
     open: &HashMap<PathBuf, Snapshot>,
     skipped: &dyn Fn(&PathBuf) -> bool,
-    wanted: &Wanted,
+    wanted: &CancelToken,
 ) -> Plan {
     let (mut changed, mut texts) = (Vec::new(), Vec::new());
-    let (files, _) = world.files(&swap.root, &|| wanted.still());
+    let (files, _) = world.files(&swap.root, &|| wanted.is_needed());
     let files = files.into_iter().map(|file| swap.root.join(file));
     let (query, with) = swap.by();
     for path in files.filter(|path| !skipped(path)) {
-        if !wanted.still() {
+        if !wanted.is_needed() {
             break;
         }
         let Some(snapshot) = open.get(&path) else {
@@ -49,7 +49,7 @@ fn plan(
             }
             continue;
         };
-        let swaps = snapshot.swaps(query, with, || wanted.still());
+        let swaps = snapshot.swaps(query, with, || wanted.is_needed());
         if let Some(swaps) = swaps.filter(|swaps| !swaps.is_empty()) {
             let revision = snapshot.revision();
             texts.push(Edits {
@@ -78,7 +78,7 @@ impl Search {
             return;
         }
         let (Some(query), Some(with), Some(root)) =
-            (&line.wanted, &line.with, cx.see::<Project>(&()))
+            (&line.wanted, &line.with, cx.read::<Project>(&()))
         else {
             return;
         };
@@ -89,16 +89,19 @@ impl Search {
         });
         let skipped = grep.skipped.clone();
         let open = cx.ids::<Text>().filter_map(|path| {
-            let text = cx.see::<Text>(path)?;
+            let text = cx.read::<Text>(path)?;
 
             text.supported
                 .then(|| (path.clone(), text.snapshot.clone()))
         });
         let open: HashMap<PathBuf, Snapshot> = open.collect();
-        let query = Query::droppable(Lane::Search, move |world, wanted| {
+        let query = Query::cancellable(WorkQueue::Search, move |world, wanted| {
             plan(world, swap, &open, &|path| skipped.contains(path), wanted)
         });
-        cx.query(query.at(SWAP).sign(Sign::Replacing), SearchMsg::Planned);
+        cx.query(
+            query.in_slot(SWAP).indicator(WorkIndicator::Replacing),
+            SearchMsg::Planned,
+        );
     }
 
     /// Что менять, известно: тексты правятся, если они с тех пор те же, файлы пишутся по одному;
@@ -110,7 +113,7 @@ impl Search {
                 failed,
                 ..Tally::default()
             };
-            cx.to(done.said());
+            cx.send(done.said());
 
             return self.swapped(cx);
         };
@@ -122,8 +125,10 @@ impl Search {
             swaps,
         } in texts
         {
-            let now = cx.see::<Text>(&path).map(TextView::revision);
-            let held = cx.see::<Standing>(&(Part::Disk, path.clone())).is_some();
+            let now = cx.read::<Text>(&path).map(TextView::revision);
+            let held = cx
+                .read::<FileQuestion>(&(ComponentId::Disk, path.clone()))
+                .is_some();
             let why = match now == Some(revision) {
                 false => Some(Label::ChangedMeanwhile),
                 true => held.then_some(Label::EditNotEditable),
@@ -134,14 +139,14 @@ impl Search {
             }
             done.count += swaps.len();
             done.files += 1;
-            cx.to(TextsMsg::Edit {
+            cx.send(TextsMsg::Edit {
                 path,
                 revision,
                 command: Command::Replace(swaps),
                 reveal: false,
             });
         }
-        cx.to(DiskMsg::Swap { files, swap, done });
+        cx.send(DiskMsg::Swap { files, swap, done });
     }
 
     /// Замена кончилась: найденное устарело, открытое окошко ищет заново.

@@ -7,15 +7,15 @@ use pepe_ui::{
 };
 
 use crate::{
-    exec::{Key, One},
+    exec::{SinglePublisher, ViewType},
     world::Requirement,
 };
 
 /// Что из нужного редактору есть на машине; `None` - проверки ещё не было.
 pub struct Environment;
 
-impl Key for Environment {
-    type Pub = One<super::Need>;
+impl ViewType for Environment {
+    type Publisher = SinglePublisher<super::Need>;
     type Id = ();
     type Value = Option<Arc<[Requirement]>>;
 }

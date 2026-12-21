@@ -7,14 +7,14 @@ use super::{
     Hints,
     card::placed,
     msg::{HintsMsg, Spot},
-    view::{Signed, SignedView},
+    view::{SignatureHint, SignedView},
 };
 use crate::{
     exec::{
-        Cx, Reader, Reply, View,
+        ComputeView, Cx, Reply, TrackingReader,
         input::Context,
-        view::{Area, AreaKind, AreaView, Keys, Place, PlaceView},
-        work::Slot,
+        view::{Area, AreaKind, AreaView, KeyHandling, Place, PlaceView},
+        work::RequestSlot,
     },
     panes::view::text_area,
     servers::{
@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// Место вопроса о параметрах.
-pub(super) const SIGNING: Slot = Slot::new("signature");
+pub(super) const SIGNING: RequestSlot = RequestSlot::new("signature");
 
 /// Подсказка параметров: место, о котором ответ, и сигнатуры.
 pub(super) struct Sign {
@@ -37,15 +37,15 @@ pub(super) struct Sign {
     help: Help,
 }
 
-impl View<Signed> for Sign {
-    fn view(&self, (): &(), _: &mut Reader) -> SignedView {
+impl ComputeView<SignatureHint> for Sign {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> SignedView {
         sign_view(self)
     }
 }
 
-impl View<Area> for Sign {
+impl ComputeView<Area> for Sign {
     /// Esc гасит подсказку, стрелки - перегрузки, если их несколько; прочие клавиши - тексту.
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         const ONE: &[K] = &[K::CommonCancel];
         const MANY: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
         let acts = match self.help.list.len() > 1 {
@@ -54,25 +54,25 @@ impl View<Area> for Sign {
         };
 
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Signature,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            acts,
-            ..AreaView::plain(AreaKind::Overlay {
-                dismiss: false,
-                passes: true,
+            actions: acts,
+            ..AreaView::without_keys(AreaKind::Overlay {
+                closes_on_outside_click: false,
+                click_through: true,
             })
         }
     }
 }
 
-impl View<Place> for Sign {
+impl ComputeView<Place> for Sign {
     /// Над строкой места, о котором ответ, у текста с клавишами; едет с текстом.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let path = &self.spot.path;
-        if facing(&seen.seen()) != Some(path) {
+        if facing(&seen.views()) != Some(path) {
             return PlaceView::default();
         }
         let at = (self.spot.at.line, self.spot.at.column);
@@ -82,7 +82,7 @@ impl View<Place> for Sign {
         let Some((_, room)) = seen.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
-        let view = View::<Signed>::view(self, &(), seen);
+        let view = ComputeView::<SignatureHint>::compute_view(self, &(), seen);
         let (look, fonts) = (seen.look(), seen.fonts());
         let room = room.rect;
         let within = pepe_ui::draw::Area {
@@ -111,12 +111,12 @@ pub(super) fn signature(view: &SignedView) -> Signature<'_> {
 impl Hints {
     /// Курсор текста с клавишами без выделения, поддержанного и с языком.
     fn spot(cx: &Cx<Self>) -> Option<Spot> {
-        let seen = cx.seen();
+        let seen = cx.views();
         let path = facing(&seen)?;
-        let text = seen.see::<Text>(path).filter(|text| text.supported)?;
+        let text = seen.read::<Text>(path).filter(|text| text.supported)?;
         text.parsed_as()?;
         let caret = seen
-            .see::<Caret>(path)
+            .read::<Caret>(path)
             .filter(|it| it.selection.is_none())?;
 
         Some(Spot {
@@ -177,7 +177,7 @@ impl Hints {
         let Did::Typed(typed) = did else {
             return;
         };
-        let language = cx.see::<Text>(path).and_then(|text| text.language);
+        let language = cx.read::<Text>(path).and_then(|text| text.language);
         match typed.chars().last().filter(|_| language.is_some()) {
             _ if shown => self.ask_signature(Call::Moved, cx),
             Some(last) => self.ask_signature(Call::Typed(last), cx),
@@ -190,15 +190,15 @@ impl Hints {
         let Some(shown) = self.sign.get(&()).filter(|it| it.spot.path == *path) else {
             return;
         };
-        if cx.see::<Text>(path).is_none() {
+        if cx.read::<Text>(path).is_none() {
             cx.cancel(SIGNING);
             self.sign.remove(&(), cx);
 
             return;
         }
         let spot = shown.spot.clone();
-        let revision = cx.see::<Text>(path).map(|text| text.revision());
-        let cursor = cx.see::<Caret>(path).map(|caret| caret.cursor);
+        let revision = cx.read::<Text>(path).map(|text| text.revision());
+        let cursor = cx.read::<Caret>(path).map(|caret| caret.cursor);
         if (revision, cursor) != (Some(spot.revision), Some(spot.at)) {
             self.ask_signature(Call::Moved, cx);
         }

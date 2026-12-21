@@ -13,12 +13,18 @@ impl Session {
 
     /// Окошко выбора папки; одно уже открыто - второго нет.
     pub(super) fn choose(&mut self, cx: &mut Cx<Self>) {
-        let working = cx.see::<Working>(&()).into_iter().flatten();
-        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) {
+        let working = cx.read::<WorkIndicators>(&()).into_iter().flatten();
+        if working
+            .into_iter()
+            .any(|(sign, _)| *sign == WorkIndicator::Choosing)
+        {
             return;
         }
-        let chosen = Query::new(Lane::Tools, |world| world.choose_folder());
-        cx.query(chosen.at(CHOOSE).sign(Sign::Choosing), SessionMsg::Chosen);
+        let chosen = Query::new(WorkQueue::Programs, |world| world.choose_folder());
+        cx.query(
+            chosen.in_slot(CHOOSE).indicator(WorkIndicator::Choosing),
+            SessionMsg::Chosen,
+        );
     }
 
     pub(super) fn recent(&self) -> &[(PathBuf, String)] {
@@ -74,7 +80,7 @@ impl Session {
     /// открываются в этом окне, выбранная папка - в новом.
     pub(super) fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.rows();
-        let mut under = under_project(&cx.seen()).unwrap_or_default();
+        let mut under = under_project(&cx.views()).unwrap_or_default();
         under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
         let listing = Listing {
@@ -133,8 +139,8 @@ impl Session {
         if self.menu.is_some() {
             let (items, roots) = self.rows();
             self.menu = Some(roots);
-            cx.to(PopupMsg::Reload {
-                owner: Part::Session,
+            cx.send(PopupMsg::Reload {
+                owner: ComponentId::Session,
                 items,
             });
         }
@@ -143,14 +149,15 @@ impl Session {
             let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
             world.keep(&[(PathBuf::from(RECENT), without(&root, &listed))]);
         };
-        cx.query(Query::new(Lane::Writes, forgotten).at(RECENT_KEPT), |_| {
-            SessionMsg::Kept
-        });
+        cx.query(
+            Query::new(WorkQueue::Writes, forgotten).in_slot(RECENT_KEPT),
+            |_| SessionMsg::Kept,
+        );
     }
 
     /// Сколько недавних видно на стартовом экране.
     fn fit(&self, cx: &Cx<Self>) -> usize {
-        let Some((_, place)) = cx.seen().place(&WELCOME) else {
+        let Some((_, place)) = cx.views().place(&WELCOME) else {
             return 0;
         };
         let mut out = Display::default();
@@ -209,8 +216,8 @@ impl Session {
         }
         let listing = Listing {
             origin: Some(Origin {
-                act: Act::Menu,
-                source: Source::Row(index),
+                action: Action::Menu,
+                source: InputSource::Row(index),
             }),
             anchor: Anchor::Point(at),
             items: vec![Item {
@@ -229,11 +236,11 @@ impl Session {
     }
 
     /// Что стартового экрана под источником указателя.
-    pub(super) fn spot(source: Option<Source>) -> Option<WelcomeSpot> {
+    pub(super) fn spot(source: Option<InputSource>) -> Option<WelcomeSpot> {
         match source? {
-            Source::Empty(K::ProjectOpen) => Some(WelcomeSpot::Open),
-            Source::Row(index) => Some(WelcomeSpot::Recent(index)),
-            Source::Forget(index) => Some(WelcomeSpot::Forget(index)),
+            InputSource::EmptyEditorButton(K::ProjectOpen) => Some(WelcomeSpot::Open),
+            InputSource::Row(index) => Some(WelcomeSpot::Recent(index)),
+            InputSource::RemoveRow(index) => Some(WelcomeSpot::Forget(index)),
             _ => None,
         }
     }

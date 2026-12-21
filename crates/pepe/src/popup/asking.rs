@@ -10,7 +10,7 @@ use super::{
 };
 use crate::exec::{
     Cx, Reply,
-    input::{Grab, Source},
+    input::{InputSource, PointerCapture},
     view::{AreaId, Point},
 };
 
@@ -27,12 +27,12 @@ impl Popup {
                     cx.answer(modal.asker, Reply::Answered(picked));
                 }
             }
-            AreaId::Standing(key) => {
+            AreaId::FileQuestion(key) => {
                 // Вопрос стоит, пока решение не исполнено: выбрана снова основная.
                 if let Some(stand) = self.stands.get_mut(key, cx) {
                     stand.answered();
                 }
-                cx.choose(key.clone(), option);
+                cx.answer_file_question(key.clone(), option);
             }
             _ => {}
         }
@@ -41,13 +41,13 @@ impl Popup {
     pub(super) fn dialogue(&mut self, area: &AreaId, cx: &mut Cx<Self>) -> Option<&mut Dialogue> {
         match area {
             AreaId::Modal => self.modal.get_mut(&(), cx).map(|modal| &mut modal.of),
-            AreaId::Standing(key) => self.stands.get_mut(key, cx),
+            AreaId::FileQuestion(key) => self.stands.get_mut(key, cx),
             _ => None,
         }
     }
 
     pub(super) fn act(&mut self, area: &AreaId, act: K, cx: &mut Cx<Self>) {
-        let Some(view) = cx.see::<Dialog>(area) else {
+        let Some(view) = cx.read::<Dialog>(area) else {
             return;
         };
         let step = match area {
@@ -56,7 +56,7 @@ impl Popup {
 
                 modal.of.act(act, (view, *cancel), checks)
             }),
-            AreaId::Standing(key) => {
+            AreaId::FileQuestion(key) => {
                 let stand = self.stands.get_mut(key, cx);
 
                 stand.map(|stand| stand.act(act, (view, None), &mut []))
@@ -72,17 +72,17 @@ impl Popup {
     pub(super) fn pointed(
         &mut self,
         area: &AreaId,
-        (at, source, clicks): (Point, Source, usize),
+        (at, source, clicks): (Point, InputSource, usize),
         cx: &mut Cx<Self>,
     ) {
         match source {
-            Source::Choice(option) => self.press(area, option, cx),
-            Source::Check(row) => {
+            InputSource::DialogButton(option) => self.press(area, option, cx),
+            InputSource::DialogCheckbox(row) => {
                 if let Some(modal) = self.modal.get_mut(&(), cx) {
                     modal.question.checks[row].1 ^= true;
                 }
             }
-            Source::CloseButton => {
+            InputSource::CloseButton => {
                 let cancel = self.modal.get(&()).and_then(|modal| modal.question.cancel);
                 if let Some(cancel) = cancel {
                     return self.press(area, cancel, cx);
@@ -91,10 +91,10 @@ impl Popup {
                     cx.answer(modal.asker, Reply::Withdrawn);
                 }
             }
-            Source::Grip => {
+            InputSource::DragHandle => {
                 if let Some(dialogue) = self.dialogue(area, cx) {
                     dialogue.take(at, clicks);
-                    cx.grab(Grab::Shove);
+                    cx.capture_pointer(PointerCapture::MoveDialog);
                 }
             }
             _ => {}
@@ -102,8 +102,8 @@ impl Popup {
     }
 
     pub(super) fn pull(&mut self, area: &AreaId, at: Point, cx: &mut Cx<Self>) {
-        let (view, by) = (cx.see::<Dialog>(area), (cx.look(), cx.fonts()));
-        let window = window(&cx.seen());
+        let (view, by) = (cx.read::<Dialog>(area), (cx.look(), cx.fonts()));
+        let window = window(&cx.views());
         if let Some((dialogue, view)) = self.dialogue(area, cx).zip(view) {
             dialogue.pull(at, view, by, window);
         }

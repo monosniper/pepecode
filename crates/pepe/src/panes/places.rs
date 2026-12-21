@@ -11,21 +11,21 @@ use super::{
     Band, Tab,
     sides::Sides,
     strip::page,
-    view::{Islands, IslandsView, Shown, ShownView, Tabs, TabsView, text_area},
+    view::{IslandsView, PaneRects, ShownFiles, ShownView, Tabs, TabsView, text_area},
 };
 use crate::{
     exec::{
-        Reader, View,
+        ComputeView, TrackingReader,
         view::{Area, AreaKind, AreaView, EDITOR, Place, PlaceView, Rect},
     },
-    hints::view::Crumbs,
-    layout::view::Rooms,
-    preview::view::Aside,
-    vcs::view::{Authors, authors_width},
+    hints::view::Breadcrumbs,
+    layout::view::WindowLayout,
+    preview::view::PreviewPane,
+    vcs::view::{BlameColumn, authors_width},
 };
 
-impl View<Shown> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> ShownView {
+impl ComputeView<ShownFiles> for Sides {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ShownView {
         ShownView {
             shown: self.shown.clone(),
             right: self.right,
@@ -33,8 +33,8 @@ impl View<Shown> for Sides {
     }
 }
 
-impl View<Tabs> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> TabsView {
+impl ComputeView<Tabs> for Sides {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> TabsView {
         TabsView {
             rows: self.rows.clone(),
             tops: self.tops,
@@ -42,10 +42,10 @@ impl View<Tabs> for Sides {
     }
 }
 
-impl View<Islands> for Sides {
-    fn view(&self, (): &(), seen: &mut Reader) -> IslandsView {
+impl ComputeView<PaneRects> for Sides {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> IslandsView {
         let editor = seen.place(&EDITOR).map(|(_, place)| place.rect.area());
-        let Some((editor, rooms)) = editor.zip(seen.see::<Rooms>(&())) else {
+        let Some((editor, rooms)) = editor.zip(seen.read::<WindowLayout>(&())) else {
             return IslandsView::default();
         };
         let (look, fonts) = (seen.look(), seen.fonts());
@@ -61,7 +61,7 @@ impl View<Islands> for Sides {
             // Колонка авторов строк показанного - слева от текста.
             let authors = self.shown[side]
                 .as_ref()
-                .and_then(|it| seen.see::<Authors>(it));
+                .and_then(|it| seen.read::<BlameColumn>(it));
             if let Some(authors) = authors {
                 let width = authors_width(*authors, look.scale.ui, column.width);
                 island.text.left += width;
@@ -73,7 +73,7 @@ impl View<Islands> for Sides {
         let mut islands = [0, 1].map(island);
         // Предпросмотр справа от текста активной панели.
         let active = usize::from(self.right);
-        let aside = seen.see::<Aside>(&()).cloned().flatten();
+        let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
         let place = aside.zip(islands[active]).map(|(aside, island)| {
             let (cut, place, gap) = layout::aside(island, aside.share, aside.apart, look.scale.ui);
             islands[active] = Some(cut);
@@ -83,7 +83,7 @@ impl View<Islands> for Sides {
         for (side, island) in islands.iter_mut().enumerate() {
             let crumbs = self.shown[side]
                 .as_ref()
-                .and_then(|it| seen.see::<Crumbs>(it));
+                .and_then(|it| seen.read::<Breadcrumbs>(it));
             if let (Some(island), Some(_)) = (island, crumbs) {
                 let height = look.scale.size(CRUMBS).min(island.text.height);
                 island.text.height -= height;
@@ -94,21 +94,21 @@ impl View<Islands> for Sides {
     }
 }
 
-impl View<Area> for Sides {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Sides {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            active: self.active().cloned().map(text_area),
-            ..AreaView::plain(AreaKind::Pane)
+            focused_child: self.active().cloned().map(text_area),
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Place> for Tab {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Tab {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
         let is = |it: &Option<PathBuf>| it.as_ref() == Some(path);
-        let side = (seen.see::<Shown>(&())).and_then(|shown| shown.shown.iter().position(is));
+        let side = (seen.read::<ShownFiles>(&())).and_then(|shown| shown.shown.iter().position(is));
         let island = side
-            .zip(seen.see::<Islands>(&()))
+            .zip(seen.read::<PaneRects>(&()))
             .and_then(|(side, islands)| islands.0[side]);
         let text = island.map(|island| Rect::from(island.text));
 
@@ -116,15 +116,16 @@ impl View<Place> for Tab {
     }
 }
 
-impl View<Area> for Band {
-    fn view(&self, _: &bool, _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+impl ComputeView<Area> for Band {
+    fn compute_view(&self, _: &bool, _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl View<Place> for Band {
-    fn view(&self, right: &bool, seen: &mut Reader) -> PlaceView {
-        let island = (seen.see::<Islands>(&())).and_then(|islands| islands.0[usize::from(*right)]);
+impl ComputeView<Place> for Band {
+    fn compute_view(&self, right: &bool, seen: &mut TrackingReader) -> PlaceView {
+        let island =
+            (seen.read::<PaneRects>(&())).and_then(|islands| islands.0[usize::from(*right)]);
         let tabs = island.map(|island| Rect::from(island.tabs));
 
         tabs.unwrap_or_default().into()

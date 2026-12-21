@@ -203,7 +203,7 @@ fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding
         for at in places(&source.tokens, &["&"]) {
             // `&'a mut`: апостроф и имя - две лексемы.
             let after = if word(at + 1) == "'" { at + 3 } else { at + 1 };
-            if word(after) == "mut" && word(after + 1) != "Reader" {
+            if word(after) == "mut" && word(after + 1) != "TrackingReader" {
                 errors.push(source.finding("Н1", source.tokens[at].1, "&mut в view.rs"));
             }
         }
@@ -538,7 +538,7 @@ impl Owned {
             .map(|it| it.ident.to_string())
             .collect();
         if let [act, name] = names.as_slice()
-            && act == "Act"
+            && act == "Action"
         {
             self.0.insert(name.clone());
         }
@@ -585,8 +585,8 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
         }
         for item in &source.syntax.items {
             if let Item::Fn(it) = item
-                && source.local == "list.rs"
-                && it.sig.ident == "home"
+                && source.local == "registry.rs"
+                && it.sig.ident == "default_handler"
             {
                 Homes(&mut owned).visit_block(&it.block);
             }
@@ -599,7 +599,7 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
             };
             let homeless = |it: &&syn::Variant| !owned.0.contains(&it.ident.to_string());
             for variant in it.variants.iter().filter(homeless) {
-                if it.ident == "Act" {
+                if it.ident == "Action" {
                     let line = variant.ident.span().start().line;
                     let text = format!("у Act::{} нет ни области, ни дома", variant.ident);
                     errors.push(source.finding("Н6", line, text));
@@ -626,12 +626,12 @@ fn graph(sources: &[Source], components: &Components) -> String {
             let what = match word(at) {
                 _ if to.is_some() => format!("шлёт {}", to.map_or("", |it| it)),
                 "ask" if generic => format!("спрашивает {}", word(at + 4)),
-                "see" | "ids" | "version" if generic => format!("читает {}", word(at + 4)),
+                "read" | "ids" | "version" if generic => format!("читает {}", word(at + 4)),
                 "place" if word(at + 1) == "(" => "читает Place".into(),
-                "Family" if path => format!("следит за {}", word(at + 3)),
-                "Touch" if path => format!("Touch::{}", word(at + 3)),
-                "Writes" => "keep: полоса Writes".into(),
-                it @ ("keep" | "sign") if word(at + 1) == "(" => it.to_owned(),
+                "ViewTypeId" if path => format!("следит за {}", word(at + 3)),
+                "Invalidation" if path => format!("Invalidation::{}", word(at + 3)),
+                "Writes" => "must_finish: полоса Writes".into(),
+                it @ ("must_finish" | "indicator") if word(at + 1) == "(" => it.to_owned(),
                 _ => continue,
             };
             lines.insert(format!("{name} {what}\n"));

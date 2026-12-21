@@ -1,16 +1,16 @@
 # 14.01 поиск в тексте: отменённый ответ не снят, прежний запрос показан
 @ search/find.rs
--        cx.query(seek.at(FIND).sign(Sign::Searching), move |answer| {
-+        cx.query(seek.sign(Sign::Searching), move |answer| {
+-            seek.in_slot(FIND).indicator(WorkIndicator::Searching),
++            seek.indicator(WorkIndicator::Searching),
 
 # 14.02 по проекту: ответ прежнего запроса показан
 @ search/grep.rs
--            query.about(About::Project, question).at(GREP),
-+            query.about(About::Project, question),
+-            query.cached_for(DependsOn::Project, question).in_slot(GREP),
++            query.cached_for(DependsOn::Project, question),
 
 # 14.03 ранжирование прежнего набора показано
 @ search/files.rs
--cx.query(rank.at(RANK), SearchMsg::Ranked);
+-cx.query(rank.in_slot(RANK), SearchMsg::Ranked);
 +cx.query(rank, SearchMsg::Ranked);
 
 # 14.04 файл, сменившийся между чтением и записью замены, затёрт
@@ -39,8 +39,8 @@
 # 14.07 Ctrl+F из предпросмотра не берёт выделенное
 @ search/find.rs
 -            Some(path) => path,
--            None => seen.see::<Shown>(&())?.active()?,
-+            _ => seen.see::<Shown>(&())?.active()?,
+-            None => seen.read::<ShownFiles>(&())?.active()?,
++            _ => seen.read::<ShownFiles>(&())?.active()?,
 
 # 14.08 Ctrl+F из поля окошка берёт найденное, выделенное предпросмотром
 @ search/find.rs
@@ -71,13 +71,13 @@
 @ search/find.rs
 -        if let Then::Say(count) = then {
 -            let said = Phrase::Replaced { count, files: 1 }.to_string();
--            cx.to(StatusMsg::Done(said));
+-            cx.send(StatusMsg::Done(said));
 -        }
 @ search/find.rs
 -        if then != Then::Stay {
 +        if let Then::Say(count) = then {
 +            let said = Phrase::Replaced { count, files: 1 }.to_string();
-+            cx.to(StatusMsg::Done(said));
++            cx.send(StatusMsg::Done(said));
 +        }
 +        if then != Then::Stay {
 
@@ -89,8 +89,8 @@
 
 # 14.15 показан другой файл - строка поиска остаётся
 @ search/mod.rs
--            KeyRef::Shown(()) => self.shown_changed(cx),
-+            KeyRef::Shown(()) => {}
+-            ViewId::ShownFiles(()) => self.shown_changed(cx),
++            ViewId::ShownFiles(()) => {}
 
 # 14.16 переключатели у каждой строки свои
 @ search/mod.rs
@@ -100,8 +100,10 @@
 
 # 14.17 кнопка отнимает клавиши
 @ exec/input/pointer.rs
--        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
-+        if let Some(area) = (self.takes_keys(&area)).filter(|it| !self.kept(it)) {
+-        if let Some(area) = (self.focus_target(&area))
+-            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
+-        {
++        if let Some(area) = (self.focus_target(&area)).filter(|it| !self.input_keeps_focus(it)) {
 
 # 14.18 колесо над окошком поиска в тексте - ему
 @ search/paint.rs
@@ -112,19 +114,19 @@
 @ search/paint.rs
                          hover: true,
 +                        wheel: true,
-                         ..Past::default()
+                         ..PassThrough::default()
 
 # 14.20 под затемнением есть наведение
 = наведение, пропущенное окошком, текст под затемнением не берёт: курсор - стрелка, наведённого нет (сценарий no_hover_below_the_window)
 @ search/paint.rs
-                         right: true,
+                         right_press: true,
 +                        hover: true,
-                         ..Past::default()
+                         ..PassThrough::default()
 
 # 14.21 нажатие мимо окошка - ему
 @ exec/input/mod.rs
--        self.press || button == Button::Right && self.right
-+        self.press && self.wheel || button == Button::Right && self.right
+-        self.press || button == Button::Right && self.right_press
++        self.press && self.wheel || button == Button::Right && self.right_press
 
 # 14.22 поиск по проекту на каждую букву
 @ search/grep.rs
@@ -136,8 +138,8 @@
 
 # 14.23 сохранённый ответ переживает перемену на диске
 @ search/grep.rs
--        cx.outdate(Lane::Search, crate::exec::work::Touch::All);
-+        cx.outdate(Lane::Search, crate::exec::work::Touch::Nothing);
+-        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::All);
++        cx.invalidate_answers(WorkQueue::Search, crate::exec::work::Invalidation::Nothing);
 
 # 14.24 список, показанный до перемены на диске, - за свежий
 @ search/grep.rs
@@ -157,9 +159,9 @@
 # 14.27 выбранное в предпросмотре закрыто вместе с ним
 @ search/grep.rs
 -        let at = Some(at.into());
--        cx.to(TextsMsg::Open { path, at, how });
--        cx.to(SearchMsg::Cancel);
-+        cx.to(SearchMsg::Cancel);
+-        cx.send(TextsMsg::Open { path, at, how });
+-        cx.send(SearchMsg::Cancel);
++        cx.send(SearchMsg::Cancel);
 +        let _ = (path, at, how);
 
 # 14.28 предпросмотр ставит найденное в середину
@@ -185,8 +187,8 @@
 
 # 14.32 удержание Enter открывает найденное
 @ exec/input/keys.rs
--                        once = view.once;
-+                        once = ONCE;
+-                        once = view.no_repeat;
++                        once = NO_REPEAT;
 
 # 14.33 снятый флажок не снимает файл с замены
 @ search/swap.rs
@@ -205,8 +207,8 @@
 
 # 14.36 файл, открытый с правками, затёрт под ними
 @ disk/mod.rs
--            if cx.see::<Text>(&path).is_some_and(|text| text.dirty) {
-+            if cx.see::<Text>(&path).is_some_and(|text| text.dirty && text.temporary) {
+-            if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
++            if cx.read::<Text>(&path).is_some_and(|text| text.dirty && text.temporary) {
 
 # 14.37 замена чистого открытого файла до текста не доходит
 @ disk/mod.rs
@@ -273,14 +275,14 @@
 # 14.48 предпросмотр уходит вместе со списком прежнего искомого
 @ search/grep.rs
 -        PlaceView {
--            over: true,
+-            on_top: true,
 +        PlaceView {
-+            over: rect.is_some(),
++            on_top: rect.is_some(),
 
 # 14.49 строка статуса говорит о вкладке под окошком
 @ status/bar.rs
 -let file = facing(seen)?;
-+let file = seen.see::<crate::panes::view::Shown>(&())?.active()?;
++let file = seen.read::<crate::panes::view::Shown>(&())?.active()?;
 
 # 14.50 цвета найденного не приходят
 @ search/grep.rs

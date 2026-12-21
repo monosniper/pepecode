@@ -3,13 +3,13 @@ use std::path::PathBuf;
 use pepe_lib::session::places::Placement;
 
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaRef},
 };
 
 /// Стартовый экран: на месте редактора, пока нет ни проекта, ни открытых файлов.
 pub const WELCOME: AreaRef = AreaRef {
-    part: Part::Session,
+    component: ComponentId::Session,
     area: AreaId::Welcome,
 };
 
@@ -21,19 +21,19 @@ pub struct RecentView {
     pub picked: usize,
 }
 
-pub struct Recent;
+pub struct RecentProjects;
 
-impl Key for Recent {
-    type Pub = One<super::Session>;
+impl ViewType for RecentProjects {
+    type Publisher = SinglePublisher<super::Session>;
     type Id = ();
     type Value = RecentView;
 }
 
 /// Место закрытого файла: с ним файл и открывается.
-pub struct Closed;
+pub struct ClosedFilePlacement;
 
-impl Key for Closed {
-    type Pub = One<super::Session>;
+impl ViewType for ClosedFilePlacement {
+    type Publisher = SinglePublisher<super::Session>;
     type Id = PathBuf;
     type Value = Placement;
 }

@@ -30,8 +30,8 @@
 
 # 16.07 Ctrl подсказку не снимает
 @ hints/mod.rs
--        if seen.held(Mods::CTRL) {
-+        if seen.held(Mods::CTRL) && seen.held(Mods::SUPER) {
+-        if seen.modifiers_held(Mods::CTRL) {
++        if seen.modifiers_held(Mods::CTRL) && seen.modifiers_held(Mods::SUPER) {
 
 # 16.08 подсказка параметров о прежнем месте показана
 @ hints/sign.rs
@@ -46,8 +46,8 @@
 
 # 16.10 сдвиг курсора видимую подсказку параметров не спрашивает
 @ hints/mod.rs
--            KeyRef::Caret(path) => self.moved(path, cx),
-+            KeyRef::Caret(_) => {}
+-            ViewId::Caret(path) => self.moved(path, cx),
++            ViewId::Caret(_) => {}
 
 # 16.11 одна перегрузка забирает стрелки у текста
 @ hints/sign.rs
@@ -71,8 +71,8 @@
 
 # 16.15 щелчок по оформленному блоку его не переключает
 @ texts/pointer.rs
--        let block = tall.then_some((Source::Doc(line), (gutter, f32::INFINITY)));
-+        let block = tall.then_some((Source::Text, (gutter, f32::INFINITY)));
+-        let block = tall.then_some((InputSource::Docblock(line), (gutter, f32::INFINITY)));
++        let block = tall.then_some((InputSource::Text, (gutter, f32::INFINITY)));
 
 # 16.16 возврат к оформленным докблокам их не раскладывает
 @ hints/docs.rs
@@ -81,8 +81,8 @@
 
 # 16.17 подсказки в коде не доходят до текста
 @ texts/mod.rs
--            KeyRef::Inlaid(path) => self.inlays(path, cx),
-+            KeyRef::Inlaid(_) => {}
+-            ViewId::InlayHints(path) => self.inlays(path, cx),
++            ViewId::InlayHints(_) => {}
 
 # 16.18 выключенные подсказки в коде остаются
 @ hints/mod.rs

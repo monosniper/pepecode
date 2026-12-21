@@ -45,7 +45,7 @@ use super::{
     store,
     watch::Watching,
 };
-use crate::exec::work::{Feed, Later, RequestId, SubId};
+use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
 /// раз за запуск, а не у каждого края.
@@ -197,29 +197,29 @@ impl World for Edge {
         project::swap(path, swap, || {})
     }
 
-    fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
+    fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
         self.watching.watch(root, feed);
     }
 
-    fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
+    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
         self.serving.serve(start, feed);
     }
 
-    fn note(&self, server: SubId, note: Note) {
+    fn note(&self, server: SubscriptionId, note: Note) {
         self.serving.note(server, note);
     }
 
     fn ask(
         &self,
-        server: SubId,
+        server: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: Later<Result<Value, String>>,
+        answer: PendingReply<Result<Value, String>>,
     ) {
         self.serving.ask(server, (method, params), answer);
     }
 
-    fn withdraw(&self, server: SubId, request: RequestId) {
+    fn withdraw(&self, server: SubscriptionId, request: RequestId) {
         self.serving.withdraw(server, request);
     }
 
@@ -227,15 +227,15 @@ impl World for Edge {
         chat::script(home, title)
     }
 
-    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>) {
+    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
         self.chatting.chat(start, feed);
     }
 
-    fn say(&self, chat: SubId, text: &str) {
+    fn say(&self, chat: SubscriptionId, text: &str) {
         self.chatting.say(chat, text);
     }
 
-    fn permit(&self, chat: SubId, id: &str, input: Option<Value>) {
+    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
         self.chatting.permit(chat, id, input);
     }
 
@@ -351,7 +351,7 @@ impl World for Edge {
         pepe_lib::vcs::connections::connectors(root, gitlab)
     }
 
-    fn stop(&self, id: SubId) {
+    fn stop(&self, id: SubscriptionId) {
         self.watching.stop(id);
         self.serving.stop(id);
         self.chatting.stop(id);

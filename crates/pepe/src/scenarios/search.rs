@@ -17,18 +17,18 @@ use super::{
 };
 use crate::{
     exec::{
-        At, Part,
-        input::{Button, Cursor as Pointer, K, Source, TipText},
+        ComponentCall, ComponentId,
+        input::{Button, Cursor as Pointer, InputSource, K, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, Hot, Point, Rect, Tip, Working},
-        work::Sign,
+        view::{AreaId, AreaRef, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
+        work::WorkIndicator,
     },
     layout::view::PROMPT,
-    panes::view::{Shown, text_area},
+    panes::view::{ShownFiles, text_area},
     search::view::Kind,
     texts::{
         msg::TextsMsg,
-        view::{Caret, Decor, Text, Viewport, peeked},
+        view::{Caret, Decorations, Text, Viewport, peeked},
     },
 };
 
@@ -45,7 +45,7 @@ fn caret(h: &Harness, name: &str) -> ((usize, usize), (usize, usize)) {
 
 /// Подсвеченные вхождения.
 fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
-    let decor = h.see::<Decor>(&(Part::Search, h.path(name)));
+    let decor = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
     decor.map_or(Vec::new(), |decor| decor.marks.to_vec())
 }
@@ -63,13 +63,15 @@ fn says(h: &Harness, text: &str) -> bool {
 }
 
 fn searching(h: &Harness) -> bool {
-    let signs = h.see::<Working>(&()).unwrap();
+    let signs = h.see::<WorkIndicators>(&()).unwrap();
 
-    signs.iter().any(|(sign, _)| *sign == Sign::Searching)
+    signs
+        .iter()
+        .any(|(sign, _)| *sign == WorkIndicator::Searching)
 }
 
 fn peek(h: &Harness) -> Option<String> {
-    let path = peeked(&h.exec.seen())?;
+    let path = peeked(&h.exec.views())?;
 
     Some(path.file_name()?.to_string_lossy().into_owned())
 }
@@ -88,10 +90,10 @@ fn button(h: &mut Harness, name: &str) -> Point {
         let mut x = place.x;
         while x < place.x + place.width {
             let at = Point { x, y };
-            h.exec.pointer(at);
-            let tip = h.see::<Tip>(&()).cloned().flatten();
+            h.exec.move_pointer(at);
+            let tip = h.see::<Tooltip>(&()).cloned().flatten();
             if tip.is_some_and(
-                |tip| matches!(tip.text, TipText::Button { name: it, .. } if it == name),
+                |tip| matches!(tip.text, TooltipText::Button { name: it, .. } if it == name),
             ) {
                 return at;
             }
@@ -562,10 +564,10 @@ fn list_of_files_is_pressed_and_rolled_over_the_whole_pane() {
         h.pass(Duration::from_secs(2));
         assert_eq!(h.prompt().unwrap().rows.unwrap().top, 3.0);
         assert_eq!(h.see::<Viewport>(&h.path("имя-00.txt")).unwrap().top, 0.0);
-        h.exec.pointer(beside);
+        h.exec.move_pointer(beside);
         assert_eq!(h.exec.cursor(), Pointer::Text, "текст под окошком живой");
         let at = h.label(&PROMPT, "имя-04.txt");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Pointer::Pointer);
         h.press(at, Button::Left);
         h.work();
@@ -691,7 +693,7 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         h.dropped();
         for work in works {
             let done = work.run(&*h.world);
-            h.exec.done(done);
+            h.exec.work_finished(done);
         }
         assert_eq!(h.dropped(), 1);
         h.key("Ctrl+Shift+F");
@@ -718,7 +720,7 @@ fn peek_is_the_text_itself() {
             "в трети области"
         );
         // Строка статуса - о тексте перед пользователем.
-        let status = AreaRef::new(Part::Status, AreaId::Status);
+        let status = AreaRef::new(ComponentId::Status, AreaId::Status);
         let path = |h: &Harness| h.rows(&status)[0].1.clone();
         assert_eq!(path(h), "a.txt");
         h.click(&area, 1, 0);
@@ -834,12 +836,12 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
             y: pane.y + 2.0 * harness::LINE,
         };
         let window = place_of(&h.exec, &PROMPT).unwrap();
-        assert!(window.has(beside));
+        assert!(window.contains(beside));
         let edge = Point {
             x: pane.x + pane.width - 30.0,
             y: pane.y + 3.0,
         };
-        h.exec.pointer(edge);
+        h.exec.move_pointer(edge);
         assert_eq!(
             h.exec.cursor(),
             Pointer::Default,
@@ -894,16 +896,18 @@ fn no_hover_below_the_window() {
             x: pane.x + 40.0,
             y: pane.y + pane.height - 2.0 * harness::LINE,
         };
-        h.exec.pointer(low);
+        h.exec.move_pointer(low);
         assert_ne!(h.exec.cursor(), Pointer::Default, "над текстом без окошка");
         h.grep("foo");
         h.work();
-        h.exec.pointer(low);
+        h.exec.move_pointer(low);
         assert_eq!(h.exec.cursor(), Pointer::Default);
-        let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+        let over = h
+            .see::<PointerTarget>(&())
+            .and_then(|hot| hot.hovered.clone());
         assert!(
             over.as_ref()
-                .is_none_or(|(area, _)| area.part != Part::Texts),
+                .is_none_or(|(area, _)| area.component != ComponentId::Texts),
             "{over:?}"
         );
     });
@@ -1031,13 +1035,15 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         // Флажок снимает файл с замены.
         let mut at = h.label(&PROMPT, "skipped.txt");
         let check = |h: &Harness| {
-            let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+            let over = h
+                .see::<PointerTarget>(&())
+                .and_then(|hot| hot.hovered.clone());
 
-            matches!(over, Some((_, Source::Finder(FinderSpot::Check(_)))))
+            matches!(over, Some((_, InputSource::Finder(FinderSpot::Check(_)))))
         };
         while !check(h) {
             at.x -= 4.0;
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
         }
         assert_eq!(h.exec.cursor(), Pointer::Pointer);
         h.press(at, Button::Left);
@@ -1197,7 +1203,7 @@ fn every_refusal_of_a_write_is_told_and_harms_nothing() {
         );
         assert_eq!(h.on_disk("closed.txt"), "id3 §\n");
         assert_eq!(h.on_disk("skipped.txt"), "n5\n");
-        assert_eq!(h.see::<Working>(&()).unwrap().len(), 0);
+        assert_eq!(h.see::<WorkIndicators>(&()).unwrap().len(), 0);
     });
 }
 
@@ -1205,7 +1211,7 @@ fn every_refusal_of_a_write_is_told_and_harms_nothing() {
 /// открытых отменяются, итог сказан.
 #[test]
 fn panics_amid_the_replace_leave_whole_files() {
-    for part in [Part::Search, Part::Disk, Part::Texts] {
+    for part in [ComponentId::Search, ComponentId::Disk, ComponentId::Texts] {
         for turn in 0..3 {
             both(SWAPS, |h| {
                 swapping(h);
@@ -1213,7 +1219,7 @@ fn panics_amid_the_replace_leave_whole_files() {
                 for at in 0..6 {
                     let works = h.start();
                     if at == turn {
-                        h.exec.fell(part);
+                        h.exec.panic_component(part);
                     }
                     h.finish(works);
                 }
@@ -1226,8 +1232,12 @@ fn panics_amid_the_replace_leave_whole_files() {
                 let skipped = h.on_disk("skipped.txt");
                 assert!(["id5\n", "n5\n"].contains(&&*skipped), "{skipped}");
                 assert_eq!(h.on_disk("a-open.txt"), "id1 id2\n");
-                assert_eq!(h.see::<Working>(&()).unwrap().len(), 0, "{part:?} {turn}");
-                if part == Part::Disk && turn > 0 {
+                assert_eq!(
+                    h.see::<WorkIndicators>(&()).unwrap().len(),
+                    0,
+                    "{part:?} {turn}"
+                );
+                if part == ComponentId::Disk && turn > 0 {
                     assert_eq!(closed, "x n3\r\nn4\n");
                     assert_eq!(h.notice().map(|it| it.1), Some(Tone::Done), "{turn}");
                 }
@@ -1261,11 +1271,11 @@ fn window_waits_for_the_files_being_replaced() {
         let planned = h.start();
         h.finish(planned);
         h.quit();
-        let modal = AreaRef::new(Part::Popup, AreaId::Modal);
+        let modal = AreaRef::new(ComponentId::Popup, AreaId::Modal);
         h.click_label(&modal, t(Label::DontSave));
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         h.work();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.on_disk("closed.txt"), "x n3\r\nn4\n");
         assert_eq!(h.on_disk("skipped.txt"), "n5\n");
     });
@@ -1320,26 +1330,31 @@ fn fallen_search_closes_its_line_and_opens_again() {
         h.key("Esc");
     }
     for at in [
-        At::Handle,
-        At::Input,
-        At::Changed,
-        At::View,
-        At::On,
-        At::Deadline,
+        ComponentCall::Handle,
+        ComponentCall::Input,
+        ComponentCall::Changed,
+        ComponentCall::ComputeView,
+        ComponentCall::OnEvent,
+        ComponentCall::Deadline,
     ] {
-        let fell = sweep_in(PROJECT, (Part::Search, at), (opened, all), |h, name| {
-            h.settle();
-            h.key("Esc");
-            h.key("Esc");
-            assert!(h.prompt().is_none(), "{name}");
-            assert_eq!(h.text("a.txt"), "<закрыт>", "{name}");
-            assert_eq!(peek(h), None, "{name}");
-            h.key("Ctrl+A");
-            h.type_in("own");
-            find(h, "own");
-            assert_eq!(caret(h, "c.txt"), ((0, 0), (0, 3)), "{name}");
-            h.key("Esc");
-        });
+        let fell = sweep_in(
+            PROJECT,
+            (ComponentId::Search, at),
+            (opened, all),
+            |h, name| {
+                h.settle();
+                h.key("Esc");
+                h.key("Esc");
+                assert!(h.prompt().is_none(), "{name}");
+                assert_eq!(h.text("a.txt"), "<закрыт>", "{name}");
+                assert_eq!(peek(h), None, "{name}");
+                h.key("Ctrl+A");
+                h.type_in("own");
+                find(h, "own");
+                assert_eq!(caret(h, "c.txt"), ((0, 0), (0, 3)), "{name}");
+                h.key("Esc");
+            },
+        );
         assert!(fell > 0, "{at:?}");
     }
 }
@@ -1351,13 +1366,13 @@ fn switches_survive_a_fallen_search() {
         h.open("a.txt", false);
         find(h, "foo");
         h.key("Alt+C");
-        h.exec.fell(Part::Search);
+        h.exec.panic_component(ComponentId::Search);
         h.settle();
         h.key("Ctrl+F");
         assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
         h.key("Alt+W");
         h.key("Esc");
-        h.exec.fell(Part::Search);
+        h.exec.panic_component(ComponentId::Search);
         h.settle();
         h.key("Ctrl+F");
         assert_eq!(h.prompt().unwrap().switches, [true, true, false]);
@@ -1373,11 +1388,11 @@ fn text_below_the_window_stays_drawn() {
         h.work();
         let area = text_area(h.path("a.txt"));
         assert_eq!(h.exec.drawn(&area).count(), 2);
-        let shown = h.see::<Shown>(&()).unwrap().active();
+        let shown = h.see::<ShownFiles>(&()).unwrap().active();
         assert_eq!(shown, Some(&h.path("a.txt")));
         let window: Rect = place_of(&h.exec, &PROMPT).unwrap();
         let inner = place_of(&h.exec, &area).unwrap();
-        assert!(window.has(Point {
+        assert!(window.contains(Point {
             x: inner.x,
             y: inner.y
         }));

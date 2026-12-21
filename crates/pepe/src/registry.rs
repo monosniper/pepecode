@@ -14,9 +14,9 @@ pub(crate) use crate::config::view::{Keymap, Style};
 use crate::{
     config::msg::ConfigMsg,
     exec::{
-        Msg, Seen,
-        input::{Act, K, Source},
-        view::{AreaRef, Origin, Point, StandingId},
+        Msg, ViewReader,
+        input::{Action, InputSource, K},
+        view::{AreaRef, FileQuestionId, Origin, Point},
     },
     files::msg::FilesMsg,
     guard::msg::GuardMsg,
@@ -45,24 +45,24 @@ macro_rules! components {
             Files: files = crate::files::Files;
             FileOps: file_ops = crate::file_ops::FileOps;
             Preview: preview = crate::preview::Preview;
-            Parse: parse = crate::parse::Parse;
+            Highlighting: highlighting = crate::parse::Parse;
             Servers: servers = crate::servers::Servers;
             Diag: diag = crate::diag::Diag;
-            Need: need = crate::need::Need;
+            Requirements: requirements = crate::need::Need;
             Hints: hints = crate::hints::Hints;
             Completion: completion = crate::completion::Completion;
             Nav: nav = crate::nav::Nav;
             Search: search = crate::search::Search;
             Popup: popup = crate::popup::Popup;
-            Setup: setup = crate::setup::Setup;
+            SettingsScreen: settings_screen = crate::setup::Setup;
             Status: status = crate::status::Status;
-            Guard: guard = crate::guard::Guard;
+            UnsavedChanges: unsaved_changes = crate::guard::Guard;
             Viewers: viewers = crate::viewers::Viewers;
             Vcs: vcs = crate::vcs::Vcs;
             Session: session = crate::session::Session;
-            Talk: talk = crate::talk::Talk;
-            #[cfg(test)] Echo: echo = crate::scenarios::probes::Echo;
-            #[cfg(test)] Witness: witness = crate::scenarios::probes::Witness;
+            ClaudeChats: claude_chats = crate::talk::Talk;
+            #[cfg(test)] EchoProbe: echo_probe = crate::scenarios::probes::Echo;
+            #[cfg(test)] ObserverProbe: observer_probe = crate::scenarios::probes::Witness;
         }
     };
 }
@@ -72,12 +72,12 @@ pub(crate) use components;
 macro_rules! services {
     ($into:ident) => {
         $into! {
-            Parse = crate::parse::Parse;
+            Highlighting = crate::parse::Parse;
             Servers = crate::servers::Servers;
             Popup = crate::popup::Popup;
-            Need = crate::need::Need;
+            Requirements = crate::need::Need;
             Disk = crate::disk::Disk;
-            Guard = crate::guard::Guard;
+            UnsavedChanges = crate::guard::Guard;
         }
     };
 }
@@ -98,7 +98,7 @@ macro_rules! events {
 pub(crate) use events;
 
 /// Семейства ключей: имя, поле опубликованного, тип ключа.
-macro_rules! families {
+macro_rules! view_types {
     ($into:ident) => {
         $into! {
             Window: window = crate::exec::view::Window;
@@ -106,80 +106,80 @@ macro_rules! families {
             Stack: stack = crate::exec::view::Stack;
             Area: area = crate::exec::view::Area;
             Place: place = crate::exec::view::Place;
-            Standing: standing = crate::exec::view::Standing;
-            Hot: hot = crate::exec::view::Hot;
-            Tip: tip = crate::exec::view::Tip;
-            Held: held = crate::exec::view::Held;
+            FileQuestion: file_question = crate::exec::view::FileQuestion;
+            PointerTarget: pointer_target = crate::exec::view::PointerTarget;
+            Tooltip: tooltip = crate::exec::view::Tooltip;
+            HeldModifiers: held_modifiers = crate::exec::view::HeldModifiers;
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
-            Wraps: wraps = crate::config::view::Wraps;
+            WrapSetting: wrap_setting = crate::config::view::WrapSetting;
             ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
-            Tuning: tuning = crate::config::view::Tuning;
+            CurrentSettings: current_settings = crate::config::view::CurrentSettings;
             Split: split = crate::layout::view::Split;
-            Rooms: rooms = crate::layout::view::Rooms;
+            WindowLayout: window_layout = crate::layout::view::WindowLayout;
             Favicon: favicon = crate::layout::view::Favicon;
-            Tools: tools = crate::config::view::Tools;
-            Checks: checks = crate::config::view::Checks;
+            ToolCommands: tool_commands = crate::config::view::ToolCommands;
+            CheckSettings: check_settings = crate::config::view::CheckSettings;
             Languages: languages = crate::config::view::Languages;
-            Shown: shown = crate::panes::view::Shown;
+            ShownFiles: shown_files = crate::panes::view::ShownFiles;
             Tabs: tabs = crate::panes::view::Tabs;
-            Islands: islands = crate::panes::view::Islands;
-            Landing: landing = crate::panes::view::Landing;
+            PaneRects: pane_rects = crate::panes::view::PaneRects;
+            NewPanePreview: new_pane_preview = crate::panes::view::NewPanePreview;
             Text: text = crate::texts::view::Text;
             Viewport: viewport = crate::texts::view::Viewport;
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
-            Pointed: pointed = crate::texts::view::Pointed;
-            Kept: kept = crate::texts::view::Kept;
-            Closed: closed = crate::session::view::Closed;
-            Recent: recent = crate::session::view::Recent;
-            Decor: decor = crate::texts::view::Decor;
-            Writing: writing = crate::disk::view::Writing;
+            HoveredChar: hovered_char = crate::texts::view::HoveredChar;
+            TextPlacement: text_placement = crate::texts::view::TextPlacement;
+            ClosedFilePlacement: closed_file_placement = crate::session::view::ClosedFilePlacement;
+            RecentProjects: recent_projects = crate::session::view::RecentProjects;
+            Decorations: decorations = crate::texts::view::Decorations;
+            PendingWrite: pending_write = crate::disk::view::PendingWrite;
             Problems: problems = crate::servers::view::Problems;
             Outline: outline = crate::servers::view::Outline;
-            Checked: checked = crate::diag::view::Checked;
-            Fault: fault = crate::diag::view::Fault;
-            Listing: listing = crate::files::view::Listing;
-            Segment: segment = crate::files::view::Segment;
-            Folders: folders = crate::files::view::Folders;
-            Tree: tree = crate::files::view::Tree;
-            NamePlace: name_place = crate::files::view::NamePlace;
-            NamePaint: name_paint = crate::files::view::NamePaint;
-            Naming: naming = crate::file_ops::view::Naming;
-            Clip: clip = crate::file_ops::view::Clip;
+            CheckProblems: check_problems = crate::diag::view::CheckProblems;
+            HoveredProblem: hovered_problem = crate::diag::view::HoveredProblem;
+            PanelList: panel_list = crate::files::view::PanelList;
+            PanelTab: panel_tab = crate::files::view::PanelTab;
+            ExpandedFolders: expanded_folders = crate::files::view::ExpandedFolders;
+            FileTree: file_tree = crate::files::view::FileTree;
+            NameFieldPlace: name_field_place = crate::files::view::NameFieldPlace;
+            FileDecorations: file_decorations = crate::files::view::FileDecorations;
+            NameField: name_field = crate::file_ops::view::NameField;
+            FileClipboard: file_clipboard = crate::file_ops::view::FileClipboard;
             Hover: hover = crate::hints::view::Hover;
-            Offer: offer = crate::completion::view::Offer;
-            Inlaid: inlaid = crate::hints::view::Inlaid;
-            Signed: signed = crate::hints::view::Signed;
-            Crumbs: crumbs = crate::hints::view::Crumbs;
+            CompletionList: completion_list = crate::completion::view::CompletionList;
+            InlayHints: inlay_hints = crate::hints::view::InlayHints;
+            SignatureHint: signature_hint = crate::hints::view::SignatureHint;
+            Breadcrumbs: breadcrumbs = crate::hints::view::Breadcrumbs;
             Prompt: prompt = crate::search::view::Prompt;
             Dialog: dialog = crate::popup::view::Dialog;
-            Listed: listed = crate::popup::view::Listed;
-            Working: working = crate::exec::view::Working;
+            OpenMenu: open_menu = crate::popup::view::OpenMenu;
+            WorkIndicators: work_indicators = crate::exec::view::WorkIndicators;
             Activity: activity = crate::exec::view::Activity;
-            Quitting: quitting = crate::guard::view::Quitting;
-            Served: served = crate::servers::view::Served;
-            Running: running = crate::servers::view::Running;
+            ExitPending: exit_pending = crate::guard::view::ExitPending;
+            LanguageServer: language_server = crate::servers::view::LanguageServer;
+            ServerActivity: server_activity = crate::servers::view::ServerActivity;
             Environment: environment = crate::need::view::Environment;
             Notice: notice = crate::status::view::Notice;
-            Viewed: viewed = crate::viewers::view::Viewed;
-            Asking: asking = crate::status::view::Asking;
-            Heading: heading = crate::vcs::view::Heading;
-            Authors: authors = crate::vcs::view::Authors;
-            Preparing: preparing = crate::vcs::view::Preparing;
-            Aside: aside = crate::preview::view::Aside;
-            Previewed: previewed = crate::preview::view::Previewed;
-            Chosen: chosen = crate::preview::view::Chosen;
-            Screen: screen = crate::setup::view::Screen;
-            Permit: permit = crate::talk::view::Permit;
-            #[cfg(test)] Mark: mark = crate::scenarios::probes::Mark;
-            #[cfg(test)] Note: note = crate::scenarios::probes::Note;
-            #[cfg(test)] Has: has = crate::scenarios::probes::Has;
+            ViewerContent: viewer_content = crate::viewers::view::ViewerContent;
+            StatusInput: status_input = crate::status::view::StatusInput;
+            BranchLabel: branch_label = crate::vcs::view::BranchLabel;
+            BlameColumn: blame_column = crate::vcs::view::BlameColumn;
+            ReviewStep: review_step = crate::vcs::view::ReviewStep;
+            PreviewPane: preview_pane = crate::preview::view::PreviewPane;
+            PreviewState: preview_state = crate::preview::view::PreviewState;
+            PreviewSelection: preview_selection = crate::preview::view::PreviewSelection;
+            SettingsState: settings_state = crate::setup::view::SettingsState;
+            PermissionRequest: permission_request = crate::talk::view::PermissionRequest;
+            #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
+            #[cfg(test)] ObserverRecord: observer_record = crate::scenarios::probes::ObserverRecord;
+            #[cfg(test)] TextPresence: text_presence = crate::scenarios::probes::TextPresence;
         }
     };
 }
-pub(crate) use families;
+pub(crate) use view_types;
 
 /// Область у своего владельца.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -187,57 +187,57 @@ pub enum AreaId {
     Root,
     Frame,
     /// Края окна, за которые меняют его размер.
-    Rim,
+    ResizeBorder,
     /// Рама вокруг островов.
-    Edges,
+    PaneCorners,
     Editor,
     /// Полоса вкладок левой или правой панели.
-    Strip {
+    TabBar {
         right: bool,
     },
     /// Несомое под указателем: вкладка, строки дерева.
-    Ghost,
+    DragPreview,
     Text(PathBuf),
-    Prompt,
+    InputLine,
     /// Экран настроек.
-    Setup,
+    Settings,
     /// Поле экрана настроек: поиск вкладки "Клавиши", узел GitLab.
-    SetupField,
+    SettingsField,
     /// Затемнение под окошком поиска по проекту.
-    Veil,
+    Backdrop,
     Modal,
     Menu,
     /// Список дополнения.
     Completion,
     /// Окошко стоящего вопроса.
-    Standing(StandingId),
-    Tip,
+    FileQuestion(FileQuestionId),
+    InfoPopup,
     /// Подсказка параметров у курсора.
     Signature,
     /// Подсказка места под указателем.
-    Label,
+    Tooltip,
     /// Файл открывается: клавиши правки ждут.
     Opening,
     /// Строка статуса.
     Status,
     /// Панель файлов.
-    Panel,
+    FilesPanel,
     /// Дерево в панели файлов.
     Tree,
     /// Список владельца на месте дерева.
-    Listing,
+    PanelList,
     /// Полоска спрятанной панели файлов.
-    Rail,
+    CollapsedPanel,
     /// Поле имени в строке дерева.
-    Name,
+    NameField,
     /// Вид вкладки не текста.
-    View(PathBuf),
+    Viewer(PathBuf),
     /// Колонка авторов строк слева от текста.
     Blame(PathBuf),
     /// Предпросмотр справа от текста.
     Preview(PathBuf),
     /// Полоса крошек под текстом.
-    Crumbs(PathBuf),
+    Breadcrumbs(PathBuf),
     /// Стартовый экран.
     Welcome,
 }
@@ -245,7 +245,7 @@ pub enum AreaId {
 /// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
 /// (`Activity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Sign {
+pub enum WorkIndicator {
     Opening,
     Listing,
     Saving,
@@ -271,22 +271,24 @@ pub enum Sign {
 
 /// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
 #[cfg(test)]
-pub(crate) const UNLIT: &[(u8, &[Sign])] = &[];
+pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
 
 /// Тексты с несохранёнными правками.
-pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> {
+pub(crate) fn edited<'a>(seen: &ViewReader<'a>) -> impl Iterator<Item = &'a Snapshot> {
     let seen = *seen;
     let texts = seen
         .ids::<Text>()
-        .filter_map(move |path| seen.see::<Text>(path));
+        .filter_map(move |path| seen.read::<Text>(path));
 
     texts.filter(|text| text.dirty).map(|text| &text.snapshot)
 }
 
 /// Переход: у знака текста - его цели, иначе - по действию.
-fn nav(key: K, source: Source, at: AreaRef) -> Option<Msg> {
+fn navigation_msg(key: K, source: InputSource, at: AreaRef) -> Option<Msg> {
     Some(match (key, source, at.area) {
-        (_, Source::Sign(line), AreaId::Text(path)) => NavMsg::Sign { path, line }.into(),
+        (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
+            NavMsg::Sign { path, line }.into()
+        }
         (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation, None).into(),
         (K::CodeUsages, ..) => NavMsg::Define(Places::References, None).into(),
         _ => NavMsg::Follow.into(),
@@ -295,32 +297,43 @@ fn nav(key: K, source: Source, at: AreaRef) -> Option<Msg> {
 
 /// Дом действия, нажатого указателем в точке окна `point`: о точке знает только меню проекта,
 /// оно встаёт под заголовком у неё.
-pub(crate) fn pointed(act: Act, source: Source, point: Point, at: AreaRef) -> Option<Msg> {
+pub(crate) fn default_handler_at(
+    act: Action,
+    source: InputSource,
+    point: Point,
+    at: AreaRef,
+) -> Option<Msg> {
     match act {
-        Act::MainMenu => {
-            let origin = Origin { act, source };
+        Action::MainMenu => {
+            let origin = Origin {
+                action: act,
+                source,
+            };
             let at = Some(point);
 
             Some(SessionMsg::Menu { origin, at }.into())
         }
-        act => home(act, source, at),
+        act => default_handler(act, source, at),
     }
 }
 
 /// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
 /// действий, которые берут только области.
-pub(crate) fn home(act: Act, source: Source, at: AreaRef) -> Option<Msg> {
-    if let Act::Key(key @ (K::CodeDefinition | K::CodeImplementation | K::CodeUsages)) = act {
-        return nav(key, source, at);
+pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> Option<Msg> {
+    if let Action::Key(key @ (K::CodeDefinition | K::CodeImplementation | K::CodeUsages)) = act {
+        return navigation_msg(key, source, at);
     }
-    let origin = Origin { act, source };
+    let origin = Origin {
+        action: act,
+        source,
+    };
     let key = match act {
-        Act::Quit => return Some(GuardMsg::Quit.into()),
-        Act::MainMenu => {
+        Action::Quit => return Some(GuardMsg::Quit.into()),
+        Action::MainMenu => {
             return Some(SessionMsg::Menu { origin, at: None }.into());
         }
-        Act::Menu => return None,
-        Act::Key(key) => key,
+        Action::Menu => return None,
+        Action::Key(key) => key,
     };
     let close = |action| PanesMsg::Close(action).into();
     let copy = |form| PanesMsg::CopyPath(form).into();

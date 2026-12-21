@@ -10,8 +10,8 @@
 
 # 9.03 ответ до перечитывания из кэша: правка ничего не сменила
 @ servers/mod.rs
--                (note, Touch::File(path.clone()), false)
-+                (note, Touch::Nothing, false)
+-                (note, Invalidation::File(path.clone()), false)
++                (note, Invalidation::Nothing, false)
 
 # 9.04 второй didOpen
 @ servers/mod.rs
@@ -37,7 +37,7 @@
 
 # 9.08 чужая перемена не двигает версию
 @ servers/mod.rs
--cx.outdate(process.sub.lane(), Touch::File(path.clone()));
+-cx.invalidate_answers(process.sub.queue(), Invalidation::File(path.clone()));
 +let _ = path;
 
 # 9.09 чужая перемена не помечает текст у сервера
@@ -100,8 +100,8 @@
 
 # 9.19 они же - и в своём проекте
 @ servers/start.rs
--        let custom = cx.see::<Tools>(&()).filter(|_| self.review);
-+        let custom = cx.see::<Tools>(&());
+-        let custom = cx.read::<ToolCommands>(&()).filter(|_| self.review);
++        let custom = cx.read::<ToolCommands>(&());
 
 # 9.20 вопросы не ждут конца первого чтения
 @ servers/start.rs
@@ -115,13 +115,13 @@
 
 # 9.22 знак индексации спорит со знаком вопроса
 @ servers/mod.rs
--        work(Sign::Referencing, false).filter(|_| !asked)
-+        work(Sign::Referencing, false).filter(|_| asked || !asked)
+-        work(WorkIndicator::Referencing, false).filter(|_| !asked)
++        work(WorkIndicator::Referencing, false).filter(|_| asked || !asked)
 
 # 9.23 ждущий вопрос без знака
 @ servers/mod.rs
--        if let Some(lit) = work(Sign::Indexing, true).or(wanted) {
-+        if let Some(lit) = work(Sign::Indexing, true).or(wanted.filter(|_| false)) {
+-        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted) {
++        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted.filter(|_| false)) {
 
 # 9.24 отказ сервера запомнен ответом
 @ exec/work/cache.rs
@@ -225,8 +225,8 @@
 
 # 9.42 упавший Need теряет сервер
 @ servers/start.rs
--            Reply::Gone => self.prepare(Language::TABLE[module].0, cx),
-+            Reply::Gone => {}
+-            Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
++            Reply::ServiceReset => {}
 
 # 9.43 смена проекта серверов не гасит
 @ servers/mod.rs
@@ -252,7 +252,9 @@
 
 # 9.46 вопрос о местах без знака
 @ servers/ask.rs
--        Kind::Places(method, at) => places(sub, (method, place(text, at))).sign(Sign::Defining),
+-        Kind::Places(method, at) => {
+-            places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
+-        }
 +        Kind::Places(method, at) => places(sub, (method, place(text, at))),
 
 # 9.47 место вопроса - в символах
@@ -273,7 +275,7 @@
 # 9.50 дополнение помнится
 @ servers/ask.rs
 -            request::<Completion>(sub, &params, None, |result| {
-+            request::<Completion>(sub, &params, Some(About::Project), |result| {
++            request::<Completion>(sub, &params, Some(DependsOn::Project), |result| {
 
 # 9.51 замечания к чужой версии показаны
 @ world/serve.rs
@@ -318,7 +320,7 @@
 
 # 9.59 поставленная грамматика разбору не сказана
 @ need/mod.rs
--                    cx.to(ParseMsg::Restart);
+-                    cx.send(ParseMsg::Restart);
 
 # 9.60 команда для терминала не скопирована
 @ need/mod.rs
@@ -326,18 +328,18 @@
 
 # 9.61 отказ установки молчит
 @ need/mod.rs
--                cx.to(StatusMsg::Fail(failed));
+-                cx.send(StatusMsg::Fail(failed));
 +                let _ = failed;
 
 # 9.62 вторая проверка рядом с первой
 @ need/mod.rs
--        let Some(tools) = cx.see::<Tools>(&()).filter(|_| !self.surveying) else {
-+        let Some(tools) = cx.see::<Tools>(&()) else {
+-        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| !self.surveying) else {
++        let Some(tools) = cx.read::<ToolCommands>(&()) else {
 
 # 9.63 проверка о прежних командах
 @ need/mod.rs
--            KeyRef::Tools(()) if self.surveying => {
-+            KeyRef::Tools(()) if self.surveying && self.number > 99 => {
+-            ViewId::ToolCommands(()) if self.surveying => {
++            ViewId::ToolCommands(()) if self.surveying && self.number > 99 => {
 
 # 9.64 грамматику открытого файла не спрашивают
 @ need/mod.rs
@@ -371,12 +373,14 @@
 
 # 9.70 знака проверки нет
 @ need/mod.rs
--        let survey = survey.at(SURVEY).sign(Sign::CheckingEnvironment);
-+        let survey = survey.at(SURVEY);
+-        let survey = survey
+-            .in_slot(SURVEY)
+-            .indicator(WorkIndicator::CheckingEnvironment);
++        let survey = survey.in_slot(SURVEY);
 
 # 9.71 знака установки нет
 @ need/mod.rs
--                cx.query(install.sign(Sign::Installing), move |done| {
+-                cx.query(install.indicator(WorkIndicator::Installing), move |done| {
 +                cx.query(install, move |done| {
 
 # 9.72 правка уходит целиком

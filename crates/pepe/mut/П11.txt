@@ -1,7 +1,10 @@
 # 11.01 просьба прочитать уходит, когда до неё дошёл поток
 @ exec/work.rs
--        Self::with(Lane::Clipboard, Job::Ahead(Box::new(|world| world.paste())))
-+        Self::with(Lane::Clipboard, Job::Here(Box::new(|world| world.paste()())))
+-        Self::with(
+-            WorkQueue::Clipboard,
+-            QueryJob::StartThenWait(Box::new(|world| world.paste())),
+-        )
++        Self::with(WorkQueue::Clipboard, QueryJob::Run(Box::new(|world| world.paste()())))
 
 # 11.02 ошибка буфера заменена "занят"
 @ texts/clip.rs
@@ -53,8 +56,8 @@
 
 # 11.11 вставка ложится в текст, с которого клавиши ушли
 @ texts/clip.rs
--        let here = typed(&cx.seen()).filter(|typed| typed.path == path);
-+        let here = typed(&cx.seen());
+-        let here = typed(&cx.views()).filter(|typed| typed.path == path);
++        let here = typed(&cx.views());
 
 # 11.12 вырезание под вопросом кладёт в буфер
 @ texts/clip.rs
@@ -68,13 +71,13 @@
 
 # 11.14 скопированная строка не выделяется
 @ texts/clip.rs
--(false, true) if lone && cx.see::<Screen>(&()).is_none() => {
+-(false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
 +(false, true) if lone && line == usize::MAX => {
 
 # 11.15 строки нескольких курсоров после копии сводятся к одному
 @ texts/clip.rs
--(false, true) if lone && cx.see::<Screen>(&()).is_none() => {
-+(false, true) if cx.see::<Screen>(&()).is_none() => {
+-(false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
++(false, true) if cx.read::<SettingsState>(&()).is_none() => {
 
 # 11.16 строка вставляется поверх выделенного целиком
 @ texts/clip.rs
@@ -83,7 +86,7 @@
 
 # 11.17 перенос переключается у всех
 @ texts/edit.rs
--open.wraps = Some(!open.wrapped(&cx.seen()));
+-open.wraps = Some(!open.wrapped(&cx.views()));
 +open.wraps = Some(true);
 
 # 11.18 перенос закрытого забыт
@@ -106,13 +109,13 @@
 
 # 11.22 меню уводит курсор и при выделенном
 @ texts/pointer.rs
--        if !selected && !open.many() && source != Source::Around {
-+        if !open.many() && source != Source::Around {
+-        if !selected && !open.many() && source != InputSource::EditorMargin {
++        if !open.many() && source != InputSource::EditorMargin {
 
 # 11.23 меню сводит курсоры
 @ texts/pointer.rs
--        if !selected && !open.many() && source != Source::Around {
-+        if !selected && source != Source::Around {
+-        if !selected && !open.many() && source != InputSource::EditorMargin {
++        if !selected && source != InputSource::EditorMargin {
 
 # 11.24 меню под вопросом о диске
 = нажатие в тексте под вопросом сперва делает его панель активной, вопрос встаёт над текстом и правая кнопка до меню не доходит; клавиши вопрос тоже не пропускает
@@ -127,8 +130,8 @@
 
 # 11.26 меню не знает о включённом переносе
 @ texts/pointer.rs
--let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
-+let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap).filter(|_| false);
+-let on = open.wrapped(&cx.views()).then_some(K::ViewWrap);
++let on = open.wrapped(&cx.views()).then_some(K::ViewWrap).filter(|_| false);
 
 # 11.27 переход к видимой строке стоит на месте
 @ texts/edit.rs
@@ -173,8 +176,8 @@
 
 # 11.35 правая кнопка над знаком меню не открывает
 @ texts/pointer.rs
--        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
-+        if source != Source::Text {
+-        let on = open.wrapped(&cx.views()).then_some(K::ViewWrap);
++        if source != InputSource::Text {
 +            return;
 +        }
-+        let on = open.wrapped(&cx.seen()).then_some(K::ViewWrap);
++        let on = open.wrapped(&cx.views()).then_some(K::ViewWrap);

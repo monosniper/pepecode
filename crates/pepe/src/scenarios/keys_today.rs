@@ -12,29 +12,29 @@ use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
 
 use super::{
     harness::Harness,
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     config::view::Language,
     exec::{
         Reply,
-        input::{Act, Button, Source},
+        input::{Action, Button, InputSource},
         view::{Area, EDITOR},
-        work::{Answer, Lane},
+        work::{Answer, WorkQueue},
     },
     files::view::TREE,
     guard::msg::GuardMsg,
-    hints::view::Signed,
-    list::home,
-    panes::view::Shown,
-    popup::{msg::Picked, view::Listed},
+    hints::view::SignatureHint,
+    panes::view::ShownFiles,
+    popup::{msg::Picked, view::OpenMenu},
+    registry::default_handler,
     session::msg::SessionMsg,
-    setup::view::Screen,
+    setup::view::SettingsState,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text},
     },
-    viewers::view::{Viewed, ViewedView},
+    viewers::view::{ViewedView, ViewerContent},
 };
 
 const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
@@ -101,7 +101,7 @@ const STATES: [State; 17] = [
         h.key("Alt+1");
     }),
     ("старт", |h| {
-        h.exec.project(PathBuf::new());
+        h.exec.set_project(PathBuf::new());
         let recent = ["/r1", "/r2"].map(|root| (PathBuf::from(root), root[1..].to_owned()));
         h.exec
             .send(SessionMsg::Recent(Answer::Fresh(recent.into())));
@@ -182,7 +182,10 @@ fn overloads(h: &mut Harness) {
     h.settle();
     h.key("Ctrl+P");
     h.settle();
-    assert!(h.see::<Signed>(&()).is_some(), "подсказка параметров");
+    assert!(
+        h.see::<SignatureHint>(&()).is_some(),
+        "подсказка параметров"
+    );
 }
 
 fn editor(h: &mut Harness) {
@@ -198,7 +201,7 @@ fn editor(h: &mut Harness) {
 /// Вкладки, текст и курсоры показанного, строка ввода, строка статуса; `was` - прежние слова
 /// списка строки.
 fn observed(h: &Harness, was: &str) -> Fields {
-    let shown = h.see::<Shown>(&()).expect("панели");
+    let shown = h.see::<ShownFiles>(&()).expect("панели");
     let active = shown.active();
     let tabs = h.exec.rows().concat().into_iter().map(|path| {
         let name = path
@@ -240,7 +243,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
         ("работа".into(), h.sign()),
         (
             "настройки".into(),
-            format!("{:?}", h.see::<Screen>(&()).map(|it| it.at)),
+            format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.at)),
         ),
         ("перенос".into(), h.wrapped().to_string()),
         ("дерево".into(), h.tree_words()),
@@ -255,7 +258,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
 
 /// Идёт ли распаковка архива показанной вкладки; не архив - `None`.
 fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
-    match h.see::<Viewed>(active?)? {
+    match h.see::<ViewerContent>(active?)? {
         ViewedView::Archive { unpacking, .. } => Some(*unpacking),
         _ => None,
     }
@@ -266,9 +269,9 @@ fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
 fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(stroke));
-    let note = h.see::<Note>(&());
+    let note = h.see::<ObserverRecord>(&());
     if let Some(Reply::Answered(Picked::Forget(row))) = note.and_then(|it| it.chosen.last()) {
-        let mut rest = h.see::<Listed>(&()).expect("меню").items.to_vec();
+        let mut rest = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
         rest.remove(*row);
         h.exec.send(WitnessMsg::Reload(rest));
     }
@@ -276,39 +279,39 @@ fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
-        let name = match (work.lane(), work.name()) {
-            (Lane::Server(_), _) => continue,
+        let name = match (work.queue(), work.name()) {
+            (WorkQueue::Server(_), _) => continue,
             // Каталога состояния нет: сеанс и недавние не пишутся.
-            (Lane::Writes, Some("kept" | "recent-kept")) => {
-                h.exec.done(work.run(&*h.world));
+            (WorkQueue::Writes, Some("kept" | "recent-kept")) => {
+                h.exec.work_finished(work.run(&*h.world));
                 continue;
             }
             // Разбор PHP состояния "дополнение" в таблицу не входит.
-            (Lane::Highlight, _) if !highlight => continue,
-            (Lane::Highlight, _) => Some("подсветка"),
-            (Lane::Writes, Some("settings")) => Some("запись настроек"),
-            (Lane::Writes, _) => Some("запись файлов"),
-            (Lane::Reads, Some("dir")) => Some("чтение каталога"),
-            (Lane::Tools, Some(name @ ("choose" | "rescue" | "read"))) => {
+            (WorkQueue::Highlight, _) if !highlight => continue,
+            (WorkQueue::Highlight, _) => Some("подсветка"),
+            (WorkQueue::Writes, Some("settings")) => Some("запись настроек"),
+            (WorkQueue::Writes, _) => Some("запись файлов"),
+            (WorkQueue::Reads, Some("dir")) => Some("чтение каталога"),
+            (WorkQueue::Programs, Some(name @ ("choose" | "rescue" | "read"))) => {
                 super::replay::session_work(name)
             }
-            (Lane::Tools, Some("connections")) => Some("подключения"),
-            (Lane::Tools, Some("survey")) => Some("проверка окружения"),
-            (Lane::Clipboard, _) => Some("чтение буфера"),
-            (Lane::Files, Some("unpack")) => Some("распаковка"),
-            (Lane::Search, Some("find")) => Some("поиск в файле"),
-            (Lane::Search, Some("walk")) => Some("индекс файлов"),
-            (Lane::Search, Some("rank")) => Some("ранжирование"),
-            (Lane::Git, Some("known")) => Some("ветки"),
-            (Lane::Git, Some("heads")) => Some("текущая ветка"),
+            (WorkQueue::Programs, Some("connections")) => Some("подключения"),
+            (WorkQueue::Programs, Some("survey")) => Some("проверка окружения"),
+            (WorkQueue::Clipboard, _) => Some("чтение буфера"),
+            (WorkQueue::FileOps, Some("unpack")) => Some("распаковка"),
+            (WorkQueue::Search, Some("find")) => Some("поиск в файле"),
+            (WorkQueue::Search, Some("walk")) => Some("индекс файлов"),
+            (WorkQueue::Search, Some("rank")) => Some("ранжирование"),
+            (WorkQueue::Git, Some("known")) => Some("ветки"),
+            (WorkQueue::Git, Some("heads")) => Some("текущая ветка"),
             // Ветки с сервера - та же работа, что известные локально.
-            (Lane::Git, Some("served")) => None,
+            (WorkQueue::Git, Some("served")) => None,
             (lane, name) => panic!("{lane:?} {name:?}: работы нет в таблице"),
         };
         if let Some(name) = name {
             changed.insert(name.into(), String::new());
         }
-        h.exec.done(work.run(&*h.world));
+        h.exec.work_finished(work.run(&*h.world));
     }
 
     changed
@@ -443,10 +446,13 @@ fn every_act_has_one_owner() {
     ];
     let mut h = Harness::new(&[("a.txt", "a")], false);
     h.open("a.txt", false);
-    let acts = h.see::<Area>(&h.text_area("a.txt")).expect("область").acts;
-    let tree = h.see::<Area>(&TREE).expect("дерево").acts;
+    let acts = h
+        .see::<Area>(&h.text_area("a.txt"))
+        .expect("область")
+        .actions;
+    let tree = h.see::<Area>(&TREE).expect("дерево").actions;
     for &act in K::ALL {
-        let home = home(Act::Key(act), Source::Keyboard, EDITOR).is_some();
+        let home = default_handler(Action::Key(act), InputSource::Keyboard, EDITOR).is_some();
         let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act))
             || crate::viewers::view::ACTS.contains(&act);
         let owned = [acts, tree, POPUP].iter().any(|of| of.contains(&act)) || home || finds;

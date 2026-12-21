@@ -14,16 +14,16 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        Part,
-        input::{Button, Cursor, Source},
+        ComponentId,
+        input::{Button, Cursor, InputSource},
         place_of,
-        view::{AreaId, AreaRef, Hot, Point},
+        view::{AreaId, AreaRef, Point, PointerTarget},
     },
     files::view::TREE,
     layout::view::FRAME,
     panes::view::strip,
     status::view::Notice,
-    texts::view::{Caret, Decor},
+    texts::view::{Caret, Decorations},
     vcs::msg::VcsMsg,
     world::{Prepared, Target},
 };
@@ -184,7 +184,7 @@ fn the_cursor_line_is_signed_with_its_author() {
 
 /// Подпись строки курсора текста `name`: строка и слова.
 fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
-    let decor = h.see::<Decor>(&(Part::Vcs, h.path(name)))?;
+    let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
 
     decor.note.clone()
 }
@@ -243,18 +243,20 @@ fn note_of_the_line_is_a_spot_of_its_own() {
             .find(|(_, it)| it.starts_with(&start))
             .expect("подпись нарисована");
         let under = |h: &mut Harness, x: f64| {
-            h.exec.pointer(Point {
+            h.exec.move_pointer(Point {
                 x,
                 y: rect.y + rect.height / 2.0,
             });
-            let hot = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+            let hot = h
+                .see::<PointerTarget>(&())
+                .and_then(|hot| hot.hovered.clone());
 
             (hot.map(|(_, source)| source), h.exec.cursor())
         };
         let on = under(h, rect.x + rect.width / 2.0);
-        assert_eq!(on, (Some(Source::Note(0)), Cursor::Default));
+        assert_eq!(on, (Some(InputSource::LineEndNote(0)), Cursor::Default));
         let past = under(h, rect.x + rect.width + 20.0);
-        assert_eq!(past, (Some(Source::Text), Cursor::Text));
+        assert_eq!(past, (Some(InputSource::Text), Cursor::Text));
     });
 }
 
@@ -375,8 +377,8 @@ fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
         h.click_label(&FRAME, "ветка");
         h.work();
         let line = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Prompt,
+            component: ComponentId::Vcs,
+            area: AreaId::InputLine,
         };
         assert!(
             words(h, &line).is_empty(),
@@ -455,7 +457,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         h.work();
         assert_eq!(left(h).unwrap() - before, 160.0, "текст подвинут колонкой");
         let column = AreaRef {
-            part: Part::Vcs,
+            component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
         };
         assert_eq!(words(h, &column).len(), 4, "автор и дата у каждой строки");
@@ -482,7 +484,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             x: grip.x + 50.0,
             ..grip
         };
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(left(h).unwrap() - before, 212.0, "колонку дотянули");
         let outside = Point {
@@ -490,7 +492,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
             ..grip
         };
         h.exec.press(outside, Button::Left);
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: outside.x + 50.0,
             ..outside
         });
@@ -502,7 +504,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         };
         h.exec.press(grip, Button::Left);
         let to = Point { x: edge.x, ..grip };
-        h.exec.pointer(to);
+        h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
         assert_eq!(left(h).unwrap() - before, 80.0, "не уже предела");
         h.key("Ctrl+Alt+A");
@@ -522,8 +524,8 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
         h.key("Ctrl+Shift+M");
         h.work();
         let listed = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Listing,
+            component: ComponentId::Vcs,
+            area: AreaId::PanelList,
         };
         let first = |h: &Harness| words(h, &listed).first().cloned();
         let top = first(h);
@@ -554,15 +556,15 @@ fn the_review_window_lists_its_changed_files_in_the_panel() {
         h.key("Ctrl+Shift+M");
         h.work();
         let listed = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Listing,
+            component: ComponentId::Vcs,
+            area: AreaId::PanelList,
         };
         assert_eq!(words(h, &listed), ["M  b.txt"]);
         assert!(words(h, &crate::files::view::PANEL).contains(&t(Words::Changes).to_owned()));
         h.key("Esc");
         assert!(words(h, &listed).is_empty(), "Esc убирает список");
         let shown = |h: &Harness| {
-            let shown = h.see::<crate::panes::view::Shown>(&());
+            let shown = h.see::<crate::panes::view::ShownFiles>(&());
 
             shown.and_then(|it| it.active().cloned())
         };
@@ -589,8 +591,8 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
         let count = at.and_then(|at| shown.get(at + 1));
         assert_eq!(count.map(String::as_str), Some("1"), "{shown:?}");
         let listed = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Listing,
+            component: ComponentId::Vcs,
+            area: AreaId::PanelList,
         };
         assert!(words(h, &listed).is_empty(), "список - по просьбе");
         h.click_label(&crate::files::view::PANEL, t(Words::Changes));
@@ -631,15 +633,18 @@ fn the_list_of_changes_goes_with_its_project() {
         h.key("Ctrl+Shift+M");
         h.work();
         let listed = AreaRef {
-            part: Part::Vcs,
-            area: AreaId::Listing,
+            component: ComponentId::Vcs,
+            area: AreaId::PanelList,
         };
         assert!(!words(h, &listed).is_empty());
         std::fs::create_dir(h.path("другой")).unwrap();
-        h.exec.project(h.path("другой"));
+        h.exec.set_project(h.path("другой"));
         h.settle();
         assert!(words(h, &listed).is_empty());
-        assert!(h.see::<crate::files::view::Listing>(&Part::Vcs).is_none());
+        assert!(
+            h.see::<crate::files::view::PanelList>(&ComponentId::Vcs)
+                .is_none()
+        );
     });
 }
 

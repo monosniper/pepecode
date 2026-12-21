@@ -5,20 +5,20 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use super::{
     harness::{CLOSE, Harness, both},
     panics::sweep,
-    probes::{LINE_AREA, Note, SCREEN, TREE, WitnessMsg},
+    probes::{LINE_AREA, ObserverRecord, SCREEN, TREE, WitnessMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
-        At, Part, Reply, STEPS,
-        fuse::{self, Bomb},
-        input::{Act, Button, K, Source},
-        view::{AreaId, Origin, Point, Standing},
+        ComponentCall, ComponentId, MAX_STEPS, Reply,
+        input::{Action, Button, InputSource, K},
+        panic_injection::{self, InjectedPanic},
+        view::{AreaId, FileQuestion, Origin, Point},
     },
     hints::view::Hover,
     layout::view::PROMPT,
-    panes::view::{Shown, text_area},
+    panes::view::{ShownFiles, text_area},
     popup::{
         msg::{Anchor, Picked, PopupMsg},
         view::Dialog,
@@ -39,8 +39,8 @@ fn edited(h: &mut Harness) {
 }
 
 /// `part` падает на нажатии, которое текста не меняет.
-fn fall(h: &mut Harness, part: Part) {
-    h.panic_at(part, At::On, 0);
+fn fall(h: &mut Harness, part: ComponentId) {
+    h.panic_at(part, ComponentCall::OnEvent, 0);
     h.key("Esc");
     h.assert_fell();
 }
@@ -51,7 +51,7 @@ fn drop_text(h: &mut Harness, name: &str) {
 }
 
 fn note(h: &Harness) -> super::probes::NoteView {
-    h.see::<Note>(&()).cloned().unwrap_or_default()
+    h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
 }
 
 fn caret(h: &Harness, name: &str) -> (usize, usize) {
@@ -87,7 +87,7 @@ fn answer_given_before_the_lost_batch_is_not_shown() {
         assert!(h.hint().is_some());
         h.point("a.rs", 5, 0);
         h.rewrite("c.rs", "gamma gamma\n");
-        h.panic_at(Part::Disk, At::Handle, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         h.watched(&["c.rs"]);
         h.settle();
         h.assert_fell();
@@ -103,7 +103,7 @@ fn own_write_is_own_after_the_reset_of_disk() {
         edited(h);
         h.key("Ctrl+S");
         h.settle();
-        fall(h, Part::Disk);
+        fall(h, ComponentId::Disk);
         h.wait(0);
         h.settle();
         let before = note(h).changes;
@@ -135,12 +135,12 @@ fn own_write_of_the_closed_file_is_own() {
 /// Отложенное закрытие вкладки не переживает ни того, кто пишет, ни того, кто просит записать.
 #[test]
 fn tab_stays_when_its_write_was_lost() {
-    for part in [Part::Disk, Part::Texts] {
+    for part in [ComponentId::Disk, ComponentId::Texts] {
         both(FILES, |h| {
             edited(h);
             h.key("Ctrl+W");
-            if part == Part::Texts {
-                h.panic_at(part, At::Handle, 0);
+            if part == ComponentId::Texts {
+                h.panic_at(part, ComponentCall::Handle, 0);
                 h.key("Enter");
                 h.assert_fell();
             } else {
@@ -157,11 +157,11 @@ fn tab_stays_when_its_write_was_lost() {
 
 #[test]
 fn window_stays_when_its_write_was_lost() {
-    for part in [Part::Disk, Part::Texts] {
+    for part in [ComponentId::Disk, ComponentId::Texts] {
         both(FILES, |h| {
             edited(h);
             h.quit();
-            h.panic_at(part, At::Handle, 0);
+            h.panic_at(part, ComponentCall::Handle, 0);
             h.key("Enter");
             h.assert_fell();
             h.settle();
@@ -171,7 +171,7 @@ fn window_stays_when_its_write_was_lost() {
             });
             h.settle();
             written(h, "xalpha\n");
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
         });
     }
 }
@@ -204,7 +204,7 @@ fn question_about_the_deleted_file_without_edits_has_one_choice() {
         fs::remove_file(h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
         h.settle();
-        let dialog = AreaId::Standing((Part::Disk, h.path("a.rs")));
+        let dialog = AreaId::FileQuestion((ComponentId::Disk, h.path("a.rs")));
         assert_eq!(h.see::<Dialog>(&dialog).unwrap().buttons.len(), 1);
         h.key("Right");
         h.key("Enter");
@@ -243,7 +243,7 @@ fn check_overtaken_by_the_answer_does_not_ask_again() {
         h.change_on_disk("a.rs", "чужое\n");
         h.rewrite("a.rs", "чужое другое\n");
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let check = h.start();
         h.key("Left");
         h.key("Enter");
@@ -276,7 +276,7 @@ fn write_whose_end_was_lost_is_recognized_by_its_content() {
             edited(h);
             h.key("Ctrl+S");
             let written_first = h.start();
-            h.panic_at(Part::Disk, At::Handle, 0);
+            h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             h.finish(written_first);
             h.assert_fell();
             h.key("y");
@@ -298,7 +298,7 @@ fn write_not_yet_begun_outlives_the_reset_of_disk() {
     both(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        fall(h, Part::Disk);
+        fall(h, ComponentId::Disk);
         h.settle();
         written(h, "xalpha\n");
     });
@@ -312,7 +312,7 @@ fn save_asked_again_outlives_the_reset_of_disk() {
         let first = h.start();
         h.key("y");
         h.key("Ctrl+S");
-        fall(h, Part::Disk);
+        fall(h, ComponentId::Disk);
         h.finish(first);
         h.settle();
         written(h, "xyalpha\n");
@@ -329,8 +329,8 @@ fn save_asked_again_outlives_the_reset_of_texts() {
         h.key("Ctrl+S");
     }
     let fell = sweep(
-        Part::Texts,
-        At::Changed,
+        ComponentId::Texts,
+        ComponentCall::Changed,
         (twice, Harness::settle),
         |h, name| {
             h.settle();
@@ -370,7 +370,7 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
-        fall(h, Part::Disk);
+        fall(h, ComponentId::Disk);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.rewrite("a.rs", "чужое\n");
         h.wait(0);
@@ -409,15 +409,15 @@ fn end_of_the_former_write_leaves_the_next_one() {
         edited(h);
         h.key("Ctrl+S");
         let first = h.start();
-        fall(h, Part::Disk);
+        fall(h, ComponentId::Disk);
         h.key("y");
         h.key("Ctrl+S");
         h.finish(first);
-        assert!(h.see::<Writing>(&h.path("a.rs")).is_some());
+        assert!(h.see::<PendingWrite>(&h.path("a.rs")).is_some());
         h.quit();
         assert!(!h.popup(AreaId::Modal), "правки уже пишутся");
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.on_disk("a.rs"), "xyalpha\n");
     });
 }
@@ -553,7 +553,7 @@ fn taking_is_forgotten_when_texts_fall() {
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
         let taken = h.start();
-        fall(h, Part::Texts);
+        fall(h, ComponentId::Texts);
         h.finish(taken);
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
         h.wait(0);
@@ -575,7 +575,7 @@ fn taken_after_the_question_is_gone_is_dropped() {
         let taken = h.start();
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let check = h.start();
         h.finish(check);
         assert_eq!(h.questions(), 0);
@@ -607,7 +607,7 @@ fn check_of_the_former_text_is_repeated() {
         h.open("a.rs", false);
         h.rewrite("a.rs", "с диска\n");
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let check = h.start();
         h.key("x");
         h.key("Ctrl+Z");
@@ -643,7 +643,7 @@ fn file_deleted_before_it_is_taken_is_checked_again() {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         let title = |h: &Harness| {
-            let question = AreaId::Standing((Part::Disk, h.path("a.rs")));
+            let question = AreaId::FileQuestion((ComponentId::Disk, h.path("a.rs")));
 
             h.see::<Dialog>(&question).unwrap().title.clone()
         };
@@ -667,7 +667,7 @@ fn file_changed_again_while_taken_is_read_again() {
             let taken = h.start();
             h.rewrite("a.rs", "два два\n");
             h.watched(&["a.rs"]);
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
             let check = h.start();
             let (first, second) = match checked_first {
                 true => (check, taken),
@@ -699,7 +699,7 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
             let taken = h.start();
             h.rewrite("a.rs", "xalpha\n");
             h.watched(&["a.rs"]);
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
             let check = h.start();
             let (first, second) = match checked_first {
                 true => (check, taken),
@@ -745,7 +745,7 @@ fn clean_text_is_not_written() {
         h.open("a.rs", false);
         h.rewrite("a.rs", "чужое\n");
         h.key("Ctrl+S");
-        assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
+        assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
         h.settle();
         assert_eq!((h.on_disk("a.rs"), h.questions()), ("чужое\n".into(), 0));
         h.watched(&["a.rs"]);
@@ -756,7 +756,7 @@ fn clean_text_is_not_written() {
         let first = h.start();
         h.key("Ctrl+S");
         h.finish(first);
-        assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
+        assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
         h.key("y");
         h.settle();
         assert_eq!(
@@ -796,7 +796,7 @@ fn question_about_the_text_written_by_another_is_taken_off() {
         h.quit();
         assert!(h.popup(AreaId::Modal));
         h.change_on_disk("a.rs", "xalpha\n");
-        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
         written(h, "xalpha\n");
     });
 }
@@ -813,7 +813,7 @@ fn renamed_text_under_the_question_is_saved() {
             h.key("Enter");
             h.settle();
             assert_eq!(h.on_disk("d.rs"), "xalpha\n");
-            assert_eq!(h.exec.closed(), key == CLOSE);
+            assert_eq!(h.exec.should_close(), key == CLOSE);
             assert_eq!(h.text("d.rs") == "<закрыт>", key == "Ctrl+W");
         });
     }
@@ -837,7 +837,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
         assert!(!h.dirty("a.rs") && !h.dirty("b.rs"));
         assert!(h.popup(AreaId::Modal));
         drop_text(h, "a.rs");
-        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
     });
 }
 
@@ -910,7 +910,7 @@ fn window_of_another_asker_waits_for_its_turn() {
         assert_eq!(note(h).chosen, [yes()]);
         assert!(h.title().is_some_and(|title| title != "проба"));
         h.key("Esc");
-        assert!(!h.popup(AreaId::Modal) && !h.exec.closed());
+        assert!(!h.popup(AreaId::Modal) && !h.exec.should_close());
     });
 }
 
@@ -1085,7 +1085,7 @@ fn server_that_fell_at_the_start_is_not_raised() {
         h.settle();
         assert_eq!(h.hint(), None);
         down(h);
-        fall(h, Part::Servers);
+        fall(h, ComponentId::Servers);
         h.settle();
         down(h);
     });
@@ -1142,7 +1142,7 @@ fn wheel_takes_the_question_off() {
 // Переименование.
 
 fn shown(h: &Harness) -> (Vec<String>, bool) {
-    let view = h.see::<Shown>(&()).unwrap();
+    let view = h.see::<ShownFiles>(&()).unwrap();
     let name = |path: &Option<std::path::PathBuf>| {
         let name = path.as_ref().and_then(|path| path.file_name());
 
@@ -1284,11 +1284,11 @@ fn window_waits_for_the_renamed_text() {
             h.key("Enter");
             let first = if written_first { h.start() } else { Vec::new() };
             h.rename("a.rs", "d.rs");
-            assert!(!h.exec.closed(), "правки ещё не на диске");
+            assert!(!h.exec.should_close(), "правки ещё не на диске");
             h.finish(first);
             h.watched(&["a.rs", "d.rs"]);
             h.settle();
-            assert_eq!(h.exec.closed(), written_first);
+            assert_eq!(h.exec.should_close(), written_first);
             assert_eq!(h.on_disk("d.rs") == "xalpha\n", written_first);
         });
     }
@@ -1303,38 +1303,48 @@ fn rename_is_survived_wherever_panes_or_texts_fall() {
         h.key("x");
         h.open("c.rs", true);
     }
-    let fell = sweep(Part::Panes, At::Changed, (ready, rename), |h, name| {
-        h.check();
-        assert_eq!(h.text("d.rs"), "xalpha\n", "{name}");
-        assert_eq!(
-            shown(h),
-            (vec!["d.rs".into(), "c.rs".into()], true),
-            "{name}"
-        );
-        h.key("Ctrl+1");
-        assert_eq!(row(h), ["d.rs", "b.rs"], "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Panes,
+        ComponentCall::Changed,
+        (ready, rename),
+        |h, name| {
+            h.check();
+            assert_eq!(h.text("d.rs"), "xalpha\n", "{name}");
+            assert_eq!(
+                shown(h),
+                (vec!["d.rs".into(), "c.rs".into()], true),
+                "{name}"
+            );
+            h.key("Ctrl+1");
+            assert_eq!(row(h), ["d.rs", "b.rs"], "{name}");
+        },
+    );
     assert!(fell > 6, "{fell}");
-    let fell = sweep(Part::Texts, At::On, (ready, rename), |h, name| {
-        h.settle();
-        h.wait(0);
-        h.settle();
-        h.check();
-        let moved = h.text("d.rs") == "xalpha\n";
-        assert_eq!(h.text("a.rs") == "xalpha\n", !moved, "{name}");
-        assert_eq!(
-            h.questions(),
-            usize::from(!moved),
-            "{name}: файла нет - спрошено"
-        );
-        // Пишется туда, как текст зовётся.
-        let path = h.path(if moved { "d.rs" } else { "a.rs" });
-        assert_eq!(
-            h.see::<Text>(&path).unwrap().snapshot.path(),
-            path,
-            "{name}"
-        );
-    });
+    let fell = sweep(
+        ComponentId::Texts,
+        ComponentCall::OnEvent,
+        (ready, rename),
+        |h, name| {
+            h.settle();
+            h.wait(0);
+            h.settle();
+            h.check();
+            let moved = h.text("d.rs") == "xalpha\n";
+            assert_eq!(h.text("a.rs") == "xalpha\n", !moved, "{name}");
+            assert_eq!(
+                h.questions(),
+                usize::from(!moved),
+                "{name}: файла нет - спрошено"
+            );
+            // Пишется туда, как текст зовётся.
+            let path = h.path(if moved { "d.rs" } else { "a.rs" });
+            assert_eq!(
+                h.see::<Text>(&path).unwrap().snapshot.path(),
+                path,
+                "{name}"
+            );
+        },
+    );
     assert!(fell > 2, "{fell}");
 }
 
@@ -1351,7 +1361,7 @@ fn text_opened_for_the_preview_goes_with_it() {
         |h| h.key("Ctrl+F"),
         |h| peek(h, "c.rs"),
         |h| {
-            h.panic_at(Part::Search, At::Paint, 0);
+            h.panic_at(ComponentId::Search, ComponentCall::Paint, 0);
             h.resize(700.0, 300.0);
             h.assert_fell();
         },
@@ -1441,7 +1451,10 @@ fn file_read_for_the_preview_and_asked_for_stays() {
             h.finish(read);
             h.settle();
             assert_eq!(h.text("b.rs"), "beta\n");
-            assert_eq!(h.see::<Shown>(&()).unwrap().active(), Some(&h.path("b.rs")));
+            assert_eq!(
+                h.see::<ShownFiles>(&()).unwrap().active(),
+                Some(&h.path("b.rs"))
+            );
         });
     }
 }
@@ -1508,9 +1521,9 @@ fn edits_are_rescued_after_every_panic() {
             h.key("Ctrl+Tab");
             h.key("y");
             for _ in 0..panics {
-                fall(h, Part::Hints);
+                fall(h, ComponentId::Hints);
             }
-            assert_eq!(h.exec.closed(), panics == 3);
+            assert_eq!(h.exec.should_close(), panics == 3);
             let rescued = ["a.rs", "b.rs", "c.rs"].map(|name| h.rescued(name));
             assert_eq!(
                 rescued,
@@ -1525,9 +1538,14 @@ fn edits_are_rescued_after_every_panic() {
 #[test]
 fn edit_of_the_fallen_delivery_is_rescued() {
     let letter: fn(&mut Harness) = |h| h.key("y");
-    let fell = sweep(Part::Texts, At::Input, (edited, letter), |h, name| {
-        assert_eq!(h.rescued("a.rs"), Some(h.text("a.rs")), "{name}");
-    });
+    let fell = sweep(
+        ComponentId::Texts,
+        ComponentCall::Input,
+        (edited, letter),
+        |h, name| {
+            assert_eq!(h.rescued("a.rs"), Some(h.text("a.rs")), "{name}");
+        },
+    );
     assert!(fell > 4, "{fell}");
 }
 
@@ -1536,16 +1554,16 @@ fn edit_of_the_fallen_delivery_is_rescued() {
 fn view_that_always_falls_is_the_exit_with_the_rescue() {
     both(FILES, |h| {
         edited(h);
-        fuse::arm(Some(Bomb {
-            part: Part::Texts,
-            at: At::View,
-            call: 0,
-            step: 0,
+        panic_injection::inject(Some(InjectedPanic {
+            component: ComponentId::Texts,
+            method: ComponentCall::ComputeView,
+            call_number: 0,
+            checkpoint: 0,
             times: 20,
         }));
         h.key("y");
-        fuse::arm(None);
-        assert!(h.exec.closed());
+        panic_injection::inject(None);
+        assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
@@ -1554,7 +1572,7 @@ fn view_that_always_falls_is_the_exit_with_the_rescue() {
 fn rescued_is_forgotten_after_the_write() {
     both(FILES, |h| {
         edited(h);
-        fall(h, Part::Hints);
+        fall(h, ComponentId::Hints);
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.rescued("a.rs"), None);
@@ -1570,7 +1588,7 @@ fn text_of_the_project_being_left_is_rescued() {
         h.exec
             .send(crate::session::msg::SessionMsg::Open(h.path("другой")));
         h.settle();
-        fall(h, Part::Hints);
+        fall(h, ComponentId::Hints);
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
@@ -1581,14 +1599,14 @@ fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
         edited(h);
         for _ in 0..2 {
             h.exec.send(WitnessMsg::Circle);
-            assert!(!h.exec.closed());
+            assert!(!h.exec.should_close());
             h.key("y");
         }
         assert_eq!(h.text("a.rs"), "xyyalpha\n");
         assert!(h.rescued("a.rs").is_some());
         h.check();
         h.exec.send(WitnessMsg::Circle);
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xyyalpha\n"));
     });
 }
@@ -1601,7 +1619,7 @@ fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
         h.exec.send(WitnessMsg::CircleOnWritten);
         h.key("Ctrl+S");
         h.settle();
-        assert_eq!(h.see::<Writing>(&h.path("a.rs")), None);
+        assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
     });
 }
 
@@ -1609,7 +1627,7 @@ fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
 #[test]
 fn circle_cut_on_the_closing_tells_everyone() {
     let mut closed = 0;
-    for left in STEPS - 3..STEPS {
+    for left in MAX_STEPS - 3..MAX_STEPS {
         let mut h = Harness::new(FILES, false);
         h.open("a.rs", false);
         let path = h.path("a.rs");
@@ -1636,12 +1654,15 @@ fn slow_write_is_not_a_foreign_change() {
         h.finish(written);
         h.watched(&["a.rs"]);
         h.settle();
-        assert_eq!(h.see::<Note>(&()).map(|note| note.changes), Some(0));
+        assert_eq!(
+            h.see::<ObserverRecord>(&()).map(|note| note.changes),
+            Some(0)
+        );
     });
 }
 
 fn standing(h: &Harness, name: &str) -> Option<String> {
-    h.see::<Standing>(&(Part::Disk, h.path(name)))
+    h.see::<FileQuestion>(&(ComponentId::Disk, h.path(name)))
         .map(|it| it.title.clone())
 }
 
@@ -1706,7 +1727,10 @@ fn lost_watch_events_are_a_full_check() {
         h.watch_lost();
         h.settle();
         assert_eq!((h.text("b.rs"), h.questions()), ("чужое\n".into(), 1));
-        assert_eq!(h.see::<Note>(&()).map(|note| note.changes), Some(1));
+        assert_eq!(
+            h.see::<ObserverRecord>(&()).map(|note| note.changes),
+            Some(1)
+        );
     });
 }
 
@@ -1720,8 +1744,8 @@ fn waiting_window_closes_the_open_menu() {
         // Рамка под окошком не нажимается: меню действий - сообщением текста.
         h.exec.send(PopupMsg::Menu {
             origin: Origin {
-                act: Act::Menu,
-                source: Source::Keyboard,
+                action: Action::Menu,
+                source: InputSource::Keyboard,
             },
             at: text_area(h.path("a.rs")),
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),

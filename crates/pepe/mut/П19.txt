@@ -31,8 +31,10 @@
 
 # 19.04 кадр видео готовится без знака работы
 @ viewers/read.rs
--                let query = query.at(slot).sign(Sign::ReadingVideoFrame);
-+                let query = query.at(slot);
+-                let query = query
+-                    .in_slot(slot)
+-                    .indicator(WorkIndicator::ReadingVideoFrame);
++                let query = query.in_slot(slot);
 
 # 19.05 без ffmpeg о нём не спрашивают
 @ viewers/read.rs
@@ -64,7 +66,7 @@
 # 19.10 анимация идёт у скрытой вкладки
 @ viewers/paint.rs
 -        .is_some_and(|it| it.as_path() == path)
-+        .is_some_and(|_| seen.see::<Text>(&path.to_owned()).is_some())
++        .is_some_and(|_| seen.read::<Text>(&path.to_owned()).is_some())
 
 # 19.11 Shift+0 у вида - масштаб, а не набор тексту
 @ exec/input/keys.rs
@@ -83,8 +85,8 @@
 
 # 19.14 отключённая кнопка распаковки даёт руку
 @ viewers/paint.rs
--            None | Some((_, true)) => (Source::Nowhere, Cursor::Default),
-+            None => (Source::Nowhere, Cursor::Default),
+-            None | Some((_, true)) => (InputSource::Unnamed, Cursor::Default),
++            None => (InputSource::Unnamed, Cursor::Default),
 
 # 19.15 кнопка проигрывателя в полосе не находится
 @ viewers/paint.rs
@@ -93,8 +95,8 @@
 
 # 19.16 над картинкой рука, а не хватка
 @ viewers/paint.rs
--            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Grab),
-+            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Pointer),
+-            Some((ViewSpot::Picture, _)) => (InputSource::Viewer(ViewSpot::Picture), Cursor::Grab),
++            Some((ViewSpot::Picture, _)) => (InputSource::Viewer(ViewSpot::Picture), Cursor::Pointer),
 
 # 19.17 анимация идёт в другой панели
 @ viewers/mod.rs
@@ -118,8 +120,8 @@
 
 # 19.21 подсветка кнопки вида не по наведению
 @ viewers/paint.rs
--            Some(Source::View(spot)) if active => Some(spot),
-+            Some(Source::View(_)) if active => None,
+-            Some(InputSource::Viewer(spot)) if active => Some(spot),
++            Some(InputSource::Viewer(_)) if active => None,
 
 # 19.22 страница прежнего масштаба
 @ viewers/pdf.rs
@@ -178,8 +180,8 @@
 
 # 19.33 размер кода сменился - страницы не просятся
 @ viewers/mod.rs
--            KeyRef::Style(()) => {
-+            KeyRef::Style(()) if false => {
+-            ViewId::Style(()) => {
++            ViewId::Style(()) if false => {
 
 # 19.34 ушедшая с экрана страница не снимается и рисуется
 @ viewers/pdf.rs

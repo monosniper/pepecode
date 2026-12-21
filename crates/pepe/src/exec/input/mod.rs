@@ -3,7 +3,7 @@
 
 mod keys;
 mod pointer;
-mod tips;
+mod tooltip;
 
 use std::sync::Arc;
 
@@ -13,13 +13,13 @@ pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
-use super::view::{AreaRef, Point, Rect, StandingId};
-pub use keys::offers;
-pub(super) use pointer::Pointing;
+use super::view::{AreaRef, FileQuestionId, Point, Rect};
+pub use keys::has_handler;
+pub(super) use pointer::PointerState;
 
 /// Действие.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Act {
+pub enum Action {
     /// Действие раскладки клавиш.
     Key(K),
     /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `Source`, открывает его
@@ -31,11 +31,11 @@ pub enum Act {
 
 /// Откуда нажатие и что под указателем; гранулярность задаёт владелец области.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Source {
+pub enum InputSource {
     /// Клавиша.
     Keyboard,
     /// Место без своего источника.
-    Nowhere,
+    Unnamed,
     /// Текст: место в нём не важно.
     Text,
     /// Полоса прокрутки.
@@ -43,19 +43,19 @@ pub enum Source {
     /// Знак свёртки у строки.
     Fold(usize),
     /// Плашка свёрнутой строки.
-    Plate(usize),
+    FoldedLines(usize),
     /// Знак реализаций у строки.
-    Sign(usize),
+    ImplementationIcon(usize),
     /// Отметка замечаний строки у полосы прокрутки.
-    Mark(usize),
+    ProblemMark(usize),
     /// Знак докблока с первой строкой и сам оформленный блок.
-    Doc(usize),
+    Docblock(usize),
     /// Ссылка оформленного докблока с первой строкой: её номер в блоке.
-    Link(usize, usize),
+    DocblockLink(usize, usize),
     /// Подпись после конца строки.
-    Note(usize),
+    LineEndNote(usize),
     /// Поле редактора вокруг текста.
-    Around,
+    EditorMargin,
     MenuButton,
     /// Кнопка ветки в заголовке.
     Branch,
@@ -63,9 +63,9 @@ pub enum Source {
     Minimize,
     Maximize,
     /// Граница панели файлов, шапка окошка.
-    Grip,
+    DragHandle,
     /// Граница между панелями редактора.
-    PaneGrip,
+    PaneDivider,
     /// Вкладка полосы левой или правой панели; `cross` - её знак закрытия.
     Tab {
         right: bool,
@@ -73,115 +73,118 @@ pub enum Source {
         cross: bool,
     },
     /// Кнопка действия в пустом редакторе.
-    Empty(K),
+    EmptyEditorButton(K),
     /// Знак в пустом редакторе.
     Logo,
     /// Край окна.
-    Edge(ResizeDirection),
+    WindowEdge(ResizeDirection),
     /// Сообщение строки статуса, которое открывает журнал.
     Notice,
     /// Кодировка в строке статуса.
     Encoding,
     /// Вариант окошка.
-    Choice(usize),
+    DialogButton(usize),
     /// Строка окошка с флажком.
-    Check(usize),
+    DialogCheckbox(usize),
     /// Строка меню, дерева, списка.
     Row(usize),
     /// Крестик строки меню.
-    Forget(usize),
+    RemoveRow(usize),
     /// Вид использований в шапке списка мест.
-    Filter(usize),
+    UsageFilter(usize),
     /// Имя в шапке, которое не влезло.
-    Name,
+    TruncatedName,
     /// Часть строки или окошка поиска.
     Finder(FinderSpot),
     /// Кнопка шапки панели файлов.
-    Head(HeadSpot),
+    FilesPanelHeader(HeadSpot),
     /// Кнопка настроек под панелью файлов.
-    Footer,
+    SettingsButton,
     /// Кнопка полоски спрятанной панели файлов.
-    Rail,
+    CollapsedPanel,
     /// Место вида вкладки не текста.
-    View(ViewSpot),
+    Viewer(ViewSpot),
     /// Место предпросмотра справа.
-    Aside(AsideSpot),
+    Preview(AsideSpot),
     /// Место экрана настроек.
-    Form(FormSpot),
+    Settings(FormSpot),
 }
 
 /// Подсказка места под указателем.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Tip {
-    pub text: TipText,
+pub struct TooltipContent {
+    pub text: TooltipText,
     /// Место в окне, у которого она встаёт.
-    pub spot: Rect,
+    pub anchor: Rect,
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub enum TipText {
+pub enum TooltipText {
     /// Кнопка: название и её действие, подпись сочетания - из раскладки. Сразу, справа.
-    Button { name: &'static str, act: Option<K> },
+    Button {
+        name: &'static str,
+        action: Option<K>,
+    },
     /// Строка: после паузы, снизу.
     Text(Arc<str>),
 }
 
 /// Что под точкой области; отвечает её владелец.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Under {
+pub struct HitInfo {
     /// Действие левой кнопки; `None` - нажатие уходит владельцу как есть.
-    pub act: Option<Act>,
+    pub action: Option<Action>,
     /// Действие правой кнопки.
-    pub menu: Option<Act>,
-    pub source: Source,
+    pub menu_action: Option<Action>,
+    pub source: InputSource,
     pub cursor: Cursor,
     /// Место, в которое считаются нажатия подряд.
-    pub spot: (usize, usize),
+    pub click_group: (usize, usize),
     /// Точка за краем того, что тянут: владелец получает шаги протяжки и без движения указателя.
-    pub beyond: bool,
+    pub autoscrolls: bool,
     /// Что в этой точке идёт мимо области.
-    pub past: Past,
+    pub passes_through: PassThrough,
     /// Нажатие клавиш области не отдаёт: кнопка.
-    pub still: bool,
+    pub keeps_focus: bool,
     /// Левое нажатие мимо открытого меню сюда только закрывает меню.
-    pub deaf_under_menu: bool,
-    pub tip: Option<Tip>,
+    pub click_only_closes_menu: bool,
+    pub tooltip: Option<TooltipContent>,
 }
 
 /// Ввод, который область в этой точке не берёт: он достаётся тому, кто под ней.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Past {
+pub struct PassThrough {
     /// Нажатие - мимо области: строку ввода оно закрывает.
     pub press: bool,
     /// Нажатие правой кнопкой - мимо области, левой - ей.
-    pub right: bool,
+    pub right_press: bool,
     pub hover: bool,
     pub wheel: bool,
     /// Колесо и щипок - мимо всего под точкой, тексту, куда ведут клавиши редактора: так у
     /// всего, что само не листается.
-    pub text: bool,
+    pub wheel_to_text: bool,
 }
 
-impl Past {
+impl PassThrough {
     /// Мимо ли области нажатие кнопки `button`.
     fn pressed(self, button: Button) -> bool {
-        self.press || button == Button::Right && self.right
+        self.press || button == Button::Right && self.right_press
     }
 }
 
-impl Default for Under {
+impl Default for HitInfo {
     fn default() -> Self {
-        Under {
-            act: None,
-            menu: None,
-            source: Source::Nowhere,
+        HitInfo {
+            action: None,
+            menu_action: None,
+            source: InputSource::Unnamed,
             cursor: Cursor::Default,
-            spot: (0, 0),
-            beyond: false,
-            past: Past::default(),
-            still: false,
-            deaf_under_menu: false,
-            tip: None,
+            click_group: (0, 0),
+            autoscrolls: false,
+            passes_through: PassThrough::default(),
+            keeps_focus: false,
+            click_only_closes_menu: false,
+            tooltip: None,
         }
     }
 }
@@ -195,22 +198,25 @@ pub enum Button {
     Forward,
 }
 
-impl Under {
+impl HitInfo {
     /// Колесо в этой точке - тексту, куда ведут клавиши редактора.
-    pub fn rolls_text(self) -> Self {
-        let past = Past {
-            text: true,
-            ..self.past
+    pub fn with_wheel_to_text(self) -> Self {
+        let past = PassThrough {
+            wheel_to_text: true,
+            ..self.passes_through
         };
 
-        Under { past, ..self }
+        HitInfo {
+            passes_through: past,
+            ..self
+        }
     }
 
     /// Действие кнопки `button`.
-    fn act(&self, button: Button) -> Option<Act> {
+    fn button_action(&self, button: Button) -> Option<Action> {
         match button {
-            Button::Left => self.act,
-            Button::Right => self.menu,
+            Button::Left => self.action,
+            Button::Right => self.menu_action,
             Button::Middle | Button::Back | Button::Forward => None,
         }
     }
@@ -218,37 +224,37 @@ impl Under {
 
 /// Что делает захват указателя нажатой областью.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Grab {
+pub enum PointerCapture {
     /// Ведут место или край: с первого движения; ушедший из окна указатель отпускает, Esc идёт
     /// мимо.
-    Hold,
+    Drag,
     /// Ведут выделение в поле: то же, а вид указателя - по месту под ним.
-    Field,
+    FieldSelection,
     /// Двигают само окошко: то же, а указатель сразу - сжатая ладонь.
-    Shove,
+    MoveDialog,
     /// Несут вещь: начинается, когда указатель отошёл от места нажатия; уход из окна и Esc
     /// отменяют.
-    Carry,
+    DragItem,
 }
 
 /// Ввод в область.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    Act(K, Source),
+    Action(K, InputSource),
     Text(String),
     /// Нажатие, которого область не берёт: действие, которое оно сделает ниже, и набранное им.
     /// Приходит раньше самого действия.
-    Passed {
-        act: Option<K>,
+    UnhandledKey {
+        action: Option<K>,
         text: Option<String>,
     },
     /// Нажатие области, которая берёт сочетания; `None` - у клавиши сочетания нет.
-    Stroke(Option<Stroke>),
+    Shortcut(Option<Stroke>),
     /// Нажатие в место `source`, `clicks`-е подряд.
     Pointer {
         at: Point,
         button: Button,
-        source: Source,
+        source: InputSource,
         clicks: usize,
     },
     Moved {
@@ -258,17 +264,17 @@ pub enum Input {
     /// краем: столько секунд прошло с прошлого шага.
     Drag {
         at: Point,
-        source: Source,
-        pull: Option<f64>,
+        source: InputSource,
+        autoscroll_seconds: Option<f64>,
     },
     /// Захваченный указатель отпущен; `moved` - его вели.
-    Drop {
+    Release {
         at: Point,
-        source: Source,
+        source: InputSource,
         moved: bool,
     },
     /// Протяжка отменена.
-    Cancel(Source),
+    Cancel(InputSource),
     /// Колесо или тачпад, как их отдаёт окно.
     Wheel {
         at: Point,
@@ -282,15 +288,15 @@ pub enum Input {
         phase: TouchPhase,
     },
     /// Указатель встал на место `Source` или ушёл с него.
-    Enter(Source),
-    Leave(Source),
+    Enter(InputSource),
+    Leave(InputSource),
     /// Область закрывается.
     Close,
     /// Клавиши - ребёнку контейнера.
-    Activate(AreaRef),
+    FocusChild(AreaRef),
     /// Выбор в окошке стоящего вопроса владельца.
-    Chosen {
-        key: StandingId,
+    FileQuestionAnswered {
+        key: FileQuestionId,
         choice: usize,
     },
 }

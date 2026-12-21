@@ -1,50 +1,53 @@
 # e01 нажатие по полосе считается в месте текста
 @ texts/pointer.rs
--            spot: (usize::MAX, usize::MAX),
+-            click_group: (usize::MAX, usize::MAX),
 
 # e02 панель под меню берёт нажатия
 @ files/panel.rs
-             active: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
--            deaf_under_menu: true,
+             focused_child: Some(self.lists.last().map_or(TREE, |part| listing(*part))),
+-            click_only_closes_menu: true,
 
 # e03 полоска спрятанной панели под меню берёт нажатия
 @ files/panel.rs
          AreaView {
--            deaf_under_menu: true,
--            ..AreaView::plain(AreaKind::Pane)
+-            click_only_closes_menu: true,
+-            ..AreaView::without_keys(AreaKind::Pane)
 -        }
-+            ..AreaView::plain(AreaKind::Pane)
++            ..AreaView::without_keys(AreaKind::Pane)
 +        }
 
 # e04 глухота к меню - у любого оверлея
 @ exec/input/pointer.rs
--        let menu = missed.iter().any(|(it, _)| self.menu(it));
+-        let menu = missed.iter().any(|(it, _)| self.is_menu(it));
 +        let menu = !missed.is_empty();
 
 # e05 кодировка при её меню открывает его заново
 @ status/mod.rs
--                act: (source == Source::Encoding).then_some(Act::Menu),
-+                act: None,
+-                action: (source == InputSource::Encoding).then_some(Action::Menu),
++                action: None,
 
 # e06 строка ссылки отдаёт клавиши нажатием мимо
 @ vcs/link.rs
--                keeps: true,
-+                keeps: false,
+-                keeps_focus: true,
++                keeps_focus: false,
 
 # e07 строка сообщения отдаёт клавиши нажатием мимо
 @ talk/line.rs
--                keeps: true,
-+                keeps: false,
+ closes_on_outside_click: false,
+-                keeps_focus: true,
++                keeps_focus: false,
 
 # e08 строку, держащую клавиши, не спрашивают
 @ exec/input/pointer.rs
--        if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
-+        if let Some(area) = (self.takes_keys(&area)).filter(|_| !under.still) {
+-        if let Some(area) = (self.focus_target(&area))
+-            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
+-        {
++        if let Some(area) = (self.focus_target(&area)).filter(|_| !under.keeps_focus) {
 
 # e09 окошко другого вида веток - с прежним местом открытия
 @ vcs/branches.rs
--                    act: Act::Key(act),
-+                    act: open.origin.act,
+-                    action: Action::Key(act),
++                    action: open.origin.act,
 
 # e10 список файлов заново при любой перемене на диске
 @ search/mod.rs
@@ -63,7 +66,7 @@
 
 # e13 копия под экраном выделяет строку
 @ texts/clip.rs
--            (false, true) if lone && cx.see::<Screen>(&()).is_none() => {
+-            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
 +            (false, true) if lone => {
 
 # e15 меню текста - во всём окне
@@ -73,13 +76,13 @@
 
 # e16 клавиша рвёт счёт нажатий и вне текста
 @ exec/input/pointer.rs
--        let torn = std::mem::take(&mut self.keyed) && source == Source::Text;
-+        let torn = std::mem::take(&mut self.keyed);
+-        let torn = std::mem::take(&mut self.key_since_click) && source == InputSource::Text;
++        let torn = std::mem::take(&mut self.key_since_click);
 
 # e17 окошко веток - под экраном настроек
 @ vcs/branches.rs
--                high: true,
-+                high: false,
+-                above_backdrop: true,
++                above_backdrop: false,
 
 # e18 вопрос о файле не пропускает нажатий к строкам ввода
 @ exec/input/pointer.rs
@@ -93,16 +96,22 @@
 
 # e20 строка поиска отдаёт клавиши нажатием в дерево
 @ exec/input/pointer.rs
--            Some(AreaKind::Line { dismiss: false, .. }) => !text,
-+            Some(AreaKind::Line { dismiss: false, .. }) => false,
+-            Some(AreaKind::InputLine {
+-                closes_on_outside_click: false,
+-                ..
+-            }) => !text,
++            Some(AreaKind::InputLine { closes_on_outside_click: false, .. }) => false,
 
 # e21 строка поиска не отдаёт клавиш и тексту
 @ exec/input/pointer.rs
--            Some(AreaKind::Line { dismiss: false, .. }) => !text,
-+            Some(AreaKind::Line { dismiss: false, .. }) => true,
+-            Some(AreaKind::InputLine {
+-                closes_on_outside_click: false,
+-                ..
+-            }) => !text,
++            Some(AreaKind::InputLine { closes_on_outside_click: false, .. }) => true,
 
 # e22 окошко и вопрос о файле - одного уровня
-@ exec/stack.rs
+@ exec/area_stack.rs
 -        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 8,
 +        AreaKind::Overlay { .. } if context == Some(Context::Modal) => 7,
 

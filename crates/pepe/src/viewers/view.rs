@@ -2,7 +2,7 @@ use std::path::PathBuf;
 
 use pepe_ui::draw::pen::Zoom;
 
-use crate::exec::{Key, One, Part, input::K, view::AreaId, view::AreaRef};
+use crate::exec::{ComponentId, SinglePublisher, ViewType, input::K, view::AreaId, view::AreaRef};
 
 /// Действия вида: масштаб картинки, распаковка и листание архива, листание PDF. Берутся у любого
 /// вида: Enter на картинке и масштаб на архиве ничего не делают.
@@ -21,7 +21,7 @@ pub const ACTS: &[K] = &[
 
 /// Область вида файла `path`.
 pub fn view_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(Part::Viewers, AreaId::View(path))
+    AreaRef::new(ComponentId::Viewers, AreaId::Viewer(path))
 }
 
 /// Что показывает вид вкладки.
@@ -68,10 +68,10 @@ pub enum ViewedView {
     },
 }
 
-pub struct Viewed;
+pub struct ViewerContent;
 
-impl Key for Viewed {
-    type Pub = One<super::Viewers>;
+impl ViewType for ViewerContent {
+    type Publisher = SinglePublisher<super::Viewers>;
     type Id = PathBuf;
     type Value = ViewedView;
 }

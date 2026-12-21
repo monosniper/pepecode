@@ -1,7 +1,7 @@
 # 20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - оверлей в цепочке клавиш при любом фокусе
 @ preview/mod.rs
--            ..AreaView::plain(AreaKind::Pane)
-+            ..AreaView::plain(AreaKind::Overlay { dismiss: false, passes: true })
+-            ..AreaView::without_keys(AreaKind::Pane)
++            ..AreaView::without_keys(AreaKind::Overlay { dismiss: false, passes: true })
 # 20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
 @ preview/mod.rs
              shot.revision = Some(revision);
@@ -11,20 +11,20 @@
 +    }
 # 20.03 картинка вне проекта: путь файла для картинок - от корня проекта
 @ preview/mod.rs
-         let seen = cx.seen();
-+        let root = seen.see::<crate::exec::view::Project>(&()).cloned().unwrap_or_default();
+         let seen = cx.views();
++        let root = seen.read::<crate::exec::view::Project>(&()).cloned().unwrap_or_default();
          let Some(path) = shown(&seen).filter(|_| board.on) else {
 @ preview/mod.rs
 -        let owned = path.clone();
 +        let owned = path.strip_prefix(&root).unwrap_or(&path).to_path_buf();
 # 20.04 предпросмотр и под окошком поиска по проекту
 @ preview/mod.rs
--        if !has || !self.on || grepping || seen.see::<Text>(&path).is_none() {
-+        if !has || !self.on || seen.see::<Text>(&path).is_none() {
+-        if !has || !self.on || grepping || seen.read::<Text>(&path).is_none() {
++        if !has || !self.on || seen.read::<Text>(&path).is_none() {
 # 20.05 предпросмотр у текста левой панели, а не активной
 @ preview/mod.rs
--        let path = seen.see::<Shown>(&())?.active()?.clone();
-+        let path = seen.see::<Shown>(&())?.shown[0].clone()?;
+-        let path = seen.read::<ShownFiles>(&())?.active()?.clone();
++        let path = seen.read::<ShownFiles>(&())?.shown[0].clone()?;
 # 20.06 текст разбирается один раз: правка не разбирается
 @ preview/mod.rs
 -        if shot.asked == Some(revision) || parsing {
@@ -45,7 +45,7 @@
 # 20.10 нажатие в пустой документ оставляет клавиши предпросмотру
 @ preview/mod.rs
              board.chosen = None;
--            return cx.to(TextsMsg::Keys(path.clone()));
+-            return cx.send(TextsMsg::Keys(path.clone()));
 +            return;
 # 20.12 пустое выделение затирает буфер
 @ preview/mod.rs

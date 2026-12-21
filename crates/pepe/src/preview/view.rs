@@ -3,14 +3,14 @@ use std::path::PathBuf;
 use pepe_ui::draw::pen::{MarkdownSpot, Zoom};
 
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     input::K,
     view::{AreaId, AreaRef},
 };
 
 /// Область предпросмотра файла `path`.
 pub fn preview_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(Part::Preview, AreaId::Preview(path))
+    AreaRef::new(ComponentId::Preview, AreaId::Preview(path))
 }
 
 /// Действия предпросмотра Markdown, в котором щёлкнули: копия выделенного.
@@ -28,10 +28,10 @@ pub struct AsideView {
 
 /// Предпросмотр справа; `None` - его нет: выключен, у показанного файла его не бывает или
 /// открыто окошко поиска по проекту.
-pub struct Aside;
+pub struct PreviewPane;
 
-impl Key for Aside {
-    type Pub = One<super::Preview>;
+impl ViewType for PreviewPane {
+    type Publisher = SinglePublisher<super::Preview>;
     type Id = ();
     type Value = Option<AsideView>;
 }
@@ -43,19 +43,19 @@ pub struct PreviewedView {
     pub zoom: Option<Zoom>,
 }
 
-pub struct Previewed;
+pub struct PreviewState;
 
-impl Key for Previewed {
-    type Pub = One<super::Preview>;
+impl ViewType for PreviewState {
+    type Publisher = SinglePublisher<super::Preview>;
     type Id = PathBuf;
     type Value = PreviewedView;
 }
 
 /// Выделенное в предпросмотре: файл, начало и конец.
-pub struct Chosen;
+pub struct PreviewSelection;
 
-impl Key for Chosen {
-    type Pub = One<super::Preview>;
+impl ViewType for PreviewSelection {
+    type Publisher = SinglePublisher<super::Preview>;
     type Id = ();
     type Value = Option<(PathBuf, MarkdownSpot, MarkdownSpot)>;
 }

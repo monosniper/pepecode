@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_ui::{keys::Act as K, syntax::Span, text::Text};
 
 use crate::exec::{
-    AskId, Asker, Part,
+    ComponentId, QuestionId, Responder,
     view::{AreaRef, Origin, Point},
 };
 
@@ -154,9 +154,9 @@ pub enum Picked {
 
 #[derive(Debug)]
 pub enum PopupMsg {
-    Ask(Ask, Asker<super::Popup>),
+    Ask(Ask, Responder<super::Popup>),
     /// Вопрос снят спросившим.
-    Withdrawn(AskId),
+    Withdrawn(QuestionId),
     /// Меню действий у области `at`: там они и выполняются.
     Menu {
         origin: Origin,
@@ -168,7 +168,7 @@ pub enum PopupMsg {
     },
     /// Другие строки открытого меню с данными, о котором спросил `owner`.
     Reload {
-        owner: Part,
+        owner: ComponentId,
         items: Vec<Item>,
     },
 }

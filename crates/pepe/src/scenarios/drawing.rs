@@ -18,7 +18,7 @@ use super::{
 };
 use crate::{
     exec::{
-        At, Part,
+        ComponentCall, ComponentId,
         input::{Button, Cursor as Pointer},
         place_of,
         view::{Point, WindowView},
@@ -86,10 +86,10 @@ fn caret_blinks_only_in_a_focused_window() {
         h.open("a.txt", false);
         h.click(&h.text_area("a.txt"), 6, 0);
         h.wait(3000);
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         let shown = frame(h);
         h.wait(3000);
-        assert_eq!(h.exec.frames(), frames, "без фокуса кадров нет");
+        assert_eq!(h.exec.frame_count(), frames, "без фокуса кадров нет");
         assert_eq!(h.exec.sleep_until(), None);
         assert!(frame(h) == shown);
 
@@ -101,12 +101,12 @@ fn caret_blinks_only_in_a_focused_window() {
         let start = h.exec.now();
         assert_eq!(h.exec.sleep_until(), Some(start + BLINK));
         assert!(frame(h) == shown);
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         h.pass(BLINK);
         assert!(frame(h) != shown, "погас");
         h.pass(BLINK);
         assert!(frame(h) == shown, "виден");
-        assert_eq!(h.exec.frames(), frames + 2, "по кадру на смену фазы");
+        assert_eq!(h.exec.frame_count(), frames + 2, "по кадру на смену фазы");
         // Набор начинает мигание заново.
         h.pass(BLINK * 3 / 2);
         h.key("Right");
@@ -251,7 +251,7 @@ fn text_stays_within_its_place() {
 fn title_buttons_are_pressed_only_where_they_are_drawn() {
     both(&[], |h| {
         let mut over = |x: f64, y: f64| {
-            h.exec.pointer(Point { x, y });
+            h.exec.move_pointer(Point { x, y });
 
             h.exec.cursor()
         };
@@ -264,10 +264,10 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
         // Край окна - поверх кнопок.
         assert_eq!(over(795.0, 19.0), Pointer::EResize);
         h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         h.close_button();
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
     });
 }
 
@@ -281,8 +281,8 @@ fn favicon_outlives_the_fall_of_the_layout() {
         h.exec.send(LayoutMsg::Favicon(picture()));
         let before = frame(h);
         assert!(before != plain);
-        h.panic_at(Part::Layout, At::Under, 0);
-        h.exec.pointer(Point { x: 300.0, y: 19.0 });
+        h.panic_at(ComponentId::Layout, ComponentCall::HitTest, 0);
+        h.exec.move_pointer(Point { x: 300.0, y: 19.0 });
         h.assert_fell();
         // Сообщение о сбое гаснет с командой тексту.
         h.key("Home");
@@ -327,9 +327,9 @@ fn bar_shows_after_the_scroll_and_fades() {
         h.pass(BAR_FADE);
         let gone = frame(h);
         assert!(half != full && half != gone && gone != full);
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         h.pass(BAR_HOLD * 3);
-        assert_eq!(h.exec.frames(), frames);
+        assert_eq!(h.exec.frame_count(), frames);
     });
 }
 
@@ -419,8 +419,11 @@ fn glide_stopped_on_its_way_leaves_the_bar() {
         h.key("x");
         h.settle();
         h.wait(100);
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         h.pass(BAR_HOLD + BAR_FADE * 2);
-        assert!(h.exec.frames() > frames, "полоса видна и гаснет кадрами");
+        assert!(
+            h.exec.frame_count() > frames,
+            "полоса видна и гаснет кадрами"
+        );
     });
 }

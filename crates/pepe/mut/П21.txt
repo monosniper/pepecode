@@ -1,11 +1,12 @@
 # 21.01 две записи настроек теряют значение: запись вне полосы записи, второй вопрос того же места снимает первый
 @ disk/mod.rs
--                let query = Query::new(Lane::Writes, write).sign(Sign::SavingSettings);
-+                let query = Query::new(Lane::Reads, write).sign(Sign::SavingSettings);
+-                let query =
+-                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
++                let query = Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
 
 # 21.02 прежняя раскладка после сброса сочетаний: "Сбросить" не пишет строки key.*
 @ setup/keys.rs
--        cx.to(ConfigMsg::Store(tab::reset_all(facts(&sees))));
+-        cx.send(ConfigMsg::Store(tab::reset_all(facts(&sees))));
 +
 
 # 21.03 поле GitLab теряется при закрытии экрана
@@ -31,7 +32,7 @@
 
 # 21.07 записанное значение не сверяет открытую вкладку файла
 @ config/mod.rs
--                    cx.to(DiskMsg::Recheck(file));
+-                    cx.send(DiskMsg::Recheck(file));
 +
 
 # 21.08 сброс Config не перечитывает файл
@@ -56,15 +57,17 @@
 
 # 21.12 экран настроек прячет текст под собой, как окошко поиска: перенос не доходит
 @ texts/edit.rs
--        area.area == AreaId::Veil && view.is_some_and(|view| view.kind == AreaKind::Veil)
-+        view.is_some_and(|view| view.kind == AreaKind::Veil)
+-        area.area == AreaId::Backdrop && view.is_some_and(|view| view.kind == AreaKind::Backdrop)
++        view.is_some_and(|view| view.kind == AreaKind::Backdrop)
 
 # 21.13 Ctrl+W и Ctrl+F под экраном настроек работают
 @ exec/input/keys.rs
--                    Some(act) if context == Context::Settings && SETTINGS_SILENT.contains(&act) => {
-+                    Some(act) if false && SETTINGS_SILENT.contains(&act) => {
+-                    Some(act)
+-                        if context == Context::Settings && SETTINGS_IGNORED.contains(&act) =>
+-                    {
++                    Some(act) if false && SETTINGS_IGNORED.contains(&act) => {
 
 # 21.14 копия с Shift под экраном настроек молчит
 @ exec/input/keys.rs
--            Some(act @ K::EditCopy) if shift => Next::Text(act),
-+            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Next::Text(act),
+-            Some(act @ K::EditCopy) if shift => Unhandled::Text(act),
++            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Unhandled::Text(act),

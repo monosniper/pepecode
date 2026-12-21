@@ -16,17 +16,17 @@ use super::{
 };
 use crate::{
     exec::{
-        Part,
-        input::{Source, TipText},
+        ComponentId,
+        input::{InputSource, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, Point, Rect, Tip},
+        view::{AreaId, AreaRef, Point, Rect, Tooltip},
     },
     files::view::TREE,
-    layout::view::Rooms,
+    layout::view::WindowLayout,
     panes::view::strip,
     texts::{
         msg::{How, TextsMsg},
-        view::{Decor, Viewport},
+        view::{Decorations, Viewport},
     },
 };
 
@@ -167,14 +167,14 @@ fn pieces(list: &Display, line: f64) -> Vec<Piece> {
 
 /// Нарисованное области `area` во всех её местах.
 pub(super) fn drawn(h: &Harness, area: &AreaRef) -> Vec<Piece> {
-    let line = h.exec.seen().look().line() as f64;
+    let line = h.exec.views().look().line() as f64;
 
     h.exec.drawn(area).flat_map(|it| pieces(it, line)).collect()
 }
 
 /// Нарисованное всего кадра.
 pub(super) fn frame(h: &Harness) -> Vec<Piece> {
-    let line = h.exec.seen().look().line() as f64;
+    let line = h.exec.views().look().line() as f64;
 
     h.exec.frame().flat_map(|it| pieces(it, line)).collect()
 }
@@ -213,7 +213,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
         h.key("Ctrl+Alt+A");
         h.work();
         let column = AreaRef {
-            part: Part::Vcs,
+            component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.rs")),
         };
         let place = place_of(&h.exec, &column).unwrap();
@@ -359,8 +359,8 @@ const CRUMBED: &[(&str, &str)] = &[(
 
 fn bar(h: &Harness, name: &str) -> AreaRef {
     AreaRef {
-        part: Part::Hints,
-        area: AreaId::Crumbs(h.path(name)),
+        component: ComponentId::Hints,
+        area: AreaId::Breadcrumbs(h.path(name)),
     }
 }
 
@@ -512,18 +512,18 @@ fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
     });
     let mut found = None;
     for at in spots {
-        h.exec.pointer(at);
-        if h.exec.seen().hot(&area) == Some(Source::Sign(line)) {
+        h.exec.move_pointer(at);
+        if h.exec.views().hovered_source(&area) == Some(InputSource::ImplementationIcon(line)) {
             found = Some(at);
             break;
         }
     }
     found.unwrap_or_else(|| panic!("знака строки {line} нет под указателем"));
     h.wait(500);
-    let tip = h.see::<Tip>(&()).unwrap().as_ref();
+    let tip = h.see::<Tooltip>(&()).unwrap().as_ref();
     let told = tip.map(|tip| match &tip.text {
-        TipText::Text(text) => text.to_string(),
-        TipText::Button { name, .. } => (*name).to_owned(),
+        TooltipText::Text(text) => text.to_string(),
+        TooltipText::Button { name, .. } => (*name).to_owned(),
     });
 
     told.unwrap_or_else(|| panic!("подсказки знака строки {line} нет"))
@@ -540,7 +540,9 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
         h.settle();
         let theme = &USUAL.theme;
         let path = h.path("h/c.rs");
-        let decor = h.see::<Decor>(&(Part::Nav, path)).expect("знаки");
+        let decor = h
+            .see::<Decorations>(&(ComponentId::Nav, path))
+            .expect("знаки");
         let lines: Vec<usize> = decor.method_signs.iter().map(|it| it.line).collect();
         assert_eq!(lines, [2, 3, 4], "у строк класса знаков нет");
         assert_eq!(sign(h, "h/c.rs", 0), None);
@@ -620,7 +622,7 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
                 && it.right() <= left
                 && left - it.right() < 40.0
                 && it.top <= first
-                && it.bottom() >= last - f64::from(h.exec.seen().look().line() as u32) / 2.0
+                && it.bottom() >= last - f64::from(h.exec.views().look().line() as u32) / 2.0
         });
         assert!(
             guide.is_some_and(|it| it.color != background),
@@ -697,14 +699,14 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
             h.resize(1400.0, 600.0);
             h.open("a.rs", false);
             h.open("b.rs", split);
-            let rooms = *h.see::<Rooms>(&()).unwrap();
+            let rooms = *h.see::<WindowLayout>(&()).unwrap();
             assert_eq!(rooms.columns[1].width > 0, split, "две панели");
             let gap = rooms.gaps[0].expect("зазор панели файлов");
             let at = Point {
                 x: gap.left as f64 + gap.width as f64 / 2.0,
                 y: gap.top as f64 + gap.height as f64 / 2.0,
             };
-            h.exec.pointer(at);
+            h.exec.move_pointer(at);
             let strong = USUAL.theme.strong;
             let frame = frame(h);
             let strips: Vec<&Piece> = (frame.iter())

@@ -1,21 +1,21 @@
 use std::path::Path;
 
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaRef},
 };
 
 /// Строка сообщения Claude: на месте строки статуса.
 pub const LINE: AreaRef = AreaRef {
-    part: Part::Talk,
-    area: AreaId::Prompt,
+    component: ComponentId::ClaudeChats,
+    area: AreaId::InputLine,
 };
 
 /// Первый запрос разрешения словами для строки статуса; `None` - запросов нет.
-pub struct Permit;
+pub struct PermissionRequest;
 
-impl Key for Permit {
-    type Pub = One<super::Talk>;
+impl ViewType for PermissionRequest {
+    type Publisher = SinglePublisher<super::Talk>;
     type Id = ();
     type Value = Option<String>;
 }

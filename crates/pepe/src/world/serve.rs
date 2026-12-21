@@ -27,7 +27,7 @@ use pepe_ui::text::{Phrase, Text, t};
 use serde_json::{Value, json};
 
 use super::{Note, ServerSignal, Start, Wake, notice, refusal};
-use crate::exec::work::{Feed, Later, RequestId, SubId};
+use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Текст у сервера: номер версии у него и ревизия.
 struct Doc {
@@ -36,7 +36,7 @@ struct Doc {
 }
 
 /// Вопрос без ответа: метод и место ответа.
-type Asked = (&'static str, Later<Result<Value, String>>);
+type Asked = (&'static str, PendingReply<Result<Value, String>>);
 
 /// Разговор с процессом.
 struct Talk {
@@ -49,14 +49,16 @@ struct Talk {
     process: Option<Child>,
 }
 
-type Talks = Arc<Mutex<BTreeMap<SubId, Talk>>>;
+type Talks = Arc<Mutex<BTreeMap<SubscriptionId, Talk>>>;
 
 pub(super) struct Serving {
     talks: Talks,
     wake: Wake,
 }
 
-fn lock(talks: &Mutex<BTreeMap<SubId, Talk>>) -> MutexGuard<'_, BTreeMap<SubId, Talk>> {
+fn lock(
+    talks: &Mutex<BTreeMap<SubscriptionId, Talk>>,
+) -> MutexGuard<'_, BTreeMap<SubscriptionId, Talk>> {
     talks.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
@@ -111,7 +113,7 @@ impl Serving {
 
     /// Поток сервера: запуск, чтение до конца его вывода; не запустился - `NotStarted`, кончился -
     /// `Lost`.
-    pub(super) fn serve(&self, start: Start, feed: Feed<ServerSignal>) {
+    pub(super) fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
         let (letters, queue) = mpsc::channel();
         let talk = Talk {
             letters,
@@ -133,11 +135,11 @@ impl Serving {
     }
 
     /// Дело к серверу `server`; погашенному - ничего.
-    fn with<T>(&self, server: SubId, act: impl FnOnce(&mut Talk) -> T) -> Option<T> {
+    fn with<T>(&self, server: SubscriptionId, act: impl FnOnce(&mut Talk) -> T) -> Option<T> {
         lock(&self.talks).get_mut(&server).map(act)
     }
 
-    pub(super) fn note(&self, server: SubId, note: Note) {
+    pub(super) fn note(&self, server: SubscriptionId, note: Note) {
         if let Some(Some(version)) = self.with(server, |talk| talk.version(&note)) {
             // Большой текст собирается, никого не задерживая.
             let letter = note.letter(version);
@@ -147,9 +149,9 @@ impl Serving {
 
     pub(super) fn ask(
         &self,
-        server: SubId,
+        server: SubscriptionId,
         (method, params): (&'static str, Value),
-        answer: Later<Result<Value, String>>,
+        answer: PendingReply<Result<Value, String>>,
     ) {
         self.with(server, |talk| {
             talk.number += 1;
@@ -160,7 +162,7 @@ impl Serving {
         });
     }
 
-    pub(super) fn withdraw(&self, server: SubId, request: RequestId) {
+    pub(super) fn withdraw(&self, server: SubscriptionId, request: RequestId) {
         self.with(server, |talk| {
             let asked = talk.asked.iter().find(|(_, (_, it))| it.id() == request);
             if let Some(id) = asked.map(|(id, _)| *id) {
@@ -174,7 +176,7 @@ impl Serving {
         });
     }
 
-    pub(super) fn stop(&self, id: SubId) {
+    pub(super) fn stop(&self, id: SubscriptionId) {
         let talk = lock(&self.talks).remove(&id);
         talk.and_then(|talk| talk.process)
             .into_iter()
@@ -193,7 +195,7 @@ impl Serving {
 fn listen(
     start: &Start,
     (talks, queue): (&Talks, Receiver<Value>),
-    (feed, wake): (&Feed<ServerSignal>, &Wake),
+    (feed, wake): (&SubscriptionSender<ServerSignal>, &Wake),
 ) -> Result<(), String> {
     log!("запуск языкового сервера: {}", lsp::shown(&start.command));
     // Пониженный приоритет: индексация не отнимает процессор у окна.

@@ -3,11 +3,11 @@
 
 use super::harness::both;
 use crate::{
-    exec::{At, Part, view::Sign},
-    file_ops::view::Naming,
+    exec::{ComponentCall, ComponentId, view::WorkIndicator},
+    file_ops::view::NameField,
     need::msg::NeedMsg,
     texts::msg::TextsMsg,
-    viewers::view::Viewed,
+    viewers::view::ViewerContent,
 };
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а"), ("b.txt", "б\nв\n")];
@@ -41,7 +41,7 @@ fn check_of_a_closed_text_is_dropped() {
             }
             h.rewrite("a.txt", "чужое");
             h.watched(&["a.txt"]);
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
             let check = h.start();
             assert!(!check.is_empty(), "сверка идёт");
             if edited {
@@ -72,12 +72,12 @@ fn fall_on_the_typed_name_closes_the_field_and_starts_nothing() {
     both(FILES, |h| {
         h.choose("a.txt");
         h.key("Shift+F6");
-        assert!(h.see::<Naming>(&()).is_some(), "поле имени");
+        assert!(h.see::<NameField>(&()).is_some(), "поле имени");
         h.type_in("z");
-        h.panic_at(Part::FileOps, At::Input, 0);
+        h.panic_at(ComponentId::FileOps, ComponentCall::Input, 0);
         h.key("Enter");
         h.assert_fell();
-        assert!(h.see::<Naming>(&()).is_none(), "поле закрыто");
+        assert!(h.see::<NameField>(&()).is_none(), "поле закрыто");
         assert!(h.start().is_empty(), "ничего не начато");
         h.settle();
         assert!(h.path("a.txt").exists() && !h.path("z.txt").exists());
@@ -85,7 +85,7 @@ fn fall_on_the_typed_name_closes_the_field_and_starts_nothing() {
         h.check();
         h.choose("a.txt");
         h.key("Shift+F6");
-        assert!(h.see::<Naming>(&()).is_some(), "поле снова");
+        assert!(h.see::<NameField>(&()).is_some(), "поле снова");
         h.key("Esc");
     });
 }
@@ -97,8 +97,8 @@ fn reading_finished_after_texts_fell_is_dropped() {
     both(FILES, |h| {
         h.ask_open("b.txt", false);
         let read = h.start();
-        assert_eq!(h.sign(), format!("{:?}", Sign::Opening));
-        h.panic_at(Part::Texts, At::Handle, 0);
+        assert_eq!(h.sign(), format!("{:?}", WorkIndicator::Opening));
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
         h.assert_fell();
         h.finish(read);
@@ -121,7 +121,7 @@ fn fall_on_closing_keeps_the_texts_and_their_tabs() {
     both(FILES, |h| {
         h.open("a.txt", false);
         h.open("b.txt", false);
-        h.panic_at(Part::Texts, At::Handle, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.key("Ctrl+W");
         h.assert_fell();
         h.settle();
@@ -157,7 +157,7 @@ fn frame_of_a_closed_video_is_dropped() {
             h.ask_open("clip.mp4", false);
             let read = h.start();
             h.finish(read);
-            assert_eq!(h.sign(), format!("{:?}", Sign::ReadingVideoFrame));
+            assert_eq!(h.sign(), format!("{:?}", WorkIndicator::ReadingVideoFrame));
             let frame = h.start();
             assert!(!frame.is_empty(), "кадр готовится");
             h.close("clip.mp4");
@@ -166,7 +166,10 @@ fn frame_of_a_closed_video_is_dropped() {
             h.finish(frame);
             h.settle();
             let path = h.path("clip.mp4");
-            assert!(h.see::<Viewed>(&path).is_none(), "без ffmpeg {absent}");
+            assert!(
+                h.see::<ViewerContent>(&path).is_none(),
+                "без ffmpeg {absent}"
+            );
             assert_eq!(h.text("clip.mp4"), "<закрыт>");
             assert_eq!(h.notice(), None, "без ffmpeg {absent}");
             assert_eq!(h.title(), None, "без ffmpeg {absent}");

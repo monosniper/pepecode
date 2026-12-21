@@ -15,8 +15,8 @@ impl Setup {
             K::TabsNext | K::TabsPrev => {
                 self.close(cx);
                 return cx.act(
-                    crate::exec::input::Act::Key(act),
-                    Source::Keyboard,
+                    crate::exec::input::Action::Key(act),
+                    InputSource::Keyboard,
                     crate::exec::view::EDITOR,
                 );
             }
@@ -29,7 +29,7 @@ impl Setup {
             }
             _ => {}
         }
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let rows = self.rows(section, &sees, &BARE);
@@ -60,9 +60,9 @@ impl Setup {
         cx: &mut Cx<Self>,
     ) {
         if section == ENVIRONMENT {
-            return cx.to(NeedMsg::Row(row));
+            return cx.send(NeedMsg::Row(row));
         }
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let rows = self.rows(section, &sees, &BARE);
@@ -70,8 +70,8 @@ impl Setup {
             return;
         };
         match change(act, step, card, &sees.settings) {
-            Change::Store(key, value) => cx.to(ConfigMsg::Store(vec![(key, Some(value))])),
-            Change::OpenSettings | Change::CheckCode(None) => cx.to(ConfigMsg::OpenFile),
+            Change::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
+            Change::OpenSettings | Change::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
             Change::Edit(text) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     open.gitlab = Some(Field::new(text));
@@ -81,10 +81,10 @@ impl Setup {
             Change::Connectors => self.connect(cx),
             Change::CheckCode(Some(path)) => {
                 self.close(cx);
-                cx.to(ConfigMsg::OpenCheck(path));
+                cx.send(ConfigMsg::OpenCheck(path));
             }
             Change::AddCheck => {
-                cx.to(ConfigMsg::AddCheck);
+                cx.send(ConfigMsg::AddCheck);
                 self.close(cx);
             }
             Change::Nothing => {}
@@ -127,7 +127,7 @@ impl Setup {
             }
             Some(FormSpot::Field(index)) => self.field_press((index, at, clicks), cx),
             Some(FormSpot::Spot(Spot::Close | Spot::Outside)) => self.close(cx),
-            Some(FormSpot::Spot(Spot::File)) => cx.to(ConfigMsg::OpenFile),
+            Some(FormSpot::Spot(Spot::File)) => cx.send(ConfigMsg::OpenFile),
             Some(FormSpot::Spot(Spot::Head)) => {
                 if clicks > 1 {
                     self.shift = (0.0, 0.0);
@@ -136,7 +136,7 @@ impl Setup {
                     }
                 } else if let Some(open) = self.open.get_mut(&(), cx) {
                     open.moving = Some(at);
-                    cx.grab(Grab::Shove);
+                    cx.capture_pointer(PointerCapture::MoveDialog);
                 }
             }
             None => {}
@@ -146,7 +146,7 @@ impl Setup {
 
     /// Нажатие в поле: поиск вкладки "Клавиши" или поле узла GitLab (поле не правится - строка).
     fn field_press(&mut self, (index, at, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let Some(open) = self.open.get(&()) else {
@@ -164,7 +164,7 @@ impl Setup {
         };
         let by = (sees.seen.fonts(), sees.look.scale);
         let extend = cx
-            .see::<Held>(&())
+            .read::<HeldModifiers>(&())
             .is_some_and(|mods| mods.has(pepe_ui::keys::Mods::SHIFT));
         if let Some(open) = self.open.get_mut(&(), cx) {
             if section == KEYS {
@@ -176,13 +176,13 @@ impl Setup {
             };
             field.press((at.x, spot), (clicks, extend), by);
             open.pressed = Some(spot);
-            cx.grab(Grab::Field);
+            cx.capture_pointer(PointerCapture::FieldSelection);
         }
     }
 
     /// Протяжка: шапки - экран едет за указателем в пределах окна; поля - выделение.
     pub(super) fn drag(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let room = window(&sees.seen);
@@ -213,7 +213,7 @@ impl Setup {
         wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
         cx: &mut Cx<Self>,
     ) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let Some(open) = self.open.get(&()) else {
@@ -234,8 +234,8 @@ impl Setup {
     }
 
     /// Зажатые модификаторы для подписи записи сочетания.
-    pub(super) fn held(seen: &Seen) -> pepe_ui::keys::Mods {
-        seen.see::<Held>(&())
+    pub(super) fn held(seen: &ViewReader) -> pepe_ui::keys::Mods {
+        seen.read::<HeldModifiers>(&())
             .copied()
             .unwrap_or(pepe_ui::keys::Mods::NONE)
     }

@@ -16,14 +16,15 @@ use super::{
     grid::Sheet,
     journal::Chain,
     view::{
-        Caret, CaretView, Journal, JournalView, Kept, Row, Text, TextView, Viewport, ViewportView,
+        Caret, CaretView, Journal, JournalView, Row, Text, TextPlacement, TextView, Viewport,
+        ViewportView,
     },
 };
 use crate::{
-    config::view::{Languages, Wraps},
-    disk::{msg::DiskMsg, view::Writing},
+    config::view::{Languages, WrapSetting},
+    disk::{msg::DiskMsg, view::PendingWrite},
     exec::{
-        Cx, Reader, Seen, View,
+        ComputeView, Cx, TrackingReader, ViewReader,
         view::{Point, Rect},
     },
     panes::view::text_area,
@@ -213,7 +214,7 @@ impl Open {
     /// Нынешний текст - на диск.
     pub(super) fn write(&mut self, over: bool, cx: &mut Cx<Texts>) {
         let (state, snapshot) = (self.editor.state(), self.editor.snapshot());
-        cx.to(DiskMsg::Write {
+        cx.send(DiskMsg::Write {
             snapshot,
             state,
             over,
@@ -233,8 +234,8 @@ impl Open {
     }
 
     /// Переносятся ли строки: своё переключение важнее настройки.
-    pub(super) fn wrapped(&self, seen: &Seen) -> bool {
-        let usual = || seen.see::<Wraps>(&()).is_some_and(|wraps| *wraps);
+    pub(super) fn wrapped(&self, seen: &ViewReader) -> bool {
+        let usual = || seen.read::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
         self.wraps.unwrap_or_else(usual)
     }
@@ -355,13 +356,15 @@ impl Open {
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
         place: Rect,
-        seen: &Seen,
+        seen: &ViewReader,
         now: Instant,
     ) {
         let grid = self.sheet(place, now, seen).grid;
         let columns = grid.columns(place.area().width);
         let delta = match delta {
-            MouseScrollDelta::LineDelta(across, along) if seen.held(Gesture::Sideways.mods()) => {
+            MouseScrollDelta::LineDelta(across, along)
+                if seen.modifiers_held(Gesture::Sideways.mods()) =>
+            {
                 MouseScrollDelta::LineDelta(across + along, 0.0)
             }
             delta => delta,
@@ -406,22 +409,22 @@ impl Open {
     }
 
     /// Граница символов под точкой `at` области `place` в `now`.
-    pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+    pub(super) fn locate(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
         self.sheet(place, now, seen).boundary(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`.
-    pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+    pub(super) fn sign(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
         self.sheet(place, now, seen).sign(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
-    pub(super) fn letter(&self, at: Point, place: Rect, now: Instant, seen: &Seen) -> Cursor {
+    pub(super) fn letter(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> Cursor {
         self.sheet(place, now, seen).letter(at, place)
     }
 
     /// Сколько текста видно в области `place`.
-    pub(super) fn room(&self, place: Rect, seen: &Seen) -> Room {
+    pub(super) fn room(&self, place: Rect, seen: &ViewReader) -> Room {
         let corner = (self.editor.left(), self.editor.top());
         let sheet = Sheet::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
         let columns = sheet.grid.columns(place.area().width);
@@ -444,12 +447,12 @@ impl Open {
         path: &PathBuf,
         rect: Rect,
         now: Instant,
-        seen: &Seen<'a>,
+        seen: &ViewReader<'a>,
     ) -> Option<&'a [Row]> {
         let corner = (self.editor.left(), self.editor.top());
         let (_, place) = seen.place(&text_area(path.clone()))?;
         let (area, drawn) = (place.rect.area(), rect.area());
-        let view = seen.see::<Viewport>(path)?;
+        let view = seen.read::<Viewport>(path)?;
         let same = (area.width, area.height) == (drawn.width, drawn.height)
             && self.corner(now) == corner
             && (view.left, view.top) == corner;
@@ -458,7 +461,12 @@ impl Open {
     }
 
     /// Текст, нарисованный в `now`.
-    pub(super) fn sheet<'a>(&'a self, place: Rect, now: Instant, seen: &Seen<'a>) -> Sheet<'a> {
+    pub(super) fn sheet<'a>(
+        &'a self,
+        place: Rect,
+        now: Instant,
+        seen: &ViewReader<'a>,
+    ) -> Sheet<'a> {
         let width = place.area().width;
 
         Sheet::new(
@@ -470,8 +478,8 @@ impl Open {
     }
 }
 
-impl View<Text> for Open {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> TextView {
+impl ComputeView<Text> for Open {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextView {
         let snapshot = self.editor.buffer().snapshot();
 
         TextView {
@@ -479,10 +487,10 @@ impl View<Text> for Open {
             loaded: self.loaded,
             state: self.editor.state(),
             temporary: self.temporary,
-            dirty: self.unsaved(seen.see::<Writing>(path).copied()),
+            dirty: self.unsaved(seen.read::<PendingWrite>(path).copied()),
             disk: self.disk,
             language: seen
-                .see::<Languages>(&())
+                .read::<Languages>(&())
                 .and_then(|languages| languages.of(path)),
             supported: self.editor.buffer().is_supported(),
             line_break: self.editor.buffer().line_break(),
@@ -492,8 +500,8 @@ impl View<Text> for Open {
     }
 }
 
-impl View<Viewport> for Open {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> ViewportView {
+impl ComputeView<Viewport> for Open {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewportView {
         let place = seen.place(&text_area(path.clone()));
         let area = place
             .map_or(Rect::default(), |(_, place)| place.rect)
@@ -518,8 +526,8 @@ impl View<Viewport> for Open {
     }
 }
 
-impl View<Caret> for Open {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> CaretView {
+impl ComputeView<Caret> for Open {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> CaretView {
         CaretView {
             cursor: self.editor.cursor(),
             selection: self.editor.selection(),
@@ -531,14 +539,14 @@ impl View<Caret> for Open {
     }
 }
 
-impl View<Kept> for Open {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> Option<Placement> {
+impl ComputeView<TextPlacement> for Open {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<Placement> {
         Placement::of(&self.editor)
     }
 }
 
-impl View<Journal> for Open {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> JournalView {
+impl ComputeView<Journal> for Open {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> JournalView {
         JournalView(self.journal.clone())
     }
 }

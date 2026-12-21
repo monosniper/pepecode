@@ -17,16 +17,16 @@ use pepe_ui::{
 use rows::{board, rows, said};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::{Vcs, msg::VcsMsg, view::Heading};
+use super::{Vcs, msg::VcsMsg, view::BranchLabel};
 use crate::{
     exec::{
-        Cx, Reader, Seen, View,
-        input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
+        ComputeView, Cx, TrackingReader, ViewReader,
+        input::{Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, PointerCapture},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Held, Keys, Origin, Place, PlaceView, Point,
-            Project, Rect, Sign, Window,
+            Area, AreaId, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Origin, Place,
+            PlaceView, Point, Project, Rect, Window, WorkIndicator,
         },
-        work::{Answer, Lane, Query, Slot},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     layout::view::FRAME,
     status::msg::StatusMsg,
@@ -41,15 +41,15 @@ use crate::{
 
 /// Область окошка веток.
 pub(super) const LINE: AreaRef = AreaRef {
-    part: crate::exec::Part::Vcs,
-    area: AreaId::Prompt,
+    component: crate::exec::ComponentId::Vcs,
+    area: AreaId::InputLine,
 };
 
-const KNOWN: Slot = Slot::new("known");
-const SERVED: Slot = Slot::new("served");
-const SWITCH: Slot = Slot::new("switch");
-const VIEW: Slot = Slot::new("view");
-const LAUNCH: Slot = Slot::new("launch");
+const KNOWN: RequestSlot = RequestSlot::new("known");
+const SERVED: RequestSlot = RequestSlot::new("served");
+const SWITCH: RequestSlot = RequestSlot::new("switch");
+const VIEW: RequestSlot = RequestSlot::new("view");
+const LAUNCH: RequestSlot = RequestSlot::new("launch");
 
 const OWN: &[K] = &[
     K::CommonCancel,
@@ -89,35 +89,35 @@ pub(super) struct Branches {
     rows: Vec<Row>,
 }
 
-impl View<Area> for Branches {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Branches {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             origin: Some(self.origin.clone()),
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: ACTS,
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: true,
-                keeps: false,
-                high: true,
+            takes_focus: true,
+            actions: ACTS,
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: true,
+                keeps_focus: false,
+                above_backdrop: true,
             })
         }
     }
 }
 
-impl View<Place> for Branches {
+impl ComputeView<Place> for Branches {
     /// Под кнопкой ветки в заголовке.
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        seen.see::<Window>(&());
-        seen.see::<Project>(&());
-        seen.see::<Heading>(&());
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        seen.read::<Window>(&());
+        seen.read::<Project>(&());
+        seen.read::<BranchLabel>(&());
         seen.place(&FRAME);
         let look = seen.look();
-        let Some(board) = board(&seen.seen()) else {
+        let Some(board) = board(&seen.views()) else {
             return PlaceView::default();
         };
         let rect = measured(look, seen.fonts(), |pen| self.place(pen, board).rect);
@@ -201,7 +201,7 @@ impl Vcs {
         }
         self.served = false;
         let root = self.root.clone();
-        let known = Query::new(Lane::Git, move |world| {
+        let known = Query::new(WorkQueue::Git, move |world| {
             let known = [
                 "for-each-ref",
                 "--format=%(refname:short)",
@@ -210,18 +210,20 @@ impl Vcs {
 
             GitSaid(world.git(&root, &known, LOCAL).ok())
         });
-        cx.query(known.at(KNOWN), VcsMsg::Known);
+        cx.query(known.in_slot(KNOWN), VcsMsg::Known);
         let root = self.root.clone();
         let question = "ls-remote".to_owned();
-        let served = Query::new(Lane::Git, move |world| {
+        let served = Query::new(WorkQueue::Git, move |world| {
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let served = world.git(&root, &["ls-remote", "--heads", "origin"], NETWORK);
 
             GitSaid(served.ok())
         });
-        let about = crate::exec::work::About::File(self.root.clone());
-        let served = served.about(about, question).sign(Sign::Branching);
-        cx.query(served.at(SERVED), VcsMsg::Served);
+        let about = crate::exec::work::DependsOn::File(self.root.clone());
+        let served = served
+            .cached_for(about, question)
+            .indicator(WorkIndicator::Branching);
+        cx.query(served.in_slot(SERVED), VcsMsg::Served);
     }
 
     pub(super) fn known(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
@@ -252,7 +254,7 @@ impl Vcs {
     /// Строк окошка видно сразу.
     fn page(&self, cx: &Cx<Self>) -> Rows<'static> {
         let count = self.branches.get(&()).map_or(0, |open| open.rows.len());
-        let seen = cx.seen();
+        let seen = cx.views();
         let page = board(&seen)
             .zip(self.branches.get(&()))
             .map_or(1, |(board, open)| {
@@ -263,7 +265,7 @@ impl Vcs {
     }
 
     /// Действие окошка из места `source`.
-    fn branch_act(&mut self, act: K, source: Source, cx: &mut Cx<Self>) {
+    fn branch_act(&mut self, act: K, source: InputSource, cx: &mut Cx<Self>) {
         let Some(open) = self.branches.get(&()) else {
             return;
         };
@@ -273,7 +275,7 @@ impl Vcs {
             // Окошко другого вида открыло это действие: прежнее место открытия забыто.
             K::GitBranches | K::GitCheckout => {
                 let origin = Origin {
-                    act: Act::Key(act),
+                    action: Action::Key(act),
                     source,
                 };
                 self.ask_branch(origin, act == K::GitCheckout, cx);
@@ -321,7 +323,7 @@ impl Vcs {
                 });
             }
             Ok(_) => {}
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::Clipboard(&error).to_string())),
         }
     }
 
@@ -348,17 +350,20 @@ impl Vcs {
     /// С правками в открытых текстах - отказ.
     fn checkout(&mut self, name: String, remote: bool, cx: &mut Cx<Self>) {
         if !pepe_lib::vcs::git::is_branch(&name) {
-            return cx.to(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
+            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
-        if crate::list::edited(&cx.seen()).next().is_some() {
-            return cx.to(StatusMsg::Show(t(Words::SaveBeforeBranch).into()));
+        if crate::registry::edited(&cx.views()).next().is_some() {
+            return cx.send(StatusMsg::Show(t(Words::SaveBeforeBranch).into()));
         }
         let root = self.root.clone();
         let branch = name.clone();
-        let query = Query::new(Lane::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |world| {
             world.checkout(&root, &branch, remote)
         });
-        let query = query.keep().sign(Sign::Switching).at(SWITCH);
+        let query = query
+            .must_finish()
+            .indicator(WorkIndicator::Switching)
+            .in_slot(SWITCH);
         cx.query(query, move |answer| VcsMsg::Switched {
             name: name.clone(),
             answer,
@@ -379,8 +384,8 @@ impl Vcs {
             Answer::Failed => Err(pepe_lib::infra::guard::NOTICE.to_owned()),
         };
         match done {
-            Ok(()) => cx.to(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
-            Err(error) => cx.to(StatusMsg::Fail(Phrase::NotSwitched(&error).to_string())),
+            Ok(()) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
+            Err(error) => cx.send(StatusMsg::Fail(Phrase::NotSwitched(&error).to_string())),
         }
     }
 
@@ -389,15 +394,15 @@ impl Vcs {
         if let Target::Branch(name) = &target
             && !pepe_lib::vcs::git::is_branch(name)
         {
-            return cx.to(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
+            return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
         }
         let root = self.has_project().then(|| self.root.clone());
-        let query = Query::stepped(Lane::Git, move |world, step| {
+        let query = Query::with_progress(WorkQueue::Git, move |world, step| {
             world.prepare(root.as_deref(), &target, step)
         });
         self.steps.insert((), super::Steps(0), cx);
-        let query = query.sign(Sign::Viewing).at(VIEW);
-        cx.query_stepped(query, VcsMsg::Step, VcsMsg::Prepared);
+        let query = query.indicator(WorkIndicator::Viewing).in_slot(VIEW);
+        cx.query_with_progress(query, VcsMsg::Step, VcsMsg::Prepared);
     }
 
     pub(super) fn prepared(&mut self, answer: Answer<crate::world::Prepared>, cx: &mut Cx<Self>) {
@@ -408,35 +413,40 @@ impl Vcs {
         };
         let (root, base, label) = match prepared {
             Ok(prepared) => prepared,
-            Err(error) => return cx.to(StatusMsg::Fail(error)),
+            Err(error) => return cx.send(StatusMsg::Fail(error)),
         };
-        let query = Query::new(Lane::Tools, move |world| {
+        let query = Query::new(WorkQueue::Programs, move |world| {
             world.launch(&root, base.as_deref(), Some(&label))
         });
-        cx.query(query.at(LAUNCH), VcsMsg::Launched);
+        cx.query(query.in_slot(LAUNCH), VcsMsg::Launched);
     }
 
     pub(super) fn launched(&mut self, answer: Answer<Result<(), String>>, cx: &mut Cx<Self>) {
         if let Answer::Cached(Err(error)) | Answer::Fresh(Err(error)) = answer {
-            cx.to(StatusMsg::Fail(error));
+            cx.send(StatusMsg::Fail(error));
         }
     }
 
     /// Нажатие в окошке.
-    fn branch_press(&mut self, at: Point, (source, clicks): (Source, usize), cx: &mut Cx<Self>) {
+    fn branch_press(
+        &mut self,
+        at: Point,
+        (source, clicks): (InputSource, usize),
+        cx: &mut Cx<Self>,
+    ) {
         match source {
-            Source::Row(row) => {
+            InputSource::Row(row) => {
                 if let Some(open) = self.branches.get_mut(&(), cx) {
                     open.list.mark(row);
                 }
                 self.submit(cx);
             }
-            Source::Finder(FinderSpot::Find(FindSpot::Field(_))) => {
+            InputSource::Finder(FinderSpot::Find(FindSpot::Field(_))) => {
                 let shift = cx
-                    .see::<Held>(&())
+                    .read::<HeldModifiers>(&())
                     .is_some_and(|held| held.has(Mods::SHIFT));
                 self.aim_field(at, cx, |field, at, by| field.press(at, (clicks, shift), by));
-                cx.grab(Grab::Field);
+                cx.capture_pointer(PointerCapture::FieldSelection);
             }
             _ => {}
         }
@@ -449,7 +459,7 @@ impl Vcs {
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldSpot), (&pepe_ui::draw::Fonts, pepe_ui::draw::Scale)),
     ) {
-        let seen = cx.seen();
+        let seen = cx.views();
         let Some((board, open)) = board(&seen).zip(self.branches.get(&())) else {
             return;
         };
@@ -472,7 +482,7 @@ impl Vcs {
 
     pub(super) fn branch_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
-            Input::Act(act, source) => self.branch_act(act, source, cx),
+            Input::Action(act, source) => self.branch_act(act, source, cx),
             Input::Text(text) => self.edit(cx, |field, _| field.typed(&text)),
             Input::Close => _ = self.branches.remove(&(), cx),
             Input::Pointer {
@@ -483,7 +493,7 @@ impl Vcs {
             } => self.branch_press(at, (source, clicks), cx),
             Input::Drag {
                 at,
-                source: Source::Finder(FinderSpot::Find(FindSpot::Field(_))),
+                source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(_))),
                 ..
             } => self.aim_field(at, cx, Field::pull),
             Input::Wheel { delta, phase, .. } => self.branch_wheel((delta, phase), cx),
@@ -491,7 +501,12 @@ impl Vcs {
         }
     }
 
-    pub(super) fn branch_under(&self, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    pub(super) fn branch_under(
+        &self,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
         let open = self.branches.get(&())?;
         let board = board(seen)?;
         let point = (at.x, at.y - board.top as f64);
@@ -502,26 +517,26 @@ impl Vcs {
         });
 
         Some(match spot {
-            BranchSpot::Line(row) => Under {
-                source: Source::Row(row),
+            BranchSpot::Line(row) => HitInfo {
+                source: InputSource::Row(row),
                 cursor: Cursor::Pointer,
-                spot: (1, row),
-                ..Under::default()
+                click_group: (1, row),
+                ..HitInfo::default()
             },
-            BranchSpot::Field => Under {
-                source: Source::Finder(FinderSpot::Find(FindSpot::Field(0))),
+            BranchSpot::Field => HitInfo {
+                source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(0))),
                 cursor: Cursor::Text,
-                spot: (2, 0),
-                ..Under::default()
+                click_group: (2, 0),
+                ..HitInfo::default()
             },
-            BranchSpot::Float | BranchSpot::Outside => Under::default(),
+            BranchSpot::Float | BranchSpot::Outside => HitInfo::default(),
         })
     }
 
     pub(super) fn branch_paint(
         &self,
         now: Instant,
-        (look, seen): (&Look, &Seen),
+        (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
         let (Some(open), Some(board)) = (self.branches.get(&()), board(seen)) else {
@@ -552,8 +567,8 @@ impl Vcs {
             picked: open.list.picked(),
             counter: &counter,
         };
-        let lit = match seen.hot(&LINE) {
-            Some(Source::Row(row)) => Some(row),
+        let lit = match seen.hovered_source(&LINE) {
+            Some(InputSource::Row(row)) => Some(row),
             _ => None,
         };
         let mut pen = Pen {

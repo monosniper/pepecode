@@ -26,8 +26,10 @@ use super::{
 };
 use crate::{
     exec::{
-        Seen,
-        input::{Act, Cursor, K, Past, Source, Tip, TipText, Under},
+        ViewReader,
+        input::{
+            Action, Cursor, HitInfo, InputSource, K, PassThrough, TooltipContent, TooltipText,
+        },
         view::{Point, Project, Rect},
     },
     layout::view::PROMPT,
@@ -52,7 +54,7 @@ fn there(area: Area) -> bool {
 
 /// Место строки: у поиска в тексте - окошко, у прочих - текст активной панели: они листаются
 /// и закрываются над ним всем.
-pub(super) fn place(line: &Line, look: &Look, seen: &Seen) -> Rect {
+pub(super) fn place(line: &Line, look: &Look, seen: &ViewReader) -> Rect {
     let area = pane(seen);
     match line.of {
         Of::Find(_) if there(area) => measured(look, seen.fonts(), |pen| {
@@ -65,7 +67,7 @@ pub(super) fn place(line: &Line, look: &Look, seen: &Seen) -> Rect {
 }
 
 /// Место предпросмотра в окошке поиска по проекту.
-pub(super) fn peek(replacing: bool, look: &Look, seen: &Seen) -> Rect {
+pub(super) fn peek(replacing: bool, look: &Look, seen: &ViewReader) -> Rect {
     let area = pane(seen);
     let peek = measured(look, seen.fonts(), |pen| {
         GrepPlace::new(pen, area, replacing).peek
@@ -80,12 +82,12 @@ pub(super) fn peek(replacing: bool, look: &Look, seen: &Seen) -> Rect {
 }
 
 /// Строк в списке окошка поиска по проекту.
-pub(super) fn grep_page(look: &Look, seen: &Seen) -> usize {
+pub(super) fn grep_page(look: &Look, seen: &ViewReader) -> usize {
     grep_rows(look.scale.ui, pane(seen).height)
 }
 
 /// Строк, которые помещаются в окошко поиска файла.
-pub(super) fn files_page(look: &Look, seen: &Seen) -> usize {
+pub(super) fn files_page(look: &Look, seen: &ViewReader) -> usize {
     files_rows(look.scale.ui, pane(seen).height, usize::MAX)
 }
 
@@ -111,11 +113,11 @@ fn find_view<'a>(
 /// Окошко поиска файла с верхом списка `top`.
 fn with_files<R>(
     (line, files, top): (&Line, &Files, f64),
-    seen: &Seen,
+    seen: &ViewReader,
     using: impl FnOnce(&FilesView) -> R,
 ) -> R {
     let root = seen
-        .see::<Project>(&())
+        .read::<Project>(&())
         .map_or(String::new(), |root| name(root));
     let row_at = |index: usize| files.rows[index].row(&root);
     let empty = match (files.names.is_empty(), line.query.text().is_empty()) {
@@ -191,33 +193,36 @@ fn with_grep<R>(
 }
 
 /// Кнопка, строка, поле: вид указателя, место счёта нажатий, подсказка.
-fn part(spot: FinderSpot, rect: Rect, off: bool) -> Under {
+fn part(spot: FinderSpot, rect: Rect, off: bool) -> HitInfo {
     let hand = match off {
         true => Cursor::Default,
         false => Cursor::Pointer,
     };
-    let button = Under {
-        source: Source::Finder(spot),
+    let button = HitInfo {
+        source: InputSource::Finder(spot),
         cursor: hand,
-        still: true,
-        ..Under::default()
+        keeps_focus: true,
+        ..HitInfo::default()
     };
     match spot {
-        FinderSpot::Find(FindSpot::Field(_)) => Under {
+        FinderSpot::Find(FindSpot::Field(_)) => HitInfo {
             cursor: Cursor::Text,
-            still: false,
+            keeps_focus: false,
             ..button
         },
         FinderSpot::Find(find) => {
-            let tip = find.tip().map(|(name, act)| Tip {
-                text: TipText::Button { name, act },
-                spot: rect,
+            let tip = find.tip().map(|(name, act)| TooltipContent {
+                text: TooltipText::Button { name, action: act },
+                anchor: rect,
             });
 
-            Under { tip, ..button }
+            HitInfo {
+                tooltip: tip,
+                ..button
+            }
         }
-        FinderSpot::Line(_) => Under {
-            still: false,
+        FinderSpot::Line(_) => HitInfo {
+            keeps_focus: false,
             ..button
         },
         FinderSpot::Check(_) => button,
@@ -226,7 +231,7 @@ fn part(spot: FinderSpot, rect: Rect, off: bool) -> Under {
 
 impl Search {
     /// Счётчик поиска в тексте.
-    fn counter(&self, seen: &Seen) -> (Option<usize>, usize) {
+    fn counter(&self, seen: &ViewReader) -> (Option<usize>, usize) {
         let path = self.find().map(|(_, find)| &find.path);
         let found = path.and_then(|path| Some((path, self.found.get(path)?)));
 
@@ -234,7 +239,11 @@ impl Search {
     }
 
     /// Поле `id` строки - от угла активной панели; угол - вторым.
-    pub(super) fn field_spot(&self, id: usize, seen: &Seen) -> Option<(draw::FieldSpot, f64)> {
+    pub(super) fn field_spot(
+        &self,
+        id: usize,
+        seen: &ViewReader,
+    ) -> Option<(draw::FieldSpot, f64)> {
         let (line, area) = (self.line.get(&())?, pane(seen));
         let (bad, replace) = (line.wrong(), id == 1);
         let spot = measured(seen.look(), seen.fonts(), |pen| match &line.of {
@@ -251,7 +260,7 @@ impl Search {
     }
 
     /// Символ поля `id` под точкой `at`.
-    fn sign(&self, id: usize, at: Point, seen: &Seen) -> usize {
+    fn sign(&self, id: usize, at: Point, seen: &ViewReader) -> usize {
         let line = self.line.get(&());
         let input = line.and_then(|line| match (id, &line.with) {
             (1, with) => with.as_ref().map(|with| with.input()),
@@ -265,14 +274,14 @@ impl Search {
     }
 
     /// Что под точкой окна.
-    pub(super) fn point(&self, at: Point, now: Instant, seen: &Seen) -> Under {
+    pub(super) fn point(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
         let Some(line) = self.line.get(&()) else {
-            return Under::default();
+            return HitInfo::default();
         };
         let area = pane(seen);
         let point = (at.x - area.left as f64, at.y - area.top as f64);
         let bad = line.wrong();
-        let nowhere = Under::default();
+        let nowhere = HitInfo::default();
         let found = measured(seen.look(), seen.fonts(), |pen| match &line.of {
             Of::Find(_) => {
                 let view = find_view(line, self.counter(seen), bad.as_deref(), false);
@@ -284,14 +293,14 @@ impl Search {
             Of::File(files) => {
                 let place = FilesPlace::new(pen, area, files.rows.len());
                 if !place.rect.contains(point) {
-                    let past = Past {
+                    let past = PassThrough {
                         press: true,
                         hover: true,
-                        ..Past::default()
+                        ..PassThrough::default()
                     };
-                    return Err(Under {
-                        past,
-                        ..Under::default()
+                    return Err(HitInfo {
+                        passes_through: past,
+                        ..HitInfo::default()
                     });
                 }
                 let list = (files.list.drawn(now), files.rows.len());
@@ -305,15 +314,15 @@ impl Search {
                 // Мимо окошка под затемнением левая кнопка только закрывает его,
                 // правая - меню того, что под ним.
                 if !place.rect.contains(point) {
-                    let act = Some(Act::Key(K::CommonCancel));
-                    let past = Past {
-                        right: true,
-                        ..Past::default()
+                    let act = Some(Action::Key(K::CommonCancel));
+                    let past = PassThrough {
+                        right_press: true,
+                        ..PassThrough::default()
                     };
-                    return Err(Under {
-                        act,
-                        past,
-                        ..Under::default()
+                    return Err(HitInfo {
+                        action: act,
+                        passes_through: past,
+                        ..HitInfo::default()
                     });
                 }
 
@@ -324,30 +333,30 @@ impl Search {
                 ))
             }
         });
-        let past = Past {
+        let past = PassThrough {
             wheel: matches!(line.of, Of::Find(_)),
-            ..Past::default()
+            ..PassThrough::default()
         };
         let under = match found {
             Err(under) => return under,
             Ok(Some((spot, rect, off))) => part(spot, inside(rect, area), off),
             // Поверхность окошка: у поиска в тексте нажатие на неё ничего не делает.
-            Ok(None) => Under {
-                still: matches!(line.of, Of::Find(_)),
+            Ok(None) => HitInfo {
+                keeps_focus: matches!(line.of, Of::Find(_)),
                 ..nowhere
             },
         };
         let spot = match under.source {
-            Source::Finder(FinderSpot::Find(FindSpot::Field(id))) => {
+            InputSource::Finder(FinderSpot::Find(FindSpot::Field(id))) => {
                 (1 + id, self.sign(id, at, seen))
             }
-            Source::Finder(FinderSpot::Line(row)) => (3, self.first_of(row)),
+            InputSource::Finder(FinderSpot::Line(row)) => (3, self.first_of(row)),
             _ => (0, 0),
         };
 
-        Under {
-            past,
-            spot,
+        HitInfo {
+            passes_through: past,
+            click_group: spot,
             ..under
         }
     }
@@ -363,13 +372,13 @@ impl Search {
         })
     }
 
-    pub(super) fn draw(&self, now: Instant, (look, seen): (&Look, &Seen), out: &mut Display) {
+    pub(super) fn draw(&self, now: Instant, (look, seen): (&Look, &ViewReader), out: &mut Display) {
         let Some(line) = self.line.get(&()) else {
             return;
         };
         let (area, fonts): (Area, &Fonts) = (pane(seen), seen.fonts());
-        let lit = match seen.hot(&PROMPT) {
-            Some(Source::Finder(spot)) => Some(spot),
+        let lit = match seen.hovered_source(&PROMPT) {
+            Some(InputSource::Finder(spot)) => Some(spot),
             _ => None,
         };
         let focus = focused(&PROMPT, seen);
@@ -399,7 +408,7 @@ impl Search {
     }
 
     /// Затемняет окно вокруг окошка поиска по проекту.
-    pub(super) fn shade(&self, (look, seen): (&Look, &Seen), out: &mut Display) {
+    pub(super) fn shade(&self, (look, seen): (&Look, &ViewReader), out: &mut Display) {
         let (area, fonts) = (pane(seen), seen.fonts());
         let Some(line) = self.line.get(&()).filter(|_| there(area)) else {
             return;

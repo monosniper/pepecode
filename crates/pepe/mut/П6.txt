@@ -19,7 +19,7 @@
 # 6.04 серый пункт выбирается: меню закрыто, причины нет
 @ popup/mod.rs
 -                false => cx.refuse(Text::NotNow),
-+                false => cx.act(Act::Key(acts[item]), Source::Row(item), at),
++                false => cx.act(Action::Key(acts[item]), InputSource::Row(item), at),
 
 # 6.05 сдвиг окошка переживает закрытие
 @ popup/modal.rs
@@ -27,7 +27,7 @@
 -    shift: (f32, f32),
 +    pub(super) shift: (f32, f32),
 @ popup/mod.rs
-     modal: Tracked<Modal>,
+     modal: TrackedMap<Modal>,
 +    kept: (f32, f32),
      waiting: VecDeque<Modal>,
 @ popup/mod.rs
@@ -157,7 +157,7 @@
 
 # 6.26 Shift соседнюю панель не выбирает
 @ popup/mod.rs
-             .see::<Held>(&())
+             .read::<HeldModifiers>(&())
 -            .is_some_and(|mods| mods.has(Mods::SHIFT));
 +            .is_some_and(|mods| mods.has(Mods::ALT));
          let (line, now) = (cx.look().line(), cx.now);
@@ -170,25 +170,25 @@
 
 # 6.29 нажатие, которого в меню нет, меню не закрывает
 @ popup/mod.rs
--Input::Passed { .. } => menu.passed(),
-+Input::Passed { .. } => menu::Step::Stay,
+-Input::UnhandledKey { .. } => menu.passed(),
++Input::UnhandledKey { .. } => menu::Step::Stay,
 
 # 6.30 не последний ответ снимает вопрос
 @ exec/mod.rs
-             Step::Updated { id, msg } => {
--                if self.works.asking(id) {
-+                if self.works.answered(id) {
+             Step::PartialReply { id, msg } => {
+-                if self.works.is_question_open(id) {
++                if self.works.close_question(id) {
 
 # 6.31 окошко рисуется под заголовком окна
 = рамка и без этого правила ниже затемнения и окошек, а с рамой под заголовком не пересекается
-@ exec/stack.rs
--            COVER | FRAME | RIM => LINE,
-+            COVER | RIM => LINE,
+@ exec/area_stack.rs
+-            CORNERS_LEVEL | FRAME_LEVEL | RESIZE_BORDER_LEVEL => INPUT_LINE_LEVEL,
++            CORNERS_LEVEL | RESIZE_BORDER_LEVEL => INPUT_LINE_LEVEL,
 
 # 6.32 меню у края окна едет за своим местом за край
 @ exec/view.rs
--            Some(Pinned { left, within }) => (left + across).clamp(within.0, within.1),
-+            Some(Pinned { .. }) => self.rect.x + across,
+-            Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),
++            Some(ClampedPosition { .. }) => self.rect.x + across,
 
 # 6.33 меню теряет долю точки своего места
 @ popup/view.rs
@@ -258,12 +258,12 @@
 
 # 6.46 шапка отвечает на второй щелчок по кнопке рядом
 @ popup/mod.rs
--                spot: (usize::from(spot == Some(ModalSpot::Head)), 0),
+-                click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
 
 # 6.47 пока шапку ведут, указатель - прежний
 @ exec/input/pointer.rs
--            Grab::Shove => true,
-+            Grab::Shove => false,
+-            PointerCapture::MoveDialog => true,
++            PointerCapture::MoveDialog => false,
 
 # 6.48 найденное под именами файлов: показывается строка по номеру найденного
 @ widget/list.rs
@@ -274,10 +274,10 @@
 
 # 6.49 клавиша мимо текста снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => self.hush(cx),
- Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => self.hush(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
 
 # 6.50 нажатие в меню снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::Acted(crate::exec::Action::Press)) => self.hush(cx),
- Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
++Event::Exec(ExecEvent::UserInput(crate::exec::Action::Press)) => self.hush(cx),
+ Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,

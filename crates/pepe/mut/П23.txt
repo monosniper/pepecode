@@ -6,8 +6,8 @@
 
 # 23.02 выход не ждёт записи
 @ exec/mod.rs
--        (self.leaving || self.exiting) && !self.works.keeping()
-+        self.leaving || self.exiting
+-        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
++        self.exit_requested || self.crashed
 
 # 23.03 спасённое забыто до записи файла
 @ session/keep.rs
@@ -16,7 +16,7 @@
 +            RESTORE => {
 +                let root = self.project().cloned().unwrap_or_default();
 +                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
-+                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
++                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET), |_| SessionMsg::Kept);
 +                for RescuedFile { path, text } in found {
 
 # 23.04 спасённое забыто и при отказе записи
@@ -102,15 +102,19 @@
 
 # 23.20 второе окошко выбора папки
 @ session/choose.rs
--        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) {
-+        if working.into_iter().any(|(sign, _)| *sign == Sign::Choosing) && false {
+-        if working
+-            .into_iter()
+-            .any(|(sign, _)| *sign == WorkIndicator::Choosing)
+-        {
++        if working.into_iter().any(|(sign, _)| *sign == WorkIndicator::Choosing) && false {
 
 # 23.21 выбранная папка с открытым проектом открывается в этом окне
 @ session/mod.rs
 -                    Some(_) => {
--                        let launch =
--                            Query::new(Lane::Tools, move |world| world.launch(&root, None, None));
--                        cx.query(launch.at(LAUNCH), SessionMsg::Launched);
+-                        let launch = Query::new(WorkQueue::Programs, move |world| {
+-                            world.launch(&root, None, None)
+-                        });
+-                        cx.query(launch.in_slot(LAUNCH), SessionMsg::Launched);
 -                    }
 +                    Some(_) => self.open(root, cx),
 
@@ -122,11 +126,11 @@
 # 23.23 сброс Session забывает места закрытых
 @ session/mod.rs
 -            places: std::mem::take(&mut self.places),
-+            places: Tracked::default(),
++            places: TrackedMap::default(),
 
 # 23.24 Guard закрывает окно сам, сеанс не пишется
 @ guard/mod.rs
--            return cx.to(SessionMsg::Exit);
+-            return cx.send(SessionMsg::Exit);
 +            return cx.exit();
 
 # 23.25 неответ о спасённом его выбрасывает
@@ -140,8 +144,8 @@
 
 # 23.26 чтения каталога состояния - в пуле чтения файлов
 @ session/keep.rs
--        let read = Query::new(Lane::Tools, move |world| {
-+        let read = Query::new(Lane::Reads, move |world| {
+-        let read = Query::new(WorkQueue::Programs, move |world| {
++        let read = Query::new(WorkQueue::Reads, move |world| {
 
 # 23.27 открытый проект убирается из недавних
 = меню проекта открытого проекта не показывает, а стартовый экран бывает только без проекта
@@ -160,12 +164,12 @@
 +                    let _ = files;
 +                let root = self.project().cloned().unwrap_or_default();
 +                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
-+                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
++                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET), |_| SessionMsg::Kept);
 
 # 23.32 спасённое забывается записью, после которой текст снова правлен (проверяющий)
 @ session/mod.rs
--                let clean = cx.see::<Text>(path).filter(|text| !text.dirty);
-+                let clean = cx.see::<Text>(path);
+-                let clean = cx.read::<Text>(path).filter(|text| !text.dirty);
++                let clean = cx.read::<Text>(path);
 
 # 23.33 второй ответ чтения сеанса раздаётся снова (проверяющий)
 @ session/keep.rs
@@ -220,7 +224,7 @@
 +                let _ = found;
 +                let root = self.project().cloned().unwrap_or_default();
 +                let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &world.rescued(&root));
-+                cx.query(Query::new(Lane::Writes, job).at(FORGET), |_| SessionMsg::Kept);
++                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET), |_| SessionMsg::Kept);
 +            }
 
 # 23.46 восстановленное, правленное до записи, не забывается записью (fixc)

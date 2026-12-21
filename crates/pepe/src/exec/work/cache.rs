@@ -2,12 +2,12 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use super::{Lane, Process, SubId};
+use super::{ServerProcess, SubscriptionId, WorkQueue};
 use crate::world::{FileColors, GitSaid, Grepped, ServerReply};
 
 /// Что уведомление сменило для отвечающего.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Touch {
+pub enum Invalidation {
     Nothing,
     File(PathBuf),
     All,
@@ -15,35 +15,35 @@ pub enum Touch {
 
 /// От чего зависит ответ.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub enum About {
+pub enum DependsOn {
     File(PathBuf),
     Project,
 }
 
 type Version = (u64, u64);
-type CacheKey = (String, About, Version);
+type CacheKey = (String, DependsOn, Version);
 
 /// Сколько ответов помнит полоса, если их вид не говорит иного.
-const LIMIT: usize = 256;
+const DEFAULT_CACHE_LIMIT: usize = 256;
 
 /// Ответы полосы; лишние вытесняются по давности.
 pub(super) struct Cache<V> {
     entries: BTreeMap<CacheKey, (V, u64)>,
-    tick: u64,
+    use_counter: u64,
 }
 
 impl<V: Clone> Cache<V> {
     pub(super) fn get(&mut self, key: &CacheKey) -> Option<V> {
-        self.tick += 1;
+        self.use_counter += 1;
         let (value, used) = self.entries.get_mut(key)?;
-        *used = self.tick;
+        *used = self.use_counter;
 
         Some(value.clone())
     }
 
     pub(super) fn put(&mut self, key: CacheKey, value: V, limit: usize) {
-        self.tick += 1;
-        self.entries.insert(key, (value, self.tick));
+        self.use_counter += 1;
+        self.entries.insert(key, (value, self.use_counter));
         if self.entries.len() > limit {
             let oldest = self.entries.iter().min_by_key(|(_, (_, used))| *used);
             if let Some(key) = oldest.map(|(key, _)| key.clone()) {
@@ -54,120 +54,127 @@ impl<V: Clone> Cache<V> {
 }
 
 /// Память полосы: ответы и версии того, что отвечающему отправлено.
-pub struct Memory<V> {
+pub struct AnswerCache<V> {
     pub(super) cache: Cache<V>,
-    all: u64,
-    project: u64,
-    files: BTreeMap<PathBuf, u64>,
+    global_version: u64,
+    project_version: u64,
+    file_versions: BTreeMap<PathBuf, u64>,
 }
 
-impl<V> Default for Memory<V> {
+impl<V> Default for AnswerCache<V> {
     fn default() -> Self {
-        Memory {
+        AnswerCache {
             cache: Cache {
                 entries: BTreeMap::new(),
-                tick: 0,
+                use_counter: 0,
             },
-            all: 0,
-            project: 0,
-            files: BTreeMap::new(),
+            global_version: 0,
+            project_version: 0,
+            file_versions: BTreeMap::new(),
         }
     }
 }
 
-impl<V> Memory<V> {
-    pub(super) fn version(&self, about: &About) -> Version {
+impl<V> AnswerCache<V> {
+    pub(super) fn version(&self, about: &DependsOn) -> Version {
         match about {
-            About::File(path) => (self.all, self.files.get(path).copied().unwrap_or(0)),
-            About::Project => (self.all, self.project),
+            DependsOn::File(path) => (
+                self.global_version,
+                self.file_versions.get(path).copied().unwrap_or(0),
+            ),
+            DependsOn::Project => (self.global_version, self.project_version),
         }
     }
 
-    fn touch(&mut self, touch: Touch) {
+    fn invalidate(&mut self, touch: Invalidation) {
         match touch {
-            Touch::Nothing => {}
-            Touch::File(path) => {
-                *self.files.entry(path).or_default() += 1;
-                self.project += 1;
+            Invalidation::Nothing => {}
+            Invalidation::File(path) => {
+                *self.file_versions.entry(path).or_default() += 1;
+                self.project_version += 1;
             }
-            Touch::All => self.all += 1,
+            Invalidation::All => self.global_version += 1,
         }
     }
 }
 
 /// Память полос по типу ответа; у процесса - пока жива его подписка.
 #[derive(Default)]
-pub struct Caches {
-    pub(super) server: BTreeMap<SubId, Memory<ServerReply>>,
-    colors: Memory<FileColors>,
-    found: Memory<Grepped>,
-    git: Memory<GitSaid>,
+pub struct AnswerCaches {
+    pub(super) server: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
+    colors: AnswerCache<FileColors>,
+    found: AnswerCache<Grepped>,
+    git: AnswerCache<GitSaid>,
 }
 
-impl Caches {
-    pub(super) fn touch(&mut self, lane: Lane, touch: Touch) {
+impl AnswerCaches {
+    pub(super) fn invalidate(&mut self, lane: WorkQueue, touch: Invalidation) {
         match lane {
-            Lane::Server(Process(server)) => self.server.entry(server).or_default().touch(touch),
-            Lane::Highlight => self.colors.touch(touch),
-            Lane::Search => self.found.touch(touch),
-            Lane::Git => self.git.touch(touch),
-            Lane::Reads
-            | Lane::Writes
-            | Lane::Files
-            | Lane::Tools
-            | Lane::Clipboard
-            | Lane::Pages => {}
+            WorkQueue::Server(ServerProcess(server)) => {
+                self.server.entry(server).or_default().invalidate(touch)
+            }
+            WorkQueue::Highlight => self.colors.invalidate(touch),
+            WorkQueue::Search => self.found.invalidate(touch),
+            WorkQueue::Git => self.git.invalidate(touch),
+            WorkQueue::Reads
+            | WorkQueue::Writes
+            | WorkQueue::FileOps
+            | WorkQueue::Programs
+            | WorkQueue::Clipboard
+            | WorkQueue::PdfPages => {}
         }
     }
 }
 
 /// Ответ, который помнит полоса.
-pub trait Cached: Clone + PartialEq + Send + 'static {
+pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
     /// Сколько таких ответов помнит полоса.
-    const LIMIT: usize = LIMIT;
+    const CACHE_LIMIT: usize = DEFAULT_CACHE_LIMIT;
 
     /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
-    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>>;
+    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>>;
 
     /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.
-    fn lasts(&self) -> bool {
+    fn is_cacheable(&self) -> bool {
         true
     }
 }
 
-impl Cached for ServerReply {
-    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
+impl CacheableAnswer for ServerReply {
+    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
         match lane {
-            Lane::Server(Process(server)) => Some(caches.server.entry(server).or_default()),
+            WorkQueue::Server(ServerProcess(server)) => {
+                Some(caches.server.entry(server).or_default())
+            }
             _ => None,
         }
     }
 
-    fn lasts(&self) -> bool {
+    fn is_cacheable(&self) -> bool {
         self.0.is_ok()
     }
 }
 
-impl Cached for FileColors {
-    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
-        (lane == Lane::Highlight).then_some(&mut caches.colors)
+impl CacheableAnswer for FileColors {
+    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (lane == WorkQueue::Highlight).then_some(&mut caches.colors)
     }
 }
 
-impl Cached for Grepped {
-    const LIMIT: usize = 32;
+impl CacheableAnswer for Grepped {
+    const CACHE_LIMIT: usize = 32;
 
-    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
-        (lane == Lane::Search).then_some(&mut caches.found)
+    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (lane == WorkQueue::Search).then_some(&mut caches.found)
     }
 }
 
-impl Cached for GitSaid {
-    fn memory(caches: &mut Caches, lane: Lane) -> Option<&mut Memory<Self>> {
-        (lane == Lane::Git).then_some(&mut caches.git)
+impl CacheableAnswer for GitSaid {
+    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (lane == WorkQueue::Git).then_some(&mut caches.git)
     }
 
-    fn lasts(&self) -> bool {
+    fn is_cacheable(&self) -> bool {
         self.0.is_some()
     }
 }

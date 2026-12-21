@@ -29,16 +29,16 @@ use super::{
 };
 use crate::{
     config::msg::ConfigMsg,
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
         Exec,
         input::{Cursor, Mods},
-        view::{Standing, Window, WindowView},
+        view::{FileQuestion, Window, WindowView},
     },
     hints::view::Hover,
     panes::view::text_area,
     scenarios::harness::{Harness, outline, spot},
-    servers::view::{Outline, Problems, Served},
+    servers::view::{LanguageServer, Outline, Problems},
     texts::{
         msg::{How, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -110,7 +110,7 @@ fn opened(
         how,
     });
     rig.until("файл открыт", |exec| {
-        exec.see::<Text>(&path).is_some()
+        exec.read::<Text>(&path).is_some()
     });
 
     rig
@@ -140,7 +140,7 @@ fn faked(h: &Harness, name: &str) -> Rig {
         how: How { show: true, ..how },
     });
     rig.until("файл открыт", |exec| {
-        exec.see::<Text>(&path).is_some()
+        exec.read::<Text>(&path).is_some()
     });
 
     rig
@@ -170,7 +170,14 @@ impl Rig {
         let mut start = Instant::now();
         while !done(&self.cycle.exec) {
             // Запись ждёт диска столько, сколько он занят другими.
-            if self.cycle.exec.seen().ids::<Writing>().next().is_some() {
+            if self
+                .cycle
+                .exec
+                .views()
+                .ids::<PendingWrite>()
+                .next()
+                .is_some()
+            {
                 start = Instant::now();
             }
             assert!(start.elapsed() < LIMIT, "не дождались: {what}");
@@ -205,9 +212,9 @@ impl Rig {
     fn until_saved(&mut self, name: &str) {
         let path = self.path(name);
         self.until("файл записан", |exec| {
-            let writing = exec.see::<Writing>(&path).is_some();
+            let writing = exec.read::<PendingWrite>(&path).is_some();
 
-            !writing && !exec.see::<Text>(&path).unwrap().dirty
+            !writing && !exec.read::<Text>(&path).unwrap().dirty
         });
     }
 
@@ -228,7 +235,7 @@ impl Rig {
     }
 
     fn window(&self) -> WindowView {
-        *self.cycle.exec.see::<Window>(&()).unwrap()
+        *self.cycle.exec.read::<Window>(&()).unwrap()
     }
 
     /// Указатель - в точку ряда `row` и символа `cell` текста `name`.
@@ -240,7 +247,7 @@ impl Rig {
 }
 
 fn read(exec: &Exec, path: &PathBuf) -> Option<String> {
-    Some(exec.see::<Text>(path)?.snapshot.text())
+    Some(exec.read::<Text>(path)?.snapshot.text())
 }
 
 fn moved(x: f64, y: f64) -> WindowEvent {
@@ -375,8 +382,8 @@ fn closed_directory_is_not_a_deleted_file() {
     rig.key("Ctrl+S");
     rig.turns(Duration::from_millis(300));
     let (exec, path) = (&rig.cycle.exec, rig.path("a.txt"));
-    let asked = exec.seen().ids::<Standing>().count();
-    let text = exec.see::<Text>(&path).unwrap();
+    let asked = exec.views().ids::<FileQuestion>().count();
+    let text = exec.read::<Text>(&path).unwrap();
     let (dirty, kept) = (text.dirty, text.snapshot.text());
     set_mode(&root, 0o700).unwrap();
     assert_eq!((asked, dirty, kept.as_str()), (0, true, "!раз"));
@@ -389,18 +396,18 @@ fn closed_directory_is_not_a_deleted_file() {
 fn fallen_lane_thread_fails_its_work_only() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let (mut rig, path) = (faked(&h, "a.txt"), h.path("a.txt"));
-    let written = |exec: &Exec| exec.see::<Writing>(&path).is_none();
+    let written = |exec: &Exec| exec.read::<PendingWrite>(&path).is_none();
     // Запись такого знака у подложного края падает.
     rig.type_in("§");
     rig.key("Ctrl+S");
     assert!(!written(&rig.cycle.exec));
     rig.until("отказ", written);
-    assert!(rig.cycle.exec.see::<Text>(&path).unwrap().dirty);
+    assert!(rig.cycle.exec.read::<Text>(&path).unwrap().dirty);
     rig.key("Backspace");
     rig.type_in("!");
     rig.key("Ctrl+S");
     rig.until("запись", written);
-    assert!(!rig.cycle.exec.see::<Text>(&path).unwrap().dirty);
+    assert!(!rig.cycle.exec.read::<Text>(&path).unwrap().dirty);
 }
 
 #[test]
@@ -411,7 +418,7 @@ fn window_closes_after_the_started_write() {
     rig.key("Ctrl+S");
     rig.event(WindowEvent::CloseRequested);
     assert!(!rig.turn(Duration::ZERO).exit);
-    rig.until("выход", Exec::closed);
+    rig.until("выход", Exec::should_close);
     assert!(rig.turn(Duration::ZERO).exit);
     assert!(!rig.cycle.exec.crashed());
     let rig = ended(rig);
@@ -454,11 +461,11 @@ fn third_panic_outside_components_closes_the_window() {
     let h = Harness::new(&[("a.txt", "раз")], false);
     let mut rig = faked(&h, "a.txt");
     rig.type_in("!");
-    rig.cycle.exec.stumbled();
+    rig.cycle.exec.handle_internal_panic();
     assert_eq!(h.rescued("a.txt").as_deref(), Some("!раз"));
-    rig.cycle.exec.stumbled();
+    rig.cycle.exec.handle_internal_panic();
     assert!(!rig.turn(Duration::ZERO).exit);
-    rig.cycle.exec.stumbled();
+    rig.cycle.exec.handle_internal_panic();
     assert!(rig.turn(Duration::ZERO).exit);
     assert!(rig.cycle.exec.crashed());
 }
@@ -469,7 +476,7 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
     let mut rig = faked(&h, "a.txt");
     // Чтение каталога проекта, начатое вместе с чтением файла, могло ещё не дойти.
     rig.until("начатое кончено", |exec| {
-        crate::status::view::lit(&exec.seen()).is_none()
+        crate::status::view::lit(&exec.views()).is_none()
     });
     rig.cycle.frame();
     let asks = rig.cycle.rest();
@@ -506,7 +513,7 @@ fn frame_is_asked_when_the_drawn_is_gone() {
     rig.calm();
     rig.key("Ctrl+W");
     let path = rig.path("a.txt");
-    assert!(rig.cycle.exec.see::<Text>(&path).is_none());
+    assert!(rig.cycle.exec.read::<Text>(&path).is_none());
     assert!(rig.cycle.rest().redraw);
     rig.cycle.frame();
     assert!(!rig.cycle.rest().redraw);
@@ -543,19 +550,19 @@ fn pointer_events_reach_the_text() {
     assert_eq!(rig.cycle.rest().cursor, None, "вид курсора тот же");
     rig.event(pressed(MouseButton::Middle));
     let path = rig.path("a.txt");
-    let caret = |rig: &Rig| rig.cycle.exec.see::<Caret>(&path).unwrap().cursor;
+    let caret = |rig: &Rig| rig.cycle.exec.read::<Caret>(&path).unwrap().cursor;
     assert_eq!(caret(&rig).line, 0);
     rig.event(pressed(MouseButton::Left));
     assert_eq!((caret(&rig).line, caret(&rig).column), (2, 3));
 
-    let top = |rig: &Rig| rig.cycle.exec.see::<Viewport>(&path).unwrap().top;
+    let top = |rig: &Rig| rig.cycle.exec.read::<Viewport>(&path).unwrap().top;
     rig.event(wheel(
         MouseScrollDelta::LineDelta(0.0, -1.0),
         TouchPhase::Moved,
     ));
     rig.calm();
     assert_eq!(top(&rig), 3.0);
-    let line = rig.cycle.exec.seen().look().line() as f64;
+    let line = rig.cycle.exec.views().look().line() as f64;
     let pixels = PhysicalPosition::new(0.0, line * 2.0);
     rig.event(wheel(
         MouseScrollDelta::PixelDelta(pixels),
@@ -586,7 +593,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
     let held = |mods: ModifiersState| WindowEvent::ModifiersChanged(mods.into());
     rig.event(held(ModifiersState::SUPER));
     assert!(
-        rig.cycle.exec.seen().held(Mods::SUPER),
+        rig.cycle.exec.views().modifiers_held(Mods::SUPER),
         "зажатое - исполнителю"
     );
     let typed = |rig: &Rig, text: &str| {
@@ -641,7 +648,7 @@ fn language_server_is_told_asked_and_put_out() {
     let path = rig.path("a.py");
     let python = Language::Python.module();
     let says = |exec: &Exec, said: &str| {
-        let problems = exec.see::<Problems>(&path);
+        let problems = exec.read::<Problems>(&path);
 
         problems.is_some_and(|it| it.iter().any(|(.., it)| it.message == said))
     };
@@ -649,12 +656,12 @@ fn language_server_is_told_asked_and_put_out() {
     assert!(
         rig.cycle
             .exec
-            .see::<Served>(&python)
+            .read::<LanguageServer>(&python)
             .is_some_and(|it| it.name.as_deref() == Some("server.py")),
         "готовый сервер назван"
     );
     rig.until("строение", |exec| {
-        let shape = exec.see::<Outline>(&path).map(|it| outline(&it.symbols));
+        let shape = exec.read::<Outline>(&path).map(|it| outline(&it.symbols));
 
         shape == Some("снаружи")
     });
@@ -666,11 +673,11 @@ fn language_server_is_told_asked_and_put_out() {
     // Место вопроса - в единицах UTF-16.
     rig.point("a.py", 0, 5);
     rig.until("подсказка", |exec| {
-        let hint = exec.see::<Hover>(&());
+        let hint = exec.read::<Hover>(&());
 
         hint.is_some_and(|hint| hint.text.contains("место 0:"))
     });
-    let hint = format!("{:?}", rig.cycle.exec.see::<Hover>(&()));
+    let hint = format!("{:?}", rig.cycle.exec.read::<Hover>(&()));
     assert!(
         !hint.contains("место 0:2") && !hint.contains("место 0:3"),
         "{hint}"
@@ -702,7 +709,7 @@ fn server_dead_at_once_is_not_raised_again() {
     }
     // Конец процесса и решение, поднимать ли сервер снова, - один такт.
     rig.until("подписка мёртвого снята", |exec| {
-        exec.subs().len() < 2
+        exec.subscriptions().len() < 2
     });
     assert_eq!(rig.on_disk("starts").lines().count(), 1);
 }
@@ -726,14 +733,14 @@ fn chat_process_writes_its_script() {
     let mut rig = opened("edge-chat", ("a.txt", "раз"), settings, world);
     rig.cycle.exec.send(crate::talk::msg::TalkMsg::Ask);
     rig.until("строка сообщения", |exec| {
-        exec.see::<crate::exec::view::Stack>(&())
-            .is_some_and(|it| it.focus == crate::talk::view::LINE)
+        exec.read::<crate::exec::view::Stack>(&())
+            .is_some_and(|it| it.focused_area == crate::talk::view::LINE)
     });
     rig.type_in("да");
     rig.key("Enter");
     let script = pepe_lib::chat::home().unwrap().join("1.md");
     let said = |exec: &Exec| {
-        let text = exec.see::<Text>(&script);
+        let text = exec.read::<Text>(&script);
 
         text.map(|it| it.snapshot.text())
     };
@@ -741,7 +748,7 @@ fn chat_process_writes_its_script() {
         said(exec).is_some_and(|it| it.ends_with("Привет"))
     });
     rig.until("чат кончился", |exec| {
-        let notice = exec.see::<crate::status::view::Notice>(&());
+        let notice = exec.read::<crate::status::view::Notice>(&());
         let ended = pepe_ui::text::t(pepe_ui::text::Text::ChatEnded);
 
         notice

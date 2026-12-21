@@ -52,7 +52,7 @@ pub(super) fn frames() -> Vec<Measure> {
             continue;
         };
         drop(content);
-        let view = rig.bench.exec.see::<Viewport>(&path).cloned();
+        let view = rig.bench.exec.read::<Viewport>(&path).cloned();
         let Some(view) = view else {
             continue;
         };
@@ -163,7 +163,7 @@ pub(super) fn floats() -> Vec<Measure> {
         println!("окно поиска по проекту: нет тени или затемнения");
         return Vec::new();
     };
-    let seen = rig.bench.exec.seen();
+    let seen = rig.bench.exec.views();
     let (look, fonts) = (seen.look(), seen.fonts());
     let mut float = Display::default();
     Pen {

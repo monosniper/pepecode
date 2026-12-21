@@ -9,9 +9,12 @@ use pepe_core::Cursor;
 use pepe_lib::infra::util::moved;
 
 use crate::{
-    exec::{Component, Cx, Event, Family, KeyRef, Part, Seen, feeds, view::Project},
+    exec::{
+        Component, ComponentId, Cx, Event, ViewId, ViewReader, ViewTypeId, view::Project,
+        views_from_state,
+    },
     file_ops::msg::FileOpsEvent,
-    panes::{msg::PanesEvent, view::Shown},
+    panes::{msg::PanesEvent, view::ShownFiles},
     search::view::searching,
     texts::{
         msg::{Cause, How, TextsEvent, TextsMsg},
@@ -34,12 +37,12 @@ pub struct History {
     root: Option<PathBuf>,
 }
 
-feeds! { History {} }
+views_from_state! { History {} }
 
 impl History {
     /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
     /// ходят, пока ищут, истории не засоряют: в ней остаётся место, с которого искать начали.
-    fn left(&mut self, from: &Place, cause: Cause, seen: &Seen) {
+    fn left(&mut self, from: &Place, cause: Cause, seen: &ViewReader) {
         let written = match cause {
             Cause::Jump => !searching(seen),
             Cause::Found { first } => first,
@@ -57,10 +60,10 @@ impl History {
     }
 
     /// Место показанного.
-    fn here(seen: &Seen) -> Option<Place> {
-        let path = seen.see::<Shown>(&())?.active()?;
+    fn here(seen: &ViewReader) -> Option<Place> {
+        let path = seen.read::<ShownFiles>(&())?.active()?;
 
-        Some((path.clone(), seen.see::<Caret>(path)?.cursor))
+        Some((path.clone(), seen.read::<Caret>(path)?.cursor))
     }
 
     /// Место шага от места `here`; оно само встаёт в обратный путь.
@@ -93,13 +96,13 @@ impl History {
 }
 
 impl Component for History {
-    const PART: Part = Part::History;
-    const WATCHES: &'static [Family] = &[Family::Project];
+    const ID: ComponentId = ComponentId::History;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Project];
     type Msg = HistoryMsg;
     type Event = crate::exec::Never;
 
     fn handle(&mut self, HistoryMsg::Step { back }: HistoryMsg, cx: &mut Cx<Self>) {
-        let here = Self::here(&cx.seen());
+        let here = Self::here(&cx.views());
         if let Some((path, cursor)) = self.step(back, here) {
             let how = How {
                 show: true,
@@ -107,7 +110,7 @@ impl Component for History {
                 ..How::default()
             };
             let at = Some((cursor.line, cursor.column).into());
-            cx.to(TextsMsg::Open { path, at, how });
+            cx.send(TextsMsg::Open { path, at, how });
         }
     }
 
@@ -117,13 +120,13 @@ impl Component for History {
                 from: Some(from),
                 cause,
                 ..
-            }) => self.left(from, *cause, &cx.seen()),
+            }) => self.left(from, *cause, &cx.views()),
             Event::Panes(PanesEvent::Left { from, searching }) => {
                 let cause = match searching {
                     true => Cause::Quiet,
                     false => Cause::Jump,
                 };
-                self.left(from, cause, &cx.seen());
+                self.left(from, cause, &cx.views());
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.moved(old, new),
             _ => {}
@@ -131,8 +134,8 @@ impl Component for History {
     }
 
     /// Проект другой: история пуста.
-    fn changed(&mut self, _: &KeyRef, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned();
+    fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
+        let root = cx.read::<Project>(&()).cloned();
         if root != self.root {
             *self = History {
                 root,

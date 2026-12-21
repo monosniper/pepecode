@@ -29,8 +29,8 @@ impl Servers {
     /// разрешения `Need`; остальные ищет край.
     pub(super) fn prepare(&mut self, language: Language, cx: &mut Cx<Self>) {
         let module = language.module();
-        let on = cx.see::<Languages>(&()).is_some_and(|on| on.has(language));
-        let Some(tools) = cx.see::<Tools>(&()).filter(|_| on) else {
+        let on = cx.read::<Languages>(&()).is_some_and(|on| on.has(language));
+        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| on) else {
             return;
         };
         if self.modules.get(&module).is_none() {
@@ -67,14 +67,15 @@ impl Servers {
 
     /// Команда сервера модуля находится или ставится.
     pub(super) fn provide(&mut self, module: usize, cx: &mut Cx<Self>) {
-        let custom = cx.see::<Tools>(&()).map(|tools| &tools.servers);
+        let custom = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
         let Some(entry) = custom.and_then(|custom| registry::entry(module, custom)) else {
             return;
         };
         self.stage(module, Stage::Providing, cx);
-        let find = Query::new(Lane::Tools, move |world| world.provide(&entry));
+        let find = Query::new(WorkQueue::Programs, move |world| world.provide(&entry));
         cx.query(
-            find.at(slot(module)).sign(Sign::Providing),
+            find.in_slot(slot(module))
+                .indicator(WorkIndicator::Providing),
             move |command| ServersMsg::Provided(module, command),
         );
     }
@@ -93,7 +94,7 @@ impl Servers {
                 self.provide(module, cx);
             }
             // `Need` сброшен: ответа нет, а сервер нужен.
-            Reply::Gone => self.prepare(Language::TABLE[module].0, cx),
+            Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
             _ => self.give_up(module, &Why::NotReady, cx),
         }
     }
@@ -117,7 +118,7 @@ impl Servers {
             }
             Err(error) => {
                 self.stage(module, Stage::Deferred, cx);
-                cx.to(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error));
                 self.give_up(module, &Why::NotReady, cx);
             }
         }
@@ -125,7 +126,7 @@ impl Servers {
 
     /// Запускает сервер; уже запущенный узнаёт тексты модуля.
     pub(super) fn start(&mut self, command: Program, module: usize, cx: &mut Cx<Self>) {
-        let on = cx.see::<Languages>(&());
+        let on = cx.read::<Languages>(&());
         let on = on.is_some_and(|on| on.has(Language::TABLE[module].0));
         if command.is_empty() || !on {
             return;
@@ -133,10 +134,10 @@ impl Servers {
         if self.processes.get(&command).is_some() {
             return self.serve_open(&command, cx);
         }
-        let Some(root) = cx.see::<Project>(&()).cloned() else {
+        let Some(root) = cx.read::<Project>(&()).cloned() else {
             return;
         };
-        let custom = cx.see::<Tools>(&()).filter(|_| self.review);
+        let custom = cx.read::<ToolCommands>(&()).filter(|_| self.review);
         let entry = custom.and_then(|it| registry::entry(module, &it.servers));
         let start = Start {
             root,
@@ -170,7 +171,7 @@ impl Servers {
     /// Сменились включённые языки или команды: команды по прежним записям забыты, процессы, не
     /// нужные включённым языкам, погашены.
     pub(super) fn configured(&mut self, cx: &mut Cx<Self>) {
-        let Some((on, tools)) = cx.see::<Languages>(&()).zip(cx.see::<Tools>(&())) else {
+        let Some((on, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&())) else {
             return;
         };
         for module in self.modules.ids() {
@@ -223,7 +224,7 @@ impl Servers {
         };
         if failure.is_none() && cx.now.saturating_duration_since(process.started) >= SHORT_LIFE {
             self.prepare_all(cx);
-            return cx.to(StatusMsg::Show(t(Words::ServerRestarted).into()));
+            return cx.send(StatusMsg::Show(t(Words::ServerRestarted).into()));
         }
         for module in self.modules.ids() {
             if self.command(module) == Some(command) {
@@ -233,7 +234,7 @@ impl Servers {
         }
         let stopped = || restarts_by(t(Words::ServerStopped), cx);
         let failure = failure.unwrap_or_else(stopped);
-        cx.to(StatusMsg::Fail(failure));
+        cx.send(StatusMsg::Fail(failure));
     }
 
     pub(super) fn heard(&mut self, command: Program, signal: ServerSignal, cx: &mut Cx<Self>) {

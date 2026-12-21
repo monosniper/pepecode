@@ -6,9 +6,9 @@ use crate::{
     exec::{
         Cx,
         view::Project,
-        work::{Answer, Lane, Query, Slot},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    files::view::Folders,
+    files::view::ExpandedFolders,
     status::msg::StatusMsg,
     texts::{
         msg::TextsMsg,
@@ -67,7 +67,7 @@ impl Disk {
     /// Сверяет открытый файл с диском; пишущийся сверит конец записи. Файл, который с этой
     /// отметкой не прочесть, снова не читается.
     pub(super) fn check(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             return;
         };
         if self.writing_now.get(path).is_some() || self.live.contains(path) {
@@ -76,13 +76,13 @@ impl Disk {
         let (known, unread) = (text.disk, self.unread.get(path).copied());
         let (contents, revision) = (self.contents(path, text), text.revision());
         let (path, file) = (path.clone(), path.clone());
-        let slot = Slot::of(CHECK, &path);
-        let query = Query::new(Lane::Reads, move |world| match world.stamp(&file) {
+        let slot = RequestSlot::for_file(CHECK, &path);
+        let query = Query::new(WorkQueue::Reads, move |world| match world.stamp(&file) {
             Ok(stamp) if stamp == known => Check::Same(stamp),
             Ok(Some(stamp)) if Some(stamp) == unread => Check::Unread { stamp, error: None },
             _ => compare(world, &file, &contents),
         });
-        cx.query(query.at(slot), move |answer| DiskMsg::Checked {
+        cx.query(query.in_slot(slot), move |answer| DiskMsg::Checked {
             path: path.clone(),
             revision,
             answer,
@@ -116,8 +116,8 @@ impl Disk {
     /// Слежка - за каждым каталогом, чьё содержимое показано или открыто. Прежние не
     /// перезапускаются: сказанное ими и ещё не услышанное не теряется.
     pub(super) fn listen(&mut self, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&());
-        let folders = cx.see::<Folders>(&()).into_iter().flatten();
+        let root = cx.read::<Project>(&());
+        let folders = cx.read::<ExpandedFolders>(&()).into_iter().flatten();
         let parents = cx.ids::<Text>().filter_map(|path| path.parent());
         let dirs = root.into_iter().chain(folders).map(PathBuf::as_path);
         let dirs = dirs
@@ -158,7 +158,7 @@ impl Disk {
         check: Check,
         cx: &mut Cx<Self>,
     ) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         if self.writing_now.get(&path).is_some() {
@@ -194,7 +194,7 @@ impl Disk {
                 self.asked.remove(&path, cx);
                 if let Some(error) = error {
                     let (path, error) = (&path.display(), &error);
-                    cx.to(StatusMsg::Fail(Phrase::NotRead { path, error }.to_string()));
+                    cx.send(StatusMsg::Fail(Phrase::NotRead { path, error }.to_string()));
                 }
             }
         }
@@ -202,7 +202,7 @@ impl Disk {
 
     /// Прочитанное - тексту; о другом тексте - сверка заново, как и о том, чего не прочесть.
     fn accept(&mut self, path: PathBuf, asked: u64, check: Check, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         match check {
@@ -210,7 +210,7 @@ impl Disk {
                 revision,
                 state,
                 stamp,
-            } if revision >= text.loaded => cx.to(TextsMsg::Saved {
+            } if revision >= text.loaded => cx.send(TextsMsg::Saved {
                 path,
                 revision,
                 state,
@@ -220,10 +220,10 @@ impl Disk {
             Check::Other { buffer, stamp } if text.supported && !buffer.is_supported() => {
                 let said = Phrase::NoLongerText(&path.display()).to_string();
                 self.unread.insert(path, stamp);
-                cx.to(StatusMsg::Show(said));
+                cx.send(StatusMsg::Show(said));
             }
             Check::Other { buffer, stamp } if text.revision() == asked => {
-                cx.to(TextsMsg::Reload {
+                cx.send(TextsMsg::Reload {
                     path,
                     revision: asked,
                     buffer,
@@ -245,7 +245,7 @@ impl Disk {
     /// Читает файл, чтобы заменить им текст; вопрос стоит, пока текст не взял прочитанное, а
     /// чтение одно.
     pub(super) fn take(&mut self, path: PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(&path) else {
+        let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (contents, revision) = (self.contents(&path, text), text.revision());
@@ -257,9 +257,11 @@ impl Disk {
         }
         asked.taking = Some(revision);
         let file = path.clone();
-        let slot = Slot::of(TAKE, &path);
-        let query = Query::new(Lane::Reads, move |world| compare(world, &file, &contents));
-        cx.query(query.at(slot), move |answer| DiskMsg::Taken {
+        let slot = RequestSlot::for_file(TAKE, &path);
+        let query = Query::new(WorkQueue::Reads, move |world| {
+            compare(world, &file, &contents)
+        });
+        cx.query(query.in_slot(slot), move |answer| DiskMsg::Taken {
             path: path.clone(),
             revision,
             answer,
@@ -281,13 +283,13 @@ impl Disk {
             return;
         }
         let Answer::Fresh(check) = answer else {
-            return cx.to(StatusMsg::Fail(NOTICE.into()));
+            return cx.send(StatusMsg::Fail(NOTICE.into()));
         };
         if let Check::Unread {
             error: Some(error), ..
         } = &check
         {
-            cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
         }
         self.accept(path, revision, check, cx);
     }

@@ -1,17 +1,20 @@
 # 7.01 чтение файла без знака
 @ texts/files.rs
--let read = read.at(opening_slot(&path)).sign(Sign::Opening);
-+let read = read.at(opening_slot(&path));
+-        let read = read
+-            .in_slot(opening_slot(&path))
+-            .indicator(WorkIndicator::Opening);
++let read = read.in_slot(opening_slot(&path));
 
 # 7.02 запись без знака
 @ disk/mod.rs
--cx.query(query.sign(Sign::Saving), move |answer| DiskMsg::Written {
+-        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
+-            DiskMsg::Written {
 +cx.query(query, move |answer| DiskMsg::Written {
 
 # 7.03 знак переживает сброс хозяина
 @ exec/work/works.rs
--        self.drop_requests(|it| it.owner == part && !it.keep, world);
-+        self.drop_requests(|it| it.owner == part && !it.keep && it.sign.is_none(), world);
+-        self.drop_requests(|it| it.owner == part && !it.must_finish, world);
++        self.drop_requests(|it| it.owner == part && !it.must_finish && it.indicator.is_none(), world);
 
 # 7.04 знак горит до конца работы, а не до отмены
 @ texts/files.rs
@@ -43,8 +46,8 @@
 
 # 7.09 нажатие по сообщению журнала не открывает
 @ status/mod.rs
--        if source != Source::Notice {
-+        if source != Source::Encoding {
+-        if source != InputSource::Notice {
++        if source != InputSource::Encoding {
 
 # 7.10 вид чужого процесса не показан
 @ status/view.rs
@@ -79,8 +82,8 @@
 
 # 7.16 знак просит каждый кадр
 @ status/mod.rs
--            frames: Frames::Once,
-+            frames: Frames::Until,
+-            redraw: RedrawNeed::AtDeadline,
++            redraw: RedrawNeed::UntilDeadline,
 
 # 7.17 отказ записи гаснет с действием
 @ status/mod.rs
@@ -114,8 +117,8 @@
 
 # 7.23 сбой кода вне компонентов не показан
 @ status/mod.rs
--            Event::Exec(ExecEvent::Failed(_) | ExecEvent::Stumbled) => {
-+            Event::Exec(ExecEvent::Failed(_)) => {
+-            Event::Exec(ExecEvent::ComponentPanicked(_) | ExecEvent::InternalError) => {
++            Event::Exec(ExecEvent::ComponentPanicked(_)) => {
 
 # 7.24 сбой самой строки теряет журнал
 @ status/mod.rs
@@ -127,17 +130,17 @@
 
 # 7.26 нажимается любое сообщение
 @ status/bar.rs
--link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
-+link = Some((Source::Notice, (start, left), (0, height)));
+-link = (text == NOTICE).then_some((InputSource::Notice, (start, left), (0, height)));
++link = Some((InputSource::Notice, (start, left), (0, height)));
 
 # 7.27 файл не открылся молча
 @ texts/files.rs
--            Answer::Fresh(Err(error)) => return cx.to(StatusMsg::Fail(error)),
+-            Answer::Fresh(Err(error)) => return cx.send(StatusMsg::Fail(error)),
 +            Answer::Fresh(Err(_)) => return,
 
 # 7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                return cx.to(StatusMsg::Fail(failed));
+-                return cx.send(StatusMsg::Fail(failed));
 +                let _ = failed;
 +                return;
 
@@ -148,7 +151,7 @@
 
 # 7.30 отказ взять с диска молчит
 @ disk/check.rs
--            cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+-            cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
 +            let _ = error;
 
 # 7.31 нетекст с диска встаёт вместо текста
@@ -163,7 +166,7 @@
 
 # 7.35 выделенное видно и при строке ввода
 @ status/bar.rs
-     seen.see::<Prompt>(&())
+     seen.read::<Prompt>(&())
 -        .is_none()
 +        .is_none_or(|_| true)
 
@@ -174,12 +177,12 @@
 
 # 7.37 закрытие окна ждёт записи молча
 @ status/mod.rs
--        let closing = seen.see::<Quitting>(&()).map(|()| NoticeView {
-+        let closing = seen.see::<Quitting>(&()).filter(|()| false).map(|()| NoticeView {
+-        let closing = seen.read::<ExitPending>(&()).map(|()| NoticeView {
++        let closing = seen.read::<ExitPending>(&()).filter(|()| false).map(|()| NoticeView {
 
 # 7.38 отменённое закрытие остаётся в строке
 @ guard/mod.rs
- Event::Exec(ExecEvent::Acted(_)) => {
+ Event::Exec(ExecEvent::UserInput(_)) => {
 -self.quitting.remove(&(), cx);
  self.leave_failed(cx);
 

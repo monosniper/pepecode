@@ -20,12 +20,12 @@ use pepe_ui::{
 
 use super::harness::{HEIGHT, Harness, WIDTH, both};
 use crate::{
-    config::view::{Keymap, Tuning},
+    config::view::{CurrentSettings, Keymap},
     exec::{
-        input::{Button, Source},
-        view::{Hot, Point},
+        input::{Button, InputSource},
+        view::{Point, PointerTarget},
     },
-    setup::view::{SCREEN, Screen},
+    setup::view::{SCREEN, SettingsState},
 };
 
 /// Два изменённых сочетания эталона.
@@ -56,7 +56,7 @@ fn keys_tab(h: &mut Harness) {
 }
 
 fn section(h: &Harness) -> Option<usize> {
-    h.see::<Screen>(&()).map(|it| it.at.0)
+    h.see::<SettingsState>(&()).map(|it| it.at.0)
 }
 
 fn strokes(h: &Harness, act: K) -> Vec<String> {
@@ -110,11 +110,13 @@ fn acts(h: &Harness) -> Vec<K> {
 
 /// Место экрана под точкой.
 fn under(h: &mut Harness, at: Point) -> Option<FormSpot> {
-    h.exec.pointer(at);
-    let over = h.see::<Hot>(&()).and_then(|hot| hot.over.clone());
+    h.exec.move_pointer(at);
+    let over = h
+        .see::<PointerTarget>(&())
+        .and_then(|hot| hot.hovered.clone());
 
     match over {
-        Some((_, Source::Form(spot))) => Some(spot),
+        Some((_, InputSource::Settings(spot))) => Some(spot),
         _ => None,
     }
 }
@@ -295,7 +297,12 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
         h.key("Shift+Tab");
         assert_eq!(section(h), Some(1));
         let keymap = h.see::<Keymap>(&()).unwrap().clone();
-        let problems = h.see::<Tuning>(&()).unwrap().settings.key_problems.clone();
+        let problems = h
+            .see::<CurrentSettings>(&())
+            .unwrap()
+            .settings
+            .key_problems
+            .clone();
         let facts = Facts {
             keymap: &keymap,
             problems: &problems,

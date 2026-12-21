@@ -9,16 +9,16 @@ use pepe_ui::draw::{
     pen::{CRUMBS, Pen, crumb_spots},
 };
 
-use super::{Hints, view::Crumbs};
+use super::{Hints, view::Breadcrumbs};
 use crate::{
     exec::{
-        Cx, Reader, Seen, View,
-        input::{Cursor as Pointer, Source, Under},
+        ComputeView, Cx, TrackingReader, ViewReader,
+        input::{Cursor as Pointer, HitInfo, InputSource},
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Point, Rect},
     },
-    panes::view::{Shown, text_area},
+    panes::view::{ShownFiles, text_area},
     search::view::{Kind, Prompt},
-    servers::view::{Outline, OutlineView, Served},
+    servers::view::{LanguageServer, Outline, OutlineView},
     texts::{
         msg::{Aim, Cause, TextsMsg},
         view::{Caret, CaretView, Text, TextView},
@@ -30,8 +30,8 @@ pub(super) struct Bar;
 
 pub(super) fn bar_area(path: PathBuf) -> AreaRef {
     AreaRef {
-        part: crate::exec::Part::Hints,
-        area: AreaId::Crumbs(path),
+        component: crate::exec::ComponentId::Hints,
+        area: AreaId::Breadcrumbs(path),
     }
 }
 
@@ -49,33 +49,33 @@ fn parts(
         .collect()
 }
 
-impl View<Crumbs> for Bar {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> Vec<String> {
+impl ComputeView<Breadcrumbs> for Bar {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> Vec<String> {
         let read = (
-            seen.see::<Text>(path),
-            seen.see::<Caret>(path),
-            seen.see::<Outline>(path),
+            seen.read::<Text>(path),
+            seen.read::<Caret>(path),
+            seen.read::<Outline>(path),
         );
 
         parts(read).into_iter().map(|symbol| symbol.name).collect()
     }
 }
 
-impl View<Area> for Bar {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+impl ComputeView<Area> for Bar {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl View<Place> for Bar {
+impl ComputeView<Place> for Bar {
     /// Под текстом и колонкой авторов, которые `Panes` для неё поднял.
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> PlaceView {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
         let Some((_, text)) = seen.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
         let text = text.rect;
         let blame = AreaRef {
-            part: crate::exec::Part::Vcs,
+            component: crate::exec::ComponentId::Vcs,
             area: AreaId::Blame(path.clone()),
         };
         let blame = seen.place(&blame).map(|(_, place)| place.rect.x);
@@ -94,24 +94,27 @@ impl View<Place> for Bar {
 
 /// У текста `path` крошки: поддержан, язык включён и в пределе, готовый сервер языка отдаёт
 /// строение.
-fn has(path: &PathBuf, seen: &Seen) -> bool {
-    let Some(text) = seen.see::<Text>(path).filter(|text| text.supported) else {
+fn has(path: &PathBuf, seen: &ViewReader) -> bool {
+    let Some(text) = seen.read::<Text>(path).filter(|text| text.supported) else {
         return false;
     };
     let module = text.parsed_as().map(|language| language.module());
 
-    module.is_some_and(|module| seen.see::<Served>(&module).is_some_and(|it| it.symbols))
+    module.is_some_and(|module| {
+        seen.read::<LanguageServer>(&module)
+            .is_some_and(|it| it.symbols)
+    })
 }
 
 impl Hints {
     /// Полосы показанных текстов с крошками; под окошком поиска по проекту у активной панели её
     /// нет.
     pub(super) fn bars(&mut self, cx: &mut Cx<Self>) {
-        let seen = cx.seen();
+        let seen = cx.views();
         let grepping = seen
-            .see::<Prompt>(&())
+            .read::<Prompt>(&())
             .is_some_and(|it| it.kind == Kind::Grep);
-        let wanted: Vec<PathBuf> = seen.see::<Shown>(&()).map_or(Vec::new(), |shown| {
+        let wanted: Vec<PathBuf> = seen.read::<ShownFiles>(&()).map_or(Vec::new(), |shown| {
             let active = usize::from(shown.right);
             let sides = shown.shown.iter().enumerate();
             let sides = sides.filter(|(side, _)| !(grepping && *side == active));
@@ -134,11 +137,11 @@ impl Hints {
 
     /// Нажата часть `index` крошек текста `path`: курсор - в её начало с записью в историю.
     pub(super) fn crumb(path: &PathBuf, index: usize, cx: &mut Cx<Self>) {
-        let seen = cx.seen();
+        let seen = cx.views();
         let read = (
-            seen.see::<Text>(path),
-            seen.see::<Caret>(path),
-            seen.see::<Outline>(path),
+            seen.read::<Text>(path),
+            seen.read::<Caret>(path),
+            seen.read::<Outline>(path),
         );
         let Some(start) = parts(read).get(index).map(|it| it.start) else {
             return;
@@ -150,16 +153,16 @@ impl Hints {
             utf16: false,
         };
         let (path, cause) = (path.clone(), Cause::Jump);
-        cx.to(TextsMsg::Go { path, at, cause });
+        cx.send(TextsMsg::Go { path, at, cause });
     }
 
     /// Над частью крошек - её номер.
-    pub(super) fn crumb_under(path: &PathBuf, at: Point, seen: &Seen) -> Under {
+    pub(super) fn crumb_under(path: &PathBuf, at: Point, seen: &ViewReader) -> HitInfo {
         let Some((_, place)) = seen.place(&bar_area(path.clone())) else {
-            return Under::default();
+            return HitInfo::default();
         };
         let rect = place.rect;
-        let parts = seen.see::<Crumbs>(path).cloned().unwrap_or_default();
+        let parts = seen.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
         let spots = crumb_spots(
             (seen.look(), seen.fonts()),
             (rect.width as f32, rect.height as usize),
@@ -172,24 +175,24 @@ impl Hints {
         });
 
         match hit {
-            Some(index) => Under {
-                source: Source::Row(index),
+            Some(index) => HitInfo {
+                source: InputSource::Row(index),
                 cursor: Pointer::Pointer,
-                ..Under::default()
+                ..HitInfo::default()
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         }
     }
 
     pub(super) fn crumbs_paint(
         path: &PathBuf,
         rect: Rect,
-        (look, seen): (&Look, &Seen),
+        (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
-        let parts = seen.see::<Crumbs>(path).cloned().unwrap_or_default();
-        let lit = match seen.hot(&bar_area(path.clone())) {
-            Some(Source::Row(index)) => Some(index),
+        let parts = seen.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
+        let lit = match seen.hovered_source(&bar_area(path.clone())) {
+            Some(InputSource::Row(index)) => Some(index),
             _ => None,
         };
         let mut pen = Pen {

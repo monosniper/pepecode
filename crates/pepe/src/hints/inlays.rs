@@ -12,9 +12,9 @@ use pepe_lib::{hints::inlays::inlay, lang::syntax::follow::moved};
 
 use super::{Hints, msg::HintsMsg, view::InlaidView};
 use crate::{
-    config::view::{InlaySetting, Language, Languages, Tools},
-    exec::{Cx, Reply, work::Slot},
-    panes::view::Shown,
+    config::view::{InlaySetting, Language, Languages, ToolCommands},
+    exec::{Cx, Reply, work::RequestSlot},
+    panes::view::ShownFiles,
     servers::{
         Servers,
         msg::{Kind, Question, Told, Why},
@@ -45,13 +45,13 @@ impl Known {
     }
 }
 
-fn slot(path: &Path) -> Slot {
-    Slot::of("inlays", path)
+fn slot(path: &Path) -> RequestSlot {
+    RequestSlot::for_file("inlays", path)
 }
 
 /// Видимые строки текста.
 fn seen(cx: &Cx<Hints>, path: &PathBuf) -> Option<Range<usize>> {
-    let rows = &cx.see::<Viewport>(path)?.rows;
+    let rows = &cx.read::<Viewport>(path)?.rows;
     let (first, last) = (rows.first()?, rows.last()?);
 
     Some(first.line..last.line + 1)
@@ -61,12 +61,12 @@ impl Hints {
     /// Подсказки в коде включены: о видимых строках показанных текстов с запасом в страницу, если
     /// о них для нынешнего текста не спрошено и вопрос о файле не ждёт ответа, - вопрос серверам.
     pub(super) fn ask_inlays(&mut self, cx: &mut Cx<Self>) {
-        if !cx.see::<InlaySetting>(&()).is_some_and(|on| *on) {
+        if !cx.read::<InlaySetting>(&()).is_some_and(|on| *on) {
             return;
         }
-        let shown = cx.see::<Shown>(&()).map(|shown| shown.shown.clone());
+        let shown = cx.read::<ShownFiles>(&()).map(|shown| shown.shown.clone());
         for path in shown.into_iter().flatten().flatten() {
-            let Some(text) = cx.see::<Text>(&path).filter(|text| text.supported) else {
+            let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
                 continue;
             };
             let Some(language) = text.parsed_as() else {
@@ -134,7 +134,7 @@ impl Hints {
             return;
         };
         let text = cx
-            .see::<Text>(&path)
+            .read::<Text>(&path)
             .filter(|text| text.revision() == said.revision);
         let Some(text) = text else {
             asking.asked = None;
@@ -160,7 +160,7 @@ impl Hints {
     /// Текст сменился: подсказки едут за правками, место внутри заменённого уходит; закрыт -
     /// забыты.
     pub(super) fn inlays_follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             cx.cancel(slot(path));
             self.asking.remove(path);
             self.inlaid.remove(path, cx);
@@ -175,7 +175,7 @@ impl Hints {
             return;
         }
         let moves = cx
-            .see::<Journal>(path)
+            .read::<Journal>(path)
             .and_then(|journal| journal.since(from));
         let Some(known) = self.inlaid.get_mut(path, cx) else {
             return;
@@ -209,8 +209,8 @@ impl Hints {
     /// Серверы или языки в настройках другие: о текстах языков без сервера спрашивают снова.
     pub(super) fn served_again(&mut self, cx: &mut Cx<Self>) {
         let served = (
-            cx.see::<Tools>(&()).cloned(),
-            cx.see::<Languages>(&()).cloned(),
+            cx.read::<ToolCommands>(&()).cloned(),
+            cx.read::<Languages>(&()).cloned(),
         );
         if self.served.replace(served).as_ref() != self.served.as_ref() {
             self.unserved = BTreeSet::new();

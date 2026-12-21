@@ -3,12 +3,12 @@
                  let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
                      return;
                  };
-                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
+                 open.wheel((delta, phase), place, &cx.views(), cx.now);
 -                self.stop(Some(path), cx);
 +                let others: Vec<_> = self.open.iter().map(|(it, _)| it.clone()).collect();
 +                for other in others.iter().filter(|it| *it != path) {
 +                    if let Some(open) = self.open.get_mut(other, cx) {
-+                        open.wheel((delta, phase), place, &cx.seen(), cx.now);
++                        open.wheel((delta, phase), place, &cx.views(), cx.now);
 +                    }
 +                }
 
@@ -200,8 +200,8 @@
 
 # b.37 меню у текста не едет вбок
 @ texts/view.rs
--        across: view.across.map(|glide| glide.against(cell)),
-+        across: view.across.map(|glide| glide.against(0.0)),
+-        x: view.across.map(|glide| glide.against(cell)),
++        x: view.across.map(|glide| glide.against(0.0)),
 
 # b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs
@@ -210,7 +210,7 @@
 
 # b.39 колесо над другим текстом не останавливает прежний
 @ texts/places.rs
-                 open.wheel((delta, phase), place, &cx.seen(), cx.now);
+                 open.wheel((delta, phase), place, &cx.views(), cx.now);
 -                self.stop(Some(path), cx);
 
 # b.40 опубликован один курсор из нескольких

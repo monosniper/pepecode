@@ -15,7 +15,7 @@ pub mod guard;
 pub mod hints;
 pub mod history;
 pub mod layout;
-mod list;
+mod registry;
 // Инструмент замеров: часы и ожидание настоящие.
 #[cfg(feature = "measure")]
 #[expect(clippy::disallowed_methods)]

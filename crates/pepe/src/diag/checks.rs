@@ -15,17 +15,17 @@ use pepe_lib::diag::{
 
 use super::{Diag, Found, msg::DiagMsg};
 use crate::{
-    config::view::Checks,
+    config::view::CheckSettings,
     exec::{
         Cx,
-        work::{Answer, Lane, Query, Slot},
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     texts::view::Text,
     world::{CheckTarget, Job},
 };
 
 /// Место задания проверок.
-const CHECKS: Slot = Slot::new("checks");
+const CHECKS: RequestSlot = RequestSlot::new("checks");
 
 /// Очередь своих проверок, сроки проверки правленых файлов и что из итогов уже показано.
 #[derive(Default)]
@@ -47,7 +47,7 @@ impl Queue {
     /// Текст файла `path` правят: его проверка - после затихшего набора, если её берёт хоть
     /// одна проверка.
     pub(super) fn soon(&mut self, cx: &Cx<Diag>, path: &Path) {
-        let checks = cx.see::<Checks>(&());
+        let checks = cx.read::<CheckSettings>(&());
         if checks.is_some_and(|checks| checks.list.iter().any(|check| fits(check, path))) {
             self.due.insert(path.to_owned(), cx.now + EDIT_PAUSE);
         }
@@ -82,7 +82,7 @@ impl Diag {
         let targets: Vec<CheckTarget> = (ripe.into_iter())
             .filter_map(|path| {
                 self.queue.due.remove(&path);
-                let text = cx.see::<Text>(&path)?;
+                let text = cx.read::<Text>(&path)?;
                 let text = text.dirty.then(|| text.snapshot.clone());
 
                 Some(CheckTarget { path, text })
@@ -96,7 +96,7 @@ impl Diag {
     /// Ставит проверку файлов `targets` (при `whole` - ещё и всей области) проекта проверками
     /// из настроек в очередь.
     fn run(&mut self, (targets, whole): (Vec<CheckTarget>, bool), cx: &mut Cx<Self>) {
-        let (Some(root), Some(checks)) = (self.root.clone(), cx.see::<Checks>(&())) else {
+        let (Some(root), Some(checks)) = (self.root.clone(), cx.read::<CheckSettings>(&())) else {
             return;
         };
         self.queue.generation += 1;
@@ -128,10 +128,9 @@ impl Diag {
         self.queue.waiting.extend(rest);
         self.queue.running = true;
         let generation = job.generation;
-        let query = Query::new(Lane::Tools, move |world| world.inspect(job));
-        cx.query(query.at(CHECKS).keep(), move |answer| DiagMsg::Checked {
-            generation,
-            answer,
+        let query = Query::new(WorkQueue::Programs, move |world| world.inspect(job));
+        cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
+            DiagMsg::Checked { generation, answer }
         });
     }
 
@@ -139,13 +138,13 @@ impl Diag {
     /// весь проект; правленые тексты - по копии. Проверок нет или проекта нет - ничего.
     pub(super) fn scope(&mut self, cx: &mut Cx<Self>) {
         let none = cx
-            .see::<Checks>(&())
+            .read::<CheckSettings>(&())
             .is_none_or(|checks| checks.list.is_empty());
         if none || self.root.is_none() {
             return;
         }
         let dirty = (cx.ids::<Text>())
-            .filter_map(|path| cx.see::<Text>(path).filter(|text| text.dirty))
+            .filter_map(|path| cx.read::<Text>(path).filter(|text| text.dirty))
             .map(|text| CheckTarget {
                 path: text.snapshot.path().to_owned(),
                 text: Some(text.snapshot.clone()),
@@ -159,7 +158,7 @@ impl Diag {
     /// файлов - вся область.
     pub(super) fn disk_changed(&mut self, paths: &[PathBuf], scope: bool, cx: &mut Cx<Self>) {
         let Some(checks) = cx
-            .see::<Checks>(&())
+            .read::<CheckSettings>(&())
             .filter(|checks| !checks.list.is_empty())
         else {
             return;
@@ -169,7 +168,7 @@ impl Diag {
         }
         // Удалённые файлы отсеет прогон проверок: диск - не в обработчике.
         let targets: Vec<CheckTarget> = (paths.iter())
-            .filter(|path| cx.see::<Text>(*path).is_none())
+            .filter(|path| cx.read::<Text>(*path).is_none())
             .map(|path| CheckTarget {
                 path: path.clone(),
                 text: None,
@@ -251,7 +250,7 @@ impl Diag {
                 self.found.remove(&path, cx);
                 continue;
             }
-            let revision = cx.see::<Text>(&path).map(|text| text.revision());
+            let revision = cx.read::<Text>(&path).map(|text| text.revision());
             self.found.insert(path, Found { revision, problems }, cx);
         }
     }

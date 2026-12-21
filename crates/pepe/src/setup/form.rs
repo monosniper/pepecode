@@ -6,7 +6,10 @@ impl Setup {
     /// Строки раздела `section` с чужим `around` (у "Окружения" - строки `Need`).
     pub(super) fn rows(&self, section: usize, sees: &Sees, around: &Around) -> Vec<Row<RowAction>> {
         if section == ENVIRONMENT {
-            let needs = sees.seen.see::<Environment>(&()).and_then(Option::as_deref);
+            let needs = sees
+                .seen
+                .read::<Environment>(&())
+                .and_then(Option::as_deref);
             let rows = need::rows(needs).into_iter();
 
             return rows
@@ -29,7 +32,7 @@ impl Setup {
     /// Строки раздела, какими их видит пользователь: подписи клавиш, серверы, набранное.
     pub(super) fn shown_rows(&self, open: &Open, sees: &Sees) -> Vec<Row<RowAction>> {
         let label = |act: K| sees.look.keys.get(act).to_owned();
-        let served = |module: usize| sees.seen.see::<Served>(&module).cloned();
+        let served = |module: usize| sees.seen.read::<LanguageServer>(&module).cloned();
         let typed = open.gitlab.as_ref().map(Field::text);
         let around = Around {
             keys: &label,
@@ -167,7 +170,7 @@ impl Setup {
 
     /// Строка `row` раздела видна.
     pub(super) fn reveal(&mut self, row: usize, cx: &mut Cx<Self>) {
-        let Some(sees) = self.sees(&cx.seen()) else {
+        let Some(sees) = self.sees(&cx.views()) else {
             return;
         };
         let Some(open) = self.open.get(&()) else {

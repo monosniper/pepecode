@@ -20,9 +20,9 @@
 
 # 3a.05 кадр в срок не рисуется
 @ exec/mod.rs
--if moved || came || self.painted != Some(self.published.last()) {
+-if moved || came || self.painted_version != Some(self.published.version()) {
 +let _ = came;
-+if moved || self.painted != Some(self.published.last()) {
++if moved || self.painted_version != Some(self.published.version()) {
 
 # 3a.06 мигание не ждёт конца доезда
 @ texts/mod.rs
@@ -31,7 +31,7 @@
 
 # 3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs
- if moved || matches!(key, KeyRef::Caret(_)) {
+ if moved || matches!(key, ViewId::Caret(_)) {
 -self.blinks = Some(cx.now);
 +self.blinks = self.blinks.or(Some(cx.now));
 
@@ -52,13 +52,13 @@
 
 # 3a.11 вид сменился, перенос прежний
 @ texts/mod.rs
--KeyRef::Style(()) | KeyRef::Wraps(()) => {
-+KeyRef::Wraps(()) => {
+-ViewId::Style(()) | ViewId::WrapSetting(()) => {
++ViewId::WrapSetting(()) => {
 
 # 3a.12 чужое оформление не рисуется
 @ texts/view.rs
--let own = seen.ids::<Decor>().filter(|(_, of)| of == path);
-+let own = seen.ids::<Decor>().filter(|(part, of)| of == path && *part == Part::Texts);
+-let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
++let own = seen.ids::<Decorations>().filter(|(part, of)| of == path && *part == ComponentId::Texts);
 
 # 3a.16 рама берёт ввод
 @ layout/mod.rs
@@ -66,10 +66,10 @@
 +                if let Some(gap) = rooms.gaps.iter().position(on).or(Some(0)) {
 
 # 3a.17 рама под текстом
-@ exec/stack.rs
--AreaKind::Cover => COVER,
+@ exec/area_stack.rs
+-AreaKind::PaneCorners => CORNERS_LEVEL,
 -AreaKind::Pane => 0,
-+AreaKind::Cover => 0,
++AreaKind::PaneCorners => 0,
 +AreaKind::Pane => 1,
 
 # 3a.18 раскладка забывает значок при падении
@@ -157,10 +157,10 @@
 
 # 3a.33 мигание начинает прокрутка любого текста
 @ texts/mod.rs
--if !typed(&cx.seen()).is_some_and(|typed| typed.path == path) {
-+if !(typed(&cx.seen()).is_some() || path.is_absolute()) {
+-if !typed(&cx.views()).is_some_and(|typed| typed.path == path) {
++if !(typed(&cx.views()).is_some() || path.is_absolute()) {
 
 # 3a.34 фокус окна мигания не начинает
 @ texts/mod.rs
--KeyRef::Shown(()) | KeyRef::Window(()) => self.blinks = Some(cx.now),
-+KeyRef::Shown(()) | KeyRef::Window(()) => {}
+-ViewId::ShownFiles(()) | ViewId::Window(()) => self.blinks = Some(cx.now),
++ViewId::ShownFiles(()) | ViewId::Window(()) => {}

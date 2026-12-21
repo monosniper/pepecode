@@ -6,9 +6,9 @@ use super::{Packed, Sheet, Shot, Shows, Viewers, failed, picked, reading, room};
 use super::{msg, pdf};
 use crate::{
     exec::{
-        Cx, Seen,
-        view::Sign,
-        work::{Answer, Lane, Query, Slot},
+        Cx, ViewReader,
+        view::WorkIndicator,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     need::{
         Need,
@@ -70,16 +70,18 @@ impl Viewers {
         let (owned, slot) = (path.to_owned(), reading(path));
         match kind {
             ViewKind::Picture => {
-                let query = Query::new(Lane::Reads, move |world| world.picture(&owned));
+                let query = Query::new(WorkQueue::Reads, move |world| world.picture(&owned));
                 let path = path.to_owned();
-                cx.query(query.at(slot), move |answer| ViewersMsg::Decoded {
+                cx.query(query.in_slot(slot), move |answer| ViewersMsg::Decoded {
                     path: path.clone(),
                     answer,
                 });
             }
             ViewKind::Video => {
-                let query = Query::new(Lane::Reads, move |world| world.video(&owned));
-                let query = query.at(slot).sign(Sign::ReadingVideoFrame);
+                let query = Query::new(WorkQueue::Reads, move |world| world.video(&owned));
+                let query = query
+                    .in_slot(slot)
+                    .indicator(WorkIndicator::ReadingVideoFrame);
                 let path = path.to_owned();
                 cx.query(query, move |answer| ViewersMsg::Framed {
                     path: path.clone(),
@@ -87,17 +89,18 @@ impl Viewers {
                 });
             }
             ViewKind::Archive(format) => {
-                let query = Query::new(Lane::Reads, move |world| world.archive(&owned, format));
+                let query =
+                    Query::new(WorkQueue::Reads, move |world| world.archive(&owned, format));
                 let path = path.to_owned();
-                cx.query(query.at(slot), move |answer| ViewersMsg::Listed {
+                cx.query(query.in_slot(slot), move |answer| ViewersMsg::Listed {
                     path: path.clone(),
                     answer,
                 });
             }
             ViewKind::Pdf => {
-                let query = Query::new(Lane::Reads, move |world| world.pdf(&owned));
+                let query = Query::new(WorkQueue::Reads, move |world| world.pdf(&owned));
                 let path = path.to_owned();
-                cx.query(query.at(slot), move |answer| ViewersMsg::Opened {
+                cx.query(query.in_slot(slot), move |answer| ViewersMsg::Opened {
                     path: path.clone(),
                     answer,
                 });
@@ -109,8 +112,8 @@ impl Viewers {
     /// Текст `path` сменился, появился или исчез: вид встаёт, перечитывается со сменой файла
     /// на диске, едет за переименованным, уходит с закрытым.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let seen = cx.seen();
-        let text = seen.see::<Text>(path);
+        let seen = cx.views();
+        let text = seen.read::<Text>(path);
         let viewed = text.filter(|_| ViewKind::of(path) != ViewKind::Text);
         let Some(text) = viewed else {
             // Тот же текст под другим именем - переедет туда, когда о нём скажут; если уже
@@ -132,10 +135,9 @@ impl Viewers {
             }
             return;
         }
-        let from = self
-            .sheets
-            .iter()
-            .find(|(from, sheet)| sheet.opened == text.opened && seen.see::<Text>(*from).is_none());
+        let from = self.sheets.iter().find(|(from, sheet)| {
+            sheet.opened == text.opened && seen.read::<Text>(*from).is_none()
+        });
         match from.map(|(from, _)| from.clone()) {
             Some(from) => self.moved(&from, path.clone(), cx),
             None => self.read(path, stamp, cx),
@@ -145,7 +147,7 @@ impl Viewers {
     /// Вид `from` едет за текстом под имя `to` с масштабом и местом; другой вид файла - читается
     /// заново.
     fn moved(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
-        let text = cx.see::<Text>(&to).map(|text| (text.opened, text.disk));
+        let text = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
         if self.sheets.get(&to).is_some() || ViewKind::of(from) != ViewKind::of(&to) {
             self.forget(from, cx);
             if let Some(stamp) = text.filter(|_| self.sheets.get(&to).is_none()) {
@@ -198,7 +200,7 @@ impl Viewers {
             Ok(picture) => sheet.shows = Shows::Picture(Shot::new(picture, None, cx.now)),
             Err(error) => {
                 sheet.shows = Shows::Broken(error.clone());
-                cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+                cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
             }
         }
     }
@@ -221,7 +223,7 @@ impl Viewers {
             Err(error) => error,
         };
         sheet.shows = Shows::Frame(Some(error.clone()));
-        cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+        cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
         let programs = vec!["ffprobe", "ffmpeg"];
         self.lacking(path, (programs, Purpose::Video), Retry::Reread, cx);
     }
@@ -264,7 +266,7 @@ impl Viewers {
             Ok(book) => sheet.shows = Shows::Pdf(Some(Box::new(book))),
             Err(error) => {
                 sheet.shows = Shows::Broken(error.clone());
-                cx.to(StatusMsg::Fail(format!("{}: {error}", path.display())));
+                cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
             }
         }
         self.settle(path, cx);
@@ -300,7 +302,7 @@ impl Viewers {
 
     /// PDF файла `path` на экране: страница посередине, подъезд полосы, просьбы видимого.
     pub(super) fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let frame = room(path, &cx.seen()).map(|rect| frame_in(rect, &cx.seen()));
+        let frame = room(path, &cx.views()).map(|rect| frame_in(rect, &cx.views()));
         if let Some((book, frame)) = frame.and_then(|frame| Some((self.book_mut(path, cx)?, frame)))
         {
             book.settle(path, frame, cx);
@@ -332,7 +334,7 @@ impl Viewers {
     ) {
         let question = Question::Programs { programs, purpose };
         let path = path.to_owned();
-        let slot = Slot::of("need", &path);
+        let slot = RequestSlot::for_file("need", &path);
         cx.ask::<Need>(question, slot, move |reply| ViewersMsg::Needed {
             path: path.clone(),
             retry,
@@ -353,7 +355,7 @@ impl Viewers {
             (Retry::Unpack, Needed::Present | Needed::Installed) => self.start_unpacking(path, cx),
             (Retry::Reread, Needed::Installed) => {
                 let text = cx
-                    .see::<Text>(path)
+                    .read::<Text>(path)
                     .filter(|_| self.sheets.get(path).is_some());
                 if let Some(text) = text {
                     let stamp = (text.opened, text.disk);
@@ -366,12 +368,12 @@ impl Viewers {
 }
 
 /// Тот же текст `opened` под другим именем.
-fn renamed(opened: u64, seen: &Seen) -> Option<PathBuf> {
+fn renamed(opened: u64, seen: &ViewReader) -> Option<PathBuf> {
     let mut texts = seen.ids::<Text>();
 
     texts
         .find(|path| {
-            seen.see::<Text>(path)
+            seen.read::<Text>(path)
                 .is_some_and(|text| text.opened == opened)
         })
         .cloned()

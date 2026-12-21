@@ -25,23 +25,25 @@ use pepe_ui::draw::{
     pen::{Pen, TreeLit, TreeMarks},
 };
 use shelf::{Shelf, edit};
-use view::{Folders, Listing, NamePlace, PANEL, TREE, Tree, listing};
+use view::{ExpandedFolders, FileTree, NameFieldPlace, PANEL, PanelList, TREE, listing};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
-        Component, Cx, Due, Event, Family, Frames, KeyRef, Part, Seen, Tracked, feeds,
-        input::{Act, Button, Cursor, Input, K, Source, Under},
+        Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
+        ViewTypeId,
+        input::{Action, Button, Cursor, HitInfo, Input, InputSource, K},
         view::{
             Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Window,
         },
+        views_from_state,
     },
     file_ops::{
         msg::FileOpsEvent,
-        view::{Clip, NAME, Naming},
+        view::{FileClipboard, NAME, NameField},
     },
     layout::{msg::LayoutMsg, view::Split},
-    panes::view::Shown,
+    panes::view::ShownFiles,
     vcs::view::names,
 };
 
@@ -83,16 +85,16 @@ const GLIDE_DEADLINE: &str = "доезд дерева";
 
 /// Плашка несомых строк.
 const CARRIED: AreaRef = AreaRef {
-    part: Part::Files,
-    area: AreaId::Ghost,
+    component: ComponentId::Files,
+    area: AreaId::DragPreview,
 };
 
 pub struct Files {
-    shelf: Tracked<Shelf>,
-    panel: Tracked<Panel>,
-    slots: Tracked<Slot>,
-    rail: Tracked<Rail>,
-    carried: Tracked<Carried>,
+    shelf: TrackedMap<Shelf>,
+    panel: TrackedMap<Panel>,
+    slots: TrackedMap<Slot>,
+    rail: TrackedMap<Rail>,
+    carried: TrackedMap<Carried>,
     held: Option<Held>,
     /// Каталоги, которые раскроются, как только появятся в дереве.
     unfold: HashSet<PathBuf>,
@@ -104,30 +106,30 @@ pub struct Files {
     focused: bool,
 }
 
-feeds! { Files {
+views_from_state! { Files {
     shelf: Shelf[id: ()] => {
-        Tree(id),
-        Folders(id),
-        NamePlace(id),
-        Area(AreaRef { part: Part::Files, area: AreaId::Tree }),
+        FileTree(id),
+        ExpandedFolders(id),
+        NameFieldPlace(id),
+        Area(AreaRef { component: ComponentId::Files, area: AreaId::Tree }),
     }
-    panel: Panel[id: ()] => { Area(AreaRef { part: Part::Files, area: AreaId::Panel }) }
-    slots: Slot[area: AreaRef] => { Place(PlaceId { area, by: PANEL }) }
-    rail: Rail[id: ()] => { Area(AreaRef { part: Part::Files, area: AreaId::Rail }) }
+    panel: Panel[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::FilesPanel }) }
+    slots: Slot[area: AreaRef] => { Place(PlaceId { area, parent: PANEL }) }
+    rail: Rail[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::CollapsedPanel }) }
     carried: Carried[id: ()] => {
-        Area(AreaRef { part: Part::Files, area: AreaId::Ghost }),
-        Place(PlaceId { area: CARRIED, by: CARRIED }),
+        Area(AreaRef { component: ComponentId::Files, area: AreaId::DragPreview }),
+        Place(PlaceId { area: CARRIED, parent: CARRIED }),
     }
 } }
 
 impl Default for Files {
     fn default() -> Self {
         Files {
-            shelf: Tracked::starting([((), Shelf::new(PathBuf::new()))]),
-            panel: Tracked::starting([((), Panel::default())]),
-            slots: Tracked::starting([(TREE, Slot)]),
-            rail: Tracked::starting([((), Rail)]),
-            carried: Tracked::default(),
+            shelf: TrackedMap::with_initial([((), Shelf::new(PathBuf::new()))]),
+            panel: TrackedMap::with_initial([((), Panel::default())]),
+            slots: TrackedMap::with_initial([(TREE, Slot)]),
+            rail: TrackedMap::with_initial([((), Rail)]),
+            carried: TrackedMap::default(),
             held: None,
             unfold: HashSet::new(),
             seek: None,
@@ -162,21 +164,21 @@ impl Files {
         if !self.shelf.get(&()).is_some_and(opened) {
             return;
         }
-        let hidden = cx.see::<Split>(&()).is_none_or(|split| split.panel == 0.0);
+        let hidden = cx.read::<Split>(&()).is_none_or(|split| split.panel == 0.0);
         let keys = self.shelf.get(&()).is_some_and(|shelf| shelf.keys);
         match (hidden, keys) {
             (true, _) => {
-                cx.to(LayoutMsg::ShowPanel);
+                cx.send(LayoutMsg::ShowPanel);
                 cx.focus(PANEL);
             }
-            (false, true) => cx.to(LayoutMsg::FlipPanel),
+            (false, true) => cx.send(LayoutMsg::FlipPanel),
             (false, false) => cx.focus(PANEL),
         }
     }
 
     /// Список владельца `part` появился или исчез.
-    fn offered(&mut self, part: Part, cx: &mut Cx<Self>) {
-        let there = cx.see::<Listing>(&part).is_some();
+    fn offered(&mut self, part: ComponentId, cx: &mut Cx<Self>) {
+        let there = cx.read::<PanelList>(&part).is_some();
         let Some(panel) = self.panel.get(&()) else {
             return;
         };
@@ -189,14 +191,17 @@ impl Files {
             if let Some(panel) = self.panel.get_mut(&(), cx) {
                 panel.lists.push(part);
             }
-            cx.to(LayoutMsg::ShowPanel);
+            cx.send(LayoutMsg::ShowPanel);
             return cx.focus(area);
         }
         self.slots.remove(&area, cx);
         if let Some(panel) = self.panel.get_mut(&(), cx) {
             panel.lists.retain(|it| *it != part);
         }
-        if cx.see::<Stack>(&()).is_some_and(|it| it.top == PANEL) {
+        if cx
+            .read::<Stack>(&())
+            .is_some_and(|it| it.focused_root_child == PANEL)
+        {
             cx.focus(EDITOR);
         }
     }
@@ -204,10 +209,10 @@ impl Files {
     /// Клавиши, которые взяла строка ввода, - у панели, если к ней и вернутся; ушли совсем -
     /// показанное по просьбе гаснет.
     fn follow_keys(&mut self, cx: &mut Cx<Self>) {
-        let Some(stack) = cx.see::<Stack>(&()) else {
+        let Some(stack) = cx.read::<Stack>(&()) else {
             return;
         };
-        let keys = *stack.ground() == PANEL;
+        let keys = *stack.focus_without_input() == PANEL;
         if self.shelf.get(&()).is_none_or(|shelf| shelf.keys == keys) {
             return;
         }
@@ -221,7 +226,7 @@ impl Files {
 
     /// Открыт другой проект.
     fn reopen(&mut self, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         if self.shelf.get(&()).is_some_and(|it| it.tree.root() == root) {
             return;
         }
@@ -230,7 +235,7 @@ impl Files {
         self.awaited.clear();
         let shelf = Shelf::new(root.clone());
         if opened(&shelf) {
-            cx.to(LayoutMsg::ShowPanel);
+            cx.send(LayoutMsg::ShowPanel);
             self.list(root, true, cx);
         }
         self.shelf.insert((), shelf, cx);
@@ -260,12 +265,12 @@ impl Files {
 }
 
 impl Component for Files {
-    const PART: Part = Part::Files;
-    const WATCHES: &'static [Family] = &[
-        Family::Window,
-        Family::Project,
-        Family::Stack,
-        Family::Listing,
+    const ID: ComponentId = ComponentId::Files;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Window,
+        ViewTypeId::Project,
+        ViewTypeId::Stack,
+        ViewTypeId::PanelList,
     ];
     type Msg = FilesMsg;
     type Event = crate::exec::Never;
@@ -298,16 +303,16 @@ impl Component for Files {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Project(()) => self.reopen(cx),
-            KeyRef::Stack(()) => {
+            ViewId::Project(()) => self.reopen(cx),
+            ViewId::Stack(()) => {
                 self.follow_keys(cx);
                 self.close_covered(cx);
             }
-            KeyRef::Listing(part) => self.offered(*part, cx),
-            KeyRef::Window(()) => {
-                let focused = cx.see::<Window>(&()).is_some_and(|window| window.focused);
+            ViewId::PanelList(part) => self.offered(*part, cx),
+            ViewId::Window(()) => {
+                let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
                     self.list_all(cx);
                 }
@@ -320,15 +325,15 @@ impl Component for Files {
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let listed = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
         match input {
-            Input::Act(act, _) => self.act(act, cx),
+            Input::Action(act, _) => self.act(act, cx),
             Input::Pointer {
-                source: Source::Head(spot),
+                source: InputSource::FilesPanelHeader(spot),
                 button: Button::Left,
                 ..
             } => self.head(spot, cx),
             Input::Pointer {
                 at,
-                source: Source::Row(row),
+                source: InputSource::Row(row),
                 button,
                 ..
             } => match button {
@@ -336,43 +341,53 @@ impl Component for Files {
                 Button::Right => self.row_menu(row, at, cx),
                 _ => {}
             },
-            Input::Drag { at, pull, .. } => self.pull(at, pull, cx),
-            Input::Drop { at, moved, .. } => self.dropped(at, moved, cx),
+            Input::Drag {
+                at,
+                autoscroll_seconds: pull,
+                ..
+            } => self.pull(at, pull, cx),
+            Input::Release { at, moved, .. } => self.dropped(at, moved, cx),
             Input::Cancel(_) => _ = self.put_down(cx),
-            Input::Wheel { delta, phase, .. } if *area != AreaId::Rail && !listed => {
+            Input::Wheel { delta, phase, .. } if *area != AreaId::CollapsedPanel && !listed => {
                 self.wheel((delta, phase), cx);
             }
-            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {
+            Input::Wheel { delta, phase, .. } if *area == AreaId::FilesPanel => {
                 self.list_wheel((delta, phase), cx);
             }
             _ => {}
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
         match area {
-            AreaId::Panel => self.panel.get(&())?.under(at, seen),
-            AreaId::Rail => Rail::under(at, seen),
+            AreaId::FilesPanel => self.panel.get(&())?.under(at, seen),
+            AreaId::CollapsedPanel => Rail::under(at, seen),
             AreaId::Tree => {
                 // Несомое ведут и мимо дерева.
                 let beyond = self.held.is_some()
-                    && seen.grabbed(&TREE).is_some()
+                    && seen.captured_source(&TREE).is_some()
                     && carry::speed(at, seen) != 0.0;
                 let Some(row) = self.row_under(at, now, seen) else {
                     // Пустое место - панели: клавиш дереву оно не отдаёт.
-                    return beyond.then(|| Under {
-                        beyond,
-                        ..Under::default()
+                    return beyond.then(|| HitInfo {
+                        autoscrolls: beyond,
+                        ..HitInfo::default()
                     });
                 };
 
-                Some(Under {
-                    menu: Some(Act::Menu),
-                    source: Source::Row(row),
+                Some(HitInfo {
+                    menu_action: Some(Action::Menu),
+                    source: InputSource::Row(row),
                     cursor: Cursor::Pointer,
-                    spot: (row, 0),
-                    beyond,
-                    ..Under::default()
+                    click_group: (row, 0),
+                    autoscrolls: beyond,
+                    ..HitInfo::default()
                 })
             }
             _ => None,
@@ -385,29 +400,29 @@ impl Component for Files {
         rect: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
-        if let (AreaId::Ghost, Some(carried)) = (area, self.carried.get(&())) {
+        if let (AreaId::DragPreview, Some(carried)) = (area, self.carried.get(&())) {
             return carried.paint(rect, look, seen, out);
         }
         let fonts = seen.fonts();
         let pen = &mut Pen { out, look, fonts };
         match area {
-            AreaId::Panel => {
+            AreaId::FilesPanel => {
                 if let Some(panel) = self.panel.get(&()) {
                     panel.paint(rect.area(), seen, pen);
                 }
             }
-            AreaId::Rail => Rail::paint(rect, seen, pen),
+            AreaId::CollapsedPanel => Rail::paint(rect, seen, pen),
             AreaId::Tree => {
                 let Some(shelf) = self.shelf.get(&()) else {
                     return;
                 };
-                let edit = edit(&shelf.tree, seen.see::<Naming>(&()));
-                let cut = seen.see::<Clip>(&()).filter(|clip| clip.cut);
+                let edit = edit(&shelf.tree, seen.read::<NameField>(&()));
+                let cut = seen.read::<FileClipboard>(&()).filter(|clip| clip.cut);
                 let marks = TreeMarks {
-                    shown: (seen.see::<Shown>(&()))
+                    shown: (seen.read::<ShownFiles>(&()))
                         .and_then(|shown| shown.active())
                         .map(PathBuf::as_path),
                     found: shelf.found.as_deref(),
@@ -415,8 +430,8 @@ impl Component for Files {
                     drop: (shelf.drop.as_ref()).and_then(|dir| shelf.row_of(dir)),
                     cut: cut.map_or(&[], |clip| &clip.paths),
                 };
-                let lit = match (seen.hot(&TREE), seen.hot(&NAME)) {
-                    (Some(Source::Row(row)), _) => Some(TreeLit::Row(row)),
+                let lit = match (seen.hovered_source(&TREE), seen.hovered_source(&NAME)) {
+                    (Some(InputSource::Row(row)), _) => Some(TreeLit::Row(row)),
                     (_, Some(_)) => Some(TreeLit::Field),
                     _ => None,
                 };
@@ -436,16 +451,24 @@ impl Component for Files {
         }
     }
 
-    fn next_deadline(&self, now: Instant, _: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         if let Some(at) = self.shelf.get(&()).and_then(|it| it.sight.due(now)) {
-            let (frames, why) = (Frames::Until, GLIDE_DEADLINE);
+            let (frames, why) = (RedrawNeed::UntilDeadline, GLIDE_DEADLINE);
 
-            return Some(Due { at, frames, why });
+            return Some(Deadline {
+                at,
+                redraw: frames,
+                name: why,
+            });
         }
         let at = self.held.as_ref().and_then(Held::unfolds)?;
-        let (frames, why) = (Frames::No, UNFOLD_DEADLINE);
+        let (frames, why) = (RedrawNeed::Nothing, UNFOLD_DEADLINE);
 
-        Some(Due { at, frames, why })
+        Some(Deadline {
+            at,
+            redraw: frames,
+            name: why,
+        })
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {

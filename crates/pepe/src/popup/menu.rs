@@ -17,7 +17,7 @@ use super::{
 };
 use crate::{
     exec::{
-        Asker,
+        Responder,
         view::{AreaRef, Origin},
     },
     widget::list::{List, Rows},
@@ -58,7 +58,7 @@ pub(super) enum Kind {
         acts: Vec<K>,
         at: AreaRef,
     },
-    Asked(Asker<Popup>),
+    Asked(Responder<Popup>),
 }
 
 /// Что от меню осталось сделать его владельцу; строки - по номеру среди всех.

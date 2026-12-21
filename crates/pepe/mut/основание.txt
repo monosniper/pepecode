@@ -1,20 +1,20 @@
 # 6.1 область с захватом ушла с экрана - владельцу ничего
 @ exec/input/pointer.rs
--            self.lose_grab();
+-            self.handle_pointer_lost();
 -            self.run();
-+            self.pointing.grabbed = None;
++            self.pointer.captured = None;
          }
 
 # 6.2 несомое при потере захвата кладётся, а не возвращается
-@ exec/input/pointer/grab.rs
--            true => self.cancel_grab(),
--            false => self.lost(),
-+            _ => self.lost(),
+@ exec/input/pointer/capture.rs
+-            true => self.cancel_drag(),
+-            false => self.finish_drag_in_place(),
++            _ => self.finish_drag_in_place(),
 
 # 1.1 проходящее нажатие съедено
 @ exec/input/keys.rs
--                        Next::Down => continue,
-+                        Next::Down => {
+-                        Unhandled::Down => continue,
++                        Unhandled::Down => {
 +                            stopped = true;
 +
 +                            None
@@ -28,7 +28,7 @@
 -        }
          // Стек отдаёт последний шаг первым: о нажатии узнают до того, как оно исполнено.
          for (area, text) in passed.into_iter().rev() {
-             self.push(Step::Input(area, Input::Passed { act, text }));
+             self.push(Step::Input(area, Input::UnhandledKey { action: act, text }));
          }
 +        if let Some((_, step)) = done {
 +            self.push(step);
@@ -36,8 +36,8 @@
 
 # 1.3 одиночный модификатор приходит списку
 @ exec/input/keys.rs
--                    if keys.passing && !press.is_modifier() {
-+                    if keys.passing {
+-                    if keys.sees_unhandled && !press.is_modifier() {
++                    if keys.sees_unhandled {
 
 # 2.1 строку закрывает и правая кнопка
 @ exec/input/pointer.rs
@@ -51,13 +51,19 @@
 
 # 2.3 нажатие в саму строку - мимо неё
 @ exec/input/pointer.rs
--            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. })) && !path.contains(it)
-+            matches!(kind(it), Some(AreaKind::Line { dismiss: true, .. }))
+-            matches!(
+-                kind(it),
+-                Some(AreaKind::InputLine {
+-                    closes_on_outside_click: true,
+-                    ..
+-                })
+-            ) && !path.contains(it)
++            matches!(kind(it), Some(AreaKind::InputLine { closes_on_outside_click: true, .. }))
 
 # 2.4 поиск в файле закрывается нажатием мимо
 @ search/line.rs
--                dismiss: self.kind() != Kind::Find,
-+                dismiss: true,
+-                closes_on_outside_click: self.kind() != Kind::Find,
++                closes_on_outside_click: true,
 
 # 4.1 под окошком вопроса сочетание записывается
 @ exec/input/keys.rs
@@ -66,18 +72,20 @@
 
 # 4.2 модификатор записан сочетанием
 @ exec/input/keys.rs
-         if let Some(area) = recorder(&links).cloned() {
+         if let Some(area) = shortcut_capturer(&links).cloned() {
 -            if !press.is_modifier() {
 +            if true {
 
 # 10.1 под окошком текст отвечает указателю
 @ exec/input/pointer.rs
--        let hit = hit.filter(|(area, _)| !self.barred(area));
+-        let hit = hit.filter(|(area, _)| !self.is_blocked_by_overlay(area));
 
 # 10.2 под окошком отвечает и рамка
 @ exec/input/pointer.rs
--        self.missed(area).iter().any(|(_, (_, passes))| !passes)
-+        !self.framed(area) && self.missed(area).iter().any(|(_, (_, passes))| !passes)
+-        self.overlays_above(area)
+-            .iter()
+-            .any(|(_, (_, passes))| !passes)
++        !self.is_window_frame(area) && self.overlays_above(area).iter().any(|(_, (_, passes))| !passes)
 
 # 7.1 сообщение о сбое снимает команда, которая его вызвала
 @ status/mod.rs
@@ -85,7 +93,7 @@
 
 # 7.2 сообщение о сбое не снимается и следующей командой
 @ status/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => self.fell = false,
+-            Event::Exec(ExecEvent::UserInput(_)) => self.fell = false,
 
 # 7.3 просьба записать чистый текст сообщения не снимает
 @ texts/files.rs
@@ -114,17 +122,17 @@
 
 # 8.1 память разбора не стареет
 @ exec/work/cache.rs
--            Lane::Highlight => self.colors.touch(touch),
-+            Lane::Highlight => {}
+-            WorkQueue::Highlight => self.colors.invalidate(touch),
++            WorkQueue::Highlight => {}
 
 # 9.1 отмена снимает работу, которая меняет мир
 @ exec/work/works.rs
--            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.keep && !but(it),
+-            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.must_finish && !but(it),
 +            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
 
 # М.1 меню под точкой уходит дому, а не владельцу
 @ exec/input/pointer.rs
--            Some(act) if act != Act::Menu => self.route(act, under.source, area),
+-            Some(act) if act != Action::Menu => self.route(act, under.source, area),
 +            Some(act) => self.route(act, under.source, area),
 
 # 6.3 ползунок спрятанного текста не отпущен
@@ -136,16 +144,18 @@
 # r.1 нажатие, закрывшее меню, идёт туда, что было под точкой до закрытия
 @ exec/input/pointer.rs
  // Закрытое могло сдвинуть области: под точкой - нынешняя.
--let Some((area, under)) = self.hit(at, pressed) else {
+-let Some((area, under)) = self.area_at(at, pressed) else {
 -return;
 -};
- if let Some(area) = (self.takes_keys(&area)).filter(|it| !under.still && !self.kept(it)) {
+         if let Some(area) = (self.focus_target(&area))
+             .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
+         {
 @ exec/input/pointer.rs
  // Область с клавишами отвечает о точке иначе, чем без них.
--let Some((area, under)) = self.hit(at, pressed) else {
+-let Some((area, under)) = self.area_at(at, pressed) else {
 -return;
 -};
--let act = under.act(button);
+-let act = under.button_action(button);
 
 # r.2 вопрос о файле выше окошка в цепочке клавиш
 @ exec/input/keys.rs
@@ -157,11 +167,11 @@
 +        Context::Menu,
 
 # r.3 строка, выбранная снова, помнит прежнее место возврата клавиш
-@ exec/stack.rs
--            self.back.insert(area, before);
+@ exec/area_stack.rs
+-            self.focus_return.insert(area, before);
 -        }
 -    }
-+            self.back.entry(area).or_insert(before);
++            self.focus_return.entry(area).or_insert(before);
 +        }
 +    }
 
@@ -186,9 +196,9 @@
 +            Some(window(seen))
 
 # r.7 вернулись к месту нажатия - нести перестали
-@ exec/input/pointer/grab.rs
--        held.moved |= held.grab != Grab::Carry || path > far;
-+        held.moved = held.grab != Grab::Carry || path > far;
+@ exec/input/pointer/capture.rs
+-        held.moved |= held.capture != PointerCapture::DragItem || path > far;
++        held.moved = held.capture != PointerCapture::DragItem || path > far;
 
 # r.8 отпускание правой кнопки кончает протяжку левой
 @ exec/input/pointer.rs
@@ -197,8 +207,8 @@
 
 # r.9 нажатие отложенного закрытия окна не отменяет
 @ guard/mod.rs
--            Event::Exec(ExecEvent::Acted(_)) => {
-+            Event::Exec(ExecEvent::Acted(crate::exec::Action::Key)) => {
+-            Event::Exec(ExecEvent::UserInput(_)) => {
++            Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => {
 
 # r.10 зажатые модификаторы от окна до исполнителя не доходят
 @ world/cycle.rs
@@ -212,6 +222,6 @@
 
 # r.12 колесо над окошком не листает текст
 @ popup/mod.rs
--            _ => under.rolls_text(),
+-            _ => under.with_wheel_to_text(),
 +            _ if *area != AreaId::Menu => under,
-+            _ => under.rolls_text(),
++            _ => under.with_wheel_to_text(),

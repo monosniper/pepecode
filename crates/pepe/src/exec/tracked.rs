@@ -3,43 +3,43 @@
 use std::collections::BTreeMap;
 
 use super::{
-    Component, Cx, fuse,
-    key::{Key, KeyRef, Reader, Value},
+    Component, Cx, panic_injection,
+    published::{TrackingReader, ViewId, ViewType, ViewValue},
 };
 
 /// Единица состояния: чья она и какие экземпляры питает; выводит `feeds!`.
-pub trait Unit: Sized + 'static {
+pub trait TrackedState: Sized + 'static {
     type Owner: Component;
     type Id: Ord + Clone;
 
-    fn feeds(id: &Self::Id, out: &mut dyn FnMut(KeyRef));
+    fn affected_views(id: &Self::Id, out: &mut dyn FnMut(ViewId));
 }
 
 /// Вид экземпляра семейства `K`: функция единицы и прочитанного чужого.
-pub trait View<K: Key>: Unit {
-    fn view(&self, id: &Self::Id, seen: &mut Reader) -> K::Value;
+pub trait ComputeView<K: ViewType>: TrackedState {
+    fn compute_view(&self, id: &Self::Id, seen: &mut TrackingReader) -> K::Value;
 }
 
 /// Виды компонента по экземпляру; выводит `feeds!`.
-pub trait Publishes {
+pub trait ViewSource {
     /// Вид экземпляра `key`; `None` - единицы нет.
-    fn view(&self, key: &KeyRef, seen: &mut Reader) -> Option<Value>;
+    fn compute_view(&self, key: &ViewId, seen: &mut TrackingReader) -> Option<ViewValue>;
     /// Экземпляры всех единиц.
-    fn keys(&self, out: &mut dyn FnMut(KeyRef));
+    fn view_ids(&self, out: &mut dyn FnMut(ViewId));
 }
 
-pub struct Tracked<T: Unit>(BTreeMap<T::Id, T>);
+pub struct TrackedMap<T: TrackedState>(BTreeMap<T::Id, T>);
 
-impl<T: Unit> Default for Tracked<T> {
+impl<T: TrackedState> Default for TrackedMap<T> {
     fn default() -> Self {
-        Tracked(BTreeMap::new())
+        TrackedMap(BTreeMap::new())
     }
 }
 
-impl<T: Unit> Tracked<T> {
+impl<T: TrackedState> TrackedMap<T> {
     /// Единицы, которые есть у компонента с начала: их экземпляры публикует старт исполнителя.
-    pub fn starting(units: impl IntoIterator<Item = (T::Id, T)>) -> Self {
-        Tracked(units.into_iter().collect())
+    pub fn with_initial(units: impl IntoIterator<Item = (T::Id, T)>) -> Self {
+        TrackedMap(units.into_iter().collect())
     }
 
     pub fn get(&self, id: &T::Id) -> Option<&T> {
@@ -56,34 +56,34 @@ impl<T: Unit> Tracked<T> {
     }
 
     pub fn get_mut(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
-        fuse::tick();
+        panic_injection::checkpoint();
         let unit = self.0.get_mut(id)?;
-        T::feeds(id, &mut |key| cx.touch(key));
+        T::affected_views(id, &mut |key| cx.touch(key));
 
         Some(unit)
     }
 
     pub fn insert(&mut self, id: T::Id, unit: T, cx: &mut Cx<T::Owner>) -> Option<T> {
-        fuse::tick();
-        T::feeds(&id, &mut |key| cx.touch(key));
+        panic_injection::checkpoint();
+        T::affected_views(&id, &mut |key| cx.touch(key));
 
         self.0.insert(id, unit)
     }
 
     pub fn remove(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<T> {
-        fuse::tick();
+        panic_injection::checkpoint();
         let unit = self.0.remove(id)?;
-        T::feeds(id, &mut |key| cx.touch(key));
+        T::affected_views(id, &mut |key| cx.touch(key));
 
         Some(unit)
     }
 
     /// Та же единица под id `new`; прежняя единица `new` выброшена. `None` - единицы `old` нет.
     pub fn rename(&mut self, old: &T::Id, new: T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
-        fuse::tick();
+        panic_injection::checkpoint();
         let unit = self.0.remove(old)?;
-        T::feeds(old, &mut |key| cx.touch(key));
-        T::feeds(&new, &mut |key| cx.touch(key));
+        T::affected_views(old, &mut |key| cx.touch(key));
+        T::affected_views(&new, &mut |key| cx.touch(key));
 
         Some(self.0.entry(new).insert_entry(unit).into_mut())
     }
@@ -91,44 +91,44 @@ impl<T: Unit> Tracked<T> {
 
 /// Какие единицы компонента какие экземпляры питают. Запись экземпляра - и образец, и значение:
 /// `id` в ней - id единицы; значение, которое образцом не написать, - после `=`.
-macro_rules! feeds {
+macro_rules! views_from_state {
     (@value ($($shape:tt)+) $value:expr) => { $value };
     (@value ($($shape:tt)+)) => { $($shape)+ };
     ($owner:ident { $(
         $field:ident: $unit:ident[$id:ident: $idty:ty] => { $($family:ident($($shape:tt)+) $(= $value:expr)?),+ $(,)? }
     )* }) => {
         $(
-            impl $crate::exec::Unit for $unit {
+            impl $crate::exec::TrackedState for $unit {
                 type Owner = $owner;
                 type Id = $idty;
 
-                fn feeds(id: &$idty, out: &mut dyn FnMut($crate::exec::KeyRef)) {
+                fn affected_views(id: &$idty, out: &mut dyn FnMut($crate::exec::ViewId)) {
                     $({
                         let $id = id.clone();
                         let _ = &$id;
-                        out($crate::exec::KeyRef::$family(
-                            $crate::exec::feeds!(@value ($($shape)+) $($value)?)
+                        out($crate::exec::ViewId::$family(
+                            $crate::exec::views_from_state!(@value ($($shape)+) $($value)?)
                         ));
                     })+
                 }
             }
 
             $(const _: () = {
-                const fn permitted<K: $crate::exec::Key, C>()
+                const fn permitted<K: $crate::exec::ViewType, C>()
                 where
-                    K::Pub: $crate::exec::Permits<C>,
+                    K::Publisher: $crate::exec::CanBePublishedBy<C>,
                 {
                 }
                 permitted::<$family, $owner>();
             };)+
         )*
 
-        impl $crate::exec::Publishes for $owner {
-            fn view(
+        impl $crate::exec::ViewSource for $owner {
+            fn compute_view(
                 &self,
-                key: &$crate::exec::KeyRef,
-                seen: &mut $crate::exec::Reader,
-            ) -> Option<$crate::exec::Value> {
+                key: &$crate::exec::ViewId,
+                seen: &mut $crate::exec::TrackingReader,
+            ) -> Option<$crate::exec::ViewValue> {
                 let _ = &seen;
                 // Экземпляру с id `()` образец его не даёт.
                 $(
@@ -137,25 +137,25 @@ macro_rules! feeds {
                 )*
                 match key {
                     $($(
-                        $crate::exec::KeyRef::$family($($shape)+) => {
+                        $crate::exec::ViewId::$family($($shape)+) => {
                             let unit = self.$field.get($id)?;
-                            let view = <$unit as $crate::exec::View<$family>>::view(unit, $id, seen);
+                            let view = <$unit as $crate::exec::ComputeView<$family>>::compute_view(unit, $id, seen);
 
-                            Some($crate::exec::Value::$family(view))
+                            Some($crate::exec::ViewValue::$family(view))
                         }
                     )+)*
                     _ => None,
                 }
             }
 
-            fn keys(&self, out: &mut dyn FnMut($crate::exec::KeyRef)) {
+            fn view_ids(&self, out: &mut dyn FnMut($crate::exec::ViewId)) {
                 let _ = &out;
                 $(for (id, _) in self.$field.iter() {
-                    <$unit as $crate::exec::Unit>::feeds(id, out);
+                    <$unit as $crate::exec::TrackedState>::affected_views(id, out);
                 })*
             }
         }
     };
 }
 
-pub(crate) use feeds;
+pub(crate) use views_from_state;

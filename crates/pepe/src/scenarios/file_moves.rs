@@ -10,12 +10,12 @@ use pepe_ui::{
 use super::harness::{Harness, both};
 use crate::{
     exec::{
-        Part,
+        ComponentId,
         input::{Button, Cursor},
         view::AreaId,
     },
-    file_ops::view::Naming,
-    files::view::Tree,
+    file_ops::view::NameField,
+    files::view::FileTree,
     popup::view::{Dialog, DialogView},
 };
 
@@ -29,7 +29,7 @@ const FILES: &[(&str, &str)] = &[
 /// Клавиши - дереву, выбрана строка `name`.
 fn at(h: &mut Harness, name: &str) {
     h.choose(name);
-    assert_eq!(h.see::<Tree>(&()).unwrap().marked, 1);
+    assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
 }
 
 /// Клавиша и всё, что она начала.
@@ -53,7 +53,7 @@ fn said(h: &Harness) -> Option<&str> {
 }
 
 fn question<'a>(h: &'a Harness, name: &str) -> &'a DialogView {
-    let id = AreaId::Standing((Part::Disk, h.path(name)));
+    let id = AreaId::FileQuestion((ComponentId::Disk, h.path(name)));
 
     h.see::<Dialog>(&id).expect("вопрос о файле")
 }
@@ -149,17 +149,17 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
     both(FILES, |h| {
         h.click_row("src");
         h.click_row("src/in");
-        let drop = |h: &Harness| h.see::<Tree>(&()).unwrap().drop.clone();
+        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop.clone();
         h.exec.press(h.row("src"), Button::Left);
-        h.exec.pointer(h.row("src/in"));
+        h.exec.move_pointer(h.row("src/in"));
         assert_eq!(h.exec.cursor(), Cursor::Grabbing, "протяжка идёт");
         assert_eq!(drop(h), None, "во вложенную");
-        h.exec.pointer(h.row("src"));
+        h.exec.move_pointer(h.row("src"));
         assert_eq!(drop(h), None, "в себя");
-        h.exec.pointer(h.row("src/in/d.txt"));
+        h.exec.move_pointer(h.row("src/in/d.txt"));
         assert_eq!(drop(h), None);
         let inner = h.row("src/in");
-        h.exec.pointer(inner);
+        h.exec.move_pointer(inner);
         h.exec.release(inner, Button::Left);
         h.settle();
         assert!(exists(h, "src/in/d.txt") && exists(h, "src/c.txt"));
@@ -167,7 +167,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
         assert_eq!(h.tree()[0], "src<*");
         // Esc отменяет протяжку: отпущенное над чужой папкой не переносится.
         h.exec.press(h.row("src/in"), Button::Left);
-        h.exec.pointer(h.row("b.txt"));
+        h.exec.move_pointer(h.row("b.txt"));
         h.key("Esc");
         h.exec.release(h.row("b.txt"), Button::Left);
         h.settle();
@@ -236,7 +236,7 @@ fn found_lines_move_with_the_renamed_folder_at_once() {
 #[test]
 fn rename_field_selects_the_stem_before_the_last_dot() {
     both(&[("archive.tar.gz", "а"), (".env", "б")], |h| {
-        let selection = |h: &Harness| h.see::<Naming>(&()).unwrap().selection;
+        let selection = |h: &Harness| h.see::<NameField>(&()).unwrap().selection;
         at(h, "archive.tar.gz");
         h.key("Shift+F6");
         assert_eq!(selection(h), Some((0, 11)));

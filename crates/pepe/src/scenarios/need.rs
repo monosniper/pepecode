@@ -4,20 +4,20 @@ use pepe_lib::platform::needs::CLAUDE_SETUP;
 
 use super::{
     harness::{Harness, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     config::view::Language,
     exec::{
-        Part, Reply,
-        view::{AreaId, Sign, Working},
+        ComponentId, Reply,
+        view::{AreaId, WorkIndicator, WorkIndicators},
     },
     need::{
         msg::{Answer, NeedMsg, Purpose, Question},
         view::Environment,
     },
     popup::view::Dialog,
-    servers::view::{Served, ServerState},
+    servers::view::{LanguageServer, ServerState},
     world::{Installed, Missing},
 };
 
@@ -42,7 +42,8 @@ fn ask(h: &mut Harness, question: Question) {
 }
 
 fn needs(h: &Harness) -> Vec<Reply<Answer>> {
-    h.see::<Note>(&()).map_or(Vec::new(), |it| it.needs.clone())
+    h.see::<ObserverRecord>(&())
+        .map_or(Vec::new(), |it| it.needs.clone())
 }
 
 fn title(h: &Harness) -> String {
@@ -53,8 +54,8 @@ fn title(h: &Harness) -> String {
     })
 }
 
-fn signs(h: &Harness) -> Vec<Sign> {
-    let signs = h.see::<Working>(&()).unwrap();
+fn signs(h: &Harness) -> Vec<WorkIndicator> {
+    let signs = h.see::<WorkIndicators>(&()).unwrap();
 
     signs.iter().map(|(sign, _)| *sign).collect()
 }
@@ -73,7 +74,7 @@ fn php(h: &mut Harness, names: &[&str]) {
 }
 
 fn state(h: &Harness) -> Option<ServerState> {
-    let served = h.see::<Served>(&Language::Php.module())?;
+    let served = h.see::<LanguageServer>(&Language::Php.module())?;
 
     Some(served.state)
 }
@@ -111,7 +112,7 @@ fn allowed_server_is_installed_and_started() {
         h.open("a.php", false);
         h.key("Enter");
         assert_eq!(state(h), Some(ServerState::Preparing));
-        assert_eq!(signs(h), [Sign::Providing]);
+        assert_eq!(signs(h), [WorkIndicator::Providing]);
         h.settle();
         assert_eq!(h.provided(), ["PHPantom"]);
         assert_eq!((state(h), signs(h)), (Some(ServerState::Running), vec![]));
@@ -133,7 +134,7 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
         );
         h.absent(NO_PHP);
         h.key("Enter");
-        assert_eq!(signs(h), [Sign::Installing]);
+        assert_eq!(signs(h), [WorkIndicator::Installing]);
         h.settle();
         let curl = Missing::Package {
             program: "curl",
@@ -316,7 +317,7 @@ fn question_waits_for_the_survey() {
     for reversed in [false, true] {
         let mut h = Harness::unstarted(FILES, reversed);
         h.exec.start();
-        assert!(signs(&h).contains(&Sign::CheckingEnvironment));
+        assert!(signs(&h).contains(&WorkIndicator::CheckingEnvironment));
         assert_eq!(h.see::<Environment>(&()), Some(&None));
         ask(&mut h, video());
         h.exec.send(NeedMsg::Survey);
@@ -386,7 +387,7 @@ fn reset_keeps_what_was_decided() {
         h.open("a.php", false);
         assert!(h.title().is_some());
         let surveys = h.surveys();
-        h.exec.fell(Part::Need);
+        h.exec.panic_component(ComponentId::Requirements);
         h.settle();
         assert!(title(h).contains("PHPantom"), "спрошено снова");
         ask(h, video());
@@ -405,7 +406,7 @@ fn question_outlives_the_fallen_popup() {
     both(FILES, |h| {
         without(h, &["ffmpeg"]);
         ask(h, video());
-        h.exec.fell(Part::Popup);
+        h.exec.panic_component(ComponentId::Popup);
         h.settle();
         assert_eq!((h.popup(AreaId::Modal), needs(h)), (false, vec![]));
         without(h, &["ffmpeg"]);

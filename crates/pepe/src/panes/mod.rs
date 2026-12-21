@@ -29,13 +29,18 @@ use pepe_ui::draw::{
     pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
 };
 use sides::Sides;
-use view::{Islands, Landing, Shown, Tabs, strip};
+use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, strip};
 
 use crate::{
     exec::{
-        Component, Cx, Due, Family, Frames, KeyRef, Part, Reply, Seen, Tracked, feeds,
-        input::{Act, Button, Cursor as Pointer, Input, Source, Tip, TipText, Under},
+        Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
+        ViewTypeId,
+        input::{
+            Action, Button, Cursor as Pointer, HitInfo, Input, InputSource, TooltipContent,
+            TooltipText,
+        },
         view::{Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack},
+        views_from_state,
     },
     layout::view::Favicon,
     popup::msg::Picked,
@@ -49,8 +54,8 @@ use crate::{
 
 /// Протягиваемая вкладка над окном.
 const GHOST: AreaRef = AreaRef {
-    part: Part::Panes,
-    area: AreaId::Ghost,
+    component: ComponentId::Panes,
+    area: AreaId::DragPreview,
 };
 
 const GLIDE_DEADLINE: &str = "доезд вкладок";
@@ -78,44 +83,44 @@ impl Tab {
 struct Band;
 
 pub struct Panes {
-    sides: Tracked<Sides>,
-    tabs: Tracked<Tab>,
-    bands: Tracked<Band>,
-    ghost: Tracked<Ghost>,
+    sides: TrackedMap<Sides>,
+    tabs: TrackedMap<Tab>,
+    bands: TrackedMap<Band>,
+    ghost: TrackedMap<Ghost>,
     held: Option<Held>,
     wheel: Whole,
     /// Порядок вкладок прошлого сеанса, пока его тексты читаются.
     order: Option<Order>,
 }
 
-feeds! { Panes {
+views_from_state! { Panes {
     sides: Sides[id: ()] => {
-        Shown(id),
+        ShownFiles(id),
         Tabs(id),
-        Islands(id),
-        Area(AreaRef { part: Part::Panes, area: AreaId::Editor }),
+        PaneRects(id),
+        Area(AreaRef { component: ComponentId::Panes, area: AreaId::Editor }),
     }
     tabs: Tab[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { part: Part::Texts, area: AreaId::Text(path) }, by: EDITOR }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: EDITOR }),
     }
     bands: Band[right: bool] => {
-        Area(AreaRef { part: Part::Panes, area: AreaId::Strip { right } }),
-        Place(PlaceId { area: AreaRef { part: Part::Panes, area: AreaId::Strip { right } }, by: EDITOR }),
+        Area(AreaRef { component: ComponentId::Panes, area: AreaId::TabBar { right } }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Panes, area: AreaId::TabBar { right } }, parent: EDITOR }),
     }
     ghost: Ghost[id: ()] => {
-        Landing(id),
+        NewPanePreview(id),
         Area(GHOST),
-        Place(PlaceId { area: GHOST, by: GHOST }),
+        Place(PlaceId { area: GHOST, parent: GHOST }),
     }
 } }
 
 impl Default for Panes {
     fn default() -> Self {
         Panes {
-            sides: Tracked::starting([((), Sides::default())]),
-            tabs: Tracked::default(),
-            bands: Tracked::starting([(false, Band), (true, Band)]),
-            ghost: Tracked::default(),
+            sides: TrackedMap::with_initial([((), Sides::default())]),
+            tabs: TrackedMap::default(),
+            bands: TrackedMap::with_initial([(false, Band), (true, Band)]),
+            ghost: TrackedMap::default(),
             held: None,
             wheel: Whole::default(),
             order: None,
@@ -131,7 +136,7 @@ impl Panes {
         let before = shown(self);
         let texts: BTreeMap<u64, &PathBuf> = cx
             .ids::<Text>()
-            .filter_map(|path| Some((cx.see::<Text>(path)?.opened, path)))
+            .filter_map(|path| Some((cx.read::<Text>(path)?.opened, path)))
             .collect();
         let mut stale: Vec<(PathBuf, Option<&PathBuf>)> = self
             .tabs
@@ -185,7 +190,7 @@ impl Panes {
             regrouped = true;
         }
         if shown(self) != before || regrouped {
-            cx.to(PanesMsg::Reveal);
+            cx.send(PanesMsg::Reveal);
         }
     }
 
@@ -210,7 +215,7 @@ impl Panes {
     /// Место, с которого уходят: файл активной панели и курсор в нём.
     fn here(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
         let path = self.shown()?;
-        let cursor = cx.see::<Caret>(&path)?.cursor;
+        let cursor = cx.read::<Caret>(&path)?.cursor;
 
         Some((path, cursor))
     }
@@ -224,12 +229,12 @@ impl Panes {
         step(sides);
         let now = sides.active();
         if let Some((path, cursor)) = here.filter(|(path, _)| Some(path) != now) {
-            let searching = searching(&cx.seen());
+            let searching = searching(&cx.views());
             cx.emit(PanesEvent::Left {
                 from: (path, cursor),
                 searching,
             });
-            cx.to(PanesMsg::Reveal);
+            cx.send(PanesMsg::Reveal);
         }
     }
 
@@ -257,7 +262,7 @@ impl Panes {
             tab.placed = true;
         }
         if show {
-            cx.to(PanesMsg::Reveal);
+            cx.send(PanesMsg::Reveal);
             if !stay {
                 cx.focus(EDITOR);
             }
@@ -273,16 +278,16 @@ impl Panes {
             .is_some_and(|sides| sides.carry(path, to))
         {
             self.settle(cx);
-            cx.to(PanesMsg::Reveal);
+            cx.send(PanesMsg::Reveal);
             cx.focus(EDITOR);
         }
     }
 
     /// Место пустого редактора и его частей; есть вкладка или нет проекта - `None`.
-    fn empty(&self, pen: &Pen, seen: &Seen) -> Option<(draw::Area, EmptyPlace)> {
-        let project = seen.see::<Project>(&())?;
+    fn empty(&self, pen: &Pen, seen: &ViewReader) -> Option<(draw::Area, EmptyPlace)> {
+        let project = seen.read::<Project>(&())?;
         let none = self.sides.get(&())?.rows[0].is_empty();
-        let island = seen.see::<Islands>(&())?.0[0]?;
+        let island = seen.read::<PaneRects>(&())?.0[0]?;
         let there = none && !project.as_os_str().is_empty();
 
         there.then(|| (island.text, EmptyPlace::new(pen, island.text)))
@@ -291,15 +296,22 @@ impl Panes {
 
 /// Клавиши - у редактора, у предпросмотра рядом с текстом (выделение в нём клавиш у
 /// редактора не отнимает) или у строки ввода, взявшей их у них, а не у панели рядом.
-fn focused(seen: &Seen) -> bool {
-    let stack = seen.see::<Stack>(&());
+fn focused(seen: &ViewReader) -> bool {
+    let stack = seen.read::<Stack>(&());
 
-    stack.is_none_or(|stack| *stack.ground() == EDITOR || stack.ground().part == Part::Preview)
+    stack.is_none_or(|stack| {
+        *stack.focus_without_input() == EDITOR
+            || stack.focus_without_input().component == ComponentId::Preview
+    })
 }
 
 impl Component for Panes {
-    const PART: Part = Part::Panes;
-    const WATCHES: &'static [Family] = &[Family::Text, Family::Rooms, Family::Style];
+    const ID: ComponentId = ComponentId::Panes;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::WindowLayout,
+        ViewTypeId::Style,
+    ];
     type Msg = PanesMsg;
     type Event = PanesEvent;
 
@@ -326,7 +338,7 @@ impl Component for Panes {
             PanesMsg::SaveShown => {
                 if let Some(path) = self.shown() {
                     let (paths, over) = (vec![path], false);
-                    cx.to(TextsMsg::Save { paths, over });
+                    cx.send(TextsMsg::Save { paths, over });
                 }
             }
             PanesMsg::Side { right } => {
@@ -365,13 +377,13 @@ impl Component for Panes {
         match (area, input) {
             (
                 AreaId::Editor,
-                Input::Activate(AreaRef {
+                Input::FocusChild(AreaRef {
                     area: AreaId::Text(path),
                     ..
                 }),
             ) => self.go(cx, |sides| sides.show(&path)),
             (
-                AreaId::Strip { right },
+                AreaId::TabBar { right },
                 Input::Pointer {
                     at, button, source, ..
                 },
@@ -381,15 +393,15 @@ impl Component for Panes {
                 Input::Pointer {
                     at,
                     button: Button::Right,
-                    source: Source::Around,
+                    source: InputSource::EditorMargin,
                     ..
                 },
             ) => self.around(at, cx),
-            (AreaId::Strip { .. }, Input::Drag { at, .. }) => self.pull(at, cx),
-            (AreaId::Strip { .. }, Input::Drop { .. }) => self.release(false, cx),
-            (AreaId::Strip { .. }, Input::Cancel(_)) => self.release(true, cx),
+            (AreaId::TabBar { .. }, Input::Drag { at, .. }) => self.pull(at, cx),
+            (AreaId::TabBar { .. }, Input::Release { .. }) => self.release(false, cx),
+            (AreaId::TabBar { .. }, Input::Cancel(_)) => self.release(true, cx),
             // Листаются ряды панели с клавишами.
-            (AreaId::Strip { right }, Input::Wheel { delta, phase, .. }) => {
+            (AreaId::TabBar { right }, Input::Wheel { delta, phase, .. }) => {
                 let own = self.sides.get(&()).is_some_and(|it| it.right == *right);
                 let wheel = wheel_of(delta, phase, cx.look().line() as f64);
                 if own {
@@ -401,28 +413,34 @@ impl Component for Panes {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         match key {
-            KeyRef::Rooms(()) | KeyRef::Style(()) => self.roll(0, false, cx),
+            ViewId::WindowLayout(()) | ViewId::Style(()) => self.roll(0, false, cx),
             _ => self.follow(cx),
         }
     }
 
-    fn under(&self, area: &AreaId, at: Point, now: Instant, seen: &Seen) -> Option<Under> {
-        let hand = |act, source| Under {
-            act,
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        seen: &ViewReader,
+    ) -> Option<HitInfo> {
+        let hand = |act, source| HitInfo {
+            action: act,
             source,
             cursor: Pointer::Pointer,
-            ..Under::default()
+            ..HitInfo::default()
         };
         match area {
-            AreaId::Strip { right } => {
+            AreaId::TabBar { right } => {
                 let band = strip(*right);
                 let place = seen.place(&band)?.1.rect;
                 let point = (at.x - place.x, at.y - place.y);
                 let mut tabs = self.laid(*right, now, seen).into_iter().rev();
                 let Some((index, path, rect)) = tabs.find(|(.., rect)| rect.contains(point)) else {
-                    return Some(Under::default());
+                    return Some(HitInfo::default());
                 };
                 let cross = tab_cross(rect, seen.look().scale.ui).contains(point);
                 let spot = Rect::new(
@@ -434,22 +452,22 @@ impl Component for Panes {
                 // Нажатую вкладку повели - подсказки нет.
                 let pulled = self.held.as_ref().is_some_and(|held| held.from != at);
                 let tip = (!cross && !pulled).then(|| {
-                    let root = seen.see::<Project>(&()).map_or(Path::new(""), |root| root);
+                    let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
                     let home = platform::home().unwrap_or_default();
-                    let text = TipText::Text(located(path, root, &home).into());
+                    let text = TooltipText::Text(located(path, root, &home).into());
 
-                    Tip { text, spot }
+                    TooltipContent { text, anchor: spot }
                 });
-                let source = Source::Tab {
+                let source = InputSource::Tab {
                     right: *right,
                     index,
                     cross,
                 };
 
-                Some(Under {
-                    menu: Some(Act::Menu),
-                    spot: (index, usize::from(cross)),
-                    tip,
+                Some(HitInfo {
+                    menu_action: Some(Action::Menu),
+                    click_group: (index, usize::from(cross)),
+                    tooltip: tip,
                     ..hand(None, source)
                 })
             }
@@ -463,21 +481,21 @@ impl Component for Panes {
                 };
                 // Поле вокруг текста: правая кнопка - меню показанного текста.
                 let Some((area, place)) = self.empty(&pen, seen) else {
-                    return Some(Under {
-                        menu: Some(Act::Menu),
-                        source: Source::Around,
-                        ..Under::default()
+                    return Some(HitInfo {
+                        menu_action: Some(Action::Menu),
+                        source: InputSource::EditorMargin,
+                        ..HitInfo::default()
                     });
                 };
                 let at = (at.x - area.left as f64, at.y - area.top as f64);
 
                 Some(match place.under(at) {
-                    Some(act) => hand(Some(Act::Key(act)), Source::Empty(act)),
-                    None if place.logo.contains(at) => Under {
-                        source: Source::Logo,
-                        ..Under::default()
+                    Some(act) => hand(Some(Action::Key(act)), InputSource::EmptyEditorButton(act)),
+                    None if place.logo.contains(at) => HitInfo {
+                        source: InputSource::Logo,
+                        ..HitInfo::default()
                     },
-                    None => Under::default(),
+                    None => HitInfo::default(),
                 })
             }
             _ => None,
@@ -490,23 +508,23 @@ impl Component for Panes {
         rect: Rect,
         now: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
         let fonts = seen.fonts();
         let pen = &mut Pen { out, look, fonts };
         match area {
-            AreaId::Strip { right } => {
+            AreaId::TabBar { right } => {
                 let Some(sides) = self.sides.get(&()) else {
                     return;
                 };
                 let shown = sides.shown[usize::from(*right)].as_ref();
-                let hot = seen.hot(&strip(*right));
+                let hot = seen.hovered_source(&strip(*right));
                 let tabs = self.laid(*right, now, seen);
                 let names: Vec<String> = tabs.iter().map(|(_, path, _)| name(path)).collect();
                 let tabs = tabs.iter().zip(&names).map(|(&(at, path, rect), name)| {
                     let lit = match hot {
-                        Some(Source::Tab { index, cross, .. }) if index == at => Some(cross),
+                        Some(InputSource::Tab { index, cross, .. }) if index == at => Some(cross),
                         _ => None,
                     };
 
@@ -524,15 +542,15 @@ impl Component for Panes {
             }
             AreaId::Editor => {
                 if let Some((area, place)) = self.empty(pen, seen) {
-                    let (lit, calm) = match seen.hot(&EDITOR) {
-                        Some(Source::Empty(act)) => (Some(act), true),
-                        hot => (None, hot != Some(Source::Logo)),
+                    let (lit, calm) = match seen.hovered_source(&EDITOR) {
+                        Some(InputSource::EmptyEditorButton(act)) => (Some(act), true),
+                        hot => (None, hot != Some(InputSource::Logo)),
                     };
-                    let logo = seen.see::<Favicon>(&()).map(|icon| (&*icon.0, calm));
+                    let logo = seen.read::<Favicon>(&()).map(|icon| (&*icon.0, calm));
                     pen.part(area, |pen| place.paint(pen, lit, logo));
                 }
             }
-            AreaId::Ghost => {
+            AreaId::DragPreview => {
                 if let Some(ghost) = self.ghost.get(&()) {
                     let rect = pepe_ui::draw::Rect {
                         left: rect.x as f32,
@@ -552,16 +570,20 @@ impl Component for Panes {
     }
 
     /// Доезды соседей и отпущенной вкладки.
-    fn next_deadline(&self, now: Instant, seen: &Seen) -> Option<Due> {
+    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let at = self.moving(now).chain(self.landed(seen)).min()?;
-        let (frames, why) = (Frames::Until, GLIDE_DEADLINE);
+        let (frames, why) = (RedrawNeed::UntilDeadline, GLIDE_DEADLINE);
 
-        Some(Due { at, frames, why })
+        Some(Deadline {
+            at,
+            redraw: frames,
+            name: why,
+        })
     }
 
     /// Отпущенная вкладка на месте: дальше её рисует полоса.
     fn deadline(&mut self, cx: &mut Cx<Self>) {
-        if self.landed(&cx.seen()).is_some_and(|at| at <= cx.now) {
+        if self.landed(&cx.views()).is_some_and(|at| at <= cx.now) {
             self.ghost.remove(&(), cx);
         }
     }

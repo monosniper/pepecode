@@ -24,7 +24,7 @@ use pepe_ui::{
 use crate::{
     config::msg::ConfigMsg,
     exec::view::{Point, WindowView},
-    panes::view::Shown,
+    panes::view::ShownFiles,
     texts::{
         msg::{How, TextsMsg},
         view::{Text, Viewport},
@@ -101,11 +101,11 @@ impl Rig {
         let shown = self
             .bench
             .exec
-            .see::<Shown>(&())
+            .read::<ShownFiles>(&())
             .and_then(|shown| shown.active());
 
         shown.is_some_and(|shown| shown == path)
-            && self.bench.exec.see::<Text>(&path.to_owned()).is_some()
+            && self.bench.exec.read::<Text>(&path.to_owned()).is_some()
     }
 
     /// Работы - полосам, итоги, пришедшее само и наступившие сроки - исполнителю, пока `done`
@@ -117,7 +117,7 @@ impl Rig {
             if done(self) {
                 return true;
             }
-            if self.bench.take() || self.bench.exec.arrive() {
+            if self.bench.take() || self.bench.exec.receive_background() {
                 continue;
             }
             let due = self.bench.exec.sleep_until();
@@ -141,7 +141,7 @@ impl Rig {
     fn pump(&mut self) {
         self.bench.give();
         while self.bench.take() {}
-        while self.bench.exec.arrive() {}
+        while self.bench.exec.receive_background() {}
     }
 
     /// Итоги работ и пришедшее само - исполнителю, пока они идут чаще `QUIET`, затем наступившие
@@ -150,7 +150,7 @@ impl Rig {
         let mut last = Instant::now();
         while last.elapsed() < QUIET {
             self.bench.give();
-            if self.bench.take() || self.bench.exec.arrive() {
+            if self.bench.take() || self.bench.exec.receive_background() {
                 last = Instant::now();
                 continue;
             }
@@ -193,7 +193,7 @@ impl Rig {
 
     /// Команда тексту `path` по его нынешней ревизии, область за курсором не идёт.
     fn edit(&mut self, path: &PathBuf, command: Command) {
-        let Some(text) = self.bench.exec.see::<Text>(path) else {
+        let Some(text) = self.bench.exec.read::<Text>(path) else {
             return;
         };
         let revision = text.revision();
@@ -208,14 +208,14 @@ impl Rig {
     fn top(&self, path: &PathBuf) -> f64 {
         self.bench
             .exec
-            .see::<Viewport>(path)
+            .read::<Viewport>(path)
             .map_or(0.0, |view| view.top)
     }
 
     fn left(&self, path: &PathBuf) -> f64 {
         self.bench
             .exec
-            .see::<Viewport>(path)
+            .read::<Viewport>(path)
             .map_or(0.0, |view| view.left)
     }
 
@@ -229,6 +229,6 @@ impl Rig {
 
     /// Указатель - в точку окна.
     fn point(&mut self, (x, y): (f64, f64)) {
-        self.bench.exec.pointer(Point { x, y });
+        self.bench.exec.move_pointer(Point { x, y });
     }
 }

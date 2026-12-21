@@ -13,19 +13,19 @@ use pepe_lib::{
 };
 
 use super::{Wake, Watched};
-use crate::exec::work::{Feed, SubId};
+use crate::exec::work::{SubscriptionId, SubscriptionSender};
 
 struct Watch {
     /// Каталог: слышно о том, что лежит прямо в нём.
     root: PathBuf,
-    feed: Feed<Watched>,
+    feed: SubscriptionSender<Watched>,
 }
 
 #[derive(Default)]
 struct State {
     /// `None` - слежки нет: ещё не просили или она остановилась.
     watcher: Option<Watcher>,
-    watches: BTreeMap<SubId, Watch>,
+    watches: BTreeMap<SubscriptionId, Watch>,
     /// Каталоги, на которые подписано ядро.
     armed: BTreeSet<PathBuf>,
 }
@@ -155,7 +155,7 @@ impl Watching {
         }
     }
 
-    pub(super) fn watch(&self, root: PathBuf, feed: Feed<Watched>) {
+    pub(super) fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
         let mut state = lock(&self.state);
         if state.watcher.is_none() {
             let (shared, wake) = (Arc::downgrade(&self.state), self.wake.clone());
@@ -175,7 +175,7 @@ impl Watching {
         assert!(receive(&Arc::downgrade(&self.state), &self.wake, batch).is_ok());
     }
 
-    pub(super) fn stop(&self, id: SubId) {
+    pub(super) fn stop(&self, id: SubscriptionId) {
         let mut state = lock(&self.state);
         if state.watches.remove(&id).is_some() {
             state.arm(false);

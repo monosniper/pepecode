@@ -14,27 +14,27 @@ use super::{
 };
 use crate::{
     exec::{
-        Part,
+        ComponentId,
         input::Button,
         view::{AreaId, AreaRef},
     },
     layout::view::FRAME,
-    status::view::{Asking, STATUS},
-    texts::view::Decor,
-    vcs::view::Preparing,
+    status::view::{STATUS, StatusInput},
+    texts::view::Decorations,
+    vcs::view::ReviewStep,
 };
 
 const LINE: AreaRef = AreaRef {
-    part: Part::Vcs,
-    area: AreaId::Prompt,
+    component: ComponentId::Vcs,
+    area: AreaId::InputLine,
 };
 const LINK: AreaRef = AreaRef {
-    part: Part::Vcs,
+    component: ComponentId::Vcs,
     area: AreaId::Status,
 };
 const STEPS: AreaRef = AreaRef {
-    part: Part::Vcs,
-    area: AreaId::Tip,
+    component: ComponentId::Vcs,
+    area: AreaId::InfoPopup,
 };
 const FILES: &[(&str, &str)] = &[("a.txt", "один\n")];
 
@@ -111,7 +111,7 @@ fn open_texts_follow_the_switched_branch() {
             }
             h.finish(done);
         }
-        let note = h.see::<Decor>(&(Part::Vcs, h.path("a.txt")));
+        let note = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
         let note = note.and_then(|it| it.note.clone());
         assert!(
             note.as_ref()
@@ -236,7 +236,8 @@ fn a_review_link_is_asked_in_the_status_line() {
         h.key("Ctrl+X");
         h.work();
         assert_eq!(
-            h.see::<Asking>(&Part::Vcs).map(|it| it.text.as_str()),
+            h.see::<StatusInput>(&ComponentId::Vcs)
+                .map(|it| it.text.as_str()),
             Some("")
         );
         h.key("Ctrl+V");
@@ -267,7 +268,7 @@ fn a_press_in_the_text_keeps_the_link_line() {
 #[test]
 fn without_a_project_there_is_no_link_line() {
     let mut h = Harness::new(&[], false);
-    h.exec.project(PathBuf::new());
+    h.exec.set_project(PathBuf::new());
     h.settle();
     h.key("Ctrl+Shift+M");
     assert!(!asking(&h));
@@ -275,7 +276,7 @@ fn without_a_project_there_is_no_link_line() {
 
 /// Строка ссылки в строке статуса открыта.
 fn asking(h: &Harness) -> bool {
-    h.see::<Asking>(&Part::Vcs).is_some()
+    h.see::<StatusInput>(&ComponentId::Vcs).is_some()
 }
 
 /// Строка шага `index` окошка шагов.
@@ -310,7 +311,7 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         assert!(first.contains(&seconds), "{first:?}");
         // Мир отдал шаг 1, работа ещё не кончена.
         let done = h.start();
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let second = steps(h);
         assert_eq!(
             step(&second, 0),
@@ -331,7 +332,7 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         h.finish(done);
         h.work();
         assert!(steps(h).is_empty(), "просмотр готов - окошка нет");
-        assert!(h.see::<Preparing>(&()).is_none(), "шага нет");
+        assert!(h.see::<ReviewStep>(&()).is_none(), "шага нет");
     });
 }
 
@@ -347,7 +348,7 @@ fn steps_of_a_replaced_review_do_not_come() {
         view(h, "x");
         let done = h.start();
         view(h, "y");
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         let shown = words(h, &STEPS);
         assert_eq!(
             step(&shown, 0),

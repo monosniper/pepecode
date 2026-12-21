@@ -22,19 +22,19 @@ use pepe_ui::{
 use super::{Packed, Sheet, Shot, Shows, pdf::frame_in, unreadable, view::view_area};
 use crate::{
     exec::{
-        Seen,
-        input::{Cursor, Source, Under},
+        ViewReader,
+        input::{Cursor, HitInfo, InputSource},
         view::{Point, Project, Rect},
     },
-    panes::view::{Islands, Shown},
+    panes::view::{PaneRects, ShownFiles},
     texts::view::Text,
     widget::measured,
 };
 
 /// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ листа над текстом.
-pub(super) fn parts(rect: Rect, seen: &Seen) -> (draw::Area, draw::Area) {
+pub(super) fn parts(rect: Rect, seen: &ViewReader) -> (draw::Area, draw::Area) {
     let area = rect.area();
-    let islands = seen.see::<Islands>(&());
+    let islands = seen.read::<PaneRects>(&());
     let sheet = islands.and_then(|islands| {
         islands.sheets().find(|sheet| {
             let across = sheet.left <= area.left && area.left < sheet.left + sheet.width;
@@ -52,7 +52,7 @@ pub(super) fn parts(rect: Rect, seen: &Seen) -> (draw::Area, draw::Area) {
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
-pub(super) fn pane(path: &Path, seen: &Seen) -> Option<Rect> {
+pub(super) fn pane(path: &Path, seen: &ViewReader) -> Option<Rect> {
     let place = seen.place(&view_area(path.to_owned()))?;
     let rect = Some(place.1.rect).filter(|rect| !rect.is_empty())?;
 
@@ -69,8 +69,8 @@ struct Bar {
 
 impl Bar {
     /// Имя, папка, у PDF - число страниц, объём и текущая страница, у видео - кнопка плеера.
-    fn new(path: &Path, sheet: &Sheet, seen: &Seen) -> Bar {
-        let root = seen.see::<Project>(&()).cloned().unwrap_or_default();
+    fn new(path: &Path, sheet: &Sheet, seen: &ViewReader) -> Bar {
+        let root = seen.read::<Project>(&()).cloned().unwrap_or_default();
         let actions = match sheet.playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(Label::OpenInPlayer))],
             false => Vec::new(),
@@ -134,8 +134,8 @@ impl Sheet {
 }
 
 /// Размер файла `path` по отметке диска.
-fn bytes(path: &Path, seen: &Seen) -> Option<u64> {
-    seen.see::<Text>(&path.to_owned())?
+fn bytes(path: &Path, seen: &ViewReader) -> Option<u64> {
+    seen.read::<Text>(&path.to_owned())?
         .disk
         .map(|(_, bytes)| bytes)
 }
@@ -218,8 +218,8 @@ impl Shot {
 }
 
 /// Вид файла `path` показан в активной панели: только у него идёт анимация.
-pub(super) fn active(path: &Path, seen: &Seen) -> bool {
-    let shown = seen.see::<Shown>(&());
+pub(super) fn active(path: &Path, seen: &ViewReader) -> bool {
+    let shown = seen.read::<ShownFiles>(&());
 
     shown
         .and_then(|shown| shown.active())
@@ -232,13 +232,13 @@ impl Sheet {
         &self,
         path: &Path,
         (rect, now): (Rect, Instant),
-        (look, seen): (&Look, &Seen),
+        (look, seen): (&Look, &ViewReader),
         out: &mut Display,
     ) {
         let (bar, area) = parts(rect, seen);
         let active = active(path, seen);
-        let lit = match seen.hot(&view_area(path.to_owned())) {
-            Some(Source::View(spot)) if active => Some(spot),
+        let lit = match seen.hovered_source(&view_area(path.to_owned())) {
+            Some(InputSource::Viewer(spot)) if active => Some(spot),
             _ => None,
         };
         let pen = &mut Pen {
@@ -303,16 +303,16 @@ impl Sheet {
         &self,
         path: &Path,
         (rect, at, now): (Rect, Point, Instant),
-        seen: &Seen,
-    ) -> Under {
+        seen: &ViewReader,
+    ) -> HitInfo {
         // Кнопки другой панели не нажимаются и не подсвечиваются.
         if !active(path, seen) {
-            return Under::default();
+            return HitInfo::default();
         }
         let (bar, area) = parts(rect, seen);
         let inside = |area: draw::Area| {
             let (x, y) = (at.x - area.left as f64, at.y - area.top as f64);
-            Rect::from(area).has(at).then_some((x, y))
+            Rect::from(area).contains(at).then_some((x, y))
         };
         let spot = measured(seen.look(), seen.fonts(), |pen| {
             if let Some(at) = inside(bar) {
@@ -359,18 +359,18 @@ impl Sheet {
             }
         });
         let (source, cursor) = match spot {
-            None | Some((_, true)) => (Source::Nowhere, Cursor::Default),
-            Some((ViewSpot::Picture, _)) => (Source::View(ViewSpot::Picture), Cursor::Grab),
-            Some((spot, _)) => (Source::View(spot), Cursor::Pointer),
+            None | Some((_, true)) => (InputSource::Unnamed, Cursor::Default),
+            Some((ViewSpot::Picture, _)) => (InputSource::Viewer(ViewSpot::Picture), Cursor::Grab),
+            Some((spot, _)) => (InputSource::Viewer(spot), Cursor::Pointer),
         };
 
         let deaf_under_menu = matches!(spot, Some((ViewSpot::Play | ViewSpot::Player, _)));
 
-        Under {
+        HitInfo {
             source,
             cursor,
-            deaf_under_menu,
-            ..Under::default()
+            click_only_closes_menu: deaf_under_menu,
+            ..HitInfo::default()
         }
     }
 }

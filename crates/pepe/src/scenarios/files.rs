@@ -7,21 +7,21 @@ use super::{
     probes::WitnessMsg,
 };
 use crate::{
-    disk::view::Writing,
+    disk::view::PendingWrite,
     exec::{
-        At, Part,
-        input::{Button, Cursor, K, TipText},
+        ComponentCall, ComponentId,
+        input::{Button, Cursor, K, TooltipText},
         place_of,
-        view::{EDITOR, Point, Project, Tip},
+        view::{EDITOR, Point, Project, Tooltip},
     },
-    file_ops::view::{Clip, NAME, Naming},
+    file_ops::view::{FileClipboard, NAME, NameField},
     files::{
         msg::FilesMsg,
-        view::{Folders, PANEL, RAIL, TREE, Tree, listing},
+        view::{ExpandedFolders, FileTree, PANEL, RAIL, TREE, listing},
     },
     layout::{msg::LayoutMsg, view::Split},
-    panes::view::Shown,
-    popup::view::Listed,
+    panes::view::ShownFiles,
+    popup::view::OpenMenu,
     texts::view::Text,
 };
 
@@ -35,7 +35,7 @@ const FILES: &[(&str, &str)] = &[
 /// Клавиши - дереву, выбрана строка `name`.
 fn at(h: &mut Harness, name: &str) {
     h.choose(name);
-    assert_eq!(h.see::<Tree>(&()).unwrap().marked, 1);
+    assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
 }
 
 /// Каталог `name` раскрыт, клавиши - дереву.
@@ -56,7 +56,7 @@ fn name(h: &mut Harness, text: &str) {
 }
 
 fn error(h: &Harness) -> Option<&str> {
-    h.see::<Naming>(&())?.error.as_deref()
+    h.see::<NameField>(&())?.error.as_deref()
 }
 
 fn said(h: &Harness) -> Option<&str> {
@@ -72,7 +72,7 @@ fn exists(h: &Harness, name: &str) -> bool {
 }
 
 fn shown(h: &Harness) -> Option<String> {
-    let path = h.see::<Shown>(&()).unwrap().active()?;
+    let path = h.see::<ShownFiles>(&()).unwrap().active()?;
 
     Some(path.file_name()?.to_string_lossy().into_owned())
 }
@@ -93,7 +93,7 @@ fn click_unfolds_a_folder_and_opens_a_file() {
     both(FILES, |h| {
         assert_eq!(h.tree(), ["src>", "a.txt", "b.txt"]);
         let at = h.row("src");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.click_row("src");
         assert_eq!(h.tree(), ["src<*", " in>", " c.txt", "a.txt", "b.txt"]);
@@ -213,7 +213,7 @@ fn long(scenario: impl Fn(&mut Harness)) {
 }
 
 fn top(h: &Harness) -> f64 {
-    h.see::<Tree>(&()).unwrap().top
+    h.see::<FileTree>(&()).unwrap().top
 }
 
 #[test]
@@ -224,7 +224,7 @@ fn chosen_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
             key(h, "PageDown");
         }
         let page = place_of(&h.exec, &TREE).unwrap().height / 24.0;
-        let selected = h.see::<Tree>(&()).unwrap().selected.unwrap() as f64;
+        let selected = h.see::<FileTree>(&()).unwrap().selected.unwrap() as f64;
         assert!(
             (top(h) + page - selected - 1.0).abs() < 1e-9,
             "у нижнего края"
@@ -237,14 +237,14 @@ fn chosen_row_stays_in_sight_and_the_wheel_is_stopped_by_a_key() {
         let before = top(h);
         h.wheel(at, -1.0);
         assert!(top(h) < before);
-        assert!(h.exec.moving(), "доезд");
+        assert!(h.exec.is_animating(), "доезд");
         h.wait(40);
         key(h, "Up");
-        assert!(!h.exec.moving());
+        assert!(!h.exec.is_animating());
         h.wheel(at, 99.0);
         h.wait(3000);
         assert!((top(h) - (50.0 - page)).abs() < 1e-9, "до последней строки");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.wheel(at, -99.0);
         h.wait(3000);
         key(h, "End");
@@ -288,11 +288,11 @@ fn esc_in_the_tree_scrolls_to_the_chosen() {
 fn press_past_a_menu_selects_the_row() {
     both(FILES, |h| {
         h.press(h.row("b.txt"), Button::Right);
-        assert!(h.see::<Listed>(&()).is_some());
+        assert!(h.see::<OpenMenu>(&()).is_some());
         let (tree, was) = (h.tree(), shown(h));
         let at = h.row("a.txt");
         h.exec.press(at, Button::Left);
-        assert!(h.see::<Listed>(&()).is_none());
+        assert!(h.see::<OpenMenu>(&()).is_none());
         assert_eq!(h.tree(), tree);
         h.exec.release(at, Button::Left);
         h.settle();
@@ -304,10 +304,10 @@ fn press_past_a_menu_selects_the_row() {
             ..at
         };
         h.press(beside, Button::Right);
-        assert!(h.see::<Listed>(&()).is_none());
+        assert!(h.see::<OpenMenu>(&()).is_none());
         h.press(h.row("a.txt"), Button::Right);
         h.press(h.row("src"), Button::Right);
-        assert!(h.see::<Listed>(&()).is_some());
+        assert!(h.see::<OpenMenu>(&()).is_some());
         assert_eq!(h.tree()[0], "src>*");
     });
 }
@@ -323,14 +323,14 @@ fn press_on_the_rail_past_a_menu_only_closes_it() {
         assert_eq!(split(h), 0.0);
         let text = h.text_area("a.txt");
         h.press(h.at(&text, 0, 0), Button::Right);
-        assert!(h.see::<Listed>(&()).is_some());
+        assert!(h.see::<OpenMenu>(&()).is_some());
         let rail = place_of(&h.exec, &RAIL).unwrap();
         let files = Point {
             x: rail.x + rail.width / 2.0,
             y: rail.y + 18.0,
         };
         h.press(files, Button::Left);
-        assert!(h.see::<Listed>(&()).is_none());
+        assert!(h.see::<OpenMenu>(&()).is_none());
         assert_eq!(split(h), 0.0);
         h.press(files, Button::Left);
         assert!(split(h) > 0.0);
@@ -351,7 +351,7 @@ fn found_path_goes_out_with_the_focus() {
         assert_eq!(h.tree(), tree);
         assert!(split(h) > 0.0);
         assert_eq!(h.focus(), h.text_area("a.txt"));
-        let found = |h: &Harness| h.see::<Tree>(&()).unwrap().found.clone();
+        let found = |h: &Harness| h.see::<FileTree>(&()).unwrap().found.clone();
         key(h, "x");
         assert_eq!(found(h), Some(path.clone()), "набор в тексте - не уход");
         key(h, "Alt+1");
@@ -392,11 +392,11 @@ fn panel_hides_comes_back_and_takes_the_keys() {
             x: rail.x + rail.width / 2.0,
             y: rail.y + 18.0,
         };
-        h.exec.pointer(files);
+        h.exec.move_pointer(files);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        let tip = h.see::<Tip>(&()).unwrap().as_ref().map(|tip| &tip.text);
+        let tip = h.see::<Tooltip>(&()).unwrap().as_ref().map(|tip| &tip.text);
         let (name, act) = ("Файлы", Some(K::PanelFiles));
-        assert_eq!(tip, Some(&TipText::Button { name, act }));
+        assert_eq!(tip, Some(&TooltipText::Button { name, action: act }));
         h.press(files, Button::Left);
         assert!(split(h) > 0.0);
         assert_eq!(h.focus(), TREE);
@@ -420,14 +420,16 @@ fn panel_hides_comes_back_and_takes_the_keys() {
 fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        let keys = |h: &Harness| h.see::<Tree>(&()).unwrap().keys;
+        let keys = |h: &Harness| h.see::<FileTree>(&()).unwrap().keys;
         let drawn = |h: &Harness| h.pixels();
         let own = drawn(h);
         key(h, "Alt+1");
         let tree = drawn(h);
         assert_ne!(tree, own);
         assert!(
-            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none(),
             "мигать нечему"
         );
         assert!(keys(h));
@@ -439,7 +441,9 @@ fn caret_is_drawn_only_while_the_keys_are_in_the_editor() {
         // Вернувшийся курсор виден сразу, сколько бы его ни было: мигание - сначала.
         h.focus_window(true);
         assert!(
-            h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none(),
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none(),
             "клавиши у дерева - мигать нечему"
         );
         let lit = drawn(h);
@@ -466,13 +470,13 @@ fn press_in_the_empty_panel_leaves_the_keys() {
         for button in [Button::Left, Button::Right] {
             h.press(empty, button);
             assert_eq!(h.focus(), h.text_area("a.txt"));
-            assert!(h.see::<Listed>(&()).is_none());
+            assert!(h.see::<OpenMenu>(&()).is_none());
         }
     });
 }
 
 fn offered(h: &Harness) -> Vec<String> {
-    let menu = h.see::<Listed>(&()).expect("меню");
+    let menu = h.see::<OpenMenu>(&()).expect("меню");
 
     menu.items.iter().map(|item| item.text.clone()).collect()
 }
@@ -491,7 +495,7 @@ fn row_menu_keeps_the_marked_and_offers_paste_after_a_copy() {
         assert_eq!(file.len(), 10, "{file:?}");
         key(h, "Esc");
         key(h, "Ctrl+C");
-        assert_eq!(h.see::<Clip>(&()).unwrap().paths.len(), 2);
+        assert_eq!(h.see::<FileClipboard>(&()).unwrap().paths.len(), 2);
         h.press(h.row("src"), Button::Right);
         assert_eq!(h.tree(), ["src>*", "a.txt", "b.txt"]);
         // Папку рядом не открыть, зато есть что вставить.
@@ -533,12 +537,12 @@ fn plus_button_makes_a_file_in_the_root() {
             x: panel.x + panel.width - 48.0,
             y: panel.y + 18.0,
         };
-        h.exec.pointer(add);
+        h.exec.move_pointer(add);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.press(add, Button::Left);
         assert_eq!(offered(h).len(), 2);
         h.press(add, Button::Left);
-        assert!(h.see::<Listed>(&()).is_none(), "та же кнопка закрывает");
+        assert!(h.see::<OpenMenu>(&()).is_none(), "та же кнопка закрывает");
         h.press(add, Button::Left);
         key(h, "Enter");
         assert_eq!(h.focus(), NAME);
@@ -557,7 +561,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         at(h, "src");
         key(h, "Insert");
         assert_eq!(h.focus(), NAME);
-        let naming = h.see::<Naming>(&()).unwrap();
+        let naming = h.see::<NameField>(&()).unwrap();
         assert_eq!((naming.new, &naming.target), (Some(false), &h.path("src")));
         assert_eq!(h.tree()[0], "src<*", "каталог раскрыт");
         key(h, "Enter");
@@ -573,7 +577,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         assert!(error(h).is_some(), "курсор отказа не снимает");
         key(h, "Ctrl+A");
         name(h, "x/y.txt");
-        assert!(h.see::<Naming>(&()).is_none());
+        assert!(h.see::<NameField>(&()).is_none());
         assert_eq!(h.text("src/x/y.txt"), "");
         at(h, "a.txt");
         key(h, "Insert");
@@ -583,7 +587,7 @@ fn name_field_makes_files_and_folders_and_shows_refusals() {
         assert!(h.tree().contains(&"папка>*".to_owned()), "{:?}", h.tree());
         key(h, "Insert");
         key(h, "Esc");
-        assert!(h.see::<Naming>(&()).is_none());
+        assert!(h.see::<NameField>(&()).is_none());
         assert_eq!(h.focus(), TREE);
     });
 }
@@ -595,7 +599,7 @@ fn name_field_is_pointed_and_closed_by_a_press_past_it() {
         h.open("b.txt", false);
         at(h, "a.txt");
         h.key("Shift+F6");
-        let naming = h.see::<Naming>(&()).unwrap();
+        let naming = h.see::<NameField>(&()).unwrap();
         assert_eq!(
             (naming.text.as_str(), naming.selection),
             ("a.txt", Some((0, 1)))
@@ -605,27 +609,27 @@ fn name_field_is_pointed_and_closed_by_a_press_past_it() {
             x: field.x + 7.0,
             y: field.y + 10.0,
         };
-        h.exec.pointer(left);
+        h.exec.move_pointer(left);
         assert_eq!(h.exec.cursor(), Cursor::Text);
         h.press(left, Button::Left);
-        let naming = h.see::<Naming>(&()).unwrap();
+        let naming = h.see::<NameField>(&()).unwrap();
         assert_eq!((naming.caret, naming.selection), (Some(0), None));
         h.tap(left, Button::Left, 3);
-        assert_eq!(h.see::<Naming>(&()).unwrap().selection, Some((0, 5)));
+        assert_eq!(h.see::<NameField>(&()).unwrap().selection, Some((0, 5)));
         h.exec.press(left, Button::Left);
-        h.exec.pointer(Point { x: 700.0, ..left });
+        h.exec.move_pointer(Point { x: 700.0, ..left });
         h.exec.release(Point { x: 700.0, ..left }, Button::Left);
-        assert_eq!(h.see::<Naming>(&()).unwrap().selection, Some((0, 5)));
+        assert_eq!(h.see::<NameField>(&()).unwrap().selection, Some((0, 5)));
         h.press(h.row("b.txt"), Button::Left);
         h.settle();
-        assert!(h.see::<Naming>(&()).is_none());
+        assert!(h.see::<NameField>(&()).is_none());
         assert!(exists(h, "a.txt"));
         // Над тем же полем строка не наводится.
         at(h, "a.txt");
         h.key("Shift+F6");
         assert_eq!(h.focus(), NAME);
         h.key("Ctrl+F");
-        assert!(h.see::<Naming>(&()).is_none(), "строка ввода одна");
+        assert!(h.see::<NameField>(&()).is_none(), "строка ввода одна");
     });
 }
 
@@ -638,16 +642,16 @@ fn pasted_name_goes_to_the_field_that_asked() {
         h.key("Shift+F6");
         h.key("Ctrl+A");
         key(h, "Ctrl+V");
-        assert_eq!(h.see::<Naming>(&()).unwrap().text, "имя.txt");
+        assert_eq!(h.see::<NameField>(&()).unwrap().text, "имя.txt");
         h.key("Ctrl+V");
         h.key("Esc");
         h.key("Shift+F6");
         h.settle();
-        assert_eq!(h.see::<Naming>(&()).unwrap().text, "a.txt");
+        assert_eq!(h.see::<NameField>(&()).unwrap().text, "a.txt");
         key(h, "Ctrl+A");
         key(h, "Ctrl+X");
         assert_eq!(h.copied().as_deref(), Some("a.txt"));
-        assert_eq!(h.see::<Naming>(&()).unwrap().text, "");
+        assert_eq!(h.see::<NameField>(&()).unwrap().text, "");
     });
 }
 
@@ -671,13 +675,13 @@ fn name_field_rolls_with_the_tree() {
         h.wait(3000);
         // Поле уехало за шапку: там его не нажать.
         let gone = place_of(&h.exec, &NAME).unwrap();
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             x: gone.x + 5.0,
             y: gone.y.max(60.0),
         });
         assert_ne!(h.exec.cursor(), Cursor::Text);
         h.type_in("x");
-        assert_eq!(h.see::<Naming>(&()).unwrap().text, "x");
+        assert_eq!(h.see::<NameField>(&()).unwrap().text, "x");
     });
 }
 
@@ -715,7 +719,7 @@ fn name_field_under_the_head_is_not_pressed() {
         }
         let at = mid(h);
         assert!(at.y < tree.y && at.y > 0.0, "{at:?} {tree:?}");
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         assert_ne!(h.exec.cursor(), Cursor::Text);
     });
 }
@@ -726,7 +730,7 @@ fn shown_path_of_the_former_project_is_dropped() {
     both(FILES, |h| {
         h.exec.send(LayoutMsg::FlipPanel);
         h.exec.send(FilesMsg::Show(h.path("src/in/d.txt")));
-        h.exec.project(h.path("src"));
+        h.exec.set_project(h.path("src"));
         h.settle();
         assert_eq!(h.tree(), ["in>", "c.txt"]);
     });
@@ -737,10 +741,10 @@ fn shown_path_of_the_former_project_is_dropped() {
 fn tree_of_another_project_keeps_the_keys() {
     both(FILES, |h| {
         key(h, "Alt+1");
-        assert!(h.see::<Tree>(&()).unwrap().keys);
-        h.exec.project(h.path("src"));
+        assert!(h.see::<FileTree>(&()).unwrap().keys);
+        h.exec.set_project(h.path("src"));
         h.settle();
-        assert!(h.see::<Tree>(&()).unwrap().keys);
+        assert!(h.see::<FileTree>(&()).unwrap().keys);
     });
 }
 
@@ -767,7 +771,7 @@ fn renamed_open_file_keeps_its_tab_and_edits() {
         at(h, "z.txt");
         h.key("Shift+F6");
         key(h, "Enter");
-        assert!(h.see::<Naming>(&()).is_none());
+        assert!(h.see::<NameField>(&()).is_none());
         h.key("Shift+F6");
         name(h, "b");
         assert_eq!(error(h), Some("b.txt уже есть в этой папке"));
@@ -801,7 +805,12 @@ fn renamed_folder_takes_its_tabs_and_open_folders_along() {
 /// Паника каждого, кто следует за переездом: текст цел, файл на диске - тоже.
 #[test]
 fn text_survives_a_fall_of_anyone_who_follows_a_rename() {
-    for part in [Part::Texts, Part::Panes, Part::Files, Part::History] {
+    for part in [
+        ComponentId::Texts,
+        ComponentId::Panes,
+        ComponentId::Files,
+        ComponentId::History,
+    ] {
         both(FILES, |h| {
             h.open("a.txt", false);
             h.key("x");
@@ -812,14 +821,14 @@ fn text_survives_a_fall_of_anyone_who_follows_a_rename() {
             let checked = h.start();
             h.finish(checked);
             let moved = h.start();
-            h.panic_at(part, At::On, 0);
+            h.panic_at(part, ComponentCall::OnEvent, 0);
             h.finish(moved);
             h.assert_fell();
             h.settle();
             h.wait(20_000);
             h.settle();
             assert_eq!(h.on_disk("z.txt"), "а");
-            let old = part == Part::Texts;
+            let old = part == ComponentId::Texts;
             let (name, gone) = if old {
                 ("a.txt", "z.txt")
             } else {
@@ -853,11 +862,11 @@ fn fall_on_the_result_of_a_rename_loses_nothing() {
         let checked = h.start();
         h.finish(checked);
         let moved = h.start();
-        h.panic_at(Part::FileOps, At::Handle, 0);
+        h.panic_at(ComponentId::FileOps, ComponentCall::Handle, 0);
         h.finish(moved);
         h.assert_fell();
         h.settle();
-        assert!(h.see::<Naming>(&()).is_none());
+        assert!(h.see::<NameField>(&()).is_none());
         assert_eq!((h.text("a.txt"), h.dirty("a.txt")), ("xа".into(), true));
         assert_eq!(h.on_disk("z.txt"), "а");
         h.watched(&["a.txt", "z.txt"]);
@@ -952,11 +961,11 @@ fn cut_and_copied_are_pasted_into_the_chosen_folder() {
         key(h, "Ctrl+V");
         assert!(said(h).unwrap().contains("Ctrl+C"), "вставлять нечего");
         key(h, "Ctrl+X");
-        let clip = h.see::<Clip>(&()).unwrap();
+        let clip = h.see::<FileClipboard>(&()).unwrap();
         assert!(clip.cut && clip.paths == [h.path("a.txt")]);
         at(h, "src");
         key(h, "Ctrl+V");
-        assert!(h.see::<Clip>(&()).is_none());
+        assert!(h.see::<FileClipboard>(&()).is_none());
         assert_eq!(h.text("src/a.txt"), "а", "вкладка едет за файлом");
         assert!(!exists(h, "a.txt"));
         // Папку в неё саму не вставить.
@@ -1270,13 +1279,13 @@ fn carried_rows_land_in_the_folder_under_the_pointer() {
     both(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
-        let drop = |h: &Harness| h.see::<Tree>(&()).unwrap().drop.clone();
+        let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop.clone();
         h.exec.press(h.row("a.txt"), Button::Left);
-        h.exec.pointer(h.row("b.txt"));
+        h.exec.move_pointer(h.row("b.txt"));
         assert_eq!(drop(h), None, "файл там и лежит");
         assert_eq!(h.exec.cursor(), Cursor::Grabbing);
         let src = h.row("src");
-        h.exec.pointer(src);
+        h.exec.move_pointer(src);
         assert_eq!(drop(h), Some(h.path("src")));
         // Над папкой она раскрывается.
         h.wait(500);
@@ -1301,7 +1310,7 @@ fn carried_rows_land_in_the_folder_under_the_pointer() {
         h.hold("Ctrl");
         h.hold("");
         h.exec.press(h.row("src/c.txt"), Button::Left);
-        h.exec.pointer(root);
+        h.exec.move_pointer(root);
         h.hold("Ctrl");
         h.exec.release(root, Button::Left);
         h.hold("");
@@ -1324,13 +1333,13 @@ fn several_are_carried_together_and_esc_puts_them_back() {
         at(h, "a.txt");
         h.key("Shift+Down");
         h.exec.press(h.row("b.txt"), Button::Left);
-        assert_eq!(h.see::<Tree>(&()).unwrap().marked, 2);
-        h.exec.pointer(h.row("src"));
+        assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 2);
+        h.exec.move_pointer(h.row("src"));
         h.key("Esc");
         h.exec.release(h.row("src"), Button::Left);
         h.settle();
         assert_eq!(names(h, "src"), ["c.txt", "in"]);
-        assert_eq!(h.see::<Tree>(&()).unwrap().drop, None);
+        assert_eq!(h.see::<FileTree>(&()).unwrap().drop, None);
         let src = h.row("src");
         h.carry("b.txt", src);
         h.settle();
@@ -1338,7 +1347,7 @@ fn several_are_carried_together_and_esc_puts_them_back() {
         // Нажатая среди выделенных и не унесённая - выбрана одна.
         h.key("Ctrl+A");
         h.press(h.row("src"), Button::Left);
-        assert_eq!(h.see::<Tree>(&()).unwrap().marked, 1);
+        assert_eq!(h.see::<FileTree>(&()).unwrap().marked, 1);
     });
 }
 
@@ -1351,14 +1360,14 @@ fn tree_rolls_while_rows_are_held_at_its_edge() {
             y: tree.y + tree.height - 2.0,
         };
         h.exec.press(h.row("f10"), Button::Left);
-        h.exec.pointer(low);
+        h.exec.move_pointer(low);
         assert_eq!(top(h), 0.0);
         for _ in 0..10 {
             h.wait(20);
         }
         let rolled = top(h);
         assert!(rolled > 0.5, "{rolled}");
-        h.exec.pointer(Point {
+        h.exec.move_pointer(Point {
             y: tree.y + tree.height / 2.0,
             ..low
         });
@@ -1367,7 +1376,7 @@ fn tree_rolls_while_rows_are_held_at_its_edge() {
         }
         assert_eq!(top(h), rolled, "в середине стоит");
         h.exec.pointer_left();
-        assert_eq!(h.see::<Tree>(&()).unwrap().drop, None);
+        assert_eq!(h.see::<FileTree>(&()).unwrap().drop, None);
     });
 }
 
@@ -1380,7 +1389,12 @@ fn change_below_the_root_is_noticed_at_once() {
         h.watched(&["src/раз.txt"]);
         h.settle();
         unfold(h, "src");
-        let folders: Vec<_> = h.see::<Folders>(&()).unwrap().iter().cloned().collect();
+        let folders: Vec<_> = h
+            .see::<ExpandedFolders>(&())
+            .unwrap()
+            .iter()
+            .cloned()
+            .collect();
         assert_eq!(folders, [h.path("src")]);
         fs::write(h.path("src/два.txt"), "").unwrap();
         h.watched(&["src/два.txt"]);
@@ -1439,7 +1453,7 @@ fn other_project_starts_its_own_tree() {
         key(h, "Alt+1");
         assert_eq!(split(h), 0.0);
         let root = h.path("src");
-        h.exec.project(root.clone());
+        h.exec.set_project(root.clone());
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert_eq!(h.tree(), ["in>", "c.txt"]);
@@ -1457,7 +1471,7 @@ fn list_of_another_owner_takes_the_place_of_the_tree() {
         let rows =
             |names: &[&str]| WitnessMsg::Hits(names.iter().map(|it| it.to_string()).collect());
         h.exec.send(rows(&["a.txt", "b.txt"]));
-        let area = listing(Part::Witness);
+        let area = listing(ComponentId::ObserverProbe);
         assert!(split(h) > 0.0, "панель показана");
         assert_eq!(h.focus(), area);
         assert!(h.visible(&area) && !h.visible(&TREE));
@@ -1497,8 +1511,8 @@ fn fallen_tree_keeps_its_rows_and_drops_what_it_carried() {
     both(FILES, |h| {
         unfold(h, "src");
         h.exec.press(h.row("a.txt"), Button::Left);
-        h.exec.pointer(h.row("src"));
-        h.exec.fell(Part::Files);
+        h.exec.move_pointer(h.row("src"));
+        h.exec.panic_component(ComponentId::Files);
         h.exec.release(h.row("src"), Button::Left);
         h.settle();
         assert!(exists(h, "a.txt"));
@@ -1506,14 +1520,17 @@ fn fallen_tree_keeps_its_rows_and_drops_what_it_carried() {
         at(h, "a.txt");
         h.key("Ctrl+C");
         h.key("Shift+F6");
-        h.exec.fell(Part::FileOps);
-        assert!(h.see::<Naming>(&()).is_none());
-        assert!(h.see::<Clip>(&()).is_some(), "запомненное остаётся");
+        h.exec.panic_component(ComponentId::FileOps);
+        assert!(h.see::<NameField>(&()).is_none());
+        assert!(
+            h.see::<FileClipboard>(&()).is_some(),
+            "запомненное остаётся"
+        );
         key(h, "Ctrl+V");
         assert!(exists(h, "a копия.txt"));
         // Три паники подряд закрыли бы редактор.
         h.wait(20_000);
-        h.exec.fell(Part::FileOps);
+        h.exec.panic_component(ComponentId::FileOps);
         key(h, "Ctrl+Z");
         assert!(!exists(h, "a копия.txt"), "история - тоже: {:?}", said(h));
     });
@@ -1532,7 +1549,7 @@ fn save_in_progress_does_not_lose_the_edits_of_a_moved_file() {
         h.key("Enter");
         h.settle();
         assert_eq!(h.on_disk("z.txt"), "xа");
-        assert!(h.see::<Writing>(&h.path("a.txt")).is_none());
+        assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_none());
         assert_eq!(
             h.see::<Text>(&h.path("z.txt")).unwrap().snapshot.text(),
             "xа"

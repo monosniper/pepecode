@@ -6,8 +6,8 @@ use super::{Files, LEAD, opened};
 use crate::{
     exec::{
         Cx,
-        view::Sign,
-        work::{Answer, Lane, Query, Slot as At},
+        view::WorkIndicator,
+        work::{Answer, Query, RequestSlot as At, WorkQueue},
     },
     status::msg::StatusMsg,
 };
@@ -24,14 +24,14 @@ impl Files {
     /// знак работы и отказ словами, иначе нечитаемый каталог пуст.
     pub(super) fn list(&mut self, dir: PathBuf, loud: bool, cx: &mut Cx<Self>) {
         let of = dir.clone();
-        let query = Query::new(Lane::Reads, move |world| {
+        let query = Query::new(WorkQueue::Reads, move |world| {
             let read = world.list(&of);
 
             read.map_err(|error| format!("{}: {error}", of.display()))
         });
-        let query = query.at(At::of("dir", &dir));
+        let query = query.in_slot(At::for_file("dir", &dir));
         let query = if loud {
-            query.sign(Sign::Listing)
+            query.indicator(WorkIndicator::Listing)
         } else {
             query
         };
@@ -95,10 +95,10 @@ impl Files {
         };
         let entries = match read {
             Ok(entries) => entries,
-            Err(error) if loud => return cx.to(StatusMsg::Fail(error)),
+            Err(error) if loud => return cx.send(StatusMsg::Fail(error)),
             Err(_) => Vec::new(),
         };
-        let page = self.page(&cx.seen());
+        let page = self.page(&cx.views());
         let Some(shelf) = self.shelf.get_mut(&(), cx) else {
             return;
         };
@@ -145,7 +145,7 @@ impl Files {
                 shelf.tree.choose_all(chosen);
             }
         }
-        let page = self.page(&cx.seen());
+        let page = self.page(&cx.views());
         let sought = |shelf: &Shelf| shelf.chosen().map(|node| &node.path) == self.seek.as_ref();
         if self.seek.is_some()
             && self.shelf.get(&()).is_some_and(sought)

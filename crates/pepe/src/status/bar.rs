@@ -14,19 +14,19 @@ use super::view::{AskingView, NoticeView, STATUS, asking};
 use crate::{
     config::view::Language,
     exec::{
-        Seen,
-        input::Source,
-        view::{ActivityView, Point, Project, Sign},
+        ViewReader,
+        input::InputSource,
+        view::{ActivityView, Point, Project, WorkIndicator},
     },
     search::view::Prompt,
-    servers::view::Served,
-    talk::view::Permit,
+    servers::view::LanguageServer,
+    talk::view::PermissionRequest,
     texts::view::{Caret, CaretView, Text, TextView, decor, facing},
-    viewers::view::{Viewed, ViewedView},
+    viewers::view::{ViewedView, ViewerContent},
 };
 
 /// Место нажимаемого в строке: края, верх и высота.
-type Hit = (Source, (f32, f32), (i32, usize));
+type Hit = (InputSource, (f32, f32), (i32, usize));
 
 /// Пункты показанного текста справа.
 #[derive(Default)]
@@ -51,7 +51,7 @@ pub(super) struct Bar<'a> {
     /// Запрос разрешения чата: следом за знаком.
     asks: Option<&'a str>,
     /// Место строки под указателем.
-    hot: Option<Source>,
+    hot: Option<InputSource>,
     /// Строка ввода на месте сообщения.
     asking: Option<&'a AskingView>,
     look: &'a Look,
@@ -59,34 +59,34 @@ pub(super) struct Bar<'a> {
 }
 
 /// Подпись знака.
-fn label(sign: Sign) -> &'static str {
+fn label(sign: WorkIndicator) -> &'static str {
     t(match sign {
-        Sign::Chatting => return "Claude",
-        Sign::Opening => Label::WorkOpening,
-        Sign::Listing => Label::WorkListing,
-        Sign::Saving => Label::WorkSaving,
-        Sign::Choosing => Label::WorkChoosing,
-        Sign::Searching => Label::WorkSearching,
-        Sign::Replacing => Label::WorkReplacing,
-        Sign::SavingSettings => Label::WorkSavingSettings,
-        Sign::Branching => Label::WorkBranching,
-        Sign::Viewing => Label::WorkViewing,
-        Sign::Switching => Label::WorkSwitching,
-        Sign::Connecting => Label::WorkConnecting,
-        Sign::Defining => Label::WorkDefining,
-        Sign::Providing => Label::WorkProviding,
-        Sign::Indexing => Label::WorkIndexing,
-        Sign::Referencing => Label::WorkReferencing,
-        Sign::ReadingVideoFrame => Label::WorkReadingVideoFrame,
-        Sign::Moving => Label::WorkMoving,
-        Sign::Copying => Label::WorkCopying,
-        Sign::CheckingEnvironment => Label::WorkCheckingEnvironment,
-        Sign::Installing => Label::WorkInstalling,
+        WorkIndicator::Chatting => return "Claude",
+        WorkIndicator::Opening => Label::WorkOpening,
+        WorkIndicator::Listing => Label::WorkListing,
+        WorkIndicator::Saving => Label::WorkSaving,
+        WorkIndicator::Choosing => Label::WorkChoosing,
+        WorkIndicator::Searching => Label::WorkSearching,
+        WorkIndicator::Replacing => Label::WorkReplacing,
+        WorkIndicator::SavingSettings => Label::WorkSavingSettings,
+        WorkIndicator::Branching => Label::WorkBranching,
+        WorkIndicator::Viewing => Label::WorkViewing,
+        WorkIndicator::Switching => Label::WorkSwitching,
+        WorkIndicator::Connecting => Label::WorkConnecting,
+        WorkIndicator::Defining => Label::WorkDefining,
+        WorkIndicator::Providing => Label::WorkProviding,
+        WorkIndicator::Indexing => Label::WorkIndexing,
+        WorkIndicator::Referencing => Label::WorkReferencing,
+        WorkIndicator::ReadingVideoFrame => Label::WorkReadingVideoFrame,
+        WorkIndicator::Moving => Label::WorkMoving,
+        WorkIndicator::Copying => Label::WorkCopying,
+        WorkIndicator::CheckingEnvironment => Label::WorkCheckingEnvironment,
+        WorkIndicator::Installing => Label::WorkInstalling,
     })
 }
 
 /// Сколько курсоров или выделенного; выделенное при строке ввода не показано.
-fn chosen(caret: &CaretView, seen: &Seen) -> Option<String> {
+fn chosen(caret: &CaretView, seen: &ViewReader) -> Option<String> {
     let count = caret.carets.len();
     if count > 1 {
         return Some(Phrase::Count(CountNoun::Carets, count).to_string());
@@ -97,7 +97,7 @@ fn chosen(caret: &CaretView, seen: &Seen) -> Option<String> {
         lines: end.line - start.line + 1,
     };
 
-    seen.see::<Prompt>(&())
+    seen.read::<Prompt>(&())
         .is_none()
         .then(|| selected.to_string())
 }
@@ -111,11 +111,11 @@ fn named(language: Language, server: Option<&String>) -> String {
 
 impl About {
     /// Сведения о тексте перед пользователем; у файла не с текстом - только путь.
-    fn shown(seen: &Seen) -> Option<About> {
+    fn shown(seen: &ViewReader) -> Option<About> {
         let file = facing(seen)?;
-        let (text, caret) = (seen.see::<Text>(file)?, seen.see::<Caret>(file)?);
+        let (text, caret) = (seen.read::<Text>(file)?, seen.read::<Caret>(file)?);
         let path = seen
-            .see::<Project>(&())
+            .read::<Project>(&())
             .map_or(&**file, |root| relative(file, root));
         let parts: Vec<_> = path.iter().map(|part| part.to_string_lossy()).collect();
         let problems = decor(file, seen).problems;
@@ -133,8 +133,8 @@ impl About {
     }
 
     /// Место во вкладке не текста: страница PDF, размер и масштаб картинки.
-    fn viewed(self, file: &std::path::PathBuf, seen: &Seen) -> About {
-        let position = match seen.see::<Viewed>(file) {
+    fn viewed(self, file: &std::path::PathBuf, seen: &ViewReader) -> About {
+        let position = match seen.read::<ViewerContent>(file) {
             Some(ViewedView::Pdf {
                 pages: Some(pages),
                 current,
@@ -165,9 +165,9 @@ impl About {
         About { position, ..self }
     }
 
-    fn text(self, text: &TextView, caret: &CaretView, seen: &Seen) -> About {
+    fn text(self, text: &TextView, caret: &CaretView, seen: &ViewReader) -> About {
         let server = text.language.map(Language::module);
-        let server = server.and_then(|it| seen.see::<Served>(&it)?.name.as_ref());
+        let server = server.and_then(|it| seen.read::<LanguageServer>(&it)?.name.as_ref());
         let language = text.language.map(|language| named(language, server));
         let mut items: Vec<String> = chosen(caret, seen).into_iter().chain(language).collect();
         let ending = match text.line_break {
@@ -200,7 +200,7 @@ impl<'a> Bar<'a> {
         area: Area,
         notice: Option<&'a NoticeView>,
         job: Option<(ActivityView, usize)>,
-        seen: &Seen<'a>,
+        seen: &ViewReader<'a>,
     ) -> Self {
         let about = About::shown(seen).unwrap_or_default();
         let asking = asking(seen);
@@ -227,8 +227,10 @@ impl<'a> Bar<'a> {
             notice,
             job,
             asking,
-            asks: seen.see::<Permit>(&()).and_then(Option::as_deref),
-            hot: seen.hot(&STATUS),
+            asks: seen
+                .read::<PermissionRequest>(&())
+                .and_then(Option::as_deref),
+            hot: seen.hovered_source(&STATUS),
             look: seen.look(),
             fonts: seen.fonts(),
         }
@@ -239,7 +241,7 @@ impl<'a> Bar<'a> {
     }
 
     /// Нажимаемое под точкой окна.
-    pub(super) fn under(&self, at: Point) -> Option<Source> {
+    pub(super) fn under(&self, at: Point) -> Option<InputSource> {
         let x = at.x as f32 - self.area.left as f32;
         let y = at.y - self.area.top as f64;
         let places = self.draw(&mut Display::default());
@@ -253,7 +255,7 @@ impl<'a> Bar<'a> {
     }
 
     /// Левый верхний угол места `source` в окне.
-    pub(super) fn corner(&self, source: Source) -> Option<Point> {
+    pub(super) fn corner(&self, source: InputSource) -> Option<Point> {
         let places = self.draw(&mut Display::default());
         let (_, (left, _), (top, _)) = places.into_iter().flatten().find(|it| it.0 == source)?;
 
@@ -313,7 +315,7 @@ impl<'a> Bar<'a> {
                 left += self.icon(out, sign, left, color) + 6.0 * ui;
             }
             left += self.write(out, Face::Caption, text, left, color);
-            link = (text == NOTICE).then_some((Source::Notice, (start, left), (0, height)));
+            link = (text == NOTICE).then_some((InputSource::Notice, (start, left), (0, height)));
             left += gap;
         }
         if let Some((lit, turn)) = self.job {
@@ -363,7 +365,7 @@ impl<'a> Bar<'a> {
             });
         }
         let left = left + 12.0 * ui + 6.0 * ui;
-        let right = left + self.write(out, Face::Caption, label(lit.sign), left, muted);
+        let right = left + self.write(out, Face::Caption, label(lit.indicator), left, muted);
         match lit.percent {
             Some(percent) => {
                 let percent = format!("{percent}%");
@@ -390,12 +392,12 @@ impl<'a> Bar<'a> {
                 let (pad, tall) = (Sizes::ITEM_PAD * scale.ui, scale.size(Sizes::ITEM));
                 let top = (height as i32 - tall as i32) / 2;
                 let edges = (right - pad, right + width + pad);
-                if self.hot == Some(Source::Encoding) {
+                if self.hot == Some(InputSource::Encoding) {
                     let radius = 4.0 * scale.ui;
                     out.round(edges, (top, tall), radius, self.look.on_frame(FILL_HOVER));
                     color = theme.text;
                 }
-                encoding = Some((Source::Encoding, edges, (top, tall)));
+                encoding = Some((InputSource::Encoding, edges, (top, tall)));
             }
             self.write(out, Face::Caption, item, right, color);
             if index == 0 && about.served {

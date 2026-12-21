@@ -11,17 +11,21 @@ use crate::{
         msg::{DiskEvent, Settings},
     },
     exec::{
-        Component, Cx, Event, ExecEvent, Family, Key, KeyRef, One, Part, Reader, Reply, Seen,
-        Tracked, View, feeds,
-        input::{Act, Button, Context, Cursor, Grab, Input, K, Source, Under},
+        Component, ComponentId, ComputeView, Cx, Event, ExecEvent, Reply, SinglePublisher,
+        TrackedMap, TrackingReader, ViewId, ViewReader, ViewType, ViewTypeId,
+        input::{Action, Button, Context, Cursor, HitInfo, Input, InputSource, K, PointerCapture},
         view::{
-            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, Keys, Place,
-            PlaceId, PlaceView, Point, Project, Rect, Sign,
+            Activity, ActivityView, Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, Place,
+            PlaceId, PlaceView, Point, Project, Rect, WorkIndicator,
         },
-        work::{About, Answer, Feed, Lane, Query, Slot, Stream, Sub, Touch},
+        views_from_state,
+        work::{
+            Answer, DependsOn, Invalidation, Query, RequestSlot, Subscription, SubscriptionSender,
+            SubscriptionSource, WorkQueue,
+        },
     },
     file_ops::msg::FileOpsEvent,
-    files::view::{Listing, ListingView},
+    files::view::{ListingView, PanelList},
     guard::{Guard, msg::Leave},
     need::{Need, msg as need},
     parse::{
@@ -38,17 +42,17 @@ use crate::{
     },
     texts::{
         msg::{Did, How, TextsEvent, TextsMsg},
-        view::{Decor, Text},
+        view::{Decorations, Text},
     },
     widget::list::{List, Rows},
     world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
 };
 
 /// Сколько действий пользователя видел `Echo`.
-pub struct Mark;
+pub struct ActionCount;
 
-impl Key for Mark {
-    type Pub = One<Echo>;
+impl ViewType for ActionCount {
+    type Publisher = SinglePublisher<Echo>;
     type Id = ();
     type Value = usize;
 }
@@ -56,25 +60,25 @@ impl Key for Mark {
 /// Пробный владелец: на каждое действие пользователя меняет своё опубликованное.
 #[derive(Default)]
 pub struct Echo {
-    count: Tracked<Count>,
+    count: TrackedMap<Count>,
 }
 
 #[derive(Default)]
 struct Count(usize);
 
-feeds! { Echo {
-    count: Count[id: ()] => { Mark(id) }
+views_from_state! { Echo {
+    count: Count[id: ()] => { ActionCount(id) }
 } }
 
-impl View<Mark> for Count {
-    fn view(&self, (): &(), _: &mut Reader) -> usize {
+impl ComputeView<ActionCount> for Count {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> usize {
         self.0
     }
 }
 
 impl Component for Echo {
-    const PART: Part = Part::Echo;
-    const WATCHES: &'static [Family] = &[];
+    const ID: ComponentId = ComponentId::EchoProbe;
+    const WATCHES: &'static [ViewTypeId] = &[];
     type Msg = crate::exec::Never;
     type Event = crate::exec::Never;
 
@@ -83,7 +87,7 @@ impl Component for Echo {
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
-        if let Event::Exec(ExecEvent::Acted(_)) = event {
+        if let Event::Exec(ExecEvent::UserInput(_)) = event {
             if self.count.get(&()).is_none() {
                 self.count.insert((), Count::default(), cx);
             }
@@ -129,19 +133,19 @@ pub struct NoteView {
     pub left: Vec<Reply<bool>>,
 }
 
-pub struct Note;
+pub struct ObserverRecord;
 
-impl Key for Note {
-    type Pub = One<Witness>;
+impl ViewType for ObserverRecord {
+    type Publisher = SinglePublisher<Witness>;
     type Id = ();
     type Value = NoteView;
 }
 
 /// Есть ли текст, по мнению вида другого компонента.
-pub struct Has;
+pub struct TextPresence;
 
-impl Key for Has {
-    type Pub = One<Witness>;
+impl ViewType for TextPresence {
+    type Publisher = SinglePublisher<Witness>;
     type Id = PathBuf;
     type Value = bool;
 }
@@ -217,7 +221,7 @@ pub enum WitnessMsg {
     /// Чужой процесс, за которым следит проба; `None` - стоит.
     Busy(Option<ActivityView>),
     /// Своя работа со знаком: на месте с этим именем.
-    Work(Sign, &'static str),
+    Work(WorkIndicator, &'static str),
     /// Работа на этом месте не нужна.
     Drop(&'static str),
     /// Спросить цвета кусков файла.
@@ -237,8 +241,8 @@ pub enum WitnessMsg {
 }
 
 /// Место вопроса о файле.
-const ASKED: Slot = Slot::new("проба");
-const WINDOW: Slot = Slot::new("окошко");
+const ASKED: RequestSlot = RequestSlot::new("проба");
+const WINDOW: RequestSlot = RequestSlot::new("окошко");
 
 fn window(title: &str) -> Ask {
     Ask::Question(PopupQuestion {
@@ -252,21 +256,21 @@ fn window(title: &str) -> Ask {
 /// Пробный наблюдатель.
 #[derive(Default)]
 pub struct Witness {
-    note: Tracked<NoteView>,
-    has: Tracked<Watched>,
-    tree: Tracked<Tree>,
-    list: Tracked<Completion>,
-    line: Tracked<Line>,
-    drawer: Tracked<Drawer>,
-    screen: Tracked<Screen>,
-    paints: Tracked<Paints>,
-    busy: Tracked<Busy>,
-    hits: Tracked<Hits>,
+    note: TrackedMap<NoteView>,
+    has: TrackedMap<Watched>,
+    tree: TrackedMap<Tree>,
+    list: TrackedMap<Completion>,
+    line: TrackedMap<Line>,
+    drawer: TrackedMap<Drawer>,
+    screen: TrackedMap<Screen>,
+    paints: TrackedMap<Paints>,
+    busy: TrackedMap<Busy>,
+    hits: TrackedMap<Hits>,
     ask: Option<Kind>,
     known: BTreeMap<PathBuf, u64>,
     write: Option<PathBuf>,
     circle: bool,
-    sub: Option<Sub>,
+    sub: Option<Subscription>,
 }
 
 /// Слова ответа: подсказка и подсказки в коде, остальное - видом.
@@ -286,10 +290,10 @@ fn words(found: &Found) -> String {
 
 struct Serve;
 
-impl Stream for Serve {
+impl SubscriptionSource for Serve {
     type Item = ServerSignal;
 
-    fn open(self, world: &dyn World, feed: Feed<ServerSignal>) {
+    fn open(self, world: &dyn World, feed: SubscriptionSender<ServerSignal>) {
         let start = Start {
             root: PathBuf::new(),
             command: vec!["python".into()],
@@ -299,7 +303,7 @@ impl Stream for Serve {
     }
 }
 
-const RECALL: Slot = Slot::new("помнит");
+const RECALL: RequestSlot = RequestSlot::new("помнит");
 
 struct Watched;
 struct Tree;
@@ -308,7 +312,7 @@ struct Completion {
 }
 
 pub const LIST: AreaRef = AreaRef {
-    part: Part::Witness,
+    component: ComponentId::ObserverProbe,
     area: AreaId::Menu,
 };
 struct Line;
@@ -322,131 +326,134 @@ struct Hits(Vec<String>, List);
 
 /// Область дерева: клавиши берёт, появляясь - нет.
 pub const TREE: AreaRef = AreaRef {
-    part: Part::Witness,
+    component: ComponentId::ObserverProbe,
     area: AreaId::Root,
 };
 
 /// Область, которая стоит поверх текста, пока меню открыто.
 pub const DRAWER: AreaRef = AreaRef {
-    part: Part::Witness,
+    component: ComponentId::ObserverProbe,
     area: AreaId::Editor,
 };
 
 /// Экран.
 pub const SCREEN: AreaRef = AreaRef {
-    part: Part::Witness,
+    component: ComponentId::ObserverProbe,
     area: AreaId::Frame,
 };
 
 /// Своя строка ввода.
 pub const LINE_AREA: AreaRef = AreaRef {
-    part: Part::Witness,
-    area: AreaId::Prompt,
+    component: ComponentId::ObserverProbe,
+    area: AreaId::InputLine,
 };
 
-feeds! { Witness {
-    note: NoteView[id: ()] => { Note(id) }
-    has: Watched[path: PathBuf] => { Has(path) }
+views_from_state! { Witness {
+    note: NoteView[id: ()] => { ObserverRecord(id) }
+    has: Watched[path: PathBuf] => { TextPresence(path) }
     tree: Tree[id: ()] => {
         Area(TREE),
-        Place(PlaceId { area: TREE, by: TREE }),
+        Place(PlaceId { area: TREE, parent: TREE }),
     }
     list: Completion[id: ()] => {
         Area(LIST),
-        Place(PlaceId { area: LIST, by: LIST }),
+        Place(PlaceId { area: LIST, parent: LIST }),
     }
     line: Line[id: ()] => {
         Area(LINE_AREA),
-        Place(PlaceId { area: LINE_AREA, by: LINE_AREA }),
+        Place(PlaceId { area: LINE_AREA, parent: LINE_AREA }),
     }
     drawer: Drawer[id: ()] => {
         Area(DRAWER),
-        Place(PlaceId { area: DRAWER, by: DRAWER }),
+        Place(PlaceId { area: DRAWER, parent: DRAWER }),
     }
     screen: Screen[id: ()] => {
         Area(SCREEN),
-        Place(PlaceId { area: SCREEN, by: SCREEN }),
+        Place(PlaceId { area: SCREEN, parent: SCREEN }),
     }
-    busy: Busy[id: ()] => { Activity(Part::Witness) }
+    busy: Busy[id: ()] => { Activity(ComponentId::ObserverProbe) }
     hits: Hits[id: ()] => {
-        Listing(Part::Witness),
-        Area(AreaRef { part: Part::Witness, area: AreaId::Listing }),
+        PanelList(ComponentId::ObserverProbe),
+        Area(AreaRef { component: ComponentId::ObserverProbe, area: AreaId::PanelList }),
     }
-    paints: Paints[path: PathBuf] => { Decor((Part::Witness, path)) }
+    paints: Paints[path: PathBuf] => { Decorations((ComponentId::ObserverProbe, path)) }
 } }
 
-impl View<Note> for NoteView {
-    fn view(&self, (): &(), _: &mut Reader) -> NoteView {
+impl ComputeView<ObserverRecord> for NoteView {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> NoteView {
         self.clone()
     }
 }
 
-impl View<Has> for Watched {
-    fn view(&self, path: &PathBuf, seen: &mut Reader) -> bool {
-        seen.see::<Text>(path).is_some()
+impl ComputeView<TextPresence> for Watched {
+    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> bool {
+        seen.read::<Text>(path).is_some()
     }
 }
 
-impl View<Area> for Completion {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Completion {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         let (dismiss, passes) = (true, true);
 
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Completion,
-                text: false,
-                passing: true,
+                accepts_text: false,
+                sees_unhandled: true,
             }),
-            acts: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
-            strokes: self.strokes,
-            ..AreaView::plain(AreaKind::Overlay { dismiss, passes })
+            actions: &[K::ListUp, K::ListDown, K::CompletionInsert, K::CommonCancel],
+            captures_shortcuts: self.strokes,
+            ..AreaView::without_keys(AreaKind::Overlay {
+                closes_on_outside_click: dismiss,
+                click_through: passes,
+            })
         }
     }
 }
 
-impl View<Place> for Completion {
-    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Completion {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PlaceView {
         Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
 }
 
-impl View<Area> for Tree {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Tree {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Tree,
-                text: false,
-                passing: false,
+                accepts_text: false,
+                sees_unhandled: false,
             }),
-            acts: &[K::NavBack, K::NavForward],
-            ..AreaView::plain(AreaKind::Pane)
+            actions: &[K::NavBack, K::NavForward],
+            ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
-impl View<Place> for Tree {
-    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Tree {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PlaceView {
         Rect::new(700.0, 300.0, 100.0, 100.0).into()
     }
 }
 
-impl View<Area> for Screen {
-    fn view(&self, (): &(), seen: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Screen {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> AreaView {
         AreaView {
-            take: true,
-            ..View::<Area>::view(&Tree, &(), seen)
+            takes_focus: true,
+            ..ComputeView::<Area>::compute_view(&Tree, &(), seen)
         }
     }
 }
 
-impl View<Place> for Screen {
-    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Screen {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PlaceView {
         Rect::new(700.0, 200.0, 100.0, 100.0).into()
     }
 }
 
-impl View<Listing> for Hits {
-    fn view(&self, (): &(), _: &mut Reader) -> ListingView {
+impl ComputeView<PanelList> for Hits {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> ListingView {
         ListingView {
             label: Label::List,
             count: self.0.len(),
@@ -454,10 +461,10 @@ impl View<Listing> for Hits {
     }
 }
 
-impl View<Area> for Hits {
-    fn view(&self, (): &(), seen: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Hits {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> AreaView {
         AreaView {
-            acts: &[
+            actions: &[
                 K::ListUp,
                 K::ListDown,
                 K::ListPageUp,
@@ -468,14 +475,14 @@ impl View<Area> for Hits {
                 K::ListOpenAside,
                 K::CommonCancel,
             ],
-            ..View::<Area>::view(&Tree, &(), seen)
+            ..ComputeView::<Area>::compute_view(&Tree, &(), seen)
         }
     }
 }
 
 impl Witness {
     fn hit(&mut self, act: K, cx: &mut Cx<Self>) {
-        let root = cx.see::<Project>(&()).cloned().unwrap_or_default();
+        let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let Some(Hits(rows, list)) = self.hits.get_mut(&(), cx) else {
             return;
         };
@@ -488,7 +495,7 @@ impl Witness {
                     aside: act == K::ListOpenAside,
                     ..How::default()
                 };
-                cx.to(TextsMsg::Open { path, at, how });
+                cx.send(TextsMsg::Open { path, at, how });
             }
             _ => {
                 let shape = Rows::Cut {
@@ -503,28 +510,28 @@ impl Witness {
     }
 }
 
-impl View<Activity> for Busy {
-    fn view(&self, (): &(), _: &mut Reader) -> Option<ActivityView> {
+impl ComputeView<Activity> for Busy {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> Option<ActivityView> {
         Some(self.0)
     }
 }
 
-impl View<Decor> for Paints {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Paints {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         self.0.clone()
     }
 }
 
-impl View<Area> for Drawer {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Pane)
+impl ComputeView<Area> for Drawer {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Pane)
     }
 }
 
-impl View<Place> for Drawer {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
-        let menu = AreaRef::new(Part::Popup, AreaId::Menu);
-        let y = match seen.see::<Area>(&menu) {
+impl ComputeView<Place> for Drawer {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
+        let y = match seen.read::<Area>(&menu) {
             Some(_) => 80.0,
             None => 300.0,
         };
@@ -533,27 +540,27 @@ impl View<Place> for Drawer {
     }
 }
 
-impl View<Area> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
+impl ComputeView<Area> for Line {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            keys: Some(Keys {
+            key_handling: Some(KeyHandling {
                 context: Context::Prompt,
-                text: true,
-                passing: false,
+                accepts_text: true,
+                sees_unhandled: false,
             }),
-            take: true,
-            acts: &[K::CommonCancel],
-            ..AreaView::plain(AreaKind::Line {
-                dismiss: false,
-                keeps: false,
-                high: false,
+            takes_focus: true,
+            actions: &[K::CommonCancel],
+            ..AreaView::without_keys(AreaKind::InputLine {
+                closes_on_outside_click: false,
+                keeps_focus: false,
+                above_backdrop: false,
             })
         }
     }
 }
 
-impl View<Place> for Line {
-    fn view(&self, (): &(), _: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Line {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PlaceView {
         Rect::new(600.0, 300.0, 100.0, 20.0).into()
     }
 }
@@ -569,8 +576,8 @@ impl Witness {
 }
 
 impl Component for Witness {
-    const PART: Part = Part::Witness;
-    const WATCHES: &'static [Family] = &[Family::Text];
+    const ID: ComponentId = ComponentId::ObserverProbe;
+    const WATCHES: &'static [ViewTypeId] = &[ViewTypeId::Text];
     type Msg = WitnessMsg;
     type Event = FileOpsEvent;
 
@@ -581,17 +588,19 @@ impl Component for Witness {
                 cx.ask::<Servers>(question, ASKED, WitnessMsg::Answered);
             }
             WitnessMsg::Need(name, question) => {
-                cx.ask::<Need>(question, Slot::new(name), WitnessMsg::Needed);
+                cx.ask::<Need>(question, RequestSlot::new(name), WitnessMsg::Needed);
             }
             WitnessMsg::Store(settings) => {
-                cx.ask::<Disk>(settings, Slot::new("settings"), WitnessMsg::Stored);
+                cx.ask::<Disk>(settings, RequestSlot::new("settings"), WitnessMsg::Stored);
             }
             WitnessMsg::Stored(said) => {
                 if let Some(note) = self.note(cx) {
                     note.stored.push(said);
                 }
             }
-            WitnessMsg::Leave => cx.ask::<Guard>(Leave, Slot::new("leave"), WitnessMsg::Left),
+            WitnessMsg::Leave => {
+                cx.ask::<Guard>(Leave, RequestSlot::new("leave"), WitnessMsg::Left)
+            }
             WitnessMsg::Left(said) => {
                 if let Some(note) = self.note(cx) {
                     note.left.push(said);
@@ -617,7 +626,9 @@ impl Component for Witness {
                 let Some(path) = self.write.take() else {
                     return;
                 };
-                let write = Query::new(Lane::Writes, move |_| std::fs::write(path, "след").is_ok());
+                let write = Query::new(WorkQueue::Writes, move |_| {
+                    std::fs::write(path, "след").is_ok()
+                });
                 cx.query(write, |_| WitnessMsg::Done);
             }
             WitnessMsg::Done => {
@@ -628,10 +639,14 @@ impl Component for Witness {
             WitnessMsg::Has(path) => _ = self.has.insert(path, Watched, cx),
             WitnessMsg::Tree => _ = self.tree.insert((), Tree, cx),
             WitnessMsg::List { strokes } => _ = self.list.insert((), Completion { strokes }, cx),
-            WitnessMsg::Outdate(path) => cx.outdate(Lane::Highlight, Touch::File(path)),
+            WitnessMsg::Outdate(path) => {
+                cx.invalidate_answers(WorkQueue::Highlight, Invalidation::File(path))
+            }
             WitnessMsg::Keep => {
-                let work = Query::new(Lane::Reads, |_| ()).keep();
-                cx.query(work.at(Slot::new("хранит")), |_| WitnessMsg::Nothing);
+                let work = Query::new(WorkQueue::Reads, |_| ()).must_finish();
+                cx.query(work.in_slot(RequestSlot::new("хранит")), |_| {
+                    WitnessMsg::Nothing
+                });
             }
             WitnessMsg::Cancel => cx.cancel(ASKED),
             WitnessMsg::Window => {
@@ -639,7 +654,7 @@ impl Component for Witness {
                 cx.ask::<Popup>(window("проба"), WINDOW, WitnessMsg::Chosen);
             }
             WitnessMsg::OtherWindow => {
-                let slot = Slot::new("другое окошко");
+                let slot = RequestSlot::new("другое окошко");
                 cx.ask::<Popup>(window("другая проба"), slot, WitnessMsg::Chosen);
             }
             WitnessMsg::Chosen(reply) => {
@@ -649,8 +664,8 @@ impl Component for Witness {
             }
             WitnessMsg::Pop(ask) => cx.ask::<Popup>(*ask, WINDOW, WitnessMsg::Chosen),
             WitnessMsg::Reload(items) => {
-                let owner = Part::Witness;
-                cx.to(PopupMsg::Reload { owner, items });
+                let owner = ComponentId::ObserverProbe;
+                cx.send(PopupMsg::Reload { owner, items });
             }
             WitnessMsg::CloseWindow => cx.cancel(WINDOW),
             WitnessMsg::Moved { old, new } => cx.emit(FileOpsEvent::Moved { old, new }),
@@ -661,12 +676,14 @@ impl Component for Witness {
             WitnessMsg::Busy(Some(busy)) => _ = self.busy.insert((), Busy(busy), cx),
             WitnessMsg::Busy(None) => _ = self.busy.remove(&(), cx),
             WitnessMsg::Work(sign, slot) => {
-                let work = Query::new(Lane::Reads, |_| ()).sign(sign);
-                cx.query(work.at(Slot::new(slot)), |_| WitnessMsg::Nothing);
+                let work = Query::new(WorkQueue::Reads, |_| ()).indicator(sign);
+                cx.query(work.in_slot(RequestSlot::new(slot)), |_| {
+                    WitnessMsg::Nothing
+                });
             }
-            WitnessMsg::Drop(slot) => cx.cancel(Slot::new(slot)),
+            WitnessMsg::Drop(slot) => cx.cancel(RequestSlot::new(slot)),
             WitnessMsg::Tint(question) => {
-                let slot = Slot::of("куски", &question.path);
+                let slot = RequestSlot::for_file("куски", &question.path);
                 cx.ask::<Parse>(question, slot, WitnessMsg::Tinted);
             }
             WitnessMsg::Tinted(reply) => {
@@ -675,13 +692,15 @@ impl Component for Witness {
                 }
             }
             WitnessMsg::Circle => {
-                cx.to(WitnessMsg::Nothing);
-                cx.to(WitnessMsg::Nothing);
-                cx.to(WitnessMsg::Circle);
+                cx.send(WitnessMsg::Nothing);
+                cx.send(WitnessMsg::Nothing);
+                cx.send(WitnessMsg::Circle);
             }
             WitnessMsg::Nothing => {}
-            WitnessMsg::CloseAfter { left: 0, path } => cx.to(TextsMsg::Drop { paths: vec![path] }),
-            WitnessMsg::CloseAfter { left, path } => cx.to(WitnessMsg::CloseAfter {
+            WitnessMsg::CloseAfter { left: 0, path } => {
+                cx.send(TextsMsg::Drop { paths: vec![path] })
+            }
+            WitnessMsg::CloseAfter { left, path } => cx.send(WitnessMsg::CloseAfter {
                 left: left - 1,
                 path,
             }),
@@ -693,15 +712,15 @@ impl Component for Witness {
                     return;
                 };
                 let id = sub.id();
-                let query = Query::to(sub, move |world, answer| {
+                let query = Query::to_process(sub, move |world, answer| {
                     let read = |_| ServerReply(Ok(Arc::new(Found::Info(None))));
-                    world.ask(id, "нет", serde_json::Value::Null, answer.reading(read));
+                    world.ask(id, "нет", serde_json::Value::Null, answer.map(read));
                 })
-                .about(About::Project, "вопрос".into());
+                .cached_for(DependsOn::Project, "вопрос".into());
                 if cancel {
-                    cx.to(WitnessMsg::CancelRecall);
+                    cx.send(WitnessMsg::CancelRecall);
                 }
-                cx.query(query.at(RECALL), WitnessMsg::Recalled);
+                cx.query(query.in_slot(RECALL), WitnessMsg::Recalled);
             }
             WitnessMsg::Recalled(_) => {
                 if let Some(note) = self.note(cx) {
@@ -725,22 +744,22 @@ impl Component for Witness {
                     note.did.push(did.clone());
                 }
             }
-            Event::Exec(ExecEvent::Acted(_)) => {
-                let mark = cx.see::<Mark>(&()).copied();
+            Event::Exec(ExecEvent::UserInput(_)) => {
+                let mark = cx.read::<ActionCount>(&()).copied();
                 if let Some(note) = self.note(cx) {
                     note.marks.push(mark);
                 }
             }
-            Event::Exec(ExecEvent::Refused(why)) => {
+            Event::Exec(ExecEvent::ActionRefused(why)) => {
                 if let Some(note) = self.note(cx) {
                     note.refused.push(*why);
                 }
             }
             Event::Disk(DiskEvent::Written { .. }) if self.write.is_some() => {
-                cx.to(WitnessMsg::Now);
+                cx.send(WitnessMsg::Now);
             }
             Event::Disk(DiskEvent::Written { .. }) if std::mem::take(&mut self.circle) => {
-                cx.to(WitnessMsg::Circle);
+                cx.send(WitnessMsg::Circle);
             }
             Event::Disk(DiskEvent::Changed { .. }) => {
                 if let Some(note) = self.note(cx) {
@@ -751,11 +770,11 @@ impl Component for Witness {
         }
     }
 
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
-        let (KeyRef::Text(path), Some(kind)) = (key, self.ask.clone()) else {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
+        let (ViewId::Text(path), Some(kind)) = (key, self.ask.clone()) else {
             return;
         };
-        let Some(revision) = cx.see::<Text>(path).map(|text| text.revision()) else {
+        let Some(revision) = cx.read::<Text>(path).map(|text| text.revision()) else {
             return;
         };
         if self.known.insert(path.clone(), revision) != Some(revision) {
@@ -779,23 +798,24 @@ impl Component for Witness {
             },
         ) = (area, &input)
         {
-            cx.grab(Grab::Carry);
+            cx.capture_pointer(PointerCapture::DragItem);
         }
-        if let (AreaId::Listing, Input::Act(act, _)) = (area, &input) {
+        if let (AreaId::PanelList, Input::Action(act, _)) = (area, &input) {
             self.hit(*act, cx);
         }
-        if let (AreaId::Prompt, Input::Close | Input::Act(K::CommonCancel, _)) = (area, input) {
+        if let (AreaId::InputLine, Input::Close | Input::Action(K::CommonCancel, _)) = (area, input)
+        {
             self.line.remove(&(), cx);
         }
     }
 
     /// Левая и правая половины области - разные цели.
-    fn under(&self, _: &AreaId, at: Point, _: Instant, _: &Seen) -> Option<Under> {
-        Some(Under {
-            menu: Some(Act::Menu),
-            source: Source::Row(usize::from(at.x >= 750.0)),
+    fn hit_test(&self, _: &AreaId, at: Point, _: Instant, _: &ViewReader) -> Option<HitInfo> {
+        Some(HitInfo {
+            menu_action: Some(Action::Menu),
+            source: InputSource::Row(usize::from(at.x >= 750.0)),
             cursor: Cursor::Pointer,
-            ..Under::default()
+            ..HitInfo::default()
         })
     }
 

@@ -16,7 +16,7 @@ use super::{Sheet, Shows, Viewers, WheelOf, archive_page, room};
 use crate::{
     exec::{
         Cx,
-        input::{Grab, K},
+        input::{K, PointerCapture},
         view::Point,
     },
     widget::list::Rows,
@@ -26,7 +26,7 @@ use crate::{
 impl Viewers {
     /// Масштаб картинки `path` после `op` в её месте.
     fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
-        let Some(rect) = room(path, &cx.seen()) else {
+        let Some(rect) = room(path, &cx.views()) else {
             return;
         };
         let Some(Sheet {
@@ -52,8 +52,8 @@ impl Viewers {
         if act == K::ArchiveUnpack {
             return self.unpack(path, cx);
         }
-        if let Some(rect) = room(path, &cx.seen()) {
-            let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+        if let Some(rect) = room(path, &cx.views()) {
+            let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
             let page = (frame.view / frame.line).max(1) as f64;
             let lines = scroll_lines(Some(act), ARROW, page);
             if let Some((book, lines)) = self.book_mut(path, cx).zip(lines) {
@@ -61,7 +61,7 @@ impl Viewers {
                 return self.settle(path, cx);
             }
         }
-        let (now, page) = (cx.now, archive_page(path, &cx.seen()));
+        let (now, page) = (cx.now, archive_page(path, &cx.views()));
         let Some(packed) = self.packed(path, cx) else {
             return;
         };
@@ -95,15 +95,15 @@ impl Viewers {
             ViewSpot::Picture => {
                 if let Some(sheet) = self.sheets.get_mut(path, cx) {
                     sheet.pan = Some(at);
-                    cx.grab(Grab::Hold);
+                    cx.capture_pointer(PointerCapture::Drag);
                 }
             }
             ViewSpot::Unpack => self.unpack(path, cx),
             ViewSpot::Thumb(page) => {
-                let Some(rect) = room(path, &cx.seen()) else {
+                let Some(rect) = room(path, &cx.views()) else {
                     return;
                 };
-                let (frame, now) = (frame_in(rect, &cx.seen()), cx.now);
+                let (frame, now) = (frame_in(rect, &cx.views()), cx.now);
                 if let Some(book) = self.book_mut(path, cx) {
                     book.go_to(page, frame, now);
                     self.settle(path, cx);
@@ -127,7 +127,7 @@ impl Viewers {
         (at, wheel): (Point, WheelOf),
         cx: &mut Cx<Self>,
     ) {
-        let seen = cx.seen();
+        let seen = cx.views();
         let (Some(rect), line) = (room(path, &seen), seen.look().line() as f64) else {
             return;
         };

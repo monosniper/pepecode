@@ -8,7 +8,7 @@ use pepe_ui::text::{Phrase, Text as Label};
 use super::{Texts, msg::TextsMsg, open::Follow, typed};
 use crate::{
     exec::Cx,
-    setup::view::Screen,
+    setup::view::SettingsState,
     status::msg::StatusMsg,
     world::{Clip, Pasted},
 };
@@ -55,7 +55,7 @@ impl Texts {
                 let nothing = Command::Insert(String::new());
                 self.typed(path, nothing, Follow::Reveal, cx);
             }
-            (false, true) if lone && cx.see::<Screen>(&()).is_none() => {
+            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
                 self.select_line(path, line, cx);
             }
             (false, _) => {}
@@ -85,11 +85,11 @@ impl Texts {
             Err(error) => {
                 let error = Phrase::Clipboard(&error).to_string();
 
-                return cx.to(StatusMsg::Fail(error));
+                return cx.send(StatusMsg::Fail(error));
             }
         };
         let path = &spot.path;
-        let here = typed(&cx.seen()).filter(|typed| typed.path == path);
+        let here = typed(&cx.views()).filter(|typed| typed.path == path);
         let here = here.and_then(|_| self.spot(path));
         if here.as_ref() != Some(&spot) || Self::held(path, cx) {
             return cx.refuse(Label::PasteDropped);

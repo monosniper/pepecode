@@ -2,12 +2,12 @@
 
 use super::{
     harness::{Harness, both},
-    probes::Note,
+    probes::ObserverRecord,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
-    disk::view::Writing,
-    exec::{Family, KeyRef, Part, input::Button},
+    disk::view::PendingWrite,
+    exec::{ComponentId, ViewId, ViewTypeId, input::Button},
     texts::view::{Caret, Journal, Text},
 };
 
@@ -37,12 +37,12 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
             1
         );
         let texts = [
-            Family::Text,
-            Family::Viewport,
-            Family::Caret,
-            Family::Journal,
-            Family::Area,
-            Family::Problems,
+            ViewTypeId::Text,
+            ViewTypeId::Viewport,
+            ViewTypeId::Caret,
+            ViewTypeId::Journal,
+            ViewTypeId::Area,
+            ViewTypeId::Problems,
         ];
         for family in texts {
             let recomputed: Vec<_> = h
@@ -50,12 +50,12 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
                 .counts
                 .views
                 .iter()
-                .filter(|(key, _)| key.family() == family)
+                .filter(|(key, _)| key.view_type() == family)
                 .collect();
             assert_eq!(recomputed.len(), 1, "{recomputed:?}");
             assert_eq!(*recomputed[0].1, 1, "{recomputed:?}");
         }
-        assert!(!h.exec.counts.views.contains_key(&KeyRef::Text(b)));
+        assert!(!h.exec.counts.views.contains_key(&ViewId::Text(b)));
     });
 }
 
@@ -91,7 +91,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
         h.exec.send(ConfigMsg::Flip(Language::Python));
         assert_eq!(language(h, "a.py"), None);
         assert_eq!(language(h, "b.rs"), Some(Language::Rust));
-        assert!(!h.exec.counts.deliveries.contains_key(&Part::Texts));
+        assert!(!h.exec.counts.deliveries.contains_key(&ComponentId::Texts));
         h.settle();
         assert_eq!(
             h.servers(),
@@ -104,7 +104,7 @@ fn switching_a_language_changes_the_view_without_any_delivery_to_texts() {
         h.settle();
         assert_eq!(language(h, "a.py"), Some(Language::Python));
         assert_eq!(h.servers().len(), 2);
-        assert!(!h.exec.counts.deliveries.contains_key(&Part::Texts));
+        assert!(!h.exec.counts.deliveries.contains_key(&ComponentId::Texts));
     });
 }
 
@@ -134,7 +134,7 @@ fn receivers_of_one_event_read_the_same_whatever_their_order() {
         for _ in 0..3 {
             h.key("x");
         }
-        let marks = &h.see::<Note>(&()).unwrap().marks;
+        let marks = &h.see::<ObserverRecord>(&()).unwrap().marks;
         assert_eq!(marks, &[None, Some(1), Some(2)]);
     });
 }
@@ -164,10 +164,10 @@ fn vanished_instance_asks_for_a_frame() {
         h.rewrite("a.txt", "чужое");
         h.key("Ctrl+S");
         let refused = h.start();
-        let frames = h.exec.frames();
+        let frames = h.exec.frame_count();
         h.finish(refused);
-        assert!(h.see::<Writing>(&h.path("a.txt")).is_none());
-        assert_eq!(h.exec.frames(), frames + 1);
+        assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_none());
+        assert_eq!(h.exec.frame_count(), frames + 1);
     });
 }
 
@@ -180,7 +180,7 @@ fn click_takes_the_near_edge_and_hover_takes_the_sign() {
         let cell = h.at(&area, 0, 2).x - h.at(&area, 0, 1).x;
         let mut at = h.at(&area, 0, 0);
         at.x += cell / 2.0;
-        h.exec.pointer(at);
+        h.exec.move_pointer(at);
         h.pass(pepe_lib::hints::hover::REST);
         h.settle();
         assert!(h.hint().unwrap().starts_with('a'));

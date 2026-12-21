@@ -1,12 +1,12 @@
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaRef},
 };
 
 /// Экран настроек.
 pub const SCREEN: AreaRef = AreaRef {
-    part: Part::Setup,
-    area: AreaId::Setup,
+    component: ComponentId::SettingsScreen,
+    area: AreaId::Settings,
 };
 
 /// Экран настроек: раздел и выбранная строка, набранное в поле узла GitLab, пока его правят, и
@@ -19,10 +19,10 @@ pub struct ScreenView {
 }
 
 /// Открытый экран настроек.
-pub struct Screen;
+pub struct SettingsState;
 
-impl Key for Screen {
-    type Pub = One<super::Setup>;
+impl ViewType for SettingsState {
+    type Publisher = SinglePublisher<super::Setup>;
     type Id = ();
     type Value = ScreenView;
 }

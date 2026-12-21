@@ -30,10 +30,10 @@ use crate::{
     exec::{
         input::Button,
         view::{AreaId, Point},
-        work::{Feed, Later, RequestId, SubId},
+        work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     },
-    preview::view::{Aside, preview_area},
-    viewers::view::{Viewed, ViewedView, view_area},
+    preview::view::{PreviewPane, preview_area},
+    viewers::view::{ViewedView, ViewerContent, view_area},
     world::{
         Bin, ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, Grep, Grepped, Installed, Job,
         Missing, Note, ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile,
@@ -42,7 +42,7 @@ use crate::{
 };
 
 fn viewed(h: &Harness, name: &str) -> Option<ViewedView> {
-    h.see::<Viewed>(&h.path(name)).cloned()
+    h.see::<ViewerContent>(&h.path(name)).cloned()
 }
 
 fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
@@ -116,7 +116,7 @@ fn player_under_a_menu_is_not_started() {
         let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
         let place = h
             .exec
-            .seen()
+            .views()
             .place(&view_area(h.path("clip.mp4")))
             .expect("место вида")
             .1
@@ -225,31 +225,37 @@ impl World for Fallen {
     fn swap(&self, _: &Path, _: &Swap) -> Result<usize, String> {
         fall()
     }
-    fn watch(&self, _: PathBuf, _: Feed<Watched>) {
+    fn watch(&self, _: PathBuf, _: SubscriptionSender<Watched>) {
         fall()
     }
-    fn serve(&self, _: Start, _: Feed<ServerSignal>) {
+    fn serve(&self, _: Start, _: SubscriptionSender<ServerSignal>) {
         fall()
     }
-    fn note(&self, _: SubId, _: Note) {
+    fn note(&self, _: SubscriptionId, _: Note) {
         fall()
     }
-    fn ask(&self, _: SubId, _: &'static str, _: Value, _: Later<Result<Value, String>>) {
+    fn ask(
+        &self,
+        _: SubscriptionId,
+        _: &'static str,
+        _: Value,
+        _: PendingReply<Result<Value, String>>,
+    ) {
         fall()
     }
-    fn withdraw(&self, _: SubId, _: RequestId) {
+    fn withdraw(&self, _: SubscriptionId, _: RequestId) {
         fall()
     }
     fn script(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
         fall()
     }
-    fn chat(&self, _: ChatStart, _: Feed<ChatSignal>) {
+    fn chat(&self, _: ChatStart, _: SubscriptionSender<ChatSignal>) {
         fall()
     }
-    fn say(&self, _: SubId, _: &str) {
+    fn say(&self, _: SubscriptionId, _: &str) {
         fall()
     }
-    fn permit(&self, _: SubId, _: &str, _: Option<Value>) {
+    fn permit(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
         fall()
     }
     fn chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
@@ -309,7 +315,7 @@ impl World for Fallen {
     fn connections(&self, _: Option<&Path>, _: &str) -> String {
         fall()
     }
-    fn stop(&self, _: SubId) {
+    fn stop(&self, _: SubscriptionId) {
         fall()
     }
 }
@@ -331,7 +337,7 @@ fn work_losing(h: &mut Harness, lost: &str) -> usize {
             });
         let done: Vec<_> = done.collect();
         h.finish(done);
-        if !h.exec.arrive() && idle {
+        if !h.exec.receive_background() && idle {
             return fallen;
         }
     }
@@ -392,7 +398,7 @@ fn previews(h: &mut Harness) -> usize {
             .count();
         let done: Vec<_> = works.into_iter().map(|work| work.run(&*h.world)).collect();
         h.finish(done);
-        if !h.exec.arrive() && idle {
+        if !h.exec.receive_background() && idle {
             return count;
         }
     }
@@ -405,7 +411,7 @@ fn hidden_preview_parses_nothing_and_shown_again_parses_the_text_once() {
     both(&[("a.md", "# а\n")], |h| {
         h.open("a.md", false);
         assert!(
-            h.see::<Aside>(&()).is_some_and(Option::is_some),
+            h.see::<PreviewPane>(&()).is_some_and(Option::is_some),
             "предпросмотр"
         );
         h.key("Ctrl+Shift+V");

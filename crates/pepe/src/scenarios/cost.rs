@@ -7,7 +7,7 @@ use std::{
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{KeyRef, Part, work::Lane},
+    exec::{ComponentId, ViewId, work::WorkQueue},
     texts::view::{Text, Viewport},
 };
 
@@ -82,27 +82,30 @@ fn key_press_touches_one_text_out_of_three_hundred() {
     println!("пересчётов видов {views}: {:?}", counts.views);
     println!("доставок {deliveries}: {:?}", counts.deliveries);
     // Сам текст: снимок, видимое, курсор, журнал, область; его замечания; место подсказки - нет.
-    let area = KeyRef::Area(h.text_area("big.rs"));
+    let area = ViewId::Area(h.text_area("big.rs"));
     let own = [
-        KeyRef::Text(path.clone()),
-        KeyRef::Viewport(path.clone()),
-        KeyRef::Caret(path.clone()),
-        KeyRef::Journal(path.clone()),
-        KeyRef::Kept(path.clone()),
-        KeyRef::Problems(path.clone()),
+        ViewId::Text(path.clone()),
+        ViewId::Viewport(path.clone()),
+        ViewId::Caret(path.clone()),
+        ViewId::Journal(path.clone()),
+        ViewId::TextPlacement(path.clone()),
+        ViewId::Problems(path.clone()),
         area,
     ];
     // Замечания большого сдвинулись: их отметки в тексте и список файлов с замечаниями (по
     // файлу с замечаниями, а не по открытому тексту); знаки переходов этого текста.
     let marks = [
-        KeyRef::Decor((Part::Diag, path.clone())),
-        KeyRef::NamePaint(Part::Diag),
-        KeyRef::Decor((Part::Nav, path.clone())),
+        ViewId::Decorations((ComponentId::Diag, path.clone())),
+        ViewId::FileDecorations(ComponentId::Diag),
+        ViewId::Decorations((ComponentId::Nav, path.clone())),
     ];
-    let recomputed: BTreeSet<&KeyRef> = counts
+    let recomputed: BTreeSet<&ViewId> = counts
         .views
         .keys()
-        .filter(|key| key.part() != Some(Part::Echo) && key.part() != Some(Part::Witness))
+        .filter(|key| {
+            key.publisher() != Some(ComponentId::EchoProbe)
+                && key.publisher() != Some(ComponentId::ObserverProbe)
+        })
         .collect();
     assert_eq!(recomputed, own.iter().chain(&marks).collect());
     assert!(own.iter().all(|key| counts.views[key] == 1));
@@ -124,7 +127,7 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         assert_eq!(h.see::<Viewport>(&path).unwrap().top, 9.0);
         let drawn = |h: &Harness| h.rows(&area)[0].0.y;
         let first = drawn(h);
-        let version = |h: &Harness| h.exec.seen().version::<Viewport>(&path);
+        let version = |h: &Harness| h.exec.views().version::<Viewport>(&path);
         let seen = version(h);
         assert!(h.exec.sleep_until().is_some());
         h.pass(Duration::from_millis(30));
@@ -141,7 +144,11 @@ fn glide_wakes_the_watchers_once_and_moves_by_time() {
         // Нажатие остановило доезд, полоса погасла - ждать нечего.
         h.wait(1000);
         h.wait(200);
-        assert!(h.exec.sleep_but(Some(crate::exec::Part::Session)).is_none());
+        assert!(
+            h.exec
+                .sleep_until_except(Some(crate::exec::ComponentId::Session))
+                .is_none()
+        );
     });
 }
 
@@ -152,8 +159,8 @@ fn lane_works_run_on_threads() {
     h.ask_open("a.rs", false);
     let works = h.exec.take_works();
     assert_eq!(
-        works.iter().map(|work| work.lane()).collect::<Vec<_>>(),
-        [Lane::Reads]
+        works.iter().map(|work| work.queue()).collect::<Vec<_>>(),
+        [WorkQueue::Reads]
     );
     let world = h.world.clone();
     let done = std::thread::spawn(move || {
@@ -213,7 +220,7 @@ fn key_press_merges_problem_marks_once() {
         h.problems("a.rs", &(0..100).map(|at| at * 10).collect::<Vec<_>>());
         h.settle();
         let path = h.path("a.rs");
-        let marks = KeyRef::Decor((Part::Diag, path.clone()));
+        let marks = ViewId::Decorations((ComponentId::Diag, path.clone()));
         for stroke in ["x", "y", "Enter", "Backspace"] {
             h.exec.counts = Default::default();
             h.key(stroke);
@@ -231,7 +238,7 @@ fn key_press_without_problems_leaves_their_marks_alone() {
     both(&[("a.rs", "строка\n")], |h| {
         h.open("a.rs", false);
         h.settle();
-        let marks = KeyRef::Decor((Part::Diag, h.path("a.rs")));
+        let marks = ViewId::Decorations((ComponentId::Diag, h.path("a.rs")));
         h.exec.counts = Default::default();
         h.key("x");
         h.settle();

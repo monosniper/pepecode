@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
 use crate::exec::{
-    Key, One, Part,
+    ComponentId, SinglePublisher, ViewType,
     view::{AreaId, AreaRef},
 };
 
 /// Поле имени в строке дерева.
 pub const NAME: AreaRef = AreaRef {
-    part: Part::FileOps,
-    area: AreaId::Name,
+    component: ComponentId::FileOps,
+    area: AreaId::NameField,
 };
 
 /// Поле имени: рисует его дерево в своей строке.
@@ -26,10 +26,10 @@ pub struct NamingView {
     pub error: Option<String>,
 }
 
-pub struct Naming;
+pub struct NameField;
 
-impl Key for Naming {
-    type Pub = One<super::FileOps>;
+impl ViewType for NameField {
+    type Publisher = SinglePublisher<super::FileOps>;
     type Id = ();
     type Value = NamingView;
 }
@@ -41,10 +41,10 @@ pub struct ClipView {
     pub cut: bool,
 }
 
-pub struct Clip;
+pub struct FileClipboard;
 
-impl Key for Clip {
-    type Pub = One<super::FileOps>;
+impl ViewType for FileClipboard {
+    type Publisher = SinglePublisher<super::FileOps>;
     type Id = ();
     type Value = ClipView;
 }

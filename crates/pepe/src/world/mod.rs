@@ -73,7 +73,7 @@ pub use said::{Abilities, Found, Inlays, Note, ServerReply, ServerSignal, Start,
 pub(crate) use window::title;
 pub use window::{Late, Then, run};
 
-use crate::exec::work::{Feed, Later, RequestId, SubId};
+use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Вывод команды git; `None` - отказ, он не помнится.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,31 +171,31 @@ pub trait World: Bin + Send + Sync {
     /// замены, не пишется.
     fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String>;
     /// Слежка за тем, что лежит прямо в каталоге `dir`.
-    fn watch(&self, dir: PathBuf, feed: Feed<Watched>);
+    fn watch(&self, dir: PathBuf, feed: SubscriptionSender<Watched>);
 
     /// Процесс сервера языка.
-    fn serve(&self, start: Start, feed: Feed<ServerSignal>);
-    fn note(&self, server: SubId, note: Note);
+    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>);
+    fn note(&self, server: SubscriptionId, note: Note);
     /// Отправляет серверу вопрос `method`; ответ или слова отказа - когда придут.
     fn ask(
         &self,
-        server: SubId,
+        server: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: Later<Result<Value, String>>,
+        answer: PendingReply<Result<Value, String>>,
     );
     /// Ответ на вопрос не нужен; вопрос мог быть уже отвечен.
-    fn withdraw(&self, server: SubId, request: RequestId);
+    fn withdraw(&self, server: SubscriptionId, request: RequestId);
 
     /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка -
     /// `title`.
     fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
     /// Процесс чата; сказанное им дописывается и в файл стенограммы.
-    fn chat(&self, start: ChatStart, feed: Feed<ChatSignal>);
+    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>);
     /// Сообщение пользователя чату.
-    fn say(&self, chat: SubId, text: &str);
+    fn say(&self, chat: SubscriptionId, text: &str);
     /// Ответ на запрос разрешения `id`: при согласии - входные данные вызова.
-    fn permit(&self, chat: SubId, id: &str, input: Option<Value>);
+    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
     /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
     fn chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
@@ -243,5 +243,5 @@ pub trait World: Bin + Send + Sync {
     fn connections(&self, root: Option<&Path>, gitlab: &str) -> String;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
-    fn stop(&self, id: SubId);
+    fn stop(&self, id: SubscriptionId);
 }

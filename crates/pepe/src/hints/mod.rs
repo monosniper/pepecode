@@ -26,18 +26,19 @@ use pepe_ui::{
 };
 
 use crate::{
-    completion::view::Offer,
+    completion::view::CompletionList,
     config::view::{InlaySetting, LanguagesView, ToolsView},
-    diag::view::Fault,
+    diag::view::HoveredProblem,
     exec::{
-        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
-        Tracked, UserInputKind, View, feeds,
-        input::{Button, Cursor as Pointer, Input, Mods, Source, Under},
+        Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
+        TrackedMap, TrackingReader, UserInputKind, ViewId, ViewReader, ViewTypeId,
+        input::{Button, Cursor as Pointer, HitInfo, Input, InputSource, Mods},
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, Point, Rect},
-        work::{Answer, Lane, Query, Slot},
+        views_from_state,
+        work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::text_area,
-    popup::view::Listed,
+    popup::view::OpenMenu,
     servers::{
         Servers,
         msg::{Kind, Question, Told},
@@ -45,7 +46,7 @@ use crate::{
     status::msg::StatusMsg,
     texts::{
         msg::TextsEvent,
-        view::{Decor, Pointed, Text, Viewport, facing},
+        view::{Decorations, HoveredChar, Text, Viewport, facing},
     },
     world::Found,
 };
@@ -55,19 +56,19 @@ use docs::Docs;
 use inlays::Known;
 use msg::{HintsMsg, Word};
 use sign::{SIGNING, Sign, sign_view, signature};
-use view::{Crumbs, Hover, HoverView, Inlaid, InlaidView, Signed};
+use view::{Breadcrumbs, Hover, HoverView, InlaidView, InlayHints, SignatureHint};
 
 /// Место вопроса о слове.
-const ASKED: Slot = Slot::new("hover");
+const ASKED: RequestSlot = RequestSlot::new("hover");
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
 const TIP: AreaRef = AreaRef {
-    part: Part::Hints,
-    area: AreaId::Tip,
+    component: ComponentId::Hints,
+    area: AreaId::InfoPopup,
 };
 
 const SIGN: AreaRef = AreaRef {
-    part: Part::Hints,
+    component: ComponentId::Hints,
     area: AreaId::Signature,
 };
 
@@ -76,21 +77,21 @@ pub struct Hints {
     /// Слово под указателем и когда спросить о нём.
     word: Option<Word>,
     due: Option<Instant>,
-    tip: Tracked<Tip>,
+    tip: TrackedMap<Tip>,
     /// Окошко подсказки: есть подсказка о слове или замечание под указателем, меню закрыто.
-    card: Tracked<Board>,
-    sign: Tracked<Sign>,
+    card: TrackedMap<Board>,
+    sign: TrackedMap<Sign>,
     /// Подсказки в коде включены: по нынешней настройке.
     inlays_on: Option<bool>,
-    inlaid: Tracked<Known>,
+    inlaid: TrackedMap<Known>,
     asking: BTreeMap<PathBuf, inlays::Asking>,
     /// Серверы и языки настроек, при которых языки без сервера найдены.
     served: Option<(Option<ToolsView>, Option<LanguagesView>)>,
-    docs: Tracked<Docs>,
+    docs: TrackedMap<Docs>,
     /// Языки без сервера: о подсказках в коде их текстов не спрашивают до смены настроек.
     unserved: BTreeSet<Language>,
     /// Полосы крошек показанных текстов.
-    crumbs: Tracked<Bar>,
+    crumbs: TrackedMap<Bar>,
 }
 
 struct Tip(HoverView);
@@ -100,48 +101,48 @@ struct Tip(HoverView);
 /// на слове - у указателя. Внутри - то слово: файл и место его начала.
 struct Board(Option<(PathBuf, (usize, usize))>);
 
-feeds! { Hints {
+views_from_state! { Hints {
     tip: Tip[id: ()] => { Hover(id) }
     card: Board[id: ()] => {
         Area(TIP),
-        Place(PlaceId { area: TIP, by: TIP }),
+        Place(PlaceId { area: TIP, parent: TIP }),
     }
     sign: Sign[id: ()] => {
-        Signed(id),
+        SignatureHint(id),
         Area(SIGN),
-        Place(PlaceId { area: SIGN, by: SIGN }),
+        Place(PlaceId { area: SIGN, parent: SIGN }),
     }
-    inlaid: Known[path: PathBuf] => { Inlaid(path) }
-    docs: Docs[id: (Part, PathBuf)] => { Decor(id) }
+    inlaid: Known[path: PathBuf] => { InlayHints(path) }
+    docs: Docs[id: (ComponentId, PathBuf)] => { Decorations(id) }
     crumbs: Bar[path: PathBuf] => {
-        Crumbs(path),
-        Area(AreaRef { part: Part::Hints, area: AreaId::Crumbs(path) }),
-        Place(PlaceId { area: AreaRef { part: Part::Hints, area: AreaId::Crumbs(path) }, .. })
-            = { let area = crumbs::bar_area(path); PlaceId { by: area.clone(), area } },
+        Breadcrumbs(path),
+        Area(AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }),
+        Place(PlaceId { area: AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }, .. })
+            = { let area = crumbs::bar_area(path); PlaceId { parent: area.clone(), area } },
     }
 } }
 
-impl View<Inlaid> for Known {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> InlaidView {
+impl ComputeView<InlayHints> for Known {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> InlaidView {
         self.view()
     }
 }
 
-impl View<Hover> for Tip {
-    fn view(&self, (): &(), _: &mut Reader) -> HoverView {
+impl ComputeView<Hover> for Tip {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> HoverView {
         self.0.clone()
     }
 }
 
-impl View<Area> for Board {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Tip)
+impl ComputeView<Area> for Board {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Floating)
     }
 }
 
 /// Верх и левый край видимого текста: прокрутка вниз и вбок снимает подсказку о слове.
-fn scroll(seen: &Seen, path: &PathBuf) -> Option<(u64, u64)> {
-    let view = seen.see::<Viewport>(path)?;
+fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
+    let view = seen.read::<Viewport>(path)?;
 
     Some((view.top.to_bits(), view.left.to_bits()))
 }
@@ -149,12 +150,12 @@ fn scroll(seen: &Seen, path: &PathBuf) -> Option<(u64, u64)> {
 impl Hints {
     /// Слово под свободным указателем в поддержанном тексте с клавишами; без Ctrl.
     fn pointed(cx: &Cx<Self>) -> Option<Word> {
-        let seen = cx.seen();
-        if seen.held(Mods::CTRL) {
+        let seen = cx.views();
+        if seen.modifiers_held(Mods::CTRL) {
             return None;
         }
-        let (path, (line, column)) = seen.see::<Pointed>(&())?;
-        let text = seen.see::<Text>(path).filter(|text| text.supported)?;
+        let (path, (line, column)) = seen.read::<HoveredChar>(&())?;
+        let text = seen.read::<Text>(path).filter(|text| text.supported)?;
         if facing(&seen) != Some(path) {
             return None;
         }
@@ -176,7 +177,7 @@ impl Hints {
         if word == self.word {
             return;
         }
-        let over = cx.seen().hot(&TIP).is_some();
+        let over = cx.views().hovered_source(&TIP).is_some();
         if word.is_none() && over && self.card.get(&()).is_some() {
             return;
         }
@@ -196,8 +197,8 @@ impl Hints {
     /// Окошко есть, пока есть подсказка о слове или замечание под указателем и не открыто меню
     /// или список дополнения.
     fn board(&mut self, cx: &mut Cx<Self>) {
-        let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
-        let menu = cx.see::<Listed>(&()).is_some() || cx.see::<Offer>(&()).is_some();
+        let said = self.tip.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
+        let menu = cx.read::<OpenMenu>(&()).is_some() || cx.read::<CompletionList>(&()).is_some();
         let shown = said && !menu;
         let word = (self.word.as_ref()).map(|word| (word.path.clone(), (word.line, word.column)));
         match (shown, self.card.get(&())) {
@@ -214,7 +215,9 @@ impl Hints {
         let Some(word) = self.word.clone() else {
             return;
         };
-        let language = cx.see::<Text>(&word.path).and_then(|text| text.parsed_as());
+        let language = cx
+            .read::<Text>(&word.path)
+            .and_then(|text| text.parsed_as());
         if language.is_none() {
             return;
         }
@@ -246,7 +249,7 @@ impl Hints {
         if text.trim().is_empty() {
             return;
         }
-        let language = cx.see::<Text>(&word.path).and_then(|text| text.language);
+        let language = cx.read::<Text>(&word.path).and_then(|text| text.language);
         let lines: Arc<[InfoLine]> = lines(&text, language).into();
         if lines.is_empty() {
             return;
@@ -266,32 +269,32 @@ impl Hints {
     /// Адрес `url` - браузеру.
     fn browse(url: String, cx: &mut Cx<Self>) {
         let address = url.clone();
-        let browse = Query::new(Lane::Tools, move |world| world.browse(&address));
+        let browse = Query::new(WorkQueue::Programs, move |world| world.browse(&address));
         cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
     }
 }
 
 impl Component for Hints {
-    const PART: Part = Part::Hints;
-    const WATCHES: &'static [Family] = &[
-        Family::Text,
-        Family::Viewport,
-        Family::Caret,
-        Family::Pointed,
-        Family::Held,
-        Family::Shown,
-        Family::Served,
-        Family::InlaySetting,
-        Family::Tools,
-        Family::Languages,
-        Family::Place,
-        Family::Style,
-        Family::Project,
-        Family::Fault,
-        Family::Listed,
-        Family::Offer,
-        Family::Outline,
-        Family::Prompt,
+    const ID: ComponentId = ComponentId::Hints;
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::Viewport,
+        ViewTypeId::Caret,
+        ViewTypeId::HoveredChar,
+        ViewTypeId::HeldModifiers,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::LanguageServer,
+        ViewTypeId::InlaySetting,
+        ViewTypeId::ToolCommands,
+        ViewTypeId::Languages,
+        ViewTypeId::Place,
+        ViewTypeId::Style,
+        ViewTypeId::Project,
+        ViewTypeId::HoveredProblem,
+        ViewTypeId::OpenMenu,
+        ViewTypeId::CompletionList,
+        ViewTypeId::Outline,
+        ViewTypeId::Prompt,
     ];
     type Msg = HintsMsg;
     type Event = crate::exec::Never;
@@ -306,10 +309,10 @@ impl Component for Hints {
             HintsMsg::Link { path, line, url } => self.link(&path, line, url, cx),
             HintsMsg::Docs { raw } => self.docs_raw(raw, cx),
             HintsMsg::Browsed(url, Answer::Cached(Ok(())) | Answer::Fresh(Ok(()))) => {
-                cx.to(StatusMsg::Show(Phrase::Opening(&url).to_string()));
+                cx.send(StatusMsg::Show(Phrase::Opening(&url).to_string()));
             }
             HintsMsg::Browsed(_, Answer::Cached(Err(error)) | Answer::Fresh(Err(error))) => {
-                cx.to(StatusMsg::Fail(error));
+                cx.send(StatusMsg::Fail(error));
             }
             HintsMsg::Browsed(_, Answer::Failed) => {}
         }
@@ -318,7 +321,7 @@ impl Component for Hints {
     /// Клавиша снимает подсказку о слове и вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => self.clear(cx),
+            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear(cx),
             Event::Texts(TextsEvent::Ran { path, did, .. }) => self.ran(path, did, cx),
             _ => {}
         }
@@ -326,98 +329,103 @@ impl Component for Hints {
 
     /// Правка и прокрутка снимают подсказку о слове и вопрос о нём (вид сменился и без прокрутки:
     /// цвета, перенос - нет); указатель и Ctrl меняют слово.
-    fn changed(&mut self, key: &KeyRef, cx: &mut Cx<Self>) {
+    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
         if matches!(
             key,
-            KeyRef::Text(_) | KeyRef::Shown(()) | KeyRef::Served(_) | KeyRef::Prompt(())
+            ViewId::Text(_)
+                | ViewId::ShownFiles(())
+                | ViewId::LanguageServer(_)
+                | ViewId::Prompt(())
         ) {
             self.bars(cx);
         }
         match key {
-            KeyRef::Pointed(()) | KeyRef::Held(()) => self.point(cx),
-            KeyRef::Fault(()) | KeyRef::Listed(()) | KeyRef::Offer(()) => self.board(cx),
-            KeyRef::Text(path) | KeyRef::Viewport(path) => {
-                let revision = cx.see::<Text>(path).map(|text| text.revision());
-                let scroll = scroll(&cx.seen(), path);
+            ViewId::HoveredChar(()) | ViewId::HeldModifiers(()) => self.point(cx),
+            ViewId::HoveredProblem(()) | ViewId::OpenMenu(()) | ViewId::CompletionList(()) => {
+                self.board(cx)
+            }
+            ViewId::Text(path) | ViewId::Viewport(path) => {
+                let revision = cx.read::<Text>(path).map(|text| text.revision());
+                let scroll = scroll(&cx.views(), path);
                 let stale = |word: &Word| {
                     word.path == *path && (Some(word.revision), word.scroll) != (revision, scroll)
                 };
                 if self.word.as_ref().is_some_and(stale) {
                     self.clear(cx);
                 }
-                if matches!(key, KeyRef::Text(_)) {
+                if matches!(key, ViewId::Text(_)) {
                     self.moved(path, cx);
                     self.inlays_follow(path, cx);
                     self.lay_docs(cx);
                 }
                 self.ask_inlays(cx);
             }
-            KeyRef::Caret(path) => self.moved(path, cx),
-            KeyRef::Shown(()) => {
+            ViewId::Caret(path) => self.moved(path, cx),
+            ViewId::ShownFiles(()) => {
                 self.ask_inlays(cx);
                 self.lay_docs(cx);
             }
-            KeyRef::Served(_) => self.ask_inlays(cx),
-            KeyRef::Place(PlaceId {
+            ViewId::LanguageServer(_) => self.ask_inlays(cx),
+            ViewId::Place(PlaceId {
                 area:
                     AreaRef {
-                        part: Part::Texts,
+                        component: ComponentId::Texts,
                         area: AreaId::Text(_),
                     },
                 ..
             })
-            | KeyRef::Style(())
-            | KeyRef::Project(()) => self.lay_docs(cx),
-            KeyRef::InlaySetting(()) => {
-                let on = cx.see::<InlaySetting>(&()).copied();
+            | ViewId::Style(())
+            | ViewId::Project(()) => self.lay_docs(cx),
+            ViewId::InlaySetting(()) => {
+                let on = cx.read::<InlaySetting>(&()).copied();
                 if std::mem::replace(&mut self.inlays_on, on) != on {
                     self.inlays_switched(cx);
                 }
             }
-            KeyRef::Tools(()) | KeyRef::Languages(()) => self.served_again(cx),
+            ViewId::ToolCommands(()) | ViewId::Languages(()) => self.served_again(cx),
             _ => {}
         }
     }
 
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match (area, input) {
-            (AreaId::Tip, Input::Leave(_)) => self.point(cx),
+            (AreaId::InfoPopup, Input::Leave(_)) => self.point(cx),
             (
-                AreaId::Tip,
+                AreaId::InfoPopup,
                 Input::Pointer {
                     button: Button::Left,
-                    source: Source::Row(index),
+                    source: InputSource::Row(index),
                     ..
                 },
             ) => {
-                let links = self.links(&cx.seen());
+                let links = self.links(&cx.views());
                 if let Some((_, url)) = links.into_iter().nth(index) {
                     Self::browse(url, cx);
                 }
             }
             (
-                AreaId::Crumbs(path),
+                AreaId::Breadcrumbs(path),
                 Input::Pointer {
                     button: Button::Left,
-                    source: Source::Row(index),
+                    source: InputSource::Row(index),
                     ..
                 },
             ) => Self::crumb(path, index, cx),
-            (AreaId::Signature, Input::Act(K::CommonCancel, _)) => {
+            (AreaId::Signature, Input::Action(K::CommonCancel, _)) => {
                 cx.cancel(SIGNING);
                 self.sign.remove(&(), cx);
             }
-            (AreaId::Signature, Input::Act(K::SignaturePrev, _)) => self.turn(-1, cx),
-            (AreaId::Signature, Input::Act(K::SignatureNext, _)) => self.turn(1, cx),
+            (AreaId::Signature, Input::Action(K::SignaturePrev, _)) => self.turn(-1, cx),
+            (AreaId::Signature, Input::Action(K::SignatureNext, _)) => self.turn(1, cx),
             _ => {}
         }
     }
 
     /// Карточка и подсказка параметров указатель держат: под ними нажимаются только ссылки.
-    fn under(&self, area: &AreaId, at: Point, _: Instant, seen: &Seen) -> Option<Under> {
+    fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
         match area {
-            AreaId::Signature => return Some(Under::default()),
-            AreaId::Crumbs(path) => return Some(Self::crumb_under(path, at, seen)),
+            AreaId::Signature => return Some(HitInfo::default()),
+            AreaId::Breadcrumbs(path) => return Some(Self::crumb_under(path, at, seen)),
             _ => {}
         }
         let x = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
@@ -427,12 +435,12 @@ impl Component for Hints {
         });
 
         Some(match link {
-            Some(index) => Under {
-                source: Source::Row(index),
+            Some(index) => HitInfo {
+                source: InputSource::Row(index),
                 cursor: Pointer::Pointer,
-                ..Under::default()
+                ..HitInfo::default()
             },
-            None => Under::default(),
+            None => HitInfo::default(),
         })
     }
 
@@ -442,15 +450,15 @@ impl Component for Hints {
         rect: Rect,
         _: Instant,
         look: &Look,
-        seen: &Seen,
+        seen: &ViewReader,
         out: &mut Display,
     ) {
-        if let AreaId::Crumbs(path) = area {
+        if let AreaId::Breadcrumbs(path) = area {
             return Self::crumbs_paint(path, rect, (look, seen), out);
         }
-        let (hover, fault) = (seen.see::<Hover>(&()), seen.see::<Fault>(&()));
+        let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
         let path = match area {
-            AreaId::Tip => card_path(hover, fault),
+            AreaId::InfoPopup => card_path(hover, fault),
             AreaId::Signature => self.sign.get(&()).map(|sign| &sign.spot.path),
             _ => None,
         };
@@ -466,7 +474,7 @@ impl Component for Hints {
         };
         let mut pen = Pen { out, look, fonts };
         pen.part(room.area(), |pen| match area {
-            AreaId::Tip => {
+            AreaId::InfoPopup => {
                 if let Some((card, error)) = card((hover, fault), room, (look, fonts)) {
                     card.paint(pen, at, error);
                 }
@@ -481,11 +489,11 @@ impl Component for Hints {
         });
     }
 
-    fn next_deadline(&self, _: Instant, _: &Seen) -> Option<Due> {
-        Some(Due {
+    fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
+        Some(Deadline {
             at: self.due?,
-            frames: Frames::No,
-            why: HOVER_DEADLINE,
+            redraw: RedrawNeed::Nothing,
+            name: HOVER_DEADLINE,
         })
     }
 

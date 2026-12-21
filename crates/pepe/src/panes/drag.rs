@@ -9,12 +9,15 @@ use super::{
     Panes,
     sides::Landing as Drop,
     strip::Strip,
-    view::{Islands, Landing, Tabs},
+    view::{NewPanePreview, PaneRects, Tabs},
 };
 use crate::{
     exec::{
-        Cx, Reader, Seen, View,
-        view::{Area, AreaKind, AreaView, EDITOR, Place, PlaceId, PlaceView, Point, Rect, Slide},
+        ComputeView, Cx, TrackingReader, ViewReader,
+        view::{
+            Area, AreaKind, AreaView, EDITOR, MoveAnimationXY, Place, PlaceId, PlaceView, Point,
+            Rect,
+        },
     },
     panes::{GHOST, msg::PanesMsg},
     widget::scroll::Glide,
@@ -31,18 +34,18 @@ const AHEAD: Duration = Duration::from_millis(33);
 type Spot = (f32, f32);
 
 /// Доезд из `from` в `to` с начала `start`.
-fn slide(from: Spot, to: Spot, start: Instant) -> Slide {
+fn slide(from: Spot, to: Spot, start: Instant) -> MoveAnimationXY {
     let side = |from: f32, to: f32| Glide::stopping(f64::from(to - from), THERE, GLIDE, start);
 
-    Slide {
-        across: side(from.0, to.0),
-        down: side(from.1, to.1),
+    MoveAnimationXY {
+        x: side(from.0, to.0),
+        y: side(from.1, to.1),
     }
 }
 
 /// Когда доезд кончится.
-fn end(slide: Slide) -> Option<Instant> {
-    let ends = [slide.across, slide.down].into_iter().flatten();
+fn end(slide: MoveAnimationXY) -> Option<Instant> {
+    let ends = [slide.x, slide.y].into_iter().flatten();
 
     ends.map(|glide| glide.end()).max()
 }
@@ -51,7 +54,7 @@ fn end(slide: Slide) -> Option<Instant> {
 #[derive(Default)]
 pub(super) struct Shift {
     to: Spot,
-    slide: Slide,
+    slide: MoveAnimationXY,
 }
 
 impl Shift {
@@ -59,8 +62,8 @@ impl Shift {
         let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now)) as f32;
 
         (
-            self.to.0 + left(self.slide.across),
-            self.to.1 + left(self.slide.down),
+            self.to.0 + left(self.slide.x),
+            self.to.1 + left(self.slide.y),
         )
     }
 
@@ -89,11 +92,11 @@ pub(super) struct Ghost {
 }
 
 /// Вкладка `path` в полосе по опубликованному.
-fn laid(path: &PathBuf, seen: &mut Reader) -> Option<(Strip, usize)> {
-    let tabs = seen.see::<Tabs>(&())?;
+fn laid(path: &PathBuf, seen: &mut TrackingReader) -> Option<(Strip, usize)> {
+    let tabs = seen.read::<Tabs>(&())?;
     let at = |side: &usize| tabs.rows[*side].iter().position(|it| it == path);
     let side = [0, 1].into_iter().find(|side| at(side).is_some())?;
-    let area = seen.see::<Islands>(&())?.0[side]?.tabs;
+    let area = seen.read::<PaneRects>(&())?.0[side]?.tabs;
     let strip = Strip::new(
         &tabs.rows[side],
         area,
@@ -105,14 +108,14 @@ fn laid(path: &PathBuf, seen: &mut Reader) -> Option<(Strip, usize)> {
     Some((strip, at(&side)?))
 }
 
-impl View<Area> for Ghost {
-    fn view(&self, (): &(), _: &mut Reader) -> AreaView {
-        AreaView::plain(AreaKind::Tip)
+impl ComputeView<Area> for Ghost {
+    fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
+        AreaView::without_keys(AreaKind::Floating)
     }
 }
 
-impl View<Place> for Ghost {
-    fn view(&self, (): &(), seen: &mut Reader) -> PlaceView {
+impl ComputeView<Place> for Ghost {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
         let Some((strip, at)) = laid(&self.path, seen) else {
             return PlaceView::default();
         };
@@ -121,7 +124,7 @@ impl View<Place> for Ghost {
         };
         let (spot, slide) = match self.home {
             Some(start) => (home, slide(self.spot, home, start)),
-            None => (self.spot, Slide::default()),
+            None => (self.spot, MoveAnimationXY::default()),
         };
         let rect = Rect::new(
             spot.0.into(),
@@ -137,10 +140,10 @@ impl View<Place> for Ghost {
     }
 }
 
-impl View<Landing> for Ghost {
+impl ComputeView<NewPanePreview> for Ghost {
     /// Правая половина текста: там встанет новая панель.
-    fn view(&self, (): &(), seen: &mut Reader) -> Option<Rect> {
-        let text = seen.see::<Islands>(&())?.0[0]?.text;
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<Rect> {
+        let text = seen.read::<PaneRects>(&())?.0[0]?.text;
         let half = text.width / 2;
 
         (self.landing == Some(Drop::Split)).then(|| {
@@ -156,8 +159,8 @@ impl View<Landing> for Ghost {
 
 impl Panes {
     /// Полосы панелей по своему порядку вкладок.
-    pub(super) fn strips(&self, seen: &Seen) -> [Option<Strip>; 2] {
-        let islands = seen.see::<Islands>(&());
+    pub(super) fn strips(&self, seen: &ViewReader) -> [Option<Strip>; 2] {
+        let islands = seen.read::<PaneRects>(&());
 
         [0, 1].map(|side| {
             let sides = self.sides.get(&())?;
@@ -172,7 +175,7 @@ impl Panes {
     pub(super) fn take(&mut self, path: PathBuf, at: Point, cx: &Cx<Self>) {
         let place = self.sides.get(&()).and_then(|sides| sides.find(&path));
         let spot =
-            place.and_then(|(side, index)| self.strips(&cx.seen())[side].as_ref()?.spot(index));
+            place.and_then(|(side, index)| self.strips(&cx.views())[side].as_ref()?.spot(index));
         self.held = spot.map(|(left, top)| Held {
             path,
             from: at,
@@ -182,7 +185,7 @@ impl Panes {
 
     /// Куда встанет вкладка `path`, если бросить её в точке `at`: в ряд полосы под ней, а при одной
     /// панели и на правую половину листа - в новую панель.
-    fn landing(&self, path: &PathBuf, at: Point, seen: &Seen) -> Option<Drop> {
+    fn landing(&self, path: &PathBuf, at: Point, seen: &ViewReader) -> Option<Drop> {
         let sides = self.sides.get(&())?;
         let (from, index) = sides.find(path)?;
         for (side, strip) in self.strips(seen).iter().enumerate() {
@@ -195,11 +198,11 @@ impl Panes {
                 });
             }
         }
-        let sheet = Rect::from(seen.see::<Islands>(&())?.0[0]?.sheet);
+        let sheet = Rect::from(seen.read::<PaneRects>(&())?.0[0]?.sheet);
         let half = at.x >= sheet.x + sheet.width / 2.0;
         let room = sides.alone() && sides.rows[0].len() > 1;
 
-        (room && sheet.has(at) && half).then_some(Drop::Split)
+        (room && sheet.contains(at) && half).then_some(Drop::Split)
     }
 
     /// Нажатую вкладку ведут в точку `at`.
@@ -208,7 +211,7 @@ impl Panes {
             return;
         };
         let (path, spot) = (path.clone(), (at.x as f32 + grip.0, at.y as f32 + grip.1));
-        let landing = self.landing(&path, at, &cx.seen());
+        let landing = self.landing(&path, at, &cx.views());
         let going = self
             .ghost
             .get(&())
@@ -229,7 +232,7 @@ impl Panes {
         let Some(sides) = self.sides.get(&()) else {
             return;
         };
-        let strips = self.strips(&cx.seen());
+        let strips = self.strips(&cx.views());
         let from = drag.and_then(|(path, landing)| {
             let (side, at) = sides.find(path)?;
 
@@ -295,7 +298,7 @@ impl Panes {
             return self.part(None, cx.now, cx);
         }
         self.settle(cx);
-        cx.to(PanesMsg::Reveal);
+        cx.send(PanesMsg::Reveal);
         cx.focus(EDITOR);
     }
 
@@ -303,7 +306,7 @@ impl Panes {
     /// него сразу.
     pub(super) fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self.held.take_if(|held| held.path == *path).is_some() {
-            cx.let_go();
+            cx.release_pointer();
         }
         let gone = |ghost: &Ghost| ghost.path == *path || ghost.home.is_some();
         if self.ghost.get(&()).is_some_and(gone) {
@@ -324,9 +327,9 @@ impl Panes {
     }
 
     /// Когда отпущенная вкладка будет на месте.
-    pub(super) fn landed(&self, seen: &Seen) -> Option<Instant> {
+    pub(super) fn landed(&self, seen: &ViewReader) -> Option<Instant> {
         let home = self.ghost.get(&())?.home?;
-        let place = seen.see::<Place>(&PlaceId::own(GHOST));
+        let place = seen.read::<Place>(&PlaceId::self_placed(GHOST));
 
         Some(place.and_then(|place| end(place.slide)).unwrap_or(home))
     }

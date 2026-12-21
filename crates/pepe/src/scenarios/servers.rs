@@ -9,21 +9,21 @@ use serde_json::{Value, json};
 
 use super::{
     harness::{Harness, able, both},
-    probes::{Note, WitnessMsg},
+    probes::{ObserverRecord, WitnessMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
-        Part, Reply,
-        view::{Activity, Sign, Working},
+        ComponentId, Reply,
+        view::{Activity, WorkIndicator, WorkIndicators},
     },
     servers::{
         msg::{Kind, Question, ServersMsg, Step, Told, Why},
-        view::{Problems, Served, ServedView, ServerState},
+        view::{LanguageServer, Problems, ServedView, ServerState},
     },
     texts::{
         msg::TextsMsg,
-        view::{Decor, Text},
+        view::{Decorations, Text},
     },
     world::{Found, ServerSignal},
 };
@@ -58,7 +58,8 @@ fn ask(h: &mut Harness, name: &str, kind: Kind) {
 
 /// Пришедшие ответы по порядку.
 fn told(h: &Harness) -> Vec<Reply<Told>> {
-    h.see::<Note>(&()).map_or(Vec::new(), |it| it.told.clone())
+    h.see::<ObserverRecord>(&())
+        .map_or(Vec::new(), |it| it.told.clone())
 }
 
 fn refused(h: &Harness) -> Option<Why> {
@@ -69,29 +70,31 @@ fn refused(h: &Harness) -> Option<Why> {
 }
 
 fn served(h: &Harness, language: Language) -> Option<ServedView> {
-    h.see::<Served>(&language.module()).cloned()
+    h.see::<LanguageServer>(&language.module()).cloned()
 }
 
 fn state(h: &Harness) -> Option<ServerState> {
     served(h, Language::Rust).map(|it| it.state)
 }
 
-fn activity(h: &Harness) -> Option<(Sign, Option<u64>)> {
-    let lit = (*h.see::<Activity>(&Part::Servers)?)?;
+fn activity(h: &Harness) -> Option<(WorkIndicator, Option<u64>)> {
+    let lit = (*h.see::<Activity>(&ComponentId::Servers)?)?;
 
-    Some((lit.sign, lit.percent))
+    Some((lit.indicator, lit.percent))
 }
 
 fn defining(h: &Harness) -> bool {
-    let signs = h.see::<Working>(&()).unwrap();
+    let signs = h.see::<WorkIndicators>(&()).unwrap();
 
-    signs.iter().any(|(sign, _)| *sign == Sign::Defining)
-        || activity(h).is_some_and(|(sign, _)| sign == Sign::Defining)
+    signs
+        .iter()
+        .any(|(sign, _)| *sign == WorkIndicator::Defining)
+        || activity(h).is_some_and(|(sign, _)| sign == WorkIndicator::Defining)
 }
 
 fn progress(h: &mut Harness, kind: Progress, token: &str, done: Option<u64>) {
     h.signal(|| ServerSignal::Progress(kind, token.into(), done));
-    while h.exec.arrive() {}
+    while h.exec.receive_background() {}
 }
 
 /// Возможности подложного сервера и ещё `more`.
@@ -337,8 +340,8 @@ fn dead_server_and_fallen_servers_are_told_apart() {
         h.greeting(None);
         text(h);
         ask(h, "a.rs", PLACE());
-        h.exec.fell(Part::Servers);
-        assert_eq!(told(h), [Reply::Gone]);
+        h.exec.panic_component(ComponentId::Servers);
+        assert_eq!(told(h), [Reply::ServiceReset]);
         h.greeting(Some(able()));
         h.settle();
     });
@@ -381,7 +384,7 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         while state(h).is_none() {
             let done = h.start();
             h.finish(done);
-            h.exec.arrive();
+            h.exec.receive_background();
         }
         assert_eq!(state(h), Some(ServerState::Preparing));
         ask(h, "a.rs", PLACE());
@@ -391,7 +394,7 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         assert_eq!(served(h, Language::Rust).unwrap().name, None);
         assert!(defining(h));
         h.servers_ready();
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         h.work();
         assert_eq!(h.heard(DEFINITION).len(), 1);
         assert!(defining(h), "вопрос у сервера");
@@ -428,7 +431,7 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
     both(FILES, |h| {
         text(h);
         progress(h, Progress::Begin, "чтение", Some(10));
-        assert_eq!(activity(h), Some((Sign::Indexing, Some(10))));
+        assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(10))));
         assert!(!served(h, Language::Rust).unwrap().scanned);
         for kind in [Kind::Info(at(0, 0)), Kind::Target(at(0, 0))] {
             let before = told(h).len();
@@ -444,14 +447,18 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert!(h.heard(DEFINITION).is_empty());
         assert_eq!(
             activity(h),
-            Some((Sign::Indexing, Some(10))),
+            Some((WorkIndicator::Indexing, Some(10))),
             "чтение важнее"
         );
 
         progress(h, Progress::Begin, "ещё", Some(50));
-        assert_eq!(activity(h), Some((Sign::Indexing, Some(30))), "среднее");
+        assert_eq!(
+            activity(h),
+            Some((WorkIndicator::Indexing, Some(30))),
+            "среднее"
+        );
         progress(h, Progress::Report, "чтение", None);
-        assert_eq!(activity(h), Some((Sign::Indexing, Some(30))));
+        assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(30))));
         progress(h, Progress::End, "чтение", None);
         h.work();
         assert_eq!(h.heard(DEFINITION).len(), 1, "первое чтение кончилось");
@@ -460,9 +467,9 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert!(defining(h));
         assert_eq!(activity(h), None);
         h.settle();
-        assert_eq!(activity(h), Some((Sign::Referencing, Some(50))));
+        assert_eq!(activity(h), Some((WorkIndicator::Referencing, Some(50))));
         progress(h, Progress::Report, "ещё", Some(70));
-        assert_eq!(activity(h), Some((Sign::Referencing, Some(70))));
+        assert_eq!(activity(h), Some((WorkIndicator::Referencing, Some(70))));
         progress(h, Progress::End, "ещё", None);
         assert_eq!(activity(h), None);
         ask(h, "a.rs", Kind::Info(at(0, 0)));
@@ -596,7 +603,10 @@ fn other_command_replaces_the_server_and_raises_the_fallen() {
             let before = h.started();
             h.other_command("другой");
             h.settle();
-            let custom = &h.see::<crate::config::view::Tools>(&()).unwrap().servers;
+            let custom = &h
+                .see::<crate::config::view::ToolCommands>(&())
+                .unwrap()
+                .servers;
             assert_eq!(custom[python].command, "другой");
             assert_eq!(h.started(), before + 1, "Rust прежний");
             assert!(h.notes().contains(&"open a.py".into()));
@@ -614,7 +624,7 @@ fn fallen_server_is_raised_by_the_request_and_by_another_project() {
         |h| {
             let root = h.path("другой");
             std::fs::create_dir_all(&root).unwrap();
-            h.exec.project(root);
+            h.exec.set_project(root);
         },
     ];
     for (case, raise) in raise.into_iter().enumerate() {
@@ -649,7 +659,7 @@ fn other_project_puts_the_servers_out_and_starts_them_there() {
         text(&mut h);
         let root = h.path("другой");
         std::fs::create_dir_all(&root).unwrap();
-        h.exec.project(root.clone());
+        h.exec.set_project(root.clone());
         h.settle();
         assert_eq!((h.started(), h.servers().len()), (2, 1));
         assert_eq!(h.starts().last().unwrap().root, root);
@@ -676,7 +686,7 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
                 Some(said) => h.signal(|| ServerSignal::greeted(&mut said.clone())),
                 None => h.signal(|| ServerSignal::NotStarted("не удалось запустить".into())),
             }
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
             h.fallen(Language::Rust);
             assert_eq!(h.notice().unwrap().0, words);
             assert_eq!(refused(h), Some(Why::Died));
@@ -798,7 +808,7 @@ fn text_sent_by_the_question_is_coloured_after_the_pause() {
         h.answers(tokens, Ok(json!({"data": [0, 0, 5, 0, 0, 1, 0, 4, 0, 0]})));
         text(h);
         let seen = |h: &Harness| {
-            let decor = h.see::<Decor>(&(Part::Servers, h.path("a.rs")))?;
+            let decor = h.see::<Decorations>(&(ComponentId::Servers, h.path("a.rs")))?;
             let tokens = decor.tokens.clone()?;
 
             Some(
@@ -854,7 +864,7 @@ fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
                 revision: None,
                 problems: problems.clone(),
             });
-            while h.exec.arrive() {}
+            while h.exec.receive_background() {}
         };
         say(h, vec![problem(0)]);
         assert_eq!(h.noted("b.rs"), [(0, "лишнее".into())]);
@@ -895,7 +905,7 @@ fn language_turned_off_while_the_server_is_looked_for() {
         while state(h) != Some(ServerState::Preparing) {
             let done = h.start();
             h.finish(done);
-            h.exec.arrive();
+            h.exec.receive_background();
         }
         h.exec.send(ConfigMsg::Flip(Language::Rust));
         h.settle();

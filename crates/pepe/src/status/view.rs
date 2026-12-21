@@ -1,12 +1,12 @@
 use pepe_ui::draw::pen::Tone;
 
 use crate::exec::{
-    Key, Many, One, Part, Seen,
-    view::{Activity, ActivityView, AreaId, AreaRef, Working},
+    AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
+    view::{Activity, ActivityView, AreaId, AreaRef, WorkIndicators},
 };
 
 pub const STATUS: AreaRef = AreaRef {
-    part: Part::Status,
+    component: ComponentId::Status,
     area: AreaId::Status,
 };
 
@@ -19,8 +19,8 @@ pub struct NoticeView {
 /// Сообщение строки статуса; `None` - его нет.
 pub struct Notice;
 
-impl Key for Notice {
-    type Pub = One<super::Status>;
+impl ViewType for Notice {
+    type Publisher = SinglePublisher<super::Status>;
     type Id = ();
     type Value = Option<NoticeView>;
 }
@@ -35,29 +35,30 @@ pub struct AskingView {
 }
 
 /// Строка ввода на месте строки статуса от того, чья она.
-pub struct Asking;
+pub struct StatusInput;
 
-impl Key for Asking {
-    type Pub = Many;
-    type Id = Part;
+impl ViewType for StatusInput {
+    type Publisher = AnyPublisher;
+    type Id = ComponentId;
     type Value = AskingView;
 }
 
 /// Открытая строка ввода на месте строки статуса.
-pub fn asking<'a>(seen: &Seen<'a>) -> Option<&'a AskingView> {
-    seen.ids::<Asking>().find_map(|id| seen.see::<Asking>(id))
+pub fn asking<'a>(seen: &ViewReader<'a>) -> Option<&'a AskingView> {
+    seen.ids::<StatusInput>()
+        .find_map(|id| seen.read::<StatusInput>(id))
 }
 
 /// Горящий знак: наша работа или чужой процесс, что началось раньше.
-pub(crate) fn lit(seen: &Seen) -> Option<ActivityView> {
-    let ours = seen.see::<Working>(&()).into_iter().flatten();
+pub(crate) fn lit(seen: &ViewReader) -> Option<ActivityView> {
+    let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
     let ours = ours.map(|&(sign, since)| ActivityView {
-        sign,
+        indicator: sign,
         since,
         percent: None,
     });
     let others = seen.ids::<Activity>();
-    let others = others.filter_map(|part| *seen.see::<Activity>(part)?);
+    let others = others.filter_map(|part| *seen.read::<Activity>(part)?);
 
     ours.chain(others).min_by_key(|it| it.since)
 }

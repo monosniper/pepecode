@@ -43,7 +43,7 @@ impl Bench {
             return false;
         };
         self.pending -= 1;
-        self.exec.done(finished);
+        self.exec.work_finished(finished);
 
         true
     }
@@ -54,7 +54,7 @@ impl Bench {
             return false;
         };
         self.pending -= 1;
-        self.exec.done(finished);
+        self.exec.work_finished(finished);
 
         true
     }

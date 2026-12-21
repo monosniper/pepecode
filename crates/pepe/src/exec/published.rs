@@ -3,128 +3,129 @@
 use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
 use super::{
-    Component, Part, fuse,
-    input::{Mods, Source},
-    view::{AreaRef, FIRST, Held, Hot, Place, PlaceId, PlaceView},
+    Component, ComponentId,
+    input::{InputSource, Mods},
+    panic_injection,
+    view::{AreaRef, HeldModifiers, MIN_AREA_REF, Place, PlaceId, PlaceView, PointerTarget},
 };
-use crate::list::Style;
+use crate::registry::Style;
 use pepe_ui::draw::{Fonts, Look, USUAL};
 
 /// Семейство публикует один компонент `C`.
-pub struct One<C>(PhantomData<fn(C)>);
+pub struct SinglePublisher<C>(PhantomData<fn(C)>);
 
 /// Экземпляры семейства публикуют многие; чей экземпляр, говорит его id.
-pub struct Many;
+pub struct AnyPublisher;
 
 /// Семейство публикует исполнитель.
-pub struct ByExec;
+pub struct ExecPublisher;
 
 /// Кто публикует экземпляр `Id`; `None` - исполнитель.
-pub trait Publisher<Id> {
-    fn part(id: &Id) -> Option<Part>;
+pub trait PublisherKind<Id> {
+    fn publisher(id: &Id) -> Option<ComponentId>;
 }
 
-impl<C: Component, Id> Publisher<Id> for One<C> {
-    fn part(_: &Id) -> Option<Part> {
-        Some(C::PART)
+impl<C: Component, Id> PublisherKind<Id> for SinglePublisher<C> {
+    fn publisher(_: &Id) -> Option<ComponentId> {
+        Some(C::ID)
     }
 }
 
-impl<Id: Owned> Publisher<Id> for Many {
-    fn part(id: &Id) -> Option<Part> {
-        Some(id.part())
+impl<Id: HasPublisher> PublisherKind<Id> for AnyPublisher {
+    fn publisher(id: &Id) -> Option<ComponentId> {
+        Some(id.publisher())
     }
 }
 
-impl<Id> Publisher<Id> for ByExec {
-    fn part(_: &Id) -> Option<Part> {
+impl<Id> PublisherKind<Id> for ExecPublisher {
+    fn publisher(_: &Id) -> Option<ComponentId> {
         None
     }
 }
 
 /// Id экземпляра семейства многих публикующих.
-pub trait Owned {
-    fn part(&self) -> Part;
+pub trait HasPublisher {
+    fn publisher(&self) -> ComponentId;
 }
 
 /// Компоненту `C` можно питать семейство.
-pub trait Permits<C> {}
+pub trait CanBePublishedBy<C> {}
 
-impl<C> Permits<C> for One<C> {}
-impl<C> Permits<C> for Many {}
+impl<C> CanBePublishedBy<C> for SinglePublisher<C> {}
+impl<C> CanBePublishedBy<C> for AnyPublisher {}
 
-pub trait Key: Sized + 'static {
-    type Pub: Publisher<Self::Id>;
+pub trait ViewType: Sized + 'static {
+    type Publisher: PublisherKind<Self::Id>;
     type Id: Ord + Clone + Debug;
     type Value: PartialEq + Debug;
 }
 
 /// Место семейства в опубликованном; выводит `list::families!`.
-pub trait Stored: Key {
+pub trait StoredView: ViewType {
     fn table(published: &Published) -> &Table<Self>;
-    fn key(id: &Self::Id) -> KeyRef;
-    const FAMILY: Family;
+    fn view_id(id: &Self::Id) -> ViewId;
+    const VIEW_TYPE: ViewTypeId;
 }
 
-struct Slot<V> {
+struct VersionedValue<V> {
     value: V,
     version: u64,
 }
 
-pub struct Table<K: Key>(BTreeMap<K::Id, Slot<K::Value>>);
+pub struct Table<K: ViewType>(BTreeMap<K::Id, VersionedValue<K::Value>>);
 
 /// Что сделала публикация экземпляра.
 #[derive(Clone, Copy, PartialEq)]
-pub(super) enum Put {
-    Same,
+pub(super) enum PutResult {
+    Unchanged,
     Changed,
     /// Экземпляр появился или исчез: сменился и список семейства.
-    Listed,
+    AddedOrRemoved,
 }
 
-impl<K: Key> Table<K> {
-    fn put(&mut self, id: &K::Id, value: Option<K::Value>, next: &mut u64) -> Put {
+impl<K: ViewType> Table<K> {
+    fn put(&mut self, id: &K::Id, value: Option<K::Value>, next: &mut u64) -> PutResult {
         let Some(value) = value else {
             if self.0.remove(id).is_none() {
-                return Put::Same;
+                return PutResult::Unchanged;
             }
             *next += 1;
 
-            return Put::Listed;
+            return PutResult::AddedOrRemoved;
         };
         match self.0.get_mut(id) {
-            Some(slot) if slot.value == value => return Put::Same,
+            Some(slot) if slot.value == value => return PutResult::Unchanged,
             Some(slot) => {
                 *next += 1;
                 (slot.value, slot.version) = (value, *next);
-                return Put::Changed;
+                return PutResult::Changed;
             }
             None => {}
         }
         *next += 1;
         let version = *next;
-        self.0.insert(id.clone(), Slot { value, version });
+        self.0.insert(id.clone(), VersionedValue { value, version });
 
-        Put::Listed
+        PutResult::AddedOrRemoved
     }
 }
 
 macro_rules! declare {
     ($($(#[$on:meta])? $name:ident: $field:ident = $path:path;)+) => {
         #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum Family { $($(#[$on])? $name,)+ }
+        pub enum ViewTypeId { $($(#[$on])? $name,)+ }
 
-        impl Family {
-            pub const ALL: &[Family] = &[$($(#[$on])? Family::$name,)+];
+        impl ViewTypeId {
+            pub const ALL: &[ViewTypeId] = &[$($(#[$on])? ViewTypeId::$name,)+];
         }
 
         /// Экземпляр семейства.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-        pub enum KeyRef { $($(#[$on])? $name(<$path as Key>::Id),)+ }
+        pub enum ViewId { $($(#[$on])? $name(<$path as ViewType>::Id),)+ }
 
         /// Посчитанный вид экземпляра.
         #[derive(Debug)]
-        pub enum Value { $($(#[$on])? $name(<$path as Key>::Value),)+ }
+        pub enum ViewValue { $($(#[$on])? $name(<$path as ViewType>::Value),)+ }
 
         /// Всё опубликованное; версии всех экземпляров - из одного счётчика.
         pub struct Published {
@@ -137,13 +138,13 @@ macro_rules! declare {
                 Published { $($(#[$on])? $field: Table(BTreeMap::new()),)+ version: 0 }
             }
 
-            pub(super) fn put(&mut self, key: &KeyRef, value: Option<Value>) -> Put {
+            pub(super) fn put(&mut self, key: &ViewId, value: Option<ViewValue>) -> PutResult {
                 match (key, value) {
                     $(
                         $(#[$on])?
-                        (KeyRef::$name(id), None) => self.$field.put(id, None, &mut self.version),
+                        (ViewId::$name(id), None) => self.$field.put(id, None, &mut self.version),
                         $(#[$on])?
-                        (KeyRef::$name(id), Some(Value::$name(value))) => {
+                        (ViewId::$name(id), Some(ViewValue::$name(value))) => {
                             self.$field.put(id, Some(value), &mut self.version)
                         }
                     )+
@@ -152,81 +153,81 @@ macro_rules! declare {
             }
 
             /// Живые экземпляры семейства.
-            pub(super) fn all(&self, family: Family) -> Vec<KeyRef> {
+            pub(super) fn all(&self, family: ViewTypeId) -> Vec<ViewId> {
                 match family {
-                    $($(#[$on])? Family::$name => self.$field.0.keys().cloned().map(KeyRef::$name).collect(),)+
+                    $($(#[$on])? ViewTypeId::$name => self.$field.0.keys().cloned().map(ViewId::$name).collect(),)+
                 }
             }
 
             /// Живые экземпляры, которые опубликовал `part`.
-            pub(super) fn of(&self, part: Part) -> Vec<KeyRef> {
+            pub(super) fn published_by(&self, part: ComponentId) -> Vec<ViewId> {
                 let mut all = Vec::new();
-                $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(KeyRef::$name));)+
-                all.retain(|key| key.part() == Some(part));
+                $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(ViewId::$name));)+
+                all.retain(|key| key.publisher() == Some(part));
 
                 all
             }
         }
 
-        impl KeyRef {
-            pub fn family(&self) -> Family {
-                match self { $($(#[$on])? KeyRef::$name(_) => Family::$name,)+ }
+        impl ViewId {
+            pub fn view_type(&self) -> ViewTypeId {
+                match self { $($(#[$on])? ViewId::$name(_) => ViewTypeId::$name,)+ }
             }
 
             /// Кто публикует экземпляр.
-            pub fn part(&self) -> Option<Part> {
+            pub fn publisher(&self) -> Option<ComponentId> {
                 match self {
-                    $($(#[$on])? KeyRef::$name(id) => <<$path as Key>::Pub as Publisher<_>>::part(id),)+
+                    $($(#[$on])? ViewId::$name(id) => <<$path as ViewType>::Publisher as PublisherKind<_>>::publisher(id),)+
                 }
             }
         }
 
         $($(#[$on])?
-        impl Stored for $path {
-            const FAMILY: Family = Family::$name;
+        impl StoredView for $path {
+            const VIEW_TYPE: ViewTypeId = ViewTypeId::$name;
 
             fn table(published: &Published) -> &Table<Self> {
                 &published.$field
             }
 
-            fn key(id: &Self::Id) -> KeyRef {
-                KeyRef::$name(id.clone())
+            fn view_id(id: &Self::Id) -> ViewId {
+                ViewId::$name(id.clone())
             }
         })+
     };
 }
 
-crate::list::families!(declare);
+crate::registry::view_types!(declare);
 
 impl Published {
     /// Номер последней публикации: сменился - что-то опубликовано.
-    pub(super) fn last(&self) -> u64 {
+    pub(super) fn version(&self) -> u64 {
         self.version
     }
 }
 
 /// Чтение опубликованного. Ссылки живут столько, сколько доставка, а не столько, сколько `Seen`.
 #[derive(Clone, Copy)]
-pub struct Seen<'a> {
+pub struct ViewReader<'a> {
     pub(super) published: &'a Published,
     pub(super) fonts: &'a Fonts,
 }
 
-impl<'a> Seen<'a> {
-    pub fn see<K: Stored>(&self, id: &K::Id) -> Option<&'a K::Value> {
-        fuse::tick();
+impl<'a> ViewReader<'a> {
+    pub fn read<K: StoredView>(&self, id: &K::Id) -> Option<&'a K::Value> {
+        panic_injection::checkpoint();
 
         K::table(self.published).0.get(id).map(|slot| &slot.value)
     }
 
-    pub fn ids<K: Stored>(&self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
-        fuse::tick();
+    pub fn ids<K: StoredView>(&self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
+        panic_injection::checkpoint();
 
         K::table(self.published).0.keys()
     }
 
-    pub fn version<K: Stored>(&self, id: &K::Id) -> Option<u64> {
-        fuse::tick();
+    pub fn version<K: StoredView>(&self, id: &K::Id) -> Option<u64> {
+        panic_injection::checkpoint();
 
         K::table(self.published).0.get(id).map(|slot| slot.version)
     }
@@ -237,34 +238,35 @@ impl<'a> Seen<'a> {
 
     /// Цвета, размеры и подписи клавиш.
     pub fn look(&self) -> &'a Look {
-        self.see::<Style>(&()).map_or(&USUAL, |look| look)
+        self.read::<Style>(&()).map_or(&USUAL, |look| look)
     }
 
     /// Место области `area` под указателем.
-    pub fn hot(&self, area: &AreaRef) -> Option<Source> {
-        let (over, source) = self.see::<Hot>(&())?.over.as_ref()?;
+    pub fn hovered_source(&self, area: &AreaRef) -> Option<InputSource> {
+        let (over, source) = self.read::<PointerTarget>(&())?.hovered.as_ref()?;
 
         (over == area).then_some(*source)
     }
 
     /// Место области `area`, за которое её держит указатель.
-    pub fn grabbed(&self, area: &AreaRef) -> Option<Source> {
-        let (held, source) = self.see::<Hot>(&())?.held.as_ref()?;
+    pub fn captured_source(&self, area: &AreaRef) -> Option<InputSource> {
+        let (held, source) = self.read::<PointerTarget>(&())?.captured.as_ref()?;
 
         (held == area).then_some(*source)
     }
 
     /// Зажаты ли модификаторы `mods`.
-    pub fn held(&self, mods: Mods) -> bool {
-        self.see::<Held>(&()).is_some_and(|held| held.has(mods))
+    pub fn modifiers_held(&self, mods: Mods) -> bool {
+        self.read::<HeldModifiers>(&())
+            .is_some_and(|held| held.has(mods))
     }
 
     /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
     pub fn place(&self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
-        fuse::tick();
+        panic_injection::checkpoint();
         let from = PlaceId {
             area: area.clone(),
-            by: FIRST,
+            parent: MIN_AREA_REF,
         };
         let mut places = Place::table(self.published).0.range(from..);
         let mut found = None;
@@ -272,10 +274,10 @@ impl<'a> Seen<'a> {
             if slot.value.rect.is_empty() {
                 continue;
             }
-            if slot.value.over {
-                return Some((&id.by, &slot.value));
+            if slot.value.on_top {
+                return Some((&id.parent, &slot.value));
             }
-            found = found.or(Some((&id.by, &slot.value)));
+            found = found.or(Some((&id.parent, &slot.value)));
         }
 
         found
@@ -284,49 +286,49 @@ impl<'a> Seen<'a> {
 
 /// Что прочёл вид экземпляра.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub(super) enum Read {
-    One(KeyRef),
-    List(Family),
+pub(super) enum Dependency {
+    View(ViewId),
+    ViewList(ViewTypeId),
     /// Место области, кто бы его ни дал.
-    Place(AreaRef),
+    AreaPlace(AreaRef),
 }
 
 /// Чтение опубликованного видом: прочитанное записано.
-pub struct Reader<'a> {
-    pub(super) seen: Seen<'a>,
-    pub(super) reads: Vec<Read>,
+pub struct TrackingReader<'a> {
+    pub(super) views: ViewReader<'a>,
+    pub(super) dependencies: Vec<Dependency>,
 }
 
-impl<'a> Reader<'a> {
+impl<'a> TrackingReader<'a> {
     /// Чтение без записи: для того, что уже прочитано через `self`.
-    pub fn seen(&self) -> Seen<'a> {
-        self.seen
+    pub fn views(&self) -> ViewReader<'a> {
+        self.views
     }
 
-    pub fn see<K: Stored>(&mut self, id: &K::Id) -> Option<&'a K::Value> {
-        self.reads.push(Read::One(K::key(id)));
+    pub fn read<K: StoredView>(&mut self, id: &K::Id) -> Option<&'a K::Value> {
+        self.dependencies.push(Dependency::View(K::view_id(id)));
 
-        self.seen.see::<K>(id)
+        self.views.read::<K>(id)
     }
 
-    pub fn ids<K: Stored>(&mut self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
-        self.reads.push(Read::List(K::FAMILY));
+    pub fn ids<K: StoredView>(&mut self) -> impl Iterator<Item = &'a K::Id> + use<'a, K> {
+        self.dependencies.push(Dependency::ViewList(K::VIEW_TYPE));
 
-        self.seen.ids::<K>()
+        self.views.ids::<K>()
     }
 
     pub fn place(&mut self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
-        self.reads.push(Read::Place(area.clone()));
+        self.dependencies.push(Dependency::AreaPlace(area.clone()));
 
-        self.seen.place(area)
+        self.views.place(area)
     }
 
     pub fn fonts(&self) -> &'a Fonts {
-        self.seen.fonts
+        self.views.fonts
     }
 
     /// Цвета, размеры и подписи клавиш.
     pub fn look(&mut self) -> &'a Look {
-        self.see::<Style>(&()).map_or(&USUAL, |look| look)
+        self.read::<Style>(&()).map_or(&USUAL, |look| look)
     }
 }

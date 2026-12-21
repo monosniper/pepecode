@@ -9,13 +9,13 @@ use std::{
 };
 
 use super::{Wake, World};
-use crate::exec::work::{Finished, Taken};
+use crate::exec::work::{FinishedWork, RunnableWork};
 
 pub(super) struct Lanes {
     world: Arc<dyn World>,
     wake: Wake,
-    done: Sender<Finished>,
-    finished: Receiver<Finished>,
+    done: Sender<FinishedWork>,
+    finished: Receiver<FinishedWork>,
 }
 
 impl Lanes {
@@ -32,8 +32,8 @@ impl Lanes {
 
     /// Исполняет работу своим потоком; потока не дали - здесь же: пропавшая работа держала бы
     /// полосу и окно.
-    pub(super) fn start(&self, work: Taken) {
-        let name = format!("{:?}", work.lane());
+    pub(super) fn start(&self, work: RunnableWork) {
+        let name = format!("{:?}", work.queue());
         let work = Arc::new(Mutex::new(Some(work)));
         let (world, done, wake) = (self.world.clone(), self.done.clone(), self.wake.clone());
         let run = move || {
@@ -51,18 +51,18 @@ impl Lanes {
     }
 
     /// Итог, если он уже есть.
-    pub(super) fn ready(&self) -> Option<Finished> {
+    pub(super) fn ready(&self) -> Option<FinishedWork> {
         self.finished.try_recv().ok()
     }
 
     /// Ждёт итога.
-    pub(super) fn wait(&self) -> Option<Finished> {
+    pub(super) fn wait(&self) -> Option<FinishedWork> {
         self.finished.recv().ok()
     }
 
     /// Ждёт итога не дольше `limit`.
     #[cfg(feature = "measure")]
-    pub(super) fn wait_for(&self, limit: std::time::Duration) -> Option<Finished> {
+    pub(super) fn wait_for(&self, limit: std::time::Duration) -> Option<FinishedWork> {
         self.finished.recv_timeout(limit).ok()
     }
 }

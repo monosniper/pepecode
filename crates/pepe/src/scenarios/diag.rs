@@ -12,16 +12,16 @@ use serde_json::{Value, json};
 use super::harness::{self, Harness, able, both};
 use crate::{
     config::msg::ConfigMsg,
-    diag::view::Fault,
+    diag::view::HoveredProblem,
     exec::{
-        Part,
+        ComponentId,
         view::{AreaId, AreaRef},
     },
-    files::view::{NamePaint, NamePaintView, TREE},
+    files::view::{FileDecorations, NamePaintView, TREE},
     panes::view::strip,
     texts::{
         msg::TextsMsg,
-        view::{Caret, Decor, Text},
+        view::{Caret, Decorations, Text},
     },
     world::ServerSignal,
 };
@@ -41,9 +41,9 @@ fn at(line: usize, column: usize) -> Cursor {
 
 /// Оформление замечаний текста `name`.
 fn decor(h: &Harness, name: &str) -> TextDecorations {
-    let id = (Part::Diag, h.path(name));
+    let id = (ComponentId::Diag, h.path(name));
 
-    h.see::<Decor>(&id).cloned().unwrap_or_default()
+    h.see::<Decorations>(&id).cloned().unwrap_or_default()
 }
 
 /// Подчёркнутые места текста `name`: строка, начало, конец, ошибка ли.
@@ -53,7 +53,7 @@ fn underlined(h: &Harness, name: &str) -> Vec<(usize, usize, usize, bool)> {
 
 /// Файлы с волной под именем: имя и ошибка ли.
 fn flagged(h: &Harness) -> Vec<(String, bool)> {
-    let Some(NamePaintView::Problems(list)) = h.see::<NamePaint>(&Part::Diag) else {
+    let Some(NamePaintView::Problems(list)) = h.see::<FileDecorations>(&ComponentId::Diag) else {
         return Vec::new();
     };
     let name = |path: &std::path::PathBuf| path.file_name().unwrap().to_string_lossy().into_owned();
@@ -64,7 +64,7 @@ fn flagged(h: &Harness) -> Vec<(String, bool)> {
 }
 
 fn fault(h: &Harness) -> Option<(String, bool)> {
-    h.see::<Fault>(&())
+    h.see::<HoveredProblem>(&())
         .map(|fault| (fault.text.clone(), fault.error))
 }
 
@@ -88,7 +88,7 @@ fn say(h: &mut Harness, name: &str, problems: &[Problem]) {
         revision,
         problems: problems.to_vec(),
     });
-    while h.exec.arrive() {}
+    while h.exec.receive_background() {}
 }
 
 /// Своя проверка `.rs`: строки с `TODO`.
@@ -164,7 +164,7 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
             revision: old,
             problems: vec![problem(1, (4, 5), "не найдено b")],
         });
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         assert!(underlined(h, "a.rs").is_empty());
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
@@ -322,8 +322,8 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
         say(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
         let card = |h: &Harness| {
             let tip = AreaRef {
-                part: Part::Hints,
-                area: AreaId::Tip,
+                component: ComponentId::Hints,
+                area: AreaId::InfoPopup,
             };
             crate::exec::place_of(&h.exec, &tip).filter(|it| !it.is_empty())
         };
@@ -374,7 +374,7 @@ fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() 
         };
         say(h, "a.rs", &[warning, problem(60, (3, 4), "первое")]);
         let mark = h.problem_mark("a.rs", 60);
-        h.exec.pointer(mark);
+        h.exec.move_pointer(mark);
         h.settle();
         assert_eq!(fault(h), Some(("первое · второе".into(), true)));
         h.press(mark, crate::exec::input::Button::Left);
@@ -498,8 +498,8 @@ fn alt_enter_without_a_language_asks_nobody() {
 /// Подсказка переходов у курсора: её строки.
 fn told_at_the_caret(h: &Harness) -> Vec<String> {
     let tip = AreaRef {
-        part: Part::Nav,
-        area: AreaId::Tip,
+        component: ComponentId::Nav,
+        area: AreaId::InfoPopup,
     };
     let drawn = h.exec.drawn(&tip).flat_map(harness::lines);
 
@@ -534,7 +534,7 @@ fn reset_keeps_the_problems_and_the_queue() {
         h.open("b.rs", false);
         h.type_in("x");
         h.wait(1000);
-        h.exec.fell(Part::Diag);
+        h.exec.panic_component(ComponentId::Diag);
         h.settle();
         assert_eq!(flagged(h), [("b.rs".into(), false)], "итог прогона дошёл");
         h.exec.send(ConfigMsg::Settings(Box::default()));
@@ -638,11 +638,11 @@ fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
         quiet(h);
         h.point("b.rs", 0, 2);
         h.settle();
-        let first = h.see::<Fault>(&()).map(|fault| fault.at);
+        let first = h.see::<HoveredProblem>(&()).map(|fault| fault.at);
         assert!(first.is_some());
         h.point("b.rs", 0, 3);
         h.settle();
-        assert_eq!(h.see::<Fault>(&()).map(|fault| fault.at), first);
+        assert_eq!(h.see::<HoveredProblem>(&()).map(|fault| fault.at), first);
         h.point("b.rs", 0, 7);
         h.settle();
         assert_eq!(fault(h), None, "за концом строки");
@@ -681,7 +681,7 @@ fn mark_of_the_line_is_a_part_of_the_bar_and_shows_it() {
             lists.any(|list| list.items().iter().any(pill))
         };
         assert!(!bar(h), "полоса спрятана");
-        h.exec.pointer(h.problem_mark("a.rs", 60));
+        h.exec.move_pointer(h.problem_mark("a.rs", 60));
         h.settle();
         h.wait(300);
         assert!(bar(h));

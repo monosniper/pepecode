@@ -1,7 +1,7 @@
 # 3c.01 кадр не просят после исчезновения экземпляра
 @ world/cycle.rs
--            redraw: self.exec.moving() || self.exec.frames() != self.shown,
-+            redraw: self.exec.moving() || self.shown == 0,
+-            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown,
++            redraw: self.exec.is_animating() || self.shown == 0,
 
 # 3c.02 срок в прошлом крутит цикл вхолостую
 @ world/cycle.rs
@@ -16,8 +16,8 @@
 
 # 3c.04 выход не ждёт записи
 @ exec/mod.rs
--        (self.leaving || self.exiting) && !self.works.keeping()
-+        self.leaving || self.exiting
+-        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
++        self.exit_requested || self.crashed
 
 # 3c.05 пропавшее окно не ждёт записи
 @ world/cycle.rs
@@ -86,13 +86,13 @@
 
 # 3c.21 правки пропавшего окна не спасены
 @ exec/mod.rs
-     pub fn abandon(&mut self) {
+     pub fn handle_window_lost(&mut self) {
          self.begin();
 -        self.rescue();
 
 # 3c.22 паника вне компонентов правок не спасает
 @ exec/mod.rs
-     pub fn stumbled(&mut self) {
+     pub fn handle_internal_panic(&mut self) {
          self.begin();
 -        self.rescue();
 
@@ -100,19 +100,19 @@
 @ exec/mod.rs
  self.begin();
  self.rescue();
--if self.panicked() >= PANICS {
+-if self.count_panic() >= MAX_PANICS {
 -return self.give_up();
 -}
-+let _ = self.panicked();
++let _ = self.count_panic();
 
 # 3c.24 окно пропало - исполнитель об этом не знает
 @ world/cycle.rs
--        if !self.exec.closed() {
-+        if self.exec.closed() {
+-        if !self.exec.should_close() {
++        if self.exec.should_close() {
 
 # 3c.25 едущее в кадре стоит
 @ world/cycle.rs
-         if self.exec.moving() {
+         if self.exec.is_animating() {
 -            self.wake();
          }
 

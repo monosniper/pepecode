@@ -1,10 +1,10 @@
-use crate::exec::{Key, One};
+use crate::exec::{SinglePublisher, ViewType};
 
 /// Есть, пока закрытие окна ждёт записи файлов.
-pub struct Quitting;
+pub struct ExitPending;
 
-impl Key for Quitting {
-    type Pub = One<super::Guard>;
+impl ViewType for ExitPending {
+    type Publisher = SinglePublisher<super::Guard>;
     type Id = ();
     type Value = ();
 }

@@ -18,14 +18,14 @@ use pepe_ui::draw::TextDecorations;
 
 use super::{Nav, msg::NavMsg};
 use crate::{
-    exec::{Cx, Part, Reader, Reply, View, work::Slot},
+    exec::{ComponentId, ComputeView, Cx, Reply, TrackingReader, work::RequestSlot},
     popup::msg::Anchor,
     servers::{
         Servers,
         msg::{Kind, Question, Step as Asked, Told, Why},
         view::Outline,
     },
-    texts::view::{Decor, Journal, Text},
+    texts::view::{Decorations, Journal, Text},
     world::Found,
 };
 
@@ -40,8 +40,8 @@ pub(super) struct Signs {
     pub(super) decor: TextDecorations,
 }
 
-impl View<Decor> for Signs {
-    fn view(&self, _: &PathBuf, _: &mut Reader) -> TextDecorations {
+impl ComputeView<Decorations> for Signs {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         self.decor.clone()
     }
 }
@@ -50,7 +50,7 @@ impl Nav {
     /// Знаки текста `path` едут за его правками; без языка разбора - сняты; закрытого - забыты
     /// вместе с его типами.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             self.hierarchy.forget_file(path);
             self.outlined.remove(path);
             self.decor.remove(path, cx);
@@ -61,7 +61,7 @@ impl Nav {
         if at == Some(revision) && parsed {
             return;
         }
-        let moves = at.and_then(|at| cx.see::<Journal>(path)?.since(at));
+        let moves = at.and_then(|at| cx.read::<Journal>(path)?.since(at));
         if at == Some(revision) && self.decor.get(path).is_some_and(|it| it.marks.is_empty()) {
             return;
         }
@@ -84,12 +84,12 @@ impl Nav {
     /// Строение текста `path` от сервера (C14 шаг 1): старше текста - отброшено; иначе о
     /// родителях и наследниках его классов спросят заново.
     pub(super) fn outlined(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(outline) = cx.see::<Outline>(path) else {
+        let Some(outline) = cx.read::<Outline>(path) else {
             return;
         };
         let known = self.outlined.get(path) == Some(&outline.revision);
         let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision;
-        if known || cx.see::<Text>(path).is_none_or(older) {
+        if known || cx.read::<Text>(path).is_none_or(older) {
             return;
         }
         let types = Type::all(Some(&outline.symbols));
@@ -103,7 +103,7 @@ impl Nav {
     /// 3): язык есть и текст поддержан - по вопросу на шаг; сервер, не готовый к иерархии,
     /// отказывает - шаг спросят снова.
     fn resolve(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some(text) = cx.see::<Text>(path) else {
+        let Some(text) = cx.read::<Text>(path) else {
             return;
         };
         let (revision, asks) = (
@@ -115,7 +115,7 @@ impl Nav {
         let mut signs = Arc::new(signs);
         // Строки методов - из последнего строения: правки после него их сдвигают.
         let since = self.outlined.get(path).filter(|&&it| it != revision);
-        let moves = since.and_then(|&it| cx.see::<Journal>(path)?.since(it));
+        let moves = since.and_then(|&it| cx.read::<Journal>(path)?.since(it));
         if let Some(moves) = moves {
             shift(&mut marks, &mut signs, &moves);
         }
@@ -155,7 +155,7 @@ impl Nav {
                 kind: Kind::Types(asked),
             };
             self.typing += 1;
-            let slot = Slot::of("types", Path::new(&self.typing.to_string()));
+            let slot = RequestSlot::for_file("types", Path::new(&self.typing.to_string()));
             cx.ask::<Servers>(question, slot, move |reply| {
                 NavMsg::Typed(step.clone(), reply)
             });
@@ -191,7 +191,7 @@ impl Nav {
     /// Файлы `paths` изменились на диске (`all` - какие, неизвестно) (C14 шаг 7): их типы и вся
     /// иерархия забыты, было что - знаки всех текстов заново.
     pub(super) fn disk_changed(&mut self, paths: &[PathBuf], all: bool, cx: &mut Cx<Self>) {
-        let open = |path: &Path| cx.see::<Text>(&path.to_path_buf()).is_some();
+        let open = |path: &Path| cx.read::<Text>(&path.to_path_buf()).is_some();
         if self.hierarchy.forget_changed(paths, all, open) {
             self.resolve_all(cx);
         }
@@ -223,7 +223,7 @@ impl Nav {
             let anchor = Anchor::Text(path.clone(), (line, 0));
             return self.list(places, (method, mark.name, None), anchor, cx);
         }
-        let decor = cx.see::<Decor>(&(Part::Parse, path.clone()));
+        let decor = cx.read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
         let contract = decor.and_then(|decor| decor.contracts.iter().find(|it| it.line == line));
         if let Some(place) = contract {
             let from = Cursor {

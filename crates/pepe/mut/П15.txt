@@ -32,8 +32,8 @@
 
 # 15.07 сброс Diag теряет идущую проверку
 @ diag/checks.rs
--        cx.query(query.at(CHECKS).keep(), move |answer| DiagMsg::Checked {
-+        cx.query(query.at(CHECKS), move |answer| DiagMsg::Checked {
+-        cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
++        cx.query(query.in_slot(CHECKS), move |answer| {
 
 # 15.08 отметка предупреждения поверх ошибки рядом
 @ texts/pointer.rs
@@ -72,8 +72,8 @@
 
 # 15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
--            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => {}
+-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
++            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {}
 
 # 15.16 исправление с правкой не применяется: сервер достраивает и его
 @ diag/fixes.rs
@@ -114,12 +114,14 @@
 
 # 15.22 отметка у полосы не показывает полосу
 @ texts/mod.rs
--            Input::Enter(Source::Scrollbar | Source::Mark(_)) => self.hover_bar(path, true, cx),
-+            Input::Enter(Source::Scrollbar) => self.hover_bar(path, true, cx),
+-            Input::Enter(InputSource::Scrollbar | InputSource::ProblemMark(_)) => {
+-                self.hover_bar(path, true, cx)
+-            }
++            Input::Enter(InputSource::Scrollbar) => self.hover_bar(path, true, cx),
 
 # 15.23 исправлять нечего - молча
 @ diag/fixes.rs
--        cx.to(NavMsg::Tip(t(Label::NothingToFix).into()));
+-        cx.send(NavMsg::Tip(t(Label::NothingToFix).into()));
 +        let _ = (cx, NavMsg::Follow, t(Label::NothingToFix));
 
 # 15.24 подсказка от другого владельца не показана
@@ -134,7 +136,7 @@
 
 # 15.26 замечание без подсказки о слове окошка не открывает
 @ hints/mod.rs
--        let said = self.tip.get(&()).is_some() || cx.see::<Fault>(&()).is_some();
+-        let said = self.tip.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
 +        let said = self.tip.get(&()).is_some();
 
 # 15.27 окошко подсказки стоит и над открытым меню

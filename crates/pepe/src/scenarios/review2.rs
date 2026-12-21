@@ -2,8 +2,8 @@
 
 use super::harness::{Harness, both};
 use crate::{
-    exec::{At, Part, view::AreaId},
-    panes::view::Shown,
+    exec::{ComponentCall, ComponentId, view::AreaId},
+    panes::view::ShownFiles,
     texts::view::Text,
 };
 
@@ -55,7 +55,12 @@ fn s03_last_tab_of_the_left_side_closed() {
         h.click(&h.text_area("a.rs"), 0, 0);
         h.key("Ctrl+W");
         h.settle();
-        assert_eq!(h.focus(), h.text_area("b.rs"), "{:?}", h.see::<Shown>(&()));
+        assert_eq!(
+            h.focus(),
+            h.text_area("b.rs"),
+            "{:?}",
+            h.see::<ShownFiles>(&())
+        );
         h.key("z");
         assert_eq!(h.text("b.rs"), "zbeta\n");
     });
@@ -76,7 +81,7 @@ fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
         assert!(h.popup(AreaId::Modal) && !h.dirty("a.rs"));
         h.key("Enter");
         h.settle();
-        assert!(h.exec.closed(), "\"Сохранить\" ничего не сделало");
+        assert!(h.exec.should_close(), "\"Сохранить\" ничего не сделало");
     });
 }
 
@@ -205,7 +210,7 @@ fn s10_texts_fall_on_the_written() {
         h.key("x");
         h.key("Ctrl+S");
         let written = h.start();
-        h.panic_at(Part::Texts, At::Handle, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.finish(written);
         h.assert_fell();
         h.settle();
@@ -223,7 +228,7 @@ fn s11_save_again_after_disk_fell_while_writing() {
         h.key("x");
         h.key("Ctrl+S");
         let written = h.start();
-        h.panic_at(Part::Disk, At::On, 0);
+        h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("y");
         h.assert_fell();
         h.finish(written);
@@ -240,7 +245,7 @@ fn s12_open_aside_moves_the_open_tab() {
         h.open("a.rs", false);
         h.open("b.rs", false);
         h.open("b.rs", true);
-        let shown = h.see::<Shown>(&()).unwrap();
+        let shown = h.see::<ShownFiles>(&()).unwrap();
         assert_eq!(shown.shown, [Some(h.path("a.rs")), Some(h.path("b.rs"))]);
     });
 }
@@ -255,7 +260,7 @@ fn s15_foreign_change_while_writing_is_not_lost() {
         let written = h.start();
         h.rewrite("a.rs", "чужое поверх\n");
         h.watched(&["a.rs"]);
-        while h.exec.arrive() {}
+        while h.exec.receive_background() {}
         h.finish(written);
         h.settle();
         assert_eq!(
@@ -277,7 +282,7 @@ fn s16_one_refused_of_three_keeps_the_window() {
         h.quit();
         h.key("Enter");
         h.settle();
-        assert!(!h.exec.closed());
+        assert!(!h.exec.should_close());
         assert_eq!(
             (h.dirty("a.rs"), h.dirty("b.rs"), h.dirty("c.rs")),
             (false, true, false)
@@ -317,7 +322,7 @@ fn s18_texts_fall_on_the_taken() {
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
         let taken = h.start();
-        h.panic_at(Part::Texts, At::Handle, 0);
+        h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.finish(taken);
         h.assert_fell();
         h.wait(0);
@@ -356,12 +361,12 @@ fn s20_three_panics_keep_the_edits() {
         h.open("a.rs", false);
         h.key("x");
         for _ in 0..3 {
-            h.panic_at(Part::Hints, At::On, 0);
+            h.panic_at(ComponentId::Hints, ComponentCall::OnEvent, 0);
             h.key("Left");
             h.assert_fell();
         }
         h.settle();
-        assert!(h.exec.closed());
+        assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xalpha\n"));
     });
 }
@@ -377,7 +382,10 @@ fn s21_renamed_file_keeps_its_tab() {
         h.settle();
         h.rename("a.rs", "d.rs");
         h.settle();
-        assert_eq!(h.see::<Shown>(&()).unwrap().active(), Some(&h.path("d.rs")));
+        assert_eq!(
+            h.see::<ShownFiles>(&()).unwrap().active(),
+            Some(&h.path("d.rs"))
+        );
     });
 }
 
@@ -388,7 +396,7 @@ fn s22_preview_of_the_fallen_search_leaves_no_tab() {
         h.open("a.rs", false);
         h.peek("b.rs");
         h.settle();
-        h.panic_at(Part::Search, At::Paint, 0);
+        h.panic_at(ComponentId::Search, ComponentCall::Paint, 0);
         h.resize(700.0, 300.0);
         h.assert_fell();
         h.settle();
