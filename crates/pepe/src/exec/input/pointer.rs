@@ -246,7 +246,7 @@ impl Exec {
             self.lost();
             self.run();
         }
-        let pressed = |past: Past| past.press || button == Button::Right && past.right;
+        let pressed = |past: Past| past.pressed(button);
         let Some((area, under)) = self.hit(at, pressed) else {
             return;
         };
@@ -279,7 +279,7 @@ impl Exec {
         (at, button): (Point, Button),
         act: Option<Act>,
     ) {
-        let pressed = |past: Past| past.press || button == Button::Right && past.right;
+        let pressed = |past: Past| past.pressed(button);
         if self.framed(&area) {
             return match act {
                 Some(act) => match pointed(act, under.source, at, self.leaf()) {

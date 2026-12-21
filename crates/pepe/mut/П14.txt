@@ -122,9 +122,9 @@
                          ..Past::default()
 
 # 14.21 нажатие мимо окошка - ему
-@ exec/input/pointer.rs
--        let pressed = |past: Past| past.press || button == Button::Right && past.right;
-+        let pressed = |past: Past| past.press && past.wheel || button == Button::Right && past.right;
+@ exec/input/mod.rs
+-        self.press || button == Button::Right && self.right
++        self.press && self.wheel || button == Button::Right && self.right
 
 # 14.22 поиск по проекту на каждую букву
 @ search/grep.rs

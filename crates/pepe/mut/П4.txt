@@ -100,8 +100,12 @@
 
 # 4.20 нажатие в рамке не закрывает открытого
 @ exec/input/pointer.rs
--let passes = self.press_past(&area, button, act.is_some());
-+let passes = self.framed(&area) || self.press_past(&area, button, act.is_some());
+-        let Some(lines) = self.press_past((&area, &under), button, act.is_some()) else {
++        let past = match self.framed(&area) {
++            true => Some(Vec::new()),
++            false => self.press_past((&area, &under), button, act.is_some()),
++        };
++        let Some(lines) = past else {
 
 # 4.21 вид указателя меняется посреди протяжки
 @ exec/input/pointer.rs

@@ -32,11 +32,6 @@
 -        if let Some(job) = replaced.into_iter().find(|job| edited(&job.to, cx)) {
 +        if let Some(job) = replaced.into_iter().find(|_| false) {
 
-# 8.07 нажатие в дереве при открытом меню только закрывает его
-@ exec/input/pointer.rs
- let passes = self.press_past(&area, button, act.is_some());
-+        let passes = passes && area.area != crate::exec::view::AreaId::Tree;
-
 # 8.08 выбор встаёт на копию, которой в дереве ещё нет
 @ files/mod.rs
 -                    self.awaited = chosen;

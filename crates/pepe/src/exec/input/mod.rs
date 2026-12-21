@@ -162,6 +162,13 @@ pub struct Past {
     pub text: bool,
 }
 
+impl Past {
+    /// Мимо ли области нажатие кнопки `button`.
+    fn pressed(self, button: Button) -> bool {
+        self.press || button == Button::Right && self.right
+    }
+}
+
 impl Default for Under {
     fn default() -> Self {
         Under {

@@ -62,8 +62,8 @@
 
 # 3a.16 рама берёт ввод
 @ layout/mod.rs
--source: GRIPS[gaps.iter().position(on)?],
-+source: GRIPS[gaps.iter().position(on).unwrap_or(0)],
+-                if let Some(gap) = rooms.gaps.iter().position(on) {
++                if let Some(gap) = rooms.gaps.iter().position(on).or(Some(0)) {
 
 # 3a.17 рама под текстом
 @ exec/stack.rs

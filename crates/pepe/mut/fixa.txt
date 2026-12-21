@@ -61,9 +61,9 @@
 -                        right: true,
 +                        press: true,
 # fa.14 правая кнопка мимо окошка поиска по проекту до текста не доходит
-@ exec/input/pointer.rs
--        let pressed = |past: Past| past.press || button == Button::Right && past.right;
-+        let pressed = |past: Past| past.press || button == Button::Middle && past.right;
+@ exec/input/mod.rs
+-        self.press || button == Button::Right && self.right
++        self.press || button == Button::Middle && self.right
 # fa.15 колесо над шапкой и подвалом панели показанный список не листает
 @ files/mod.rs
 -            Input::Wheel { delta, phase, .. } if *area == AreaId::Panel => {

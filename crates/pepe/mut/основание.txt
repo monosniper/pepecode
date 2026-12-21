@@ -41,8 +41,8 @@
 
 # 2.1 строку закрывает и правая кнопка
 @ exec/input/pointer.rs
--        if passes && button == Button::Left {
-+        if passes {
+-        let lines = match passes && button == Button::Left {
++        let lines = match passes {
 
 # 2.2 строку закрывает нажатие в меню над ней
 @ exec/input/pointer.rs

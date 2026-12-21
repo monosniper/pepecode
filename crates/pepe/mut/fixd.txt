@@ -61,11 +61,14 @@
 
 # d13 нажатие рамки не держит окошко
 @ exec/input/pointer.rs
--        if !passes {
+-        let Some(lines) = self.press_past((&area, &under), button, act.is_some()) else {
 -            return;
--        }
--        if self.framed(&area) {
-+        if self.framed(&area) {
+-        };
++        let lines = self.press_past((&area, &under), button, act.is_some());
++        if lines.is_none() && !self.framed(&area) {
++            return;
++        }
++        let lines = lines.unwrap_or_default();
 
 # d14 под окошком рамка отвечает указателю
 @ exec/input/pointer.rs
