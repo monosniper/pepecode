@@ -12,7 +12,7 @@ use pepe_lib::{hints::inlays::inlay, lang::syntax::follow::moved};
 
 use super::{Hints, msg::HintsMsg, view::InlaidView};
 use crate::{
-    config::view::{InlayHints, Language, Languages, Tools},
+    config::view::{InlaySetting, Language, Languages, Tools},
     exec::{Cx, Reply, work::Slot},
     panes::view::Shown,
     servers::{
@@ -61,7 +61,7 @@ impl Hints {
     /// Подсказки в коде включены: о видимых строках показанных текстов с запасом в страницу, если
     /// о них для нынешнего текста не спрошено и вопрос о файле не ждёт ответа, - вопрос серверам.
     pub(super) fn ask_inlays(&mut self, cx: &mut Cx<Self>) {
-        if !cx.see::<InlayHints>(&()).is_some_and(|on| *on) {
+        if !cx.see::<InlaySetting>(&()).is_some_and(|on| *on) {
             return;
         }
         let shown = cx.see::<Shown>(&()).map(|shown| shown.shown.clone());

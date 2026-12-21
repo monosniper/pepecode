@@ -10,7 +10,7 @@ use super::{Act, Context, Input, K, Mods, Source};
 use crate::{
     exec::{
         Exec,
-        component::{Action, Event, ExecEvent, Step},
+        component::{Event, ExecEvent, Step, UserInputKind},
         key::{Reader, Seen},
         stack,
         view::{Area, AreaKind, AreaRef, AreaView, EDITOR, Stack},
@@ -340,7 +340,7 @@ impl Exec {
         }
         self.begin();
         self.pointing.keyed();
-        self.acted(Action::Key);
+        self.acted(UserInputKind::Key);
         self.press_key(press);
         self.finish();
     }
@@ -451,7 +451,7 @@ impl Exec {
         leaf.clone()
     }
 
-    pub(super) fn acted(&mut self, action: Action) {
+    pub(super) fn acted(&mut self, action: UserInputKind) {
         self.push(Step::Event(Event::Exec(ExecEvent::Acted(action))));
         self.run();
     }

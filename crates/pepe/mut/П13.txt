@@ -143,8 +143,8 @@
 
 # 13.r06 свои записи - чужие перемены
 @ disk/check.rs
--        let foreign = |it: &&Change| !self.own.get(&it.path).is_some_and(recent);
-+        let foreign = |_: &&Change| true;
+-        let foreign = |it: &&FileChange| !self.own.get(&it.path).is_some_and(recent);
++        let foreign = |_: &&FileChange| true;
 
 # 13.r07 итог сверки во время записи не отброшен
 @ disk/check.rs

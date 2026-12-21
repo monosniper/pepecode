@@ -87,8 +87,8 @@ use crate::{
         view::{Caret, Text, Viewport, peeked},
     },
     world::{
-        self, Board, Change, ChatSignal, ChatStart, ChatUpdate, CheckResults, Clip, DiskStamp,
-        Grep, Grepped, Highlighting, Installed, Job, Missing, Note, ParseResult, Pasting, Request,
+        self, Board, ChatSignal, ChatStart, ChatUpdate, CheckResults, Clip, DiskStamp, FileChange,
+        GrammarPool, Grep, Grepped, Installed, Job, Missing, Note, ParseResult, Pasting, Request,
         Requirement, RescuedFile, ServerSignal, Start, Swap, Watched, World, store,
     },
 };
@@ -423,7 +423,7 @@ impl World for Fake {
 
     /// Грамматики общие у всех сценариев: готовить их долго.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
-        static HIGHLIGHTING: LazyLock<Highlighting> = LazyLock::new(Highlighting::default);
+        static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
         let name = request.text.path().file_name().unwrap().to_string_lossy();
         assert!(!request.text.text().contains('¶'), "разбор упал");
         let mut state = self.state();
@@ -1884,11 +1884,11 @@ impl Harness {
     /// следит за его каталогом.
     pub fn watched_as(&mut self, names: &[(&str, bool)]) {
         for (dir, feed) in self.feeds() {
-            let changes = names.iter().map(|&(name, presence)| Change {
+            let changes = names.iter().map(|&(name, presence)| FileChange {
                 path: self.path(name),
                 presence,
             });
-            let inside: Vec<Change> = changes
+            let inside: Vec<FileChange> = changes
                 .filter(|change| change.path.parent() == Some(&dir))
                 .collect();
             if !inside.is_empty() {

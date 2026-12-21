@@ -59,7 +59,7 @@ pub struct Spot {
 /// Правка текста с номером `from`: заменённое от `start` до `old_end` (места в тексте до
 /// правки) стало текстом от `start` до `new_end` (места после неё).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Change {
+pub struct TextChange {
     pub from: u64,
     pub start: Spot,
     pub old_end: Spot,
@@ -80,7 +80,7 @@ pub struct Buffer {
     /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
     revision: u64,
     /// Последние правки по порядку.
-    changes: VecDeque<Change>,
+    changes: VecDeque<TextChange>,
 }
 
 impl Buffer {
@@ -272,7 +272,7 @@ impl Buffer {
         if self.changes.len() == CHANGES {
             self.changes.pop_front();
         }
-        (self.changes).push_back(Change {
+        (self.changes).push_back(TextChange {
             from,
             start,
             old_end,
@@ -294,7 +294,7 @@ impl Buffer {
 
     /// Правки по порядку от текста с номером `revision` до нынешнего; `None` - буфер их не
     /// помнит (текст перечитан или правок больше, чем он хранит).
-    pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &Change>> {
+    pub fn changes_since(&self, revision: u64) -> Option<impl Iterator<Item = &TextChange>> {
         let skip = match revision == self.revision {
             true => self.changes.len(),
             false => self
@@ -309,7 +309,7 @@ impl Buffer {
     /// Правки от текста с номером `revision` до нынешнего одной правкой: от первого
     /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
     /// `most`.
-    pub fn joined_since(&self, revision: u64, most: usize) -> Option<Change> {
+    pub fn joined_since(&self, revision: u64, most: usize) -> Option<TextChange> {
         joined(self.changes_since(revision)?, most)
     }
 
@@ -322,7 +322,10 @@ impl Buffer {
 
 /// Правки `changes` по порядку одной правкой: от первого затронутого места до последнего.
 /// `None` - правок нет или их больше `most`.
-pub fn joined<'a>(changes: impl IntoIterator<Item = &'a Change>, most: usize) -> Option<Change> {
+pub fn joined<'a>(
+    changes: impl IntoIterator<Item = &'a TextChange>,
+    most: usize,
+) -> Option<TextChange> {
     let mut changes = changes.into_iter();
     let mut joined = *changes.next()?;
     for (count, change) in (2..).zip(changes) {
@@ -359,7 +362,7 @@ fn shift_spot(at: Spot, from: Spot, to: Spot) -> Spot {
 
 /// Сведённая правка `joined` (от исходного текста до текста перед `next`) и следующая за ней
 /// `next` - одной правкой от исходного текста до текста после `next`.
-fn join(joined: Change, next: &Change) -> Change {
+fn join(joined: TextChange, next: &TextChange) -> TextChange {
     let start = match key(next.start) < key(joined.start) {
         true => next.start,
         false => joined.start,
@@ -375,7 +378,7 @@ fn join(joined: Change, next: &Change) -> Change {
         ),
     };
 
-    Change {
+    TextChange {
         from: joined.from,
         start,
         old_end,

@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Change, Cursor, Snapshot};
+use pepe_core::{Cursor, Snapshot, TextChange};
 use pepe_lib::session::places::Placement;
 use pepe_ui::draw::{Line, TextDecorations};
 
@@ -213,7 +213,7 @@ pub struct JournalView(pub(super) Chain);
 
 impl JournalView {
     /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.
-    pub fn since(&self, revision: u64) -> Option<Vec<Change>> {
+    pub fn since(&self, revision: u64) -> Option<Vec<TextChange>> {
         self.0.since(revision)
     }
 

@@ -17,7 +17,7 @@
 # perf2.06 грамматики готовятся заново на каждый разбор
 @ world/edge.rs
 -        HIGHLIGHTING.parse(request, installed)
-+        Highlighting::default().parse(request, installed)
++        GrammarPool::default().parse(request, installed)
 
 # perf2.07 сдвинутые места не знают своего текста
 @ servers/known.rs

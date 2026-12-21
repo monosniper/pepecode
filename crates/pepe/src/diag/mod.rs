@@ -21,8 +21,8 @@ use crate::{
     config::view::Checks,
     disk::msg::DiskEvent,
     exec::{
-        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen,
-        Tracked, View, feeds, view::Project,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Seen, Tracked,
+        UserInputKind, View, feeds, view::Project,
     },
     file_ops::msg::FileOpsEvent,
     files::view::{NamePaint, NamePaintView},
@@ -276,7 +276,7 @@ impl Diag {
 impl Found {
     /// Места - к тексту `revision` по правкам `moves`; замечание, чьё начало заменено, снято.
     /// Журнал правок прежнего текста не помнит - места остаются.
-    fn follow(&mut self, revision: u64, moves: Option<Vec<pepe_core::Change>>) {
+    fn follow(&mut self, revision: u64, moves: Option<Vec<pepe_core::TextChange>>) {
         self.revision = Some(revision);
         let Some(moves) = moves else {
             return;
@@ -316,7 +316,7 @@ impl Component for Diag {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Texts(TextsEvent::Over(over)) => self.over(over.as_ref(), cx),
-            Event::Exec(ExecEvent::Acted(Action::Key)) => _ = self.tip.remove(&(), cx),
+            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
             Event::FileOps(FileOpsEvent::Moved { old, .. }) => self.moved(old, cx),
             Event::Disk(DiskEvent::Changed {
                 paths, moved, all, ..

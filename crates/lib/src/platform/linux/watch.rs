@@ -11,7 +11,7 @@ use std::{
 
 use inotify::{EventMask, Inotify, WatchDescriptor, WatchMask, Watches};
 
-use crate::{infra::proxy::Proxy, platform::Change};
+use crate::{infra::proxy::Proxy, platform::FileChange};
 
 /// Сколько поток ждёт продолжения пачки событий: `git checkout` и запись через временный
 /// файл дают их очередью, и редактор получает её одним событием.
@@ -44,7 +44,7 @@ impl Watcher {
     /// Запускает поток слежки; изменения приходят пачками: пути, которых они коснулись,
     /// по одному на путь, и `true`, если очередь ядра переполнилась и часть событий потеряна.
     /// Остановка слежки приходит текстом ошибки.
-    pub fn start(proxy: Proxy<Result<(Vec<Change>, bool), String>>) -> std::io::Result<Self> {
+    pub fn start(proxy: Proxy<Result<(Vec<FileChange>, bool), String>>) -> std::io::Result<Self> {
         let mut inotify = Inotify::init()?;
         let watched: WatchedDirs = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
@@ -98,7 +98,7 @@ impl Watcher {
                 }
                 from.retain(|_, (_, at)| *at == batch);
                 let paths = (paths.into_iter())
-                    .map(|(path, presence)| Change { path, presence })
+                    .map(|(path, presence)| FileChange { path, presence })
                     .collect();
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy.send_event(Ok((paths, lost))).is_err() {

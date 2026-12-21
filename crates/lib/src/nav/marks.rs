@@ -202,7 +202,7 @@ impl Hierarchy {
 pub fn shift(
     marks: &mut Vec<MethodMark>,
     signs: &mut Arc<Vec<MethodSign>>,
-    moves: &[pepe_core::Change],
+    moves: &[pepe_core::TextChange],
 ) {
     let line = |line| moved_line(line, moves);
     marks.retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());

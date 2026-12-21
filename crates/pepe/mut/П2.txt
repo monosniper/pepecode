@@ -778,8 +778,8 @@
 
 # 3.52 клавиша не снимает вопрос о слове
 @ hints/mod.rs
--Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
-+Event::Exec(ExecEvent::Acted(Action::Key)) => {}
+-Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => self.clear(cx),
++Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => {}
 
 # 3.53 прокрутка не снимает вопрос о слове
 @ hints/mod.rs
@@ -1034,8 +1034,8 @@
 
 # 5.14 подсказку снимает и щелчок
 @ hints/mod.rs
--Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
-+Event::Exec(ExecEvent::Acted(Action::Key | Action::Press)) => self.clear(cx),
+-Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => self.clear(cx),
++Event::Exec(ExecEvent::Acted(UserInputKind::Key | UserInputKind::Press)) => self.clear(cx),
 
 # 5.15 ждавшее записи окно закрывается, не проверяя правок
 @ guard/mod.rs

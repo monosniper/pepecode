@@ -7,7 +7,7 @@ use pepe_lib::lang::syntax::{Grammars, colors};
 use super::{ParseResult, Request};
 
 #[derive(Default)]
-pub struct Highlighting(Mutex<Ready>);
+pub struct GrammarPool(Mutex<Ready>);
 
 #[derive(Default)]
 struct Ready {
@@ -19,7 +19,7 @@ struct Ready {
     made: usize,
 }
 
-impl Highlighting {
+impl GrammarPool {
     fn ready(&self) -> MutexGuard<'_, Ready> {
         self.0.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -69,7 +69,7 @@ mod tests {
 
     #[test]
     fn missing_grammar_is_tried_again_after_an_installation() {
-        let highlighting = Highlighting::default();
+        let highlighting = GrammarPool::default();
         let missing = Grammars::from([(Language::Rust, Err("нет".into()))]);
         highlighting.ready().free.push(missing);
         let text = Buffer::opaque(Path::new("a.rs")).snapshot();

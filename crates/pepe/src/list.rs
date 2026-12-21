@@ -114,7 +114,7 @@ macro_rules! families {
             Style: style = crate::config::view::Style;
             Wraps: wraps = crate::config::view::Wraps;
             ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
-            InlayHints: inlay_hints = crate::config::view::InlayHints;
+            InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             Tuning: tuning = crate::config::view::Tuning;
             Split: split = crate::layout::view::Split;
             Rooms: rooms = crate::layout::view::Rooms;

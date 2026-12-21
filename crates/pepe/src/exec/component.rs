@@ -98,7 +98,7 @@ impl From<Never> for Event {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Action {
+pub enum UserInputKind {
     Key,
     Press,
     Wheel,
@@ -107,7 +107,7 @@ pub enum Action {
 #[derive(Debug)]
 pub enum ExecEvent {
     /// Действие пользователя.
-    Acted(Action),
+    Acted(UserInputKind),
     /// Действия не сделать: почему.
     Refused(Text),
     Failed(Part),

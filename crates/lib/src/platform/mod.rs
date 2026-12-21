@@ -52,7 +52,7 @@ pub use system::{
 
 /// Путь, которого коснулось изменение на диске.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Change {
+pub struct FileChange {
     pub path: PathBuf,
     /// Путь появился, пропал или переименован, а не только переписан.
     pub presence: bool,

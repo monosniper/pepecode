@@ -27,11 +27,11 @@ use pepe_ui::{
 
 use crate::{
     completion::view::Offer,
-    config::view::{InlayHints, LanguagesView, ToolsView},
+    config::view::{InlaySetting, LanguagesView, ToolsView},
     diag::view::Fault,
     exec::{
-        Action, Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply,
-        Seen, Tracked, View, feeds,
+        Component, Cx, Due, Event, ExecEvent, Family, Frames, KeyRef, Part, Reader, Reply, Seen,
+        Tracked, UserInputKind, View, feeds,
         input::{Button, Cursor as Pointer, Input, Mods, Source, Under},
         view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, Point, Rect},
         work::{Answer, Lane, Query, Slot},
@@ -281,7 +281,7 @@ impl Component for Hints {
         Family::Held,
         Family::Shown,
         Family::Served,
-        Family::InlayHints,
+        Family::InlaySetting,
         Family::Tools,
         Family::Languages,
         Family::Place,
@@ -318,7 +318,7 @@ impl Component for Hints {
     /// Клавиша снимает подсказку о слове и вопрос о нём; набор спрашивает о параметрах.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
-            Event::Exec(ExecEvent::Acted(Action::Key)) => self.clear(cx),
+            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => self.clear(cx),
             Event::Texts(TextsEvent::Ran { path, did, .. }) => self.ran(path, did, cx),
             _ => {}
         }
@@ -368,8 +368,8 @@ impl Component for Hints {
             })
             | KeyRef::Style(())
             | KeyRef::Project(()) => self.lay_docs(cx),
-            KeyRef::InlayHints(()) => {
-                let on = cx.see::<InlayHints>(&()).copied();
+            KeyRef::InlaySetting(()) => {
+                let on = cx.see::<InlaySetting>(&()).copied();
                 if std::mem::replace(&mut self.inlays_on, on) != on {
                     self.inlays_switched(cx);
                 }

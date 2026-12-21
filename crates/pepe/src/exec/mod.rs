@@ -22,7 +22,7 @@ use std::{
 
 pub use ask::{AskId, Asker, Reply, Service};
 pub use component::{
-    Action, Component, Cx, Due, Event, ExecEvent, Frames, Msg, Never, Part, WindowOp,
+    Component, Cx, Due, Event, ExecEvent, Frames, Msg, Never, Part, UserInputKind, WindowOp,
 };
 pub use key::{Family, Key, KeyRef, Many, One, Permits, Published, Reader, Seen, Stored, Value};
 pub(crate) use tracked::feeds;

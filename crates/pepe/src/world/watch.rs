@@ -9,7 +9,7 @@ use std::{
 use pepe_lib::{
     files::disk::save::is_temporary,
     infra::proxy::{EventLoopClosed, Proxy},
-    platform::{Change, Watcher},
+    platform::{FileChange, Watcher},
 };
 
 use super::{Wake, Watched};
@@ -36,7 +36,7 @@ pub(super) struct Watching {
 }
 
 /// Пачка от ядра: пути и потеряна ли часть событий; ошибка - слежка остановилась.
-type Batch = Result<(Vec<Change>, bool), String>;
+type Batch = Result<(Vec<FileChange>, bool), String>;
 
 fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
@@ -106,7 +106,8 @@ impl State {
             }
         };
         let moved = |watch: &Watch| {
-            let above = |change: &Change| change.presence && watch.root.starts_with(&change.path);
+            let above =
+                |change: &FileChange| change.presence && watch.root.starts_with(&change.path);
 
             lost || changes.iter().any(above)
         };
@@ -121,10 +122,10 @@ impl State {
         }
         for watch in self.watches.values().filter(|watch| !moved(watch)) {
             let temporary = |path: &Path| path.file_name().is_some_and(is_temporary);
-            let inside = |change: &&Change| {
+            let inside = |change: &&FileChange| {
                 change.path.parent() == Some(&*watch.root) && !temporary(&change.path)
             };
-            let inside: Vec<Change> = changes.iter().filter(inside).cloned().collect();
+            let inside: Vec<FileChange> = changes.iter().filter(inside).cloned().collect();
             if !inside.is_empty() {
                 watch.feed.send(Watched::Paths(inside));
                 told = true;

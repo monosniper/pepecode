@@ -86,9 +86,9 @@ impl Key for ChangedFolders {
 }
 
 /// Показываются ли подсказки в коде.
-pub struct InlayHints;
+pub struct InlaySetting;
 
-impl Key for InlayHints {
+impl Key for InlaySetting {
     type Pub = One<super::Config>;
     type Id = ();
     type Value = bool;

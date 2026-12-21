@@ -2,7 +2,7 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Change, Snapshot};
+use pepe_core::{Snapshot, TextChange};
 use pepe_lib::{
     diag::Problem,
     lang::{
@@ -119,7 +119,7 @@ impl Tokens {
         self.revision = text.revision();
         let kept = moves.is_some() || lines == self.lines;
         self.lines = lines;
-        let shift = |tokens: Vec<Token>, change: &Change| {
+        let shift = |tokens: Vec<Token>, change: &TextChange| {
             let kept = tokens.into_iter();
 
             kept.filter_map(|token| shift_token(token, change))

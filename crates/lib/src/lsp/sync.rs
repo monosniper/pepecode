@@ -4,7 +4,7 @@ use lsp_types::{
     Position, PositionEncodingKind, Range, ServerCapabilities, TextDocumentContentChangeEvent,
     TextDocumentSyncCapability, TextDocumentSyncKind,
 };
-use pepe_core::{Change, Snapshot, Spot};
+use pepe_core::{Snapshot, Spot, TextChange};
 
 /// Единицы позиции в строке, которыми считает сервер (`positionEncoding`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -58,7 +58,7 @@ pub fn ranged(
     units: Option<PositionEncoding>,
     known: u64,
     text: &Snapshot,
-    joined: impl FnOnce(u64, usize) -> Option<Change>,
+    joined: impl FnOnce(u64, usize) -> Option<TextChange>,
 ) -> Option<TextDocumentContentChangeEvent> {
     let units = units?;
     let change = joined(known, MOST_CHANGES)?;
@@ -84,7 +84,10 @@ mod tests {
     use pepe_core::{Buffer, Command, Cursor, Editor};
 
     /// Правки буфера `buffer`, если снимок `text` - его нынешний текст.
-    fn of(buffer: Option<&Buffer>, text: &Snapshot) -> impl FnOnce(u64, usize) -> Option<Change> {
+    fn of(
+        buffer: Option<&Buffer>,
+        text: &Snapshot,
+    ) -> impl FnOnce(u64, usize) -> Option<TextChange> {
         let buffer = buffer.filter(|buffer| buffer.revision() == text.revision());
 
         move |known, most| buffer?.joined_since(known, most)

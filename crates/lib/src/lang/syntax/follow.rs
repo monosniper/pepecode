@@ -9,7 +9,7 @@ use super::{Colors, Contracts, Folds, Place};
 
 /// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
 /// ним; `None` - начало строки заменено.
-pub fn moved_line(line: usize, moves: &[pepe_core::Change]) -> Option<usize> {
+pub fn moved_line(line: usize, moves: &[pepe_core::TextChange]) -> Option<usize> {
     moves.iter().try_fold(line, |line, change| {
         let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
         if line < start.line || (line == start.line && start.chars > 0) {
@@ -27,7 +27,7 @@ pub fn moved_line(line: usize, moves: &[pepe_core::Change]) -> Option<usize> {
 /// внутри заменённого текста.
 pub fn moved(
     at: (usize, usize),
-    moves: &[pepe_core::Change],
+    moves: &[pepe_core::TextChange],
     unit: fn(&pepe_core::Spot) -> usize,
 ) -> ((usize, usize), bool) {
     moves
@@ -52,7 +52,7 @@ pub fn moved(
 /// заменённого текста.
 pub fn moved_span(
     (start, end): (pepe_core::Cursor, pepe_core::Cursor),
-    moves: &[pepe_core::Change],
+    moves: &[pepe_core::TextChange],
     unit: fn(&pepe_core::Spot) -> usize,
 ) -> Option<(pepe_core::Cursor, pepe_core::Cursor)> {
     let at = |at: pepe_core::Cursor| {
@@ -66,7 +66,7 @@ pub fn moved_span(
 }
 
 /// Свёртки после правок `moves`; свёртка, чьё начало или конец строки заменены, снята.
-pub fn shift_folds(folds: &Folds, moves: &[pepe_core::Change]) -> Folds {
+pub fn shift_folds(folds: &Folds, moves: &[pepe_core::TextChange]) -> Folds {
     let line = |line| moved_line(line, moves);
     let folds = folds.iter().filter_map(|&(head, last)| {
         Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
@@ -76,7 +76,7 @@ pub fn shift_folds(folds: &Folds, moves: &[pepe_core::Change]) -> Folds {
 }
 
 /// Имена интерфейсов и методов после правок `moves`; задетое правкой снято.
-pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::Change]) -> Contracts {
+pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::TextChange]) -> Contracts {
     let place = |place: Place| {
         let ((line, column), kept) = moved((place.line, place.column), moves, |spot| spot.chars);
 
@@ -88,8 +88,8 @@ pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::Change]) -> Co
 
 /// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
 /// тексте, у вставленного цвета нет.
-pub fn shift_colors(colors: &Colors, change: &pepe_core::Change) -> Colors {
-    let pepe_core::Change {
+pub fn shift_colors(colors: &Colors, change: &pepe_core::TextChange) -> Colors {
+    let pepe_core::TextChange {
         start,
         old_end,
         new_end,
@@ -127,8 +127,8 @@ pub fn shift_colors(colors: &Colors, change: &pepe_core::Change) -> Colors {
 
 /// Токен после правки `change`: до её начала - на месте, после её конца - вслед за ним,
 /// задетый правкой - снят.
-pub fn shift_token(token: Token, change: &pepe_core::Change) -> Option<Token> {
-    let pepe_core::Change {
+pub fn shift_token(token: Token, change: &pepe_core::TextChange) -> Option<Token> {
+    let pepe_core::TextChange {
         start,
         old_end,
         new_end,

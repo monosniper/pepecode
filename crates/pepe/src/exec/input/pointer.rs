@@ -12,7 +12,7 @@ use super::{
 use crate::{
     exec::{
         Exec,
-        component::{Action, Part, Step},
+        component::{Part, Step, UserInputKind},
         key::{KeyRef, Seen, Value},
         stack,
         view::{Area, AreaKind, AreaRef, AreaView, Hot, HotView, Point, Stack, TipView},
@@ -112,7 +112,7 @@ impl Exec {
         }
         self.begin();
         self.pointing.at = Some(at);
-        self.acted(Action::Press);
+        self.acted(UserInputKind::Press);
         match button {
             Button::Left | Button::Right => self.press_at(at, button),
             Button::Back | Button::Forward => {
@@ -170,7 +170,7 @@ impl Exec {
         }
         self.begin();
         self.pointing.at = Some(at);
-        self.acted(Action::Wheel);
+        self.acted(UserInputKind::Wheel);
         if let Some(area) = self.rolled(at) {
             self.push(Step::Input(area, Input::Wheel { at, delta, phase }));
         }

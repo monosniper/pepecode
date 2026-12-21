@@ -22,7 +22,7 @@ use pepe_ui::{
     text::{Phrase, Text as Words, t},
 };
 use view::{
-    ChangedFolders, Checks, ChecksView, InlayHints, Keymap, Language, Languages, LanguagesView,
+    ChangedFolders, Checks, ChecksView, InlaySetting, Keymap, Language, Languages, LanguagesView,
     Style, Tools, ToolsView, Tuning, TuningView, Wraps,
 };
 
@@ -140,7 +140,7 @@ feeds! { Config {
         Wraps(id),
         Keymap(id),
         ChangedFolders(id),
-        InlayHints(id),
+        InlaySetting(id),
         Tuning(id),
     }
 } }
@@ -190,7 +190,7 @@ impl View<ChangedFolders> for Taste {
     }
 }
 
-impl View<InlayHints> for Taste {
+impl View<InlaySetting> for Taste {
     fn view(&self, (): &(), _: &mut Reader) -> bool {
         self.settings.inlays
     }

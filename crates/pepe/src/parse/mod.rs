@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::Change;
+use pepe_core::TextChange;
 use pepe_lib::lang::syntax::follow::{shift_colors, shift_contracts, shift_folds};
 use pepe_ui::{
     draw::TextDecorations,
@@ -76,7 +76,7 @@ impl Known {
 
     /// Правки `changes` привели к тексту `revision`: строки ниже правки едут с ней, текст по
     /// краям - с ним, у вставленного цвета и знаков нет.
-    fn shift(&mut self, changes: &[Change], revision: u64) {
+    fn shift(&mut self, changes: &[TextChange], revision: u64) {
         self.revision = revision;
         if changes.is_empty() {
             return;

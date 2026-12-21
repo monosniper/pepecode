@@ -35,7 +35,7 @@ pub use pepe_lib::diag::{
 };
 use pepe_lib::lsp::registry::Entry as Served;
 pub use pepe_lib::platform::{
-    Change,
+    FileChange,
     environment::Requirement,
     needs::{Installed, Missing},
 };
@@ -63,7 +63,7 @@ pub use board::{Clip, Pasted, Pasting};
 #[cfg(test)]
 pub(crate) use chat::saved;
 pub use edge::Edge;
-pub use grammars::Highlighting;
+pub use grammars::GrammarPool;
 pub use launch::{Launch, dirs};
 pub use project::{Grep, Grepped, Swap};
 #[cfg(test)]
@@ -95,7 +95,7 @@ pub struct FileColors {
 /// Что сказала слежка.
 #[derive(Clone, Debug)]
 pub enum Watched {
-    Paths(Vec<Change>),
+    Paths(Vec<FileChange>),
     /// Часть событий потеряна: какие пути сменились, не узнать. Говорится один раз, а не каждой
     /// слежке: это обо всём.
     Lost,

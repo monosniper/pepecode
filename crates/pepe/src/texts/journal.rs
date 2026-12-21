@@ -2,7 +2,7 @@
 
 use std::{collections::VecDeque, sync::Arc};
 
-use pepe_core::Change;
+use pepe_core::TextChange;
 
 const CHUNK: usize = 64;
 /// Кусков; вместе - столько же правок, сколько помнит буфер.
@@ -10,8 +10,8 @@ const CHUNKS: usize = 64;
 
 #[derive(Clone, Debug, Default)]
 pub(super) struct Chain {
-    full: VecDeque<Arc<[Change]>>,
-    last: Vec<Change>,
+    full: VecDeque<Arc<[TextChange]>>,
+    last: Vec<TextChange>,
     revision: u64,
 }
 
@@ -30,7 +30,7 @@ impl Chain {
     }
 
     /// Правки `changes` привели к тексту `revision`.
-    pub(super) fn push(&mut self, changes: impl Iterator<Item = Change>, revision: u64) {
+    pub(super) fn push(&mut self, changes: impl Iterator<Item = TextChange>, revision: u64) {
         for change in changes {
             self.last.push(change);
             if self.last.len() == CHUNK {
@@ -50,11 +50,11 @@ impl Chain {
     }
 
     /// Правки от текста `revision` до нынешнего; `None` - журнал эту ревизию не помнит.
-    pub(super) fn since(&self, revision: u64) -> Option<Vec<Change>> {
+    pub(super) fn since(&self, revision: u64) -> Option<Vec<TextChange>> {
         if revision == self.revision {
             return Some(Vec::new());
         }
-        let mut found: Vec<Change> = Vec::new();
+        let mut found: Vec<TextChange> = Vec::new();
         let chunks = self.full.iter().map(|chunk| &**chunk).chain([&*self.last]);
         for change in chunks.rev().flat_map(|chunk| chunk.iter().rev()) {
             found.push(*change);
@@ -84,7 +84,7 @@ mod tests {
         };
         let mut journal = Chain::new(0);
         for from in 0..10_000 {
-            let change = Change {
+            let change = TextChange {
                 from,
                 start: spot,
                 old_end: spot,

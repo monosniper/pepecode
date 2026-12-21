@@ -72,8 +72,8 @@
 
 # 15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
--            Event::Exec(ExecEvent::Acted(Action::Key)) => _ = self.tip.remove(&(), cx),
-+            Event::Exec(ExecEvent::Acted(Action::Key)) => {}
+-            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => _ = self.tip.remove(&(), cx),
++            Event::Exec(ExecEvent::Acted(UserInputKind::Key)) => {}
 
 # 15.16 исправление с правкой не применяется: сервер достраивает и его
 @ diag/fixes.rs

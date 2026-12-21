@@ -263,7 +263,7 @@ pub fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize>
 pub fn shift(
     changes: &mut Arc<Vec<usize>>,
     blame: &mut Option<Arc<Blames>>,
-    moves: &[pepe_core::Change],
+    moves: &[pepe_core::TextChange],
     lines: usize,
 ) {
     if moves.is_empty() {

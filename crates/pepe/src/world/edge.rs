@@ -35,7 +35,7 @@ use pepe_ui::{picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
-    ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, Grep, Grepped, Highlighting, Installed,
+    ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, GrammarPool, Grep, Grepped, Installed,
     Job, Missing, Note, ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile,
     ServerSignal, Start, Swap, Target, Wake, Watched, World,
     board::Board,
@@ -49,7 +49,7 @@ use crate::exec::work::{Feed, Later, RequestId, SubId};
 
 /// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
 /// раз за запуск, а не у каждого края.
-static HIGHLIGHTING: LazyLock<Highlighting> = LazyLock::new(Highlighting::default);
+static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
 
 pub struct Edge {
     /// Каталог состояния.

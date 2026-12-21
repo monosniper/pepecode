@@ -14,7 +14,7 @@ use crate::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{Change, DiskStamp, World},
+    world::{DiskStamp, FileChange, World},
 };
 use pepe_lib::{diag::COPY, files::disk::save::is_temporary, infra::guard::NOTICE};
 use pepe_ui::text::Phrase;
@@ -90,7 +90,7 @@ impl Disk {
     }
 
     /// Пути сменились: о чужих - событие; сверка открытых.
-    pub(super) fn seen(&mut self, mut changes: Vec<Change>, cx: &mut Cx<Self>) {
+    pub(super) fn seen(&mut self, mut changes: Vec<FileChange>, cx: &mut Cx<Self>) {
         let transient = |name: &std::ffi::OsStr| {
             is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
         };
@@ -98,8 +98,8 @@ impl Disk {
         let now = cx.now;
         let recent = |own: &Own| now - own.at < OWN;
         self.own.retain(|_, own| recent(own) || own.last.is_some());
-        let foreign = |it: &&Change| !self.own.get(&it.path).is_some_and(recent);
-        let foreign: Vec<&Change> = changes.iter().filter(foreign).collect();
+        let foreign = |it: &&FileChange| !self.own.get(&it.path).is_some_and(recent);
+        let foreign: Vec<&FileChange> = changes.iter().filter(foreign).collect();
         if !foreign.is_empty() {
             let moved = foreign.iter().filter(|it| it.presence);
             cx.emit(DiskEvent::Changed {
