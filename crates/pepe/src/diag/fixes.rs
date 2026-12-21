@@ -12,7 +12,7 @@ use pepe_lib::{
     },
     lsp,
 };
-use pepe_ui::text::{UiText as Label, t};
+use pepe_ui::text::{UiText, t};
 
 use super::{Diag, msg::DiagMsg, msg::FixRequest, problems::server_problems_at};
 use crate::{
@@ -219,6 +219,6 @@ impl Diag {
 
     /// Исправлять нечего: подсказка у курсора - у переходов.
     fn report_no_fixes(cx: &mut Cx<Self>) {
-        cx.send(NavMsg::Tip(t(Label::NothingToFix).into()));
+        cx.send(NavMsg::Tip(t(UiText::NothingToFix).into()));
     }
 }

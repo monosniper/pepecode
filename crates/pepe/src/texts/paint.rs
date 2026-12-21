@@ -19,7 +19,7 @@ use pepe_ui::{
         pen::{Notice, Pen},
     },
     semantic,
-    text::{UiText as Label, t},
+    text::{UiText, t},
 };
 
 use super::{grid::RowLayout, view::Row};
@@ -49,7 +49,7 @@ pub(super) fn binary(
     let notice = Notice {
         sign: pen.file_icon(&name(path), 0).0,
         error: false,
-        title: t(Label::BinaryFile).into(),
+        title: t(UiText::BinaryFile).into(),
         detail: facts.join(" · "),
     };
     pen.part(area, |pen| {

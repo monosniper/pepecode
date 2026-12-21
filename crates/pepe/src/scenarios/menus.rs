@@ -4,7 +4,7 @@
 use pepe_ui::{
     draw::pen::Control,
     syntax::SCOPES,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
 
@@ -70,7 +70,7 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
         });
         h.settle();
         let full = |path: std::path::PathBuf| Some(path.display().to_string());
-        let tab = [Label::CopyPath, Label::CopyPathFromRoot, Label::CopyName].map(t);
+        let tab = [UiText::CopyPath, UiText::CopyPathFromRoot, UiText::CopyName].map(t);
         let a = h.tab("a.rs");
         assert_eq!(copied_by(h, a, tab[0]), full(h.path("src/a.rs")));
         assert_eq!(copied_by(h, a, tab[1]).as_deref(), Some("src/a.rs"));
@@ -227,10 +227,10 @@ fn environment_section_sums_up_what_is_missing() {
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
         assert_eq!(screen(&h).map(|(section, _)| section), Some(5));
-        let checking = t(Label::WorkCheckingEnvironment).to_owned();
+        let checking = t(UiText::WorkCheckingEnvironment).to_owned();
         assert!(drawn(&h).contains(&checking), "{:?}", drawn(&h));
         h.settle();
-        let all = t(Label::AllInPlace).to_owned();
+        let all = t(UiText::AllInPlace).to_owned();
         assert!(drawn(&h).contains(&all), "{:?}", drawn(&h));
         h.set_missing_programs(&["ffmpeg"]);
         h.exec.send(RequirementsMsg::Recheck);

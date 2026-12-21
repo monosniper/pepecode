@@ -325,10 +325,10 @@ impl Session {
         let question = Question {
             title: Phrase::RescueFound(found.len()).to_string(),
             name: names.join(", "),
-            text: t(Label::RestoreHint).into(),
+            text: t(UiText::RestoreHint).into(),
             options: vec![
-                QuestionOption::danger(t(Label::Discard)),
-                QuestionOption::new(t(Label::Restore)),
+                QuestionOption::danger(t(UiText::Discard)),
+                QuestionOption::new(t(UiText::Restore)),
             ],
             primary: RESTORE,
             warning: true,

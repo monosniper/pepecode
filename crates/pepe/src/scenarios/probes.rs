@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
-use pepe_ui::{draw::TextDecorations, text::UiText as Label};
+use pepe_ui::{draw::TextDecorations, text::UiText};
 
 use crate::{
     disk::{
@@ -122,7 +122,7 @@ pub struct ObserverRecordView {
     /// Чужие перемены на диске.
     pub changes: usize,
     /// Отказы по порядку.
-    pub refused: Vec<Label>,
+    pub refused: Vec<UiText>,
     /// Цвета кусков файла: ответы по порядку.
     pub tints: Vec<Reply<FileLineColors>>,
     /// Отказы подсветки.
@@ -457,7 +457,7 @@ impl ComputeView<Place> for Screen {
 impl ComputeView<PanelList> for Hits {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> PanelListView {
         PanelListView {
-            label: Label::List,
+            label: UiText::List,
             count: self.0.len(),
         }
     }

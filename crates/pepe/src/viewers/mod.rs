@@ -33,7 +33,7 @@ use pepe_ui::{
     },
     keys::Context,
     picture::Picture,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use view::{ACTS, ViewerContent, ViewerContentView, view_area};
 
@@ -93,8 +93,8 @@ impl ArchiveTab {
 
     fn button(&self) -> String {
         match (self.unpacking, &self.target, self.format) {
-            (true, ..) => t(Label::Unpacking).into(),
-            (_, None, _) => t(Label::Unpack).into(),
+            (true, ..) => t(UiText::Unpacking).into(),
+            (_, None, _) => t(UiText::Unpack).into(),
             (_, Some(name), Format::Gz) => Phrase::UnpackToFile(&name).to_string(),
             (_, Some(name), _) => Phrase::UnpackToFolder(&name).to_string(),
         }
@@ -141,15 +141,15 @@ views_from_state! { Viewers {
 
 impl ComputeView<ViewerContent> for ViewerTab {
     fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewerContentView {
-        let note = |error, title: Label, detail: &str| ViewerContentView::Note {
+        let note = |error, title: UiText, detail: &str| ViewerContentView::Note {
             error,
             title: t(title).into(),
             detail: detail.into(),
         };
         match &self.content {
             TabContent::Reading => ViewerContentView::Reading,
-            TabContent::Frame(None) => note(false, Label::GettingFrame, ""),
-            TabContent::Frame(Some(error)) => note(true, Label::FrameFailed, error),
+            TabContent::Frame(None) => note(false, UiText::GettingFrame, ""),
+            TabContent::Frame(Some(error)) => note(true, UiText::FrameFailed, error),
             TabContent::Broken(error) => note(true, unreadable(path), error),
             TabContent::Pdf(None) => ViewerContentView::Pdf {
                 pages: None,
@@ -221,10 +221,10 @@ fn content_rect(path: &Path, seen: &ViewReader) -> Option<Rect> {
 }
 
 /// Заголовок отказа чтения вида файла `path`.
-fn unreadable(path: &Path) -> Label {
+fn unreadable(path: &Path) -> UiText {
     match ViewKind::of(path) {
-        ViewKind::Pdf => Label::PdfUnreadable,
-        _ => Label::PictureUnreadable,
+        ViewKind::Pdf => UiText::PdfUnreadable,
+        _ => UiText::PictureUnreadable,
     }
 }
 

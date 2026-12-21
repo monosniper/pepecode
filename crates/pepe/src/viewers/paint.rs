@@ -16,7 +16,7 @@ use pepe_ui::{
         hits::BarButton,
         pen::{ArchiveView, ImageView, Notice, Pen, ViewBar, ViewSpot, zoom_off},
     },
-    text::{CountNoun, Phrase, UiText as Label, t},
+    text::{CountNoun, Phrase, UiText, t},
 };
 
 use super::{
@@ -74,7 +74,7 @@ impl ViewerHeader {
     fn new(path: &Path, sheet: &ViewerTab, seen: &ViewReader) -> ViewerHeader {
         let root = seen.read::<Project>(&()).cloned().unwrap_or_default();
         let actions = match sheet.is_playable(path) {
-            true => vec![(BarButton::Player, Icon::External, t(Label::OpenInPlayer))],
+            true => vec![(BarButton::Player, Icon::External, t(UiText::OpenInPlayer))],
             false => Vec::new(),
         };
         let mut details = vec![folder(path, &root)];
@@ -162,7 +162,7 @@ fn info_text(path: &Path, shot: &PictureTab, bytes: Option<u64>) -> String {
 
 /// Надпись посреди вида файла `path`: ход и отказы.
 fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
-    let notice = |error, title: Label, detail: &str| Notice {
+    let notice = |error, title: UiText, detail: &str| Notice {
         sign: Icon::Film,
         error,
         title: t(title).into(),
@@ -170,8 +170,8 @@ fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
     };
 
     match shows {
-        TabContent::Frame(None) => Some(notice(false, Label::GettingFrame, "")),
-        TabContent::Frame(Some(error)) => Some(notice(true, Label::FrameFailed, error)),
+        TabContent::Frame(None) => Some(notice(false, UiText::GettingFrame, "")),
+        TabContent::Frame(Some(error)) => Some(notice(true, UiText::FrameFailed, error)),
         TabContent::Broken(error) => Some(notice(true, unreadable(path), error)),
         _ => None,
     }
@@ -193,8 +193,8 @@ impl ArchiveTab {
     /// Надпись на месте таблицы: список читается или не прочитан.
     fn notice(&self) -> Option<Notice> {
         let (error, title, detail) = match &self.listing {
-            None => (false, t(Label::ReadingContents), ""),
-            Some(Err(error)) => (true, t(Label::ArchiveUnreadable), error.as_str()),
+            None => (false, t(UiText::ReadingContents), ""),
+            Some(Err(error)) => (true, t(UiText::ArchiveUnreadable), error.as_str()),
             Some(Ok(_)) => return None,
         };
 

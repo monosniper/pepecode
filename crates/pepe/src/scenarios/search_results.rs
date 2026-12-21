@@ -6,7 +6,7 @@ use std::fs;
 use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
 use pepe_ui::{
     draw::{Item, pen::Tone},
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -128,7 +128,7 @@ fn swap(h: &mut Harness, what: &str, with: &str) {
     h.wait(120);
     h.work();
     assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
-    h.click_label(&PROMPT, t(Label::ReplaceAll));
+    h.click_label(&PROMPT, t(UiText::ReplaceAll));
     h.settle();
 }
 
@@ -209,7 +209,7 @@ fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
         h.key("Ctrl+Shift+F");
         h.type_in("x");
         h.wait(120);
-        assert!(says(h, t(Label::Searching)), "{:?}", words(h));
+        assert!(says(h, t(UiText::Searching)), "{:?}", words(h));
         h.work();
         let rows = h.prompt().unwrap().rows.unwrap();
         let status = Phrase::MatchesInFiles {

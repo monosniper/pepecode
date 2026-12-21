@@ -5,7 +5,7 @@ pub mod view;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use pepe_ui::text::{UiText as Label, t};
+use pepe_ui::text::{UiText, t};
 
 use crate::session::msg::SessionMsg;
 use crate::{
@@ -74,19 +74,19 @@ const SAVE_BUTTON: usize = 2;
 /// Вопрос о правках в `files`: закрыть окно (`exit`) или вкладки.
 fn question(exit: bool, files: &FileRevisions) -> PopupRequest {
     let title = match exit {
-        true => Label::SaveBeforeQuit,
-        false => Label::SaveBeforeClose,
+        true => UiText::SaveBeforeQuit,
+        false => UiText::SaveBeforeClose,
     };
     let row = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
 
     PopupRequest::Question(Question {
         title: t(title).into(),
-        text: t(Label::UnsavedWillBeLost).into(),
+        text: t(UiText::UnsavedWillBeLost).into(),
         checks: files.keys().map(row).collect(),
         paths: true,
         options: vec![
-            QuestionOption::danger(t(Label::DontSave)),
-            QuestionOption::new(t(Label::Cancel)),
+            QuestionOption::danger(t(UiText::DontSave)),
+            QuestionOption::new(t(UiText::Cancel)),
             QuestionOption::new(""),
         ],
         primary: SAVE_BUTTON,

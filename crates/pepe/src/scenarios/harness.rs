@@ -45,7 +45,7 @@ use pepe_ui::{
     },
     keys::{KeyAction, KeyName, Mods, Shortcut},
     picture::Picture,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -688,7 +688,7 @@ impl System for FakeSystem {
             .to_string());
         }
         if fs::read_to_string(path).map_err(|error| error.to_string())? == "битое" {
-            return Err(t(Label::FfmpegNoFrame).into());
+            return Err(t(UiText::FfmpegNoFrame).into());
         }
         let frame = Picture {
             width: 2,
@@ -1524,14 +1524,14 @@ impl Harness {
         let Some(line) = self.prompt() else {
             // Поле имени в дереве - такая же строка.
             let naming = self.see::<NameField>(&()).map(|naming| {
-                let (label, text) = (t(Label::Name), &naming.text);
+                let (label, text) = (t(UiText::Name), &naming.text);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
             // Поле узла GitLab - тоже строка.
             let screen = self.see::<crate::settings_screen::view::SettingsState>(&());
             let gitlab = screen.and_then(|it| it.gitlab.as_ref()).map(|text| {
-                let label = t(Label::AskGitlab);
+                let label = t(UiText::AskGitlab);
 
                 format!("{label} {text:?} [false, false, false] замена в фокусе false")
             });
@@ -1543,9 +1543,9 @@ impl Harness {
             ];
         };
         let label = t(match line.kind {
-            SearchKind::Find => Label::AskFind,
-            SearchKind::Grep => Label::AskGrep,
-            SearchKind::File => Label::AskFile,
+            SearchKind::Find => UiText::AskFind,
+            SearchKind::Grep => UiText::AskGrep,
+            SearchKind::File => UiText::AskFile,
         });
         let with = line
             .replacement
@@ -1571,13 +1571,13 @@ impl Harness {
         };
         let origin = self.see::<Area>(&line)?.origin.as_ref()?;
         let label = match origin.action {
-            Action::Key(KeyAction::GitBranches) => Label::AskBranch,
-            _ => Label::AskCheckout,
+            Action::Key(KeyAction::GitBranches) => UiText::AskBranch,
+            _ => UiText::AskCheckout,
         };
         // Поле - первая надпись окошка; пустое показывает подсказку.
         let typed = self.rows(&line).into_iter().next().map(|(_, text)| text);
         let typed = typed
-            .filter(|it| it != t(Label::Branch))
+            .filter(|it| it != t(UiText::Branch))
             .unwrap_or_default();
 
         Some(format!(

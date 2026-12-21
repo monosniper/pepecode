@@ -5,7 +5,7 @@ use std::sync::Arc;
 use pepe_core::Cursor as At;
 use pepe_ui::{
     draw::{MethodIcon, TextDecorations},
-    text::UiText as Label,
+    text::UiText,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -929,7 +929,7 @@ fn other_buttons_leave_the_text_alone() {
     });
 }
 
-fn refused(h: &Harness) -> Vec<Label> {
+fn refused(h: &Harness) -> Vec<UiText> {
     h.see::<ObserverRecord>(&())
         .map_or(Vec::new(), |note| note.refused.clone())
 }
@@ -944,7 +944,7 @@ fn edit_under_a_screen_with_keys_is_refused_in_its_words() {
         for key in ["Ctrl+D", "x", "Ctrl+Alt+J", "Delete"] {
             h.key(key);
         }
-        assert_eq!(refused(h), [Label::EditInFiles]);
+        assert_eq!(refused(h), [UiText::EditInFiles]);
         assert_eq!(h.text("a.txt"), FILES[0].1);
         // Сочетания окна - мимо экрана.
         h.key("Ctrl+F");
@@ -961,7 +961,7 @@ fn edit_while_a_file_opens_is_refused() {
         h.key("x");
         h.key("Ctrl+Z");
         h.key("Right");
-        assert_eq!(refused(h), [Label::EditWhileOpening; 3]);
+        assert_eq!(refused(h), [UiText::EditWhileOpening; 3]);
         assert_eq!(h.text("a.txt"), FILES[0].1);
         h.settle();
         h.key("x");
@@ -978,7 +978,7 @@ fn edit_under_a_question_about_the_file_is_refused() {
         h.change_on_disk("a.txt", "чужое\n");
         assert_eq!(h.questions(), 1);
         h.key("Ctrl+D");
-        assert_eq!(refused(h), [Label::EditNotEditable]);
+        assert_eq!(refused(h), [UiText::EditNotEditable]);
     });
 }
 

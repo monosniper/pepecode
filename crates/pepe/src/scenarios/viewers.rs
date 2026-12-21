@@ -8,7 +8,7 @@ use pepe_ui::{
         hits::ZoomButton,
         pen::{Tone, ViewSpot, ZoomState},
     },
-    text::{UiText as Label, t},
+    text::{UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -127,7 +127,7 @@ fn picture_is_read_on_open_and_a_broken_one_says_why() {
         h.open("bad.png", false);
         let (error, title, _) = note(h, "bad.png").expect("надпись");
         assert!(error);
-        assert_eq!(title, t(Label::PictureUnreadable));
+        assert_eq!(title, t(UiText::PictureUnreadable));
         let (said, tone) = h.notice().expect("отказ");
         assert!(said.starts_with(&h.path("bad.png").display().to_string()));
         assert_eq!(tone, Tone::Error);
@@ -142,7 +142,7 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
         h.ask_open("clip.mp4", false);
         let finished = h.start();
         h.finish(finished);
-        let getting = (false, t(Label::GettingFrame).to_owned(), String::new());
+        let getting = (false, t(UiText::GettingFrame).to_owned(), String::new());
         assert_eq!(note(h, "clip.mp4"), Some(getting));
         assert_eq!(h.sign(), format!("{:?}", WorkIndicator::ReadingVideoFrame));
         h.settle();
@@ -153,8 +153,8 @@ fn video_frame_comes_from_ffmpeg_with_its_info() {
         assert_eq!(h.sign(), "");
         h.open("broken.mp4", false);
         let (error, title, detail) = note(h, "broken.mp4").expect("надпись");
-        assert_eq!((error, title), (true, t(Label::FrameFailed).to_owned()));
-        assert_eq!(detail, t(Label::FfmpegNoFrame));
+        assert_eq!((error, title), (true, t(UiText::FrameFailed).to_owned()));
+        assert_eq!(detail, t(UiText::FfmpegNoFrame));
     });
 }
 
@@ -165,7 +165,7 @@ fn video_without_ffmpeg_asks_for_it_and_reads_again_once_installed() {
         without(h, &["ffprobe", "ffmpeg"]);
         h.open("clip.mp4", false);
         let (error, title, detail) = note(h, "clip.mp4").expect("надпись");
-        assert_eq!((error, title), (true, t(Label::FrameFailed).to_owned()));
+        assert_eq!((error, title), (true, t(UiText::FrameFailed).to_owned()));
         assert!(detail.contains("ffmpeg"), "{detail}");
         assert!(
             h.title().is_some_and(|it| it.contains("ffprobe")),
@@ -197,7 +197,7 @@ fn archive_lists_its_files_and_a_7z_asks_for_its_program() {
         let Some(ViewerContentView::Archive { count, .. }) = viewed(h, "a.7z") else {
             panic!("{:?}", viewed(h, "a.7z"));
         };
-        assert_eq!(count, Some(Err(t(Label::SevenZOnlyUnpack).into())));
+        assert_eq!(count, Some(Err(t(UiText::SevenZOnlyUnpack).into())));
         assert!(
             h.title().is_some_and(|it| it.contains("7z")),
             "{:?}",
@@ -295,7 +295,7 @@ fn keys_zoom_the_picture_and_unpack_the_archive() {
         h.key("A");
         assert_eq!(
             h.notice().map(|it| it.0.to_owned()),
-            Some(t(Label::EditNotEditable).into())
+            Some(t(UiText::EditNotEditable).into())
         );
         h.open("a.zip", false);
         h.key("Enter");
@@ -405,7 +405,7 @@ fn other_pane_view_has_no_buttons() {
         binary(h);
         h.open("a.png", false);
         h.open("a.txt", true);
-        let fit = spot(h, "a.png", t(Label::Fit));
+        let fit = spot(h, "a.png", t(UiText::Fit));
         h.exec.move_pointer(fit);
         assert_eq!(h.exec.cursor(), Cursor::Default);
         let hot = h
@@ -458,10 +458,10 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
         h.open("a.png", false);
         let pill = format!("4 × 2 · PNG · {}", size(PNG.len() as u64));
         let drawn = words(h, "a.png");
-        for word in ["a.png", pill.as_str(), "100%", t(Label::Fit)] {
+        for word in ["a.png", pill.as_str(), "100%", t(UiText::Fit)] {
             assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
         }
-        assert!(!drawn.iter().any(|it| it == t(Label::OpenInPlayer)));
+        assert!(!drawn.iter().any(|it| it == t(UiText::OpenInPlayer)));
         let area = view_area(h.path("a.png"));
         let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let rows = h.rows(&area);
@@ -474,7 +474,7 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
             name.y < place.y + 5.0,
             "полоса - на отступе листа над текстом"
         );
-        let fit = spot(h, "a.png", t(Label::Fit));
+        let fit = spot(h, "a.png", t(UiText::Fit));
         let quiet = items(h, "a.png");
         h.exec.move_pointer(fit);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
@@ -530,14 +530,14 @@ fn video_frame_plays_from_its_buttons() {
         h.open("clip.mp4", false);
         let pill = format!("2 × 1 · 0:01 · h264 · {}", size("кадр".len() as u64));
         let drawn = words(h, "clip.mp4");
-        for word in ["clip.mp4", pill.as_str(), t(Label::OpenInPlayer)] {
+        for word in ["clip.mp4", pill.as_str(), t(UiText::OpenInPlayer)] {
             assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
         }
         assert!(
-            !drawn.iter().any(|it| it == t(Label::Fit)),
+            !drawn.iter().any(|it| it == t(UiText::Fit)),
             "у кадра нет масштаба"
         );
-        let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
+        let player = spot(h, "clip.mp4", t(UiText::OpenInPlayer));
         h.exec.move_pointer(player);
         assert_eq!(h.exec.cursor(), Cursor::Pointer);
         h.press(player, Button::Left);
@@ -599,7 +599,7 @@ fn broken_picture_is_drawn_as_its_notice() {
         h.open("bad.png", false);
         let drawn = words(h, "bad.png");
         assert!(
-            drawn.iter().any(|it| it == t(Label::PictureUnreadable)),
+            drawn.iter().any(|it| it == t(UiText::PictureUnreadable)),
             "{drawn:?}"
         );
         assert!(drawn.iter().any(|it| it == "bad.png"), "{drawn:?}");
@@ -917,10 +917,10 @@ fn broken_pdf_says_why() {
         h.open("bad.pdf", false);
         let (error, title, _) = note(h, "bad.pdf").expect("надпись");
         assert!(error);
-        assert_eq!(title, t(Label::PdfUnreadable));
+        assert_eq!(title, t(UiText::PdfUnreadable));
         let words = words(h, "bad.pdf");
         assert!(
-            words.iter().any(|it| it == t(Label::PdfUnreadable)),
+            words.iter().any(|it| it == t(UiText::PdfUnreadable)),
             "{words:?}"
         );
         let (said, tone) = h.notice().expect("отказ");

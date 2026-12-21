@@ -16,7 +16,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::code::{FOLD, GIT, MARK, TEXT_PAD},
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use serde_json::{Value, json};
 
@@ -1194,8 +1194,8 @@ fn language_row_tells_what_its_server_is_doing() {
         };
         h.configure(change);
         languages(h);
-        assert_eq!(language_row(h, "go"), t(Label::LanguageOff));
-        assert_eq!(language_row(h, "python"), t(Label::ServerWithFirstFile));
+        assert_eq!(language_row(h, "go"), t(UiText::LanguageOff));
+        assert_eq!(language_row(h, "python"), t(UiText::ServerWithFirstFile));
         assert_eq!(language_row(h, "markdown"), "");
         h.key("Esc");
         // Команда сервера ищется: поиск взят и не кончен.
@@ -1214,13 +1214,13 @@ fn language_row_tells_what_its_server_is_doing() {
         }
         assert!(!tools.is_empty(), "поиск команды");
         languages(h);
-        assert_eq!(language_row(h, "python"), t(Label::PreparingServer));
+        assert_eq!(language_row(h, "python"), t(UiText::PreparingServer));
         h.key("Esc");
         let done = tools.into_iter().map(|work| work.run(&*h.system)).collect();
         h.finish(done);
         h.settle();
         languages(h);
-        assert_eq!(language_row(h, "python"), t(Label::ServerRunning));
+        assert_eq!(language_row(h, "python"), t(UiText::ServerRunning));
         h.key("Esc");
     });
 }

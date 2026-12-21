@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pepe_core::{Command, Cursor, Motion};
 use pepe_lib::keymap::edit;
-use pepe_ui::text::UiText as Label;
+use pepe_ui::text::UiText;
 
 use super::{
     Texts,
@@ -111,7 +111,7 @@ impl Texts {
         cx: &mut Cx<Self>,
     ) {
         if command.changes_text() && Self::is_read_only(path, cx) {
-            return cx.refuse(Label::EditNotEditable);
+            return cx.refuse(UiText::EditNotEditable);
         }
         let (place, did) = (Self::place(path, cx), CommandKind::from(&command));
         if let Some(open) = self.open.get_mut(path, cx) {

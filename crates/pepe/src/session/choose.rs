@@ -72,8 +72,8 @@ impl Session {
             })
             .unzip();
         rows.push(Item {
-            text: t(Label::OpenFolderDots).into(),
-            detail: t(Label::InNewWindow).into(),
+            text: t(UiText::OpenFolderDots).into(),
+            detail: t(UiText::InNewWindow).into(),
             key: Some(K::ProjectOpen),
             icon: Some(RowSign::FolderOpen),
             ..Item::default()
@@ -231,7 +231,7 @@ impl Session {
             }),
             anchor: Anchor::Point(at),
             items: vec![Item {
-                text: t(Label::ForgetRecent).into(),
+                text: t(UiText::ForgetRecent).into(),
                 key: Some(K::RecentForget),
                 ..Item::default()
             }],

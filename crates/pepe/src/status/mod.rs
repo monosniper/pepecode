@@ -14,7 +14,7 @@ use msg::StatusMsg;
 use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
     draw::{DrawList, UiStyle, pen::Tone},
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use view::{Notice, NoticeView, STATUS, current_indicator};
 
@@ -70,7 +70,7 @@ views_from_state! { Status {
 impl ComputeView<Notice> for StatusMessages {
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<NoticeView> {
         let closing = seen.read::<ExitPending>(&()).map(|()| NoticeView {
-            text: t(Label::WindowClosesAfterSave).into(),
+            text: t(UiText::WindowClosesAfterSave).into(),
             tone: Tone::Plain,
         });
         let unsaved = || {

@@ -11,7 +11,7 @@ use pepe_lib::session::{
     places::places,
     projects::{parse, session_name},
 };
-use pepe_ui::text::{UiText as Label, t};
+use pepe_ui::text::{UiText, t};
 
 use super::harness::{self, Harness, in_both_orders};
 use crate::{
@@ -337,7 +337,7 @@ fn cross(h: &mut Harness, area: &AreaRef, text: &str) -> Point {
         h.exec.move_pointer(at);
         h.settle();
         let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
-        if matches!(tip, Some(TooltipText::Button { name, .. }) if name == t(Label::ForgetRecent)) {
+        if matches!(tip, Some(TooltipText::Button { name, .. }) if name == t(UiText::ForgetRecent)) {
             return at;
         }
         at.x -= 4.0;

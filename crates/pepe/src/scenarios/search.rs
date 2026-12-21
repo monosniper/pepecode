@@ -8,7 +8,7 @@ use pepe_ui::{
         Item,
         pen::{FinderSpot, Tone},
     },
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -236,7 +236,7 @@ fn switches_are_one_for_all_searches_and_a_bad_pattern_is_reported() {
         h.key("Esc");
         h.key("Ctrl+F");
         assert_eq!(h.prompt().unwrap().switches, [true, false, true]);
-        let at = button(h, t(Label::RegexSwitch));
+        let at = button(h, t(UiText::RegexSwitch));
         h.press(at, Button::Left);
         assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
     });
@@ -278,7 +278,7 @@ fn replace_swaps_the_selected_and_goes_to_the_next() {
         h.work();
         assert_eq!(caret(h, "a.txt"), ((1, 0), (1, 3)));
         h.focus_text_below("a.txt");
-        let replace = h.label(&PROMPT, t(Label::Replace));
+        let replace = h.label(&PROMPT, t(UiText::Replace));
         h.press(replace, Button::Left);
         assert_eq!(h.text("a.txt"), "x bar\nFoo foobar\n\nfoo\n", "не выделено");
         assert_eq!(caret(h, "a.txt"), ((1, 0), (1, 3)), "по кругу");
@@ -299,7 +299,7 @@ fn replace_all_is_one_undo_step_and_says_how_many() {
         h.key("Alt+R");
         h.type_in("a(\\d)");
         h.work();
-        h.click_label(&PROMPT, t(Label::ReplaceAll));
+        h.click_label(&PROMPT, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "<a1> <a2>\nb\n<a3>\n");
         h.work();
         let said = Phrase::Replaced { count: 3, files: 1 }.to_string();
@@ -323,10 +323,10 @@ fn replace_all_waits_for_the_search_of_the_edited_text() {
         h.work();
         h.focus_text_below("a.txt");
         h.type_in("foo ");
-        h.click_label(&PROMPT, t(Label::ReplaceAll));
+        h.click_label(&PROMPT, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "foo foo\n");
         h.work();
-        h.click_label(&PROMPT, t(Label::ReplaceAll));
+        h.click_label(&PROMPT, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "bar bar\n");
     });
 }
@@ -348,7 +348,7 @@ fn refused_replace_says_nothing_and_moves_nothing() {
             .send(crate::search::msg::SearchMsg::Step { back: false });
         h.exec
             .send(crate::search::msg::SearchMsg::Step { back: true });
-        let all = h.label(&PROMPT, t(Label::ReplaceAll));
+        let all = h.label(&PROMPT, t(UiText::ReplaceAll));
         h.exec.press(all, Button::Left);
         h.work();
         assert_eq!((h.text("a.txt"), caret(h, "a.txt")), before);
@@ -394,7 +394,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
                 "{name}"
             );
         }
-        let expand = button(h, t(Label::ReplaceRow));
+        let expand = button(h, t(UiText::ReplaceRow));
         h.press(expand, Button::Left);
         assert_eq!(h.prompt().unwrap().replacement.as_deref(), Some(""));
         h.wheel(expand, 1.0);
@@ -408,7 +408,7 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
         let next = button(h, K::FindNext.name());
         assert_eq!(h.exec.cursor(), Pointer::Default, "идти некуда");
         h.press(next, Button::Left);
-        let close = button(h, t(Label::CloseFind));
+        let close = button(h, t(UiText::CloseFind));
         h.press(close, Button::Left);
         assert!(h.prompt().is_none());
     });
@@ -443,7 +443,7 @@ const TREE: &[(&str, &str)] = &[
 fn file_is_found_by_its_name_and_opened_at_the_place() {
     in_both_orders(TREE, |h| {
         h.key("Ctrl+Shift+N");
-        assert!(says(h, t(Label::ReadingFileList)), "{:?}", words(h));
+        assert!(says(h, t(UiText::ReadingFileList)), "{:?}", words(h));
         assert!(searching(h));
         h.work();
         assert_eq!(h.prompt().unwrap().rows.unwrap().count, 4);
@@ -501,7 +501,7 @@ fn answers_about_files_come_only_to_the_open_line() {
         h.key("Ctrl+Shift+N");
         h.type_in("zzzzzz");
         h.work();
-        assert!(says(h, t(Label::NothingFound)));
+        assert!(says(h, t(UiText::NothingFound)));
         h.key("Enter");
         assert_eq!(h.prompt().unwrap().kind, SearchKind::File);
     });
@@ -598,7 +598,7 @@ fn project_is_searched_once_after_a_pause() {
     in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
-        assert!(says(h, t(Label::WhatToSearch)), "{:?}", words(h));
+        assert!(says(h, t(UiText::WhatToSearch)), "{:?}", words(h));
         h.walks();
         for key in ["f", "o", "o"] {
             h.key(key);
@@ -606,7 +606,7 @@ fn project_is_searched_once_after_a_pause() {
             h.work();
         }
         assert_eq!(h.walks().1, 0, "набирают");
-        assert!(says(h, t(Label::Searching)));
+        assert!(says(h, t(UiText::Searching)));
         h.wait(20);
         h.work();
         assert_eq!(h.walks().1, 1);
@@ -806,7 +806,7 @@ fn rows_are_selected_by_one_press_and_opened_by_two() {
         assert_eq!((selected_row(h).1, peek(h).as_deref()), (2, Some("b.txt")));
         h.click(&h.text_area("b.txt"), 0, 0);
         assert_eq!(h.focus(), h.text_area("b.txt"));
-        h.click_label(&PROMPT, t(Label::ProjectSearch));
+        h.click_label(&PROMPT, t(UiText::ProjectSearch));
         assert_eq!(h.focus(), PROMPT, "окошко берёт клавиши у предпросмотра");
         h.click(&h.text_area("b.txt"), 0, 0);
         h.press(h.label(&PROMPT, "third foo"), Button::Left);
@@ -962,7 +962,7 @@ fn panicked_project_search_leaves_an_empty_list() {
     in_both_orders(PROJECT, |h| {
         h.open("c.txt", false);
         h.grep("¶");
-        assert!(says(h, t(Label::NothingFound)), "{:?}", words(h));
+        assert!(says(h, t(UiText::NothingFound)), "{:?}", words(h));
         h.grep("foo");
         assert_eq!(selected_row(h).0, 3);
     });
@@ -1021,7 +1021,7 @@ fn swapping(h: &mut Harness) {
 }
 
 fn swap(h: &mut Harness) {
-    h.click_label(&PROMPT, t(Label::ReplaceAll));
+    h.click_label(&PROMPT, t(UiText::ReplaceAll));
 }
 
 fn done(count: usize, files: usize) -> String {
@@ -1107,7 +1107,7 @@ fn files_changed_meanwhile_are_not_overwritten() {
         assert_eq!(h.on_disk("skipped.txt"), "n9 своё\n");
         let (text, tone) = h.notice().unwrap();
         assert_eq!(tone, Tone::Error);
-        let why = t(Label::ChangedMeanwhile);
+        let why = t(UiText::ChangedMeanwhile);
         for name in ["a-open.txt", "closed.txt"] {
             assert!(text.contains(&format!("{name}: {why}")), "{text}");
         }
@@ -1279,7 +1279,7 @@ fn window_waits_for_the_files_being_replaced() {
         h.finish(planned);
         h.quit();
         let modal = AreaRef::new(ComponentId::Popup, AreaId::Modal);
-        h.click_label(&modal, t(Label::DontSave));
+        h.click_label(&modal, t(UiText::DontSave));
         assert!(!h.exec.should_close());
         h.work();
         assert!(h.exec.should_close());

@@ -3,7 +3,7 @@
 
 use pepe_ui::{
     draw::{Item, USUAL, pen::ZoomState},
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -487,7 +487,7 @@ fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
         let wheeled = zoom(h).unwrap();
         assert_ne!(wheeled.scale, fit.scale);
         h.open("bad.svg", false);
-        assert!(words(h, "bad.svg").contains(&t(Label::SvgNotParsed).to_owned()));
+        assert!(words(h, "bad.svg").contains(&t(UiText::SvgNotParsed).to_owned()));
     });
 }
 

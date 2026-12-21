@@ -30,7 +30,7 @@ use pepe_ui::{
         DrawList, UiStyle,
         pen::{POPUP_ROWS, Pen, WelcomeLayout, WelcomeSpot},
     },
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 use storage::AfterSave;
 use view::{ClosedFilePlacement, RecentProjects, RecentProjectsView, WELCOME};
@@ -430,7 +430,7 @@ impl Component for Session {
             Some(WelcomeSpot::Forget(index)) => HitInfo {
                 tooltip: Some(TooltipContent {
                     text: TooltipText::Button {
-                        name: t(Label::ForgetRecent),
+                        name: t(UiText::ForgetRecent),
                         action: Some(K::RecentForget),
                     },
                     anchor: rect,

@@ -27,7 +27,7 @@ use pepe_ui::{
         pen::{POPUP_ROWS, Pen, PopupLayout, PopupSpot, PopupView},
     },
     keys::KeyAction as K,
-    text::UiText as Label,
+    text::UiText,
 };
 use view::{CompletionList, CompletionListView, Row};
 
@@ -385,7 +385,7 @@ impl Completion {
             text: put,
         }) = insertion
         else {
-            return cx.refuse(Label::CompletionClash);
+            return cx.refuse(UiText::CompletionClash);
         };
         let at = |offset| shifted(word, &put[..byte(&put, offset)]);
         let (from, to) = item.caret.unwrap_or((put.chars().count(), 0));

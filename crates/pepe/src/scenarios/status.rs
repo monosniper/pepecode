@@ -5,7 +5,7 @@ use std::{fs, sync::Arc, time::Duration};
 use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
     draw::{TextDecorations, pen::Tone},
-    text::{UiText as Label, t},
+    text::{UiText, t},
 };
 
 use super::{
@@ -527,7 +527,7 @@ fn refusal_is_reported_in_the_line() {
         h.open("a.txt", false);
         h.ask_open("b.txt", true);
         h.key("x");
-        let why = t(Label::EditWhileOpening);
+        let why = t(UiText::EditWhileOpening);
         assert_eq!(h.notice(), Some((why, Tone::Plain)));
     });
 }

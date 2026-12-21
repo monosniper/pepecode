@@ -7,7 +7,7 @@ use pepe_ui::{
         code::{FILL_ACTIVE, FILL_HOVER},
         pen::{FieldState, Pen, Status as Sizes, Tone, status_field},
     },
-    text::{CountNoun, Phrase, UiText as Label, t},
+    text::{CountNoun, Phrase, UiText, t},
 };
 
 use super::view::{NoticeView, STATUS, StatusInputView, open_input_line};
@@ -62,26 +62,26 @@ pub(super) struct Bar<'a> {
 fn work_label(sign: WorkIndicator) -> &'static str {
     t(match sign {
         WorkIndicator::Chatting => return "Claude",
-        WorkIndicator::Opening => Label::WorkOpening,
-        WorkIndicator::Listing => Label::WorkListing,
-        WorkIndicator::Saving => Label::WorkSaving,
-        WorkIndicator::Choosing => Label::WorkChoosing,
-        WorkIndicator::Searching => Label::WorkSearching,
-        WorkIndicator::Replacing => Label::WorkReplacing,
-        WorkIndicator::SavingSettings => Label::WorkSavingSettings,
-        WorkIndicator::Branching => Label::WorkBranching,
-        WorkIndicator::Viewing => Label::WorkViewing,
-        WorkIndicator::Switching => Label::WorkSwitching,
-        WorkIndicator::Connecting => Label::WorkConnecting,
-        WorkIndicator::Defining => Label::WorkDefining,
-        WorkIndicator::Providing => Label::WorkProviding,
-        WorkIndicator::Indexing => Label::WorkIndexing,
-        WorkIndicator::Referencing => Label::WorkReferencing,
-        WorkIndicator::ReadingVideoFrame => Label::WorkReadingVideoFrame,
-        WorkIndicator::Moving => Label::WorkMoving,
-        WorkIndicator::Copying => Label::WorkCopying,
-        WorkIndicator::CheckingEnvironment => Label::WorkCheckingEnvironment,
-        WorkIndicator::Installing => Label::WorkInstalling,
+        WorkIndicator::Opening => UiText::WorkOpening,
+        WorkIndicator::Listing => UiText::WorkListing,
+        WorkIndicator::Saving => UiText::WorkSaving,
+        WorkIndicator::Choosing => UiText::WorkChoosing,
+        WorkIndicator::Searching => UiText::WorkSearching,
+        WorkIndicator::Replacing => UiText::WorkReplacing,
+        WorkIndicator::SavingSettings => UiText::WorkSavingSettings,
+        WorkIndicator::Branching => UiText::WorkBranching,
+        WorkIndicator::Viewing => UiText::WorkViewing,
+        WorkIndicator::Switching => UiText::WorkSwitching,
+        WorkIndicator::Connecting => UiText::WorkConnecting,
+        WorkIndicator::Defining => UiText::WorkDefining,
+        WorkIndicator::Providing => UiText::WorkProviding,
+        WorkIndicator::Indexing => UiText::WorkIndexing,
+        WorkIndicator::Referencing => UiText::WorkReferencing,
+        WorkIndicator::ReadingVideoFrame => UiText::WorkReadingVideoFrame,
+        WorkIndicator::Moving => UiText::WorkMoving,
+        WorkIndicator::Copying => UiText::WorkCopying,
+        WorkIndicator::CheckingEnvironment => UiText::WorkCheckingEnvironment,
+        WorkIndicator::Installing => UiText::WorkInstalling,
     })
 }
 
@@ -181,7 +181,7 @@ impl TextSummary {
             _ => "LF",
         };
         let indent = match caret.indent {
-            "\t" => t(Label::Tab).to_owned(),
+            "\t" => t(UiText::Tab).to_owned(),
             spaces => spaces.len().to_string(),
         };
         let encoding = Some(items.len());

@@ -7,7 +7,7 @@ use pepe_ui::{
         pen::{Tone, tab_row_top, tab_width},
     },
     keys::KeyAction as K,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -538,14 +538,14 @@ fn menu(h: &Harness) -> Option<&OpenMenuView> {
 fn menu_of_a_tab_acts_on_that_tab() {
     let root = |h: &Harness| h.path("a.txt").display().to_string();
     let items = [
-        (Label::CloseItem, "!b.txt *c.txt|"),
-        (Label::CloseOthers, "!*a.txt|"),
-        (Label::CloseRight, "!*a.txt|"),
-        (Label::CloseAll, "!|"),
-        (Label::MoveToOtherPane, "b.txt *c.txt|!*a.txt"),
-        (Label::CopyPath, "!a.txt b.txt *c.txt|"),
-        (Label::CopyPathFromRoot, "!a.txt b.txt *c.txt|"),
-        (Label::CopyName, "!a.txt b.txt *c.txt|"),
+        (UiText::CloseItem, "!b.txt *c.txt|"),
+        (UiText::CloseOthers, "!*a.txt|"),
+        (UiText::CloseRight, "!*a.txt|"),
+        (UiText::CloseAll, "!|"),
+        (UiText::MoveToOtherPane, "b.txt *c.txt|!*a.txt"),
+        (UiText::CopyPath, "!a.txt b.txt *c.txt|"),
+        (UiText::CopyPathFromRoot, "!a.txt b.txt *c.txt|"),
+        (UiText::CopyName, "!a.txt b.txt *c.txt|"),
     ];
     for (row, (label, after)) in items.into_iter().enumerate() {
         in_both_orders(ABC, |h| {
@@ -567,8 +567,8 @@ fn menu_of_a_tab_acts_on_that_tab() {
             assert!(menu(h).is_none());
             assert_eq!(h.tabs(), after, "{label:?}");
             let copied = match label {
-                Label::CopyPath => Some(root(h)),
-                Label::CopyPathFromRoot | Label::CopyName => Some("a.txt".to_owned()),
+                UiText::CopyPath => Some(root(h)),
+                UiText::CopyPathFromRoot | UiText::CopyName => Some("a.txt".to_owned()),
                 _ => None,
             };
             assert_eq!(h.copied(), copied);
@@ -662,7 +662,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
         assert!((gap(h).x - to.x).abs() <= 1.0);
         let left = h.see::<WindowLayout>(&()).unwrap().columns[0].width;
         let words: Vec<String> = h.rows(&EDGES).into_iter().map(|(_, text)| text).collect();
-        assert_eq!(words, [format!("{left} px"), t(Label::SplitEven).into()]);
+        assert_eq!(words, [format!("{left} px"), t(UiText::SplitEven).into()]);
         assert_eq!(place(h, &h.text_area("a.txt")).width, left as f64);
         for (x, limit) in [(0.0, 0.15), (800.0, 0.85)] {
             h.exec.move_pointer(Point { x, ..at });
@@ -707,11 +707,11 @@ fn empty_editor_offers_the_searches() {
         let words = |h: &Harness| -> Vec<String> {
             h.rows(&EDITOR).into_iter().map(|(_, text)| text).collect()
         };
-        assert_eq!(words(h)[0], t(Label::NoOpenFiles));
+        assert_eq!(words(h)[0], t(UiText::NoOpenFiles));
         let (rect, _) = h
             .rows(&EDITOR)
             .into_iter()
-            .find(|(_, text)| text == t(Label::FindFile))
+            .find(|(_, text)| text == t(UiText::FindFile))
             .unwrap();
         let at = Point {
             x: rect.x + 3.0,
@@ -729,7 +729,7 @@ fn empty_editor_offers_the_searches() {
         h.open("a.txt", false);
         assert_eq!(words(h), [] as [String; 0], "есть вкладка");
         h.key("Ctrl+W");
-        assert_eq!(words(h)[0], t(Label::NoOpenFiles));
+        assert_eq!(words(h)[0], t(UiText::NoOpenFiles));
     });
 }
 

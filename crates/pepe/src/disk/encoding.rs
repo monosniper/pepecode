@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Encoding};
 use pepe_lib::infra::{panics::NOTICE, util::name};
-use pepe_ui::text::{Phrase, UiText as Label, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{
     Disk,
@@ -59,13 +59,13 @@ fn read_in(
 }
 
 /// Окошко с отменой и согласием `go` о файле `path`.
-fn question(title: String, path: &Path, text: Label, go: Label, size: DialogWidth) -> PopupRequest {
+fn question(title: String, path: &Path, text: UiText, go: UiText, size: DialogWidth) -> PopupRequest {
     PopupRequest::Question(Question {
         title,
         name: name(path),
         text: t(text).into(),
         options: vec![
-            QuestionOption::new(t(Label::Cancel)),
+            QuestionOption::new(t(UiText::Cancel)),
             QuestionOption::new(t(go)),
         ],
         primary: CONFIRM_BUTTON,
@@ -87,7 +87,7 @@ impl Disk {
             return;
         };
         self.anchor = Some(at);
-        let items = [Label::RereadInEncoding, Label::SaveInEncoding].map(|label| Item {
+        let items = [UiText::RereadInEncoding, UiText::SaveInEncoding].map(|label| Item {
             text: t(label).into(),
             ..Item::default()
         });
@@ -209,8 +209,8 @@ impl Disk {
         let ask = question(
             title,
             &path,
-            Label::RereadLosesEdits,
-            Label::Reread,
+            UiText::RereadLosesEdits,
+            UiText::Reread,
             DialogWidth::Medium,
         );
         self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Reread(encoding), cx);
@@ -286,7 +286,7 @@ impl Disk {
             sign,
             encoding: &encoding,
         };
-        let (hint, go) = (Label::UnencodableHint, Label::SaveInUtf8);
+        let (hint, go) = (UiText::UnencodableHint, UiText::SaveInUtf8);
         let ask = question(title.to_string(), &path, hint, go, DialogWidth::Wide);
         self.ask_encoding(path, ask, DIALOG, EncodingQuestion::Unencodable, cx);
     }

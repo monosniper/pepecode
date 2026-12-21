@@ -21,7 +21,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     picture::Picture,
-    text::{UiText as Label, t},
+    text::{UiText, t},
 };
 use serde_json::Value;
 
@@ -73,7 +73,7 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
         h.open("a.PDF", false);
         let (error, title, _) = note(h, "a.PDF").expect("надпись PDF");
         assert!(error);
-        assert_eq!(title, t(Label::PdfUnreadable), "PDF при любом регистре");
+        assert_eq!(title, t(UiText::PdfUnreadable), "PDF при любом регистре");
         h.open("a.tar.gz", false);
         assert!(
             matches!(
@@ -122,7 +122,7 @@ fn spot(h: &Harness, name: &str, text: &str) -> Point {
 fn player_under_a_menu_is_not_started() {
     in_both_orders(&[("clip.mp4", "кадр")], |h| {
         h.open("clip.mp4", false);
-        let player = spot(h, "clip.mp4", t(Label::OpenInPlayer));
+        let player = spot(h, "clip.mp4", t(UiText::OpenInPlayer));
         let place = h
             .exec
             .views()
@@ -364,12 +364,12 @@ fn video_tab_keeps_the_failure_of_a_lost_frame() {
         h.ask_open("clip.mp4", false);
         let getting = |h: &Harness| note(h, "clip.mp4").map(|(error, title, _)| (error, title));
         assert_eq!(work_losing(h, "view"), 1, "поток кадра потерян");
-        assert_eq!(getting(h), Some((true, t(Label::FrameFailed).to_owned())));
+        assert_eq!(getting(h), Some((true, t(UiText::FrameFailed).to_owned())));
         h.wait(1000);
         h.settle();
         assert_eq!(
             getting(h),
-            Some((true, t(Label::FrameFailed).to_owned())),
+            Some((true, t(UiText::FrameFailed).to_owned())),
             "держится"
         );
     });
@@ -394,7 +394,7 @@ fn binary_file_without_its_own_view_tells_its_format_and_size() {
             .map(|(_, text)| text)
             .collect();
         let detail = format!("WOFF2 · {}", size(15_872));
-        for word in [t(Label::BinaryFile), detail.as_str()] {
+        for word in [t(UiText::BinaryFile), detail.as_str()] {
             assert!(all.iter().any(|it| it == word), "{word}: {all:?}");
         }
     });

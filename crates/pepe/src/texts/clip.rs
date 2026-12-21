@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
-use pepe_ui::text::{Phrase, UiText as Label};
+use pepe_ui::text::{Phrase, UiText};
 
 use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
 use crate::{
@@ -39,7 +39,7 @@ impl Texts {
     /// двигает.
     pub(super) fn copy(&mut self, path: &PathBuf, cut: bool, cx: &mut Cx<Self>) {
         if cut && Self::is_read_only(path, cx) {
-            return cx.refuse(Label::CutNotEditable);
+            return cx.refuse(UiText::CutNotEditable);
         }
         let Some(editor) = self.open.get(path).map(|open| open.editor()) else {
             return;
@@ -68,7 +68,7 @@ impl Texts {
     /// Просьба вставить: ляжет в нынешнее место.
     pub(super) fn paste(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if Self::is_read_only(path, cx) {
-            return cx.refuse(Label::PasteNotEditable);
+            return cx.refuse(UiText::PasteNotEditable);
         }
         if let Some(open) = self.open.get(path) {
             self.pasting.push_back(PasteTarget::of(path, open.editor()));
@@ -98,7 +98,7 @@ impl Texts {
         let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
         let here = here.and_then(|_| self.spot(path));
         if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
-            return cx.refuse(Label::PasteDropped);
+            return cx.refuse(UiText::PasteDropped);
         }
         let command = match spot.selection.is_none() && lines {
             true => Command::InsertLine(text),

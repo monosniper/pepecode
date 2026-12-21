@@ -4,7 +4,7 @@ use pepe_core::{Cursor, Encoding};
 use pepe_ui::{
     draw::pen::Tone,
     keys::KeyAction as K,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -76,7 +76,7 @@ fn copy_waits_for_the_paste_in_progress() {
             (h.text("a.txt"), h.copied()),
             ("".into(), Some("чужое".into()))
         );
-        assert_eq!(notice(h).as_deref(), Some(t(Label::PasteDropped)));
+        assert_eq!(notice(h).as_deref(), Some(t(UiText::PasteDropped)));
     });
 }
 
@@ -120,7 +120,7 @@ fn clipboard_error_is_reported_as_it_is() {
         h.break_clipboard("");
         h.key("Ctrl+V");
         h.work();
-        told(h, t(Label::ClipboardStopped));
+        told(h, t(UiText::ClipboardStopped));
         assert_eq!(h.text("a.txt"), ONE[0].1);
     });
 }
@@ -272,7 +272,7 @@ fn paste_after_the_place_changed_is_dropped() {
             leave(h);
             h.finish(finished);
             h.work();
-            assert_eq!(notice(h).as_deref(), Some(t(Label::PasteDropped)), "{why}");
+            assert_eq!(notice(h).as_deref(), Some(t(UiText::PasteDropped)), "{why}");
             for name in ["a.txt", "b.txt"] {
                 let text = h.see::<Text>(&h.path(name));
                 assert!(
@@ -294,12 +294,12 @@ fn text_under_a_question_is_copied_but_not_cut_and_not_pasted_into() {
         let finished = h.start();
         question(h, "a.txt");
         h.finish(finished);
-        assert_eq!(notice(h).as_deref(), Some(t(Label::PasteDropped)));
+        assert_eq!(notice(h).as_deref(), Some(t(UiText::PasteDropped)));
         let text = h.text("a.txt");
         h.key("Ctrl+V");
-        assert_eq!(notice(h).as_deref(), Some(t(Label::PasteNotEditable)));
+        assert_eq!(notice(h).as_deref(), Some(t(UiText::PasteNotEditable)));
         h.key("Ctrl+X");
-        assert_eq!(notice(h).as_deref(), Some(t(Label::CutNotEditable)));
+        assert_eq!(notice(h).as_deref(), Some(t(UiText::CutNotEditable)));
         assert_eq!(h.copied().as_deref(), Some("P"));
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("xодин\n"));

@@ -5,7 +5,7 @@ use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Snapshot};
 use pepe_lib::infra::panics::NOTICE;
-use pepe_ui::text::{UiText as Label, t};
+use pepe_ui::text::{UiText, t};
 
 use super::{
     Search,
@@ -134,8 +134,8 @@ impl Search {
                 .read::<FileQuestion>(&(ComponentId::Disk, path.clone()))
                 .is_some();
             let why = match now == Some(revision) {
-                false => Some(Label::ChangedMeanwhile),
-                true => held.then_some(Label::EditNotEditable),
+                false => Some(UiText::ChangedMeanwhile),
+                true => held.then_some(UiText::EditNotEditable),
             };
             if let Some(why) = why {
                 done.failed.push(swap.failure_message(&path, t(why)));

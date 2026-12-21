@@ -24,7 +24,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::Mods,
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use crate::{
@@ -94,13 +94,13 @@ const COLLISION_OPTIONS: [CollisionPolicy; 3] = [
 /// Вопрос, убрать ли `path` в корзину.
 fn trash_question(path: &Path, dir: bool) -> Question {
     let text = match dir {
-        true => Label::TrashGoesWithContents,
-        false => Label::TrashGoes,
+        true => UiText::TrashGoesWithContents,
+        false => UiText::TrashGoes,
     };
-    let options = [Label::Cancel, Label::ToTrash];
+    let options = [UiText::Cancel, UiText::ToTrash];
 
     Question {
-        title: t(Label::TrashQuestion).into(),
+        title: t(UiText::TrashQuestion).into(),
         name: name_of(path),
         text: t(text).into(),
         options: options.map(|label| QuestionOption::new(t(label))).into(),
@@ -117,20 +117,20 @@ fn collision_question(transfer: &Transfer) -> Question {
         .and_then(|at| transfer.jobs.get(at));
     let left = transfer.unresolved_count();
     let text = match transfer.copy {
-        true => Label::TakenWhereCopied,
-        false => Label::TakenWhereMoved,
+        true => UiText::TakenWhereCopied,
+        false => UiText::TakenWhereMoved,
     };
     let all = (left > 1).then(|| (Phrase::ForAllTaken(left).to_string(), false));
 
     Question {
-        title: t(Label::NameTaken).into(),
+        title: t(UiText::NameTaken).into(),
         name: job.map_or_else(String::new, |job| name_of(&job.to)),
         text: t(text).into(),
         checks: all.into_iter().collect(),
         options: vec![
-            QuestionOption::danger(t(Label::Replace)),
-            QuestionOption::new(t(Label::Skip)),
-            QuestionOption::new(t(Label::KeepBoth)),
+            QuestionOption::danger(t(UiText::Replace)),
+            QuestionOption::new(t(UiText::Skip)),
+            QuestionOption::new(t(UiText::KeepBoth)),
         ],
         primary: 2,
         cancel: Some(COLLISION_OPTIONS.len()),
@@ -290,7 +290,7 @@ impl FileOps {
 
     fn undo(&mut self, back: bool, cx: &mut Cx<Self>) {
         if self.history.busy {
-            return cx.send(StatusMsg::Show(t(Label::UndoBusy).into()));
+            return cx.send(StatusMsg::Show(t(UiText::UndoBusy).into()));
         }
         let stack = match back {
             true => &mut self.history.undo,
@@ -298,8 +298,8 @@ impl FileOps {
         };
         let Some(record) = stack.last() else {
             let nothing = match back {
-                true => Label::NothingToUndo,
-                false => Label::NothingToRedo,
+                true => UiText::NothingToUndo,
+                false => UiText::NothingToRedo,
             };
             return cx.send(StatusMsg::Show(t(nothing).into()));
         };
@@ -392,7 +392,7 @@ impl FileOps {
         match done {
             FileOpResult::Created(path, dir, undo) => {
                 log!("создан {}", path.display());
-                self.history.record(act(Label::ActCreating, &path), undo);
+                self.history.record(act(UiText::ActCreating, &path), undo);
                 self.close_name(name, cx);
                 let (changed, chosen) = (vec![path.clone()], vec![path.clone()]);
                 cx.send(FilesMsg::Done {
@@ -440,7 +440,7 @@ impl FileOps {
             }
             FileOpResult::Trashed(path, undo) => {
                 log!("убран в корзину {}", path.display());
-                self.history.record(act(Label::ActDeleting, &path), undo);
+                self.history.record(act(UiText::ActDeleting, &path), undo);
                 // Текст, в котором тем временем появились правки, остаётся: они больше нигде.
                 let clean = cx.ids::<Text>().filter(|open| {
                     open.starts_with(&path) && cx.read::<Text>(open).is_some_and(|it| !it.dirty)

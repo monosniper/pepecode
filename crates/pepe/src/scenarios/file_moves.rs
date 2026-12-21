@@ -4,7 +4,7 @@ use std::fs;
 
 use pepe_ui::{
     draw::pen::{Focus, Tone},
-    text::{Phrase, UiText as Label, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
@@ -97,7 +97,7 @@ fn changed_file_that_is_not_read_is_reported_once_or_asked_about_with_edits() {
         h.settle();
         assert_eq!(h.questions(), 1);
         let dialog = question(h, "b.rs");
-        assert_eq!(dialog.title, t(Label::FileChangedOnDisk));
+        assert_eq!(dialog.title, t(UiText::FileChangedOnDisk));
         assert_eq!((h.text("b.rs"), h.dirty("b.rs")), ("xbeta\n".into(), true));
         h.no_reads(false);
     });
@@ -123,20 +123,20 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             h.settle();
             assert_eq!(h.questions(), 3);
             let deleted = question(h, "a.rs");
-            assert_eq!(deleted.title, t(Label::FileDeletedFromDisk));
-            assert_eq!(deleted.text, t(Label::DeletedWithEdits));
+            assert_eq!(deleted.title, t(UiText::FileDeletedFromDisk));
+            assert_eq!(deleted.text, t(UiText::DeletedWithEdits));
             assert!(deleted.text.contains(edits));
-            assert_eq!(buttons(deleted), [t(Label::SaveAgain), t(Label::CloseTab)]);
+            assert_eq!(buttons(deleted), [t(UiText::SaveAgain), t(UiText::CloseTab)]);
             assert_eq!(deleted.focus, Focus::Button(1));
             let clean = question(h, "b.rs");
-            assert_eq!(clean.text, t(Label::DeletedTabCloses));
+            assert_eq!(clean.text, t(UiText::DeletedTabCloses));
             assert!(!clean.text.contains(edits));
-            assert_eq!(buttons(clean), [t(Label::CloseTab)]);
+            assert_eq!(buttons(clean), [t(UiText::CloseTab)]);
             let changed = question(h, "c.rs");
             assert!(changed.text.contains(edits));
             assert_eq!(
                 buttons(changed),
-                [t(Label::WriteMine), t(Label::TakeFromDisk)]
+                [t(UiText::WriteMine), t(UiText::TakeFromDisk)]
             );
             assert_eq!(changed.focus, Focus::Button(1));
         },

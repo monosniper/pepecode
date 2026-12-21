@@ -14,7 +14,7 @@ use std::{
 
 use pepe_core::Snapshot;
 use pepe_lib::infra::panics::NOTICE;
-use pepe_ui::text::{Phrase, UiText as Label, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use crate::{
     exec::{
@@ -112,17 +112,17 @@ enum ConflictChoice {
 }
 
 /// Варианты вопроса: файла нет (`gone`), в тексте правки (`dirty`).
-fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, Label)] {
+fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
     match (gone, dirty) {
         (false, _) => &[
-            (ConflictChoice::KeepMine, Label::WriteMine),
-            (ConflictChoice::TakeFromDisk, Label::TakeFromDisk),
+            (ConflictChoice::KeepMine, UiText::WriteMine),
+            (ConflictChoice::TakeFromDisk, UiText::TakeFromDisk),
         ],
         (true, true) => &[
-            (ConflictChoice::KeepMine, Label::SaveAgain),
-            (ConflictChoice::Close, Label::CloseTab),
+            (ConflictChoice::KeepMine, UiText::SaveAgain),
+            (ConflictChoice::Close, UiText::CloseTab),
         ],
-        (true, false) => &[(ConflictChoice::Close, Label::CloseTab)],
+        (true, false) => &[(ConflictChoice::Close, UiText::CloseTab)],
     }
 }
 
@@ -131,16 +131,16 @@ impl ComputeView<FileQuestion> for DiskConflict {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let gone = self.disk_stamp.is_none();
         let title = match gone {
-            true => Label::FileDeletedFromDisk,
-            false => Label::FileChangedOnDisk,
+            true => UiText::FileDeletedFromDisk,
+            false => UiText::FileChangedOnDisk,
         };
         let dirty = seen.read::<Text>(path).is_some_and(|text| text.dirty);
         let choices = choices(gone, dirty);
         let text = match (gone, dirty) {
-            (false, true) => Label::ChangedWithEdits,
-            (false, false) => Label::ChangedNoEdits,
-            (true, true) => Label::DeletedWithEdits,
-            (true, false) => Label::DeletedTabCloses,
+            (false, true) => UiText::ChangedWithEdits,
+            (false, false) => UiText::ChangedNoEdits,
+            (true, true) => UiText::DeletedWithEdits,
+            (true, false) => UiText::DeletedTabCloses,
         };
 
         FileQuestionView {
@@ -296,7 +296,7 @@ impl Disk {
         tally.failed.extend(done.failed);
         for path in files {
             if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
-                let why = t(Label::ChangedMeanwhile);
+                let why = t(UiText::ChangedMeanwhile);
                 tally.failed.push(swap.failure_message(&path, why));
                 continue;
             }

@@ -5,7 +5,7 @@ use pepe_core::Cursor;
 use pepe_lib::{config::settings::Check, diag::Problem, lsp};
 use pepe_ui::{
     draw::{Item, TextDecorations},
-    text::{UiText as Label, t},
+    text::{UiText, t},
 };
 use serde_json::{Value, json};
 
@@ -512,7 +512,7 @@ fn tip_at_the_caret(h: &Harness) -> Vec<String> {
 #[test]
 fn nothing_to_fix_is_reported_at_the_caret() {
     in_both_orders(FILES, |h| {
-        let nothing = vec![t(Label::NothingToFix).to_owned()];
+        let nothing = vec![t(UiText::NothingToFix).to_owned()];
         h.open("a.txt", false);
         h.key("Alt+Enter");
         h.settle();
