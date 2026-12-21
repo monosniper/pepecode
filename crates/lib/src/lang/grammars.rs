@@ -3,7 +3,11 @@
 //! их собирает и ставит `tools/grammars.py`. В тестах грамматики вкомпилированы.
 
 use crate::text::Phrase;
-use std::{collections::HashMap, path::Path, sync::Mutex};
+use std::{
+    collections::HashMap,
+    path::{Path, PathBuf},
+    sync::Mutex,
+};
 
 type GrammarLoad = Result<(tree_sitter::Language, String), String>;
 
@@ -30,6 +34,19 @@ pub fn load(name: &str) -> GrammarLoad {
     }
 
     found
+}
+
+/// Файл грамматики `name`, если `load` её найдёт.
+pub fn available(name: &str) -> Option<PathBuf> {
+    let path = (crate::platform::data().unwrap_or_default())
+        .join("grammars")
+        .join(format!("{name}.so"));
+    #[cfg(not(feature = "tests"))]
+    let found = path.is_file();
+    #[cfg(feature = "tests")]
+    let found = true;
+
+    found.then_some(path)
 }
 
 /// Грамматика `name` из каталога `dir`. Библиотека не выгружается: язык ссылается на её данные.

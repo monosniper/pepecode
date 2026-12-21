@@ -622,16 +622,26 @@ impl World for Fake {
             let here = |name: &str| recorded.programs.iter().any(|it| it == name);
             let look = |name: &str| here(name).then(|| Path::new("/usr/bin").join(name));
             let has = |path: &Path| path.extension().is_some_and(|it| it == "so");
+            let grammar = |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
-            return environment::check_environment(claude, servers, look, has, Path::new("/d"));
+            return environment::check_environment(
+                claude,
+                servers,
+                look,
+                has,
+                grammar,
+                Path::new("/d"),
+            );
         }
         let absent = state.absent.clone();
         let here = |name: &str| !absent.iter().any(|it| it == name);
         let look = |name: &str| here(name).then(|| Path::new("/bin").join(name));
-        // Файлы каталога данных - грамматики и поставленные серверы.
+        // Файлы каталога данных - поставленные серверы.
         let has = |path: &Path| here(&path.file_stem().unwrap().to_string_lossy());
+        let grammar =
+            |name: &str| here(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")));
 
-        environment::check_environment(claude, servers, look, has, Path::new("/data"))
+        environment::check_environment(claude, servers, look, has, grammar, Path::new("/data"))
     }
 
     fn install(&self, missing: Missing) -> Installed {

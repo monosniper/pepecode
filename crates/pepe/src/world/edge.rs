@@ -15,6 +15,7 @@ use pepe_lib::{
     diag::checks,
     files::{Bin, SystemBin, disk::save, file_ops},
     infra::{clipboard::Link, process},
+    lang::grammars,
     lsp::registry::{self, Entry as Served},
     platform::{self, environment, needs},
     search::files::listed,
@@ -250,13 +251,9 @@ impl World for Edge {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let look = |name: &str| process::tool(name, &home);
-        // В тестах грамматики вкомпилированы (`grammars::load`): файлы их не нужны.
-        let grammars = data.join("grammars");
-        let has = |path: &Path| {
-            path.is_file() || (cfg!(test) && path.parent() == Some(grammars.as_path()))
-        };
+        let has = |path: &Path| path.is_file();
 
-        environment::check_environment(claude, servers, look, has, &data)
+        environment::check_environment(claude, servers, look, has, grammars::available, &data)
     }
 
     fn install(&self, missing: Missing) -> Installed {
