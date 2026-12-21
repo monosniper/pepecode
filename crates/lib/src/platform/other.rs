@@ -10,11 +10,11 @@ use std::{
     time::Duration,
 };
 
-use super::Change;
+use super::FileChange;
 use crate::infra::proxy::Proxy;
-use crate::text::{Text, t};
+use crate::text::{UiText, t};
 
-const UNSUPPORTED: &str = t(Text::Unsupported);
+const UNSUPPORTED: &str = t(UiText::Unsupported);
 
 fn unsupported() -> io::Error {
     io::Error::new(io::ErrorKind::Unsupported, UNSUPPORTED)
@@ -28,7 +28,7 @@ pub const SYSTEM: Option<&str> = None;
 pub struct Watcher;
 
 impl Watcher {
-    pub fn start(_: Proxy<Result<(Vec<Change>, bool), String>>) -> io::Result<Self> {
+    pub fn start(_: Proxy<Result<(Vec<FileChange>, bool), String>>) -> io::Result<Self> {
         Err(unsupported())
     }
 
