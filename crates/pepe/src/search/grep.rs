@@ -3,7 +3,7 @@
 
 use std::{
     collections::{BTreeSet, HashSet},
-    path::PathBuf,
+    path::{Path, PathBuf},
     sync::Arc,
     time::{Duration, Instant},
 };
@@ -11,9 +11,12 @@ use std::{
 use pepe_core::{Cursor, Encoding, Flags};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use pepe_lib::search::project_search::{
-    Line as Hit,
-    rows::{Entry, entries, entry_of},
+use pepe_lib::{
+    infra::util::{moved, relative},
+    search::project_search::{
+        Line as Hit,
+        rows::{Entry, entries, entry_of},
+    },
 };
 
 use super::{
@@ -519,6 +522,28 @@ impl Search {
                 grep.skipped.insert(path);
             }
             grep.version += 1;
+        }
+    }
+
+    /// Путь `old` переехал в `new`: найденное под ним - по новому пути.
+    pub(super) fn grep_moved(&mut self, (old, new): (&Path, &Path), cx: &mut Cx<Self>) {
+        let root = self.root.clone().unwrap_or_default();
+        let shift = |grep: &mut Grep| {
+            for line in &mut grep.lines {
+                if let Some(path) = moved(&line.path, old, new) {
+                    line.name = relative(&path, &root).to_string_lossy().into_owned();
+                    line.path = path;
+                }
+            }
+            let skipped = std::mem::take(&mut grep.skipped).into_iter();
+            grep.skipped = skipped
+                .map(|path| moved(&path, old, new).unwrap_or(path))
+                .collect();
+            grep.version += 1;
+        };
+        shift(&mut self.kept.grep);
+        if let Some(grep) = self.grep_mut(cx) {
+            shift(grep);
         }
     }
 

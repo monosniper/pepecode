@@ -287,8 +287,8 @@ pub(crate) fn edited<'a>(seen: &Seen<'a>) -> impl Iterator<Item = &'a Snapshot> 
 fn nav(key: K, source: Source, at: AreaRef) -> Option<Msg> {
     Some(match (key, source, at.area) {
         (_, Source::Sign(line), AreaId::Text(path)) => NavMsg::Sign { path, line }.into(),
-        (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation).into(),
-        (K::CodeUsages, ..) => NavMsg::Define(Places::References).into(),
+        (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation, None).into(),
+        (K::CodeUsages, ..) => NavMsg::Define(Places::References, None).into(),
         _ => NavMsg::Follow.into(),
     })
 }

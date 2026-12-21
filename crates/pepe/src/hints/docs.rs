@@ -7,19 +7,32 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::is_outside_project;
-use pepe_lib::lang::{hints::docs::blocks, syntax::Language};
-use pepe_ui::draw::{DocBlock, TextDecorations};
+use pepe_core::{Cursor, is_outside_project};
+use pepe_lib::{
+    lang::{
+        hints::{docblock::reference_at, docs::blocks},
+        syntax::Language,
+    },
+    lsp::Places,
+};
+use pepe_ui::{
+    draw::{DocBlock, TextDecorations},
+    text::{Text as Words, t},
+};
 
 use super::Hints;
 use crate::{
     exec::{Cx, Reader, View, view::Project},
+    nav::msg::NavMsg,
     panes::view::{Shown, text_area},
     texts::{
         msg::{Shape, TextsMsg},
         view::{Decor, Text, facing},
     },
 };
+
+/// Адреса ссылок, которые открывает браузер; остальные - имена кода.
+const WEB: [&str; 3] = ["http://", "https://", "file://"];
 
 /// Языки, докблоки которых оформляются.
 const DOCUMENTED: [Language; 4] = [
@@ -150,6 +163,29 @@ impl Hints {
             shape,
         });
         self.lay_docs(cx);
+    }
+
+    /// Ссылка оформленного докблока с первой строкой `line` текста `path`: адрес - браузеру, имя
+    /// кода - вопрос об определении в месте имени в тексте блока.
+    pub(super) fn link(&mut self, path: &PathBuf, line: usize, url: String, cx: &mut Cx<Self>) {
+        if WEB.iter().any(|web| url.starts_with(web)) {
+            return Self::browse(url, cx);
+        }
+        let docs = self.docs.get(&id(path));
+        let block = docs.and_then(|docs| docs.blocks.iter().find(|block| block.head == line));
+        let from = cx.see::<Text>(path).zip(block).and_then(|(text, block)| {
+            let lines = (line..=block.last).map(|at| text.snapshot.line(at));
+            let (down, column) = reference_at(lines, &url)?;
+
+            Some(Cursor {
+                line: line + down,
+                column,
+            })
+        });
+        match from {
+            Some(from) => cx.to(NavMsg::Define(Places::Definition, Some(from))),
+            None => cx.to(NavMsg::Tip(t(Words::NothingFound).into())),
+        }
     }
 
     /// Все докблоки текста с клавишами - исходным текстом при `raw`, иначе оформленными, как после

@@ -372,7 +372,7 @@ impl Component for Nav {
         match msg {
             NavMsg::Follow => self.follow_link(cx),
             NavMsg::Tip(text) => self.tip(text, cx),
-            NavMsg::Define(method) => self.define(method, None, cx),
+            NavMsg::Define(method, from) => self.define(method, from, cx),
             NavMsg::Sign { path, line } => self.sign(&path, line, cx),
             NavMsg::Placed(asked, reply) => self.placed(asked, reply, cx),
             NavMsg::Target(word, reply) => self.target(word, reply, cx),

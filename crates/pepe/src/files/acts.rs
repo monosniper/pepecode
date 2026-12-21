@@ -7,7 +7,7 @@ use pepe_ui::{draw::pen::HeadSpot, text::Phrase};
 
 use super::panel;
 use super::shelf::Shelf;
-use super::view::{PANEL, TREE, listing};
+use super::view::{Listing, PANEL, TREE, covered, listing};
 use super::{Files, PATHS, ROW_MENU, opened};
 use crate::{
     exec::{
@@ -86,6 +86,21 @@ impl Files {
         if let Some(&part) = self.panel.get(&()).and_then(|it| it.lists.last()) {
             let source = Source::Head(HeadSpot::Segment(0));
             cx.act(Act::Key(K::CommonCancel), source, listing(part));
+        }
+    }
+
+    /// Открыта строка со своим списком: показанные списки закрывают их владельцы.
+    pub(super) fn close_covered(&self, cx: &mut Cx<Self>) {
+        if !covered(&cx.seen()) {
+            return;
+        }
+        let seen = cx.seen();
+        let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
+        for &part in lists
+            .iter()
+            .filter(|part| seen.see::<Listing>(part).is_some())
+        {
+            cx.act(Act::Key(K::CommonCancel), Source::Nowhere, listing(part));
         }
     }
 

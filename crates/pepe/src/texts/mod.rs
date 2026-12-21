@@ -502,7 +502,7 @@ impl Component for Texts {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        _: &Look,
+        look: &Look,
         seen: &Seen,
         out: &mut Display,
     ) {
@@ -514,6 +514,9 @@ impl Component for Texts {
             .get(path)
             .filter(|_| ViewKind::of(path).edits_text())
         {
+            if !open.editor().buffer().is_supported() {
+                return paint::binary((path, open.bytes()), rect.area(), (look, seen), out);
+            }
             let over = |place: &PlaceView| place.over && place.at(now) == rect;
             let here = Typed {
                 path,

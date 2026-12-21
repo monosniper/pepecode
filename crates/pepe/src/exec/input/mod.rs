@@ -50,6 +50,8 @@ pub enum Source {
     Mark(usize),
     /// Знак докблока с первой строкой и сам оформленный блок.
     Doc(usize),
+    /// Ссылка оформленного докблока с первой строкой: её номер в блоке.
+    Link(usize, usize),
     /// Подпись после конца строки.
     Note(usize),
     /// Поле редактора вокруг текста.
@@ -141,6 +143,8 @@ pub struct Under {
     pub past: Past,
     /// Нажатие клавиш области не отдаёт: кнопка.
     pub still: bool,
+    /// Левое нажатие мимо открытого меню сюда только закрывает меню.
+    pub deaf_under_menu: bool,
     pub tip: Option<Tip>,
 }
 
@@ -169,6 +173,7 @@ impl Default for Under {
             beyond: false,
             past: Past::default(),
             still: false,
+            deaf_under_menu: false,
             tip: None,
         }
     }

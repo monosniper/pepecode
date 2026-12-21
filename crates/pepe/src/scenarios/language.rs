@@ -426,7 +426,6 @@ fn drawn(h: &Harness, name: &str, part: &str) -> Point {
 /// Ссылка докблока: адрес открывает страницу; имя кода спрашивает определение в месте имени в
 /// тексте блока, когда сервер готов; курсор и блок остаются.
 #[test]
-#[ignore = "ошибка: нажатие на ссылку оформленного докблока переключает блок, а не открывает страницу и не спрашивает определение"]
 fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
     let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
     let name = "vendor/links.php";

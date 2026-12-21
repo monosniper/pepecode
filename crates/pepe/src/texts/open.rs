@@ -106,6 +106,11 @@ impl Open {
         }
     }
 
+    /// Объём файла по отметке диска.
+    pub(super) fn bytes(&self) -> Option<u64> {
+        self.disk.map(|(_, bytes)| bytes)
+    }
+
     pub(super) fn editor(&self) -> &Editor {
         &self.editor
     }

@@ -9,11 +9,13 @@ pub const SCREEN: AreaRef = AreaRef {
     area: AreaId::Setup,
 };
 
-/// Экран настроек: раздел и выбранная строка, набранное в поле узла GitLab, пока его правят.
+/// Экран настроек: раздел и выбранная строка, набранное в поле узла GitLab, пока его правят, и
+/// в поиске вкладки "Клавиши".
 #[derive(Clone, Debug, PartialEq)]
 pub struct ScreenView {
     pub at: (usize, usize),
     pub gitlab: Option<String>,
+    pub keys: String,
 }
 
 /// Открытый экран настроек.

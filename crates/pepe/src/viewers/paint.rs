@@ -364,9 +364,12 @@ impl Sheet {
             Some((spot, _)) => (Source::View(spot), Cursor::Pointer),
         };
 
+        let deaf_under_menu = matches!(spot, Some((ViewSpot::Play | ViewSpot::Player, _)));
+
         Under {
             source,
             cursor,
+            deaf_under_menu,
             ..Under::default()
         }
     }
