@@ -614,7 +614,10 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
             for variant in it.variants.iter().filter(homeless) {
                 if it.ident == "Action" {
                     let line = variant.ident.span().start().line;
-                    let text = format!("у Act::{} нет ни области, ни дома", variant.ident);
+                    let text = format!(
+                        "у Action::{} нет ни области, ни обработчика по умолчанию",
+                        variant.ident
+                    );
                     errors.push(source.finding("Н6", line, text));
                 }
             }
@@ -643,7 +646,7 @@ fn graph(sources: &[Source], components: &Components) -> String {
                 "place" if word(at + 1) == "(" => "читает Place".into(),
                 "ViewTypeId" if path => format!("следит за {}", word(at + 3)),
                 "Invalidation" if path => format!("Invalidation::{}", word(at + 3)),
-                "Writes" => "must_finish: полоса Writes".into(),
+                "Writes" => "must_finish: очередь Writes".into(),
                 it @ ("must_finish" | "indicator") if word(at + 1) == "(" => it.to_owned(),
                 _ => continue,
             };
