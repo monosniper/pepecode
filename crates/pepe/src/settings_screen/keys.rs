@@ -1,4 +1,4 @@
-//! Вкладка "Клавиши" (C22): нажатия (запись, поиск по нажатию, поверхность, список и поле
+//! Вкладка "Клавиши": нажатия (запись, поиск по нажатию, окошко записи, список и поле
 //! поиска), щелчки по её местам, вставка в поле. Итог - строки `key.*` в `Config`, сброс всех -
 //! окошком `Popup`.
 
@@ -192,7 +192,7 @@ impl SettingsScreen {
     }
 
     /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,
-    /// Enter - поверхность записи, Esc - очистить поиск, а пустой - закрыть экран, Tab -
+    /// Enter - окошко записи, Esc - очистить поиск, а пустой - закрыть экран, Tab -
     /// разделы; остальное - полю.
     pub(super) fn field_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let Some(open) = self.open.get(&()) else {
@@ -312,7 +312,7 @@ impl SettingsScreen {
     }
 
     /// Нажатие, пока поле берёт все сочетания: Tab - разделы; запись, поиск по нажатию,
-    /// поверхность записи.
+    /// окошко записи.
     pub(super) fn handle_shortcut(&mut self, stroke: Option<Shortcut>, cx: &mut Cx<Self>) {
         if let Some(stroke) = stroke
             && stroke.key == KeyName::Tab
@@ -364,7 +364,7 @@ impl SettingsScreen {
         self.apply_keys_outcome(step, cx);
     }
 
-    /// Щелчок по месту `spot` вкладки; мимо поверхности записи - она закрыта.
+    /// Щелчок по месту `spot` вкладки; мимо окошка записи - оно закрыто.
     pub(super) fn press_keys_spot(&mut self, spot: KeySpot, cx: &mut Cx<Self>) {
         let Some(sees) = self.screen_inputs(&cx.views()) else {
             return;
@@ -465,7 +465,7 @@ impl SettingsScreen {
     }
 }
 
-/// Основная кнопка поверхности: записанное назначается (или запись начинается заново).
+/// Основная кнопка окошка записи: записанное назначается (или запись начинается заново).
 fn confirm(keys: &mut tab::KeysTab<Field>, keymap: &Bindings) -> KeysOutcome {
     match keys.confirm(keymap) {
         Some((values, notice)) => KeysOutcome::Store(values, notice),
@@ -473,8 +473,8 @@ fn confirm(keys: &mut tab::KeysTab<Field>, keymap: &Bindings) -> KeysOutcome {
     }
 }
 
-/// Нажатие при открытой поверхности без записи: стрелки - плашки, Enter - запись на выбранной,
-/// Delete - снять её сочетание, Esc - закрыть.
+/// Нажатие при открытом окошке записи, пока запись не идёт: стрелки - плашки, Enter - запись на
+/// выбранной, Delete - снять её сочетание, Esc - закрыть.
 fn popup_key(
     keys: &mut tab::KeysTab<Field>,
     stroke: Option<Shortcut>,

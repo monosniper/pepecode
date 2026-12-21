@@ -22,7 +22,7 @@ pub struct PreviewPaneView {
     pub path: PathBuf,
     /// Доля места текста под предпросмотром.
     pub share: f32,
-    /// Отдельным островом: таблица.
+    /// Отдельной панелью: таблица.
     pub is_separate_pane: bool,
 }
 

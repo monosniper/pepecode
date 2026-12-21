@@ -49,7 +49,7 @@ use crate::{
 
 const GREP: RequestSlot = RequestSlot::new("grep");
 
-/// Место вопроса о цветах файла.
+/// Место запроса цветов файла.
 const TINT: &str = "tint";
 
 /// Пауза после набранной буквы: поиск начинается, когда набор затих.
@@ -399,7 +399,7 @@ impl Search {
         self.saved.grep = grep.into_saved();
     }
 
-    /// Колесо над окошком: список едет.
+    /// Колесо над окошком: список прокручивается.
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         let (files, page) = (self.file_rows(cx), self.grep_page(cx));
         let (height, now) = (cx.look().line() as f64, cx.now);

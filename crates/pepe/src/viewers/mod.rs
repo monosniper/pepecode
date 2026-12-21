@@ -1,6 +1,6 @@
 //! Просмотрщики: вид вкладки не текста - картинка с анимацией, кадр видео с проигрывателем,
 //! PDF со страницами и миниатюрами, архив с распаковкой; надписи хода и отказов, перечитывание
-//! сменившегося на диске. Вид едет за открытым текстом (`TextView.opened`): переименование его
+//! сменившегося на диске. Вид следует за открытым текстом (`TextView.opened`): переименование его
 //! не сбрасывает.
 
 mod input;
@@ -58,7 +58,7 @@ const FRAME_DEADLINE: &str = "кадр анимации";
 const SCROLL_DEADLINE: &str = "доезд списка архива";
 const PAGES_DEADLINE: &str = "доезд страниц PDF";
 
-/// Чтение вида файла: повторное снимает прежнее.
+/// Чтение вида файла: повторное отменяет прежнее.
 fn read_slot(path: &Path) -> RequestSlot {
     RequestSlot::for_file("view", path)
 }
@@ -118,12 +118,12 @@ enum TabContent {
 /// Вид вкладки.
 #[derive(Debug)]
 struct ViewerTab {
-    /// Открытие текста, за которым вид едет.
+    /// Открытие текста, за которым вид следует.
     opened: u64,
     /// Отметка файла, которую видел последний начатый чтением.
     disk: Option<FileStamp>,
     content: TabContent,
-    /// Прошлая точка протяжки картинки.
+    /// Прошлая точка перетаскивания картинки.
     last_drag_point: Option<Point>,
 }
 
@@ -232,7 +232,7 @@ fn failed(path: &Path) -> String {
     Phrase::ReadFailed(&path.display()).to_string()
 }
 
-/// Итог работы чтения: упавшая работа - "не прочитан".
+/// Итог работы чтения: запаниковавшая работа - "не прочитан".
 fn read_result<V>(path: &Path, answer: Answer<Result<V, String>>) -> Result<V, String> {
     match answer {
         Answer::Fresh(it) | Answer::Cached(it) => it,
@@ -407,7 +407,7 @@ impl Component for Viewers {
         }
     }
 
-    /// Шаг доезда страниц PDF на экране.
+    /// Шаг плавной прокрутки страниц PDF на экране.
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
         let seen = cx.views();
@@ -477,7 +477,8 @@ impl Component for Viewers {
         }
     }
 
-    /// Смена кадра анимации - только у вида активной панели, доезд списка архива и страниц PDF -
+    /// Смена кадра анимации - только у вида активной панели, плавная прокрутка списка
+    /// архива и страниц PDF -
     /// у вида на экране.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let shown = self

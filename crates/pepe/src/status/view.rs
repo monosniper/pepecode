@@ -49,7 +49,7 @@ pub fn open_input_line<'a>(seen: &ViewReader<'a>) -> Option<&'a StatusInputView>
         .find_map(|id| seen.read::<StatusInput>(id))
 }
 
-/// Горящий знак: наша работа или чужой процесс, что началось раньше.
+/// Показанный значок работы: наша работа или чужой процесс, что началось раньше.
 pub(crate) fn current_indicator(seen: &ViewReader) -> Option<ActivityView> {
     let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
     let ours = ours.map(|&(sign, since)| ActivityView {

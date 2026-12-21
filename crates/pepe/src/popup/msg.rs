@@ -11,7 +11,7 @@ use crate::exec::{
 #[derive(Clone, Debug, Default)]
 pub struct Question {
     pub title: String,
-    /// Имя плашкой в начале пояснения: файл, команда; пустое - без плашки.
+    /// Имя подписью на фоне в начале пояснения: файл, команда; пустое - без подписи.
     pub name: String,
     pub text: String,
     /// Строки с флажками.
@@ -21,7 +21,7 @@ pub struct Question {
     pub options: Vec<QuestionOption>,
     /// Выбранный сначала вариант.
     pub primary: usize,
-    /// Вариант Esc и крестика, может быть и не среди кнопок; `None` - Esc молчит, крестик снимает
+    /// Вариант Esc и крестика, может быть и не среди кнопок; `None` - Esc молчит, крестик закрывает
     /// окошко без ответа.
     pub cancel: Option<usize>,
     pub warning: bool,
@@ -69,7 +69,7 @@ pub enum Anchor {
     Point(Point),
     /// Точка окна над областью: меню не выходит из её места, как меню текста.
     Area(AreaRef, Point),
-    /// Место текста: меню в его области и едет с ним.
+    /// Место текста: меню в его области и сдвигается с ним.
     Text(PathBuf, (usize, usize)),
 }
 
@@ -109,7 +109,7 @@ pub struct Item {
     pub code: Option<CodeSnippet>,
     /// Виды использования битами.
     pub usage_kinds: u8,
-    /// Место в файле: по нему выбор переживает замену строк, файл даёт строке знак.
+    /// Место в файле: по нему выбор переживает замену строк, файл даёт строке значок.
     pub place: Option<(PathBuf, usize)>,
     /// Строку можно убрать: крестик и Delete.
     pub removable: bool,
@@ -122,7 +122,7 @@ pub struct CodeSnippet {
     pub found: (usize, usize),
 }
 
-/// Знак в начале строки.
+/// Значок в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RowIcon {
     Folder,
@@ -155,7 +155,7 @@ pub enum PopupAnswer {
 #[derive(Debug)]
 pub enum PopupMsg {
     Ask(PopupRequest, Responder<super::Popup>),
-    /// Вопрос снят спросившим.
+    /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Меню действий у области `at`: там они и выполняются.
     Menu {

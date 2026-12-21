@@ -15,7 +15,7 @@ use crate::{
 
 #[derive(Debug)]
 pub enum SessionMsg {
-    /// Выход: окно и сеанс - в полосу записи, окно закрывается, когда они записаны.
+    /// Выход: окно и сеанс - в очередь записи, окно закрывается, когда они записаны.
     Exit,
     /// Открыть проект `root` в этом окне; о правках прежнего спросит `Guard`.
     Open(PathBuf),
@@ -30,12 +30,12 @@ pub enum SessionMsg {
     Restored(PathBuf),
     /// Прочитан список недавних проектов: каталог и его подпись.
     Recent(Answer<Vec<(PathBuf, String)>>),
-    /// Найдено спасённое после сбоя для проекта `root`.
+    /// Найдена аварийная копия после сбоя для проекта `root`.
     Rescued {
         root: PathBuf,
         answer: Answer<Vec<RescuedFile>>,
     },
-    /// Ответ окошка о спасённом.
+    /// Ответ окошка об аварийной копии.
     RescueAnswered(Reply<PopupAnswer>),
     /// Работа каталога состояния кончилась.
     StateWritten,
@@ -73,7 +73,7 @@ pub struct SavedSession {
     pub shown_in_other: Option<PathBuf>,
     /// Доля левой панели.
     pub share: Option<f32>,
-    /// Панель файлов спрятана в полоску.
+    /// Панель файлов свёрнута.
     pub hidden: bool,
     pub encodings: HashMap<PathBuf, Encoding>,
     /// Перенос строк файлов, у которых его переключали.

@@ -39,7 +39,7 @@ pub enum VcsMsg {
     Jump(isize),
     /// Слежка за каталогом `.git`.
     GitDirChanged(WatchEvent),
-    /// Ответ `Need` о программе git.
+    /// Ответ `Requirements` о программе git.
     Needed(Reply<RequirementAnswer>),
     /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
     OpenBranches { origin: Origin, checkout: bool },

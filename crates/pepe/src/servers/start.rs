@@ -26,7 +26,7 @@ impl Servers {
     }
 
     /// Сервер языка готовится: команда известна - запуск; сервер, который ставит редактор, - с
-    /// разрешения `Need`; остальные ищет край.
+    /// разрешения `Requirements`; остальные ищет система.
     pub(super) fn prepare(&mut self, language: Language, cx: &mut Cx<Self>) {
         let module = language.module();
         let on = cx.read::<Languages>(&()).is_some_and(|on| on.has(language));
@@ -102,7 +102,7 @@ impl Servers {
             ) => {
                 self.provide(module, cx);
             }
-            // `Need` сброшен: ответа нет, а сервер нужен.
+            // `Requirements` сброшен: ответа нет, а сервер нужен.
             Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
             _ => self.give_up(module, &NoAnswerReason::NotReady, cx),
         }
@@ -180,7 +180,7 @@ impl Servers {
     }
 
     /// Сменились включённые языки или команды: команды по прежним записям забыты, процессы, не
-    /// нужные включённым языкам, погашены.
+    /// нужные включённым языкам, остановлены.
     pub(super) fn settings_changed(&mut self, cx: &mut Cx<Self>) {
         let Some((on, tools)) = cx.read::<Languages>(&()).zip(cx.read::<ToolCommands>(&())) else {
             return;

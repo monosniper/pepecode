@@ -159,7 +159,7 @@ impl Search {
         }
     }
 
-    /// Что остаётся после падения.
+    /// Что остаётся после паники.
     fn state_after_panic(&self) -> SavedSearch {
         let line = self.line.get(&());
         let files = match line.map(|line| &line.mode) {
@@ -519,7 +519,7 @@ impl Component for Search {
         }
     }
 
-    /// Поиск по проекту после паузы набора; список едет - кадры.
+    /// Поиск по проекту после паузы набора; список плавно прокручивается - кадры.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         let (list, due) = match &self.line.get(&())?.mode {
             SearchMode::Find(_) => return None,

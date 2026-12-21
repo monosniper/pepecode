@@ -147,7 +147,7 @@ impl Vcs {
         self.lines.insert(path, lines, cx);
     }
 
-    /// Текст сменился, появился или закрыт: сведения едут за правками; перечитанный с диска -
+    /// Текст сменился, появился или закрыт: сведения сдвигаются за правками; перечитанный с диска -
     /// авторы заново.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {

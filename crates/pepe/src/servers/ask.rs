@@ -112,7 +112,7 @@ fn partial() -> PartialResultParams {
     PartialResultParams::default()
 }
 
-/// Строение файла `file`.
+/// Структура файла `file`.
 pub(super) fn symbols(sub: &Subscription, file: &std::path::Path) -> Query<ServerReply> {
     let params = DocumentSymbolParams {
         text_document: TextDocumentIdentifier::new(lsp::uri(file)),

@@ -113,7 +113,7 @@ impl Viewers {
     }
 
     /// Текст `path` сменился, появился или исчез: вид встаёт, перечитывается со сменой файла
-    /// на диске, едет за переименованным, уходит с закрытым.
+    /// на диске, следует за переименованным, уходит с закрытым.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let seen = cx.views();
         let text = seen.read::<Text>(path);
@@ -147,7 +147,7 @@ impl Viewers {
         }
     }
 
-    /// Вид `from` едет за текстом под имя `to` с масштабом и местом; другой вид файла - читается
+    /// Вид `from` следует за текстом под имя `to` с масштабом и местом; другой вид файла - читается
     /// заново.
     fn moved(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
@@ -182,7 +182,7 @@ impl Viewers {
         self.settle(&to, cx);
     }
 
-    /// Вид закрытой вкладки забыт, его чтение снято.
+    /// Вид закрытой вкладки забыт, его чтение отменено.
     fn forget(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         if self.tabs.remove(path, cx).is_some() {
             cx.cancel(read_slot(path));
@@ -305,7 +305,8 @@ impl Viewers {
         }
     }
 
-    /// PDF файла `path` на экране: страница посередине, подъезд полосы, просьбы видимого.
+    /// PDF файла `path` на экране: страница посередине, прокрутка полосы миниатюр, просьбы
+    /// видимого.
     pub(super) fn settle(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let frame = content_rect(path, &cx.views()).map(|rect| frame_in(rect, &cx.views()));
         if let Some((book, frame)) =
@@ -334,7 +335,7 @@ impl Viewers {
         }
     }
 
-    /// Вопрос `Need` о первой недостающей из программ для `purpose`; ответ - `retry`.
+    /// Вопрос `Requirements` о первой недостающей из программ для `purpose`; ответ - `retry`.
     pub(super) fn ask_for_program(
         &mut self,
         path: &Path,

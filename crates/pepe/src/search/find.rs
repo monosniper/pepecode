@@ -155,7 +155,7 @@ impl Search {
         }
     }
 
-    /// Ищет набранное в нынешнем тексте; искать нечего - найденное гаснет.
+    /// Ищет набранное в нынешнем тексте; искать нечего - найденное исчезает.
     pub(super) fn run_search(&mut self, then: AfterSearch, cx: &mut Cx<Self>) {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
@@ -208,7 +208,7 @@ impl Search {
         if then != AfterSearch::KeepSelection {
             self.jump(0, cx);
         }
-        // Выделение гасит сообщение: сказано после него.
+        // Выделение убирает сообщение: сказано после него.
         if let AfterSearch::ReportReplaced(count) = then {
             let said = Phrase::Replaced { count, files: 1 }.to_string();
             cx.send(StatusMsg::Done(said));

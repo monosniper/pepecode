@@ -49,7 +49,7 @@ pub enum QuestionKind {
 /// Шаг иерархии типов.
 #[derive(Clone, Debug, PartialEq)]
 pub enum HierarchyRequest {
-    /// Строение любого файла проекта.
+    /// Структура любого файла проекта.
     Outline(PathBuf),
     /// Тип, чьё имя в этом месте файла; позиция - в единицах UTF-16, как её назвал сервер.
     Prepare(PathBuf, Cursor),
@@ -57,17 +57,17 @@ pub enum HierarchyRequest {
     Subtypes(Box<TypeHierarchyItem>),
 }
 
-/// Ответ. Снятому вопросу не отвечают, сброс `Servers` - `Reply::Gone`.
+/// Ответ. Отменённому вопросу не отвечают, сброс `Servers` - `Reply::Gone`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerResponse {
     /// Сохранённый ответ; свежий - следом, если он другой. Отказ следом значит, что свежего не
-    /// будет: показанного он не снимает.
+    /// будет: показанного он не убирает.
     Cached(TextAnswer),
     Fresh(TextAnswer),
     Refused(NoAnswerReason),
 }
 
-/// Сказанное сервером о тексте `revision`; позиции в строках - в единицах UTF-16.
+/// Ответ сервера о тексте `revision`; позиции в строках - в единицах UTF-16.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TextAnswer {
     pub revision: u64,
@@ -83,7 +83,7 @@ pub enum NoAnswerReason {
     NotReady,
     /// Сервер такого не умеет.
     Unable,
-    /// Набранный знак параметров вызова не спрашивает.
+    /// Набранный символ параметров вызова не спрашивает.
     NotTrigger,
     /// Текст уже другой или закрыт: вопрос задают заново.
     Stale,
@@ -96,7 +96,7 @@ pub enum NoAnswerReason {
 #[derive(Debug)]
 pub enum ServersMsg {
     Ask(Question, Responder<super::Servers>),
-    /// Вопрос снят спросившим.
+    /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Окно просмотра чужого кода: настройки серверов - для него.
     Review,
@@ -105,7 +105,7 @@ pub enum ServersMsg {
     /// Команда сервера модуля готова или не нашлась.
     Provided(usize, Answer<Result<Vec<OsString>, String>>),
     Signal(Program, ServerEvent),
-    /// Строение или токены текста `revision`.
+    /// Структура или токены текста `revision`.
     TextInfoReceived {
         path: PathBuf,
         revision: u64,

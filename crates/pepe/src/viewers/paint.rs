@@ -33,7 +33,8 @@ use crate::{
     widget::with_measuring_pen,
 };
 
-/// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ листа над текстом.
+/// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ страницы
+/// панели над текстом.
 pub(super) fn parts(rect: Rect, seen: &ViewReader) -> (draw::Area, draw::Area) {
     let area = rect.area();
     let islands = seen.read::<PaneRects>(&());

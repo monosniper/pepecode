@@ -247,7 +247,7 @@ impl Component for Texts {
         }
     }
 
-    /// Отказ записи снимает просьбу записать ещё раз; переехавший файл - тот же текст.
+    /// Отказ записи отменяет просьбу записать ещё раз; переехавший файл - тот же текст.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Disk(DiskEvent::Written {
@@ -496,7 +496,8 @@ impl Component for Texts {
         }
     }
 
-    /// Доезды, угасание полос, мигание курсора; едущий раньше ждущего.
+    /// Плавная прокрутка, угасание полос прокрутки, мигание курсора; движущийся текст раньше
+    /// ждущего.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let dues = self.open.iter().filter_map(|(_, open)| open.due(now));
         let scroll = dues.map(|(at, moves)| match moves {
@@ -517,7 +518,7 @@ impl Component for Texts {
         })
     }
 
-    /// Тексты и их перенос остаются, доезды прерваны.
+    /// Тексты и их перенос остаются, плавная прокрутка прервана.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Texts {
             open: std::mem::take(&mut self.open),

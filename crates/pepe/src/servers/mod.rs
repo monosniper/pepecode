@@ -1,4 +1,4 @@
-//! Серверы языка: команды и процессы, тексты, которые они знают, вопросы к ним, сказанное ими.
+//! Серверы языка: команды и процессы, тексты, которые они знают, вопросы к ним, их ответы.
 //! Говорит с серверами только этот компонент.
 
 mod ask;
@@ -184,8 +184,8 @@ impl ComputeView<ServerActivity> for RunningServer {
 }
 
 impl ComputeView<Activity> for WaitingQuestions {
-    /// Чтение проекта важнее вопроса о местах, а тот - дальнейшей индексации; знак вопроса,
-    /// который ушёл серверу, горит сам.
+    /// Чтение проекта важнее вопроса о местах, а тот - дальнейшей индексации; значок работы
+    /// вопроса, который ушёл серверу, показан сам.
     fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<ActivityView> {
         let all: Vec<_> = seen.ids::<ServerActivity>().collect();
         let all = all
@@ -336,7 +336,7 @@ impl Service for Servers {
     }
 }
 
-/// Место работ и вопроса `Need` о сервере модуля.
+/// Место запроса работ и вопроса `Requirements` о сервере модуля.
 fn slot(module: usize) -> RequestSlot {
     RequestSlot::for_file("server", Path::new(Language::MODULES[module]))
 }
@@ -405,7 +405,7 @@ impl Component for Servers {
         }
     }
 
-    /// Чужая перемена на диске: серверам ничего не уходит, их ответы о ней устарели.
+    /// Изменение снаружи на диске: серверам ничего не уходит, их ответы о ней устарели.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         let Event::Disk(DiskEvent::Changed { paths, all, .. }) = event else {
             return;
@@ -470,7 +470,8 @@ impl Component for Servers {
         self.retry(cx);
     }
 
-    /// Процессы гаснут с состоянием; готовые команды и серверы, которые ждут просьбы, остаются.
+    /// Процессы останавливаются вместе с состоянием; готовые команды и серверы, которые ждут
+    /// просьбы, остаются.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Servers {
             modules: std::mem::take(&mut self.modules),

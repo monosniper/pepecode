@@ -21,7 +21,7 @@ use super::{
 };
 use crate::exec::view::{FileQuestionView, Point};
 
-/// Ширина при масштабе 1: по размеру, со строками-путями, у стоящего вопроса.
+/// Ширина при масштабе 1: по размеру, со строками-путями, у вопроса о файле.
 const SMALL_WIDTH: f32 = 380.0;
 const MEDIUM_WIDTH: f32 = 480.0;
 const WIDE_WIDTH: f32 = 520.0;
@@ -35,7 +35,7 @@ pub(super) enum DialogOutcome {
     Press(usize),
 }
 
-/// Выбранное клавишами, сдвиг от места посреди и протяжка за шапку.
+/// Выбранное клавишами, сдвиг от места посреди и перетаскивание за шапку.
 #[derive(Debug)]
 pub(super) struct DialogState {
     focus: Option<Focus>,
@@ -87,7 +87,7 @@ impl DialogState {
         }
     }
 
-    /// Шапку ведут в точку `at`: окошко едет за ней и упирается в края `window`.
+    /// Шапку тянут в точку `at`: окошко движется за ней и упирается в границы `window`.
     pub(super) fn drag_to(
         &mut self,
         at: Point,
@@ -181,7 +181,7 @@ pub(super) fn question_view(
     }
 }
 
-/// Вид окошка стоящего вопроса: закрыть его нельзя, только ответить.
+/// Вид окошка вопроса о файле: закрыть его нельзя, только ответить.
 pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> DialogView {
     let question = Question {
         options: asked.options.iter().map(QuestionOption::new).collect(),

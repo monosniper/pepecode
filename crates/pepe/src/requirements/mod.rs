@@ -1,6 +1,6 @@
-//! Нехватка программ в момент нужды и проверка окружения: вопросы по одному в порядке прихода,
-//! установка, команда для терминала. Отменённое для того же действия до перезапуска не
-//! спрашивается.
+//! Вопросы о программах, которых не хватает, когда они нужны, и проверка окружения: вопросы по
+//! одному в порядке прихода, установка, команда для терминала. Отменённое для того же действия
+//! до перезапуска не спрашивается.
 
 pub mod msg;
 pub mod view;
@@ -57,7 +57,7 @@ enum QuestionSubject {
     Terminal(MissingRequirement, String),
 }
 
-/// Вопрос и кому ответ; `None` - вопрос свой или спросивший его снял.
+/// Вопрос и кому ответ; `None` - вопрос свой или спросивший его отменил.
 struct PendingQuestion {
     subject: QuestionSubject,
     responder: Option<Responder<Requirements>>,
@@ -135,7 +135,7 @@ fn answer(wait: PendingQuestion, answer: RequirementAnswer, cx: &mut Cx<Requirem
     }
 }
 
-/// Окошко нехватки; `terminal` - команда, которая уже скопирована для терминала.
+/// Окошко о недостающей программе; `terminal` - команда, которая уже скопирована для терминала.
 fn window(lack: MissingRequirement, terminal: Option<&str>) -> Window {
     let (name, text) = lack.dialog_text(terminal);
     let options: &[UiText] = match (terminal, lack.missing) {
@@ -211,8 +211,8 @@ impl Requirements {
         }
     }
 
-    /// Ответ окошка: отмена и команда для терминала то же до перезапуска не спрашивают. Снятое не
-    /// нами окошко встанет со следующим поводом.
+    /// Ответ окошка: отмена и команда для терминала то же до перезапуска не спрашивают.
+    /// Отменённое не нами окошко встанет со следующим поводом.
     fn picked(&mut self, said: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         let Some((lack, wait)) = self.open_dialog.take() else {
             return;
@@ -332,7 +332,8 @@ impl Requirements {
         }
     }
 
-    /// Спросивший снял вопрос: ждущий забыт, его окошко закрыто; установка идёт, ответ её некому.
+    /// Спросивший отменил вопрос: ждущий забыт, его окошко закрыто; установка идёт, ответ её
+    /// некому.
     fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
         let its = |wait: &PendingQuestion| {
             wait.responder

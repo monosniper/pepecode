@@ -1,4 +1,5 @@
-//! Указатель над текстом: что под точкой, нажатия, протяжка выделения и ползунка, размер кода.
+//! Указатель над текстом: что под точкой, нажатия, выделение мышью, перетаскивание ползунка,
+//! размер кода.
 
 use std::{
     path::{Path, PathBuf},
@@ -40,7 +41,7 @@ use crate::{
     widget::{scroll::ScrollbarGeometry, scrollbar},
 };
 
-/// Место знака или плашки: левый и правый край от края области.
+/// Место значка или подписи на фоне: левый и правый край от края области.
 type HorizontalRange = (f32, f32);
 
 /// Свёртка строки `line`: сделанная или возможная.
@@ -52,7 +53,7 @@ fn fold_at(sheet: &RowLayout, decor: &TextDecorations, line: usize) -> Option<(u
 }
 
 impl RowLayout<'_> {
-    /// Края плашки свёрнутого с подписью `more` в ряду `row`.
+    /// Края подписи свёрнутых строк `more` в ряду `row`.
     pub(super) fn folded_label_edges(&self, row: &Row, more: &str) -> HorizontalRange {
         let ui = self.look.scale.ui;
         let stop = |column| {
@@ -66,7 +67,7 @@ impl RowLayout<'_> {
         )
     }
 
-    /// Знак или плашка под точкой `at` области `place` и её края.
+    /// Значок или подпись на фоне под точкой `at` области `place` и их края.
     fn mark(
         &self,
         decor: &TextDecorations,
@@ -185,7 +186,7 @@ fn clamp_to(at: Point, place: Rect) -> Point {
 }
 
 impl OpenText {
-    /// Точка за краем текста: выше или ниже области, правее начала полосы прокрутки, левее первой
+    /// Точка вне текста: выше или ниже области, правее начала полосы прокрутки, левее первой
     /// колонки.
     fn is_outside_text(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> bool {
         let (x, y) = (at.x - place.x, at.y - place.y);
@@ -235,7 +236,7 @@ impl OpenText {
         }
     }
 
-    /// Текст едет к точке `at` за его краем `seconds` секунд.
+    /// Автопрокрутка текста к точке `at` вне него на `seconds` секунд.
     fn autoscroll(
         &mut self,
         at: Point,
@@ -258,7 +259,7 @@ impl OpenText {
 }
 
 impl Texts {
-    /// Что под точкой `at` текста `path`. Полоса, знаки и выбор места - у текста, который
+    /// Что под точкой `at` текста `path`. Полоса, значки и выбор места - у текста, который
     /// принимает клавиши: нажатие в другой сперва отдаёт ему клавиши.
     pub(super) fn point_at(
         &self,
@@ -287,7 +288,7 @@ impl Texts {
             return HitInfo { cursor, ..text };
         }
         let place = place.at(now);
-        // Пока выделение ведут, полоса и знаки под указателем ни при чём.
+        // Пока выделяют мышью, полоса и значки под указателем ни при чём.
         if seen.captured_source(&area) == Some(InputSource::Text) {
             return HitInfo {
                 cursor: Pointer::Text,
@@ -295,7 +296,7 @@ impl Texts {
                 ..text
             };
         }
-        // Нажатия по полосе и знакам считаются не в месте текста: нажатие в текст после них -
+        // Нажатия по полосе и значкам считаются не в месте текста: нажатие в текст после них -
         // первое.
         let hand = |source| HitInfo {
             source,
@@ -380,7 +381,7 @@ impl Texts {
             InputSource::Fold(line) | InputSource::FoldedLines(line) => {
                 self.toggle_fold(path, line, cx)
             }
-            // Знак у метода или интерфейса - переходу.
+            // Значок у метода или интерфейса - переходу.
             InputSource::ImplementationIcon(_) => cx.act(
                 Action::Key(KeyAction::CodeDefinition),
                 source,
@@ -415,7 +416,7 @@ impl Texts {
     }
 
     /// Нажатие в текст: Alt - курсор добавлен или убран, второе - слово, третье - строка, иначе
-    /// курсор (Shift - с выделением). Одиночное без Alt и Ctrl начинает протяжку выделения.
+    /// курсор (Shift - с выделением). Одиночное без Alt и Ctrl начинает выделение мышью.
     fn press_text(&mut self, path: &PathBuf, at: Point, clicks: usize, cx: &mut Cx<Self>) {
         let (Some(open), Some(place)) = (self.open.get(path), Self::place(path, cx)) else {
             return;
@@ -541,7 +542,7 @@ impl Texts {
         }
     }
 
-    /// Захваченный указатель ведут в точку `at`; `pull` - секунды у края.
+    /// Захваченный указатель тянут в точку `at`; `pull` - секунды автопрокрутки.
     pub(super) fn drag(
         &mut self,
         path: &PathBuf,
@@ -569,7 +570,7 @@ impl Texts {
         );
     }
 
-    /// Ползунок ведут к точке `at`; `None` - отпущен.
+    /// Ползунок тянут к точке `at`; `None` - отпущен.
     pub(super) fn drag_thumb(&mut self, path: &PathBuf, at: Option<Point>, cx: &mut Cx<Self>) {
         let place = Self::place(path, cx);
         let Some(open) = self.open.get_mut(path, cx) else {

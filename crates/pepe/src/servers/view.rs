@@ -23,8 +23,9 @@ impl PartialEq for ServerProblems {
     }
 }
 
-/// Замечания серверов к файлу, открытому или нет: у открытого места едут за правками. Позиции в
-/// строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного текста.
+/// Замечания серверов к файлу, открытому или нет: у открытого места сдвигаются за правками.
+/// Позиции в строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного
+/// текста.
 #[derive(Clone, Debug)]
 pub struct ProblemsView {
     pub(super) server_problems: Vec<ServerProblems>,
@@ -65,7 +66,7 @@ impl ViewType for Problems {
     type Value = ProblemsView;
 }
 
-/// Что с сервером модуля языка; экземпляра нет - сервер поднимется с первым файлом.
+/// Что с сервером модуля языка; вида нет - сервер поднимется с первым файлом.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ServerState {
     /// Поднимется с первым файлом или по просьбе.
@@ -83,7 +84,7 @@ pub struct LanguageServerView {
     pub state: ServerState,
     /// Имя сервера, который готов к вопросам.
     pub name: Option<String>,
-    /// Готовый сервер отдаёт строение файлов.
+    /// Готовый сервер отдаёт структуру файлов.
     pub symbols: bool,
     /// Сервер готов и прочёл проект: отвечает и на вопросы обо всём проекте.
     pub project_indexed: bool,
@@ -118,7 +119,7 @@ impl ViewType for ServerActivity {
     type Value = ServerActivityView;
 }
 
-/// Строение текста `revision`.
+/// Структура текста `revision`.
 #[derive(Clone, Debug)]
 pub struct OutlineView {
     pub revision: u64,
@@ -133,7 +134,8 @@ impl PartialEq for OutlineView {
     }
 }
 
-/// Строение открытого файла: спрашивается о каждом тексте, который сервер узнал после паузы набора.
+/// Структура открытого файла: спрашивается о каждом тексте, который сервер узнал после паузы
+/// набора.
 pub struct Outline;
 
 impl ViewType for Outline {

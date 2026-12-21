@@ -61,7 +61,7 @@ impl Texts {
     }
 
     /// Текст не правится: он под вопросом о диске, вместо него во вкладке вид или это
-    /// стенограмма чата.
+    /// текст чата.
     pub(super) fn is_read_only(path: &Path, cx: &Cx<Self>) -> bool {
         (cx.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
             || !ViewKind::of(path).edits_text()
@@ -75,7 +75,7 @@ impl Texts {
         }
     }
 
-    /// Доезды прерваны; у `but` - нет.
+    /// Плавная прокрутка прервана; у `but` - нет.
     pub(super) fn stop_animations(&mut self, but: Option<&PathBuf>, cx: &mut Cx<Self>) {
         let now = cx.now;
         let others = self

@@ -216,7 +216,7 @@ impl UnsavedChanges {
         cx.ask::<Popup>(question, SWITCH_PROJECT, UnsavedChangesMsg::SwitchAnswered);
     }
 
-    /// Ответ о смене проекта; открытый вопрос о ней снят.
+    /// Ответ о смене проекта; открытый вопрос о ней отменён.
     fn answer_switch(&mut self, go: bool, cx: &mut Cx<Self>) {
         if self.switch_question.take().is_some() {
             cx.cancel(SWITCH_PROJECT);
@@ -245,7 +245,7 @@ impl UnsavedChanges {
 
     /// Отложенное - по опубликованному: записано всё, о чём ответили "Сохранить", - сделано;
     /// текст правлен дальше - вкладка остаётся; всё под вопросом записано или закрыто - вопрос
-    /// снят, а о перечитанном с диска он стоит.
+    /// отменён, а о перечитанном с диска он стоит.
     fn complete_pending(&mut self, cx: &mut Cx<Self>) {
         let waits = matches!(self.exit_wait.get(&()), Some(ExitWait::Confirmed(_)));
         if waits && let Some(ExitWait::Confirmed(waiting)) = self.exit_wait.get_mut(&(), cx) {
@@ -300,7 +300,7 @@ impl Component for UnsavedChanges {
     type Msg = UnsavedChangesMsg;
     type Event = crate::exec::Never;
 
-    /// Согласие - только выбор; снятый вопрос и сброс отвечающего - отказ от действия.
+    /// Согласие - только выбор; отменённый вопрос и сброс отвечающего - отказ от действия.
     fn handle(&mut self, msg: UnsavedChangesMsg, cx: &mut Cx<Self>) {
         match msg {
             UnsavedChangesMsg::Quit => self.quit(cx),

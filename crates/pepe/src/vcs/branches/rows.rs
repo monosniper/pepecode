@@ -134,7 +134,7 @@ fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Op
     rows
 }
 
-/// Сказанное git; отказ - `None`.
+/// Ответ git; отказ - `None`.
 pub(super) fn output_or_none(answer: Answer<GitOutput>) -> Option<String> {
     match answer {
         Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => said,

@@ -62,7 +62,7 @@ impl Texts {
         }
     }
 
-    /// Запись файла кончилась, а просили ещё раз, - пишется; просьба снята, когда видно, что
+    /// Запись файла кончилась, а просили ещё раз, - пишется; просьба отменена, когда видно, что
     /// следующая запись началась или писать нечего.
     pub(super) fn save_again(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(again) = self.open.get(path).and_then(|open| open.pending_save) else {
@@ -273,7 +273,7 @@ impl Texts {
     }
 
     /// Файл или папка `old` переехали в `new`. Текст с правками, который уже открыт под новым
-    /// путём, не замещается: оба остаются, и о перемене на диске каждого спросит `Disk`.
+    /// путём, не замещается: оба остаются, и об изменении на диске каждого спросит `Disk`.
     pub(super) fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
         let moves =
             |(path, _): (&PathBuf, _)| Some((path.clone(), path_after_move(path, old, new)?));

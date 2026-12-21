@@ -81,7 +81,7 @@ pub(super) enum ScrollMode {
 /// Просьба записать ещё раз, пока файл пишется.
 #[derive(Clone, Copy)]
 pub(super) struct PendingSave {
-    /// Поверх чужого.
+    /// Поверх изменения снаружи.
     pub(super) overwrite: bool,
     /// Версия `Writing`, при которой просили: другая - другая запись.
     pub(super) write_version: u64,
@@ -167,7 +167,7 @@ impl OpenText {
         revision >= self.loaded
     }
 
-    /// Доезды прерваны на нарисованном в `now`.
+    /// Плавная прокрутка прервана на нарисованном в `now`.
     pub(super) fn stop_animations(&mut self, now: Instant) {
         let cells = self.horizontal.stop(self.editor.left(), now);
         let rows = self.vertical.stop(self.editor.top(), now);
@@ -181,7 +181,7 @@ impl OpenText {
         self.shift((cells, rows));
     }
 
-    /// Команда, которая доезда не прерывает: он продолжается с нарисованного.
+    /// Команда, которая плавной прокрутки не прерывает: она продолжается с нарисованного.
     fn run_keeping_scroll(&mut self, command: Command, now: Instant) {
         let (shift, paused) = self.vertical.pause(self.editor.top(), now);
         self.shift((0.0, shift));
@@ -190,8 +190,8 @@ impl OpenText {
         self.shift((0.0, rows));
     }
 
-    /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; доезд не
-    /// прерван.
+    /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; плавная
+    /// прокрутка не прервана.
     pub(super) fn append(&mut self, text: String, room: Option<VisibleSize>, now: Instant) {
         let (last, top) = (self.rows_span().max, self.editor.top());
         self.run_keeping_scroll(Command::Append(text), now);
@@ -285,7 +285,7 @@ impl OpenText {
         }
     }
 
-    /// Область ведётся за курсором: места нет - покажется с ним.
+    /// Область следует за курсором: места нет - покажется с ним.
     pub(super) fn follow(&mut self, follow: ScrollMode, room: Option<VisibleSize>, now: Instant) {
         match (follow, room) {
             (ScrollMode::Stay, _) => {}
@@ -333,7 +333,8 @@ impl OpenText {
         (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
-    /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; доезды прерваны.
+    /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; плавная прокрутка
+    /// прервана.
     pub(super) fn scroll_by(&mut self, (across, down): (f64, f64), columns: f64, now: Instant) {
         let (cells, rows) = (self.cells_span(columns), self.rows_span());
         let mut shift = (0.0, 0.0);
@@ -346,7 +347,7 @@ impl OpenText {
         self.shift(shift);
     }
 
-    /// Ползунок полосы `bar` ведут на высоте `y` области.
+    /// Ползунок полосы `bar` тянут на высоте `y` области.
     pub(super) fn drag_bar(&mut self, y: f64, bar: ScrollbarGeometry, now: Instant) {
         let rows = self.vertical.drag_bar(y, bar, self.editor.top(), now);
         self.shift((0.0, rows));
@@ -361,8 +362,8 @@ impl OpenText {
         self.vertical.hover_bar(hovered, now);
     }
 
-    /// Колесо над текстом в области `place`; с Shift - вбок; пальцы ведут по той оси, по которой
-    /// сдвинулись дальше.
+    /// Колесо над текстом в области `place`; с Shift - вбок; пальцами - по той оси, по которой
+    /// они сдвинулись дальше.
     pub(super) fn wheel(
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
@@ -405,7 +406,7 @@ impl OpenText {
         self.vertical.scrollbar_alpha(now)
     }
 
-    /// Когда текст стоит: после последнего доезда.
+    /// Когда текст стоит: после последней плавной прокрутки.
     pub(super) fn scroll_end_time(&self) -> Option<Instant> {
         let glides = [self.vertical.animation(), self.horizontal.animation()];
 
@@ -471,7 +472,8 @@ impl OpenText {
     }
 
     /// Ряды, опубликованные видом `Viewport` текста `path`, если в `now` они те же, что
-    /// раскладка в области `rect`: место того же размера, текст не едет, вид - о нынешнем угле.
+    /// раскладка в области `rect`: место того же размера, текст не сдвигается, вид - о нынешнем
+    /// угле.
     pub(super) fn published_rows<'a>(
         &self,
         path: &PathBuf,

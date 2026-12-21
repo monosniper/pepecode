@@ -41,7 +41,7 @@ pub(super) fn svg_area(path: &Path, seen: &ViewReader) -> Option<Rect> {
     place(path, seen).map(|(rect, _)| rect)
 }
 
-/// Левый край текста и правый край предпросмотра `path`: по ним ведут границу.
+/// Левый край текста и правый край предпросмотра `path`: по ним тянут границу.
 pub(super) fn divider_range(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
     let (rect, _) = place(path, seen)?;
     let text = seen.place(&text_area(path.to_owned()))?.1.rect;
@@ -49,7 +49,8 @@ pub(super) fn divider_range(path: &Path, seen: &ViewReader) -> Option<(f64, f64)
     Some((text.x, rect.x + rect.width))
 }
 
-/// Доля прокрутки текста `path` в `now`: нарисованный верх (с доездом) к последнему ряду.
+/// Доля прокрутки текста `path` в `now`: нарисованный верх (с плавной прокруткой) к последнему
+/// ряду.
 fn scroll_fraction(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
     let Some(view) = seen.read::<Viewport>(path) else {
         return 0.0;
@@ -140,7 +141,7 @@ pub(super) fn under(
         cursor,
         ..HitInfo::default()
     };
-    // Граница во всю высоту: зазор перед островом таблицы или по половине зазора у текста.
+    // Граница во всю высоту: зазор перед панелью таблицы или по половине зазора у текста.
     let grip = match gap {
         0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
         gap => gap as f64,

@@ -1,4 +1,4 @@
-//! Строка статуса: сообщение, знак работы, сведения о показанном тексте.
+//! Строка статуса: сообщение, значок работы, сведения о показанном тексте.
 
 mod bar;
 pub mod msg;
@@ -35,7 +35,7 @@ use crate::{
     unsaved_changes::view::ExitPending,
 };
 
-/// Время одного кадра вращающегося знака работы.
+/// Время одного кадра вращающегося значка работы.
 const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
 const SPINNER_DEADLINE: &str = "кадр знака работы";
@@ -55,10 +55,10 @@ pub struct Status {
     area: TrackedMap<StatusArea>,
     /// Отказы идущих записей.
     failures: Vec<String>,
-    /// С какого времени без перерыва горит какой-нибудь знак: по нему знак вращается.
+    /// С какого времени без перерыва показан какой-нибудь значок работы: по нему значок вращается.
     indicator_since: Option<Instant>,
     journal: Option<PathBuf>,
-    /// Сообщение - о сбое последнего действия: команда тексту от него же его не снимает.
+    /// Сообщение - о сбое последнего действия: команда тексту от него же его не убирает.
     shows_internal_error: bool,
 }
 
@@ -122,7 +122,7 @@ impl Status {
         }
     }
 
-    /// Записи кончились: их отказы - одной строкой, без отказов прежний снят.
+    /// Записи кончились: их отказы - одной строкой, без отказов прежний убран.
     fn writes_finished(&mut self, cx: &mut Cx<Self>) {
         let failures = std::mem::take(&mut self.failures);
         let unsaved = match &failures[..] {
@@ -139,7 +139,7 @@ impl Status {
         }
     }
 
-    /// Который кадр вращения знака идёт в `now`.
+    /// Который кадр вращения значка идёт в `now`.
     fn spinner_frame(&self, now: Instant) -> u32 {
         let spent = now.saturating_duration_since(self.indicator_since.unwrap_or(now));
 
@@ -283,7 +283,7 @@ impl Component for Status {
         self.bar(rect, now, seen).paint(out);
     }
 
-    /// Знак с процентами не вращается.
+    /// Значок с процентами не вращается.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         current_indicator(seen).filter(|lit| lit.percent.is_none())?;
 
@@ -294,7 +294,7 @@ impl Component for Status {
         })
     }
 
-    /// Сообщение снято; отказы записей остаются.
+    /// Сообщение убрано; отказы записей остаются.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Status {
             messages: std::mem::take(&mut self.messages),

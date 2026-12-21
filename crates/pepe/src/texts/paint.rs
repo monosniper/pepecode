@@ -70,7 +70,7 @@ pub(super) struct TextPainter<'a> {
     pub(super) caret: bool,
     /// Видимость полосы прокрутки; `None` - у текста нет ни полосы, ни отметок.
     pub(super) bar: Option<u32>,
-    /// Знак или плашка под указателем.
+    /// Значок или подпись на фоне под указателем.
     pub(super) hovered: Option<InputSource>,
 }
 
@@ -197,7 +197,7 @@ impl TextPainter<'_> {
         self.layout.is_line_end(row)
     }
 
-    /// Фоны под текстом: строка курсора, изменённая строка, плашка свёрнутого с подписью `more`,
+    /// Фоны под текстом: строка курсора, изменённая строка, подпись свёрнутых строк `more` на фоне,
     /// найденное, слово-ссылка.
     fn backgrounds(&self, row: &Row, more: Option<&str>, width: f32, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
@@ -311,7 +311,7 @@ impl TextPainter<'_> {
         }
     }
 
-    /// Плашка подсказки в коде: занимает всё своё место, кроме зазоров, подпись - посередине.
+    /// Подсказка в коде на фоне: фон занимает всё своё место, кроме зазоров, подпись - посередине.
     fn inlay(&self, row: &Row, inlay: &Inlay, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let (scale, ui) = (look.scale, look.scale.ui);
@@ -335,8 +335,8 @@ impl TextPainter<'_> {
         out.text(&line, (text, top), look.theme.dim);
     }
 
-    /// Колонки номеров и знаков поверх уехавшего под них: номер (у строки курсора - цветом
-    /// `accent`, слева черта), знак реализаций, знак свёртки. У рядов продолжения их нет.
+    /// Колонки номеров и значков поверх уехавшего под них: номер (у строки курсора - цветом
+    /// `accent`, слева черта), значок реализаций, значок свёртки. У рядов продолжения их нет.
     fn gutter(&self, row: &Row, out: &mut DrawList) {
         let (look, grid, line) = (self.layout.look, self.layout.grid, row.line);
         let (theme, scale, ui) = (&look.theme, look.scale, look.scale.ui);
@@ -363,7 +363,7 @@ impl TextPainter<'_> {
         ]
         .map(Some)
         .contains(&self.hovered);
-        // Знак под указателем - на подложке, цветом текста.
+        // Значок под указателем - на подложке, цветом текста.
         let mut sign = |icon, size: Size, left: f32, room: f32, mut color| {
             if lit {
                 let edges = (left, left + room * ui);
@@ -408,12 +408,13 @@ impl TextPainter<'_> {
         sign(icon, Size::S12, left, FOLD, theme.dim);
     }
 
-    /// Левый край колонок знаков.
+    /// Левый край колонок значков.
     fn signs(&self) -> f32 {
         self.layout.grid.gutter - (MARK + GIT + FOLD + TEXT_PAD) * self.layout.look.scale.ui
     }
 
-    /// Оформленный докблок строки ряда и знак его вида: у исходного - книга, у оформленного - код.
+    /// Оформленный докблок строки ряда и значок его вида: у исходного - книга, у оформленного -
+    /// код.
     fn docs(&self, row: &Row, area: Area, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let docs = &self.decor.docs;
@@ -421,7 +422,7 @@ impl TextPainter<'_> {
             return;
         };
         let tall = self.doc(row.line);
-        // Знак и оформленный блок под указателем - на подложке, знак - цветом текста.
+        // Значок и оформленный блок под указателем - на подложке, значок - цветом текста.
         let lit = self.hovered == Some(InputSource::Docblock(row.line));
         if let Some(block) = tall {
             docblock::paint(

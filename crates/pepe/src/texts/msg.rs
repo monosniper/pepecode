@@ -89,12 +89,12 @@ pub enum TextsMsg {
         buffer: Buffer,
         stamp: Option<FileStamp>,
     },
-    /// Записать; с `over` - и поверх чужих перемен на диске.
+    /// Записать; с `over` - и поверх изменений снаружи на диске.
     Save {
         paths: Vec<PathBuf>,
         overwrite: bool,
     },
-    /// Записать по ответу на вопрос о правках: строку статуса запись не гасит.
+    /// Записать по ответу на вопрос о правках: строку статуса запись не убирает.
     SaveAnswered(Vec<PathBuf>),
     /// Состояние `state` текста `revision` лежит на диске с отметкой `stamp`.
     Saved {
@@ -117,7 +117,7 @@ pub enum TextsMsg {
         command: Command,
         reveal: bool,
     },
-    /// Свернуть строки после `head` по `last`, свёрнутые - развернуть; текст не едет.
+    /// Свернуть строки после `head` по `last`, свёрнутые - развернуть; текст не сдвигается.
     Fold {
         path: PathBuf,
         head: usize,

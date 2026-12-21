@@ -1,4 +1,4 @@
-//! Масштаб, протяжка, листание и действия вида.
+//! Масштаб, перетаскивание, листание и действия вида.
 
 use std::path::PathBuf;
 
@@ -22,7 +22,7 @@ use crate::{
     widget::list::Rows,
 };
 
-/// Масштаб, протяжка, листание.
+/// Масштаб, перетаскивание, листание.
 impl Viewers {
     /// Масштаб картинки `path` после `op` в её месте.
     fn zoom(&mut self, path: &PathBuf, op: ZoomOp, cx: &mut Cx<Self>) {
@@ -112,7 +112,7 @@ impl Viewers {
         }
     }
 
-    /// Протяжка картинки: середина идёт за указателем.
+    /// Перетаскивание картинки: середина идёт за указателем.
     pub(super) fn pull(&mut self, path: &PathBuf, at: Point, cx: &mut Cx<Self>) {
         let from =
             (self.tabs.get_mut(path, cx)).and_then(|sheet| sheet.last_drag_point.replace(at));

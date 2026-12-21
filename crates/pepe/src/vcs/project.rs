@@ -274,7 +274,7 @@ impl Vcs {
         self.status_soon(cx);
     }
 
-    /// У проекта есть git: есть ли программа - вопрос `Need`, один раз на проект.
+    /// У проекта есть git: есть ли программа - вопрос `Requirements`, один раз на проект.
     fn need_git(&mut self, cx: &mut Cx<Self>) {
         if std::mem::replace(&mut self.need_asked, true) {
             return;
@@ -286,7 +286,7 @@ impl Vcs {
         cx.ask::<Requirements>(question, NEED, VcsMsg::Needed);
     }
 
-    /// Git поставлен: вопрос снова возможен, ветки заново, всё на диске сверяется.
+    /// Git поставлен: вопрос снова возможен, ветки заново, файлы проверяются на диске.
     pub(super) fn needed(&mut self, reply: Reply<RequirementAnswer>, cx: &mut Cx<Self>) {
         if !matches!(reply, Reply::Answered(RequirementAnswer::Installed)) {
             return;
@@ -296,7 +296,7 @@ impl Vcs {
         self.recheck_everything(cx);
     }
 
-    /// Всё на диске могло смениться: свои ответы git устарели, остальные сверяют своё.
+    /// Всё на диске могло смениться: свои ответы git устарели, остальные проверяют своё.
     pub(super) fn recheck_everything(&mut self, cx: &mut Cx<Self>) {
         self.outdate(&[], true, cx);
         cx.send(DiskMsg::CheckEverything);

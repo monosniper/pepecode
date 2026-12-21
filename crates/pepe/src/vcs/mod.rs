@@ -1,5 +1,5 @@
 //! Git: ветка проекта в заголовке, состояния файлов для цвета имён, авторы строк и подпись
-//! строки курсора. Команды git - полоса `Lane::Git`, её память старит только `Vcs`.
+//! строки курсора. Команды git - очередь работ `WorkQueue::Git`, её память старит только `Vcs`.
 
 mod branches;
 mod changes;
@@ -177,8 +177,8 @@ impl ComputeView<FileDecorations> for FileDecorationsView {
 const AUTHORS_WIDTH: f32 = 160.0;
 const AUTHORS_MIN: f32 = 80.0;
 const AUTHORS_MAX: f32 = 600.0;
-/// Место протяжки при масштабе 1 - по столько по обе стороны правого края колонки: половина
-/// зазора между листами. Место колонки берёт и его половину над текстом.
+/// Место перетаскивания при масштабе 1 - по столько по обе стороны правого края колонки: половина
+/// зазора между страницами панелей. Место колонки берёт и его половину над текстом.
 const GRIP: f32 = 3.0;
 
 /// Колонка авторов строк показанного текста: её ширина при масштабе 1.
@@ -192,7 +192,7 @@ fn column_area(path: PathBuf) -> AreaRef {
 }
 
 /// Место колонки ставит себе она сама - слева от текста, который `Panes` для неё подвинул, и
-/// половина места протяжки над текстом.
+/// половина места перетаскивания над текстом.
 fn column_place(path: PathBuf) -> PlaceId {
     let area = column_area(path);
 
@@ -243,7 +243,7 @@ fn git_output(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
     ))
 }
 
-/// Сказанное git; отказ полосы - пусто.
+/// Ответ git; отказ очереди работ - пусто.
 fn output_or_empty(answer: Answer<GitOutput>) -> String {
     match answer {
         Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => {
@@ -293,7 +293,7 @@ impl Vcs {
         }
     }
 
-    /// Место протяжки по обе стороны правого края колонки.
+    /// Место перетаскивания по обе стороны правого края колонки.
     fn column_under(path: &Path, at: Point, seen: &ViewReader) -> HitInfo {
         let place = seen.place(&column_area(path.to_owned()));
         let grip = f64::from(GRIP * seen.look().scale.ui);
@@ -463,7 +463,7 @@ impl Component for Vcs {
             look,
             fonts: seen.fonts(),
         };
-        // Над текстом - только место протяжки.
+        // Над текстом - только место перетаскивания.
         let grip = f64::from(GRIP * look.scale.ui);
         let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
         pen.part(area, |pen| pen.authors(area, look.line(), blames, rows));
@@ -494,8 +494,8 @@ impl Component for Vcs {
         }
     }
 
-    /// Вопрос о состояниях файлов; список окошка веток едет и знак шага подготовки вращается -
-    /// кадры.
+    /// Вопрос о состояниях файлов; список окошка веток плавно прокручивается и значок шага
+    /// подготовки вращается - кадры.
     fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
         let glide = self.branch_due(now).or(self.change_due(now));
         let glide = glide.map(|at| Deadline {

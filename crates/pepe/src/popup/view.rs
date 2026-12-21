@@ -85,7 +85,7 @@ pub struct OpenMenuView {
     pub disabled: Vec<bool>,
     /// Выбранная клавишами видимая строка.
     pub selected: usize,
-    /// Верх видимого в строках, без доезда.
+    /// Верх видимого в строках, без плавной прокрутки.
     pub top: f64,
     pub two_line_rows: bool,
     /// Набранное.
@@ -257,8 +257,8 @@ fn available_area(anchor: &Anchor, seen: &ViewReader) -> Option<Field> {
     }
 }
 
-/// Место списка `view` у якоря `anchor`: под своим местом текста и едет с ним; место за краем -
-/// у края текста.
+/// Место списка `view` у якоря `anchor`: под своим местом текста и сдвигается с ним; место вне
+/// текста - у края текста.
 pub(crate) fn place_list(
     anchor: &Anchor,
     view: &impl PopupContent,

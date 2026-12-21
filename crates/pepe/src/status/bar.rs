@@ -46,9 +46,9 @@ pub(super) struct Bar<'a> {
     area: Area,
     text_summary: TextSummary,
     notice: Option<&'a NoticeView>,
-    /// Знак работы и кадр его вращения.
+    /// Значок работы и кадр его вращения.
     work_indicator: Option<(ActivityView, usize)>,
-    /// Запрос разрешения чата: следом за знаком.
+    /// Запрос разрешения чата: следом за значком.
     permission_text: Option<&'a str>,
     /// Место строки под указателем.
     hovered: Option<InputSource>,
@@ -58,7 +58,7 @@ pub(super) struct Bar<'a> {
     fonts: &'a Fonts,
 }
 
-/// Подпись знака.
+/// Подпись значка.
 fn work_label(sign: WorkIndicator) -> &'static str {
     t(match sign {
         WorkIndicator::Chatting => return "Claude",
@@ -287,7 +287,7 @@ impl<'a> Bar<'a> {
         scale.icon(Size::S16)
     }
 
-    /// Слева - путь, счётчики замечаний, сообщение и знак работы, справа - пункты и место
+    /// Слева - путь, счётчики замечаний, сообщение и значок работы, справа - пункты и место
     /// курсора. Итог - места нажимаемого.
     fn draw(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
         let (theme, ui) = (&self.look.theme, self.look.scale.ui);

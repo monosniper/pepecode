@@ -53,11 +53,11 @@ pub struct Popup {
     modal: TrackedMap<QuestionDialog>,
     waiting: VecDeque<QuestionDialog>,
     menu: TrackedMap<Menu>,
-    /// Окошки стоящих вопросов: своего в них - выбранная кнопка и сдвиг.
+    /// Окошки вопросов о файлах: своего в них - выбранная кнопка и сдвиг.
     file_questions: TrackedMap<DialogState>,
 }
 
-/// Срок доезда меню.
+/// Срок плавной прокрутки меню.
 const SCROLL_DEADLINE: &str = "доезд меню";
 
 /// Действия окошка.
@@ -518,7 +518,7 @@ impl Component for Popup {
         })
     }
 
-    /// Окошки стоящих вопросов выводятся из опубликованного заново.
+    /// Окошки вопросов о файлах выводятся из опубликованного заново.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Popup::default();
     }

@@ -1,6 +1,6 @@
-//! PDF во вкладке: страницы друг под другом, справа полоса миниатюр. Что видно - просится
-//! полосе `Pages`, далёкое забывается; страница посередине и подъезд полосы к ней меняются
-//! сроком, пока страницы едут.
+//! PDF во вкладке: страницы друг под другом, справа полоса миниатюр. Что видно - просится в
+//! очереди работ `WorkQueue::PdfPages`, далёкое забывается; страница посередине и плавная
+//! прокрутка полосы миниатюр к ней меняются сроком, пока страницы плавно прокручиваются.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -28,7 +28,8 @@ use crate::{
     widget::list::{ListScroll, Rows},
 };
 
-/// Шаг доезда: страница посередине, подъезд полосы и просьбы видимого - кадр за кадром.
+/// Шаг плавной прокрутки: страница посередине, прокрутка полосы миниатюр и просьбы видимого - кадр
+/// за кадром.
 pub(super) const SCROLL_UPDATE_INTERVAL: Duration = Duration::from_millis(16);
 
 impl PageRequest {
@@ -59,7 +60,7 @@ pub(super) struct PdfTab {
     pending_requests: BTreeSet<PageRequest>,
     /// Страница посередине видимого.
     pub(super) current: usize,
-    /// Страница, за которой полоса последней подъехала.
+    /// Страница, к которой полоса миниатюр последней прокрутилась.
     thumbnails_page: Option<usize>,
     /// Когда посчитаны страница посередине и видимое.
     updated_at: Option<Instant>,
@@ -122,8 +123,8 @@ impl PdfTab {
         rows(&self.thumbs_placed(frame), frame, frame.thumb_gap())
     }
 
-    /// Срок следующего шага: кадр за кадром, пока страницы или полоса едут, и один в конце
-    /// доезда, когда бы он ни пришёл.
+    /// Срок следующего шага: кадр за кадром, пока страницы или полоса миниатюр плавно
+    /// прокручиваются, и один в конце прокрутки, когда бы он ни пришёл.
     pub(super) fn due(&self, now: Instant) -> Option<Instant> {
         let glides = [
             self.pages_scroll.animation(),
@@ -158,13 +159,13 @@ impl PdfTab {
         }
     }
 
-    /// Шаг клавишей на `lines` строк с доездом.
+    /// Шаг клавишей на `lines` строк с плавной прокруткой.
     pub(super) fn push(&mut self, lines: f64, frame: PdfLayout, now: Instant) {
         let rows = self.page_rows(frame);
         self.pages_scroll.scroll_smoothly(lines, rows, now);
     }
 
-    /// Страницы встают на начало страницы `page`, без доезда.
+    /// Страницы встают на начало страницы `page`, без плавной прокрутки.
     pub(super) fn go_to(&mut self, page: usize, frame: PdfLayout, now: Instant) {
         let placed = self.placed(frame);
         let Some(&(top, _)) = placed.get(page) else {
@@ -176,7 +177,8 @@ impl PdfTab {
             .scroll_by(to - self.pages_scroll.drawn_top(now), rows, now);
     }
 
-    /// Страница посередине нарисованного в `now`, подъезд полосы к ней, забывание далёкого;
+    /// Страница посередине нарисованного в `now`, прокрутка полосы миниатюр к ней, забывание
+    /// далёкого;
     /// что из страниц и миниатюр нужно экрану.
     fn step(&mut self, frame: PdfLayout, now: Instant) -> BTreeSet<PageRequest> {
         let line = frame.line as f64;
@@ -260,7 +262,7 @@ impl PdfTab {
         }
     }
 
-    /// Ответы под прежним именем `from` не придут: спрошенное снято, миниатюры просятся заново.
+    /// Ответы под прежним именем `from` не придут: спрошенное отменено, миниатюры просятся заново.
     pub(super) fn forget_requests(&mut self, from: &Path, cx: &mut Cx<super::Viewers>) {
         for job in std::mem::take(&mut self.pending_requests) {
             cx.cancel(job.slot(from));
@@ -268,7 +270,7 @@ impl PdfTab {
         self.thumbs.clear();
     }
 
-    /// Шаг в `now` и просьбы нарисовать видимое: ненужное снимается, недостающее просится.
+    /// Шаг в `now` и просьбы нарисовать видимое: ненужное отменяется, недостающее просится.
     pub(super) fn settle(&mut self, path: &Path, frame: PdfLayout, cx: &mut Cx<super::Viewers>) {
         let wanted = self.step(frame, cx.now);
         let dropped: Vec<PageRequest> = (self.pending_requests.iter())
@@ -368,7 +370,7 @@ impl PdfTab {
     }
 }
 
-/// Итог разбора: упавшая работа - "не прочитан".
+/// Итог разбора: запаниковавшая работа - "не прочитан".
 pub(super) fn opened(path: &Path, answer: Answer<ParsedPdf>) -> Result<PdfTab, String> {
     let (document, pages) = super::read_result(path, answer)?;
 

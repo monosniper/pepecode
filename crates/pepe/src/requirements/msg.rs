@@ -19,7 +19,7 @@ pub enum Question {
     Server(Language),
 }
 
-/// Ответ; `Reply::Gone` - `Need` сброшен, вопрос забыт.
+/// Ответ; `Reply::Gone` - `Requirements` сброшен, вопрос забыт.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum RequirementAnswer {
     /// Есть или разрешено: делать сейчас.
@@ -33,7 +33,7 @@ pub enum RequirementAnswer {
 #[derive(Debug)]
 pub enum RequirementsMsg {
     Ask(Question, Responder<super::Requirements>),
-    /// Вопрос снят спросившим.
+    /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Раздел окружения показан: итога проверки нет - проверка.
     ShowReport,

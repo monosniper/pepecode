@@ -345,7 +345,7 @@ impl Search {
         let under = match found {
             Err(under) => return under,
             Ok(Some((spot, rect, off))) => describe_spot(spot, to_window_rect(rect, area), off),
-            // Поверхность окошка: у поиска в тексте нажатие на неё ничего не делает.
+            // Само окошко: у поиска в тексте нажатие на неё ничего не делает.
             Ok(None) => HitInfo {
                 keeps_focus: matches!(line.mode, SearchMode::Find(_)),
                 ..nowhere

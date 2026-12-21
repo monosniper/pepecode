@@ -52,7 +52,7 @@ pub enum ViewersMsg {
         job: PageRequest,
         answer: Answer<Option<Picture>>,
     },
-    /// Ответ `Need` о недостающей программе.
+    /// Ответ `Requirements` о недостающей программе.
     Needed {
         path: PathBuf,
         retry: AfterInstall,

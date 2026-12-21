@@ -1,4 +1,4 @@
-//! Окошко шагов подготовки окна просмотра посреди редактора: пройденные, идущий со знаком и
+//! Окошко шагов подготовки окна просмотра посреди редактора: пройденные, идущий со значком и
 //! секундами, предстоящие. Только показывает ход работы: указателя не берёт.
 
 use std::time::{Duration, Instant};
@@ -29,7 +29,7 @@ pub(super) const STEPS_AREA: AreaRef = AreaRef {
     area: AreaId::InfoPopup,
 };
 
-/// Кадры знака идущего шага и время одного кадра.
+/// Кадры значка идущего шага и время одного кадра.
 const SPINNER: [char; 4] = ['|', '/', '-', '\\'];
 pub(super) const SPINNER_INTERVAL: Duration = Duration::from_millis(120);
 
@@ -65,7 +65,7 @@ impl ComputeView<Place> for CurrentStep {
     }
 }
 
-/// С какого времени готовится просмотр: по нему знак вращается и идут секунды.
+/// С какого времени готовится просмотр: по нему значок вращается и идут секунды.
 fn preparing_since(seen: &ViewReader) -> Option<Instant> {
     let working = seen.read::<WorkIndicators>(&())?;
 
@@ -132,7 +132,7 @@ impl Vcs {
         pen.part(area, |pen| place.paint(pen, &view, None));
     }
 
-    /// Следующий кадр знака идущего шага.
+    /// Следующий кадр значка идущего шага.
     pub(super) fn steps_due(&self, now: Instant, seen: &ViewReader) -> Option<Instant> {
         self.steps.get(&())?;
         let since = preparing_since(seen)?;
