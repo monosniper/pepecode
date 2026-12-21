@@ -356,7 +356,7 @@ impl Search {
         cx.send(TextsMsg::Edit {
             path,
             revision: text.revision(),
-            command: Command::Carets(spots),
+            command: Command::SetCarets(spots),
             reveal: true,
         });
     }

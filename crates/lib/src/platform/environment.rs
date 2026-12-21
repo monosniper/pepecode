@@ -5,7 +5,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::lang::syntax::Language;
-use crate::lsp::registry::Entry;
+use crate::lsp::registry::ServerEntry;
 use crate::text::{Phrase, UiText, t};
 
 /// Что это: программа, языковой сервер или грамматика подсветки.
@@ -76,7 +76,7 @@ pub fn apt(package: &str) -> String {
 /// ли файл, `data` - каталог данных редактора (серверы и грамматики).
 pub fn check_environment(
     claude: &str,
-    servers: &[Entry],
+    servers: &[ServerEntry],
     look: impl Fn(&str) -> Option<PathBuf>,
     has: impl Fn(&Path) -> bool,
     grammar: impl Fn(&str) -> Option<PathBuf>,

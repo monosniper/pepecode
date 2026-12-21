@@ -21,5 +21,5 @@
 
 # c5 крошки по строению без мест
 @ servers/follow.rs
--                let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
+-                let found = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
 +                let found = Vec::new();

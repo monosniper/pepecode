@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_core::Entry;
+use pepe_core::DiskEntry;
 
 use crate::exec::work::Answer;
 
@@ -10,7 +10,7 @@ pub enum FilesMsg {
     FolderContents {
         dir: PathBuf,
         report_errors: bool,
-        answer: Answer<Result<Vec<Entry>, String>>,
+        answer: Answer<Result<Vec<DiskEntry>, String>>,
     },
     /// Клавиши - панели файлов; спрятанная показывается, а та, у которой они были, прячется.
     TogglePanel,

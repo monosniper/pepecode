@@ -21,9 +21,9 @@ use pdf::PdfTab;
 use pepe_lib::{
     infra::util::relative,
     viewers::{
-        archive::{self, Format, Listing},
+        archive::{self, ArchiveContents, Format},
         kind::ViewKind,
-        zoom::Spot,
+        zoom::PictureZoom,
     },
 };
 use pepe_ui::{
@@ -76,7 +76,7 @@ struct PictureTab {
 struct ArchiveTab {
     format: Format,
     /// `None` - читается.
-    listing: Option<Result<Arc<Listing>, String>>,
+    listing: Option<Result<Arc<ArchiveContents>, String>>,
     sight: ListScroll,
     unpacking: bool,
     /// Имя места распаковки: считается в работе, без диска в доставке.
@@ -176,7 +176,8 @@ impl ComputeView<ViewerContent> for ViewerTab {
                 seen.place(&view_area(path.clone()));
                 let room = content_rect(path, &seen.views());
                 let room = room.map(|rect| (rect.width as usize, rect.height as usize));
-                let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
+                let spot =
+                    room.map(|room| PictureZoom::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
                 ViewerContentView::Picture {
                     size: (shot.picture.width, shot.picture.height),
                     frames: shot.picture.frames.len(),

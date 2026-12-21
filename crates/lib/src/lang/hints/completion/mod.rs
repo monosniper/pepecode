@@ -12,7 +12,7 @@ pub mod words;
 
 /// Вариант дополнения.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Item {
+pub struct Candidate {
     pub label: String,
     pub hint: String,
     /// Текст, по которому вариант сравнивается с набранным.
@@ -35,11 +35,11 @@ pub struct Item {
 
 /// Список дополнения у `Popup`: файл, строка, начало слова, варианты по порядку строк.
 #[derive(Debug)]
-pub struct Completing {
+pub struct CandidateList {
     pub file: PathBuf,
     pub line: usize,
     pub start: usize,
-    pub items: Vec<Item>,
+    pub items: Vec<Candidate>,
 }
 
 /// Колонка конца слова, в котором стоит колонка `column` строки `line`.
@@ -54,7 +54,7 @@ fn word_end(line: &str, column: usize) -> usize {
 
 /// Место `at` после правки `edit` (начало, конец и новый текст), которая кончается не позже
 /// него; правка после места его не сдвигает.
-fn moved(at: Cursor, (start, end, text): &(Cursor, Cursor, String)) -> Cursor {
+fn cursor_after_edit(at: Cursor, (start, end, text): &(Cursor, Cursor, String)) -> Cursor {
     if (at.line, at.column) < (end.line, end.column) {
         return at;
     }
@@ -95,16 +95,34 @@ mod tests {
         let edit = |start, end, text: &str| (start, end, text.to_owned());
         let word = at(5, 8);
         // Импорт строкой выше: слово уходит на строку ниже.
-        assert_eq!(moved(word, &edit(at(2, 0), at(2, 0), "use A;\n")), at(6, 8));
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(2, 0), at(2, 0), "use A;\n")),
+            at(6, 8)
+        );
         // Удалены две строки выше.
-        assert_eq!(moved(word, &edit(at(1, 0), at(3, 0), "")), at(3, 8));
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(1, 0), at(3, 0), "")),
+            at(3, 8)
+        );
         // Вставка в той же строке перед словом.
-        assert_eq!(moved(word, &edit(at(5, 0), at(5, 2), "abcd")), at(5, 10));
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(5, 0), at(5, 2), "abcd")),
+            at(5, 10)
+        );
         // Вставка прямо перед словом.
-        assert_eq!(moved(word, &edit(at(5, 8), at(5, 8), "$")), at(5, 9));
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(5, 8), at(5, 8), "$")),
+            at(5, 9)
+        );
         // Правка после слова.
-        assert_eq!(moved(word, &edit(at(5, 9), at(5, 9), "()")), word);
-        assert_eq!(moved(word, &edit(at(7, 0), at(7, 0), "x\n")), word);
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(5, 9), at(5, 9), "()")),
+            word
+        );
+        assert_eq!(
+            cursor_after_edit(word, &edit(at(7, 0), at(7, 0), "x\n")),
+            word
+        );
     }
 
     #[test]

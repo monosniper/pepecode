@@ -17,8 +17,8 @@ use std::{
 
 use pepe_core::{Encoding, Query};
 
-use super::{AROUND, BIG, LINES, Line};
-use crate::search::files::listed;
+use super::{CONTEXT_CHARS, FoundLine, LINES, MAX_SEARCHED_FILE_SIZE};
+use crate::search::files::project_files;
 
 /// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
 pub type Encodings = HashMap<PathBuf, Encoding>;
@@ -31,23 +31,30 @@ pub fn search(
     query: &Query,
     encodings: &Encodings,
     stale: &(dyn Fn() -> bool + Sync),
-) -> (Vec<Line>, bool) {
-    let (files, _) = listed(root, stale);
+) -> (Vec<FoundLine>, bool) {
+    let (files, _) = project_files(root, stale);
 
-    limit(look_all(root, &files, query, encodings, LINES + 1, stale))
+    limit(search_files(
+        root,
+        &files,
+        query,
+        encodings,
+        LINES + 1,
+        stale,
+    ))
 }
 
 /// Строки файлов `files` проекта `root`, где есть искомое: файлы делятся между потоками по
 /// числу ядер, порядок файлов сохраняется. Поток бросает чтение, когда его кусок вместе с
 /// предыдущими нашёл `wanted` строк: первые `wanted` строк по порядку файлов найдены целиком.
-pub(super) fn look_all(
+pub(super) fn search_files(
     root: &Path,
     files: &[PathBuf],
     query: &Query,
     encodings: &Encodings,
     wanted: usize,
     stale: &(dyn Fn() -> bool + Sync),
-) -> Vec<Line> {
+) -> Vec<FoundLine> {
     let threads = thread::available_parallelism().map_or(1, |count| count.get());
     let chunk = files.len().div_ceil(threads).max(1);
     let found: Vec<AtomicUsize> = (0..threads).map(|_| AtomicUsize::new(0)).collect();
@@ -68,7 +75,7 @@ pub(super) fn look_all(
                         .take_while(|_| !stale() && before() < wanted)
                         .flat_map(|file| {
                             let encoding = encodings.get(&root.join(file)).copied();
-                            let lines = look(root, file, query, encoding);
+                            let lines = search_file(root, file, query, encoding);
                             found[place].fetch_add(lines.len(), Ordering::Relaxed);
 
                             lines
@@ -89,7 +96,7 @@ pub(super) fn look_all(
 /// начинающихся с тех же двух букв, - отличающееся не больше чем на одну правку на четыре
 /// знака. Искомое не одним словом подсказки не получает. Слова читаются потоком, не больше
 /// `WORDS` разных; `stale` - поиск устарел: `git grep` убивается.
-pub fn guess(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
+pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) -> Option<String> {
     let word = pepe_core::is_word;
     let length = text.chars().count();
     if length < 4 || !text.chars().all(word) {
@@ -141,7 +148,7 @@ const WORDS: usize = 100_000;
 /// показывается с начала строки.
 const ROW: u64 = 1 << 20;
 
-fn limit(mut lines: Vec<Line>) -> (Vec<Line>, bool) {
+fn limit(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
     let more = lines.len() > LINES;
     lines.truncate(LINES);
 
@@ -166,7 +173,7 @@ pub(super) fn read_while_fresh(
         let (done, over) = mpsc::channel::<()>();
         thread::scope(|scope| {
             scope.spawn(move || {
-                while over.recv_timeout(WATCH) == Err(RecvTimeoutError::Timeout) {
+                while over.recv_timeout(CANCEL_CHECK_INTERVAL) == Err(RecvTimeoutError::Timeout) {
                     if stale() {
                         let _ = crate::platform::kill_group(group).map(|mut killer| killer.wait());
                         break;
@@ -183,7 +190,7 @@ pub(super) fn read_while_fresh(
 }
 
 /// Как часто чтение вывода `git grep` проверяет, не устарел ли поиск.
-const WATCH: Duration = Duration::from_millis(50);
+const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Найденная строка: текст без отступа и место найденного в нём. От длинной строки остаётся
 /// окно вокруг найденного: `AROUND` знаков с каждой стороны, обрезанный край - многоточием.
@@ -194,15 +201,15 @@ pub fn found(
     source: &str,
     column: usize,
     length: usize,
-) -> Line {
+) -> FoundLine {
     let indent = source
         .chars()
         .take_while(|sign| sign.is_whitespace())
         .count();
     let text = source.trim();
     let start = column.saturating_sub(indent);
-    let from = start.saturating_sub(AROUND);
-    let to = start + length + AROUND;
+    let from = start.saturating_sub(CONTEXT_CHARS);
+    let to = start + length + CONTEXT_CHARS;
     let mut window: String = text.chars().skip(from).take(to - from).collect();
     let source_from = pepe_ui::util::byte(source, indent + from);
     let source_to = source_from + window.len();
@@ -215,7 +222,7 @@ pub fn found(
         _ => (format!("…{window}"), start - from + 1),
     };
 
-    Line {
+    FoundLine {
         path,
         name,
         line,
@@ -223,7 +230,7 @@ pub fn found(
         text,
         found: (start, start + length),
         colors: Vec::new(),
-        spot: crate::lang::syntax::pieces::Spot {
+        spot: crate::lang::syntax::snippets::SnippetRange {
             from: source_from,
             to: source_to,
             at,
@@ -234,9 +241,14 @@ pub fn found(
 /// Строки файла `file` проекта `root`, где есть искомое; текст - в кодировке `encoding`, если
 /// байты в ней читаются (`pepe_core::decode`). Файл, который не читается, велик или не похож
 /// на текст, пропускается.
-pub fn look(root: &Path, file: &Path, query: &Query, encoding: Option<Encoding>) -> Vec<Line> {
+pub fn search_file(
+    root: &Path,
+    file: &Path,
+    query: &Query,
+    encoding: Option<Encoding>,
+) -> Vec<FoundLine> {
     let path = root.join(file);
-    let Ok(bytes) = crate::infra::util::read_regular(&path, BIG) else {
+    let Ok(bytes) = crate::infra::util::read_regular(&path, MAX_SEARCHED_FILE_SIZE) else {
         return Vec::new();
     };
     if bytes.contains(&0) {
@@ -275,7 +287,7 @@ mod tests {
     use std::time::Instant;
 
     fn plain(text: &str) -> Query {
-        Query::new(text, pepe_core::Flags::default()).unwrap()
+        Query::new(text, pepe_core::SearchFlags::default()).unwrap()
     }
 
     #[test]
@@ -285,7 +297,7 @@ mod tests {
         let shown: Vec<char> = line.text.chars().collect();
         let (start, end) = line.found;
         assert_eq!(shown[start..end].iter().collect::<String>(), "needle");
-        assert_eq!(shown.len(), 1 + AROUND + 6 + AROUND + 1);
+        assert_eq!(shown.len(), 1 + CONTEXT_CHARS + 6 + CONTEXT_CHARS + 1);
         assert_eq!((shown[0], shown[shown.len() - 1]), ('…', '…'));
         let short = found(PathBuf::from("a"), "a".into(), 0, "  x needle", 4, 6);
         assert_eq!((short.text.as_str(), short.found), ("x needle", (2, 8)));
@@ -328,7 +340,7 @@ mod tests {
         let query = plain("needle");
         let hits: Vec<_> = listed
             .iter()
-            .flat_map(|file| look(&root, file, &query, None))
+            .flat_map(|file| search_file(&root, file, &query, None))
             .collect();
 
         let names = ["src/a.rs", "src/bin.dat", "src/deep/b.rs"];
@@ -376,7 +388,7 @@ mod tests {
             fs::write(root.join(file), "needle\n").unwrap();
         }
         let none = Encodings::new();
-        let found = look_all(&root, &files, &plain("needle"), &none, 5, &|| false);
+        let found = search_files(&root, &files, &plain("needle"), &none, 5, &|| false);
         let threads = thread::available_parallelism().map_or(1, |count| count.get());
         assert!(
             found.len() >= 5 && found.len() <= 5 * threads,

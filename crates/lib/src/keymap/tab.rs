@@ -10,8 +10,8 @@ use crate::editor::input_field;
 use crate::keymap::{self, Bindings};
 use crate::search::fuzzy;
 
-mod verdict;
-pub use verdict::verdict;
+mod shortcut_check;
+pub use shortcut_check::verdict;
 
 /// Сегменты списка: все, изменённые, с ошибками в файле.
 pub const ALL: usize = 0;
@@ -26,30 +26,30 @@ pub const ENTER: Shortcut = Shortcut::new(Mods::NONE, KeyName::Enter);
 
 /// Что знает вкладка о раскладке: она сама и ошибки строк `key.*` по действиям.
 #[derive(Clone, Copy)]
-pub struct Facts<'a> {
+pub struct KeymapInfo<'a> {
     pub keymap: &'a Bindings,
     pub problems: &'a [(KeyAction, String)],
 }
 
 /// Строка списка: группа или действие с совпавшими с поиском буквами имени.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Line {
+pub enum KeysRow {
     Group(Group),
     Act(KeyAction, Vec<usize>),
 }
 
-impl Line {
+impl KeysRow {
     pub fn act(&self) -> Option<KeyAction> {
         match self {
-            Line::Act(act, _) => Some(*act),
-            Line::Group(_) => None,
+            KeysRow::Act(act, _) => Some(*act),
+            KeysRow::Group(_) => None,
         }
     }
 }
 
 /// Что услышала запись.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Heard {
+pub enum RecordedInput {
     Nothing,
     /// Клавиша без сочетания: мультимедиа, неопознанная.
     Unknown,
@@ -58,12 +58,12 @@ pub enum Heard {
 
 /// Итог записанного сочетания.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Verdict {
+pub enum ShortcutCheck {
     /// Ждёт нажатия.
     Waiting,
     Unknown,
     /// Сочетание уже у этого действия.
-    Same,
+    AlreadyAssigned,
     /// Назначить нельзя: причина.
     Forbidden(String),
     /// У другого действия в том же месте.
@@ -74,13 +74,16 @@ pub enum Verdict {
     Free(Option<String>),
 }
 
-impl Verdict {
+impl ShortcutCheck {
     /// Итог, по которому основная кнопка что-то делает: назначает, заменяет или записывает
     /// заново.
-    pub fn decided(&self) -> bool {
+    pub fn can_confirm(&self) -> bool {
         matches!(
             self,
-            Verdict::Free(_) | Verdict::Overlap(_) | Verdict::Collision(_) | Verdict::Forbidden(_)
+            ShortcutCheck::Free(_)
+                | ShortcutCheck::Overlap(_)
+                | ShortcutCheck::Collision(_)
+                | ShortcutCheck::Forbidden(_)
         )
     }
 }
@@ -88,30 +91,30 @@ impl Verdict {
 /// Запись сочетания: место (номер плашки действия, длина списка - новое), что услышано,
 /// сброс ли это действия (умолчание столкнулось с отданным другому).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Record {
+pub struct Recording {
     pub slot: usize,
-    pub heard: Heard,
+    pub heard: RecordedInput,
     pub reset: bool,
 }
 
 /// Всплывающая поверхность записи у плашки строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Popup {
+pub struct RecordPopupState {
     pub act: KeyAction,
     /// Плашка списка, у которой поверхность; `None` - у "+" строки.
     pub chip: Option<usize>,
     /// Выбранная клавишами плашка; длина списка - "+".
     pub focus: usize,
-    pub record: Option<Record>,
+    pub record: Option<Recording>,
 }
 
 /// Поле поиска вкладки: пустое и что в нём набрано.
-pub trait Typed {
+pub trait SearchInput {
     fn empty() -> Self;
     fn input(&self) -> pepe_ui::draw::InputView<'_>;
 }
 
-impl Typed for input_field::Field {
+impl SearchInput for input_field::Field {
     fn empty() -> Self {
         input_field::Field::new(String::new())
     }
@@ -129,10 +132,10 @@ pub struct KeysTab<F = input_field::Field> {
     segment: usize,
     /// Поиск по нажатию: нажатое сочетание, `Some(None)` - ждёт нажатия.
     by_press: Option<Option<Shortcut>>,
-    popup: Option<Popup>,
+    popup: Option<RecordPopupState>,
 }
 
-impl<F: Typed> Default for KeysTab<F> {
+impl<F: SearchInput> Default for KeysTab<F> {
     fn default() -> Self {
         Self {
             field: F::empty(),
@@ -163,13 +166,13 @@ pub fn value(act: KeyAction, strokes: &[Shortcut]) -> (String, Option<String>) {
 
 /// Что нужно плашкам строк, один раз на список: таблица раскладки и перекрытия сверх
 /// задуманных умолчаниями.
-pub struct Marks<'a> {
+pub struct ChipData<'a> {
     keymap: &'a Bindings,
-    table: Vec<keymap::Bound>,
+    table: Vec<keymap::ActiveBinding>,
     overlaps: Vec<(Context, Shortcut, KeyAction, KeyAction)>,
 }
 
-impl<'a> Marks<'a> {
+impl<'a> ChipData<'a> {
     pub fn new(keymap: &'a Bindings) -> Self {
         let designed = Bindings::default().overlaps();
         let overlaps = (keymap.overlaps().into_iter())
@@ -216,7 +219,7 @@ impl<'a> Marks<'a> {
     }
 }
 
-impl<F: Typed> KeysTab<F> {
+impl<F: SearchInput> KeysTab<F> {
     pub fn field(&self) -> &F {
         &self.field
     }
@@ -229,7 +232,7 @@ impl<F: Typed> KeysTab<F> {
         self.segment
     }
 
-    pub fn popup(&self) -> Option<&Popup> {
+    pub fn popup(&self) -> Option<&RecordPopupState> {
         self.popup.as_ref()
     }
 
@@ -243,15 +246,15 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Строки списка: действия по поиску, сегменту и поиску по нажатию, группы с ними.
-    pub fn lines(&self, facts: Facts) -> Vec<Line> {
+    pub fn lines(&self, facts: KeymapInfo) -> Vec<KeysRow> {
         let typed = self.field.input().text.trim();
-        let query = fuzzy::Query::new(typed);
+        let query = fuzzy::FuzzyQuery::new(typed);
         let by_label = typed.contains('+');
         let typed = typed.to_lowercase();
         let pressed = self
             .by_press
             .flatten()
-            .map(|stroke| facts.keymap.same(stroke));
+            .map(|stroke| facts.keymap.actions_for(stroke));
         let errors = !facts.problems.is_empty();
         let mut lines = Vec::new();
         for &act in KeyAction::ALL
@@ -280,19 +283,19 @@ impl<F: Typed> KeysTab<F> {
             };
             if lines
                 .last()
-                .and_then(Line::act)
+                .and_then(KeysRow::act)
                 .is_none_or(|last| last.group() != act.group())
             {
-                lines.push(Line::Group(act.group()));
+                lines.push(KeysRow::Group(act.group()));
             }
-            lines.push(Line::Act(act, letters));
+            lines.push(KeysRow::Act(act, letters));
         }
 
         lines
     }
 
     /// Выбранная строка в `lines`: выбранное действие, а без него - первое.
-    pub fn picked(&self, lines: &[Line]) -> Option<usize> {
+    pub fn selected_line(&self, lines: &[KeysRow]) -> Option<usize> {
         let at = |act: KeyAction| lines.iter().position(|line| line.act() == Some(act));
 
         self.picked
@@ -301,14 +304,14 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Выбирает строку `line` списка `lines`.
-    pub fn pick(&mut self, lines: &[Line], line: usize) {
-        if let Some(act) = lines.get(line).and_then(Line::act) {
+    pub fn pick(&mut self, lines: &[KeysRow], line: usize) {
+        if let Some(act) = lines.get(line).and_then(KeysRow::act) {
             self.picked = Some(act);
         }
     }
 
     /// Поиск изменился: выбрано первое найденное.
-    pub fn searched(&mut self) {
+    pub fn select_first_found(&mut self) {
         self.picked = None;
     }
 
@@ -328,7 +331,7 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Поиск по нажатию услышал сочетание (`None` - клавишу без сочетания: не ищется).
-    pub fn press_heard(&mut self, stroke: Option<Shortcut>) {
+    pub fn search_by_press(&mut self, stroke: Option<Shortcut>) {
         if let (Some(stroke), Some(_)) = (stroke, self.by_press) {
             self.by_press = Some(Some(stroke));
             self.picked = None;
@@ -343,13 +346,13 @@ impl<F: Typed> KeysTab<F> {
             return;
         }
         self.picked = Some(act);
-        self.popup = Some(Popup {
+        self.popup = Some(RecordPopupState {
             act,
             chip,
             focus: record.unwrap_or(0),
-            record: record.map(|slot| Record {
+            record: record.map(|slot| Recording {
                 slot,
-                heard: Heard::Nothing,
+                heard: RecordedInput::Nothing,
                 reset: false,
             }),
         });
@@ -359,13 +362,13 @@ impl<F: Typed> KeysTab<F> {
     /// столкновения у "+" строки.
     pub fn reset_collides(&mut self, act: KeyAction, slot: usize, stroke: Shortcut) {
         self.picked = Some(act);
-        self.popup = Some(Popup {
+        self.popup = Some(RecordPopupState {
             act,
             chip: None,
             focus: slot,
-            record: Some(Record {
+            record: Some(Recording {
                 slot,
-                heard: Heard::Stroke(stroke),
+                heard: RecordedInput::Stroke(stroke),
                 reset: true,
             }),
         });
@@ -378,9 +381,9 @@ impl<F: Typed> KeysTab<F> {
     /// Запись на месте выбранной плашки (на "+" - новое сочетание).
     pub fn record_focused(&mut self) {
         if let Some(popup) = &mut self.popup {
-            popup.record = Some(Record {
+            popup.record = Some(Recording {
                 slot: popup.focus,
-                heard: Heard::Nothing,
+                heard: RecordedInput::Nothing,
                 reset: false,
             });
         }
@@ -402,7 +405,7 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Запись услышала нажатие.
-    pub fn hear(&mut self, heard: Heard) {
+    pub fn record_input(&mut self, heard: RecordedInput) {
         if let Some(record) = self.popup.as_mut().and_then(|popup| popup.record.as_mut()) {
             (record.heard, record.reset) = (heard, false);
         }
@@ -416,14 +419,14 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Итог идущей записи.
-    pub fn verdict(&self, keymap: &Bindings) -> Option<Verdict> {
+    pub fn verdict(&self, keymap: &Bindings) -> Option<ShortcutCheck> {
         let popup = self.popup?;
         let record = popup.record?;
 
         Some(match record.heard {
-            Heard::Nothing => Verdict::Waiting,
-            Heard::Unknown => Verdict::Unknown,
-            Heard::Stroke(stroke) => verdict(keymap, popup.act, record.slot, stroke),
+            RecordedInput::Nothing => ShortcutCheck::Waiting,
+            RecordedInput::Unknown => ShortcutCheck::Unknown,
+            RecordedInput::Stroke(stroke) => verdict(keymap, popup.act, record.slot, stroke),
         })
     }
 
@@ -432,19 +435,21 @@ impl<F: Typed> KeysTab<F> {
     pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;
         let record = popup.record?;
-        let Heard::Stroke(stroke) = record.heard else {
+        let RecordedInput::Stroke(stroke) = record.heard else {
             return None;
         };
         let verdict = self.verdict(keymap)?;
         let mut values = Vec::new();
         let mut notice = None;
         match verdict {
-            Verdict::Waiting | Verdict::Unknown | Verdict::Same => return None,
-            Verdict::Forbidden(_) => {
-                self.hear(Heard::Nothing);
+            ShortcutCheck::Waiting | ShortcutCheck::Unknown | ShortcutCheck::AlreadyAssigned => {
                 return None;
             }
-            Verdict::Collision(other) => {
+            ShortcutCheck::Forbidden(_) => {
+                self.record_input(RecordedInput::Nothing);
+                return None;
+            }
+            ShortcutCheck::Collision(other) => {
                 let rest: Vec<Shortcut> = (keymap.strokes(other).into_iter())
                     .filter(|&taken| taken != stroke)
                     .collect();
@@ -455,7 +460,7 @@ impl<F: Typed> KeysTab<F> {
                 };
                 notice = Some(taken.to_string());
             }
-            Verdict::Overlap(_) | Verdict::Free(_) => {}
+            ShortcutCheck::Overlap(_) | ShortcutCheck::Free(_) => {}
         }
         let act = popup.act;
         values.push(match record.reset {
@@ -507,7 +512,7 @@ pub fn reset(keymap: &Bindings, act: KeyAction) -> Result<Values, Shortcut> {
 }
 
 /// Сброс всех: строки изменённых действий и действий с ошибками удаляются.
-pub fn reset_all(facts: Facts) -> Values {
+pub fn reset_all(facts: KeymapInfo) -> Values {
     let wrong = |act: &KeyAction| facts.problems.iter().any(|(bad, _)| bad == act);
 
     (KeyAction::ALL.iter())
@@ -534,9 +539,9 @@ mod tests {
     }
 
     fn acts(tab: &KeysTab, keymap: &Bindings, problems: &[(KeyAction, String)]) -> Vec<KeyAction> {
-        let facts = Facts { keymap, problems };
+        let facts = KeymapInfo { keymap, problems };
 
-        tab.lines(facts).iter().filter_map(Line::act).collect()
+        tab.lines(facts).iter().filter_map(KeysRow::act).collect()
     }
 
     #[test]
@@ -548,11 +553,11 @@ mod tests {
         assert!(all.iter().all(|act| act.group() != Group::Fixed));
         tab.field_mut().set("дубл".into());
         assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::EditDuplicate]);
-        let facts = Facts {
+        let facts = KeymapInfo {
             keymap: &keymap,
             problems: &[],
         };
-        assert_eq!(tab.lines(facts)[0], Line::Group(Group::Text));
+        assert_eq!(tab.lines(facts)[0], KeysRow::Group(Group::Text));
         // Набранное с плюсом ищет и по подписям сочетаний.
         tab.field_mut().set("ctrl+shift+n".into());
         assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::FindFile]);
@@ -560,12 +565,12 @@ mod tests {
         // Поиск по нажатию: пока не нажато - все, нажатое оставляет свои действия.
         tab.toggle_press();
         assert_eq!(acts(&tab, &keymap, &[]), all);
-        tab.press_heard(Some(ctrl(b'D')));
+        tab.search_by_press(Some(ctrl(b'D')));
         assert_eq!(acts(&tab, &keymap, &[]), [KeyAction::EditDuplicate]);
-        tab.press_heard(Some(Shortcut::new(Mods::CTRL, Semicolon)));
+        tab.search_by_press(Some(Shortcut::new(Mods::CTRL, Semicolon)));
         assert_eq!(acts(&tab, &keymap, &[]), []);
         // Неизменяемое на нажатии во вкладке не показывается.
-        tab.press_heard(Some(Shortcut::new(Mods::NONE, Esc)));
+        tab.search_by_press(Some(Shortcut::new(Mods::NONE, Esc)));
         assert_eq!(acts(&tab, &keymap, &[]), []);
         tab.toggle_press();
         assert_eq!(tab.by_press(), None);
@@ -590,20 +595,23 @@ mod tests {
     fn verdict_tells_collision_overlap_neighbour_and_refusal() {
         let keymap = Bindings::default();
         let verdict = |act: KeyAction, stroke| verdict(&keymap, act, 9, stroke);
-        assert_eq!(verdict(KeyAction::EditDuplicate, ctrl(b'D')), Verdict::Same);
+        assert_eq!(
+            verdict(KeyAction::EditDuplicate, ctrl(b'D')),
+            ShortcutCheck::AlreadyAssigned
+        );
         assert_eq!(
             verdict(KeyAction::CodeSignature, ctrl(b'B')),
-            Verdict::Collision(KeyAction::CodeDefinition)
+            ShortcutCheck::Collision(KeyAction::CodeDefinition)
         );
         assert_eq!(
             verdict(KeyAction::EditDuplicate, ctrl(b'W')),
-            Verdict::Overlap(
+            ShortcutCheck::Overlap(
                 "в редакторе работает это, в остальных местах - \"Закрыть вкладку\"".into()
             )
         );
         assert_eq!(
             verdict(KeyAction::FileSave, ctrl(b'D')),
-            Verdict::Overlap(
+            ShortcutCheck::Overlap(
                 "в редакторе работает \"Дублировать строку\", в остальных местах - это".into()
             )
         );
@@ -612,29 +620,29 @@ mod tests {
                 KeyAction::TreeNewFolder,
                 Shortcut::new(Mods::ALT, Letter(b'J'))
             ),
-            Verdict::Free(Some("в редакторе: \"Выделить следующее вхождение\"".into()))
+            ShortcutCheck::Free(Some("в редакторе: \"Выделить следующее вхождение\"".into()))
         );
         assert_eq!(
             verdict(
                 KeyAction::EditDuplicate,
                 Shortcut::new(Mods::ALT, Letter(b'D'))
             ),
-            Verdict::Free(None)
+            ShortcutCheck::Free(None)
         );
         assert_eq!(
             verdict(
                 KeyAction::FindFile,
                 Shortcut::new(Mods::SHIFT, Letter(b'Q'))
             ),
-            Verdict::Forbidden("Без Ctrl или Alt клавиша набирает текст".into())
+            ShortcutCheck::Forbidden("Без Ctrl или Alt клавиша набирает текст".into())
         );
         assert_eq!(
             verdict(KeyAction::FindCase, Shortcut::new(Mods::CTRL, Left)),
-            Verdict::Forbidden("Ctrl+← в строке ввода неизменяемо".into())
+            ShortcutCheck::Forbidden("Ctrl+← в строке ввода неизменяемо".into())
         );
         assert_eq!(
             verdict(KeyAction::ViewZoomIn, ESC),
-            Verdict::Forbidden("Esc в просмотре неизменяемо".into())
+            ShortcutCheck::Forbidden("Esc в просмотре неизменяемо".into())
         );
     }
 
@@ -642,7 +650,7 @@ mod tests {
     fn chips_show_taken_and_overlapped_strokes_and_reset_meets_the_taker() {
         let (settings, _) = parse("key.code.signature = Ctrl+B\nkey.edit.duplicate = Ctrl+W\n");
         let keymap = &settings.keymap;
-        let marks = Marks::new(keymap);
+        let marks = ChipData::new(keymap);
         assert_eq!(
             marks.chips(KeyAction::CodeDefinition),
             [(ctrl(b'B'), Some("занято: \"Подсказка параметров\"".into()))]
@@ -665,7 +673,7 @@ mod tests {
             Ok(vec![("key.code.signature".to_owned(), None)])
         );
         assert_eq!(changed(keymap), 2);
-        let facts = Facts {
+        let facts = KeymapInfo {
             keymap,
             problems: &[],
         };

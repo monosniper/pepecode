@@ -15,7 +15,7 @@ use std::{
 };
 
 use pepe_core::Command;
-use pepe_lib::keymap::{Bindings, pressed::press};
+use pepe_lib::keymap::{Bindings, key_press::press};
 use pepe_ui::{
     keys::KeyAction,
     measure::{self, time},

@@ -35,7 +35,7 @@ impl SettingsScreen {
         let rows = self.rows(section, &sees, &EMPTY_INPUTS);
         let shape = (rows.len(), self.page(&sees));
         let skip = |at: usize| rows[at].action == RowAction::Nothing;
-        match pepe_lib::editor::list::pick(Some(act), row, shape, true, skip) {
+        match pepe_lib::editor::list::next_selected(Some(act), row, shape, true, skip) {
             Some(row) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     open.row = row;

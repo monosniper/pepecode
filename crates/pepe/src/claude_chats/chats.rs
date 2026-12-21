@@ -215,7 +215,7 @@ impl ClaudeChats {
 
     /// Путь `old` переехал в `new`: чаты и запросы стенограмм под ним - по новому пути.
     pub(super) fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
-        let to = |path: &Path| moved(path, old, new);
+        let to = |path: &Path| path_after_move(path, old, new);
         let waits: Vec<PathBuf> = self
             .pending_chats
             .keys()

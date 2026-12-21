@@ -2,7 +2,7 @@
 
 use std::{sync::Arc, time::Instant};
 
-use pepe_lib::{popup::label, search::fuzzy::find};
+use pepe_lib::{popup::menu_label, search::fuzzy::find};
 use pepe_ui::{
     draw::{Icon, pen::POPUP_ROWS},
     keys::KeyAction as K,
@@ -96,7 +96,7 @@ impl Menu {
         anchor: Anchor,
     ) -> Self {
         let item = |&act: &K| {
-            let (text, key) = label(act, on.contains(&act));
+            let (text, key) = menu_label(act, on.contains(&act));
 
             Item {
                 text: text.into(),

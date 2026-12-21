@@ -17,10 +17,10 @@ use crate::config::settings;
 use crate::text::Phrase;
 
 /// Время правки и размер файла на диске: по ним видно, что файл изменился вне редактора.
-pub type Stamp = (Option<SystemTime>, u64);
+pub type FileStamp = (Option<SystemTime>, u64);
 
 /// Отметка файла `path` на диске; `None` - файла нет или он не читается.
-pub fn stamp(path: &Path) -> Option<Stamp> {
+pub fn stamp(path: &Path) -> Option<FileStamp> {
     let file = fs::metadata(path).ok()?;
 
     Some((file.modified().ok(), file.len()))
@@ -29,7 +29,7 @@ pub fn stamp(path: &Path) -> Option<Stamp> {
 /// Пишет значения `values` в файл настроек `path` (`None` удаляет строки ключа); возвращает
 /// новый текст файла.
 pub fn write_settings(path: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
-    let read = crate::infra::util::read_regular(path, crate::infra::util::STATE);
+    let read = crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE);
     let text = match read.and_then(|bytes| String::from_utf8(bytes).map_err(io::Error::other)) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(settings::TEMPLATE.to_owned()),
         read => read,
@@ -61,7 +61,7 @@ pub fn is_temporary(name: &OsStr) -> bool {
 
 /// Пишет снимок во временный файл рядом с исходным и переименовывает его поверх исходного:
 /// при сбое посреди записи исходный файл остаётся целым. Итог - отметка записанного.
-pub fn write(snapshot: &Snapshot) -> io::Result<Stamp> {
+pub fn write(snapshot: &Snapshot) -> io::Result<FileStamp> {
     let serial = SERIAL.fetch_add(1, Ordering::Relaxed);
 
     replace_numbered(snapshot.path(), serial, |writer| snapshot.write_to(writer))
@@ -79,7 +79,7 @@ fn replace_numbered(
     path: &Path,
     serial: u64,
     fill: impl FnOnce(&mut dyn Write) -> io::Result<()>,
-) -> io::Result<Stamp> {
+) -> io::Result<FileStamp> {
     // Через символическую ссылку пишется сам файл, а не подменяется ссылка; у висячей ссылки
     // создаётся её цель.
     let path = fs::canonicalize(path).unwrap_or_else(|_| match fs::read_link(path) {
@@ -222,7 +222,7 @@ mod tests {
         let writers: Vec<_> = (0..4)
             .map(|_| {
                 let path = path.clone();
-                crate::infra::guard::spawn("тест записи", move || {
+                crate::infra::panics::spawn("тест записи", move || {
                     (0..20).all(|_| replace(&path, |writer| writer.write_all(b"new")).is_ok())
                 })
             })

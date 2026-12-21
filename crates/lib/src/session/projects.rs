@@ -5,11 +5,11 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::infra::util::{STATE, read_regular};
+use crate::infra::util::{MAX_STATE_FILE_SIZE, read_regular};
 
 /// Файл со списком недавних проектов в каталоге состояния `state`: по пути в строке,
 /// последний открытый первым.
-pub fn store(state: &Path) -> PathBuf {
+pub fn recent_file(state: &Path) -> PathBuf {
     state.join("recent")
 }
 
@@ -24,7 +24,8 @@ pub fn last(state: Option<&Path>) -> Option<PathBuf> {
 
 /// Недавние проекты из каталога состояния `state`.
 pub fn recent(state: Option<&Path>) -> Vec<PathBuf> {
-    let listed = state.and_then(|state| read_regular(&store(state), STATE).ok());
+    let listed =
+        state.and_then(|state| read_regular(&recent_file(state), MAX_STATE_FILE_SIZE).ok());
 
     parse(&listed.unwrap_or_default())
 }

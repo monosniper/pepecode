@@ -20,7 +20,7 @@
 
 # 16.05 вопрос о слове сразу, без паузы указателя
 @ hints/mod.rs
--        self.due = word.as_ref().map(|_| cx.now + REST);
+-        self.due = word.as_ref().map(|_| cx.now + HOVER_DELAY);
 +        self.due = word.as_ref().map(|_| cx.now);
 
 # 16.06 карточка подсказку не держит

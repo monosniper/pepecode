@@ -180,7 +180,7 @@ impl Texts {
             let cursor = Cursor { line, column };
             self.run(
                 path,
-                Command::Place { cursor, select },
+                Command::SetCaret { cursor, select },
                 ScrollMode::Stay,
                 cx,
             );
@@ -246,7 +246,7 @@ impl Texts {
             false => at,
         };
         let (cursor, end) = (within(aim.at), aim.end.map(within));
-        let place = |cursor, select| Command::Place { cursor, select };
+        let place = |cursor, select| Command::SetCaret { cursor, select };
         match end {
             Some(end) => {
                 let start = match follow {

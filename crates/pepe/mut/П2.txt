@@ -821,7 +821,7 @@
 
 # 3.60 переименованный пишется под прежним именем
 @ texts/files.rs
--open.apply(Command::Retarget(to));
+-open.apply(Command::SetPath(to));
 +let _ = (open, to);
 
 # 3.61 соседняя по имени папка переезжает тоже

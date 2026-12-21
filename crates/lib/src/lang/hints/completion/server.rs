@@ -5,12 +5,12 @@ use lsp_types::{
     InsertTextFormat,
 };
 
-use super::Item;
+use super::Candidate;
 use crate::lsp;
 
 /// Варианты из ответа языкового сервера на `textDocument/completion`: список или
 /// `CompletionList` со списком в `items`, по порядку `sortText`.
-pub fn items(result: Option<CompletionResponse>) -> Vec<Item> {
+pub fn items(result: Option<CompletionResponse>) -> Vec<Candidate> {
     let mut list = match result {
         Some(CompletionResponse::Array(list)) => list,
         Some(CompletionResponse::List(list)) => list.items,
@@ -23,7 +23,7 @@ pub fn items(result: Option<CompletionResponse>) -> Vec<Item> {
     list.into_iter().map(item).collect()
 }
 
-fn item(value: CompletionItem) -> Item {
+fn item(value: CompletionItem) -> Candidate {
     // Правка вставки: диапазон замены или пара "вставить/заменить" - от начала вставки.
     let (edit, range) = match &value.text_edit {
         Some(CompletionTextEdit::Edit(edit)) => (Some(&edit.new_text), Some(edit.range)),
@@ -55,7 +55,7 @@ fn item(value: CompletionItem) -> Item {
         .take(40)
         .collect();
 
-    Item {
+    Candidate {
         filter: value.filter_text.unwrap_or_else(|| value.label.clone()),
         label: value.label,
         hint,
@@ -133,7 +133,7 @@ mod tests {
         assert_eq!(snippet("a\\$b"), ("a$b".into(), None));
     }
 
-    fn read(answer: serde_json::Value) -> Vec<Item> {
+    fn read(answer: serde_json::Value) -> Vec<Candidate> {
         items(crate::lsp::parse::<lsp_types::request::Completion>(answer).flatten())
     }
 

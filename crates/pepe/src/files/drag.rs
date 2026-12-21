@@ -7,8 +7,8 @@ use std::{
 };
 
 use pepe_lib::{
-    editor::commands::drag_speed,
-    files::file_moves::{drop_dir, droppable},
+    editor::cursor_tracking::drag_speed,
+    files::file_moves::{can_drop, drop_dir},
     infra::util::name,
     keymap::Gesture,
 };
@@ -139,7 +139,7 @@ impl Files {
         let target = row.map_or(HitTarget::Nothing, HitTarget::Row);
         let listed = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
         let dir = drop_dir(&shelf.tree, target, zone).filter(|_| !listed);
-        let dir = dir.filter(|dir| droppable(&held.paths, dir, copy));
+        let dir = dir.filter(|dir| can_drop(&held.paths, dir, copy));
         let folded = row
             .and_then(|row| shelf.tree.nodes().get(row))
             .filter(|node| node.dir && !node.open && Some(&node.path) == dir.as_ref());
@@ -216,5 +216,5 @@ impl Files {
 /// Несут копию: зажат Ctrl.
 fn is_copy(cx: &Cx<Files>) -> bool {
     cx.read::<Mods>(&())
-        .is_some_and(|mods| Gesture::TreeCopy.held(*mods))
+        .is_some_and(|mods| Gesture::TreeCopy.is_held(*mods))
 }

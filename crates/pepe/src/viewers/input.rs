@@ -6,7 +6,7 @@ use pepe_lib::{
     editor::{list::scroll_lines, scroll::wheel_of},
     viewers::{
         pdf::ARROW,
-        zoom::{PER_LINE, STEP, Spot, ZoomOp, zoom_key},
+        zoom::{PER_LINE, PictureZoom, STEP, ZoomOp, zoom_key},
     },
 };
 use pepe_ui::draw::{hits::ZoomButton, pen::ViewSpot};
@@ -37,7 +37,7 @@ impl Viewers {
             return;
         };
         let room = (rect.width as usize, rect.height as usize);
-        shot.zoom = Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)).apply(op);
+        shot.zoom = PictureZoom::new(&shot.picture, shot.zoom, room, (0.0, 0.0)).apply(op);
     }
 
     /// Клавиша вида: масштаб картинки, распаковка и листание архива.
@@ -135,8 +135,8 @@ impl Viewers {
         let (now, page) = (cx.now, archive_page(path, &seen));
         match self.tabs.get(path).map(|sheet| &sheet.content) {
             Some(TabContent::Picture(_)) => {
-                use pepe_lib::editor::scroll::WheelInput::{Drag, Push};
-                if let Push(lines) | Drag(lines) = wheel_of(wheel.0, wheel.1, line) {
+                use pepe_lib::editor::scroll::WheelInput::{Fingers, Notch};
+                if let Notch(lines) | Fingers(lines) = wheel_of(wheel.0, wheel.1, line) {
                     let at = (at.x - rect.x, at.y - rect.y);
                     self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
                 }

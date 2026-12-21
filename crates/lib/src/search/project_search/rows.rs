@@ -9,43 +9,43 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use super::Line;
+use super::FoundLine;
 
 /// Строка списка окошка: файл (номер его первой найденной строки и сколько их) или
 /// найденная строка.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Entry {
+pub enum ResultRow {
     File(usize, usize),
     Hit(usize),
 }
 
 /// Строки списка по найденным строкам в файлах `paths` (по порядку, строки одного файла
 /// подряд): перед строками каждого файла - строка файла.
-pub fn entries<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<Entry> {
+pub fn entries<'a>(paths: impl Iterator<Item = &'a Path>) -> Vec<ResultRow> {
     let mut entries = Vec::new();
     let mut last: Option<(&Path, usize)> = None;
     for (index, path) in paths.enumerate() {
         match last {
             Some((file, header)) if file == path => {
-                if let Entry::File(_, count) = &mut entries[header] {
+                if let ResultRow::File(_, count) = &mut entries[header] {
                     *count += 1;
                 }
             }
             _ => {
                 last = Some((path, entries.len()));
-                entries.push(Entry::File(index, 1));
+                entries.push(ResultRow::File(index, 1));
             }
         }
-        entries.push(Entry::Hit(index));
+        entries.push(ResultRow::Hit(index));
     }
 
     entries
 }
 
 /// Номер строки списка с найденной строкой `index`.
-pub fn entry_of(entries: &[Entry], index: usize) -> usize {
+pub fn entry_of(entries: &[ResultRow], index: usize) -> usize {
     (entries.iter())
-        .position(|&entry| entry == Entry::Hit(index))
+        .position(|&entry| entry == ResultRow::Hit(index))
         .unwrap_or(0)
 }
 
@@ -53,13 +53,13 @@ pub fn entry_of(entries: &[Entry], index: usize) -> usize {
 /// флажком) или найденная строка с подсветкой (при замене выражением - с заменой на месте
 /// найденного).
 pub fn row<'a>(
-    lines: &'a [Line],
-    entry: Entry,
+    lines: &'a [FoundLine],
+    entry: ResultRow,
     swap: Option<(Option<&Query>, &str)>,
     checked: impl Fn(&Path) -> bool,
 ) -> GrepRow<'a> {
     match entry {
-        Entry::File(first, count) => {
+        ResultRow::File(first, count) => {
             let line = &lines[first];
             let name = &line.name;
             let (dir, file) = name.rsplit_once('/').unwrap_or(("", name));
@@ -72,7 +72,7 @@ pub fn row<'a>(
                 checked: swap.map(|_| checked(&line.path)),
             }
         }
-        Entry::Hit(index) => {
+        ResultRow::Hit(index) => {
             let swap = swap.and_then(|(query, with)| Some((query?, with)));
 
             hit_row(&lines[index], swap)
@@ -82,7 +82,7 @@ pub fn row<'a>(
 
 /// Найденная строка `line` в списке; при замене выражения шаблоном на месте найденного -
 /// замена: подсветка до неё остаётся, после - сдвигается, найденное отмечает замену.
-fn hit_row<'a>(line: &'a Line, swap: Option<(&Query, &str)>) -> GrepRow<'a> {
+fn hit_row<'a>(line: &'a FoundLine, swap: Option<(&Query, &str)>) -> GrepRow<'a> {
     let Some((query, with)) = swap else {
         return GrepRow::Hit {
             line: line.line,
@@ -92,7 +92,7 @@ fn hit_row<'a>(line: &'a Line, swap: Option<(&Query, &str)>) -> GrepRow<'a> {
         };
     };
     let (start, end) = line.found;
-    let swap = query.swap_at(&line.text, start, with);
+    let swap = query.replacement_at(&line.text, start, with);
     let byte = |index| pepe_ui::util::byte(&line.text, index);
     let (from, to) = (byte(start), byte(end));
     let text = format!("{}{swap}{}", &line.text[..from], &line.text[to..]);
@@ -115,7 +115,7 @@ fn hit_row<'a>(line: &'a Line, swap: Option<(&Query, &str)>) -> GrepRow<'a> {
 
 /// Сводка в поле запроса; `busy` - поиск идёт, `typed` - набрано ли что-то, `more` - найдено
 /// больше показанного.
-pub fn status((busy, typed): (bool, bool), lines: &[Line], more: bool) -> String {
+pub fn status((busy, typed): (bool, bool), lines: &[FoundLine], more: bool) -> String {
     let files = entries(lines.iter().map(|line| line.path.as_path())).len() - lines.len();
     match (busy, lines.len()) {
         (true, _) => t(UiText::Searching).to_owned(),
@@ -143,7 +143,7 @@ pub fn empty(busy: bool, typed: bool) -> &'static str {
 mod tests {
     use std::path::PathBuf;
 
-    use pepe_core::Flags;
+    use pepe_core::SearchFlags;
     use pepe_ui::syntax::HighlightKind;
 
     use super::*;
@@ -154,13 +154,13 @@ mod tests {
         assert_eq!(
             entries(paths.into_iter()),
             [
-                Entry::File(0, 2),
-                Entry::Hit(0),
-                Entry::Hit(1),
-                Entry::File(2, 1),
-                Entry::Hit(2),
-                Entry::File(3, 1),
-                Entry::Hit(3),
+                ResultRow::File(0, 2),
+                ResultRow::Hit(0),
+                ResultRow::Hit(1),
+                ResultRow::File(2, 1),
+                ResultRow::Hit(2),
+                ResultRow::File(3, 1),
+                ResultRow::Hit(3),
             ]
         );
         assert_eq!(entry_of(&entries(paths.into_iter()), 2), 4);
@@ -168,12 +168,12 @@ mod tests {
 
     #[test]
     fn listed_line_shows_the_swap_in_place_of_the_match() {
-        let flags = Flags {
+        let flags = SearchFlags {
             regex: true,
-            ..Flags::default()
+            ..SearchFlags::default()
         };
         let query = Query::new(r"(\w+)\(", flags).unwrap();
-        let line = Line {
+        let line = FoundLine {
             path: PathBuf::from("a"),
             name: "a".into(),
             line: 0,

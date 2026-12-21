@@ -13,7 +13,7 @@ use pepe_lib::{
         hints::{docblock::reference_at, docs::blocks},
         syntax::Language,
     },
-    lsp::Places,
+    lsp::PlacesKind,
 };
 use pepe_ui::{
     draw::{DocBlock, TextDecorations},
@@ -194,7 +194,7 @@ impl Hints {
             })
         });
         match from {
-            Some(from) => cx.send(NavMsg::Define(Places::Definition, Some(from))),
+            Some(from) => cx.send(NavMsg::Define(PlacesKind::Definition, Some(from))),
             None => cx.send(NavMsg::Tip(t(Words::NothingFound).into())),
         }
     }

@@ -13,7 +13,9 @@ use std::{
 
 use pepe_lib::{
     lsp::registry,
-    platform::needs::{self, CLAUDE_SETUP, Lack, lacking, lacking_grammar, lacking_server},
+    platform::requirements::{
+        self, CLAUDE_SETUP, MissingRequirement, lacking, lacking_grammar, lacking_server,
+    },
 };
 use pepe_ui::text::{Phrase, UiText as Words, t};
 
@@ -32,7 +34,7 @@ use crate::{
         msg::{PopupAnswer, PopupRequest as Dialog, Question as Window, QuestionOption},
     },
     status::msg::StatusMsg,
-    system::{Installed, Missing, Requirement},
+    system::{InstallResult, Installable, Requirement},
     texts::view::Text,
 };
 use msg::{Purpose, Question, RequirementAnswer, RequirementsMsg};
@@ -52,7 +54,7 @@ enum QuestionSubject {
     /// Грамматика языка открытого текста.
     Grammar(Language),
     /// Команда установки для терминала.
-    Terminal(Lack, String),
+    Terminal(MissingRequirement, String),
 }
 
 /// Вопрос и кому ответ; `None` - вопрос свой или спросивший его снял.
@@ -65,14 +67,14 @@ enum Availability {
     /// Проверки ещё нет.
     Unknown,
     Present,
-    Lack(Lack),
+    Lack(MissingRequirement),
 }
 
 struct EnvironmentReport(Option<Arc<[Requirement]>>);
 
 pub struct Requirements {
     /// Отменённые до перезапуска.
-    declined: HashSet<Lack>,
+    declined: HashSet<MissingRequirement>,
     /// Серверы языков, которые разрешено ставить.
     allowed: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
@@ -80,9 +82,9 @@ pub struct Requirements {
     /// Ждущие вопросы в порядке прихода.
     pending: VecDeque<PendingQuestion>,
     /// Открытое окошко.
-    open_dialog: Option<(Lack, PendingQuestion)>,
+    open_dialog: Option<(MissingRequirement, PendingQuestion)>,
     /// Идущие установки по номеру.
-    installing: BTreeMap<u64, (Lack, PendingQuestion)>,
+    installing: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
     install_number: u64,
     /// Открытия текстов, грамматика которых уже проверена.
     checked_texts: BTreeMap<PathBuf, u64>,
@@ -134,11 +136,11 @@ fn answer(wait: PendingQuestion, answer: RequirementAnswer, cx: &mut Cx<Requirem
 }
 
 /// Окошко нехватки; `terminal` - команда, которая уже скопирована для терминала.
-fn window(lack: Lack, terminal: Option<&str>) -> Window {
-    let (name, text) = lack.advice(terminal);
+fn window(lack: MissingRequirement, terminal: Option<&str>) -> Window {
+    let (name, text) = lack.dialog_text(terminal);
     let options: &[Words] = match (terminal, lack.missing) {
         (Some(_), _) => &[Words::Understood],
-        (None, Missing::Claude) => &[Words::Cancel, Words::OpenLink],
+        (None, Installable::Claude) => &[Words::Cancel, Words::OpenLink],
         (None, _) => &[Words::Cancel, Words::Install],
     };
     Window {
@@ -175,8 +177,8 @@ impl Requirements {
                 lacking_server(needs, *language, &tools.servers, &self.allowed)
             }
             QuestionSubject::Grammar(language) => {
-                lacking_grammar(needs, *language).map(|name| Lack {
-                    missing: Missing::Grammar(name),
+                lacking_grammar(needs, *language).map(|name| MissingRequirement {
+                    missing: Installable::Grammar(name),
                     purpose: Purpose::Highlight(language.title()),
                 })
             }
@@ -220,12 +222,12 @@ impl Requirements {
         };
         let terminal = matches!(wait.subject, QuestionSubject::Terminal(..));
         match (option, terminal, lack.missing) {
-            (CONFIRM_BUTTON, false, Missing::Claude) => {
+            (CONFIRM_BUTTON, false, Installable::Claude) => {
                 let browse = Query::new(WorkQueue::Programs, |world| world.open_url(CLAUDE_SETUP));
                 cx.query(browse, RequirementsMsg::Browsed);
                 answer(wait, RequirementAnswer::Declined, cx);
             }
-            (CONFIRM_BUTTON, false, Missing::Server(name)) => {
+            (CONFIRM_BUTTON, false, Installable::Server(name)) => {
                 self.allowed.insert(name);
                 self.pending.push_front(wait);
             }
@@ -246,33 +248,33 @@ impl Requirements {
         self.ask_next(cx);
     }
 
-    fn installed(&mut self, number: u64, done: work::Answer<Installed>, cx: &mut Cx<Self>) {
+    fn installed(&mut self, number: u64, done: work::Answer<InstallResult>, cx: &mut Cx<Self>) {
         let Some((lack, wait)) = self.installing.remove(&number) else {
             return;
         };
         let done = match done {
             work::Answer::Cached(done) | work::Answer::Fresh(done) => done,
-            work::Answer::Failed => Installed::Failed(t(Words::InstallerFailed).into()),
+            work::Answer::Failed => InstallResult::Failed(t(Words::InstallerFailed).into()),
         };
         match done {
-            Installed::Done => {
+            InstallResult::Done => {
                 if let Some(EnvironmentReport(Some(needs))) = self.report.get_mut(&(), cx) {
                     let mut now = needs.to_vec();
-                    needs::found(&mut now, lack.missing);
+                    requirements::mark_installed(&mut now, lack.missing);
                     *needs = now.into();
                 }
                 self.check(cx);
-                if let Missing::Grammar(_) = lack.missing {
+                if let Installable::Grammar(_) = lack.missing {
                     cx.send(HighlightingMsg::Restart);
                 }
                 answer(wait, RequirementAnswer::Installed, cx);
             }
-            Installed::Failed(error) => {
+            InstallResult::Failed(error) => {
                 let failed = Phrase::NotInstalledBecause(&error).to_string();
                 cx.send(StatusMsg::Fail(failed));
                 answer(wait, RequirementAnswer::Declined, cx);
             }
-            Installed::Terminal(command) => {
+            InstallResult::Terminal(command) => {
                 cx.copy(command.clone());
                 self.pending.push_front(PendingQuestion {
                     subject: QuestionSubject::Terminal(lack, command),

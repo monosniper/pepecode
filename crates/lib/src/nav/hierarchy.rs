@@ -20,7 +20,7 @@ pub type TypeKey = (PathBuf, Cursor);
 
 /// Вопрос серверу об иерархии типов.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step {
+pub enum HierarchyStep {
     /// Типы файла с методами.
     Outline(PathBuf),
     /// Элемент иерархии класса вкладки по месту его имени.
@@ -32,7 +32,7 @@ pub enum Step {
 }
 
 /// Добавляет вопрос `step` в `steps`, если его там нет.
-pub fn want(steps: &mut Vec<Step>, step: Step) {
+pub fn add_step(steps: &mut Vec<HierarchyStep>, step: HierarchyStep) {
     if !steps.contains(&step) {
         steps.push(step);
     }
@@ -98,7 +98,7 @@ fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
                 .filter(|child| METHODS.contains(&child.kind))
                 .map(|method| {
                     (
-                        bare(&method.name),
+                        without_parameters(&method.name),
                         crate::lsp::point(method.selection_range.start),
                     )
                 });
@@ -118,25 +118,25 @@ fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
 }
 
 /// Имя метода без списка параметров: часть серверов называет метод `run(x)`.
-fn bare(name: &str) -> String {
+fn without_parameters(name: &str) -> String {
     name.split('(').next().unwrap_or_default().trim().to_owned()
 }
 
 /// Ответ сервера о шаге иерархии: типы файла или элементы иерархии.
 #[derive(Debug)]
-pub enum Said {
+pub enum HierarchyAnswer {
     Outline(Vec<Type>),
     Items(Option<Vec<TypeHierarchyItem>>),
 }
 
 impl Hierarchy {
     /// Ответ `said` на вопрос `step`; ошибка - пустой ответ.
-    pub fn answered(&mut self, step: Step, said: Said) {
+    pub fn record_answer(&mut self, step: HierarchyStep, said: HierarchyAnswer) {
         match (step, said) {
-            (Step::Outline(file), Said::Outline(types)) => {
+            (HierarchyStep::Outline(file), HierarchyAnswer::Outline(types)) => {
                 self.files.insert(file, Some(types));
             }
-            (Step::Prepare(file, at), Said::Items(answer)) => {
+            (HierarchyStep::Prepare(file, at), HierarchyAnswer::Items(answer)) => {
                 let key = (file, at);
                 match answer.and_then(|items| items.into_iter().next()) {
                     Some(item) => {
@@ -149,11 +149,11 @@ impl Hierarchy {
                     }
                 }
             }
-            (Step::Supers(key), Said::Items(answer)) => {
+            (HierarchyStep::Supers(key), HierarchyAnswer::Items(answer)) => {
                 let linked = self.remember(answer);
                 self.supers.insert(key, Some(linked));
             }
-            (Step::Subs(key), Said::Items(answer)) => {
+            (HierarchyStep::Subs(key), HierarchyAnswer::Items(answer)) => {
                 let linked = self.remember(answer);
                 self.subs.insert(key, Some(linked));
             }
@@ -162,7 +162,12 @@ impl Hierarchy {
     }
 
     /// Наследники (`down`) или родители типа `key`; не известны - в `steps` встаёт вопрос.
-    pub fn linked(&self, key: &TypeKey, down: bool, steps: &mut Vec<Step>) -> &[TypeKey] {
+    pub fn related_types(
+        &self,
+        key: &TypeKey,
+        down: bool,
+        steps: &mut Vec<HierarchyStep>,
+    ) -> &[TypeKey] {
         let links = match down {
             true => &self.subs,
             false => &self.supers,
@@ -171,10 +176,10 @@ impl Hierarchy {
             return known.as_deref().unwrap_or_default();
         }
         match self.items.get(key) {
-            None => want(steps, Step::Prepare(key.0.clone(), key.1)),
+            None => add_step(steps, HierarchyStep::Prepare(key.0.clone(), key.1)),
             Some(None) => {}
-            Some(Some(_)) if down => want(steps, Step::Subs(key.clone())),
-            Some(Some(_)) => want(steps, Step::Supers(key.clone())),
+            Some(Some(_)) if down => add_step(steps, HierarchyStep::Subs(key.clone())),
+            Some(Some(_)) => add_step(steps, HierarchyStep::Supers(key.clone())),
         }
 
         &[]
@@ -182,9 +187,9 @@ impl Hierarchy {
 
     /// Тип `key` в структуре его файла: самый внутренний тип, в котором лежит место имени.
     /// Структура не известна - в `steps` встаёт вопрос.
-    pub fn type_of(&self, key: &TypeKey, steps: &mut Vec<Step>) -> Option<&Type> {
+    pub fn type_of(&self, key: &TypeKey, steps: &mut Vec<HierarchyStep>) -> Option<&Type> {
         let Some(types) = self.files.get(&key.0) else {
-            want(steps, Step::Outline(key.0.clone()));
+            add_step(steps, HierarchyStep::Outline(key.0.clone()));
             return None;
         };
 
@@ -214,24 +219,27 @@ impl Hierarchy {
 
     /// Вопросы `steps` отмечены заданными; у вопросов о родителях и наследниках - элемент
     /// иерархии типа, без известного элемента вопрос пропускается.
-    pub fn asked(&mut self, steps: Vec<Step>) -> Vec<(Step, Option<TypeHierarchyItem>)> {
+    pub fn mark_asked(
+        &mut self,
+        steps: Vec<HierarchyStep>,
+    ) -> Vec<(HierarchyStep, Option<TypeHierarchyItem>)> {
         let mut asks = Vec::new();
         for step in steps {
             let item = match &step {
-                Step::Outline(file) => {
+                HierarchyStep::Outline(file) => {
                     self.files.insert(file.clone(), None);
                     None
                 }
-                Step::Prepare(file, at) => {
+                HierarchyStep::Prepare(file, at) => {
                     self.items.insert((file.clone(), *at), None);
                     None
                 }
-                Step::Supers(key) | Step::Subs(key) => {
+                HierarchyStep::Supers(key) | HierarchyStep::Subs(key) => {
                     let Some(Some(item)) = self.items.get(key).cloned() else {
                         continue;
                     };
                     match step {
-                        Step::Supers(_) => self.supers.insert(key.clone(), None),
+                        HierarchyStep::Supers(_) => self.supers.insert(key.clone(), None),
                         _ => self.subs.insert(key.clone(), None),
                     };
                     Some(item)
@@ -244,25 +252,25 @@ impl Hierarchy {
     }
 
     /// Вопрос `step` без ответа забыт: его зададут снова.
-    pub fn unask(&mut self, step: &Step) {
+    pub fn forget_step(&mut self, step: &HierarchyStep) {
         match step {
-            Step::Outline(file) => {
+            HierarchyStep::Outline(file) => {
                 if matches!(self.files.get(file), Some(None)) {
                     self.files.remove(file);
                 }
             }
-            Step::Prepare(file, at) => {
+            HierarchyStep::Prepare(file, at) => {
                 let key = (file.clone(), *at);
                 if matches!(self.items.get(&key), Some(None)) {
                     self.items.remove(&key);
                 }
             }
-            Step::Supers(key) => {
+            HierarchyStep::Supers(key) => {
                 if matches!(self.supers.get(key), Some(None)) {
                     self.supers.remove(key);
                 }
             }
-            Step::Subs(key) => {
+            HierarchyStep::Subs(key) => {
                 if matches!(self.subs.get(key), Some(None)) {
                     self.subs.remove(key);
                 }

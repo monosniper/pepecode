@@ -3,7 +3,7 @@
 use std::time::Instant;
 
 use pepe_lib::editor::{
-    list::pick,
+    list::next_selected,
     scroll::{WheelInput, wheel_of},
 };
 use pepe_ui::{draw::pen::visible_rows, keys::KeyAction};
@@ -65,7 +65,7 @@ pub fn step(
     ends: bool,
     skip: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    pick(Some(act), from, rows.counts(), ends, skip)
+    next_selected(Some(act), from, rows.counts(), ends, skip)
 }
 
 /// Что из строк видно: место и прокрутка. Выбор - у владельца.
@@ -113,7 +113,7 @@ impl ListScroll {
     pub fn scroll_smoothly(&mut self, lines: f64, rows: Rows, now: Instant) {
         self.position += self
             .scroll
-            .wheel(WheelInput::Push(lines), self.span(rows), now);
+            .wheel(WheelInput::Notch(lines), self.span(rows), now);
     }
 
     /// Доезд прерван на нарисованном.

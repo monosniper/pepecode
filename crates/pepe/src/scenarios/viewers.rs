@@ -1,7 +1,7 @@
 //! Просмотрщики: картинка, анимация, кадр видео подложным ffmpeg, архив, отказы, перечитывание,
 //! переименование и закрытие вкладки.
 
-use pepe_lib::{infra::util::size, keymap::pressed::press};
+use pepe_lib::{infra::util::size, keymap::key_press::press};
 use pepe_ui::{
     draw::{
         Item,

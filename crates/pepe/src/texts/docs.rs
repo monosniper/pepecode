@@ -86,7 +86,7 @@ impl Texts {
         for block in tall {
             let rows = docblock::rows(open.editor(), block, width, (look.scale, fonts));
             let (head, last) = (block.head, block.last);
-            open.apply(Command::Tall { head, last, rows });
+            open.apply(Command::FoldTall { head, last, rows });
         }
     }
 

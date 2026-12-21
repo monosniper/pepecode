@@ -4,7 +4,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Snapshot};
-use pepe_lib::infra::guard::NOTICE;
+use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::text::{UiText as Label, t};
 
 use super::{

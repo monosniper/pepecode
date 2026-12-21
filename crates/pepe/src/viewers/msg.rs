@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::viewers::{archive::Listing, pdf::Document};
+use pepe_lib::viewers::{archive::ArchiveContents, pdf::Document};
 use pepe_ui::picture::Picture;
 
 use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer as Needed};
@@ -28,7 +28,7 @@ pub enum ViewersMsg {
     /// Содержимое архива и имя места распаковки.
     Listed {
         path: PathBuf,
-        answer: Answer<(Result<Listing, String>, String)>,
+        answer: Answer<(Result<ArchiveContents, String>, String)>,
     },
     /// Распаковка кончилась: место распакованного и имя места следующей.
     Unpacked {

@@ -45,37 +45,37 @@ const fn fixed(
     }
 }
 
-const fn k(key: KeyName) -> Shortcut {
+const fn plain(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::NONE, key)
 }
-const fn c(key: KeyName) -> Shortcut {
+const fn ctrl(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::CTRL, key)
 }
-const fn a(key: KeyName) -> Shortcut {
+const fn alt(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::ALT, key)
 }
-const fn s(key: KeyName) -> Shortcut {
+const fn shift(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::SHIFT, key)
 }
-const fn cs(key: KeyName) -> Shortcut {
+const fn ctrl_shift(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::CTRL.with(Mods::SHIFT), key)
 }
-const fn ca(key: KeyName) -> Shortcut {
+const fn ctrl_alt(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::CTRL.with(Mods::ALT), key)
 }
-const fn sa(key: KeyName) -> Shortcut {
+const fn alt_shift(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::ALT.with(Mods::SHIFT), key)
 }
-const fn cas(key: KeyName) -> Shortcut {
+const fn ctrl_alt_shift(key: KeyName) -> Shortcut {
     Shortcut::new(Mods::CTRL.with(Mods::ALT).with(Mods::SHIFT), key)
 }
-const fn l(letter: u8) -> KeyName {
+const fn letter(letter: u8) -> KeyName {
     Letter(letter)
 }
 
-const G: &[Context] = &[Global];
-const E: &[Context] = &[Editor];
-const EDIT: &[Context] = &[Editor, Tree];
+const GLOBAL: &[Context] = &[Global];
+const EDITOR: &[Context] = &[Editor];
+const EDITOR_AND_TREE: &[Context] = &[Editor, Tree];
 /// Всё, где есть Esc.
 const EVERYWHERE: &[Context] = &[
     Drag, Completion, Modal, Menu, Question, Peek, Prompt, PromptList, Global, Settings, Welcome,
@@ -90,174 +90,190 @@ const PICKS: &[Context] = &[Modal, Menu, Settings, Welcome, Tree, Viewer];
 const BUTTONS: &[Context] = &[Modal, Question];
 /// Tab и Shift+Tab ходят по частям.
 const FOCUS: &[Context] = &[Modal, Question, Settings, Prompt];
-const P: &[Context] = &[Prompt];
+const PROMPT: &[Context] = &[Prompt];
 
 pub const DEFAULTS: &[Binding] = &[
-    row(SettingsOpen, G, &[c(Comma)]),
-    row(SettingsConnections, G, &[cs(Comma)]),
-    row(ProjectOpen, G, &[c(l(b'O'))]),
-    row(FileSave, G, &[c(l(b'S'))]),
-    row(FindFile, G, &[cs(l(b'N'))]),
-    row(FindProject, G, &[cs(l(b'F'))]),
-    row(ReplaceProject, G, &[cs(l(b'R'))]),
-    row(ViewPreview, G, &[cs(l(b'V'))]),
-    row(CodeSizeReset, G, &[c(Digit(0))]),
-    row(PanelFiles, G, &[a(Digit(1))]),
-    row(PaneLeft, G, &[c(Digit(1))]),
-    row(PaneRight, G, &[c(Digit(2))]),
-    row(TabsNext, G, &[c(Tab)]),
-    row(TabsPrev, G, &[cs(Tab)]),
-    row(TabsClose, G, &[c(l(b'W'))]),
-    row(TabsClosePane, G, &[cs(l(b'W'))]),
-    row(TabsCloseOthers, G, &[]),
-    row(TabsCloseRight, G, &[]),
-    row(TabsToLeftPane, G, &[sa(Left)]),
-    row(TabsToRightPane, G, &[sa(Right)]),
-    row(PathCopy, G, &[]),
-    row(PathCopyFromRoot, G, &[]),
-    row(PathCopyName, G, &[]),
-    row(GitBranches, G, &[cs(l(b'B'))]),
-    row(GitCheckout, G, &[cs(l(b'G'))]),
-    row(GitReview, G, &[cs(l(b'M'))]),
-    row(GitBlame, G, &[ca(l(b'A'))]),
-    row(EditCopy, &[Editor, Tree, Viewer], &[c(l(b'C'))]),
-    row(EditCut, EDIT, &[c(l(b'X'))]),
-    row(EditPaste, EDIT, &[c(l(b'V'))]),
-    row(EditUndo, EDIT, &[c(l(b'Z'))]),
-    row(EditRedo, EDIT, &[cs(l(b'Z')), c(l(b'Y'))]),
-    row(EditSelectAll, EDIT, &[c(l(b'A'))]),
-    row(EditDuplicate, E, &[c(l(b'D'))]),
-    row(EditNewline, E, &[k(Enter)]),
-    row(EditIndent, E, &[k(Tab)]),
-    row(EditUnindent, E, &[s(Tab)]),
-    row(EditBackspace, E, &[k(Backspace)]),
-    row(EditDelete, E, &[k(Delete)]),
-    row(EditDeleteWordLeft, E, &[c(Backspace)]),
-    row(EditDeleteWordRight, E, &[c(Delete)]),
+    row(SettingsOpen, GLOBAL, &[ctrl(Comma)]),
+    row(SettingsConnections, GLOBAL, &[ctrl_shift(Comma)]),
+    row(ProjectOpen, GLOBAL, &[ctrl(letter(b'O'))]),
+    row(FileSave, GLOBAL, &[ctrl(letter(b'S'))]),
+    row(FindFile, GLOBAL, &[ctrl_shift(letter(b'N'))]),
+    row(FindProject, GLOBAL, &[ctrl_shift(letter(b'F'))]),
+    row(ReplaceProject, GLOBAL, &[ctrl_shift(letter(b'R'))]),
+    row(ViewPreview, GLOBAL, &[ctrl_shift(letter(b'V'))]),
+    row(CodeSizeReset, GLOBAL, &[ctrl(Digit(0))]),
+    row(PanelFiles, GLOBAL, &[alt(Digit(1))]),
+    row(PaneLeft, GLOBAL, &[ctrl(Digit(1))]),
+    row(PaneRight, GLOBAL, &[ctrl(Digit(2))]),
+    row(TabsNext, GLOBAL, &[ctrl(Tab)]),
+    row(TabsPrev, GLOBAL, &[ctrl_shift(Tab)]),
+    row(TabsClose, GLOBAL, &[ctrl(letter(b'W'))]),
+    row(TabsClosePane, GLOBAL, &[ctrl_shift(letter(b'W'))]),
+    row(TabsCloseOthers, GLOBAL, &[]),
+    row(TabsCloseRight, GLOBAL, &[]),
+    row(TabsToLeftPane, GLOBAL, &[alt_shift(Left)]),
+    row(TabsToRightPane, GLOBAL, &[alt_shift(Right)]),
+    row(PathCopy, GLOBAL, &[]),
+    row(PathCopyFromRoot, GLOBAL, &[]),
+    row(PathCopyName, GLOBAL, &[]),
+    row(GitBranches, GLOBAL, &[ctrl_shift(letter(b'B'))]),
+    row(GitCheckout, GLOBAL, &[ctrl_shift(letter(b'G'))]),
+    row(GitReview, GLOBAL, &[ctrl_shift(letter(b'M'))]),
+    row(GitBlame, GLOBAL, &[ctrl_alt(letter(b'A'))]),
+    row(EditCopy, &[Editor, Tree, Viewer], &[ctrl(letter(b'C'))]),
+    row(EditCut, EDITOR_AND_TREE, &[ctrl(letter(b'X'))]),
+    row(EditPaste, EDITOR_AND_TREE, &[ctrl(letter(b'V'))]),
+    row(EditUndo, EDITOR_AND_TREE, &[ctrl(letter(b'Z'))]),
+    row(
+        EditRedo,
+        EDITOR_AND_TREE,
+        &[ctrl_shift(letter(b'Z')), ctrl(letter(b'Y'))],
+    ),
+    row(EditSelectAll, EDITOR_AND_TREE, &[ctrl(letter(b'A'))]),
+    row(EditDuplicate, EDITOR, &[ctrl(letter(b'D'))]),
+    row(EditNewline, EDITOR, &[plain(Enter)]),
+    row(EditIndent, EDITOR, &[plain(Tab)]),
+    row(EditUnindent, EDITOR, &[shift(Tab)]),
+    row(EditBackspace, EDITOR, &[plain(Backspace)]),
+    row(EditDelete, EDITOR, &[plain(Delete)]),
+    row(EditDeleteWordLeft, EDITOR, &[ctrl(Backspace)]),
+    row(EditDeleteWordRight, EDITOR, &[ctrl(Delete)]),
     // Ctrl+Alt+стрелка - история, а не слово.
-    row(NavBack, E, &[a(Left)]),
-    row(NavForward, E, &[a(Right)]),
-    row(CaretLeft, E, &[k(Left)]),
-    row(CaretRight, E, &[k(Right)]),
-    row(CaretUp, E, &[k(Up)]),
-    row(CaretDown, E, &[k(Down)]),
-    row(CaretWordLeft, E, &[c(Left)]),
-    row(CaretWordRight, E, &[c(Right)]),
-    row(CaretLineStart, E, &[k(Home)]),
-    row(CaretLineEnd, E, &[k(End)]),
-    row(CaretFileStart, E, &[c(Home)]),
-    row(CaretFileEnd, E, &[c(End)]),
-    row(CaretPageUp, E, &[k(PageUp)]),
-    row(CaretPageDown, E, &[k(PageDown)]),
-    row(CaretLeftSelect, E, &[s(Left)]),
-    row(CaretRightSelect, E, &[s(Right)]),
-    row(CaretUpSelect, E, &[s(Up)]),
-    row(CaretDownSelect, E, &[s(Down)]),
-    row(CaretWordLeftSelect, E, &[cs(Left)]),
-    row(CaretWordRightSelect, E, &[cs(Right)]),
-    row(CaretLineStartSelect, E, &[s(Home)]),
-    row(CaretLineEndSelect, E, &[s(End)]),
-    row(CaretFileStartSelect, E, &[cs(Home)]),
-    row(CaretFileEndSelect, E, &[cs(End)]),
-    row(CaretPageUpSelect, E, &[s(PageUp)]),
-    row(CaretPageDownSelect, E, &[s(PageDown)]),
-    row(CaretSelectNext, E, &[a(l(b'J'))]),
-    row(CaretDropLast, E, &[sa(l(b'J'))]),
-    row(CaretSelectEvery, E, &[cas(l(b'J'))]),
-    row(CaretAddAbove, E, &[ca(Up)]),
-    row(CaretAddBelow, E, &[ca(Down)]),
-    row(CaretSingle, E, &[]),
-    row(CodeDefinition, E, &[c(l(b'B'))]),
-    row(CodeImplementation, E, &[ca(l(b'B'))]),
-    row(CodeUsages, E, &[a(F(7)), s(F(12))]),
-    row(CodeSignature, E, &[c(l(b'P'))]),
-    row(CodeFixes, E, &[a(Enter)]),
-    row(CodeNextChange, E, &[k(F(7))]),
-    row(CodePrevChange, E, &[s(F(7))]),
-    row(DocsRaw, E, &[]),
-    row(DocsRendered, E, &[]),
-    row(ViewWrap, E, &[a(l(b'Z'))]),
-    row(SignaturePrev, &[Signature], &[k(Up)]),
-    row(SignatureNext, &[Signature], &[k(Down)]),
+    row(NavBack, EDITOR, &[alt(Left)]),
+    row(NavForward, EDITOR, &[alt(Right)]),
+    row(CaretLeft, EDITOR, &[plain(Left)]),
+    row(CaretRight, EDITOR, &[plain(Right)]),
+    row(CaretUp, EDITOR, &[plain(Up)]),
+    row(CaretDown, EDITOR, &[plain(Down)]),
+    row(CaretWordLeft, EDITOR, &[ctrl(Left)]),
+    row(CaretWordRight, EDITOR, &[ctrl(Right)]),
+    row(CaretLineStart, EDITOR, &[plain(Home)]),
+    row(CaretLineEnd, EDITOR, &[plain(End)]),
+    row(CaretFileStart, EDITOR, &[ctrl(Home)]),
+    row(CaretFileEnd, EDITOR, &[ctrl(End)]),
+    row(CaretPageUp, EDITOR, &[plain(PageUp)]),
+    row(CaretPageDown, EDITOR, &[plain(PageDown)]),
+    row(CaretLeftSelect, EDITOR, &[shift(Left)]),
+    row(CaretRightSelect, EDITOR, &[shift(Right)]),
+    row(CaretUpSelect, EDITOR, &[shift(Up)]),
+    row(CaretDownSelect, EDITOR, &[shift(Down)]),
+    row(CaretWordLeftSelect, EDITOR, &[ctrl_shift(Left)]),
+    row(CaretWordRightSelect, EDITOR, &[ctrl_shift(Right)]),
+    row(CaretLineStartSelect, EDITOR, &[shift(Home)]),
+    row(CaretLineEndSelect, EDITOR, &[shift(End)]),
+    row(CaretFileStartSelect, EDITOR, &[ctrl_shift(Home)]),
+    row(CaretFileEndSelect, EDITOR, &[ctrl_shift(End)]),
+    row(CaretPageUpSelect, EDITOR, &[shift(PageUp)]),
+    row(CaretPageDownSelect, EDITOR, &[shift(PageDown)]),
+    row(CaretSelectNext, EDITOR, &[alt(letter(b'J'))]),
+    row(CaretDropLast, EDITOR, &[alt_shift(letter(b'J'))]),
+    row(CaretSelectEvery, EDITOR, &[ctrl_alt_shift(letter(b'J'))]),
+    row(CaretAddAbove, EDITOR, &[ctrl_alt(Up)]),
+    row(CaretAddBelow, EDITOR, &[ctrl_alt(Down)]),
+    row(CaretSingle, EDITOR, &[]),
+    row(CodeDefinition, EDITOR, &[ctrl(letter(b'B'))]),
+    row(CodeImplementation, EDITOR, &[ctrl_alt(letter(b'B'))]),
+    row(CodeUsages, EDITOR, &[alt(F(7)), shift(F(12))]),
+    row(CodeSignature, EDITOR, &[ctrl(letter(b'P'))]),
+    row(CodeFixes, EDITOR, &[alt(Enter)]),
+    row(CodeNextChange, EDITOR, &[plain(F(7))]),
+    row(CodePrevChange, EDITOR, &[shift(F(7))]),
+    row(DocsRaw, EDITOR, &[]),
+    row(DocsRendered, EDITOR, &[]),
+    row(ViewWrap, EDITOR, &[alt(letter(b'Z'))]),
+    row(SignaturePrev, &[Signature], &[plain(Up)]),
+    row(SignatureNext, &[Signature], &[plain(Down)]),
     // Правка поля строки ввода - раньше её переключателей: Ctrl+Alt+C копирует.
-    fixed(CaretLeft, P, &[k(Left)]),
-    fixed(CaretRight, P, &[k(Right)]),
-    fixed(CaretWordLeft, P, &[c(Left)]),
-    fixed(CaretWordRight, P, &[c(Right)]),
-    fixed(CaretLineStart, P, &[k(Home)]),
-    fixed(CaretLineEnd, P, &[k(End)]),
-    fixed(CaretLeftSelect, P, &[s(Left)]),
-    fixed(CaretRightSelect, P, &[s(Right)]),
-    fixed(CaretWordLeftSelect, P, &[cs(Left)]),
-    fixed(CaretWordRightSelect, P, &[cs(Right)]),
-    fixed(CaretLineStartSelect, P, &[s(Home)]),
-    fixed(CaretLineEndSelect, P, &[s(End)]),
-    fixed(EditBackspace, &[Prompt, Completion, Menu], &[k(Backspace)]),
-    fixed(EditDelete, P, &[k(Delete)]),
-    fixed(EditDeleteWordLeft, P, &[c(Backspace)]),
-    fixed(EditDeleteWordRight, P, &[c(Delete)]),
-    fixed(EditCopy, P, &[c(l(b'C'))]),
-    fixed(EditCut, P, &[c(l(b'X'))]),
-    fixed(EditPaste, P, &[c(l(b'V'))]),
-    fixed(EditUndo, P, &[c(l(b'Z'))]),
-    fixed(EditRedo, P, &[cs(l(b'Z')), c(l(b'Y'))]),
-    fixed(EditSelectAll, P, &[c(l(b'A'))]),
-    row(FindInFile, G, &[c(l(b'F'))]),
-    row(ReplaceInFile, G, &[c(l(b'R'))]),
-    row(FindNext, &[Editor, Prompt], &[k(F(3))]),
-    row(FindPrev, &[Editor, Prompt], &[s(F(3))]),
-    row(FindCase, P, &[a(l(b'C'))]),
-    row(FindWord, P, &[a(l(b'W'))]),
-    row(FindRegex, P, &[a(l(b'R'))]),
-    row(FindSelectFound, P, &[a(Enter)]),
+    fixed(CaretLeft, PROMPT, &[plain(Left)]),
+    fixed(CaretRight, PROMPT, &[plain(Right)]),
+    fixed(CaretWordLeft, PROMPT, &[ctrl(Left)]),
+    fixed(CaretWordRight, PROMPT, &[ctrl(Right)]),
+    fixed(CaretLineStart, PROMPT, &[plain(Home)]),
+    fixed(CaretLineEnd, PROMPT, &[plain(End)]),
+    fixed(CaretLeftSelect, PROMPT, &[shift(Left)]),
+    fixed(CaretRightSelect, PROMPT, &[shift(Right)]),
+    fixed(CaretWordLeftSelect, PROMPT, &[ctrl_shift(Left)]),
+    fixed(CaretWordRightSelect, PROMPT, &[ctrl_shift(Right)]),
+    fixed(CaretLineStartSelect, PROMPT, &[shift(Home)]),
+    fixed(CaretLineEndSelect, PROMPT, &[shift(End)]),
+    fixed(
+        EditBackspace,
+        &[Prompt, Completion, Menu],
+        &[plain(Backspace)],
+    ),
+    fixed(EditDelete, PROMPT, &[plain(Delete)]),
+    fixed(EditDeleteWordLeft, PROMPT, &[ctrl(Backspace)]),
+    fixed(EditDeleteWordRight, PROMPT, &[ctrl(Delete)]),
+    fixed(EditCopy, PROMPT, &[ctrl(letter(b'C'))]),
+    fixed(EditCut, PROMPT, &[ctrl(letter(b'X'))]),
+    fixed(EditPaste, PROMPT, &[ctrl(letter(b'V'))]),
+    fixed(EditUndo, PROMPT, &[ctrl(letter(b'Z'))]),
+    fixed(
+        EditRedo,
+        PROMPT,
+        &[ctrl_shift(letter(b'Z')), ctrl(letter(b'Y'))],
+    ),
+    fixed(EditSelectAll, PROMPT, &[ctrl(letter(b'A'))]),
+    row(FindInFile, GLOBAL, &[ctrl(letter(b'F'))]),
+    row(ReplaceInFile, GLOBAL, &[ctrl(letter(b'R'))]),
+    row(FindNext, &[Editor, Prompt], &[plain(F(3))]),
+    row(FindPrev, &[Editor, Prompt], &[shift(F(3))]),
+    row(FindCase, PROMPT, &[alt(letter(b'C'))]),
+    row(FindWord, PROMPT, &[alt(letter(b'W'))]),
+    row(FindRegex, PROMPT, &[alt(letter(b'R'))]),
+    row(FindSelectFound, PROMPT, &[alt(Enter)]),
     row(
         ListOpenAside,
         &[Prompt, PromptList, Tree, Menu],
-        &[s(Enter)],
+        &[shift(Enter)],
     ),
-    row(TreeNewFile, &[Tree], &[k(Insert)]),
+    row(TreeNewFile, &[Tree], &[plain(Insert)]),
     row(TreeNewFolder, &[Tree], &[]),
-    row(TreeRename, &[Tree], &[s(F(6)), k(F(2))]),
-    row(TreeDelete, &[Tree], &[k(Delete)]),
-    row(ViewZoomIn, &[Viewer], &[k(Equal), k(NumAdd)]),
-    row(ViewZoomOut, &[Viewer], &[k(Minus), k(NumSubtract)]),
-    row(ViewZoomToggle, &[Viewer], &[k(Digit(0))]),
-    row(ArchiveUnpack, &[Viewer], &[k(Enter)]),
-    row(RecentForget, &[Menu, Welcome], &[k(Delete)]),
-    fixed(CommonCancel, EVERYWHERE, &[k(Esc)]),
-    fixed(ListUp, LISTS, &[k(Up)]),
-    fixed(ListDown, LISTS, &[k(Down)]),
-    fixed(ListPageUp, LISTS, &[k(PageUp)]),
-    fixed(ListPageDown, LISTS, &[k(PageDown)]),
-    fixed(ListFirst, PICKS, &[k(Home)]),
-    fixed(ListLast, PICKS, &[k(End)]),
+    row(TreeRename, &[Tree], &[shift(F(6)), plain(F(2))]),
+    row(TreeDelete, &[Tree], &[plain(Delete)]),
+    row(ViewZoomIn, &[Viewer], &[plain(Equal), plain(NumAdd)]),
+    row(ViewZoomOut, &[Viewer], &[plain(Minus), plain(NumSubtract)]),
+    row(ViewZoomToggle, &[Viewer], &[plain(Digit(0))]),
+    row(ArchiveUnpack, &[Viewer], &[plain(Enter)]),
+    row(RecentForget, &[Menu, Welcome], &[plain(Delete)]),
+    fixed(CommonCancel, EVERYWHERE, &[plain(Esc)]),
+    fixed(ListUp, LISTS, &[plain(Up)]),
+    fixed(ListDown, LISTS, &[plain(Down)]),
+    fixed(ListPageUp, LISTS, &[plain(PageUp)]),
+    fixed(ListPageDown, LISTS, &[plain(PageDown)]),
+    fixed(ListFirst, PICKS, &[plain(Home)]),
+    fixed(ListLast, PICKS, &[plain(End)]),
     fixed(
         ListAccept,
         &[Menu, Modal, Question, Prompt, PromptList, Welcome, Tree],
-        &[k(Enter)],
+        &[plain(Enter)],
     ),
-    fixed(CompletionInsert, &[Completion], &[k(Tab)]),
-    fixed(ListExtendUp, &[Tree], &[s(Up)]),
-    fixed(ListExtendDown, &[Tree], &[s(Down)]),
-    fixed(TreeCollapse, &[Tree], &[k(Left)]),
-    fixed(TreeExpand, &[Tree], &[k(Right)]),
-    fixed(ButtonPress, BUTTONS, &[k(Space)]),
-    fixed(FocusNext, FOCUS, &[k(Tab)]),
-    fixed(FocusPrev, FOCUS, &[s(Tab)]),
-    fixed(ChoicePrev, &[Settings, Modal, Question], &[k(Left)]),
-    fixed(ChoiceNext, &[Settings], &[k(Right), k(Enter), k(Space)]),
-    fixed(ChoiceNext, BUTTONS, &[k(Right)]),
+    fixed(CompletionInsert, &[Completion], &[plain(Tab)]),
+    fixed(ListExtendUp, &[Tree], &[shift(Up)]),
+    fixed(ListExtendDown, &[Tree], &[shift(Down)]),
+    fixed(TreeCollapse, &[Tree], &[plain(Left)]),
+    fixed(TreeExpand, &[Tree], &[plain(Right)]),
+    fixed(ButtonPress, BUTTONS, &[plain(Space)]),
+    fixed(FocusNext, FOCUS, &[plain(Tab)]),
+    fixed(FocusPrev, FOCUS, &[shift(Tab)]),
+    fixed(ChoicePrev, &[Settings, Modal, Question], &[plain(Left)]),
+    fixed(
+        ChoiceNext,
+        &[Settings],
+        &[plain(Right), plain(Enter), plain(Space)],
+    ),
+    fixed(ChoiceNext, BUTTONS, &[plain(Right)]),
     fixed(
         UsagesFilter,
         &[Menu],
         &[
-            k(Digit(1)),
-            k(Digit(2)),
-            k(Digit(3)),
-            k(Digit(4)),
-            k(Digit(5)),
-            k(Digit(6)),
-            k(Digit(7)),
+            plain(Digit(1)),
+            plain(Digit(2)),
+            plain(Digit(3)),
+            plain(Digit(4)),
+            plain(Digit(5)),
+            plain(Digit(6)),
+            plain(Digit(7)),
         ],
     ),
 ];
@@ -268,12 +284,12 @@ const NONE: &str = "none";
 /// Раскладка: умолчания и переопределения пользователя по порядку файла настроек.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bindings {
-    own: Vec<(KeyAction, Vec<Shortcut>)>,
+    overrides: Vec<(KeyAction, Vec<Shortcut>)>,
 }
 
 /// Почему сочетание не назначено.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Refusal {
+pub enum BindError {
     /// У действия нет перенастраиваемых сочетаний.
     Fixed(KeyAction),
     /// В этом контексте сочетание у неизменяемого действия.
@@ -290,7 +306,7 @@ pub enum Refusal {
 
 /// Сочетание действия в контексте.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Bound {
+pub struct ActiveBinding {
     pub act: KeyAction,
     pub context: Context,
     pub stroke: Shortcut,
@@ -337,15 +353,15 @@ pub(super) fn changeable(act: KeyAction) -> Option<&'static Binding> {
 }
 
 impl Bindings {
-    fn own(&self, act: KeyAction) -> Option<&[Shortcut]> {
-        let own = self.own.iter().find(|(owned, _)| *owned == act);
+    fn override_for(&self, act: KeyAction) -> Option<&[Shortcut]> {
+        let own = self.overrides.iter().find(|(owned, _)| *owned == act);
 
         own.map(|(_, strokes)| strokes.as_slice())
     }
 
     /// Пользовательское действие с этим сочетанием в контексте.
     fn owner(&self, context: Context, stroke: Shortcut) -> Option<KeyAction> {
-        self.own
+        self.overrides
             .iter()
             .filter(|(act, strokes)| {
                 strokes.contains(&stroke)
@@ -357,16 +373,16 @@ impl Bindings {
 
     /// Все сочетания по контекстам. Умолчание, которое пользователь отдал другому действию в
     /// том же контексте, с действия снимается.
-    pub fn table(&self) -> Vec<Bound> {
+    pub fn table(&self) -> Vec<ActiveBinding> {
         let mut table = Vec::new();
         for row in DEFAULTS {
-            let own = (!row.fixed).then(|| self.own(row.act)).flatten();
+            let own = (!row.fixed).then(|| self.override_for(row.act)).flatten();
             for &context in row.contexts {
                 for &stroke in own.unwrap_or(row.strokes) {
                     let taken =
                         !row.fixed && own.is_none() && self.owner(context, stroke).is_some();
                     if !taken {
-                        table.push(Bound {
+                        table.push(ActiveBinding {
                             act: row.act,
                             context,
                             stroke,
@@ -387,13 +403,13 @@ impl Bindings {
 
     /// Изменено ли действие пользователем.
     pub fn changed(&self, act: KeyAction) -> bool {
-        self.own(act).is_some()
+        self.override_for(act).is_some()
     }
 
     /// Назначает действию сочетания `strokes` целиком; список, равный умолчанию, снимает
     /// переопределение.
-    pub fn set(&mut self, act: KeyAction, strokes: Vec<Shortcut>) -> Result<(), Refusal> {
-        let row = changeable(act).ok_or(Refusal::Fixed(act))?;
+    pub fn set(&mut self, act: KeyAction, strokes: Vec<Shortcut>) -> Result<(), BindError> {
+        let row = changeable(act).ok_or(BindError::Fixed(act))?;
         let table = self.table();
         for &stroke in &strokes {
             for &context in row.contexts {
@@ -401,17 +417,17 @@ impl Bindings {
                     && !stroke.mods.has(Mods::ALT)
                     && !stroke.mods.has(Mods::SUPER);
                 if bare && stroke.key.types_text() && types_in(context) {
-                    return Err(Refusal::Types(stroke, context));
+                    return Err(BindError::Types(stroke, context));
                 }
                 let same = table.iter().filter(|bound| {
                     bound.context == context && bound.stroke == stroke && bound.act != act
                 });
                 for bound in same {
                     if bound.fixed {
-                        return Err(Refusal::Locked(stroke, context));
+                        return Err(BindError::Locked(stroke, context));
                     }
                     if self.changed(bound.act) {
-                        return Err(Refusal::Collision {
+                        return Err(BindError::Collision {
                             stroke,
                             context,
                             first: bound.act,
@@ -420,9 +436,9 @@ impl Bindings {
                 }
             }
         }
-        self.own.retain(|(owned, _)| *owned != act);
+        self.overrides.retain(|(owned, _)| *owned != act);
         if strokes != row.strokes {
-            self.own.push((act, strokes));
+            self.overrides.push((act, strokes));
         }
 
         Ok(())
@@ -459,7 +475,7 @@ impl Bindings {
     }
 
     /// Действия с этим сочетанием во всех контекстах.
-    pub fn same(&self, stroke: Shortcut) -> Vec<(KeyAction, Context)> {
+    pub fn actions_for(&self, stroke: Shortcut) -> Vec<(KeyAction, Context)> {
         let table = self.table();
 
         table
@@ -505,7 +521,7 @@ impl Bindings {
 
 /// Сочетания действия по таблице раскладки (`Bindings::table`): в первом его перенастраиваемом
 /// контексте.
-pub fn strokes_in(table: &[Bound], act: KeyAction) -> Vec<Shortcut> {
+pub fn strokes_in(table: &[ActiveBinding], act: KeyAction) -> Vec<Shortcut> {
     let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
     let context = first.map(|bound| bound.context);
 

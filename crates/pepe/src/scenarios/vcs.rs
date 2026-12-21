@@ -23,7 +23,7 @@ use crate::{
     layout::view::FRAME,
     panes::view::tab_bar_area,
     status::view::Notice,
-    system::{PreparedReview, Target},
+    system::{PreparedReview, ReviewTarget},
     texts::view::{Caret, Decorations},
     vcs::msg::VcsMsg,
 };
@@ -61,7 +61,7 @@ impl Git {
         run.map(drop)
     }
 
-    pub fn prepare(&mut self, target: &Target) -> PreparedReview {
+    pub fn prepare(&mut self, target: &ReviewTarget) -> PreparedReview {
         self.calls.push(format!("prepare {target:?}"));
 
         self.prepared.clone().unwrap_or(Err("просмотра нет".into()))

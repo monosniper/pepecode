@@ -93,7 +93,7 @@ pub(super) fn rows(vcs: &Vcs, checkout: bool, typed: &str) -> Vec<Row> {
                 .collect()
         }
     };
-    let query = fuzzy::Query::new(typed);
+    let query = fuzzy::FuzzyQuery::new(typed);
 
     (names.into_iter())
         .map(|(label, remote)| match remote {

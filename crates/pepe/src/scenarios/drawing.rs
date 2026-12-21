@@ -4,7 +4,7 @@ use std::time::Duration;
 
 use pepe_lib::editor::{
     blink::BLINK,
-    scroll::{BAR_FADE, BAR_HOLD},
+    scroll::{BAR_FADE, BAR_VISIBLE_TIME},
 };
 use pepe_ui::{
     draw::{Item, TextDecorations},
@@ -328,7 +328,7 @@ fn bar_shows_after_the_scroll_and_fades() {
         let gone = frame(h);
         assert!(half != full && half != gone && gone != full);
         let frames = h.exec.frame_count();
-        h.pass(BAR_HOLD * 3);
+        h.pass(BAR_VISIBLE_TIME * 3);
         assert_eq!(h.exec.frame_count(), frames);
     });
 }
@@ -423,7 +423,7 @@ fn glide_stopped_on_its_way_leaves_the_bar() {
         h.settle();
         h.wait(100);
         let frames = h.exec.frame_count();
-        h.pass(BAR_HOLD + BAR_FADE * 2);
+        h.pass(BAR_VISIBLE_TIME + BAR_FADE * 2);
         assert!(
             h.exec.frame_count() > frames,
             "полоса видна и гаснет кадрами"

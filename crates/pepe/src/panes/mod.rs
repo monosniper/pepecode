@@ -21,7 +21,7 @@ use msg::{PanesEvent, PanesMsg, TabOrder};
 use pepe_core::Cursor;
 use pepe_lib::{
     editor::scroll::wheel_of,
-    infra::util::{located, name},
+    infra::util::{display_path, name},
     platform,
 };
 use pepe_ui::draw::{
@@ -469,7 +469,7 @@ impl Component for Panes {
                 let tip = (!cross && !pulled).then(|| {
                     let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
                     let home = platform::home().unwrap_or_default();
-                    let text = TooltipText::Text(located(path, root, &home).into());
+                    let text = TooltipText::Text(display_path(path, root, &home).into());
 
                     TooltipContent { text, anchor: spot }
                 });

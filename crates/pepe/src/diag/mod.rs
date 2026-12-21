@@ -303,7 +303,8 @@ impl CheckProblemsState {
         };
         self.problems.retain_mut(|problem| {
             let span = (problem.start, problem.end);
-            let span = pepe_lib::lang::syntax::follow::moved_span(span, &moves, |spot| spot.chars);
+            let span =
+                pepe_lib::lang::syntax::edit_tracking::moved_span(span, &moves, |spot| spot.chars);
             if let Some((start, end)) = span {
                 (problem.start, problem.end) = (start, end);
             }

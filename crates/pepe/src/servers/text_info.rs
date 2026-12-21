@@ -7,7 +7,7 @@ use pepe_lib::{
     diag::Problem,
     lang::{
         semantic_tokens::Token,
-        syntax::follow::{moved_span, shift_token},
+        syntax::edit_tracking::{moved_span, shift_token},
     },
 };
 use pepe_ui::draw::TextDecorations;

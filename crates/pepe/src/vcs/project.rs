@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_lib::{
-    infra::process::LOCAL,
+    infra::process::LOCAL_TIMEOUT,
     vcs::{
         git,
         status::{STATUS, of_letter, parse},
@@ -91,7 +91,9 @@ impl Vcs {
                 "HEAD",
             ];
 
-            GitOutput(Some(world.git(&root, &range, LOCAL).unwrap_or_default()))
+            GitOutput(Some(
+                world.git(&root, &range, LOCAL_TIMEOUT).unwrap_or_default(),
+            ))
         });
         cx.query(query.in_slot(REVIEWED), VcsMsg::Reviewed);
     }
@@ -165,14 +167,18 @@ impl Vcs {
         }
         let root = self.root.clone();
         let query = Query::new(WorkQueue::Git, move |world| {
-            let head = world.git(&root, &["symbolic-ref", "--short", "-q", "HEAD"], LOCAL);
+            let head = world.git(
+                &root,
+                &["symbolic-ref", "--short", "-q", "HEAD"],
+                LOCAL_TIMEOUT,
+            );
             let locals = [
                 "for-each-ref",
                 "--sort=-committerdate",
                 "--format=%(refname:short)",
                 "refs/heads",
             ];
-            let locals = world.git(&root, &locals, LOCAL).unwrap_or_default();
+            let locals = world.git(&root, &locals, LOCAL_TIMEOUT).unwrap_or_default();
             let repo = world.stamp(&root.join(".git")).is_ok_and(|it| it.is_some());
 
             LocalBranches {
@@ -226,8 +232,8 @@ impl Vcs {
         let (asked, root) = (self.status_asked, self.root.clone());
         let question = format!("status {}", root.display());
         let query = Query::new(WorkQueue::Git, move |world| {
-            let top = world.git(&root, &["rev-parse", "--show-toplevel"], LOCAL);
-            let listed = top.and_then(|top| Ok((top, world.git(&root, &STATUS, LOCAL)?)));
+            let top = world.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT);
+            let listed = top.and_then(|top| Ok((top, world.git(&root, &STATUS, LOCAL_TIMEOUT)?)));
             let said = listed.map(|(top, listed)| format!("{}\0{listed}", top.trim_end()));
 
             GitOutput(Some(said.unwrap_or_default()))

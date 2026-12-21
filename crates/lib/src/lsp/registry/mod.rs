@@ -13,7 +13,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-pub use install::provide;
+pub use install::find_or_install;
 
 use crate::lang::syntax::Language;
 use crate::lsp::Program;
@@ -47,7 +47,7 @@ pub struct Build {
 
 /// Запись реестра: сервер, его языки, команда и установка.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Entry {
+pub struct ServerEntry {
     /// Имя сервера: в окошке нехватки, проверке окружения и каталоге серверов.
     pub name: String,
     /// Номера модулей языков (`Language::MODULES`).
@@ -63,18 +63,18 @@ pub struct Entry {
 /// Своя запись языка из настроек; пустое поле - как во встроенной. Своя команда без своей
 /// установки ничего не ставит.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Custom {
+pub struct ServerOverride {
     pub command: String,
     pub install: Option<Install>,
     pub name: String,
 }
 
 /// Встроенные записи.
-fn builtin() -> Vec<Entry> {
+fn builtin() -> Vec<ServerEntry> {
     let modules = |names: &[&str]| names.iter().filter_map(|name| module(name)).collect();
 
     vec![
-        Entry {
+        ServerEntry {
             name: "PHPantom".into(),
             modules: modules(&["php"]),
             command: "{dir}/phpantom_lsp".into(),
@@ -88,7 +88,7 @@ fn builtin() -> Vec<Entry> {
             },
             review: None,
         },
-        Entry {
+        ServerEntry {
             name: "typescript-language-server".into(),
             modules: modules(&["javascript", "typescript"]),
             command: "node {dir}/node_modules/typescript-language-server/lib/cli.mjs --stdio"
@@ -99,7 +99,7 @@ fn builtin() -> Vec<Entry> {
             ]),
             review: None,
         },
-        Entry {
+        ServerEntry {
             name: "rust-analyzer".into(),
             modules: modules(&["rust"]),
             command: "rust-analyzer".into(),
@@ -120,20 +120,20 @@ pub fn module(name: &str) -> Option<usize> {
 }
 
 /// Запись сервера модуля `module` с настройками `custom`; `None` - у языка сервера нет.
-pub fn entry(module: usize, custom: &[Custom]) -> Option<Entry> {
+pub fn entry(module: usize, custom: &[ServerOverride]) -> Option<ServerEntry> {
     let own = &custom[module];
     let builtin = builtin()
         .into_iter()
         .find(|entry| entry.modules.contains(&module));
-    if *own == Custom::default() {
+    if *own == ServerOverride::default() {
         return builtin.map(|mut entry| {
             entry
                 .modules
-                .retain(|&other| custom[other] == Custom::default());
+                .retain(|&other| custom[other] == ServerOverride::default());
             entry
         });
     }
-    let mut entry = builtin.unwrap_or_else(|| Entry {
+    let mut entry = builtin.unwrap_or_else(|| ServerEntry {
         name: Language::MODULES[module].into(),
         modules: Vec::new(),
         command: String::new(),
@@ -156,8 +156,8 @@ pub fn entry(module: usize, custom: &[Custom]) -> Option<Entry> {
 }
 
 /// Записи серверов всех языков, каждая один раз.
-pub fn entries(custom: &[Custom]) -> Vec<Entry> {
-    let mut all: Vec<Entry> = Vec::new();
+pub fn entries(custom: &[ServerOverride]) -> Vec<ServerEntry> {
+    let mut all: Vec<ServerEntry> = Vec::new();
     for module in 0..Language::MODULES.len() {
         if let Some(entry) = entry(module, custom).filter(|entry| !all.contains(entry)) {
             all.push(entry);
@@ -168,7 +168,7 @@ pub fn entries(custom: &[Custom]) -> Vec<Entry> {
 }
 
 /// Есть ли у модуля `module` языковой сервер; у остальных - только подсветка.
-pub fn has_server(module: usize, custom: &[Custom]) -> bool {
+pub fn has_server(module: usize, custom: &[ServerOverride]) -> bool {
     entry(module, custom).is_some()
 }
 
@@ -224,7 +224,7 @@ impl Install {
     }
 }
 
-impl Entry {
+impl ServerEntry {
     /// Каталог сервера в каталоге серверов `servers`; у скачанного - с версией.
     pub fn dir(&self, servers: &Path) -> PathBuf {
         let dir = servers.join(&self.name);
@@ -259,7 +259,7 @@ impl Entry {
         let program = match first.strip_prefix("{dir}/") {
             Some(inside) => {
                 let name = Path::new(inside).file_name().and_then(|name| name.to_str());
-                let placed = PathBuf::from(placed(first, dir));
+                let placed = PathBuf::from(expand_dir(first, dir));
                 name.and_then(look)
                     .or(Some(placed).filter(|path| has(path)))
             }
@@ -271,7 +271,7 @@ impl Entry {
         let program = program.ok_or_else(|| Phrase::NoProgram(&first).to_string())?;
         let mut command = vec![program.into_os_string()];
         for word in words {
-            let placed = placed(word, dir);
+            let placed = expand_dir(word, dir);
             if word.contains("{dir}") && !has(Path::new(&placed)) {
                 return Err(Phrase::NoProgram(&Path::new(&placed).display()).to_string());
             }
@@ -283,7 +283,7 @@ impl Entry {
 }
 
 /// Слово команды с каталогом сервера вместо `{dir}`.
-fn placed(word: &str, dir: &Path) -> OsString {
+fn expand_dir(word: &str, dir: &Path) -> OsString {
     let mut placed = OsString::new();
     for (index, part) in word.split("{dir}").enumerate() {
         if index > 0 {
@@ -299,8 +299,8 @@ fn placed(word: &str, dir: &Path) -> OsString {
 mod tests {
     use super::*;
 
-    fn custom() -> Vec<Custom> {
-        vec![Custom::default(); Language::MODULES.len()]
+    fn custom() -> Vec<ServerOverride> {
+        vec![ServerOverride::default(); Language::MODULES.len()]
     }
 
     #[test]
@@ -340,7 +340,7 @@ mod tests {
         assert!(rust.review.is_some());
 
         let python = module("python").unwrap();
-        custom[python] = Custom {
+        custom[python] = ServerOverride {
             command: "pylsp".into(),
             install: Some(Install::Package("python3-pylsp".into())),
             name: "pylsp".into(),
@@ -385,7 +385,7 @@ mod tests {
     fn command_is_located_in_path_or_in_the_server_folder() {
         let dir = Path::new("/d/s/x");
         let home = Path::new("/h");
-        let entry = |command: &str| Entry {
+        let entry = |command: &str| ServerEntry {
             name: "x".into(),
             modules: Vec::new(),
             command: command.into(),

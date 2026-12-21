@@ -4,7 +4,7 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::Cursor;
 use pepe_lib::search::{
-    files::{FILES, WALKED, by_tail, split_place},
+    files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_place},
     fuzzy,
 };
 use pepe_ui::{draw::pen::FileRow, text::Phrase};
@@ -70,7 +70,7 @@ impl FileMatch {
             letters: Vec::new(),
             place,
         };
-        let found = fuzzy::Query::new(typed).find(hit.parts().1);
+        let found = fuzzy::FuzzyQuery::new(typed).find(hit.parts().1);
         hit.letters = found.map_or(Vec::new(), |found| found.letters());
 
         hit
@@ -176,7 +176,7 @@ impl Search {
             Answer::Failed => Default::default(),
         };
         if cut {
-            cx.send(StatusMsg::Show(Phrase::WalkLimit(WALKED).to_string()));
+            cx.send(StatusMsg::Show(Phrase::WalkLimit(MAX_FILES).to_string()));
         }
         let Some((_, files)) = self.files() else {
             self.saved.files.names = Arc::new(names);
@@ -204,11 +204,11 @@ impl Search {
                 return Vec::new();
             }
             let mut found = match absolute {
-                true => by_tail(&names, &typed),
+                true => by_path_suffix(&names, &typed),
                 false => Vec::new(),
             };
-            for file in fuzzy::rank(&names, &typed, true, FILES) {
-                if found.len() < FILES && !found.contains(&file) {
+            for file in fuzzy::rank(&names, &typed, true, MAX_RESULTS) {
+                if found.len() < MAX_RESULTS && !found.contains(&file) {
                     found.push(file);
                 }
             }

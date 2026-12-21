@@ -1,6 +1,6 @@
 //! Буфер обмена: запись и чтение по порядку просьб, метка строк, скопированных без выделения.
 
-use pepe_lib::infra::clipboard::{Clipboard, Link};
+use pepe_lib::infra::clipboard::{Clipboard, ClipboardHandle};
 
 /// Текст буфера обмена.
 #[derive(Clone, Debug, PartialEq)]
@@ -58,7 +58,7 @@ impl SystemClipboard {
         })
     }
 
-    pub(crate) fn link(&self) -> Link {
+    pub(crate) fn link(&self) -> ClipboardHandle {
         self.clipboard.link()
     }
 

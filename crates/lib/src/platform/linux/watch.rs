@@ -22,7 +22,7 @@ type WatchedDirs = Arc<Mutex<HashMap<WatchDescriptor, PathBuf>>>;
 /// Переносит пути подписок внутри `old` в `new`.
 fn retarget(watched: &mut HashMap<WatchDescriptor, PathBuf>, old: &Path, new: &Path) {
     for dir in watched.values_mut() {
-        if let Some(moved) = crate::infra::util::moved(dir, old, new) {
+        if let Some(moved) = crate::infra::util::path_after_move(dir, old, new) {
             *dir = moved;
         }
     }
@@ -48,7 +48,7 @@ impl Watcher {
         let mut inotify = Inotify::init()?;
         let watched: WatchedDirs = Arc::default();
         let (watches, shared) = (inotify.watches(), watched.clone());
-        crate::infra::guard::spawn("слежка за диском", move || {
+        crate::infra::panics::spawn("слежка за диском", move || {
             let mut buffer = [0; 16 * 1024];
             // Прежние пути переименований по cookie и номер пачки: пара `MOVED_FROM` и
             // `MOVED_TO` переносит подписки каталогов внутри переименованного. Пара может
@@ -98,7 +98,10 @@ impl Watcher {
                 }
                 from.retain(|_, (_, at)| *at == batch);
                 let paths = (paths.into_iter())
-                    .map(|(path, presence)| FileChange { path, presence })
+                    .map(|(path, presence)| FileChange {
+                        path,
+                        existence_changed: presence,
+                    })
                     .collect();
                 // Ошибка отправки означает, что цикл событий уже завершён.
                 if proxy.send_event(Ok((paths, lost))).is_err() {

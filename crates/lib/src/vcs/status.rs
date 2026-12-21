@@ -66,7 +66,7 @@ pub fn of_letter(letter: &str) -> GitStatus {
 
 #[cfg(test)]
 mod tests {
-    use crate::infra::process::LOCAL;
+    use crate::infra::process::LOCAL_TIMEOUT;
     use crate::vcs::git;
 
     use super::*;
@@ -112,7 +112,7 @@ mod tests {
     #[test]
     fn real_git_status_lists_the_working_tree() {
         let root = crate::infra::util::TempDir::new("status");
-        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL).unwrap();
+        let run = |arguments: &[&str]| git::run(&root, arguments, LOCAL_TIMEOUT).unwrap();
         run(&["init", "-q"]);
         std::fs::write(root.join(".gitignore"), "skip/\n").unwrap();
         std::fs::write(root.join("kept.rs"), "a").unwrap();

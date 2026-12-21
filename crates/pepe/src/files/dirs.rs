@@ -11,8 +11,8 @@ use crate::{
     },
     status::msg::StatusMsg,
 };
-use pepe_core::Entry;
-use pepe_lib::infra::guard::NOTICE;
+use pepe_core::DiskEntry;
+use pepe_lib::infra::panics::NOTICE;
 use std::{
     collections::HashSet,
     path::{Path, PathBuf},
@@ -86,7 +86,7 @@ impl Files {
         &mut self,
         dir: PathBuf,
         loud: bool,
-        answer: Answer<Result<Vec<Entry>, String>>,
+        answer: Answer<Result<Vec<DiskEntry>, String>>,
         cx: &mut Cx<Self>,
     ) {
         let read = match answer {

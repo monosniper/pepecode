@@ -36,7 +36,7 @@ pub enum ChatUpdate {
 /// Готовый запуск чата: команда из настроек, её слова с полным путём программы и продолжается
 /// ли записанная сессия.
 #[derive(Debug)]
-pub struct Launch {
+pub struct ChatCommand {
     pub command: String,
     pub words: Vec<OsString>,
     pub resume: bool,
@@ -46,7 +46,7 @@ pub struct Launch {
 pub const TITLE: &str = "# Claude: ";
 
 /// Наибольшая длина пояснения к вызову инструмента, в символах.
-const BRIEF: usize = 160;
+const MAX_TOOL_SUMMARY: usize = 160;
 
 /// Предел строки вывода claude (одного события JSON), байт: длиннее - пропускается с пометкой
 /// в стенограмме.
@@ -67,7 +67,7 @@ pub enum Process {
 }
 
 /// Что получает поток чата: строки ввода и место процесса.
-pub struct Feed {
+pub struct ChatThreadInput {
     pub lines: Receiver<String>,
     pub process: Arc<Mutex<Process>>,
 }
@@ -88,12 +88,12 @@ impl fmt::Debug for Chat {
 /// Готовит запуск `claude` командой `command` (`process::command`) в каталоге `root`
 /// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
 /// потока.
-pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, String> {
+pub fn prepare(command: &str, root: &Path, session: &str) -> Result<ChatCommand, String> {
     let home = crate::platform::home().ok_or(t(UiText::NoHome))?;
     let words = crate::infra::process::command(command, &home)?;
-    let resume = recorded(root, session).is_some_and(|file| file.exists());
+    let resume = session_file(root, session).is_some_and(|file| file.exists());
 
-    Ok(Launch {
+    Ok(ChatCommand {
         command: command.to_owned(),
         words,
         resume,
@@ -103,7 +103,7 @@ pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, Stri
 /// Запускает готовый `launch` в каталоге `root`. Сессия `session` продолжается, если Claude Code
 /// её уже записал, иначе начинается.
 pub fn spawn(
-    launch: &Launch,
+    launch: &ChatCommand,
     root: &Path,
     session: &str,
 ) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), String> {
@@ -165,10 +165,10 @@ pub fn spawn(
 
 impl Chat {
     /// Чат и то, что получает его поток.
-    pub fn new() -> (Chat, Feed) {
+    pub fn new() -> (Chat, ChatThreadInput) {
         let (input, lines) = mpsc::channel();
         let process = Arc::new(Mutex::new(Process::Starting));
-        let feed = Feed {
+        let feed = ChatThreadInput {
             lines,
             process: process.clone(),
         };
@@ -213,7 +213,7 @@ impl Drop for Chat {
 /// Строки `lines` уходят во ввод процесса отдельным потоком: запись прекращается, когда чат
 /// закрыт или процесс перестал читать.
 pub fn write(mut input: ChildStdin, lines: Receiver<String>) {
-    crate::infra::guard::spawn("ввод чата", move || {
+    crate::infra::panics::spawn("ввод чата", move || {
         let sent = |line: String| {
             writeln!(input, "{line}")
                 .and_then(|()| input.flush())
@@ -225,7 +225,7 @@ pub fn write(mut input: ChildStdin, lines: Receiver<String>) {
 
 /// Вывод ошибок процесса: первые 64 КБ; остальное дочитывается в никуда - закрытый канал уронил
 /// бы claude на записи.
-pub fn complaint(mut errors: ChildStderr) -> String {
+pub fn read_stderr(mut errors: ChildStderr) -> String {
     let mut said = Vec::new();
     let _ = (&mut errors).take(64 << 10).read_to_end(&mut said);
     let _ = std::io::copy(&mut errors, &mut std::io::sink());
@@ -235,7 +235,7 @@ pub fn complaint(mut errors: ChildStderr) -> String {
 
 /// Файл, в который Claude Code записывает сессию `session`, начатую в каталоге `root`:
 /// `~/.claude/projects/<каталог, где всё, кроме латинских букв и цифр, заменено на ->`.
-fn recorded(root: &Path, session: &str) -> Option<PathBuf> {
+fn session_file(root: &Path, session: &str) -> Option<PathBuf> {
     let project = root
         .to_string_lossy()
         .replace(|sign: char| !sign.is_ascii_alphanumeric(), "-");
@@ -441,7 +441,7 @@ fn tool_summary(value: &Value) -> String {
         (None, other) => other.to_string(),
     };
     let line = text.trim().lines().next().unwrap_or_default();
-    match line.char_indices().nth(BRIEF) {
+    match line.char_indices().nth(MAX_TOOL_SUMMARY) {
         Some((end, _)) => format!("{}…", &line[..end]),
         None => line.to_owned(),
     }
@@ -508,8 +508,10 @@ mod tests {
         assert_eq!(tool_summary(&json!({"other": 1})), "{\"other\":1}");
         assert_eq!(tool_summary(&Value::Null), "");
         assert_eq!(
-            tool_summary(&json!("я".repeat(BRIEF + 5))).chars().count(),
-            BRIEF + 1
+            tool_summary(&json!("я".repeat(MAX_TOOL_SUMMARY + 5)))
+                .chars()
+                .count(),
+            MAX_TOOL_SUMMARY + 1
         );
     }
 
@@ -526,7 +528,7 @@ mod tests {
 
     #[test]
     fn recorded_session_lies_in_the_project_folder_of_claude() {
-        let file = recorded(Path::new("/var/www/мой.проект"), "id").unwrap();
+        let file = session_file(Path::new("/var/www/мой.проект"), "id").unwrap();
         assert!(file.ends_with(".claude/projects/-var-www-----------/id.jsonl"));
     }
 }

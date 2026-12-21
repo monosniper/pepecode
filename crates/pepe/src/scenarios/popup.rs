@@ -1,6 +1,6 @@
 //! Окошки вопросов и меню: клавиши, указатель, очередь, ответы, рисование.
 
-use pepe_lib::keymap::pressed::press;
+use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
     draw::pen::Focus,
     keys::KeyAction as K,

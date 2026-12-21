@@ -4,7 +4,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
 
-use crate::lang::syntax::pieces;
+use crate::lang::syntax::snippets;
 
 /// Строка кода места, прочитанная в фоне: номер строки списка, текст без отступа, его место
 /// в строке файла, найденное имя и виды места использования.
@@ -12,7 +12,7 @@ use crate::lang::syntax::pieces;
 pub struct PlaceLine {
     pub row: usize,
     pub text: String,
-    pub spot: pieces::Spot,
+    pub spot: snippets::SnippetRange,
     pub found: (usize, usize),
     pub kinds: u8,
 }
@@ -84,7 +84,7 @@ pub fn place_line(row: usize, line: &str, units: usize, name: usize) -> PlaceLin
     let after: String = line.chars().skip(column + name).collect();
 
     let from = pepe_ui::util::byte(line, indent);
-    let spot = pieces::Spot {
+    let spot = snippets::SnippetRange {
         from,
         to: from + text.len(),
         at: 0,

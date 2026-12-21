@@ -43,8 +43,8 @@ pub fn edit(act: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Comm
         KeyAction::CaretSelectNext => Some(Command::SelectNext),
         KeyAction::CaretDropLast if !ctrl => Some(Command::DropLast),
         KeyAction::CaretSelectEvery => Some(Command::SelectEvery),
-        KeyAction::CaretAddAbove => Some(Command::CaretLine(-1)),
-        KeyAction::CaretAddBelow => Some(Command::CaretLine(1)),
+        KeyAction::CaretAddAbove => Some(Command::AddCaretLine(-1)),
+        KeyAction::CaretAddBelow => Some(Command::AddCaretLine(1)),
         KeyAction::CaretSingle => Some(Command::SingleCaret),
         _ => None,
     }
@@ -91,7 +91,7 @@ impl Gesture {
     }
 
     /// Зажаты ли модификаторы жеста.
-    pub fn held(self, mods: Mods) -> bool {
+    pub fn is_held(self, mods: Mods) -> bool {
         mods.has(self.mods())
     }
 }

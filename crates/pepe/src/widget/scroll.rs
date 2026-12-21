@@ -4,11 +4,11 @@
 use std::time::{Duration, Instant};
 
 use pepe_lib::editor::{
-    commands::{follow_cursor, reveal},
+    cursor_tracking::{follow_cursor, reveal},
     jump::landing_top,
     scroll::{
-        BAR_FADE, BAR_HOLD, INERTIA_DECAY, PUSH_DECAY, REST_END, VELOCITY_DECAY, WheelInput,
-        bar_alpha, fade,
+        BAR_FADE, BAR_VISIBLE_TIME, INERTIA_DECAY, NOTCH_DECAY, SCROLL_END_THRESHOLD,
+        VELOCITY_DECAY, WheelInput, bar_alpha, fade,
     },
 };
 
@@ -35,7 +35,12 @@ pub struct MoveAnimation {
 impl MoveAnimation {
     /// Остаток пути `path` гаснет за `decay`; место дальше предела на `over`.
     fn new(path: f64, over: f64, decay: f64, start: Instant) -> Option<MoveAnimation> {
-        Self::with_threshold(over.abs().max(REST_END), (path, over), decay, start)
+        Self::with_threshold(
+            over.abs().max(SCROLL_END_THRESHOLD),
+            (path, over),
+            decay,
+            start,
+        )
     }
 
     /// То же без предела: кончается, когда остаток не больше `rest`.
@@ -119,14 +124,14 @@ impl RowScroll {
     /// На сколько рядов сдвинуть: щелчок - ряд, пальцы копят, оторванные забывают.
     pub fn wheel(&mut self, wheel: WheelInput) -> isize {
         match wheel {
-            WheelInput::Push(0.0) => 0,
-            WheelInput::Push(lines) => lines.signum() as isize,
-            WheelInput::Drag(lines) => {
+            WheelInput::Notch(0.0) => 0,
+            WheelInput::Notch(lines) => lines.signum() as isize,
+            WheelInput::Fingers(lines) => {
                 self.path += lines;
 
                 take_whole_steps(&mut self.path, 1.0)
             }
-            WheelInput::Release => {
+            WheelInput::FingersLifted => {
                 self.path = 0.0;
 
                 0
@@ -192,22 +197,22 @@ impl Scroll {
     pub fn wheel(&mut self, wheel: WheelInput, span: ScrollRange, now: Instant) -> f64 {
         let drawn = self.drawn(span.position, now);
         match wheel {
-            WheelInput::Push(path) => {
+            WheelInput::Notch(path) => {
                 self.impulse = None;
-                let pushed = self.animation.filter(|glide| glide.decay == PUSH_DECAY);
+                let pushed = self.animation.filter(|glide| glide.decay == NOTCH_DECAY);
                 let rest = pushed.map_or(0.0, |glide| glide.remaining(now));
 
-                self.start(drawn, rest + path, PUSH_DECAY, span, now)
+                self.start(drawn, rest + path, NOTCH_DECAY, span, now)
             }
-            WheelInput::Drag(path) => {
+            WheelInput::Fingers(path) => {
                 self.impulse = Some((self.impulse(now) + path, now));
 
                 self.scroll_by(path, span, now)
             }
-            WheelInput::Release => {
+            WheelInput::FingersLifted => {
                 let path = self.impulse(now) / VELOCITY_DECAY * INERTIA_DECAY;
                 self.impulse = None;
-                if path.abs() < REST_END {
+                if path.abs() < SCROLL_END_THRESHOLD {
                     return 0.0;
                 }
 
@@ -239,7 +244,7 @@ impl Scroll {
         let drawn = self.drawn(span.position, now);
         let path = follow_cursor(row, drawn, span.max, page, lines);
 
-        self.start(drawn, path, PUSH_DECAY, span, now)
+        self.start(drawn, path, NOTCH_DECAY, span, now)
     }
 
     /// Отрезок от `from` до `to` виден в окне размером `view`, длиннее окна - с начала; доезд
@@ -367,7 +372,7 @@ impl Scroll {
         if let Some(glide) = self.animation.filter(|glide| now < glide.end) {
             return Some((glide.end, true));
         }
-        let fades = self.last_scroll.filter(|_| !self.is_bar_in_use())? + BAR_HOLD;
+        let fades = self.last_scroll.filter(|_| !self.is_bar_in_use())? + BAR_VISIBLE_TIME;
         let gone = fades + BAR_FADE;
 
         match now {
@@ -442,7 +447,7 @@ mod tests {
             position: 0.0,
             max: 20.0,
         };
-        span.position += scroll.wheel(WheelInput::Push(3.0).times(20.0), span, now);
+        span.position += scroll.wheel(WheelInput::Notch(3.0).times(20.0), span, now);
         assert_eq!(span.position, 20.0);
         assert_eq!(scroll.drawn(span.position, now), 0.0);
         assert_eq!(scroll.drawn(span.position, after(now, 5000)), 20.0);
@@ -459,13 +464,13 @@ mod tests {
     #[test]
     fn whole_rows_are_gathered_from_the_fingers() {
         let mut rows = RowScroll::default();
-        assert_eq!(rows.wheel(WheelInput::Push(3.0)), 1, "щелчок - ряд");
-        assert_eq!(rows.wheel(WheelInput::Push(-9.0)), -1);
-        assert_eq!(rows.wheel(WheelInput::Push(0.0)), 0, "вбок");
-        assert_eq!(rows.wheel(WheelInput::Drag(0.7)), 0);
-        assert_eq!(rows.wheel(WheelInput::Drag(1.5)), 2, "остаток - в счёт");
-        assert_eq!(rows.wheel(WheelInput::Release), 0);
-        assert_eq!(rows.wheel(WheelInput::Drag(0.9)), 0, "оторванные забыты");
+        assert_eq!(rows.wheel(WheelInput::Notch(3.0)), 1, "щелчок - ряд");
+        assert_eq!(rows.wheel(WheelInput::Notch(-9.0)), -1);
+        assert_eq!(rows.wheel(WheelInput::Notch(0.0)), 0, "вбок");
+        assert_eq!(rows.wheel(WheelInput::Fingers(0.7)), 0);
+        assert_eq!(rows.wheel(WheelInput::Fingers(1.5)), 2, "остаток - в счёт");
+        assert_eq!(rows.wheel(WheelInput::FingersLifted), 0);
+        assert_eq!(rows.wheel(WheelInput::Fingers(0.9)), 0, "оторванные забыты");
     }
 
     #[test]
@@ -475,10 +480,10 @@ mod tests {
             position: 120.0,
             max: 100.0,
         };
-        assert_eq!(scroll.wheel(WheelInput::Drag(5.0), span, now), 0.0);
-        assert_eq!(scroll.wheel(WheelInput::Push(5.0), span, now), 0.0);
+        assert_eq!(scroll.wheel(WheelInput::Fingers(5.0), span, now), 0.0);
+        assert_eq!(scroll.wheel(WheelInput::Notch(5.0), span, now), 0.0);
         assert!(!scroll.moving(now));
-        assert_eq!(scroll.wheel(WheelInput::Drag(-5.0), span, now), -5.0);
+        assert_eq!(scroll.wheel(WheelInput::Fingers(-5.0), span, now), -5.0);
     }
 
     #[test]
@@ -508,7 +513,7 @@ mod tests {
 
         // Мимо ползунка - берётся серединой; доезд стоит.
         at += scroll.wheel(
-            WheelInput::Push(-30.0),
+            WheelInput::Notch(-30.0),
             ScrollRange {
                 position: at,
                 max: 100.0,

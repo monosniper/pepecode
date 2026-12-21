@@ -25,7 +25,7 @@ use lsp_types::{
 use pepe_core::{Buffer, Cursor};
 use serde_json::Value;
 
-pub use questions::{Call, Places, places};
+pub use questions::{PlacesKind, SignatureTrigger, places};
 
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
 const LIMIT: usize = 64 << 20;

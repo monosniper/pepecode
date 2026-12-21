@@ -13,12 +13,12 @@ use std::{
 use crate::markdown::ImageRaster;
 
 /// Пикселей в кэше, после которых он сбрасывается: 128 МБ.
-const CACHED: usize = 32_000_000;
+const MAX_CACHED_PIXELS: usize = 32_000_000;
 
 /// Прочитанные картинки по пути: время изменения файла и растр (`None` - не декодируется).
 #[derive(Clone, Debug, Default)]
 pub struct Images {
-    known: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
+    cached: HashMap<PathBuf, (SystemTime, Option<ImageRaster>)>,
     pixels: usize,
 }
 
@@ -30,7 +30,7 @@ impl Images {
         let changed = std::fs::metadata(&path)
             .and_then(|meta| meta.modified())
             .ok()?;
-        if let Some((known, shown)) = self.known.get(&path)
+        if let Some((known, shown)) = self.cached.get(&path)
             && *known == changed
         {
             return shown.clone();
@@ -42,11 +42,11 @@ impl Images {
         });
         let size = (shown.as_ref()).map_or(0, |shown| shown.picture.pixels.len());
         // ponytail: сброс всего кэша на пределе; вытеснять по давности, если станет мешать.
-        if self.pixels + size > CACHED {
-            (self.known, self.pixels) = (HashMap::new(), 0);
+        if self.pixels + size > MAX_CACHED_PIXELS {
+            (self.cached, self.pixels) = (HashMap::new(), 0);
         }
         self.pixels += size;
-        self.known.insert(path, (changed, shown.clone()));
+        self.cached.insert(path, (changed, shown.clone()));
 
         shown
     }

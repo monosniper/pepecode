@@ -11,12 +11,12 @@ pub const WHEEL_LINES: f64 = 3.0;
 pub const TOUCHPAD_SPEED: f64 = 1.5;
 
 /// Время, за которое остаток доезда сокращается в e раз, в секундах.
-pub const PUSH_DECAY: f64 = 0.05;
+pub const NOTCH_DECAY: f64 = 0.05;
 pub const INERTIA_DECAY: f64 = 0.325;
 /// Время, за которое вклад движения пальцев в скорость сокращается в e раз, в секундах.
 pub const VELOCITY_DECAY: f64 = 0.04;
 /// Остаток доезда в строках, меньше которого движение завершается.
-pub const REST_END: f64 = 0.02;
+pub const SCROLL_END_THRESHOLD: f64 = 0.02;
 
 /// Путь колеса или пальцев в строках на один пункт кегля.
 pub const ZOOM_LINES: f64 = 3.0;
@@ -24,27 +24,27 @@ pub const ZOOM_LINES: f64 = 3.0;
 pub const PINCH_STEP: f64 = 0.08;
 
 /// Сколько полоса прокрутки видна после прокрутки и за сколько затем гаснет.
-pub const BAR_HOLD: Duration = Duration::from_secs(1);
+pub const BAR_VISIBLE_TIME: Duration = Duration::from_secs(1);
 pub const BAR_FADE: Duration = Duration::from_millis(200);
 
 /// Что сделали колесо или тачпад, в строках.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum WheelInput {
     /// Щелчок колеса: путь доезда.
-    Push(f64),
+    Notch(f64),
     /// Движение пальцев: путь сразу.
-    Drag(f64),
+    Fingers(f64),
     /// Пальцы оторваны: дальше - инерция.
-    Release,
+    FingersLifted,
 }
 
 impl WheelInput {
     /// Путь в `unit` раз длиннее: строки в пиксели у списка строк разной высоты.
     pub fn times(self, unit: f64) -> Self {
         match self {
-            WheelInput::Push(path) => WheelInput::Push(path * unit),
-            WheelInput::Drag(path) => WheelInput::Drag(path * unit),
-            WheelInput::Release => WheelInput::Release,
+            WheelInput::Notch(path) => WheelInput::Notch(path * unit),
+            WheelInput::Fingers(path) => WheelInput::Fingers(path * unit),
+            WheelInput::FingersLifted => WheelInput::FingersLifted,
         }
     }
 }
@@ -61,7 +61,8 @@ pub fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
         _ if held => 255,
         None => 0,
         Some(idle) => {
-            let faded = idle.saturating_sub(BAR_HOLD).as_secs_f64() / BAR_FADE.as_secs_f64();
+            let faded =
+                idle.saturating_sub(BAR_VISIBLE_TIME).as_secs_f64() / BAR_FADE.as_secs_f64();
 
             (255.0 * (1.0 - faded.min(1.0))) as u32
         }
@@ -71,9 +72,11 @@ pub fn bar_alpha(held: bool, idle: Option<Duration>) -> u32 {
 /// Событие колеса или тачпада вдоль оси строк при строке высотой `line` пикселей.
 pub fn wheel_of(delta: MouseScrollDelta, phase: TouchPhase, line: f64) -> WheelInput {
     match delta {
-        MouseScrollDelta::LineDelta(_, along) => WheelInput::Push(-f64::from(along) * WHEEL_LINES),
-        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => WheelInput::Release,
-        MouseScrollDelta::PixelDelta(pixels) => WheelInput::Drag(-pixels.y * TOUCHPAD_SPEED / line),
+        MouseScrollDelta::LineDelta(_, along) => WheelInput::Notch(-f64::from(along) * WHEEL_LINES),
+        MouseScrollDelta::PixelDelta(_) if phase == TouchPhase::Ended => WheelInput::FingersLifted,
+        MouseScrollDelta::PixelDelta(pixels) => {
+            WheelInput::Fingers(-pixels.y * TOUCHPAD_SPEED / line)
+        }
     }
 }
 
@@ -85,10 +88,10 @@ mod tests {
     fn bar_is_shown_while_held_and_fades_after_the_scroll() {
         assert_eq!(bar_alpha(false, None), 0);
         assert_eq!(bar_alpha(true, None), 255);
-        assert_eq!(bar_alpha(true, Some(BAR_HOLD * 9)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD)), 255);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE / 2)), 127);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD + BAR_FADE)), 0);
-        assert_eq!(bar_alpha(false, Some(BAR_HOLD * 9)), 0);
+        assert_eq!(bar_alpha(true, Some(BAR_VISIBLE_TIME * 9)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_VISIBLE_TIME)), 255);
+        assert_eq!(bar_alpha(false, Some(BAR_VISIBLE_TIME + BAR_FADE / 2)), 127);
+        assert_eq!(bar_alpha(false, Some(BAR_VISIBLE_TIME + BAR_FADE)), 0);
+        assert_eq!(bar_alpha(false, Some(BAR_VISIBLE_TIME * 9)), 0);
     }
 }

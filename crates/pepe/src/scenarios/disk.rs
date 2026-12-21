@@ -286,7 +286,7 @@ fn copies_of_the_checks_are_not_changes() {
     both(&[("a.rs", "")], |h| {
         h.open("a.rs", false);
         let changes = |h: &Harness| h.see::<ObserverRecord>(&()).map_or(0, |it| it.changes);
-        let copy = format!("{}a.rs", pepe_lib::diag::COPY);
+        let copy = format!("{}a.rs", pepe_lib::diag::COPY_PREFIX);
         fs::write(h.path(&copy), "копия").unwrap();
         assert!(!is_temporary(copy.as_ref()));
         h.watched(&[copy.as_str(), ".a.rs.1.2.pepe-save"]);

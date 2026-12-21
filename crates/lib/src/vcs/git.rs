@@ -13,20 +13,26 @@ pub use pepe_ui::blame::{Blame, Blames, date};
 const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
 /// Аргументы `arguments` после отключения хуков.
-fn quiet<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
+fn without_hooks<'a>(arguments: &[&'a str]) -> Vec<&'a str> {
     NO_HOOKS.iter().chain(arguments).copied().collect()
 }
 
 /// Вывод `git` с аргументами `arguments` в каталоге `directory` текстом, со сроком `limit`.
 pub fn run(directory: &Path, arguments: &[&str], limit: Duration) -> Result<String, String> {
-    let output = process::call("git", &quiet(arguments), Some(directory), None, limit);
+    let output = process::call(
+        "git",
+        &without_hooks(arguments),
+        Some(directory),
+        None,
+        limit,
+    );
 
     output.map_err(|error| format!("git {}: {error}", arguments.first().unwrap_or(&"")))
 }
 
 /// Вывод `git` байтами, как `run`.
 pub fn output(directory: &Path, arguments: &[&str], limit: Duration) -> Result<Vec<u8>, String> {
-    process::output("git", &quiet(arguments), Some(directory), limit)
+    process::output("git", &without_hooks(arguments), Some(directory), limit)
 }
 
 /// Разбирает вывод `git blame --porcelain`.
@@ -88,7 +94,7 @@ fn short_author(author: &str) -> String {
 }
 /// Запрос на слияние по ссылке: где лежит репозиторий и какую ссылку git в нём забирать.
 #[derive(Debug, PartialEq)]
-pub struct Review {
+pub struct MergeRequest {
     /// Узел, например `github.com`.
     pub host: String,
     /// Путь репозитория на узле, например `owner/repo`.
@@ -100,7 +106,7 @@ pub struct Review {
 
 /// Разбирает ссылку на pull request GitHub (`https://github.com/owner/repo/pull/45`) или
 /// merge request GitLab (`https://узел/группа/проект/-/merge_requests/123`).
-pub fn review(link: &str) -> Option<Review> {
+pub fn review(link: &str) -> Option<MergeRequest> {
     let link = link.trim().split(['?', '#']).next()?;
     let address = link
         .strip_prefix("https://")
@@ -130,7 +136,7 @@ pub fn review(link: &str) -> Option<Review> {
     let port = !port.is_empty() && port.bytes().all(|byte| byte.is_ascii_digit());
     let named = plain(name) && port && repository.split('/').all(plain);
 
-    named.then(|| Review {
+    named.then(|| MergeRequest {
         host: host.to_owned(),
         repository: repository.to_owned(),
         number,
@@ -205,7 +211,7 @@ pub fn changed(diff: &str) -> Vec<usize> {
 /// Строки нового текста из `count` строк, которых коснулась правка по выводу `git diff -U0`:
 /// изменённые и добавленные, а у чистого удаления после строки `c` - соседние `c` и `c + 1`
 /// (с единицы), в начале файла - первая. Для проверок только изменённого.
-pub fn touched(diff: &str, count: usize) -> Vec<usize> {
+pub fn changed_lines(diff: &str, count: usize) -> Vec<usize> {
     let lines = hunks(diff).flat_map(|(start, added)| match added {
         0 => start.saturating_sub(1)..start + 1,
         _ => start.saturating_sub(1)..start.saturating_sub(1) + added,
@@ -269,7 +275,7 @@ pub fn shift(
     if moves.is_empty() {
         return;
     }
-    let line = |line| crate::lang::syntax::follow::moved_line(line, moves);
+    let line = |line| crate::lang::syntax::edit_tracking::moved_line(line, moves);
     let mut moved_changes: Vec<usize> = (changes.iter()).filter_map(|&at| line(at)).collect();
     moved_changes.dedup();
     *changes = Arc::new(moved_changes);
@@ -305,7 +311,7 @@ mod tests {
     #[test]
     fn service_git_calls_skip_repository_hooks() {
         let root = crate::infra::util::TempDir::new("hooks");
-        let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL).unwrap();
+        let run = |arguments: &[&str]| run(&root, arguments, process::LOCAL_TIMEOUT).unwrap();
         run(&["init", "-q"]);
         run(&[
             "-c",
@@ -404,12 +410,12 @@ mod tests {
     #[test]
     fn pure_deletions_touch_their_neighbour_lines() {
         // Удалена строка после третьей: изменёнными считаются третья и четвёртая (2 и 3).
-        assert_eq!(touched("@@ -4 +3,0 @@\n-x\n", 10), [2, 3]);
+        assert_eq!(changed_lines("@@ -4 +3,0 @@\n-x\n", 10), [2, 3]);
         // Удалена первая строка: соседняя - новая первая.
-        assert_eq!(touched("@@ -1 +0,0 @@\n-x\n", 10), [0]);
+        assert_eq!(changed_lines("@@ -1 +0,0 @@\n-x\n", 10), [0]);
         // Удаление в конце файла не выходит за его строки; изменённые остаются как были.
-        assert_eq!(touched("@@ -6 +5,0 @@\n-x\n", 5), [4]);
-        assert_eq!(touched("@@ -3 +3,2 @@\n-a\n+b\n+c\n", 10), [2, 3]);
+        assert_eq!(changed_lines("@@ -6 +5,0 @@\n-x\n", 5), [4]);
+        assert_eq!(changed_lines("@@ -3 +3,2 @@\n-a\n+b\n+c\n", 10), [2, 3]);
         // Полосы изменённых строк удаление не красит.
         assert!(changed("@@ -4 +3,0 @@\n-x\n").is_empty());
     }

@@ -212,7 +212,7 @@ impl Diag {
         cx.send(TextsMsg::Edit {
             path: asked.path.clone(),
             revision,
-            command: Command::Amend(edits),
+            command: Command::ReplaceElsewhere(edits),
             reveal: false,
         });
     }

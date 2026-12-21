@@ -38,10 +38,10 @@ impl ViewKind {
         path: &Path,
         wanted: Option<pepe_core::Encoding>,
     ) -> std::io::Result<pepe_core::Buffer> {
-        crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
+        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
         match Self::of(path) {
             Self::Text => pepe_core::Buffer::open_in(path, wanted),
-            _ => Ok(pepe_core::Buffer::opaque(path)),
+            _ => Ok(pepe_core::Buffer::without_text(path)),
         }
     }
 

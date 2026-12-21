@@ -4,18 +4,20 @@ use std::{env, fs, path::Path, thread, time::Duration};
 
 use crate::text::{Phrase, UiText, t};
 use crate::{
-    infra::process::{LOCAL, call},
+    infra::process::{LOCAL_TIMEOUT, call},
     vcs::git,
 };
 
 /// Срок на проверку одного подключения в отчёте.
-const PROBE: Duration = Duration::from_secs(8);
+const PROBE_TIMEOUT: Duration = Duration::from_secs(8);
 
 /// Отчёт о подключениях: git, GitHub, GitLab, ключи SSH. Спрашивает программы и серверы, поэтому
 /// вызывается из фонового потока. Значения токенов и пароль из адреса origin в отчёт не попадают;
 /// токен GitLab уходит только на узел `gitlab` из настроек.
 pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
-    let run = |program: &str, arguments: &[&str]| call(program, arguments, None, None, PROBE).ok();
+    let run = |program: &str, arguments: &[&str]| {
+        call(program, arguments, None, None, PROBE_TIMEOUT).ok()
+    };
     let or = |answer: Option<String>, none: &str| {
         let answer = answer.map(|output| output.trim().to_owned());
 
@@ -37,7 +39,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             ],
             None,
             None,
-            PROBE,
+            PROBE_TIMEOUT,
         );
         // Узел отвечает приветствием и кодом отказа: оболочки он не даёт.
         let output = output.unwrap_or_else(|error| error);
@@ -47,7 +49,8 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
             t(UiText::NotResponding),
         )
     };
-    let origin = root.and_then(|root| git::run(root, &["remote", "get-url", "origin"], LOCAL).ok());
+    let origin =
+        root.and_then(|root| git::run(root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT).ok());
     let origin = origin.as_deref().and_then(git::origin);
     let origin = origin.map_or(t(UiText::No).into(), |(host, path)| {
         format!("{host}: {path}")
@@ -60,7 +63,7 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         let header = format!("PRIVATE-TOKEN: {}", token.as_ref()?);
         let address = format!("https://{gitlab}/api/v4/user");
         let asked = ["-s", "--max-time", "5", "--header", "@-", &address];
-        let output = call("curl", &asked, None, Some(&header), PROBE).ok()?;
+        let output = call("curl", &asked, None, Some(&header), PROBE_TIMEOUT).ok()?;
         let output: serde_json::Value = serde_json::from_str(&output).ok()?;
         let name = output.get("username")?.as_str()?;
 

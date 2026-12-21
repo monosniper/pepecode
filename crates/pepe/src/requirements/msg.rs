@@ -1,10 +1,10 @@
-pub use pepe_lib::platform::needs::Purpose;
+pub use pepe_lib::platform::requirements::Purpose;
 
 use crate::{
     config::view::Language,
     exec::{QuestionId, Reply, Responder, work},
     popup::msg::PopupAnswer,
-    system::{Installed, Requirement},
+    system::{InstallResult, Requirement},
 };
 
 /// О чём спрашивают.
@@ -47,6 +47,6 @@ pub enum RequirementsMsg {
     /// Нажат вариант окошка.
     Picked(Reply<PopupAnswer>),
     /// Установка с этим номером кончилась.
-    Installed(u64, work::Answer<Installed>),
+    Installed(u64, work::Answer<InstallResult>),
     Browsed(work::Answer<Result<(), String>>),
 }

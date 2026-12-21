@@ -16,25 +16,25 @@ pub(super) struct Edit {
     /// Остальные курсоры до правки: у первой правки команды, сделанной несколькими курсорами.
     pub(super) others: Vec<Caret>,
     /// Отменяется и возвращается вместе с правкой под ней в стопке.
-    pub(super) joined: bool,
+    pub(super) undone_with_previous: bool,
 }
 
 impl Editor {
     /// Отличается ли текст или его кодировка от записанного на диск.
     pub fn is_dirty(&self) -> bool {
-        if self.buffer.encoding != self.written_in {
+        if self.buffer.encoding != self.disk_encoding {
             return true;
         }
         let state = self.state();
         if state == self.saved {
             return false;
         }
-        if let Some((_, dirty)) = self.compared.get().filter(|&(known, _)| known == state) {
+        if let Some((_, dirty)) = self.dirty_cache.get().filter(|&(known, _)| known == state) {
             return dirty;
         }
         // Сравнение `Rope` - сначала длина в байтах, потом куски.
-        let dirty = self.written.as_ref() != Some(&self.buffer.text);
-        self.compared.set(Some((state, dirty)));
+        let dirty = self.disk_text.as_ref() != Some(&self.buffer.text);
+        self.dirty_cache.set(Some((state, dirty)));
 
         dirty
     }
@@ -50,9 +50,9 @@ impl Editor {
             let end = edit.at + edit.inserted.chars().count();
             self.buffer.replace(edit.at..end, &edit.removed);
             (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
-            self.goal = edit.cursor.column;
-            self.others.clone_from(&edit.others);
-            let joined = edit.joined;
+            self.goal_column = edit.cursor.column;
+            self.other_carets.clone_from(&edit.others);
+            let joined = edit.undone_with_previous;
             self.redo.push(edit);
             undone = true;
             if !joined {
@@ -65,11 +65,14 @@ impl Editor {
 
     pub(super) fn redo(&mut self) -> bool {
         let mut redone = false;
-        while let Some(edit) = self.redo.pop_if(|edit| !redone || edit.joined) {
+        while let Some(edit) = self
+            .redo
+            .pop_if(|edit| !redone || edit.undone_with_previous)
+        {
             let end = edit.at + edit.removed.chars().count();
             self.buffer.replace(edit.at..end, &edit.inserted);
             self.collapse_to(edit.at + edit.inserted.chars().count());
-            self.others.clear();
+            self.other_carets.clear();
             self.undo.push(edit);
             redone = true;
         }
@@ -80,14 +83,14 @@ impl Editor {
     /// Записано состояние `state`; возвращает, сменилось ли записанное.
     pub(super) fn saved(&mut self, state: u64) -> bool {
         let encoding = self.buffer.encoding;
-        let (written, written_in) = match self.taken.take() {
+        let (written, written_in) = match self.last_snapshot.take() {
             Some((taken, text, encoding)) if taken == state => (Some(text), encoding),
             _ if state == self.state() => (Some(self.buffer.text.clone()), encoding),
             _ => (None, encoding),
         };
-        self.written = written;
-        self.compared.set(None);
-        let recoded = std::mem::replace(&mut self.written_in, written_in) != written_in;
+        self.disk_text = written;
+        self.dirty_cache.set(None);
+        let recoded = std::mem::replace(&mut self.disk_encoding, written_in) != written_in;
 
         (std::mem::replace(&mut self.saved, state) != state) | recoded
     }
@@ -286,7 +289,7 @@ mod tests {
         editor.apply(Command::Type("б".into()));
         assert!(editor.is_dirty());
         // Записанный текст подменён на текущий: признак берётся из кэша, без нового сравнения.
-        editor.written = Some(editor.buffer.text.clone());
+        editor.disk_text = Some(editor.buffer.text.clone());
         assert!(editor.is_dirty());
     }
 

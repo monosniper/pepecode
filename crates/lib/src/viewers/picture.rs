@@ -31,11 +31,11 @@ pub fn is_svg(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    crate::infra::guard::guarded(t(UiText::DecoderFailed), || decode(path))
+    crate::infra::panics::guarded(t(UiText::DecoderFailed), || decode(path))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {
-    let bytes = crate::infra::util::read_regular(path, crate::infra::util::WHOLE)
+    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
         .map_err(|error| error.to_string())?;
     if bytes.starts_with(b"\x89PNG\r\n\x1a\n") {
         png(&bytes)
@@ -58,7 +58,7 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolve
 /// Рисует SVG `text` в растр: вызывать не из UI-потока. Ошибка разбора - с местом:
 /// "строка:столбец: что не так".
 pub fn svg(text: &str) -> Result<Picture, String> {
-    crate::infra::guard::guarded(t(UiText::SvgFailed), || render_svg(text))
+    crate::infra::panics::guarded(t(UiText::SvgFailed), || render_svg(text))
         .map(|(picture, _)| picture)
 }
 
@@ -68,7 +68,7 @@ pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
     if is_svg(path) {
         let text = crate::infra::util::read_text(path).map_err(|error| error.to_string())?;
 
-        return crate::infra::guard::guarded(t(UiText::SvgFailed), || render_svg(&text));
+        return crate::infra::panics::guarded(t(UiText::SvgFailed), || render_svg(&text));
     }
     let mut picture = open(path)?;
     picture.frames.clear();

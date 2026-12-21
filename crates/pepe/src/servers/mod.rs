@@ -19,13 +19,13 @@ use std::{
 
 use pepe_core::joined;
 use pepe_lib::{
-    hints::crumbs,
-    infra::guard::NOTICE,
+    hints::breadcrumbs,
+    infra::panics::NOTICE,
     lsp::{
         self, Program, Progress,
         indexing::{Indexing, ProgressUpdate},
-        registry::{self, Custom, Install},
-        sync::ranged,
+        registry::{self, Install, ServerOverride},
+        sync::range_change,
     },
 };
 use pepe_ui::{
@@ -49,7 +49,8 @@ use crate::{
     requirements::{Requirements, msg as need},
     status::msg::StatusMsg,
     system::{
-        DocumentNotice, ServerAnswer, ServerEvent, ServerFeatures, ServerReply, ServerStart, System,
+        DocumentNotice, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply, ServerStart,
+        System,
     },
     texts::view::{Decorations, Journal, Text, TextView},
 };
@@ -83,7 +84,7 @@ enum ServerStage {
 
 struct LanguageModule {
     /// Запись настроек, по которой готовится команда.
-    config: Custom,
+    config: ServerOverride,
     /// Готовая команда; пустая - сервера нет.
     command: Option<Program>,
     stage: ServerStage,
@@ -94,7 +95,7 @@ struct RunningServer {
     sub: Subscription,
     started: Instant,
     /// `None` - на приветствие не ответил.
-    abilities: Option<Box<ServerFeatures>>,
+    abilities: Option<Box<KnownServerFeatures>>,
     indexing: Indexing,
     /// С какого времени он без перерыва занят.
     busy: Option<Instant>,
@@ -255,7 +256,7 @@ impl SubscriptionSource for ServerSubscription {
 impl RunningServer {
     /// Вопросы обо всём проекте придержаны: первое чтение проекта не кончилось.
     fn is_indexing(&self) -> bool {
-        self.indexing.busy() && !self.indexing.scanned
+        self.indexing.busy() && !self.indexing.project_indexed
     }
 
     fn note(&self, touch: Invalidation, note: DocumentNotice, cx: &mut Cx<Servers>) {
@@ -283,7 +284,7 @@ impl RunningServer {
         let (note, touch, same) = match known {
             Some(known) => {
                 let journal = cx.read::<Journal>(path);
-                let part = ranged(
+                let part = range_change(
                     abilities.capabilities.sync,
                     known,
                     &snapshot,

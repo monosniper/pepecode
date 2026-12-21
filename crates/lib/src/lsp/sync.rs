@@ -4,7 +4,7 @@ use lsp_types::{
     Position, PositionEncodingKind, Range, ServerCapabilities, TextDocumentContentChangeEvent,
     TextDocumentSyncCapability, TextDocumentSyncKind,
 };
-use pepe_core::{Snapshot, Spot, TextChange};
+use pepe_core::{EditPoint, Snapshot, TextChange};
 
 /// Единицы позиции в строке, которыми считает сервер (`positionEncoding`).
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -15,9 +15,9 @@ pub enum PositionEncoding {
 }
 
 /// Правок с прошлой отправки больше этого - серверу уходит весь текст.
-const MOST_CHANGES: usize = 256;
+const MAX_SYNC_CHANGES: usize = 256;
 /// Вставленный текст длиннее этого, в байтах, - тоже весь текст.
-const MOST_INSERTED: usize = 64 << 10;
+const MAX_SYNC_INSERTED: usize = 64 << 10;
 
 /// Единицы позиций, если сервер с возможностями `capabilities` принимает правки диапазонами
 /// (`textDocumentSync.change` = 2); `None` - только весь текст.
@@ -40,7 +40,7 @@ pub fn incremental(capabilities: &ServerCapabilities) -> Option<PositionEncoding
         .filter(|_| change == TextDocumentSyncKind::INCREMENTAL)
 }
 
-fn position(spot: Spot, units: PositionEncoding) -> Position {
+fn position(spot: EditPoint, units: PositionEncoding) -> Position {
     let character = match units {
         PositionEncoding::Utf8 => spot.byte,
         PositionEncoding::Utf16 => spot.utf16,
@@ -54,16 +54,16 @@ fn position(spot: Spot, units: PositionEncoding) -> Position {
 /// `units`; `joined(known, most)` - правки от `known` до снимка одной правкой, не больше `most`.
 /// `None` - при любом сомнении: сервер не принимает диапазоны, правки не известны (текст
 /// перечитан с диска) или их слишком много.
-pub fn ranged(
+pub fn range_change(
     units: Option<PositionEncoding>,
     known: u64,
     text: &Snapshot,
     joined: impl FnOnce(u64, usize) -> Option<TextChange>,
 ) -> Option<TextDocumentContentChangeEvent> {
     let units = units?;
-    let change = joined(known, MOST_CHANGES)?;
+    let change = joined(known, MAX_SYNC_CHANGES)?;
     let inserted = text.between(change.start, change.new_end);
-    if inserted.len() > MOST_INSERTED {
+    if inserted.len() > MAX_SYNC_INSERTED {
         return None;
     }
     let range = Range::new(
@@ -90,7 +90,7 @@ mod tests {
     ) -> impl FnOnce(u64, usize) -> Option<TextChange> {
         let buffer = buffer.filter(|buffer| buffer.revision() == text.revision());
 
-        move |known, most| buffer?.joined_since(known, most)
+        move |known, most| buffer?.combined_change_since(known, most)
     }
 
     /// Текст `text` после правки `change` с позициями в единицах `units`.
@@ -152,7 +152,8 @@ mod tests {
                 let buffer = editor.buffer();
                 let snapshot = buffer.snapshot();
                 let change =
-                    ranged(Some(units), known, &snapshot, of(Some(buffer), &snapshot)).unwrap();
+                    range_change(Some(units), known, &snapshot, of(Some(buffer), &snapshot))
+                        .unwrap();
                 assert_eq!(
                     applied(old, &change, units),
                     snapshot.text(),
@@ -174,17 +175,20 @@ mod tests {
         let buffer = editor.buffer();
         let now = buffer.snapshot();
         let units = Some(PositionEncoding::Utf16);
-        assert!(ranged(units, known, &now, of(Some(buffer), &now)).is_some());
-        assert_eq!(ranged(None, known, &now, of(Some(buffer), &now)), None);
-        assert_eq!(ranged(units, known, &now, of(None, &now)), None);
+        assert!(range_change(units, known, &now, of(Some(buffer), &now)).is_some());
         assert_eq!(
-            ranged(units, known, &before, of(Some(buffer), &before)),
+            range_change(None, known, &now, of(Some(buffer), &now)),
+            None
+        );
+        assert_eq!(range_change(units, known, &now, of(None, &now)), None);
+        assert_eq!(
+            range_change(units, known, &before, of(Some(buffer), &before)),
             None
         );
         // Перечитанный с диска текст правок не помнит.
         let reread = Buffer::open(&path).unwrap();
         assert_eq!(
-            ranged(
+            range_change(
                 units,
                 known,
                 &reread.snapshot(),
@@ -192,11 +196,11 @@ mod tests {
             ),
             None
         );
-        let big = "я".repeat(MOST_INSERTED);
+        let big = "я".repeat(MAX_SYNC_INSERTED);
         editor.apply(Command::Insert(big));
         let buffer = editor.buffer();
         assert_eq!(
-            ranged(
+            range_change(
                 units,
                 known,
                 &buffer.snapshot(),

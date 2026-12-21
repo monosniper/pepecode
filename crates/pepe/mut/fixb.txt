@@ -37,8 +37,9 @@
 
 # b2.02 масштаб в строке статуса - всегда вписанный
 @ viewers/mod.rs
--                let spot = room.map(|room| Spot::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
-+                let spot = room.map(|room| Spot::new(&shot.picture, None, room, (0.0, 0.0)));
+-                let spot =
+-                    room.map(|room| PictureZoom::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
++                let spot = room.map(|room| PictureZoom::new(&shot.picture, None, room, (0.0, 0.0)));
 
 # b2.03 сведения о видео не в строке статуса
 @ status/bar.rs

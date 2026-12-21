@@ -3,11 +3,11 @@
 use pepe_ui::keys::{Context, KeyAction, Shortcut};
 use pepe_ui::text::{Phrase, UiText, t};
 
-use super::{Verdict, row};
-use crate::keymap::{self, Bindings, Refusal};
+use super::{ShortcutCheck, row};
+use crate::keymap::{self, BindError, Bindings};
 
 /// Лежит ли контекст `far` выше `near` по вложенности для сочетания `stroke`.
-fn above(near: Context, far: Context, stroke: Shortcut) -> bool {
+fn is_outer_context(near: Context, far: Context, stroke: Shortcut) -> bool {
     let mut context = keymap::parent(near, stroke);
     while let Some(up) = context {
         if up == far {
@@ -20,30 +20,30 @@ fn above(near: Context, far: Context, stroke: Shortcut) -> bool {
 }
 
 /// Итог сочетания `stroke`, записанного действию `act` на место `slot`.
-pub fn verdict(keymap: &Bindings, act: KeyAction, slot: usize, stroke: Shortcut) -> Verdict {
+pub fn verdict(keymap: &Bindings, act: KeyAction, slot: usize, stroke: Shortcut) -> ShortcutCheck {
     let Some(row) = row(act) else {
-        return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
+        return ShortcutCheck::Forbidden(Phrase::FixedAct(&act.name()).to_string());
     };
     let mut strokes = keymap.strokes(act);
     if strokes.contains(&stroke) {
-        return Verdict::Same;
+        return ShortcutCheck::AlreadyAssigned;
     }
     match strokes.get_mut(slot) {
         Some(place) => *place = stroke,
         None => strokes.push(stroke),
     }
     match keymap.clone().set(act, strokes) {
-        Err(Refusal::Locked(stroke, context)) => {
+        Err(BindError::Locked(stroke, context)) => {
             let locked = Phrase::LockedStroke {
                 stroke: &stroke,
                 context: &context.name(),
             };
-            return Verdict::Forbidden(locked.to_string());
+            return ShortcutCheck::Forbidden(locked.to_string());
         }
-        Err(Refusal::Types(..)) => return Verdict::Forbidden(t(UiText::TypesText).into()),
-        Err(Refusal::Collision { first, .. }) => return Verdict::Collision(first),
-        Err(Refusal::Fixed(act)) => {
-            return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
+        Err(BindError::Types(..)) => return ShortcutCheck::Forbidden(t(UiText::TypesText).into()),
+        Err(BindError::Collision { first, .. }) => return ShortcutCheck::Collision(first),
+        Err(BindError::Fixed(act)) => {
+            return ShortcutCheck::Forbidden(Phrase::FixedAct(&act.name()).to_string());
         }
         Ok(()) => {}
     }
@@ -52,24 +52,24 @@ pub fn verdict(keymap: &Bindings, act: KeyAction, slot: usize, stroke: Shortcut)
         .filter(|bound| bound.stroke == stroke && bound.act != act)
         .collect();
     if let Some(bound) = (others.iter()).find(|bound| row.contexts.contains(&bound.context)) {
-        return Verdict::Collision(bound.act);
+        return ShortcutCheck::Collision(bound.act);
     }
     for bound in &others {
         for &context in row.contexts {
             let (near, other) = (context.name(), bound.act.name());
-            if above(context, bound.context, stroke) {
+            if is_outer_context(context, bound.context, stroke) {
                 let here = Phrase::WorksHere {
                     context: &near,
                     act: &other,
                 };
-                return Verdict::Overlap(here.to_string());
+                return ShortcutCheck::Overlap(here.to_string());
             }
-            if above(bound.context, context, stroke) {
+            if is_outer_context(bound.context, context, stroke) {
                 let there = Phrase::WorksThere {
                     context: &bound.context.name(),
                     act: &other,
                 };
-                return Verdict::Overlap(there.to_string());
+                return ShortcutCheck::Overlap(there.to_string());
             }
         }
     }
@@ -81,5 +81,5 @@ pub fn verdict(keymap: &Bindings, act: KeyAction, slot: usize, stroke: Shortcut)
         .to_string()
     });
 
-    Verdict::Free(neighbor)
+    ShortcutCheck::Free(neighbor)
 }

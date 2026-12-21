@@ -5,7 +5,7 @@ mod rows;
 
 use std::time::Instant;
 
-use pepe_lib::{infra::process::LOCAL, vcs::branch_review::NETWORK};
+use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::branch_review::NETWORK};
 use pepe_ui::{
     draw::{
         Area as Board, DrawList, FieldLayout, UiStyle,
@@ -30,7 +30,7 @@ use crate::{
     },
     layout::view::FRAME,
     status::msg::StatusMsg,
-    system::{ClipboardRead, GitOutput, Target},
+    system::{ClipboardRead, GitOutput, ReviewTarget},
     widget::{
         concat_actions,
         field::{self, Field, FieldOutcome},
@@ -208,7 +208,7 @@ impl Vcs {
                 "refs/remotes/origin",
             ];
 
-            GitOutput(world.git(&root, &known, LOCAL).ok())
+            GitOutput(world.git(&root, &known, LOCAL_TIMEOUT).ok())
         });
         cx.query(known.in_slot(KNOWN_BRANCHES), VcsMsg::KnownRemoteBranches);
         let root = self.root.clone();
@@ -349,7 +349,7 @@ impl Vcs {
             (true, None) => {}
             (false, picked) => {
                 let name = picked.map_or_else(|| open.field.text().to_owned(), |it| it.0);
-                self.view(Target::Branch(name), cx);
+                self.view(ReviewTarget::Branch(name), cx);
             }
         }
     }
@@ -389,7 +389,7 @@ impl Vcs {
         self.recheck_everything(cx);
         let done = match answer {
             Answer::Cached(done) | Answer::Fresh(done) => done,
-            Answer::Failed => Err(pepe_lib::infra::guard::NOTICE.to_owned()),
+            Answer::Failed => Err(pepe_lib::infra::panics::NOTICE.to_owned()),
         };
         match done {
             Ok(()) => cx.send(StatusMsg::Done(Phrase::BranchIs(&name).to_string())),
@@ -398,8 +398,8 @@ impl Vcs {
     }
 
     /// Рабочий каталог с веткой или запросом на слияние - отдельно от проекта, затем окно с ним.
-    pub(super) fn view(&mut self, target: Target, cx: &mut Cx<Self>) {
-        if let Target::Branch(name) = &target
+    pub(super) fn view(&mut self, target: ReviewTarget, cx: &mut Cx<Self>) {
+        if let ReviewTarget::Branch(name) = &target
             && !pepe_lib::vcs::git::is_branch(name)
         {
             return cx.send(StatusMsg::Show(Phrase::BadBranchName(&name).to_string()));
@@ -421,7 +421,7 @@ impl Vcs {
         self.steps.remove(&(), cx);
         let prepared = match answer {
             Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
-            Answer::Failed => Err(pepe_lib::infra::guard::NOTICE.to_owned()),
+            Answer::Failed => Err(pepe_lib::infra::panics::NOTICE.to_owned()),
         };
         let (root, base, label) = match prepared {
             Ok(prepared) => prepared,

@@ -11,7 +11,9 @@ use pepe_ui::draw::{
 use pepe_ui::keys::{Context, KeyAction, Mods};
 use pepe_ui::text::{Phrase, UiText, t};
 
-use super::tab::{self as keys, ERRORS, Facts, Heard, KeysTab, Line, Typed, Verdict};
+use super::tab::{
+    self as keys, ERRORS, KeymapInfo, KeysRow, KeysTab, RecordedInput, SearchInput, ShortcutCheck,
+};
 
 /// Где действуют сочетания группы: контексты её действий по порядку, а с общими - "везде".
 fn group_contexts(group: pepe_ui::keys::Group) -> String {
@@ -43,11 +45,11 @@ fn chip(label: String, tip: Option<String>) -> KeyChipView {
     }
 }
 
-impl<F: Typed> KeysTab<F> {
+impl<F: SearchInput> KeysTab<F> {
     /// Вид вкладки; `held` - зажатые сейчас модификаторы (для записи).
-    pub fn view(&self, facts: Facts, held: Mods) -> KeysView {
+    pub fn view(&self, facts: KeymapInfo, held: Mods) -> KeysView {
         let lines = self.lines(facts);
-        let picked = self.picked(&lines);
+        let picked = self.selected_line(&lines);
         let keymap = facts.keymap;
         let changed = keys::changed(keymap);
         let errors = facts.problems.len();
@@ -62,13 +64,13 @@ impl<F: Typed> KeysTab<F> {
             ERRORS if errors == 0 => keys::ALL,
             segment => segment.min(ERRORS),
         };
-        let marks = keys::Marks::new(keymap);
-        let shown = |line: &Line| match line {
-            Line::Group(group) => KeyLine::Group {
+        let marks = keys::ChipData::new(keymap);
+        let shown = |line: &KeysRow| match line {
+            KeysRow::Group(group) => KeyLine::Group {
                 name: group.name().to_owned(),
                 context: group_contexts(*group),
             },
-            Line::Act(act, letters) => {
+            KeysRow::Act(act, letters) => {
                 let chips = (marks.chips(*act).into_iter())
                     .map(|(stroke, tip)| chip(stroke.to_string(), tip))
                     .collect();
@@ -120,7 +122,7 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Поверхность записи у строки `line`.
-    fn popup_view(&self, facts: Facts, held: Mods, line: usize) -> RecordPopup {
+    fn popup_view(&self, facts: KeymapInfo, held: Mods, line: usize) -> RecordPopup {
         let popup = *self.popup().expect("поверхность открыта");
         let keymap = facts.keymap;
         let act = popup.act;
@@ -130,7 +132,7 @@ impl<F: Typed> KeysTab<F> {
         let verdict = self.verdict(keymap);
         if let Some(record) = popup.record {
             let label = match record.heard {
-                Heard::Stroke(stroke) => stroke.to_string(),
+                RecordedInput::Stroke(stroke) => stroke.to_string(),
                 _ if held != Mods::NONE => format!("{held}…"),
                 _ => t(UiText::Recording).to_owned(),
             };
@@ -146,40 +148,44 @@ impl<F: Typed> KeysTab<F> {
         }
         let (tone, text, note) = match &verdict {
             None => (CheckTone::Hint, String::new(), String::new()),
-            Some(Verdict::Waiting) => (
+            Some(ShortcutCheck::Waiting) => (
                 CheckTone::Hint,
                 t(UiText::Recording).to_owned(),
                 t(UiText::SystemTakes).to_owned(),
             ),
-            Some(Verdict::Unknown) => (
+            Some(ShortcutCheck::Unknown) => (
                 CheckTone::Error,
                 t(UiText::UnknownKey).to_owned(),
                 String::new(),
             ),
-            Some(Verdict::Same) => (
+            Some(ShortcutCheck::AlreadyAssigned) => (
                 CheckTone::Free,
                 t(UiText::AlreadySet).to_owned(),
                 String::new(),
             ),
-            Some(Verdict::Forbidden(why)) => (CheckTone::Error, why.clone(), String::new()),
-            Some(Verdict::Collision(other)) => (
+            Some(ShortcutCheck::Forbidden(why)) => (CheckTone::Error, why.clone(), String::new()),
+            Some(ShortcutCheck::Collision(other)) => (
                 CheckTone::Warn,
                 Phrase::StrokeOf(&other.name()).to_string(),
                 String::new(),
             ),
-            Some(Verdict::Overlap(why)) => (CheckTone::Warn, why.clone(), String::new()),
-            Some(Verdict::Free(neighbor)) => (
+            Some(ShortcutCheck::Overlap(why)) => (CheckTone::Warn, why.clone(), String::new()),
+            Some(ShortcutCheck::Free(neighbor)) => (
                 CheckTone::Free,
                 t(UiText::FreeStroke).to_owned(),
                 neighbor.clone().unwrap_or_default(),
             ),
         };
         let main = match &verdict {
-            Some(Verdict::Waiting | Verdict::Unknown) => Some((t(UiText::Assign), true)),
-            Some(Verdict::Free(_) | Verdict::Overlap(_)) => Some((t(UiText::Assign), false)),
-            Some(Verdict::Collision(_)) => Some((t(UiText::Replace), false)),
-            Some(Verdict::Forbidden(_)) => Some((t(UiText::RecordAgain), false)),
-            Some(Verdict::Same) | None => None,
+            Some(ShortcutCheck::Waiting | ShortcutCheck::Unknown) => {
+                Some((t(UiText::Assign), true))
+            }
+            Some(ShortcutCheck::Free(_) | ShortcutCheck::Overlap(_)) => {
+                Some((t(UiText::Assign), false))
+            }
+            Some(ShortcutCheck::Collision(_)) => Some((t(UiText::Replace), false)),
+            Some(ShortcutCheck::Forbidden(_)) => Some((t(UiText::RecordAgain), false)),
+            Some(ShortcutCheck::AlreadyAssigned) | None => None,
         };
 
         RecordPopup {
@@ -199,7 +205,7 @@ impl<F: Typed> KeysTab<F> {
 /// сочетание.
 pub fn slot(keymap: &crate::keymap::Bindings, act: KeyAction, chip: usize) -> usize {
     let now = keymap.strokes(act);
-    let shown = keys::Marks::new(keymap).chips(act);
+    let shown = keys::ChipData::new(keymap).chips(act);
 
     (shown.get(chip))
         .and_then(|(stroke, _)| now.iter().position(|own| own == stroke))

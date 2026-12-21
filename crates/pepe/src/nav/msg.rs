@@ -3,8 +3,8 @@ use std::path::PathBuf;
 use pepe_core::Cursor;
 
 use pepe_lib::{
-    lsp::Places,
-    nav::{hierarchy::Step, places::PlaceLine},
+    lsp::PlacesKind,
+    nav::{hierarchy::HierarchyStep, places::PlaceLine},
 };
 
 use crate::{
@@ -28,7 +28,7 @@ pub struct CtrlWord {
 #[derive(Clone, Debug)]
 pub struct PlacesRequest {
     pub(super) serial: u64,
-    pub(super) method: Places,
+    pub(super) method: PlacesKind,
     pub(super) from: Cursor,
     pub(super) path: PathBuf,
     pub(super) revision: u64,
@@ -41,7 +41,7 @@ pub enum NavMsg {
     /// Подсказка у курсора показанного текста от другого владельца ("исправлять нечего").
     Tip(String),
     /// Места вида в месте показанного текста, без него - у курсора.
-    Define(Places, Option<Cursor>),
+    Define(PlacesKind, Option<Cursor>),
     /// Нажат знак у строки текста: у метода - его родители или наследники, у интерфейса - его
     /// реализации.
     MethodIconPressed { path: PathBuf, line: usize },
@@ -50,7 +50,7 @@ pub enum NavMsg {
     /// Ответ о слове под указателем с Ctrl.
     CtrlWordAnswered(CtrlWord, Reply<ServerResponse>),
     /// Ответ о шаге иерархии типов.
-    HierarchyAnswered(Step, Reply<ServerResponse>),
+    HierarchyAnswered(HierarchyStep, Reply<ServerResponse>),
     /// Выбор в списке мест `id`.
     Picked(u64, Reply<PopupAnswer>),
     /// Строки кода мест списка `id`.

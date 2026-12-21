@@ -44,8 +44,8 @@ impl Placement {
     }
 
     /// Ставит место в редактор `editor`; место за концом укороченного файла прижимается к нему.
-    pub fn put(&self, editor: &mut Editor) {
-        editor.apply(Command::Carets(self.carets.clone()));
+    pub fn apply_to(&self, editor: &mut Editor) {
+        editor.apply(Command::SetCarets(self.carets.clone()));
         for &(head, last) in &self.folds {
             editor.apply(Command::Fold(head, last));
         }
@@ -53,7 +53,7 @@ impl Placement {
         place.line = place.line.min(editor.buffer().line_count() - 1);
         let top = editor.row_at(place) as f64 + part;
         editor.apply(Command::Scroll(top - editor.top()));
-        editor.apply(Command::Shift(self.left - editor.left()));
+        editor.apply(Command::ScrollSideways(self.left - editor.left()));
     }
 
     /// Место из слова `word`, записанного `msg::place_entry`.
@@ -133,12 +133,12 @@ pub fn entry(kind: &str, path: &Path) -> Vec<u8> {
 
 /// Строка места `placement` файла `path`: `place <место> <путь>`.
 pub fn place_entry(path: &Path, placement: &Placement) -> Vec<u8> {
-    entry(&format!("place {}", word(placement)), path)
+    entry(&format!("place {}", encode(placement)), path)
 }
 
 /// Место одним словом: `курсоры;верх;доля;сдвиг;свёртки`, курсор - `строка.колонка`, пара -
 /// через `-`, списки - через `,`.
-fn word(placement: &Placement) -> String {
+fn encode(placement: &Placement) -> String {
     let at = |cursor: Cursor| format!("{}.{}", cursor.line, cursor.column);
     let carets: Vec<String> = (placement.carets.iter())
         .map(|&(anchor, cursor)| format!("{}-{}", at(anchor), at(cursor)))

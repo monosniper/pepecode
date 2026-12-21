@@ -6,7 +6,7 @@ use std::{
 };
 
 use pepe_core::Command;
-use pepe_lib::{editor::commands::drag_speed, keymap::Gesture};
+use pepe_lib::{editor::cursor_tracking::drag_speed, keymap::Gesture};
 use pepe_ui::draw::{
     TextDecorations,
     code::{
@@ -430,7 +430,7 @@ impl Texts {
                 let select = held(Gesture::Extend);
                 let command = match add {
                     true => Command::ToggleCaret(cursor),
-                    false => Command::Place { cursor, select },
+                    false => Command::SetCaret { cursor, select },
                 };
                 if !add && !jump {
                     cx.capture_pointer(PointerCapture::Drag);
@@ -486,7 +486,7 @@ impl Texts {
             );
             self.run(
                 path,
-                Command::Place { cursor, select },
+                Command::SetCaret { cursor, select },
                 ScrollMode::Stay,
                 cx,
             );
@@ -560,7 +560,7 @@ impl Texts {
         let select = true;
         self.run(
             path,
-            Command::Place { cursor, select },
+            Command::SetCaret { cursor, select },
             ScrollMode::Stay,
             cx,
         );

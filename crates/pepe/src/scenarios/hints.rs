@@ -1,6 +1,6 @@
 //! Подсказки: о слове после паузы указателя, карточка, параметры у курсора, подсказки в коде.
 
-use pepe_lib::hints::hover::REST;
+use pepe_lib::hints::hover::HOVER_DELAY;
 use serde_json::json;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -53,7 +53,7 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
         h.settle();
         let at = h.at(&h.text_area("a.rs"), 0, 0);
         h.exec.move_pointer(at);
-        h.pass(REST - std::time::Duration::from_millis(1));
+        h.pass(HOVER_DELAY - std::time::Duration::from_millis(1));
         h.settle();
         assert_eq!((h.asked(), h.hint()), (0, None), "рано");
         // Указатель сдвинулся внутри слова: срок прежний.
@@ -94,7 +94,7 @@ fn fresh_answer_after_a_fall_is_asked_again() {
         h.panic_at(ComponentId::Hints, ComponentCall::Handle, 0);
         h.point("a.rs", 0, 1);
         h.assert_fell();
-        h.wait(REST.as_millis() as u64);
+        h.wait(HOVER_DELAY.as_millis() as u64);
         h.settle();
         let hint = h.hint().expect("подсказка после сброса");
         assert!(hint.starts_with("alpha!"), "{hint}");
@@ -126,7 +126,7 @@ fn ctrl_takes_the_hint_off() {
         h.exec.modifiers(Mods::CTRL);
         assert_eq!(h.hint(), None);
         h.exec.modifiers(Mods::default());
-        h.wait(REST.as_millis() as u64);
+        h.wait(HOVER_DELAY.as_millis() as u64);
         h.settle();
         assert!(h.hint().is_some(), "Ctrl отпущен - слово то же");
     });
@@ -304,7 +304,7 @@ fn php_on(h: &mut Harness) {
 }
 
 fn menu_has(h: &Harness, act: K) -> Option<String> {
-    let label = pepe_lib::popup::label(act, false).0.to_owned();
+    let label = pepe_lib::popup::menu_label(act, false).0.to_owned();
     let menu = h.see::<OpenMenu>(&())?;
 
     menu.items

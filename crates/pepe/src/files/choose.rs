@@ -158,17 +158,17 @@ impl Files {
         let Some(shelf) = self.tree_for_selection(cx) else {
             return;
         };
-        if Gesture::TreeMark.held(mods) {
+        if Gesture::TreeMark.is_held(mods) {
             return shelf.tree.toggle_mark(row);
         }
-        if Gesture::TreeRange.held(mods) {
+        if Gesture::TreeRange.is_held(mods) {
             return shelf.tree.extend(row);
         }
-        let keep = shelf.tree.is_marked(row) && shelf.tree.marked().len() > 1;
+        let keep = shelf.tree.is_marked(row) && shelf.tree.selected_nodes().len() > 1;
         if !keep {
             shelf.tree.select(row);
         }
-        let marked = shelf.tree.marked();
+        let marked = shelf.tree.selected_nodes();
         let paths = marked.iter().map(|node| node.path.clone()).collect();
         self.pressed_rows = Some(PressedRows::new(row, keep, paths));
         cx.capture_pointer(PointerCapture::DragItem);

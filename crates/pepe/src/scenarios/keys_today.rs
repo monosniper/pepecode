@@ -7,7 +7,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_lib::keymap::pressed::press::of;
+use pepe_lib::keymap::key_press::press::of;
 use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
 
 use super::{

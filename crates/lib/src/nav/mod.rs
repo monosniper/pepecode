@@ -3,20 +3,20 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::lsp::Places;
+use crate::lsp::PlacesKind;
 use pepe_ui::text::{UiText, t};
 
 pub mod hierarchy;
 pub mod links;
-pub mod marks;
+pub mod method_icons;
 pub mod places;
 
 /// Ответ перехода, которому некуда вести.
 pub const NOTHING: &str = t(UiText::NothingFound);
 /// Сколько держится подсказка о переходе.
-pub const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
+pub const HINT_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
-pub const JITTER: f64 = 4.0;
+pub const HINT_POINTER_SLACK: f64 = 4.0;
 
 /// Ответ на вопрос об определении называет только строку `line` файла `file` под курсором:
 /// слово - само определение, переходить некуда, и спрашиваются его использования. Пустой
@@ -24,9 +24,9 @@ pub const JITTER: f64 = 4.0;
 pub fn is_own_definition(
     places: &[(PathBuf, usize, usize)],
     (file, line): (&Path, usize),
-    method: Places,
+    method: PlacesKind,
 ) -> bool {
-    method == Places::Definition
+    method == PlacesKind::Definition
         && !places.is_empty()
         && (places.iter()).all(|(place, at, _)| place == file && *at == line)
 }
@@ -158,10 +158,10 @@ mod tests {
         let file = Path::new("/a.php");
         let own = vec![(file.to_owned(), 3, 0)];
         let at = (file, 3);
-        assert!(is_own_definition(&own, at, Places::Definition));
-        assert!(!is_own_definition(&[], at, Places::Definition));
-        assert!(!is_own_definition(&own, at, Places::Implementation));
-        assert!(!is_own_definition(&own, (file, 4), Places::Definition));
+        assert!(is_own_definition(&own, at, PlacesKind::Definition));
+        assert!(!is_own_definition(&[], at, PlacesKind::Definition));
+        assert!(!is_own_definition(&own, at, PlacesKind::Implementation));
+        assert!(!is_own_definition(&own, (file, 4), PlacesKind::Definition));
     }
 
     #[test]

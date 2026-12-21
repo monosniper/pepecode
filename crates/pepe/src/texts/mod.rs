@@ -305,7 +305,12 @@ impl Component for Texts {
                 self.run(&path, Command::Fold(head, last), ScrollMode::Stay, cx);
             }
             TextsMsg::Encode { path, encoding } => {
-                self.run(&path, Command::Recode(encoding), ScrollMode::Stay, cx);
+                self.run(
+                    &path,
+                    Command::RelabelEncoding(encoding),
+                    ScrollMode::Stay,
+                    cx,
+                );
             }
             TextsMsg::Wrap => self.wrap(cx),
             TextsMsg::Pasted(pasted) => self.pasted(pasted, cx),

@@ -32,7 +32,7 @@ mod desktop;
 pub mod environment;
 #[cfg(target_os = "linux")]
 mod linux;
-pub mod needs;
+pub mod requirements;
 #[cfg(target_os = "linux")]
 use linux as system;
 #[cfg(not(target_os = "linux"))]
@@ -55,5 +55,5 @@ pub use system::{
 pub struct FileChange {
     pub path: PathBuf,
     /// Путь появился, пропал или переименован, а не только переписан.
-    pub presence: bool,
+    pub existence_changed: bool,
 }

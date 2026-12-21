@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_core::TextChange;
-use pepe_lib::lang::syntax::follow::{shift_colors, shift_contracts, shift_folds};
+use pepe_lib::lang::syntax::edit_tracking::{shift_colors, shift_contracts, shift_folds};
 use pepe_ui::{
     draw::TextDecorations,
     text::{UiText as Words, t},
@@ -23,7 +23,7 @@ use crate::{
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
-    system::{FileColors, ParseResult, Request, System},
+    system::{FileColors, HighlightRequest, ParseResult, System},
     texts::view::{Decorations, Journal, Text},
 };
 use msg::{FileColorsRequest, FileLineColors, HighlightingEvent, HighlightingMsg};
@@ -114,7 +114,9 @@ fn file_colors(
         }
         let text = world.read(path, None).ok()?.0.snapshot();
 
-        world.highlight(&Request { language, text }, installed).ok()
+        world
+            .highlight(&HighlightRequest { language, text }, installed)
+            .ok()
     };
     let colors = read().map(|parsed| Arc::new(parsed.colors));
 
@@ -171,7 +173,7 @@ impl Highlighting {
             return;
         };
         let (revision, installed) = (asked.revision, self.grammar_generation);
-        let request = Request {
+        let request = HighlightRequest {
             language: asked.language,
             text: text.snapshot.clone(),
         };

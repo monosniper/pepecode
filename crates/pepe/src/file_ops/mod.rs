@@ -15,10 +15,12 @@ use std::{
 use pepe_lib::{
     files::{
         file_moves::{CollisionPolicy, Transfer, check, plan},
-        file_ops::{act, create, moved, name as fitting, renamed, transferred_what, trash},
-        file_undo::{FileOpResult, History, Record, Step, UndoOutcome, run},
+        file_ops::{
+            act, create, name as fitting, rename_path, transfer_paths, transferred_what, trash,
+        },
+        file_undo::{FileOpResult, FileUndoHistory, UndoOutcome, UndoRecord, UndoStep, run},
     },
-    infra::{guard::NOTICE, util::name as name_of},
+    infra::{panics::NOTICE, util::name as name_of},
 };
 use pepe_ui::{
     keys::Mods,
@@ -58,9 +60,9 @@ struct FileClipboardState(FileClipboardView);
 pub struct FileOps {
     name_field: TrackedMap<NameFieldState>,
     clipboard: TrackedMap<FileClipboardState>,
-    history: History,
+    history: FileUndoHistory,
     /// Отмена или повтор на диске: упавшая работа не сделала ничего, и запись вернётся.
-    undo_in_progress: Option<Record>,
+    undo_in_progress: Option<UndoRecord>,
     /// Переносы, о занятых местах которых спрошено.
     pending_transfers: BTreeMap<u64, (Option<NameFieldNumber>, Transfer)>,
     /// Последний номер поля имени и переноса.
@@ -110,8 +112,10 @@ fn trash_question(path: &Path, dir: bool) -> Question {
 
 /// Вопрос о первом занятом месте переноса; флажок - ответ для всех занятых.
 fn collision_question(transfer: &Transfer) -> Question {
-    let job = transfer.taken().and_then(|at| transfer.jobs.get(at));
-    let left = transfer.left();
+    let job = transfer
+        .first_collision()
+        .and_then(|at| transfer.jobs.get(at));
+    let left = transfer.unresolved_count();
     let text = match transfer.copy {
         true => Label::TakenWhereCopied,
         false => Label::TakenWhereMoved,
@@ -237,7 +241,7 @@ impl FileOps {
         transfer: Transfer,
         cx: &mut Cx<Self>,
     ) {
-        if transfer.taken().is_some() {
+        if transfer.first_collision().is_some() {
             let (question, number) = (collision_question(&transfer), self.number());
             let slot = RequestSlot::for_file("taken", Path::new(&number.to_string()));
             self.pending_transfers.insert(number, (name, transfer));
@@ -248,7 +252,7 @@ impl FileOps {
         let replaced = transfer
             .jobs
             .iter()
-            .filter(|job| job.take == CollisionPolicy::Replace);
+            .filter(|job| job.policy == CollisionPolicy::Replace);
         if let Some(job) = replaced
             .into_iter()
             .find(|job| has_unsaved_edits(&job.to, cx))
@@ -259,7 +263,7 @@ impl FileOps {
             true => WorkIndicator::Copying,
             false => WorkIndicator::Moving,
         };
-        let job = disk_job("transfer", move |world| Ok(moved(transfer, world)));
+        let job = disk_job("transfer", move |world| Ok(transfer_paths(transfer, world)));
         cx.query(job.indicator(sign), move |answer| FileOpsMsg::Done {
             name,
             answer,
@@ -300,7 +304,7 @@ impl FileOps {
             return cx.send(StatusMsg::Show(t(nothing).into()));
         };
         let lost = record.steps.iter().find_map(|step| match step {
-            Step::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
+            UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
             _ => None,
         });
         if let Some(path) = lost {
@@ -325,7 +329,7 @@ impl FileOps {
         let ran = match answer {
             Answer::Fresh(FileOpResult::Undone(ran)) => ran,
             _ => {
-                let Some(Record { what, steps }) = running else {
+                let Some(UndoRecord { what, steps }) = running else {
                     return;
                 };
 
@@ -334,7 +338,7 @@ impl FileOps {
                     back,
                     effects: Vec::new(),
                     inverse: Vec::new(),
-                    left: steps,
+                    remaining: steps,
                     failed: Some(NOTICE.into()),
                 }
             }
@@ -345,10 +349,10 @@ impl FileOps {
             true => (&mut history.undo, &mut history.redo),
             false => (&mut history.redo, &mut history.undo),
         };
-        for (stack, steps) in [(same, ran.left), (other, ran.inverse)] {
+        for (stack, steps) in [(same, ran.remaining), (other, ran.inverse)] {
             if !steps.is_empty() {
                 let what = what.clone();
-                stack.push(Record { what, steps });
+                stack.push(UndoRecord { what, steps });
             }
         }
         for effect in ran.effects {

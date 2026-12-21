@@ -2,7 +2,7 @@
 
 use pepe_core::{Cursor, Snapshot};
 
-use super::{Completing, Item, moved, word_end};
+use super::{Candidate, CandidateList, cursor_after_edit, word_end};
 
 /// Правка текста: начало, конец, новый текст.
 type Edit = (Cursor, Cursor, String);
@@ -15,16 +15,16 @@ pub struct Insertion {
 }
 
 /// Правка сервера задевает заменяемое слово.
-pub struct Clash;
+pub struct EditOverlap;
 
 /// Вставка варианта `item` списка `completing` в текст `snapshot` с курсором `cursor`; `None` -
 /// курсор ушёл со строки списка или файл другой.
 pub fn insertion(
     snapshot: &Snapshot,
     cursor: Cursor,
-    completing: &Completing,
-    item: &Item,
-) -> Option<Result<Insertion, Clash>> {
+    completing: &CandidateList,
+    item: &Candidate,
+) -> Option<Result<Insertion, EditOverlap>> {
     if snapshot.path() != completing.file || cursor.line != completing.line {
         return None;
     }
@@ -68,7 +68,7 @@ pub fn insertion(
     let touches =
         |(start, stop, _): &(Cursor, Cursor, String)| at(*start) < at(end) && at(*stop) > at(word);
     if edits.iter().any(touches) {
-        return Some(Err(Clash));
+        return Some(Err(EditOverlap));
     }
     let text = match item.keyword {
         true => format!("{} ", item.text),
@@ -81,7 +81,7 @@ pub fn insertion(
     // прямо у курсора.
     for edit in &edits {
         if at(edit.1) <= at(word) {
-            word = moved(word, edit);
+            word = cursor_after_edit(word, edit);
         }
     }
 

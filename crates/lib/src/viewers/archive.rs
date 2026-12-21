@@ -18,17 +18,17 @@ use crate::text::{Phrase, UiText, t};
 const UNPACK: Duration = Duration::from_secs(600);
 
 /// Сколько файлов архива показывается в списке.
-const SHOWN: usize = 20_000;
+const MAX_LISTED: usize = 20_000;
 
 /// Предел распакованного размера архива, байт.
-const SIZE: u64 = 16 << 30;
+const MAX_UNPACKED_SIZE: u64 = 16 << 30;
 /// Предел числа файлов и папок в архиве.
-const FILES: usize = 200_000;
+const MAX_ENTRIES: usize = 200_000;
 /// Предел сжатия: распакованное больше сжатого в `RATIO` раз и больше `FREE` байт - архив-бомба.
-const RATIO: u64 = 200;
-const FREE: u64 = 256 << 20;
+const MAX_COMPRESSION_RATIO: u64 = 200;
+const MIN_RATIO_CHECK_SIZE: u64 = 256 << 20;
 /// Предел служебной записи tar (длинное имя, заголовок pax), байт: она читается в память.
-const HEADER: u64 = 1 << 20;
+const MAX_HEADER_SIZE: u64 = 1 << 20;
 
 /// Формат архива.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -45,7 +45,7 @@ pub enum Format {
 
 /// Содержимое архива: файлы (путь внутри, размер) и сколько их всего.
 #[derive(Debug)]
-pub struct Listing {
+pub struct ArchiveContents {
     /// Путь файла в архиве и подпись его размера.
     pub entries: Vec<(String, String)>,
     pub count: usize,
@@ -125,10 +125,10 @@ impl ArchiveCounts {
     fn of(path: &Path) -> Result<Self, String> {
         let packed = fs::metadata(path).map_err(|error| error.to_string())?.len();
 
-        Ok(Self::within(budget(packed)))
+        Ok(Self::with_budget(budget(packed)))
     }
 
-    fn within(budget: u64) -> Self {
+    fn with_budget(budget: u64) -> Self {
         Self {
             budget,
             files: 0,
@@ -140,8 +140,8 @@ impl ArchiveCounts {
     fn add(&mut self, size: u64) -> Result<(), String> {
         self.files += 1;
         self.size = self.size.saturating_add(size);
-        if self.files > FILES {
-            return Err(Phrase::ArchiveFiles(FILES).to_string());
+        if self.files > MAX_ENTRIES {
+            return Err(Phrase::ArchiveFiles(MAX_ENTRIES).to_string());
         }
         if self.size > self.budget {
             let limit = crate::infra::util::size(self.budget);
@@ -154,7 +154,9 @@ impl ArchiveCounts {
 
 /// Сколько байт может дать при распаковке архив в `packed` байт.
 fn budget(packed: u64) -> u64 {
-    packed.saturating_mul(RATIO).clamp(FREE, SIZE)
+    packed
+        .saturating_mul(MAX_COMPRESSION_RATIO)
+        .clamp(MIN_RATIO_CHECK_SIZE, MAX_UNPACKED_SIZE)
 }
 
 /// Разжатый поток tar `path`. Сжатый xz, bzip2 или zstd разжимает системная программа: она
@@ -234,15 +236,17 @@ fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
         }
         headers += 1;
         match (header.entry_size().unwrap_or(u64::MAX), headers) {
-            (size, _) if size > HEADER => Err(t(UiText::ArchiveHugeHeader).into()),
-            (_, headers) if headers > FILES => Err(Phrase::ArchiveFiles(FILES).to_string()),
+            (size, _) if size > MAX_HEADER_SIZE => Err(t(UiText::ArchiveHugeHeader).into()),
+            (_, headers) if headers > MAX_ENTRIES => {
+                Err(Phrase::ArchiveFiles(MAX_ENTRIES).to_string())
+            }
             _ => Ok(()),
         }
     })
 }
 
 /// Список содержимого: вызывать не из UI-потока. `Err` - текст, почему предпросмотра нет.
-pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
+pub fn list(path: &Path, format: Format) -> Result<ArchiveContents, String> {
     let mut tally = ArchiveCounts::of(path)?;
     let mut entries = Vec::new();
     let mut add = |name: String, size: u64, dir: bool| {
@@ -280,12 +284,12 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
     }
     let (count, size) = (entries.len(), entries.iter().map(|(_, size)| size).sum());
     entries.sort();
-    entries.truncate(SHOWN);
+    entries.truncate(MAX_LISTED);
     let entries = (entries.into_iter())
         .map(|(name, bytes)| (name, crate::infra::util::size(bytes)))
         .collect();
 
-    Ok(Listing {
+    Ok(ArchiveContents {
         entries,
         count,
         size,
@@ -365,7 +369,12 @@ fn unpack(path: &Path, format: Format, target: &Path) -> Result<(), String> {
         let done = process::run(program, args, None, None, UNPACK)?;
         match done.success {
             true => Ok(done.output),
-            false => Err(done.failed.lines().next().unwrap_or(program).to_owned()),
+            false => Err(done
+                .error_output
+                .lines()
+                .next()
+                .unwrap_or(program)
+                .to_owned()),
         }
     };
     let mut tally = ArchiveCounts::of(path)?;
@@ -471,17 +480,17 @@ mod tests {
 
     #[test]
     fn budget_follows_the_packed_size_between_the_limits() {
-        assert_eq!(budget(1), FREE);
+        assert_eq!(budget(1), MIN_RATIO_CHECK_SIZE);
         assert_eq!(budget(10 << 20), 2000 << 20);
-        assert_eq!(budget(1 << 30), SIZE);
-        let mut tally = ArchiveCounts::within(10);
+        assert_eq!(budget(1 << 30), MAX_UNPACKED_SIZE);
+        let mut tally = ArchiveCounts::with_budget(10);
         assert!(tally.add(10).is_ok());
         assert_eq!(
             tally.add(1).unwrap_err(),
             "после распаковки больше 10 Б: похоже на архив-бомбу"
         );
-        let mut tally = ArchiveCounts::within(u64::MAX);
-        let counted = (0..=FILES).try_for_each(|_| tally.add(0));
+        let mut tally = ArchiveCounts::with_budget(u64::MAX);
+        let counted = (0..=MAX_ENTRIES).try_for_each(|_| tally.add(0));
         assert_eq!(counted.unwrap_err(), "в архиве больше 200000 файлов");
     }
 
@@ -490,7 +499,7 @@ mod tests {
         let place = crate::infra::util::TempDir::new("bomb");
         let bomb = place.join("bomb.tar");
         let file = tar::EntryType::Regular;
-        fs::write(&bomb, tar_of(&[("a.txt", file, SIZE + 1, 0)])).unwrap();
+        fs::write(&bomb, tar_of(&[("a.txt", file, MAX_UNPACKED_SIZE + 1, 0)])).unwrap();
         let target = place.join("bomb");
         let listed = list(&bomb, Format::Tar).err().unwrap_or_default();
         let unpacked = extract(&bomb, Format::Tar, &target);
@@ -500,7 +509,11 @@ mod tests {
         assert!(!target.exists());
         // Длинное имя читается в память: больше предела - отказ до чтения.
         let long = tar::EntryType::GNULongName;
-        fs::write(&bomb, tar_of(&[("././@LongLink", long, HEADER + 1, 0)])).unwrap();
+        fs::write(
+            &bomb,
+            tar_of(&[("././@LongLink", long, MAX_HEADER_SIZE + 1, 0)]),
+        )
+        .unwrap();
         let refused = list(&bomb, Format::Tar).err();
         assert_eq!(refused.as_deref(), Some(t(UiText::ArchiveHugeHeader)));
     }
@@ -529,11 +542,11 @@ mod tests {
         std::io::Write::write_all(&mut gz, &[0; 4096]).unwrap();
         gz.finish().unwrap();
         let target = place.join("zeros");
-        let cut = gunzip(&packed, &target, &mut ArchiveCounts::within(1000));
+        let cut = gunzip(&packed, &target, &mut ArchiveCounts::with_budget(1000));
 
         assert!(cut.is_err());
         assert_eq!(fs::metadata(&target).unwrap().len(), 1001);
-        assert!(gunzip(&packed, &target, &mut ArchiveCounts::within(4096)).is_ok());
+        assert!(gunzip(&packed, &target, &mut ArchiveCounts::with_budget(4096)).is_ok());
     }
 
     #[test]

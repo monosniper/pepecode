@@ -13,7 +13,7 @@ use std::{
 };
 
 /// Срок для git и других локальных программ.
-pub const LOCAL: Duration = Duration::from_secs(20);
+pub const LOCAL_TIMEOUT: Duration = Duration::from_secs(20);
 
 /// Предел каждого канала вывода программы в байтах: больше - программа убивается, вызов - отказ.
 const OUTPUT: usize = 256 << 20;
@@ -24,7 +24,7 @@ pub fn end(mut process: Child) {
     let killer = crate::platform::kill_group(process.id());
     // Ошибка означает, что процесс уже завершился сам.
     let _ = process.kill();
-    crate::infra::guard::spawn("завершение процесса", move || {
+    crate::infra::panics::spawn("завершение процесса", move || {
         let _ = killer.map(|mut killer| killer.wait());
         let _ = process.wait();
     });
@@ -34,7 +34,7 @@ pub fn end(mut process: Child) {
 pub struct ProcessOutput {
     pub success: bool,
     pub output: String,
-    pub failed: String,
+    pub error_output: String,
 }
 
 /// Запускает программу в своей группе процессов и ждёт её и её вывода не дольше `limit`: дольше -
@@ -57,7 +57,7 @@ pub fn run(
     Ok(ProcessOutput {
         success,
         output: text(said),
-        failed: text(failed),
+        error_output: text(failed),
     })
 }
 
@@ -82,7 +82,7 @@ pub fn output(
 }
 
 /// Конец программы или одного её канала вывода.
-enum End {
+enum ProcessEnd {
     Exited(std::io::Result<std::process::ExitStatus>),
     Closed,
     /// Канал дал больше предела: читать его дальше незачем.
@@ -130,20 +130,20 @@ fn launch(
         let got = Arc::new(Mutex::new(Vec::new()));
         let sink = Arc::clone(&got);
         let done = done.clone();
-        crate::infra::guard::spawn("вывод процесса", move || {
+        crate::infra::panics::spawn("вывод процесса", move || {
             let mut chunk = [0; 8192];
             let end = loop {
                 match pipe.read(&mut chunk) {
-                    Ok(0) => break End::Closed,
+                    Ok(0) => break ProcessEnd::Closed,
                     Ok(size) => {
                         let mut got = lock(&sink);
                         if got.len() + size > cap {
-                            break End::Overflow;
+                            break ProcessEnd::Overflow;
                         }
                         got.extend_from_slice(&chunk[..size]);
                     }
                     Err(error) if error.kind() == ErrorKind::Interrupted => {}
-                    Err(_) => break End::Closed,
+                    Err(_) => break ProcessEnd::Closed,
                 }
             };
             let _ = done.send(end);
@@ -156,26 +156,26 @@ fn launch(
     if let (Some(input), Some(mut stdin)) = (input, child.stdin.take()) {
         let input = input.to_owned();
         // Программа, закрывшая ввод раньше, сообщит об ошибке сама.
-        crate::infra::guard::spawn("ввод процесса", move || {
+        crate::infra::panics::spawn("ввод процесса", move || {
             stdin.write_all(input.as_bytes())
         });
     }
     let group = child.id();
-    crate::infra::guard::spawn("ожидание процесса", move || {
-        let _ = done.send(End::Exited(child.wait()));
+    crate::infra::panics::spawn("ожидание процесса", move || {
+        let _ = done.send(ProcessEnd::Exited(child.wait()));
     });
     let started = Instant::now();
     let mut reading = usize::from(said.is_some()) + usize::from(failed.is_some());
     let (mut status, mut overflow) = (None, false);
     while status.is_none() || reading > 0 {
         match ends.recv_timeout(limit.saturating_sub(started.elapsed())) {
-            Ok(End::Exited(Ok(exited))) => status = Some(exited),
-            Ok(End::Closed) => reading -= 1,
-            Ok(End::Overflow) => {
+            Ok(ProcessEnd::Exited(Ok(exited))) => status = Some(exited),
+            Ok(ProcessEnd::Closed) => reading -= 1,
+            Ok(ProcessEnd::Overflow) => {
                 overflow = true;
                 break;
             }
-            Ok(End::Exited(Err(_))) | Err(_) => break,
+            Ok(ProcessEnd::Exited(Err(_))) | Err(_) => break,
         }
     }
     // Не уложилась в срок, вывела слишком много или вышла, а канал вывода держит её потомок.
@@ -216,10 +216,10 @@ pub fn call(
     if ran.success {
         return Ok(ran.output);
     }
-    let failed = if ran.failed.trim().is_empty() {
+    let failed = if ran.error_output.trim().is_empty() {
         ran.output
     } else {
-        ran.failed
+        ran.error_output
     };
 
     Err(failed.trim().to_owned())

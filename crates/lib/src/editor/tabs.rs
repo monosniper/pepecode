@@ -11,7 +11,7 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::commands::reveal;
+use super::cursor_tracking::reveal;
 use crate::infra::util;
 
 /// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
@@ -84,7 +84,7 @@ impl PathForm {
         }
     }
 
-    pub fn of(self, path: &Path, root: &Path) -> String {
+    pub fn format(self, path: &Path, root: &Path) -> String {
         match self {
             Self::Full => path.display().to_string(),
             Self::FromRoot => util::relative(path, root).display().to_string(),
@@ -101,7 +101,7 @@ pub enum TabAction {
     Right,
     All,
     /// Перенести в соседнюю панель редактора.
-    Carry,
+    MoveToOtherPane,
     /// Копировать путь файла вкладки.
     Path(PathForm),
 }
@@ -112,7 +112,7 @@ impl TabAction {
         Self::Others,
         Self::Right,
         Self::All,
-        Self::Carry,
+        Self::MoveToOtherPane,
         Self::Path(PathForm::Full),
         Self::Path(PathForm::FromRoot),
         Self::Path(PathForm::Name),
@@ -125,8 +125,10 @@ impl TabAction {
             Self::Others => (t(UiText::CloseOthers), KeyAction::TabsCloseOthers),
             Self::Right => (t(UiText::CloseRight), KeyAction::TabsCloseRight),
             Self::All => (t(UiText::CloseAll), KeyAction::TabsClosePane),
-            Self::Carry if right => (t(UiText::MoveToOtherPane), KeyAction::TabsToLeftPane),
-            Self::Carry => (t(UiText::MoveToOtherPane), KeyAction::TabsToRightPane),
+            Self::MoveToOtherPane if right => {
+                (t(UiText::MoveToOtherPane), KeyAction::TabsToLeftPane)
+            }
+            Self::MoveToOtherPane => (t(UiText::MoveToOtherPane), KeyAction::TabsToRightPane),
             Self::Path(form) => form.label(),
         }
     }
@@ -138,7 +140,7 @@ impl TabAction {
             Self::Others => Some(CloseAction::Others),
             Self::Right => Some(CloseAction::Right),
             Self::All => Some(CloseAction::All),
-            Self::Carry | Self::Path(_) => None,
+            Self::MoveToOtherPane | Self::Path(_) => None,
         }
     }
 }
@@ -171,7 +173,7 @@ mod tests {
         assert_eq!(closed(TabAction::Others), [0, 2, 3]);
         assert_eq!(closed(TabAction::Right), [2, 3]);
         assert_eq!(closed(TabAction::All), [0, 1, 2, 3]);
-        assert!(closed(TabAction::Carry).is_empty());
+        assert!(closed(TabAction::MoveToOtherPane).is_empty());
     }
 
     #[test]

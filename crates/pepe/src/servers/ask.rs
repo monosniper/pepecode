@@ -19,7 +19,7 @@ use lsp_types::{
 use pepe_core::{Cursor, Snapshot};
 use pepe_lib::{
     lang::{semantic_tokens::decode, syntax::HighlightKind},
-    lsp::{self, Call, Places, abilities::ServerCapabilities, problems::fixes},
+    lsp::{self, PlacesKind, SignatureTrigger, abilities::ServerFeatures, problems::fixes},
 };
 use serde_json::Value;
 
@@ -45,13 +45,13 @@ impl QuestionKind {
     }
 
     /// Почему сервер с возможностями `it` на такое не ответит.
-    pub(super) fn refusal(&self, it: &ServerCapabilities) -> Option<NoAnswerReason> {
+    pub(super) fn refusal(&self, it: &ServerFeatures) -> Option<NoAnswerReason> {
         let unable = match self {
             QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !it.actions,
             QuestionKind::Inlays(_) => !it.inlays,
             QuestionKind::TypeHierarchy(_) => !it.hierarchy,
             QuestionKind::Signature(call, _) => match (&it.signature, call) {
-                (Some(signs), Call::Typed(sign)) if !signs.contains(sign) => {
+                (Some(signs), SignatureTrigger::Typed(sign)) if !signs.contains(sign) => {
                     return Some(NoAnswerReason::NotTrigger);
                 }
                 (signs, _) => signs.is_none(),
@@ -154,7 +154,7 @@ pub(super) fn tokens(
 
 fn places(
     sub: &Subscription,
-    (method, at): (Places, TextDocumentPositionParams),
+    (method, at): (PlacesKind, TextDocumentPositionParams),
 ) -> Query<ServerReply> {
     let about = Some(DependsOn::Project);
     let read = move |result| ServerAnswer::Places(lsp::locations(lsp::places(method, result)));
@@ -165,9 +165,9 @@ fn places(
     };
 
     match method {
-        Places::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
-        Places::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
-        Places::References => {
+        PlacesKind::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
+        PlacesKind::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
+        PlacesKind::References => {
             let params = ReferenceParams {
                 text_document_position: at,
                 work_done_progress_params: work(),
@@ -238,7 +238,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> 
         QuestionKind::Places(method, at) => {
             places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
         }
-        QuestionKind::Target(at) => places(sub, (Places::Definition, place(text, at))),
+        QuestionKind::Target(at) => places(sub, (PlacesKind::Definition, place(text, at))),
         QuestionKind::Hover(at) => {
             let params = HoverParams {
                 text_document_position_params: place(text, at),

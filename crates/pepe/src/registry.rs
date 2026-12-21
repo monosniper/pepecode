@@ -6,8 +6,8 @@ use std::path::PathBuf;
 use pepe_core::Snapshot;
 use pepe_lib::{
     editor::tabs::{CloseAction, PathForm},
-    lsp::Call,
-    lsp::Places,
+    lsp::PlacesKind,
+    lsp::SignatureTrigger,
 };
 
 pub(crate) use crate::config::view::{Keymap, Style};
@@ -289,8 +289,8 @@ fn navigation_msg(key: K, source: InputSource, at: AreaRef) -> Option<Msg> {
         (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
             NavMsg::MethodIconPressed { path, line }.into()
         }
-        (K::CodeImplementation, ..) => NavMsg::Define(Places::Implementation, None).into(),
-        (K::CodeUsages, ..) => NavMsg::Define(Places::References, None).into(),
+        (K::CodeImplementation, ..) => NavMsg::Define(PlacesKind::Implementation, None).into(),
+        (K::CodeUsages, ..) => NavMsg::Define(PlacesKind::References, None).into(),
         _ => NavMsg::Follow.into(),
     })
 }
@@ -340,7 +340,7 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
 
     Some(match key {
         K::FileSave => PanesMsg::SaveShown.into(),
-        K::CodeSignature => HintsMsg::Signature(Call::Invoked).into(),
+        K::CodeSignature => HintsMsg::Signature(SignatureTrigger::Manual).into(),
         K::DocsRaw => HintsMsg::Docs { raw: true }.into(),
         K::DocsRendered => HintsMsg::Docs { raw: false }.into(),
         K::ProjectOpen => SessionMsg::Choose.into(),

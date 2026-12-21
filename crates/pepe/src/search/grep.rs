@@ -8,14 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Encoding, Flags};
+use pepe_core::{Cursor, Encoding, SearchFlags};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_lib::{
-    infra::util::{moved, relative},
+    infra::util::{path_after_move, relative},
     search::project_search::{
-        Line as Hit,
-        rows::{Entry, entries, entry_of},
+        FoundLine as Hit,
+        rows::{ResultRow, entries, entry_of},
     },
 };
 
@@ -61,7 +61,7 @@ pub(super) struct ProjectSearch {
     /// Найденные строки, строки одного файла подряд.
     pub(super) lines: Vec<Hit>,
     /// Строки списка: файлы и найденное под ними.
-    pub(super) rows: Vec<Entry>,
+    pub(super) rows: Vec<ResultRow>,
     pub(super) list: List,
     /// Найдено больше, чем показано.
     pub(super) more: bool,
@@ -70,7 +70,7 @@ pub(super) struct ProjectSearch {
     /// Файлы, снятые с замены.
     pub(super) excluded_files: HashSet<PathBuf>,
     /// Искомое и переключатели, к которым относится список.
-    of: Option<(String, Flags)>,
+    of: Option<(String, SearchFlags)>,
     /// Последнее найденное искомое: с ним окошко открывается снова.
     last: String,
     /// Поиск ждёт паузы или идёт.
@@ -464,7 +464,7 @@ impl Search {
             return self.take_guess(cx);
         }
         let index = match grep.rows.get(row) {
-            Some(Entry::File(first, _) | Entry::Hit(first)) => *first,
+            Some(ResultRow::File(first, _) | ResultRow::Hit(first)) => *first,
             None => return,
         };
         match clicks > 1 {
@@ -522,7 +522,7 @@ impl Search {
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        if let Some(Entry::File(first, _)) = grep.rows.get(row) {
+        if let Some(ResultRow::File(first, _)) = grep.rows.get(row) {
             let path = grep.lines[*first].path.clone();
             if !grep.excluded_files.remove(&path) {
                 grep.excluded_files.insert(path);
@@ -536,14 +536,14 @@ impl Search {
         let root = self.root.clone().unwrap_or_default();
         let shift = |grep: &mut ProjectSearch| {
             for line in &mut grep.lines {
-                if let Some(path) = moved(&line.path, old, new) {
+                if let Some(path) = path_after_move(&line.path, old, new) {
                     line.name = relative(&path, &root).to_string_lossy().into_owned();
                     line.path = path;
                 }
             }
             let skipped = std::mem::take(&mut grep.excluded_files).into_iter();
             grep.excluded_files = skipped
-                .map(|path| moved(&path, old, new).unwrap_or(path))
+                .map(|path| path_after_move(&path, old, new).unwrap_or(path))
                 .collect();
             grep.version += 1;
         };

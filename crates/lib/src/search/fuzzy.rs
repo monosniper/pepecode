@@ -20,17 +20,17 @@ impl Match {
 
 /// Набранное, подготовленное один раз на запрос: строчными и с признаком заглавных.
 #[derive(Debug)]
-pub struct Query<'a> {
+pub struct FuzzyQuery<'a> {
     typed: &'a str,
-    wanted: Vec<char>,
+    typed_letters: Vec<char>,
     upper: bool,
 }
 
-impl<'a> Query<'a> {
+impl<'a> FuzzyQuery<'a> {
     pub fn new(typed: &'a str) -> Self {
         Self {
             typed,
-            wanted: lower(typed),
+            typed_letters: lower(typed),
             upper: typed.chars().any(char::is_uppercase),
         }
     }
@@ -56,11 +56,11 @@ impl<'a> Query<'a> {
 /// (`TOTPServ` - `TOTPSomethingService`, меньше кусков - выше), буквы по порядку. Внутри
 /// ступени короче строка - выше. Пустое набранное подходит ко всему.
 pub fn find(typed: &str, text: &str) -> Option<Match> {
-    Query::new(typed).find(text)
+    FuzzyQuery::new(typed).find(text)
 }
 
-fn find_prepared(query: &Query, text: &str) -> Option<Match> {
-    let wanted = &query.wanted;
+fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
+    let wanted = &query.typed_letters;
     // Дешёвый отсев: буквы набранного должны идти в строке по порядку - иначе ни одна ступень
     // не подойдёт.
     if !subsequence(wanted, text) {
@@ -252,7 +252,7 @@ fn in_order(wanted: &[char], text: &[char]) -> Option<(i32, Vec<(usize, usize)>)
 /// равных - короче и раньше по алфавиту. Если буквы по порядку не нашлись нигде, а `typos`, -
 /// имена файлов, близкие к набранному: возможно, в нём опечатка.
 pub fn rank<'a>(names: &'a [String], typed: &str, typos: bool, limit: usize) -> Vec<&'a String> {
-    let query = Query::new(typed);
+    let query = FuzzyQuery::new(typed);
     let scored = names
         .iter()
         .filter_map(|file| Some((query.path(file)?, file)));
@@ -285,7 +285,7 @@ mod tests {
     use super::*;
 
     fn path(typed: &str, path: &str) -> Option<i32> {
-        Query::new(typed).path(path)
+        FuzzyQuery::new(typed).path(path)
     }
 
     #[test]

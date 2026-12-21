@@ -78,8 +78,8 @@
 
 # 8.16 отмена уносит правленую копию
 @ file_ops/mod.rs
--            Step::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
-+            Step::Trash { path, .. } if has_unsaved_edits(path, cx) && false => Some(path),
+-            UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) => Some(path),
++            UndoStep::Trash { path, .. } if has_unsaved_edits(path, cx) && false => Some(path),
 
 # 8.17 запись отмены упавшей работы потеряна
 @ file_ops/mod.rs
@@ -170,7 +170,7 @@
 
 # 8.34 нажатая среди выделенных сразу выбирается одна
 @ files/choose.rs
--        let keep = shelf.tree.is_marked(row) && shelf.tree.marked().len() > 1;
+-        let keep = shelf.tree.is_marked(row) && shelf.tree.selected_nodes().len() > 1;
 +        let keep = false;
 
 # 8.35 раскрытые каталоги не едут за переименованной папкой
@@ -217,7 +217,7 @@
 
 # 8.42 переписанный файл перечитывает каталог
 @ disk/check.rs
--            let moved = foreign.iter().filter(|it| it.presence);
+-            let moved = foreign.iter().filter(|it| it.existence_changed);
 +            let moved = foreign.iter();
 
 # 8.43 фокус окна дерево не сверяет

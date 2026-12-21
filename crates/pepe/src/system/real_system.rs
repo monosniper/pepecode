@@ -10,22 +10,22 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
 use pepe_lib::{
     diag::checks,
-    files::{Bin, SystemBin, disk::save, file_ops},
-    infra::{clipboard::Link, process},
+    files::{SystemTrash, Trash, disk::save, file_ops},
+    infra::{clipboard::ClipboardHandle, process},
     lang::grammars,
-    lsp::registry::{self, Entry as Served},
-    platform::{self, environment, needs},
-    search::files::listed,
+    lsp::registry::{self, ServerEntry as Served},
+    platform::{self, environment, requirements},
+    search::files::project_files,
     vcs::{
         branch_review::{self, NETWORK},
         git,
     },
     viewers::{
         self,
-        archive::{self, Format, Listing},
+        archive::{self, ArchiveContents, Format},
         pdf::Document,
         preview::{self, Preview},
         preview_images::Images,
@@ -35,10 +35,10 @@ use pepe_ui::{picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
-    ChatEvent, ChatStart, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp, DocumentNotice,
-    GrammarPool, Installed, Job, Missing, ParseResult, PreparedReview, ProjectMatches,
-    ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent, ServerStart, System,
-    Target, WakeFn, WatchEvent,
+    ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
+    DocumentNotice, GrammarPool, HighlightRequest, InstallResult, Installable, ParseResult,
+    PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
+    ReviewTarget, ServerEvent, ServerStart, System, WakeFn, WatchEvent,
     chat_processes::{self, ChatProcesses},
     clipboard::SystemClipboard,
     folder_watcher::FolderWatcher,
@@ -85,7 +85,7 @@ impl RealSystem {
     }
 
     /// Буфер обмена для окна: дисплей и остановка.
-    pub(super) fn clipboard(&self) -> Link {
+    pub(super) fn clipboard(&self) -> ClipboardHandle {
         self.lock_clipboard().link()
     }
 
@@ -101,18 +101,18 @@ impl RealSystem {
     }
 }
 
-impl Bin for RealSystem {
-    fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
-        SystemBin.put(path)
+impl Trash for RealSystem {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
+        SystemTrash.trash(path)
     }
 
-    fn back(&self, id: &OsStr) -> Result<(), String> {
-        SystemBin.back(id)
+    fn restore(&self, id: &OsStr) -> Result<(), String> {
+        SystemTrash.restore(id)
     }
 }
 
 impl System for RealSystem {
-    fn list_dir(&self, dir: &Path) -> io::Result<Vec<Entry>> {
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>> {
         file_ops::read(dir)
     }
 
@@ -176,7 +176,7 @@ impl System for RealSystem {
         platform::choose_folder()
     }
 
-    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
+    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String> {
         GRAMMAR_POOL.parse(request, installed)
     }
 
@@ -189,7 +189,7 @@ impl System for RealSystem {
     }
 
     fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
-        listed(root, &|| !still())
+        project_files(root, &|| !still())
     }
 
     fn search_project(
@@ -255,7 +255,7 @@ impl System for RealSystem {
     }
 
     fn find_or_install_server(&self, entry: &Served) -> Result<Vec<OsString>, String> {
-        registry::provide(entry)
+        registry::find_or_install(entry)
     }
 
     fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement> {
@@ -267,8 +267,8 @@ impl System for RealSystem {
         environment::check_environment(claude, servers, look, has, grammars::available, &data)
     }
 
-    fn install(&self, missing: Missing) -> Installed {
-        needs::install(missing)
+    fn install(&self, missing: Installable) -> InstallResult {
+        requirements::install(missing)
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
@@ -283,7 +283,7 @@ impl System for RealSystem {
         viewers::video::open(path)
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String) {
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
         (archive::list(path, format), archive::target_name(path))
     }
 
@@ -321,7 +321,7 @@ impl System for RealSystem {
     fn prepare_review(
         &self,
         root: Option<&Path>,
-        target: &Target,
+        target: &ReviewTarget,
         step: &dyn Fn(usize),
     ) -> PreparedReview {
         branch_review::prepare(root, target, step)
@@ -350,7 +350,7 @@ impl System for RealSystem {
         }
     }
 
-    fn run_checks(&self, job: Job) -> CheckResults {
+    fn run_checks(&self, job: CheckJob) -> CheckResults {
         checks::inspect_job(job)
     }
 
@@ -391,8 +391,8 @@ mod tests {
     /// Второй край не готовит грамматики заново.
     #[test]
     fn real_systems_share_prepared_grammars() {
-        let text = Buffer::opaque(Path::new("a.rs")).snapshot();
-        let request = Request {
+        let text = Buffer::without_text(Path::new("a.rs")).snapshot();
+        let request = HighlightRequest {
             language: Language::Rust,
             text,
         };

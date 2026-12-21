@@ -41,15 +41,15 @@ fn next_revision() -> u64 {
 }
 
 /// Сколько последних правок помнит буфер для `changes_since`.
-const CHANGES: usize = 4096;
+const MAX_CHANGES: usize = 4096;
 
 /// Наибольший файл, читаемый в буфер, в байтах.
-pub const LARGEST: u64 = 256 << 20;
+pub const MAX_FILE_SIZE: u64 = 256 << 20;
 
 /// Место в тексте для сдвига разобранного: строка и столбец в ней в байтах, в единицах UTF-16
 /// и в символах.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Spot {
+pub struct EditPoint {
     pub line: usize,
     pub byte: usize,
     pub utf16: usize,
@@ -61,9 +61,9 @@ pub struct Spot {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct TextChange {
     pub from: u64,
-    pub start: Spot,
-    pub old_end: Spot,
-    pub new_end: Spot,
+    pub start: EditPoint,
+    pub old_end: EditPoint,
+    pub new_end: EditPoint,
 }
 
 pub struct Buffer {
@@ -93,7 +93,7 @@ impl Buffer {
     /// не похожий на текст, открывается без текста: см. `is_supported`. Больше `LARGEST` -
     /// `FileTooLarge`.
     pub fn open_in(path: &Path, wanted: Option<Encoding>) -> io::Result<Self> {
-        Self::read(path, wanted, LARGEST)
+        Self::read(path, wanted, MAX_FILE_SIZE)
     }
 
     /// Читает файл не больше `limit` байт: больше - `FileTooLarge`.
@@ -130,7 +130,7 @@ impl Buffer {
     }
 
     /// Файл, текст которого не читается: его показывает не редактор (картинка, PDF, архив).
-    pub fn opaque(path: &Path) -> Self {
+    pub fn without_text(path: &Path) -> Self {
         Self {
             path: path.to_owned(),
             text: Rope::new(),
@@ -231,7 +231,7 @@ impl Buffer {
 
     /// Строка без завершающего перевода строки.
     pub(crate) fn content(&self, index: usize) -> RopeSlice<'_> {
-        trimmed(self.text.line(index))
+        without_line_break(self.text.line(index))
     }
 
     /// Номер символа от начала текста.
@@ -269,7 +269,7 @@ impl Buffer {
         self.longest = self.longest.max(longest(touched));
         let new_end = self.spot(end);
         let from = std::mem::replace(&mut self.revision, next_revision());
-        if self.changes.len() == CHANGES {
+        if self.changes.len() == MAX_CHANGES {
             self.changes.pop_front();
         }
         (self.changes).push_back(TextChange {
@@ -280,11 +280,11 @@ impl Buffer {
         });
     }
 
-    fn spot(&self, index: usize) -> Spot {
+    fn spot(&self, index: usize) -> EditPoint {
         let line = self.text.char_to_line(index);
         let first = self.text.line_to_char(line);
 
-        Spot {
+        EditPoint {
             line,
             byte: self.text.char_to_byte(index) - self.text.line_to_byte(line),
             utf16: self.text.char_to_utf16_cu(index) - self.text.char_to_utf16_cu(first),
@@ -309,7 +309,7 @@ impl Buffer {
     /// Правки от текста с номером `revision` до нынешнего одной правкой: от первого
     /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
     /// `most`.
-    pub fn joined_since(&self, revision: u64, most: usize) -> Option<TextChange> {
+    pub fn combined_change_since(&self, revision: u64, most: usize) -> Option<TextChange> {
         joined(self.changes_since(revision)?, most)
     }
 
@@ -339,21 +339,21 @@ pub fn joined<'a>(
 }
 
 /// Порядок мест в тексте.
-fn key(spot: Spot) -> (usize, usize) {
+fn key(spot: EditPoint) -> (usize, usize) {
     (spot.line, spot.chars)
 }
 
 /// Место `at` не раньше `from` после сдвига, переносящего `from` в `to`: строки ниже -
 /// на разницу строк, остаток строки `from` - вслед за ним.
-fn shift_spot(at: Spot, from: Spot, to: Spot) -> Spot {
+fn shift_spot(at: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
     match at.line == from.line {
-        true => Spot {
+        true => EditPoint {
             line: to.line,
             byte: at.byte - from.byte + to.byte,
             utf16: at.utf16 - from.utf16 + to.utf16,
             chars: at.chars - from.chars + to.chars,
         },
-        false => Spot {
+        false => EditPoint {
             line: at.line - from.line + to.line,
             ..at
         },
@@ -474,19 +474,19 @@ impl Snapshot {
     /// Границы слова у символа `column` строки `index`, как `Buffer::word_at`; строки нет -
     /// `None`.
     pub fn word_at(&self, index: usize, column: usize) -> Option<(usize, usize)> {
-        word_in(trimmed(self.text.get_line(index)?), column)
+        word_in(without_line_break(self.text.get_line(index)?), column)
     }
 
     /// Текст от места `start` до места `end`.
-    pub fn between(&self, start: Spot, end: Spot) -> String {
-        let at = |spot: Spot| self.text.line_to_char(spot.line) + spot.chars;
+    pub fn between(&self, start: EditPoint, end: EditPoint) -> String {
+        let at = |spot: EditPoint| self.text.line_to_char(spot.line) + spot.chars;
 
         self.text.slice(at(start)..at(end)).to_string()
     }
 }
 
 /// Строка `line` без перевода строки.
-fn trimmed(line: RopeSlice<'_>) -> RopeSlice<'_> {
+fn without_line_break(line: RopeSlice<'_>) -> RopeSlice<'_> {
     let mut len = line.len_chars();
     while len > 0 && matches!(line.char(len - 1), '\n' | '\r') {
         len -= 1;
@@ -669,9 +669,9 @@ pub(crate) mod tests {
             for &(from, to, text) in &edits[..count] {
                 buffer.replace(from..to, text);
             }
-            let joined = buffer.joined_since(old.revision(), 100).unwrap();
+            let joined = buffer.combined_change_since(old.revision(), 100).unwrap();
             let new = buffer.snapshot();
-            let at = |spot: Spot| old.text.line_to_char(spot.line) + spot.chars;
+            let at = |spot: EditPoint| old.text.line_to_char(spot.line) + spot.chars;
             let mut text = old.text.clone();
             text.remove(at(joined.start)..at(joined.old_end));
             text.insert(at(joined.start), &new.between(joined.start, joined.new_end));
@@ -685,12 +685,12 @@ pub(crate) mod tests {
         }
         let mut buffer = buffer("joined-most", "a");
         let revision = buffer.revision();
-        assert_eq!(buffer.joined_since(revision, 1), None);
+        assert_eq!(buffer.combined_change_since(revision, 1), None);
         buffer.replace(0..0, "b");
         buffer.replace(0..0, "c");
-        assert!(buffer.joined_since(revision, 2).is_some());
-        assert_eq!(buffer.joined_since(revision, 1), None);
-        assert_eq!(buffer.joined_since(12345, 9), None);
+        assert!(buffer.combined_change_since(revision, 2).is_some());
+        assert_eq!(buffer.combined_change_since(revision, 1), None);
+        assert_eq!(buffer.combined_change_since(12345, 9), None);
     }
 
     #[test]

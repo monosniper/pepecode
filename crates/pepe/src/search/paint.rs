@@ -368,11 +368,11 @@ impl Search {
     /// Номер найденной строки в строке `row` списка: у файла и его первой найденной он один, и
     /// нажатия по ним - подряд.
     fn first_match_index(&self, row: usize) -> usize {
-        use pepe_lib::search::project_search::rows::Entry;
+        use pepe_lib::search::project_search::rows::ResultRow;
         let entry = self.grep().and_then(|(_, grep)| grep.rows.get(row));
 
         entry.map_or(row, |entry| match entry {
-            Entry::File(first, _) | Entry::Hit(first) => *first,
+            ResultRow::File(first, _) | ResultRow::Hit(first) => *first,
         })
     }
 

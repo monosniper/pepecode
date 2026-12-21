@@ -6,7 +6,7 @@ use std::{fs, path::Path, time::Duration};
 
 use pepe_lib::{
     config::settings,
-    keymap::pressed::{Pressed, press},
+    keymap::key_press::{KeyPress, press},
     lsp::registry,
     session::projects::session_name,
 };
@@ -368,7 +368,7 @@ impl Player {
         }
     }
 
-    fn key(&mut self, mut press: Pressed) {
+    fn key(&mut self, mut press: KeyPress) {
         press.mods = press.mods.with(self.held);
         self.harness.exec.modifiers(press.mods);
         self.harness.exec.key(&press);

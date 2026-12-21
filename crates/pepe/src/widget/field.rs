@@ -130,7 +130,7 @@ impl Field {
 
     fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> FieldOutcome {
         match self.0.key(act, text, mods) {
-            KeyOutcome::Passed => FieldOutcome::NotHandled,
+            KeyOutcome::NotHandled => FieldOutcome::NotHandled,
             KeyOutcome::Moved => FieldOutcome::Unchanged,
             KeyOutcome::Edited => FieldOutcome::Edited,
             KeyOutcome::Copy(cut) => match self.0.selected_text() {
@@ -175,7 +175,7 @@ impl Field {
 
 #[cfg(test)]
 mod tests {
-    use pepe_lib::keymap::{Bindings, pressed::press::pressed};
+    use pepe_lib::keymap::{Bindings, key_press::press::pressed};
     use pepe_ui::{
         draw::{Face, Rect},
         keys::Context,

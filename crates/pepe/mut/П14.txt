@@ -21,8 +21,8 @@
 +        ready_again(path, swap)
 @ system/project.rs
  /// Есть ли в файле что менять; знак не его кодировки - есть: о нём скажет запись.
-+fn ready_again(path: &Path, swap: &Replacement) -> Result<usize, Refusal> {
-+    ready(path, swap.query_and_replacement())?.map_or(Ok(0), |ready| ready.write())
++fn ready_again(path: &Path, swap: &Replacement) -> Result<usize, ReplaceError> {
++    prepare_replacement(path, swap.query_and_replacement())?.map_or(Ok(0), |ready| ready.write())
 +}
 
 # 14.05 временный текст остаётся после закрытия окошка
@@ -264,8 +264,8 @@
 
 # 14.46 два нажатия по имени файла и его первой найденной - не подряд
 @ search/paint.rs
--            Entry::File(first, _) | Entry::Hit(first) => *first,
-+            Entry::File(..) | Entry::Hit(_) => row,
+-            ResultRow::File(first, _) | ResultRow::Hit(first) => *first,
++            ResultRow::File(..) | ResultRow::Hit(_) => row,
 
 # 14.47 главный курсор после Alt+Enter - последний, а не ближайший
 @ search/find.rs

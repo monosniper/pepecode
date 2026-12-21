@@ -1,7 +1,7 @@
 use std::{ops::Range, path::PathBuf};
 
 use pepe_core::Cursor;
-use pepe_lib::{lang::syntax::Language, lsp::Call};
+use pepe_lib::{lang::syntax::Language, lsp::SignatureTrigger};
 
 use crate::{
     exec::{Reply, work::Answer},
@@ -32,7 +32,7 @@ pub struct SignaturePosition {
 pub enum HintsMsg {
     HoverAnswered(HoveredWord, Reply<ServerResponse>),
     /// Подсказка параметров у курсора текста с клавишами.
-    Signature(Call),
+    Signature(SignatureTrigger),
     SignatureAnswered(SignaturePosition, Reply<ServerResponse>),
     /// Ответ о подсказках в коде строк текста языка.
     InlaysAnswered((PathBuf, Range<usize>, Language), Reply<ServerResponse>),

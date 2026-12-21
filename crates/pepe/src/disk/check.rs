@@ -19,7 +19,7 @@ use crate::{
         view::{Text, TextView},
     },
 };
-use pepe_lib::{diag::COPY, files::disk::save::is_temporary, infra::guard::NOTICE};
+use pepe_lib::{diag::COPY_PREFIX, files::disk::save::is_temporary, infra::panics::NOTICE};
 use pepe_ui::text::Phrase;
 use std::{
     collections::BTreeSet,
@@ -103,7 +103,7 @@ impl Disk {
     /// Пути сменились: о чужих - событие; сверка открытых.
     pub(super) fn handle_changes(&mut self, mut changes: Vec<FileChange>, cx: &mut Cx<Self>) {
         let transient = |name: &std::ffi::OsStr| {
-            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY.as_bytes())
+            is_temporary(name) || name.as_encoded_bytes().starts_with(COPY_PREFIX.as_bytes())
         };
         changes.retain(|it| !it.path.file_name().is_some_and(transient));
         let now = cx.now;
@@ -113,7 +113,7 @@ impl Disk {
         let foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(recent);
         let foreign: Vec<&FileChange> = changes.iter().filter(foreign).collect();
         if !foreign.is_empty() {
-            let moved = foreign.iter().filter(|it| it.presence);
+            let moved = foreign.iter().filter(|it| it.existence_changed);
             cx.emit(DiskEvent::Changed {
                 paths: foreign.iter().map(|it| it.path.clone()).collect(),
                 moved: moved.map(|it| it.path.clone()).collect(),

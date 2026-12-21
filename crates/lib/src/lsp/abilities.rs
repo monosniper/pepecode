@@ -7,7 +7,7 @@ use super::sync;
 
 /// Что сервер объявил в ответе на `initialize`, кроме легенды токенов.
 #[derive(Debug, Default)]
-pub struct ServerCapabilities {
+pub struct ServerFeatures {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
     pub sync: Option<sync::PositionEncoding>,
     /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
@@ -22,7 +22,7 @@ pub struct ServerCapabilities {
     pub hierarchy: bool,
 }
 
-impl ServerCapabilities {
+impl ServerFeatures {
     /// Возможности, объявленные сервером в ответе на `initialize`.
     pub fn of(capabilities: &lsp_types::ServerCapabilities) -> Self {
         let signature = (capabilities.signature_help_provider.as_ref()).map(|provider| {
@@ -65,7 +65,7 @@ pub fn offers_hierarchy(result: &Value) -> bool {
 
 /// Классы цвета видов семантических токенов сервера с возможностями `capabilities`; пусто -
 /// сервер их не даёт или не умеет отдавать весь файл сразу.
-pub fn legend(
+pub fn token_kinds(
     capabilities: &lsp_types::ServerCapabilities,
 ) -> Vec<Option<crate::lang::syntax::HighlightKind>> {
     let options = match &capabilities.semantic_tokens_provider {
@@ -110,7 +110,7 @@ mod tests {
         let legend = |provider: Value| {
             let capabilities = json!({"semanticTokensProvider": provider});
 
-            super::legend(&serde_json::from_value(capabilities).unwrap())
+            super::token_kinds(&serde_json::from_value(capabilities).unwrap())
         };
         let types = json!({"tokenTypes": ["class", "nothing-known"], "tokenModifiers": []});
         let full = legend(json!({"full": true, "legend": types}));
@@ -132,7 +132,7 @@ mod tests {
             let answer = json!({"capabilities": capabilities});
             let answer = crate::lsp::parse::<lsp_types::request::Initialize>(answer).unwrap();
 
-            ServerCapabilities::of(&answer.capabilities)
+            ServerFeatures::of(&answer.capabilities)
         };
         let abilities = of(json!({
             "signatureHelpProvider": {"triggerCharacters": ["(", ","]},

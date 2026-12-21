@@ -8,7 +8,7 @@ use winit::{
 
 /// Нажатие клавиши: всё, что о нём нужно раскладке и набору текста.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Pressed {
+pub struct KeyPress {
     pub(crate) logical: Key,
     pub(crate) physical: PhysicalKey,
     /// Набранный текст.
@@ -154,9 +154,9 @@ const SIGNS: [(KeyCode, KeyName); 16] = [
     (KeyCode::NumpadDecimal, KeyName::NumDecimal),
 ];
 
-impl Pressed {
-    pub fn new(event: &KeyEvent, mods: Mods) -> Pressed {
-        Pressed {
+impl KeyPress {
+    pub fn new(event: &KeyEvent, mods: Mods) -> KeyPress {
+        KeyPress {
             logical: event.logical_key.clone(),
             physical: event.physical_key,
             text: event.text.clone(),
@@ -198,7 +198,7 @@ impl Pressed {
             Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphabetic() => {
                 KeyName::Letter(text.as_bytes()[0].to_ascii_uppercase())
             }
-            Key::Character(_) => by_place(self.physical)?,
+            Key::Character(_) => by_physical_position(self.physical)?,
             _ => return None,
         };
 
@@ -207,7 +207,7 @@ impl Pressed {
 }
 
 /// Клавиша по месту на раскладке US.
-fn by_place(physical: PhysicalKey) -> Option<KeyName> {
+fn by_physical_position(physical: PhysicalKey) -> Option<KeyName> {
     let PhysicalKey::Code(code) = physical else {
         return None;
     };
@@ -235,11 +235,11 @@ pub mod press {
     use pepe_ui::keys::{KeyName, Mods, Shortcut};
     use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
-    use super::{DIGITS, FUNCTIONS, LETTERS, NAMED, PAD, Pressed, SIGNS};
+    use super::{DIGITS, FUNCTIONS, KeyPress, LETTERS, NAMED, PAD, SIGNS};
 
     /// Нажата сама клавиша Shift.
-    pub fn shift() -> Pressed {
-        Pressed {
+    pub fn shift() -> KeyPress {
+        KeyPress {
             logical: Key::Named(NamedKey::Shift),
             physical: PhysicalKey::Code(KeyCode::ShiftLeft),
             text: None,
@@ -341,12 +341,12 @@ pub mod press {
 
     /// Нажатие символа `symbol` на месте `code`: Shift уже учтён в символе, с Ctrl буква даёт
     /// управляющий знак, как в xkb.
-    fn typed(symbol: char, code: KeyCode, mods: Mods) -> Pressed {
+    fn typed(symbol: char, code: KeyCode, mods: Mods) -> KeyPress {
         let text = match symbol.is_ascii_alphabetic() && mods.has(Mods::CTRL) {
             true => char::from(symbol.to_ascii_uppercase() as u8 & 0x1f).to_string(),
             false => symbol.to_string(),
         };
-        Pressed {
+        KeyPress {
             logical: Key::Character(symbol.to_string().into()),
             physical: PhysicalKey::Code(code),
             text: Some(text.into()),
@@ -356,7 +356,7 @@ pub mod press {
     }
 
     /// Нажатие сочетания `stroke` на раскладке US (цифровой блок - с NumLock).
-    pub fn of(stroke: Shortcut) -> Pressed {
+    pub fn of(stroke: Shortcut) -> KeyPress {
         let mods = stroke.mods;
         let shift = mods.has(Mods::SHIFT);
         let case = |letter: u8| match shift {
@@ -375,7 +375,7 @@ pub mod press {
                 typed(symbol, DIGITS[usize::from(digit)], mods)
             }
             KeyName::Num(digit) => typed(char::from(b'0' + digit), PAD[usize::from(digit)], mods),
-            KeyName::F(number) => Pressed {
+            KeyName::F(number) => KeyPress {
                 logical: Key::Named(FUNCTIONS[usize::from(number - 1)]),
                 physical: PhysicalKey::Code(F_PLACES[usize::from(number - 1)]),
                 text: None,
@@ -385,7 +385,7 @@ pub mod press {
             key => {
                 if let Some((name, _)) = NAMED.iter().find(|(_, name)| *name == key) {
                     let (code, text) = named(*name);
-                    return Pressed {
+                    return KeyPress {
                         logical: Key::Named(*name),
                         physical: PhysicalKey::Code(code),
                         text: text.map(Into::into),
@@ -404,8 +404,8 @@ pub mod press {
     }
 
     /// Набор строки `text` одним нажатием, как ввод методом ввода.
-    pub fn text(text: &str) -> Pressed {
-        Pressed {
+    pub fn text(text: &str) -> KeyPress {
+        KeyPress {
             logical: Key::Character(text.into()),
             physical: PhysicalKey::Code(KeyCode::KeyA),
             text: Some(text.into()),
@@ -415,8 +415,8 @@ pub mod press {
     }
 
     /// Неопознанная клавиша: сочетания у неё нет.
-    pub fn unknown() -> Pressed {
-        Pressed {
+    pub fn unknown() -> KeyPress {
+        KeyPress {
             logical: Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
             physical: PhysicalKey::Unidentified(winit::keyboard::NativeKeyCode::Unidentified),
             text: None,
@@ -426,8 +426,8 @@ pub mod press {
     }
 
     /// Нажат один Ctrl.
-    pub fn modifier() -> Pressed {
-        Pressed {
+    pub fn modifier() -> KeyPress {
+        KeyPress {
             logical: Key::Named(NamedKey::Control),
             physical: PhysicalKey::Code(KeyCode::ControlLeft),
             text: None,
@@ -437,7 +437,7 @@ pub mod press {
     }
 
     /// Нажатие по записи сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
-    pub fn pressed(stroke: &str) -> Pressed {
+    pub fn pressed(stroke: &str) -> KeyPress {
         let strokes =
             crate::keymap::parse(stroke).unwrap_or_else(|piece| panic!("не сочетание: {piece}"));
 
@@ -446,7 +446,7 @@ pub mod press {
 
     /// Нажатие на русской раскладке: модификаторы по имени, последним - символ клавиши
     /// (`"Ctrl+С"`, `"Alt+О"`, `"Ctrl+Б"`). Регистр символа задаёт Shift в записи, а не он сам.
-    pub fn pressed_ru(stroke: &str) -> Pressed {
+    pub fn pressed_ru(stroke: &str) -> KeyPress {
         let (head, sign) = stroke.rsplit_once('+').unwrap_or(("", stroke));
         let mut mods = Mods::NONE;
         for part in head.split('+').filter(|part| !part.is_empty()) {
@@ -506,8 +506,8 @@ pub mod press {
 mod tests {
     use super::*;
 
-    fn pressed(logical: Key, code: KeyCode, mods: Mods) -> Pressed {
-        Pressed {
+    fn pressed(logical: Key, code: KeyCode, mods: Mods) -> KeyPress {
+        KeyPress {
             logical,
             physical: PhysicalKey::Code(code),
             text: None,

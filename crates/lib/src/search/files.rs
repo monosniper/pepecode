@@ -8,13 +8,13 @@ use std::{
 
 use pepe_core::Cursor;
 
-use crate::{infra::process::LOCAL, vcs::git};
+use crate::{infra::process::LOCAL_TIMEOUT, vcs::git};
 
 /// Каталоги, в которые не заходит обход проекта без git.
-const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
+const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 
 /// Больше стольких файлов обход проекта без git не собирает.
-pub const WALKED: usize = 200_000;
+pub const MAX_FILES: usize = 200_000;
 
 /// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
 /// и каталогов из `SKIPPED`, но не больше `WALKED`, по порядку имён; `stale` - обход больше не
@@ -26,13 +26,13 @@ pub fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() 
     let mut entries: Vec<_> = entries.flatten().collect();
     entries.sort_by_key(|entry| entry.file_name());
     for entry in entries {
-        if files.len() >= WALKED || stale() {
+        if files.len() >= MAX_FILES || stale() {
             return;
         }
         let name = entry.file_name();
         let known = name
             .to_str()
-            .is_some_and(|name| !name.starts_with('.') && !SKIPPED.contains(&name));
+            .is_some_and(|name| !name.starts_with('.') && !IGNORED_DIRS.contains(&name));
         match entry.file_type() {
             Ok(kind) if kind.is_dir() && known => walk(root, &dir.join(name), files, stale),
             Ok(kind) if kind.is_file() => files.push(dir.join(name)),
@@ -43,12 +43,12 @@ pub fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() 
 
 /// Файлы проекта `root`, пути от корня: в репозитории git - отслеживаемые и неотслеживаемые не
 /// из `.gitignore`, без git - обход каталогов; обрезан ли обход.
-pub fn listed(root: &Path, stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+pub fn project_files(root: &Path, stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
     let listed = ["ls-files", "-c", "-o", "--exclude-standard", "-z"];
-    let Ok(listed) = git::output(root, &listed, LOCAL) else {
+    let Ok(listed) = git::output(root, &listed, LOCAL_TIMEOUT) else {
         let mut files = Vec::new();
         walk(root, Path::new(""), &mut files, stale);
-        let cut = files.len() >= WALKED;
+        let cut = files.len() >= MAX_FILES;
 
         return (files, cut);
     };
@@ -63,12 +63,12 @@ pub fn listed(root: &Path, stale: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
 }
 
 /// Наибольшее число файлов в списке быстрого открытия.
-pub const FILES: usize = 200;
+pub const MAX_RESULTS: usize = 200;
 
 /// Файлы из `names`, у которых совпадает с концом пути `typed` хотя бы имя: путь с другой машины
 /// или из стектрейса. Первыми - с самым длинным совпавшим хвостом по каталогам, при равных -
 /// короче и раньше по алфавиту; не больше `FILES`.
-pub fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
+pub fn by_path_suffix<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
     let typed: Vec<&str> = typed.split('/').filter(|part| !part.is_empty()).collect();
     let tail = |file: &String| {
         let parts = file.split('/').rev().zip(typed.iter().rev());
@@ -83,7 +83,7 @@ pub fn by_tail<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
             .then_with(|| a.1.len().cmp(&b.1.len()))
             .then_with(|| a.1.cmp(b.1))
     });
-    found.truncate(FILES);
+    found.truncate(MAX_RESULTS);
 
     found.into_iter().map(|(_, file)| file).collect()
 }
@@ -168,7 +168,7 @@ mod tests {
             "app/libs/y.php",
         ]
         .map(String::from);
-        let tail = |typed| by_tail(&names, typed);
+        let tail = |typed| by_path_suffix(&names, typed);
         // Однозначный хвост: файл первым.
         assert_eq!(tail("var/www/project/app/libs/x.php")[0], "app/libs/x.php");
         // Одинаковый хвост у нескольких: все первыми, дальше - по длине совпадения.

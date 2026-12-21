@@ -2,24 +2,24 @@
 
 use std::path::PathBuf;
 
-use crate::lang::syntax::{Span, pieces::Spot};
+use crate::lang::syntax::{Span, snippets::SnippetRange};
 
+pub mod replace;
 pub mod rows;
 pub mod scan;
-pub mod swap;
 
 /// Наибольшее число найденных строк в списке.
 const LINES: usize = 1000;
 
 /// Сколько знаков строки вокруг найденного остаётся в списке.
-const AROUND: usize = 200;
+const CONTEXT_CHARS: usize = 200;
 
 /// Файл крупнее этого не просматривается.
-pub const BIG: u64 = 2 << 20;
+pub const MAX_SEARCHED_FILE_SIZE: u64 = 2 << 20;
 
 /// Найденная строка поиска по проекту.
 #[derive(Debug, Clone, PartialEq)]
-pub struct Line {
+pub struct FoundLine {
     pub path: PathBuf,
     /// Путь от корня проекта.
     pub name: String,
@@ -32,5 +32,5 @@ pub struct Line {
     /// Цвета подсветки синтаксиса строки: участки в байтах от начала `text`.
     pub colors: Vec<Span>,
     /// Где `text` лежит в строке файла: по нему режутся цвета разбора файла.
-    pub spot: Spot,
+    pub spot: SnippetRange,
 }

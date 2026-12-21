@@ -4,7 +4,7 @@ use std::iter::Peekable;
 
 /// Род символа для движения и выделения по словам.
 #[derive(Clone, Copy, PartialEq)]
-pub(crate) enum Kind {
+pub(crate) enum CharKind {
     Space,
     /// Буквы, цифры и `_`.
     Word,
@@ -16,7 +16,7 @@ pub fn is_word(ch: char) -> bool {
     ch.is_alphanumeric() || ch == '_'
 }
 
-impl Kind {
+impl CharKind {
     pub(crate) fn of(ch: char) -> Self {
         if ch.is_whitespace() {
             Self::Space
@@ -29,9 +29,9 @@ impl Kind {
 }
 
 /// Число символов рода `kind` в начале `chars`.
-pub(crate) fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: Kind) -> usize {
+pub(crate) fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: CharKind) -> usize {
     let mut count = 0;
-    while chars.next_if(|&ch| Kind::of(ch) == kind).is_some() {
+    while chars.next_if(|&ch| CharKind::of(ch) == kind).is_some() {
         count += 1;
     }
 
@@ -42,8 +42,8 @@ pub(crate) fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: Kind
 /// занятых пробелами и следующим за ними словом - подряд идущими символами одного рода.
 pub fn word(chars: impl Iterator<Item = char>) -> usize {
     let mut chars = chars.peekable();
-    let spaces = count(&mut chars, Kind::Space);
-    let kind = chars.peek().map(|&ch| Kind::of(ch));
+    let spaces = count(&mut chars, CharKind::Space);
+    let kind = chars.peek().map(|&ch| CharKind::of(ch));
 
     spaces + kind.map_or(0, |kind| count(&mut chars, kind))
 }

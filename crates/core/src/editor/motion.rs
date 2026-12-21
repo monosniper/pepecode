@@ -4,7 +4,7 @@ use super::{Editor, Motion};
 use crate::{
     buffer::Cursor,
     cells,
-    word::{Kind, count, word},
+    word::{CharKind, count, word},
 };
 
 impl Editor {
@@ -18,7 +18,7 @@ impl Editor {
         std::mem::replace(&mut self.top, top) != top
     }
 
-    pub(super) fn shift(&mut self, columns: f64) -> bool {
+    pub(super) fn scroll_sideways(&mut self, columns: f64) -> bool {
         if !columns.is_finite() || self.wraps.width > 0 {
             return false;
         }
@@ -36,7 +36,7 @@ impl Editor {
             .chars_at(column)
             .next()
             .or_else(|| content.chars_at(column).reversed().next())
-            .map(Kind::of);
+            .map(CharKind::of);
         let run = |chars| kind.map_or(0, |kind| count(&mut Iterator::peekable(chars), kind));
         let start = column - run(content.chars_at(column).reversed());
         let end = column + run(content.chars_at(column));
@@ -52,7 +52,7 @@ impl Editor {
 
     /// Выделяет текст от `start` до `end`, курсор в `end`. Возвращает, изменилось ли что-то.
     pub(super) fn select(&mut self, start: Cursor, end: Cursor) -> bool {
-        self.goal = end.column;
+        self.goal_column = end.column;
 
         (
             std::mem::replace(&mut self.cursor, end),
@@ -63,7 +63,7 @@ impl Editor {
     /// Ставит курсор; без `select` якорь переезжает к нему. Возвращает, изменилось ли что-то.
     pub(super) fn put(&mut self, cursor: Cursor, select: bool, keep_goal: bool) -> bool {
         if !keep_goal {
-            self.goal = cursor.column;
+            self.goal_column = cursor.column;
         }
         let anchor = if select { self.anchor } else { cursor };
 
@@ -88,17 +88,26 @@ impl Editor {
                 (line + 1, 0)
             }
             // Шаг - графема: курсор не встаёт внутрь эмодзи или знака с ударением.
-            (Motion::Left, _) => (line, self.snap(line, column.saturating_sub(1), false)),
-            (Motion::Right, _) => (line, self.snap(line, column + 1, true)),
+            (Motion::Left, _) => (
+                line,
+                self.grapheme_boundary(line, column.saturating_sub(1), false),
+            ),
+            (Motion::Right, _) => (line, self.grapheme_boundary(line, column + 1, true)),
             (Motion::WordLeft, _) => {
                 let before = self.buffer.content(line).chars_at(column).reversed();
 
-                (line, self.snap(line, column - word(before), false))
+                (
+                    line,
+                    self.grapheme_boundary(line, column - word(before), false),
+                )
             }
             (Motion::WordRight, _) => {
                 let after = self.buffer.content(line).chars_at(column);
 
-                (line, self.snap(line, column + word(after), true))
+                (
+                    line,
+                    self.grapheme_boundary(line, column + word(after), true),
+                )
             }
             (Motion::Lines(lines), _) => {
                 // Шаг идёт по рядам экрана: свёрнутое курсор перешагивает, высокую строку
@@ -112,7 +121,7 @@ impl Editor {
 
                 (
                     line,
-                    self.in_piece(line, row - self.row_of(line), self.goal),
+                    self.in_piece(line, row - self.row_of(line), self.goal_column),
                 )
             }
             (Motion::LineStart, _) => (line, self.row_edge(self.cursor, false)),
@@ -126,7 +135,7 @@ impl Editor {
 
     /// Граница графем строки `line` у символа `column` (`cells::boundary`): сам он, если он на
     /// границе, иначе начало его графемы (`forward` - конец).
-    pub(super) fn snap(&self, line: usize, column: usize, forward: bool) -> usize {
+    pub(super) fn grapheme_boundary(&self, line: usize, column: usize, forward: bool) -> usize {
         // ponytail: графемы ищутся в окне вокруг места; в цепочке флагов длиннее окна граница
         // может сдвинуться на символ.
         const WINDOW: usize = 64;
@@ -139,12 +148,12 @@ impl Editor {
     }
 
     /// Место `cursor` внутри файла и не внутри графемы.
-    pub(super) fn settle(&self, cursor: Cursor) -> Cursor {
+    pub(super) fn clamp_cursor(&self, cursor: Cursor) -> Cursor {
         let Cursor { line, column } = self.clamp(cursor);
 
         Cursor {
             line,
-            column: self.snap(line, column, false),
+            column: self.grapheme_boundary(line, column, false),
         }
     }
 }
@@ -181,7 +190,7 @@ mod tests {
     #[test]
     fn cursor_keeps_its_column_across_shorter_lines() {
         let mut editor = Editor::new(buffer("goal", "длинная строка\nкор\nещё длинная"));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor {
                 line: 0,
                 column: 10,
@@ -198,7 +207,7 @@ mod tests {
     #[test]
     fn horizontal_move_resets_the_kept_column() {
         let mut editor = Editor::new(buffer("reset", "длинная строка\nкор\nещё длинная"));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor {
                 line: 0,
                 column: 10,
@@ -269,7 +278,7 @@ mod tests {
     #[test]
     fn word_jump_stops_at_the_line_start_and_crosses_blank_runs() {
         let mut editor = Editor::new(buffer("jump", "первая\n  два2 \tтри\n   "));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 1, column: 4 },
             select: false,
         });
@@ -290,7 +299,7 @@ mod tests {
     #[test]
     fn selection_follows_the_cursor_and_collapses_to_its_edge() {
         let mut editor = Editor::new(buffer("select", "раз два\nтри"));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 0, column: 4 },
             select: false,
         });
@@ -312,7 +321,7 @@ mod tests {
         assert_eq!(editor.selection(), None);
         selecting(&mut editor, Motion::WordLeft);
         assert_eq!(moved(&mut editor, Motion::Left), (0, 0));
-        assert!(editor.apply(Command::Place {
+        assert!(editor.apply(Command::SetCaret {
             cursor: Cursor { line: 1, column: 1 },
             select: true,
         }));
@@ -328,12 +337,12 @@ mod tests {
     fn placed_cursor_stays_inside_the_file() {
         let mut editor = Editor::new(buffer("place", "раз\nдва"));
 
-        assert!(editor.apply(Command::Place {
+        assert!(editor.apply(Command::SetCaret {
             cursor: Cursor { line: 9, column: 9 },
             select: false
         }));
         assert_eq!(editor.cursor(), Cursor { line: 1, column: 3 });
-        assert!(!editor.apply(Command::Place {
+        assert!(!editor.apply(Command::SetCaret {
             cursor: Cursor { line: 1, column: 3 },
             select: false
         }));
@@ -393,7 +402,7 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::Left), (0, 3));
         assert_eq!(moved(&mut editor, Motion::Left), (0, 1));
         // Место внутри графемы - её начало.
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 0, column: 2 },
             select: false,
         });
@@ -405,7 +414,7 @@ mod tests {
         // Ячейка 3: в строке "éx" из двух ячеек - её конец, ниже - снова ячейка 3.
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 3));
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 3));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 2, column: 5 },
             select: false,
         });
@@ -416,7 +425,7 @@ mod tests {
     #[test]
     fn backspace_and_delete_remove_a_whole_grapheme() {
         let mut editor = Editor::new(buffer("erase", "a👍\u{1f3fd}b\ne\u{301}x"));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 0, column: 3 },
             select: false,
         });
@@ -424,7 +433,7 @@ mod tests {
         assert!(editor.apply(Command::Delete(Motion::Left)));
         assert_eq!(text(&editor), "ab\ne\u{301}x");
         assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 1, column: 0 },
             select: false,
         });

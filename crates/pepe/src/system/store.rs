@@ -8,7 +8,7 @@ use std::{
 use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
     files::disk::save,
-    infra::util::{STATE, read_regular},
+    infra::util::{MAX_STATE_FILE_SIZE, read_regular},
     session::{
         projects::session_name,
         rescue_files::{self, RescuedFile},
@@ -78,7 +78,7 @@ pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[Rescued
 
 /// Файл каталога состояния `name`.
 pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
-    read_regular(&state?.join(name), STATE).ok()
+    read_regular(&state?.join(name), MAX_STATE_FILE_SIZE).ok()
 }
 
 /// Файлы каталога состояния - заменой, каталоги на пути создаются; отказ - в журнал.

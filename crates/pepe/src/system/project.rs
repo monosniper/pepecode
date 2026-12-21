@@ -5,12 +5,13 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Flags, Query};
+use pepe_core::{Query, SearchFlags};
 use pepe_lib::{
     infra::util::relative,
     search::project_search::{
-        Line, scan,
-        swap::{Refusal, ready, swapped},
+        FoundLine,
+        replace::{ReplaceError, prepare_replacement, swapped},
+        scan,
     },
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -29,8 +30,8 @@ pub struct ProjectQuery {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProjectMatches {
     /// Искомое и переключатели.
-    pub query: (String, Flags),
-    pub lines: Arc<[Line]>,
+    pub query: (String, SearchFlags),
+    pub lines: Arc<[FoundLine]>,
     /// Найдено больше, чем в `lines`.
     pub is_truncated: bool,
     /// Не нашлось ничего, а в проекте есть близкое имя.
@@ -52,7 +53,9 @@ pub fn search_project(grep: &ProjectQuery, still: &(dyn Fn() -> bool + Sync)) ->
         query: (text.clone(), query.flags()),
         lines: lines.into(),
         is_truncated: more,
-        suggestion: guesses.then(|| scan::guess(root, text, &stale)).flatten(),
+        suggestion: guesses
+            .then(|| scan::suggest_name(root, text, &stale))
+            .flatten(),
     }
 }
 
@@ -86,19 +89,19 @@ pub fn replace_in_file(
     swap: &Replacement,
     meanwhile: impl FnOnce(),
 ) -> Result<usize, String> {
-    let done = ready(path, swap.query_and_replacement()).and_then(|ready| {
+    let done = prepare_replacement(path, swap.query_and_replacement()).and_then(|ready| {
         meanwhile();
 
         ready.map_or(Ok(0), |ready| ready.write())
     });
 
     done.map_err(|refusal| match refusal {
-        Refusal::Changed => swap.failure_message(path, t(UiText::ChangedMeanwhile)),
-        Refusal::Unencodable(sign) => {
+        ReplaceError::Changed => swap.failure_message(path, t(UiText::ChangedMeanwhile)),
+        ReplaceError::Unencodable(sign) => {
             let name = relative(path, &swap.root).display();
 
             Phrase::Unencodable(&name, sign).to_string()
         }
-        Refusal::Failed(error) => swap.failure_message(path, &error.to_string()),
+        ReplaceError::Failed(error) => swap.failure_message(path, &error.to_string()),
     })
 }

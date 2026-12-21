@@ -1,7 +1,7 @@
 //! Оформленное описание: докблок в рядах высокой строки и куски его текста.
 
 use pepe_core::Editor;
-use pepe_core::cells::seek;
+use pepe_core::cells::column_at_cell;
 
 use super::{Area, DrawList, Face, Fonts, Item, Rect, Scale, UiStyle};
 use crate::{
@@ -270,7 +270,7 @@ pub(crate) fn span(
         .buffer()
         .line(head, 0..editor.buffer().line_len(head));
     let lead = &line[..line.len() - line.trim_start().len()];
-    let (_, cells) = seek([lead].into_iter(), usize::MAX);
+    let (_, cells) = column_at_cell([lead].into_iter(), usize::MAX);
     let indent = cells as f32 * cell;
     let area = (width as f32 - gutter).clamp(WIDTH.0 * scale, WIDTH.1 * scale);
     let room = area - indent - (LEFT + RIGHT) * scale;

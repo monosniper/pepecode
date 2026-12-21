@@ -186,7 +186,7 @@ impl Session {
         let last = self.recent().len().min(self.visible_count(cx));
         let picked = self.selected().min(last);
         let shape = (last + 1, last + 1);
-        if let Some(picked) = pick(Some(act), picked, shape, true, |_| false) {
+        if let Some(picked) = next_selected(Some(act), picked, shape, true, |_| false) {
             if let Some(start) = self.recent_projects.get_mut(&(), cx) {
                 start.selected = picked;
             }

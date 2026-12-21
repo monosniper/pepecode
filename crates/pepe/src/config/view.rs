@@ -5,7 +5,7 @@ use std::{collections::BTreeSet, path::Path, sync::Arc};
 use pepe_lib::{
     config::settings::{Check, Settings},
     keymap::Bindings,
-    lsp::registry::Custom,
+    lsp::registry::ServerOverride,
 };
 use pepe_ui::draw::UiStyle;
 
@@ -120,7 +120,7 @@ impl ViewType for CurrentSettings {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ToolCommandsView {
     /// Свои записи серверов по номерам модулей языков.
-    pub servers: Arc<[Custom]>,
+    pub servers: Arc<[ServerOverride]>,
     /// Команда чата.
     pub claude: String,
 }

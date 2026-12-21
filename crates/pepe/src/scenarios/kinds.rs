@@ -8,12 +8,12 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
-    lsp::registry::Entry as Served,
+    lsp::registry::ServerEntry as Served,
     viewers::{
-        archive::{Format, Listing},
+        archive::{ArchiveContents, Format},
         pdf::Document,
         preview::Preview,
         preview_images::Images,
@@ -34,10 +34,10 @@ use crate::{
     },
     preview::view::{PreviewPane, preview_area},
     system::{
-        Bin, ChatEvent, ChatStart, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
-        DocumentNotice, Installed, Job, Missing, ParseResult, PreparedReview, ProjectMatches,
-        ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent, ServerStart,
-        System, Target, WatchEvent,
+        ChatEvent, ChatStart, CheckJob, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
+        DocumentNotice, HighlightRequest, InstallResult, Installable, ParseResult, PreparedReview,
+        ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile, ReviewTarget,
+        ServerEvent, ServerStart, System, Trash, WatchEvent,
     },
     viewers::view::{ViewerContent, ViewerContentView, view_area},
 };
@@ -157,12 +157,12 @@ fn fall<T>() -> T {
     panic!("поток упал")
 }
 
-impl Bin for Fallen {
-    fn put(&self, _: &Path) -> Result<Option<OsString>, String> {
+impl Trash for Fallen {
+    fn trash(&self, _: &Path) -> Result<Option<OsString>, String> {
         fall()
     }
 
-    fn back(&self, _: &OsStr) -> Result<(), String> {
+    fn restore(&self, _: &OsStr) -> Result<(), String> {
         fall()
     }
 }
@@ -171,7 +171,7 @@ impl System for Fallen {
     fn now(&self) -> Instant {
         fall()
     }
-    fn list_dir(&self, _: &Path) -> io::Result<Vec<Entry>> {
+    fn list_dir(&self, _: &Path) -> io::Result<Vec<DiskEntry>> {
         fall()
     }
     fn stamp(&self, _: &Path) -> io::Result<Option<DiskStamp>> {
@@ -213,7 +213,7 @@ impl System for Fallen {
     fn choose_folder(&self) -> Option<PathBuf> {
         fall()
     }
-    fn highlight(&self, _: &Request, _: u64) -> Result<ParseResult, String> {
+    fn highlight(&self, _: &HighlightRequest, _: u64) -> Result<ParseResult, String> {
         fall()
     }
     fn copy(&self, _: ClipboardText) {
@@ -276,13 +276,13 @@ impl System for Fallen {
     fn check_environment(&self, _: &str, _: &[Served]) -> Vec<Requirement> {
         fall()
     }
-    fn install(&self, _: Missing) -> Installed {
+    fn install(&self, _: Installable) -> InstallResult {
         fall()
     }
     fn open_url(&self, _: &str) -> Result<(), String> {
         fall()
     }
-    fn run_checks(&self, _: Job) -> CheckResults {
+    fn run_checks(&self, _: CheckJob) -> CheckResults {
         fall()
     }
     fn picture(&self, _: &Path) -> Result<Picture, String> {
@@ -291,7 +291,7 @@ impl System for Fallen {
     fn video_preview(&self, _: &Path) -> Result<(Picture, String), String> {
         fall()
     }
-    fn archive(&self, _: &Path, _: Format) -> (Result<Listing, String>, String) {
+    fn archive(&self, _: &Path, _: Format) -> (Result<ArchiveContents, String>, String) {
         fall()
     }
     fn unpack(&self, _: &Path, _: Format) -> (Result<PathBuf, String>, String) {
@@ -306,7 +306,12 @@ impl System for Fallen {
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         fall()
     }
-    fn prepare_review(&self, _: Option<&Path>, _: &Target, _: &dyn Fn(usize)) -> PreparedReview {
+    fn prepare_review(
+        &self,
+        _: Option<&Path>,
+        _: &ReviewTarget,
+        _: &dyn Fn(usize),
+    ) -> PreparedReview {
         fall()
     }
     fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {

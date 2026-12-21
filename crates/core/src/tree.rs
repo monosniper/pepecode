@@ -22,7 +22,7 @@ pub fn is_outside_project(path: &Path, root: &Path) -> bool {
 
 /// Запись каталога, прочитанная с диска.
 #[derive(Debug)]
-pub struct Entry {
+pub struct DiskEntry {
     pub name: OsString,
     pub dir: bool,
 }
@@ -86,7 +86,7 @@ impl Tree {
     }
 
     /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых едут за ним.
-    pub fn moved(&mut self, old: &Path, new: &Path) {
+    pub fn follow_move(&mut self, old: &Path, new: &Path) {
         self.open_inside_collapsed = std::mem::take(&mut self.open_inside_collapsed)
             .into_iter()
             .map(|path| match path.strip_prefix(old) {
@@ -189,7 +189,7 @@ impl Tree {
     }
 
     /// Выделенные строки по порядку дерева.
-    pub fn marked(&self) -> Vec<&Node> {
+    pub fn selected_nodes(&self) -> Vec<&Node> {
         let marked = self.nodes.iter();
 
         marked
@@ -212,7 +212,7 @@ impl Tree {
     /// за время чтения, не трогается.
     /// Возвращает каталоги, раскрытые снова, - их надо прочитать с диска; `None` - каталога
     /// в дереве нет.
-    pub fn list(&mut self, dir: &Path, mut entries: Vec<Entry>) -> Option<Vec<PathBuf>> {
+    pub fn list(&mut self, dir: &Path, mut entries: Vec<DiskEntry>) -> Option<Vec<PathBuf>> {
         let (at, depth) = if dir == self.root {
             (0, 0)
         } else {
@@ -222,7 +222,7 @@ impl Tree {
         };
         entries
             .sort_by_cached_key(|entry| (!entry.dir, entry.name.to_string_lossy().to_lowercase()));
-        let end = self.end(at, depth);
+        let end = self.subtree_end(at, depth);
         let old: Vec<Node> = self.nodes.drain(at..end).collect();
         let opened = old
             .iter()
@@ -269,7 +269,7 @@ impl Tree {
         let node = self.nodes.get_mut(index).filter(|node| node.dir)?;
         node.open = !node.open;
         if !node.open {
-            let end = self.end(index + 1, self.nodes[index].depth + 1);
+            let end = self.subtree_end(index + 1, self.nodes[index].depth + 1);
             let opened = self.nodes[index + 1..end].iter().filter(|node| node.open);
             self.open_inside_collapsed
                 .extend(opened.map(|node| node.path.clone()));
@@ -290,7 +290,7 @@ impl Tree {
     }
 
     /// Конец поддерева, начинающегося со строки `at` на глубине `depth`.
-    fn end(&self, at: usize, depth: usize) -> usize {
+    fn subtree_end(&self, at: usize, depth: usize) -> usize {
         at + self.nodes[at..]
             .iter()
             .take_while(|node| node.depth >= depth)
@@ -320,10 +320,10 @@ mod tests {
         assert!(is_outside_project(Path::new("/w/other/d.php"), root));
     }
 
-    fn entries(names: &[&str]) -> Vec<Entry> {
+    fn entries(names: &[&str]) -> Vec<DiskEntry> {
         names
             .iter()
-            .map(|name| Entry {
+            .map(|name| DiskEntry {
                 name: name.trim_end_matches('/').into(),
                 dir: name.ends_with('/'),
             })
@@ -443,7 +443,7 @@ mod tests {
     }
 
     fn marked(tree: &Tree) -> Vec<String> {
-        tree.marked()
+        tree.selected_nodes()
             .iter()
             .map(|node| node.name().into())
             .collect()

@@ -192,7 +192,7 @@
 
 # 18.36 ссылка на запрос не открывает просмотр
 @ vcs/link.rs
--            Some(review) => self.view(Target::Review(review), cx),
+-            Some(review) => self.view(ReviewTarget::Review(review), cx),
 +            Some(review) => drop(review),
 
 # 18.37 нажатие мимо закрывает строку ссылки

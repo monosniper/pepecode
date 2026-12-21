@@ -11,13 +11,13 @@ use std::{
 use pepe_core::Cursor;
 use pepe_ui::{draw::MethodIcon, text::Phrase};
 
-use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
-use crate::lang::syntax::follow::moved_line;
+use super::hierarchy::{DEPTH, Hierarchy, HierarchyStep, Type, TypeKey};
+use crate::lang::syntax::edit_tracking::moved_line;
 
 /// Знак у метода с родителем или наследниками: строка и имя метода, куда ведёт щелчок -
 /// методы родителей (`up`) или наследников.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MethodMark {
+pub struct MethodLinks {
     pub line: usize,
     pub name: String,
     pub up: bool,
@@ -25,7 +25,7 @@ pub struct MethodMark {
 }
 
 /// Смысл знака у метода: куда ведёт и что о нём сказать.
-struct Meaning {
+struct MethodRelation {
     up: bool,
     inherited: bool,
     targets: Vec<(PathBuf, Cursor)>,
@@ -35,11 +35,11 @@ struct Meaning {
 impl Hierarchy {
     /// Метод `method` ближайшего предка от класса-родителя `parent`: у него, иначе у его
     /// родителя-класса и так далее; файл, место метода и имя предка.
-    fn climb(
+    fn find_inherited_method(
         &self,
         parent: &TypeKey,
         method: &str,
-        steps: &mut Vec<Step>,
+        steps: &mut Vec<HierarchyStep>,
     ) -> Option<(PathBuf, Cursor, &str)> {
         let mut key = parent;
         for _ in 0..DEPTH {
@@ -47,8 +47,8 @@ impl Hierarchy {
             if let Some(at) = known.method(method) {
                 return Some((key.0.clone(), at, known.name.as_str()));
             }
-            let base =
-                (self.linked(key, false, steps).iter()).find(|base| !self.interface(base))?;
+            let base = (self.related_types(key, false, steps).iter())
+                .find(|base| !self.interface(base))?;
             // Родитель в том же файле: его методы не отличить от методов класса.
             if base.0 == key.0 {
                 return None;
@@ -61,13 +61,18 @@ impl Hierarchy {
 
     /// Наследники класса `key` на всю глубину, кроме наследников в его же файле (их методы не
     /// отличить от методов класса) и, из файла проекта `root`, в чужих библиотеках.
-    fn heirs(&self, key: &TypeKey, root: &Path, steps: &mut Vec<Step>) -> Vec<TypeKey> {
+    fn all_subtypes(
+        &self,
+        key: &TypeKey,
+        root: &Path,
+        steps: &mut Vec<HierarchyStep>,
+    ) -> Vec<TypeKey> {
         let mut found: Vec<TypeKey> = Vec::new();
         let mut next = vec![key.clone()];
         for _ in 0..DEPTH {
             let mut deeper = Vec::new();
             for known in &next {
-                for heir in self.linked(known, true, steps) {
+                for heir in self.related_types(known, true, steps) {
                     if heir != key && !found.contains(heir) {
                         found.push(heir.clone());
                         deeper.push(heir.clone());
@@ -93,14 +98,14 @@ impl Hierarchy {
         &self,
         (path, class): (&Path, &Type),
         root: &Path,
-        steps: &mut Vec<Step>,
-    ) -> Vec<(usize, String, Meaning)> {
+        steps: &mut Vec<HierarchyStep>,
+    ) -> Vec<(usize, String, MethodRelation)> {
         let key = (path.to_owned(), class.at);
-        let mut parents: Vec<&TypeKey> = (self.linked(&key, false, steps).iter())
+        let mut parents: Vec<&TypeKey> = (self.related_types(&key, false, steps).iter())
             .filter(|parent| parent.0 != path)
             .collect();
         parents.sort_by_key(|parent| self.interface(parent));
-        let heirs = self.heirs(&key, root, steps);
+        let heirs = self.all_subtypes(&key, root, steps);
         let heirs: Vec<(&PathBuf, &Type)> = (heirs.iter())
             .filter_map(|heir| Some((&heir.0, self.type_of(heir, steps)?)))
             .collect();
@@ -112,7 +117,7 @@ impl Hierarchy {
                     true => (self.type_of(parent, steps)).and_then(|known| {
                         Some((parent.0.clone(), known.method(method)?, known.name.as_str()))
                     }),
-                    false => self.climb(parent, method, steps),
+                    false => self.find_inherited_method(parent, method, steps),
                 };
                 let Some((file, place, owner)) = reached else {
                     continue;
@@ -122,7 +127,7 @@ impl Hierarchy {
                     true => Phrase::Implements { owner, method },
                     false => Phrase::Overrides { owner, method },
                 };
-                let meaning = Meaning {
+                let meaning = MethodRelation {
                     up: true,
                     inherited: !interface,
                     targets: vec![(file, place)],
@@ -136,7 +141,7 @@ impl Hierarchy {
             if targets.is_empty() {
                 continue;
             }
-            let meaning = Meaning {
+            let meaning = MethodRelation {
                 up: false,
                 inherited: true,
                 tip: Phrase::OverriddenIn(targets.len()).to_string(),
@@ -150,11 +155,15 @@ impl Hierarchy {
 
     /// Знаки у методов классов файла `path` (проект - `root`) по тому, что известно об иерархии,
     /// и вопросы о недостающем.
-    pub fn signs(&self, path: &Path, root: &Path) -> (Vec<MethodMark>, Vec<MethodIcon>, Vec<Step>) {
+    pub fn signs(
+        &self,
+        path: &Path,
+        root: &Path,
+    ) -> (Vec<MethodLinks>, Vec<MethodIcon>, Vec<HierarchyStep>) {
         let known = self;
         let mut steps = Vec::new();
         // Строка метода: имя и смыслы знака.
-        let mut lines: BTreeMap<usize, (String, Vec<Meaning>)> = BTreeMap::new();
+        let mut lines: BTreeMap<usize, (String, Vec<MethodRelation>)> = BTreeMap::new();
         // ponytail: строки методов вкладки - из последнего ответа о структуре; знак, пересчитанный
         // между правкой и следующим ответом, может встать на прежнюю строку до этого ответа.
         let types = match known.files.get(path) {
@@ -185,7 +194,7 @@ impl Hierarchy {
                 inherited: meanings.iter().any(|meaning| meaning.inherited),
                 tip: Arc::from(tips.join("; ")),
             });
-            marks.push(MethodMark {
+            marks.push(MethodLinks {
                 line,
                 name,
                 up,
@@ -200,7 +209,7 @@ impl Hierarchy {
 /// Знаки `marks` и их вид `signs` едут вслед за правками `moves`: знак, начало строки которого
 /// заменено, снимается.
 pub fn shift(
-    marks: &mut Vec<MethodMark>,
+    marks: &mut Vec<MethodLinks>,
     signs: &mut Arc<Vec<MethodIcon>>,
     moves: &[pepe_core::TextChange],
 ) {

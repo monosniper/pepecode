@@ -13,9 +13,9 @@ pub const PER_LINE: f32 = 1.08;
 
 /// Масштабируемая картинка показанной вкладки: размер, заданный (`None` - вписана) и
 /// действующий масштаб, область и её левый верхний угол от угла редактора.
-pub struct Spot {
+pub struct PictureZoom {
     size: (usize, usize),
-    set: Option<ZoomState>,
+    chosen_zoom: Option<ZoomState>,
     pub zoom: ZoomState,
     room: (usize, usize),
     origin: (f64, f64),
@@ -43,18 +43,18 @@ pub fn zoom_key(act: KeyAction) -> Option<ZoomOp> {
     }
 }
 
-impl Spot {
+impl PictureZoom {
     /// Картинка `picture` с заданным масштабом `set` в области `room` с углом `origin`.
     pub fn new(
         picture: &Picture,
-        set: Option<ZoomState>,
+        chosen_zoom: Option<ZoomState>,
         room: (usize, usize),
         origin: (f64, f64),
     ) -> Self {
         Self {
             size: (picture.width, picture.height),
-            set,
-            zoom: zoom_in(picture, set, room),
+            chosen_zoom,
+            zoom: zoom_in(picture, chosen_zoom, room),
             room,
             origin,
         }
@@ -70,7 +70,7 @@ impl Spot {
             }
             ZoomOp::Toggle => {
                 let center = (self.size.0 as f64 / 2.0, self.size.1 as f64 / 2.0);
-                self.set
+                self.chosen_zoom
                     .is_none()
                     .then_some(ZoomState { scale: 1.0, center })
             }

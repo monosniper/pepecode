@@ -8,7 +8,7 @@ use pepe_ui::text::Phrase;
 use crate::lang::syntax::{Language, Span, snippet_colors};
 
 /// Сколько указатель стоит на имени, прежде чем спросить о нём.
-pub const REST: Duration = Duration::from_millis(500);
+pub const HOVER_DELAY: Duration = Duration::from_millis(500);
 
 /// Строка подсказки: текст, цвета подсветки (у кода) и код ли это.
 #[derive(Debug, Clone)]
@@ -41,7 +41,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
     for raw in text.lines() {
         if raw.trim_start().starts_with("```") {
             match code.take() {
-                Some(block) => lines.extend(colored(&block, language)),
+                Some(block) => lines.extend(highlight_block(&block, language)),
                 None => code = Some(Vec::new()),
             }
             continue;
@@ -77,7 +77,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
         });
     }
     if let Some(block) = code {
-        lines.extend(colored(&block, language));
+        lines.extend(highlight_block(&block, language));
     }
     while lines.last().is_some_and(|line| line.text.is_empty()) {
         lines.pop();
@@ -89,7 +89,7 @@ pub fn lines(text: &str, language: Option<Language>) -> Vec<InfoLine> {
 /// Строки кода с цветами: блок разбирается целиком, а показывается без обёртки, которую
 /// сервер дописывает ради разбора: открывающего тега PHP, `namespace`, заголовка класса и
 /// закрывающей скобки. Отступ оставшихся строк убран.
-fn colored(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
+fn highlight_block(block: &[String], language: Option<Language>) -> Vec<InfoLine> {
     let php = language == Some(Language::Php);
     let typed: Vec<String> = match php {
         true => block.iter().map(|line| typed_const(line)).collect(),
@@ -245,7 +245,7 @@ mod tests {
             "    public const MAX = 10;".to_owned(),
             "}".to_owned(),
         ];
-        let lines = colored(&block, None);
+        let lines = highlight_block(&block, None);
         let texts: Vec<_> = lines.iter().map(|line| line.text.as_str()).collect();
         assert_eq!(texts, ["public const MAX = 10;"]);
     }

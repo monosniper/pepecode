@@ -1,6 +1,6 @@
 //! Подсказка параметров у курсора: вопрос серверу, ответ, перегрузки, её место.
 
-use pepe_lib::{hints::signature::Help, lsp::Call};
+use pepe_lib::{hints::signature::SignatureList, lsp::SignatureTrigger};
 use pepe_ui::{draw::Signature, keys::KeyAction as K, text::Phrase};
 
 use super::{
@@ -34,7 +34,7 @@ pub(super) const SIGNATURE_REQUEST: RequestSlot = RequestSlot::new("signature");
 /// Подсказка параметров: место, о котором ответ, и сигнатуры.
 pub(super) struct SignatureState {
     pub(super) position: SignaturePosition,
-    help: Help,
+    help: SignatureList,
 }
 
 impl ComputeView<SignatureHint> for SignatureState {
@@ -127,7 +127,7 @@ impl Hints {
     }
 
     /// Вопрос о параметрах у курсора; спросить не о чем - подсказка гаснет.
-    pub(super) fn ask_signature(&mut self, call: Call, cx: &mut Cx<Self>) {
+    pub(super) fn ask_signature(&mut self, call: SignatureTrigger, cx: &mut Cx<Self>) {
         let Some(spot) = Self::caret_position(cx) else {
             cx.cancel(SIGNATURE_REQUEST);
             self.signature.remove(&(), cx);
@@ -169,7 +169,7 @@ impl Hints {
         if Self::caret_position(cx).as_ref() != Some(&spot) {
             return;
         }
-        match help.and_then(Help::of) {
+        match help.and_then(SignatureList::of) {
             Some(help) => {
                 _ = self.signature.insert(
                     (),
@@ -201,8 +201,8 @@ impl Hints {
         };
         let language = cx.read::<Text>(path).and_then(|text| text.language);
         match typed.chars().last().filter(|_| language.is_some()) {
-            _ if shown => self.ask_signature(Call::Moved, cx),
-            Some(last) => self.ask_signature(Call::Typed(last), cx),
+            _ if shown => self.ask_signature(SignatureTrigger::Moved, cx),
+            Some(last) => self.ask_signature(SignatureTrigger::Typed(last), cx),
             None => {}
         }
     }
@@ -226,7 +226,7 @@ impl Hints {
         let revision = cx.read::<Text>(path).map(|text| text.revision());
         let cursor = cx.read::<Caret>(path).map(|caret| caret.cursor);
         if (revision, cursor) != (Some(spot.revision), Some(spot.at)) {
-            self.ask_signature(Call::Moved, cx);
+            self.ask_signature(SignatureTrigger::Moved, cx);
         }
     }
 

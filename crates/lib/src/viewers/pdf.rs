@@ -20,10 +20,10 @@ pub fn is_pdf(path: &Path) -> bool {
 
 /// Документ файла `path` и размеры его страниц; кривой файл - текст ошибки.
 pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
-    let bytes = crate::infra::util::read_regular(path, crate::infra::util::WHOLE)
+    let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
         .map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let (pdf, pages) = crate::infra::guard::guarded(t(UiText::PdfNotParsed), || {
+    let (pdf, pages) = crate::infra::panics::guarded(t(UiText::PdfNotParsed), || {
         let pdf =
             Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
         let pages = (pdf.pages().iter())
@@ -57,7 +57,7 @@ pub fn draw<'a>(
         bg_color: WHITE,
     };
     // Кривой файл не роняет редактор: страница просто не появится.
-    let pixmap = crate::infra::guard::catch(|| {
+    let pixmap = crate::infra::panics::catch(|| {
         let render = RenderSettings::default();
         hayro::render(source, cache, &Default::default(), &render, &settings)
     })?;
@@ -120,7 +120,7 @@ pub fn layout(pages: &[(f32, f32)], width: usize, gap: usize) -> Vec<(usize, usi
 /// Наибольшая ширина страницы на экране, в пикселях.
 pub const WIDEST: f32 = 1400.0;
 /// Сколько страниц вокруг видимых остаются нарисованными.
-pub const AROUND: usize = 2;
+pub const KEPT_PAGES_AROUND: usize = 2;
 /// Ширина миниатюры и полосы миниатюр при масштабе 1, в пикселях (`pdf-th`, `pdf-thumbs`).
 pub const THUMB: f32 = 92.0;
 pub const STRIP: f32 = 172.0;
@@ -133,14 +133,14 @@ pub const THUMBS_AROUND: usize = 10;
 pub const ARROW: f64 = 3.0;
 
 /// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
-pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> Frame {
+pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> PdfLayout {
     let line = pepe_ui::draw::line_height(scale);
     let (thumb, column) = ((THUMB * scale) as usize, (STRIP * scale) as usize);
     let pad = column.saturating_sub(thumb) / 2;
     let strip = area.width.saturating_sub(column);
     let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
 
-    Frame {
+    PdfLayout {
         left: strip.saturating_sub(width) / 2,
         width,
         gap: (PAGE_GAP * scale) as usize,
@@ -162,7 +162,7 @@ pub enum PdfPart {
 }
 
 /// Часть PDF в точке окна с левым краем `x`.
-pub fn part_at(x: f64, frame: Frame) -> PdfPart {
+pub fn part_at(x: f64, frame: PdfLayout) -> PdfPart {
     match x >= frame.strip as f64 {
         true => PdfPart::Strip,
         false => PdfPart::Pages,
@@ -172,7 +172,7 @@ pub fn part_at(x: f64, frame: Frame) -> PdfPart {
 /// Где стоят страницы: левый край и ширина страниц, промежуток, высота видимой части и
 /// строки; полоса миниатюр справа - её левый край, ширина миниатюр и отступ. В пикселях.
 #[derive(Clone, Copy)]
-pub struct Frame {
+pub struct PdfLayout {
     pub left: usize,
     pub width: usize,
     pub gap: usize,
@@ -186,7 +186,7 @@ pub struct Frame {
     pub thumb_gap: usize,
 }
 
-impl Frame {
+impl PdfLayout {
     /// Промежуток между миниатюрами: под каждой - номер страницы.
     pub fn thumb_gap(&self) -> usize {
         self.line + self.thumb_gap
@@ -260,7 +260,7 @@ mod tests {
 
     #[test]
     fn wheel_scrolls_the_part_under_pointer() {
-        let frame = Frame {
+        let frame = PdfLayout {
             left: 0,
             width: 500,
             gap: 8,

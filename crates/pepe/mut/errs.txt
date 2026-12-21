@@ -35,8 +35,8 @@
 
 # errs.08 найденное по проекту не переезжает с папкой
 @ search/grep.rs
--                if let Some(path) = moved(&line.path, old, new) {
-+                if let Some(path) = moved(&line.path, old, new).filter(|_| false) {
+-                if let Some(path) = path_after_move(&line.path, old, new) {
++                if let Some(path) = path_after_move(&line.path, old, new).filter(|_| false) {
 
 # errs.09 набранное в поиске вкладки "Клавиши" не опубликовано
 @ settings_screen/mod.rs

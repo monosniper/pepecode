@@ -12,7 +12,7 @@ pub struct Indexing {
     /// Первая работа сервера закончена. Вопросы ждут только её: это быстрый скан классов,
     /// без которого ответ был бы по неполному индексу. Следующие работы (полная индексация
     /// ради поиска использований) идут минутами, и вопросы их не ждут.
-    pub scanned: bool,
+    pub project_indexed: bool,
     /// Доля сделанного у каждой идущей работы по её метке: работ бывает несколько сразу, и
     /// подпись показывает их среднее, а не долю той, что сообщила последней.
     shares: HashMap<String, u64>,
@@ -64,7 +64,7 @@ impl Indexing {
             Some(Progress::Begin) => self.working += 1,
             Some(Progress::End) => {
                 self.working = self.working.saturating_sub(1);
-                self.scanned = true;
+                self.project_indexed = true;
             }
             Some(Progress::Report) => return ProgressUpdate::Report,
             None => return ProgressUpdate::Other,
@@ -106,7 +106,7 @@ mod tests {
     #[test]
     fn first_finished_work_ends_the_scan_later_works_only_keep_busy() {
         let mut indexing = Indexing::default();
-        let scanning = |indexing: &Indexing| indexing.busy() && !indexing.scanned;
+        let scanning = |indexing: &Indexing| indexing.busy() && !indexing.project_indexed;
         let note = |indexing: &mut Indexing, message: Value| {
             indexing.note(crate::lsp::progress(&message).map(|(kind, _)| kind))
         };
@@ -117,7 +117,7 @@ mod tests {
         let log = json!({"method": "window/logMessage"});
         assert_eq!(note(&mut indexing, log), ProgressUpdate::Other);
         assert_eq!(note(&mut indexing, work("end")), ProgressUpdate::Changed);
-        assert!(!indexing.busy() && indexing.scanned);
+        assert!(!indexing.busy() && indexing.project_indexed);
         // Работа после скана: сервер занят, но вопросы не ждут.
         note(&mut indexing, work("begin"));
         assert!(indexing.busy() && !scanning(&indexing));

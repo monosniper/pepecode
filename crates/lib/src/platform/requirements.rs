@@ -6,7 +6,7 @@ use std::{collections::HashSet, ffi::OsString, path::PathBuf, time::Duration};
 use super::environment::{self, Kind, Requirement};
 use crate::{
     lang::syntax::Language,
-    lsp::registry::{self, Custom, Install},
+    lsp::registry::{self, Install, ServerOverride},
     text::{Phrase, UiText, t},
 };
 
@@ -30,7 +30,7 @@ pub enum Purpose {
 
 /// Итог установки.
 #[derive(Debug, PartialEq)]
-pub enum Installed {
+pub enum InstallResult {
     Done,
     Failed(String),
     /// Поставить можно только из терминала: эта команда.
@@ -39,7 +39,7 @@ pub enum Installed {
 
 /// Что поставить.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub enum Missing {
+pub enum Installable {
     /// Программа `program` из системного пакета `package`.
     Package {
         program: &'static str,
@@ -55,20 +55,20 @@ pub enum Missing {
 
 /// Чего не хватает действию; отменённое помнится по нему.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
-pub struct Lack {
-    pub missing: Missing,
+pub struct MissingRequirement {
+    pub missing: Installable,
     pub purpose: Purpose,
 }
 
-impl Lack {
+impl MissingRequirement {
     /// "Для <действия> нужен <что>".
     pub fn title(self) -> String {
-        let Lack { missing, purpose } = self;
+        let MissingRequirement { missing, purpose } = self;
         let what = match missing {
-            Missing::Package { program, .. } => program.to_owned(),
-            Missing::Server(name) => name.into(),
-            Missing::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
-            Missing::Claude => "Claude Code".into(),
+            Installable::Package { program, .. } => program.to_owned(),
+            Installable::Server(name) => name.into(),
+            Installable::Grammar(name) => Phrase::GrammarOf(&name).to_string(),
+            Installable::Claude => "Claude Code".into(),
         };
 
         Phrase::NeedFor {
@@ -79,16 +79,16 @@ impl Lack {
     }
 
     /// Имя и пояснение окошка; `terminal` - команда установки скопирована для терминала.
-    pub fn advice(self, terminal: Option<&str>) -> (String, &'static str) {
+    pub fn dialog_text(self, terminal: Option<&str>) -> (String, &'static str) {
         let missing = self.missing;
 
         match (terminal, missing) {
             (Some(command), _) => (command.to_owned(), t(UiText::RunInTerminal)),
-            (None, Missing::Package { package, .. }) => (
+            (None, Installable::Package { package, .. }) => (
                 Phrase::AptPackage(&package).to_string(),
                 t(UiText::PackageNote),
             ),
-            (None, Missing::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
+            (None, Installable::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
             (None, _) => (String::new(), t(UiText::OwnInstallNote)),
         }
     }
@@ -116,18 +116,19 @@ pub fn lacking(
     programs: &[&'static str],
     purpose: Purpose,
     claude: &str,
-) -> Option<Lack> {
+) -> Option<MissingRequirement> {
     if matches!(purpose, Purpose::Chat) {
         let command = claude.split_whitespace().next();
-        let missing = Missing::Claude;
-        return lacks(needs, command.unwrap_or("claude")).then_some(Lack { missing, purpose });
+        let missing = Installable::Claude;
+        return lacks(needs, command.unwrap_or("claude"))
+            .then_some(MissingRequirement { missing, purpose });
     }
     programs.iter().find_map(|&program| {
         let package = environment::package(program)?;
         let program = environment::program(program).unwrap_or_default();
-        let missing = Missing::Package { program, package };
+        let missing = Installable::Package { program, package };
 
-        lacks(needs, program).then_some(Lack { missing, purpose })
+        lacks(needs, program).then_some(MissingRequirement { missing, purpose })
     })
 }
 
@@ -139,9 +140,9 @@ pub const INSTALL: Duration = Duration::from_secs(30 * 60);
 pub fn lacking_server(
     needs: &[Requirement],
     language: Language,
-    custom: &[Custom],
+    custom: &[ServerOverride],
     allowed: &HashSet<&'static str>,
-) -> Option<Lack> {
+) -> Option<MissingRequirement> {
     let module = language.module();
     let entry =
         registry::entry(module, custom).filter(|entry| entry.install != Install::Nothing)?;
@@ -160,15 +161,15 @@ pub fn lacking_server(
     );
     if let Install::Package(package) = &entry.install {
         let program = entry.command.split_whitespace().next().unwrap_or_default();
-        let missing = Missing::Package {
+        let missing = Installable::Package {
             program: registry::interned(program),
             package: registry::interned(package),
         };
-        return Some(Lack { missing, purpose });
+        return Some(MissingRequirement { missing, purpose });
     }
     if !allowed.contains(name) {
-        let missing = Missing::Server(name);
-        return Some(Lack { missing, purpose });
+        let missing = Installable::Server(name);
+        return Some(MissingRequirement { missing, purpose });
     }
     let purpose = match entry.install {
         Install::Download { .. } => Purpose::Download,
@@ -179,13 +180,13 @@ pub fn lacking_server(
 }
 
 /// Поставлено `missing`: в итоге проверки `needs` оно найдено до следующей проверки.
-pub fn found(needs: &mut [Requirement], missing: Missing) {
+pub fn mark_installed(needs: &mut [Requirement], missing: Installable) {
     for need in needs {
         let installed = match missing {
-            Missing::Package { package, .. } => need.install == environment::apt(package),
-            Missing::Grammar(_) => need.kind == Kind::Grammar,
-            Missing::Server(name) => need.name == name,
-            Missing::Claude => false,
+            Installable::Package { package, .. } => need.install == environment::apt(package),
+            Installable::Grammar(_) => need.kind == Kind::Grammar,
+            Installable::Server(name) => need.name == name,
+            Installable::Claude => false,
         };
         if installed {
             need.found.get_or_insert_with(|| PathBuf::from(&need.name));
@@ -206,11 +207,11 @@ fn purpose_text(purpose: Purpose) -> String {
 }
 
 /// Ставит `missing` (системный пакет или грамматики); вызывать из фонового потока.
-pub fn install(missing: Missing) -> Installed {
+pub fn install(missing: Installable) -> InstallResult {
     let home = crate::platform::home().unwrap_or_default();
     let tool = |name: &str| crate::infra::process::tool(name, &home);
     let (command, terminal): (Option<Vec<OsString>>, String) = match missing {
-        Missing::Package { package, .. } => {
+        Installable::Package { package, .. } => {
             let words = ["apt", "install", "-y"]
                 .into_iter()
                 .chain(package.split(' '));
@@ -220,23 +221,23 @@ pub fn install(missing: Missing) -> Installed {
             });
             (command, format!("sudo apt install {package}"))
         }
-        Missing::Grammar(_) => {
+        Installable::Grammar(_) => {
             let command = (tool("python3").zip(grammars_script()))
                 .map(|(python, script)| vec![python.into(), script.into()]);
             (command, "tools/grammars.py".into())
         }
-        Missing::Server(_) | Missing::Claude => return Installed::Done,
+        Installable::Server(_) | Installable::Claude => return InstallResult::Done,
     };
     let Some((program, arguments)) = command.as_deref().and_then(<[OsString]>::split_first) else {
-        return Installed::Terminal(terminal);
+        return InstallResult::Terminal(terminal);
     };
     match crate::infra::process::run(program, arguments, None, None, INSTALL) {
-        Ok(ran) if ran.success => Installed::Done,
+        Ok(ran) if ran.success => InstallResult::Done,
         Ok(ran) => {
-            let said = ran.failed.trim().lines().last().unwrap_or_default();
-            Installed::Failed(said.to_owned())
+            let said = ran.error_output.trim().lines().last().unwrap_or_default();
+            InstallResult::Failed(said.to_owned())
         }
-        Err(error) => Installed::Failed(error),
+        Err(error) => InstallResult::Failed(error),
     }
 }
 

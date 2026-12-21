@@ -13,7 +13,7 @@ use std::{
 };
 
 use pepe_core::Snapshot;
-use pepe_lib::infra::guard::NOTICE;
+use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::text::{Phrase, UiText as Label, t};
 
 use crate::{

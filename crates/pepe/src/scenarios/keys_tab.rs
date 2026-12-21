@@ -9,7 +9,7 @@ use pepe_lib::{
     editor::input_field::Field,
     keymap::{
         Bindings,
-        tab::{Facts, KeysTab},
+        tab::{KeymapInfo, KeysTab},
     },
 };
 use pepe_ui::{
@@ -304,7 +304,7 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
             .settings
             .key_problems
             .clone();
-        let facts = Facts {
+        let facts = KeymapInfo {
             keymap: &keymap,
             problems: &problems,
         };

@@ -8,7 +8,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 
-use crate::editor::list::pick;
+use crate::editor::list::next_selected;
 
 /// Что сделать по клавише в окошке.
 #[derive(Debug, PartialEq)]
@@ -39,7 +39,7 @@ pub fn key(
         false => Focus::Button(stop - list),
     };
     if let Focus::Row(row) = focus
-        && let Some(row) = pick(act, row, (rows, rows), true, |_| false)
+        && let Some(row) = next_selected(act, row, (rows, rows), true, |_| false)
     {
         return ModalAction::Moved(Focus::Row(row));
     }
@@ -96,7 +96,7 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
 
 /// Подпись пункта меню действия `act` и действие раскладки, клавиша которого при нём; `on` -
 /// переключатель включён.
-pub fn label(act: KeyAction, on: bool) -> (&'static str, KeyAction) {
+pub fn menu_label(act: KeyAction, on: bool) -> (&'static str, KeyAction) {
     match act {
         KeyAction::ViewWrap if on => (t(UiText::NoWrapLines), act),
         KeyAction::ViewWrap => (t(UiText::WrapLines), act),

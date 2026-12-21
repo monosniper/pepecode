@@ -8,7 +8,7 @@ use std::{
 use pepe_ui::draw::FONT_SIZE;
 
 use crate::keymap;
-use crate::lsp::registry::{Custom, Install};
+use crate::lsp::registry::{Install, ServerOverride};
 use crate::text::{Phrase, UiText, t};
 use crate::{lang::syntax::Language, theme::Theme};
 
@@ -34,7 +34,7 @@ pub struct Settings {
     /// Включённые модули языков, по номерам из `Language::MODULES`.
     pub languages: [bool; Language::MODULES.len()],
     /// Свои записи языковых серверов по тем же номерам; пустая - встроенная.
-    pub servers: [Custom; Language::MODULES.len()],
+    pub servers: [ServerOverride; Language::MODULES.len()],
     /// Узел GitLab: только ему отчёт о подключениях показывает токен `GITLAB_TOKEN`.
     /// Пустая строка - узел не задан.
     pub gitlab: String,
@@ -115,7 +115,9 @@ pub fn path() -> Option<PathBuf> {
 /// Читает файл настроек `path`. Файла нет - настройки исходные; файл не читается или он не в UTF-8 -
 /// исходные и строка о причине во втором элементе ответа.
 pub fn load(path: Option<&Path>) -> (Settings, Vec<String>) {
-    let read = path.map(|path| crate::infra::util::read_regular(path, crate::infra::util::STATE));
+    let read = path.map(|path| {
+        crate::infra::util::read_regular(path, crate::infra::util::MAX_STATE_FILE_SIZE)
+    });
     let read = match read.unwrap_or(Ok(Vec::new())) {
         Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(String::new()),
         read => (read.map_err(|error| error.to_string()))
@@ -146,7 +148,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             problems.push((number, t(UiText::NoEquals).into()));
             continue;
         };
-        let (key, value) = (key.trim(), uncommented(value.trim()));
+        let (key, value) = (key.trim(), strip_comment(value.trim()));
         let set = match key.split_once('.') {
             Some(("check", rest)) => check(&mut settings, rest, value),
             Some(("server" | "language", name)) => language(&mut settings, key, name, value),
@@ -319,18 +321,18 @@ fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
         Err(refusal) => refusal,
     };
     let problem = match refusal {
-        keymap::Refusal::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
-        keymap::Refusal::Locked(stroke, context) => Phrase::LockedStroke {
+        keymap::BindError::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
+        keymap::BindError::Locked(stroke, context) => Phrase::LockedStroke {
             stroke: &stroke,
             context: &context.name(),
         }
         .to_string(),
-        keymap::Refusal::Types(stroke, context) => Phrase::TypingStroke {
+        keymap::BindError::Types(stroke, context) => Phrase::TypingStroke {
             stroke: &stroke,
             context: &context.name(),
         }
         .to_string(),
-        keymap::Refusal::Collision {
+        keymap::BindError::Collision {
             stroke,
             context,
             first,
@@ -414,7 +416,7 @@ pub fn unset(text: &str, key: &str) -> String {
 
 /// Значение без комментария: комментарий начинается с решётки после пробела или таба;
 /// решётка в начале значения - запись цвета.
-fn uncommented(value: &str) -> &str {
+fn strip_comment(value: &str) -> &str {
     let comment = value
         .match_indices('#')
         .find(|&(at, _)| value[..at].ends_with([' ', '\t']));
@@ -438,9 +440,9 @@ mod tests {
 
     #[test]
     fn comment_starts_only_after_a_space() {
-        assert_eq!(uncommented("grep -c '#x' # счёт"), "grep -c '#x'");
-        assert_eq!(uncommented("a#b"), "a#b");
-        assert_eq!(uncommented("value\t# заметка"), "value");
+        assert_eq!(strip_comment("grep -c '#x' # счёт"), "grep -c '#x'");
+        assert_eq!(strip_comment("a#b"), "a#b");
+        assert_eq!(strip_comment("value\t# заметка"), "value");
     }
 
     #[test]
@@ -502,8 +504,8 @@ mod tests {
         let (settings, problems) = parse(text);
 
         assert_eq!(settings.servers[0].command, "node /x/i.js --stdio");
-        assert_eq!(settings.servers[3], Custom::default());
-        assert_eq!(settings.servers[1], Custom::default());
+        assert_eq!(settings.servers[3], ServerOverride::default());
+        assert_eq!(settings.servers[1], ServerOverride::default());
         assert_eq!(
             problems,
             ["настройки, строка 3: нет модуля языка \"cobol\""]
@@ -516,7 +518,7 @@ mod tests {
                     server.python.name = pylsp\nserver.go.install = npm\nserver.go.port = 1\n";
         let (settings, problems) = parse(text);
         let python = &settings.servers[crate::lsp::registry::module("python").unwrap()];
-        let own = Custom {
+        let own = ServerOverride {
             command: "pylsp".into(),
             install: Some(Install::Package("python3-pylsp".into())),
             name: "pylsp".into(),

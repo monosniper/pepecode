@@ -17,8 +17,8 @@ use choose::recent;
 use msg::{SavedSession, SessionMsg};
 use pepe_core::Encoding;
 use pepe_lib::{
-    editor::list::pick,
-    infra::{dirs::shorten_home, util::moved},
+    editor::list::next_selected,
+    infra::{dirs::shorten_home, util::path_after_move},
     platform::os_str,
     session::{
         places::{Placement, encodings, entry, place_entry, places, wraps},
@@ -346,7 +346,7 @@ impl Component for Session {
             }
             Event::FileOps(FileOpsEvent::Moved { old, new }) => {
                 let paths: Vec<(PathBuf, PathBuf)> = (self.places.iter())
-                    .filter_map(|(path, _)| Some((path.clone(), moved(path, old, new)?)))
+                    .filter_map(|(path, _)| Some((path.clone(), path_after_move(path, old, new)?)))
                     .collect();
                 for (path, to) in paths {
                     self.places.rename(&path, to, cx);

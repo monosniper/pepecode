@@ -111,8 +111,9 @@ impl WatcherState {
             }
         };
         let moved = |watch: &Watch| {
-            let above =
-                |change: &FileChange| change.presence && watch.root.starts_with(&change.path);
+            let above = |change: &FileChange| {
+                change.existence_changed && watch.root.starts_with(&change.path)
+            };
 
             lost || changes.iter().any(above)
         };

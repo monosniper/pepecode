@@ -16,7 +16,7 @@ use std::{
 };
 
 use pepe_lib::{
-    hints::hover::{InfoLine, REST, lines, markdown},
+    hints::hover::{HOVER_DELAY, InfoLine, lines, markdown},
     lang::syntax::Language,
 };
 use pepe_ui::{
@@ -182,7 +182,7 @@ impl Hints {
             return;
         }
         self.clear(cx);
-        self.due = word.as_ref().map(|_| cx.now + REST);
+        self.due = word.as_ref().map(|_| cx.now + HOVER_DELAY);
         self.word = word;
         self.update_card(cx);
     }

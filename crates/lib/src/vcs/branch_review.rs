@@ -9,8 +9,8 @@ use std::{
 
 use crate::text::{UiText, t};
 use crate::{
-    infra::process::LOCAL,
-    vcs::git::{self, Review},
+    infra::process::LOCAL_TIMEOUT,
+    vcs::git::{self, MergeRequest},
 };
 
 /// Шаги подготовки просмотра, по порядку: их номера приходят событием `ReviewStep`.
@@ -29,11 +29,11 @@ const STALE_VIEW: Duration = Duration::from_secs(14 * 24 * 3600);
 
 /// Что показать в отдельном окне, не трогая рабочий каталог проекта.
 #[derive(Debug)]
-pub enum Target {
+pub enum ReviewTarget {
     /// Ветка из origin.
     Branch(String),
     /// Запрос на слияние по ссылке.
-    Review(Review),
+    Review(MergeRequest),
 }
 
 /// Готовит рабочий каталог с тем, что просили показать, в каталоге кэша редактора. Возвращает его
@@ -44,13 +44,13 @@ pub enum Target {
 /// о рабочем каталоге. Ветки, метки, индекс и рабочий каталог проекта остаются как были.
 pub fn prepare(
     root: Option<&Path>,
-    target: &Target,
+    target: &ReviewTarget,
     step: &dyn Fn(usize),
 ) -> Result<(PathBuf, Option<String>, String), String> {
     let cache = crate::platform::cache().ok_or(t(UiText::NoCacheDir))?;
     step(0);
     let (repository, reference, name) = match target {
-        Target::Branch(branch) => {
+        ReviewTarget::Branch(branch) => {
             let root = root.ok_or(t(UiText::BranchNeedsProject))?;
 
             (
@@ -59,7 +59,7 @@ pub fn prepare(
                 format!("branch-{branch}"),
             )
         }
-        Target::Review(review) => {
+        ReviewTarget::Review(review) => {
             let name = format!("review-{}", review.number);
 
             (
@@ -70,8 +70,8 @@ pub fn prepare(
         }
     };
     let label = match target {
-        Target::Branch(branch) => branch.clone(),
-        Target::Review(review) => format!("{} №{}", review.repository, review.number),
+        ReviewTarget::Branch(branch) => branch.clone(),
+        ReviewTarget::Review(review) => format!("{} №{}", review.repository, review.number),
     };
     step(1);
     // Основная ветка сервера: от неё считаются изменения. Она забирается вместе с головой,
@@ -101,7 +101,8 @@ pub fn prepare(
     step(2);
     let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
     git::run(&repository, &fetch, NETWORK)?;
-    let revision = |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL);
+    let revision =
+        |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
     let head = revision(&head)?.trim().to_owned();
     step(3);
     let place = cache
@@ -135,7 +136,8 @@ pub fn prepare(
         let _ = folder.set_modified(SystemTime::now());
     }
     step(4);
-    let fork = main.and_then(|_| git::run(&repository, &["merge-base", &head, &base], LOCAL).ok());
+    let fork =
+        main.and_then(|_| git::run(&repository, &["merge-base", &head, &base], LOCAL_TIMEOUT).ok());
     let fork = fork
         .map(|fork| fork.trim().to_owned())
         .filter(|fork| *fork != head);
@@ -156,7 +158,12 @@ fn link_dependencies(repository: &Path, place: &Path) {
     for relative in found {
         let (source, target) = (repository.join(&relative), place.join(&relative));
         let relative = relative.to_string_lossy();
-        let ignored = git::run(repository, &["check-ignore", "-q", &relative], LOCAL).is_ok();
+        let ignored = git::run(
+            repository,
+            &["check-ignore", "-q", &relative],
+            LOCAL_TIMEOUT,
+        )
+        .is_ok();
         if ignored && !target.exists() && target.parent().is_some_and(Path::is_dir) {
             let _ = crate::platform::symlink(&source, &target);
         }
@@ -200,11 +207,15 @@ fn prune_stale_reviews(repository: &Path, place: &Path) {
         let (path, name) = (entry.path(), entry.file_name());
         let path = path.to_string_lossy();
         let name = name.to_string_lossy();
-        let removed = git::run(repository, &["worktree", "remove", "--force", &path], LOCAL);
+        let removed = git::run(
+            repository,
+            &["worktree", "remove", "--force", &path],
+            LOCAL_TIMEOUT,
+        );
         if removed.is_ok() {
             for space in ["refs/pepe", "refs/pepe-base"] {
                 let reference = format!("{space}/{name}");
-                let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL);
+                let _ = git::run(repository, &["update-ref", "-d", &reference], LOCAL_TIMEOUT);
             }
         }
     }
@@ -212,10 +223,11 @@ fn prune_stale_reviews(repository: &Path, place: &Path) {
 
 /// Локальный репозиторий запроса на слияние: открытый проект, если его origin - тот же
 /// репозиторий, иначе клон в каталоге кэша (без файлов: они подгружаются по надобности).
-fn repository(root: Option<&Path>, review: &Review, cache: &Path) -> Result<PathBuf, String> {
+fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Result<PathBuf, String> {
     let host = review.host.split(':').next().unwrap_or_default();
     let same = |root: &&Path| {
-        let origin = git::run(root, &["remote", "get-url", "origin"], LOCAL).unwrap_or_default();
+        let origin =
+            git::run(root, &["remote", "get-url", "origin"], LOCAL_TIMEOUT).unwrap_or_default();
 
         git::origin(&origin) == Some((host, review.repository.as_str()))
     };
@@ -276,7 +288,7 @@ mod tests {
             fs::create_dir_all(project.join(dir)).unwrap();
         }
         fs::write(project.join(".gitignore"), "vendor/\nnode_modules/\n").unwrap();
-        git::run(&project, &["init", "-q"], LOCAL).unwrap();
+        git::run(&project, &["init", "-q"], LOCAL_TIMEOUT).unwrap();
         fs::create_dir_all(view.join("app")).unwrap();
         link_dependencies(&project, &view);
         assert!(view.join("app/vendor/psr").is_dir());

@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::Command;
-use pepe_lib::{infra::util::moved, session::places::Placement};
+use pepe_lib::{infra::util::path_after_move, session::places::Placement};
 use pepe_ui::text::Phrase;
 
 use super::{
@@ -275,7 +275,8 @@ impl Texts {
     /// Файл или папка `old` переехали в `new`. Текст с правками, который уже открыт под новым
     /// путём, не замещается: оба остаются, и о перемене на диске каждого спросит `Disk`.
     pub(super) fn moved(&mut self, old: &Path, new: &Path, cx: &mut Cx<Self>) {
-        let moves = |(path, _): (&PathBuf, _)| Some((path.clone(), moved(path, old, new)?));
+        let moves =
+            |(path, _): (&PathBuf, _)| Some((path.clone(), path_after_move(path, old, new)?));
         let kept = |to: &PathBuf| self.open.get(to).is_some_and(|it| unsaved(to, it, cx));
         let moves = self.open.iter().filter_map(moves);
         let moves = moves.filter(|(_, to)| !kept(to));
@@ -283,7 +284,7 @@ impl Texts {
             self.remove_places(&from, cx);
             self.add_places(&to, cx);
             if let Some(open) = self.open.rename(&from, to.clone(), cx) {
-                open.apply(Command::Retarget(to));
+                open.apply(Command::SetPath(to));
             }
         }
     }

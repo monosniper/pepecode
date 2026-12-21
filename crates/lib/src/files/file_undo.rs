@@ -7,7 +7,7 @@ use std::{
     time::SystemTime,
 };
 
-use crate::files::{Bin, file_moves::Transfer};
+use crate::files::{Trash, file_moves::Transfer};
 use crate::infra::util::name;
 use crate::text::{Phrase, UiText};
 
@@ -15,7 +15,7 @@ use crate::text::{Phrase, UiText};
 #[derive(Debug)]
 pub enum FileOpResult {
     /// Создан файл или каталог (`true`); шаги отмены.
-    Created(PathBuf, bool, Vec<Step>),
+    Created(PathBuf, bool, Vec<UndoStep>),
     /// Места назначения переноса или копирования проверены.
     DestinationsChecked(Transfer),
     /// Перенесено или скопировано (`copy`): пары прежнего и нового пути, отказы.
@@ -23,20 +23,20 @@ pub enum FileOpResult {
         copy: bool,
         pairs: Vec<(PathBuf, PathBuf)>,
         failed: Vec<String>,
-        undo: Vec<Step>,
+        undo: Vec<UndoStep>,
     },
     /// Убран в корзину; шаги отмены.
-    Trashed(PathBuf, Vec<Step>),
+    Trashed(PathBuf, Vec<UndoStep>),
     /// Отмена или повтор сделаны.
     Undone(UndoOutcome),
 }
 
 /// Отпечаток файла или папки со всем содержимым: последняя правка, число путей, байты.
-pub type Mark = (SystemTime, u64, u64);
+pub type Fingerprint = (SystemTime, u64, u64);
 
 /// Шаг на диске; сделанный, он даёт обратный себе шаг.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Step {
+pub enum UndoStep {
     Move {
         from: PathBuf,
         to: PathBuf,
@@ -44,7 +44,7 @@ pub enum Step {
     /// Убрать в корзину, если отпечаток пути всё ещё `mark`.
     Trash {
         path: PathBuf,
-        mark: Option<Mark>,
+        mark: Option<Fingerprint>,
     },
     /// Вернуть из корзины (`id` - метка в ней) на место `path`.
     Restore {
@@ -60,73 +60,73 @@ pub struct UndoOutcome {
     pub what: String,
     pub back: bool,
     pub effects: Vec<FileOpResult>,
-    pub inverse: Vec<Step>,
-    pub left: Vec<Step>,
+    pub inverse: Vec<UndoStep>,
+    pub remaining: Vec<UndoStep>,
     pub failed: Option<String>,
 }
 
 /// Одно действие: как оно называется и шаги его отмены по порядку.
 #[derive(Clone, Debug)]
-pub struct Record {
+pub struct UndoRecord {
     pub what: String,
-    pub steps: Vec<Step>,
+    pub steps: Vec<UndoStep>,
 }
 
 /// История действий с файлами.
 #[derive(Debug, Default)]
-pub struct History {
-    pub undo: Vec<Record>,
-    pub redo: Vec<Record>,
+pub struct FileUndoHistory {
+    pub undo: Vec<UndoRecord>,
+    pub redo: Vec<UndoRecord>,
     /// Отмена или повтор идут на диске.
     pub busy: bool,
 }
 
-impl History {
+impl FileUndoHistory {
     /// Сделано новое действие `what` с шагами отмены `steps`: повторять больше нечего.
-    pub fn record(&mut self, what: String, steps: Vec<Step>) {
+    pub fn record(&mut self, what: String, steps: Vec<UndoStep>) {
         if steps.is_empty() {
             return;
         }
-        self.undo.push(Record { what, steps });
+        self.undo.push(UndoRecord { what, steps });
         self.redo.clear();
     }
 }
 
 /// Делает шаги записи по порядку до первого отказа.
-pub fn run(record: Record, back: bool, bin: &dyn Bin) -> UndoOutcome {
+pub fn run(record: UndoRecord, back: bool, bin: &dyn Trash) -> UndoOutcome {
     let mut ran = UndoOutcome {
         what: record.what,
         back,
         effects: Vec::new(),
         inverse: Vec::new(),
-        left: Vec::new(),
+        remaining: Vec::new(),
         failed: None,
     };
     let mut steps = record.steps.into_iter();
     for step in steps.by_ref() {
-        match take(&step, bin) {
+        match run_step(&step, bin) {
             Ok((effect, inverse)) => {
                 ran.effects.push(effect);
                 ran.inverse.splice(0..0, inverse);
             }
             Err(reason) => {
                 ran.failed = Some(reason);
-                ran.left.push(step);
+                ran.remaining.push(step);
                 break;
             }
         }
     }
-    ran.left.extend(steps);
+    ran.remaining.extend(steps);
 
     ran
 }
 
 /// Делает шаг: что сделано для дерева и вкладок и обратный шаг. Путь, изменённый или занятый
 /// с тех пор, не трогается.
-fn take(step: &Step, bin: &dyn Bin) -> Result<(FileOpResult, Option<Step>), String> {
+fn run_step(step: &UndoStep, bin: &dyn Trash) -> Result<(FileOpResult, Option<UndoStep>), String> {
     let exists = |path: &Path| path.symlink_metadata().is_ok();
     match step {
-        Step::Move { from, to } => {
+        UndoStep::Move { from, to } => {
             if !exists(from) {
                 return Err(Phrase::NotInPlace(&name(from)).to_string());
             }
@@ -141,37 +141,37 @@ fn take(step: &Step, bin: &dyn Bin) -> Result<(FileOpResult, Option<Step>), Stri
                 failed: Vec::new(),
                 undo: Vec::new(),
             };
-            let inverse = Step::Move {
+            let inverse = UndoStep::Move {
                 from: to.clone(),
                 to: from.clone(),
             };
 
             Ok((effect, Some(inverse)))
         }
-        Step::Trash { path, mark: was } => {
+        UndoStep::Trash { path, mark: was } => {
             if !exists(path) {
                 return Err(Phrase::Gone(&name(path)).to_string());
             }
-            if mark(path) != *was {
+            if fingerprint(path) != *was {
                 return Err(Phrase::ChangedSince(&name(path)).to_string());
             }
-            let id = bin.put(path)?;
-            let inverse = id.map(|id| Step::Restore {
+            let id = bin.trash(path)?;
+            let inverse = id.map(|id| UndoStep::Restore {
                 path: path.clone(),
                 id,
             });
 
             Ok((FileOpResult::Trashed(path.clone(), Vec::new()), inverse))
         }
-        Step::Restore { path, id } => {
+        UndoStep::Restore { path, id } => {
             if exists(path) {
                 return Err(Phrase::PlaceTaken(&name(path)).to_string());
             }
-            bin.back(id)
+            bin.restore(id)
                 .map_err(|_| Phrase::NotInTrash(&name(path)).to_string())?;
-            let inverse = Step::Trash {
+            let inverse = UndoStep::Trash {
                 path: path.clone(),
-                mark: mark(path),
+                mark: fingerprint(path),
             };
 
             Ok((
@@ -183,12 +183,12 @@ fn take(step: &Step, bin: &dyn Bin) -> Result<(FileOpResult, Option<Step>), Stri
 }
 
 /// Отпечаток `path` со всем содержимым; ссылки не раскрываются.
-pub fn mark(path: &Path) -> Option<Mark> {
+pub fn fingerprint(path: &Path) -> Option<Fingerprint> {
     let meta = path.symlink_metadata().ok()?;
     let mut sum = (meta.modified().ok()?, 1, meta.len());
     if meta.is_dir() {
         for entry in fs::read_dir(path).ok()? {
-            let (time, count, bytes) = mark(&entry.ok()?.path())?;
+            let (time, count, bytes) = fingerprint(&entry.ok()?.path())?;
             sum = (sum.0.max(time), sum.1 + count, sum.2 + bytes);
         }
     }
@@ -197,7 +197,7 @@ pub fn mark(path: &Path) -> Option<Mark> {
 }
 
 /// Название действия над парами путей для строки статуса.
-pub fn about(act: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub fn describe(act: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
     match pairs {
         [(from, _)] => Phrase::Act {
             act,
@@ -215,24 +215,24 @@ pub fn about(act: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::SystemBin, infra::util::TempDir};
+    use crate::{files::SystemTrash, infra::util::TempDir};
 
     #[test]
     fn run_keeps_the_steps_after_a_refusal() {
         let dir = TempDir::new("undo-run");
         fs::write(dir.join("a"), "a").unwrap();
-        let step = |from: &str, to: &str| Step::Move {
+        let step = |from: &str, to: &str| UndoStep::Move {
             from: dir.join(from),
             to: dir.join(to),
         };
-        let record = Record {
+        let record = UndoRecord {
             what: "перенос".into(),
             steps: vec![step("a", "b"), step("x", "y"), step("b", "c")],
         };
-        let ran = run(record, true, &SystemBin);
+        let ran = run(record, true, &SystemTrash);
         assert!(dir.join("b").exists());
         assert_eq!(ran.inverse, vec![step("b", "a")]);
-        assert_eq!(ran.left, vec![step("x", "y"), step("b", "c")]);
+        assert_eq!(ran.remaining, vec![step("x", "y"), step("b", "c")]);
         assert_eq!(ran.failed.as_deref(), Some("x уже не на месте"));
     }
 }

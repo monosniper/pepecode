@@ -3,7 +3,7 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::hints::crumbs::{Symbol, path as crumbs_path};
+use pepe_lib::hints::breadcrumbs::{Symbol, path as crumbs_path};
 use pepe_ui::draw::{
     DrawList, UiStyle,
     pen::{BREADCRUMBS_HEIGHT, Pen, crumb_spots},

@@ -7,7 +7,7 @@ use crate::buffer::{Cursor, Snapshot};
 
 /// Переключатели поиска: учитывать регистр, только целое слово, регулярное выражение.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
-pub struct Flags {
+pub struct SearchFlags {
     pub case: bool,
     pub word: bool,
     pub regex: bool,
@@ -17,12 +17,12 @@ pub struct Flags {
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadPattern {
     pub at: usize,
-    pub problem: Problem,
+    pub problem: PatternError,
 }
 
 /// Что не так в регулярном выражении.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Problem {
+pub enum PatternError {
     /// Не закрыта скобка этого вида.
     Unclosed(char),
     /// Закрывающая скобка без открывающей.
@@ -38,11 +38,11 @@ pub enum Problem {
 #[derive(Debug)]
 pub struct Query {
     pattern: Regex,
-    flags: Flags,
+    flags: SearchFlags,
 }
 
 impl Query {
-    pub fn new(text: &str, flags: Flags) -> Result<Self, BadPattern> {
+    pub fn new(text: &str, flags: SearchFlags) -> Result<Self, BadPattern> {
         let source = match flags.regex {
             true => {
                 check(text)?;
@@ -57,13 +57,13 @@ impl Query {
             .build()
             .map_err(|_| BadPattern {
                 at: 0,
-                problem: Problem::Other,
+                problem: PatternError::Other,
             })?;
 
         Ok(Self { pattern, flags })
     }
 
-    pub fn flags(&self) -> Flags {
+    pub fn flags(&self) -> SearchFlags {
         self.flags
     }
 
@@ -114,7 +114,7 @@ impl Query {
     /// Вхождения в строку без перевода строки и их замены по шаблону `with`: столбцы в
     /// символах. В регулярном выражении `$1`, `${1}`, `${имя}` - группы, `$$` - знак `$`;
     /// простой текст заменяется шаблоном как есть.
-    pub fn swaps(&self, line: &str, with: &str) -> Vec<(usize, usize, String)> {
+    pub fn replacements(&self, line: &str, with: &str) -> Vec<(usize, usize, String)> {
         self.swapped(line, Some(with))
     }
 
@@ -148,7 +148,7 @@ impl Query {
 
     /// Замена вхождения с символа `start` строки `line` по шаблону `with`: для показа замены
     /// в строке найденного.
-    pub fn swap_at(&self, line: &str, start: usize, with: &str) -> String {
+    pub fn replacement_at(&self, line: &str, start: usize, with: &str) -> String {
         let byte = line
             .char_indices()
             .nth(start)
@@ -202,18 +202,18 @@ fn check(text: &str) -> Result<(), BadPattern> {
     let (offset, problem) = match &error {
         regex_syntax::Error::Parse(error) => {
             let problem = match error.kind() {
-                Ast::GroupUnclosed => Problem::Unclosed('('),
-                Ast::ClassUnclosed => Problem::Unclosed('['),
-                Ast::RepetitionCountUnclosed => Problem::Unclosed('{'),
-                Ast::GroupUnopened => Problem::Unopened,
-                Ast::RepetitionMissing => Problem::NothingToRepeat,
-                Ast::EscapeUnexpectedEof | Ast::EscapeUnrecognized => Problem::Escape,
-                _ => Problem::Other,
+                Ast::GroupUnclosed => PatternError::Unclosed('('),
+                Ast::ClassUnclosed => PatternError::Unclosed('['),
+                Ast::RepetitionCountUnclosed => PatternError::Unclosed('{'),
+                Ast::GroupUnopened => PatternError::Unopened,
+                Ast::RepetitionMissing => PatternError::NothingToRepeat,
+                Ast::EscapeUnexpectedEof | Ast::EscapeUnrecognized => PatternError::Escape,
+                _ => PatternError::Other,
             };
             (error.span().start.offset, problem)
         }
-        regex_syntax::Error::Translate(error) => (error.span().start.offset, Problem::Other),
-        _ => (0, Problem::Other),
+        regex_syntax::Error::Translate(error) => (error.span().start.offset, PatternError::Other),
+        _ => (0, PatternError::Other),
     };
     let at = text.get(..offset).map_or(0, |head| head.chars().count());
 
@@ -268,7 +268,7 @@ impl Snapshot {
         let mut swaps = Vec::new();
         self.each_line(wanted, |line, text| {
             let at = |column| Cursor { line, column };
-            let all = query.swaps(text, with).into_iter();
+            let all = query.replacements(text, with).into_iter();
             swaps.extend(all.map(|(start, end, swap)| (at(start), at(end), swap)));
         })?;
         swaps.reverse();
@@ -283,7 +283,7 @@ mod tests {
     use crate::{Command, buffer::tests::buffer, editor::Editor};
 
     fn query(text: &str, case: bool, word: bool, regex: bool) -> Query {
-        Query::new(text, Flags { case, word, regex }).unwrap()
+        Query::new(text, SearchFlags { case, word, regex }).unwrap()
     }
 
     #[test]
@@ -322,7 +322,7 @@ mod tests {
         let pattern = query(r"(\w+)=(\d+)", true, false, true);
         assert_eq!(pattern.all("a=1, бв=22"), [(0, 3), (5, 10)]);
         assert_eq!(
-            pattern.swaps("a=1, бв=22", "$2=${1}$$"),
+            pattern.replacements("a=1, бв=22", "$2=${1}$$"),
             [(0, 3, "1=a$".to_owned()), (5, 10, "22=бв$".to_owned())]
         );
         // Пустые совпадения не находятся, начало строки - начало строки текста.
@@ -330,8 +330,8 @@ mod tests {
         assert_eq!(query("^a", true, false, true).all("aaa"), [(0, 1)]);
         // Без переключателя регулярки `$1` - просто текст.
         let plain = query("a", true, false, false);
-        assert_eq!(plain.swaps("ba", "$1"), [(1, 2, "$1".to_owned())]);
-        assert_eq!(pattern.swap_at("x бв=22", 2, "$2"), "22");
+        assert_eq!(plain.replacements("ba", "$1"), [(1, 2, "$1".to_owned())]);
+        assert_eq!(pattern.replacement_at("x бв=22", 2, "$2"), "22");
         assert_eq!(query("(?i)Q", true, false, true).all("q"), [(0, 1)]);
         // Отсечка файла видит начало и конец каждой строки, в том числе после одиночного `\r`.
         let anchored = query("^b$", true, false, true);
@@ -344,22 +344,22 @@ mod tests {
         let bad = |text: &str| {
             Query::new(
                 text,
-                Flags {
+                SearchFlags {
                     regex: true,
-                    ..Flags::default()
+                    ..SearchFlags::default()
                 },
             )
             .err()
         };
         let at = |at, problem| Some(BadPattern { at, problem });
-        assert_eq!(bad("аб(в"), at(2, Problem::Unclosed('(')));
-        assert_eq!(bad("а[б"), at(1, Problem::Unclosed('[')));
-        assert_eq!(bad("а)"), at(1, Problem::Unopened));
-        assert_eq!(bad("*а"), at(0, Problem::NothingToRepeat));
-        assert_eq!(bad(r"а\"), at(1, Problem::Escape));
+        assert_eq!(bad("аб(в"), at(2, PatternError::Unclosed('(')));
+        assert_eq!(bad("а[б"), at(1, PatternError::Unclosed('[')));
+        assert_eq!(bad("а)"), at(1, PatternError::Unopened));
+        assert_eq!(bad("*а"), at(0, PatternError::NothingToRepeat));
+        assert_eq!(bad(r"а\"), at(1, PatternError::Escape));
         assert_eq!(bad("а(б)"), None);
         // Без переключателя регулярки это обычный текст.
-        assert!(Query::new("аб(в", Flags::default()).is_ok());
+        assert!(Query::new("аб(в", SearchFlags::default()).is_ok());
     }
 
     #[test]

@@ -5,7 +5,7 @@
 pub mod log;
 pub mod clipboard;
 pub mod dirs;
-pub mod guard;
+pub mod panics;
 pub mod process;
 pub mod proxy;
 pub mod url;

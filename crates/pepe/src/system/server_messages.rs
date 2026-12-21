@@ -23,7 +23,7 @@ use pepe_lib::{
     lang::{semantic_tokens::Token, syntax::HighlightKind},
     lsp::{
         self, Progress,
-        abilities::{ServerCapabilities, legend, offers_hierarchy},
+        abilities::{ServerFeatures, offers_hierarchy, token_kinds},
         problems::problems,
     },
 };
@@ -131,8 +131,8 @@ pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 
 /// Что сервер объявил о себе.
 #[derive(Debug, Default)]
-pub struct ServerFeatures {
-    pub capabilities: ServerCapabilities,
+pub struct KnownServerFeatures {
+    pub capabilities: ServerFeatures,
     /// Класс цвета каждого вида токенов; пусто - токенов он не даёт.
     pub legend: Arc<[Option<HighlightKind>]>,
 }
@@ -141,7 +141,7 @@ pub struct ServerFeatures {
 #[derive(Debug)]
 pub enum ServerEvent {
     /// Сервер готов к вопросам.
-    Ready(Box<ServerFeatures>),
+    Ready(Box<KnownServerFeatures>),
     /// Сервер ответил на приветствие отказом.
     InitializeFailed(String),
     /// Процесс не запустился.
@@ -176,13 +176,13 @@ impl ServerEvent {
         let hierarchy = offers_hierarchy(&result);
         let answer = lsp::parse::<lsp_types::request::Initialize>(result);
         let said = answer.map(|answer| answer.capabilities).unwrap_or_default();
-        let own = ServerCapabilities {
+        let own = ServerFeatures {
             hierarchy,
-            ..ServerCapabilities::of(&said)
+            ..ServerFeatures::of(&said)
         };
-        let legend = legend(&said).into();
+        let legend = token_kinds(&said).into();
 
-        ServerEvent::Ready(Box::new(ServerFeatures {
+        ServerEvent::Ready(Box::new(KnownServerFeatures {
             capabilities: own,
             legend,
         }))

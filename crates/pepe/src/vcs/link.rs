@@ -1,7 +1,7 @@
 //! Строка ввода ссылки на запрос на слияние на месте строки статуса (Ctrl+Shift+M в окне
 //! проекта): Enter - просмотр запроса в новом окне. Подпись и поле рисует `Status`.
 
-use pepe_lib::vcs::{branch_review::Target, git};
+use pepe_lib::vcs::{branch_review::ReviewTarget, git};
 use pepe_ui::{
     draw::{
         FieldLayout, Fonts, Scale,
@@ -146,7 +146,7 @@ impl Vcs {
             return;
         };
         match git::review(link.field.text()) {
-            Some(review) => self.view(Target::Review(review), cx),
+            Some(review) => self.view(ReviewTarget::Review(review), cx),
             None => cx.send(StatusMsg::Show(t(Words::NotReviewLink).into())),
         }
     }

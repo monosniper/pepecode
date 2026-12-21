@@ -9,8 +9,8 @@ use std::{
 use pepe_core::Cursor;
 use pepe_lib::{
     infra::util,
-    lang::syntax::{follow, pieces},
-    lsp::Places,
+    lang::syntax::{edit_tracking, snippets},
+    lsp::PlacesKind,
     nav::{
         NOTHING, after_new, is_own_definition, own_places,
         places::{PlaceLine, read_lines},
@@ -70,7 +70,7 @@ pub(super) struct PlacesMenu {
     name: String,
     items: Vec<Item>,
     /// Где строка кода в строке файла: по нему режутся цвета.
-    spots: Vec<Option<(usize, pieces::Spot)>>,
+    spots: Vec<Option<(usize, snippets::SnippetRange)>>,
 }
 
 /// Корень проекта.
@@ -97,7 +97,7 @@ fn rows(places: &[(PathBuf, Cursor, Option<u64>)], root: &Path) -> Vec<Item> {
 impl Nav {
     /// Места вида `method` того, что стоит в месте `from` показанного текста (без него - у
     /// курсора): вопрос серверам, прежний вопрос о местах снят.
-    pub(super) fn define(&mut self, method: Places, from: Option<Cursor>, cx: &mut Cx<Self>) {
+    pub(super) fn define(&mut self, method: PlacesKind, from: Option<Cursor>, cx: &mut Cx<Self>) {
         let Some(path) = Self::shown(cx) else {
             return;
         };
@@ -191,7 +191,7 @@ impl Nav {
         }
         let root = root(cx);
         let (places, hidden) = match asked.method {
-            Places::Implementation => own_places(places, &asked.path, &root),
+            PlacesKind::Implementation => own_places(places, &asked.path, &root),
             _ => (places, 0),
         };
         // Места ответа - о нынешнем тексте: правки между ответом и выбором закрывают список.
@@ -207,7 +207,7 @@ impl Nav {
         let own = (places.iter()).map(|(file, at, _)| (file.clone(), at.line, at.column));
         let own: Vec<_> = own.collect();
         if is_own_definition(&own, (&asked.path, asked.from.line), asked.method) {
-            return self.define(Places::References, Some(asked.from), cx);
+            return self.define(PlacesKind::References, Some(asked.from), cx);
         }
         match places.as_slice() {
             [] => self.show_hint(NOTHING.into(), cx),
@@ -248,7 +248,9 @@ impl Nav {
         let at = match moves {
             Some(moves) => {
                 let ((line, column), _) =
-                    follow::moved((at.line, at.column), &moves, |spot| spot.utf16);
+                    edit_tracking::place_after_edit((at.line, at.column), &moves, |spot| {
+                        spot.utf16
+                    });
                 Cursor { line, column }
             }
             None => at,
@@ -273,17 +275,17 @@ impl Nav {
     pub(super) fn open_menu(
         &mut self,
         places: Vec<(PathBuf, Cursor, Option<u64>)>,
-        (method, name, question): (Places, String, Option<u64>),
+        (method, name, question): (PlacesKind, String, Option<u64>),
         anchor: Anchor,
         cx: &mut Cx<Self>,
     ) {
         let items = rows(&places, &root(cx));
         let title = match method {
-            Places::Definition => Words::Definitions,
-            Places::Implementation => Words::Implementations,
-            Places::References => Words::Usages,
+            PlacesKind::Definition => Words::Definitions,
+            PlacesKind::Implementation => Words::Implementations,
+            PlacesKind::References => Words::Usages,
         };
-        let hidden = (method == Places::References).then_some(self.hidden_usages);
+        let hidden = (method == PlacesKind::References).then_some(self.hidden_usages);
         let head = Head {
             title,
             name: name.clone(),

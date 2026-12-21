@@ -11,8 +11,8 @@ use std::{
 };
 
 use pepe_lib::{
-    infra::{guard, log},
-    keymap::pressed::Pressed,
+    infra::{log, panics},
+    keymap::key_press::KeyPress,
 };
 use pepe_ui::text::{UiText, t};
 use softbuffer::{Context, Surface};
@@ -126,7 +126,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         self.window_loop = Some(cycle);
         for work in self.startup_tasks.drain(..) {
             let (collected, wake) = (self.startup_results.0.clone(), self.wake.clone());
-            guard::spawn("запуск", move || {
+            panics::spawn("запуск", move || {
                 // Цикла нет: собранное не нужно.
                 let _ = collected.send(work(view.scale));
                 wake();
@@ -166,7 +166,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         event_loop: &ActiveEventLoop,
         handle: impl FnOnce(&mut Self) -> Result<(), Failure>,
     ) {
-        match guard::catch(|| handle(self)) {
+        match panics::catch(|| handle(self)) {
             Some(Ok(())) => {}
             Some(Err(error)) => {
                 self.error = Some(error);
@@ -239,7 +239,7 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
                 WindowEvent::RedrawRequested => return desk.draw(),
                 WindowEvent::KeyboardInput { event, .. } => {
                     if event.state == ElementState::Pressed {
-                        cycle.key(&Pressed::new(&event, cycle.mods()));
+                        cycle.key(&KeyPress::new(&event, cycle.mods()));
                     }
                 }
                 event => {

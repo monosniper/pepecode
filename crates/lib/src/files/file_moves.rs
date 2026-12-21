@@ -10,8 +10,8 @@ use std::{
 use pepe_ui::draw::hits::{HitTarget, HitZone};
 
 use crate::files::{
-    Bin,
-    file_undo::{Step, mark},
+    Trash,
+    file_undo::{UndoStep, fingerprint},
 };
 use crate::text::{Phrase, UiText, t};
 
@@ -31,32 +31,32 @@ pub enum CollisionPolicy {
 
 /// Один путь: откуда, куда и что делать с местом назначения.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Job {
+pub struct TransferItem {
     pub from: PathBuf,
     pub to: PathBuf,
-    pub take: CollisionPolicy,
+    pub policy: CollisionPolicy,
 }
 
 /// Перенос или копирование путей.
 #[derive(Debug)]
 pub struct Transfer {
     pub copy: bool,
-    pub jobs: Vec<Job>,
+    pub jobs: Vec<TransferItem>,
 }
 
 impl Transfer {
     /// Первый путь, о занятом месте которого надо спросить.
-    pub fn taken(&self) -> Option<usize> {
+    pub fn first_collision(&self) -> Option<usize> {
         self.jobs
             .iter()
-            .position(|job| job.take == CollisionPolicy::Taken)
+            .position(|job| job.policy == CollisionPolicy::Taken)
     }
 
     /// Сколько занятых мест ещё не решено.
-    pub fn left(&self) -> usize {
+    pub fn unresolved_count(&self) -> usize {
         self.jobs
             .iter()
-            .filter(|job| job.take == CollisionPolicy::Taken)
+            .filter(|job| job.policy == CollisionPolicy::Taken)
             .count()
     }
 
@@ -65,9 +65,9 @@ impl Transfer {
         let taken = self
             .jobs
             .iter_mut()
-            .filter(|job| job.take == CollisionPolicy::Taken);
+            .filter(|job| job.policy == CollisionPolicy::Taken);
         for job in taken.take(if all { usize::MAX } else { 1 }) {
-            job.take = take;
+            job.policy = take;
         }
     }
 }
@@ -75,7 +75,7 @@ impl Transfer {
 /// Куда лягут `from` при переносе или копировании (`copy`) в папку `dir`. Путь внутри другого
 /// из `from` идёт вместе с ним; перенос туда, где путь уже лежит, ничего не делает, копия туда
 /// же ложится под именем копии. `Err` - папку несут в неё саму или в её подпапку.
-pub fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<Job>, &'static str> {
+pub fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<TransferItem>, &'static str> {
     let tops = from.iter().filter(|path| {
         !from
             .iter()
@@ -98,10 +98,10 @@ pub fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<Job>, &'stat
             (true, true) => CollisionPolicy::Copy,
             (false, _) => CollisionPolicy::Free,
         };
-        jobs.push(Job {
+        jobs.push(TransferItem {
             from: path.clone(),
             to,
-            take,
+            policy: take,
         });
     }
 
@@ -129,10 +129,10 @@ fn free_copy(to: &Path, dir: bool) -> PathBuf {
 }
 
 /// Проверка мест назначения на диске: занятое помечается вопросом.
-pub fn check(mut jobs: Vec<Job>) -> Vec<Job> {
+pub fn check(mut jobs: Vec<TransferItem>) -> Vec<TransferItem> {
     for job in &mut jobs {
-        if job.take == CollisionPolicy::Free && job.to.symlink_metadata().is_ok() {
-            job.take = CollisionPolicy::Taken;
+        if job.policy == CollisionPolicy::Free && job.to.symlink_metadata().is_ok() {
+            job.policy = CollisionPolicy::Taken;
         }
     }
 
@@ -174,22 +174,22 @@ pub(crate) fn move_one(from: &Path, to: &Path) -> io::Result<()> {
 /// Делает путь `job`; `Ok(None)` - пропущен, иначе - куда он лёг. Шаги отмены сделанного
 /// дописываются в `undo` в обратном порядке.
 pub fn transfer_one(
-    job: &Job,
+    job: &TransferItem,
     copy: bool,
-    undo: &mut Vec<Step>,
-    bin: &dyn Bin,
+    undo: &mut Vec<UndoStep>,
+    bin: &dyn Trash,
 ) -> Result<Option<PathBuf>, String> {
     let dir = job.from.is_dir();
     // Занявшее место держит в себе переносимое: корзина унесла бы и его.
-    if job.take == CollisionPolicy::Replace && job.from.starts_with(&job.to) {
+    if job.policy == CollisionPolicy::Replace && job.from.starts_with(&job.to) {
         return Err(Phrase::Exists(&crate::infra::util::name(&job.to)).to_string());
     }
-    let to = match job.take {
+    let to = match job.policy {
         CollisionPolicy::Skip | CollisionPolicy::Taken => return Ok(None),
         CollisionPolicy::Copy => free_copy(&job.to, dir),
         CollisionPolicy::Replace => {
-            if let Some(id) = bin.put(&job.to)? {
-                undo.push(Step::Restore {
+            if let Some(id) = bin.trash(&job.to)? {
+                undo.push(UndoStep::Restore {
                     path: job.to.clone(),
                     id,
                 });
@@ -214,11 +214,11 @@ pub fn transfer_one(
         }
     })?;
     undo.push(match copy {
-        true => Step::Trash {
+        true => UndoStep::Trash {
             path: to.clone(),
-            mark: mark(&to),
+            mark: fingerprint(&to),
         },
-        false => Step::Move {
+        false => UndoStep::Move {
             from: to.clone(),
             to: job.from.clone(),
         },
@@ -244,14 +244,14 @@ pub fn drop_dir(tree: &pepe_core::Tree, hot: HitTarget, zone: HitZone) -> Option
 }
 
 /// Бросок `paths` в папку `dir` что-то сделает.
-pub fn droppable(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
+pub fn can_drop(paths: &[PathBuf], dir: &Path, copy: bool) -> bool {
     plan(paths, dir, copy).is_ok_and(|jobs| !jobs.is_empty())
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{files::SystemBin, infra::util::TempDir};
+    use crate::{files::SystemTrash, infra::util::TempDir};
 
     fn paths(names: &[&str]) -> Vec<PathBuf> {
         names.iter().map(PathBuf::from).collect()
@@ -268,7 +268,7 @@ mod tests {
             Ok(vec![])
         );
         let copied = plan(&paths(&["/p/a.rs"]), Path::new("/p"), true).unwrap();
-        assert_eq!(copied[0].take, CollisionPolicy::Copy);
+        assert_eq!(copied[0].policy, CollisionPolicy::Copy);
         // Путь внутри другого выделенного идёт вместе с ним; похожее имя - не внутри.
         let jobs = plan(
             &paths(&["/p/src", "/p/src/a.rs", "/p/srcx"]),
@@ -289,10 +289,10 @@ mod tests {
 
     #[test]
     fn answers_go_to_one_or_all_taken_places() {
-        let job = |take| Job {
+        let job = |take| TransferItem {
             from: "/a".into(),
             to: "/b".into(),
-            take,
+            policy: take,
         };
         let mut transfer = Transfer {
             copy: false,
@@ -302,12 +302,18 @@ mod tests {
                 job(CollisionPolicy::Taken),
             ],
         };
-        assert_eq!((transfer.taken(), transfer.left()), (Some(1), 2));
+        assert_eq!(
+            (transfer.first_collision(), transfer.unresolved_count()),
+            (Some(1), 2)
+        );
         transfer.answer(CollisionPolicy::Skip, false);
-        assert_eq!((transfer.taken(), transfer.left()), (Some(2), 1));
+        assert_eq!(
+            (transfer.first_collision(), transfer.unresolved_count()),
+            (Some(2), 1)
+        );
         transfer.answer(CollisionPolicy::Replace, true);
-        assert_eq!(transfer.taken(), None);
-        assert_eq!(transfer.jobs[2].take, CollisionPolicy::Replace);
+        assert_eq!(transfer.first_collision(), None);
+        assert_eq!(transfer.jobs[2].policy, CollisionPolicy::Replace);
     }
 
     #[test]
@@ -320,19 +326,19 @@ mod tests {
         fs::write(dst.join("a.rs"), "old").unwrap();
         // Копия папки со всем содержимым.
         let jobs = check(plan(std::slice::from_ref(&src), &dst, true).unwrap());
-        assert_eq!(jobs[0].take, CollisionPolicy::Free);
+        assert_eq!(jobs[0].policy, CollisionPolicy::Free);
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemBin),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash),
             Ok(Some(dst.join("src")))
         );
         assert_eq!(fs::read_to_string(dst.join("src/inner/a.rs")).unwrap(), "a");
         // Перенос на занятое место - вопрос; "оба оставить" - под именем копии.
         let from = src.join("inner/a.rs");
         let mut jobs = check(plan(std::slice::from_ref(&from), &dst, false).unwrap());
-        assert_eq!(jobs[0].take, CollisionPolicy::Taken);
-        jobs[0].take = CollisionPolicy::Copy;
+        assert_eq!(jobs[0].policy, CollisionPolicy::Taken);
+        jobs[0].policy = CollisionPolicy::Copy;
         assert_eq!(
-            transfer_one(&jobs[0], false, &mut Vec::new(), &SystemBin),
+            transfer_one(&jobs[0], false, &mut Vec::new(), &SystemTrash),
             Ok(Some(dst.join("a копия.rs")))
         );
         assert!(!from.exists());
@@ -340,18 +346,18 @@ mod tests {
         // Копия в ту же папку - следующее свободное имя копии.
         let jobs = check(plan(&[dst.join("a.rs")], &dst, true).unwrap());
         assert_eq!(
-            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemBin),
+            transfer_one(&jobs[0], true, &mut Vec::new(), &SystemTrash),
             Ok(Some(dst.join("a копия 2.rs")))
         );
         // Пропущенное не трогается.
         jobs.iter()
-            .for_each(|job| assert_ne!(job.take, CollisionPolicy::Skip));
-        let skipped = Job {
-            take: CollisionPolicy::Skip,
+            .for_each(|job| assert_ne!(job.policy, CollisionPolicy::Skip));
+        let skipped = TransferItem {
+            policy: CollisionPolicy::Skip,
             ..jobs[0].clone()
         };
         assert_eq!(
-            transfer_one(&skipped, true, &mut Vec::new(), &SystemBin),
+            transfer_one(&skipped, true, &mut Vec::new(), &SystemTrash),
             Ok(None)
         );
     }

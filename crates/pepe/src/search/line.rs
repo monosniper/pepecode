@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pepe_core::{BadPattern, Flags, Query};
+use pepe_core::{BadPattern, Query, SearchFlags};
 use pepe_ui::{
     draw::{InputView, hits::SearchToggle},
     text::Phrase,
@@ -37,7 +37,7 @@ pub(super) struct SearchLine {
     pub(super) replacement_field: Option<Field>,
     /// Клавиши строки - у поля замены.
     pub(super) replace_focused: bool,
-    pub(super) flags: Flags,
+    pub(super) flags: SearchFlags,
     /// Искомое; `None` - искать нечего.
     pub(super) query: Option<Arc<Query>>,
     pub(super) pattern_error: Option<BadPattern>,
@@ -106,7 +106,7 @@ impl SearchLine {
         (number, origin): (u64, Origin),
         text: String,
         with: Option<String>,
-        flags: Flags,
+        flags: SearchFlags,
         mode: SearchMode,
     ) -> Self {
         SearchLine {

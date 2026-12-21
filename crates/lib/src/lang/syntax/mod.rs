@@ -8,22 +8,22 @@ use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 
 use crate::text::{Phrase, UiText, t};
 
-pub mod follow;
-mod own;
-pub mod pieces;
+mod custom_parsers;
+pub mod edit_tracking;
+pub mod snippets;
 mod structure;
 
-use own::{po, twig};
+use custom_parsers::{po, twig};
 pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
-use structure::{LineStarts, contracts, folds, parts};
+use structure::{LineStarts, folds, interface_names, parts};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
 pub const LIMIT: usize = 1 << 20;
 /// Порог для языков со своим разбором без дерева (Markdown, переводы gettext): байт классов
 /// на байт текста.
-const OWN_LIMIT: usize = 32 << 20;
+const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
 
 /// Дополнение запроса подсветки PHP: класс перед `::` у константы класса.
 const PHP_SCOPES: &str = r#"
@@ -212,7 +212,7 @@ impl Language {
     /// Наибольший файл, который подсвечивается.
     pub fn limit(self) -> usize {
         match self {
-            Self::Markdown | Self::Po => OWN_LIMIT,
+            Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
             _ => LIMIT,
         }
     }
@@ -298,7 +298,7 @@ impl Language {
 }
 
 /// Просьба подсветить текст: язык файла и снимок его текста.
-pub struct Request {
+pub struct HighlightRequest {
     pub language: Language,
     pub text: Snapshot,
 }
@@ -436,7 +436,7 @@ pub fn colors(
     let declared = tree
         .as_ref()
         .filter(|_| interfaces)
-        .map_or(Vec::new(), |tree| contracts(tree, text, &starts));
+        .map_or(Vec::new(), |tree| interface_names(tree, text, &starts));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
     let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<HighlightKind>]| {
         let tree = match ranges.is_empty() {
@@ -531,7 +531,7 @@ pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
 
 #[cfg(test)]
 mod tests {
-    use own::twig;
+    use custom_parsers::twig;
     use std::collections::HashSet;
 
     use pepe_ui::syntax::SCOPES;

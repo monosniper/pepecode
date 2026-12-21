@@ -15,7 +15,7 @@ use pepe_lib::{
         kind::ViewKind,
         preview::{self, LIMIT, Preview as Ready, keep_last, too_large},
         preview_images::Images,
-        zoom::{PER_LINE, STEP, Spot, ZoomOp},
+        zoom::{PER_LINE, PictureZoom, STEP, ZoomOp},
     },
 };
 use pepe_ui::{
@@ -431,7 +431,7 @@ impl Preview {
             return;
         };
         let room = (room.width as usize, room.height as usize);
-        shot.zoom = Spot::new(picture, shot.zoom, room, (0.0, 0.0)).apply(op);
+        shot.zoom = PictureZoom::new(picture, shot.zoom, room, (0.0, 0.0)).apply(op);
     }
 
     fn press(
@@ -502,8 +502,8 @@ impl Preview {
         let (Some(room), line) = (paint::svg_area(path, &seen), seen.look().line() as f64) else {
             return;
         };
-        use pepe_lib::editor::scroll::WheelInput::{Drag, Push};
-        if let Push(lines) | Drag(lines) = wheel_of(wheel.0, wheel.1, line) {
+        use pepe_lib::editor::scroll::WheelInput::{Fingers, Notch};
+        if let Notch(lines) | Fingers(lines) = wheel_of(wheel.0, wheel.1, line) {
             let at = (at.x - room.x, at.y - room.y);
             self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
         }

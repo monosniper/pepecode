@@ -21,17 +21,17 @@ use pepe_core::{Buffer, Encoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
-    files::{Bin, file_ops},
-    keymap::pressed::{Pressed, press},
+    files::{Trash, file_ops},
+    keymap::key_press::{KeyPress, press},
     lsp::{
         self,
-        registry::{self, Entry},
+        registry::{self, ServerEntry},
     },
     platform::environment,
-    search::files::listed,
+    search::files::project_files,
     viewers::{
         self,
-        archive::{self, Format, Listing},
+        archive::{self, ArchiveContents, Format},
         kind::ViewKind,
         pdf::Document,
         preview::{self, Preview},
@@ -83,10 +83,11 @@ use crate::{
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
     system::{
-        self, ChatEvent, ChatStart, ChatUpdate, CheckResults, ClipboardReadFn, ClipboardText,
-        DiskStamp, DocumentNotice, FileChange, GrammarPool, Installed, Job, Missing, ParseResult,
-        ProjectMatches, ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent,
-        ServerStart, System, SystemClipboard, WatchEvent, store,
+        self, ChatEvent, ChatStart, ChatUpdate, CheckJob, CheckResults, ClipboardReadFn,
+        ClipboardText, DiskStamp, DocumentNotice, FileChange, GrammarPool, HighlightRequest,
+        InstallResult, Installable, ParseResult, ProjectMatches, ProjectQuery, Replacement,
+        Requirement, RescuedFile, ServerEvent, ServerStart, System, SystemClipboard, WatchEvent,
+        store,
     },
     texts::{
         msg::{OpenParams, TextsMsg},
@@ -191,8 +192,8 @@ struct State {
     /// Проверок окружения было.
     surveys: usize,
     /// Чем кончится установка программы.
-    install: Installed,
-    installs: Vec<Missing>,
+    install: InstallResult,
+    installs: Vec<Installable>,
     /// Отказ поиска команды сервера.
     no_server: Option<String>,
     /// Запуски серверов по порядку.
@@ -295,8 +296,8 @@ impl Fake {
 }
 
 /// Корзина рядом с проектом: в каталоге метки лежат прежний путь и само убранное.
-impl Bin for Fake {
-    fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
+impl Trash for Fake {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
         let mut state = self.state();
         if state.no_bin {
             return Err("корзина отказала".into());
@@ -311,7 +312,7 @@ impl Bin for Fake {
         Ok(Some(id.into()))
     }
 
-    fn back(&self, id: &OsStr) -> Result<(), String> {
+    fn restore(&self, id: &OsStr) -> Result<(), String> {
         let falls = self.state().bin_falls;
         assert!(!falls, "корзина упала");
         let place = self.bin().join(id);
@@ -327,7 +328,7 @@ impl System for Fake {
         self.state().now
     }
 
-    fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::Entry>> {
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::DiskEntry>> {
         assert!(!dir.ends_with("упадёт"), "чтение каталога упало");
         self.state().listed.push(dir.to_owned());
 
@@ -427,7 +428,7 @@ impl System for Fake {
     }
 
     /// Грамматики общие у всех сценариев: готовить их долго.
-    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
+    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String> {
         static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
         let name = request.text.path().file_name().unwrap().to_string_lossy();
         assert!(!request.text.text().contains('¶'), "разбор упал");
@@ -471,7 +472,7 @@ impl System for Fake {
         state.walks += 1;
         let cut = state.cut;
         drop(state);
-        let (files, _) = listed(root, &|| !still());
+        let (files, _) = project_files(root, &|| !still());
 
         (files, cut)
     }
@@ -605,7 +606,7 @@ impl System for Fake {
         });
     }
 
-    fn find_or_install_server(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
         state.provided.push(entry.name.clone());
         if let Some(recorded) = &state.recorded {
@@ -624,7 +625,7 @@ impl System for Fake {
         }
     }
 
-    fn check_environment(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
+    fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.surveys += 1;
         if let Some(recorded) = &state.recorded {
@@ -653,11 +654,11 @@ impl System for Fake {
         environment::check_environment(claude, servers, look, has, grammar, Path::new("/data"))
     }
 
-    fn install(&self, missing: Missing) -> Installed {
+    fn install(&self, missing: Installable) -> InstallResult {
         let mut state = self.state();
         state.installs.push(missing);
 
-        std::mem::replace(&mut state.install, Installed::Done)
+        std::mem::replace(&mut state.install, InstallResult::Done)
     }
 
     fn open_url(&self, address: &str) -> Result<(), String> {
@@ -699,7 +700,7 @@ impl System for Fake {
         Ok((frame, "0:01 · h264".into()))
     }
 
-    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String) {
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String) {
         (archive::list(path, format), archive::target_name(path))
     }
 
@@ -730,7 +731,7 @@ impl System for Fake {
     fn prepare_review(
         &self,
         _: Option<&Path>,
-        target: &crate::system::Target,
+        target: &crate::system::ReviewTarget,
         step: &dyn Fn(usize),
     ) -> crate::system::PreparedReview {
         let prepared = self.state().git.prepare(target);
@@ -748,7 +749,7 @@ impl System for Fake {
         self.state().git.launch(root, base, label)
     }
 
-    fn run_checks(&self, mut job: Job) -> CheckResults {
+    fn run_checks(&self, mut job: CheckJob) -> CheckResults {
         let fall = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
         assert!(!job.targets.iter().any(fall), "проверка упала");
         let mut state = self.state();
@@ -1005,7 +1006,7 @@ pub fn both(files: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
 pub const CLOSE: &str = "закрыть";
 
 /// Нажатие по имени: знак набирается, остальное - сочетание на раскладке US.
-pub fn pressed(name: &str) -> Pressed {
+pub fn pressed(name: &str) -> KeyPress {
     match name.chars().count() {
         1 => press::text(name),
         _ => press::pressed(name),
@@ -1142,7 +1143,7 @@ impl Harness {
             parsed: Vec::new(),
             absent: Vec::new(),
             surveys: 0,
-            install: Installed::Done,
+            install: InstallResult::Done,
             installs: Vec::new(),
             no_server: None,
             starts: Vec::new(),
@@ -1824,7 +1825,7 @@ impl Harness {
     pub fn point(&mut self, name: &str, row: usize, cell: usize) {
         let at = self.at(&self.text_area(name), row, cell);
         self.exec.move_pointer(at);
-        self.pass(pepe_lib::hints::hover::REST);
+        self.pass(pepe_lib::hints::hover::HOVER_DELAY);
     }
 
     pub fn close_button(&mut self) {
@@ -1917,7 +1918,7 @@ impl Harness {
         for (dir, feed) in self.feeds() {
             let changes = names.iter().map(|&(name, presence)| FileChange {
                 path: self.path(name),
-                presence,
+                existence_changed: presence,
             });
             let inside: Vec<FileChange> = changes
                 .filter(|change| change.path.parent() == Some(&dir))
@@ -2159,12 +2160,12 @@ impl Harness {
     }
 
     /// Чем кончится следующая установка.
-    pub fn install_ends(&self, how: Installed) {
+    pub fn install_ends(&self, how: InstallResult) {
         self.world.state().install = how;
     }
 
     /// Поставленное с прошлого вызова.
-    pub fn installs(&self) -> Vec<Missing> {
+    pub fn installs(&self) -> Vec<Installable> {
         std::mem::take(&mut self.world.state().installs)
     }
 

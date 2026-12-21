@@ -17,7 +17,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_lib::{infra::process::LOCAL, vcs::git::Blames};
+use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::git::Blames};
 use pepe_ui::draw::{DrawList, UiStyle, pen::Pen};
 
 use crate::files::view::{FileDecorations, FileDecorationsView};
@@ -236,7 +236,9 @@ impl ComputeView<Place> for BlameColumnState {
 
 /// Вывод команды git; отказ - пустой: каталог вне репозитория, программы нет.
 fn git_output(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
-    GitOutput(Some(world.git(dir, arguments, LOCAL).unwrap_or_default()))
+    GitOutput(Some(
+        world.git(dir, arguments, LOCAL_TIMEOUT).unwrap_or_default(),
+    ))
 }
 
 /// Сказанное git; отказ полосы - пусто.

@@ -90,7 +90,7 @@ pub fn keep_last(old: Option<&Preview>, ready: Preview) -> Preview {
 /// По скольким первым строкам считаются ширины колонок.
 const SAMPLE: usize = 2000;
 /// Наибольшая ширина колонки в знаках.
-const WIDE: usize = 40;
+const MAX_COLUMN_WIDTH: usize = 40;
 
 /// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
 /// `SAMPLE` строкам. Вызывать не из UI-потока.
@@ -102,7 +102,7 @@ pub fn measure(text: &str) -> TableColumns {
     let mut widths: Vec<usize> = Vec::new();
     for line in lines.by_ref().take(SAMPLE) {
         for (column, cell) in cells(line, separator).iter().enumerate() {
-            let size = cell.chars().count().clamp(NARROW, WIDE);
+            let size = cell.chars().count().clamp(NARROW, MAX_COLUMN_WIDTH);
             match widths.get_mut(column) {
                 Some(width) => *width = (*width).max(size),
                 None => widths.push(size),

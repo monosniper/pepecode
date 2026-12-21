@@ -6,13 +6,13 @@ use super::Span;
 /// Где текст куска лежит в строке файла: байты строки `from..to` стоят в тексте куска
 /// с байта `at`.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Spot {
+pub struct SnippetRange {
     pub from: usize,
     pub to: usize,
     pub at: usize,
 }
 
-impl Spot {
+impl SnippetRange {
     /// Участки строки файла `line`, попавшие в кусок, - в байтах от начала текста куска.
     pub fn cut(self, line: &[Span]) -> Vec<Span> {
         let shift = |byte: usize| (byte - self.from + self.at) as u32;

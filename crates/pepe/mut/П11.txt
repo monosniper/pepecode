@@ -28,7 +28,12 @@
 
 # 11.06 смена кодировки - правка текста
 @ texts/mod.rs
--self.run(&path, Command::Recode(encoding), ScrollMode::Stay, cx);
+-                self.run(
+-                    &path,
+-                    Command::RelabelEncoding(encoding),
+-                    ScrollMode::Stay,
+-                    cx,
+-                );
 +self.run(&path, Command::Encode(encoding), ScrollMode::Stay, cx);
 
 # 11.07 копия во время чтения отказывает

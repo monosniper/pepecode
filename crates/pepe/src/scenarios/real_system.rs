@@ -13,7 +13,7 @@ use std::{
 use pepe_lib::{
     config::settings::Settings,
     infra::util::TempDir,
-    keymap::pressed::{Pressed, press},
+    keymap::key_press::{KeyPress, press},
     platform::set_mode,
     session::rescue_files,
 };
@@ -600,7 +600,7 @@ fn keys_act_in_any_layout_and_type_only_plain_text() {
         "зажатое - исполнителю"
     );
     let typed = |rig: &Rig, text: &str| {
-        let mut pressed: Pressed = press::text(text);
+        let mut pressed: KeyPress = press::text(text);
         pressed.mods = rig.cycle.mods();
 
         pressed

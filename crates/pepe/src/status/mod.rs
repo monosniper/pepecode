@@ -11,7 +11,7 @@ use std::{
 
 use bar::Bar;
 use msg::StatusMsg;
-use pepe_lib::infra::guard::NOTICE;
+use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
     draw::{DrawList, UiStyle, pen::Tone},
     text::{Phrase, UiText as Label, t},

@@ -6,14 +6,14 @@ use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
 
 /// Предел чтения чужого файла целиком, байт: как у текста во вкладке.
-pub const WHOLE: u64 = pepe_core::LARGEST;
+pub const MAX_FILE_SIZE: u64 = pepe_core::MAX_FILE_SIZE;
 
 /// Предел своего файла состояния (настройки, сеанс, недавние проекты, окно), байт.
-pub const STATE: u64 = 16 << 20;
+pub const MAX_STATE_FILE_SIZE: u64 = 16 << 20;
 pub use pepe_ui::util::date;
 
 /// Путь `path` после переезда `old` в `new`; `None` - путь не внутри `old`.
-pub fn moved(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
+pub fn path_after_move(path: &Path, old: &Path, new: &Path) -> Option<PathBuf> {
     let rest = path.strip_prefix(old).ok()?;
 
     // Путь самого файла совпадает с прежним целиком: остатка нет.
@@ -45,7 +45,7 @@ pub fn folder(path: &Path, root: &Path) -> String {
 
 /// Путь файла `path` для подсказки: от корня проекта `root`, вне проекта - полный, с `~`
 /// вместо домашнего каталога `home`.
-pub fn located(path: &Path, root: &Path, home: &Path) -> String {
+pub fn display_path(path: &Path, root: &Path, home: &Path) -> String {
     match path.strip_prefix(root) {
         Ok(rest) => rest.display().to_string(),
         Err(_) => crate::infra::dirs::shorten_home(path, home),
@@ -133,7 +133,7 @@ pub fn lines(mut input: impl BufRead, limit: u64) -> impl Iterator<Item = (Vec<u
 /// Текст обычного файла `path` не больше `WHOLE` в кодировке, найденной по его байтам; не
 /// похожий на текст - с заменой битых знаков.
 pub fn read_text(path: &Path) -> io::Result<String> {
-    let bytes = read_regular(path, WHOLE)?;
+    let bytes = read_regular(path, MAX_FILE_SIZE)?;
 
     Ok(match pepe_core::decode(&bytes, None) {
         Some((text, _)) => text,
@@ -203,10 +203,13 @@ mod tests {
         assert_eq!(folder(Path::new("/p/a.rs"), root), "");
         assert_eq!(folder(Path::new("/q/a.rs"), root), "/q");
         let home = Path::new("/home/u");
-        assert_eq!(located(Path::new("/p/src/a.rs"), root, home), "src/a.rs");
+        assert_eq!(
+            display_path(Path::new("/p/src/a.rs"), root, home),
+            "src/a.rs"
+        );
         let outside = Path::new("/home/u/lib/b.rs");
-        assert_eq!(located(outside, root, home), "~/lib/b.rs");
-        assert_eq!(located(Path::new("/q/a.rs"), root, home), "/q/a.rs");
+        assert_eq!(display_path(outside, root, home), "~/lib/b.rs");
+        assert_eq!(display_path(Path::new("/q/a.rs"), root, home), "/q/a.rs");
     }
 
     #[test]
@@ -226,9 +229,9 @@ mod tests {
             read_regular(&file, 2).unwrap_err().to_string(),
             "файл больше 0 МБ"
         );
-        let error = read_regular(&dir, WHOLE).unwrap_err().to_string();
+        let error = read_regular(&dir, MAX_FILE_SIZE).unwrap_err().to_string();
         assert_eq!(error, "не обычный файл");
-        assert!(read_regular(Path::new("/dev/zero"), WHOLE).is_err());
+        assert!(read_regular(Path::new("/dev/zero"), MAX_FILE_SIZE).is_err());
         // Размер 0 в сведениях о файле, а текст есть: читается не дальше предела.
         assert!(read_regular(Path::new("/proc/self/status"), 10).is_err());
     }

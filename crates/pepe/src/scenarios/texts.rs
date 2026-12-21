@@ -436,7 +436,7 @@ fn items(h: &Harness) -> Vec<String> {
 }
 
 fn labels(acts: &[(K, bool)]) -> Vec<String> {
-    let label = |&(act, on): &(K, bool)| pepe_lib::popup::label(act, on).0.to_owned();
+    let label = |&(act, on): &(K, bool)| pepe_lib::popup::menu_label(act, on).0.to_owned();
 
     acts.iter().map(label).collect()
 }
@@ -483,7 +483,10 @@ fn menu_of_the_text_goes_by_its_state() {
         full.insert(1, (K::EditCut, false));
         full.insert(2, (K::EditCopy, false));
         assert_eq!(items(h), labels(&full));
-        h.click_label(&menu_area(), pepe_lib::popup::label(K::EditCut, false).0);
+        h.click_label(
+            &menu_area(),
+            pepe_lib::popup::menu_label(K::EditCut, false).0,
+        );
         assert_eq!(h.copied().as_deref(), Some("ва\nри"));
         assert_eq!(h.text("a.txt"), "один\nд\nт\nчетыре");
     });

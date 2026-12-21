@@ -6,7 +6,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_lib::keymap::pressed::{self, Pressed};
+use pepe_lib::keymap::key_press::{self, KeyPress};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
 use super::{System, WakeFn, worker_threads::WorkerThreads};
@@ -96,7 +96,7 @@ impl WindowLoop {
                 ..self.view
             }),
             WindowEvent::ModifiersChanged(mods) => {
-                self.mods = pressed::mods(mods.state());
+                self.mods = key_press::mods(mods.state());
                 self.exec.modifiers(self.mods);
             }
             WindowEvent::CursorMoved { position, .. } => self.move_pointer(Point {
@@ -145,7 +145,7 @@ impl WindowLoop {
         self.mods
     }
 
-    pub(super) fn key(&mut self, pressed: &Pressed) {
+    pub(super) fn key(&mut self, pressed: &KeyPress) {
         self.exec.key(pressed);
     }
 

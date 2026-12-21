@@ -3,7 +3,7 @@
 use pepe_core::Cursor;
 use pepe_lib::{
     diag::Problem,
-    lsp::{Call, Places, Progress},
+    lsp::{PlacesKind, Progress, SignatureTrigger},
 };
 use serde_json::{Value, json};
 
@@ -113,7 +113,7 @@ fn text(h: &mut Harness) {
     h.open("a.rs", false);
 }
 
-const PLACE: fn() -> QuestionKind = || QuestionKind::Places(Places::Definition, at(0, 0));
+const PLACE: fn() -> QuestionKind = || QuestionKind::Places(PlacesKind::Definition, at(0, 0));
 
 /// Каждый отказ назван своим словом.
 #[test]
@@ -139,7 +139,7 @@ fn every_refusal_tells_why() {
             QuestionKind::Hover(at(0, 0)),
             QuestionKind::Target(at(0, 0)),
             QuestionKind::Complete(at(0, 0)),
-            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Signature(SignatureTrigger::Manual, at(0, 0)),
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
             QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
@@ -151,7 +151,7 @@ fn every_refusal_tells_why() {
         h.servers_ready();
         h.settle();
         for kind in [
-            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Signature(SignatureTrigger::Manual, at(0, 0)),
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
             QuestionKind::TypeHierarchy(HierarchyRequest::Outline(h.path("b.rs"))),
         ] {
@@ -182,13 +182,13 @@ fn only_the_signs_of_the_server_ask_for_the_parameters() {
         ask(
             h,
             "a.rs",
-            QuestionKind::Signature(Call::Typed('x'), at(0, 0)),
+            QuestionKind::Signature(SignatureTrigger::Typed('x'), at(0, 0)),
         );
         assert_eq!(refused(h), Some(NoAnswerReason::NotTrigger));
         for (call, kind, again) in [
-            (Call::Typed('('), 2, false),
-            (Call::Invoked, 1, false),
-            (Call::Moved, 3, true),
+            (SignatureTrigger::Typed('('), 2, false),
+            (SignatureTrigger::Manual, 1, false),
+            (SignatureTrigger::Moved, 3, true),
         ] {
             ask(h, "a.rs", QuestionKind::Signature(call, at(0, 0)));
             h.settle();
@@ -285,7 +285,7 @@ fn answers_given_while_typing_are_not_saved() {
         text(h);
         for kind in [
             QuestionKind::Complete(at(0, 0)),
-            QuestionKind::Signature(Call::Invoked, at(0, 0)),
+            QuestionKind::Signature(SignatureTrigger::Manual, at(0, 0)),
             QuestionKind::Fixes(Vec::new(), at(0, 0)),
         ] {
             let before = told(h).len();
@@ -367,16 +367,16 @@ fn place_is_asked_in_the_units_of_the_protocol() {
     both(&[("a.rs", "😀 имя\n")], |h| {
         text(h);
         for (method, name) in [
-            (Places::Definition, DEFINITION),
-            (Places::Implementation, "textDocument/implementation"),
-            (Places::References, "textDocument/references"),
+            (PlacesKind::Definition, DEFINITION),
+            (PlacesKind::Implementation, "textDocument/implementation"),
+            (PlacesKind::References, "textDocument/references"),
         ] {
             ask(h, "a.rs", QuestionKind::Places(method, at(0, 2)));
             h.settle();
             let heard = h.heard(name);
             assert_eq!(heard[0]["position"], json!({"line": 0, "character": 3}));
             let declared = &heard[0]["context"]["includeDeclaration"];
-            let used = method == Places::References;
+            let used = method == PlacesKind::References;
             assert_eq!(*declared, if used { json!(false) } else { Value::Null });
         }
         // Место за концом текста - не паника.
@@ -433,7 +433,7 @@ fn newer_question_about_places_takes_the_place_of_the_waiting_one() {
         ask(
             h,
             "a.rs",
-            QuestionKind::Places(Places::References, at(1, 0)),
+            QuestionKind::Places(PlacesKind::References, at(1, 0)),
         );
         h.servers_ready();
         h.settle();

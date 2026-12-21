@@ -1,6 +1,6 @@
 //! Клавиши: цепочка звеньев, что звено читает в нажатии, путь действия до хозяина.
 
-use pepe_lib::keymap::{Bindings, parent, pressed::Pressed};
+use pepe_lib::keymap::{Bindings, key_press::KeyPress, parent};
 use pepe_ui::{
     keys::{KeyName, Shortcut},
     text::UiText,
@@ -276,7 +276,7 @@ fn normalize_enter(reading: KeyMeaning, context: Context, view: &AreaView) -> Ke
 }
 
 /// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих знаков.
-fn typed(press: &Pressed, context: Context) -> Option<&str> {
+fn typed(press: &KeyPress, context: Context) -> Option<&str> {
     let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
     let held = held
         .into_iter()
@@ -354,7 +354,7 @@ pub fn has_handler(seen: &mut TrackingReader, act: K, at: &AreaRef) -> bool {
 
 impl Exec {
     /// Нажатие клавиши, в том числе одного модификатора.
-    pub fn key(&mut self, press: &Pressed) {
+    pub fn key(&mut self, press: &KeyPress) {
         if !self.takes_input() {
             return;
         }
@@ -377,7 +377,7 @@ impl Exec {
         self.finish();
     }
 
-    fn press_key(&mut self, press: &Pressed) {
+    fn press_key(&mut self, press: &KeyPress) {
         let usual = Bindings::default();
         let seen = self.views();
         let table = KeyLookup {

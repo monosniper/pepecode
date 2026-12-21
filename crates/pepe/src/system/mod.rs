@@ -27,30 +27,30 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, Encoding, Entry, Snapshot};
+use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
 pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
-    checks::{Job, Target as CheckTarget},
+    checks::{CheckJob, CheckTarget},
 };
-use pepe_lib::lsp::registry::Entry as Served;
+use pepe_lib::lsp::registry::ServerEntry as Served;
 pub use pepe_lib::platform::{
     FileChange,
     environment::Requirement,
-    needs::{Installed, Missing},
+    requirements::{InstallResult, Installable},
 };
 pub use pepe_lib::session::rescue_files::RescuedFile;
-pub use pepe_lib::vcs::branch_review::Target;
+pub use pepe_lib::vcs::branch_review::ReviewTarget;
 use pepe_lib::viewers::{
-    archive::{Format, Listing},
+    archive::{ArchiveContents, Format},
     pdf::Document,
     preview::Preview,
     preview_images::Images,
 };
 pub use pepe_lib::{
-    files::Bin,
-    files::disk::save::Stamp as DiskStamp,
-    lang::syntax::{Language, ParseResult, Request},
+    files::Trash,
+    files::disk::save::FileStamp as DiskStamp,
+    lang::syntax::{HighlightRequest, Language, ParseResult},
 };
 use pepe_ui::{picture::Picture, syntax::FileHighlight};
 use serde_json::Value;
@@ -69,8 +69,8 @@ pub use project::{ProjectMatches, ProjectQuery, Replacement};
 pub(crate) use project::{has_matches, replace_in_file, search_project};
 pub use real_system::RealSystem;
 pub use server_messages::{
-    DocumentNotice, Inlays, ServerAnswer, ServerEvent, ServerFeatures, ServerReply, ServerStart,
-    notification, refusal,
+    DocumentNotice, Inlays, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply,
+    ServerStart, notification, refusal,
 };
 #[cfg(test)]
 pub(crate) use window::title;
@@ -123,11 +123,11 @@ pub enum ChatEvent {
 }
 
 /// Край; корзина - его же (`Bin`).
-pub trait System: Bin + Send + Sync {
+pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
 
     /// Содержимое каталога.
-    fn list_dir(&self, dir: &Path) -> io::Result<Vec<Entry>>;
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
@@ -164,7 +164,7 @@ pub trait System: Bin + Send + Sync {
     fn choose_folder(&self) -> Option<PathBuf>;
     /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
-    fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
+    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String>;
     /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
     fn copy(&self, clip: ClipboardText);
     /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
@@ -215,18 +215,18 @@ pub trait System: Bin + Send + Sync {
     /// Что из нужного редактору есть на машине; `claude` - команда чата.
     fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
-    fn install(&self, missing: Missing) -> Installed;
+    fn install(&self, missing: Installable) -> InstallResult;
     /// Открывает страницу в браузере.
     fn open_url(&self, address: &str) -> Result<(), String>;
     /// Прогоняет свои проверки кода задания: команды из настроек по его файлам.
-    fn run_checks(&self, job: Job) -> CheckResults;
+    fn run_checks(&self, job: CheckJob) -> CheckResults;
 
     /// Картинка файла.
     fn picture(&self, path: &Path) -> Result<Picture, String>;
     /// Кадр-превью видео и строка сведений о нём ("2:35 · h264"); ffprobe и ffmpeg.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String>;
     /// Содержимое архива и имя места, куда ляжет распаковка.
-    fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String);
+    fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String);
     /// Распаковка архива рядом с ним: место распакованного и имя места следующей распаковки.
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
@@ -242,7 +242,7 @@ pub trait System: Bin + Send + Sync {
     fn prepare_review(
         &self,
         root: Option<&Path>,
-        target: &Target,
+        target: &ReviewTarget,
         step: &dyn Fn(usize),
     ) -> PreparedReview;
     /// Ещё одно окно редактора с проектом `root`, просмотр от `base` с подписью `label`; ждёт

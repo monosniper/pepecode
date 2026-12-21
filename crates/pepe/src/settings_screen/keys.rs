@@ -4,7 +4,7 @@
 
 use pepe_lib::keymap::{
     Bindings,
-    tab::{self, ENTER, ESC, Facts, Heard, Line, Typed, Values},
+    tab::{self, ENTER, ESC, KeymapInfo, KeysRow, RecordedInput, SearchInput, Values},
     tab_view::slot,
 };
 use pepe_ui::{
@@ -75,7 +75,7 @@ pub(super) const GITLAB_ACTS: &[K] = &{
     acts
 };
 
-impl Typed for Field {
+impl SearchInput for Field {
     fn empty() -> Self {
         Field::new("")
     }
@@ -86,8 +86,8 @@ impl Typed for Field {
 }
 
 /// Что знает вкладка о раскладке.
-fn keymap_info<'a>(sees: &'a ScreenInputs) -> Facts<'a> {
-    Facts {
+fn keymap_info<'a>(sees: &'a ScreenInputs) -> KeymapInfo<'a> {
+    KeymapInfo {
         keymap: &sees.settings.keymap,
         problems: &sees.settings.key_problems,
     }
@@ -132,7 +132,7 @@ impl SettingsScreen {
             }
             KeysOutcome::SearchChanged => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
-                    open.keys.searched();
+                    open.keys.select_first_found();
                     open.sight = crate::widget::list::ListScroll::default();
                 }
             }
@@ -234,16 +234,18 @@ impl SettingsScreen {
         };
         let facts = keymap_info(sees);
         let lines = open.keys.lines(facts);
-        let picked = open.keys.picked(&lines).unwrap_or(0);
+        let picked = open.keys.selected_line(&lines).unwrap_or(0);
         let skip = |at: usize| lines[at].act().is_none();
         let shape = (lines.len(), page);
-        if let Some(line) = pepe_lib::editor::list::pick(Some(act), picked, shape, false, skip) {
+        if let Some(line) =
+            pepe_lib::editor::list::next_selected(Some(act), picked, shape, false, skip)
+        {
             open.keys.pick(&lines, line);
             return KeysOutcome::Reveal;
         }
         match act {
             K::ListAccept => {
-                let Some(act) = lines.get(picked).and_then(Line::act) else {
+                let Some(act) = lines.get(picked).and_then(KeysRow::act) else {
                     return KeysOutcome::Nothing;
                 };
                 let empty = facts.keymap.strokes(act).is_empty();
@@ -335,22 +337,22 @@ impl SettingsScreen {
                     keys.stop_recording();
                     KeysOutcome::Nothing
                 }
-                Some(ENTER) if keys.verdict(keymap).is_some_and(|it| it.decided()) => {
+                Some(ENTER) if keys.verdict(keymap).is_some_and(|it| it.can_confirm()) => {
                     confirm(keys, keymap)
                 }
                 Some(stroke) => {
-                    keys.hear(Heard::Stroke(stroke));
+                    keys.record_input(RecordedInput::Stroke(stroke));
                     KeysOutcome::Nothing
                 }
                 None => {
-                    keys.hear(Heard::Unknown);
+                    keys.record_input(RecordedInput::Unknown);
                     KeysOutcome::Nothing
                 }
             }
         } else if keys.by_press().is_some() {
             match stroke {
                 Some(ESC) => keys.toggle_press(),
-                stroke => keys.press_heard(stroke),
+                stroke => keys.search_by_press(stroke),
             }
             open.sight = crate::widget::list::ListScroll::default();
             KeysOutcome::Nothing
@@ -385,7 +387,7 @@ impl SettingsScreen {
             keys.close_popup();
         }
         let lines = keys.lines(keymap_info(&sees));
-        let act = |line: usize| lines.get(line).and_then(Line::act);
+        let act = |line: usize| lines.get(line).and_then(KeysRow::act);
         let popup = keys.popup().copied();
         let step = match spot {
             KeySpot::ByPress => {

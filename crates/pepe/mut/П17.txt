@@ -43,8 +43,8 @@
 
 # 17.08 реализации в библиотеках не отсеяны
 @ nav/places.rs
--            Places::Implementation => own_places(places, &asked.path, &root),
-+            Places::Implementation => (places, 0),
+-            PlacesKind::Implementation => own_places(places, &asked.path, &root),
++            PlacesKind::Implementation => (places, 0),
 
 # 17.09 свежий ответ открывает новый список
 @ nav/places.rs
@@ -79,7 +79,7 @@
 # 17.15 подсказка не гаснет сроком
 @ nav/mod.rs
 -        if self.hint.get(&()).is_some_and(|told| told.until <= cx.now) {
-+        if self.hint.get(&()).is_some_and(|told| told.until < cx.now - TOLD) {
++        if self.hint.get(&()).is_some_and(|told| told.until < cx.now - HINT_DURATION) {
 
 # 17.16 содержимое уехало из-под указателя, ссылка осталась
 @ nav/mod.rs
@@ -113,7 +113,7 @@
 = отказ `Unable` дают у самих `Servers`, до сервера вопрос не доходит; видно только число вопросов
 @ nav/marks.rs
 -            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return,
-+            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return self.hierarchy.unask(&step),
++            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return self.hierarchy.forget_step(&step),
 
 # 17.21 ответ о слове после ухода указателя
 = ушедший указатель снимает вопрос (место `TARGET`): ответа на него не приходит
@@ -123,7 +123,7 @@
 
 # 17.22 знак интерфейса молчит
 @ nav/marks.rs
--            self.define(Places::Implementation, Some(from), cx);
+-            self.define(PlacesKind::Implementation, Some(from), cx);
 +            let _ = from;
 
 # 17.23 цель знака - список вместо перехода

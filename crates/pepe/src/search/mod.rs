@@ -17,7 +17,7 @@ use find::{TextMatches, TextSearch};
 use grep::{Backdrop, PreviewedFile, ProjectSearch};
 use line::{SearchLine, SearchMode};
 use msg::{AfterSearch, SearchMsg};
-use pepe_core::Flags;
+use pepe_core::SearchFlags;
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
     draw::{
@@ -66,7 +66,7 @@ const GLIDE_DEADLINE: &str = "доезд списка";
 /// Что закрытая строка оставляет следующей.
 #[derive(Default)]
 struct SavedSearch {
-    flags: Flags,
+    flags: SearchFlags,
     files: FileSearch,
     grep: ProjectSearch,
 }

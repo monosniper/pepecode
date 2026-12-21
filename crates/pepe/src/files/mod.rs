@@ -19,7 +19,7 @@ use std::{
 use drag::{DragLabel, PressedRows};
 use msg::FilesMsg;
 use panel::{CollapsedPanel, ContentPlace, Panel};
-use pepe_lib::infra::util::moved;
+use pepe_lib::infra::util::path_after_move;
 use pepe_ui::draw::{
     self, DrawList, UiStyle,
     pen::{Pen, TreeHover, TreeMarks},
@@ -252,20 +252,22 @@ impl Files {
             return;
         };
         let open = shelf.tree.nodes().iter().filter(|node| node.open);
-        let open: Vec<PathBuf> = open.filter_map(|it| moved(&it.path, old, new)).collect();
-        shelf.tree.moved(old, new);
+        let open: Vec<PathBuf> = open
+            .filter_map(|it| path_after_move(&it.path, old, new))
+            .collect();
+        shelf.tree.follow_move(old, new);
         let found = shelf.revealed_path.as_mut().into_iter();
         for path in found
             .chain(&mut self.scroll_target)
             .chain(&mut self.pending_selection)
         {
-            if let Some(now) = moved(path, old, new) {
+            if let Some(now) = path_after_move(path, old, new) {
                 *path = now;
             }
         }
         self.folders_to_expand = std::mem::take(&mut self.folders_to_expand)
             .into_iter()
-            .map(|path| moved(&path, old, new).unwrap_or(path))
+            .map(|path| path_after_move(&path, old, new).unwrap_or(path))
             .chain(open)
             .collect();
     }

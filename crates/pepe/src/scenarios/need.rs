@@ -1,6 +1,6 @@
 //! Нехватка программ: вопросы по одному, установка, команда для терминала, проверка окружения.
 
-use pepe_lib::platform::needs::CLAUDE_SETUP;
+use pepe_lib::platform::requirements::CLAUDE_SETUP;
 
 use super::{
     harness::{Harness, both},
@@ -18,7 +18,7 @@ use crate::{
         view::Environment,
     },
     servers::view::{LanguageServer, ServerState},
-    system::{Installed, Missing},
+    system::{InstallResult, Installable},
 };
 
 const FILES: &[(&str, &str)] = &[("a.php", "<?php\n"), ("b.php", "<?php\n"), ("a.rs", "a\n")];
@@ -136,7 +136,7 @@ fn tool_of_the_installation_is_asked_about_after_the_permission() {
         h.key("Enter");
         assert_eq!(signs(h), [WorkIndicator::Installing]);
         h.settle();
-        let curl = Missing::Package {
+        let curl = Installable::Package {
             program: "curl",
             package: "curl",
         };
@@ -218,7 +218,7 @@ fn command_for_the_terminal_is_copied_and_told() {
     both(FILES, |h| {
         without(h, &["ffmpeg"]);
         let command = "sudo apt install ffmpeg";
-        h.install_ends(Installed::Terminal(command.into()));
+        h.install_ends(InstallResult::Terminal(command.into()));
         ask(h, video());
         h.key("Enter");
         h.settle();
@@ -236,7 +236,7 @@ fn command_for_the_terminal_is_copied_and_told() {
 fn failed_installation_tells_why_and_asks_again_next_time() {
     both(FILES, |h| {
         without(h, &["ffmpeg"]);
-        h.install_ends(Installed::Failed("нет сети".into()));
+        h.install_ends(InstallResult::Failed("нет сети".into()));
         ask(h, video());
         h.key("Enter");
         h.settle();
@@ -295,7 +295,7 @@ fn missing_grammar_of_the_open_text_is_asked_about() {
         h.absent(&[]);
         h.key("Enter");
         h.settle();
-        assert_eq!(h.installs(), [Missing::Grammar("rust")]);
+        assert_eq!(h.installs(), [Installable::Grammar("rust")]);
         assert_eq!(h.parsed(), ["a.rs"]);
         assert_eq!(h.title(), None);
     });

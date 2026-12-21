@@ -7,25 +7,25 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::Entry;
+use pepe_core::DiskEntry;
 
 use crate::{
     files::{
-        Bin,
-        file_moves::{CollisionPolicy, Job, Transfer, transfer_one},
-        file_undo::{FileOpResult, Step, about, mark},
+        Trash,
+        file_moves::{CollisionPolicy, Transfer, TransferItem, transfer_one},
+        file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
     infra::util::name as name_of,
     text::{Phrase, UiText, t},
 };
 
 /// Содержимое каталога `dir`.
-pub fn read(dir: &Path) -> io::Result<Vec<Entry>> {
+pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
     fs::read_dir(dir)?
         .map(|entry| {
             let entry = entry?;
 
-            Ok(Entry {
+            Ok(DiskEntry {
                 name: entry.file_name(),
                 // Ссылка на каталог раскрывается как каталог.
                 dir: entry.path().is_dir(),
@@ -77,9 +77,11 @@ pub fn act(act: UiText, path: &Path) -> String {
 /// Название переноса, переименования или копирования (`copy`) пар `pairs`.
 pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     match (copy, pairs) {
-        (true, _) => about(UiText::ActCopying, pairs),
-        (false, [(old, new)]) if old.parent() == new.parent() => about(UiText::ActRenaming, pairs),
-        (false, _) => about(UiText::ActMoving, pairs),
+        (true, _) => describe(UiText::ActCopying, pairs),
+        (false, [(old, new)]) if old.parent() == new.parent() => {
+            describe(UiText::ActRenaming, pairs)
+        }
+        (false, _) => describe(UiText::ActMoving, pairs),
     }
 }
 
@@ -100,22 +102,22 @@ pub fn create(path: PathBuf, dir: bool) -> Result<FileOpResult, String> {
             .map(|_| ()),
     };
     let made = made.map(|()| {
-        let mark = mark(&top);
-        FileOpResult::Created(path.clone(), dir, vec![Step::Trash { path: top, mark }])
+        let mark = fingerprint(&top);
+        FileOpResult::Created(path.clone(), dir, vec![UndoStep::Trash { path: top, mark }])
     });
 
     made.map_err(|error| refusal(&path, &error))
 }
 
 /// Переименование `old` в `new` - перенос в ту же папку; занятое имя - отказ.
-pub fn renamed(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
+pub fn rename_path(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
     if new.symlink_metadata().is_ok() {
         return Err(refusal(&new, &io::ErrorKind::AlreadyExists.into()));
     }
-    let jobs = vec![Job {
+    let jobs = vec![TransferItem {
         from: old,
         to: new,
-        take: CollisionPolicy::Free,
+        policy: CollisionPolicy::Free,
     }];
 
     Ok(FileOpResult::DestinationsChecked(Transfer {
@@ -125,9 +127,9 @@ pub fn renamed(old: PathBuf, new: PathBuf) -> Result<FileOpResult, String> {
 }
 
 /// Убирает `path` в корзину.
-pub fn trash(path: PathBuf, bin: &dyn Bin) -> Result<FileOpResult, String> {
-    bin.put(&path).map(|id| {
-        let undo = id.map(|id| Step::Restore {
+pub fn trash(path: PathBuf, bin: &dyn Trash) -> Result<FileOpResult, String> {
+    bin.trash(&path).map(|id| {
+        let undo = id.map(|id| UndoStep::Restore {
             path: path.clone(),
             id,
         });
@@ -136,7 +138,7 @@ pub fn trash(path: PathBuf, bin: &dyn Bin) -> Result<FileOpResult, String> {
 }
 
 /// Переносит или копирует пути `transfer`; шаги отмены - в обратном порядке.
-pub fn moved(transfer: Transfer, bin: &dyn Bin) -> FileOpResult {
+pub fn transfer_paths(transfer: Transfer, bin: &dyn Trash) -> FileOpResult {
     let Transfer { copy, jobs } = transfer;
     let (mut pairs, mut failed, mut undo) = (Vec::new(), Vec::new(), Vec::new());
     for job in &jobs {

@@ -88,7 +88,7 @@ impl Editor {
 
     /// Сворачивает строки после `head` по `last` высокой строкой в `rows` рядов; у той же
     /// свёртки меняет только число рядов. Возвращает, изменились ли свёртки.
-    pub(super) fn tall(&mut self, head: usize, last: usize, rows: usize) -> bool {
+    pub(super) fn fold_tall(&mut self, head: usize, last: usize, rows: usize) -> bool {
         let rows = rows.max(1);
         if let Some(fold) =
             (self.folds.iter_mut()).find(|fold| (fold.head, fold.last) == (head, last))
@@ -111,13 +111,13 @@ impl Editor {
             self.folds.insert(at, Fold { head, last, rows });
             // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
             let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
-            (self.others).retain(|caret| !hidden(caret.cursor) && !hidden(caret.anchor));
+            (self.other_carets).retain(|caret| !hidden(caret.cursor) && !hidden(caret.anchor));
             if hidden(self.cursor) || hidden(self.anchor) {
                 let end = Cursor {
                     line: head,
                     column: self.len(head),
                 };
-                (self.cursor, self.anchor, self.goal) = (end, end, end.column);
+                (self.cursor, self.anchor, self.goal_column) = (end, end, end.column);
             }
 
             return true;
@@ -166,7 +166,7 @@ mod tests {
     #[test]
     fn tall_fold_is_one_step_for_the_cursor_and_several_rows_on_screen() {
         let mut editor = Editor::new(buffer("tall", "0\n1\n2\n3\n4\n5"));
-        let tall = |rows| Command::Tall {
+        let tall = |rows| Command::FoldTall {
             head: 1,
             last: 3,
             rows,

@@ -10,7 +10,7 @@ use std::{
 
 use pepe_lib::diag::{
     CheckResults, Problem,
-    checks::{EDIT_PAUSE, coalesce, fits},
+    checks::{EDIT_PAUSE, applies_to, coalesce},
 };
 
 use super::{CheckProblemsState, Diag, msg::DiagMsg};
@@ -20,7 +20,7 @@ use crate::{
         Cx,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    system::{CheckTarget, Job},
+    system::{CheckJob, CheckTarget},
     texts::view::Text,
 };
 
@@ -31,7 +31,7 @@ const CHECKS: RequestSlot = RequestSlot::new("checks");
 #[derive(Default)]
 pub(super) struct CheckQueue {
     /// Задания, ждущие своего прогона, и идёт ли задание.
-    pending_jobs: Vec<Job>,
+    pending_jobs: Vec<CheckJob>,
     running: bool,
     /// Номер последнего задания и номер задания, чей итог показан для файла: старый итог не
     /// затирает свежий.
@@ -48,7 +48,7 @@ impl CheckQueue {
     /// одна проверка.
     pub(super) fn schedule(&mut self, cx: &Cx<Diag>, path: &Path) {
         let checks = cx.read::<CheckSettings>(&());
-        if checks.is_some_and(|checks| checks.list.iter().any(|check| fits(check, path))) {
+        if checks.is_some_and(|checks| checks.list.iter().any(|check| applies_to(check, path))) {
             self.due.insert(path.to_owned(), cx.now + EDIT_PAUSE);
         }
     }
@@ -104,11 +104,11 @@ impl Diag {
             return;
         };
         self.queue.generation += 1;
-        self.queue.pending_jobs.push(Job {
+        self.queue.pending_jobs.push(CheckJob {
             root,
             checks: checks.list.to_vec(),
             targets,
-            whole,
+            covers_all: whole,
             lines_only: !checks.whole_project,
             generation: self.queue.generation,
         });

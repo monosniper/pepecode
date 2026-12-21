@@ -188,7 +188,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
         h.key("Ctrl+A");
         let at = h.at(&h.text_area("a.txt"), 0, 1);
         h.press(at, Button::Right);
-        let copy = pepe_lib::popup::label(K::EditCopy, false).0;
+        let copy = pepe_lib::popup::menu_label(K::EditCopy, false).0;
         let menu = h.see::<OpenMenu>(&()).expect("меню");
         let item = menu.items.iter().find(|item| item.text == copy);
         assert_eq!(
@@ -206,7 +206,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
             "{key:?} {row:?}"
         );
         assert!(find(&usual(K::EditCopy)).is_none(), "умолчания нет");
-        let blame = pepe_lib::popup::label(K::GitBlame, false).0;
+        let blame = pepe_lib::popup::menu_label(K::GitBlame, false).0;
         assert_eq!(find(blame).map(|it| it.color), Some(USUAL.theme.text));
     });
 }
@@ -357,7 +357,7 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         assert_eq!(under(h, middle(&assign)), Some(keys_spot(KeySpot::Confirm)));
         assert_eq!(under(h, middle(&cancel)), Some(keys_spot(KeySpot::Cancel)));
         assert_eq!(under(h, middle(&esc)), Some(keys_spot(KeySpot::Cancel)));
-        h.exec.key(&pepe_lib::keymap::pressed::press::unknown());
+        h.exec.key(&pepe_lib::keymap::key_press::press::unknown());
         h.work();
         let unknown = on_screen(h, t(Words::UnknownKey)).map(|it| it.color);
         assert_eq!(unknown, Some(theme.error), "неопознанная клавиша");

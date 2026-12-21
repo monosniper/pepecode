@@ -1,6 +1,6 @@
 //! Рисование строки статуса и места под указателем в ней.
 
-use pepe_lib::infra::{guard::NOTICE, util::relative};
+use pepe_lib::infra::{panics::NOTICE, util::relative};
 use pepe_ui::{
     draw::{
         Area, DrawList, Face, Fonts, Icon, InputView, Item, Size, UiStyle,

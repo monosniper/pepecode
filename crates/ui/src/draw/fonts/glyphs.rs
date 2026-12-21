@@ -179,7 +179,7 @@ fn grid(
     let mut simple = simple.into_iter().peekable();
     let (mut glyphs, mut stops, mut run) = (Vec::new(), Vec::new(), Vec::new());
     let mut end = 0;
-    for sign in cells::walk(text, 0) {
+    for sign in cells::graphemes(text, 0) {
         let bytes = sign.byte + sign.text.len();
         let own: Vec<LayoutGlyph> =
             std::iter::from_fn(|| simple.next_if(|it| it.start < bytes)).collect();
@@ -224,7 +224,7 @@ fn grid(
 fn place_run(
     fonts: &mut FontSystem,
     (text, attrs, size, cell): (&str, &AttrsList, f32, f32),
-    run: &[cells::Sign],
+    run: &[cells::Grapheme],
     out: &mut Vec<LayoutGlyph>,
 ) {
     let (Some(first), Some(last)) = (run.first(), run.last()) else {

@@ -4,7 +4,7 @@ use lsp_types::{CodeAction, TypeHierarchyItem};
 use pepe_core::Cursor;
 use pepe_lib::{
     diag::Problem,
-    lsp::{Call, Places, Program},
+    lsp::{PlacesKind, Program, SignatureTrigger},
 };
 
 use crate::{
@@ -26,7 +26,7 @@ pub struct Question {
 pub enum QuestionKind {
     /// Места определения, реализаций или использований. Поднимает сервер, который ждёт просьбы, и
     /// ждёт, пока сервер ставится, запускается и впервые читает проект.
-    Places(Places, Cursor),
+    Places(PlacesKind, Cursor),
     /// Места определения слова под указателем: ответ - только от сервера, прочитавшего проект.
     Target(Cursor),
     /// Подсказка о слове: так же.
@@ -34,7 +34,7 @@ pub enum QuestionKind {
     /// Варианты дополнения.
     Complete(Cursor),
     /// Параметры вызова.
-    Signature(Call, Cursor),
+    Signature(SignatureTrigger, Cursor),
     /// Исправления у места; с замечаниями сервера, которые его накрывают.
     Fixes(Vec<Problem>, Cursor),
     /// Правки исправления, которое пришло без них.

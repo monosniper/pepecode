@@ -19,7 +19,7 @@ use lsp_types::{
     request::{Initialize, Request},
 };
 use pepe_lib::{
-    infra::{guard, process},
+    infra::{panics, process},
     lsp::{self, initialize},
     platform,
 };
@@ -124,9 +124,9 @@ impl ServerProcesses {
         };
         lock(&self.talks).insert(feed.id(), talk);
         let (talks, wake) = (self.talks.clone(), self.wake.clone());
-        guard::spawn("сервер языка", move || {
+        panics::spawn("сервер языка", move || {
             let listen = || run_server(&start, (&talks, queue), (&feed, &wake));
-            feed.send(match guard::catch(listen) {
+            feed.send(match panics::catch(listen) {
                 Some(Err(error)) => ServerEvent::NotStarted(error),
                 Some(Ok(())) | None => ServerEvent::Exited,
             });
@@ -242,7 +242,7 @@ fn run_server(
 
     let params = initialize::params(&start.root, start.options.clone());
     let hello = json!({"jsonrpc": "2.0", "id": 0, "method": Initialize::METHOD, "params": params});
-    guard::spawn("ввод сервера", move || {
+    panics::spawn("ввод сервера", move || {
         for letter in iter::once(hello).chain(queue) {
             if lsp::write(&mut input, &letter).is_err() {
                 return;

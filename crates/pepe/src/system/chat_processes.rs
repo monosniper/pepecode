@@ -9,8 +9,11 @@ use std::{
 };
 
 use pepe_lib::{
-    chat::{self, Chat as Process, ChatUpdate, Feed as Pipes, LINE, complaint, prepare, read},
-    infra::{guard, process, util},
+    chat::{
+        self, Chat as Process, ChatThreadInput as Pipes, ChatUpdate, LINE, prepare, read,
+        read_stderr,
+    },
+    infra::{panics, process, util},
 };
 use pepe_ui::text::Phrase;
 use serde_json::Value;
@@ -40,12 +43,12 @@ impl ChatProcesses {
         let (chat, pipes) = Process::new();
         self.chats().insert(feed.id(), chat);
         let wake = self.wake.clone();
-        guard::spawn("чат", move || {
+        panics::spawn("чат", move || {
             let tell = |signal| {
                 feed.send(signal);
                 wake();
             };
-            if guard::catch(|| run(&start, pipes, &tell)).is_none() {
+            if panics::catch(|| run(&start, pipes, &tell)).is_none() {
                 log!("поток чата упал: {}", start.transcript.display());
             }
             tell(ChatEvent::Update(ChatUpdate::Ended));
@@ -103,7 +106,7 @@ fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatEvent)) {
     }
     tell(ChatEvent::Launched(Ok(())));
     chat::write(input, pipes.lines);
-    let said = guard::spawn("ошибки чата", move || complaint(errors));
+    let said = panics::spawn("ошибки чата", move || read_stderr(errors));
     // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так. Файл
     // открывается при первой удачной попытке и держится до конца потока.
     let mut file: Option<fs::File> = None;

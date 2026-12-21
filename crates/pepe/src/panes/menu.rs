@@ -38,7 +38,7 @@ impl Panes {
     /// Путь вкладки `path` в виде `form` - в буфер обмена.
     pub(super) fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
-        let text = form.of(path, root);
+        let text = form.format(path, root);
         cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
         cx.copy(text);
     }
@@ -100,7 +100,7 @@ impl Panes {
             return;
         };
         match *action {
-            TabAction::Carry => self.move_to_pane(&path, None, cx),
+            TabAction::MoveToOtherPane => self.move_to_pane(&path, None, cx),
             TabAction::Path(form) => Self::copy_path(&path, form, cx),
             TabAction::Close | TabAction::Others | TabAction::Right | TabAction::All => {
                 if let Some(action) = action.close() {

@@ -6,7 +6,7 @@ pub mod msg;
 use std::path::{Path, PathBuf};
 
 use pepe_core::Cursor;
-use pepe_lib::infra::util::moved;
+use pepe_lib::infra::util::path_after_move;
 
 use crate::{
     exec::{
@@ -88,7 +88,7 @@ impl History {
     /// Файл или папка `old` переехали в `new`: места в них ведут по новому пути.
     fn move_places(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
-            if let Some(to) = moved(path, old, new) {
+            if let Some(to) = path_after_move(path, old, new) {
                 *path = to;
             }
         }

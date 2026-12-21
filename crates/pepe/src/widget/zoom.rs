@@ -24,9 +24,9 @@ impl Zoom {
     /// Колесо: щелчок - шаг, пальцы копят; от себя - крупнее.
     pub fn wheel(&mut self, wheel: WheelInput) -> Option<i32> {
         match wheel {
-            WheelInput::Push(lines) => self.wheel -= lines.signum() * ZOOM_LINES,
-            WheelInput::Drag(lines) => self.wheel -= lines,
-            WheelInput::Release => self.wheel = 0.0,
+            WheelInput::Notch(lines) => self.wheel -= lines.signum() * ZOOM_LINES,
+            WheelInput::Fingers(lines) => self.wheel -= lines,
+            WheelInput::FingersLifted => self.wheel = 0.0,
         }
 
         take_whole_steps(&mut self.wheel, ZOOM_LINES)
@@ -49,18 +49,18 @@ mod tests {
     #[test]
     fn path_is_gathered_into_steps_and_forgotten_with_the_fingers() {
         let mut zoom = Zoom::default();
-        assert_eq!(zoom.wheel(WheelInput::Push(-9.0)), Some(1), "щелчок - шаг");
-        assert_eq!(zoom.wheel(WheelInput::Push(3.0)), Some(-1));
-        assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), None);
-        assert_eq!(zoom.wheel(WheelInput::Drag(2.0)), Some(-1));
+        assert_eq!(zoom.wheel(WheelInput::Notch(-9.0)), Some(1), "щелчок - шаг");
+        assert_eq!(zoom.wheel(WheelInput::Notch(3.0)), Some(-1));
+        assert_eq!(zoom.wheel(WheelInput::Fingers(2.0)), None);
+        assert_eq!(zoom.wheel(WheelInput::Fingers(2.0)), Some(-1));
         assert_eq!(
-            zoom.wheel(WheelInput::Drag(-6.5)),
+            zoom.wheel(WheelInput::Fingers(-6.5)),
             Some(1),
             "остаток - в счёт"
         );
-        assert_eq!(zoom.wheel(WheelInput::Drag(5.0)), None);
-        assert_eq!(zoom.wheel(WheelInput::Release), None);
-        assert_eq!(zoom.wheel(WheelInput::Drag(2.5)), None);
+        assert_eq!(zoom.wheel(WheelInput::Fingers(5.0)), None);
+        assert_eq!(zoom.wheel(WheelInput::FingersLifted), None);
+        assert_eq!(zoom.wheel(WheelInput::Fingers(2.5)), None);
 
         assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), None);
         assert_eq!(zoom.pinch(0.05, TouchPhase::Moved), Some(1));

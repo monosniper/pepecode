@@ -39,7 +39,7 @@ pub fn swaps_in_line(
 ) -> Vec<(Cursor, Cursor, String)> {
     let at = |column| Cursor { line, column };
 
-    (query.swaps(&snapshot.line(line), with).into_iter())
+    (query.replacements(&snapshot.line(line), with).into_iter())
         .map(|(start, end, swap)| (at(start), at(end), swap))
         .collect()
 }

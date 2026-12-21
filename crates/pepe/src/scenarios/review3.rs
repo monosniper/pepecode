@@ -1,6 +1,6 @@
 //! Сценарии независимой проверки основания.
 
-use pepe_lib::keymap::pressed::press;
+use pepe_lib::keymap::key_press::press;
 
 use super::{
     harness::{HEAD, Harness, WIDTH, both, pressed},

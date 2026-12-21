@@ -11,10 +11,10 @@ use std::{
 const STOP: Duration = Duration::from_millis(500);
 /// Ответы библиотеки, означающие "вставлять нечего", а не поломку.
 #[cfg(not(feature = "tests"))]
-const NOTHING: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
+const EMPTY_ANSWERS: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
 /// Поток буфера кончился или дисплея ещё нет.
 #[cfg(not(feature = "tests"))]
-const GONE: &str = "clipboard thread is gone or has no display";
+const THREAD_GONE: &str = "clipboard thread is gone or has no display";
 
 /// Итог чтения буфера: текст, `None`, если вставлять нечего, либо текст ошибки.
 pub type PasteResult = Result<Option<String>, String>;
@@ -53,7 +53,7 @@ impl Default for Clipboard {
         #[cfg(feature = "tests")]
         drop(queue);
         #[cfg(not(feature = "tests"))]
-        crate::infra::guard::spawn("буфер обмена", move || serve(queue));
+        crate::infra::panics::spawn("буфер обмена", move || serve(queue));
 
         Self {
             requests,
@@ -73,8 +73,8 @@ impl Clipboard {
     }
 
     /// Чтение буфера для фонового потока: просьба встаёт в очередь сразу, ответа ждёт поток.
-    pub fn reader(&self) -> Reader {
-        Reader {
+    pub fn reader(&self) -> PendingClipboardRead {
+        PendingClipboardRead {
             #[cfg(not(feature = "tests"))]
             pasted: {
                 let (reply, pasted) = mpsc::channel();
@@ -88,8 +88,8 @@ impl Clipboard {
     }
 
     /// Доступ окна к потоку: дисплей и остановка.
-    pub fn link(&self) -> Link {
-        Link(self.requests.clone())
+    pub fn link(&self) -> ClipboardHandle {
+        ClipboardHandle(self.requests.clone())
     }
 
     /// Записанное в буфер в тестах.
@@ -109,26 +109,26 @@ impl Drop for Clipboard {
 }
 
 /// Чтение буфера: ответ потока буфера на запрос вставки.
-pub struct Reader {
+pub struct PendingClipboardRead {
     #[cfg(not(feature = "tests"))]
     pasted: mpsc::Receiver<PasteResult>,
     #[cfg(feature = "tests")]
     text: Option<String>,
 }
 
-impl Reader {
+impl PendingClipboardRead {
     pub fn read(self) -> PasteResult {
         #[cfg(feature = "tests")]
         return Ok(self.text);
         #[cfg(not(feature = "tests"))]
-        self.pasted.recv().unwrap_or_else(|_| Err(GONE.into()))
+        self.pasted.recv().unwrap_or_else(|_| Err(THREAD_GONE.into()))
     }
 }
 
 /// Доступ окна к потоку буфера.
-pub struct Link(Sender<Request>);
+pub struct ClipboardHandle(Sender<Request>);
 
-impl Link {
+impl ClipboardHandle {
     /// # Safety
     ///
     /// `display` - указатель на `wl_display`, который остаётся действительным, пока `stop`
@@ -169,9 +169,9 @@ fn serve(queue: mpsc::Receiver<Request>) {
             }
             Request::Paste(reply) => {
                 let pasted = match clipboard.as_ref().map(smithay_clipboard::Clipboard::load) {
-                    None => Err(GONE.into()),
+                    None => Err(THREAD_GONE.into()),
                     Some(Ok(text)) => Ok(Some(text)),
-                    Some(Err(error)) if NOTHING.contains(&error.to_string().as_str()) => Ok(None),
+                    Some(Err(error)) if EMPTY_ANSWERS.contains(&error.to_string().as_str()) => Ok(None),
                     Some(Err(error)) => Err(error.to_string()),
                 };
                 let _ = reply.send(pasted);

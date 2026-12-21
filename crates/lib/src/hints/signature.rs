@@ -16,13 +16,13 @@ pub struct Signature {
 
 /// Ответ о параметрах: сигнатуры, выбранная и текущий параметр.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Help {
+pub struct SignatureList {
     pub list: Vec<Signature>,
     pub chosen: usize,
     active: Option<usize>,
 }
 
-impl Help {
+impl SignatureList {
     /// Ответ сервера; `None` - вызова у курсора нет.
     pub fn of(result: SignatureHelp) -> Option<Self> {
         let list: Vec<Signature> = result.signatures.into_iter().map(signature).collect();
@@ -112,7 +112,7 @@ mod tests {
             "activeSignature": 0,
             "activeParameter": 1,
         });
-        let mut help = Help::of(self::help(answer).unwrap()).unwrap();
+        let mut help = SignatureList::of(self::help(answer).unwrap()).unwrap();
         let (label, range) = help.shown();
         assert_eq!(
             label.chars().collect::<Vec<_>>()[range.unwrap()]
@@ -127,12 +127,12 @@ mod tests {
         help.next_overload(-1);
         assert_eq!(help.chosen, 1);
         assert_eq!(
-            Help::of(self::help(json!({"signatures": []})).unwrap()),
+            SignatureList::of(self::help(json!({"signatures": []})).unwrap()),
             None
         );
         assert_eq!(self::help(Value::Null), None);
         let outside = json!({"signatures": [{"label": "h()", "parameters": [{"label": [5, 9]}]}]});
-        let outside = Help::of(self::help(outside).unwrap()).unwrap();
+        let outside = SignatureList::of(self::help(outside).unwrap()).unwrap();
         assert_eq!(outside.shown(), ("h()", None));
     }
 }

@@ -69,7 +69,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         return Err(t(UiText::FfmpegNoFrame).into());
     }
     let decoded = || crate::viewers::picture::png(&frame);
-    let picture = crate::infra::guard::guarded(t(UiText::VideoFrameNotParsed), decoded)?;
+    let picture = crate::infra::panics::guarded(t(UiText::VideoFrameNotParsed), decoded)?;
     let info = [length(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())

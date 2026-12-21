@@ -14,8 +14,10 @@ use pepe_core::Cursor;
 use pepe_lib::{
     keymap::Gesture,
     lang::syntax::Language,
-    lsp::Places,
-    nav::{NOTHING, TOLD, hierarchy::Hierarchy, links::link_at, namespace_at, namespace_dir},
+    lsp::PlacesKind,
+    nav::{
+        HINT_DURATION, NOTHING, hierarchy::Hierarchy, links::link_at, namespace_at, namespace_dir,
+    },
 };
 use pepe_ui::{
     draw::{DrawList, Face, TooltipLabel, UiStyle},
@@ -156,7 +158,7 @@ impl Nav {
             text,
             path,
             at: (at.line, at.column),
-            until: cx.now + TOLD,
+            until: cx.now + HINT_DURATION,
             from: None,
         };
         self.hint.insert((), told, cx);
@@ -183,7 +185,7 @@ impl Nav {
         let php = Language::of(&path) == Some(Language::Php);
         let line = text.snapshot.line(cursor.line);
         let Some(namespace) = php.then(|| namespace_at(&line, cursor.column)).flatten() else {
-            return self.define(Places::Definition, None, cx);
+            return self.define(PlacesKind::Definition, None, cx);
         };
         let root = places::root(cx);
         let find = Query::new(WorkQueue::Reads, move |world| {

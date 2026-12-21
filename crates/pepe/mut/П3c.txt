@@ -76,8 +76,8 @@
 
 # 3c.19 читается и не обычный файл
 @ ../../lib/src/viewers/kind.rs
--        crate::infra::util::regular(path, crate::infra::util::WHOLE)?;
-+        let _ = crate::infra::util::regular(path, crate::infra::util::WHOLE);
+-        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
++        let _ = crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE);
 
 # 3c.20 окно с клавишами тексты не сверяет
 @ disk/mod.rs

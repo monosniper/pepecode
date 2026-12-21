@@ -1064,7 +1064,7 @@ fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
         h.exec.move_pointer(first);
         h.settle();
         assert!(told(h), "первая точка указателя");
-        let jitter = pepe_lib::nav::JITTER;
+        let jitter = pepe_lib::nav::HINT_POINTER_SLACK;
         h.exec.move_pointer(Point {
             x: first.x + jitter / 2.0,
             ..first

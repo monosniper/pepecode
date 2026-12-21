@@ -23,7 +23,7 @@ use crate::{
     widget::list::ListScroll,
 };
 use pepe_lib::viewers::{
-    archive::{self, Listing},
+    archive::{self, ArchiveContents},
     kind::ViewKind,
 };
 use pepe_ui::picture::Picture;
@@ -237,7 +237,7 @@ impl Viewers {
     pub(super) fn listed(
         &mut self,
         path: &PathBuf,
-        answer: Answer<(Result<Listing, String>, String)>,
+        answer: Answer<(Result<ArchiveContents, String>, String)>,
         cx: &mut Cx<Self>,
     ) {
         let Some(packed) = self.archive_tab_mut(path, cx) else {

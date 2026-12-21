@@ -4,14 +4,14 @@
 
 mod defaults;
 mod edit;
+pub mod key_press;
 #[cfg(test)]
-mod outside;
-pub mod pressed;
+mod keymap_lint;
 pub mod tab;
 pub mod tab_view;
 
 pub use defaults::{
-    Binding, Bindings, Bound, DEFAULTS, Refusal, act, parent, parse, strokes_in, write,
+    ActiveBinding, BindError, Binding, Bindings, DEFAULTS, act, parent, parse, strokes_in, write,
 };
 pub use edit::{Gesture, edit};
 
@@ -96,7 +96,7 @@ mod tests {
         assert_eq!(keymap.find(up, &editor), Some(KeyAction::CaretUp));
         assert!(
             keymap
-                .same(Shortcut::new(Mods::NONE, Enter))
+                .actions_for(Shortcut::new(Mods::NONE, Enter))
                 .contains(&(KeyAction::ListAccept, Context::Tree))
         );
     }

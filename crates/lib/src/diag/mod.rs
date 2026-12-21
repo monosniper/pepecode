@@ -10,7 +10,7 @@ pub mod fixes;
 pub mod marks;
 
 /// Начало имени копии правленого текста рядом с файлом: слежка за диском её пропускает.
-pub const COPY: &str = ".pepe-check-";
+pub const COPY_PREFIX: &str = ".pepe-check-";
 
 /// Сколько замечаний берётся из одного уведомления сервера или одного прогона проверки.
 pub const PROBLEMS: usize = 10_000;
@@ -37,7 +37,7 @@ pub enum Code {
 impl Problem {
     /// Замечание своей проверки `check` к строке `line` (от нуля): от первого непробельного
     /// знака `from` до конца строки.
-    pub fn noted(check: &str, line: usize, from: usize, message: &str) -> Self {
+    pub fn from_check(check: &str, line: usize, from: usize, message: &str) -> Self {
         Self {
             start: Cursor { line, column: from },
             end: Cursor {

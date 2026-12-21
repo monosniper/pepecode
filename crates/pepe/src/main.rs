@@ -18,7 +18,7 @@ use pepe::{
 };
 use pepe_lib::{
     config::settings,
-    infra::{guard, log},
+    infra::{log, panics},
     platform,
     session::projects,
     viewers::picture,
@@ -59,7 +59,7 @@ fn main() -> ExitCode {
     }
     let (config, state) = system::dirs();
     log::start(state.clone());
-    guard::install();
+    panics::install();
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
         Ok(launch) => launch,
         Err(refused) => {

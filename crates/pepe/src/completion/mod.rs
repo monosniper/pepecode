@@ -11,7 +11,7 @@ use pepe_core::{Command, Cursor, Snapshot, is_word};
 use pepe_lib::{
     lang::{
         hints::completion::{
-            Completing, Item,
+            Candidate, CandidateList,
             insert::{Insertion, insertion},
             server, shifted,
             typed::{kind_of, narrow, summary, trigger, typing},
@@ -95,7 +95,7 @@ pub struct Completion {
 /// Открытый список: варианты у начала слова в тексте `revision`, набранное, сводка и выбор.
 struct OpenList {
     revision: u64,
-    completing: Completing,
+    completing: CandidateList,
     typed: String,
     summary: String,
     list: List,
@@ -147,7 +147,7 @@ impl OpenList {
     }
 
     fn anchor(&self) -> Anchor {
-        let Completing {
+        let CandidateList {
             file, line, start, ..
         } = &self.completing;
 
@@ -156,7 +156,7 @@ impl OpenList {
 }
 
 /// Строка варианта: буква и цвет вида, пояснение, совпавшие с набранным `typed` буквы.
-fn row(item: &Item, typed: &str) -> Row {
+fn row(item: &Candidate, typed: &str) -> Row {
     let (letter, class, _) = kind_of(item);
     let hint = if item.phrase { PHRASE } else { &item.hint };
     let marks = find(typed, &item.label).map(|found| found.letters());
@@ -265,7 +265,12 @@ impl Completion {
 
     /// Варианты `items` у слова перед курсором текста `path` и фразы кода перед ними; нет их -
     /// список свёрнут, вопрос остаётся. Под окошком или меню списка нет: `false`.
-    fn show_candidates(&mut self, path: &PathBuf, mut items: Vec<Item>, cx: &mut Cx<Self>) -> bool {
+    fn show_candidates(
+        &mut self,
+        path: &PathBuf,
+        mut items: Vec<Candidate>,
+        cx: &mut Cx<Self>,
+    ) -> bool {
         let seen = cx.views();
         let (Some(text), Some(caret)) = (seen.read::<Text>(path), seen.read::<Caret>(path)) else {
             return false;
@@ -284,7 +289,7 @@ impl Completion {
             key,
             &before,
         );
-        let items: Vec<Item> = found.into_iter().chain(items).collect();
+        let items: Vec<Candidate> = found.into_iter().chain(items).collect();
         if is_covered(cx) {
             self.close(cx);
 
@@ -298,7 +303,7 @@ impl Completion {
         let open = OpenList {
             revision: text.revision(),
             summary: summary(&items),
-            completing: Completing {
+            completing: CandidateList {
                 file: path.clone(),
                 line: at.line,
                 start,
@@ -423,7 +428,7 @@ impl Completion {
         let place = |cursor, select| TextsMsg::Edit {
             path: path.clone(),
             revision,
-            command: Command::Place { cursor, select },
+            command: Command::SetCaret { cursor, select },
             reveal: !select,
         };
         cx.send(place(from, false));

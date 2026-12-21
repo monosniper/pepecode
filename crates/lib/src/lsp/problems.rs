@@ -10,7 +10,7 @@ use pepe_core::Cursor;
 use crate::diag::{Code, PROBLEMS, Problem};
 
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".
-const FAR: usize = 1 << 24;
+const MAX_POSITION: usize = 1 << 24;
 
 /// Предел сообщения замечания в знаках: длиннее - обрезается многоточием.
 const MESSAGE: usize = 1000;
@@ -18,8 +18,8 @@ const MESSAGE: usize = 1000;
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
 pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
     let point = |at: Position| Cursor {
-        line: (at.line as usize).min(FAR),
-        column: (at.character as usize).min(FAR),
+        line: (at.line as usize).min(MAX_POSITION),
+        column: (at.character as usize).min(MAX_POSITION),
     };
     let problem = |value: Diagnostic| {
         // Без важности - ошибка.
@@ -133,7 +133,10 @@ mod tests {
             "message": "x", "range": {"start": {"line": 0, "character": u32::MAX},
             "end": {"line": u32::MAX, "character": 0}}}]});
         let found = problems(diagnostics(endless));
-        assert_eq!((found[0].start.column, found[0].end.line), (FAR, FAR));
+        assert_eq!(
+            (found[0].start.column, found[0].end.line),
+            (MAX_POSITION, MAX_POSITION)
+        );
     }
 
     #[test]

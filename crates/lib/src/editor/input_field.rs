@@ -21,7 +21,7 @@ pub enum CursorMove {
 #[derive(Debug, PartialEq)]
 pub enum KeyOutcome {
     /// Клавиша не поля.
-    Passed,
+    NotHandled,
     /// Сдвинулись курсор или выделение.
     Moved,
     /// Изменился текст.
@@ -41,7 +41,7 @@ pub struct Field {
     undo: Vec<FieldSnapshot>,
     redo: Vec<FieldSnapshot>,
     /// Серия правок, к которой присоединяется следующая такая же: её вид и курсор после неё.
-    run: Option<(Run, usize)>,
+    run: Option<(EditSeries, usize)>,
 }
 
 /// Состояние поля до правки или после неё: для отмены и возврата.
@@ -54,7 +54,7 @@ struct FieldSnapshot {
 
 /// Правка, идущие подряд правки которой - одна запись отмены.
 #[derive(Debug, Clone, Copy, PartialEq)]
-enum Run {
+enum EditSeries {
     Type,
     /// Стирание без выделения: влево (`true`) или вправо.
     Erase(bool),
@@ -107,7 +107,7 @@ impl Field {
 
     /// Вставляет текст вместо выделения; курсор - после вставленного.
     pub fn insert(&mut self, text: &str) {
-        self.edit(None, |field| field.put(text));
+        self.edit(None, |field| field.replace_selection(text));
     }
 
     /// Стирает выделение, а без него - символ (или слово, `word`) слева (`back`) или справа.
@@ -121,7 +121,7 @@ impl Field {
         let Some(shot) = (if back { &mut self.undo } else { &mut self.redo }).pop() else {
             return false;
         };
-        let now = self.shot();
+        let now = self.snapshot();
         (if back { &mut self.redo } else { &mut self.undo }).push(now);
         (self.text, self.caret, self.anchor) = (shot.text, shot.caret, shot.anchor);
         self.run = None;
@@ -131,10 +131,10 @@ impl Field {
 
     /// Правка `change` с записью для отмены; правка вида `run` без выделения, начатая там, где
     /// кончилась прошлая такая же, дописывается в её запись.
-    fn edit(&mut self, run: Option<Run>, change: impl FnOnce(&mut Self)) {
+    fn edit(&mut self, run: Option<EditSeries>, change: impl FnOnce(&mut Self)) {
         let run = run.filter(|_| self.selection().is_none());
         let joins = run.is_some() && self.run == run.map(|run| (run, self.caret));
-        let before = self.shot();
+        let before = self.snapshot();
         change(self);
         if self.text == before.text {
             return;
@@ -146,7 +146,7 @@ impl Field {
         self.run = run.map(|run| (run, self.caret));
     }
 
-    fn shot(&self) -> FieldSnapshot {
+    fn snapshot(&self) -> FieldSnapshot {
         FieldSnapshot {
             text: self.text.clone(),
             caret: self.caret,
@@ -154,7 +154,7 @@ impl Field {
         }
     }
 
-    fn put(&mut self, text: &str) {
+    fn replace_selection(&mut self, text: &str) {
         self.erase_selection();
         let at = byte(&self.text, self.caret);
         self.text.insert_str(at, text);
@@ -179,7 +179,7 @@ impl Field {
 
     /// Двигает курсор; с `select` выделение тянется за ним, без - снимается (а шаг влево или
     /// вправо при выделении встаёт на его край).
-    pub fn go(&mut self, step: CursorMove, select: bool) {
+    pub fn move_caret(&mut self, step: CursorMove, select: bool) {
         if !select && let Some((from, to)) = self.selection() {
             self.anchor = None;
             match step {
@@ -225,7 +225,7 @@ impl Field {
 
     /// Берёт ли поле действие `act` с набранным `text` при зажатых `mods`: курсор, стирание,
     /// выделить всё, отмена и возврат, буфер обмена, ввод текста без Ctrl, Alt и Super.
-    pub fn takes(act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> bool {
+    pub fn handles(act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> bool {
         let typed = || {
             let plain = !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
             plain && text.is_some_and(|text| !text.chars().any(char::is_control))
@@ -265,8 +265,8 @@ impl Field {
     /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
     /// вырезание и вставку решает владелец буфера обмена. Что не берёт `takes` - `Passed`.
     pub fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> KeyOutcome {
-        if !Self::takes(act, text, mods) {
-            return KeyOutcome::Passed;
+        if !Self::handles(act, text, mods) {
+            return KeyOutcome::NotHandled;
         }
         let step = match act {
             Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CursorMove::Left),
@@ -284,19 +284,19 @@ impl Field {
             _ => None,
         };
         if let Some(step) = step {
-            self.go(step, mods.has(Mods::SHIFT));
+            self.move_caret(step, mods.has(Mods::SHIFT));
             return KeyOutcome::Moved;
         }
         match act {
             Some(act @ (KeyAction::EditBackspace | KeyAction::EditDeleteWordLeft)) => {
                 let word = act == KeyAction::EditDeleteWordLeft;
-                self.edit(Some(Run::Erase(true)), |field| {
+                self.edit(Some(EditSeries::Erase(true)), |field| {
                     field.delete_chars(true, word)
                 })
             }
             Some(act @ (KeyAction::EditDelete | KeyAction::EditDeleteWordRight)) => {
                 let word = act == KeyAction::EditDeleteWordRight;
-                self.edit(Some(Run::Erase(false)), |field| {
+                self.edit(Some(EditSeries::Erase(false)), |field| {
                     field.delete_chars(false, word)
                 })
             }
@@ -316,7 +316,9 @@ impl Field {
             Some(KeyAction::EditPaste) => return KeyOutcome::Paste,
             _ => {
                 let text = text.unwrap_or_default();
-                self.edit(Some(Run::Type), |field| field.put(text))
+                self.edit(Some(EditSeries::Type), |field| {
+                    field.replace_selection(text)
+                })
             }
         }
 
@@ -372,7 +374,7 @@ mod tests {
 
     /// Нажатие `stroke` в поле строки ввода, как его видит раскладка по умолчанию.
     fn key(field: &mut Field, stroke: &str) -> KeyOutcome {
-        let pressed = crate::keymap::pressed::press::pressed(stroke);
+        let pressed = crate::keymap::key_press::press::pressed(stroke);
         let act = (pressed.stroke())
             .and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &[Context::Prompt]));
         field.key(act, pressed.text.as_deref(), pressed.mods)
@@ -383,25 +385,25 @@ mod tests {
         let mut field = Field::new("абвгд".into());
         field.place(1, false);
         field.place(3, true);
-        field.go(CursorMove::Left, false);
+        field.move_caret(CursorMove::Left, false);
         assert_eq!((field.caret, field.selection()), (1, None));
         field.place(3, true);
-        field.go(CursorMove::Right, false);
+        field.move_caret(CursorMove::Right, false);
         assert_eq!((field.caret, field.selection()), (3, None));
     }
 
     #[test]
     fn steps_stop_at_the_edges() {
         let mut field = Field::new("аб".into());
-        field.go(CursorMove::Right, false);
+        field.move_caret(CursorMove::Right, false);
         assert_eq!(field.caret, 2);
-        field.go(CursorMove::Home, false);
-        field.go(CursorMove::Left, false);
+        field.move_caret(CursorMove::Home, false);
+        field.move_caret(CursorMove::Left, false);
         assert_eq!(field.caret, 0);
-        field.go(CursorMove::WordLeft, false);
+        field.move_caret(CursorMove::WordLeft, false);
         assert_eq!(field.caret, 0);
-        field.go(CursorMove::End, true);
-        field.go(CursorMove::WordRight, true);
+        field.move_caret(CursorMove::End, true);
+        field.move_caret(CursorMove::WordRight, true);
         assert_eq!(field.selection(), Some((0, 2)));
     }
 
@@ -412,7 +414,7 @@ mod tests {
         assert_eq!(field.text, "раз два ");
         field.erase(true, false);
         assert_eq!(field.text, "раз два");
-        field.go(CursorMove::Home, false);
+        field.move_caret(CursorMove::Home, false);
         field.erase(false, true);
         assert_eq!(field.text, " два");
         field.select_all();
@@ -479,8 +481,8 @@ mod tests {
         assert_eq!(key(&mut field, "Ctrl+X"), KeyOutcome::Copy(true));
         assert_eq!(key(&mut field, "Ctrl+V"), KeyOutcome::Paste);
         // Сочетание с Ctrl текст не набирает, Escape - не клавиша поля.
-        assert_eq!(key(&mut field, "Ctrl+Q"), KeyOutcome::Passed);
-        assert_eq!(key(&mut field, "Esc"), KeyOutcome::Passed);
+        assert_eq!(key(&mut field, "Ctrl+Q"), KeyOutcome::NotHandled);
+        assert_eq!(key(&mut field, "Esc"), KeyOutcome::NotHandled);
         assert_eq!(field.text, "ж");
     }
 
@@ -506,7 +508,7 @@ mod tests {
     fn typing_in_a_row_is_undone_at_once_and_a_step_aside_breaks_the_run() {
         let mut field = Field::new("раз".into());
         typed(&mut field, " два");
-        field.go(CursorMove::Left, false);
+        field.move_caret(CursorMove::Left, false);
         typed(&mut field, "!");
         assert_eq!(field.text, "раз дв!а");
         assert!(field.undo_or_redo(true));

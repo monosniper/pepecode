@@ -3,11 +3,11 @@
 use lsp_types::CompletionItemKind as K;
 use pepe_core::{Cursor, Snapshot, is_word};
 
-use super::Item;
+use super::Candidate;
 use crate::text::{CountNoun, Phrase};
 
 /// Буква вида варианта, вид подсветки её цвета и что он для сводки.
-pub fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::HighlightKind>, CountNoun) {
+pub fn kind_of(item: &Candidate) -> (char, Option<crate::lang::syntax::HighlightKind>, CountNoun) {
     use crate::lang::syntax::HighlightKind;
     match item.kind {
         _ if item.phrase => ('s', Some(HighlightKind::String), CountNoun::Phrases),
@@ -28,7 +28,7 @@ pub fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::HighlightKind>
 }
 
 /// Сводка вариантов по видам в порядке первого появления: "4 метода · 1 константа".
-pub fn summary(items: &[Item]) -> String {
+pub fn summary(items: &[Candidate]) -> String {
     let mut counts: Vec<(CountNoun, usize)> = Vec::new();
     for counted in items.iter().map(|item| kind_of(item).2) {
         match counts.iter_mut().find(|(known, _)| *known == counted) {
@@ -55,7 +55,7 @@ pub fn typing(text: &Snapshot, cursor: Cursor) -> (String, usize, String) {
 
 /// Оставляет варианты, подходящие к набранному `prefix`, кроме уже набранного целиком
 /// и фраз: фразы ищутся заново.
-pub fn narrow(items: &mut Vec<Item>, prefix: &str) {
+pub fn narrow(items: &mut Vec<Candidate>, prefix: &str) {
     items.retain(|item| {
         !item.phrase
             && matches(&item.filter, prefix)
@@ -118,9 +118,9 @@ mod tests {
         assert_eq!(found[0].label, "getAccountId");
     }
 
-    fn words_of(labels: &[&str]) -> Vec<Item> {
+    fn words_of(labels: &[&str]) -> Vec<Candidate> {
         (labels.iter())
-            .map(|label| Item {
+            .map(|label| Candidate {
                 label: label.to_string(),
                 hint: String::new(),
                 filter: label.to_string(),

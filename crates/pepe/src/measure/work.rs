@@ -49,7 +49,7 @@ pub(super) fn completion() -> Vec<Measure> {
     rig.bench.exec.send(TextsMsg::Edit {
         path: path.clone(),
         revision,
-        command: Command::Place { cursor, select },
+        command: Command::SetCaret { cursor, select },
         reveal: true,
     });
     rig.run_until_idle();

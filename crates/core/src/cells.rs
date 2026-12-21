@@ -11,7 +11,7 @@ pub const TAB_WIDTH: usize = 4;
 
 /// Графема текста и её место.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Sign<'a> {
+pub struct Grapheme<'a> {
     pub text: &'a str,
     /// Байт и символ начала от начала текста.
     pub byte: usize,
@@ -21,7 +21,7 @@ pub struct Sign<'a> {
     pub end: usize,
 }
 
-impl Sign<'_> {
+impl Grapheme<'_> {
     /// Символ за графемой.
     pub fn next(&self) -> usize {
         self.column + self.text.chars().count()
@@ -30,7 +30,7 @@ impl Sign<'_> {
 
 /// Ячейка за графемой `sign`, начатой в ячейке `cell`. Графема не шире двух ячеек: на этом
 /// стоят оценки "строка заведомо помещается".
-pub fn step(sign: &str, cell: usize) -> usize {
+pub fn cell_after(sign: &str, cell: usize) -> usize {
     match sign.as_bytes() {
         b"\t" => (cell / TAB_WIDTH + 1) * TAB_WIDTH,
         [_] => cell + 1,
@@ -40,15 +40,15 @@ pub fn step(sign: &str, cell: usize) -> usize {
 
 /// Графемы текста `text` по порядку, первая - с ячейки `cell`. Текст из ASCII проходится по
 /// байтам: в строке без перевода строки графема ASCII - байт.
-pub fn walk(text: &str, cell: usize) -> impl Iterator<Item = Sign<'_>> {
+pub fn graphemes(text: &str, cell: usize) -> impl Iterator<Item = Grapheme<'_>> {
     let ascii = text.is_ascii();
     let bytes = (ascii.then(|| (0..text.len()).map(move |at| (at, &text[at..at + 1])))).into_iter();
     let signs = (!ascii).then(|| text.grapheme_indices(true)).into_iter();
     let mut at = (0, cell);
     (bytes.flatten().chain(signs.flatten())).map(move |(byte, sign)| {
         let (column, cell) = at;
-        let end = step(sign, cell);
-        let next = Sign {
+        let end = cell_after(sign, cell);
+        let next = Grapheme {
             text: sign,
             byte,
             column,
@@ -67,14 +67,14 @@ pub fn advance(text: &str, cell: usize) -> usize {
         return cell + text.len();
     }
 
-    walk(text, cell).last().map_or(cell, |sign| sign.end)
+    graphemes(text, cell).last().map_or(cell, |sign| sign.end)
 }
 
 /// Номер первого символа текста из кусков `chunks`, который начинается в ячейке не левее
 /// `cell`, и его ячейка; если такого нет - число символов и ячейка за последним из них.
 // ponytail: графема на стыке кусков ropey (~1 КБ) делится надвое; целая строка вместо кусков,
 // если это станет видно.
-pub fn seek<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
+pub fn column_at_cell<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, usize) {
     let mut at = (0, 0);
     for chunk in chunks {
         if at.1 >= cell {
@@ -87,7 +87,7 @@ pub fn seek<'a>(chunks: impl Iterator<Item = &'a str>, cell: usize) -> (usize, u
             continue;
         }
         let base = at.0;
-        for sign in walk(chunk, at.1) {
+        for sign in graphemes(chunk, at.1) {
             if sign.cell >= cell {
                 return (base + sign.column, sign.cell);
             }
@@ -122,7 +122,7 @@ mod tests {
 
     /// Ячейки начала графем и ячейка за текстом.
     fn cells(text: &str) -> Vec<usize> {
-        let signs: Vec<Sign> = walk(text, 0).collect();
+        let signs: Vec<Grapheme> = graphemes(text, 0).collect();
 
         (signs.iter().map(|sign| sign.cell))
             .chain([advance(text, 0)])
@@ -148,7 +148,7 @@ mod tests {
         let heart = "\u{2764}\u{fe0f}";
         for sign in [family, thumb, flag, heart] {
             let text = format!("{sign}x");
-            let signs: Vec<Sign> = walk(&text, 0).collect();
+            let signs: Vec<Grapheme> = graphemes(&text, 0).collect();
             assert_eq!(signs.len(), 2, "{sign:?}");
             assert_eq!((signs[0].end, signs[1].column), (2, sign.chars().count()));
         }
@@ -156,10 +156,10 @@ mod tests {
 
     #[test]
     fn seek_lands_on_the_sign_start_not_inside_it() {
-        assert_eq!(seek(["a漢b"].into_iter(), 2), (2, 3));
-        assert_eq!(seek(["a", "漢b"].into_iter(), 1), (1, 1));
-        assert_eq!(seek(["e\u{301}x"].into_iter(), 1), (2, 1));
-        assert_eq!(seek(["ab"].into_iter(), 9), (2, 2));
+        assert_eq!(column_at_cell(["a漢b"].into_iter(), 2), (2, 3));
+        assert_eq!(column_at_cell(["a", "漢b"].into_iter(), 1), (1, 1));
+        assert_eq!(column_at_cell(["e\u{301}x"].into_iter(), 1), (2, 1));
+        assert_eq!(column_at_cell(["ab"].into_iter(), 9), (2, 2));
     }
 
     #[test]

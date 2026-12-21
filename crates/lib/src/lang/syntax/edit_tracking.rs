@@ -25,10 +25,10 @@ pub fn moved_line(line: usize, moves: &[pepe_core::TextChange]) -> Option<usize>
 /// Место `at` (строка и столбец в единицах `unit`) после правок `moves`: до начала правки - на
 /// месте, с её конца - вслед за ним, внутри неё - в конце вставленного. `false` - место было
 /// внутри заменённого текста.
-pub fn moved(
+pub fn place_after_edit(
     at: (usize, usize),
     moves: &[pepe_core::TextChange],
-    unit: fn(&pepe_core::Spot) -> usize,
+    unit: fn(&pepe_core::EditPoint) -> usize,
 ) -> ((usize, usize), bool) {
     moves
         .iter()
@@ -53,10 +53,10 @@ pub fn moved(
 pub fn moved_span(
     (start, end): (pepe_core::Cursor, pepe_core::Cursor),
     moves: &[pepe_core::TextChange],
-    unit: fn(&pepe_core::Spot) -> usize,
+    unit: fn(&pepe_core::EditPoint) -> usize,
 ) -> Option<(pepe_core::Cursor, pepe_core::Cursor)> {
     let at = |at: pepe_core::Cursor| {
-        let ((line, column), kept) = moved((at.line, at.column), moves, unit);
+        let ((line, column), kept) = place_after_edit((at.line, at.column), moves, unit);
 
         (pepe_core::Cursor { line, column }, kept)
     };
@@ -81,7 +81,8 @@ pub fn shift_contracts(
     moves: &[pepe_core::TextChange],
 ) -> InterfaceNames {
     let place = |place: CharPosition| {
-        let ((line, column), kept) = moved((place.line, place.column), moves, |spot| spot.chars);
+        let ((line, column), kept) =
+            place_after_edit((place.line, place.column), moves, |spot| spot.chars);
 
         kept.then_some(CharPosition { line, column })
     };

@@ -72,11 +72,11 @@ impl EditJournal {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::Spot;
+    use pepe_core::EditPoint;
 
     #[test]
     fn journal_remembers_the_tail_and_forgets_the_oldest() {
-        let spot = Spot {
+        let spot = EditPoint {
             line: 0,
             byte: 0,
             utf16: 0,

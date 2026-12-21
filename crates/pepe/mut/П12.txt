@@ -285,8 +285,8 @@
 
 # 12.50 путь в буфере - всегда полный
 @ panes/menu.rs
--let text = form.of(path, root);
-+let text = PathForm::Full.of(path, root);
+-let text = form.format(path, root);
++let text = PathForm::Full.format(path, root);
 +let _ = form;
 
 # 12.51 пустой редактор и с вкладкой

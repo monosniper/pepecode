@@ -4,7 +4,7 @@ use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use pepe_lib::lang::syntax::{Grammars, colors};
 
-use super::{ParseResult, Request};
+use super::{HighlightRequest, ParseResult};
 
 #[derive(Default)]
 pub struct GrammarPool(Mutex<PoolState>);
@@ -25,7 +25,7 @@ impl GrammarPool {
     }
 
     /// Разбор текста грамматиками не старше установки `installed`.
-    pub fn parse(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
+    pub fn parse(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String> {
         let (mut grammars, installed) = {
             let mut ready = self.lock_state();
             if ready.installed < installed {
@@ -72,8 +72,8 @@ mod tests {
         let highlighting = GrammarPool::default();
         let missing = Grammars::from([(Language::Rust, Err("нет".into()))]);
         highlighting.lock_state().free.push(missing);
-        let text = Buffer::opaque(Path::new("a.rs")).snapshot();
-        let request = Request {
+        let text = Buffer::without_text(Path::new("a.rs")).snapshot();
+        let request = HighlightRequest {
             language: Language::Rust,
             text,
         };

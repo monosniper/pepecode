@@ -2,7 +2,7 @@
 
 use std::{fs, sync::Arc, time::Duration};
 
-use pepe_lib::infra::guard::NOTICE;
+use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
     draw::{TextDecorations, pen::Tone},
     text::{UiText as Label, t},

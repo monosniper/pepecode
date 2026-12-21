@@ -536,7 +536,7 @@ fn fallen_or_cut_walk_is_survived() {
         h.cut_walks();
         h.key("Ctrl+Shift+N");
         h.work();
-        let said = Phrase::WalkLimit(pepe_lib::search::files::WALKED).to_string();
+        let said = Phrase::WalkLimit(pepe_lib::search::files::MAX_FILES).to_string();
         assert_eq!(h.notice().map(|it| it.0), Some(&*said));
         std::fs::write(h.path("упадёт.txt"), "").unwrap();
         h.watched(&["упадёт.txt"]);

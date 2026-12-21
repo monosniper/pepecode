@@ -88,13 +88,13 @@ pub(super) fn frames() -> Vec<Measure> {
                 if !(0.0..=room).contains(&(rig.left(&path) + step)) {
                     step = -step;
                 }
-                rig.timed(|rig| rig.edit(&path, Command::Shift(step)))
+                rig.timed(|rig| rig.edit(&path, Command::ScrollSideways(step)))
             })
             .collect();
         row("вбок", times, Percentile::P99);
         // Страница при области просмотра, сдвинутой к концу строк: все строки кадра новые.
         let left = rig.left(&path);
-        rig.edit(&path, Command::Shift(room - left));
+        rig.edit(&path, Command::ScrollSideways(room - left));
         let times = (0..FRAMES)
             .map(|_| {
                 let top = rig.top(&path);
@@ -113,7 +113,7 @@ pub(super) fn frames() -> Vec<Measure> {
             column: 10,
         };
         let select = false;
-        rig.edit(&path, Command::Place { cursor, select });
+        rig.edit(&path, Command::SetCaret { cursor, select });
         for name in ["правка при сдвиге", "правка"] {
             let mut times = Vec::new();
             for _ in 0..FRAMES {
@@ -122,7 +122,7 @@ pub(super) fn frames() -> Vec<Measure> {
             }
             row(name, times, Percentile::P50);
             let left = rig.left(&path);
-            rig.edit(&path, Command::Shift(-left));
+            rig.edit(&path, Command::ScrollSideways(-left));
         }
     }
 
@@ -241,7 +241,7 @@ pub(super) fn wrap() -> Vec<Measure> {
         column: 4,
     };
     let select = false;
-    rig.edit(&path, Command::Place { cursor, select });
+    rig.edit(&path, Command::SetCaret { cursor, select });
     let mut typed = Vec::new();
     for _ in 0..100 {
         typed.push(rig.timed(|rig| rig.type_text("x")));

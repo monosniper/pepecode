@@ -143,7 +143,7 @@ impl OpenText {
     }
 
     fn shift(&mut self, (cells, rows): (f64, f64)) {
-        self.editor.apply(Command::Shift(cells));
+        self.editor.apply(Command::ScrollSideways(cells));
         self.editor.apply(Command::Scroll(rows));
     }
 
@@ -256,7 +256,7 @@ impl OpenText {
     /// Команда тексту; правка - в журнал.
     /// Курсоры, прокрутка и свёртки - как в месте `placement`.
     pub(super) fn put(&mut self, placement: &Placement) {
-        placement.put(&mut self.editor);
+        placement.apply_to(&mut self.editor);
     }
 
     /// Весь текст - другой, курсор - в начало; не текст не трогается.
@@ -268,7 +268,7 @@ impl OpenText {
         self.apply(Command::Insert(text.into()));
         let cursor = Cursor { line: 0, column: 0 };
         let select = false;
-        self.apply(Command::Place { cursor, select });
+        self.apply(Command::SetCaret { cursor, select });
     }
 
     pub(super) fn apply(&mut self, command: Command) {
@@ -383,11 +383,11 @@ impl OpenText {
         let cells = match delta {
             MouseScrollDelta::LineDelta(0.0, _) => None,
             MouseScrollDelta::LineDelta(across, _) => {
-                Some(WheelInput::Push(-f64::from(across) * WHEEL_LINES))
+                Some(WheelInput::Notch(-f64::from(across) * WHEEL_LINES))
             }
             MouseScrollDelta::PixelDelta(by) => (phase != TouchPhase::Ended
                 && by.x.abs() > by.y.abs())
-            .then(|| WheelInput::Drag(-by.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
+            .then(|| WheelInput::Fingers(-by.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
         };
         let rows = match delta {
             MouseScrollDelta::LineDelta(_, 0.0) => None,

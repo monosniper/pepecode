@@ -41,12 +41,16 @@ impl Editor {
             let (indent, step) = self.indent(line, usize::MAX);
             let text = format!("{lb}{indent}{step}{lb}{indent}");
             let range = self.selected();
-            let changed = self.edit(range.clone(), &self.fit(&text, range), false);
+            let changed = self.edit(
+                range.clone(),
+                &self.normalize_line_breaks(&text, range),
+                false,
+            );
             let inside = Cursor {
                 line: line + 1,
                 column: indent.chars().count() + step.len(),
             };
-            (self.cursor, self.anchor, self.goal) = (inside, inside, inside.column);
+            (self.cursor, self.anchor, self.goal_column) = (inside, inside, inside.column);
 
             return changed;
         }
@@ -62,7 +66,11 @@ impl Editor {
         let text = format!("{lb}{indent}{step}");
         let range = self.selected();
 
-        self.edit(range.clone(), &self.fit(&text, range), false)
+        self.edit(
+            range.clone(),
+            &self.normalize_line_breaks(&text, range),
+            false,
+        )
     }
 
     /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
@@ -92,7 +100,7 @@ impl Editor {
             ..at
         };
         (self.cursor, self.anchor) = (down(cursor), down(anchor));
-        self.goal = self.cursor.column;
+        self.goal_column = self.cursor.column;
 
         true
     }
@@ -121,26 +129,26 @@ impl Editor {
             line: after,
             column: column.min(self.len(after)),
         };
-        (self.cursor, self.anchor, self.goal) = (cursor, cursor, goal);
+        (self.cursor, self.anchor, self.goal_column) = (cursor, cursor, goal);
 
         true
     }
 
     /// См. `Command::InsertLine`.
     pub(super) fn insert_line(&mut self, text: &str) -> bool {
-        let (cursor, goal, lines) = (self.cursor, self.goal, self.buffer.line_count());
+        let (cursor, goal, lines) = (self.cursor, self.goal_column, self.buffer.line_count());
         let at = self.buffer.index(Cursor {
             line: cursor.line,
             column: 0,
         });
-        if !self.edit(at..at, &self.fit(text, at..at), false) {
+        if !self.edit(at..at, &self.normalize_line_breaks(text, at..at), false) {
             return false;
         }
         let cursor = Cursor {
             line: cursor.line + self.buffer.line_count() - lines,
             ..cursor
         };
-        (self.cursor, self.anchor, self.goal) = (cursor, cursor, goal);
+        (self.cursor, self.anchor, self.goal_column) = (cursor, cursor, goal);
 
         true
     }
@@ -166,9 +174,13 @@ impl Editor {
         for (start, end, text) in edits {
             let start = self.buffer.index(self.clamp(start));
             let range = start..self.buffer.index(self.clamp(end)).max(start);
-            if self.edit(range.clone(), &self.fit(&text, range), false) {
+            if self.edit(
+                range.clone(),
+                &self.normalize_line_breaks(&text, range),
+                false,
+            ) {
                 if let Some(last) = self.undo.last_mut() {
-                    last.joined = changed;
+                    last.undone_with_previous = changed;
                 }
                 changed = true;
             }
@@ -178,7 +190,7 @@ impl Editor {
     }
 
     /// Правки `edits` в стороне от курсора, см. `Command::Amend`.
-    pub(super) fn amend(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
+    pub(super) fn replace_elsewhere(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
         let at = |editor: &Self, cursor| editor.buffer.index(editor.clamp(cursor));
         let (mut cursor, mut anchor) = (at(self, self.cursor), at(self, self.anchor));
         // Область просмотра тоже остаётся на своём тексте.
@@ -190,7 +202,11 @@ impl Editor {
                 let (start, end) = (at(self, *start), at(self, *end));
                 let end = end.max(start);
 
-                (start, end, self.fit(text, start..end).chars().count())
+                (
+                    start,
+                    end,
+                    self.normalize_line_breaks(text, start..end).chars().count(),
+                )
             })
             .collect();
         if !self.replace(edits) {
@@ -213,7 +229,7 @@ impl Editor {
 
     /// Текст для вставки на место `range`: переводы строк приведены к переводу файла, а на краях
     /// дополнены так, чтобы не слиться с одиночным соседним `\r` или `\n` в один перевод.
-    pub(super) fn fit(&self, text: &str, range: Range<usize>) -> String {
+    pub(super) fn normalize_line_breaks(&self, text: &str, range: Range<usize>) -> String {
         let rope = &self.buffer.text;
         let before = range.start.checked_sub(1).map(|at| rope.char(at));
         let after = (range.end < rope.len_chars()).then(|| rope.char(range.end));
@@ -259,7 +275,7 @@ impl Editor {
                 cursor: self.cursor,
                 anchor: self.anchor,
                 others: Vec::new(),
-                joined: false,
+                undone_with_previous: false,
             }),
         }
         self.redo.clear();
@@ -271,7 +287,7 @@ impl Editor {
     /// Набор парного знака: открывающая скобка или кавычка дописывает закрывающую, выделение
     /// оборачивается ими, а закрывающий знак перед таким же перешагивается. `None` - набран
     /// не парный знак или пара здесь не нужна: он набирается как обычный.
-    pub(super) fn pair(&mut self, text: &str) -> Option<bool> {
+    pub(super) fn type_paired(&mut self, text: &str) -> Option<bool> {
         let mut signs = text.chars();
         let (Some(sign), None) = (signs.next(), signs.next()) else {
             return None;
@@ -296,7 +312,7 @@ impl Editor {
             };
             let same = start.line == end.line;
             (self.anchor, self.cursor) = (shift(start, 1), shift(end, usize::from(same)));
-            self.goal = self.cursor.column;
+            self.goal_column = self.cursor.column;
 
             return Some(true);
         }
@@ -356,11 +372,11 @@ mod tests {
     #[test]
     fn amend_keeps_the_cursor_selection_and_view_on_their_text() {
         let mut editor = Editor::new(buffer("amend", "<?php\n\nclass A {}\n$b = new B();\n"));
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor { line: 3, column: 9 },
             select: false,
         });
-        editor.apply(Command::Place {
+        editor.apply(Command::SetCaret {
             cursor: Cursor {
                 line: 3,
                 column: 12,
@@ -373,7 +389,7 @@ mod tests {
             Cursor { line: 1, column: 0 },
             "use X\\B;\n".into(),
         )];
-        assert!(editor.apply(Command::Amend(edits)));
+        assert!(editor.apply(Command::ReplaceElsewhere(edits)));
         assert_eq!(
             text(&editor),
             "<?php\nuse X\\B;\n\nclass A {}\n$b = new B();\n"

@@ -8,10 +8,10 @@ use std::{
 
 use pepe_core::Cursor;
 use pepe_lib::{
-    lsp::Places,
+    lsp::PlacesKind,
     nav::{
-        hierarchy::{Said, Step, Type},
-        marks::{MethodMark, shift},
+        hierarchy::{HierarchyAnswer, HierarchyStep, Type},
+        method_icons::{MethodLinks, shift},
     },
 };
 use pepe_ui::draw::TextDecorations;
@@ -32,7 +32,7 @@ use crate::{
 /// Знаки у методов текста и ссылка под указателем в нём.
 #[derive(Default)]
 pub(super) struct MethodIcons {
-    pub(super) marks: Vec<MethodMark>,
+    pub(super) marks: Vec<MethodLinks>,
     /// Ревизия текста, к которой относятся строки знаков.
     pub(super) revision: Option<u64>,
     /// Знаки у методов и слово-ссылка; куски сравниваются по месту, поэтому меняются, только
@@ -148,12 +148,12 @@ impl Nav {
         if !asks {
             return;
         }
-        for (step, item) in self.hierarchy.asked(steps) {
+        for (step, item) in self.hierarchy.mark_asked(steps) {
             let asked = match (&step, item) {
-                (Step::Outline(file), _) => Asked::Outline(file.clone()),
-                (Step::Prepare(file, at), _) => Asked::Prepare(file.clone(), *at),
-                (Step::Supers(_), Some(item)) => Asked::Supertypes(Box::new(item)),
-                (Step::Subs(_), Some(item)) => Asked::Subtypes(Box::new(item)),
+                (HierarchyStep::Outline(file), _) => Asked::Outline(file.clone()),
+                (HierarchyStep::Prepare(file, at), _) => Asked::Prepare(file.clone(), *at),
+                (HierarchyStep::Supers(_), Some(item)) => Asked::Supertypes(Box::new(item)),
+                (HierarchyStep::Subs(_), Some(item)) => Asked::Subtypes(Box::new(item)),
                 _ => continue,
             };
             let question = Question {
@@ -182,7 +182,7 @@ impl Nav {
     /// отказ и сброс отвечающего - шаг спросят снова.
     pub(super) fn hierarchy_answered(
         &mut self,
-        step: Step,
+        step: HierarchyStep,
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
@@ -190,14 +190,16 @@ impl Nav {
             Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => said,
             // Сервер иерархии не умеет: шаг не спрашивается снова.
             Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return,
-            _ => return self.hierarchy.unask(&step),
+            _ => return self.hierarchy.forget_step(&step),
         };
         let said = match &*said.found {
-            ServerAnswer::TypeHierarchy(items) => Said::Items(Some(items.clone())),
-            ServerAnswer::Symbols(symbols) => Said::Outline(Type::all(symbols.as_deref())),
+            ServerAnswer::TypeHierarchy(items) => HierarchyAnswer::Items(Some(items.clone())),
+            ServerAnswer::Symbols(symbols) => {
+                HierarchyAnswer::Outline(Type::all(symbols.as_deref()))
+            }
             _ => return,
         };
-        self.hierarchy.answered(step, said);
+        self.hierarchy.record_answer(step, said);
         self.resolve_all(cx);
     }
 
@@ -230,8 +232,8 @@ impl Nav {
                 return;
             }
             let method = match mark.up {
-                true => Places::Definition,
-                false => Places::Implementation,
+                true => PlacesKind::Definition,
+                false => PlacesKind::Implementation,
             };
             let anchor = Anchor::Text(path.clone(), (line, 0));
             return self.open_menu(places, (method, mark.name, None), anchor, cx);
@@ -244,7 +246,7 @@ impl Nav {
                 line,
                 column: place.column,
             };
-            self.define(Places::Implementation, Some(from), cx);
+            self.define(PlacesKind::Implementation, Some(from), cx);
         }
     }
 }

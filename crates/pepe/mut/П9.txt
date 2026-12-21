@@ -317,13 +317,13 @@
 
 # 9.57 поставленное до проверки не найдено
 @ requirements/mod.rs
--                    needs::found(&mut now, lack.missing);
+-                    requirements::mark_installed(&mut now, lack.missing);
 
 # 9.58 после установки окружение не проверяется
 @ requirements/mod.rs
 -                self.check(cx);
--                if let Missing::Grammar(_) = lack.missing {
-+                if let Missing::Grammar(_) = lack.missing {
+-                if let Installable::Grammar(_) = lack.missing {
++                if let Installable::Grammar(_) = lack.missing {
 
 # 9.59 поставленная грамматика разбору не сказана
 @ requirements/mod.rs

@@ -14,7 +14,7 @@ enum ListStep {
 }
 
 /// Общая таблица шага всех списков: строка, страница, край.
-fn shift_of(act: Option<KeyAction>) -> Option<ListStep> {
+fn step_for_action(act: Option<KeyAction>) -> Option<ListStep> {
     match act? {
         KeyAction::ListUp | KeyAction::ListExtendUp => Some(ListStep::Line(-1)),
         KeyAction::ListDown | KeyAction::ListExtendDown => Some(ListStep::Line(1)),
@@ -29,7 +29,7 @@ fn shift_of(act: Option<KeyAction>) -> Option<ListStep> {
 /// Строки прокрутки списка без выбора действием `act`: `step` - на строку, `page` - на
 /// страницу, края - к краям. `None` - действие не листает.
 pub fn scroll_lines(act: Option<KeyAction>, step: f64, page: f64) -> Option<f64> {
-    shift_of(act).map(|shift| match shift {
+    step_for_action(act).map(|shift| match shift {
         ListStep::Line(sign) => sign as f64 * step,
         ListStep::Page(sign) => sign as f64 * page,
         ListStep::Edge(sign) => sign as f64 * TO_EDGE,
@@ -40,14 +40,15 @@ pub fn scroll_lines(act: Option<KeyAction>, step: f64, page: f64) -> Option<f64>
 /// Строки и страницы упираются в края, а не идут по кругу; края - если `edges` (у списка под
 /// строкой ввода Home и End остаются полю). Строки, для которых `skip` истинно (заголовки
 /// групп), переступаются в сторону шага. `None` - действие не для списка или он пуст.
-pub fn pick(
+pub fn next_selected(
     act: Option<KeyAction>,
     picked: usize,
     (count, page): (usize, usize),
     edges: bool,
     skip: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    let shift = shift_of(act).filter(|shift| edges || !matches!(shift, ListStep::Edge(_)))?;
+    let shift =
+        step_for_action(act).filter(|shift| edges || !matches!(shift, ListStep::Edge(_)))?;
     let last = count.checked_sub(1)?;
     let (to, toward) = match shift {
         ListStep::Line(sign) => (picked.saturating_add_signed(sign), sign),
@@ -89,35 +90,35 @@ mod tests {
         let none = |_| false;
         let (up, down) = (Some(KeyAction::ListUp), Some(KeyAction::ListDown));
         let (home, end) = (Some(KeyAction::ListFirst), Some(KeyAction::ListLast));
-        assert_eq!(pick(down, 9, (10, 4), true, none), Some(9));
-        assert_eq!(pick(up, 0, (10, 4), true, none), Some(0));
+        assert_eq!(next_selected(down, 9, (10, 4), true, none), Some(9));
+        assert_eq!(next_selected(up, 0, (10, 4), true, none), Some(0));
         assert_eq!(
-            pick(Some(KeyAction::ListPageDown), 3, (10, 4), true, none),
+            next_selected(Some(KeyAction::ListPageDown), 3, (10, 4), true, none),
             Some(7)
         );
         assert_eq!(
-            pick(Some(KeyAction::ListPageDown), 7, (10, 4), true, none),
+            next_selected(Some(KeyAction::ListPageDown), 7, (10, 4), true, none),
             Some(9)
         );
         assert_eq!(
-            pick(Some(KeyAction::ListPageUp), 2, (10, 4), true, none),
+            next_selected(Some(KeyAction::ListPageUp), 2, (10, 4), true, none),
             Some(0)
         );
-        assert_eq!(pick(end, 2, (10, 4), true, none), Some(9));
-        assert_eq!(pick(home, 5, (10, 4), true, none), Some(0));
+        assert_eq!(next_selected(end, 2, (10, 4), true, none), Some(9));
+        assert_eq!(next_selected(home, 5, (10, 4), true, none), Some(0));
         // У списка под строкой ввода Home и End остаются полю; пустой список клавиш не берёт.
-        assert_eq!(pick(home, 5, (10, 4), false, none), None);
-        assert_eq!(pick(down, 0, (0, 4), true, none), None);
+        assert_eq!(next_selected(home, 5, (10, 4), false, none), None);
+        assert_eq!(next_selected(down, 0, (0, 4), true, none), None);
         assert_eq!(
-            pick(Some(KeyAction::ListAccept), 0, (10, 4), true, none),
+            next_selected(Some(KeyAction::ListAccept), 0, (10, 4), true, none),
             None
         );
         // Заголовки 0 и 4 переступаются в сторону шага, у края - обратно.
         let title = |row| row == 0 || row == 4;
-        assert_eq!(pick(down, 3, (10, 4), true, title), Some(5));
-        assert_eq!(pick(up, 5, (10, 4), true, title), Some(3));
-        assert_eq!(pick(up, 1, (10, 4), true, title), Some(1));
-        assert_eq!(pick(home, 7, (10, 4), true, title), Some(1));
+        assert_eq!(next_selected(down, 3, (10, 4), true, title), Some(5));
+        assert_eq!(next_selected(up, 5, (10, 4), true, title), Some(3));
+        assert_eq!(next_selected(up, 1, (10, 4), true, title), Some(1));
+        assert_eq!(next_selected(home, 7, (10, 4), true, title), Some(1));
         assert_eq!(nearest_selectable(0, 1, 9, title), 1);
         assert_eq!(scroll_lines(end, 1.0, 5.0), Some(TO_EDGE));
         assert_eq!(

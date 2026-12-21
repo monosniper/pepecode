@@ -36,12 +36,12 @@
 
 # b.06 щелчки колеса не накапливаются
 @ widget/scroll.rs
--                self.start(drawn, rest + path, PUSH_DECAY, span, now)
-+                self.start(drawn, path + 0.0 * rest, PUSH_DECAY, span, now)
+-                self.start(drawn, rest + path, NOTCH_DECAY, span, now)
++                self.start(drawn, path + 0.0 * rest, NOTCH_DECAY, span, now)
 
 # b.07 щелчок прибавляется к инерции
 @ widget/scroll.rs
--                let pushed = self.animation.filter(|glide| glide.decay == PUSH_DECAY);
+-                let pushed = self.animation.filter(|glide| glide.decay == NOTCH_DECAY);
 +                let pushed = self.animation;
 
 # b.08 инерция не гаснет
@@ -53,7 +53,7 @@
 # b.09 инерция гаснет как щелчок
 @ widget/scroll.rs
 -                self.start(drawn, path, INERTIA_DECAY, span, now)
-+                self.start(drawn, path, PUSH_DECAY, span, now)
++                self.start(drawn, path, NOTCH_DECAY, span, now)
 
 # b.10 скорость пальцев не гаснет, пока они стоят
 @ widget/scroll.rs
@@ -124,8 +124,8 @@
 
 # b.22 колесо вбок не листает
 @ texts/open.rs
--                Some(WheelInput::Push(-f64::from(across) * WHEEL_LINES))
-+                Some(WheelInput::Push(0.0 * f64::from(across) * WHEEL_LINES))
+-                Some(WheelInput::Notch(-f64::from(across) * WHEEL_LINES))
++                Some(WheelInput::Notch(0.0 * f64::from(across) * WHEEL_LINES))
 
 # b.23 косой жест листает обе оси
 @ texts/open.rs

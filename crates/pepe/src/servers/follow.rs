@@ -172,7 +172,7 @@ impl Servers {
                 self.follow(&path, cx);
             }
             ServerAnswer::Symbols(Some(symbols)) => {
-                let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
+                let found = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
                 let (symbols, found) = (symbols.clone(), Arc::new(found));
                 let shape = OutlineState(OutlineView {
                     revision,

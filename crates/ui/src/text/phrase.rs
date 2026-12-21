@@ -111,7 +111,7 @@ pub enum Phrase<'a> {
     },
     BadPattern {
         at: usize,
-        problem: pepe_core::Problem,
+        problem: pepe_core::PatternError,
     },
     Replaced {
         count: usize,

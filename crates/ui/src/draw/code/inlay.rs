@@ -1,6 +1,6 @@
 //! Подсказки в коде: место под них в разложенной строке, плашки с подписью и щелчок по ним.
 
-use pepe_core::{Cursor, Editor, Inlay, cells::seek};
+use pepe_core::{Cursor, Editor, Inlay, cells::column_at_cell};
 
 use crate::draw::fonts::glyphs::LaidOutLine;
 
@@ -46,12 +46,12 @@ pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     let inlays = editor.inlays(index);
     let chunks = editor.buffer().line_chunks(index);
     if inlays.is_empty() {
-        return seek(chunks, cell);
+        return column_at_cell(chunks, cell);
     }
     let line = editor.buffer().line(index, 0..usize::MAX);
     let (mut at, mut extra) = ((0, 0), 0);
     let mut next = inlays.iter().peekable();
-    for sign in pepe_core::cells::walk(&line, 0) {
+    for sign in pepe_core::cells::graphemes(&line, 0) {
         if at.1 + extra >= cell {
             break;
         }

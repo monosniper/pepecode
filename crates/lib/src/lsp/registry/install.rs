@@ -11,7 +11,7 @@ use std::{
     time::Duration,
 };
 
-use super::{Entry, Install};
+use super::{Install, ServerEntry};
 use crate::infra::process::call;
 use crate::lsp::Program;
 use crate::text::{self, Phrase, t};
@@ -21,7 +21,7 @@ const INSTALL: Duration = Duration::from_secs(600);
 
 /// Команда запуска сервера записи `entry`: найденного или поставленного в каталог серверов.
 /// Вызывать из фонового потока.
-pub fn provide(entry: &Entry) -> Result<Program, String> {
+pub fn find_or_install(entry: &ServerEntry) -> Result<Program, String> {
     let home = crate::platform::home().ok_or(t(text::UiText::NoHome))?;
     let data = crate::platform::data().ok_or(t(text::UiText::NoHome))?;
     let look = |name: &str| crate::infra::process::tool(name, &home);
@@ -31,7 +31,7 @@ pub fn provide(entry: &Entry) -> Result<Program, String> {
 
 /// `provide` с каталогом серверов `servers` и поиском программ `look`.
 fn prepare(
-    entry: &Entry,
+    entry: &ServerEntry,
     home: &Path,
     servers: &Path,
     look: &dyn Fn(&str) -> Option<PathBuf>,
@@ -169,7 +169,7 @@ fn last_line(output: &str) -> String {
     last.unwrap_or(t(text::UiText::NoExplanation)).to_owned()
 }
 
-impl Entry {
+impl ServerEntry {
     /// Как поставить сервер руками: команда для терминала. `servers` - каталог серверов.
     pub fn install_command(&self, servers: &Path) -> String {
         let place = self.dir(servers);
@@ -230,8 +230,8 @@ mod tests {
         (place, look)
     }
 
-    fn entry(command: &str, install: Install) -> Entry {
-        Entry {
+    fn entry(command: &str, install: Install) -> ServerEntry {
+        ServerEntry {
             name: "own".into(),
             modules: Vec::new(),
             command: command.into(),

@@ -10,7 +10,8 @@ use std::{
 };
 
 use pepe_lib::viewers::pdf::{
-    AROUND, Document, Frame, PdfPart, THUMBS_AROUND, layout, part_at, pdf_frame, visible,
+    Document, KEPT_PAGES_AROUND, PdfLayout, PdfPart, THUMBS_AROUND, layout, part_at, pdf_frame,
+    visible,
 };
 use pepe_ui::{
     draw::pen::{PdfPages, PdfStrip, Pen},
@@ -65,19 +66,19 @@ pub(super) struct PdfTab {
 }
 
 /// Рамка PDF в месте `room`: строка - строка кода по виду, а не по общему размеру кода.
-pub(super) fn frame_in(room: Rect, seen: &ViewReader) -> Frame {
+pub(super) fn frame_in(room: Rect, seen: &ViewReader) -> PdfLayout {
     let look = seen.look();
     let cell = seen.fonts().cell(look.scale);
     let frame = pdf_frame(room.area(), look.scale.ui, cell);
 
-    Frame {
+    PdfLayout {
         line: look.line().max(1),
         ..frame
     }
 }
 
 /// Строки страниц и видимых в рамке `frame`.
-fn rows(placed: &[(usize, usize)], frame: Frame, gap: usize) -> Rows<'static> {
+fn rows(placed: &[(usize, usize)], frame: PdfLayout, gap: usize) -> Rows<'static> {
     let bottom = placed.last().map_or(0, |(top, height)| top + height + gap);
 
     Rows::Even {
@@ -104,20 +105,20 @@ impl PdfTab {
     }
 
     /// Верх и высота страниц в рамке `frame`.
-    pub(super) fn placed(&self, frame: Frame) -> Vec<(usize, usize)> {
+    pub(super) fn placed(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.width, frame.gap)
     }
 
     /// Верх и высота миниатюр в рамке `frame`.
-    pub(super) fn thumbs_placed(&self, frame: Frame) -> Vec<(usize, usize)> {
+    pub(super) fn thumbs_placed(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.thumb, frame.thumb_gap())
     }
 
-    fn page_rows(&self, frame: Frame) -> Rows<'static> {
+    fn page_rows(&self, frame: PdfLayout) -> Rows<'static> {
         rows(&self.placed(frame), frame, frame.gap)
     }
 
-    fn strip_rows(&self, frame: Frame) -> Rows<'static> {
+    fn strip_rows(&self, frame: PdfLayout) -> Rows<'static> {
         rows(&self.thumbs_placed(frame), frame, frame.thumb_gap())
     }
 
@@ -142,7 +143,7 @@ impl PdfTab {
     pub(super) fn wheel(
         &mut self,
         (x, wheel): (f64, super::WheelEvent),
-        (frame, line): (Frame, f64),
+        (frame, line): (PdfLayout, f64),
         now: Instant,
     ) {
         match part_at(x, frame) {
@@ -158,13 +159,13 @@ impl PdfTab {
     }
 
     /// Шаг клавишей на `lines` строк с доездом.
-    pub(super) fn push(&mut self, lines: f64, frame: Frame, now: Instant) {
+    pub(super) fn push(&mut self, lines: f64, frame: PdfLayout, now: Instant) {
         let rows = self.page_rows(frame);
         self.pages_scroll.scroll_smoothly(lines, rows, now);
     }
 
     /// Страницы встают на начало страницы `page`, без доезда.
-    pub(super) fn go_to(&mut self, page: usize, frame: Frame, now: Instant) {
+    pub(super) fn go_to(&mut self, page: usize, frame: PdfLayout, now: Instant) {
         let placed = self.placed(frame);
         let Some(&(top, _)) = placed.get(page) else {
             return;
@@ -177,7 +178,7 @@ impl PdfTab {
 
     /// Страница посередине нарисованного в `now`, подъезд полосы к ней, забывание далёкого;
     /// что из страниц и миниатюр нужно экрану.
-    fn step(&mut self, frame: Frame, now: Instant) -> BTreeSet<PageRequest> {
+    fn step(&mut self, frame: PdfLayout, now: Instant) -> BTreeSet<PageRequest> {
         let line = frame.line as f64;
         let placed = self.placed(frame);
         let top = self.pages_scroll.drawn_top(now) * line;
@@ -186,7 +187,7 @@ impl PdfTab {
         self.current = (placed.iter())
             .rposition(|&(at, _)| at as f64 <= middle)
             .unwrap_or(0);
-        let keep = shown.start.saturating_sub(AROUND)..shown.end + AROUND;
+        let keep = shown.start.saturating_sub(KEPT_PAGES_AROUND)..shown.end + KEPT_PAGES_AROUND;
         self.drawn.retain(|page, _| keep.contains(page));
         let pages = shown.map(|page| PageRequest {
             page,
@@ -268,7 +269,7 @@ impl PdfTab {
     }
 
     /// Шаг в `now` и просьбы нарисовать видимое: ненужное снимается, недостающее просится.
-    pub(super) fn settle(&mut self, path: &Path, frame: Frame, cx: &mut Cx<super::Viewers>) {
+    pub(super) fn settle(&mut self, path: &Path, frame: PdfLayout, cx: &mut Cx<super::Viewers>) {
         let wanted = self.step(frame, cx.now);
         let dropped: Vec<PageRequest> = (self.pending_requests.iter())
             .filter(|job| !wanted.contains(job))
@@ -302,7 +303,7 @@ impl PdfTab {
     /// Страницы и полоса миниатюр в месте `room` в `now`; под указателем - миниатюра `lit`.
     pub(super) fn paint(
         &self,
-        (room, frame): ((usize, usize), Frame),
+        (room, frame): ((usize, usize), PdfLayout),
         (now, lit): (Instant, Option<usize>),
         pen: &mut Pen,
     ) {
@@ -324,7 +325,7 @@ impl PdfTab {
     pub(super) fn strip_of<'a>(
         &'a self,
         thumbs: &'a [(usize, usize)],
-        frame: Frame,
+        frame: PdfLayout,
         now: Instant,
     ) -> PdfStrip<'a> {
         PdfStrip {
@@ -341,7 +342,7 @@ impl PdfTab {
     /// Миниатюра под точкой `at` от угла места `room`.
     pub(super) fn thumb_at(
         &self,
-        (room, frame): ((usize, usize), Frame),
+        (room, frame): ((usize, usize), PdfLayout),
         (at, now): ((f64, f64), Instant),
         pen: &Pen,
     ) -> Option<usize> {

@@ -11,23 +11,23 @@ pub mod file_ops;
 pub mod file_undo;
 
 /// Корзина.
-pub trait Bin {
+pub trait Trash {
     /// Убирает `path`; метка - для `back`, если корзина её даёт.
-    fn put(&self, path: &Path) -> Result<Option<OsString>, String>;
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, String>;
     /// Возвращает убранное с меткой `id` на прежнее место.
-    fn back(&self, id: &OsStr) -> Result<(), String>;
+    fn restore(&self, id: &OsStr) -> Result<(), String>;
 }
 
 /// Корзина системы.
 #[derive(Debug)]
-pub struct SystemBin;
+pub struct SystemTrash;
 
-impl Bin for SystemBin {
-    fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
+impl Trash for SystemTrash {
+    fn trash(&self, path: &Path) -> Result<Option<OsString>, String> {
         crate::platform::trash(path)
     }
 
-    fn back(&self, id: &OsStr) -> Result<(), String> {
+    fn restore(&self, id: &OsStr) -> Result<(), String> {
         crate::platform::restore(id)
     }
 }

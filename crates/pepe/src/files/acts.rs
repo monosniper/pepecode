@@ -160,7 +160,7 @@ impl Files {
             return;
         };
         let marked = || -> Vec<PathBuf> {
-            let marked = shelf.tree.marked();
+            let marked = shelf.tree.selected_nodes();
 
             marked.iter().map(|node| node.path.clone()).collect()
         };
@@ -200,8 +200,10 @@ impl Files {
             act => match PathForm::of_act(act) {
                 Some(form) => {
                     let root = shelf.tree.root();
-                    let lines: Vec<String> =
-                        marked().iter().map(|path| form.of(path, root)).collect();
+                    let lines: Vec<String> = marked()
+                        .iter()
+                        .map(|path| form.format(path, root))
+                        .collect();
                     if !lines.is_empty() {
                         let said = Phrase::CopiedText(&lines.join(", ")).to_string();
                         cx.send(StatusMsg::Done(said));

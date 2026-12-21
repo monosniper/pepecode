@@ -33,7 +33,7 @@ pub fn start(state: Option<PathBuf>) {
     if WRITER.set(writer).is_err() {
         return;
     }
-    crate::infra::guard::spawn(crate::infra::guard::LOG_THREAD, move || {
+    crate::infra::panics::spawn(crate::infra::panics::LOG_THREAD, move || {
         let path = state.map(|state| state.join("pepe.log"));
         let reopen = || path.as_deref().and_then(open);
         let mut file = reopen();

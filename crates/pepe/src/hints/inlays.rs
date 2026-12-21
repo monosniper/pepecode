@@ -8,7 +8,7 @@ use std::{
 };
 
 use pepe_core::{Cursor, Inlay};
-use pepe_lib::{hints::inlays::inlay, lang::syntax::follow::moved};
+use pepe_lib::{hints::inlays::inlay, lang::syntax::edit_tracking::place_after_edit};
 
 use super::{Hints, msg::HintsMsg, view::InlayHintsView};
 use crate::{
@@ -190,7 +190,7 @@ impl Hints {
         };
         known.list.retain_mut(|inlay| {
             let at = (inlay.at.line, inlay.at.column);
-            let ((line, column), kept) = moved(at, &moves, |spot| spot.chars);
+            let ((line, column), kept) = place_after_edit(at, &moves, |spot| spot.chars);
             inlay.at = Cursor { line, column };
 
             kept
