@@ -240,7 +240,7 @@
 
 # 6.41 список: строк меньше, а верх прежний
 @ widget/list.rs
--        self.position = self.position.min(rows.last());
+-        self.position = self.position.min(rows.max_top());
 
 # 6.42 список: разная высота листается строками
 @ widget/list.rs

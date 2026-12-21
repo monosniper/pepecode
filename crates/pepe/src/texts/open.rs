@@ -407,7 +407,7 @@ impl OpenText {
 
     /// Когда текст стоит: после последнего доезда.
     pub(super) fn scroll_end_time(&self) -> Option<Instant> {
-        let glides = [self.vertical.glide(), self.horizontal.glide()];
+        let glides = [self.vertical.animation(), self.horizontal.animation()];
 
         glides.into_iter().flatten().map(|glide| glide.end()).max()
     }
@@ -547,8 +547,8 @@ impl ComputeView<Viewport> for OpenText {
         ViewportView {
             top: self.editor.top(),
             left: self.editor.left(),
-            vertical_animation: self.vertical.glide(),
-            horizontal_animation: self.horizontal.glide(),
+            vertical_animation: self.vertical.animation(),
+            horizontal_animation: self.horizontal.animation(),
             rows: sheet.rows(area.height),
             grid: sheet.grid,
             total: self.editor.rows(),

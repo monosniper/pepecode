@@ -463,7 +463,7 @@ impl Component for ClaudeChats {
     /// Список едет - кадры.
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
         Some(Deadline {
-            at: self.listed.get(&())?.list.due(now)?,
+            at: self.listed.get(&())?.list.animation_end(now)?,
             redraw: RedrawNeed::UntilDeadline,
             name: SCROLL_DEADLINE,
         })

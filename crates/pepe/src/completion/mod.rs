@@ -590,7 +590,7 @@ impl Component for Completion {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let at = self.open_list.get(&())?.list.due(now)?;
+        let at = self.open_list.get(&())?.list.animation_end(now)?;
 
         Some(Deadline {
             at,

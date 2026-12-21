@@ -180,7 +180,7 @@ pub struct Scroll {
 }
 
 impl Scroll {
-    pub fn glide(&self) -> Option<MoveAnimation> {
+    pub fn animation(&self) -> Option<MoveAnimation> {
         self.animation
     }
 

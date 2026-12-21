@@ -298,7 +298,7 @@ impl Menu {
     }
 
     pub(super) fn due(&self, now: Instant) -> Option<Instant> {
-        self.list.due(now)
+        self.list.animation_end(now)
     }
 
     /// Вид меню; серое - чего сейчас не сделать, по `off`.

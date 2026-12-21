@@ -602,6 +602,6 @@ impl Vcs {
     }
 
     pub(super) fn branch_due(&self, now: Instant) -> Option<Instant> {
-        self.branches.get(&())?.list.due(now)
+        self.branches.get(&())?.list.animation_end(now)
     }
 }

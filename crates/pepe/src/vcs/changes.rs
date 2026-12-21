@@ -227,6 +227,6 @@ impl Vcs {
     }
 
     pub(super) fn change_due(&self, now: Instant) -> Option<Instant> {
-        self.changes.get(&())?.list.due(now)
+        self.changes.get(&())?.list.animation_end(now)
     }
 }

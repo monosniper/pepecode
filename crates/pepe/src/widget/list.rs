@@ -38,7 +38,7 @@ impl Rows<'_> {
     }
 
     /// Наибольшее место.
-    fn last(&self) -> f64 {
+    fn max_top(&self) -> f64 {
         match *self {
             Rows::Even { count, page } => count.saturating_sub(page) as f64,
             Rows::PartialLast { count, page } => (count as f64 - page).max(0.0),
@@ -80,7 +80,7 @@ impl ListScroll {
     fn span(&self, rows: Rows) -> ScrollRange {
         ScrollRange {
             position: self.position,
-            max: rows.last(),
+            max: rows.max_top(),
         }
     }
 
@@ -90,7 +90,7 @@ impl ListScroll {
         self.position += self
             .scroll
             .scroll_into_view(edges, view, self.position, now);
-        self.position = self.position.min(rows.last());
+        self.position = self.position.min(rows.max_top());
     }
 
     /// То же, а невидимая встаёт на долю `lead` высоты от верха, а не у ближнего края.
@@ -106,7 +106,7 @@ impl ListScroll {
     pub fn scroll_by(&mut self, path: f64, rows: Rows, now: Instant) {
         let to = self.scroll.drawn(self.position, now) + path;
         self.stop_animation(now);
-        self.position = to.clamp(0.0, rows.last());
+        self.position = to.clamp(0.0, rows.max_top());
     }
 
     /// Шаг клавишей на `lines` строк: с доездом, как щелчок колеса.
@@ -142,7 +142,7 @@ impl ListScroll {
     }
 
     pub fn animation(&self) -> Option<MoveAnimation> {
-        self.scroll.glide()
+        self.scroll.animation()
     }
 
     /// Место, нарисованное в `now`.
@@ -253,7 +253,7 @@ impl List {
     }
 
     /// До какого времени список едет и кадр нужен каждый; стоит - `None`.
-    pub fn due(&self, now: Instant) -> Option<Instant> {
+    pub fn animation_end(&self, now: Instant) -> Option<Instant> {
         self.scroll.animation_end(now)
     }
 
@@ -344,8 +344,8 @@ mod tests {
         let (now, mut list) = (Instant::now(), List::default());
         list.wheel(click(2.0), LINE, ROWS, now);
         assert_eq!(list.drawn_top(now), 0.0, "доезд только начат");
-        let end = list.due(now).unwrap();
-        assert!(list.due(end).is_none());
+        let end = list.animation_end(now).unwrap();
+        assert!(list.animation_end(end).is_none());
         assert_eq!((list.selected(), list.drawn_top(end)), (0, 6.0));
         list.wheel(fingers(10.0), LINE, ROWS, end);
         assert_eq!(list.drawn_top(end), 6.75, "путь пальцев - в строках кода");

@@ -526,7 +526,7 @@ impl Component for Search {
             SearchMode::File(files) => (&files.list, None),
             SearchMode::Grep(grep) => (&grep.list, grep.due),
         };
-        let glide = list.due(now).map(|at| Deadline {
+        let glide = list.animation_end(now).map(|at| Deadline {
             at,
             redraw: RedrawNeed::UntilDeadline,
             name: SCROLL_DEADLINE,
