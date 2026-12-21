@@ -11,7 +11,7 @@
 +        let _ = items;
      }
 
-# 17.02 ссылка под неподвижным указателем не гаснет с Ctrl
+# 17.02 ссылка под неподвижным указателем не исчезает с Ctrl
 @ nav/mod.rs
 -            ViewId::HeldModifiers(()) => self.update_link(cx),
 +            ViewId::HeldModifiers(()) if cx.views().modifiers_held(Gesture::Jump.mods()) => self.update_link(cx),
@@ -66,17 +66,17 @@
 -        if !(shown && same) {
 +        if !same {
 
-# 17.13 подсказка не гаснет от указателя
+# 17.13 подсказка не исчезает от указателя
 @ nav/mod.rs
 -            Some(true) => _ = self.hint.remove(&(), cx),
 +            Some(true) => {}
 
-# 17.14 подсказка не гаснет от клавиши
+# 17.14 подсказка не исчезает от клавиши
 @ nav/mod.rs
 -            Event::Exec(ExecEvent::UserInput(_)) => _ = self.hint.remove(&(), cx),
 +            Event::Exec(ExecEvent::UserInput(_)) => {}
 
-# 17.15 подсказка не гаснет сроком
+# 17.15 подсказка не исчезает сроком
 @ nav/mod.rs
 -        if self.hint.get(&()).is_some_and(|told| told.until <= cx.now) {
 +        if self.hint.get(&()).is_some_and(|told| told.until < cx.now - HINT_DURATION) {
@@ -93,18 +93,18 @@
 +                    let _ = &self.ctrl_word_key;
                  }
 
-# 17.18 знаки не едут за правкой
+# 17.18 значки не едут за правкой
 @ nav/marks.rs
 -            Some(moves) => shift(&mut signs.marks, &mut signs.decor.method_signs, &moves),
 +            Some(_) => {}
 
-# 17.19 строение прежнего текста ставит знаки
-= знаки строения о прежней ревизии сдвигаются по журналу до нынешней (`resolve`), пока журнал её помнит
+# 17.19 структура файла прежнего текста ставит значки
+= значки структуры файла о прежней ревизии сдвигаются по журналу до нынешней (`resolve`), пока журнал её помнит
 @ nav/marks.rs
 -        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision;
 +        let older = |text: &crate::texts::view::TextView| text.revision() > outline.revision + 1;
 
-# 17.27 знаки из прежнего строения не едут за правками после него
+# 17.27 значки из прежней структуры файла не едут за правками после неё
 @ nav/marks.rs
 -        if let Some(moves) = moves {
 +        if let Some(moves) = moves.filter(|_| false) {
@@ -116,23 +116,23 @@
 +            Reply::Answered(ServerResponse::Refused(NoAnswerReason::Unable)) => return self.hierarchy.forget_step(&step),
 
 # 17.21 ответ о слове после ухода указателя
-= ушедший указатель снимает вопрос (место `TARGET`): ответа на него не приходит
+= ушедший указатель отменяет вопрос (место запроса `TARGET`): ответа на него не приходит
 @ nav/mod.rs
 -        let link = (found && same && pointed).then_some(HoveredLink {
 +        let link = (found && same && (pointed || true)).then_some(HoveredLink {
 
-# 17.22 знак интерфейса молчит
+# 17.22 значок интерфейса молчит
 @ nav/marks.rs
 -            self.define(PlacesKind::Implementation, Some(from), cx);
 +            let _ = from;
 
-# 17.23 цель знака - список вместо перехода
+# 17.23 цель значка - список вместо перехода
 @ nav/marks.rs
 -            if places.len() == 1 {
 +            if places.len() == 0 {
 
 # 17.24 место ответа о ссылке без ревизии
-= правка снимает вопрос о слове и задаёт новый (место `TARGET`): ответ о прежней ревизии не приходит
+= правка отменяет вопрос о слове и задаёт новый (место запроса `TARGET`): ответ о прежней ревизии не приходит
 @ nav/mod.rs
 -        let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
 +        let same = cx.read::<Text>(&word.path).is_some();
@@ -147,7 +147,7 @@
 -            return cx.query(browse, NavMsg::Browsed);
 +            return drop(browse);
 
-# 17.28 нажатие знака у метода не ведёт к переходу
+# 17.28 нажатие значка у метода не ведёт к переходу
 @ texts/pointer.rs
 -            InputSource::ImplementationIcon(_) => cx.act(
 -                Action::Key(KeyAction::CodeDefinition),

@@ -1,4 +1,4 @@
-# 3c.01 кадр не просят после исчезновения экземпляра
+# 3c.01 кадр не просят после исчезновения вида
 @ system/window_loop.rs
 -            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
 +            redraw: self.exec.is_animating() || self.shown_frame == 0,
@@ -79,24 +79,24 @@
 -        crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
 +        let _ = crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE);
 
-# 3c.20 окно с клавишами тексты не сверяет
+# 3c.20 окно с фокусом тексты на диске не проверяет
 @ disk/mod.rs
 -                if focused && !was {
 +                if focused && was {
 
-# 3c.21 правки пропавшего окна не спасены
+# 3c.21 правки пропавшего окна не записаны в аварийную копию
 @ exec/mod.rs
      pub fn handle_window_lost(&mut self) {
          self.begin();
 -        self.rescue();
 
-# 3c.22 паника вне компонентов правок не спасает
+# 3c.22 паника вне компонентов правки в аварийную копию не пишет
 @ exec/mod.rs
      pub fn handle_internal_panic(&mut self) {
          self.begin();
 -        self.rescue();
 
-# 3c.23 череда паник вне компонентов окна не закрывает
+# 3c.23 несколько паник подряд вне компонентов окна не закрывают
 @ exec/mod.rs
  self.begin();
  self.rescue();
@@ -135,7 +135,7 @@
 -let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
 +let held = [Mods::CTRL, Mods::ALT, Mods::ALT];
 
-# 3c.30 управляющий знак набирается
+# 3c.30 управляющий символ набирается
 @ exec/input/keys.rs
 -text.filter(|text| plain && !text.chars().any(char::is_control))
 +text.filter(|_| plain)

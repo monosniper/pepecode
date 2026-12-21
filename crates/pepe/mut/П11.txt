@@ -59,7 +59,7 @@
 -        if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
 +        if here.as_ref() != Some(&spot) {
 
-# 11.11 вставка ложится в текст, с которого клавиши ушли
+# 11.11 вставка ложится в текст, с которого ушёл фокус
 @ texts/clip.rs
 -        let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
 +        let here = caret_target(&cx.views());
@@ -168,7 +168,7 @@
 -                self.delete_cut_text();
 +                let _ = cut;
 
-# 11.33 упавшее чтение молчит
+# 11.33 запаниковавшее чтение молчит
 @ exec/component/context.rs
 -Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
 +Answer::Failed => Ok(None),
@@ -179,7 +179,7 @@
 +            wraps: std::mem::take(&mut self.wraps),
 +            pasting: std::mem::take(&mut self.pasting),
 
-# 11.35 правая кнопка над знаком меню не открывает
+# 11.35 правая кнопка над значком меню не открывает
 @ texts/pointer.rs
 -        let on = open.wrapped(&cx.views()).then_some(KeyAction::ViewWrap);
 +        if source != InputSource::Text {

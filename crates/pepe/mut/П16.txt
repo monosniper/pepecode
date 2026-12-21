@@ -38,7 +38,7 @@
 -        if Self::caret_position(cx).as_ref() != Some(&spot) {
 +        if Self::caret_position(cx).is_none() {
 
-# 16.09 отказ сервера подсказку параметров не гасит
+# 16.09 отказ сервера подсказку параметров не убирает
 @ hints/signature.rs
              ServerResponse::Refused(_) => {
 -                self.signature.remove(&(), cx);

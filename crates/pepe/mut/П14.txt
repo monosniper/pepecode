@@ -67,7 +67,7 @@
 -        if self.found.get(&find.path)?.revision != text.revision() {
 +        if self.found.get(&find.path)?.revision > text.revision() {
 
-# 14.13 замена всех говорит итог раньше, чем выделение его погасит
+# 14.13 замена всех говорит итог раньше, чем выделение его уберёт
 @ search/find.rs
 -        if let AfterSearch::ReportReplaced(count) = then {
 -            let said = Phrase::Replaced { count, files: 1 }.to_string();
@@ -98,7 +98,7 @@
 -        match line.mode {
 +        match line.mode {
 
-# 14.17 кнопка отнимает клавиши
+# 14.17 кнопка отнимает фокус
 @ exec/input/pointer.rs
 -        if let Some(area) = (self.focus_target(&area))
 -            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
@@ -151,7 +151,7 @@
 -        let again = !grep.busy && grep.of.as_ref() == Some(&found.query);
 +        let again = grep.busy && grep.of.as_ref() == Some(&found.query);
 
-# 14.26 снятая работа идёт до конца
+# 14.26 отменённая работа идёт до конца
 @ exec/work.rs
 -        self.0.strong_count() > 0
 +        self.0.strong_count() < 9
@@ -175,12 +175,12 @@
 -                cause: JumpCause::SearchResult,
 +                cause: JumpCause::Jump,
 
-# 14.30 клавиши у предпросмотра, а строка берёт свои сочетания
+# 14.30 фокус у предпросмотра, а строка берёт свои сочетания
 @ search/line.rs
 -                _ if peeking => PREVIEW_ACTS,
 +                SearchMode::Find(_) if peeking => PREVIEW_ACTS,
 
-# 14.31 нажатие в окошко клавиш от предпросмотра не забирает
+# 14.31 нажатие в окошко фокус от предпросмотра не забирает
 @ search/mod.rs
 -        if !still && let Some(grep) = self.grep_mut(cx) {
 +        if still && let Some(grep) = self.grep_mut(cx) {
@@ -216,7 +216,7 @@
 -        self.finish_replace(cx);
 +        self.finish_replace(cx);
 
-# 14.38 счёт замены не переживает падения Disk
+# 14.38 счёт замены не переживает паники Disk
 @ disk/mod.rs
 -            project_replace: self.project_replace.take(),
 +            project_replace: None,
@@ -226,7 +226,7 @@
 -                Answer::Fresh(Err(error)) => tally.failed.push(error),
 +                Answer::Fresh(Err(_)) => {}
 
-# 14.40 упавшая запись замены держит итог
+# 14.40 запаниковавшая запись замены держит итог
 @ disk/mod.rs
 -            *left = left.saturating_sub(1);
 -            match answer {
@@ -257,7 +257,7 @@
 -        }
 +        self.scan_project(cx);
 
-# 14.45 упавший обход оставляет прежние файлы
+# 14.45 запаниковавший обход оставляет прежние файлы
 @ search/files.rs
 -            Answer::Failed => Default::default(),
 +            Answer::Failed => return,
@@ -290,7 +290,7 @@
 -        self.show_preview(cx);
 +        self.show_preview(cx);
 
-# 14.51 после падения Search переключатели сброшены
+# 14.51 после паники Search переключатели сброшены
 @ search/mod.rs
 -            flags: line.map_or(self.saved.flags, |line| line.flags),
 -            files: files.without_results(),

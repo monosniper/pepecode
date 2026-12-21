@@ -1,5 +1,5 @@
 # 19.01 ответ о картинке закрытой вкладки ставит вид
-= чтение закрытой снято по месту (`forget`), снятый запрос не доставляется: проверка - запас
+= чтение закрытой отменено по месту запроса (`forget`), отменённый запрос не доставляется: проверка - запас
 @ viewers/read.rs
 -        let Some(sheet) = self.tabs.get_mut(path, cx) else {
 -            return;
@@ -31,7 +31,7 @@
 +                self.read(path, stamp, cx);
 +            }
 
-# 19.04 кадр видео готовится без знака работы
+# 19.04 кадр видео готовится без значка работы
 @ viewers/read.rs
 -                let query = query
 -                    .in_slot(slot)
@@ -77,7 +77,7 @@
 -                    None => reading(own().filter(|act| !text(act) && !stray(act))),
 +                    None => reading(own().filter(|act| !text(act) && (stray(act) || !stray(act)))),
 
-# 19.12 полоса над видом встаёт на место текста, а не на отступ листа
+# 19.12 полоса над видом встаёт на место текста, а не на отступ страницы панели
 @ viewers/paint.rs
 -    let top = sheet.map_or(area.top, |sheet| sheet.top);
 +    let top = sheet.map_or(area.top, |_| area.top);
@@ -117,7 +117,7 @@
 -                    Some(match play.contains(at) {
 +                    Some(match play.contains(at) && false {
 
-# 19.20 нажатие на кнопку масштаба - протяжка картинки
+# 19.20 нажатие на кнопку масштаба - перетаскивание картинки
 @ viewers/paint.rs
 -                        Some((button, _)) => (ViewSpot::Zoom(button), zoom_off(button, zoom)),
 +                        Some((_, _)) => (ViewSpot::Picture, false),
@@ -142,7 +142,7 @@
 -        let top = self.pages_scroll.drawn_top(now) * line;
 +        let top = self.pages_scroll.top() * line;
 
-# 19.25 конец доезда без шага: пробуждение после конца оставляет прежнюю страницу
+# 19.25 конец плавной прокрутки без шага: пробуждение после конца оставляет прежнюю страницу
 @ viewers/pdf.rs
 -        (stepped < end).then(|| (stepped + SCROLL_UPDATE_INTERVAL).min(end))
 +        (stepped < end && now < end).then(|| (stepped + SCROLL_UPDATE_INTERVAL).min(end))
@@ -152,7 +152,7 @@
 -        match part_at(x, frame) {
 +        match part_at(0.0, frame) {
 
-# 19.27 переход по миниатюре - доездом
+# 19.27 переход по миниатюре - плавной прокруткой
 @ viewers/pdf.rs
 -        self.pages_scroll
 -            .scroll_by(to - self.pages_scroll.drawn_top(now), rows, now);

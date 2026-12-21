@@ -1,4 +1,4 @@
-# 20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - оверлей в цепочке клавиш при любом фокусе
+# 20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - окошко поверх в цепочке клавиш при любом фокусе
 @ preview/mod.rs
 -            ..AreaView::without_keys(AreaKind::Pane)
 +            ..AreaView::without_keys(AreaKind::Overlay { closes_on_outside_click: false, click_through: true })
@@ -37,12 +37,12 @@
 @ preview/mod.rs
 -                2 => laid.document.word(spot),
 +                2 => (spot, spot),
-# 20.09 протяжка от ссылки её открывает
+# 20.09 перетаскивание от ссылки её открывает
 @ preview/mod.rs
          if chosen.from != spot {
 -            chosen.link = None;
 +            chosen.dragging = true;
-# 20.10 нажатие в пустой документ оставляет клавиши предпросмотру
+# 20.10 нажатие в пустой документ оставляет фокус предпросмотру
 @ preview/mod.rs
              board.selection = None;
 -            return cx.send(TextsMsg::Focus(path.clone()));
@@ -59,7 +59,7 @@
 @ preview/pointer.rs
 -            self.zoom(path, ZoomOp::By(PER_LINE.powf(-lines as f32), Some(at)), cx);
 +            let _ = (at, lines);
-# 20.16 таблица - не отдельным островом
+# 20.16 таблица - не отдельной панелью
 @ preview/mod.rs
 -        let apart = preview::is_table(&path);
 +        let apart = false;

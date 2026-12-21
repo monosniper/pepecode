@@ -35,12 +35,12 @@
 -                let touch = match sent.unchanged && !late {
 +                let touch = match sent.unchanged || !late {
 
-# 9.08 чужая перемена не двигает версию
+# 9.08 изменение снаружи не двигает версию
 @ servers/mod.rs
 -cx.invalidate_answers(process.sub.queue(), Invalidation::File(path.clone()));
 +let _ = path;
 
-# 9.09 чужая перемена не помечает текст у сервера
+# 9.09 изменение снаружи не помечает текст у сервера
 @ servers/mod.rs
 -                sent.unchanged &= !all && !paths.contains(path);
 +                let _ = (&sent, path);
@@ -50,7 +50,7 @@
 -        self.refuse_waiting(|wait| wait.question.path == *path, &why, cx);
 +        let _ = why;
 
-# 9.11 ненужный процесс не гаснет
+# 9.11 ненужный процесс не останавливается
 @ servers/start.rs
 -            if !used.contains(&command) {
 +            if !used.contains(&command) && command.is_empty() {
@@ -115,12 +115,12 @@
 -        };
 +        let able = |_: &RunningServer| true;
 
-# 9.22 знак индексации спорит со знаком вопроса
+# 9.22 значок индексации спорит со значком вопроса
 @ servers/mod.rs
 -        work(WorkIndicator::Referencing, false).filter(|_| !asked)
 +        work(WorkIndicator::Referencing, false).filter(|_| asked || !asked)
 
-# 9.23 ждущий вопрос без знака
+# 9.23 ждущий вопрос без значка
 @ servers/mod.rs
 -        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted) {
 +        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted.filter(|_| false)) {
@@ -211,7 +211,7 @@
 +        if !all.is_empty() {
 +            self.remove_problems(from);
 
-# 9.39 строение не спрашивается
+# 9.39 структура файла не спрашивается
 @ servers/follow.rs
 -        if abilities.capabilities.symbols {
 +        if abilities.capabilities.symbols && path.as_os_str().is_empty() {
@@ -230,12 +230,12 @@
 -            };
 +            let asks = |it: &LanguageModule| matches!(it.stage, ServerStage::Deferred) && false;
 
-# 9.42 упавший Need теряет сервер
+# 9.42 запаниковавший Need теряет сервер
 @ servers/start.rs
 -            Reply::ServiceReset => self.prepare(Language::TABLE[module].0, cx),
 +            Reply::ServiceReset => {}
 
-# 9.43 смена проекта серверов не гасит
+# 9.43 смена проекта серверов не останавливает
 @ servers/mod.rs
 -                for command in self.processes.ids() {
 -                    self.remove_process(&command, cx);
@@ -257,7 +257,7 @@
 -        if command.is_empty() || !on {
 +        if command.is_empty() || (!on && command.len() > 9) {
 
-# 9.46 вопрос о местах без знака
+# 9.46 вопрос о местах без значка
 @ servers/ask.rs
 -        QuestionKind::Places(method, at) => {
 -            places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
@@ -300,7 +300,7 @@
 -            return ServerEvent::InitializeFailed(refusal);
 -        }
 
-# 9.54 окошек нехватки сразу несколько
+# 9.54 окошек о том, что не хватает программы, сразу несколько
 @ requirements/mod.rs
 -                Availability::Lack(lack) if self.open_dialog.is_none() => {
 +                Availability::Lack(lack) => {
@@ -354,7 +354,7 @@
 -                    self.ask_next(cx);
 +                    self.ask_next(cx);
 
-# 9.65 снятый вопрос оставляет окошко
+# 9.65 отменённый вопрос оставляет окошко
 @ requirements/mod.rs
 -            cx.cancel(DIALOG_REQUEST);
 -            self.ask_next(cx);
@@ -378,14 +378,14 @@
 -                lacking(needs, programs, *purpose, &tools.claude)
 +                lacking(needs, programs, *purpose, "claude")
 
-# 9.70 знака проверки нет
+# 9.70 значка проверки нет
 @ requirements/mod.rs
 -        let survey = survey
 -            .in_slot(ENVIRONMENT_CHECK)
 -            .indicator(WorkIndicator::CheckingEnvironment);
 +        let survey = survey.in_slot(ENVIRONMENT_CHECK);
 
-# 9.71 знака установки нет
+# 9.71 значка установки нет
 @ requirements/mod.rs
 -                cx.query(install.indicator(WorkIndicator::Installing), move |done| {
 +                cx.query(install, move |done| {

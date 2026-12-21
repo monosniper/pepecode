@@ -1,9 +1,9 @@
-# d01 над текстом без клавиш указатель обычный
+# d01 над текстом без фокуса указатель обычный
 @ texts/pointer.rs
 -                true => Pointer::Text,
 +                true => Pointer::Default,
 
-# d02 над текстом без клавиш указатель текстовый и у не текста
+# d02 над текстом без фокуса указатель текстовый и у не текста
 @ texts/pointer.rs
 -                false => Pointer::Default,
 +                false => Pointer::Text,
@@ -59,7 +59,7 @@
 -                if moved || matches!(key, ViewId::Caret(_)) {
 +                if moved {
 
-# d12 рамка над затемнением и оверлеями
+# d12 рамка над затемнением и окошками поверх
 @ exec/area_stack.rs
 -const FRAME_LEVEL: usize = 3;
 +const FRAME_LEVEL: usize = 9;
@@ -83,17 +83,17 @@
 -            .any(|(_, (_, passes))| !passes)
 +        !self.is_window_frame(area) && self.overlays_above(area).iter().any(|(_, (_, passes))| !passes)
 
-# d15 края окна под окошком и меню
+# d15 граница окна под окошком и меню
 @ exec/area_stack.rs
 -const RESIZE_BORDER_LEVEL: usize = 10;
 +const RESIZE_BORDER_LEVEL: usize = 3;
 
-# d16 края окна держит окошко
+# d16 границу окна держит окошко
 @ exec/input/pointer.rs
 -                    let passes = passes || rim || line && question(view);
 +                    let passes = passes || line && question(view);
 
-# d17 нажатие у края окна меню не закрывает
+# d17 нажатие у границы окна меню не закрывает
 @ exec/input/pointer.rs
 -            .take_while(|it| rim || *it != area);
 +            .take_while(|it| *it != area);
@@ -121,7 +121,7 @@
 -        if !selected && !open.has_multiple_carets() && source != InputSource::EditorMargin {
 +        if !selected && !open.has_multiple_carets() {
 
-# d22 правая кнопка на поле другой панели - меню текста с клавишами
+# d22 правая кнопка на поле другой панели - меню текста с фокусом
 @ panes/menu.rs
 -            column.width > 0 && at.x >= column.left as f64
 +            column.width > 0 && at.x >= column.left as f64 && false
@@ -136,32 +136,32 @@
 -        KeyMeaning::ContextAction(act) if line && enter(&act) && !view.actions.contains(&act) => {
 +        KeyMeaning::ContextAction(act) if line && enter(&act) => {
 
-# d25 доезд, прерванный до первого шага, показывает полосу
+# d25 плавная прокрутка, прерванная до первого шага, показывает полосу
 @ widget/scroll.rs
 -                false => self.previous_scroll,
 +                false => Some(now),
 
-# d26 прерванный доезд полосы не показывает вовсе
+# d26 прерванная плавная прокрутка полосы не показывает вовсе
 @ widget/scroll.rs
 -                true => Some(now),
 +                true => self.previous_scroll,
 
-# d27 запись по ответу о закрытии гасит строку статуса
+# d27 запись по ответу о закрытии очищает строку статуса
 @ texts/mod.rs
 -                    .for_each(|path| self.save(path, (false, false), cx));
 +                    .for_each(|path| self.save(path, (false, true), cx));
 
-# d28 запись по Ctrl+S строку статуса не гасит
+# d28 запись по Ctrl+S строку статуса не очищает
 @ texts/mod.rs
 -            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, true), cx),
 +            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, false), cx),
 
-# d29 клавиши - тексту, только когда файл прочтён
+# d29 фокус - тексту, только когда файл прочтён
 @ texts/files.rs
 -        if how.show && !how.keep_focus && !how.for_preview {
 +        if how.show && !how.keep_focus && !how.for_preview && false {
 
-# d30 клавиши уходят тексту и при открытии из списка в панели
+# d30 фокус уходит тексту и при открытии из списка в панели
 @ texts/files.rs
 -        if how.show && !how.keep_focus && !how.for_preview {
 +        if how.show && !how.for_preview {
@@ -171,17 +171,17 @@
 -        let gone = |ghost: &DraggedTab| ghost.path == *path || ghost.released_at.is_some();
 +        let gone = |ghost: &DraggedTab| ghost.path == *path;
 
-# d32 закрытая вкладка обрывает и протяжку другой
+# d32 закрытая вкладка обрывает и перетаскивание другой
 @ panes/drag.rs
 -        let gone = |ghost: &DraggedTab| ghost.path == *path || ghost.released_at.is_some();
 +        let gone = |_: &DraggedTab| true;
 
-# d33 протяжка выделения в поле держит вид указателя
+# d33 выделение мышью в поле держит вид указателя
 @ exec/input/pointer/hover.rs
 -            Some(_) if !field => {}
 +            Some(_) => {}
 
-# d34 протяжка выделения текста ведёт вид указателя за местом
+# d34 выделение мышью в тексте ведёт вид указателя за местом
 @ exec/input/pointer/hover.rs
 -        let field = grabbed.is_some_and(|it| it.capture == PointerCapture::FieldSelection);
 +        let field = grabbed.is_some_and(|it| it.capture != PointerCapture::DragItem);

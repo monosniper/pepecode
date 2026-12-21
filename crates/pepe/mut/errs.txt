@@ -58,7 +58,7 @@
 -                line: line + down,
 +                line: down,
 
-# errs.13 место вопроса о местах не доходит до навигации
+# errs.13 место запроса о местах не доходит до навигации
 @ nav/mod.rs
 -            NavMsg::Define(method, from) => self.define(method, from, cx),
 +            NavMsg::Define(method, _) => self.define(method, None, cx),
@@ -74,7 +74,7 @@
 -                let beside = at.x >= column.x + column.width
 +                let beside = false && at.x >= column.x + column.width
 
-# errs.16 нажатие в поле окна у редактора клавиш не отдаёт
+# errs.16 нажатие в поле окна у редактора клавиш фокус не отдаёт
 @ layout/mod.rs
                  cx.capture_pointer(PointerCapture::Drag)
              }

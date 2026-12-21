@@ -4,7 +4,7 @@
 -                accepts_text: false,
 +                accepts_text: true,
 
-# 10.02 список не двигается с доездом
+# 10.02 список не двигается с плавной прокруткой
 @ popup/view.rs
 -        Some(TextPosition::Visible(at, slide)) => (at, slide),
 +        Some(TextPosition::Visible(at, _)) => (at, MoveAnimationXY::default()),

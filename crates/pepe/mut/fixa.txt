@@ -1,10 +1,10 @@
-# fa.01 нажатие в предпросмотр клавиш ему не отдаёт: текст не держит выбор ребёнка
+# fa.01 нажатие в предпросмотр фокус ему не отдаёт: текст не держит выбор ребёнка
 @ texts/mod.rs
              Input::FocusChild(child) if child == preview_area(path.clone()) => {
                  if let Some(open) = self.open.get_mut(path, cx) {
 -                    open.preview_focused = true;
 +                    open.preview_focused = false;
-# fa.02 нажатие в текст клавиши у предпросмотра не забирает
+# fa.02 нажатие в текст фокус у предпросмотра не забирает
 @ texts/mod.rs
              } => {
 -                self.focus_text(None, cx);
@@ -18,7 +18,7 @@
 @ texts/places.rs
 -            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
 +            .filter(|_| aside.is_some());
-# fa.05 нажатие мимо текста документа клавиши тексту не возвращает
+# fa.05 нажатие мимо текста документа фокус тексту не возвращает
 @ preview/mod.rs
              board.selection = None;
 -            return cx.send(TextsMsg::Focus(path.clone()));

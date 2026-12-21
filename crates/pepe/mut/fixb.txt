@@ -1,4 +1,4 @@
-# b1.01 полоса крошек место текста не поднимает
+# b1.01 полоса хлебных крошек место текста не поднимает
 @ panes/places.rs
 -                island.text.height -= height;
 
@@ -7,7 +7,7 @@
 -            let sides = sides.filter(|(side, _)| !(grepping && *side == active));
 +            let sides = sides.filter(|(side, _)| !(grepping && *side == active && false));
 
-# b1.03 полоса и у сервера без строения
+# b1.03 полоса и у сервера без структуры файла
 @ hints/breadcrumbs.rs
 -    module.is_some_and(|module| {
 -        seen.read::<LanguageServer>(&module)
@@ -82,7 +82,7 @@
 -    let file = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
 +    let file = prompt.is_some();
 
-# b6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе снят, следующий - нет
+# b6.01 окно просмотра о себе не помнит: прежний вопрос о сеансе отменён, следующий - нет
 @ session/mod.rs
 -                self.review = true;
                  cx.cancel(READ);
@@ -108,7 +108,7 @@
 -        under.x = at.map_or(0.0, |at| at.x);
 +        under.x = at.map_or(under.x, |at| at.x);
 
-# b7.01 клавиши у предпросмотра гасят черту показанной вкладки
+# b7.01 фокус у предпросмотра гасит черту показанной вкладки
 @ panes/mod.rs
 -    stack.is_none_or(|stack| {
 -        *stack.focus_without_input() == EDITOR

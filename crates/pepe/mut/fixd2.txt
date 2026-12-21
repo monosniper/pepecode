@@ -11,7 +11,7 @@
              ),
 -            click_only_closes_menu: true,
 
-# e03 полоска спрятанной панели под меню берёт нажатия
+# e03 свёрнутая панель под меню берёт нажатия
 @ files/panel.rs
          AreaView {
 -            click_only_closes_menu: true,
@@ -20,7 +20,7 @@
 +            ..AreaView::without_keys(AreaKind::Pane)
 +        }
 
-# e04 глухота к меню - у любого оверлея
+# e04 глухота к меню - у любого окошка поверх
 @ exec/input/pointer.rs
 -        let menu = missed.iter().any(|(it, _)| self.is_menu(it));
 +        let menu = !missed.is_empty();
@@ -30,18 +30,18 @@
 -                action: (source == InputSource::Encoding).then_some(Action::Menu),
 +                action: None,
 
-# e06 строка ссылки отдаёт клавиши нажатием мимо
+# e06 строка ссылки отдаёт фокус нажатием мимо
 @ vcs/link.rs
 -                keeps_focus: true,
 +                keeps_focus: false,
 
-# e07 строка сообщения отдаёт клавиши нажатием мимо
+# e07 строка сообщения отдаёт фокус нажатием мимо
 @ claude_chats/line.rs
  closes_on_outside_click: false,
 -                keeps_focus: true,
 +                keeps_focus: false,
 
-# e08 строку, держащую клавиши, не спрашивают
+# e08 строку с фокусом не спрашивают
 @ exec/input/pointer.rs
 -        if let Some(area) = (self.focus_target(&area))
 -            .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
@@ -93,12 +93,12 @@
 -                    let passes = passes || rim || line && question(view);
 +                    let passes = passes || rim;
 
-# e19 переход гасит строку статуса
+# e19 переход очищает строку статуса
 @ status/mod.rs
 -            Event::Texts(TextsEvent::CommandDone { is_jump: false, .. } | TextsEvent::Saving)
 +            Event::Texts(TextsEvent::CommandDone { .. } | TextsEvent::Saving)
 
-# e20 строка поиска отдаёт клавиши нажатием в дерево
+# e20 строка поиска отдаёт фокус нажатием в дерево
 @ exec/input/pointer.rs
 -            Some(AreaKind::InputLine {
 -                closes_on_outside_click: false,
@@ -106,7 +106,7 @@
 -            }) => !text,
 +            Some(AreaKind::InputLine { closes_on_outside_click: false, .. }) => false,
 
-# e21 строка поиска не отдаёт клавиш и тексту
+# e21 строка поиска не отдаёт фокус и тексту
 @ exec/input/pointer.rs
 -            Some(AreaKind::InputLine {
 -                closes_on_outside_click: false,

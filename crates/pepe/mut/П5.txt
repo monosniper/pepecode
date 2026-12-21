@@ -1,4 +1,4 @@
-# 5.01 полоса разбора: старое первым
+# 5.01 очередь разбора: старое первым
 @ exec/work/works.rs
 -true => waiting.push_front(item),
 +true => waiting.push_back(item),
@@ -59,7 +59,7 @@
 -if self.reported_failures.insert(asked.language) {
 +if self.reported_failures.insert(asked.language) || true {
 
-# 5.14 об упавшем разборе не сказано
+# 5.14 о запаниковавшем разборе не сказано
 @ highlighting/mod.rs
 -                return cx.emit(HighlightingEvent::Failed(
 -                    t(UiText::HighlightStopped).into(),
@@ -137,7 +137,7 @@
 -.is_none_or(|it| it.revision != revision)
 +.is_none_or(|it| it.revision != revision || !it.is_pending)
 
-# 5.29 запись повторяет упавший разбор
+# 5.29 запись повторяет запаниковавший разбор
 @ highlighting/mod.rs
 -Answer::Failed => {
 +Answer::Failed => {

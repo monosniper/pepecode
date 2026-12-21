@@ -3,7 +3,7 @@
 -            return self.stop(path, cx);
 +            return;
 
-# 22.02 дописанное в стенограмму считается чужой переменой
+# 22.02 дописанное в стенограмму считается изменением снаружи
 @ claude_chats/chats.rs
 -            chats.by_transcript.insert(script.clone(), chat);
 -            cx.send(DiskMsg::ChatTranscript {
@@ -12,7 +12,7 @@
 -            });
 +            chats.by_transcript.insert(script.clone(), chat);
 
-# 22.03 знак "Claude" остаётся
+# 22.03 значок "Claude" остаётся
 @ claude_chats/mod.rs
 -            false => None,
 +            false => self.busy_since,
@@ -80,7 +80,7 @@
 -            self.write(out, Face::Caption, asks, left, theme.muted);
 +            drop(asks);
 
-# 22.15 открытая из списка стенограмма отнимает клавиши у списка
+# 22.15 открытая из списка стенограмма отнимает фокус у списка
 @ claude_chats/mod.rs
 -            keep_focus: true,
 +            keep_focus: false,

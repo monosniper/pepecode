@@ -91,7 +91,7 @@
 @ panes/state.rs
 -        self.first_visible_rows.swap(0, 1);
 
-# 12.17 протяжка бросает вкладку по старому ряду
+# 12.17 перетаскивание бросает вкладку по старому ряду
 @ panes/state.rs
 -let slot = slot - usize::from(to == from && at < slot);
 +let slot = slot.min(self.rows[to].len() - usize::from(to == from));
@@ -119,8 +119,8 @@
 -KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
 +KeyAction::TabsPrev => PanesMsg::Cycle(1).into(),
 
-# 12.22 выбор той же панели отдаёт ей клавиши заново
-= клавиши и так у редактора: дерева ещё нет
+# 12.22 выбор той же панели отдаёт ей фокус заново
+= фокус и так у редактора: дерева ещё нет
 @ panes/mod.rs
 -let other = |sides: &PanesState| !sides.is_single() && sides.right_active != right;
 +let other = |sides: &PanesState| !sides.is_single();
@@ -152,7 +152,7 @@
 -tops[side] = strip.scrolled_top(shift, at.filter(|_| show || !own));
 +tops[side] = strip.scrolled_top(shift, at.filter(|_| show && own));
 
-# 12.27 колесо листает и полосу без клавиш
+# 12.27 колесо листает и полосу без фокуса
 @ panes/tab_bar.rs
 -let shift = if own { shift } else { 0 };
 +let _ = own;
@@ -170,7 +170,7 @@
 -ViewId::WindowLayout(()) | ViewId::Style(()) => self.scroll_rows(0, false, cx),
 +ViewId::WindowLayout(()) | ViewId::Style(()) => {}
 
-# 12.30 протяжка с первого движения
+# 12.30 перетаскивание с первого движения
 @ panes/tab_bar.rs
 -                cx.capture_pointer(PointerCapture::DragItem);
 +                cx.capture_pointer(PointerCapture::Drag);
@@ -186,12 +186,12 @@
 -            Some(start) => (home, shift_animation(self.corner, home, start)),
 +            Some(_) => (home, MoveAnimationXY::default()),
 
-# 12.33 призрак остаётся над окном
+# 12.33 перетаскиваемое остаётся над окном
 @ panes/mod.rs
 -            self.dragged_tab.remove(&(), cx);
 +            let _ = &cx;
 
-# 12.34 срока у доезда нет
+# 12.34 срока у плавного движения нет
 @ panes/mod.rs
 -let at = self.shift_ends(now).chain(self.arrival_time(seen)).min()?;
 +let at = self.arrival_time(seen)?;
@@ -208,7 +208,7 @@
 -let half = at.x >= sheet.x + sheet.width / 2.0;
 +let half = at.x >= sheet.x;
 
-# 12.37 протяжка забывает переименованную
+# 12.37 перетаскивание забывает переименованную
 @ panes/mod.rs
 -                    self.renamed(&path, now, cx);
 

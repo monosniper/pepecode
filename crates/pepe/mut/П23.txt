@@ -9,7 +9,7 @@
 -        (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
 +        self.exit_requested || self.crashed
 
-# 23.03 спасённое забыто до записи файла
+# 23.03 аварийная копия забыта до записи файла
 @ session/storage.rs
 -            RESTORE => {
 -                for RescuedFile { path, text } in found {
@@ -19,8 +19,8 @@
 +                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
 +                for RescuedFile { path, text } in found {
 
-# 23.04 спасённое забыто и при отказе записи
-= отказ записи оставляет правки, а забывается спасённое только текста без них
+# 23.04 аварийная копия забыта и при отказе записи
+= отказ записи оставляет правки, а забывается аварийная копия только текста без них
 @ session/mod.rs
 -                failure: None,
 +                ..
@@ -30,7 +30,7 @@
 -            SessionMsg::Open(root) => self.open(root, cx),
 +            SessionMsg::Open(root) => self.save(AfterSave::OpenProject(root), cx),
 
-# 23.06 спасённое не забывается после записи (П2, В23)
+# 23.06 аварийная копия не забывается после записи (П2, В23)
 @ session/mod.rs
 -                if let Some(text) = clean {
 +                if let Some(text) = clean.filter(|_| false) {
@@ -72,7 +72,7 @@
 +                if was.as_ref().map(size) != window.as_ref().map(size) {
 
 # 23.14 то же записанное пишется снова
-= запись того же текста видна только числом работ полосы записи
+= запись того же текста видна только числом работ очереди записи
 @ session/storage.rs
 -        if files != self.written {
 +        if files != self.written || true {
@@ -133,7 +133,7 @@
 -            return cx.send(SessionMsg::Exit);
 +            return cx.exit();
 
-# 23.25 неответ о спасённом его выбрасывает
+# 23.25 неответ об аварийной копии её выбрасывает
 @ session/storage.rs
 -        let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
 -            return;
@@ -153,12 +153,12 @@
 -        if self.project().is_some_and(|open| open == root) {
 +        if false {
 
-# 23.30 спасённое другого проекта спрашивается в этом (проверяющий)
+# 23.30 аварийная копия другого проекта спрашивается в этом (проверяющий)
 @ session/storage.rs
 -        if self.root.as_ref() != Some(&root) || found.is_empty() {
 +        if found.is_empty() {
 
-# 23.31 записанный файл забывает спасённое всех файлов проекта (проверяющий)
+# 23.31 записанный файл забывает аварийную копию всех файлов проекта (проверяющий)
 @ session/mod.rs
 -                    self.forget_rescued(files.collect(), cx);
 +                    let _ = files;
@@ -166,7 +166,7 @@
 +                let job = move |world: &dyn crate::system::System| world.forget_rescued(&root, &world.rescued(&root));
 +                cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET_RESCUED), |_| SessionMsg::StateWritten);
 
-# 23.32 спасённое забывается записью, после которой текст снова правлен (проверяющий)
+# 23.32 аварийная копия забывается записью, после которой текст снова правлен (проверяющий)
 @ session/mod.rs
 -                let clean = cx.read::<Text>(path).filter(|text| !text.dirty);
 +                let clean = cx.read::<Text>(path);
@@ -211,13 +211,13 @@
 -            is_dirty: self.is_dirty || self.is_saving,
 +            is_dirty: self.is_dirty,
 
-# 23.44 забывание после записи стирает и спасённое при сбое позже (fixc)
+# 23.44 забывание после записи стирает и аварийную копию, записанную при сбое позже (fixc)
 @ system/store.rs
 -        rescue_files::forget_same(&recovery(state, root), files);
 +        let paths: Vec<PathBuf> = files.iter().map(|file| file.path.clone()).collect();
 +        rescue_files::forget(&recovery(state, root), &paths);
 
-# 23.45 Отбросить забывает и спасённое, о котором не спрашивали (fixc)
+# 23.45 Отбросить забывает и аварийную копию, о которой не спрашивали (fixc)
 @ session/storage.rs
 -            DISCARD => self.forget_rescued(found, cx),
 +            DISCARD => {
@@ -236,22 +236,22 @@
 @ session/mod.rs
 -            restored: std::mem::take(&mut self.restored),
 
-# 23.48 спасённое окна без проекта ложится в сам каталог восстановления (fixc)
+# 23.48 аварийная копия окна без проекта ложится в сам каталог восстановления (fixc)
 @ system/store.rs
 -        true => NO_PROJECT_DIR.into(),
 +        true => session_name(root),
 
-# 23.49 без проекта спасённое не ищется (fixc)
+# 23.49 без проекта аварийная копия не ищется (fixc)
 @ session/storage.rs
  let (lost, file) = (root.clone(), root.clone());
 +        if root.as_os_str().is_empty() { return; }
 
-# 23.50 о спасённом спрашивает только окно проекта (fixc)
+# 23.50 об аварийной копии спрашивает только окно проекта (fixc)
 @ session/storage.rs
 -        if self.root.as_ref() != Some(&root) || found.is_empty() {
 +        if self.project() != Some(&root) || found.is_empty() {
 
-# 23.51 без проекта записанное не забывает спасённого (fixc)
+# 23.51 без проекта записанное не забывает аварийной копии (fixc)
 @ session/storage.rs
 -        let Some(root) = self.root.clone() else {
 +        let Some(root) = self.project().cloned() else {

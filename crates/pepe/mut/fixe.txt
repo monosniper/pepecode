@@ -1,4 +1,4 @@
-# fe.01 рама окна заливается и под листами
+# fe.01 фон окна заливается и под страницами панелей
 @ layout/mod.rs
 -                for (edges, top, height) in areas_around_panes(&sheets, (width, height)) {
 -                    out.fill(edges, top as i32, height, theme.chrome);
@@ -6,12 +6,12 @@
 +                out.fill((0.0, width as f32), 0, height, theme.chrome);
 
 # fe.02 кадр без корня окна чистится
-= кадра без корня не бывает: упавший корень рисуется следующим же кадром того же такта
+= кадра без корня не бывает: запаниковавший корень рисуется следующим же кадром той же обработки события
 @ exec/mod.rs
 -        if self
 +        if false && self
 
-# fe.03 рама окна не доходит до правого края
+# fe.03 фон окна не доходит до правого края
 @ layout/geometry.rs
 -        if from < width {
 +        if from < width && false {

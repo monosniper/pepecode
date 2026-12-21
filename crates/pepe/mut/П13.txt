@@ -5,25 +5,25 @@
 +            if waiting.keys().any(|path| is_written(path, cx)) {
 +                self.exit_wait.remove(&(), cx);
 
-# 13.02 настройки пишутся мимо полосы
+# 13.02 настройки пишутся мимо очереди работ
 @ disk/mod.rs
 -                let query =
 -                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
 +                let query = Query::new(WorkQueue::Reads, write).indicator(WorkIndicator::SavingSettings);
 
-# 13.03 сверка стенограммы
+# 13.03 проверка стенограммы на диске
 @ disk/check.rs
 -        if self.pending_writes.get(path).is_some() || self.active_transcripts.contains(path) {
 +        if self.pending_writes.get(path).is_some() {
 
-# 13.04 знак вне кодировки не проверяется до записи
+# 13.04 символ вне кодировки не проверяется до записи
 @ disk/mod.rs
 -            if let Some(sign) = snapshot.unencodable() {
 -                return WriteResult::Unencodable(sign);
 -            }
 +
 
-# 13.05 о знаке вне кодировки не спрашивают
+# 13.05 о символе вне кодировки не спрашивают
 @ disk/mod.rs
 -                self.ask_save_utf8(path.clone(), sign, cx);
 +
@@ -102,12 +102,12 @@
 -                    }) => self.answer_switch(true, cx),
 +                    Reply::Answered(PopupAnswer::Button { option: DISCARD_BUTTON, .. }) => self.answer_switch(false, cx),
 
-# 13.18 вопрос о смене проекта не снят, когда правки записаны
+# 13.18 вопрос о смене проекта не отменён, когда правки записаны
 @ unsaved_changes/mod.rs
 -            if asked.keys().all(|path| !is_dirty(path, cx)) {
 +            if asked.keys().all(|path| !is_dirty(path, cx)) && false {
 
-# 13.19 знак записи настроек не горит
+# 13.19 значок записи настроек не показан
 @ disk/mod.rs
 -                let query =
 -                    Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
@@ -138,7 +138,7 @@
 +                Some((known, Ok(Some(now)))) if now != known && !ours() && false => return WriteResult::Refused,
 +                Some((known, Ok(Some(now)))) if now != known => return WriteResult::Refused,
 
-# 13.r03 сверка не узнаёт свою прежнюю запись
+# 13.r03 проверка файлов на диске не узнаёт своё прежнее изменение
 @ disk/check.rs
 -        [now]
 -            .into_iter()
@@ -156,12 +156,12 @@
 -            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, seen, cx),
 +            DiskState::ForeignContent { .. } | DiskState::OurContent { .. } if text.dirty => self.open_conflict(path, seen, cx),
 
-# 13.r06 свои записи - чужие перемены
+# 13.r06 свои изменения - изменения снаружи
 @ disk/check.rs
 -        let foreign = |it: &&FileChange| !self.last_writes.get(&it.path).is_some_and(recent);
 +        let foreign = |_: &&FileChange| true;
 
-# 13.r07 итог сверки во время записи не отброшен
+# 13.r07 итог проверки файлов на диске во время записи не отброшен
 @ disk/check.rs
          let Some(text) = cx.read::<Text>(&path) else {
              return;
@@ -184,7 +184,7 @@
 -                self.exit_wait.remove(&(), cx);
                  self.cancel_waiting_switch(cx);
 
-# 13.r10 прочитанное кладётся поверх набранного за время сверки (Disk)
+# 13.r10 прочитанное кладётся поверх набранного за время проверки файлов на диске (Disk)
 @ disk/check.rs
 -            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked => {
 +            DiskState::ForeignContent { buffer, stamp } if text.revision() == asked || true => {

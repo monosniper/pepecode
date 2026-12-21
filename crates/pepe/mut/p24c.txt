@@ -1,4 +1,4 @@
-# c1 рисование берёт опубликованные ряды и во время доезда
+# c1 рисование берёт опубликованные ряды и во время плавной прокрутки
 @ texts/open.rs
 -            && self.drawn_origin(now) == corner
 +            && true
@@ -19,7 +19,7 @@
 -                rows: open.published_rows(path, rect, now, seen),
 +                rows: None,
 
-# c5 крошки по строению без мест
+# c5 хлебные крошки по структуре файла без мест
 @ servers/follow.rs
 -                let found = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
 +                let found = Vec::new();

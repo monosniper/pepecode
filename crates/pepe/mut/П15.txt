@@ -94,12 +94,12 @@
 -        edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
 +        edits.sort_by_key(|(order, (start, ..))| (*start, *order));
 
-# 15.18 чужая перемена на диске не проверяется
+# 15.18 изменение снаружи на диске не проверяется
 @ diag/mod.rs
 -                if scope || !paths.is_empty() {
 +                if scope && paths.is_empty() {
 
-# 15.19 упавший прогон держит очередь
+# 15.19 запаниковавший прогон держит очередь
 @ diag/checks.rs
 -            Answer::Failed => CheckResults {
 -                generation,

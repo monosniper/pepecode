@@ -6,7 +6,7 @@
 -        ));
 +let _ = moved;
 
-# 4.2 Esc не снимает протяжку
+# 4.2 Esc не снимает перетаскивание
 @ exec/input/pointer.rs
 -(self.captured.as_ref()).is_some_and(|it| it.capture == PointerCapture::DragItem)
 +false
@@ -68,7 +68,7 @@
 -self.captured.take_if(|it| it.area.component == part);
 +self.captured = None;
 
-# 4.13 ушедший указатель несомое кладёт, а не отменяет
+# 4.13 ушедший указатель перетаскиваемое кладёт, а не отменяет
 @ exec/input/pointer/capture.rs
 -true => self.cancel_drag(),
 +true => self.finish_drag_in_place(),
@@ -88,17 +88,17 @@
 -if self.pointer.captured.as_ref().is_some_and(gone) {
 +if false && self.pointer.captured.as_ref().is_some_and(gone) {
 
-# 4.17 за краем едет и без шага времени - с каждым движением срок заново
+# 4.17 автопрокрутка идёт и без шага времени - с каждым движением срок заново
 @ exec/input/pointer/capture.rs
 -None => beyond.then(|| held.last_autoscroll.unwrap_or(now)),
 +None => beyond.then_some(now),
 
-# 4.18 долгий промежуток за краем едет целиком
+# 4.18 автопрокрутка за долгий промежуток идёт целиком
 @ exec/input/pointer/capture.rs
 -let pull = since.map(|since| (now - since).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
 +let pull = since.map(|since| (now - since).max(AUTOSCROLL_MAX_STEP).as_secs_f64());
 
-# 4.19 после отпускания за краем последнего шага нет
+# 4.19 после отпускания при автопрокрутке последнего шага нет
 @ exec/input/pointer/capture.rs
 -if beyond.is_some() && self.is_on_screen(&area) {
 +if beyond.is_some() && moved && !moved {
@@ -113,7 +113,7 @@
 +        };
 +        let Some(lines) = past else {
 
-# 4.21 вид указателя меняется посреди протяжки
+# 4.21 вид указателя меняется посреди перетаскивания
 @ exec/input/pointer/hover.rs
 -Some(_) if !field => {}
 +Some(_) if !field => self.pointer.cursor = cursor,
@@ -192,7 +192,7 @@
 -if !add && !jump {
 +if !jump {
 
-# 4.35 протяжка за краем не знает полосы прокрутки
+# 4.35 автопрокрутка не знает полосы прокрутки
 @ texts/pointer.rs
 -if !(0.0..=place.height).contains(&y) || x > bar {
 +if !(0.0..=place.height).contains(&y) || x > bar + 1000.0 {
@@ -202,7 +202,7 @@
 -x < 0.0 || locate(at) == locate(Point { x: place.x, ..at })
 +x < 0.0
 
-# 4.37 знаки слушаются в тексте без клавиш
+# 4.37 значки слушаются в тексте без фокуса
 @ texts/pointer.rs
 -if !here {
 +if !here && false {
@@ -227,12 +227,12 @@
 -                self.resize(cx, |sizes| sizes.panel = DEFAULT_PANEL_WIDTH)
 -            }
 
-# 4.41 двойной щелчок по заголовку ведёт окно
+# 4.41 двойной щелчок по заголовку тянет окно
 @ layout/mod.rs
 -0 => WindowOp::ToggleMaximize,
 +0 => WindowOp::DragMove,
 
-# 4.42 края есть и у развёрнутого окна
+# 4.42 граница окна есть и у развёрнутого окна
 @ layout/geometry.rs
 -let window = seen.read::<Window>(&()).filter(|it| !it.maximized)?;
 +let window = seen.read::<Window>(&())?;
@@ -251,11 +251,11 @@
 -(step.is_none() || size != now.round()).then_some(size)
 +(step.is_none() || size > now * 0.0).then_some(size)
 
-# 4.46 действие без хозяина не названо
+# 4.46 действие без владельца не названо
 @ registry.rs
 -KeyAction::ProjectOpen => SessionMsg::Choose.into(),
 
-# 4.47 полоса прокрутки под указателем останавливает протяжку
+# 4.47 полоса прокрутки под указателем останавливает выделение мышью
 @ texts/pointer.rs
 -if seen.captured_source(&area) == Some(InputSource::Text) {
 +if seen.captured_source(&area) == Some(InputSource::Text) && !open.is_outside_text(at, place, now, seen) {
@@ -267,7 +267,7 @@
 -            .filter(|hot| hot.captured != held);
 +let told = self.read::<PointerTarget>(&()).filter(|_| false);
 
-# 4.49 колесо гасит сообщение
+# 4.49 колесо убирает сообщение
 @ status/mod.rs
 +Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Wheel)) => self.clear_notice(cx),
  Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
@@ -289,12 +289,12 @@
 -if self.hovered == Some(InputSource::Encoding) {
 +if self.hovered == Some(InputSource::Unnamed) {
 
-# 4.53 свёртка щелчком по знаку прокручивает к курсору и молчит
+# 4.53 свёртка щелчком по значку прокручивает к курсору и молчит
 @ texts/pointer.rs
 -cx.send(TextsMsg::Fold { path, head, last });
 +_ = (path, head, last, cx);
 
-# 4.54 нажатие в другой текст - по ответу, данному до перехода клавиш
+# 4.54 нажатие в другой текст - по ответу, данному до перехода фокуса
 @ exec/input/pointer.rs
  // Область с клавишами отвечает о точке иначе, чем без них.
 -let Some((area, under)) = self.area_at(at, pressed) else {

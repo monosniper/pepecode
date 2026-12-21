@@ -75,7 +75,7 @@
 -            cx.answer(asker, Reply::Withdrawn);
 +            let _ = asker;
 
-# 6.11 снятый спросившим вопрос оставляет меню
+# 6.11 отменённый спросившим вопрос оставляет меню
 @ popup/mod.rs
 -        if self.menu.get(&()).is_some_and(asked) {
 +        if self.menu.get(&()).is_some_and(asked) && false {
@@ -186,7 +186,7 @@
 +                if self.works.close_question(id) {
 
 # 6.31 окошко рисуется под заголовком окна
-= рамка и без этого правила ниже затемнения и окошек, а с рамой под заголовком не пересекается
+= рамка и без этого правила ниже затемнения и окошек, а с углами панелей под заголовком не пересекается
 @ exec/area_stack.rs
 -            CORNERS_LEVEL | FRAME_LEVEL | RESIZE_BORDER_LEVEL => INPUT_LINE_LEVEL,
 +            CORNERS_LEVEL | RESIZE_BORDER_LEVEL => INPUT_LINE_LEVEL,
@@ -201,12 +201,12 @@
 -    rect.y += at.1.fract();
 +    rect.y += 0.0;
 
-# 6.34 меню рисуется без доезда
+# 6.34 меню рисуется без плавного движения
 @ popup/menu_input.rs
 -            (rect, menu.drawn(now)),
 +            (rect, view.top),
 
-# 6.35 меню не просит кадров доезда
+# 6.35 меню не просит кадров плавного движения
 @ popup/mod.rs
 -        let at = self.menu.get(&())?.due(now)?;
 +        let at = self.menu.get(&())?.due(now).filter(|_| false)?;
@@ -247,12 +247,12 @@
 -            Rows::Uneven { .. } => wheel_of(delta, phase, line).times(line),
 +            Rows::Uneven { .. } => wheel_of(delta, phase, line),
 
-# 6.43 список: под указателем - строка без доезда
+# 6.43 список: под указателем - строка без плавной прокрутки
 @ widget/list.rs
 -        visible_rows(self.drawn_top(now), row, height, count)
 +        visible_rows(self.position.floor(), row, height, count)
 
-# 6.44 строка поиска: протяжка не выделяет
+# 6.44 строка поиска: выделение мышью не выделяет
 @ search/mod.rs
 -            } => self.with_field_at((id, at), cx, Field::drag_selection),
 +            } => _ = (id, at),
@@ -266,7 +266,7 @@
 @ popup/mod.rs
 -                click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
 
-# 6.47 пока шапку ведут, указатель - прежний
+# 6.47 пока шапку тянут, указатель - прежний
 @ exec/input/pointer/hover.rs
 -            PointerCapture::MoveDialog => true,
 +            PointerCapture::MoveDialog => false,

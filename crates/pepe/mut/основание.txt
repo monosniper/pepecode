@@ -5,7 +5,7 @@
 +            self.pointer.captured = None;
          }
 
-# 6.2 несомое при потере захвата кладётся, а не возвращается
+# 6.2 перетаскиваемое при потере захвата кладётся, а не возвращается
 @ exec/input/pointer/capture.rs
 -            true => self.cancel_drag(),
 -            false => self.finish_drag_in_place(),
@@ -130,7 +130,7 @@
 -            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !it.must_finish && !but(it),
 +            |it| it.owner == owner && it.slot.as_ref() == Some(slot) && !but(it),
 
-# М.1 меню под точкой уходит дому, а не владельцу
+# М.1 меню под точкой уходит обработчику по умолчанию, а не владельцу
 @ exec/input/pointer.rs
 -            Some(act) if act != Action::Menu => self.route(act, under.source, area),
 +            Some(act) => self.route(act, under.source, area),
@@ -166,7 +166,7 @@
 +        Context::Modal,
 +        Context::Menu,
 
-# r.3 строка, выбранная снова, помнит прежнее место возврата клавиш
+# r.3 строка, выбранная снова, помнит прежнее место возврата фокуса
 @ exec/area_stack.rs
 -            self.focus_return.insert(area, before);
 -        }
@@ -195,12 +195,12 @@
 +
 +            Some(window(seen))
 
-# r.7 вернулись к месту нажатия - нести перестали
+# r.7 вернулись к месту нажатия - перетаскивать перестали
 @ exec/input/pointer/capture.rs
 -        held.moved |= held.capture != PointerCapture::DragItem || path > far;
 +        held.moved = held.capture != PointerCapture::DragItem || path > far;
 
-# r.8 отпускание правой кнопки кончает протяжку левой
+# r.8 отпускание правой кнопки кончает перетаскивание левой
 @ exec/input/pointer.rs
 -        if !self.takes_input() || button != Button::Left {
 +        if !self.takes_input() || button == Button::Middle {
@@ -215,7 +215,7 @@
 -                self.exec.modifiers(self.mods);
 
 # r.11 пункт меню серый, если действия нет у самой области: предки не смотрятся
-= у нынешних меню действие есть у самой области или у дома: предка с действием, которого нет у области, нет
+= у нынешних меню действие есть у самой области или у обработчика по умолчанию: предка с действием, которого нет у области, нет
 @ exec/input/keys.rs
 -        next = seen.place(area).map(|(by, _)| by).filter(|by| *by != area);
 +        next = None;

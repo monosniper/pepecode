@@ -12,7 +12,7 @@
 +                    }
 +                }
 
-# b.02 скрытый текст едет дальше
+# b.02 скрытый текст продолжает плавную прокрутку
 @ texts/visibility.rs
 -                None => open.hide(cx.now),
 +                None => {}
@@ -22,13 +22,13 @@
          let shift = self.stop(at, now);
 -        *self = Scroll::default();
 
-# b.04 доезд не прерывается набором
+# b.04 плавная прокрутка не прерывается набором
 @ texts/edit.rs
              let before = open.editor().buffer().revision();
 -            open.stop_animations(cx.now);
              open.apply(command);
 
-# b.05 прерванный доезд прыгает в конец
+# b.05 прерванная плавная прокрутка прыгает в конец
 @ widget/scroll.rs
      pub fn stop(&mut self, at: f64, now: Instant) -> f64 {
 -        let shift = self.drawn(at, now) - at;
@@ -80,7 +80,7 @@
 -            max: self.editor.rows() as f64 - 1.0,
 +            max: self.editor.rows() as f64 + 10.0,
 
-# b.15 у предела доезд замедляется: часть пути за ним забыта
+# b.15 у предела плавная прокрутка замедляется: часть пути за ним забыта
 @ widget/scroll.rs
 -        self.animation = MoveAnimation::new(path, goal - to, decay, now);
 +        self.animation = MoveAnimation::new(to - drawn, 0.0, decay, now);
@@ -136,18 +136,18 @@
 -            max: if wraps { 0.0 } else { longest - columns },
 +            max: if wraps { 0.0 } else { longest + columns },
 
-# b.25 переносимый текст едет вбок
+# b.25 переносимый текст прокручивается вбок
 @ texts/open.rs
 -            max: if wraps { 0.0 } else { longest - columns },
 +            max: if wraps { 50.0 } else { longest - columns },
 
-# b.26 перечитывание обрывает доезд
+# b.26 перечитывание обрывает плавную прокрутку
 @ texts/open.rs
 -        let rows = self.vertical.resume(paused, self.rows_span(), now);
 +        let _ = paused;
 +        let rows = 0.0;
 
-# b.27 перечитывание прыгает в конец доезда
+# b.27 перечитывание прыгает в конец плавной прокрутки
 @ widget/scroll.rs
      pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
 -        let shift = self.drawn(at, now) - at;
@@ -189,7 +189,7 @@
 -            inside.unwrap_or(length / 2.0)
 +            inside.unwrap_or(0.0)
 
-# b.35 протяжка ползунка не останавливает доезд
+# b.35 перетаскивание ползунка не останавливает плавную прокрутку
 @ widget/scroll.rs
 -        let stopped = self.stop(at, now);
          self.last_scroll = Some(now);
@@ -222,7 +222,7 @@
 -            carets: self.editor.carets().collect(),
 +            carets: self.editor.carets().take(1).collect(),
 
-# b.41 работа без имени места
+# b.41 работа без места запроса
 @ exec/work/works.rs
 -                    name: request.and_then(|it| Some(it.slot.as_ref()?.name)),
 +                    name: request.and_then(|_| None),

@@ -1,4 +1,4 @@
-# 3a.01 доезд рисуется без добавки
+# 3a.01 плавная прокрутка рисуется без добавки
 @ texts/open.rs
 -(cell, self.vertical.drawn(self.editor.top(), now))
 +(cell, self.editor.top())
@@ -27,7 +27,7 @@
 +let _ = came;
 +if moved || self.painted_version != Some(self.published.version()) {
 
-# 3a.06 мигание не ждёт конца доезда
+# 3a.06 мигание не ждёт конца плавной прокрутки
 @ texts/visibility.rs
 -        let start = self
 -            .blink_start
@@ -69,19 +69,19 @@
 -let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
 +let own = seen.ids::<Decorations>().filter(|(part, of)| of == path && *part == ComponentId::Texts);
 
-# 3a.16 рама берёт ввод
+# 3a.16 фон окна берёт ввод
 @ layout/mod.rs
 -                if let Some(gap) = rooms.dividers.iter().position(on) {
 +                if let Some(gap) = rooms.dividers.iter().position(on).or(Some(0)) {
 
-# 3a.17 рама под текстом
+# 3a.17 углы панелей под текстом
 @ exec/area_stack.rs
 -AreaKind::PaneCorners => CORNERS_LEVEL,
 -AreaKind::Pane => 0,
 +AreaKind::PaneCorners => 0,
 +AreaKind::Pane => 1,
 
-# 3a.18 раскладка забывает значок при падении
+# 3a.18 раскладка забывает значок при панике
 @ layout/mod.rs
 -favicon: std::mem::take(&mut self.favicon),
 

@@ -170,7 +170,7 @@
 -        let picked = at.or(first).unwrap_or(0);
 +        let picked = at.unwrap_or(0);
 
-# 18.32 шаг снятой работы с ходом доходит до хозяина
+# 18.32 шаг отменённой работы с ходом доходит до владельца
 @ exec/work/works.rs
 -            BackgroundMessage::Progress(id, msg) => self.requests.contains_key(&id).then_some(msg),
 +            BackgroundMessage::Progress(_, msg) => Some(msg),
@@ -185,7 +185,7 @@
 -        self.steps.remove(&(), cx);
 +        drop(cx.now);
 
-# 18.35 знак идущего шага не вращается
+# 18.35 значок идущего шага не вращается
 @ vcs/steps.rs
 -    let sign = SPINNER[(spent.as_millis() / SPINNER_INTERVAL.as_millis()) as usize % SPINNER.len()];
 +    let sign = SPINNER[0];
@@ -231,12 +231,12 @@
 -                    cx.act(Action::Key(act), InputSource::FilesPanelHeader(spot), PANEL);
 +                    drop(act);
 
-# 18.42 место протяжки колонки - только в ней
+# 18.42 место перетаскивания колонки - только в ней
 @ vcs/mod.rs
 -            Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
 +            Some((_, place)) if at.x >= place.rect.x + place.rect.width - grip => HitInfo {
 
-# 18.43 место колонки без половины протяжки над текстом
+# 18.43 место колонки без половины перетаскивания над текстом
 @ vcs/mod.rs
 -        Rect::new(text.x - width, text.y, width + grip, text.height).into()
 +        Rect::new(text.x - width, text.y, width + grip - grip, text.height).into()
