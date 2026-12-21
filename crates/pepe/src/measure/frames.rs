@@ -4,10 +4,10 @@
 use std::path::PathBuf;
 
 use pepe_core::{Command, Cursor};
-use pepe_ui::keys::Act;
+use pepe_ui::keys::KeyAction;
 use pepe_ui::{
-    draw::{Display, Elevation, Item, Raster, Rect, pen::Pen},
-    measure::{self, BUDGET, By, FRAMES, Measure, WRAP, time},
+    draw::{DrawList, Elevation, Item, Raster, Rect, pen::Pen},
+    measure::{self, BUDGET, FRAMES, Measure, Percentile, WRAP, time},
 };
 
 use super::MeasuredWindow;
@@ -66,10 +66,10 @@ pub(super) fn frames() -> Vec<Measure> {
             out.push(Measure::of(format!("{kind}, {name}"), times, BUDGET, by));
         };
         for (name, step, by) in [
-            ("доезд", 0.3, By::P99),
-            ("скролл", 3.3, By::P99),
-            ("страница", page, By::P50),
-            ("прыжок", 7919.5 * 131.0, By::P50),
+            ("доезд", 0.3, Percentile::P99),
+            ("скролл", 3.3, Percentile::P99),
+            ("страница", page, Percentile::P50),
+            ("прыжок", 7919.5 * 131.0, Percentile::P50),
         ] {
             let times = (0..FRAMES)
                 .map(|_| {
@@ -91,7 +91,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 rig.timed(|rig| rig.edit(&path, Command::Shift(step)))
             })
             .collect();
-        row("вбок", times, By::P99);
+        row("вбок", times, Percentile::P99);
         // Страница при области просмотра, сдвинутой к концу строк: все строки кадра новые.
         let left = rig.left(&path);
         rig.edit(&path, Command::Shift(room - left));
@@ -102,7 +102,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 rig.timed(|rig| rig.edit(&path, Command::Scroll(target - top)))
             })
             .collect();
-        row("страница при сдвиге", times, By::P50);
+        row("страница при сдвиге", times, Percentile::P50);
         // Правка в середине файла: сначала при сдвиге к концу строк, затем без сдвига. Команда, как
         // у рабочего редактора, а не нажатие: область за курсором не идёт (нажатие - `live`).
         let middle = (lines / 2.0) as usize;
@@ -120,7 +120,7 @@ pub(super) fn frames() -> Vec<Measure> {
                 times.push(rig.timed(|rig| rig.edit(&path, Command::Type("я".into()))));
                 rig.run_until_idle();
             }
-            row(name, times, By::P50);
+            row(name, times, Percentile::P50);
             let left = rig.left(&path);
             rig.edit(&path, Command::Shift(-left));
         }
@@ -140,14 +140,14 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
     let (root, state) = measure::place("floats", &[("a.rs", "fn main() {}\n")]);
     let mut rig = MeasuredWindow::new(&root, &state, DIALOG_WINDOW_SIZE);
     rig.run_until_idle();
-    rig.act(Act::FindProject);
+    rig.act(KeyAction::FindProject);
     rig.run_until_idle();
-    let shadow = (rig.bench.exec.frame().flat_map(Display::items)).find_map(|item| match *item {
+    let shadow = (rig.bench.exec.frame().flat_map(DrawList::items)).find_map(|item| match *item {
         Item::Shadow {
             edges: (left, right),
             top,
             height,
-            lift: lift @ Elevation::High,
+            elevation: lift @ Elevation::High,
         } => Some((
             Rect {
                 left,
@@ -170,7 +170,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
     };
     let seen = rig.bench.exec.views();
     let (look, fonts) = (seen.look(), seen.fonts());
-    let mut float = Display::default();
+    let mut float = DrawList::default();
     Pen {
         out: &mut float,
         look,
@@ -180,7 +180,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
     let mut pixels = vec![0x202020_u32; DIALOG_WINDOW_SIZE.0 * DIALOG_WINDOW_SIZE.1];
     let mut raster = Raster::default();
     let mut draw =
-        |list: &Display| raster.draw(list, (look, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
+        |list: &DrawList| raster.draw(list, (look, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
     let first = time(|| draw(&float));
     let cached = (0..100).map(|_| time(|| draw(&float))).collect();
     let shade = (0..100).map(|_| time(|| draw(&scrim))).collect();
@@ -191,10 +191,15 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
             name("первое с маской тени"),
             vec![first],
             FIRST_SHADOW_BUDGET,
-            By::P50,
+            Percentile::P50,
         ),
-        Measure::of(name("тень из кэша"), cached, CACHED_SHADOW_BUDGET, By::P99),
-        Measure::of(name("затемнение"), shade, BACKDROP_BUDGET, By::P99),
+        Measure::of(
+            name("тень из кэша"),
+            cached,
+            CACHED_SHADOW_BUDGET,
+            Percentile::P99,
+        ),
+        Measure::of(name("затемнение"), shade, BACKDROP_BUDGET, Percentile::P99),
     ]
 }
 
@@ -248,11 +253,11 @@ pub(super) fn wrap() -> Vec<Measure> {
     let name = |what: &str| format!("перенос, {what}");
 
     vec![
-        Measure::of(name("включение"), on, WRAP, By::P50),
-        Measure::of(name("выключение"), off, WRAP, By::P50),
-        Measure::of(name("смена ширины"), widths, WRAP, By::P50),
-        Measure::of(name("кадр прокрутки"), scroll, BUDGET, By::P99),
-        Measure::of(name("набор буквы"), typed, BUDGET, By::P99),
-        Measure::of(name("вставка строк"), inserted, BUDGET, By::P99),
+        Measure::of(name("включение"), on, WRAP, Percentile::P50),
+        Measure::of(name("выключение"), off, WRAP, Percentile::P50),
+        Measure::of(name("смена ширины"), widths, WRAP, Percentile::P50),
+        Measure::of(name("кадр прокрутки"), scroll, BUDGET, Percentile::P99),
+        Measure::of(name("набор буквы"), typed, BUDGET, Percentile::P99),
+        Measure::of(name("вставка строк"), inserted, BUDGET, Percentile::P99),
     ]
 }

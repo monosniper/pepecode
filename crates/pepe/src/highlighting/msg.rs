@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::syntax::Colors;
+use pepe_ui::syntax::FileHighlight;
 
 use crate::{
     exec::{QuestionId, Responder, work::Answer},
@@ -17,7 +17,7 @@ pub struct FileColorsRequest {
 }
 
 /// Цвета по строкам; `None` - их нет: языка нет, файл не читается или велик.
-pub type FileLineColors = Option<Arc<Colors>>;
+pub type FileLineColors = Option<Arc<FileHighlight>>;
 
 #[derive(Debug)]
 pub enum HighlightingMsg {

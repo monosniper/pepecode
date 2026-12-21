@@ -103,7 +103,7 @@ pub fn php_class(lines: usize) -> String {
 
 /// По какому значению замер сравнивается с порогом.
 #[derive(Clone, Copy)]
-pub enum By {
+pub enum Percentile {
     /// Медиана: одиночные кадры (страница, прыжок, правка).
     P50,
     /// 99-й процентиль: кадры подряд (прокрутка), в бюджет должен попасть почти каждый.
@@ -116,12 +116,12 @@ pub struct Measure {
     pub p50: f64,
     pub p99: f64,
     pub limit: f64,
-    pub by: By,
+    pub by: Percentile,
 }
 
 impl Measure {
     /// Замер по временам `times` в мс.
-    pub fn of(name: String, mut times: Vec<f64>, limit: f64, by: By) -> Self {
+    pub fn of(name: String, mut times: Vec<f64>, limit: f64, by: Percentile) -> Self {
         times.sort_by(f64::total_cmp);
         let count = times.len();
         let (p50, p99) = (times[count / 2], times[count * 99 / 100]);
@@ -137,8 +137,8 @@ impl Measure {
 
     pub fn fits(&self) -> bool {
         match self.by {
-            By::P50 => self.p50 < self.limit,
-            By::P99 => self.p99 < self.limit,
+            Percentile::P50 => self.p50 < self.limit,
+            Percentile::P99 => self.p99 < self.limit,
         }
     }
 }
@@ -186,7 +186,7 @@ fn print(rows: Vec<Measure>) -> bool {
     let mut fits = true;
     for row in rows {
         let (by, fit) = (
-            if matches!(row.by, By::P50) {
+            if matches!(row.by, Percentile::P50) {
                 "p50"
             } else {
                 "p99"
@@ -226,7 +226,7 @@ pub struct Sample {
     /// Точка над текстом.
     pub over: (f64, f64),
     /// Клавиши от начала текста до места набора.
-    pub reach: &'static [&'static str],
+    pub setup_keys: &'static [&'static str],
     limit: f64,
 }
 
@@ -242,13 +242,13 @@ impl Sample {
             file,
             size: (1920, 1013),
             over: (1100.0, 500.0),
-            reach: &["PageDown"; 10],
+            setup_keys: &["PageDown"; 10],
             limit,
         }
     }
 
     /// Строка замера сценария по временам `times`.
-    pub fn measure(&self, name: &str, times: Vec<f64>, by: By) -> Measure {
+    pub fn measure(&self, name: &str, times: Vec<f64>, by: Percentile) -> Measure {
         Measure::of(name.into(), times, self.limit, by)
     }
 }

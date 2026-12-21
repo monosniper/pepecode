@@ -18,9 +18,9 @@ use pepe_lib::{
     infra::{guard::NOTICE, util::moved},
 };
 use pepe_ui::{
-    draw::{Display, Look},
+    draw::{DrawList, UiStyle},
     keys::Mods,
-    text::{Phrase, Text as Words, t},
+    text::{Phrase, UiText as Words, t},
 };
 use serde_json::Value;
 
@@ -440,9 +440,9 @@ impl Component for ClaudeChats {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         match area {
             AreaId::PanelList => {

@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pepe_core::{Command, Cursor, Motion};
 use pepe_lib::keymap::edit;
-use pepe_ui::text::Text as Label;
+use pepe_ui::text::UiText as Label;
 
 use super::{
     Texts,

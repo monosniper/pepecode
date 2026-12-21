@@ -5,7 +5,7 @@ use std::sync::Arc;
 
 use pepe_ui::semantic::Token;
 
-use super::{Colors, Contracts, Folds, Place};
+use super::{CharPosition, FileHighlight, Folds, InterfaceNames};
 
 /// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
 /// ним; `None` - начало строки заменено.
@@ -76,11 +76,14 @@ pub fn shift_folds(folds: &Folds, moves: &[pepe_core::TextChange]) -> Folds {
 }
 
 /// Имена интерфейсов и методов после правок `moves`; задетое правкой снято.
-pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::TextChange]) -> Contracts {
-    let place = |place: Place| {
+pub fn shift_contracts(
+    contracts: &InterfaceNames,
+    moves: &[pepe_core::TextChange],
+) -> InterfaceNames {
+    let place = |place: CharPosition| {
         let ((line, column), kept) = moved((place.line, place.column), moves, |spot| spot.chars);
 
-        kept.then_some(Place { line, column })
+        kept.then_some(CharPosition { line, column })
     };
 
     contracts.iter().filter_map(|&at| place(at)).collect()
@@ -88,7 +91,7 @@ pub fn shift_contracts(contracts: &Contracts, moves: &[pepe_core::TextChange]) -
 
 /// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём
 /// тексте, у вставленного цвета нет.
-pub fn shift_colors(colors: &Colors, change: &pepe_core::TextChange) -> Colors {
+pub fn shift_colors(colors: &FileHighlight, change: &pepe_core::TextChange) -> FileHighlight {
     let pepe_core::TextChange {
         start,
         old_end,

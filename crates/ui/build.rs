@@ -32,7 +32,7 @@ fn main() {
         writeln!(out, "        Self::{},", camel(name)).unwrap();
     }
     out += "    ];\n\n    /// Части рисунка мастера `size`.\n";
-    out += "    pub(super) const fn art(self, size: Size) -> &'static [Part] {\n";
+    out += "    pub(super) const fn art(self, size: Size) -> &'static [IconPath] {\n";
     out += "        match (self, size) {\n";
     for (size, icons) in &masters {
         for (name, parts) in icons {

@@ -4,8 +4,8 @@ use std::path::Path;
 
 use pepe_ui::{
     draw::pen::Focus,
-    keys::Act,
-    text::{Phrase, Text, t},
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
 };
 
 use crate::editor::list::pick;
@@ -25,7 +25,7 @@ pub enum ModalAction {
 /// выбранную кнопку, пробел - кнопку или флажок.
 pub fn key(
     focus: Focus,
-    act: Option<Act>,
+    act: Option<KeyAction>,
     (rows, buttons, cancel): (usize, usize, Option<usize>),
 ) -> ModalAction {
     let list = usize::from(rows > 0);
@@ -47,19 +47,25 @@ pub fn key(
         return ModalAction::Stay;
     };
     match (act, focus) {
-        (Act::CommonCancel, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
-        (Act::FocusNext | Act::FocusPrev, _) if stops > 0 => {
-            let step = if act == Act::FocusPrev { stops - 1 } else { 1 };
+        (KeyAction::CommonCancel, _) => cancel.map_or(ModalAction::Stay, ModalAction::Press),
+        (KeyAction::FocusNext | KeyAction::FocusPrev, _) if stops > 0 => {
+            let step = if act == KeyAction::FocusPrev {
+                stops - 1
+            } else {
+                1
+            };
             ModalAction::Moved(to_stop((stop + step) % stops))
         }
-        (Act::ChoicePrev, Focus::Button(index)) if buttons > 0 => {
+        (KeyAction::ChoicePrev, Focus::Button(index)) if buttons > 0 => {
             ModalAction::Moved(Focus::Button((index + buttons - 1) % buttons))
         }
-        (Act::ChoiceNext, Focus::Button(index)) if buttons > 0 => {
+        (KeyAction::ChoiceNext, Focus::Button(index)) if buttons > 0 => {
             ModalAction::Moved(Focus::Button((index + 1) % buttons))
         }
-        (Act::ButtonPress, Focus::Row(row)) => ModalAction::Toggle(row),
-        (Act::ButtonPress | Act::ListAccept, Focus::Button(index)) => ModalAction::Press(index),
+        (KeyAction::ButtonPress, Focus::Row(row)) => ModalAction::Toggle(row),
+        (KeyAction::ButtonPress | KeyAction::ListAccept, Focus::Button(index)) => {
+            ModalAction::Press(index)
+        }
         _ => ModalAction::Stay,
     }
 }
@@ -69,8 +75,8 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
     let total = rows.len();
     let on = rows.iter().filter(|(_, on)| *on).count();
     match (on, total - on) {
-        (0, _) if exit => t(Text::QuitWithoutSaving).into(),
-        (0, _) => t(Text::CloseWithoutSaving).into(),
+        (0, _) if exit => t(UiText::QuitWithoutSaving).into(),
+        (0, _) => t(UiText::CloseWithoutSaving).into(),
         (count, 0) => Phrase::SaveAnd { count, exit }.to_string(),
         (count, 1) => {
             let skipped = rows.iter().find(|(_, on)| !on).map(|(path, _)| path);
@@ -90,27 +96,27 @@ pub fn save_label(exit: bool, rows: &[(String, bool)]) -> String {
 
 /// Подпись пункта меню действия `act` и действие раскладки, клавиша которого при нём; `on` -
 /// переключатель включён.
-pub fn label(act: Act, on: bool) -> (&'static str, Act) {
+pub fn label(act: KeyAction, on: bool) -> (&'static str, KeyAction) {
     match act {
-        Act::ViewWrap if on => (t(Text::NoWrapLines), act),
-        Act::ViewWrap => (t(Text::WrapLines), act),
-        Act::GitBlame => ("Git Blame", act),
-        Act::EditCut => (t(Text::Cut), act),
-        Act::EditCopy => (t(Text::Copy), act),
-        Act::EditPaste => (t(Text::Paste), act),
-        Act::DocsRaw => (t(Text::DocsAsText), act),
-        Act::DocsRendered => (t(Text::DocsRendered), act),
-        Act::CaretSelectNext => (t(Text::SelectNextOccurrence), act),
-        Act::CaretSelectEvery => (t(Text::SelectEveryOccurrence), act),
-        Act::CaretSingle => (t(Text::SingleCaret), Act::CommonCancel),
-        Act::ListOpenAside => (t(Text::OpenInOtherPane), act),
-        Act::TreeNewFile => (t(Text::NewFile), act),
-        Act::TreeNewFolder => (t(Text::NewFolder), act),
-        Act::TreeRename => (t(Text::Rename), act),
-        Act::TreeDelete => (t(Text::Delete), act),
-        Act::PathCopy => (t(Text::CopyPath), act),
-        Act::PathCopyFromRoot => (t(Text::CopyPathFromRoot), act),
-        Act::PathCopyName => (t(Text::CopyName), act),
+        KeyAction::ViewWrap if on => (t(UiText::NoWrapLines), act),
+        KeyAction::ViewWrap => (t(UiText::WrapLines), act),
+        KeyAction::GitBlame => ("Git Blame", act),
+        KeyAction::EditCut => (t(UiText::Cut), act),
+        KeyAction::EditCopy => (t(UiText::Copy), act),
+        KeyAction::EditPaste => (t(UiText::Paste), act),
+        KeyAction::DocsRaw => (t(UiText::DocsAsText), act),
+        KeyAction::DocsRendered => (t(UiText::DocsRendered), act),
+        KeyAction::CaretSelectNext => (t(UiText::SelectNextOccurrence), act),
+        KeyAction::CaretSelectEvery => (t(UiText::SelectEveryOccurrence), act),
+        KeyAction::CaretSingle => (t(UiText::SingleCaret), KeyAction::CommonCancel),
+        KeyAction::ListOpenAside => (t(UiText::OpenInOtherPane), act),
+        KeyAction::TreeNewFile => (t(UiText::NewFile), act),
+        KeyAction::TreeNewFolder => (t(UiText::NewFolder), act),
+        KeyAction::TreeRename => (t(UiText::Rename), act),
+        KeyAction::TreeDelete => (t(UiText::Delete), act),
+        KeyAction::PathCopy => (t(UiText::CopyPath), act),
+        KeyAction::PathCopyFromRoot => (t(UiText::CopyPathFromRoot), act),
+        KeyAction::PathCopyName => (t(UiText::CopyName), act),
         _ => (act.name(), act),
     }
 }
@@ -162,11 +168,11 @@ mod tests {
 
     #[test]
     fn keys_walk_the_list_and_buttons() {
-        let (tab, back) = (Some(Act::FocusNext), Some(Act::FocusPrev));
+        let (tab, back) = (Some(KeyAction::FocusNext), Some(KeyAction::FocusPrev));
         let (enter, escape, space) = (
-            Some(Act::ListAccept),
-            Some(Act::CommonCancel),
-            Some(Act::ButtonPress),
+            Some(KeyAction::ListAccept),
+            Some(KeyAction::CommonCancel),
+            Some(KeyAction::ButtonPress),
         );
         let shape = (3, 3, Some(CANCEL));
         // Enter нажимает выбранную кнопку, Esc - отмену.
@@ -202,7 +208,7 @@ mod tests {
         );
         assert_eq!(key(Focus::Button(1), escape, shape), ModalAction::Stay);
         assert_eq!(
-            key(Focus::Button(0), Some(Act::ChoicePrev), shape),
+            key(Focus::Button(0), Some(KeyAction::ChoicePrev), shape),
             ModalAction::Moved(Focus::Button(1))
         );
     }

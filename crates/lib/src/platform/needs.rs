@@ -7,7 +7,7 @@ use super::environment::{self, Kind, Requirement};
 use crate::{
     lang::syntax::Language,
     lsp::registry::{self, Custom, Install},
-    text::{Phrase, Text, t},
+    text::{Phrase, UiText, t},
 };
 
 /// Страница установки Claude Code.
@@ -83,13 +83,13 @@ impl Lack {
         let missing = self.missing;
 
         match (terminal, missing) {
-            (Some(command), _) => (command.to_owned(), t(Text::RunInTerminal)),
+            (Some(command), _) => (command.to_owned(), t(UiText::RunInTerminal)),
             (None, Missing::Package { package, .. }) => (
                 Phrase::AptPackage(&package).to_string(),
-                t(Text::PackageNote),
+                t(UiText::PackageNote),
             ),
-            (None, Missing::Claude) => (CLAUDE_SETUP.into(), t(Text::ClaudeSetupNote)),
-            (None, _) => (String::new(), t(Text::OwnInstallNote)),
+            (None, Missing::Claude) => (CLAUDE_SETUP.into(), t(UiText::ClaudeSetupNote)),
+            (None, _) => (String::new(), t(UiText::OwnInstallNote)),
         }
     }
 }
@@ -196,12 +196,12 @@ pub fn found(needs: &mut [Requirement], missing: Missing) {
 fn purpose_text(purpose: Purpose) -> String {
     match purpose {
         Purpose::Archive(extension) => Phrase::ForArchives(&extension).to_string(),
-        Purpose::Video => t(Text::ForVideo).into(),
-        Purpose::Git => t(Text::ForGit).into(),
-        Purpose::Download => t(Text::ForDownload).into(),
+        Purpose::Video => t(UiText::ForVideo).into(),
+        Purpose::Git => t(UiText::ForGit).into(),
+        Purpose::Download => t(UiText::ForDownload).into(),
         Purpose::Server(title) => Phrase::ForServer(&title).to_string(),
         Purpose::Highlight(title) => Phrase::ForHighlight(&title).to_string(),
-        Purpose::Chat => t(Text::ForChat).into(),
+        Purpose::Chat => t(UiText::ForChat).into(),
     }
 }
 

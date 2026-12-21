@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 use pepe_lib::lsp;
 use pepe_ui::{
-    draw::{Display, Icon, Item, Scale, USUAL, blend},
+    draw::{DrawList, Icon, Item, Scale, USUAL, blend},
     text::Phrase,
 };
 use serde_json::{Value, json};
@@ -79,7 +79,7 @@ impl Piece {
 }
 
 /// Нарисованное списка по порядку; высота надписи - строка интерфейса `line`.
-fn pieces(list: &Display, line: f64) -> Vec<Piece> {
+fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
     let (mut origins, mut found) = (vec![(0.0, 0.0)], Vec::new());
     for item in list.items() {
         let (x, y) = origins.last().copied().unwrap_or_default();
@@ -94,8 +94,8 @@ fn pieces(list: &Display, line: f64) -> Vec<Piece> {
             });
         };
         match item {
-            Item::Part(area) => origins.push((x + area.left as f64, y + area.top as f64)),
-            Item::End => _ = origins.pop(),
+            Item::BeginClip(area) => origins.push((x + area.left as f64, y + area.top as f64)),
+            Item::EndClip => _ = origins.pop(),
             Item::Fill {
                 edges,
                 top,
@@ -114,7 +114,7 @@ fn pieces(list: &Display, line: f64) -> Vec<Piece> {
                 ((edges.1 - edges.0).into(), *height as f64),
                 *color,
             ),
-            Item::Veil {
+            Item::FillAlpha {
                 edges,
                 top,
                 height,
@@ -139,7 +139,7 @@ fn pieces(list: &Display, line: f64) -> Vec<Piece> {
                 at,
                 color,
             } => {
-                let side = Scale::USUAL.icon(*size).into();
+                let side = Scale::DEFAULT.icon(*size).into();
                 push(
                     Mark::Icon(*icon),
                     (at.0.into(), at.1.into()),

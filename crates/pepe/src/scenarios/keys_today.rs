@@ -8,7 +8,7 @@ use std::{
 };
 
 use pepe_lib::keymap::pressed::press::of;
-use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
+use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
 
 use super::{
     harness::Harness,
@@ -266,7 +266,7 @@ fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
 /// `highlight` - разбор текста считается потоком "подсветка".
-fn outcome(h: &mut Harness, stroke: Stroke, highlight: bool) -> Fields {
+fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
     let before = observed(h, "");
     h.exec.key(&of(stroke));
     let note = h.see::<ObserverRecord>(&());
@@ -340,7 +340,7 @@ fn check(name: &str) {
     let (_, build) = state.expect("состояние");
     let mut now = String::new();
     let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
-    for stroke in strokes.map(|(mods, key)| Stroke::new(mods, key)) {
+    for stroke in strokes.map(|(mods, key)| Shortcut::new(mods, key)) {
         let dirs: &[&str] = if scene { &[] } else { &["src"] };
         let mut h = Harness::with_dirs(files, dirs, false);
         build(&mut h);

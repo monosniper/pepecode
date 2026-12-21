@@ -9,7 +9,7 @@ pub use phrase::{CountNoun, Phrase};
 
 /// Текст интерфейса без подстановок.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Text {
+pub enum UiText {
     Settings,
     Files,
     StoredInFile,
@@ -389,12 +389,12 @@ pub enum Text {
 }
 
 /// Текст `key` на языке интерфейса.
-pub const fn t(key: Text) -> &'static str {
+pub const fn t(key: UiText) -> &'static str {
     lang::text(key)
 }
 
 /// Имя действия раскладки.
-pub const fn act(act: crate::keys::Act) -> &'static str {
+pub const fn act(act: crate::keys::KeyAction) -> &'static str {
     lang::act(act)
 }
 

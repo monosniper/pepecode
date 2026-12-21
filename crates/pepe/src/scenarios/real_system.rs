@@ -754,7 +754,7 @@ fn chat_process_writes_its_script() {
     });
     rig.until("чат кончился", |exec| {
         let notice = exec.read::<crate::status::view::Notice>(&());
-        let ended = pepe_ui::text::t(pepe_ui::text::Text::ChatEnded);
+        let ended = pepe_ui::text::t(pepe_ui::text::UiText::ChatEnded);
 
         notice
             .and_then(Option::as_ref)

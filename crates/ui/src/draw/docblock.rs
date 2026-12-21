@@ -3,18 +3,18 @@
 use pepe_core::Editor;
 use pepe_core::cells::seek;
 
-use super::{Area, Display, Face, Fonts, Item, Look, Rect, Scale};
+use super::{Area, DrawList, Face, Fonts, Item, Rect, Scale, UiStyle};
 use crate::{
     draw::{
         canvas::blend,
         code::gutter::{digits, gutter_width},
-        info::{
-            InfoStyle, Look as PieceLook,
-            flow::{InfoColors, Piece, Setter},
+        hover_card::{
+            InfoStyle, RunStyle as PieceLook,
+            text_layout::{InfoColors, TextRun, TextSetter},
         },
     },
-    markdown::Kind,
-    syntax::Class,
+    markdown::BlockKind,
+    syntax::HighlightKind,
     theme::{ITALIC, ROMAN},
 };
 
@@ -28,7 +28,7 @@ fn lay(
     let (indent, room) = span(editor, block.head, width, (scale.ui, fonts.cell(scale)));
     let lines = (scale.line(Face::Doc), scale.line(Face::DocCode));
     let mut width = |face, text: &str, _| fonts.width(face, text, scale);
-    let laid = BlockLayout::new(&mut Setter(&mut width), block, room, lines, scale.ui);
+    let laid = BlockLayout::new(&mut TextSetter(&mut width), block, room, lines, scale.ui);
 
     (indent, room, laid)
 }
@@ -47,8 +47,8 @@ pub fn rows(
 
 /// Блок `block` с верхом `top` в области шириной `width`, считая от края текста: левый край
 /// блока, ширина текста, верх первого ряда текста и раскладка.
-fn sheet(
-    (look, fonts): (&Look, &Fonts),
+fn block_layout(
+    (look, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
     (width, top): (usize, i32),
     shift: f32,
@@ -57,7 +57,7 @@ fn sheet(
     let height = editor.rows_of(block.head) * look.line();
     let (indent, room, laid) = lay(editor, block, width, (look.scale, fonts));
     let spare = (height as f32 - laid.height(ui)).max(0.0) / 2.0;
-    let origin = top as f32 + spare + (MARGIN + INSET + HEAD) * ui;
+    let origin = top as f32 + spare + (MARGIN + INSET + TOP_PAD) * ui;
 
     (indent - shift, room, origin, laid)
 }
@@ -65,12 +65,13 @@ fn sheet(
 /// Ссылки оформленного блока `block` с верхом `top` в области `area`: место текста ссылки в
 /// области и адрес.
 pub fn links(
-    (look, fonts): (&Look, &Fonts),
+    (look, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
     (area, top): (Area, i32),
     (gutter, shift): (f32, f32),
 ) -> Vec<(Rect, String)> {
-    let (left, _, origin, laid) = sheet((look, fonts), (editor, block), (area.width, top), shift);
+    let (left, _, origin, laid) =
+        block_layout((look, fonts), (editor, block), (area.width, top), shift);
     let x = gutter as usize as f32 + left + LEFT * look.scale.ui;
     let mut found = Vec::new();
     for (from, tall, pieces) in &laid.rows {
@@ -94,15 +95,15 @@ pub fn links(
 /// Оформленный блок `block` поверх своих рядов с верхом `top` в области `area`: фон, линия слева
 /// цветом комментария, текст посередине рядов.
 pub fn paint(
-    out: &mut Display,
-    (look, fonts): (&Look, &Fonts),
+    out: &mut DrawList,
+    (look, fonts): (&UiStyle, &Fonts),
     (editor, block): (&Editor, &DocBlock),
     (area, top): (Area, i32),
     (gutter, shift): (f32, f32),
     lit: bool,
 ) {
     let (theme, ui, line) = (&look.theme, look.scale.ui, look.line());
-    let comment = theme.syntax[Class::Comment.index()];
+    let comment = theme.syntax[HighlightKind::Comment.index()];
     let ink = InfoColors {
         plain: comment,
         strong: comment,
@@ -112,7 +113,7 @@ pub fn paint(
     let below = top + line as i32;
     out.fill((0.0, gutter), below, height - line, theme.background);
     let (left, room, origin, laid) =
-        sheet((look, fonts), (editor, block), (area.width, top), shift);
+        block_layout((look, fonts), (editor, block), (area.width, top), shift);
     let sheet = Area {
         left: gutter as usize,
         top: 0,
@@ -151,9 +152,9 @@ pub fn paint(
 
 /// Кусок описания от левого края строки `left` в ряду с верхом `row` и высотой `line`.
 pub(crate) fn piece(
-    out: &mut Display,
-    (look, fonts): (&Look, &Fonts),
-    piece: &Piece,
+    out: &mut DrawList,
+    (look, fonts): (&UiStyle, &Fonts),
+    piece: &TextRun,
     (left, row, line): (f32, i32, usize),
     (prose, ink): (InfoStyle, InfoColors),
 ) {
@@ -211,8 +212,8 @@ const NARROW: f32 = 160.0;
 /// Разметка блока (CSS `DocRenderer` и `JBHtmlPane`): до первого абзаца (`body` 2 и абзац 4),
 /// после последнего, между абзацами, между пунктами списка; поле блока кода сверху и снизу и
 /// его скругление.
-pub(crate) const HEAD: f32 = 6.0;
-const TAIL: f32 = 4.0;
+pub(crate) const TOP_PAD: f32 = 6.0;
+const BOTTOM_PAD: f32 = 4.0;
 const PARAGRAPH: f32 = 8.0;
 const ITEM: f32 = 6.0;
 const BOX: f32 = 10.0;
@@ -235,17 +236,17 @@ pub(crate) const RENDERED: InfoStyle = InfoStyle {
 /// Разложенный блок: строки (верх от начала текста, высота, куски), блоки кода (верх и низ)
 /// и высота текста.
 pub(crate) struct BlockLayout {
-    pub(crate) rows: Vec<(f32, usize, Vec<Piece>)>,
+    pub(crate) rows: Vec<(f32, usize, Vec<TextRun>)>,
     pub(crate) boxes: Vec<(f32, f32)>,
     height: f32,
 }
 
 /// Зазор перед блоком разметки `kind` со строками `lines` после блока `prev` при масштабе 1.
 /// Продолжение секции тегов (строка таблицы без названия) - вплотную.
-fn gap(prev: &Kind, kind: &Kind, lines: &[Vec<Piece>]) -> f32 {
+fn gap(prev: &BlockKind, kind: &BlockKind, lines: &[Vec<TextRun>]) -> f32 {
     match (prev, kind) {
-        (Kind::Item(..), Kind::Item(..)) => ITEM,
-        (Kind::Row(_), Kind::Row(_))
+        (BlockKind::Item(..), BlockKind::Item(..)) => ITEM,
+        (BlockKind::Row(_), BlockKind::Row(_))
             if lines
                 .first()
                 .is_some_and(|line| line.iter().all(|piece| piece.x > 0.0)) =>
@@ -281,7 +282,7 @@ impl BlockLayout {
     /// Строки блока `block` с их верхом и блоки кода при ширине текста `room`; `text` и `code` -
     /// высота строки текста и кода.
     pub(crate) fn new(
-        setter: &mut Setter,
+        setter: &mut TextSetter,
         block: &DocBlock,
         room: f32,
         (text, code): (usize, usize),
@@ -292,12 +293,12 @@ impl BlockLayout {
             boxes: Vec::new(),
             height: 0.0,
         };
-        let mut prev: Option<Kind> = None;
+        let mut prev: Option<BlockKind> = None;
         for (kind, lines) in setter.lay_blocks(&block.text, room, scale, RENDERED) {
             if let Some(prev) = &prev {
                 laid.height += gap(prev, &kind, &lines) * scale;
             }
-            let boxed = kind == Kind::Code;
+            let boxed = kind == BlockKind::Code;
             let top = laid.height;
             if boxed {
                 laid.height += BOX * scale;
@@ -319,7 +320,7 @@ impl BlockLayout {
 
     /// Высота блока с полями в пикселях.
     pub(crate) fn height(&self, scale: f32) -> f32 {
-        self.height + (2.0 * (MARGIN + INSET) + HEAD + TAIL) * scale
+        self.height + (2.0 * (MARGIN + INSET) + TOP_PAD + BOTTOM_PAD) * scale
     }
 
     /// Сколько рядов высотой `line` занимает блок: не меньше двух, чтобы его было видно отдельным

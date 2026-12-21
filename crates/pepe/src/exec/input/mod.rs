@@ -7,9 +7,9 @@ mod tooltip;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::pen::HeadSpot;
-use pepe_ui::draw::pen::{AsideSpot, FinderSpot, FormSpot, ViewSpot};
-pub use pepe_ui::keys::{Act as K, Context, Mods, Stroke};
+use pepe_ui::draw::pen::FilesHeaderSpot;
+use pepe_ui::draw::pen::{FinderSpot, PreviewSpot, SettingsSpot, ViewSpot};
+pub use pepe_ui::keys::{Context, KeyAction as K, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
 pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
 
@@ -97,7 +97,7 @@ pub enum InputSource {
     /// Часть строки или окошка поиска.
     Finder(FinderSpot),
     /// Кнопка шапки панели файлов.
-    FilesPanelHeader(HeadSpot),
+    FilesPanelHeader(FilesHeaderSpot),
     /// Кнопка настроек под панелью файлов.
     SettingsButton,
     /// Кнопка полоски спрятанной панели файлов.
@@ -105,9 +105,9 @@ pub enum InputSource {
     /// Место вида вкладки не текста.
     Viewer(ViewSpot),
     /// Место предпросмотра справа.
-    Preview(AsideSpot),
+    Preview(PreviewSpot),
     /// Место экрана настроек.
-    Settings(FormSpot),
+    Settings(SettingsSpot),
 }
 
 /// Подсказка места под указателем.
@@ -249,7 +249,7 @@ pub enum Input {
         text: Option<String>,
     },
     /// Нажатие области, которая берёт сочетания; `None` - у клавиши сочетания нет.
-    Shortcut(Option<Stroke>),
+    Shortcut(Option<Shortcut>),
     /// Нажатие в место `source`, `clicks`-е подряд.
     Pointer {
         at: Point,

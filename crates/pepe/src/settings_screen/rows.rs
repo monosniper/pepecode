@@ -9,10 +9,10 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         FONT_SIZE,
-        pen::{Card, Control, Field, theme_cards},
+        pen::{Card, Control, SettingRow, theme_cards},
     },
-    keys::Act,
-    text::{Phrase, Text, t},
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
     theme,
 };
 
@@ -23,12 +23,12 @@ use crate::{
 
 /// Разделы по порядку.
 pub(super) const SECTIONS: [&str; 6] = [
-    t(Text::SectionView),
-    t(Text::SectionKeys),
-    t(Text::SectionLanguages),
-    t(Text::SectionConnections),
-    t(Text::SectionChecks),
-    t(Text::SectionEnvironment),
+    t(UiText::SectionView),
+    t(UiText::SectionKeys),
+    t(UiText::SectionLanguages),
+    t(UiText::SectionConnections),
+    t(UiText::SectionChecks),
+    t(UiText::SectionEnvironment),
 ];
 pub(super) const VIEW: usize = 0;
 pub(super) const KEYS: usize = 1;
@@ -66,7 +66,7 @@ pub(super) enum RowAction {
 /// Чужое, что показывают строки: подписи клавиш, серверы по модулям, набранный адрес GitLab.
 /// Действия строк от него не зависят.
 pub(super) struct RowInputs<'a> {
-    pub(super) keys: &'a dyn Fn(Act) -> String,
+    pub(super) keys: &'a dyn Fn(KeyAction) -> String,
     pub(super) served: &'a dyn Fn(usize) -> Option<LanguageServerView>,
     pub(super) typed_gitlab: Option<&'a str>,
 }
@@ -84,7 +84,7 @@ pub(super) fn rows(
     now: &Settings,
     (cards, report): (Option<&(String, Vec<Card>)>, &[String]),
     around: &RowInputs,
-) -> Vec<Field<RowAction>> {
+) -> Vec<SettingRow<RowAction>> {
     match section {
         VIEW => view(now, cards, around.keys),
         LANGUAGES => languages(now, around.served, around.keys),
@@ -94,20 +94,20 @@ pub(super) fn rows(
     }
 }
 
-fn row(label: &str, caption: &str, control: Control, act: RowAction) -> Field<RowAction> {
-    Field {
+fn row(label: &str, caption: &str, control: Control, act: RowAction) -> SettingRow<RowAction> {
+    SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
         control,
-        act,
+        action: act,
     }
 }
 
-fn group(label: &str, caption: &str) -> Field<RowAction> {
+fn group(label: &str, caption: &str) -> SettingRow<RowAction> {
     row(label, caption, Control::Group, RowAction::Nothing)
 }
 
-fn note(text: &str) -> Field<RowAction> {
+fn note(text: &str) -> SettingRow<RowAction> {
     row(text, "", Control::Note, RowAction::Nothing)
 }
 
@@ -121,8 +121,8 @@ fn size_buttons_disabled(size: f32) -> [bool; 2] {
 fn view(
     now: &Settings,
     style_cards: Option<&(String, Vec<Card>)>,
-    keys: &dyn Fn(Act) -> String,
-) -> Vec<Field<RowAction>> {
+    keys: &dyn Fn(KeyAction) -> String,
+) -> Vec<SettingRow<RowAction>> {
     let cards = theme_cards();
     let chosen = theme::NAMES.iter().position(|name| *name == now.theme_name);
     let size = (now.zoom * FONT_SIZE).round();
@@ -131,32 +131,32 @@ fn view(
         .map_or_else(Vec::new, |(_, cards)| cards.clone());
     let style = (theme::STYLES.iter()).position(|(name, _)| *name == now.syntax_name);
     vec![
-        group(t(Text::Theme), ""),
+        group(t(UiText::Theme), ""),
         row(
             "",
             "",
             Control::Cards(cards, chosen.unwrap_or(0)),
             RowAction::Theme,
         ),
-        group(t(Text::HighlightStyle), t(Text::OverAnyTheme)),
+        group(t(UiText::HighlightStyle), t(UiText::OverAnyTheme)),
         row(
             "",
             "",
             Control::Cards(palettes, style.unwrap_or(0)),
             RowAction::Style,
         ),
-        group(t(Text::Font), ""),
+        group(t(UiText::Font), ""),
         row(
-            t(Text::FontSize),
-            t(Text::FontSizeNote),
+            t(UiText::FontSize),
+            t(UiText::FontSizeNote),
             Control::Stepper(size.to_string(), size_buttons_disabled(size)),
             RowAction::FontSize,
         ),
         row(
-            t(Text::CodeSize),
+            t(UiText::CodeSize),
             &Phrase::CodeSizeNote {
                 wheel: &Gesture::CodeSize.mods(),
-                reset: &keys(Act::CodeSizeReset),
+                reset: &keys(KeyAction::CodeSizeReset),
             }
             .to_string(),
             Control::Stepper(
@@ -166,27 +166,27 @@ fn view(
             RowAction::CodeSize,
         ),
         row(
-            t(Text::OwnColors),
-            t(Text::OwnColorsNote),
-            Control::Button(t(Text::OpenFile).into()),
+            t(UiText::OwnColors),
+            t(UiText::OwnColorsNote),
+            Control::Button(t(UiText::OpenFile).into()),
             RowAction::OpenSettings,
         ),
-        group(t(Text::EditorGroup), ""),
+        group(t(UiText::EditorGroup), ""),
         row(
-            t(Text::WrapLines),
-            &Phrase::WrapNote(&keys(Act::ViewWrap)).to_string(),
+            t(UiText::WrapLines),
+            &Phrase::WrapNote(&keys(KeyAction::ViewWrap)).to_string(),
             Control::Toggle(now.wrap),
             RowAction::Wrap,
         ),
         row(
-            t(Text::InlayHints),
-            t(Text::InlayHintsNote),
+            t(UiText::InlayHints),
+            t(UiText::InlayHintsNote),
             Control::Toggle(now.inlays),
             RowAction::Inlays,
         ),
         row(
-            t(Text::ChangedFolders),
-            t(Text::ChangedFoldersNote),
+            t(UiText::ChangedFolders),
+            t(UiText::ChangedFoldersNote),
             Control::Toggle(now.changed_folders),
             RowAction::ChangedFolders,
         ),
@@ -197,20 +197,20 @@ fn view(
 /// файлом.
 fn language_state(on: bool, served: bool, view: Option<LanguageServerView>) -> &'static str {
     match (on, view.map(|view| view.state)) {
-        (false, _) => t(Text::LanguageOff),
+        (false, _) => t(UiText::LanguageOff),
         _ if !served => "",
-        (_, Some(ServerState::Preparing)) => t(Text::PreparingServer),
-        (_, Some(ServerState::Absent)) => t(Text::HighlightOnlyState),
-        (_, Some(ServerState::Running)) => t(Text::ServerRunning),
-        (_, Some(ServerState::Waits) | None) => t(Text::ServerWithFirstFile),
+        (_, Some(ServerState::Preparing)) => t(UiText::PreparingServer),
+        (_, Some(ServerState::Absent)) => t(UiText::HighlightOnlyState),
+        (_, Some(ServerState::Running)) => t(UiText::ServerRunning),
+        (_, Some(ServerState::Waits) | None) => t(UiText::ServerWithFirstFile),
     }
 }
 
 fn languages(
     now: &Settings,
     served_view: &dyn Fn(usize) -> Option<LanguageServerView>,
-    keys: &dyn Fn(Act) -> String,
-) -> Vec<Field<RowAction>> {
+    keys: &dyn Fn(KeyAction) -> String,
+) -> Vec<SettingRow<RowAction>> {
     let switch = |module: usize| {
         let on = now.languages[module];
         let served = has_server(module, &now.servers);
@@ -221,44 +221,48 @@ fn languages(
     };
     let (served, plain): (Vec<usize>, Vec<usize>) =
         (0..Language::MODULES.len()).partition(|&module| has_server(module, &now.servers));
-    let mut rows = vec![group(t(Text::WithServer), t(Text::WithServerNote))];
+    let mut rows = vec![group(t(UiText::WithServer), t(UiText::WithServerNote))];
     rows.extend(served.into_iter().map(switch));
-    rows.push(group(t(Text::HighlightOnly), ""));
+    rows.push(group(t(UiText::HighlightOnly), ""));
     rows.extend(plain.into_iter().map(switch));
     let gives = Phrase::ServerGives {
-        definition: &keys(Act::CodeDefinition),
-        implementation: &keys(Act::CodeImplementation),
-        usages: &keys(Act::CodeUsages),
+        definition: &keys(KeyAction::CodeDefinition),
+        implementation: &keys(KeyAction::CodeImplementation),
+        usages: &keys(KeyAction::CodeUsages),
     };
     rows.push(note(&gives.to_string()));
-    rows.push(note(t(Text::ServerInstalled)));
+    rows.push(note(t(UiText::ServerInstalled)));
 
     rows
 }
 
-fn connections(now: &Settings, typed: Option<&str>, report: &[String]) -> Vec<Field<RowAction>> {
+fn connections(
+    now: &Settings,
+    typed: Option<&str>,
+    report: &[String],
+) -> Vec<SettingRow<RowAction>> {
     let host = match typed {
         Some(typed) => typed.to_owned(),
-        None if now.gitlab.is_empty() => t(Text::NotSet).to_owned(),
+        None if now.gitlab.is_empty() => t(UiText::NotSet).to_owned(),
         None => now.gitlab.clone(),
     };
     let mut rows = vec![
-        group(t(Text::GitlabGroup), ""),
+        group(t(UiText::GitlabGroup), ""),
         row(
-            t(Text::GitlabHost),
-            t(Text::GitlabHostNote),
+            t(UiText::GitlabHost),
+            t(UiText::GitlabHostNote),
             Control::Value(host),
             RowAction::Gitlab,
         ),
         row(
-            t(Text::SectionConnections),
-            t(Text::ConnectionsNote),
-            Control::Button(t(Text::Check).into()),
+            t(UiText::SectionConnections),
+            t(UiText::ConnectionsNote),
+            Control::Button(t(UiText::Check).into()),
             RowAction::Connectors,
         ),
     ];
     if !report.is_empty() {
-        rows.push(group(t(Text::Report), ""));
+        rows.push(group(t(UiText::Report), ""));
         rows.extend(report.iter().map(|line| note(line)));
     }
 
@@ -275,24 +279,24 @@ pub(super) fn script(command: &str) -> Option<String> {
         .map(str::to_owned)
 }
 
-fn checks(now: &Settings) -> Vec<Field<RowAction>> {
+fn checks(now: &Settings) -> Vec<SettingRow<RowAction>> {
     let segments = vec![
-        t(Text::ChangedLines).to_owned(),
-        t(Text::WholeProject).to_owned(),
+        t(UiText::ChangedLines).to_owned(),
+        t(UiText::WholeProject).to_owned(),
     ];
     let mut rows = vec![
-        group(t(Text::WhenAndWhat), ""),
+        group(t(UiText::WhenAndWhat), ""),
         row(
-            t(Text::WhatToCheck),
-            t(Text::WhatToCheckNote),
+            t(UiText::WhatToCheck),
+            t(UiText::WhatToCheckNote),
             Control::Segments(segments, usize::from(now.whole_project)),
             RowAction::Scope,
         ),
-        group(t(Text::SectionChecks), t(Text::ChecksNote)),
+        group(t(UiText::SectionChecks), t(UiText::ChecksNote)),
     ];
     for (number, check) in now.checks.iter().enumerate() {
         let files = match check.extensions.is_empty() {
-            true => t(Text::AnyFiles).to_owned(),
+            true => t(UiText::AnyFiles).to_owned(),
             false => check
                 .extensions
                 .iter()
@@ -310,18 +314,18 @@ fn checks(now: &Settings) -> Vec<Field<RowAction>> {
         rows.push(row(
             &Phrase::CheckCode(&check.name).to_string(),
             &code,
-            Control::Button(t(Text::OpenButton).into()),
+            Control::Button(t(UiText::OpenButton).into()),
             RowAction::CheckCode(number),
         ));
     }
     rows.push(row(
-        t(Text::NewCheck),
-        t(Text::NewCheckNote),
-        Control::Button(t(Text::Add).into()),
+        t(UiText::NewCheck),
+        t(UiText::NewCheckNote),
+        Control::Button(t(UiText::Add).into()),
         RowAction::AddCheck,
     ));
-    rows.push(note(t(Text::ChecksMarks)));
-    rows.push(note(t(Text::ChecksInSettings)));
+    rows.push(note(t(UiText::ChecksMarks)));
+    rows.push(note(t(UiText::ChecksInSettings)));
 
     rows
 }

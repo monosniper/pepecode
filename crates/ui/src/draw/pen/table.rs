@@ -3,14 +3,14 @@
 
 use super::Pen;
 use crate::{
-    draw::{Area, Face, geom::size},
-    syntax::Class,
-    table::{NARROW, Shape, cells},
+    draw::{Area, Face, geom::scaled},
+    syntax::HighlightKind,
+    table::{NARROW, TableColumns, cells},
 };
 
 /// Текст под таблицей: строки, ряды экрана, курсор и прокрутка.
 pub struct TableText<'a> {
-    pub shape: &'a Shape,
+    pub shape: &'a TableColumns,
     /// Строк в тексте.
     pub lines: usize,
     /// Текст строки.
@@ -33,11 +33,11 @@ impl Pen<'_> {
         let theme = self.look.theme;
         let scale = self.look.scale.ui;
         self.out.fill((0.0, width as f32), 0, height, theme.chrome);
-        let radius = ISLAND_RADIUS * scale;
+        let radius = PANE_RADIUS * scale;
         let whole = (0.0, width as f32);
         self.out.round(whole, (0, height), radius, theme.background);
         // Таблица в волосяной рамке с полем `ISLAND_PAD` от края острова.
-        let (pad, hair) = (size(ISLAND_PAD, scale), size(1.0, scale));
+        let (pad, hair) = (scaled(PANE_PAD, scale), scaled(1.0, scale));
         let inner = (
             width.saturating_sub(2 * (pad + hair)),
             height.saturating_sub(2 * (pad + hair)),
@@ -60,10 +60,10 @@ impl Pen<'_> {
     fn table_rows(&mut self, (width, height): (usize, usize), text: &TableText) {
         let theme = self.look.theme;
         let scale = self.look.scale.ui;
-        let (cell, line) = (self.width(Face::Mono, "0"), size(ROW, scale));
+        let (cell, line) = (self.width(Face::Mono, "0"), scaled(ROW, scale));
         let digits = text.lines.max(1).ilog10() as usize + 1;
         let numbers = digits as f32 * cell + 2.0 * CELL_PAD * scale;
-        let Shape { separator, widths } = text.shape;
+        let TableColumns { separator, widths } = text.shape;
         let separator = *separator;
         // Первая колонка слева - та, после которой колонка курсора помещается целиком.
         let (cursor, column) = text.cursor;
@@ -107,7 +107,7 @@ impl Pen<'_> {
             let at = (text.shape, first, numbers);
             self.table_row((width, cell), (&header, 0, 0), at, usize::MAX);
         }
-        let hair = size(1.0, scale);
+        let hair = scaled(1.0, scale);
         self.out
             .fill((numbers, numbers + hair as f32), 0, height, theme.hair);
     }
@@ -120,14 +120,14 @@ impl Pen<'_> {
         &mut self,
         (width, cell): (usize, f32),
         (text, index, y): (&str, usize, i32),
-        (shape, first, numbers): (&Shape, usize, f32),
+        (shape, first, numbers): (&TableColumns, usize, f32),
         cursor: usize,
     ) {
         let theme = self.look.theme;
         let scale = self.look.scale;
         let width = width as f32;
-        let line = size(ROW, scale.ui);
-        let hair = size(1.0, scale.ui);
+        let line = scaled(ROW, scale.ui);
+        let hair = scaled(1.0, scale.ui);
         let header = index == 0;
         let pad = CELL_PAD * scale.ui;
         let fill = match () {
@@ -144,7 +144,7 @@ impl Pen<'_> {
         };
         self.out.fill((0.0, numbers), y, line, numbers_fill);
         if index == cursor {
-            let bar = size(CARET_BAR, scale.ui) as f32;
+            let bar = scaled(CARET_BAR, scale.ui) as f32;
             self.out.fill((0.0, bar), y, line, theme.accent);
         }
         if !header {
@@ -174,7 +174,7 @@ impl Pen<'_> {
             };
             let color = match (header, number) {
                 (true, _) => theme.muted,
-                (_, true) => theme.syntax[Class::NUMBER.index()],
+                (_, true) => theme.syntax[HighlightKind::NUMBER.index()],
                 _ => theme.text,
             };
             self.write(face, &shown, (at, text_top), color);
@@ -203,8 +203,8 @@ pub(crate) const CELL_PAD: f32 = 8.0;
 pub(crate) const CARET_BAR: f32 = 2.0;
 /// Строка таблицы (`size-row`), скругление острова (`radius-xl`) и поле таблицы в нём.
 pub(crate) const ROW: f32 = 24.0;
-pub(crate) const ISLAND_RADIUS: f32 = 12.0;
-pub(crate) const ISLAND_PAD: f32 = 6.0;
+pub(crate) const PANE_RADIUS: f32 = 12.0;
+pub(crate) const PANE_PAD: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {

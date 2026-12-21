@@ -3,10 +3,13 @@
 use pepe_ui::{
     draw::{
         self,
-        pen::{Head, HeadPlace, HeadSpot, Pen, footer_height, rail_buttons, setup_button},
+        pen::{
+            FilesHeader, FilesHeaderLayout, FilesHeaderSpot, Pen, footer_height, rail_buttons,
+            setup_button,
+        },
     },
-    keys::Act as K,
-    text::{Text, t},
+    keys::KeyAction as K,
+    text::{UiText, t},
 };
 
 use super::view::{
@@ -94,7 +97,7 @@ fn header_tabs(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<
     let list = list.or_else(|| panel_tab(lists, seen).map(|it| (it.label, it.count)));
     let list = list.map(|(label, count)| (t(label).to_owned(), Some(count)));
 
-    [(t(Text::Files).to_owned(), None)]
+    [(t(UiText::Files).to_owned(), None)]
         .into_iter()
         .chain(list)
         .collect()
@@ -102,10 +105,10 @@ fn header_tabs(lists: &[ComponentId], seen: &ViewReader) -> Vec<(String, Option<
 
 impl Panel {
     /// Вызывает `work` с шапкой: кнопка нового файла - над деревом.
-    fn with_header<R>(&self, seen: &ViewReader, work: impl FnOnce(&Head) -> R) -> R {
+    fn with_header<R>(&self, seen: &ViewReader, work: impl FnOnce(&FilesHeader) -> R) -> R {
         let segments = header_tabs(&self.lists, seen);
 
-        work(&Head {
+        work(&FilesHeader {
             segments: &segments,
             on: usize::from(!self.lists.is_empty()),
             add: segments.len() == 1,
@@ -113,10 +116,12 @@ impl Panel {
     }
 
     /// Место кнопки шапки `spot` в окне.
-    pub(super) fn button(&self, spot: HeadSpot, seen: &ViewReader) -> Option<Rect> {
+    pub(super) fn button(&self, spot: FilesHeaderSpot, seen: &ViewReader) -> Option<Rect> {
         let panel = seen.place(&PANEL)?.1.rect;
         let by = (seen.look(), seen.fonts());
-        let place = self.with_header(seen, |head| HeadPlace::new(by, panel.width as usize, head));
+        let place = self.with_header(seen, |head| {
+            FilesHeaderLayout::new(by, panel.width as usize, head)
+        });
 
         Some(to_window_rect(panel, place.rect(spot)?))
     }
@@ -128,13 +133,17 @@ impl Panel {
         if setup_button(by, panel.area()).contains(point) {
             return Some(settings_button(None));
         }
-        let place = self.with_header(seen, |head| HeadPlace::new(by, panel.width as usize, head));
+        let place = self.with_header(seen, |head| {
+            FilesHeaderLayout::new(by, panel.width as usize, head)
+        });
         let Some(spot) = place.under(point) else {
             return Some(HitInfo::default());
         };
 
         Some(match spot {
-            HeadSpot::Add => button_under(Some(Action::Menu), InputSource::FilesPanelHeader(spot)),
+            FilesHeaderSpot::Add => {
+                button_under(Some(Action::Menu), InputSource::FilesPanelHeader(spot))
+            }
             _ => button_under(None, InputSource::FilesPanelHeader(spot)),
         })
     }
@@ -208,13 +217,13 @@ impl CollapsedPanel {
 
         Some(match index {
             0 => HitInfo {
-                tooltip: Some(tip(Text::Files, K::PanelFiles)),
+                tooltip: Some(tip(UiText::Files, K::PanelFiles)),
                 ..button_under(
                     Some(Action::Key(K::PanelFiles)),
                     InputSource::CollapsedPanel,
                 )
             },
-            _ => settings_button(Some(tip(Text::Settings, K::SettingsOpen))),
+            _ => settings_button(Some(tip(UiText::Settings, K::SettingsOpen))),
         })
     }
 

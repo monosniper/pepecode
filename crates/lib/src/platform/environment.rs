@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 
 use crate::lang::syntax::Language;
 use crate::lsp::registry::Entry;
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Что это: программа, языковой сервер или грамматика подсветки.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -33,17 +33,17 @@ pub struct Requirement {
 }
 
 /// Программы из PATH: имя, функция, системный пакет.
-const PROGRAMS: [(&str, Text, &str); 10] = [
-    ("git", Text::UseGit, "git"),
-    ("ffmpeg", Text::UseVideo, "ffmpeg"),
-    ("ffprobe", Text::UseVideo, "ffmpeg"),
-    ("tar", Text::UseTar, "tar"),
-    ("xz", Text::UseXz, "xz-utils"),
-    ("bzip2", Text::UseBzip2, "bzip2"),
-    ("zstd", Text::UseZstd, "zstd"),
-    ("7z", Text::UseSevenZ, "p7zip-full"),
-    ("unrar", Text::UseRar, "unrar"),
-    ("curl", Text::UseCurl, "curl"),
+const PROGRAMS: [(&str, UiText, &str); 10] = [
+    ("git", UiText::UseGit, "git"),
+    ("ffmpeg", UiText::UseVideo, "ffmpeg"),
+    ("ffprobe", UiText::UseVideo, "ffmpeg"),
+    ("tar", UiText::UseTar, "tar"),
+    ("xz", UiText::UseXz, "xz-utils"),
+    ("bzip2", UiText::UseBzip2, "bzip2"),
+    ("zstd", UiText::UseZstd, "zstd"),
+    ("7z", UiText::UseSevenZ, "p7zip-full"),
+    ("unrar", UiText::UseRar, "unrar"),
+    ("curl", UiText::UseCurl, "curl"),
 ];
 const CLAUDE: &str = "npm install -g @anthropic-ai/claude-code";
 /// node и npm - один системный пакет на двоих.
@@ -104,7 +104,7 @@ pub fn check_environment(
     };
     needs.push(need(
         chat,
-        t(Text::UseClaude).into(),
+        t(UiText::UseClaude).into(),
         &[],
         chat_found,
         CLAUDE,
@@ -119,7 +119,7 @@ pub fn check_environment(
             modules: scripts.clone(),
             ..need(
                 name,
-                t(Text::UseNode).into(),
+                t(UiText::UseNode).into(),
                 &[],
                 look(name),
                 &apt(NODE_PACKAGE),

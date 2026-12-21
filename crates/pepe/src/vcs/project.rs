@@ -9,7 +9,7 @@ use pepe_lib::{
         status::{STATUS, of_letter, parse},
     },
 };
-use pepe_ui::{git_status::GitStatuses, text::Text as Words};
+use pepe_ui::{git_status::GitStatuses, text::UiText as Words};
 
 use super::{
     LOCAL_BRANCHES, NEED, REVIEWED, Review, STATUS_DELAY, STATUSES, Vcs,

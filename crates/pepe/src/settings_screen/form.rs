@@ -22,7 +22,7 @@ impl SettingsScreen {
                     label: row.label,
                     caption: row.caption,
                     control: row.control,
-                    act: match row.act {
+                    action: match row.action {
                         need::Row::Nothing => RowAction::Nothing,
                         _ => RowAction::Requirement,
                     },
@@ -63,8 +63,8 @@ impl SettingsScreen {
         (sees, now): (&'a ScreenInputs, Instant),
         body: Body<'a, R>,
         editing: Option<Typed<'a>>,
-    ) -> Form<'a, R> {
-        Form {
+    ) -> SettingsView<'a, R> {
+        SettingsView {
             sections: &SECTIONS,
             section: open.section,
             body,
@@ -83,10 +83,10 @@ impl SettingsScreen {
         open: &OpenScreen,
         (sees, now): (&ScreenInputs, Instant),
         at: Point,
-    ) -> Option<FormSpot> {
+    ) -> Option<SettingsSpot> {
         let fonts = sees.seen.fonts();
-        let place = FormPlace::new(sees.look, window(&sees.seen), self.dialog_offset);
-        let mut out = Display::default();
+        let place = SettingsLayout::new(sees.look, window(&sees.seen), self.dialog_offset);
+        let mut out = DrawList::default();
         let pen = Pen {
             out: &mut out,
             look: sees.look,
@@ -116,10 +116,10 @@ impl SettingsScreen {
         sees: &ScreenInputs,
         index: usize,
         now: Instant,
-    ) -> Option<FieldSpot> {
+    ) -> Option<FieldLayout> {
         let fonts = sees.seen.fonts();
-        let place = FormPlace::new(sees.look, window(&sees.seen), self.dialog_offset);
-        let mut out = Display::default();
+        let place = SettingsLayout::new(sees.look, window(&sees.seen), self.dialog_offset);
+        let mut out = DrawList::default();
         let pen = Pen {
             out: &mut out,
             look: sees.look,
@@ -148,7 +148,7 @@ impl SettingsScreen {
         sees: &ScreenInputs,
     ) -> (f64, f64, Vec<(f64, f64)>) {
         let (area, ui) = (
-            pepe_ui::draw::pen::form_area(
+            pepe_ui::draw::pen::settings_area(
                 {
                     let room = window(&sees.seen);
                     (room.width, room.height)
@@ -204,7 +204,7 @@ impl SettingsScreen {
     pub(super) fn page(&self, sees: &ScreenInputs) -> usize {
         let room = window(&sees.seen);
         let ui = sees.look.scale.ui;
-        let area = pepe_ui::draw::pen::form_area((room.width, room.height), ui);
+        let area = pepe_ui::draw::pen::settings_area((room.width, room.height), ui);
         let (_, view) = pepe_ui::draw::pen::form_extent::<()>(ui, (&[], 0), area);
 
         (view / (pepe_ui::draw::pen::FORM_ROW * ui)).max(1.0) as usize

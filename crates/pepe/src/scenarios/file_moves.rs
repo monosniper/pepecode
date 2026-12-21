@@ -4,7 +4,7 @@ use std::fs;
 
 use pepe_ui::{
     draw::pen::{Focus, Tone},
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::harness::{Harness, both};

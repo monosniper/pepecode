@@ -17,16 +17,16 @@ pub const TEXT_PAD: f32 = 6.0;
 /// которые его переопределяют; синий - есть наследование классов, зелёный - только
 /// интерфейсы. Подсказка - что знак значит.
 #[derive(Clone, Debug, PartialEq)]
-pub struct MethodSign {
+pub struct MethodIcon {
     pub line: usize,
-    pub up: bool,
+    pub to_parent: bool,
     pub inherited: bool,
     pub tip: std::sync::Arc<str>,
 }
 
 impl TextDecorations {
     /// Знак у метода на строке `line`.
-    pub fn method_sign(&self, line: usize) -> Option<&MethodSign> {
+    pub fn method_sign(&self, line: usize) -> Option<&MethodIcon> {
         let at = (self.method_signs).binary_search_by_key(&line, |sign| sign.line);
 
         at.ok().map(|at| &self.method_signs[at])

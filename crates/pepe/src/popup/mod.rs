@@ -14,11 +14,11 @@ use modal::DialogState;
 use msg::{PopupAnswer, PopupMsg, PopupRequest, Question};
 use pepe_ui::{
     draw::{
-        Area as Field, Display, Look,
-        pen::{ModalSpot, Pen, PopupPlace, PopupSpot},
+        Area as Field, DrawList, UiStyle,
+        pen::{ModalSpot, Pen, PopupLayout, PopupSpot},
     },
-    keys::{Act as K, Mods},
-    text::{Text, t},
+    keys::{KeyAction as K, Mods},
+    text::{UiText, t},
 };
 use view::{Dialog, DialogView, OpenMenu, OpenMenuView, lay_list, offset_rect, place_list, window};
 
@@ -310,7 +310,7 @@ impl Popup {
         match menu.purpose {
             MenuPurpose::Acts { acts, area: at } => match !off {
                 true => cx.act(Action::Key(acts[item]), InputSource::Row(item), at),
-                false => cx.refuse(Text::NotNow),
+                false => cx.refuse(UiText::NotNow),
             },
             MenuPurpose::Answer(asker) => {
                 cx.answer(asker, Reply::Answered(PopupAnswer::Item { item, aside }));
@@ -361,8 +361,8 @@ impl Popup {
     fn with_menu_layout<R>(
         &self,
         (rect, now): (Rect, Instant),
-        (look, seen): (&Look, &ViewReader),
-        using: impl FnOnce(&pepe_ui::draw::pen::PopupView, PopupPlace, Field) -> R,
+        (look, seen): (&UiStyle, &ViewReader),
+        using: impl FnOnce(&pepe_ui::draw::pen::PopupView, PopupLayout, Field) -> R,
     ) -> Option<R> {
         let (menu, view) = (self.menu.get(&())?, seen.read::<OpenMenu>(&())?);
 
@@ -451,7 +451,7 @@ impl Popup {
                 action: None,
             }),
             PopupSpot::Forget(_) => Some(TooltipText::Button {
-                name: t(Text::ForgetRecent),
+                name: t(UiText::ForgetRecent),
                 action: Some(K::RecentForget),
             }),
         };
@@ -570,9 +570,9 @@ impl Component for Popup {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let (fonts, lit) = (seen.fonts(), hovered(area, seen));
         let mut pen = Pen { out, look, fonts };

@@ -188,7 +188,9 @@
 
 # d35 строка броска из дерева - по одной высоте и над текстом
 @ files/drag.rs
--        let row = (zone == Zone::Panel).then(|| self.row_at(at, cx)).flatten();
+-        let row = (zone == HitZone::Panel)
+-            .then(|| self.row_at(at, cx))
+-            .flatten();
 +        let row = self.row_at(at, cx);
 
 # d36 под окошком колесо - тому, что под точкой

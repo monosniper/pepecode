@@ -9,7 +9,7 @@ use std::{
 
 use crate::files::{Bin, file_moves::Transfer};
 use crate::infra::util::name;
-use crate::text::{Phrase, Text};
+use crate::text::{Phrase, UiText};
 
 /// Что сделано с файлом или каталогом на диске.
 #[derive(Debug)]
@@ -197,7 +197,7 @@ pub fn mark(path: &Path) -> Option<Mark> {
 }
 
 /// Название действия над парами путей для строки статуса.
-pub fn about(act: Text, pairs: &[(PathBuf, PathBuf)]) -> String {
+pub fn about(act: UiText, pairs: &[(PathBuf, PathBuf)]) -> String {
     match pairs {
         [(from, _)] => Phrase::Act {
             act,

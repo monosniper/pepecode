@@ -4,9 +4,9 @@
 use crate::{
     draw::{
         Face,
-        info::{CARD, HANG, InfoRow, InfoStyle, Look},
+        hover_card::{CARD, CONTINUATION_INDENT, InfoRow, InfoStyle, RunStyle},
     },
-    markdown::{Block, Kind},
+    markdown::{Block, BlockKind},
     syntax::Span,
 };
 
@@ -26,23 +26,23 @@ pub(crate) struct InfoColors {
 
 /// Кусок строки описания: текст, вид, начертание и левый край от начала строки.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) struct Piece {
+pub(crate) struct TextRun {
     pub(crate) text: String,
-    pub(crate) look: Look,
+    pub(crate) look: RunStyle,
     pub(crate) face: Face,
     pub(crate) x: f32,
 }
 
 /// Строки блока описания, набираемые по словам: левый край и правая граница набора.
-struct WrapMargins {
-    lines: Vec<Vec<Piece>>,
-    line: Vec<Piece>,
+struct LineWrapper {
+    lines: Vec<Vec<TextRun>>,
+    line: Vec<TextRun>,
     x: f32,
     left: f32,
     room: f32,
 }
 
-impl WrapMargins {
+impl LineWrapper {
     fn new(left: f32, room: f32) -> Self {
         Self {
             lines: Vec::new(),
@@ -58,7 +58,7 @@ impl WrapMargins {
         self.x = self.left;
     }
 
-    fn finish(mut self) -> Vec<Vec<Piece>> {
+    fn finish(mut self) -> Vec<Vec<TextRun>> {
         if !self.line.is_empty() {
             self.lines.push(self.line);
         }
@@ -71,9 +71,9 @@ impl WrapMargins {
 type Width<'a> = &'a mut dyn FnMut(Face, &str, f32) -> f32;
 
 /// Набор описаний по мерке текста.
-pub(crate) struct Setter<'a>(pub(crate) Width<'a>);
+pub(crate) struct TextSetter<'a>(pub(crate) Width<'a>);
 
-impl Setter<'_> {
+impl TextSetter<'_> {
     fn measure(&mut self, face: Face, text: &str, scale: f32) -> f32 {
         (self.0)(face, text, scale)
     }
@@ -100,7 +100,7 @@ impl Setter<'_> {
                 width += space;
             }
             if size > room {
-                for piece in self.chop(face, word, room - width, room, scale) {
+                for piece in self.split_word(face, word, room - width, room, scale) {
                     if !line.is_empty() && piece.1 {
                         lines.push(std::mem::take(&mut line));
                         width = 0.0;
@@ -122,7 +122,7 @@ impl Setter<'_> {
 
     /// Режет слово `word` на куски по символам: первый не шире `first`, остальные не шире
     /// `room`; `true` у куска - он начинает новую строку.
-    fn chop(
+    fn split_word(
         &mut self,
         face: Face,
         word: &str,
@@ -159,9 +159,9 @@ impl Setter<'_> {
     pub(crate) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
         let text = row.text;
         let cell = self.measure(Face::Mono, "x", scale).max(1.0);
-        let columns = ((room / cell).floor() as usize).max(HANG + 8);
+        let columns = ((room / cell).floor() as usize).max(CONTINUATION_INDENT + 8);
         let indent = text.len() - text.trim_start().len();
-        let hang = " ".repeat(indent + HANG);
+        let hang = " ".repeat(indent + CONTINUATION_INDENT);
         let mut lines = Vec::new();
         let mut start = 0;
         let mut prefix = String::new();
@@ -224,15 +224,15 @@ impl Setter<'_> {
     /// знакам, `\n` в куске начинает новую строку.
     fn flow(
         &mut self,
-        flow: &mut WrapMargins,
-        runs: &[(String, Look)],
+        flow: &mut LineWrapper,
+        runs: &[(String, RunStyle)],
         prose: InfoStyle,
         scale: f32,
     ) {
         for (text, look) in runs {
             let face = prose.face(look);
             let pad = match look {
-                Look::Code => 2.0 * prose.pad * scale,
+                RunStyle::Code => 2.0 * prose.pad * scale,
                 _ => 0.0,
             };
             for word in text.split_inclusive([' ', '\n']) {
@@ -243,7 +243,7 @@ impl Setter<'_> {
                     flow.wrap();
                 }
                 let pieces = match size > flow.room - flow.left {
-                    true => self.chop(
+                    true => self.split_word(
                         face,
                         word,
                         flow.room - flow.x - pad,
@@ -257,7 +257,7 @@ impl Setter<'_> {
                         flow.wrap();
                     }
                     let width = self.measure(face, &text, scale) + pad;
-                    flow.line.push(Piece {
+                    flow.line.push(TextRun {
                         text,
                         look: look.clone(),
                         face,
@@ -273,7 +273,7 @@ impl Setter<'_> {
     }
 
     /// Ширина кусков `runs` в одну строку.
-    fn run_width(&mut self, runs: &[(String, Look)], prose: InfoStyle, scale: f32) -> f32 {
+    fn run_width(&mut self, runs: &[(String, RunStyle)], prose: InfoStyle, scale: f32) -> f32 {
         (runs.iter())
             .map(|(text, look)| self.measure(prose.face(look), text, scale))
             .sum()
@@ -290,40 +290,42 @@ impl Setter<'_> {
         room: f32,
         scale: f32,
         prose: InfoStyle,
-    ) -> Vec<(Kind, Vec<Vec<Piece>>)> {
+    ) -> Vec<(BlockKind, Vec<Vec<TextRun>>)> {
         let blocks = crate::markdown::blocks(source);
         let mut laid = Vec::new();
         let mut column: Option<f32> = None;
         for (at, block) in blocks.iter().enumerate() {
             let mut pieces = runs(block);
             // Блок кода в рамке (`prose.block`) - строками без подложки кусков.
-            let boxed = block.kind == Kind::Code && prose.block > 0.0;
+            let boxed = block.kind == BlockKind::Code && prose.block > 0.0;
             for (_, look) in &mut pieces {
                 if boxed {
-                    *look = Look::Block;
-                } else if matches!(block.kind, Kind::Heading(_)) && *look == Look::Plain {
-                    *look = Look::Strong;
+                    *look = RunStyle::Block;
+                } else if matches!(block.kind, BlockKind::Heading(_)) && *look == RunStyle::Plain {
+                    *look = RunStyle::Strong;
                 }
             }
-            let Kind::Row(_) = block.kind else {
+            let BlockKind::Row(_) = block.kind else {
                 column = None;
                 let mut flow = match &block.kind {
-                    Kind::Item(depth, mark) => {
+                    BlockKind::Item(depth, mark) => {
                         let step = match mark.ends_with('.') {
                             true => prose.number,
                             false => prose.bullet,
                         } * scale;
-                        let mut flow = WrapMargins::new((*depth as f32 + 1.0) * step, room);
-                        flow.line.push(Piece {
+                        let mut flow = LineWrapper::new((*depth as f32 + 1.0) * step, room);
+                        flow.line.push(TextRun {
                             text: mark.clone(),
-                            look: Look::Plain,
+                            look: RunStyle::Plain,
                             face: prose.body,
                             x: *depth as f32 * step,
                         });
                         flow
                     }
-                    Kind::Code => WrapMargins::new(prose.block * scale, room - prose.block * scale),
-                    _ => WrapMargins::new(0.0, room),
+                    BlockKind::Code => {
+                        LineWrapper::new(prose.block * scale, room - prose.block * scale)
+                    }
+                    _ => LineWrapper::new(0.0, room),
                 };
                 self.flow(&mut flow, &pieces, prose, scale);
                 laid.push((block.kind.clone(), flow.finish()));
@@ -338,7 +340,7 @@ impl Setter<'_> {
                 None => {
                     let mut widest: f32 = 0.0;
                     for next in &blocks[at..] {
-                        if !matches!(next.kind, Kind::Row(_)) {
+                        if !matches!(next.kind, BlockKind::Row(_)) {
                             break;
                         }
                         let first = cells(&runs(next)).swap_remove(0);
@@ -349,9 +351,9 @@ impl Setter<'_> {
                     found
                 }
             };
-            let mut label = WrapMargins::new(0.0, column - prose.cell * scale);
+            let mut label = LineWrapper::new(0.0, column - prose.cell * scale);
             self.flow(&mut label, &parts[0], prose, scale);
-            let mut rest = WrapMargins::new(column, room);
+            let mut rest = LineWrapper::new(column, room);
             for (place, cell) in parts.iter().enumerate().skip(1) {
                 if place > 1 && rest.x > rest.left {
                     rest.x += self.measure(prose.body, " ", scale);
@@ -374,11 +376,11 @@ impl Setter<'_> {
 
     /// Раскладывает описание `source` (Markdown) на строки не шире `room`: блоки через
     /// пустую строку, пункты списка и строки таблицы подряд.
-    pub(crate) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<Piece>> {
-        let mut lines: Vec<Vec<Piece>> = Vec::new();
+    pub(crate) fn lay_doc(&mut self, source: &str, room: f32, scale: f32) -> Vec<Vec<TextRun>> {
+        let mut lines: Vec<Vec<TextRun>> = Vec::new();
         let mut was_tight = false;
         for (kind, block) in self.lay_blocks(source, room, scale, CARD) {
-            let tight = matches!(kind, Kind::Item(..) | Kind::Row(_));
+            let tight = matches!(kind, BlockKind::Item(..) | BlockKind::Row(_));
             if !lines.is_empty() && !(tight && was_tight) {
                 lines.push(Vec::new());
             }
@@ -391,7 +393,7 @@ impl Setter<'_> {
 }
 
 /// Куски строки таблицы `runs` по ячейкам.
-fn cells(runs: &[(String, Look)]) -> Vec<Vec<(String, Look)>> {
+fn cells(runs: &[(String, RunStyle)]) -> Vec<Vec<(String, RunStyle)>> {
     let mut cells = vec![Vec::new()];
     for (text, look) in runs {
         for (place, part) in text.split(crate::markdown::CELL).enumerate() {
@@ -410,19 +412,19 @@ fn cells(runs: &[(String, Look)]) -> Vec<Vec<(String, Look)>> {
 }
 
 /// Куски блока описания с их видом.
-fn runs(block: &Block) -> Vec<(String, Look)> {
+fn runs(block: &Block) -> Vec<(String, RunStyle)> {
     (block.runs.iter())
         .map(|run| {
             let look = match (&run.url, run.style) {
-                (Some(url), _) => Look::Link(url.clone()),
-                (None, style) if style.code => Look::Code,
-                (None, style) if style.strong => Look::Strong,
-                (None, style) if style.emphasis => Look::Italic,
-                _ => Look::Plain,
+                (Some(url), _) => RunStyle::Link(url.clone()),
+                (None, style) if style.code => RunStyle::Code,
+                (None, style) if style.strong => RunStyle::Strong,
+                (None, style) if style.emphasis => RunStyle::Italic,
+                _ => RunStyle::Plain,
             };
             // Блок кода внутри описания - строки без склейки.
             let text = match block.kind {
-                Kind::Code => run.text.replace('\n', " \n"),
+                BlockKind::Code => run.text.replace('\n', " \n"),
                 _ => run.text.clone(),
             };
 

@@ -10,12 +10,12 @@ use std::{
 use pepe_core::{Snapshot, is_word};
 
 use super::Item;
-use crate::text::{Text, t};
+use crate::text::{UiText, t};
 
 /// Слова файла ищутся в стольких строках выше и ниже курсора.
 const NEAR: usize = 2000;
 /// Пояснение у фразы кода, развёрнутой из сокращения.
-pub const PHRASE: &str = t(Text::PhraseKind);
+pub const PHRASE: &str = t(UiText::PhraseKind);
 /// Сокращение фразы - от двух до стольких букв.
 const ABBREVIATION: usize = 6;
 

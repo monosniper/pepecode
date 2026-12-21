@@ -26,7 +26,7 @@ impl Rect {
 }
 
 /// Размер `pixels` при масштабе 1 в пикселях при масштабе `scale`, не меньше пикселя.
-pub fn size(pixels: f32, scale: f32) -> usize {
+pub fn scaled(pixels: f32, scale: f32) -> usize {
     ((pixels * scale).round() as usize).max(1)
 }
 

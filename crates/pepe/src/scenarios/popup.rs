@@ -3,8 +3,8 @@
 use pepe_lib::keymap::pressed::press;
 use pepe_ui::{
     draw::pen::Focus,
-    keys::Act as K,
-    text::{Text, t},
+    keys::KeyAction as K,
+    text::{UiText, t},
 };
 
 use super::{
@@ -298,7 +298,7 @@ fn window_of_another_asker_waits_and_of_the_same_replaces() {
         );
         assert_eq!(dialog(h).title, "Другой", "заменило, а не встало в очередь");
         h.key("Esc");
-        assert_eq!(dialog(h).title, t(Text::SaveBeforeQuit));
+        assert_eq!(dialog(h).title, t(UiText::SaveBeforeQuit));
         // Ждущее того же спрашивающего тоже заменяется.
         ask(h, PopupRequest::Question(question()));
         let title = "Третий".to_owned();
@@ -465,7 +465,7 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         h.exec.move_pointer(cross);
         h.settle();
         let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
-        let (name, act) = (t(Text::ForgetRecent), Some(K::RecentForget));
+        let (name, act) = (t(UiText::ForgetRecent), Some(K::RecentForget));
         assert_eq!(tip, Some(TooltipText::Button { name, action: act }));
         h.press(cross, Button::Left);
         assert_eq!((last(h), h.popup(AreaId::Menu)), (forget(0), true));
@@ -490,7 +490,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
     both(ONE, |h| {
         let (this, read) = (1, 1 << 5);
         let places = PlacesHeader {
-            title: Text::Usages,
+            title: UiText::Usages,
             name: "имя".into(),
             hidden: Some(0),
         };
@@ -666,7 +666,7 @@ fn press_in_a_question_about_a_file_returns_the_choice() {
         let focus = |h: &Harness| h.see::<Dialog>(&area.area).unwrap().focus;
         h.key("Right");
         assert_eq!(focus(h), Focus::Button(0));
-        h.click_label(&area, t(Text::TakeFromDisk));
+        h.click_label(&area, t(UiText::TakeFromDisk));
         assert!(h.visible(&area), "файл ещё читается");
         assert_eq!(focus(h), Focus::Button(1));
         h.key("Enter");

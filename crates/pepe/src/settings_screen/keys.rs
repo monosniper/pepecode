@@ -9,8 +9,8 @@ use pepe_lib::keymap::{
 };
 use pepe_ui::{
     draw::pen::{KeySpot, KeysView},
-    keys::{Act as K, KeyName, Mods, Stroke},
-    text::{Phrase, Text, t},
+    keys::{KeyAction as K, KeyName, Mods, Shortcut},
+    text::{Phrase, UiText, t},
 };
 
 use super::msg::SettingsScreenMsg;
@@ -80,7 +80,7 @@ impl Typed for Field {
         Field::new("")
     }
 
-    fn input(&self) -> pepe_ui::draw::Input<'_> {
+    fn input(&self) -> pepe_ui::draw::InputView<'_> {
         Field::input(self)
     }
 }
@@ -144,11 +144,11 @@ impl SettingsScreen {
             }
             KeysOutcome::AskResetAll(count) => {
                 let question = Question {
-                    title: t(Text::ResetAllQuestion).into(),
+                    title: t(UiText::ResetAllQuestion).into(),
                     name: Phrase::ChangedCount(count).to_string(),
                     options: vec![
-                        QuestionOption::danger(t(Text::ResetStroke)),
-                        QuestionOption::new(t(Text::Cancel)),
+                        QuestionOption::danger(t(UiText::ResetStroke)),
+                        QuestionOption::new(t(UiText::Cancel)),
                     ],
                     primary: 1,
                     cancel: Some(1),
@@ -292,7 +292,7 @@ impl SettingsScreen {
         let text = match pasted {
             Ok(Some(clip)) => clip.text,
             Ok(None) => return,
-            Err(_) => return cx.send(StatusMsg::Show(t(Text::ClipboardBusy).into())),
+            Err(_) => return cx.send(StatusMsg::Show(t(UiText::ClipboardBusy).into())),
         };
         let Some(open) = self.open.get_mut(&(), cx) else {
             return;
@@ -309,7 +309,7 @@ impl SettingsScreen {
 
     /// Нажатие, пока поле берёт все сочетания: Tab - разделы; запись, поиск по нажатию,
     /// поверхность записи.
-    pub(super) fn handle_shortcut(&mut self, stroke: Option<Stroke>, cx: &mut Cx<Self>) {
+    pub(super) fn handle_shortcut(&mut self, stroke: Option<Shortcut>, cx: &mut Cx<Self>) {
         if let Some(stroke) = stroke
             && stroke.key == KeyName::Tab
             && Mods::SHIFT.has(stroke.mods)
@@ -473,7 +473,7 @@ fn confirm(keys: &mut tab::KeysTab<Field>, keymap: &Bindings) -> KeysOutcome {
 /// Delete - снять её сочетание, Esc - закрыть.
 fn popup_key(
     keys: &mut tab::KeysTab<Field>,
-    stroke: Option<Stroke>,
+    stroke: Option<Shortcut>,
     keymap: &Bindings,
 ) -> KeysOutcome {
     let Some(popup) = keys.popup().copied() else {

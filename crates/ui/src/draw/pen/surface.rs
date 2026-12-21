@@ -2,10 +2,10 @@
 
 use super::Pen;
 use crate::draw::{
-    Elevation, FILL_ACTIVE, FILL_HOVER, Face, HAIR, Icon, Item, Rect,
+    Elevation, FILL_ACTIVE, FILL_HOVER, Face, HAIRLINE_ALPHA, Icon, Item, Rect,
     canvas::blend,
     file_icon,
-    float::{TOPLIGHT, dark},
+    floating::{TOPLIGHT, is_dark},
     icons::kind,
 };
 
@@ -27,7 +27,7 @@ impl Pen<'_> {
 
     /// Волосяная черта на поднятой поверхности.
     pub fn raised_hair(&self) -> u32 {
-        self.on_raised(HAIR)
+        self.on_raised(HAIRLINE_ALPHA)
     }
 
     /// Поверхность `rect` возвышения `lift`: тень, кольцо, верхний свет.
@@ -39,7 +39,7 @@ impl Pen<'_> {
             edges,
             top,
             height,
-            lift,
+            elevation: lift,
         });
         let ring = self.look.scale.size(1.0);
         let wide = (edges.0 - ring as f32, edges.1 + ring as f32);
@@ -48,7 +48,7 @@ impl Pen<'_> {
             .round(wide, outer, radius + ring as f32, theme.strong);
         self.out
             .round(edges, (top, height), radius, self.on_raised(TOPLIGHT));
-        let inner = match dark(theme.background) {
+        let inner = match is_dark(theme.background) {
             true => top + ring as i32,
             false => top,
         };
@@ -72,7 +72,7 @@ impl Pen<'_> {
         let ring = self.look.scale.size(FOCUS);
         let wide = ring as f32;
         let gap = self.look.scale.size(1.0) as f32;
-        self.ringed(
+        self.bordered_rect(
             (rect.left - wide, rect.right() + wide),
             (rect.top - ring as i32, rect.height + 2 * ring),
             (radius + wide, wide - gap),

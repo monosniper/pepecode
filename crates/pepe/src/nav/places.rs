@@ -16,7 +16,7 @@ use pepe_lib::{
         places::{PlaceLine, read_lines},
     },
 };
-use pepe_ui::text::{Phrase, Text as Words, t};
+use pepe_ui::text::{Phrase, UiText as Words, t};
 
 use super::{
     Nav,

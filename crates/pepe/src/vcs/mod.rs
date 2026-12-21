@@ -18,7 +18,7 @@ use std::{
 };
 
 use pepe_lib::{infra::process::LOCAL, vcs::git::Blames};
-use pepe_ui::draw::{Display, Look, pen::Pen};
+use pepe_ui::draw::{DrawList, UiStyle, pen::Pen};
 
 use crate::files::view::{FileDecorations, FileDecorationsView};
 use crate::{
@@ -433,9 +433,9 @@ impl Component for Vcs {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let AreaId::Blame(path) = area else {
             match area {

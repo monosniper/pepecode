@@ -1,12 +1,12 @@
 //! Хлебные крошки внизу листа под текстом: части - кнопки без рамки через шеврон.
 
-use super::{Ghost, Pen};
-use crate::draw::{Face, Fonts, Icon, Look, Rect, Size};
+use super::{GhostButton, Pen};
+use crate::draw::{Face, Fonts, Icon, Rect, Size, UiStyle};
 
 /// Места кнопок частей `parts` в полосе шириной `width` и высотой `height` под видом `look`; не
 /// влезающие справа не стоят.
 pub fn crumb_spots(
-    (look, fonts): (&Look, &Fonts),
+    (look, fonts): (&UiStyle, &Fonts),
     (width, height): (f32, usize),
     parts: &[String],
 ) -> Vec<Rect> {
@@ -58,12 +58,12 @@ impl Pen<'_> {
             self.out.icon(Icon::ChevronRight, Size::S12, at, dim);
         }
         for (index, (part, rect)) in parts.iter().zip(&spots).enumerate() {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect: *rect,
                 radius: 4.0,
                 surface: background,
-                lit: lit == Some(index),
-                on: false,
+                hovered: lit == Some(index),
+                is_on: false,
                 disabled: false,
             };
             let rest = match index + 1 == parts.len() {
@@ -78,7 +78,7 @@ impl Pen<'_> {
 }
 
 /// Высота полосы крошек.
-pub const CRUMBS: f32 = 26.0;
+pub const BREADCRUMBS_HEIGHT: f32 = 26.0;
 /// Поле слева, поля надписи на кнопке части, высота кнопки.
 pub(crate) const LEFT: f32 = 8.0;
 pub(crate) const PAD: f32 = 4.0;

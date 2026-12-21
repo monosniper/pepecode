@@ -2,12 +2,12 @@
 
 use crate::{
     draw::{
-        Area, Face, HAIR, Icon, Rect, Size,
+        Area, Face, HAIRLINE_ALPHA, Icon, Rect, Size,
         canvas::blend,
-        pen::{Pen, form::view::Card},
+        pen::{Pen, settings::view::Card},
     },
-    syntax::Class,
-    text::{Text, t},
+    syntax::HighlightKind,
+    text::{UiText, t},
     theme::{self, Theme},
 };
 
@@ -41,7 +41,7 @@ pub(super) fn card(
     let caption_height = 28.0 * ui;
     match card.code {
         true => {
-            pen.ringed(
+            pen.bordered_rect(
                 (x, x + width),
                 (top, height as usize),
                 (radius, thick),
@@ -82,7 +82,7 @@ pub(super) fn card(
                 inner,
                 line_top,
                 sc.size(1.0),
-                blend(theme.background, theme.text, HAIR),
+                blend(theme.background, theme.text, HAIRLINE_ALPHA),
             );
             let text_top = sc.centered(Face::Caption, line_top, caption_height as usize);
             pen.write(
@@ -101,7 +101,7 @@ pub(super) fn card(
         }
         false => {
             let preview = (96.0 * ui) as usize;
-            pen.ringed(
+            pen.bordered_rect(
                 (x, x + width),
                 (top, preview),
                 (radius, thick),
@@ -166,11 +166,11 @@ pub(super) fn card(
 
 /// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
 const THEMES: [(&str, &str); 5] = [
-    (t(Text::ThemeGraphite), t(Text::ThemeDark)),
-    (t(Text::ThemePaper), t(Text::ThemeLight)),
-    (t(Text::ThemeMidnight), t(Text::ThemeForOled)),
-    (t(Text::ThemeSand), t(Text::ThemeWarm)),
-    (t(Text::ThemeForest), t(Text::ThemeDarkGreen)),
+    (t(UiText::ThemeGraphite), t(UiText::ThemeDark)),
+    (t(UiText::ThemePaper), t(UiText::ThemeLight)),
+    (t(UiText::ThemeMidnight), t(UiText::ThemeForOled)),
+    (t(UiText::ThemeSand), t(UiText::ThemeWarm)),
+    (t(UiText::ThemeForest), t(UiText::ThemeDarkGreen)),
 ];
 
 /// Карточки тем: имя, пояснение и образец кода в цветах темы.
@@ -180,7 +180,7 @@ pub fn theme_cards() -> Vec<Card> {
         .zip(THEMES)
         .filter_map(|(name, (title, kind))| {
             let theme = Theme::named(name)?;
-            let color = |class: Class| theme.syntax[class.index()];
+            let color = |class: HighlightKind| theme.syntax[class.index()];
 
             Some(Card {
                 name: title.to_owned(),
@@ -190,22 +190,22 @@ pub fn theme_cards() -> Vec<Card> {
                 text: theme.text,
                 sample: vec![
                     vec![
-                        ("public", color(Class::Keyword)),
-                        ("function", color(Class::Keyword)),
-                        ("logout", color(Class::Function)),
+                        ("public", color(HighlightKind::Keyword)),
+                        ("function", color(HighlightKind::Keyword)),
+                        ("logout", color(HighlightKind::Function)),
                     ],
                     vec![
                         ("$ttl", theme.text),
                         ("=", theme.dim),
-                        ("config", color(Class::Function)),
+                        ("config", color(HighlightKind::Function)),
                     ],
                     vec![
-                        ("// TTL", color(Class::Comment)),
-                        (t(Text::SampleFrom), color(Class::Comment)),
+                        ("// TTL", color(HighlightKind::Comment)),
+                        (t(UiText::SampleFrom), color(HighlightKind::Comment)),
                     ],
                     vec![
-                        ("return", color(Class::Keyword)),
-                        ("'ok'", color(Class::String)),
+                        ("return", color(HighlightKind::Keyword)),
+                        ("'ok'", color(HighlightKind::String)),
                     ],
                 ],
                 code: false,
@@ -218,8 +218,9 @@ pub fn theme_cards() -> Vec<Card> {
 pub fn style_cards(base: Theme) -> Vec<Card> {
     let cards = theme::STYLES.iter().map(|(name, style)| {
         let styled = base.styled(style);
-        let color =
-            |scope| Class::of(scope).map_or(styled.text, |class| styled.syntax[class.index()]);
+        let color = |scope| {
+            HighlightKind::of(scope).map_or(styled.text, |class| styled.syntax[class.index()])
+        };
         let (keyword, function, punct, variable, comment, string) = (
             color("keyword"),
             color("function"),
@@ -238,7 +239,7 @@ pub fn style_cards(base: Theme) -> Vec<Card> {
                 (")", punct),
             ],
             vec![("{", punct)],
-            vec![(t(Text::SampleComment), comment)],
+            vec![(t(UiText::SampleComment), comment)],
             vec![
                 ("    $ttl", variable),
                 (" = ", punct),

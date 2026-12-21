@@ -2,7 +2,7 @@
 //! Позиции - номера символов.
 
 use pepe_core::is_word;
-use pepe_ui::keys::{Act, Mods};
+use pepe_ui::keys::{KeyAction, Mods};
 
 use crate::search::fuzzy::byte;
 
@@ -76,8 +76,8 @@ impl Field {
     }
 
     /// Поле для отрисовки.
-    pub fn input(&self) -> pepe_ui::draw::Input<'_> {
-        pepe_ui::draw::Input {
+    pub fn input(&self) -> pepe_ui::draw::InputView<'_> {
+        pepe_ui::draw::InputView {
             text: &self.text,
             caret: Some(self.caret),
             selection: self.selection(),
@@ -225,7 +225,7 @@ impl Field {
 
     /// Берёт ли поле действие `act` с набранным `text` при зажатых `mods`: курсор, стирание,
     /// выделить всё, отмена и возврат, буфер обмена, ввод текста без Ctrl, Alt и Super.
-    pub fn takes(act: Option<Act>, text: Option<&str>, mods: Mods) -> bool {
+    pub fn takes(act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> bool {
         let typed = || {
             let plain = !mods.has(Mods::CTRL) && !mods.has(Mods::ALT) && !mods.has(Mods::SUPER);
             plain && text.is_some_and(|text| !text.chars().any(char::is_control))
@@ -233,28 +233,28 @@ impl Field {
         let acts = matches!(
             act,
             Some(
-                Act::CaretLeft
-                    | Act::CaretLeftSelect
-                    | Act::CaretRight
-                    | Act::CaretRightSelect
-                    | Act::CaretWordLeft
-                    | Act::CaretWordLeftSelect
-                    | Act::CaretWordRight
-                    | Act::CaretWordRightSelect
-                    | Act::CaretLineStart
-                    | Act::CaretLineStartSelect
-                    | Act::CaretLineEnd
-                    | Act::CaretLineEndSelect
-                    | Act::EditBackspace
-                    | Act::EditDeleteWordLeft
-                    | Act::EditDelete
-                    | Act::EditDeleteWordRight
-                    | Act::EditSelectAll
-                    | Act::EditUndo
-                    | Act::EditRedo
-                    | Act::EditCopy
-                    | Act::EditCut
-                    | Act::EditPaste
+                KeyAction::CaretLeft
+                    | KeyAction::CaretLeftSelect
+                    | KeyAction::CaretRight
+                    | KeyAction::CaretRightSelect
+                    | KeyAction::CaretWordLeft
+                    | KeyAction::CaretWordLeftSelect
+                    | KeyAction::CaretWordRight
+                    | KeyAction::CaretWordRightSelect
+                    | KeyAction::CaretLineStart
+                    | KeyAction::CaretLineStartSelect
+                    | KeyAction::CaretLineEnd
+                    | KeyAction::CaretLineEndSelect
+                    | KeyAction::EditBackspace
+                    | KeyAction::EditDeleteWordLeft
+                    | KeyAction::EditDelete
+                    | KeyAction::EditDeleteWordRight
+                    | KeyAction::EditSelectAll
+                    | KeyAction::EditUndo
+                    | KeyAction::EditRedo
+                    | KeyAction::EditCopy
+                    | KeyAction::EditCut
+                    | KeyAction::EditPaste
             )
         );
 
@@ -264,17 +264,23 @@ impl Field {
     /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
     /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
     /// вырезание и вставку решает владелец буфера обмена. Что не берёт `takes` - `Passed`.
-    pub fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> KeyOutcome {
+    pub fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> KeyOutcome {
         if !Self::takes(act, text, mods) {
             return KeyOutcome::Passed;
         }
         let step = match act {
-            Some(Act::CaretLeft | Act::CaretLeftSelect) => Some(CursorMove::Left),
-            Some(Act::CaretRight | Act::CaretRightSelect) => Some(CursorMove::Right),
-            Some(Act::CaretWordLeft | Act::CaretWordLeftSelect) => Some(CursorMove::WordLeft),
-            Some(Act::CaretWordRight | Act::CaretWordRightSelect) => Some(CursorMove::WordRight),
-            Some(Act::CaretLineStart | Act::CaretLineStartSelect) => Some(CursorMove::Home),
-            Some(Act::CaretLineEnd | Act::CaretLineEndSelect) => Some(CursorMove::End),
+            Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CursorMove::Left),
+            Some(KeyAction::CaretRight | KeyAction::CaretRightSelect) => Some(CursorMove::Right),
+            Some(KeyAction::CaretWordLeft | KeyAction::CaretWordLeftSelect) => {
+                Some(CursorMove::WordLeft)
+            }
+            Some(KeyAction::CaretWordRight | KeyAction::CaretWordRightSelect) => {
+                Some(CursorMove::WordRight)
+            }
+            Some(KeyAction::CaretLineStart | KeyAction::CaretLineStartSelect) => {
+                Some(CursorMove::Home)
+            }
+            Some(KeyAction::CaretLineEnd | KeyAction::CaretLineEndSelect) => Some(CursorMove::End),
             _ => None,
         };
         if let Some(step) = step {
@@ -282,32 +288,32 @@ impl Field {
             return KeyOutcome::Moved;
         }
         match act {
-            Some(act @ (Act::EditBackspace | Act::EditDeleteWordLeft)) => {
-                let word = act == Act::EditDeleteWordLeft;
+            Some(act @ (KeyAction::EditBackspace | KeyAction::EditDeleteWordLeft)) => {
+                let word = act == KeyAction::EditDeleteWordLeft;
                 self.edit(Some(Run::Erase(true)), |field| {
                     field.delete_chars(true, word)
                 })
             }
-            Some(act @ (Act::EditDelete | Act::EditDeleteWordRight)) => {
-                let word = act == Act::EditDeleteWordRight;
+            Some(act @ (KeyAction::EditDelete | KeyAction::EditDeleteWordRight)) => {
+                let word = act == KeyAction::EditDeleteWordRight;
                 self.edit(Some(Run::Erase(false)), |field| {
                     field.delete_chars(false, word)
                 })
             }
-            Some(Act::EditSelectAll) => {
+            Some(KeyAction::EditSelectAll) => {
                 self.select_all();
                 return KeyOutcome::Moved;
             }
-            Some(act @ (Act::EditUndo | Act::EditRedo)) => {
-                return match self.undo_or_redo(act == Act::EditUndo) {
+            Some(act @ (KeyAction::EditUndo | KeyAction::EditRedo)) => {
+                return match self.undo_or_redo(act == KeyAction::EditUndo) {
                     true => KeyOutcome::Edited,
                     false => KeyOutcome::Moved,
                 };
             }
-            Some(act @ (Act::EditCopy | Act::EditCut)) => {
-                return KeyOutcome::Copy(act == Act::EditCut);
+            Some(act @ (KeyAction::EditCopy | KeyAction::EditCut)) => {
+                return KeyOutcome::Copy(act == KeyAction::EditCut);
             }
-            Some(Act::EditPaste) => return KeyOutcome::Paste,
+            Some(KeyAction::EditPaste) => return KeyOutcome::Paste,
             _ => {
                 let text = text.unwrap_or_default();
                 self.edit(Some(Run::Type), |field| field.put(text))

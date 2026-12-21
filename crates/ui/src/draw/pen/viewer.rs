@@ -5,18 +5,18 @@ pub(crate) mod image;
 
 use std::sync::Arc;
 
-use super::{Ghost, Pen};
+use super::{GhostButton, Pen};
 use crate::{
     draw::{
-        Area, Chip, Elevation, Face, Icon, Item, Rect, Size,
+        Area, Elevation, Face, Icon, Item, Rect, Size, TooltipLabel,
         hits::{BarButton, ZoomButton},
         icons::BADGE,
         pen::viewer::image::{
-            DOCK, DOCK_BOTTOM, DOCK_BUTTON, DOCK_GAP, DOCK_PAD, FIT, ImageView, MUTED, PERCENT,
-            PLAY, RULE, ZOOM_BUTTONS, Zoom,
+            FIT, ImageView, MUTED, PERCENT, PLAY, RULE, ZOOM_BAR_BOTTOM, ZOOM_BAR_BUTTON,
+            ZOOM_BAR_GAP, ZOOM_BAR_HEIGHT, ZOOM_BAR_PAD, ZOOM_BUTTONS, ZoomState,
         },
     },
-    text::{Text, t},
+    text::{UiText, t},
 };
 
 pub(crate) mod archive;
@@ -58,7 +58,7 @@ impl Pen<'_> {
         let height = scale.size(VIEW_BAR);
         let tall = scale.size(BUTTON);
         let top = (height as i32 - tall as i32) / 2;
-        let mut right = width as f32 - self.ui(BAR_RIGHT);
+        let mut right = width as f32 - self.scaled(BAR_RIGHT);
         let mut places: Vec<_> = (bar.actions.iter().rev())
             .map(|&(_, _, label)| {
                 let wide = self.labeled_width(Face::Caption, label);
@@ -69,7 +69,7 @@ impl Pen<'_> {
                     width: wide,
                     height: tall,
                 };
-                right -= self.ui(BAR_GAP);
+                right -= self.scaled(BAR_GAP);
                 place
             })
             .collect();
@@ -95,9 +95,9 @@ impl Pen<'_> {
         self.out
             .fill((0.0, width as f32), (height - line) as i32, line, hair);
         let places = self.bar_places(width, bar);
-        let gap = self.ui(BAR_GAP);
+        let gap = self.scaled(BAR_GAP);
         let limit = places.first().map_or(width as f32, |place| place.left) - gap;
-        let mut left = self.ui(BAR_LEFT);
+        let mut left = self.scaled(BAR_LEFT);
         let top = |face: Face| scale.centered(face, 0, height);
         left += self.write(Face::Strong, bar.name, (left, top(Face::Strong)), text);
         for fact in bar.details.iter().filter(|fact| !fact.is_empty()) {
@@ -118,12 +118,12 @@ impl Pen<'_> {
             }
         }
         for (at, (place, &(_, sign, label))) in places.iter().zip(bar.actions).enumerate() {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect: *place,
                 radius: 4.0,
                 surface: background,
-                lit: lit == Some(at),
-                on: false,
+                hovered: lit == Some(at),
+                is_on: false,
                 disabled: false,
             };
             self.labeled_button((sign, label, Face::Caption), ghost, text);
@@ -134,8 +134,8 @@ impl Pen<'_> {
     pub fn view_pill(&mut self, text: &str) {
         if !text.is_empty() {
             let scale = self.look.scale;
-            let at = (self.ui(PILL_AT), scale.size(PILL_AT) as i32);
-            let chip = Chip {
+            let at = (self.scaled(PILL_MARGIN), scale.size(PILL_MARGIN) as i32);
+            let chip = TooltipLabel {
                 face: Face::Small,
                 text,
                 hint: "",
@@ -149,7 +149,7 @@ impl Pen<'_> {
         let scale = self.look.scale;
         let badge = scale.size(BADGE);
         let edges = (left, left + badge as f32);
-        let radius = self.ui(6.0);
+        let radius = self.scaled(6.0);
         self.out
             .round(edges, (top, badge), radius, self.look.theme.hover);
         let x = left + (badge as f32 - scale.icon(Size::S20)) / 2.0;
@@ -198,28 +198,28 @@ impl Pen<'_> {
     /// посередине.
     pub fn zoom_places(&self, (width, height): (usize, usize)) -> (Rect, [(ZoomButton, Rect); 4]) {
         let scale = self.look.scale;
-        let dock = scale.size(DOCK);
-        let button = scale.size(DOCK_BUTTON);
+        let dock = scale.size(ZOOM_BAR_HEIGHT);
+        let button = scale.size(ZOOM_BAR_BUTTON);
         let fit = self.labeled_width(Face::Caption, FIT);
-        let gap = self.ui(DOCK_GAP);
-        let widths = [button as f32, self.ui(PERCENT.0), button as f32, fit];
-        let inner: f32 = widths.iter().sum::<f32>() + 2.0 * gap + self.ui(RULE);
-        let total = inner + 2.0 * self.ui(DOCK_PAD);
-        let top = height as i32 - (scale.size(DOCK_BOTTOM) + dock) as i32;
+        let gap = self.scaled(ZOOM_BAR_GAP);
+        let widths = [button as f32, self.scaled(PERCENT.0), button as f32, fit];
+        let inner: f32 = widths.iter().sum::<f32>() + 2.0 * gap + self.scaled(RULE);
+        let total = inner + 2.0 * self.scaled(ZOOM_BAR_PAD);
+        let top = height as i32 - (scale.size(ZOOM_BAR_BOTTOM) + dock) as i32;
         let frame = Rect {
             left: ((width as f32 - total) / 2.0).round(),
             top,
             width: total,
             height: dock,
         };
-        let mut left = frame.left + self.ui(DOCK_PAD);
+        let mut left = frame.left + self.scaled(ZOOM_BAR_PAD);
         let places = [0, 1, 2, 3].map(|index| {
             let tall = match index {
                 1 => scale.size(PERCENT.1),
                 _ => button,
             };
             if index == 3 {
-                left += self.ui(RULE) - gap;
+                left += self.scaled(RULE) - gap;
             }
             let place = Rect {
                 left,
@@ -242,7 +242,7 @@ impl Pen<'_> {
         }
         match shot.video {
             true => self.play_button(room, lit == Some(ViewSpot::Play)),
-            false => self.zoom_dock(room, shot.zoom.scale, lit),
+            false => self.draw_zoom_bar(room, shot.zoom.scale, lit),
         }
     }
 
@@ -260,7 +260,7 @@ impl Pen<'_> {
         let drawn = shot.filter(|&shot| self.picture(room, shot));
         match (error, drawn) {
             (Some(error), _) => {
-                self.out.push(Item::Veil {
+                self.out.push(Item::FillAlpha {
                     edges: (0, width),
                     top: 0,
                     height,
@@ -270,12 +270,12 @@ impl Pen<'_> {
                 let notice = Notice {
                     sign: Icon::Image,
                     error: true,
-                    title: t(Text::SvgNotParsed).into(),
+                    title: t(UiText::SvgNotParsed).into(),
                     detail: error.into(),
                 };
                 self.notice(room, &notice);
             }
-            (None, Some(shot)) => self.zoom_dock(room, shot.zoom.scale, lit),
+            (None, Some(shot)) => self.draw_zoom_bar(room, shot.zoom.scale, lit),
             (None, None) => {}
         }
         // Черта между текстом и предпросмотром.
@@ -291,7 +291,7 @@ impl Pen<'_> {
             return false;
         }
         let zoom = shot.zoom;
-        self.out.push(Item::Zoomed {
+        self.out.push(Item::ZoomedPicture {
             picture: Arc::clone(picture),
             zoom,
             frame: shot.frame,
@@ -313,7 +313,7 @@ impl Pen<'_> {
                 edges: (from as f32, to as f32),
                 top: high.round() as i32,
                 height: (low - high).round() as usize,
-                lift: Elevation::Sheet,
+                elevation: Elevation::Sheet,
             });
         }
         let hair = self.look.theme.hair;
@@ -328,18 +328,18 @@ impl Pen<'_> {
     }
 
     /// Панель масштаба с процентами `zoom` в месте `room`.
-    fn zoom_dock(&mut self, room: (usize, usize), zoom: f32, lit: Option<ViewSpot>) {
+    fn draw_zoom_bar(&mut self, room: (usize, usize), zoom: f32, lit: Option<ViewSpot>) {
         let theme = &self.look.theme;
         let (raised, dim, text) = (theme.raised, theme.dim, theme.text);
         let (frame, places) = self.zoom_places(room);
         self.float(frame, Elevation::Low);
         // Мельче и крупнее отключены на пределе масштаба.
-        let ghost = |(button, rect), radius| Ghost {
+        let ghost = |(button, rect), radius| GhostButton {
             rect,
             radius,
             surface: raised,
-            lit: lit == Some(ViewSpot::Zoom(button)),
-            on: false,
+            hovered: lit == Some(ViewSpot::Zoom(button)),
+            is_on: false,
             disabled: zoom_off(button, zoom),
         };
         let [minus, percent, plus, fit] = places;
@@ -354,7 +354,7 @@ impl Pen<'_> {
             .scale
             .centered(Face::Mono, percent.top, percent.height);
         self.write(Face::Mono, &label, (x, y), text);
-        let rule = fit.1.left - self.ui(RULE) / 2.0 - self.ui(DOCK_GAP) / 2.0;
+        let rule = fit.1.left - self.scaled(RULE) / 2.0 - self.scaled(ZOOM_BAR_GAP) / 2.0;
         let hair = self.raised_hair();
         let line = self.look.scale.size(1.0) as f32;
         self.out
@@ -374,12 +374,12 @@ impl Pen<'_> {
         self.float(rect, Elevation::Round);
         let theme = &self.look.theme;
         let (raised, text) = (theme.raised, theme.text);
-        let ghost = Ghost {
+        let ghost = GhostButton {
             rect,
             radius: radius / self.look.scale.ui,
             surface: raised,
-            lit,
-            on: false,
+            hovered: lit,
+            is_on: false,
             disabled: false,
         };
         self.ghost(ghost, text);
@@ -396,8 +396,8 @@ impl Pen<'_> {
 /// Кнопка масштаба `button` отключена при масштабе `zoom`.
 pub fn zoom_off(button: ZoomButton, zoom: f32) -> bool {
     match button {
-        ZoomButton::Out => zoom <= Zoom::LEAST,
-        ZoomButton::In => zoom >= Zoom::MOST,
+        ZoomButton::Out => zoom <= ZoomState::MIN,
+        ZoomButton::In => zoom >= ZoomState::MAX,
         ZoomButton::Toggle | ZoomButton::Fit => false,
     }
 }
@@ -411,7 +411,7 @@ pub(crate) const BAR_GAP: f32 = 4.0;
 /// Высота кнопки полосы (`pc-btn-sm`).
 pub(crate) const BUTTON: f32 = 24.0;
 /// Пилюля сведений: отступ от угла просмотра.
-pub(crate) const PILL_AT: f32 = 12.0;
+pub(crate) const PILL_MARGIN: f32 = 12.0;
 /// Надпись посреди просмотра: промежутки до заголовка и до пояснения.
 pub(crate) const BADGE_GAP: f32 = 12.0;
 pub(crate) const DETAIL_GAP: f32 = 4.0;

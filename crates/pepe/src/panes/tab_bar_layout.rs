@@ -7,14 +7,14 @@ use pepe_lib::{
     infra::util::name,
 };
 use pepe_ui::draw::{
-    Area, Face, Fonts, Look, Rect,
+    Area, Face, Fonts, Rect, UiStyle,
     pen::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
 };
 
 use crate::exec::view::Point;
 
 /// Ширины вкладок файлов `row`.
-fn tab_widths(row: &[PathBuf], look: &Look, fonts: &Fonts) -> Vec<f32> {
+fn tab_widths(row: &[PathBuf], look: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     let width = |path| {
         tab_width(
             fonts.width(Face::Body, &name(path), look.scale),
@@ -26,7 +26,7 @@ fn tab_widths(row: &[PathBuf], look: &Look, fonts: &Fonts) -> Vec<f32> {
 }
 
 /// Сколько рядов занимают на экране вкладки `row` в полосе шириной `width`.
-pub(super) fn row_count(row: &[PathBuf], width: usize, look: &Look, fonts: &Fonts) -> usize {
+pub(super) fn row_count(row: &[PathBuf], width: usize, look: &UiStyle, fonts: &Fonts) -> usize {
     let (rows, _) = tab_row(look.scale.ui, &tab_widths(row, look, fonts), width, 0);
 
     rows.min(TAB_ROWS)
@@ -47,7 +47,7 @@ impl TabBarLayout {
         row: &[PathBuf],
         area: Area,
         first_visible_row: usize,
-        look: &Look,
+        look: &UiStyle,
         fonts: &Fonts,
     ) -> Self {
         let ui_scale = look.scale.ui;

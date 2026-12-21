@@ -2,8 +2,8 @@
 //! картинки, масштаб SVG, доля места.
 
 use pepe_ui::{
-    draw::{Item, USUAL, pen::Zoom},
-    text::{Phrase, Text as Label, t},
+    draw::{Item, USUAL, pen::ZoomState},
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::{
@@ -437,7 +437,7 @@ fn pictures_come_from_the_folder_and_from_outside_the_project() {
         std::fs::write(h.path("a.md"), text).unwrap();
         h.open("a.md", false);
         let shrunk = (items(h, "a.md").iter())
-            .filter(|item| matches!(item, Item::Shrunk { .. }))
+            .filter(|item| matches!(item, Item::ScaledPicture { .. }))
             .count();
         assert_eq!(shrunk, 2);
         assert!(words(h, "a.md").contains(&"Схема".to_owned()));
@@ -473,11 +473,11 @@ fn svg_is_zoomed_by_its_buttons_and_the_wheel() {
         h.open("a.svg", false);
         let zoom = |h: &Harness| {
             items(h, "a.svg").iter().find_map(|item| match item {
-                Item::Zoomed { zoom, .. } => Some(*zoom),
+                Item::ZoomedPicture { zoom, .. } => Some(*zoom),
                 _ => None,
             })
         };
-        let fit: Zoom = zoom(h).expect("картинка");
+        let fit: ZoomState = zoom(h).expect("картинка");
         let preview = place(h, &area(h, "a.svg"));
         let middle = Point {
             x: preview.x + preview.width / 2.0,

@@ -1,22 +1,22 @@
 //! Пустой редактор проекта: приглушённый знак, "Нет открытых файлов", сочетания поиска.
 
-use super::{Ghost, Pen};
+use super::{GhostButton, Pen};
 use crate::{
     draw::{
         Area, Face, Item, Rect,
         pen::welcome::{EMPTY_GAP, EMPTY_KEYS, KEY_COLUMN_GAP, KEY_ROW, KEY_ROW_GAP, QUIET_LOGO},
     },
-    keys::Act,
+    keys::KeyAction,
     picture::{Picture, shrink},
-    text::{Text, t},
+    text::{UiText, t},
 };
 
 /// Места частей пустого редактора от угла его области.
-pub struct EmptyPlace {
+pub struct EmptyLayout {
     pub logo: Rect,
     title: (f32, i32),
     /// Кнопки действий: место кнопки, верх строки в ней, подпись, действие.
-    rows: [(Rect, i32, &'static str, Act); EMPTY_KEYS.len()],
+    rows: [(Rect, i32, &'static str, KeyAction); EMPTY_KEYS.len()],
     /// Левый край подписей и правый край клавиш.
     edges: (f32, f32),
 }
@@ -29,12 +29,12 @@ fn quiet(pixel: u32) -> u32 {
     ((channel(24) * 35 / 100) << 24) | (gray * 0x01_0101)
 }
 
-impl EmptyPlace {
+impl EmptyLayout {
     /// Посередине области `area`.
     pub fn new(pen: &Pen, area: Area) -> Self {
         let scale = pen.look.scale;
-        let gap = pen.ui(EMPTY_GAP);
-        let (row, row_gap) = (scale.size(KEY_ROW), pen.ui(KEY_ROW_GAP));
+        let gap = pen.scaled(EMPTY_GAP);
+        let (row, row_gap) = (scale.size(KEY_ROW), pen.scaled(KEY_ROW_GAP));
         let side = scale.size(QUIET_LOGO);
         let title_height = scale.line(Face::Title) as f32;
         let keys_height = EMPTY_KEYS.len() as f32 * (row as f32 + row_gap) - row_gap;
@@ -48,13 +48,13 @@ impl EmptyPlace {
             height: side,
         };
         let mut y = top + side as f32 + gap;
-        let title = pen.width(Face::Title, t(Text::NoOpenFiles));
+        let title = pen.width(Face::Title, t(UiText::NoOpenFiles));
         let title = (center - title / 2.0, y as i32);
         y += title_height + gap;
         let widest = |widths: [f32; EMPTY_KEYS.len()]| widths.into_iter().fold(0.0, f32::max);
         let labels = widest(EMPTY_KEYS.map(|(_, label, _)| pen.width(Face::Body, label)));
         let keys = widest(EMPTY_KEYS.map(|(.., act)| pen.kbd_width(act)));
-        let between = pen.ui(KEY_COLUMN_GAP);
+        let between = pen.scaled(KEY_COLUMN_GAP);
         let left = center - (labels + between + keys) / 2.0;
         let right = left + labels + between + keys;
         let pad = row_gap / 2.0;
@@ -71,7 +71,7 @@ impl EmptyPlace {
             (rect, top, label, act)
         });
 
-        EmptyPlace {
+        EmptyLayout {
             logo,
             title,
             rows,
@@ -80,14 +80,14 @@ impl EmptyPlace {
     }
 
     /// Действие кнопки под точкой области.
-    pub fn under(&self, at: (f64, f64)) -> Option<Act> {
+    pub fn under(&self, at: (f64, f64)) -> Option<KeyAction> {
         let row = self.rows.iter().find(|(rect, ..)| rect.contains(at));
 
         row.map(|(.., act)| *act)
     }
 
     /// `lit` - действие кнопки под указателем, `logo` - знак и не под указателем ли он.
-    pub fn paint(&self, pen: &mut Pen, lit: Option<Act>, logo: Option<(&Picture, bool)>) {
+    pub fn paint(&self, pen: &mut Pen, lit: Option<KeyAction>, logo: Option<(&Picture, bool)>) {
         let theme = &pen.look.theme;
         if let Some((picture, calm)) = logo {
             let side = self.logo.height;
@@ -101,15 +101,15 @@ impl EmptyPlace {
                 at: (self.logo.left as usize, self.logo.top as usize),
             });
         }
-        pen.write(Face::Title, t(Text::NoOpenFiles), self.title, theme.text);
+        pen.write(Face::Title, t(UiText::NoOpenFiles), self.title, theme.text);
         let tall = pen.look.scale.size(KEY_ROW);
         for (rect, top, label, act) in self.rows {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect,
                 radius: 4.0,
                 surface: theme.background,
-                lit: lit == Some(act),
-                on: false,
+                hovered: lit == Some(act),
+                is_on: false,
                 disabled: false,
             };
             let color = pen.ghost(ghost, theme.muted);
@@ -128,13 +128,13 @@ mod tests {
 
     #[test]
     fn buttons_of_the_empty_editor_are_found_by_a_point() {
-        let (mut out, fonts) = (crate::draw::Display::default(), crate::draw::Fonts::new());
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
         let pen = Pen {
             out: &mut out,
             look: &crate::draw::USUAL,
             fonts: &fonts,
         };
-        let place = EmptyPlace::new(
+        let place = EmptyLayout::new(
             &pen,
             Area {
                 left: 0,
@@ -152,8 +152,8 @@ mod tests {
 
             (f64::from(x), f64::from(y))
         };
-        assert_eq!(place.under(middle(0)), Some(Act::FindFile));
-        assert_eq!(place.under(middle(1)), Some(Act::FindProject));
+        assert_eq!(place.under(middle(0)), Some(KeyAction::FindFile));
+        assert_eq!(place.under(middle(1)), Some(KeyAction::FindProject));
         assert_eq!(place.under((1.0, 1.0)), None);
     }
 }

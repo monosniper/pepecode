@@ -3,7 +3,7 @@
 
 use std::{ffi::OsStr, path::Path, time::Duration};
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use crate::{infra::process::output, viewers::picture::Picture};
 
 /// Сколько ждать ffprobe и ffmpeg: битый или сетевой файл не держит поток вечно.
@@ -66,10 +66,10 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         .to_string()
     })?;
     if frame.is_empty() {
-        return Err(t(Text::FfmpegNoFrame).into());
+        return Err(t(UiText::FfmpegNoFrame).into());
     }
     let decoded = || crate::viewers::picture::png(&frame);
-    let picture = crate::infra::guard::guarded(t(Text::VideoFrameNotParsed), decoded)?;
+    let picture = crate::infra::guard::guarded(t(UiText::VideoFrameNotParsed), decoded)?;
     let info = [length(duration), codec]
         .into_iter()
         .filter(|part| !part.is_empty())

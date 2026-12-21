@@ -12,7 +12,7 @@ use pepe_lib::{
     },
     lsp,
 };
-use pepe_ui::text::{Text as Label, t};
+use pepe_ui::text::{UiText as Label, t};
 
 use super::{Diag, msg::DiagMsg, msg::FixRequest, problems::server_problems_at};
 use crate::{

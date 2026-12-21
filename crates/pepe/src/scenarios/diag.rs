@@ -5,7 +5,7 @@ use pepe_core::Cursor;
 use pepe_lib::{config::settings::Check, diag::Problem, lsp};
 use pepe_ui::{
     draw::{Item, TextDecorations},
-    text::{Text as Label, t},
+    text::{UiText as Label, t},
 };
 use serde_json::{Value, json};
 
@@ -117,7 +117,7 @@ fn problems_of_the_server_are_underlined_marked_and_flag_the_name() {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (4, 5), "не найдено b")]);
         assert_eq!(underlined(h, "a.rs"), [(1, 4, 5, true)]);
-        let starts = decor(h, "a.rs").starts;
+        let starts = decor(h, "a.rs").problem_lines;
         assert_eq!((starts[0].line, &*starts[0].text), (1, "не найдено b"));
         assert_eq!(flagged(h), [("a.rs".into(), true)]);
         say(h, "a.rs", &[]);
@@ -202,7 +202,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         quiet(h);
         assert_eq!(h.inspected(), 3);
         assert_eq!(underlined(h, "a.rs"), [(0, 0, usize::MAX, false)]);
-        let starts = decor(h, "a.rs").starts;
+        let starts = decor(h, "a.rs").problem_lines;
         assert_eq!(&*starts[0].text, "todo: // TODO");
         assert_eq!(flagged(h), [("a.rs".into(), false)]);
         h.key("Ctrl+Home");
@@ -547,7 +547,7 @@ fn reset_keeps_the_problems_and_the_queue() {
 /// Волн под именами в полосе вкладок и в дереве.
 fn waves(h: &Harness) -> (usize, usize) {
     let count = |area| {
-        let wave = |item: &&Item| matches!(item, Item::Wave { .. });
+        let wave = |item: &&Item| matches!(item, Item::Squiggle { .. });
         let lists = h.exec.drawn(&area);
 
         lists

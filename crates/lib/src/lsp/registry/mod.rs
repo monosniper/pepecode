@@ -255,7 +255,7 @@ impl Entry {
     ) -> Result<Program, String> {
         let text = crate::infra::dirs::expand_home(&self.command, home);
         let mut words = text.split_whitespace();
-        let first = words.next().ok_or(t(text::Text::EmptyServerCommand))?;
+        let first = words.next().ok_or(t(text::UiText::EmptyServerCommand))?;
         let program = match first.strip_prefix("{dir}/") {
             Some(inside) => {
                 let name = Path::new(inside).file_name().and_then(|name| name.to_str());

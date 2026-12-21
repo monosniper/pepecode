@@ -9,9 +9,9 @@ use crate::draw::{
 /// Зазор между рамой и островами (`space-1-5`); он же - граница, за которую тянут панель.
 pub const SPACE: f32 = 6.0;
 /// Отступ над первой строкой текста на листе редактора.
-const SHEET_TOP: f32 = 6.0;
+const PAGE_TOP: f32 = 6.0;
 /// Скругление нижних углов листа редактора (`radius-sheet`).
-pub const SHEET_RADIUS: f32 = 8.0;
+pub const PAGE_RADIUS: f32 = 8.0;
 
 /// Части окна.
 pub struct Layout {
@@ -25,7 +25,7 @@ pub struct Layout {
     pub tabs: Area,
     /// Лист острова редактора под вкладками: отступ над текстом, колонка авторов, редактор,
     /// предпросмотр; нижние углы скруглены.
-    pub sheet: Area,
+    pub page: Area,
     /// Колонка авторов строк: слева от редактора; без неё ширина нулевая.
     pub blame: Area,
     /// Редактор: текст файла.
@@ -38,16 +38,16 @@ pub struct Layout {
     /// без них высота нулевая.
     pub bar: Area,
     /// Остров редактора целиком: вкладки, лист и остров предпросмотра.
-    pub own: Area,
+    pub active_pane: Area,
     /// Остров другой панели редактора; без неё ширина нулевая.
-    pub other: Area,
+    pub other_pane: Area,
 }
 
 /// Состояние границы, которую тянут мышью.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum BorderDrag {
+pub enum DividerState {
     /// Под указателем.
-    Lit,
+    Hovered,
     /// Её тянут.
     Drag,
 }
@@ -61,24 +61,24 @@ pub struct PaneSplit {
 
 /// Остров редактора: ряды вкладок сверху и лист под ними, текст - на листе под отступом.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Island {
+pub struct PaneAreas {
     pub tabs: Area,
     pub sheet: Area,
     pub text: Area,
 }
 
-impl Island {
+impl PaneAreas {
     /// Остров в области `area` с вкладками в `rows` рядов.
-    pub fn new(area: Area, scale: f32, rows: usize) -> Island {
+    pub fn new(area: Area, scale: f32, rows: usize) -> PaneAreas {
         let tabs = tabs_height(scale, rows).min(area.height);
-        let pad = crate::draw::geom::size(SHEET_TOP, scale).min(area.height - tabs);
+        let pad = crate::draw::geom::scaled(PAGE_TOP, scale).min(area.height - tabs);
         let below = |from: usize| Area {
             top: area.top + from,
             height: area.height - from,
             ..area
         };
 
-        Island {
+        PaneAreas {
             tabs: Area {
                 height: tabs,
                 ..area
@@ -92,7 +92,12 @@ impl Island {
 /// Остров с предпросмотром справа долей `share` места текста, как в `layout` и `with_island`:
 /// остров без него, место предпросмотра и зазор перед предпросмотром в этом месте. Отдельный
 /// остров (`apart`, таблица) - во всю высоту острова; остров уже на его ширину и зазор.
-pub fn aside(island: Island, share: f32, apart: bool, scale: f32) -> (Island, Area, usize) {
+pub fn with_preview(
+    island: PaneAreas,
+    share: f32,
+    apart: bool,
+    scale: f32,
+) -> (PaneAreas, Area, usize) {
     let text = island.text;
     let aside = (text.width as f32 * share.clamp(0.0, 1.0)) as usize;
     let editor = text.width - aside;
@@ -106,7 +111,7 @@ pub fn aside(island: Island, share: f32, apart: bool, scale: f32) -> (Island, Ar
         };
         return (cut, place, 0);
     }
-    let gap = crate::draw::geom::size(SPACE, scale).min(editor);
+    let gap = crate::draw::geom::scaled(SPACE, scale).min(editor);
     cut.tabs.width -= aside + gap;
     cut.sheet.width -= aside + gap;
     cut.text.width = editor - gap;
@@ -122,8 +127,8 @@ pub fn aside(island: Island, share: f32, apart: bool, scale: f32) -> (Island, Ar
 
 /// Делит место под редактор шириной `room` между двумя островами: ширина левого, левый край и
 /// ширина правого; `share` - доля левого.
-pub fn halves(room: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
-    let gap = crate::draw::geom::size(SPACE, scale);
+pub fn split_panes(room: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
+    let gap = crate::draw::geom::scaled(SPACE, scale);
     let rest = room.saturating_sub(gap);
     let left = ((rest as f32 * share).round() as usize).min(rest);
 
@@ -132,8 +137,8 @@ pub fn halves(room: usize, scale: f32, share: f32) -> (usize, (usize, usize)) {
 
 /// Место под редактор в окне шириной `width` при панели файлов шириной `panel` до масштабирования:
 /// ширина панели, левый край и ширина места. Между ними и у краёв - рама.
-pub fn room(width: usize, scale: f32, panel: f32) -> (usize, (usize, usize)) {
-    let gap = crate::draw::geom::size(SPACE, scale);
+pub fn editor_area(width: usize, scale: f32, panel: f32) -> (usize, (usize, usize)) {
+    let gap = crate::draw::geom::scaled(SPACE, scale);
     let panel = ((panel * scale) as usize).min(width / 2);
     let left = if panel == 0 { gap } else { 2 * gap + panel };
 
@@ -159,12 +164,12 @@ pub fn layout(
 ) -> Layout {
     let title = crate::draw::title::title_height(scale).min(height);
     let status =
-        crate::draw::geom::size(crate::draw::pen::status::STATUS, scale).min(height - title);
+        crate::draw::geom::scaled(crate::draw::pen::status::STATUS, scale).min(height - title);
     let middle = height - title - status;
-    let gap = crate::draw::geom::size(SPACE, scale);
-    let (panel, _) = self::room(width, scale, panel);
+    let gap = crate::draw::geom::scaled(SPACE, scale);
+    let (panel, _) = self::editor_area(width, scale, panel);
     let rail = match panel == 0 && rail {
-        true => crate::draw::geom::size(RAIL, scale).min(width / 2),
+        true => crate::draw::geom::scaled(RAIL, scale).min(width / 2),
         false => 0,
     };
     let island = match (panel, rail) {
@@ -175,7 +180,7 @@ pub fn layout(
     let room = width.saturating_sub(island + gap);
     let (island, room, other) = match halves {
         Some(PaneSplit { share, right }) => {
-            let (left, (from, rest)) = self::halves(room, scale, share);
+            let (left, (from, rest)) = self::split_panes(room, scale, share);
             let (first, second) = ((island, left), (island + from, rest));
             let ((island, room), other) = if right {
                 (second, first)
@@ -199,7 +204,7 @@ pub fn layout(
         height,
     };
     let own = area(island.min(width), title, room, middle);
-    let Island { tabs, sheet, text } = Island::new(own, scale, tab_rows);
+    let PaneAreas { tabs, sheet, text } = PaneAreas::new(own, scale, tab_rows);
     let (text, below) = (text.top, text.height);
 
     Layout {
@@ -207,14 +212,14 @@ pub fn layout(
         panel: area(gap.min(width), title, panel, middle),
         rail: area(0, title, rail, middle),
         tabs,
-        sheet,
+        page: sheet,
         blame: area(island.min(width), text, blame, below),
         pane: area(island.min(width) + blame, text, editor, below),
         preview: area(island.min(width) + blame + editor, text, aside, below),
         status: area(0, height - status, width, status),
         bar: area(island.min(width), sheet.top, 0, 0),
-        own,
-        other: area(
+        active_pane: own,
+        other_pane: area(
             other.0.min(width),
             title,
             other.1,
@@ -225,7 +230,7 @@ pub fn layout(
 
 /// Зазор между островами двух панелей редактора: левый край и ширина; без второй панели - нет.
 pub fn pane_gap(layout: &Layout) -> Option<(usize, usize)> {
-    let (own, other) = (layout.own, layout.other);
+    let (own, other) = (layout.active_pane, layout.other_pane);
     if other.width == 0 {
         return None;
     }
@@ -246,9 +251,9 @@ pub fn panel_gap(layout: &Layout) -> Option<(usize, usize)> {
         return None;
     }
     let from = panel.left + panel.width;
-    let island = match layout.other.width > 0 {
-        true => layout.own.left.min(layout.other.left),
-        false => layout.own.left,
+    let island = match layout.other_pane.width > 0 {
+        true => layout.active_pane.left.min(layout.other_pane.left),
+        false => layout.active_pane.left,
     };
 
     Some((from, island.saturating_sub(from)))
@@ -272,8 +277,8 @@ mod tests {
         assert_eq!((left.tabs.left, left.tabs.width), (272, 358));
         assert_eq!((left.pane.left, left.pane.width), (272, 358));
         assert_eq!((right.pane.left, right.pane.width), (636, 358));
-        assert_eq!((left.other.left, left.other.width), (636, 358));
-        assert_eq!((right.other.left, right.other.width), (272, 358));
+        assert_eq!((left.other_pane.left, left.other_pane.width), (636, 358));
+        assert_eq!((right.other_pane.left, right.other_pane.width), (272, 358));
         // Ряды вкладок у каждой панели свои.
         assert_eq!((left.pane.top, right.pane.top), (80, 110));
         assert_eq!(pane_gap(&left), Some((630, 6)));

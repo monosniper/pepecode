@@ -40,12 +40,12 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Display, Raster,
+        DrawList, Raster,
         pen::{Focus, Tone, row_height},
     },
-    keys::{Act, KeyName, Mods, Stroke},
+    keys::{KeyAction, KeyName, Mods, Shortcut},
     picture::Picture,
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 use serde_json::{Value, json};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -962,7 +962,7 @@ pub fn window(width: f64, height: f64) -> WindowView {
 }
 
 /// Строки списка: прямоугольник и текст.
-pub fn lines(list: &Display) -> Vec<(Rect, String)> {
+pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
     let texts = list.texts().into_iter();
     // Номер строки рисуется тем же начертанием, что и код, но приглушённым или цветом курсора.
     let numbers = [
@@ -1306,8 +1306,8 @@ impl Harness {
     }
 
     /// Сочетание Ctrl+Alt+K - действию `act`.
-    pub fn bind(&mut self, act: Act) {
-        let stroke = Stroke::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
+    pub fn bind(&mut self, act: KeyAction) {
+        let stroke = Shortcut::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
         self.configure(|settings| settings.keymap.set(act, vec![stroke]).unwrap());
     }
 
@@ -1569,7 +1569,7 @@ impl Harness {
         };
         let origin = self.see::<Area>(&line)?.origin.as_ref()?;
         let label = match origin.action {
-            Action::Key(Act::GitBranches) => Label::AskBranch,
+            Action::Key(KeyAction::GitBranches) => Label::AskBranch,
             _ => Label::AskCheckout,
         };
         // Поле - первая надпись окошка; пустое показывает подсказку.
@@ -1868,14 +1868,14 @@ impl Harness {
         let path = self.path(name);
         let caret = self.see::<Caret>(&path).unwrap().cursor;
         let origin = Origin {
-            action: input::Action::Key(Act::CodeFixes),
+            action: input::Action::Key(KeyAction::CodeFixes),
             source: input::InputSource::Keyboard,
         };
         self.exec.send(PopupMsg::Menu {
             origin,
             area: text_area(path.clone()),
             anchor: Anchor::Text(path, (caret.line, caret.column)),
-            acts: vec![Act::EditUndo, Act::FindInFile],
+            acts: vec![KeyAction::EditUndo, KeyAction::FindInFile],
             enabled: Vec::new(),
         });
         self.settle();

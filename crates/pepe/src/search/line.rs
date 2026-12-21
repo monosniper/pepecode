@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use pepe_core::{BadPattern, Flags, Query};
 use pepe_ui::{
-    draw::{Input, hits::SearchToggle},
+    draw::{InputView, hits::SearchToggle},
     text::Phrase,
 };
 
@@ -196,7 +196,7 @@ impl ComputeView<Prompt> for SearchLine {
             Some(with) if self.replace_focused => with,
             _ => &self.query_field,
         };
-        let Input {
+        let InputView {
             caret, selection, ..
         } = typing.input();
         let rows = match &self.mode {

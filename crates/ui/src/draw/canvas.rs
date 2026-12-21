@@ -25,7 +25,7 @@ impl<'a> Canvas<'a> {
 
     /// Часть области: прямоугольник от `left`, `top` размером `width` на `height` внутри неё.
     /// Рисунок в части не выходит за её края.
-    pub fn part(&mut self, left: usize, top: usize, width: usize, height: usize) -> Canvas<'_> {
+    pub fn sub_area(&mut self, left: usize, top: usize, width: usize, height: usize) -> Canvas<'_> {
         let (left, top) = (left.min(self.area.width), top.min(self.area.height));
         let area = Area {
             left: self.area.left + left,
@@ -43,7 +43,7 @@ impl<'a> Canvas<'a> {
 
     /// Запись в список нарисованного: заливка или растр (`picture`); в обычной сборке её нет.
     #[cfg_attr(not(any(test, feature = "drawn")), allow(unused_variables))]
-    fn note_as(
+    fn log_shape(
         &self,
         picture: bool,
         (left, right): (f32, f32),
@@ -53,15 +53,15 @@ impl<'a> Canvas<'a> {
     ) {
         #[cfg(any(test, feature = "drawn"))]
         {
-            use crate::draw::drawn::{Kind, note};
+            use crate::draw::draw_log::{Kind, log_drawn};
             let place = (left, top as f32, right, top as f32 + height as f32);
             let kind = if picture { Kind::Picture } else { Kind::Rect };
-            note(kind, self.area, place, color);
+            log_drawn(kind, self.area, place, color);
         }
     }
 
     fn note(&self, edges: (f32, f32), top: i32, height: usize, color: u32) {
-        self.note_as(false, edges, top, height, color);
+        self.log_shape(false, edges, top, height, color);
     }
 
     /// Пиксели строки `y` области; ниже её края - пустой срез.
@@ -84,7 +84,7 @@ impl<'a> Canvas<'a> {
         top: i64,
     ) {
         let edges = (left as f32, (left + width) as f32);
-        self.note_as(true, edges, top as i32, rows, 0);
+        self.log_shape(true, edges, top as i32, rows, 0);
         let columns = width.min(self.area.width.saturating_sub(left));
         for (row, source) in pixels.chunks_exact(width).take(rows).enumerate() {
             let Ok(y) = usize::try_from(top + row as i64) else {
@@ -97,7 +97,7 @@ impl<'a> Canvas<'a> {
     }
 
     /// Кладёт колонки от `left` до `right` полосы цвета `color` долей `alpha` из 255.
-    pub(crate) fn veil(
+    pub(crate) fn fill_alpha(
         &mut self,
         (left, right): (usize, usize),
         (top, height): (usize, usize),
@@ -140,7 +140,11 @@ impl<'a> Canvas<'a> {
     }
 
     /// Кладёт картинку 0xAARRGGBB шириной `width` левым верхним углом в (`left`, `top`).
-    pub(crate) fn stamp(&mut self, (pixels, width): (&[u32], usize), (left, top): (usize, usize)) {
+    pub(crate) fn draw_image(
+        &mut self,
+        (pixels, width): (&[u32], usize),
+        (left, top): (usize, usize),
+    ) {
         for (y, source) in pixels.chunks_exact(width).enumerate() {
             let row = self.row(top + y);
             for (column, &pixel) in source.iter().enumerate() {

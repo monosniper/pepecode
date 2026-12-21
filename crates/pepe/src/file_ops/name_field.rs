@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_lib::files::file_ops::stem;
 use pepe_ui::draw::{
-    FieldSpot, Fonts, Rect as Place, Scale,
+    FieldLayout, Fonts, Rect as Place, Scale,
     pen::{field_at, tree_field_at},
 };
 
@@ -116,7 +116,7 @@ impl FileOps {
         &mut self,
         at: Point,
         cx: &mut crate::exec::Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
+        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
         let (by, seen) = ((cx.fonts(), cx.look().scale), cx.views());
         let spot = field_spot(cx.now, &seen);
@@ -141,7 +141,7 @@ impl FileOps {
 }
 
 /// Место поля в окне.
-fn field_spot(now: Instant, seen: &ViewReader) -> Option<FieldSpot> {
+fn field_spot(now: Instant, seen: &ViewReader) -> Option<FieldLayout> {
     let place = seen.place(&NAME)?.1.at(now);
     let rect = Place {
         left: place.x as f32,

@@ -6,7 +6,7 @@ use std::{borrow::Cow, path::Path};
 use pepe_core::Query;
 use pepe_ui::{
     draw::pen::GrepRow,
-    text::{Phrase, Text, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::Line;
@@ -118,9 +118,9 @@ fn hit_row<'a>(line: &'a Line, swap: Option<(&Query, &str)>) -> GrepRow<'a> {
 pub fn status((busy, typed): (bool, bool), lines: &[Line], more: bool) -> String {
     let files = entries(lines.iter().map(|line| line.path.as_path())).len() - lines.len();
     match (busy, lines.len()) {
-        (true, _) => t(Text::Searching).to_owned(),
+        (true, _) => t(UiText::Searching).to_owned(),
         (_, 0) if !typed => String::new(),
-        (_, 0) => t(Text::NoMatches).to_owned(),
+        (_, 0) => t(UiText::NoMatches).to_owned(),
         (_, matches) => Phrase::MatchesInFiles {
             matches,
             more,
@@ -133,9 +133,9 @@ pub fn status((busy, typed): (bool, bool), lines: &[Line], more: bool) -> String
 /// Надпись на месте пустого списка; `busy` - поиск идёт, `typed` - набрано ли что-то.
 pub fn empty(busy: bool, typed: bool) -> &'static str {
     match (busy, typed) {
-        (true, _) => t(Text::Searching),
-        (_, false) => t(Text::WhatToSearch),
-        (_, true) => t(Text::NothingFound),
+        (true, _) => t(UiText::Searching),
+        (_, false) => t(UiText::WhatToSearch),
+        (_, true) => t(UiText::NothingFound),
     }
 }
 
@@ -144,7 +144,7 @@ mod tests {
     use std::path::PathBuf;
 
     use pepe_core::Flags;
-    use pepe_ui::syntax::Class;
+    use pepe_ui::syntax::HighlightKind;
 
     use super::*;
 
@@ -180,7 +180,7 @@ mod tests {
             column: 0,
             text: "let x = run(1);".into(),
             found: (8, 12),
-            colors: vec![(0, 3, Class(1)), (12, 13, Class(2))],
+            colors: vec![(0, 3, HighlightKind(1)), (12, 13, HighlightKind(2))],
             spot: Default::default(),
         };
         let GrepRow::Hit {
@@ -194,6 +194,9 @@ mod tests {
         };
         assert_eq!(text, "let x = go_run(1);");
         assert_eq!(found, (8, 15));
-        assert_eq!(&*colors, [(0, 3, Class(1)), (15, 16, Class(2))]);
+        assert_eq!(
+            &*colors,
+            [(0, 3, HighlightKind(1)), (15, 16, HighlightKind(2))]
+        );
     }
 }

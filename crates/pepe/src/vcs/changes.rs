@@ -4,10 +4,10 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_ui::{
     draw::{
-        Display, Look,
+        DrawList, UiStyle,
         pen::{Pen, row_height},
     },
-    text::{Text as Words, t},
+    text::{UiText as Words, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -195,8 +195,8 @@ impl Vcs {
     pub(super) fn change_paint(
         &self,
         now: Instant,
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let (Some(changes), Some((_, place))) = (
             self.changes.get(&()),

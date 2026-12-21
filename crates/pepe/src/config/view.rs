@@ -7,7 +7,7 @@ use pepe_lib::{
     keymap::Bindings,
     lsp::registry::Custom,
 };
-use pepe_ui::draw::Look;
+use pepe_ui::draw::UiStyle;
 
 use crate::exec::{SinglePublisher, ViewType};
 pub use crate::system::Language;
@@ -55,7 +55,7 @@ pub struct Style;
 impl ViewType for Style {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
-    type Value = Arc<Look>;
+    type Value = Arc<UiStyle>;
 }
 
 /// Раскладка клавиш: умолчания и переопределения пользователя.

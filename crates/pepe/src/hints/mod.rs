@@ -20,8 +20,8 @@ use pepe_lib::{
     lang::syntax::Language,
 };
 use pepe_ui::{
-    draw::{Display, Look, pen::Pen},
-    keys::Act as K,
+    draw::{DrawList, UiStyle, pen::Pen},
+    keys::KeyAction as K,
     text::Phrase,
 };
 
@@ -461,9 +461,9 @@ impl Component for Hints {
         area: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         if let AreaId::Breadcrumbs(path) = area {
             return Self::paint_breadcrumbs(path, rect, (look, seen), out);

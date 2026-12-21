@@ -24,13 +24,13 @@ const TAB_WIDTH: u16 = pepe_core::TAB_WIDTH as u16;
 const PARAGRAPH_BREAKS: [char; 7] = ['\n', '\r', '\x1c', '\x1d', '\x1e', '\u{85}', '\u{2029}'];
 
 #[derive(Clone)]
-pub(crate) struct LaidOutLines {
+pub(crate) struct LaidOutLine {
     pub(in crate::draw) glyphs: Vec<LayoutGlyph>,
     /// Расстояние от верха строки до базовой линии.
     pub(crate) baseline: f32,
     pub width: f32,
     /// Левый край каждого символа и правый край последнего, в порядке символов строки.
-    pub(crate) stops: Vec<f32>,
+    pub(crate) char_edges: Vec<f32>,
     /// Строка, шрифт и высота строки - для списка нарисованного.
     #[cfg(any(test, feature = "drawn"))]
     drawn: (String, &'static str, u16, f32),
@@ -70,7 +70,7 @@ pub(crate) fn shape_at(
     text: &str,
     face: Face,
     (scale, code): (f32, f32),
-) -> LaidOutLines {
+) -> LaidOutLine {
     let (family, size, _, weight) = face.spec();
     let font = Font {
         family,
@@ -94,7 +94,7 @@ pub(crate) struct Font {
 /// Раскладывает строку шрифтом `font`. Onest - полным шейпингом (у вариативного шрифта Basic
 /// берёт ширины исходного начертания, без веса), моноширинные - простым и по сетке ячеек
 /// (`grid`).
-pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLines {
+pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> LaidOutLine {
     let text = unbroken(text);
     let attrs = Attrs::new()
         .family(Family::Name(font.family))
@@ -118,11 +118,11 @@ pub(crate) fn shape_font(fonts: &mut FontSystem, text: &str, font: Font) -> Laid
     // У таба нет глифа в шрифте, вместо него рисовалась бы заглушка.
     glyphs.retain(|glyph| text.as_bytes()[glyph.start] != b'\t');
 
-    LaidOutLines {
+    LaidOutLine {
         glyphs,
         baseline: (font.line + metrics.0 - metrics.1) / 2.0,
         width,
-        stops,
+        char_edges: stops,
         #[cfg(any(test, feature = "drawn"))]
         drawn: (text.into_owned(), font.family, font.weight, font.line),
     }
@@ -269,7 +269,7 @@ pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontBase) {
 pub(crate) fn draw_glyphs(
     canvas: &mut Canvas,
     (fonts, glyphs): (&mut FontSystem, &mut SwashCache),
-    laid: &LaidOutLines,
+    laid: &LaidOutLine,
     (left, top): (f32, i32),
     (color, plain): (u32, u8),
     tint: Option<(&[Span], usize, &Theme)>,
@@ -277,13 +277,13 @@ pub(crate) fn draw_glyphs(
     #[cfg(any(test, feature = "drawn"))]
     {
         let (text, family, weight, line) = laid.drawn.clone();
-        let kind = crate::draw::drawn::Kind::Text {
+        let kind = crate::draw::draw_log::Kind::Text {
             text,
             family,
             weight,
         };
         let place = (left, top as f32, left + laid.width, top as f32 + line);
-        crate::draw::drawn::note(kind, canvas.area, place, color);
+        crate::draw::draw_log::log_drawn(kind, canvas.area, place, color);
     }
     let mut span = 0;
     for glyph in &laid.glyphs {
@@ -337,7 +337,12 @@ pub(crate) fn draw_glyphs(
             let (x, y) = (left as f32, top as f32);
             let height = image.placement.height as f32;
             let place = (x, y, x + width as f32, y + height);
-            crate::draw::drawn::note(crate::draw::drawn::Kind::ColorGlyph, canvas.area, place, 0);
+            crate::draw::draw_log::log_drawn(
+                crate::draw::draw_log::Kind::ColorGlyph,
+                canvas.area,
+                place,
+                0,
+            );
         }
         for (row, data) in image.data.chunks_exact(width * depth).enumerate() {
             let y = top + row as i32;

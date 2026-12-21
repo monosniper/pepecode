@@ -4,15 +4,15 @@
 mod canvas;
 pub mod code;
 mod display;
-pub mod doc;
+pub mod docblock;
 #[cfg(any(test, feature = "drawn"))]
-pub mod drawn;
-mod float;
+pub mod draw_log;
+mod floating;
 mod fonts;
 mod geom;
 pub mod hits;
+pub mod hover_card;
 mod icons;
-pub mod info;
 pub mod layout;
 pub mod pen;
 mod raster;
@@ -23,19 +23,19 @@ pub mod title;
 pub use cosmic_text::fontdb::Database as FontBase;
 
 pub use canvas::blend;
-pub use code::decor::{Start, TextDecorations};
-pub use code::gutter::MethodSign;
-pub use display::{Display, Item, Shown, Tint};
-pub use doc::DocBlock;
-pub use float::{Chip, Elevation, Signature, splitter};
+pub use code::decorations::{ProblemLine, TextDecorations};
+pub use code::gutter::MethodIcon;
+pub use display::{DrawList, DrawnText, Item, LineColors};
+pub use docblock::DocBlock;
+pub use floating::{Elevation, Signature, TooltipLabel, splitter};
 pub use fonts::face::{FONT_SIZE, Face, line_height};
 pub use fonts::{Fonts, Line};
-pub use geom::{Area, Rect, size};
+pub use geom::{Area, Rect, scaled};
 pub use icons::{Icon, Size, file as file_icon};
-pub use pen::{ChipLook, FieldSpot, Input, Names, name_color};
+pub use pen::{ChipState, FieldLayout, InputView, NameColors, name_color};
 pub use raster::Raster;
 
-use crate::{keys::Labels, theme::Theme};
+use crate::{keys::ShortcutLabels, theme::Theme};
 
 /// Масштаб интерфейса (масштаб окна на размер шрифта из настроек) и размер кода к размеру шрифта
 /// интерфейса.
@@ -46,11 +46,11 @@ pub struct Scale {
 }
 
 impl Scale {
-    pub const USUAL: Scale = Scale { ui: 1.0, code: 1.0 };
+    pub const DEFAULT: Scale = Scale { ui: 1.0, code: 1.0 };
 
     /// Размер `pixels` при масштабе 1 в пикселях, не меньше пикселя.
     pub fn size(self, pixels: f32) -> usize {
-        size(pixels, self.ui)
+        scaled(pixels, self.ui)
     }
 
     /// Высота строки начертания в пикселях.
@@ -76,13 +76,13 @@ impl Scale {
 
 /// Вид интерфейса: цвета, размеры и подписи клавиш.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Look {
+pub struct UiStyle {
     pub theme: Theme,
     pub scale: Scale,
-    pub keys: Labels,
+    pub keys: ShortcutLabels,
 }
 
-impl Look {
+impl UiStyle {
     /// Подложка поверх фона текста: `text` долей `alpha` из 255.
     pub fn on_text(&self, alpha: u32) -> u32 {
         blend(self.theme.background, self.theme.text, alpha)
@@ -100,10 +100,10 @@ impl Look {
 }
 
 /// Вид, пока настройки не опубликованы.
-pub static USUAL: Look = Look {
+pub static USUAL: UiStyle = UiStyle {
     theme: Theme::DARK,
-    scale: Scale::USUAL,
-    keys: Labels::NONE,
+    scale: Scale::DEFAULT,
+    keys: ShortcutLabels::NONE,
 };
 
 /// Подложки поверх фона (доли `text` из 255): под указателем (`fill-hover`), выбранное без
@@ -112,4 +112,4 @@ pub const FILL_HOVER: u32 = 0x0d;
 pub const FILL_SELECTED: u32 = 0x1c;
 pub const FILL_ACTIVE: u32 = 0x29;
 /// Волосяная черта (`line-hair`): доля `text` из 255 поверх подложки.
-pub const HAIR: u32 = 0x17;
+pub const HAIRLINE_ALPHA: u32 = 0x17;

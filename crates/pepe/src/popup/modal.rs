@@ -8,10 +8,10 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area, Fonts, Look,
-        pen::{Focus, ModalPlace, Role},
+        Area, Fonts, UiStyle,
+        pen::{ButtonKind, Focus, ModalLayout},
     },
-    keys::Act as K,
+    keys::KeyAction as K,
     text::Phrase,
 };
 
@@ -92,7 +92,7 @@ impl DialogState {
         &mut self,
         at: Point,
         view: &DialogView,
-        (look, fonts): (&Look, &Fonts),
+        (look, fonts): (&UiStyle, &Fonts),
         window: Area,
     ) {
         let Some(from) = self.drag_point.replace(at) else {
@@ -120,11 +120,11 @@ impl DialogState {
 }
 
 /// Вид кнопок: теряющая данные, основная, прочие - `rest`. Выбранный сначала отказ - не основная.
-fn buttons(question: &Question, rest: Role) -> Vec<(String, Role)> {
+fn buttons(question: &Question, rest: ButtonKind) -> Vec<(String, ButtonKind)> {
     let only = question.options.len() == 1;
     let role = |at: usize, danger: bool| match at == question.primary {
-        _ if danger => Role::Danger,
-        true if only || question.cancel != Some(at) => Role::Primary,
+        _ if danger => ButtonKind::Danger,
+        true if only || question.cancel != Some(at) => ButtonKind::Primary,
         _ => rest,
     };
     let options = question.options.iter().enumerate();
@@ -138,13 +138,13 @@ fn buttons(question: &Question, rest: Role) -> Vec<(String, Role)> {
 pub(super) fn question_view(
     question: &Question,
     of: &DialogState,
-    (root, look): (&Path, &Look),
+    (root, look): (&Path, &UiStyle),
 ) -> DialogView {
     let check = |(row, on): &(String, bool)| match question.paths {
         true => (name(Path::new(row)), folder(Path::new(row), root), *on),
         false => (row.clone(), String::new(), *on),
     };
-    let mut buttons = buttons(question, Role::Secondary);
+    let mut buttons = buttons(question, ButtonKind::Secondary);
     if let Some((at, exit)) = question.save
         && let Some((label, _)) = buttons.get_mut(at)
     {
@@ -198,7 +198,7 @@ pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> 
         text: asked.text.clone(),
         checks: Vec::new(),
         note: String::new(),
-        buttons: buttons(&question, Role::Quiet),
+        buttons: buttons(&question, ButtonKind::Quiet),
         focus: of.focus(asked.primary),
         shift: of.shift,
     }
@@ -206,7 +206,7 @@ pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> 
 
 impl DialogView {
     /// Место частей окошка в окне `window`.
-    pub(super) fn place(&self, by: (&Look, &Fonts), window: Area) -> ModalPlace {
-        self.with(|dialog| ModalPlace::new(by, dialog, window))
+    pub(super) fn place(&self, by: (&UiStyle, &Fonts), window: Area) -> ModalLayout {
+        self.with(|dialog| ModalLayout::new(by, dialog, window))
     }
 }

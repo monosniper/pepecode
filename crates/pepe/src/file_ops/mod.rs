@@ -22,7 +22,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     keys::Mods,
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 
 use crate::{

@@ -16,16 +16,16 @@ type ColumnsKey = (usize, usize, u32, u64);
 /// Нарисованная область картинки. Буфер и таблица колонок живут между кадрами анимации: смена
 /// кадра перерисовывает пиксели в тот же буфер.
 #[derive(Default)]
-pub(crate) struct Scaled {
+pub(crate) struct ZoomedImage {
     /// Картинка, нарисованная в `pixels`; закрытая вкладка её отпускает.
-    of: Weak<Picture>,
+    source: Weak<Picture>,
     key: Option<Key>,
     pixels: Vec<u32>,
     /// Колонка картинки для каждой колонки области.
     columns: Option<(ColumnsKey, Vec<Option<usize>>)>,
 }
 
-impl Scaled {
+impl ZoomedImage {
     /// Картинка сменилась: область рисуется заново.
     pub(crate) fn reset(&mut self) {
         (self.key, self.columns) = (None, None);
@@ -36,9 +36,9 @@ impl Scaled {
     pub(crate) fn render(&mut self, shot: ImageView, room: (usize, usize), inset: u32) -> &[u32] {
         let picture = shot.picture;
         let drawn = Arc::downgrade(picture);
-        if !self.of.ptr_eq(&drawn) {
+        if !self.source.ptr_eq(&drawn) {
             self.reset();
-            self.of = drawn;
+            self.source = drawn;
         }
         let size = (picture.width, picture.height);
         let zoom = shot.zoom;

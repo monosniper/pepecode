@@ -4,7 +4,7 @@
 use std::{collections::HashMap, sync::Arc};
 
 use pepe_core::{Cursor, Snapshot};
-use pepe_ui::draw::Start;
+use pepe_ui::draw::ProblemLine;
 
 use super::Problem;
 use crate::lsp;
@@ -13,7 +13,7 @@ use crate::lsp;
 pub type Underlines = Arc<Vec<(usize, usize, usize, bool)>>;
 
 /// Строки начал замечаний: отметки у полосы прокрутки.
-pub type ProblemLines = Arc<Vec<Start>>;
+pub type ProblemLines = Arc<Vec<ProblemLine>>;
 
 /// Место `at` (строка и позиция в единицах UTF-16) текста `snapshot` в символах; строки
 /// текста `lines` читаются по разу.
@@ -42,7 +42,7 @@ pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
             .iter()
             .map(|problem| problem.message.as_str())
             .collect();
-        Start {
+        ProblemLine {
             line: line[0].start.line.min(last),
             error: line[0].error,
             text: texts.join(" · ").into(),
@@ -166,7 +166,7 @@ mod tests {
             message: "первая".into(),
             ..far
         };
-        let start = Start {
+        let start = ProblemLine {
             line: 1,
             error: true,
             text: "первая · первая · вторая".into(),

@@ -4,10 +4,10 @@ use pepe_lib::search::fuzzy;
 use pepe_ui::{
     draw::{
         Area as Board,
-        pen::{BranchesPlace, Pen},
+        pen::{BranchesLayout, Pen},
         title::{Heading as Title, Title as Places},
     },
-    text::{Phrase, Text as Words, t},
+    text::{Phrase, UiText as Words, t},
 };
 
 use super::{Branches, Row};
@@ -65,8 +65,8 @@ pub(super) fn branches_anchor(seen: &ViewReader) -> Option<BranchesAnchor> {
 }
 
 impl Branches {
-    pub(super) fn place(&self, pen: &Pen, board: BranchesAnchor) -> BranchesPlace {
-        BranchesPlace::new(pen, board.area, (board.left, self.rows.len()))
+    pub(super) fn place(&self, pen: &Pen, board: BranchesAnchor) -> BranchesLayout {
+        BranchesLayout::new(pen, board.area, (board.left, self.rows.len()))
     }
 
     pub(super) fn is_title(&self, row: usize) -> bool {

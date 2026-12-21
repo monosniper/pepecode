@@ -1,6 +1,6 @@
 //! Начертания текста: шрифт, кегль, высота строки, насыщенность.
 
-use crate::draw::{fonts::code_zoom, geom::size};
+use crate::draw::{fonts::code_zoom, geom::scaled};
 
 /// Кегль кода при масштабе 1: от него считается масштаб из размера шрифта в настройках.
 pub const FONT_SIZE: f32 = 13.0;
@@ -108,7 +108,7 @@ impl Face {
 
     /// Высота строки начертания в пикселях при размере кода `code`.
     pub(crate) fn line_at(self, scale: f32, code: f32) -> usize {
-        size(self.spec().2, scale * self.zoom(code))
+        scaled(self.spec().2, scale * self.zoom(code))
     }
 
     /// Во сколько раз начертание крупнее своего кегля при масштабе интерфейса: у кода - `code`,

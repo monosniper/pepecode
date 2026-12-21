@@ -16,7 +16,7 @@ use cosmic_text::FontSystem;
 use super::{Face, FontBase, Scale};
 use crate::draw::{
     code::inlay::place,
-    fonts::glyphs::{LaidOutLines, add_system, own_fonts, shape_at},
+    fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
 };
 
 /// Сколько разложенных строк помнится; больше - уходят не нужные с прошлого кадра.
@@ -25,7 +25,7 @@ const LINES: usize = 4096;
 /// Разложенная строка текста.
 #[derive(Clone)]
 pub struct Line {
-    pub(super) laid: LaidOutLines,
+    pub(super) laid: LaidOutLine,
     text: Box<str>,
 }
 
@@ -45,7 +45,7 @@ impl Line {
 
     /// Левый край каждого символа и правый край последнего.
     pub fn stops(&self) -> &[f32] {
-        &self.laid.stops
+        &self.laid.char_edges
     }
 }
 
@@ -63,7 +63,7 @@ impl Line {
 /// Разложенное сравнивается по тексту и краям символов.
 impl PartialEq for Line {
     fn eq(&self, other: &Self) -> bool {
-        self.text == other.text && self.laid.stops == other.laid.stops
+        self.text == other.text && self.laid.char_edges == other.laid.char_edges
     }
 }
 
@@ -74,7 +74,7 @@ impl Debug for Line {
 }
 
 /// Вид строки: начертание, масштаб и размер кода.
-type Kind = (Face, u32, u32);
+type LineStyleKey = (Face, u32, u32);
 
 /// Строка и кадр, которому она была нужна последнему.
 type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
@@ -82,7 +82,7 @@ type Lines = HashMap<Box<str>, (Arc<Line>, u64)>;
 struct Inner {
     system: FontSystem,
     /// Разложенное по виду и содержимому.
-    lines: HashMap<Kind, Lines>,
+    lines: HashMap<LineStyleKey, Lines>,
     frame: u64,
 }
 
@@ -208,7 +208,7 @@ impl Fonts {
     }
 
     /// Шрифты - растру глифов.
-    pub(super) fn with<R>(&self, work: impl FnOnce(&mut FontSystem) -> R) -> R {
+    pub(super) fn with_font_system<R>(&self, work: impl FnOnce(&mut FontSystem) -> R) -> R {
         work(&mut self.inner.borrow_mut().system)
     }
 }
@@ -220,7 +220,7 @@ mod tests {
     #[test]
     fn lines_are_kept_by_their_text_and_look() {
         let mut fonts = Fonts::new();
-        let usual = Scale::USUAL;
+        let usual = Scale::DEFAULT;
         let line = fonts.lay(Face::Code, "строка", usual);
         assert!(Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
         for scale in [Scale { ui: 2.0, ..usual }, Scale { code: 2.0, ..usual }] {
@@ -235,7 +235,7 @@ mod tests {
     #[test]
     fn crowded_cache_keeps_the_lines_of_the_last_frame() {
         let mut fonts = Fonts::new();
-        let lay = |fonts: &Fonts, at: usize| fonts.lay(Face::Code, &at.to_string(), Scale::USUAL);
+        let lay = |fonts: &Fonts, at: usize| fonts.lay(Face::Code, &at.to_string(), Scale::DEFAULT);
         let old = lay(&fonts, 0);
         fonts.next_frame();
         let used = lay(&fonts, 1);
@@ -248,13 +248,13 @@ mod tests {
     #[test]
     fn long_label_is_cut_to_the_room() {
         let fonts = Fonts::new();
-        let fit = |room| fonts.fit(Face::Body, "длинная подпись", room, Scale::USUAL);
+        let fit = |room| fonts.fit(Face::Body, "длинная подпись", room, Scale::DEFAULT);
         let whole = fit(1000.0);
         assert_eq!(whole.text(), "длинная подпись");
         let short = fit(whole.width() / 2.0);
         assert!(short.text().ends_with('…') && short.width() <= whole.width() / 2.0);
         assert!(short.text().chars().count() > 4);
-        let tail = |room| fonts.fit_start(Face::Body, "src/длинный/путь.rs", room, Scale::USUAL);
+        let tail = |room| fonts.fit_start(Face::Body, "src/длинный/путь.rs", room, Scale::DEFAULT);
         let whole = tail(1000.0);
         assert_eq!(whole.text(), "src/длинный/путь.rs");
         let short = tail(whole.width() / 2.0);

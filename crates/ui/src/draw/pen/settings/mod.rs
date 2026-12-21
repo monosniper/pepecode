@@ -8,31 +8,35 @@ pub(crate) mod layout;
 pub(crate) mod row;
 pub(crate) mod view;
 
-use super::{Ghost, Pen};
+use super::{GhostButton, Pen};
 use crate::{
     draw::{
-        Area, Elevation, FILL_HOVER, FILL_SELECTED, Face, FieldSpot, Icon, Item, Look, Rect, Size,
+        Area, Elevation, FILL_HOVER, FILL_SELECTED, Face, FieldLayout, Icon, Item, Rect, Size,
+        UiStyle,
         pen::{
-            form::{
-                layout::{Frame, RowPlacement, form_area, frame},
-                view::{Body, FOOT, Field, Form, NAV_PAD, NAV_ROW, NAV_TOP, Spot, pinned_height},
+            modal::clamp_shifted,
+            settings::{
+                layout::{RowPlacement, SettingsColumns, settings_area, settings_columns},
+                view::{
+                    Body, FOOT, NAV_PAD, NAV_ROW, NAV_TOP, SettingRow, SettingsPart, SettingsView,
+                    pinned_height,
+                },
             },
-            modal::moved,
         },
     },
-    text::{Text, t},
+    text::{UiText, t},
 };
 
 /// Что под указателем на экране настроек: место или поле значения строки с этим номером.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum FormSpot {
-    Spot(Spot),
+pub enum SettingsSpot {
+    Spot(SettingsPart),
     Field(usize),
 }
 
 /// Место модалки настроек в окне.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FormPlace {
+pub struct SettingsLayout {
     /// Модалка в окне.
     pub area: Area,
     /// Сдвиг от места посреди окна после упора в края.
@@ -41,25 +45,25 @@ pub struct FormPlace {
     window: Area,
 }
 
-impl FormPlace {
+impl SettingsLayout {
     /// Модалка в окне `window` со сдвигом `shift` при виде `look`.
-    pub fn new(look: &Look, window: Area, shift: (f32, f32)) -> Self {
+    pub fn new(look: &UiStyle, window: Area, shift: (f32, f32)) -> Self {
         let size = (window.width, window.height);
-        let area = form_area(size, look.scale.ui);
+        let area = settings_area(size, look.scale.ui);
         let middle = Rect {
             left: area.left as f32,
             top: area.top as i32,
             width: area.width as f32,
             height: area.height,
         };
-        let (moved, shift) = moved(middle, shift, size);
+        let (moved, shift) = clamp_shifted(middle, shift, size);
         let area = Area {
             left: window.left + moved.left as usize,
             top: window.top + moved.top as usize,
             ..area
         };
 
-        FormPlace {
+        SettingsLayout {
             area,
             shift,
             window,
@@ -75,42 +79,47 @@ impl FormPlace {
         }
     }
 
-    fn frame(&self, pen: &Pen) -> Frame {
-        frame(self.area.width, pen.look.scale.ui)
+    fn columns(&self, pen: &Pen) -> SettingsColumns {
+        settings_columns(self.area.width, pen.look.scale.ui)
     }
 
     /// Что под точкой окна `at`; `None` - пустое место модалки.
-    pub fn under<A>(&self, pen: &Pen, form: &Form<A>, at: (f64, f64)) -> Option<FormSpot> {
+    pub fn under<A>(
+        &self,
+        pen: &Pen,
+        form: &SettingsView<A>,
+        at: (f64, f64),
+    ) -> Option<SettingsSpot> {
         if !self.rect().contains(at) {
-            return Some(FormSpot::Spot(Spot::Outside));
+            return Some(SettingsSpot::Spot(SettingsPart::Outside));
         }
         let at = (at.0 - self.area.left as f64, at.1 - self.area.top as f64);
         let ui = pen.look.scale.ui;
-        let frame = self.frame(pen);
+        let frame = self.columns(pen);
         let (width, height) = (self.area.width as f32, self.area.height);
         let body = frame.body as usize;
         if let Body::Keys(view) = form.body
             && let Some(spot) =
                 keys::popup::popup_under(pen, (frame, width, height), view, form.scroll, at)
         {
-            return spot.map(|spot| FormSpot::Spot(Spot::Keys(spot)));
+            return spot.map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)));
         }
         if self.close(pen).contains(at) {
-            return Some(FormSpot::Spot(Spot::Close));
+            return Some(SettingsSpot::Spot(SettingsPart::Close));
         }
         if at.1 < body as f64 {
-            return Some(FormSpot::Spot(Spot::Head));
+            return Some(SettingsSpot::Spot(SettingsPart::Head));
         }
         if at.0 < f64::from(frame.nav) {
-            let foot = height as f32 - pen.ui(FOOT);
+            let foot = height as f32 - pen.scaled(FOOT);
             if at.1 >= f64::from(foot as i32) {
-                return Some(FormSpot::Spot(Spot::File));
+                return Some(SettingsSpot::Spot(SettingsPart::File));
             }
             let row = pen.look.scale.size(NAV_ROW);
             let top = (NAV_TOP * ui) as i32;
             let index = ((at.1 - f64::from(top)) / row as f64).floor();
             if index >= 0.0 && (index as usize) < form.sections.len() {
-                return Some(FormSpot::Spot(Spot::Section(index as usize)));
+                return Some(SettingsSpot::Spot(SettingsPart::Section(index as usize)));
             }
             return None;
         }
@@ -135,9 +144,9 @@ impl FormPlace {
     }
 
     /// Поле значения строки `index` или поле поиска вкладки "Клавиши" в точках окна.
-    pub fn field<A>(&self, pen: &Pen, form: &Form<A>, index: usize) -> Option<FieldSpot> {
+    pub fn field<A>(&self, pen: &Pen, form: &SettingsView<A>, index: usize) -> Option<FieldLayout> {
         let ui = pen.look.scale.ui;
-        let frame = self.frame(pen);
+        let frame = self.columns(pen);
         let body = frame.body as usize;
         let spot = match form.body {
             Body::Keys(view) => keys::search_field(pen, frame, view),
@@ -145,25 +154,27 @@ impl FormPlace {
                 let (head, rest) = rows.split_at(form.pinned.min(rows.len()));
                 let pinned = pinned_height(head, frame.column, ui) as usize;
                 match index.checked_sub(head.len()) {
-                    None => row::field(pen, frame, (head, 0, 0.0), index)?.moved(0.0, body as i32),
+                    None => {
+                        row::field(pen, frame, (head, 0, 0.0), index)?.translated(0.0, body as i32)
+                    }
                     Some(_) => {
                         let rows = (rest, head.len(), form.scroll);
-                        row::field(pen, frame, rows, index)?.moved(0.0, (body + pinned) as i32)
+                        row::field(pen, frame, rows, index)?.translated(0.0, (body + pinned) as i32)
                     }
                 }
             }
         };
 
-        Some(spot.moved(self.area.left as f32, self.area.top as i32))
+        Some(spot.translated(self.area.left as f32, self.area.top as i32))
     }
 
     /// Кнопка закрытия в шапке, в точках модалки.
     fn close(&self, pen: &Pen) -> Rect {
-        let body = self.frame(pen).body as usize;
-        let side = pen.ui(24.0);
+        let body = self.columns(pen).body as usize;
+        let side = pen.scaled(24.0);
 
         Rect {
-            left: self.area.width as f32 - pen.ui(8.0) - side,
+            left: self.area.width as f32 - pen.scaled(8.0) - side,
             top: (body as i32 - side as i32) / 2,
             width: side,
             height: side as usize,
@@ -171,7 +182,7 @@ impl FormPlace {
     }
 
     /// Рисует модалку `form` над затемнением; `lit` - что под указателем.
-    pub fn paint<A>(&self, pen: &mut Pen, form: &Form<A>, lit: Option<FormSpot>) {
+    pub fn paint<A>(&self, pen: &mut Pen, form: &SettingsView<A>, lit: Option<SettingsSpot>) {
         let rect = self.rect();
         pen.part(self.window, |pen| {
             let local = Rect {
@@ -186,7 +197,7 @@ impl FormPlace {
                 edges,
                 top,
                 height,
-                lift: Elevation::High,
+                elevation: Elevation::High,
             });
             let ring = pen.look.scale.size(1.0);
             let wide = (edges.0 - ring as f32, edges.1 + ring as f32);
@@ -199,13 +210,13 @@ impl FormPlace {
     }
 
     /// Содержимое модалки в её точках.
-    fn inside<A>(&self, pen: &mut Pen, form: &Form<A>, lit: Option<FormSpot>) {
+    fn inside<A>(&self, pen: &mut Pen, form: &SettingsView<A>, lit: Option<SettingsSpot>) {
         let theme = pen.look.theme;
         let (ui, sc) = (pen.look.scale.ui, pen.look.scale);
         let (width, height) = (self.area.width, self.area.height);
-        let frame = self.frame(pen);
+        let frame = self.columns(pen);
         let hover = match lit {
-            Some(FormSpot::Spot(spot)) => Some(spot),
+            Some(SettingsSpot::Spot(spot)) => Some(spot),
             _ => None,
         };
         let radius = Elevation::High.radius() * ui;
@@ -219,7 +230,7 @@ impl FormPlace {
         let title_top = sc.centered(Face::Title, (8.0 * ui) as i32, sc.size(20.0));
         pen.write(
             Face::Title,
-            t(Text::Settings),
+            t(UiText::Settings),
             (pad + 6.0 * ui, title_top),
             theme.text,
         );
@@ -230,7 +241,9 @@ impl FormPlace {
             let chosen = index == form.section;
             let fill = match () {
                 _ if chosen => Some(pen.look.on_frame(FILL_SELECTED)),
-                _ if hover == Some(Spot::Section(index)) => Some(pen.look.on_frame(FILL_HOVER)),
+                _ if hover == Some(SettingsPart::Section(index)) => {
+                    Some(pen.look.on_frame(FILL_HOVER))
+                }
                 _ => None,
             };
             if let Some(fill) = fill {
@@ -249,14 +262,14 @@ impl FormPlace {
         let caption_top = foot as i32 + (12.0 * ui) as i32;
         pen.write(
             Face::Caption,
-            t(Text::StoredInFile),
+            t(UiText::StoredInFile),
             (pad + 4.0 * ui, caption_top),
             theme.dim,
         );
         let room = frame.nav - 2.0 * pad - 28.0 * ui;
         let file = pen.fonts.fit(Face::Mono, form.file, room, sc);
         let path_top = caption_top + sc.size(22.0) as i32;
-        let lit_file = hover == Some(Spot::File);
+        let lit_file = hover == Some(SettingsPart::File);
         let path_color = if lit_file { theme.text } else { theme.muted };
         pen.out.text(&file, (pad + 4.0 * ui, path_top), path_color);
         let sign_top = sc.icon_top(Size::S16, path_top, sc.line(Face::Mono));
@@ -311,16 +324,16 @@ impl FormPlace {
         let note_top = sc.centered(Face::Caption, 0, body);
         pen.write(
             Face::Caption,
-            t(Text::AppliedAtOnce),
+            t(UiText::AppliedAtOnce),
             (x + wide + 8.0 * ui, note_top),
             theme.dim,
         );
-        let ghost = Ghost {
+        let ghost = GhostButton {
             rect: self.close(pen),
             radius: 6.0,
             surface: theme.background,
-            lit: hover == Some(Spot::Close),
-            on: false,
+            hovered: hover == Some(SettingsPart::Close),
+            is_on: false,
             disabled: false,
         };
         pen.icon_button((Icon::X, theme.dim), ghost);
@@ -328,7 +341,7 @@ impl FormPlace {
 }
 
 /// Строки раздела, их места и с какого номера они идут.
-type Rows<'a, A> = (&'a [Field<A>], usize, f32);
+type Rows<'a, A> = (&'a [SettingRow<A>], usize, f32);
 
 /// Видна ли строка `place`, сдвинутая на `shift`, в колонке высотой `height`.
 fn shown(place: &RowPlacement, shift: f32, height: usize) -> bool {
@@ -338,12 +351,12 @@ fn shown(place: &RowPlacement, shift: f32, height: usize) -> bool {
 }
 
 /// Поле, сдвинутое на `(x, y)`.
-trait Moved {
-    fn moved(self, x: f32, y: i32) -> Self;
+trait Translate {
+    fn translated(self, x: f32, y: i32) -> Self;
 }
 
-impl Moved for FieldSpot {
-    fn moved(mut self, x: f32, y: i32) -> Self {
+impl Translate for FieldLayout {
+    fn translated(mut self, x: f32, y: i32) -> Self {
         self.rect.left += x;
         self.rect.top += y;
         self.text.0 += x;

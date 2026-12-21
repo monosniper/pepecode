@@ -5,33 +5,33 @@ use std::sync::Arc;
 
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
-use crate::{picture::Picture, syntax::Class};
+use crate::{picture::Picture, syntax::HighlightKind};
 
 fn options() -> Options {
     Options::ENABLE_TABLES | Options::ENABLE_STRIKETHROUGH | Options::ENABLE_TASKLISTS
 }
 
 /// Класс цвета каждого байта исходного текста: заголовки, выделение, код, ссылки, цитаты.
-pub fn classes(text: &[u8]) -> Vec<Option<Class>> {
+pub fn classes(text: &[u8]) -> Vec<Option<HighlightKind>> {
     let mut classes = vec![None; text.len()];
     let Ok(source) = std::str::from_utf8(text) else {
         return classes;
     };
     for (event, range) in Parser::new_ext(source, options()).into_offset_iter() {
         let class = match event {
-            Event::Start(Tag::Heading { .. }) => Class::Function,
-            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => Class::Type,
-            Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => Class::String,
-            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => Class::Property,
-            Event::Start(Tag::BlockQuote(_)) => Class::Comment,
+            Event::Start(Tag::Heading { .. }) => HighlightKind::Function,
+            Event::Start(Tag::Emphasis | Tag::Strong | Tag::Strikethrough) => HighlightKind::Type,
+            Event::Start(Tag::CodeBlock(_)) | Event::Code(_) => HighlightKind::String,
+            Event::Start(Tag::Link { .. } | Tag::Image { .. }) => HighlightKind::Property,
+            Event::Start(Tag::BlockQuote(_)) => HighlightKind::Comment,
             Event::Start(Tag::Item) => {
                 // Знак пункта списка - до первого пробела.
                 let mark = source[range.clone()].find(char::is_whitespace).unwrap_or(0);
-                classes[range.start..range.start + mark].fill(Some(Class::Keyword));
+                classes[range.start..range.start + mark].fill(Some(HighlightKind::Keyword));
                 continue;
             }
-            Event::Html(_) | Event::InlineHtml(_) => Class::Tag,
-            Event::Rule => Class::Keyword,
+            Event::Html(_) | Event::InlineHtml(_) => HighlightKind::Tag,
+            Event::Rule => HighlightKind::Keyword,
             _ => continue,
         };
         classes[range].fill(Some(class));
@@ -60,7 +60,7 @@ pub(crate) struct Run {
 
 /// Вид блока предпросмотра.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Kind {
+pub(crate) enum BlockKind {
     /// Заголовок уровня 1-6.
     Heading(u8),
     Paragraph,
@@ -80,7 +80,7 @@ pub(crate) enum Kind {
 pub(crate) struct Image {
     pub(crate) src: String,
     pub(crate) link: Option<String>,
-    pub(crate) shown: Option<ImageRaster>,
+    pub(crate) raster: Option<ImageRaster>,
 }
 
 impl Image {
@@ -111,7 +111,7 @@ pub(crate) const CELL: &str = "\u{1f}";
 /// Блок предпросмотра: вид, глубина цитаты и куски текста.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Block {
-    pub(crate) kind: Kind,
+    pub(crate) kind: BlockKind,
     pub(crate) quoted: usize,
     pub(crate) runs: Vec<Run>,
 }
@@ -142,7 +142,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
     let mut url: Option<String> = None;
     let push = |current: &mut Option<Block>, text: &str, style: Style, url: &Option<String>| {
         let block = current.get_or_insert_with(|| Block {
-            kind: Kind::Paragraph,
+            kind: BlockKind::Paragraph,
             quoted: 0,
             runs: Vec::new(),
         });
@@ -165,7 +165,11 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
         start(
             current,
             blocks,
-            Kind::Image(Box::new(Image { src, link, shown })),
+            BlockKind::Image(Box::new(Image {
+                src,
+                link,
+                raster: shown,
+            })),
             quoted,
         );
         push(current, "", Style::default(), &None);
@@ -177,7 +181,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 image(&mut current, &mut blocks, (src, &url), quoted, load);
             }
             Event::End(TagEnd::Image) => {
-                start(&mut current, &mut blocks, Kind::Paragraph, quoted);
+                start(&mut current, &mut blocks, BlockKind::Paragraph, quoted);
             }
             Event::Start(Tag::Heading { level, .. }) => {
                 let level = match level {
@@ -188,19 +192,19 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                     HeadingLevel::H5 => 5,
                     HeadingLevel::H6 => 6,
                 };
-                start(&mut current, &mut blocks, Kind::Heading(level), quoted);
+                start(&mut current, &mut blocks, BlockKind::Heading(level), quoted);
             }
             Event::Start(Tag::Paragraph) => {
                 // Текст пункта списка идёт абзацем внутри пункта: он остаётся в пункте.
                 let in_item = current.as_ref().is_some_and(|block| {
-                    matches!(block.kind, Kind::Item(..)) && block.runs.is_empty()
+                    matches!(block.kind, BlockKind::Item(..)) && block.runs.is_empty()
                 });
                 if !in_item {
-                    start(&mut current, &mut blocks, Kind::Paragraph, quoted);
+                    start(&mut current, &mut blocks, BlockKind::Paragraph, quoted);
                 }
             }
             Event::Start(Tag::CodeBlock(_)) => {
-                start(&mut current, &mut blocks, Kind::Code, quoted);
+                start(&mut current, &mut blocks, BlockKind::Code, quoted);
             }
             Event::Start(Tag::BlockQuote(_)) => quoted += 1,
             Event::End(TagEnd::BlockQuote(_)) => quoted = quoted.saturating_sub(1),
@@ -217,11 +221,16 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                     }
                     _ => "•".to_owned(),
                 };
-                start(&mut current, &mut blocks, Kind::Item(depth, mark), quoted);
+                start(
+                    &mut current,
+                    &mut blocks,
+                    BlockKind::Item(depth, mark),
+                    quoted,
+                );
             }
             Event::TaskListMarker(done) => {
                 if let Some(Block {
-                    kind: Kind::Item(_, mark),
+                    kind: BlockKind::Item(_, mark),
                     ..
                 }) = &mut current
                 {
@@ -229,11 +238,11 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 }
             }
             Event::Start(Tag::TableHead) => {
-                start(&mut current, &mut blocks, Kind::Row(true), quoted);
+                start(&mut current, &mut blocks, BlockKind::Row(true), quoted);
                 cells = 0;
             }
             Event::Start(Tag::TableRow) => {
-                start(&mut current, &mut blocks, Kind::Row(false), quoted);
+                start(&mut current, &mut blocks, BlockKind::Row(false), quoted);
                 cells = 0;
             }
             Event::Start(Tag::TableCell) => {
@@ -254,7 +263,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
             }
             Event::End(TagEnd::Link) => (style.link, url) = (false, None),
             Event::Rule => {
-                start(&mut current, &mut blocks, Kind::Rule, quoted);
+                start(&mut current, &mut blocks, BlockKind::Rule, quoted);
                 push(&mut current, "", Style::default(), &None);
             }
             Event::Text(text) => push(&mut current, &text, style, &url),
@@ -275,7 +284,7 @@ pub fn blocks_with(source: &str, load: &mut dyn FnMut(&str) -> Option<ImageRaste
                 for (src, alt) in found {
                     image(&mut current, &mut blocks, (src, &url), quoted, load);
                     push(&mut current, &alt, Style::default(), &None);
-                    start(&mut current, &mut blocks, Kind::Paragraph, quoted);
+                    start(&mut current, &mut blocks, BlockKind::Paragraph, quoted);
                 }
             }
             _ => {}
@@ -342,10 +351,10 @@ mod tests {
         let text = "# Заголовок\n\nтекст `код` и **жирный**\n\n- пункт\n";
         let classes = classes(text.as_bytes());
         let at = |part: &str| classes[text.find(part).unwrap()];
-        assert_eq!(at("Заголовок"), Some(Class::Function));
-        assert_eq!(at("код"), Some(Class::String));
-        assert_eq!(at("жирный"), Some(Class::Type));
-        assert_eq!(at("- пункт"), Some(Class::Keyword));
+        assert_eq!(at("Заголовок"), Some(HighlightKind::Function));
+        assert_eq!(at("код"), Some(HighlightKind::String));
+        assert_eq!(at("жирный"), Some(HighlightKind::Type));
+        assert_eq!(at("- пункт"), Some(HighlightKind::Keyword));
         assert_eq!(at("текст"), None);
     }
 
@@ -357,15 +366,15 @@ mod tests {
         assert_eq!(
             kinds,
             [
-                Kind::Heading(1),
-                Kind::Paragraph,
-                Kind::Item(0, "1.".into()),
-                Kind::Item(0, "2.".into()),
-                Kind::Item(0, "☑".into()),
-                Kind::Code,
-                Kind::Paragraph,
-                Kind::Row(true),
-                Kind::Row(false),
+                BlockKind::Heading(1),
+                BlockKind::Paragraph,
+                BlockKind::Item(0, "1.".into()),
+                BlockKind::Item(0, "2.".into()),
+                BlockKind::Item(0, "☑".into()),
+                BlockKind::Code,
+                BlockKind::Paragraph,
+                BlockKind::Row(true),
+                BlockKind::Row(false),
             ]
         );
         assert_eq!(blocks[1].runs[1].text, "курсив");
@@ -394,7 +403,7 @@ mod tests {
         };
         let images: Vec<(&Image, String)> = (blocks.iter())
             .filter_map(|block| match &block.kind {
-                Kind::Image(image) => Some((&**image, alt(block))),
+                BlockKind::Image(image) => Some((&**image, alt(block))),
                 _ => None,
             })
             .collect();

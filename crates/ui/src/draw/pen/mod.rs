@@ -3,19 +3,19 @@
 
 pub(crate) mod blame;
 pub(crate) mod branches;
+pub(crate) mod breadcrumbs;
 pub(crate) mod button;
-pub(crate) mod crumbs;
 pub(crate) mod empty;
 pub(crate) mod field;
 pub(crate) mod files;
 pub(crate) mod find;
 pub(crate) mod finder;
-pub(crate) mod form;
 pub(crate) mod key_chip;
 pub(crate) mod list;
 pub(crate) mod markdown;
 pub(crate) mod modal;
 pub(crate) mod popup;
+pub(crate) mod settings;
 pub(crate) mod status;
 pub(crate) mod surface;
 pub(crate) mod table;
@@ -23,56 +23,60 @@ pub(crate) mod tabs;
 pub(crate) mod viewer;
 pub(crate) mod welcome;
 
-pub use crate::draw::float::anchor_by;
-pub use branches::{BranchLine, BranchesPlace, BranchesView, Spot as BranchSpot};
-pub use button::{CHECK, Fill, Ghost, Solid};
-pub use crumbs::{CRUMBS, crumb_spots};
-pub use empty::EmptyPlace;
-pub use field::{FieldLook, FieldSpot, Frame, Input, field_at, status_field};
+pub use crate::draw::floating::anchor_by;
+pub use branches::{BranchLine, BranchesLayout, BranchesSpot as BranchSpot, BranchesView};
+pub use breadcrumbs::{BREADCRUMBS_HEIGHT, crumb_spots};
+pub use button::{CHECK, FilledButton, FilledButtonKind, GhostButton};
+pub use empty::EmptyLayout;
+pub use field::{FieldBorder, FieldLayout, FieldState, InputView, field_at, status_field};
 pub use files::tree::{
-    Head, HeadSpot, Names, TreeEdit, TreeMarks, flag_of, footer_height, name_color, row_height,
+    FilesHeader, FilesHeaderSpot, NameColors, TreeEdit, TreeMarks, footer_height, name_color,
+    row_height, worst_problem_under,
 };
 pub use files::{
-    HeadPlace, TreeLit, rail_buttons, setup_button, tree_field_at, tree_field_spot, tree_node,
-    tree_rows,
+    FilesHeaderLayout, TreeHover, rail_buttons, setup_button, tree_field_at, tree_field_spot,
+    tree_node, tree_rows,
 };
-pub use find::{FindPlace, FindSpot, FindView};
+pub use find::{FindLayout, FindSpot, FindView};
 pub use finder::grep::{GrepRow, GrepView, grep_rows};
-pub use finder::{FileRow, FilesPlace, FilesView, FinderSpot, GrepPlace, Strip, files_rows};
-pub use form::card::{style_cards, theme_cards};
-pub use form::keys::popup::{KeyPopup, Verdict, VerdictTone};
-pub use form::keys::view::{
+pub use finder::{FileRow, FilesLayout, FilesView, FinderSpot, GrepLayout, ListArea, files_rows};
+pub use key_chip::{ChipState, KEY_CHIP, KeyChip};
+pub use list::{
+    FOOT, NOTHING, ROW_BUTTON_ROOM, RowBackground, RowColors, RowState, Surface, visible_rows,
+};
+pub use markdown::select::MarkdownSpot;
+pub use markdown::{Document, DocumentHit, PreviewSpot};
+pub use modal::{ButtonKind, Check, Dialog, Focus, ModalLayout, ModalSpot};
+pub use popup::PopupLayout;
+pub use popup::view::{POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, RowIcon};
+pub use settings::card::{style_cards, theme_cards};
+pub use settings::keys::popup::{CheckTone, RecordPopup, ShortcutCheckView};
+pub use settings::keys::view::{
     KeyChipView, KeyLine, KeyRow, KeySearch, KeySpot, KeysView, keys_extent, keys_span,
 };
-pub use form::layout::form_area;
-pub use form::view::{
-    Body, Card, Control, Field, Form, Part, ROW as FORM_ROW, Spot, form_extent, form_span,
+pub use settings::layout::settings_area;
+pub use settings::view::{
+    Body, Card, Control, ROW as FORM_ROW, RowPart, SettingRow, SettingsPart, SettingsView,
+    form_extent, form_span,
 };
-pub use form::{FormPlace, FormSpot};
-pub use key_chip::{ChipLook, KEY_CHIP, KeyChip};
-pub use list::{FOOT, Mark, NOTHING, ROW_BUTTON_ROOM, Row, RowLook, Surface, visible_rows};
-pub use markdown::select::MarkdownSpot;
-pub use markdown::{AsideSpot, Document, Pointed};
-pub use modal::{Check, Dialog, Focus, ModalPlace, ModalSpot, Role};
-pub use popup::PopupPlace;
-pub use popup::view::{POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, Sign};
-pub use status::{Job, STATUS, Status, Tone};
+pub use settings::{SettingsLayout, SettingsSpot};
+pub use status::{STATUS, Status, Tone, WorkView};
 pub use table::TableText;
 pub use tabs::{
     TAB_ROWS, Tab, tab_cross, tab_places, tab_row_top, tab_slot, tab_spread, tab_width,
 };
-pub use viewer::archive::{ArchiveSheet, archive_rows};
-pub use viewer::image::{ImageView, Zoom, fit_zoom};
+pub use viewer::archive::{ArchiveView, archive_rows};
+pub use viewer::image::{ImageView, ZoomState, fit_zoom};
 pub use viewer::pdf::{PdfPages, PdfStrip};
 pub use viewer::{Notice, ViewBar, ViewSpot, zoom_off};
-pub use welcome::{Spot as WelcomeSpot, WelcomePlace};
+pub use welcome::{WelcomeLayout, WelcomeSpot};
 
-use super::{Display, Face, Fonts, Icon, Item, Look, Size};
+use super::{DrawList, Face, Fonts, Icon, Item, Size, UiStyle};
 
 /// Куда рисуют, под какой вид и чем мерят.
 pub struct Pen<'a> {
-    pub out: &'a mut Display,
-    pub look: &'a Look,
+    pub out: &'a mut DrawList,
+    pub look: &'a UiStyle,
     pub fonts: &'a Fonts,
 }
 
@@ -101,7 +105,7 @@ impl Pen<'_> {
     pub fn wave(&mut self, edges: (f32, f32), bottom: i32, error: bool) {
         let theme = &self.look.theme;
         let color = if error { theme.error } else { theme.warning };
-        self.out.push(Item::Wave {
+        self.out.push(Item::Squiggle {
             edges,
             bottom,
             color,
@@ -121,7 +125,7 @@ impl Pen<'_> {
     }
 
     /// Скруглённый прямоугольник цвета `fill` в кольце толщиной `ring` цвета `edge`.
-    pub fn ringed(
+    pub fn bordered_rect(
         &mut self,
         (left, right): (f32, f32),
         (top, height): (i32, usize),
@@ -136,7 +140,7 @@ impl Pen<'_> {
     }
 
     /// Величина `size` при масштабе 1 в пикселях, дробная.
-    fn ui(&self, size: f32) -> f32 {
+    fn scaled(&self, size: f32) -> f32 {
         size * self.look.scale.ui
     }
 }

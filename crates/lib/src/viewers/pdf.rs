@@ -8,7 +8,7 @@ use hayro::{
 };
 use pepe_ui::draw::Area;
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use crate::viewers::picture::Picture;
 
 /// Наибольшая сторона нарисованной страницы: hayro рисует в холст со сторонами до 65535.
@@ -23,7 +23,7 @@ pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
     let bytes = crate::infra::util::read_regular(path, crate::infra::util::WHOLE)
         .map_err(|error| error.to_string())?;
     // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
-    let (pdf, pages) = crate::infra::guard::guarded(t(Text::PdfNotParsed), || {
+    let (pdf, pages) = crate::infra::guard::guarded(t(UiText::PdfNotParsed), || {
         let pdf =
             Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
         let pages = (pdf.pages().iter())
@@ -33,7 +33,7 @@ pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
         Ok((pdf, pages))
     })?;
     if pages.is_empty() {
-        return Err(t(Text::PdfNoPages).into());
+        return Err(t(UiText::PdfNoPages).into());
     }
 
     Ok((pdf, pages))

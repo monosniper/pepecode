@@ -17,13 +17,13 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area as Room, Display, FieldSpot, Input as Typed, Look,
+        Area as Room, DrawList, FieldLayout, InputView as Typed, UiStyle,
         pen::{
-            Body, Card, Field as Row, Form, FormPlace, FormSpot, KeysView, Part, Pen, Spot,
-            style_cards,
+            Body, Card, KeysView, Pen, RowPart, SettingRow as Row, SettingsLayout, SettingsPart,
+            SettingsSpot, SettingsView, style_cards,
         },
     },
-    keys::Act as K,
+    keys::KeyAction as K,
     theme::Theme,
 };
 use rows::{
@@ -137,7 +137,7 @@ struct OpenScreen {
     /// Прошлая точка указателя, пока экран тянут за шапку.
     last_drag_point: Option<Point>,
     /// Поле, в котором зажат указатель.
-    pressed: Option<FieldSpot>,
+    pressed: Option<FieldLayout>,
     /// Показанный текст, когда экран открыли: показ другого его закрывает.
     text_below: Option<PathBuf>,
     /// Проект, когда экран открыли: смена проекта его закрывает.
@@ -214,7 +214,7 @@ fn window(seen: &ViewReader) -> Room {
 /// Чтение экрана: показ, место, высоты.
 struct ScreenInputs<'a> {
     seen: ViewReader<'a>,
-    look: &'a Look,
+    look: &'a UiStyle,
     settings: Arc<Settings>,
     file: Arc<str>,
 }
@@ -268,7 +268,8 @@ impl SettingsScreen {
         let rows = self.rows(section, &sees, &EMPTY_INPUTS);
         let last = rows.len().saturating_sub(1);
         let first = nearest_selectable(0, 1, last, |row| {
-            rows.get(row).is_some_and(|it| it.act == RowAction::Nothing)
+            rows.get(row)
+                .is_some_and(|it| it.action == RowAction::Nothing)
         });
         let under = cx
             .read::<ShownFiles>(&())
@@ -505,9 +506,9 @@ impl Component for SettingsScreen {
         let sees = self.screen_inputs(seen)?;
         let spot = self.spot(open, (&sees, now), at);
         let cursor = match spot {
-            None | Some(FormSpot::Spot(Spot::Outside)) => Cursor::Default,
-            Some(FormSpot::Spot(Spot::Head)) => Cursor::Grab,
-            Some(FormSpot::Field(_)) if open.section == KEYS || open.gitlab.is_some() => {
+            None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => Cursor::Default,
+            Some(SettingsSpot::Spot(SettingsPart::Head)) => Cursor::Grab,
+            Some(SettingsSpot::Field(_)) if open.section == KEYS || open.gitlab.is_some() => {
                 Cursor::Text
             }
             Some(_) => Cursor::Pointer,
@@ -518,8 +519,8 @@ impl Component for SettingsScreen {
             cursor,
             // Нажатия подряд по шапке и по полю - свои.
             click_group: match spot {
-                Some(FormSpot::Spot(Spot::Head)) => (1, 0),
-                Some(FormSpot::Field(index)) => (2, index),
+                Some(SettingsSpot::Spot(SettingsPart::Head)) => (1, 0),
+                Some(SettingsSpot::Field(index)) => (2, index),
                 _ => (0, 0),
             },
             ..HitInfo::default()
@@ -531,9 +532,9 @@ impl Component for SettingsScreen {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         if *area != AreaId::Settings {
             return;
@@ -549,7 +550,7 @@ impl Component for SettingsScreen {
             _ => None,
         });
         let fonts = seen.fonts();
-        let place = FormPlace::new(look, window(seen), self.dialog_offset);
+        let place = SettingsLayout::new(look, window(seen), self.dialog_offset);
         let mut pen = Pen { out, look, fonts };
         match open.section {
             KEYS => {

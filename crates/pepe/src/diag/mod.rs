@@ -103,7 +103,7 @@ impl ComputeView<Decorations> for ProblemDecorations {
 
         TextDecorations {
             problems,
-            starts,
+            problem_lines: starts,
             ..TextDecorations::default()
         }
     }

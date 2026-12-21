@@ -4,10 +4,10 @@
 //! (`popup`).
 
 use crate::draw::{
-    Area, ChipLook,
-    pen::form::{
-        keys::popup::KeyPopup,
-        layout::Frame,
+    Area, ChipState,
+    pen::settings::{
+        keys::popup::RecordPopup,
+        layout::SettingsColumns,
         view::{BODY_TOP, COLUMN, CONTROL, GROUP_GAP, GROUP_HEAD, PINNED_GAP, ROW},
     },
 };
@@ -28,7 +28,7 @@ pub(crate) const EMPTY_TOP: f32 = 48.0;
 pub struct KeysView {
     pub search: KeySearch,
     /// Включён поиск по нажатию.
-    pub by_press: bool,
+    pub searches_by_key_press: bool,
     /// Подписи сегментов и номер включённого.
     pub segments: Vec<String>,
     pub segment: usize,
@@ -39,7 +39,7 @@ pub struct KeysView {
     pub picked: Option<usize>,
     /// Надпись пустого списка.
     pub empty: String,
-    pub popup: Option<KeyPopup>,
+    pub popup: Option<RecordPopup>,
 }
 
 /// Что в поле поиска.
@@ -79,7 +79,7 @@ pub struct KeyRow {
 /// Плашка сочетания для отрисовки.
 pub struct KeyChipView {
     pub label: String,
-    pub look: ChipLook,
+    pub look: ChipState,
     /// Подсказка у перекрытой или занятой.
     pub tip: Option<String>,
 }
@@ -137,13 +137,13 @@ pub(crate) fn plan(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
 }
 
 /// Левый край и ширина колонки вкладки.
-pub(crate) fn column(frame: Frame, scale: f32) -> (f32, f32) {
+pub(crate) fn column(frame: SettingsColumns, scale: f32) -> (f32, f32) {
     (frame.left, frame.column.min(COLUMN * scale))
 }
 
 /// Высота прокручиваемого списка вкладки `view` и видимая его часть в модалке `area`.
 pub fn keys_extent(scale: f32, view: &KeysView, area: Area) -> (f32, f32) {
-    let frame = crate::draw::pen::form::layout::frame(area.width, scale);
+    let frame = crate::draw::pen::settings::layout::settings_columns(area.width, scale);
 
     (
         plan(view, scale).1,

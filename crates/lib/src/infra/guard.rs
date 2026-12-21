@@ -9,10 +9,10 @@ use std::{
 };
 
 use crate::infra::proxy::Proxy;
-use crate::text::{Text, t};
+use crate::text::{UiText, t};
 
 /// Сообщение в строке статуса о перехваченной панике; щелчок по нему открывает журнал.
-pub const NOTICE: &str = t(Text::InternalError);
+pub const NOTICE: &str = t(UiText::InternalError);
 /// Имя потока журнала: его паника не ждёт записи журнала.
 pub const LOG_THREAD: &str = "журнал";
 /// Куда фоновый поток сообщает о своей панике: имя потока.

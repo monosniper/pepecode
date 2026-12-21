@@ -34,7 +34,7 @@ impl SettingsScreen {
         };
         let rows = self.rows(section, &sees, &EMPTY_INPUTS);
         let shape = (rows.len(), self.page(&sees));
-        let skip = |at: usize| rows[at].act == RowAction::Nothing;
+        let skip = |at: usize| rows[at].action == RowAction::Nothing;
         match pepe_lib::editor::list::pick(Some(act), row, shape, true, skip) {
             Some(row) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
@@ -66,7 +66,7 @@ impl SettingsScreen {
             return;
         };
         let rows = self.rows(section, &sees, &EMPTY_INPUTS);
-        let Some(act) = rows.get(row).map(|it| it.act) else {
+        let Some(act) = rows.get(row).map(|it| it.action) else {
             return;
         };
         match row_effect(act, step, card, &sees.settings) {
@@ -96,39 +96,39 @@ impl SettingsScreen {
     /// файл настроек, шапка.
     pub(super) fn click(
         &mut self,
-        (spot, at, clicks): (Option<FormSpot>, Point, usize),
+        (spot, at, clicks): (Option<SettingsSpot>, Point, usize),
         cx: &mut Cx<Self>,
     ) {
         let Some(open) = self.open.get(&()) else {
             return;
         };
         let section = open.section;
-        let editing = matches!(spot, Some(FormSpot::Field(_))) && open.gitlab.is_some();
+        let editing = matches!(spot, Some(SettingsSpot::Field(_))) && open.gitlab.is_some();
         if !editing {
             self.submit_gitlab(cx);
         }
-        let keys = matches!(spot, Some(FormSpot::Spot(Spot::Keys(_))));
+        let keys = matches!(spot, Some(SettingsSpot::Spot(SettingsPart::Keys(_))));
         if !keys && let Some(open) = self.open.get_mut(&(), cx) {
             open.keys.close_popup();
         }
         match spot {
-            Some(FormSpot::Spot(Spot::Keys(spot))) => self.press_keys_spot(spot, cx),
-            Some(FormSpot::Spot(Spot::Section(section))) => self.show(section, cx),
-            Some(FormSpot::Spot(Spot::Row(row, part))) => {
+            Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => self.press_keys_spot(spot, cx),
+            Some(SettingsSpot::Spot(SettingsPart::Section(section))) => self.show(section, cx),
+            Some(SettingsSpot::Spot(SettingsPart::Row(row, part))) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     open.row = row;
                 }
                 let change = match part {
-                    Some(Part::Less) => (-1, None),
-                    Some(Part::More) | None => (1, None),
-                    Some(Part::Pick(card)) => (1, Some(card)),
+                    Some(RowPart::Less) => (-1, None),
+                    Some(RowPart::More) | None => (1, None),
+                    Some(RowPart::Pick(card)) => (1, Some(card)),
                 };
                 self.apply_row((section, row), change, cx);
             }
-            Some(FormSpot::Field(index)) => self.field_press((index, at, clicks), cx),
-            Some(FormSpot::Spot(Spot::Close | Spot::Outside)) => self.close(cx),
-            Some(FormSpot::Spot(Spot::File)) => cx.send(ConfigMsg::OpenFile),
-            Some(FormSpot::Spot(Spot::Head)) => {
+            Some(SettingsSpot::Field(index)) => self.field_press((index, at, clicks), cx),
+            Some(SettingsSpot::Spot(SettingsPart::Close | SettingsPart::Outside)) => self.close(cx),
+            Some(SettingsSpot::Spot(SettingsPart::File)) => cx.send(ConfigMsg::OpenFile),
+            Some(SettingsSpot::Spot(SettingsPart::Head)) => {
                 if clicks > 1 {
                     self.dialog_offset = (0.0, 0.0);
                     if let Some(open) = self.open.get_mut(&(), cx) {
@@ -204,7 +204,7 @@ impl SettingsScreen {
             self.dialog_offset.0 + (at.x - from.x) as f32,
             self.dialog_offset.1 + (at.y - from.y) as f32,
         );
-        self.dialog_offset = FormPlace::new(sees.look, room, shift).shift;
+        self.dialog_offset = SettingsLayout::new(sees.look, room, shift).shift;
     }
 
     /// Колесо над колонкой раздела: сдвиг с доездом до края.

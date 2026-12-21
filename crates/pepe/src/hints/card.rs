@@ -4,8 +4,8 @@ use std::path::PathBuf;
 
 use pepe_lib::hints::hover::InfoLine;
 use pepe_ui::draw::{
-    Fonts, Look,
-    info::{Card, InfoRow},
+    Fonts, UiStyle,
+    hover_card::{HoverCard, InfoRow},
 };
 
 use super::{
@@ -27,11 +27,11 @@ use crate::{
 pub(super) fn card(
     (hover, fault): (Option<&HoverView>, Option<&HoveredProblemView>),
     room: Rect,
-    (look, fonts): (&Look, &Fonts),
-) -> Option<(Card, bool)> {
+    (look, fonts): (&UiStyle, &Fonts),
+) -> Option<(HoverCard, bool)> {
     let lines = hover.map(|hover| rows(&hover.lines)).unwrap_or_default();
     let said = fault.map(|fault| (fault.text.as_str(), fault.error));
-    let card = Card::lay(&lines, said, room.area().width, (look.scale, fonts))?;
+    let card = HoverCard::lay(&lines, said, room.area().width, (look.scale, fonts))?;
 
     Some((card, fault.is_some_and(|fault| fault.error)))
 }
@@ -47,7 +47,7 @@ pub(super) fn card_path<'a>(
 }
 
 /// Окошко в нарисованном кадре: карточка, место текста и ошибка ли замечание.
-fn drawn_card(seen: &ViewReader) -> Option<(Card, Rect, bool)> {
+fn drawn_card(seen: &ViewReader) -> Option<(HoverCard, Rect, bool)> {
     let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
     let (_, room) = seen.place(&text_area(card_path(hover, fault)?.clone()))?;
     let (card, error) = card((hover, fault), room.rect, (seen.look(), seen.fonts()))?;

@@ -2,7 +2,7 @@
 //! указателя, перетаскивание - сдвиг, кнопки; у картинки во вкладке - ещё клавиши `+`, `-`,
 //! `0`.
 
-use pepe_ui::{draw::pen::Zoom, keys::Act};
+use pepe_ui::{draw::pen::ZoomState, keys::KeyAction};
 
 use crate::viewers::picture::Picture;
 
@@ -15,8 +15,8 @@ pub const PER_LINE: f32 = 1.08;
 /// действующий масштаб, область и её левый верхний угол от угла редактора.
 pub struct Spot {
     size: (usize, usize),
-    set: Option<Zoom>,
-    pub zoom: Zoom,
+    set: Option<ZoomState>,
+    pub zoom: ZoomState,
     room: (usize, usize),
     origin: (f64, f64),
 }
@@ -34,11 +34,11 @@ pub enum ZoomOp {
 }
 
 /// Масштаб картинки клавишей: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или 100%.
-pub fn zoom_key(act: Act) -> Option<ZoomOp> {
+pub fn zoom_key(act: KeyAction) -> Option<ZoomOp> {
     match act {
-        Act::ViewZoomIn => Some(ZoomOp::By(STEP, None)),
-        Act::ViewZoomOut => Some(ZoomOp::By(1.0 / STEP, None)),
-        Act::ViewZoomToggle => Some(ZoomOp::Toggle),
+        KeyAction::ViewZoomIn => Some(ZoomOp::By(STEP, None)),
+        KeyAction::ViewZoomOut => Some(ZoomOp::By(1.0 / STEP, None)),
+        KeyAction::ViewZoomToggle => Some(ZoomOp::Toggle),
         _ => None,
     }
 }
@@ -47,7 +47,7 @@ impl Spot {
     /// Картинка `picture` с заданным масштабом `set` в области `room` с углом `origin`.
     pub fn new(
         picture: &Picture,
-        set: Option<Zoom>,
+        set: Option<ZoomState>,
         room: (usize, usize),
         origin: (f64, f64),
     ) -> Self {
@@ -61,7 +61,7 @@ impl Spot {
     }
 
     /// Заданный масштаб после `op`; `None` - вписана целиком.
-    pub fn apply(&self, op: ZoomOp) -> Option<Zoom> {
+    pub fn apply(&self, op: ZoomOp) -> Option<ZoomState> {
         match op {
             ZoomOp::By(factor, at) => {
                 let middle = (self.room.0 as f64 / 2.0, self.room.1 as f64 / 2.0);
@@ -70,14 +70,16 @@ impl Spot {
             }
             ZoomOp::Toggle => {
                 let center = (self.size.0 as f64 / 2.0, self.size.1 as f64 / 2.0);
-                self.set.is_none().then_some(Zoom { scale: 1.0, center })
+                self.set
+                    .is_none()
+                    .then_some(ZoomState { scale: 1.0, center })
             }
             ZoomOp::Fit => None,
             ZoomOp::Pan(shift) => {
                 let scale = f64::from(self.zoom.scale);
                 let (x, y) = self.zoom.center;
                 let center = clamp((x - shift.0 / scale, y - shift.1 / scale), self.size);
-                Some(Zoom {
+                Some(ZoomState {
                     center,
                     ..self.zoom
                 })
@@ -89,14 +91,14 @@ impl Spot {
 /// Масштаб `zoom` картинки размером `size`, изменённый в `factor` раз так, что точка `anchor`
 /// области размером `room` остаётся на месте.
 fn zoomed(
-    zoom: Zoom,
+    zoom: ZoomState,
     factor: f32,
     anchor: (f64, f64),
     room: (usize, usize),
     size: (usize, usize),
-) -> Zoom {
-    let old = zoom.scale.clamp(Zoom::LEAST, Zoom::MOST);
-    let scale = (old * factor).clamp(Zoom::LEAST, Zoom::MOST);
+) -> ZoomState {
+    let old = zoom.scale.clamp(ZoomState::MIN, ZoomState::MAX);
+    let scale = (old * factor).clamp(ZoomState::MIN, ZoomState::MAX);
     let middle = (room.0 as f64 / 2.0, room.1 as f64 / 2.0);
     let (old, new) = (f64::from(old), f64::from(scale));
     let point = (
@@ -108,7 +110,7 @@ fn zoomed(
         point.1 - (anchor.1 - middle.1) / new,
     );
 
-    Zoom {
+    ZoomState {
         scale,
         center: clamp(center, size),
     }
@@ -124,11 +126,11 @@ fn clamp(center: (f64, f64), size: (usize, usize)) -> (f64, f64) {
 
 /// Масштаб картинки `picture` в области `room`: заданный `zoom` или вписанный целиком в
 /// пределах масштаба.
-pub fn zoom_in(picture: &Picture, zoom: Option<Zoom>, room: (usize, usize)) -> Zoom {
+pub fn zoom_in(picture: &Picture, zoom: Option<ZoomState>, room: (usize, usize)) -> ZoomState {
     let size = (picture.width, picture.height);
 
-    zoom.unwrap_or(Zoom {
-        scale: pepe_ui::draw::pen::fit_zoom(size, room).clamp(Zoom::LEAST, Zoom::MOST),
+    zoom.unwrap_or(ZoomState {
+        scale: pepe_ui::draw::pen::fit_zoom(size, room).clamp(ZoomState::MIN, ZoomState::MAX),
         center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
     })
 }
@@ -139,14 +141,14 @@ mod tests {
 
     #[test]
     fn zoom_keeps_the_point_under_the_pointer_in_place() {
-        let start = Zoom {
+        let start = ZoomState {
             scale: 1.0,
             center: (50.0, 50.0),
         };
         let (anchor, room, size) = ((80.0, 30.0), (100, 100), (100, 100));
         let zoom = zoomed(start, 2.0, anchor, room, size);
         // Точка картинки под указателем: до и после.
-        let under = |zoom: Zoom| {
+        let under = |zoom: ZoomState| {
             let shift = f64::from(zoom.scale);
             (
                 zoom.center.0 + (anchor.0 - 50.0) / shift,
@@ -159,13 +161,13 @@ mod tests {
 
     #[test]
     fn zoom_of_an_empty_room_stays_finite() {
-        let start = Zoom {
+        let start = ZoomState {
             scale: 0.0,
             center: (5.0, 5.0),
         };
         let zoom = zoomed(start, 2.0, (0.0, 0.0), (0, 0), (10, 10));
         assert!(
-            zoom.scale >= Zoom::LEAST && zoom.center.0.is_finite() && zoom.center.1.is_finite()
+            zoom.scale >= ZoomState::MIN && zoom.center.0.is_finite() && zoom.center.1.is_finite()
         );
     }
 }

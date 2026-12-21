@@ -6,9 +6,9 @@ use std::fs;
 
 use pepe_lib::config::settings;
 use pepe_ui::{
-    draw::pen::{FormSpot, KeySpot, Part as Piece, Spot},
-    keys::Act as K,
-    text::{Text as Words, t},
+    draw::pen::{KeySpot, RowPart as Piece, SettingsPart, SettingsSpot},
+    keys::KeyAction as K,
+    text::{UiText as Words, t},
 };
 
 use super::harness::{HEIGHT, Harness, WIDTH, both};
@@ -31,7 +31,7 @@ fn on_file(h: &Harness) -> String {
 }
 
 /// Точка окна, под которой место экрана `wanted`: ищется указателем по сетке.
-fn find(h: &mut Harness, wanted: FormSpot) -> Point {
+fn find(h: &mut Harness, wanted: SettingsSpot) -> Point {
     for y in (2..HEIGHT as usize).step_by(4) {
         for x in (2..WIDTH as usize).step_by(4) {
             let at = Point {
@@ -51,14 +51,14 @@ fn find(h: &mut Harness, wanted: FormSpot) -> Point {
     panic!("{wanted:?} не нашлось")
 }
 
-fn click(h: &mut Harness, wanted: FormSpot) {
+fn click(h: &mut Harness, wanted: SettingsSpot) {
     let at = find(h, wanted);
     h.press(at, Button::Left);
     h.settle();
 }
 
-fn spot(spot: Spot) -> FormSpot {
-    FormSpot::Spot(spot)
+fn spot(spot: SettingsPart) -> SettingsSpot {
+    SettingsSpot::Spot(spot)
 }
 
 /// Ctrl+, открывает на первой выбираемой строке "Вида" и закрывает; Esc, крестик и нажатие мимо
@@ -75,13 +75,13 @@ fn settings_open_and_close_every_way() {
         h.key("Ctrl+Comma");
         h.key("Esc");
         assert_eq!(screen(h), None);
-        for way in [Spot::Close, Spot::Outside] {
+        for way in [SettingsPart::Close, SettingsPart::Outside] {
             h.key("Ctrl+Comma");
             click(h, spot(way));
             assert_eq!(screen(h), None, "{way:?}");
         }
         h.key("Ctrl+Comma");
-        click(h, spot(Spot::Section(4)));
+        click(h, spot(SettingsPart::Section(4)));
         assert_eq!(screen(h), Some((4, 1)));
         // Показ другой вкладки закрывает экран.
         h.key("Ctrl+Tab");
@@ -129,7 +129,7 @@ fn chosen_value_is_stored_and_applied() {
         assert_eq!(h.see::<WrapSetting>(&()).copied(), Some(wrap));
         assert_eq!(settings::parse(&on_file(h)).0.wrap, wrap);
         let size = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
-        click(h, spot(Spot::Row(6, Some(Piece::More))));
+        click(h, spot(SettingsPart::Row(6, Some(Piece::More))));
         h.work();
         let now = h.see::<CurrentSettings>(&()).unwrap().settings.code_size();
         assert_eq!(now, size + 1.0);
@@ -228,7 +228,7 @@ fn recorded_stroke_is_stored_and_reset_all_brings_back_the_defaults() {
         assert!(text.contains("key.edit.duplicate"), "{text}");
         let now = h.see::<Keymap>(&()).unwrap().strokes(K::EditDuplicate);
         assert_ne!(now, before);
-        click(h, spot(Spot::Keys(KeySpot::ResetAll)));
+        click(h, spot(SettingsPart::Keys(KeySpot::ResetAll)));
         assert_eq!(h.questions(), 0);
         h.key("Left");
         h.key("Enter");
@@ -303,7 +303,7 @@ fn file_link_opens_the_settings_tab_and_closes_the_screen() {
     both(&[("a.txt", "один\n")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
-        click(h, spot(Spot::File));
+        click(h, spot(SettingsPart::File));
         h.work();
         assert_eq!(screen(h), None);
         let shown = h.see::<crate::panes::view::ShownFiles>(&()).unwrap();
@@ -369,7 +369,7 @@ fn search_by_press_and_collision_take_the_stroke_away() {
     both(&[], |h| {
         h.key("Ctrl+Comma");
         h.key("Tab");
-        click(h, spot(Spot::Keys(KeySpot::ByPress)));
+        click(h, spot(SettingsPart::Keys(KeySpot::ByPress)));
         h.key("Ctrl+B");
         let drawn = |h: &Harness, name: &str| {
             let texts = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());

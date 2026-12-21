@@ -2,14 +2,14 @@
 
 use pepe_core::{Cursor, Editor, Inlay, cells::seek};
 
-use crate::draw::fonts::glyphs::LaidOutLines;
+use crate::draw::fonts::glyphs::LaidOutLine;
 
 /// Поле подписи подсказки внутри плашки.
 pub const INLAY_PAD: f32 = 3.0;
 /// Зазор между плашкой и соседним текстом с каждой стороны.
 pub const INLAY_MARGIN: f32 = 1.5;
 /// Подсказки строки `index` перед символами от `from` до `to`.
-pub fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay] {
+pub fn inlays_between(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay] {
     let all = editor.inlays(index);
     let start = all.partition_point(|inlay| inlay.at.column < from);
 
@@ -19,7 +19,7 @@ pub fn within(editor: &Editor, index: usize, from: usize, to: usize) -> &[Inlay]
 /// Раздвигает окно `laid` строки с символа `from` (текст окна - `source`) под подсказки
 /// `inlays`: символ после подсказки и всё правее встают дальше на её ширину.
 pub(crate) fn place(
-    laid: &mut LaidOutLines,
+    laid: &mut LaidOutLine,
     source: &str,
     from: usize,
     inlays: &[Inlay],
@@ -29,7 +29,7 @@ pub(crate) fn place(
         let column = inlay.at.column - from;
         let gap = inlay.cells() as f32 * cell;
         let byte = (source.char_indices().nth(column)).map_or(source.len(), |(byte, _)| byte);
-        laid.stops
+        laid.char_edges
             .iter_mut()
             .skip(column)
             .for_each(|stop| *stop += gap);

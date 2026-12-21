@@ -1,6 +1,6 @@
 //! Нажатие без `KeyEvent` и его сочетание; модификаторы жестов мыши.
 
-use pepe_ui::keys::{KeyName, Mods, Stroke};
+use pepe_ui::keys::{KeyName, Mods, Shortcut};
 use winit::{
     event::KeyEvent,
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey, SmolStr},
@@ -185,7 +185,7 @@ impl Pressed {
     /// стрелками), латинская буква - по символу (AZERTY, Dvorak), прочее - по месту на
     /// раскладке US (кириллица, цифры, знаки, цифровой блок). Одни модификаторы и неопознанная
     /// клавиша - `None`.
-    pub fn stroke(&self) -> Option<Stroke> {
+    pub fn stroke(&self) -> Option<Shortcut> {
         let key = match &self.logical {
             Key::Named(named) => NAMED
                 .iter()
@@ -202,7 +202,7 @@ impl Pressed {
             _ => return None,
         };
 
-        Some(Stroke::new(self.mods, key))
+        Some(Shortcut::new(self.mods, key))
     }
 }
 
@@ -232,7 +232,7 @@ fn by_place(physical: PhysicalKey) -> Option<KeyName> {
 /// русской.
 #[cfg(any(feature = "tests", feature = "measure"))]
 pub mod press {
-    use pepe_ui::keys::{KeyName, Mods, Stroke};
+    use pepe_ui::keys::{KeyName, Mods, Shortcut};
     use winit::keyboard::{Key, KeyCode, NamedKey, PhysicalKey};
 
     use super::{DIGITS, FUNCTIONS, LETTERS, NAMED, PAD, Pressed, SIGNS};
@@ -356,7 +356,7 @@ pub mod press {
     }
 
     /// Нажатие сочетания `stroke` на раскладке US (цифровой блок - с NumLock).
-    pub fn of(stroke: Stroke) -> Pressed {
+    pub fn of(stroke: Shortcut) -> Pressed {
         let mods = stroke.mods;
         let shift = mods.has(Mods::SHIFT);
         let case = |letter: u8| match shift {
@@ -483,7 +483,7 @@ pub mod press {
         fn presses_give_their_strokes_on_both_layouts() {
             for key in KeyName::all() {
                 for mods in [Mods::NONE, Mods::CTRL.with(Mods::SHIFT), Mods::ALT] {
-                    let stroke = Stroke::new(mods, key);
+                    let stroke = Shortcut::new(mods, key);
                     assert_eq!(of(stroke).stroke(), Some(stroke), "{stroke}");
                 }
             }
@@ -516,12 +516,12 @@ mod tests {
         }
     }
 
-    fn stroke(text: &str, code: KeyCode) -> Option<Stroke> {
+    fn stroke(text: &str, code: KeyCode) -> Option<Shortcut> {
         pressed(Key::Character(text.into()), code, Mods::CTRL).stroke()
     }
 
-    fn ctrl(key: KeyName) -> Option<Stroke> {
-        Some(Stroke::new(Mods::CTRL, key))
+    fn ctrl(key: KeyName) -> Option<Shortcut> {
+        Some(Shortcut::new(Mods::CTRL, key))
     }
 
     #[test]
@@ -552,7 +552,7 @@ mod tests {
         let left = Key::Named(NamedKey::ArrowLeft);
         assert_eq!(
             pressed(left, KeyCode::Numpad4, Mods::NONE).stroke(),
-            Some(Stroke::new(Mods::NONE, KeyName::Left))
+            Some(Shortcut::new(Mods::NONE, KeyName::Left))
         );
         let enter = Key::Named(NamedKey::Enter);
         assert_eq!(
@@ -562,7 +562,7 @@ mod tests {
         let f12 = Key::Named(NamedKey::F12);
         assert_eq!(
             pressed(f12, KeyCode::F12, Mods::SHIFT).stroke(),
-            Some(Stroke::new(Mods::SHIFT, KeyName::F(12)))
+            Some(Shortcut::new(Mods::SHIFT, KeyName::F(12)))
         );
         // Одни модификаторы, неопознанная клавиша и клавиша вне таблицы - не сочетание.
         let shift = Key::Named(NamedKey::Shift);

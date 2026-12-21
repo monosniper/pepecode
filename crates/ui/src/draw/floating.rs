@@ -4,11 +4,11 @@
 
 use std::ops::Range;
 
-use super::{Area, Display, Face, Fonts, Look, pen::Pen};
+use super::{Area, DrawList, Face, Fonts, UiStyle, pen::Pen};
 use crate::draw::{
     Rect,
     canvas::{Canvas, ShadowMask},
-    layout::BorderDrag,
+    layout::DividerState,
 };
 
 /// Подсказка параметров: подпись кодом, текущий параметр в ней (символы подписи) и
@@ -21,7 +21,7 @@ pub struct Signature<'a> {
 }
 
 impl Signature<'_> {
-    fn space(&self, look: &Look) -> f32 {
+    fn space(&self, look: &UiStyle) -> f32 {
         match self.hint {
             "" => 0.0,
             _ => CHIP_GAP * look.scale.ui,
@@ -30,7 +30,7 @@ impl Signature<'_> {
 
     /// Место над строкой, низ которой - точка `at` (от угла области `area`), а не влезает - под
     /// ней: строку набора не закрывает.
-    pub fn rect(&self, at: (f64, f64), area: Area, look: &Look, fonts: &Fonts) -> Rect {
+    pub fn rect(&self, at: (f64, f64), area: Area, look: &UiStyle, fonts: &Fonts) -> Rect {
         let scale = look.scale;
         let (pad, gap) = (CHIP_PAD * scale.ui, CHIP_GAP * scale.ui);
         let wide = fonts.width(Face::Mono, self.label, scale)
@@ -57,7 +57,7 @@ impl Signature<'_> {
     }
 
     /// Рисует подсказку на месте `rect`: текущий параметр - цветом текста, остальное приглушённо.
-    pub fn paint(&self, out: &mut Display, look: &Look, fonts: &Fonts, rect: Rect) {
+    pub fn paint(&self, out: &mut DrawList, look: &UiStyle, fonts: &Fonts, rect: Rect) {
         let (scale, theme) = (look.scale, &look.theme);
         let pad = CHIP_PAD * scale.ui;
         Pen { out, look, fonts }.float(rect, Elevation::Chip);
@@ -90,14 +90,14 @@ impl Signature<'_> {
 
 /// Плашка-подсказка: текст и приглушённая подпись за ним; пустой подписи нет.
 #[derive(Clone, Copy, Debug)]
-pub struct Chip<'a> {
+pub struct TooltipLabel<'a> {
     pub face: Face,
     pub text: &'a str,
     pub hint: &'a str,
 }
 
-impl Chip<'_> {
-    fn gap(&self, look: &Look) -> f32 {
+impl TooltipLabel<'_> {
+    fn gap(&self, look: &UiStyle) -> f32 {
         match self.hint {
             "" => 0.0,
             _ => CHIP_GAP * look.scale.ui,
@@ -105,7 +105,7 @@ impl Chip<'_> {
     }
 
     /// Ширина до округления.
-    fn wide(&self, look: &Look, fonts: &Fonts) -> f32 {
+    fn width(&self, look: &UiStyle, fonts: &Fonts) -> f32 {
         let (text, hint) = (
             fonts.width(self.face, self.text, look.scale),
             fonts.width(Face::Caption, self.hint, look.scale),
@@ -115,13 +115,13 @@ impl Chip<'_> {
     }
 
     /// Плашка с левым верхним углом `at`.
-    pub fn paint(&self, out: &mut Display, look: &Look, fonts: &Fonts, at: (f32, i32)) {
+    pub fn paint(&self, out: &mut DrawList, look: &UiStyle, fonts: &Fonts, at: (f32, i32)) {
         let (scale, theme) = (look.scale, &look.theme);
         let height = scale.size(CHIP);
         let rect = Rect {
             left: at.0.round(),
             top: at.1,
-            width: self.wide(look, fonts).round(),
+            width: self.width(look, fonts).round(),
             height,
         };
         Pen { out, look, fonts }.float(rect, Elevation::Chip);
@@ -139,8 +139,15 @@ impl Chip<'_> {
     }
 
     /// Плашка под местом `spot` окна `window`, а не влезает - над строкой с его низом.
-    pub fn below(&self, out: &mut Display, look: &Look, fonts: &Fonts, spot: Area, window: Area) {
-        let size = (self.wide(look, fonts).round(), look.scale.size(CHIP));
+    pub fn draw_below(
+        &self,
+        out: &mut DrawList,
+        look: &UiStyle,
+        fonts: &Fonts,
+        spot: Area,
+        window: Area,
+    ) {
+        let size = (self.width(look, fonts).round(), look.scale.size(CHIP));
         let at = (spot.left as f64, (spot.top + spot.height) as f64);
         let space = (CHIP_GAP as i32, CHIP_PAD * look.scale.ui);
         let rect = anchor_by(look.line(), at, size, window, space);
@@ -148,7 +155,7 @@ impl Chip<'_> {
     }
 
     /// Плашка справа от места `spot`, посередине его высоты.
-    pub fn beside(&self, out: &mut Display, look: &Look, fonts: &Fonts, spot: Area) {
+    pub fn draw_beside(&self, out: &mut DrawList, look: &UiStyle, fonts: &Fonts, spot: Area) {
         let tall = look.scale.size(CHIP) as i32;
         let left = (spot.left + spot.width) as f32 + CHIP_GAP * look.scale.ui;
         let top = spot.top as i32 + (spot.height as i32 - tall) / 2;
@@ -159,16 +166,16 @@ impl Chip<'_> {
 /// Черта посередине зазора `gap` - границы между частями окна, под указателем или пока её
 /// тянут; рядом справа - `tip`.
 pub fn splitter(
-    out: &mut Display,
-    (look, fonts): (&Look, &Fonts),
+    out: &mut DrawList,
+    (look, fonts): (&UiStyle, &Fonts),
     gap: Area,
-    grip: BorderDrag,
-    tip: Option<Chip>,
+    grip: DividerState,
+    tip: Option<TooltipLabel>,
 ) {
     let scale = look.scale;
     let color = match grip {
-        BorderDrag::Lit => look.theme.strong,
-        BorderDrag::Drag => look.theme.dim,
+        DividerState::Hovered => look.theme.strong,
+        DividerState::Drag => look.theme.dim,
     };
     let (thick, inset) = (scale.size(2.0), scale.size(12.0));
     let left = (gap.left + gap.width.saturating_sub(thick) / 2) as f32;
@@ -326,13 +333,17 @@ impl Shadows {
 }
 
 /// Тёмная ли тема с фоном `background`: по его яркости.
-pub(crate) fn dark(background: u32) -> bool {
+pub(crate) fn is_dark(background: u32) -> bool {
     luma(background) < 128
 }
 
 /// Доля затемнения в теме с фоном `background`.
 pub(crate) fn scrim(background: u32) -> u32 {
-    if dark(background) { SCRIM.0 } else { SCRIM.1 }
+    if is_dark(background) {
+        SCRIM.0
+    } else {
+        SCRIM.1
+    }
 }
 
 #[cfg(test)]

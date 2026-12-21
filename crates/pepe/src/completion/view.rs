@@ -2,10 +2,10 @@ use std::{path::PathBuf, sync::Arc};
 
 use pepe_ui::{
     draw::{
-        Look,
-        pen::{PopRow, PopupKind, PopupView, Sign},
+        UiStyle,
+        pen::{PopupKind, PopupRow, PopupView, RowIcon},
     },
-    syntax::Class,
+    syntax::HighlightKind,
 };
 
 use crate::{
@@ -20,7 +20,7 @@ pub struct Row {
     pub label: String,
     pub hint: String,
     pub letter: char,
-    pub class: Option<Class>,
+    pub class: Option<HighlightKind>,
     pub marks: Vec<usize>,
 }
 
@@ -41,25 +41,25 @@ impl PopupContent for CompletionListView {
     fn with<R>(
         &self,
         (at, scrolled): ((f64, f64), f64),
-        look: &Look,
+        look: &UiStyle,
         using: impl FnOnce(&PopupView) -> R,
     ) -> R {
         let theme = &look.theme;
-        let rows: Vec<PopRow> = (self.rows.iter())
+        let rows: Vec<PopupRow> = (self.rows.iter())
             .map(|row| {
                 let color = row
                     .class
                     .map_or(theme.dim, |class| theme.syntax[class.index()]);
 
-                PopRow {
+                PopupRow {
                     text: &row.label,
                     sub: &row.hint,
                     key: "",
                     marks: (&row.marks, &[]),
-                    sign: Sign::Kind(row.letter, color),
+                    sign: RowIcon::Kind(row.letter, color),
                     code: None,
                     forget: false,
-                    off: false,
+                    disabled: false,
                 }
             })
             .collect();

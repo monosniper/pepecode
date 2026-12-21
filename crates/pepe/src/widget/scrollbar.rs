@@ -1,7 +1,7 @@
 //! Полоса прокрутки: место, рисование и отметки у неё.
 
 use pepe_ui::draw::{
-    Display, Item, Look, Scale,
+    DrawList, Item, Scale, UiStyle,
     scrollbar::{CARET_MARK_INSET, MARK_REACH, MARK_THICK, PROBLEM_MARK},
 };
 
@@ -20,15 +20,15 @@ pub fn left_edge(width: usize, scale: Scale) -> usize {
 /// Черта у левого края полосы и ползунок `thumb` (верх и длина) посередине неё в области `width`
 /// на `height`; `alpha` - видимость от 0 до 255.
 pub fn paint(
-    out: &mut Display,
-    look: &Look,
+    out: &mut DrawList,
+    look: &UiStyle,
     (width, height): (usize, usize),
     thumb: (f64, f64),
     alpha: u32,
 ) {
     let track = left_edge(width, look.scale);
     let (top, bottom) = (thumb.0 as usize, (thumb.0 + thumb.1) as usize);
-    out.push(Item::Veil {
+    out.push(Item::FillAlpha {
         edges: (track, (track + look.scale.size(1.0)).min(width)),
         top: 0,
         height,
@@ -46,8 +46,8 @@ pub fn paint(
 
 /// Отметка ряда `row` из `rows` у правого края области `width` на `height`.
 pub fn mark(
-    out: &mut Display,
-    look: &Look,
+    out: &mut DrawList,
+    look: &UiStyle,
     (width, height): (usize, usize),
     row: (usize, usize),
     mark: ScrollbarMark,
@@ -74,7 +74,7 @@ pub fn mark(
 /// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний ряда `row` из
 /// `rows`: отметка ловит указатель на полосу шире себя.
 pub fn is_on_mark(
-    look: &Look,
+    look: &UiStyle,
     (width, height): (usize, usize),
     row: (usize, usize),
     (x, y): (f32, i32),

@@ -7,13 +7,13 @@
 use winit::window::ResizeDirection;
 
 use crate::draw::{
-    pen::{files::tree::HeadSpot, modal::ModalSpot, popup::view::PopupSpot},
+    pen::{files::tree::FilesHeaderSpot, modal::ModalSpot, popup::view::PopupSpot},
     title::Button,
 };
 
 /// Часть окна: от неё зависят колесо, правая кнопка и жесты.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Zone {
+pub enum HitZone {
     /// Предпросмотр справа от редактора.
     Aside,
     /// Граница между текстом и предпросмотром, за которую её тянут.
@@ -46,13 +46,13 @@ pub enum Zone {
 
 /// Элемент карты попаданий кадра: что под указателем подсвечено и что сработает при нажатии.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub enum Target {
+pub enum HitTarget {
     #[default]
     Nothing,
     /// Часть окна целиком.
-    Zone(Zone),
+    Zone(HitZone),
     /// Сегмент или кнопка шапки панели файлов.
-    Head(HeadSpot),
+    Head(FilesHeaderSpot),
     /// Строка дерева или списка панели, номер в дереве или списке.
     Row(usize),
     /// Вкладка; `true` - указатель на её знаке закрытия.
@@ -107,7 +107,7 @@ pub enum Target {
     /// Место во всплывающем списке.
     Popup(PopupSpot),
     /// Место на экране настроек.
-    Form(crate::draw::pen::form::view::Spot),
+    Form(crate::draw::pen::settings::view::SettingsPart),
     /// Кнопка заголовка окна.
     Title(Button),
     /// Текст предпросмотра окошка поиска по проекту.

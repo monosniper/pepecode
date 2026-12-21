@@ -8,7 +8,7 @@ use pepe_ui::{
         Item,
         pen::{FinderSpot, Tone},
     },
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::{
@@ -47,7 +47,7 @@ fn caret(h: &Harness, name: &str) -> ((usize, usize), (usize, usize)) {
 fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
     let decor = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
-    decor.map_or(Vec::new(), |decor| decor.marks.to_vec())
+    decor.map_or(Vec::new(), |decor| decor.search_matches.to_vec())
 }
 
 /// Надписи строки или окошка поиска.

@@ -3,8 +3,8 @@
 
 use crate::{
     draw::{Icon, hits::SearchToggle},
-    keys::Act,
-    text::Text,
+    keys::KeyAction,
+    text::UiText,
 };
 
 /// Сторона кнопки и промежуток между кнопками при масштабе 1.
@@ -12,24 +12,24 @@ pub(crate) const SIDE: f32 = 24.0;
 pub(crate) const GAP: f32 = 2.0;
 
 /// Переключатели по порядку: значок, название и клавиша подсказки.
-pub(crate) const SWITCHES: [(SearchToggle, Icon, Text, Act); 3] = [
+pub(crate) const SWITCHES: [(SearchToggle, Icon, UiText, KeyAction); 3] = [
     (
         SearchToggle::Case,
         Icon::MatchCase,
-        Text::MatchCase,
-        Act::FindCase,
+        UiText::MatchCase,
+        KeyAction::FindCase,
     ),
     (
         SearchToggle::Word,
         Icon::WholeWord,
-        Text::WholeWord,
-        Act::FindWord,
+        UiText::WholeWord,
+        KeyAction::FindWord,
     ),
     (
         SearchToggle::Regex,
         Icon::Regex,
-        Text::RegexSwitch,
-        Act::FindRegex,
+        UiText::RegexSwitch,
+        KeyAction::FindRegex,
     ),
 ];
 

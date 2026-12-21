@@ -12,7 +12,7 @@ use pepe_core::TextChange;
 use pepe_lib::lang::syntax::follow::{shift_colors, shift_contracts, shift_folds};
 use pepe_ui::{
     draw::TextDecorations,
-    text::{Text as Words, t},
+    text::{UiText as Words, t},
 };
 
 use crate::{
@@ -66,9 +66,9 @@ impl ParsedText {
         ParsedText {
             revision,
             decor: TextDecorations {
-                tints: Some(Arc::new(parsed.colors)),
+                syntax_colors: Some(Arc::new(parsed.colors)),
                 foldable: Arc::new(parsed.folds),
-                contracts: Arc::new(parsed.contracts),
+                interface_names: Arc::new(parsed.contracts),
                 ..TextDecorations::default()
             },
         }
@@ -82,14 +82,14 @@ impl ParsedText {
             return;
         }
         let decor = &mut self.decor;
-        if let Some(tints) = &mut decor.tints {
+        if let Some(tints) = &mut decor.syntax_colors {
             let shifted = changes.iter().fold(Vec::clone(tints), |colors, change| {
                 shift_colors(&colors, change)
             });
             *tints = Arc::new(shifted);
         }
         decor.foldable = Arc::new(shift_folds(&decor.foldable, changes));
-        decor.contracts = Arc::new(shift_contracts(&decor.contracts, changes));
+        decor.interface_names = Arc::new(shift_contracts(&decor.interface_names, changes));
     }
 }
 
@@ -280,7 +280,7 @@ impl Highlighting {
         let text = cx.read::<Text>(&path);
         let open = text.is_some_and(|text| from_tabs || !text.dirty);
         let known = self.parsed_texts.get(&path).filter(|_| open);
-        if let Some(tints) = known.and_then(|known| known.decor.tints.clone()) {
+        if let Some(tints) = known.and_then(|known| known.decor.syntax_colors.clone()) {
             return cx.answer(asker, Reply::Answered(Some(tints)));
         }
         let installed = self.grammar_generation;

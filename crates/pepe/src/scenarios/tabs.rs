@@ -6,8 +6,8 @@ use pepe_ui::{
         Face, FontBase, Item,
         pen::{Tone, tab_row_top, tab_width},
     },
-    keys::Act as K,
-    text::{Phrase, Text as Label, t},
+    keys::KeyAction as K,
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::harness::{Harness, both};
@@ -432,7 +432,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
 
             list.items()
                 .iter()
-                .any(|it| matches!(it, Item::Veil { .. }))
+                .any(|it| matches!(it, Item::FillAlpha { .. }))
         };
         carry(h, "b.txt", at(0.4));
         assert!(!lit(h), "левая половина - не цель");

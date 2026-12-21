@@ -4,7 +4,7 @@
 use std::path::{Path, PathBuf};
 
 use crate::lsp::Places;
-use pepe_ui::text::{Text, t};
+use pepe_ui::text::{UiText, t};
 
 pub mod hierarchy;
 pub mod links;
@@ -12,7 +12,7 @@ pub mod marks;
 pub mod places;
 
 /// Ответ перехода, которому некуда вести.
-pub const NOTHING: &str = t(Text::NothingFound);
+pub const NOTHING: &str = t(UiText::NothingFound);
 /// Сколько держится подсказка о переходе.
 pub const TOLD: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.

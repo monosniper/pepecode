@@ -20,34 +20,34 @@ mod tests {
 
     use super::*;
     use pepe_ui::keys::KeyName::*;
-    use pepe_ui::keys::{Act, Context, KeyName, Mods, Stroke};
+    use pepe_ui::keys::{Context, KeyAction, KeyName, Mods, Shortcut};
 
-    fn ctrl(letter: u8) -> Stroke {
-        Stroke::new(Mods::CTRL, Letter(letter))
+    fn ctrl(letter: u8) -> Shortcut {
+        Shortcut::new(Mods::CTRL, Letter(letter))
     }
 
     #[test]
     fn values_are_written_and_read_back() {
         for key in KeyName::all() {
             let strokes = vec![
-                Stroke::new(Mods::CTRL.with(Mods::SUPER), key),
-                Stroke::new(Mods::NONE, key),
+                Shortcut::new(Mods::CTRL.with(Mods::SUPER), key),
+                Shortcut::new(Mods::NONE, key),
             ];
             assert_eq!(parse(&write(&strokes)), Ok(strokes), "{key:?}");
         }
         assert_eq!(
-            write(&[ctrl(b'D'), Stroke::new(Mods::ALT, Comma)]),
+            write(&[ctrl(b'D'), Shortcut::new(Mods::ALT, Comma)]),
             "Ctrl+D, Alt+Comma"
         );
         assert_eq!(
-            write(&[Stroke::new(Mods(15), F(5))]),
+            write(&[Shortcut::new(Mods(15), F(5))]),
             "Ctrl+Alt+Shift+Super+F5"
         );
         assert_eq!(
             parse("shift+CTRL+d, alt+s"),
             Ok(vec![
-                Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D')),
-                Stroke::new(Mods::ALT, Letter(b'S'))
+                Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D')),
+                Shortcut::new(Mods::ALT, Letter(b'S'))
             ])
         );
         assert_eq!(parse("Ctrl+Comma, Alt+S").unwrap().len(), 2);
@@ -56,42 +56,48 @@ mod tests {
         assert_eq!(parse("Ctrl+Д"), Err("Ctrl+Д".into()));
         assert_eq!(parse("Hyper+D"), Err("Hyper+D".into()));
         assert_eq!(parse("Ctrl+D,"), Err(String::new()));
-        assert_eq!(Stroke::new(Mods::CTRL, Comma).to_string(), "Ctrl+,");
+        assert_eq!(Shortcut::new(Mods::CTRL, Comma).to_string(), "Ctrl+,");
         assert_eq!(
-            Stroke::new(Mods::ALT.with(Mods::SHIFT), Left).to_string(),
+            Shortcut::new(Mods::ALT.with(Mods::SHIFT), Left).to_string(),
             "Alt+Shift+←"
         );
-        assert_eq!(Stroke::new(Mods::NONE, NumAdd).to_string(), "Num+");
+        assert_eq!(Shortcut::new(Mods::NONE, NumAdd).to_string(), "Num+");
     }
 
     #[test]
     fn find_prefers_exact_strokes_then_the_closest_held_modifiers() {
         let keymap = Bindings::default();
         let editor = [Context::Editor, Context::Global];
-        assert_eq!(keymap.find(ctrl(b'D'), &editor), Some(Act::EditDuplicate));
-        // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует, Shift+Enter - новая строка.
-        let shifted = Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
-        assert_eq!(keymap.find(shifted, &editor), Some(Act::EditDuplicate));
         assert_eq!(
-            keymap.find(Stroke::new(Mods::SHIFT, Enter), &editor),
-            Some(Act::EditNewline)
+            keymap.find(ctrl(b'D'), &editor),
+            Some(KeyAction::EditDuplicate)
+        );
+        // Лишние модификаторы не мешают: Ctrl+Shift+D дублирует, Shift+Enter - новая строка.
+        let shifted = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'D'));
+        assert_eq!(
+            keymap.find(shifted, &editor),
+            Some(KeyAction::EditDuplicate)
+        );
+        assert_eq!(
+            keymap.find(Shortcut::new(Mods::SHIFT, Enter), &editor),
+            Some(KeyAction::EditNewline)
         );
         // Точное совпадение важнее: Ctrl+Shift+Z - повтор, а не отмена.
-        let redo = Stroke::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'Z'));
-        assert_eq!(keymap.find(redo, &editor), Some(Act::EditRedo));
+        let redo = Shortcut::new(Mods::CTRL.with(Mods::SHIFT), Letter(b'Z'));
+        assert_eq!(keymap.find(redo, &editor), Some(KeyAction::EditRedo));
         // Из нестрогих - с наибольшим числом совпавших: Ctrl+Alt+Shift+Z - повтор.
-        let all = Stroke::new(Mods(7), Letter(b'Z'));
-        assert_eq!(keymap.find(all, &editor), Some(Act::EditRedo));
+        let all = Shortcut::new(Mods(7), Letter(b'Z'));
+        assert_eq!(keymap.find(all, &editor), Some(KeyAction::EditRedo));
         assert_eq!(keymap.find(ctrl(b'Q'), &editor), None);
         // Ближний контекст важнее: ↑ при подсказке параметров - перегрузка.
-        let up = Stroke::new(Mods::NONE, Up);
+        let up = Shortcut::new(Mods::NONE, Up);
         let signature = [Context::Signature, Context::Editor, Context::Global];
-        assert_eq!(keymap.find(up, &signature), Some(Act::SignaturePrev));
-        assert_eq!(keymap.find(up, &editor), Some(Act::CaretUp));
+        assert_eq!(keymap.find(up, &signature), Some(KeyAction::SignaturePrev));
+        assert_eq!(keymap.find(up, &editor), Some(KeyAction::CaretUp));
         assert!(
             keymap
-                .same(Stroke::new(Mods::NONE, Enter))
-                .contains(&(Act::ListAccept, Context::Tree))
+                .same(Shortcut::new(Mods::NONE, Enter))
+                .contains(&(KeyAction::ListAccept, Context::Tree))
         );
     }
 }

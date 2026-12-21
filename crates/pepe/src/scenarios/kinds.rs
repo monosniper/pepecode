@@ -21,7 +21,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     picture::Picture,
-    text::{Text as Label, t},
+    text::{UiText as Label, t},
 };
 use serde_json::Value;
 

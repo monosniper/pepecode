@@ -4,13 +4,13 @@
 
 use lsp_types::SemanticToken;
 
-use crate::lang::syntax::Class;
+use crate::lang::syntax::HighlightKind;
 pub use pepe_ui::semantic::Token;
 
 /// Вид подсветки токена из протокола LSP; переменные и параметры остаются за грамматикой:
 /// она различает `$this`, параметры и свойства не хуже.
-pub fn class(kind: &str) -> Option<Class> {
-    Class::of(match kind {
+pub fn class(kind: &str) -> Option<HighlightKind> {
+    HighlightKind::of(match kind {
         "namespace" => "namespace",
         "class" | "interface" | "enum" | "type" | "struct" => "type",
         "typeParameter" => "type.parameter",
@@ -31,7 +31,7 @@ pub fn class(kind: &str) -> Option<Class> {
 
 /// Токены из сжатого ответа сервера: сдвиг строки, сдвиг начала (от прошлого токена в той же
 /// строке), длина, вид и модификаторы. Виды без класса цвета пропускаются.
-pub fn decode(data: &[SemanticToken], legend: &[Option<Class>]) -> Vec<Token> {
+pub fn decode(data: &[SemanticToken], legend: &[Option<HighlightKind>]) -> Vec<Token> {
     let (mut line, mut start) = (0usize, 0usize);
     let mut tokens = Vec::with_capacity(data.len());
     for token in data {
@@ -77,7 +77,11 @@ mod tests {
 
     #[test]
     fn tokens_are_decoded_relative_to_the_previous_one() {
-        let legend = [Some(Class::Type), None, Some(Class::Function)];
+        let legend = [
+            Some(HighlightKind::Type),
+            None,
+            Some(HighlightKind::Function),
+        ];
         // Строка 2, столбец 4; там же столбец 10; строка 5, столбец 1 - вид без цвета.
         let data = tokens(&[2, 4, 3, 0, 0, 0, 6, 5, 2, 0, 3, 1, 2, 1, 0]);
         let token = |line, start, length, class| Token {
@@ -89,15 +93,15 @@ mod tests {
         assert_eq!(
             decode(&data, &legend),
             [
-                token(2, 4, 3, Class::Type),
-                token(2, 10, 5, Class::Function)
+                token(2, 4, 3, HighlightKind::Type),
+                token(2, 10, 5, HighlightKind::Function)
             ]
         );
     }
 
     #[test]
     fn huge_numbers_from_the_server_do_not_overflow() {
-        let legend = [Some(Class::Type)];
+        let legend = [Some(HighlightKind::Type)];
         let data = tokens(&[u32::MAX, u32::MAX, u32::MAX, 0, 0, 0, u32::MAX, 1, 0, 0]);
         let tokens = decode(&data, &legend);
         assert_eq!(tokens.len(), 2);
@@ -105,7 +109,7 @@ mod tests {
             line: u32::MAX as usize,
             start: 2 * u32::MAX as usize,
             length: 1,
-            class: Class::Type,
+            class: HighlightKind::Type,
         };
         assert_eq!(tokens[1], huge);
     }

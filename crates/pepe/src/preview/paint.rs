@@ -7,10 +7,11 @@ use std::{
 
 use pepe_lib::viewers::{preview::Preview as Ready, zoom::zoom_in};
 use pepe_ui::draw::{
-    self, Display, Look,
+    self, DrawList, UiStyle,
     layout::SPACE,
     pen::{
-        AsideSpot, Document, ImageView, MarkdownSpot, Pen, Pointed, TableText, ViewSpot, zoom_off,
+        Document, DocumentHit, ImageView, MarkdownSpot, Pen, PreviewSpot, TableText, ViewSpot,
+        zoom_off,
     },
 };
 
@@ -106,18 +107,18 @@ impl MarkdownLayout {
         })
     }
 
-    fn pointed(&self, at: Point, seen: &ViewReader) -> Pointed {
+    fn pointed(&self, at: Point, seen: &ViewReader) -> DocumentHit {
         let local = self.local(at);
 
         with_measuring_pen(seen.look(), seen.fonts(), |pen| {
-            self.document.pointed(local, self.shift, pen)
+            self.document.hit_at(local, self.shift, pen)
         })
     }
 
     /// Адрес ссылки под точкой окна `at`.
     pub(super) fn link(&self, at: Point, seen: &ViewReader) -> Option<String> {
         match self.pointed(at, seen) {
-            Pointed::Link(url) => Some(url),
+            DocumentHit::Link(url) => Some(url),
             _ => None,
         }
     }
@@ -145,7 +146,7 @@ pub(super) fn under(
         gap => gap as f64,
     };
     if at.x - rect.x < grip {
-        return at_spot(AsideSpot::Grip, Cursor::EwResize);
+        return at_spot(PreviewSpot::Grip, Cursor::EwResize);
     }
     if !rect.contains(at) {
         let past = PassThrough {
@@ -168,9 +169,9 @@ pub(super) fn under(
                 .spot(at, seen)
                 .map_or((0, 0), |it| (it.block, it.offset));
             let (source, cursor) = match laid.pointed(at, seen) {
-                Pointed::Link(_) => (AsideSpot::Link, Cursor::Pointer),
-                Pointed::Text => (AsideSpot::Text, Cursor::Text),
-                Pointed::Nothing => (AsideSpot::Text, Cursor::Default),
+                DocumentHit::Link(_) => (PreviewSpot::Link, Cursor::Pointer),
+                DocumentHit::Text => (PreviewSpot::Text, Cursor::Text),
+                DocumentHit::Nothing => (PreviewSpot::Text, Cursor::Default),
             };
 
             HitInfo {
@@ -189,8 +190,8 @@ pub(super) fn under(
                 with_measuring_pen(seen.look(), seen.fonts(), |pen| pen.zoom_places(room));
             match places.into_iter().find(|(_, place)| place.contains(local)) {
                 Some((button, _)) if zoom_off(button, zoom) => HitInfo::default(),
-                Some((button, _)) => at_spot(AsideSpot::Zoom(button), Cursor::Pointer),
-                None => at_spot(AsideSpot::Picture, Cursor::Grab),
+                Some((button, _)) => at_spot(PreviewSpot::Zoom(button), Cursor::Pointer),
+                None => at_spot(PreviewSpot::Picture, Cursor::Grab),
             }
         }
         _ => HitInfo::default(),
@@ -203,8 +204,8 @@ pub(super) fn paint(
     path: &PathBuf,
     (shot, chosen): (&TextPreview, Option<(MarkdownSpot, MarkdownSpot)>),
     now: Instant,
-    (look, seen): (&Look, &ViewReader),
-    out: &mut Display,
+    (look, seen): (&UiStyle, &ViewReader),
+    out: &mut DrawList,
 ) {
     let Some((rect, gap)) = place(path, seen) else {
         return;
@@ -247,7 +248,9 @@ pub(super) fn paint(
         }
         Some(Ready::Svg(svg)) => {
             let lit = match seen.hovered_source(&preview_area(path.clone())) {
-                Some(InputSource::Preview(AsideSpot::Zoom(button))) => Some(ViewSpot::Zoom(button)),
+                Some(InputSource::Preview(PreviewSpot::Zoom(button))) => {
+                    Some(ViewSpot::Zoom(button))
+                }
                 _ => None,
             };
             let shot_view = svg.picture.as_ref().map(|picture| ImageView {

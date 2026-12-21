@@ -9,7 +9,7 @@ use pepe_ui::draw::FONT_SIZE;
 
 use crate::keymap;
 use crate::lsp::registry::{Custom, Install};
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use crate::{lang::syntax::Language, theme::Theme};
 
 pub const FONT_SIZES: std::ops::RangeInclusive<f32> = 8.0..=40.0;
@@ -18,7 +18,7 @@ pub const CODE_SIZES: std::ops::RangeInclusive<f32> = 8.0..=32.0;
 const CLAUDE: &str = "claude --permission-mode acceptEdits";
 
 /// Файл настроек, который редактор создаёт при первом открытии настроек.
-pub const TEMPLATE: &str = t(Text::SettingsTemplate);
+pub const TEMPLATE: &str = t(UiText::SettingsTemplate);
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct Settings {
@@ -53,7 +53,7 @@ pub struct Settings {
     /// Раскладка с переопределениями `key.*`.
     pub keymap: keymap::Bindings,
     /// Ошибки строк `key.*` о действиях: действие и текст ошибки с номером строки.
-    pub key_problems: Vec<(pepe_ui::keys::Act, String)>,
+    pub key_problems: Vec<(pepe_ui::keys::KeyAction, String)>,
 }
 
 /// Своя проверка кода: команда, которая получает файлы и выводит замечания строками
@@ -143,7 +143,7 @@ pub fn parse(text: &str) -> (Settings, Vec<String>) {
             continue;
         }
         let Some((key, value)) = line.split_once('=') else {
-            problems.push((number, t(Text::NoEquals).into()));
+            problems.push((number, t(UiText::NoEquals).into()));
             continue;
         };
         let (key, value) = (key.trim(), uncommented(value.trim()));
@@ -235,10 +235,10 @@ fn plain(settings: &mut Settings, key: &str, value: &str) -> Result<(), String> 
             _ => return Err(Phrase::BadCodeSize(&value).to_string()),
         },
         "claude" => settings.claude = value.to_owned(),
-        "wrap" => settings.wrap = switch(t(Text::WrapLines), value)?,
-        "inlay_hints" => settings.inlays = switch(t(Text::InlayHints), value)?,
+        "wrap" => settings.wrap = switch(t(UiText::WrapLines), value)?,
+        "inlay_hints" => settings.inlays = switch(t(UiText::InlayHints), value)?,
         "changed_folders" => {
-            settings.changed_folders = switch(t(Text::ChangedFolders), value)?;
+            settings.changed_folders = switch(t(UiText::ChangedFolders), value)?;
         }
         "gitlab" => {
             let named = value
@@ -284,7 +284,7 @@ fn check(settings: &mut Settings, rest: &str, value: &str) -> Result<(), String>
                 .map(str::to_owned)
                 .collect();
         }
-        "enabled" => check.enabled = switch(t(Text::CheckSubject), value)?,
+        "enabled" => check.enabled = switch(t(UiText::CheckSubject), value)?,
         other => return Err(Phrase::NoCheckSetting(&other).to_string()),
     }
 
@@ -302,7 +302,7 @@ fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Resu
         (true, "") => server.command = value.to_owned(),
         (true, "install") => server.install = Some(Install::parse(value)?),
         (true, "name") => server.name = value.to_owned(),
-        (false, "") => settings.languages[module] = switch(t(Text::ModuleSubject), value)?,
+        (false, "") => settings.languages[module] = switch(t(UiText::ModuleSubject), value)?,
         _ => return Err(Phrase::NoSetting(&key).to_string()),
     }
 
@@ -569,7 +569,7 @@ mod tests {
 
     #[test]
     fn keys_are_read_and_bad_lines_are_skipped() {
-        use pepe_ui::keys::{Act, KeyName, Mods, Stroke};
+        use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
 
         let (settings, problems) = parse(
             "key.edit.duplicate = alt+d, Ctrl+Shift+D # своё\nkey.code.signature = none\n\
@@ -579,10 +579,10 @@ mod tests {
         );
 
         let keymap = &settings.keymap;
-        let alt_d = Stroke::new(Mods::ALT, KeyName::Letter(b'D'));
-        assert_eq!(keymap.strokes(Act::EditDuplicate)[0], alt_d);
-        assert_eq!(keymap.strokes(Act::CodeSignature), []);
-        assert!(!keymap.changed(Act::ViewWrap) && !keymap.changed(Act::FindFile));
+        let alt_d = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
+        assert_eq!(keymap.strokes(KeyAction::EditDuplicate)[0], alt_d);
+        assert_eq!(keymap.strokes(KeyAction::CodeSignature), []);
+        assert!(!keymap.changed(KeyAction::ViewWrap) && !keymap.changed(KeyAction::FindFile));
         assert_eq!(
             problems,
             [

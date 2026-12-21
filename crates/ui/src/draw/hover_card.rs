@@ -1,34 +1,34 @@
 //! Карточка подсказки о слове под указателем: замечание, код на утопленной подложке во всю
 //! ширину карточки, описание по разметке Markdown.
 
-pub(crate) mod flow;
+pub(crate) mod text_layout;
 
-use super::{Face, Fonts, Icon, Look as View, Rect, Scale, Size, Tint, pen::Pen};
+use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle as View, pen::Pen};
 use crate::{
     draw::{
         Area, Elevation, FILL_ACTIVE,
         canvas::blend,
-        float::anchor_by,
-        info::flow::{CodeLine, InfoColors, Piece, Setter},
+        floating::anchor_by,
+        hover_card::text_layout::{CodeLine, InfoColors, TextRun, TextSetter},
     },
     syntax::Span,
 };
 
 /// Часть карточки: замечание (перенесённые строки), код или описание (строки из кусков).
-enum Part {
+enum CardPart {
     Diag(Vec<String>),
     Code(Vec<CodeLine>),
-    Doc(Vec<Vec<Piece>>),
+    Doc(Vec<Vec<TextRun>>),
 }
 
 /// Разложенная карточка: части, ширина и высота.
-pub struct Card {
-    parts: Vec<Part>,
+pub struct HoverCard {
+    parts: Vec<CardPart>,
     pub width: f32,
     pub height: usize,
 }
 
-impl Card {
+impl HoverCard {
     /// Карточка строк `rows` и замечания `error` (текст и ошибка ли это) в области шириной
     /// `room`: описание и замечание - до 580, код - по самой длинной строке до края области.
     /// Пустая - `None`.
@@ -37,10 +37,10 @@ impl Card {
         error: Option<(&str, bool)>,
         room: usize,
         (scale, fonts): (Scale, &Fonts),
-    ) -> Option<Card> {
+    ) -> Option<HoverCard> {
         let ui = scale.ui;
         let mut width = |face, text: &str, _| fonts.width(face, text, scale);
-        let mut setter = Setter(&mut width);
+        let mut setter = TextSetter(&mut width);
         let measure = |face, text: &str| fonts.width(face, text, scale);
         let pad_x = PAD.1 * ui;
         let icon = 24.0 * ui;
@@ -55,15 +55,15 @@ impl Card {
         }
         let width = (widest + 2.0 * pad_x).clamp((NARROW * ui).min(most), most);
         let room = width - 2.0 * pad_x;
-        let mut parts: Vec<Part> = Vec::new();
+        let mut parts: Vec<CardPart> = Vec::new();
         if let Some((text, _)) = error {
             let lines = setter.wrap_measured(Face::Body, text, room - icon, ui);
-            parts.push(Part::Diag(lines));
+            parts.push(CardPart::Diag(lines));
         }
         let mut doc = String::new();
-        let flush = |setter: &mut Setter, doc: &mut String, parts: &mut Vec<Part>| {
+        let flush = |setter: &mut TextSetter, doc: &mut String, parts: &mut Vec<CardPart>| {
             if !doc.trim().is_empty() {
-                parts.push(Part::Doc(setter.lay_doc(doc, room, ui)));
+                parts.push(CardPart::Doc(setter.lay_doc(doc, room, ui)));
             }
             doc.clear();
         };
@@ -76,10 +76,10 @@ impl Card {
                 (true, last) => {
                     let lines = setter.wrap_code(row, room, ui);
                     match (doc.trim().is_empty(), last) {
-                        (true, Some(Part::Code(code))) => code.extend(lines),
+                        (true, Some(CardPart::Code(code))) => code.extend(lines),
                         _ => {
                             flush(&mut setter, &mut doc, &mut parts);
-                            parts.push(Part::Code(lines));
+                            parts.push(CardPart::Code(lines));
                         }
                     }
                 }
@@ -90,18 +90,18 @@ impl Card {
         let mut left_lines = LINES;
         for part in &mut parts {
             let lines = match part {
-                Part::Diag(lines) => {
+                CardPart::Diag(lines) => {
                     lines.truncate(left_lines);
                     lines.len()
                 }
-                Part::Doc(lines) => {
+                CardPart::Doc(lines) => {
                     while lines.last().is_some_and(Vec::is_empty) {
                         lines.pop();
                     }
                     lines.truncate(left_lines);
                     lines.len()
                 }
-                Part::Code(code) => {
+                CardPart::Code(code) => {
                     code.truncate(left_lines);
                     code.len()
                 }
@@ -109,27 +109,27 @@ impl Card {
             left_lines -= lines;
         }
         parts.retain(|part| match part {
-            Part::Diag(lines) => !lines.is_empty(),
-            Part::Doc(lines) => !lines.is_empty(),
-            Part::Code(code) => !code.is_empty(),
+            CardPart::Diag(lines) => !lines.is_empty(),
+            CardPart::Doc(lines) => !lines.is_empty(),
+            CardPart::Code(code) => !code.is_empty(),
         });
-        let card = Card {
+        let card = HoverCard {
             parts,
             width,
             height: 0,
         };
         let height = (card.parts.iter()).map(|part| card.tall(part, scale)).sum();
 
-        (height > 0).then_some(Card { height, ..card })
+        (height > 0).then_some(HoverCard { height, ..card })
     }
 
     /// Высота части.
-    fn tall(&self, part: &Part, scale: Scale) -> usize {
+    fn tall(&self, part: &CardPart, scale: Scale) -> usize {
         let pad = 2 * (PAD.0 * scale.ui) as usize;
         match part {
-            Part::Diag(lines) => pad + lines.len() * scale.size(DIAG_LINE) + scale.size(1.0),
-            Part::Code(code) => pad + code.len() * scale.line(Face::Mono),
-            Part::Doc(lines) => pad + lines.len() * scale.line(Face::Body) + scale.size(4.0),
+            CardPart::Diag(lines) => pad + lines.len() * scale.size(DIAG_LINE) + scale.size(1.0),
+            CardPart::Code(code) => pad + code.len() * scale.line(Face::Mono),
+            CardPart::Doc(lines) => pad + lines.len() * scale.line(Face::Body) + scale.size(4.0),
         }
     }
 
@@ -137,7 +137,7 @@ impl Card {
     /// не хватает места - над ним.
     pub fn rect(&self, at: (f64, f64), area: Area, look: &View) -> Rect {
         let ui = look.scale.ui;
-        let away = ((AWAY * ui) as i32, MARGIN * ui);
+        let away = ((GAP_TO_WORD * ui) as i32, MARGIN * ui);
 
         anchor_by(look.line(), at, (self.width, self.height), area, away)
     }
@@ -150,11 +150,11 @@ impl Card {
         let mut top = rect.top;
         let mut found = Vec::new();
         for part in &self.parts {
-            if let Part::Doc(lines) = part {
+            if let CardPart::Doc(lines) = part {
                 for (index, pieces) in lines.iter().enumerate() {
                     let row = top + pad_y as i32 + (index * body) as i32;
                     for piece in pieces {
-                        let Look::Link(url) = &piece.look else {
+                        let RunStyle::Link(url) = &piece.look else {
                             continue;
                         };
                         let width = fonts.width(piece.face, piece.text.trim_end(), scale);
@@ -196,7 +196,7 @@ impl Card {
             let part_top = y;
             let part_height = self.tall(part, scale);
             match part {
-                Part::Diag(lines) => {
+                CardPart::Diag(lines) => {
                     let (sign, color) = match error {
                         false => (Icon::Warning, theme.warning),
                         true => (Icon::Error, theme.error),
@@ -217,7 +217,7 @@ impl Card {
                         pen.out.fill((left, rect.right()), rule, ring, hair);
                     }
                 }
-                Part::Code(code) => {
+                CardPart::Code(code) => {
                     // Код - во всю ширину карточки, у края карточки скруглён по ней.
                     let radius = Elevation::Low.radius() * ui;
                     let edges = (left, rect.right());
@@ -241,7 +241,7 @@ impl Card {
                         for (index, row) in code.iter().enumerate() {
                             let top = part_top + pad_y as i32 + (index * mono) as i32;
                             let line = fonts.lay(Face::Mono, &row.text, scale);
-                            let tint = Tint {
+                            let tint = LineColors {
                                 spans: row.colors.as_slice().into(),
                                 base: 0,
                             };
@@ -249,7 +249,7 @@ impl Card {
                         }
                     });
                 }
-                Part::Doc(lines) => {
+                CardPart::Doc(lines) => {
                     let ink = InfoColors {
                         plain: theme.muted,
                         strong: theme.text,
@@ -258,7 +258,7 @@ impl Card {
                     for (index, pieces) in lines.iter().enumerate() {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
                         for it in pieces {
-                            super::doc::piece(
+                            super::docblock::piece(
                                 pen.out,
                                 (look, fonts),
                                 it,
@@ -287,10 +287,10 @@ pub(crate) const WIDTH: f32 = 580.0;
 pub(crate) const NARROW: f32 = 280.0;
 pub(crate) const PAD: (f32, f32) = (8.0, 12.0);
 pub(crate) const DIAG_LINE: f32 = 20.0;
-pub(crate) const AWAY: f32 = 4.0;
+pub(crate) const GAP_TO_WORD: f32 = 4.0;
 pub(crate) const MARGIN: f32 = 8.0;
 /// Отступ продолжения перенесённой строки кода, в пробелах.
-const HANG: usize = 4;
+const CONTINUATION_INDENT: usize = 4;
 /// Отступ пункта списка на уровень вложенности.
 const ITEM: f32 = 16.0;
 /// Больше стольких строк подсказка не показывает.
@@ -298,7 +298,7 @@ pub(crate) const LINES: usize = 24;
 
 /// Вид куска описания.
 #[derive(Clone, Debug, PartialEq)]
-pub(crate) enum Look {
+pub(crate) enum RunStyle {
     Plain,
     Strong,
     Italic,
@@ -327,10 +327,10 @@ pub(crate) struct InfoStyle {
 }
 
 impl InfoStyle {
-    pub(crate) fn face(&self, look: &Look) -> Face {
+    pub(crate) fn face(&self, look: &RunStyle) -> Face {
         match look {
-            Look::Strong => self.strong,
-            Look::Code | Look::Block => self.code,
+            RunStyle::Strong => self.strong,
+            RunStyle::Code | RunStyle::Block => self.code,
             _ => self.body,
         }
     }

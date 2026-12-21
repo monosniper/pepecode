@@ -4,7 +4,7 @@
 use std::{path::PathBuf, sync::Arc};
 
 use pepe_core::{Command, Editor};
-use pepe_ui::draw::{DocBlock, doc};
+use pepe_ui::draw::{DocBlock, docblock};
 
 use super::{Texts, msg::DocblockChange, open::ScrollMode};
 use crate::exec::Cx;
@@ -84,7 +84,7 @@ impl Texts {
             return;
         };
         for block in tall {
-            let rows = doc::rows(open.editor(), block, width, (look.scale, fonts));
+            let rows = docblock::rows(open.editor(), block, width, (look.scale, fonts));
             let (head, last) = (block.head, block.last);
             open.apply(Command::Tall { head, last, rows });
         }

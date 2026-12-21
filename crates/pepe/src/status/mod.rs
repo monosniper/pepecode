@@ -13,8 +13,8 @@ use bar::Bar;
 use msg::StatusMsg;
 use pepe_lib::infra::guard::NOTICE;
 use pepe_ui::{
-    draw::{Display, Look, pen::Tone},
-    text::{Phrase, Text as Label, t},
+    draw::{DrawList, UiStyle, pen::Tone},
+    text::{Phrase, UiText as Label, t},
 };
 use view::{Notice, NoticeView, STATUS, current_indicator};
 
@@ -276,9 +276,9 @@ impl Component for Status {
         _: &AreaId,
         rect: Rect,
         now: Instant,
-        _: &Look,
+        _: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         self.bar(rect, now, seen).paint(out);
     }

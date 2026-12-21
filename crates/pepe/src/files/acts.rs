@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use pepe_lib::editor::tabs::PathForm;
-use pepe_ui::{draw::pen::HeadSpot, text::Phrase};
+use pepe_ui::{draw::pen::FilesHeaderSpot, text::Phrase};
 
 use super::panel;
 use super::tree::TreeState;
@@ -62,9 +62,9 @@ impl Files {
     }
 
     /// Кнопка шапки.
-    pub(super) fn press_header_button(&mut self, spot: HeadSpot, cx: &mut Cx<Self>) {
+    pub(super) fn press_header_button(&mut self, spot: FilesHeaderSpot, cx: &mut Cx<Self>) {
         match spot {
-            HeadSpot::Add => {
+            FilesHeaderSpot::Add => {
                 let panel = self.panel.get(&());
                 let button = panel.and_then(|panel| panel.button(spot, &cx.views()));
                 let Some(Rect { x, y, height, .. }) = button else {
@@ -76,9 +76,9 @@ impl Files {
                 );
                 Self::menu(acts.into(), at, InputSource::FilesPanelHeader(spot), cx);
             }
-            HeadSpot::Hide => cx.send(LayoutMsg::TogglePanel),
-            HeadSpot::Segment(0) => self.close_list(cx),
-            HeadSpot::Segment(_) => {
+            FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
+            FilesHeaderSpot::Segment(0) => self.close_list(cx),
+            FilesHeaderSpot::Segment(_) => {
                 let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
                 let act = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
                 if let Some(act) = act {
@@ -91,7 +91,7 @@ impl Files {
     /// Список на месте дерева закрывает его владелец.
     pub(super) fn close_list(&self, cx: &mut Cx<Self>) {
         if let Some(&part) = self.panel.get(&()).and_then(|it| it.lists.last()) {
-            let source = InputSource::FilesPanelHeader(HeadSpot::Segment(0));
+            let source = InputSource::FilesPanelHeader(FilesHeaderSpot::Segment(0));
             cx.act(Action::Key(K::CommonCancel), source, panel_list_area(part));
         }
     }

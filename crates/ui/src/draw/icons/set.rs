@@ -2,7 +2,7 @@
 //! `assets/icons/{12,16,20}/<имя>.svg`.
 
 use super::{
-    Part::{self, Fill, Line},
+    IconPath::{self, Fill, Line},
     Size::{self, S12, S16, S20},
 };
 

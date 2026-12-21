@@ -2,7 +2,7 @@
 //! указателя в текст и в знаки; раскладка строки с фоном и подчёркиваниями - `row`, колонка
 //! номеров с её знаками - `gutter`, подсказки в коде - `inlay`, оформление текста - `decor`.
 
-pub(crate) mod decor;
+pub(crate) mod decorations;
 pub(crate) mod gutter;
 pub(crate) mod inlay;
 pub(crate) mod row;
@@ -11,8 +11,8 @@ pub use crate::draw::{
     FILL_ACTIVE, FILL_HOVER, FILL_SELECTED,
     code::{
         gutter::{FOLD, GIT, MARK, NUMBER_PAD, TEXT_PAD, digits, gutter_width},
-        inlay::{INLAY_MARGIN, INLAY_PAD, cells_before, seek_line, within},
-        row::{PLATE_PAD, fold_badge_right, folded_more, note_left},
+        inlay::{INLAY_MARGIN, INLAY_PAD, cells_before, inlays_between, seek_line},
+        row::{FOLD_BADGE_PAD, fold_badge_right, folded_lines_label, note_left},
     },
 };
 
@@ -50,7 +50,7 @@ pub fn folded_span(editor: &Editor, line: usize) -> Option<(usize, usize)> {
 
 /// Первый символ графемы, в которой стоит символ `column`: у символов внутри графемы граница
 /// та же, что у её первого.
-pub fn sign_start(stops: &[f32], column: usize) -> usize {
+pub fn grapheme_start(stops: &[f32], column: usize) -> usize {
     let at = stops.get(column).copied().unwrap_or(f32::INFINITY);
 
     stops[..column.min(stops.len())].partition_point(|&stop| stop < at)

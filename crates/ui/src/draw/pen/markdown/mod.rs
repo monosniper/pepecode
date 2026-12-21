@@ -1,10 +1,10 @@
 //! Предпросмотр Markdown справа от текста: документ на Onest по ДС, разложенный по измеренной
 //! ширине слов; место под точкой, слово и абзац под ним, текст между двумя местами, ссылки.
 
-mod lay;
+mod layout;
 pub(crate) mod select;
 
-pub use select::Pointed;
+pub use select::DocumentHit;
 
 use std::sync::Arc;
 
@@ -12,15 +12,15 @@ use super::Pen;
 use crate::{
     draw::{
         Area, Face, Icon, Item, Rect, Size,
-        pen::{field::stop, markdown::select::MarkdownSpot},
+        pen::{field::char_edge, markdown::select::MarkdownSpot},
     },
-    markdown::{Block, Image, Kind, Style},
+    markdown::{Block, BlockKind, Image, Style},
     theme::{BOLD, ITALIC, ROMAN},
 };
 
 /// Место предпросмотра под нажатием.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum AsideSpot {
+pub enum PreviewSpot {
     /// Текст или пусто: выделение.
     Text,
     /// Ссылка или картинка со ссылкой.
@@ -41,7 +41,7 @@ struct TextRun {
     style: Style,
     x: f32,
     /// Знак пункта: в текст документа не входит.
-    mark: bool,
+    is_list_marker: bool,
     /// Начало ячейки таблицы после первой: в скопированном тексте перед ним табуляция.
     cell: bool,
     url: Option<String>,
@@ -66,7 +66,7 @@ struct Line {
 
 /// Подложка под строками: блок кода, черта под строкой таблицы или линейка.
 #[derive(Clone, Copy, Debug, PartialEq)]
-enum Plate {
+enum BlockDecoration {
     /// Блок кода на `inset` с кольцом.
     Pre,
     /// Строка таблицы: черта снизу, у шапки - заметнее.
@@ -76,7 +76,7 @@ enum Plate {
     Rule,
     /// Картинка блока с этим номером: растр или заглушка.
     Picture(usize),
-    Stand(usize),
+    ImagePlaceholder(usize),
 }
 
 /// Документ, разложенный по ширине области.
@@ -85,12 +85,12 @@ pub struct Document {
     blocks: Arc<Vec<Block>>,
     lines: Vec<Line>,
     /// Подложки: вид, левый и правый край, верх и высота от начала документа.
-    plates: Vec<(Plate, f32, f32, f32, f32)>,
+    plates: Vec<(BlockDecoration, f32, f32, f32, f32)>,
     height: f32,
 }
 
 impl Pen<'_> {
-    fn measured(&self, face: Face, text: &str) -> f32 {
+    fn text_width(&self, face: Face, text: &str) -> f32 {
         self.width(face, text)
     }
 
@@ -123,7 +123,7 @@ impl Pen<'_> {
                 continue;
             }
             match plate {
-                Plate::Pre => {
+                BlockDecoration::Pre => {
                     let radius = PRE_RADIUS * scale;
                     self.out
                         .round((left, right), (y, tall_px), radius, theme.hair);
@@ -133,17 +133,17 @@ impl Pen<'_> {
                     let place = (y + ring as i32, rest);
                     self.out.round(inner, place, radius - hair, theme.inset);
                 }
-                Plate::Row { head } => {
+                BlockDecoration::Row { head } => {
                     let color = if head { theme.strong } else { theme.hair };
                     let below = y + tall_px as i32 - hair as i32;
                     self.out.fill((left, right), below, hair as usize, color);
                 }
-                Plate::Rule => {
+                BlockDecoration::Rule => {
                     let middle = y + tall_px as i32 / 2;
                     self.out
                         .fill((left, right), middle, hair as usize, theme.hair);
                 }
-                Plate::Picture(block) | Plate::Stand(block) => {
+                BlockDecoration::Picture(block) | BlockDecoration::ImagePlaceholder(block) => {
                     let rect = Rect {
                         left,
                         top: y,
@@ -184,13 +184,13 @@ impl Pen<'_> {
                     self.out.round(edges, (high, tall), 4.0 * scale, fill);
                     x += pad;
                 }
-                if !piece.mark {
+                if !piece.is_list_marker {
                     let size = piece.text.chars().count();
                     if let Some((from, to)) = part
                         && from < count + size
                         && to > count
                     {
-                        let stop = |at: usize| x + stop(laid.stops(), at);
+                        let stop = |at: usize| x + char_edge(laid.stops(), at);
                         let (left, right) = (stop(from.saturating_sub(count)), stop(to - count));
                         let tall = line.height.round() as usize;
                         self.out.fill((left, right), top, tall, theme.selection);
@@ -230,14 +230,14 @@ impl Pen<'_> {
     /// Картинка блока `block` в месте `rect` области высотой `height`: растр или заглушка со
     /// значком и подписью.
     fn markdown_picture(&mut self, block: &Block, rect: Rect, height: usize) {
-        let Kind::Image(image) = &block.kind else {
+        let BlockKind::Image(image) = &block.kind else {
             return;
         };
         let theme = self.look.theme;
         let scale = self.look.scale.ui;
         let right = rect.left + rect.width;
-        match &image.shown {
-            Some(shown) => self.out.push(Item::Shrunk {
+        match &image.raster {
+            Some(shown) => self.out.push(Item::ScaledPicture {
                 picture: Arc::clone(&shown.picture),
                 size: (rect.width as usize, rect.height),
                 at: (rect.left.round() as usize, i64::from(rect.top)),
@@ -245,21 +245,21 @@ impl Pen<'_> {
             None => {
                 let hair = scale.max(1.0);
                 let place = (rect.top, rect.height);
-                let rounded = (STAND_RADIUS * scale, hair);
-                self.ringed(
+                let rounded = (PLACEHOLDER_RADIUS * scale, hair);
+                self.bordered_rect(
                     (rect.left, right),
                     place,
                     rounded,
                     (theme.hair, theme.inset),
                 );
-                let x = rect.left + STAND_PAD * scale;
+                let x = rect.left + PLACEHOLDER_PAD * scale;
                 let icon = (x, rect.top, rect.height);
                 self.icon(Icon::Image, Size::S16, icon, theme.dim);
                 let line = self.line_of(Face::Prose);
-                let x = x + Size::S16.width(scale) + STAND_GAP * scale;
+                let x = x + Size::S16.width(scale) + PLACEHOLDER_GAP * scale;
                 let y = rect.top + ((rect.height as f32 - line) / 2.0).round() as i32;
                 // Подпись шире места обрезается у правого поля заглушки.
-                let inside = (right - STAND_PAD * scale).max(0.0) as usize;
+                let inside = (right - PLACEHOLDER_PAD * scale).max(0.0) as usize;
                 let caption = caption(block, image);
                 let clip = Area {
                     left: 0,
@@ -307,10 +307,10 @@ pub(crate) const AFTER_HEADING: f32 = 8.0;
 pub(crate) const BEFORE_HEADING: f32 = 12.0;
 
 /// Заглушка: высота, поля, промежуток после значка, радиус - при масштабе 1.
-pub(crate) const STAND: f32 = 36.0;
-pub(crate) const STAND_PAD: f32 = 12.0;
-pub(crate) const STAND_GAP: f32 = 8.0;
-pub(crate) const STAND_RADIUS: f32 = 6.0;
+pub(crate) const PLACEHOLDER_SIZE: f32 = 36.0;
+pub(crate) const PLACEHOLDER_PAD: f32 = 12.0;
+pub(crate) const PLACEHOLDER_GAP: f32 = 8.0;
+pub(crate) const PLACEHOLDER_RADIUS: f32 = 6.0;
 
 #[cfg(test)]
 mod tests {
@@ -321,7 +321,7 @@ mod tests {
     fn spot_word_paragraph_and_text_follow_the_painter() {
         let text = "# Заголовок\n\nАбзац со [ссылкой](https://example.org) и словом.\n\n- пункт\n";
         let found = Arc::new(blocks(text));
-        let (mut out, fonts) = (crate::draw::Display::default(), crate::draw::Fonts::new());
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
         let look = crate::draw::USUAL.clone();
         let pen = Pen {
             out: &mut out,

@@ -18,7 +18,7 @@
 
 # 6.04 серый пункт выбирается: меню закрыто, причины нет
 @ popup/mod.rs
--                false => cx.refuse(Text::NotNow),
+-                false => cx.refuse(UiText::NotNow),
 +                false => cx.act(Action::Key(acts[item]), InputSource::Row(item), at),
 
 # 6.05 сдвиг окошка переживает закрытие
@@ -96,13 +96,13 @@
 
 # 6.15 выбранный сначала отказ нарисован основной кнопкой
 @ popup/modal.rs
--        true if only || question.cancel != Some(at) => Role::Primary,
-+        true => Role::Primary,
+-        true if only || question.cancel != Some(at) => ButtonKind::Primary,
++        true => ButtonKind::Primary,
 
 # 6.16 единственная кнопка - не основная, если она отказ
 @ popup/modal.rs
--        true if only || question.cancel != Some(at) => Role::Primary,
-+        true if question.cancel != Some(at) => Role::Primary,
+-        true if only || question.cancel != Some(at) => ButtonKind::Primary,
++        true if question.cancel != Some(at) => ButtonKind::Primary,
 @ popup/modal.rs
 -    let only = question.options.len() == 1;
 

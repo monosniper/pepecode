@@ -6,11 +6,11 @@ use std::{path::Path, sync::Arc};
 use pepe_core::Encoding;
 use pepe_ui::{
     draw::pen::{
-        Role,
-        Role::{Danger, Primary, Secondary},
+        ButtonKind,
+        ButtonKind::{Danger, Primary, Secondary},
     },
-    keys::Act as K,
-    text::{Phrase, Text, t},
+    keys::KeyAction as K,
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -29,7 +29,7 @@ use crate::{
 };
 
 /// Имя окошка, ширина и вид кнопок, предупреждение.
-const LOOKS: &[(&str, f32, &[Role], bool)] = &[
+const LOOKS: &[(&str, f32, &[ButtonKind], bool)] = &[
     ("закрыть-файлы", 560.0, &[Danger, Secondary, Primary], false),
     ("закрыть-окно", 560.0, &[Danger, Secondary, Primary], false),
     ("файл-в-корзину", 480.0, &[Secondary, Primary], false),
@@ -58,12 +58,12 @@ pub fn window(name: &str, root: &Path) -> Question {
     let latin = Encoding::named("windows-1251").expect("кодировка").name();
     let unsaved = |exit, title, files: &[&str]| Question {
         title: t(title).into(),
-        text: t(Text::UnsavedWillBeLost).into(),
+        text: t(UiText::UnsavedWillBeLost).into(),
         checks: files.iter().map(|name| (path(name), true)).collect(),
         paths: true,
         options: vec![
-            danger(Text::DontSave),
-            choice(Text::Cancel),
+            danger(UiText::DontSave),
+            choice(UiText::Cancel),
             QuestionOption::new(""),
         ],
         primary: 2,
@@ -75,21 +75,21 @@ pub fn window(name: &str, root: &Path) -> Question {
         title,
         name: name.into(),
         text: t(text).into(),
-        options: vec![choice(Text::Cancel), choice(yes)],
+        options: vec![choice(UiText::Cancel), choice(yes)],
         primary: 1,
         cancel: Some(0),
         ..Question::default()
     };
-    let trash = |name, text| pair(t(Text::TrashQuestion).into(), name, text, Text::ToTrash);
+    let trash = |name, text| pair(t(UiText::TrashQuestion).into(), name, text, UiText::ToTrash);
     let taken = |text, checks| Question {
-        title: t(Text::NameTaken).into(),
+        title: t(UiText::NameTaken).into(),
         name: "a.txt".into(),
         text: t(text).into(),
         checks,
         options: vec![
-            danger(Text::Replace),
-            choice(Text::Skip),
-            choice(Text::KeepBoth),
+            danger(UiText::Replace),
+            choice(UiText::Skip),
+            choice(UiText::KeepBoth),
         ],
         primary: 2,
         cancel: Some(3),
@@ -112,21 +112,26 @@ pub fn window(name: &str, root: &Path) -> Question {
     };
     match name {
         "закрыть-файлы" => {
-            unsaved(false, Text::SaveBeforeClose, &["a.txt", "папка/b.php"])
+            unsaved(false, UiText::SaveBeforeClose, &["a.txt", "папка/b.php"])
         }
-        "закрыть-окно" => unsaved(true, Text::SaveBeforeQuit, &["a.txt"]),
-        "файл-в-корзину" => trash("a.txt", Text::TrashGoes),
-        "папку-в-корзину" => trash("папка", Text::TrashGoesWithContents),
+        "закрыть-окно" => unsaved(true, UiText::SaveBeforeQuit, &["a.txt"]),
+        "файл-в-корзину" => trash("a.txt", UiText::TrashGoes),
+        "папку-в-корзину" => trash("папка", UiText::TrashGoesWithContents),
         "место-занято" => {
             let all = Phrase::ForAllTaken(2).to_string();
 
-            taken(Text::TakenWhereCopied, vec![(all, false)])
+            taken(UiText::TakenWhereCopied, vec![(all, false)])
         }
-        "одно-место-занято" => taken(Text::TakenWhereMoved, Vec::new()),
+        "одно-место-занято" => taken(UiText::TakenWhereMoved, Vec::new()),
         "перечитать" => {
             let title = Phrase::RereadIn(&latin).to_string();
 
-            warned(pair(title, "a.txt", Text::RereadLosesEdits, Text::Reread))
+            warned(pair(
+                title,
+                "a.txt",
+                UiText::RereadLosesEdits,
+                UiText::Reread,
+            ))
         }
         "знака-нет" => {
             let title = Phrase::NotInEncoding {
@@ -136,8 +141,8 @@ pub fn window(name: &str, root: &Path) -> Question {
             let question = pair(
                 title.to_string(),
                 "a.txt",
-                Text::UnencodableHint,
-                Text::SaveInUtf8,
+                UiText::UnencodableHint,
+                UiText::SaveInUtf8,
             );
 
             warned(Question {
@@ -148,17 +153,17 @@ pub fn window(name: &str, root: &Path) -> Question {
         "после-сбоя" => Question {
             title: Phrase::RescueFound(2).to_string(),
             name: "a.txt, b.php".into(),
-            text: t(Text::RestoreHint).into(),
-            options: vec![danger(Text::Discard), choice(Text::Restore)],
+            text: t(UiText::RestoreHint).into(),
+            options: vec![danger(UiText::Discard), choice(UiText::Restore)],
             primary: 1,
             warning: true,
             size: DialogWidth::Wide,
             ..Question::default()
         },
         "сброс-сочетаний" => Question {
-            title: t(Text::ResetAllQuestion).into(),
+            title: t(UiText::ResetAllQuestion).into(),
             name: Phrase::ChangedCount(3).to_string(),
-            options: vec![danger(Text::ResetStroke), choice(Text::Cancel)],
+            options: vec![danger(UiText::ResetStroke), choice(UiText::Cancel)],
             primary: 1,
             cancel: Some(1),
             size: DialogWidth::Small,
@@ -167,26 +172,38 @@ pub fn window(name: &str, root: &Path) -> Question {
         "пакет" => {
             let package = Phrase::AptPackage(&"p7zip-full").to_string();
 
-            need(archive(), "7z", &package, Text::PackageNote, Text::Install)
+            need(
+                archive(),
+                "7z",
+                &package,
+                UiText::PackageNote,
+                UiText::Install,
+            )
         }
         "ссылка" => {
             let link = "https://docs.claude.com/en/docs/claude-code/setup";
-            let purpose = t(Text::ForChat).into();
+            let purpose = t(UiText::ForChat).into();
 
             need(
                 purpose,
                 "Claude Code",
                 link,
-                Text::ClaudeSetupNote,
-                Text::OpenLink,
+                UiText::ClaudeSetupNote,
+                UiText::OpenLink,
             )
         }
         "терминал" => {
             let command = "sudo apt install p7zip-full";
-            let question = need(archive(), "7z", command, Text::RunInTerminal, Text::Install);
+            let question = need(
+                archive(),
+                "7z",
+                command,
+                UiText::RunInTerminal,
+                UiText::Install,
+            );
 
             Question {
-                options: vec![choice(Text::Understood)],
+                options: vec![choice(UiText::Understood)],
                 primary: 0,
                 ..question
             }
@@ -275,14 +292,14 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
             )
         }
         "определения" => MenuRequest {
-            places: places(Text::Definitions, None),
+            places: places(UiText::Definitions, None),
             ..of(under(), vec![usage(1, 0), usage(7, 0)])
         },
         "использования" => {
             let items = vec![usage(1, 1 << 6), usage(7, 1 << 5), usage(9, 1 | 1 << 5)];
 
             MenuRequest {
-                places: places(Text::Usages, Some(1 << 6)),
+                places: places(UiText::Usages, Some(1 << 6)),
                 ..of(under(), items)
             }
         }
@@ -299,7 +316,7 @@ fn window_looks_follow_from_the_question() {
             h.exec
                 .send(WitnessMsg::Pop(Box::new(PopupRequest::Question(question))));
             let view = h.see::<Dialog>(&AreaId::Modal).expect("окошко");
-            let shown: Vec<Role> = view.buttons.iter().map(|(_, role)| *role).collect();
+            let shown: Vec<ButtonKind> = view.buttons.iter().map(|(_, role)| *role).collect();
             assert_eq!((view.width, &shown[..]), (*width, *roles), "{name}");
             assert_eq!((view.close, view.warning), (true, *warning), "{name}");
             let answers = h

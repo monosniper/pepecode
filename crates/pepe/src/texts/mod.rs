@@ -26,7 +26,7 @@ use pepe_lib::{
     editor::blink::{caret, turn},
     viewers::kind::ViewKind,
 };
-use pepe_ui::draw::{Display, Look};
+use pepe_ui::draw::{DrawList, UiStyle};
 
 use crate::{
     claude_chats::view::is_transcript,
@@ -534,9 +534,9 @@ impl Component for Texts {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let AreaId::Text(path) = area else {
             return;

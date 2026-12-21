@@ -26,12 +26,12 @@ pub(crate) const KEY_GAP: f32 = 24.0;
 
 /// Знак в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Sign<'a> {
+pub enum RowIcon<'a> {
     None,
     /// Значок набора.
     Icon(Icon),
     /// Значок набора цветом предупреждения (лампочка исправлений).
-    Warm(Icon),
+    Warning(Icon),
     /// Значок типа файла с этим именем.
     File(&'a str),
     /// Буква вида варианта дополнения в рамке своего цвета.
@@ -40,7 +40,7 @@ pub enum Sign<'a> {
 
 /// Строка всплывающего списка.
 #[derive(Clone, Copy)]
-pub struct PopRow<'a> {
+pub struct PopupRow<'a> {
     pub text: &'a str,
     /// Вторая часть: путь места, пояснение варианта, подпись под пунктом меню.
     pub sub: &'a str,
@@ -48,14 +48,14 @@ pub struct PopRow<'a> {
     pub key: &'a str,
     /// Совпавшие с набранным символы `text` и `sub`: подчёркнуты.
     pub marks: (&'a [usize], &'a [usize]),
-    pub sign: Sign<'a>,
+    pub sign: RowIcon<'a>,
     /// `text` - код: участки подсветки и найденное имя (символы).
     pub code: Option<(&'a [Span], (usize, usize))>,
     /// Недавний проект: у выбранной и под указателем строки меню крестик "Убрать из
     /// недавних" (`PopupSpot::Forget`).
     pub forget: bool,
     /// Пункт меню сейчас не сработает: подпись и клавиша серые, выбрать его можно.
-    pub off: bool,
+    pub disabled: bool,
 }
 
 /// Вид всплывающего списка.
@@ -85,7 +85,7 @@ pub struct PopupView<'a> {
     pub at: (f64, f64),
     /// Прокрутка в строках, дробная.
     pub scrolled: f64,
-    pub rows: &'a [PopRow<'a>],
+    pub rows: &'a [PopupRow<'a>],
     pub picked: usize,
     pub look: PopupKind<'a>,
 }

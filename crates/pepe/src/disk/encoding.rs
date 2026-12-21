@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Buffer, Encoding};
 use pepe_lib::infra::{guard::NOTICE, util::name};
-use pepe_ui::text::{Phrase, Text as Label, t};
+use pepe_ui::text::{Phrase, UiText as Label, t};
 
 use super::{
     Disk,

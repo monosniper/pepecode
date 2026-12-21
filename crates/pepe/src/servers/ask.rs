@@ -18,7 +18,7 @@ use lsp_types::{
 };
 use pepe_core::{Cursor, Snapshot};
 use pepe_lib::{
-    lang::{semantic_tokens::decode, syntax::Class},
+    lang::{semantic_tokens::decode, syntax::HighlightKind},
     lsp::{self, Call, Places, abilities::ServerCapabilities, problems::fixes},
 };
 use serde_json::Value;
@@ -132,7 +132,7 @@ pub(super) fn symbols(sub: &Subscription, file: &std::path::Path) -> Query<Serve
 pub(super) fn tokens(
     sub: &Subscription,
     text: &Snapshot,
-    legend: Arc<[Option<Class>]>,
+    legend: Arc<[Option<HighlightKind>]>,
 ) -> Query<ServerReply> {
     let params = SemanticTokensParams {
         work_done_progress_params: work(),

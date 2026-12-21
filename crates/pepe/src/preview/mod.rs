@@ -20,9 +20,9 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Display, Look,
+        DrawList, UiStyle,
         hits::ZoomButton,
-        pen::{AsideSpot, MarkdownSpot, Zoom},
+        pen::{MarkdownSpot, PreviewSpot, ZoomState},
     },
     keys::Context,
     text::Phrase,
@@ -93,7 +93,7 @@ struct TextPreview {
     parsed: Option<Ready>,
     revision: Option<u64>,
     requested_revision: Option<u64>,
-    zoom: Option<Zoom>,
+    zoom: Option<ZoomState>,
     last_drag_point: Option<Point>,
 }
 
@@ -437,15 +437,15 @@ impl Preview {
     fn press(
         &mut self,
         path: &PathBuf,
-        (spot, at, clicks): (AsideSpot, Point, usize),
+        (spot, at, clicks): (PreviewSpot, Point, usize),
         cx: &mut Cx<Self>,
     ) {
         match spot {
-            AsideSpot::Text | AsideSpot::Link => {
-                self.select(path, (at, clicks, spot == AsideSpot::Link), cx)
+            PreviewSpot::Text | PreviewSpot::Link => {
+                self.select(path, (at, clicks, spot == PreviewSpot::Link), cx)
             }
-            AsideSpot::Grip => cx.capture_pointer(PointerCapture::Drag),
-            AsideSpot::Zoom(button) => {
+            PreviewSpot::Grip => cx.capture_pointer(PointerCapture::Drag),
+            PreviewSpot::Zoom(button) => {
                 let op = match button {
                     ZoomButton::Out => ZoomOp::By(1.0 / STEP, None),
                     ZoomButton::Toggle => ZoomOp::Toggle,
@@ -454,7 +454,7 @@ impl Preview {
                 };
                 self.zoom(path, op, cx);
             }
-            AsideSpot::Picture => {
+            PreviewSpot::Picture => {
                 if let Some(shot) = self.text_previews.get_mut(path, cx) {
                     shot.last_drag_point = Some(at);
                     cx.capture_pointer(PointerCapture::Drag);
@@ -466,8 +466,8 @@ impl Preview {
     /// Протяжка: граница, картинка SVG или выделение.
     fn drag(&mut self, path: &PathBuf, (at, source): (Point, InputSource), cx: &mut Cx<Self>) {
         match source {
-            InputSource::Preview(AsideSpot::Grip) => self.drag_divider(path, at.x, cx),
-            InputSource::Preview(AsideSpot::Picture) => {
+            InputSource::Preview(PreviewSpot::Grip) => self.drag_divider(path, at.x, cx),
+            InputSource::Preview(PreviewSpot::Picture) => {
                 let from = (self.text_previews.get_mut(path, cx))
                     .and_then(|shot| shot.last_drag_point.replace(at));
                 if let Some(from) = from {
@@ -592,9 +592,9 @@ impl Component for Preview {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let AreaId::Preview(path) = area else {
             return;

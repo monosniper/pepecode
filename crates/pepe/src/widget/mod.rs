@@ -7,20 +7,20 @@ pub mod scrollbar;
 pub mod zoom;
 
 use pepe_ui::{
-    draw::{Display, Fonts, Look, pen::Pen},
-    keys::Act,
+    draw::{DrawList, Fonts, UiStyle, pen::Pen},
+    keys::KeyAction,
 };
 
 /// Мерка без рисунка.
-pub fn with_measuring_pen<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
-    let out = &mut Display::default();
+pub fn with_measuring_pen<R>(look: &UiStyle, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
+    let out = &mut DrawList::default();
 
     using(&Pen { out, look, fonts })
 }
 
 /// Действия `parts` одним списком из `N`: область берёт действия поля или списка и свои.
-pub const fn concat_actions<const N: usize>(parts: &[&[Act]]) -> [Act; N] {
-    let mut all = [Act::ALL[0]; N];
+pub const fn concat_actions<const N: usize>(parts: &[&[KeyAction]]) -> [KeyAction; N] {
+    let mut all = [KeyAction::ALL[0]; N];
     let (mut part, mut count) = (0, 0);
     while part < parts.len() {
         let mut at = 0;

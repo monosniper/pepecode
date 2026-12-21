@@ -521,7 +521,7 @@ fn search_line_is_edited_as_a_field() {
         let cell = |h: &Harness, at: f64| {
             let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
             let seen = h.exec.views();
-            let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::USUAL));
+            let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::DEFAULT));
 
             Point {
                 x: left + at * wide + 1.0,

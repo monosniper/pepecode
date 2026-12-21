@@ -3,35 +3,35 @@
 use std::sync::Arc;
 
 use crate::{
-    draw::{DocBlock, MethodSign},
-    syntax::Colors,
+    draw::{DocBlock, MethodIcon},
+    syntax::FileHighlight,
 };
 
 /// Оформление текста файла по его состоянию: цвета подсветки, вхождения поиска, знаки свёртки
 /// и интерфейсов, ссылка, замечания, подпись строки и изменённые строки.
 #[derive(Clone, Debug, Default)]
 pub struct TextDecorations {
-    pub tints: Option<Arc<Colors>>,
+    pub syntax_colors: Option<Arc<FileHighlight>>,
     /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
     pub tokens: Option<Arc<[crate::semantic::Token]>>,
     /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
-    pub marks: Arc<Vec<(usize, usize, usize)>>,
+    pub search_matches: Arc<Vec<(usize, usize, usize)>>,
     /// Строки, с которых можно свернуть код, и последняя скрываемая строка каждой.
     pub foldable: Arc<Vec<(usize, usize)>>,
     /// Имена интерфейсов и их методов: у строки такого имени стоит знак реализаций.
-    pub contracts: Arc<crate::syntax::Contracts>,
+    pub interface_names: Arc<crate::syntax::InterfaceNames>,
     /// Знаки у методов с родителем или наследниками, по порядку строк.
-    pub method_signs: Arc<Vec<MethodSign>>,
+    pub method_signs: Arc<Vec<MethodIcon>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
     pub problems: Arc<Vec<(usize, usize, usize, bool)>>,
     /// Строки начал замечаний: отметки у полосы прокрутки с подсказкой.
-    pub starts: Arc<Vec<Start>>,
+    pub problem_lines: Arc<Vec<ProblemLine>>,
     /// Подпись после конца строки с этим номером.
-    pub note: Option<(usize, String)>,
+    pub line_end_note: Option<(usize, String)>,
     /// Изменённые строки, по порядку: их фон подкрашен.
-    pub changed: Arc<Vec<usize>>,
+    pub changed_lines: Arc<Vec<usize>>,
     /// Докблоки, которые показываются оформленными, по порядку: у первой строки каждого знак
     /// переключения вида, а свёрнутый высокой строкой рисуется оформленным.
     pub docs: Arc<Vec<DocBlock>>,
@@ -39,7 +39,7 @@ pub struct TextDecorations {
 
 impl TextDecorations {
     /// Своё и чужое вместе: по каждому виду оформления - своё, если оно есть.
-    pub fn or(self, other: &TextDecorations) -> Self {
+    pub fn merged_with(self, other: &TextDecorations) -> Self {
         fn list<T>(own: Arc<Vec<T>>, other: &Arc<Vec<T>>) -> Arc<Vec<T>> {
             match own.is_empty() {
                 true => Arc::clone(other),
@@ -48,17 +48,17 @@ impl TextDecorations {
         }
 
         TextDecorations {
-            tints: self.tints.or_else(|| other.tints.clone()),
+            syntax_colors: self.syntax_colors.or_else(|| other.syntax_colors.clone()),
             tokens: self.tokens.or_else(|| other.tokens.clone()),
-            marks: list(self.marks, &other.marks),
+            search_matches: list(self.search_matches, &other.search_matches),
             foldable: list(self.foldable, &other.foldable),
-            contracts: list(self.contracts, &other.contracts),
+            interface_names: list(self.interface_names, &other.interface_names),
             method_signs: list(self.method_signs, &other.method_signs),
             link: self.link.or(other.link),
             problems: list(self.problems, &other.problems),
-            starts: list(self.starts, &other.starts),
-            note: self.note.or_else(|| other.note.clone()),
-            changed: list(self.changed, &other.changed),
+            problem_lines: list(self.problem_lines, &other.problem_lines),
+            line_end_note: self.line_end_note.or_else(|| other.line_end_note.clone()),
+            changed_lines: list(self.changed_lines, &other.changed_lines),
             docs: list(self.docs, &other.docs),
         }
     }
@@ -74,23 +74,23 @@ impl PartialEq for TextDecorations {
             }
         }
 
-        same(&self.tints, &other.tints)
+        same(&self.syntax_colors, &other.syntax_colors)
             && same(&self.tokens, &other.tokens)
-            && Arc::ptr_eq(&self.marks, &other.marks)
+            && Arc::ptr_eq(&self.search_matches, &other.search_matches)
             && Arc::ptr_eq(&self.foldable, &other.foldable)
-            && Arc::ptr_eq(&self.contracts, &other.contracts)
+            && Arc::ptr_eq(&self.interface_names, &other.interface_names)
             && Arc::ptr_eq(&self.method_signs, &other.method_signs)
             && Arc::ptr_eq(&self.problems, &other.problems)
-            && Arc::ptr_eq(&self.starts, &other.starts)
-            && Arc::ptr_eq(&self.changed, &other.changed)
+            && Arc::ptr_eq(&self.problem_lines, &other.problem_lines)
+            && Arc::ptr_eq(&self.changed_lines, &other.changed_lines)
             && Arc::ptr_eq(&self.docs, &other.docs)
-            && (self.link, &self.note) == (other.link, &other.note)
+            && (self.link, &self.line_end_note) == (other.link, &other.line_end_note)
     }
 }
 
 /// Строка, с которой начинаются замечания: среди них есть ошибка, их тексты через точку.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Start {
+pub struct ProblemLine {
     pub line: usize,
     pub error: bool,
     pub text: Arc<str>,
@@ -103,17 +103,20 @@ mod tests {
     #[test]
     fn decorations_of_two_owners_are_drawn_together() {
         let found = TextDecorations {
-            marks: Arc::new(vec![(1, 2, 3)]),
+            search_matches: Arc::new(vec![(1, 2, 3)]),
             link: Some((0, 1, 2)),
             ..Default::default()
         };
         let changed = TextDecorations {
-            changed: Arc::new(vec![4]),
+            changed_lines: Arc::new(vec![4]),
             link: Some((9, 9, 9)),
             ..Default::default()
         };
-        let both = found.clone().or(&changed);
-        assert_eq!((both.marks.len(), both.changed.len()), (1, 1));
+        let both = found.clone().merged_with(&changed);
+        assert_eq!(
+            (both.search_matches.len(), both.changed_lines.len()),
+            (1, 1)
+        );
         assert_eq!(both.link, found.link);
         assert!(both != found && both == both.clone());
     }

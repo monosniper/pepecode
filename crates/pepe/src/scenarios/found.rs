@@ -6,7 +6,7 @@ use std::fs;
 use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
 use pepe_ui::{
     draw::{Item, pen::Tone},
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::harness::{Harness, both};
@@ -28,7 +28,7 @@ fn caret(h: &Harness, name: &str) -> (usize, usize) {
 fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
     let decor = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
-    decor.map_or(Vec::new(), |decor| decor.marks.to_vec())
+    decor.map_or(Vec::new(), |decor| decor.search_matches.to_vec())
 }
 
 /// Надписи строки или окошка поиска.

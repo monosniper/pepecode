@@ -4,14 +4,14 @@
 pub(crate) mod files;
 pub(crate) mod grep;
 
-pub use files::FilesPlace;
-pub use grep::GrepPlace;
+pub use files::FilesLayout;
+pub use grep::GrepLayout;
 
-use super::{FindSpot, Mark, Pen, visible_rows};
+use super::{FindSpot, Pen, RowState, visible_rows};
 use crate::{
-    draw::{Area, Rect, geom::size, pen::list::FOOT},
-    keys::Act,
-    text::{Text, t},
+    draw::{Area, Rect, geom::scaled, pen::list::FOOT},
+    keys::KeyAction,
+    text::{UiText, t},
 };
 
 /// Нажимаемое в окошке.
@@ -26,24 +26,24 @@ pub enum FinderSpot {
 }
 
 /// Клавиши подвала обоих окошек.
-const KEYS: [(Act, Text); 2] = [
-    (Act::ListAccept, Text::Open),
-    (Act::ListOpenAside, Text::InOtherPane),
+const KEYS: [(KeyAction, UiText); 2] = [
+    (KeyAction::ListAccept, UiText::Open),
+    (KeyAction::ListOpenAside, UiText::InOtherPane),
 ];
 
-fn foot(pen: &mut Pen, rect: Rect, aside: &str) {
+fn draw_footer(pen: &mut Pen, rect: Rect, aside: &str) {
     pen.list_foot(rect, &KEYS.map(|(act, label)| (act, t(label))), aside);
 }
 
 /// Полоса списка: верх, высота строки, высота полосы.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Strip {
+pub struct ListArea {
     pub top: i32,
     pub row: usize,
     pub height: usize,
 }
 
-impl Strip {
+impl ListArea {
     /// Строка списка из `count` с верхом `top` под высотой `y`.
     pub(super) fn under(&self, y: f64, top: f64, count: usize) -> Option<usize> {
         let y = y - f64::from(self.top);
@@ -66,10 +66,10 @@ impl Strip {
     }
 }
 
-fn mark(picked: bool) -> Mark {
+fn mark(picked: bool) -> RowState {
     match picked {
-        true => Mark::Picked,
-        false => Mark::Plain,
+        true => RowState::Picked,
+        false => RowState::Plain,
     }
 }
 
@@ -86,10 +86,10 @@ const FILES_ROWS: usize = 10;
 
 /// Сколько строк из `count` видно в окне поиска файла посреди области высотой `height`.
 pub fn files_rows(scale: f32, height: usize, count: usize) -> usize {
-    let pitch = size(TALL + ROW_GAP, scale);
-    let top = size(FILES_TOP, scale);
-    let fixed = size(NAME_ROW, scale) + size(QUERY, scale) + 2 * size(LIST_PAD, scale);
-    let room = height.saturating_sub(fixed + size(FOOT, scale) + 2 * top);
+    let pitch = scaled(TALL + ROW_GAP, scale);
+    let top = scaled(FILES_TOP, scale);
+    let fixed = scaled(NAME_ROW, scale) + scaled(QUERY, scale) + 2 * scaled(LIST_PAD, scale);
+    let room = height.saturating_sub(fixed + scaled(FOOT, scale) + 2 * top);
 
     count.clamp(1, (room / pitch).clamp(1, FILES_ROWS))
 }
@@ -106,7 +106,7 @@ pub struct FileRow<'a> {
 
 /// Окно поиска файла для отрисовки.
 pub struct FilesView<'a, 'r> {
-    pub input: crate::draw::Input<'a>,
+    pub input: crate::draw::InputView<'a>,
     /// Строк в списке; строку по номеру даёт `row_at`, спрашиваются только видимые.
     pub count: usize,
     pub row_at: &'a dyn Fn(usize) -> FileRow<'r>,

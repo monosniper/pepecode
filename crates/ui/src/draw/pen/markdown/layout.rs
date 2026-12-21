@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use super::{Document, Line, Plate, TextRun, caption};
+use super::{BlockDecoration, Document, Line, TextRun, caption};
 use crate::{
     draw::{
         Face, Size,
@@ -10,24 +10,24 @@ use crate::{
             Pen,
             markdown::{
                 AFTER_HEADING, BEFORE_HEADING, CELL_PAD, CODE_PAD, GAP, ITEM, ITEM_GAP, MARK_GAP,
-                PAD_BOTTOM, PAD_LEFT, PAD_RIGHT, PAD_TOP, PRE_PAD, QUOTE, ROW, RULE, STAND,
-                STAND_GAP, STAND_PAD,
+                PAD_BOTTOM, PAD_LEFT, PAD_RIGHT, PAD_TOP, PLACEHOLDER_GAP, PLACEHOLDER_PAD,
+                PLACEHOLDER_SIZE, PRE_PAD, QUOTE, ROW, RULE,
             },
         },
     },
-    markdown::{Block, CELL, Image, Kind, Run, Style},
+    markdown::{Block, BlockKind, CELL, Image, Run, Style},
 };
 
 /// Начертание куска вида `style` в блоке вида `kind`.
-fn face_of(kind: &Kind, style: Style) -> Face {
+fn face_of(kind: &BlockKind, style: Style) -> Face {
     match kind {
-        Kind::Heading(1) => Face::Heading1,
-        Kind::Heading(2) => Face::Heading2,
-        Kind::Heading(_) => Face::Dialog,
-        Kind::Code => Face::Mono,
+        BlockKind::Heading(1) => Face::Heading1,
+        BlockKind::Heading(2) => Face::Heading2,
+        BlockKind::Heading(_) => Face::Dialog,
+        BlockKind::Code => Face::Mono,
         _ if style.code => Face::ProseCode,
-        Kind::Row(true) => Face::TableHead,
-        Kind::Row(false) => Face::Body,
+        BlockKind::Row(true) => Face::TableHead,
+        BlockKind::Row(false) => Face::Body,
         _ if style.strong => Face::ProseStrong,
         _ => Face::Prose,
     }
@@ -49,14 +49,14 @@ impl Pen<'_> {
             let block = &blocks[index];
             let quote = block.quoted as f32 * QUOTE * scale;
             let start = left + quote;
-            if matches!(block.kind, Kind::Heading(_)) && index > 0 {
+            if matches!(block.kind, BlockKind::Heading(_)) && index > 0 {
                 top += BEFORE_HEADING * scale;
             }
             match &block.kind {
-                Kind::Row(_) => {
+                BlockKind::Row(_) => {
                     let rows = blocks[index..]
                         .iter()
-                        .take_while(|block| matches!(block.kind, Kind::Row(_)))
+                        .take_while(|block| matches!(block.kind, BlockKind::Row(_)))
                         .count();
                     let rows = (&blocks[index..index + rows], index);
                     top = self.markdown_table(&mut document, rows, (start, right), top);
@@ -64,7 +64,7 @@ impl Pen<'_> {
                     top += GAP * scale;
                     continue;
                 }
-                Kind::Code => {
+                BlockKind::Code => {
                     let (above, side) = (PRE_PAD.0 * scale, PRE_PAD.1 * scale);
                     let line = self.line_of(Face::Mono);
                     let text: String = block.runs.iter().map(|run| run.text.as_str()).collect();
@@ -77,7 +77,7 @@ impl Pen<'_> {
                                 face: Face::Mono,
                                 style: Style::default(),
                                 x: 0.0,
-                                mark: false,
+                                is_list_marker: false,
                                 cell: false,
                                 url: None,
                             }],
@@ -92,21 +92,25 @@ impl Pen<'_> {
                         top += line;
                     }
                     top += above;
-                    let plate = (Plate::Pre, start, right, first, top - first);
+                    let plate = (BlockDecoration::Pre, start, right, first, top - first);
                     document.plates.push(plate);
                 }
-                Kind::Image(image) => {
+                BlockKind::Image(image) => {
                     let place = (block, index, &**image);
                     top += self.picture_place(&mut document, place, (start, right), top);
                 }
-                Kind::Rule => {
+                BlockKind::Rule => {
                     let tall = RULE * scale;
-                    document.plates.push((Plate::Rule, start, right, top, tall));
+                    document
+                        .plates
+                        .push((BlockDecoration::Rule, start, right, top, tall));
                     top += tall;
                 }
                 kind => {
                     let (indent, mark) = match kind {
-                        Kind::Item(depth, mark) => ((*depth + 1) as f32 * ITEM * scale, Some(mark)),
+                        BlockKind::Item(depth, mark) => {
+                            ((*depth + 1) as f32 * ITEM * scale, Some(mark))
+                        }
                         _ => (0.0, None),
                     };
                     let line_left = start + indent;
@@ -117,7 +121,7 @@ impl Pen<'_> {
                     {
                         // Знак пункта - перед первой строкой, в отступе пункта.
                         if let (0, Some(mark)) = (number, mark) {
-                            let size = self.measured(Face::Prose, mark);
+                            let size = self.text_width(Face::Prose, mark);
                             pieces.insert(
                                 0,
                                 TextRun {
@@ -125,7 +129,7 @@ impl Pen<'_> {
                                     face: Face::Prose,
                                     style: Style::default(),
                                     x: -size - MARK_GAP * scale,
-                                    mark: true,
+                                    is_list_marker: true,
                                     cell: false,
                                     url: None,
                                 },
@@ -146,12 +150,12 @@ impl Pen<'_> {
                 }
             }
             top += match &block.kind {
-                Kind::Heading(1) => GAP,
-                Kind::Heading(_) => AFTER_HEADING,
-                Kind::Item(..)
+                BlockKind::Heading(1) => GAP,
+                BlockKind::Heading(_) => AFTER_HEADING,
+                BlockKind::Item(..)
                     if matches!(
                         blocks.get(index + 1).map(|next| &next.kind),
-                        Some(Kind::Item(..))
+                        Some(BlockKind::Item(..))
                     ) =>
                 {
                     ITEM_GAP
@@ -186,7 +190,7 @@ impl Pen<'_> {
                 };
                 for word in words.into_iter().filter(|word| !word.is_empty()) {
                     let extra = if code { pad } else { 0.0 };
-                    let size = self.measured(face, word) + extra;
+                    let size = self.text_width(face, word) + extra;
                     if x + size > room && x > 0.0 {
                         lines.push((Vec::new(), ""));
                         x = 0.0;
@@ -206,7 +210,7 @@ impl Pen<'_> {
                             face,
                             style: run.style,
                             x,
-                            mark: false,
+                            is_list_marker: false,
                             cell: false,
                             url: run.url.clone(),
                         }),
@@ -252,7 +256,7 @@ impl Pen<'_> {
             for (column, cell) in row.iter().enumerate() {
                 let size: f32 = cell
                     .iter()
-                    .map(|(text, run)| self.measured(face_of(&block.kind, run.style), text))
+                    .map(|(text, run)| self.text_width(face_of(&block.kind, run.style), text))
                     .sum();
                 if widths.len() <= column {
                     widths.push(0.0);
@@ -274,16 +278,22 @@ impl Pen<'_> {
                         face,
                         style: run.style,
                         x: at,
-                        mark: false,
+                        is_list_marker: false,
                         cell: column > 0 && part == 0,
                         url: run.url.clone(),
                     });
-                    at += self.measured(face, text);
+                    at += self.text_width(face, text);
                 }
                 x += widths.get(column).copied().unwrap_or_default();
             }
-            let head = block.kind == Kind::Row(true);
-            let plate = (Plate::Row { head }, left, left + width, top, height);
+            let head = block.kind == BlockKind::Row(true);
+            let plate = (
+                BlockDecoration::Row { head },
+                left,
+                left + width,
+                top,
+                height,
+            );
             document.plates.push(plate);
             document.lines.push(Line {
                 pieces,
@@ -311,7 +321,7 @@ impl Pen<'_> {
     ) -> f32 {
         let scale = self.look.scale.ui;
         let room = (right - left).max(1.0);
-        let (plate, width, tall) = match &image.shown {
+        let (plate, width, tall) = match &image.raster {
             Some(shown) => {
                 let natural = (
                     shown.natural.0 as f32 * scale,
@@ -319,12 +329,17 @@ impl Pen<'_> {
                 );
                 let width = natural.0.min(room).round().max(1.0);
                 let tall = (natural.1 * width / natural.0.max(1.0)).round().max(1.0);
-                (Plate::Picture(index), width, tall)
+                (BlockDecoration::Picture(index), width, tall)
             }
             None => {
-                let text = self.measured(Face::Prose, &caption(block, image));
-                let inner = Size::S16.width(scale) + (2.0 * STAND_PAD + STAND_GAP) * scale;
-                (Plate::Stand(index), (inner + text).min(room), STAND * scale)
+                let text = self.text_width(Face::Prose, &caption(block, image));
+                let inner =
+                    Size::S16.width(scale) + (2.0 * PLACEHOLDER_PAD + PLACEHOLDER_GAP) * scale;
+                (
+                    BlockDecoration::ImagePlaceholder(index),
+                    (inner + text).min(room),
+                    PLACEHOLDER_SIZE * scale,
+                )
             }
         };
         document.plates.push((plate, left, left + width, top, tall));
@@ -346,7 +361,8 @@ fn join(lines: &mut [Line], blocks: &[Block]) {
                 .is_some_and(|(before, now)| {
                     matches!(
                         (&before.kind, &now.kind),
-                        (Kind::Item(..), Kind::Item(..)) | (Kind::Row(_), Kind::Row(_))
+                        (BlockKind::Item(..), BlockKind::Item(..))
+                            | (BlockKind::Row(_), BlockKind::Row(_))
                     )
                 });
             lines[index].separator = if tight { "\n" } else { "\n\n" };

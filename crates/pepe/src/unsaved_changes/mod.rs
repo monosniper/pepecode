@@ -5,7 +5,7 @@ pub mod view;
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use pepe_ui::text::{Text as Label, t};
+use pepe_ui::text::{UiText as Label, t};
 
 use crate::session::msg::SessionMsg;
 use crate::{

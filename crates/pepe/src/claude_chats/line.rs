@@ -1,8 +1,8 @@
 //! Строка сообщения Claude: поле на месте строки статуса, его вид и что под указателем.
 
 use pepe_ui::{
-    draw::{Area, Display, FieldSpot, Look, pen::Pen},
-    text::{Text, t},
+    draw::{Area, DrawList, FieldLayout, UiStyle, pen::Pen},
+    text::{UiText, t},
 };
 
 use super::view::MESSAGE_LINE;
@@ -73,9 +73,9 @@ fn area(seen: &ViewReader) -> Option<Area> {
 }
 
 /// Поле в окне и угол строки.
-pub(super) fn spot(seen: &ViewReader) -> Option<(FieldSpot, Area)> {
+pub(super) fn spot(seen: &ViewReader) -> Option<(FieldLayout, Area)> {
     let area = area(seen)?;
-    let label = t(Text::ClaudeLabel);
+    let label = t(UiText::ClaudeLabel);
     let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
         pen.status_field(area.width, label)
     });
@@ -113,12 +113,12 @@ impl MessageLine {
         }
     }
 
-    pub(super) fn paint(&self, (look, seen): (&Look, &ViewReader), out: &mut Display) {
+    pub(super) fn paint(&self, (look, seen): (&UiStyle, &ViewReader), out: &mut DrawList) {
         let Some(area) = area(seen) else {
             return;
         };
         let lit = seen.hovered_source(&MESSAGE_LINE) == Some(InputSource::Text);
-        let (label, input) = (t(Text::ClaudeLabel), self.field.input());
+        let (label, input) = (t(UiText::ClaudeLabel), self.field.input());
         out.part(area, |out| {
             let mut pen = Pen {
                 out,

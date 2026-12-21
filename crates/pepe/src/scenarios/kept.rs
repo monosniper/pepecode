@@ -11,7 +11,7 @@ use pepe_lib::session::{
     places::places,
     projects::{parse, session_name},
 };
-use pepe_ui::text::{Text as Label, t};
+use pepe_ui::text::{UiText as Label, t};
 
 use super::harness::{self, Harness, both};
 use crate::{

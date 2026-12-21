@@ -7,7 +7,7 @@ use std::{
 
 use pepe_core::is_outside_project;
 use pepe_lib::editor::tabs::CloseAction;
-use pepe_ui::draw::pen::{Tab as Drawn, flag_of};
+use pepe_ui::draw::pen::{Tab as Drawn, worst_problem_under};
 
 use super::{Panes, tab_bar_layout::TabBarLayout};
 use crate::{
@@ -128,10 +128,10 @@ impl Panes {
             dirty: (seen.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
             tint: names(seen).map(|names| (path, names)),
-            flagged: flag_of(files_with_problems(seen), path, false),
+            problem_is_error: worst_problem_under(files_with_problems(seen), path, false),
             shown: false,
             lit: false,
-            closing: false,
+            close_hovered: false,
         }
     }
 }

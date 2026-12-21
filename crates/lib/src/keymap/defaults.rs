@@ -3,23 +3,27 @@
 //! Id действий (`Act::id`) не меняются: по ним файл настроек находит действие.
 
 use pepe_ui::keys::{
-    Act::{self, *},
     Context::{self, *},
+    KeyAction::{self, *},
     KeyName::{self, *},
-    Labels, Mods, Stroke,
+    Mods, Shortcut, ShortcutLabels,
 };
 
 /// Сочетания действия в контекстах; неизменяемые не перенастраиваются и во вкладке "Клавиши"
 /// не показываются.
 #[derive(Debug)]
 pub struct Binding {
-    pub act: Act,
+    pub act: KeyAction,
     pub contexts: &'static [Context],
-    pub strokes: &'static [Stroke],
+    pub strokes: &'static [Shortcut],
     pub fixed: bool,
 }
 
-const fn row(act: Act, contexts: &'static [Context], strokes: &'static [Stroke]) -> Binding {
+const fn row(
+    act: KeyAction,
+    contexts: &'static [Context],
+    strokes: &'static [Shortcut],
+) -> Binding {
     Binding {
         act,
         contexts,
@@ -28,7 +32,11 @@ const fn row(act: Act, contexts: &'static [Context], strokes: &'static [Stroke])
     }
 }
 
-const fn fixed(act: Act, contexts: &'static [Context], strokes: &'static [Stroke]) -> Binding {
+const fn fixed(
+    act: KeyAction,
+    contexts: &'static [Context],
+    strokes: &'static [Shortcut],
+) -> Binding {
     Binding {
         act,
         contexts,
@@ -37,29 +45,29 @@ const fn fixed(act: Act, contexts: &'static [Context], strokes: &'static [Stroke
     }
 }
 
-const fn k(key: KeyName) -> Stroke {
-    Stroke::new(Mods::NONE, key)
+const fn k(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::NONE, key)
 }
-const fn c(key: KeyName) -> Stroke {
-    Stroke::new(Mods::CTRL, key)
+const fn c(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::CTRL, key)
 }
-const fn a(key: KeyName) -> Stroke {
-    Stroke::new(Mods::ALT, key)
+const fn a(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::ALT, key)
 }
-const fn s(key: KeyName) -> Stroke {
-    Stroke::new(Mods::SHIFT, key)
+const fn s(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::SHIFT, key)
 }
-const fn cs(key: KeyName) -> Stroke {
-    Stroke::new(Mods::CTRL.with(Mods::SHIFT), key)
+const fn cs(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::CTRL.with(Mods::SHIFT), key)
 }
-const fn ca(key: KeyName) -> Stroke {
-    Stroke::new(Mods::CTRL.with(Mods::ALT), key)
+const fn ca(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::CTRL.with(Mods::ALT), key)
 }
-const fn sa(key: KeyName) -> Stroke {
-    Stroke::new(Mods::ALT.with(Mods::SHIFT), key)
+const fn sa(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::ALT.with(Mods::SHIFT), key)
 }
-const fn cas(key: KeyName) -> Stroke {
-    Stroke::new(Mods::CTRL.with(Mods::ALT).with(Mods::SHIFT), key)
+const fn cas(key: KeyName) -> Shortcut {
+    Shortcut::new(Mods::CTRL.with(Mods::ALT).with(Mods::SHIFT), key)
 }
 const fn l(letter: u8) -> KeyName {
     Letter(letter)
@@ -260,38 +268,38 @@ const NONE: &str = "none";
 /// Раскладка: умолчания и переопределения пользователя по порядку файла настроек.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct Bindings {
-    own: Vec<(Act, Vec<Stroke>)>,
+    own: Vec<(KeyAction, Vec<Shortcut>)>,
 }
 
 /// Почему сочетание не назначено.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Refusal {
     /// У действия нет перенастраиваемых сочетаний.
-    Fixed(Act),
+    Fixed(KeyAction),
     /// В этом контексте сочетание у неизменяемого действия.
-    Locked(Stroke, Context),
+    Locked(Shortcut, Context),
     /// Клавиша без Ctrl, Alt и Super набирает текст в этом контексте.
-    Types(Stroke, Context),
+    Types(Shortcut, Context),
     /// Сочетание уже назначено пользователем другому действию в этом контексте.
     Collision {
-        stroke: Stroke,
+        stroke: Shortcut,
         context: Context,
-        first: Act,
+        first: KeyAction,
     },
 }
 
 /// Сочетание действия в контексте.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct Bound {
-    pub act: Act,
+    pub act: KeyAction,
     pub context: Context,
-    pub stroke: Stroke,
+    pub stroke: Shortcut,
     pub fixed: bool,
 }
 
 /// Контекст, сочетания которого работают и в `context`, если у него своего такого нет.
 /// В вопросе о файле - только сочетания с Ctrl.
-pub fn parent(context: Context, stroke: Stroke) -> Option<Context> {
+pub fn parent(context: Context, stroke: Shortcut) -> Option<Context> {
     match context {
         Context::Completion | Context::Signature => Some(Context::Editor),
         Context::Question if stroke.mods.has(Mods::CTRL) => Some(Context::Editor),
@@ -324,19 +332,19 @@ fn types_in(context: Context) -> bool {
 }
 
 /// Перенастраиваемые сочетания действия по умолчанию.
-pub(super) fn changeable(act: Act) -> Option<&'static Binding> {
+pub(super) fn changeable(act: KeyAction) -> Option<&'static Binding> {
     DEFAULTS.iter().find(|row| row.act == act && !row.fixed)
 }
 
 impl Bindings {
-    fn own(&self, act: Act) -> Option<&[Stroke]> {
+    fn own(&self, act: KeyAction) -> Option<&[Shortcut]> {
         let own = self.own.iter().find(|(owned, _)| *owned == act);
 
         own.map(|(_, strokes)| strokes.as_slice())
     }
 
     /// Пользовательское действие с этим сочетанием в контексте.
-    fn owner(&self, context: Context, stroke: Stroke) -> Option<Act> {
+    fn owner(&self, context: Context, stroke: Shortcut) -> Option<KeyAction> {
         self.own
             .iter()
             .filter(|(act, strokes)| {
@@ -373,18 +381,18 @@ impl Bindings {
     }
 
     /// Сочетания действия: первые - в подписях.
-    pub fn strokes(&self, act: Act) -> Vec<Stroke> {
+    pub fn strokes(&self, act: KeyAction) -> Vec<Shortcut> {
         strokes_in(&self.table(), act)
     }
 
     /// Изменено ли действие пользователем.
-    pub fn changed(&self, act: Act) -> bool {
+    pub fn changed(&self, act: KeyAction) -> bool {
         self.own(act).is_some()
     }
 
     /// Назначает действию сочетания `strokes` целиком; список, равный умолчанию, снимает
     /// переопределение.
-    pub fn set(&mut self, act: Act, strokes: Vec<Stroke>) -> Result<(), Refusal> {
+    pub fn set(&mut self, act: KeyAction, strokes: Vec<Shortcut>) -> Result<(), Refusal> {
         let row = changeable(act).ok_or(Refusal::Fixed(act))?;
         let table = self.table();
         for &stroke in &strokes {
@@ -392,7 +400,7 @@ impl Bindings {
                 let bare = !stroke.mods.has(Mods::CTRL)
                     && !stroke.mods.has(Mods::ALT)
                     && !stroke.mods.has(Mods::SUPER);
-                if bare && stroke.key.types() && types_in(context) {
+                if bare && stroke.key.types_text() && types_in(context) {
                     return Err(Refusal::Types(stroke, context));
                 }
                 let same = table.iter().filter(|bound| {
@@ -423,7 +431,7 @@ impl Bindings {
     /// Действие на сочетание `stroke` в цепочке контекстов `chain` (ближний к месту первым).
     /// Сначала точное совпадение; без него - сочетание с той же клавишей, модификаторы которого
     /// все зажаты, а из таких - с наибольшим их числом.
-    pub fn find(&self, stroke: Stroke, chain: &[Context]) -> Option<Act> {
+    pub fn find(&self, stroke: Shortcut, chain: &[Context]) -> Option<KeyAction> {
         let table = self.table();
         let exact = chain.iter().find_map(|&context| {
             let bound = table
@@ -433,7 +441,7 @@ impl Bindings {
         });
         // Из равных - первое по таблице умолчаний во всей цепочке.
         let loose = || {
-            let mut best: Option<(u32, Act)> = None;
+            let mut best: Option<(u32, KeyAction)> = None;
             for bound in table.iter().filter(|bound| {
                 chain.contains(&bound.context)
                     && bound.stroke.key == stroke.key
@@ -451,7 +459,7 @@ impl Bindings {
     }
 
     /// Действия с этим сочетанием во всех контекстах.
-    pub fn same(&self, stroke: Stroke) -> Vec<(Act, Context)> {
+    pub fn same(&self, stroke: Shortcut) -> Vec<(KeyAction, Context)> {
         let table = self.table();
 
         table
@@ -463,7 +471,7 @@ impl Bindings {
 
     /// Одно сочетание в контексте и в его предке: (контекст, сочетание, действие в нём,
     /// действие предка). Работает действие контекста.
-    pub fn overlaps(&self) -> Vec<(Context, Stroke, Act, Act)> {
+    pub fn overlaps(&self) -> Vec<(Context, Shortcut, KeyAction, KeyAction)> {
         let table = self.table();
         let mut found = Vec::new();
         for near in &table {
@@ -481,8 +489,8 @@ impl Bindings {
     }
 
     /// Подписи первых сочетаний действий.
-    pub fn labels(&self) -> Labels {
-        Labels::new(Act::ALL.iter().filter_map(|&act| {
+    pub fn labels(&self) -> ShortcutLabels {
+        ShortcutLabels::new(KeyAction::ALL.iter().filter_map(|&act| {
             let first = match changeable(act) {
                 Some(_) => self.strokes(act).first().copied(),
                 None => DEFAULTS
@@ -497,7 +505,7 @@ impl Bindings {
 
 /// Сочетания действия по таблице раскладки (`Bindings::table`): в первом его перенастраиваемом
 /// контексте.
-pub fn strokes_in(table: &[Bound], act: Act) -> Vec<Stroke> {
+pub fn strokes_in(table: &[Bound], act: KeyAction) -> Vec<Shortcut> {
     let first = table.iter().find(|bound| bound.act == act && !bound.fixed);
     let context = first.map(|bound| bound.context);
 
@@ -509,12 +517,12 @@ pub fn strokes_in(table: &[Bound], act: Act) -> Vec<Stroke> {
 }
 
 /// Действие по id файла настроек.
-pub fn act(id: &str) -> Option<Act> {
-    Act::ALL.iter().copied().find(|act| act.id() == id)
+pub fn act(id: &str) -> Option<KeyAction> {
+    KeyAction::ALL.iter().copied().find(|act| act.id() == id)
 }
 
 /// Значение `key.*`: сочетания через ", " в каноническом виде; `none` - без сочетаний.
-pub fn write(strokes: &[Stroke]) -> String {
+pub fn write(strokes: &[Shortcut]) -> String {
     if strokes.is_empty() {
         return NONE.to_owned();
     }
@@ -525,7 +533,7 @@ pub fn write(strokes: &[Stroke]) -> String {
 
 /// Разбирает значение `key.*`; ошибка - часть, которую не удалось понять. Регистр и порядок
 /// модификаторов не важны.
-pub fn parse(value: &str) -> Result<Vec<Stroke>, String> {
+pub fn parse(value: &str) -> Result<Vec<Shortcut>, String> {
     if value.trim().eq_ignore_ascii_case(NONE) {
         return Ok(Vec::new());
     }
@@ -541,7 +549,7 @@ pub fn parse(value: &str) -> Result<Vec<Stroke>, String> {
 }
 
 /// Одно сочетание вида `Ctrl+Shift+D`.
-fn stroke(piece: &str) -> Option<Stroke> {
+fn stroke(piece: &str) -> Option<Shortcut> {
     let mut parts: Vec<&str> = piece.split('+').map(str::trim).collect();
     let key = KeyName::from_file_name(parts.pop()?)?;
     let mut mods = Mods::NONE;
@@ -552,5 +560,5 @@ fn stroke(piece: &str) -> Option<Stroke> {
         mods = mods.with(*named);
     }
 
-    Some(Stroke::new(mods, key))
+    Some(Shortcut::new(mods, key))
 }

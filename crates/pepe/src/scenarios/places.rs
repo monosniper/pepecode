@@ -2,7 +2,7 @@
 
 use std::time::Duration;
 
-use pepe_ui::text::{Text, t};
+use pepe_ui::text::{UiText, t};
 
 use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, both};
 use crate::{
@@ -237,7 +237,7 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
         });
         assert_eq!(h.exec.cursor(), Cursor::Text);
         h.quit();
-        let button = h.label(&MODAL, t(Text::Cancel));
+        let button = h.label(&MODAL, t(UiText::Cancel));
         h.key("Esc");
         h.exec.move_pointer(button);
         assert_eq!(h.exec.cursor(), Cursor::Text);

@@ -13,7 +13,7 @@ const PAD: f32 = 8.0;
 const GAP: f32 = 6.0;
 const ICON: f32 = 20.0;
 /// Круглые кнопки окна: сторона, шаг между центрами, отступ от правого края.
-const ROUND: f32 = 24.0;
+const WINDOW_BUTTON_SIZE: f32 = 24.0;
 const STEP: f32 = 36.0;
 const RIGHT: f32 = 4.0;
 
@@ -32,7 +32,7 @@ pub enum Button {
 const WINDOW: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
 
 pub fn title_height(scale: f32) -> usize {
-    crate::draw::geom::size(HEIGHT, scale)
+    crate::draw::geom::scaled(HEIGHT, scale)
 }
 
 /// Что написано на кнопках проекта и ветки; пустое имя - кнопки нет.
@@ -56,14 +56,14 @@ impl Title {
 
     /// Верх и высота кнопок проекта и ветки в заголовке высотой `height`.
     pub fn button(height: usize, scale: f32) -> (i32, usize) {
-        let button = crate::draw::geom::size(BUTTON, scale);
+        let button = crate::draw::geom::scaled(BUTTON, scale);
 
         ((height as i32 - button as i32) / 2, button)
     }
 
     /// Верх и сторона круглых кнопок окна.
-    pub fn round(height: usize, scale: f32) -> (i32, usize) {
-        let round = crate::draw::geom::size(ROUND, scale);
+    pub fn window_button(height: usize, scale: f32) -> (i32, usize) {
+        let round = crate::draw::geom::scaled(WINDOW_BUTTON_SIZE, scale);
 
         ((height as i32 - round as i32) / 2, round)
     }
@@ -104,5 +104,5 @@ impl Title {
 
 /// Середина кнопки окна номер `index` слева направо в заголовке шириной `width`.
 fn window_center(index: usize, width: usize, scale: f32) -> f32 {
-    width as f32 - (RIGHT + ROUND / 2.0 + (2 - index) as f32 * STEP) * scale
+    width as f32 - (RIGHT + WINDOW_BUTTON_SIZE / 2.0 + (2 - index) as f32 * STEP) * scale
 }

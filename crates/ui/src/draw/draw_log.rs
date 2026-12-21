@@ -46,19 +46,19 @@ impl From<Area> for Place {
 }
 
 #[derive(Clone, Debug, PartialEq)]
-pub struct Drawn {
+pub struct DrawnItem {
     pub kind: Kind,
     pub place: Place,
     pub color: u32,
 }
 
 thread_local! {
-    static LIST: RefCell<Vec<Drawn>> = const { RefCell::new(Vec::new()) };
+    static LIST: RefCell<Vec<DrawnItem>> = const { RefCell::new(Vec::new()) };
 }
 
 /// Записывает нарисованное в области `area` холста: `place` - от её угла, запись - обрезанная
 /// по области, в координатах кадра; вне области - не пишется.
-pub(super) fn note(kind: Kind, area: Area, place: (f32, f32, f32, f32), color: u32) {
+pub(super) fn log_drawn(kind: Kind, area: Area, place: (f32, f32, f32, f32), color: u32) {
     let (left, top, right, bottom) = place;
     let (x, y) = (area.left as f32, area.top as f32);
     let place = Place {
@@ -68,7 +68,7 @@ pub(super) fn note(kind: Kind, area: Area, place: (f32, f32, f32, f32), color: u
         bottom: y + bottom.min(area.height as f32),
     };
     if place.left < place.right && place.top < place.bottom {
-        LIST.with(|list| list.borrow_mut().push(Drawn { kind, place, color }));
+        LIST.with(|list| list.borrow_mut().push(DrawnItem { kind, place, color }));
     }
 }
 
@@ -77,6 +77,6 @@ pub fn clear() {
 }
 
 /// Нарисованное с начала кадра, по порядку рисования.
-pub fn list() -> Vec<Drawn> {
+pub fn list() -> Vec<DrawnItem> {
     LIST.with(|list| list.borrow().clone())
 }

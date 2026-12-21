@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_ui::{keys::Act as K, syntax::Span, text::Text};
+use pepe_ui::{keys::KeyAction as K, syntax::Span, text::UiText};
 
 use crate::exec::{
     ComponentId, QuestionId, Responder,
@@ -89,7 +89,7 @@ pub struct MenuRequest {
 /// Шапка списка мест.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PlacesHeader {
-    pub title: Text,
+    pub title: UiText,
     /// Имя, о котором спросили.
     pub name: String,
     /// Скрытые виды использований битами; `Some` - в шапке их переключатели, и цифры - их.

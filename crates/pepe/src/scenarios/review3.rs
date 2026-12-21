@@ -9,7 +9,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, Cursor, Input, K, Stroke},
+        input::{Action, Button, Cursor, Input, K, Shortcut},
         place_of,
         view::{Area, AreaId, AreaRef, Point, PointerTarget},
     },
@@ -221,7 +221,7 @@ fn recording_takes_strokes_instead_of_acts() {
         h.key("Ctrl+Z");
         h.key("Esc");
         let heard = |name: &str| {
-            let stroke: Option<Stroke> = pressed(name).stroke();
+            let stroke: Option<Shortcut> = pressed(name).stroke();
             assert!(stroke.is_some());
 
             (LIST, Input::Shortcut(stroke))

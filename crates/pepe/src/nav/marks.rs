@@ -237,7 +237,8 @@ impl Nav {
             return self.open_menu(places, (method, mark.name, None), anchor, cx);
         }
         let decor = cx.read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
-        let contract = decor.and_then(|decor| decor.contracts.iter().find(|it| it.line == line));
+        let contract =
+            decor.and_then(|decor| decor.interface_names.iter().find(|it| it.line == line));
         if let Some(place) = contract {
             let from = Cursor {
                 line,

@@ -16,7 +16,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::code::{FOLD, GIT, MARK, TEXT_PAD},
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 use serde_json::{Value, json};
 
@@ -781,8 +781,15 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
     let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
         let all = it.method_signs.iter();
-        all.map(|sign| (sign.line, sign.up, sign.inherited, sign.tip.to_string()))
-            .collect()
+        all.map(|sign| {
+            (
+                sign.line,
+                sign.to_parent,
+                sign.inherited,
+                sign.tip.to_string(),
+            )
+        })
+        .collect()
     });
 
     signs.unwrap_or_default()
@@ -1086,7 +1093,7 @@ fn interface_signs_below_an_inserted_line_follow_their_text() {
             let decor = h
                 .see::<Decorations>(&(ComponentId::Highlighting, h.path("marks.php")))
                 .unwrap();
-            let contracts: Vec<(usize, usize)> = (decor.contracts.iter())
+            let contracts: Vec<(usize, usize)> = (decor.interface_names.iter())
                 .map(|it| (it.line, it.column))
                 .collect();
 
@@ -1245,7 +1252,9 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
         h.settle();
         let changed = |h: &Harness| {
             let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-            decor.map(|it| it.changed.to_vec()).unwrap_or_default()
+            decor
+                .map(|it| it.changed_lines.to_vec())
+                .unwrap_or_default()
         };
         let column = AreaRef {
             component: ComponentId::Vcs,

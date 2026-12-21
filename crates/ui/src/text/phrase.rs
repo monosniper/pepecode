@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Debug, Display};
 
-use super::{Text, lang};
+use super::{UiText, lang};
 
 /// Фраза интерфейса с подстановками: показывается через `Display` (`format!`, `to_string`).
 #[derive(Clone, Copy)]
@@ -142,11 +142,11 @@ pub enum Phrase<'a> {
     BadName(&'a dyn Display),
     UnsavedIn(&'a dyn Display),
     Act {
-        act: Text,
+        act: UiText,
         name: &'a dyn Display,
     },
     ActCount {
-        act: Text,
+        act: UiText,
         count: usize,
     },
     Done {

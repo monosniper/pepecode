@@ -16,7 +16,7 @@ use crate::{
         file_undo::{FileOpResult, Step, about, mark},
     },
     infra::util::name as name_of,
-    text::{Phrase, Text, t},
+    text::{Phrase, UiText, t},
 };
 
 /// Содержимое каталога `dir`.
@@ -60,13 +60,13 @@ pub fn refusal(path: &Path, error: &io::Error) -> String {
         .map_or_else(String::new, |name| name.to_string_lossy().into());
     match error.kind() {
         io::ErrorKind::AlreadyExists => Phrase::Exists(&name).to_string(),
-        io::ErrorKind::PermissionDenied => t(Text::NoWriteRights).into(),
+        io::ErrorKind::PermissionDenied => t(UiText::NoWriteRights).into(),
         _ => error.to_string(),
     }
 }
 
 /// Название действия `act` над путём `path` для отмены и строки статуса.
-pub fn act(act: Text, path: &Path) -> String {
+pub fn act(act: UiText, path: &Path) -> String {
     Phrase::Act {
         act,
         name: &name_of(path),
@@ -77,9 +77,9 @@ pub fn act(act: Text, path: &Path) -> String {
 /// Название переноса, переименования или копирования (`copy`) пар `pairs`.
 pub fn transferred_what(copy: bool, pairs: &[(PathBuf, PathBuf)]) -> String {
     match (copy, pairs) {
-        (true, _) => about(Text::ActCopying, pairs),
-        (false, [(old, new)]) if old.parent() == new.parent() => about(Text::ActRenaming, pairs),
-        (false, _) => about(Text::ActMoving, pairs),
+        (true, _) => about(UiText::ActCopying, pairs),
+        (false, [(old, new)]) if old.parent() == new.parent() => about(UiText::ActRenaming, pairs),
+        (false, _) => about(UiText::ActMoving, pairs),
     }
 }
 

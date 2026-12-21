@@ -1,6 +1,6 @@
 //! Общие помощники: календарь, путь после переезда, чтение чужого файла.
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use std::fs;
 use std::io::{self, BufRead, Read};
 use std::path::{Path, PathBuf};
@@ -55,11 +55,11 @@ pub fn located(path: &Path, root: &Path, home: &Path) -> String {
 /// Размер в байтах, как его пишет файловый менеджер.
 pub fn size(bytes: u64) -> String {
     let units = [
-        t(Text::UnitB),
-        t(Text::UnitKb),
-        t(Text::UnitMb),
-        t(Text::UnitGb),
-        t(Text::UnitTb),
+        t(UiText::UnitB),
+        t(UiText::UnitKb),
+        t(UiText::UnitMb),
+        t(UiText::UnitGb),
+        t(UiText::UnitTb),
     ];
     let (mut value, mut unit) = (bytes as f64, 0);
     while value >= 1024.0 && unit + 1 < units.len() {
@@ -79,7 +79,7 @@ pub fn size(bytes: u64) -> String {
 pub fn regular(path: &Path, limit: u64) -> io::Result<()> {
     let meta = fs::metadata(path)?;
     if !meta.is_file() {
-        return Err(io::Error::other(t(Text::NotRegularFile)));
+        return Err(io::Error::other(t(UiText::NotRegularFile)));
     }
     if meta.len() > limit {
         return Err(io::Error::other(

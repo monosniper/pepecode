@@ -2,24 +2,24 @@
 
 use std::path::PathBuf;
 
-use super::{Pen, Solid, list::Row};
+use super::{FilledButton, Pen, list::RowBackground};
 use crate::{
     draw::{
         Area, Face, Icon, Item, Rect,
         hits::EmptyItem,
         pen::{
-            button::Fill,
-            list::{Mark, ROW_BUTTON_ROOM, Surface},
+            button::FilledButtonKind,
+            list::{ROW_BUTTON_ROOM, RowState, Surface},
         },
     },
-    keys::Act,
+    keys::KeyAction,
     picture::{Picture, shrink},
-    text::{Phrase, Text, t},
+    text::{Phrase, UiText, t},
 };
 
 /// Место на стартовом экране.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spot {
+pub enum WelcomeSpot {
     /// Кнопка "Открыть папку".
     Open,
     /// Строка недавнего проекта.
@@ -29,7 +29,7 @@ pub enum Spot {
 }
 
 /// Места частей стартового экрана от угла его области.
-pub struct WelcomePlace {
+pub struct WelcomeLayout {
     /// Левый край текста колонки и верх экрана.
     origin: (f32, f32),
     button: Rect,
@@ -39,7 +39,7 @@ pub struct WelcomePlace {
     edges: (f32, f32),
 }
 
-impl WelcomePlace {
+impl WelcomeLayout {
     /// В области `area` с `recent` недавними проектами.
     pub fn new(pen: &Pen, area: Area, recent: usize) -> Self {
         let scale = pen.look.scale.ui;
@@ -65,7 +65,7 @@ impl WelcomePlace {
             })
             .collect();
 
-        WelcomePlace {
+        WelcomeLayout {
             origin: (left, top),
             button,
             rows,
@@ -84,9 +84,9 @@ impl WelcomePlace {
     }
 
     /// Что под точкой области.
-    pub fn under(&self, pen: &Pen, at: (f64, f64)) -> Option<Spot> {
+    pub fn under(&self, pen: &Pen, at: (f64, f64)) -> Option<WelcomeSpot> {
         if self.button.contains(at) {
-            return Some(Spot::Open);
+            return Some(WelcomeSpot::Open);
         }
         let (index, row) = self
             .rows
@@ -94,8 +94,8 @@ impl WelcomePlace {
             .enumerate()
             .find(|(_, row)| row.contains(at))?;
         match self.cross(pen, *row).contains(at) {
-            true => Some(Spot::Forget(index)),
-            false => Some(Spot::Recent(index)),
+            true => Some(WelcomeSpot::Forget(index)),
+            false => Some(WelcomeSpot::Recent(index)),
         }
     }
 
@@ -105,7 +105,7 @@ impl WelcomePlace {
         &self,
         pen: &mut Pen,
         (recent, picked): (&[(PathBuf, String)], usize),
-        hot: Option<Spot>,
+        hot: Option<WelcomeSpot>,
         logo: Option<&Picture>,
     ) {
         let theme = pen.look.theme;
@@ -125,11 +125,11 @@ impl WelcomePlace {
         let version = Phrase::Version(env!("CARGO_PKG_VERSION")).to_string();
         let version_top = top as i32 + (53.0 * scale) as i32;
         pen.write(Face::Small, &version, (name_left, version_top), theme.dim);
-        pen.solid(Solid {
+        pen.solid(FilledButton {
             rect: self.button,
-            kind: Fill::Primary,
+            kind: FilledButtonKind::Primary,
             surface: theme.background,
-            lit: hot == Some(Spot::Open),
+            lit: hot == Some(WelcomeSpot::Open),
             disabled: false,
             focus: picked == 0,
             sign: Some(Icon::Folder),
@@ -140,27 +140,27 @@ impl WelcomePlace {
             return;
         }
         let heading_top = (top + HEADING_TOP * scale) as i32;
-        let heading = t(Text::RecentProjects);
+        let heading = t(UiText::RecentProjects);
         pen.write(Face::Title, heading, (left, heading_top), theme.text);
-        let hint = Phrase::OpenBy(&pen.look.keys.get(Act::ListAccept)).to_string();
+        let hint = Phrase::OpenBy(&pen.look.keys.get(KeyAction::ListAccept)).to_string();
         let right = left + (COLUMN - 2.0 * SIDE) * scale;
         let hint_left = right - pen.width(Face::Caption, &hint);
         let hint_top = heading_top + (2.0 * scale) as i32;
         pen.write(Face::Caption, &hint, (hint_left, hint_top), theme.dim);
         for (index, (rect, (path, label))) in self.rows.iter().zip(recent).enumerate() {
             let mark = match picked == index + 1 {
-                true => Mark::Picked,
-                false => Mark::Plain,
+                true => RowState::Picked,
+                false => RowState::Plain,
             };
-            let lit = hot == Some(Spot::Recent(index));
-            let crossed = hot == Some(Spot::Forget(index));
-            let ink = pen.row(Row {
+            let lit = hot == Some(WelcomeSpot::Recent(index));
+            let crossed = hot == Some(WelcomeSpot::Forget(index));
+            let ink = pen.row(RowBackground {
                 rect: *rect,
                 mark,
                 lit,
-                under: Surface::Ground,
+                under: Surface::Window,
             });
-            if mark == Mark::Picked || lit || crossed {
+            if mark == RowState::Picked || lit || crossed {
                 let cross = self.cross(pen, *rect);
                 pen.row_button(Icon::X, cross, (ink.fill, crossed));
             }
@@ -192,8 +192,8 @@ pub(crate) const HEADING_TOP: f32 = 184.0;
 pub(crate) const ROWS_TOP: f32 = 218.0;
 pub(crate) const ROW: f32 = 52.0;
 pub(crate) const BOTTOM: f32 = 24.0;
-pub(crate) const OPEN: &str = t(Text::OpenFolder);
-pub(crate) const OPEN_KEY: Act = Act::ProjectOpen;
+pub(crate) const OPEN: &str = t(UiText::OpenFolder);
+pub(crate) const OPEN_KEY: KeyAction = KeyAction::ProjectOpen;
 
 /// Пустой редактор при масштабе 1: знак 56, промежутки между знаком, заголовком и сочетаниями
 /// 16, строки сочетаний 18 через 8, колонки через 24.
@@ -203,9 +203,13 @@ pub(crate) const KEY_ROW: f32 = 18.0;
 pub(crate) const KEY_ROW_GAP: f32 = 8.0;
 pub(crate) const KEY_COLUMN_GAP: f32 = 24.0;
 /// Сочетания пустого редактора по порядку: пункт, подпись и клавиши.
-pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, Act); 2] = [
-    (EmptyItem::File, t(Text::FindFile), Act::FindFile),
-    (EmptyItem::Grep, t(Text::ProjectSearch), Act::FindProject),
+pub(crate) const EMPTY_KEYS: [(EmptyItem, &str, KeyAction); 2] = [
+    (EmptyItem::File, t(UiText::FindFile), KeyAction::FindFile),
+    (
+        EmptyItem::Grep,
+        t(UiText::ProjectSearch),
+        KeyAction::FindProject,
+    ),
 ];
 
 /// Левый край текста колонки и верх экрана в области шириной `width`.
@@ -228,7 +232,7 @@ mod tests {
 
     #[test]
     fn parts_of_the_welcome_are_found_by_a_point() {
-        let (mut out, fonts) = (crate::draw::Display::default(), crate::draw::Fonts::new());
+        let (mut out, fonts) = (crate::draw::DrawList::default(), crate::draw::Fonts::new());
         let pen = Pen {
             out: &mut out,
             look: &crate::draw::USUAL,
@@ -240,20 +244,26 @@ mod tests {
             width: 1150,
             height: 600,
         };
-        let place = WelcomePlace::new(&pen, area, 7);
+        let place = WelcomeLayout::new(&pen, area, 7);
         assert_eq!(place.fit(), 5);
         let (left, top) = origin(area.width, 1.0);
         let at = |x: f32, y: f32| place.under(&pen, (f64::from(x), f64::from(y)));
-        assert_eq!(at(left + 10.0, top + BUTTON_TOP + 10.0), Some(Spot::Open));
+        assert_eq!(
+            at(left + 10.0, top + BUTTON_TOP + 10.0),
+            Some(WelcomeSpot::Open)
+        );
         assert_eq!(at(left + 600.0, top + BUTTON_TOP + 10.0), None);
-        assert_eq!(at(left + 10.0, top + ROWS_TOP + 5.0), Some(Spot::Recent(0)));
+        assert_eq!(
+            at(left + 10.0, top + ROWS_TOP + 5.0),
+            Some(WelcomeSpot::Recent(0))
+        );
         assert_eq!(
             at(left + 300.0, top + ROWS_TOP + ROW + 5.0),
-            Some(Spot::Recent(1))
+            Some(WelcomeSpot::Recent(1))
         );
         assert_eq!(at(left + 10.0, top + ROWS_TOP + 5.0 * ROW + 5.0), None);
         let cross = place.cross(&pen, place.rows[1]);
         let middle = (cross.left + cross.width / 2.0, cross.top as f32 + 5.0);
-        assert_eq!(at(middle.0, middle.1), Some(Spot::Forget(1)));
+        assert_eq!(at(middle.0, middle.1), Some(WelcomeSpot::Forget(1)));
     }
 }

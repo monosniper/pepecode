@@ -6,10 +6,10 @@ use std::{fs, path::PathBuf};
 use pepe_ui::{
     draw::{
         Icon, USUAL,
-        pen::{FormSpot, KeySpot, Spot},
+        pen::{KeySpot, SettingsPart, SettingsSpot},
     },
-    keys::{Act as K, Context, Group},
-    text::{Phrase, Text as Words, t},
+    keys::{Context, Group, KeyAction as K},
+    text::{Phrase, UiText as Words, t},
 };
 
 use super::{
@@ -212,7 +212,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
 }
 
 /// Что под точкой `at` экрана настроек.
-fn under(h: &mut Harness, at: Point) -> Option<FormSpot> {
+fn under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     h.exec.move_pointer(at);
     let over = h
         .see::<PointerTarget>(&())
@@ -231,8 +231,8 @@ fn middle(piece: &Piece) -> Point {
     }
 }
 
-fn keys_spot(spot: KeySpot) -> FormSpot {
-    FormSpot::Spot(Spot::Keys(spot))
+fn keys_spot(spot: KeySpot) -> SettingsSpot {
+    SettingsSpot::Spot(SettingsPart::Keys(spot))
 }
 
 /// Надпись `text` экрана настроек.
@@ -280,7 +280,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
             "в строке действия"
         );
         assert!(
-            matches!(under(h, middle(&chip)), Some(spot) if matches!(spot, FormSpot::Spot(Spot::Keys(KeySpot::Chip(_, 0))))),
+            matches!(under(h, middle(&chip)), Some(spot) if matches!(spot, SettingsSpot::Spot(SettingsPart::Keys(KeySpot::Chip(_, 0))))),
             "{:?}",
             under(h, middle(&chip))
         );
@@ -317,7 +317,10 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
         let chip = on_screen(h, &usual).expect("плашка строки");
         let spot = under(h, middle(&chip));
         assert!(
-            matches!(spot, Some(FormSpot::Spot(Spot::Keys(KeySpot::Chip(_, 0))))),
+            matches!(
+                spot,
+                Some(SettingsSpot::Spot(SettingsPart::Keys(KeySpot::Chip(_, 0))))
+            ),
             "{spot:?}"
         );
         h.press(middle(&chip), Button::Left);

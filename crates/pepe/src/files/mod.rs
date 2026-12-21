@@ -21,8 +21,8 @@ use msg::FilesMsg;
 use panel::{CollapsedPanel, ContentPlace, Panel};
 use pepe_lib::infra::util::moved;
 use pepe_ui::draw::{
-    self, Display, Look,
-    pen::{Pen, TreeLit, TreeMarks},
+    self, DrawList, UiStyle,
+    pen::{Pen, TreeHover, TreeMarks},
 };
 use tree::{TreeState, tree_edit};
 use view::{ExpandedFolders, FileTree, NameFieldPlace, PANEL, PanelList, TREE, panel_list_area};
@@ -413,9 +413,9 @@ impl Component for Files {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         if let (AreaId::DragPreview, Some(carried)) = (area, self.drag_label.get(&())) {
             return carried.paint(rect, look, seen, out);
@@ -445,8 +445,8 @@ impl Component for Files {
                     cut: cut.map_or(&[], |clip| &clip.paths),
                 };
                 let lit = match (seen.hovered_source(&TREE), seen.hovered_source(&NAME)) {
-                    (Some(InputSource::Row(row)), _) => Some(TreeLit::Row(row)),
-                    (_, Some(_)) => Some(TreeLit::Field),
+                    (Some(InputSource::Row(row)), _) => Some(TreeHover::Row(row)),
+                    (_, Some(_)) => Some(TreeHover::Field),
                     _ => None,
                 };
                 let (area, top): (draw::Area, f64) = (rect.area(), shelf.scroll.drawn_top(now));

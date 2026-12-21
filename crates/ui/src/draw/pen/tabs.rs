@@ -4,8 +4,8 @@ use std::path::Path;
 
 use super::Pen;
 use crate::draw::{
-    Area, Elevation, FILL_HOVER, Face, Icon, Item, Names, Rect, Size, canvas::blend, layout::SPACE,
-    name_color, pen::files::tree::GAP,
+    Area, Elevation, FILL_HOVER, Face, Icon, Item, NameColors, Rect, Size, canvas::blend,
+    layout::SPACE, name_color, pen::files::tree::GAP,
 };
 
 /// Вкладка на своём месте в полосе.
@@ -19,15 +19,15 @@ pub struct Tab<'a> {
     /// Файл не из проекта.
     pub outside: bool,
     /// Путь файла и чем красить имена; без них - только чужой проекту файл.
-    pub tint: Option<(&'a Path, Names<'a>)>,
+    pub tint: Option<(&'a Path, NameColors<'a>)>,
     /// Замечания к файлу: есть ли среди них ошибка.
-    pub flagged: Option<bool>,
+    pub problem_is_error: Option<bool>,
     /// Показана в своей панели.
     pub shown: bool,
     /// Под указателем.
     pub lit: bool,
     /// Указатель на знаке закрытия.
-    pub closing: bool,
+    pub close_hovered: bool,
 }
 
 /// Место знака закрытия вкладки `rect`: оно нажимается целиком, до её правого края.
@@ -58,7 +58,7 @@ impl Pen<'_> {
             // Нижний видимый ряд: скругление только сверху, низ уходит за край полосы.
             let low = top + tall as i32 >= height;
             let mut under = |radius: f32, color| {
-                let radius = self.ui(radius);
+                let radius = self.scaled(radius);
                 let reach = if low { tall + radius as usize } else { tall };
                 self.out.round(edges, (top, reach), radius, color);
             };
@@ -80,7 +80,7 @@ impl Pen<'_> {
             return;
         };
         if low {
-            let radius = self.ui(6.0);
+            let radius = self.scaled(6.0);
             let bottom = height as f32 - radius;
             for (x, across) in [(left - radius, 1.0), (right + radius, -1.0)] {
                 self.out.push(Item::Fillet {
@@ -92,7 +92,7 @@ impl Pen<'_> {
             }
         }
         let line = if focused { theme.accent } else { theme.dim };
-        let inset = self.ui(8.0);
+        let inset = self.scaled(8.0);
         let thick = look.scale.size(2.0);
         self.out
             .fill((left + inset, right - inset), top, thick, line);
@@ -108,9 +108,9 @@ impl Pen<'_> {
             edges,
             top,
             height,
-            lift,
+            elevation: lift,
         });
-        let radius = self.ui(lift.radius());
+        let radius = self.scaled(lift.radius());
         self.out
             .round(edges, (top, height), radius, theme.background);
         self.tab_label(tab, theme.text);
@@ -123,13 +123,13 @@ impl Pen<'_> {
             left, top, height, ..
         } = tab.rect;
         let close = tab_cross(tab.rect, scale.ui).left;
-        let wide = self.ui(CLOSE);
-        if tab.closing {
+        let wide = self.scaled(CLOSE);
+        if tab.close_hovered {
             let side = scale.size(CLOSE);
             let top = top + (height as i32 - side as i32) / 2;
             let edges = (close, close + wide);
             self.out
-                .round(edges, (top, side), self.ui(4.0), theme.active);
+                .round(edges, (top, side), self.scaled(4.0), theme.active);
         }
         let (x, y) = (close + wide / 2.0, top as f32 + height as f32 / 2.0);
         if tab.dirty && !tab.lit {
@@ -139,15 +139,19 @@ impl Pen<'_> {
             self.out
                 .round((x - half, x + half), (top, side), half, theme.muted);
         } else if tab.shown || tab.lit {
-            let color = if tab.closing { theme.text } else { theme.dim };
+            let color = if tab.close_hovered {
+                theme.text
+            } else {
+                theme.dim
+            };
             let half = scale.icon(Size::S12) / 2.0;
             let at = (x - half, (y - half).round() as i32);
             self.out.icon(Icon::X, Size::S12, at, color);
         }
         let (sign, tint) = self.file_icon(tab.name, theme.dim);
-        let left = left + self.ui(TAB_LEFT);
+        let left = left + self.scaled(TAB_LEFT);
         self.icon(sign, Size::S16, (left, top, height), tint);
-        let left = left + scale.icon(Size::S16) + self.ui(GAP);
+        let left = left + scale.icon(Size::S16) + self.scaled(GAP);
         let color = match tab.tint {
             Some((path, names)) => name_color(theme, names, (path, false), color),
             None if tab.outside => blend(color, theme.foreign, 170),
@@ -156,7 +160,7 @@ impl Pen<'_> {
         let at = (left, scale.centered(Face::Body, top, height));
         let named = self.write(Face::Body, tab.name, at, color);
         // Имя файла с замечаниями подчёркнуто волной.
-        if let Some(error) = tab.flagged {
+        if let Some(error) = tab.problem_is_error {
             let bottom = at.1 + scale.line(Face::Body) as i32;
             self.wave((left, left + named), bottom, error);
         }
@@ -177,7 +181,7 @@ pub(crate) const CLOSE: f32 = 18.0;
 
 /// Высота рядов вкладок: над верхним рядом отступ, ряды стоят вплотную.
 pub(in crate::draw) fn tabs_height(scale: f32, rows: usize) -> usize {
-    crate::draw::geom::size(TABS_TOP, scale) + rows * crate::draw::geom::size(TAB, scale)
+    crate::draw::geom::scaled(TABS_TOP, scale) + rows * crate::draw::geom::scaled(TAB, scale)
 }
 
 /// Ряд, левый и правый край каждого места шириной из `sizes` в полосе шириной `width`
@@ -212,14 +216,14 @@ pub fn tab_width(name: f32, scale: f32) -> f32 {
 /// Места вкладок шириной `sizes` (`tab_width`) в полосе шириной `width` пикселей, от её левого
 /// края: ряд, левый и правый край. Вкладки заполняют ряды по порядку, ряды не переставляются.
 pub fn tab_places(scale: f32, sizes: &[f32], width: usize) -> Vec<(usize, f32, f32)> {
-    let all = laid(scale, sizes, width, (None, None));
+    let all = places_while_dragging(scale, sizes, width, (None, None));
 
     all.into_iter().flatten().collect()
 }
 
 /// Места вкладок, как у `tab_places`, когда протянутая вкладка `dragged` вынута (её места
 /// нет), а перед вкладкой `gap.0` (число вкладок - в конце) открыто место шириной `gap.1`.
-fn laid(
+fn places_while_dragging(
     scale: f32,
     sizes: &[f32],
     width: usize,
@@ -263,8 +267,8 @@ pub fn tab_spread(
     gap: Option<(usize, f32)>,
 ) -> Vec<(f32, f32)> {
     let shown = tab_places(scale, sizes, width);
-    let moved = laid(scale, sizes, width, (dragged, gap));
-    let tab = crate::draw::geom::size(TAB, scale) as f32;
+    let moved = places_while_dragging(scale, sizes, width, (dragged, gap));
+    let tab = crate::draw::geom::scaled(TAB, scale) as f32;
 
     (shown.iter().zip(moved))
         .map(|(&(row, left, _), to)| {
@@ -289,9 +293,9 @@ pub fn tab_slot(
     let below = (y - f64::from(TABS_TOP * scale)).max(0.0);
     let (x, row) = (
         x as f32,
-        top + below as usize / crate::draw::geom::size(TAB, scale),
+        top + below as usize / crate::draw::geom::scaled(TAB, scale),
     );
-    let placed = laid(scale, sizes, width, (dragged, None));
+    let placed = places_while_dragging(scale, sizes, width, (dragged, None));
     let in_row: Vec<_> = (placed.iter().enumerate())
         .filter_map(|(index, place)| Some((index, place.filter(|place| place.0 == row)?)))
         .collect();

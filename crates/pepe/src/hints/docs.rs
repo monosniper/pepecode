@@ -17,7 +17,7 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{DocBlock, TextDecorations},
-    text::{Text as Words, t},
+    text::{UiText as Words, t},
 };
 
 use super::Hints;

@@ -67,7 +67,7 @@ pub fn offers_hierarchy(result: &Value) -> bool {
 /// сервер их не даёт или не умеет отдавать весь файл сразу.
 pub fn legend(
     capabilities: &lsp_types::ServerCapabilities,
-) -> Vec<Option<crate::lang::syntax::Class>> {
+) -> Vec<Option<crate::lang::syntax::HighlightKind>> {
     let options = match &capabilities.semantic_tokens_provider {
         Some(SemanticTokensServerCapabilities::SemanticTokensOptions(options)) => options,
         Some(SemanticTokensServerCapabilities::SemanticTokensRegistrationOptions(registered)) => {

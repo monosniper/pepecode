@@ -2,8 +2,8 @@ use std::sync::Arc;
 
 use pepe_lib::platform::environment::Kind;
 use pepe_ui::{
-    draw::pen::{Control, Field},
-    text::{Phrase, Text, t},
+    draw::pen::{Control, SettingRow},
+    text::{Phrase, UiText, t},
 };
 
 use crate::{
@@ -32,16 +32,16 @@ pub enum Row {
 
 /// Строки раздела "Окружение" экрана настроек по итогу проверки `needs`: итог, кнопка проверки
 /// и нужное по группам; `None` - проверки ещё не было.
-pub fn rows(needs: Option<&[Requirement]>) -> Vec<Field<Row>> {
-    let row = |label: &str, caption: &str, control, act| Field {
+pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
+    let row = |label: &str, caption: &str, control, act| SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
         control,
-        act,
+        action: act,
     };
     let Some(needs) = needs else {
         return vec![row(
-            t(Text::WorkCheckingEnvironment),
+            t(UiText::WorkCheckingEnvironment),
             "",
             Control::Note,
             Row::Nothing,
@@ -49,22 +49,22 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<Field<Row>> {
     };
     let total = needs.iter().filter(|need| need.found.is_none()).count();
     let summary = match total {
-        0 => t(Text::AllInPlace).to_owned(),
+        0 => t(UiText::AllInPlace).to_owned(),
         count => Phrase::Missing(count).to_string(),
     };
     let mut rows = vec![
         row(&summary, "", Control::Group, Row::Nothing),
         row(
-            t(Text::Recheck),
-            t(Text::RecheckNote),
-            Control::Button(t(Text::Recheck).into()),
+            t(UiText::Recheck),
+            t(UiText::RecheckNote),
+            Control::Button(t(UiText::Recheck).into()),
             Row::Recheck,
         ),
     ];
     let groups = [
-        (t(Text::Programs), Kind::Program),
-        (t(Text::LanguageServers), Kind::Server),
-        (t(Text::Grammars), Kind::Grammar),
+        (t(UiText::Programs), Kind::Program),
+        (t(UiText::LanguageServers), Kind::Server),
+        (t(UiText::Grammars), Kind::Grammar),
     ];
     for (label, kind) in groups {
         rows.push(row(label, "", Control::Group, Row::Nothing));
@@ -77,13 +77,18 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<Field<Row>> {
                 None => need.install.clone(),
             };
             let caption = format!("{} · {detail}", need.purpose);
-            let control = Control::Mark(need.found.is_some());
+            let control = Control::StatusIcon(need.found.is_some());
             rows.push(row(&need.name, &caption, control, Row::Copy(index)));
         }
     }
-    rows.push(row(t(Text::GrammarsNote), "", Control::Note, Row::Nothing));
     rows.push(row(
-        t(Text::EnvironmentNote),
+        t(UiText::GrammarsNote),
+        "",
+        Control::Note,
+        Row::Nothing,
+    ));
+    rows.push(row(
+        t(UiText::EnvironmentNote),
         "",
         Control::Note,
         Row::Nothing,

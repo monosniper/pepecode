@@ -3,21 +3,24 @@
 
 pub(crate) mod view;
 
-use super::{Ghost, Mark, NOTHING, Pen, ROW_BUTTON_ROOM, Row, Surface, anchor_by, visible_rows};
+use super::{
+    GhostButton, NOTHING, Pen, ROW_BUTTON_ROOM, RowBackground, RowState, Surface, anchor_by,
+    visible_rows,
+};
 use crate::{
     draw::{
-        Area, Elevation, Face, Fonts, Icon, Look, Rect,
+        Area, Elevation, Face, Fonts, Icon, Rect, UiStyle,
         pen::{
             list::FOOT,
             popup::view::{
                 BADGE, COMPLETION, FILTER, GAP, HEAD, INSET, KEY_GAP, MENU_MIN, PAD, PLACES,
-                POPUP_ROWS, PopRow, PopupKind, PopupSpot, PopupView, ROW, Sign, TALL, USAGES,
+                POPUP_ROWS, PopupKind, PopupRow, PopupSpot, PopupView, ROW, RowIcon, TALL, USAGES,
             },
         },
     },
-    keys::Act,
-    syntax::Class,
-    text::{Text, t},
+    keys::KeyAction,
+    syntax::HighlightKind,
+    text::{UiText, t},
 };
 
 /// Поля шапки и строки набранного, промежуток между заголовком и именем, до крестика строки.
@@ -27,7 +30,7 @@ const FORGET_GAP: f32 = 4.0;
 
 /// Место частей списка.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PopupPlace {
+pub struct PopupLayout {
     pub rect: Rect,
     /// Верх строк от верха списка, высота строки, сколько строк видно.
     list: i32,
@@ -39,9 +42,9 @@ pub struct PopupPlace {
     filters: Vec<Rect>,
 }
 
-impl PopupPlace {
+impl PopupLayout {
     /// Список `view` в области `area`; `view.at` - от её угла.
-    pub fn new((look, fonts): (&Look, &Fonts), view: &PopupView, area: Area) -> Self {
+    pub fn new((look, fonts): (&UiStyle, &Fonts), view: &PopupView, area: Area) -> Self {
         let scale = look.scale;
         let ui = scale.ui;
         let width = |face, text: &str| fonts.width(face, text, scale);
@@ -49,7 +52,7 @@ impl PopupPlace {
         let inset = INSET * ui;
         let (row, wide, above, below) = match view.look {
             PopupKind::Menu { tall } => {
-                let widest = |row: &PopRow| {
+                let widest = |row: &PopupRow| {
                     let key = match row.key {
                         "" => 0.0,
                         key => KEY_GAP * ui + width(Face::Small, key),
@@ -96,7 +99,7 @@ impl PopupPlace {
             height: side,
         };
 
-        PopupPlace {
+        PopupLayout {
             rect,
             list: above as i32,
             row,
@@ -132,19 +135,19 @@ impl PopupPlace {
 
     /// Крестик строки с подложкой `fill`.
     fn forget(&self, fill: Rect, pen: &Pen) -> Rect {
-        pen.row_button_at(fill, fill.right() - pen.ui(FORGET_GAP))
+        pen.row_button_at(fill, fill.right() - pen.scaled(FORGET_GAP))
     }
 
     /// Место имени в шапке: левый край и ширина; полное оно в подсказке, если не влезло.
     fn head(&self, pen: &Pen, title: &str) -> (f32, f32) {
         let first = self.filters.first().map(|&first| self.part(first).left);
-        let edge = first.unwrap_or(self.rect.right()) - pen.ui(GAP);
-        let x = self.rect.left + pen.ui(HEAD_PAD);
+        let edge = first.unwrap_or(self.rect.right()) - pen.scaled(GAP);
+        let x = self.rect.left + pen.scaled(HEAD_PAD);
         let title = pen
             .fonts
             .fit(Face::Caption, title, edge - x, pen.look.scale);
 
-        (x + title.width() + pen.ui(NAME_GAP), edge)
+        (x + title.width() + pen.scaled(NAME_GAP), edge)
     }
 
     /// Что под точкой `at` и его место; `pen` - чем список нарисован.
@@ -156,7 +159,7 @@ impl PopupPlace {
         }
         if let PopupKind::Places { title, name, .. } = view.look {
             let (from, edge) = self.head(pen, title);
-            let left = self.rect.left + pen.ui(HEAD_PAD);
+            let left = self.rect.left + pen.scaled(HEAD_PAD);
             let head = Rect {
                 left,
                 top: self.rect.top,
@@ -201,7 +204,7 @@ impl PopupPlace {
                     height: foot,
                     ..rect
                 };
-                let keys = [(Act::CompletionInsert, t(Text::DashInsert))];
+                let keys = [(KeyAction::CompletionInsert, t(UiText::DashInsert))];
                 pen.list_foot(bottom, &keys, summary);
             }
             PopupKind::Menu { .. } => {}
@@ -245,7 +248,7 @@ impl PopupPlace {
         let (theme, scale, rect) = (&pen.look.theme, pen.look.scale, self.rect);
         let head = scale.size(HEAD);
         let (from, edge) = self.head(pen, title);
-        let x = rect.left + pen.ui(HEAD_PAD);
+        let x = rect.left + pen.scaled(HEAD_PAD);
         let title = pen.fonts.fit(Face::Caption, title, edge - x, scale);
         let at = (x, scale.centered(Face::Caption, rect.top, head));
         pen.out.text(&title, at, theme.dim);
@@ -256,12 +259,12 @@ impl PopupPlace {
             pen.out.text(&shown, at, theme.muted);
         }
         for (index, (&(sign, _, on), &place)) in filters.iter().zip(&self.filters).enumerate() {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect: self.part(place),
                 radius: 4.0,
                 surface: theme.raised,
-                lit: lit == Some(PopupSpot::Filter(index)),
-                on,
+                hovered: lit == Some(PopupSpot::Filter(index)),
+                is_on: on,
                 disabled: false,
             };
             pen.icon_button((sign, theme.dim), ghost);
@@ -272,7 +275,7 @@ impl PopupPlace {
         pen.out.fill(edges, bottom, scale.size(1.0), hair);
         let at = (x, scale.centered(Face::Mono, bottom, head));
         pen.write(Face::Mono, typed, at, theme.text);
-        let right = rect.right() - pen.ui(HEAD_PAD) - pen.width(Face::Caption, counter);
+        let right = rect.right() - pen.scaled(HEAD_PAD) - pen.width(Face::Caption, counter);
         let at = (right, scale.centered(Face::Caption, bottom, head));
         pen.write(Face::Caption, counter, at, theme.dim);
     }
@@ -291,9 +294,13 @@ impl PopupPlace {
             lit == Some(PopupSpot::Row(index)),
             lit == Some(PopupSpot::Forget(index)),
         );
-        let ink = pen.row(Row {
+        let ink = pen.row(RowBackground {
             rect: fill,
-            mark: if picked { Mark::Picked } else { Mark::Plain },
+            mark: if picked {
+                RowState::Picked
+            } else {
+                RowState::Plain
+            },
             lit: over,
             under: Surface::Raised,
         });
@@ -303,51 +310,57 @@ impl PopupPlace {
             if picked || over || cross {
                 pen.row_button(Icon::X, self.forget(fill, pen), (ink.fill, cross));
             }
-            right -= pen.ui(ROW_BUTTON_ROOM);
+            right -= pen.scaled(ROW_BUTTON_ROOM);
         }
-        let x = self.sign(pen, row.sign, (fill.left + pen.ui(PAD), y, height), ink);
-        let right = right - pen.ui(PAD);
+        let x = self.sign(pen, row.sign, (fill.left + pen.scaled(PAD), y, height), ink);
+        let right = right - pen.scaled(PAD);
         match view.look {
             PopupKind::Menu { tall } => {
-                let (color, faint) = match row.off {
+                let (color, faint) = match row.disabled {
                     true => (theme.disabled, theme.disabled),
                     false => (theme.text, ink.faint),
                 };
                 menu_text(pen, row, (tall, color, faint), (x, right, y, height));
             }
             PopupKind::Places { .. } => place_text(pen, row, ink.faint, (x, right, y, height)),
-            PopupKind::Completion { .. } => variant_text(pen, row, (x, right, y, height)),
+            PopupKind::Completion { .. } => completion_text(pen, row, (x, right, y, height)),
         }
     }
 
     /// Знак в начале строки; возвращает левый край подписи.
-    fn sign(&self, pen: &mut Pen, sign: Sign, at: (f32, i32, usize), ink: super::RowLook) -> f32 {
+    fn sign(
+        &self,
+        pen: &mut Pen,
+        sign: RowIcon,
+        at: (f32, i32, usize),
+        ink: super::RowColors,
+    ) -> f32 {
         let (x, y, height) = at;
         match sign {
-            Sign::None => x,
-            Sign::Icon(icon) => pen.row_icon(icon, at, ink.faint),
-            Sign::Warm(icon) => pen.row_icon(icon, at, pen.look.theme.warning),
-            Sign::File(name) => {
+            RowIcon::None => x,
+            RowIcon::Icon(icon) => pen.row_icon(icon, at, ink.faint),
+            RowIcon::Warning(icon) => pen.row_icon(icon, at, pen.look.theme.warning),
+            RowIcon::File(name) => {
                 let (icon, color) = pen.file_icon(name, ink.faint);
 
                 pen.row_icon(icon, at, color)
             }
-            Sign::Kind(letter, color) => {
+            RowIcon::Kind(letter, color) => {
                 let scale = pen.look.scale;
                 let (side, ring) = (scale.size(BADGE), scale.size(1.0));
-                let (from, wide) = (x - pen.ui(2.0), side as f32);
+                let (from, wide) = (x - pen.scaled(2.0), side as f32);
                 let top = y + (height as i32 - side as i32) / 2;
                 pen.out
-                    .round((from, from + wide), (top, side), pen.ui(4.0), color);
+                    .round((from, from + wide), (top, side), pen.scaled(4.0), color);
                 let inner = (from + ring as f32, from + (side - ring) as f32);
                 let place = (top + ring as i32, side - 2 * ring);
-                pen.out.round(inner, place, pen.ui(3.0), ink.fill);
+                pen.out.round(inner, place, pen.scaled(3.0), ink.fill);
                 let letter = letter.to_string();
                 let left = from + (wide - pen.width(Face::Small, &letter)) / 2.0;
                 let at = (left, scale.centered(Face::Small, top, side));
                 pen.write(Face::Small, &letter, at, color);
 
-                from + wide + pen.ui(GAP)
+                from + wide + pen.scaled(GAP)
             }
         }
     }
@@ -356,13 +369,19 @@ impl PopupPlace {
 /// Пункт меню: подпись с клавишей справа, у высокого - вторая строка.
 fn menu_text(
     pen: &mut Pen,
-    row: &PopRow,
+    row: &PopupRow,
     (tall, color, faint): (bool, u32, u32),
     (x, right, y, height): (f32, f32, i32, usize),
 ) {
     let scale = pen.look.scale;
     let key = pen.row_aside((Face::Small, row.key), (right, y, height), faint);
-    let room = key - x - if row.key.is_empty() { 0.0 } else { pen.ui(PAD) };
+    let room = key
+        - x
+        - if row.key.is_empty() {
+            0.0
+        } else {
+            pen.scaled(PAD)
+        };
     let (top, sub) = match tall && !row.sub.is_empty() {
         true => {
             let both = scale.line(Face::Body) + scale.line(Face::Caption);
@@ -384,7 +403,7 @@ fn menu_text(
 /// Место: текст или строка кода, справа путь - уступает тексту, но не меньше двух пятых строки.
 fn place_text(
     pen: &mut Pen,
-    row: &PopRow,
+    row: &PopupRow,
     faint: u32,
     (x, end, y, height): (f32, f32, i32, usize),
 ) {
@@ -394,7 +413,7 @@ fn place_text(
     } else {
         Face::Body
     };
-    let room = end - x - pen.ui(GAP);
+    let room = end - x - pen.scaled(GAP);
     let least = (room - pen.width(face, row.text)).max(room * 0.4);
     let sub = pen.fonts.fit_start(Face::Small, row.sub, least, scale);
     let text_room = (room - sub.width()).max(0.0);
@@ -411,23 +430,23 @@ fn place_text(
 }
 
 /// Вариант дополнения и его пояснение справа.
-fn variant_text(pen: &mut Pen, row: &PopRow, (x, end, y, height): (f32, f32, i32, usize)) {
+fn completion_text(pen: &mut Pen, row: &PopupRow, (x, end, y, height): (f32, f32, i32, usize)) {
     let scale = pen.look.scale;
     let width = pen.width(Face::Small, row.sub);
-    let room = (end - x - pen.ui(GAP) - width).max(0.0);
+    let room = (end - x - pen.scaled(GAP) - width).max(0.0);
     label(
         pen,
         Face::Mono,
         row,
         ((x, scale.centered(Face::Mono, y, height)), room),
     );
-    let color = pen.look.theme.syntax[Class::Type.index()];
+    let color = pen.look.theme.syntax[HighlightKind::Type.index()];
     let at = (end - width, scale.centered(Face::Small, y, height));
     pen.write(Face::Small, row.sub, at, color);
 }
 
 /// Подпись строки не шире `room`, буквы набранного подчёркнуты.
-fn label(pen: &mut Pen, face: Face, row: &PopRow, (at, room): ((f32, i32), f32)) {
+fn label(pen: &mut Pen, face: Face, row: &PopupRow, (at, room): ((f32, i32), f32)) {
     let text = pen.fonts.fit(face, row.text, room, pen.look.scale);
     pen.out.text(&text, at, pen.look.theme.text);
     pen.underline(face, (text.text(), row.marks.0), at);
@@ -437,20 +456,20 @@ fn label(pen: &mut Pen, face: Face, row: &PopRow, (at, room): ((f32, i32), f32))
 mod tests {
     use super::super::tests::SIZE;
     use super::*;
-    use crate::draw::{Display, USUAL};
+    use crate::draw::{DrawList, USUAL};
 
-    const PLAIN: PopRow = PopRow {
+    const PLAIN: PopupRow = PopupRow {
         text: "",
         sub: "",
         key: "",
         marks: (&[], &[]),
-        sign: Sign::None,
+        sign: RowIcon::None,
         code: None,
         forget: false,
-        off: false,
+        disabled: false,
     };
 
-    fn view<'a>(rows: &'a [PopRow<'a>], look: PopupKind<'a>) -> PopupView<'a> {
+    fn view<'a>(rows: &'a [PopupRow<'a>], look: PopupKind<'a>) -> PopupView<'a> {
         PopupView {
             at: (40.25, 24.0),
             scrolled: 0.0,
@@ -471,13 +490,13 @@ mod tests {
 
     #[test]
     fn point_hits_what_is_drawn_there() {
-        let (fonts, mut out) = (Fonts::new(), Display::default());
+        let (fonts, mut out) = (Fonts::new(), DrawList::default());
         let pen = Pen {
             out: &mut out,
             look: &USUAL,
             fonts: &fonts,
         };
-        let rows = [PLAIN; 40].map(|row| PopRow {
+        let rows = [PLAIN; 40].map(|row| PopupRow {
             forget: true,
             ..row
         });
@@ -495,7 +514,7 @@ mod tests {
             at: (0.0, 0.0),
             ..view(&rows, look)
         };
-        let place = PopupPlace::new(
+        let place = PopupLayout::new(
             (&USUAL, &fonts),
             &view,
             Area {

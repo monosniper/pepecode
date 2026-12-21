@@ -3,7 +3,7 @@
 mod builtin;
 
 use crate::syntax::{SCOPES, TEXT};
-use crate::text::{Text, t};
+use crate::text::{UiText, t};
 
 /// Стили подсветки поверх темы: имя в настройках и строки `вид = #rrggbb` (первая -
 /// `# Подпись`). Пустой - цвета самой темы. Стили из тем Helix сводит `tools/helix-styles.py`.
@@ -35,7 +35,7 @@ pub const STYLES: [(&str, &str); 13] = [
 /// Подпись стиля - первая строка его текста; у пустого - `Text::StyleOfTheme`.
 pub fn label(style: &str) -> &str {
     if style.is_empty() {
-        return t(Text::StyleOfTheme);
+        return t(UiText::StyleOfTheme);
     }
 
     style
@@ -99,7 +99,7 @@ const fn covers(name: &[u8], scope: &[u8]) -> bool {
 }
 
 /// Цвет 0xRRGGBBAA поверх непрозрачного `base`: холст рисует только непрозрачным.
-const fn over(base: u32, color: u32) -> u32 {
+const fn blend_over(base: u32, color: u32) -> u32 {
     let alpha = color & 0xff;
     let mut mixed = 0;
     let mut shift = 0;
@@ -115,7 +115,7 @@ const fn over(base: u32, color: u32) -> u32 {
 
 /// Смесь непрозрачных цветов: `share` из 255 - доля `top`.
 const fn mix(base: u32, top: u32, share: u32) -> u32 {
-    over(base, (top << 8) | share)
+    blend_over(base, (top << 8) | share)
 }
 
 /// Типы файлов со своим цветом значка, в порядке `Theme::files`.
@@ -318,7 +318,7 @@ impl Theme {
             "untracked" => &mut self.untracked,
             "conflict" => &mut self.conflict,
             "foreign" => &mut self.foreign,
-            "property" => &mut self.syntax[crate::syntax::Class::Property.index()],
+            "property" => &mut self.syntax[crate::syntax::HighlightKind::Property.index()],
             _ if let Some(kind) = name.strip_prefix("file.") => {
                 &mut self.files[FILE_KINDS.iter().position(|known| *known == kind)?]
             }
@@ -364,13 +364,13 @@ impl Theme {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::syntax::Class;
+    use crate::syntax::HighlightKind;
 
     #[test]
     fn style_colors_scopes_by_their_longest_known_prefix() {
         let idea = STYLES.iter().find(|(name, _)| *name == "idea").unwrap().1;
         let theme = Theme::DARK.styled(idea);
-        let color = |scope| theme.syntax[Class::of(scope).unwrap().index()];
+        let color = |scope| theme.syntax[HighlightKind::of(scope).unwrap().index()];
         assert_eq!(color("variable"), 0x9876aa);
         assert_eq!(color("keyword.control.return"), 0xcc7832);
         assert_eq!(color("punctuation.bracket"), 0xa9b7c6);
@@ -380,11 +380,11 @@ mod tests {
         assert_eq!(theme.slant, [ROMAN; SCOPES.len()]);
         // Встроенная тема: вид берёт цвет ближайшего вида выше по точкам, без него - текста.
         assert_eq!(
-            Theme::DARK.syntax[Class::of("keyword.control").unwrap().index()],
+            Theme::DARK.syntax[HighlightKind::of("keyword.control").unwrap().index()],
             Theme::DARK.syntax[0]
         );
         assert_eq!(
-            Theme::DARK.syntax[Class::of("variable").unwrap().index()],
+            Theme::DARK.syntax[HighlightKind::of("variable").unwrap().index()],
             Theme::DARK.text
         );
     }
@@ -392,7 +392,7 @@ mod tests {
     #[test]
     fn graphite_scopes_get_their_own_colors_and_slants() {
         let dark = Theme::DARK;
-        let at = |scope| Class::of(scope).unwrap().index();
+        let at = |scope| HighlightKind::of(scope).unwrap().index();
         assert_eq!(dark.syntax[at("namespace")], 0x95b6ce);
         assert_eq!(dark.syntax[at("punctuation.bracket")], 0x9e9b97);
         assert_eq!(dark.syntax[at("constant.character.escape")], 0xd0e37d);
@@ -405,8 +405,8 @@ mod tests {
 
     #[test]
     fn translucent_color_is_mixed_with_its_base() {
-        assert_eq!(over(0x1d1b18, 0xfcaccb3d), 0x523e43);
-        assert_eq!(over(0x123456, 0xffffff00), 0x123456);
-        assert_eq!(over(0x123456, 0xabcdefff), 0xabcdef);
+        assert_eq!(blend_over(0x1d1b18, 0xfcaccb3d), 0x523e43);
+        assert_eq!(blend_over(0x123456, 0xffffff00), 0x123456);
+        assert_eq!(blend_over(0x123456, 0xabcdefff), 0xabcdef);
     }
 }

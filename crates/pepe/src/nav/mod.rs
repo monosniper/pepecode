@@ -18,7 +18,7 @@ use pepe_lib::{
     nav::{NOTHING, TOLD, hierarchy::Hierarchy, links::link_at, namespace_at, namespace_dir},
 };
 use pepe_ui::{
-    draw::{Chip, Display, Face, Look},
+    draw::{DrawList, Face, TooltipLabel, UiStyle},
     text::Phrase,
 };
 
@@ -453,20 +453,20 @@ impl Component for Nav {
         _: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let (Some(told), Some(window)) = (self.hint.get(&()), seen.read::<Window>(&())) else {
             return;
         };
-        let chip = Chip {
+        let chip = TooltipLabel {
             face: Face::Caption,
             text: &told.text,
             hint: "",
         };
         let window = Rect::new(0.0, 0.0, window.width, window.height);
-        chip.below(out, look, seen.fonts(), rect.area(), window.area());
+        chip.draw_below(out, look, seen.fonts(), rect.area(), window.area());
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {

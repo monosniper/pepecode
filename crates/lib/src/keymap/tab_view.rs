@@ -2,13 +2,14 @@
 //! с плашками, всплывающая поверхность записи с итогом и кнопками.
 
 use pepe_ui::draw::{
-    ChipLook,
+    ChipState,
     pen::{
-        KeyChipView, KeyLine, KeyPopup, KeyRow, KeySearch, KeysView, Verdict as Shown, VerdictTone,
+        CheckTone, KeyChipView, KeyLine, KeyRow, KeySearch, KeysView, RecordPopup,
+        ShortcutCheckView as Shown,
     },
 };
-use pepe_ui::keys::{Act, Context, Mods};
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::keys::{Context, KeyAction, Mods};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::tab::{self as keys, ERRORS, Facts, Heard, KeysTab, Line, Typed, Verdict};
 
@@ -35,8 +36,8 @@ fn chip(label: String, tip: Option<String>) -> KeyChipView {
     KeyChipView {
         label,
         look: match tip {
-            Some(_) => ChipLook::Warned,
-            None => ChipLook::Rest,
+            Some(_) => ChipState::Conflicting,
+            None => ChipState::Normal,
         },
         tip,
     }
@@ -51,7 +52,7 @@ impl<F: Typed> KeysTab<F> {
         let changed = keys::changed(keymap);
         let errors = facts.problems.len();
         let mut segments = vec![
-            t(Text::AllActs).to_owned(),
+            t(UiText::AllActs).to_owned(),
             Phrase::ChangedActs(changed).to_string(),
         ];
         if errors > 0 {
@@ -96,7 +97,7 @@ impl<F: Typed> KeysTab<F> {
         };
         let empty = match self.by_press().flatten() {
             Some(stroke) => Phrase::NothingOn(&stroke).to_string(),
-            None => t(Text::NothingFound).to_owned(),
+            None => t(UiText::NothingFound).to_owned(),
         };
         let popup = self.popup().and_then(|popup| {
             let line = lines
@@ -107,7 +108,7 @@ impl<F: Typed> KeysTab<F> {
 
         KeysView {
             search,
-            by_press: self.by_press().is_some(),
+            searches_by_key_press: self.by_press().is_some(),
             segment: segment.min(segments.len() - 1),
             segments,
             changed: changed > 0,
@@ -119,7 +120,7 @@ impl<F: Typed> KeysTab<F> {
     }
 
     /// Поверхность записи у строки `line`.
-    fn popup_view(&self, facts: Facts, held: Mods, line: usize) -> KeyPopup {
+    fn popup_view(&self, facts: Facts, held: Mods, line: usize) -> RecordPopup {
         let popup = *self.popup().expect("поверхность открыта");
         let keymap = facts.keymap;
         let act = popup.act;
@@ -131,11 +132,11 @@ impl<F: Typed> KeysTab<F> {
             let label = match record.heard {
                 Heard::Stroke(stroke) => stroke.to_string(),
                 _ if held != Mods::NONE => format!("{held}…"),
-                _ => t(Text::Recording).to_owned(),
+                _ => t(UiText::Recording).to_owned(),
             };
             let recorded = KeyChipView {
                 label,
-                look: ChipLook::Record,
+                look: ChipState::Recording,
                 tip: None,
             };
             match chips.get_mut(record.slot) {
@@ -144,44 +145,44 @@ impl<F: Typed> KeysTab<F> {
             }
         }
         let (tone, text, note) = match &verdict {
-            None => (VerdictTone::Hint, String::new(), String::new()),
+            None => (CheckTone::Hint, String::new(), String::new()),
             Some(Verdict::Waiting) => (
-                VerdictTone::Hint,
-                t(Text::Recording).to_owned(),
-                t(Text::SystemTakes).to_owned(),
+                CheckTone::Hint,
+                t(UiText::Recording).to_owned(),
+                t(UiText::SystemTakes).to_owned(),
             ),
             Some(Verdict::Unknown) => (
-                VerdictTone::Error,
-                t(Text::UnknownKey).to_owned(),
+                CheckTone::Error,
+                t(UiText::UnknownKey).to_owned(),
                 String::new(),
             ),
             Some(Verdict::Same) => (
-                VerdictTone::Free,
-                t(Text::AlreadySet).to_owned(),
+                CheckTone::Free,
+                t(UiText::AlreadySet).to_owned(),
                 String::new(),
             ),
-            Some(Verdict::Forbidden(why)) => (VerdictTone::Error, why.clone(), String::new()),
+            Some(Verdict::Forbidden(why)) => (CheckTone::Error, why.clone(), String::new()),
             Some(Verdict::Collision(other)) => (
-                VerdictTone::Warn,
+                CheckTone::Warn,
                 Phrase::StrokeOf(&other.name()).to_string(),
                 String::new(),
             ),
-            Some(Verdict::Overlap(why)) => (VerdictTone::Warn, why.clone(), String::new()),
+            Some(Verdict::Overlap(why)) => (CheckTone::Warn, why.clone(), String::new()),
             Some(Verdict::Free(neighbor)) => (
-                VerdictTone::Free,
-                t(Text::FreeStroke).to_owned(),
+                CheckTone::Free,
+                t(UiText::FreeStroke).to_owned(),
                 neighbor.clone().unwrap_or_default(),
             ),
         };
         let main = match &verdict {
-            Some(Verdict::Waiting | Verdict::Unknown) => Some((t(Text::Assign), true)),
-            Some(Verdict::Free(_) | Verdict::Overlap(_)) => Some((t(Text::Assign), false)),
-            Some(Verdict::Collision(_)) => Some((t(Text::Replace), false)),
-            Some(Verdict::Forbidden(_)) => Some((t(Text::RecordAgain), false)),
+            Some(Verdict::Waiting | Verdict::Unknown) => Some((t(UiText::Assign), true)),
+            Some(Verdict::Free(_) | Verdict::Overlap(_)) => Some((t(UiText::Assign), false)),
+            Some(Verdict::Collision(_)) => Some((t(UiText::Replace), false)),
+            Some(Verdict::Forbidden(_)) => Some((t(UiText::RecordAgain), false)),
             Some(Verdict::Same) | None => None,
         };
 
-        KeyPopup {
+        RecordPopup {
             line,
             chip: popup.chip,
             name: act.name().to_owned(),
@@ -189,14 +190,14 @@ impl<F: Typed> KeysTab<F> {
             focus: popup.record.is_none().then_some(popup.focus),
             verdict: verdict.is_some().then_some(Shown { tone, text, note }),
             buttons: verdict.is_some(),
-            main: main.map(|(label, off)| (label.to_owned(), off)),
+            confirm: main.map(|(label, off)| (label.to_owned(), off)),
         }
     }
 }
 
 /// Номер места записи для плашки `chip` строки действия `act`: плашка занятого умолчания - новое
 /// сочетание.
-pub fn slot(keymap: &crate::keymap::Bindings, act: Act, chip: usize) -> usize {
+pub fn slot(keymap: &crate::keymap::Bindings, act: KeyAction, chip: usize) -> usize {
     let now = keymap.strokes(act);
     let shown = keys::Marks::new(keymap).chips(act);
 

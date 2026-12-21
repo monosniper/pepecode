@@ -1,31 +1,31 @@
 //! Исполнение списка рисования в точки.
 
-mod scaled;
-mod shrunk;
+mod scaled_images;
+mod zoomed_image;
 
 use cosmic_text::{FontSystem, SwashCache};
 
 use super::{
-    Area, Display, Fonts, Look,
-    display::{Item, Tint},
+    Area, DrawList, Fonts, UiStyle,
+    display::{Item, LineColors},
 };
 use crate::draw::{
     Rect,
     canvas::{Canvas, squiggle},
-    float::{Shadows, dark, scrim},
+    floating::{Shadows, is_dark, scrim},
     fonts::glyphs::draw_glyphs,
-    icons::Rasters,
+    icons::IconCache,
     pen::viewer::image::ImageView,
-    raster::{scaled::Scaled, shrunk::ScaledImages},
+    raster::{scaled_images::ScaledImages, zoomed_image::ZoomedImage},
 };
 
 /// Растры глифов и значков, маски теней; всё остальное рисуется заново.
 pub struct Raster {
     glyphs: SwashCache,
-    icons: Rasters,
+    icons: IconCache,
     shadows: Shadows,
     /// Последняя нарисованная картинка в масштабе: смена кадра анимации рисует в тот же буфер.
-    scaled: Scaled,
+    zoomed_image: ZoomedImage,
     /// Уменьшенные картинки предпросмотра: живут между кадрами.
     // ponytail: по одному размеру на картинку без вытеснения; вытеснять по кадру, если память станет мешать.
     shrunk: ScaledImages,
@@ -35,9 +35,9 @@ impl Default for Raster {
     fn default() -> Self {
         Raster {
             glyphs: SwashCache::new(),
-            icons: Rasters::default(),
+            icons: IconCache::default(),
             shadows: Shadows::default(),
-            scaled: Scaled::default(),
+            zoomed_image: ZoomedImage::default(),
             shrunk: ScaledImages::default(),
         }
     }
@@ -48,8 +48,8 @@ impl Raster {
     /// них есть.
     pub fn draw(
         &mut self,
-        display: &Display,
-        (look, fonts): (&Look, &Fonts),
+        display: &DrawList,
+        (look, fonts): (&UiStyle, &Fonts),
         pixels: &mut [u32],
         (width, height): (usize, usize),
     ) {
@@ -61,7 +61,7 @@ impl Raster {
         };
         let mut canvas = Canvas::new(pixels, width, area);
         let items = &mut display.items().iter();
-        fonts.with(|fonts| self.run(items, &mut canvas, look, fonts));
+        fonts.with_font_system(|fonts| self.run(items, &mut canvas, look, fonts));
     }
 
     /// Примитивы до конца области или списка.
@@ -69,29 +69,29 @@ impl Raster {
         &mut self,
         items: &mut impl Iterator<Item = &'a Item>,
         canvas: &mut Canvas,
-        look: &Look,
+        look: &UiStyle,
         fonts: &mut FontSystem,
     ) {
         while let Some(item) = items.next() {
             match *item {
-                Item::Part(area) => {
-                    let part = &mut canvas.part(area.left, area.top, area.width, area.height);
+                Item::BeginClip(area) => {
+                    let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
                     self.run(&mut *items, part, look, fonts);
                 }
-                Item::End => return,
+                Item::EndClip => return,
                 Item::Fill {
                     edges,
                     top,
                     height,
                     color,
                 } => canvas.fill(edges.0, edges.1, top, height, color),
-                Item::Veil {
+                Item::FillAlpha {
                     edges,
                     top,
                     height,
                     color,
                     alpha,
-                } => canvas.veil(edges, (top, height), color, alpha),
+                } => canvas.fill_alpha(edges, (top, height), color, alpha),
                 Item::Round {
                     edges,
                     top,
@@ -120,7 +120,7 @@ impl Raster {
                     sweep,
                     color,
                 } => canvas.ring(center, (radius, thick), (from, sweep), color),
-                Item::Wave {
+                Item::Squiggle {
                     edges,
                     bottom,
                     color,
@@ -133,7 +133,8 @@ impl Raster {
                     ref tint,
                 } => {
                     let tint = tint.as_ref();
-                    let tint = tint.map(|Tint { spans, base }| (&spans[..], *base, &look.theme));
+                    let tint =
+                        tint.map(|LineColors { spans, base }| (&spans[..], *base, &look.theme));
                     let glyphs = (&mut *fonts, &mut self.glyphs);
                     draw_glyphs(canvas, glyphs, &line.laid, at, (color, slant), tint);
                 }
@@ -147,7 +148,7 @@ impl Raster {
                     edges: (left, right),
                     top,
                     height,
-                    lift,
+                    elevation: lift,
                 } => {
                     let rect = Rect {
                         left,
@@ -155,7 +156,7 @@ impl Raster {
                         width: right - left,
                         height,
                     };
-                    let dark = dark(look.theme.background);
+                    let dark = is_dark(look.theme.background);
                     (self.shadows).draw(canvas, look.scale.ui, (rect, lift), dark);
                 }
                 Item::Scrim {
@@ -183,13 +184,13 @@ impl Raster {
                     ref pixels,
                     width,
                     at,
-                } => canvas.stamp((pixels, width), at),
+                } => canvas.draw_image((pixels, width), at),
                 Item::Page {
                     ref picture,
                     rows,
                     at: (left, top),
                 } => canvas.blit((&picture.pixels, picture.width), rows, left, top),
-                Item::Zoomed {
+                Item::ZoomedPicture {
                     ref picture,
                     zoom,
                     frame,
@@ -201,10 +202,10 @@ impl Raster {
                         frame,
                         video: false,
                     };
-                    let pixels = self.scaled.render(shot, room, look.theme.inset);
+                    let pixels = self.zoomed_image.render(shot, room, look.theme.inset);
                     canvas.blit((pixels, room.0), room.1, 0, 0);
                 }
-                Item::Shrunk {
+                Item::ScaledPicture {
                     ref picture,
                     size,
                     at,
@@ -226,8 +227,8 @@ mod tests {
     const SIDE: usize = 60;
 
     /// Список, нарисованный поверх `under`.
-    fn drawn(under: u32, draw: impl FnOnce(&mut Display)) -> Vec<u32> {
-        let mut list = Display::default();
+    fn drawn(under: u32, draw: impl FnOnce(&mut DrawList)) -> Vec<u32> {
+        let mut list = DrawList::default();
         draw(&mut list);
         let mut pixels = vec![under; SIDE * SIDE];
         let fonts = Fonts::new();
@@ -275,7 +276,7 @@ mod tests {
                 edges: (20.0, 40.0),
                 top: 20,
                 height: 20,
-                lift: Elevation::Low,
+                elevation: Elevation::Low,
             });
         });
         assert_eq!(pixels[30 * SIDE + 30], light, "под поверхностью");

@@ -1,19 +1,19 @@
 //! Строки списков: подложка, значок, подпись справа, кнопка строки, строка кода, подвал.
 
-use super::{Ghost, Pen};
+use super::{GhostButton, Pen};
 use crate::{
-    draw::{FILL_HOVER, Face, Icon, Rect, Size, Tint, canvas::blend, code::rows_from},
-    keys::Act,
+    draw::{FILL_HOVER, Face, Icon, LineColors, Rect, Size, canvas::blend, code::rows_from},
+    keys::KeyAction,
     syntax::Span,
-    text::{Text, t},
+    text::{UiText, t},
     util::byte,
 };
 
 /// Подложка строки списка.
 #[derive(Clone, Copy)]
-pub struct Row {
+pub struct RowBackground {
     pub rect: Rect,
-    pub mark: Mark,
+    pub mark: RowState,
     /// Под указателем.
     pub lit: bool,
     pub under: Surface,
@@ -21,7 +21,7 @@ pub struct Row {
 
 /// Цвета строки на её подложке: второстепенный текст и сама подложка.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct RowLook {
+pub struct RowColors {
     pub faint: u32,
     pub fill: u32,
 }
@@ -31,44 +31,46 @@ impl Pen<'_> {
         let theme = &self.look.theme;
         match under {
             Surface::Raised => theme.raised,
-            Surface::Frame => theme.chrome,
-            Surface::Ground => theme.background,
+            Surface::Panel => theme.chrome,
+            Surface::Window => theme.background,
             Surface::Inset => theme.inset,
         }
     }
 
     /// Подложка строки: выбранной, показанной, под указателем.
-    pub fn row(&mut self, row: Row) -> RowLook {
+    pub fn row(&mut self, row: RowBackground) -> RowColors {
         let theme = &self.look.theme;
         let under = self.surface(row.under);
         let fill = match (row.mark, row.under) {
-            (Mark::Picked | Mark::Drop, Surface::Frame) => Some(theme.picked),
-            (Mark::Picked | Mark::Drop, _) => Some(blend(under, theme.accent, PICKED)),
-            (Mark::Shown, Surface::Frame) => Some(theme.shown),
+            (RowState::Picked | RowState::Drop, Surface::Panel) => Some(theme.picked),
+            (RowState::Picked | RowState::Drop, _) => {
+                Some(blend(under, theme.accent, SELECTED_ALPHA))
+            }
+            (RowState::Shown, Surface::Panel) => Some(theme.shown),
             _ if row.lit => Some(blend(under, theme.text, FILL_HOVER)),
             _ => None,
         };
         let rect = row.rect;
         if let Some(fill) = fill {
-            let radius = match rect.height as f32 > self.ui(TALL) {
-                true => self.ui(TALL_RADIUS),
-                false => self.ui(RADIUS),
+            let radius = match rect.height as f32 > self.scaled(TALL) {
+                true => self.scaled(TALL_RADIUS),
+                false => self.scaled(RADIUS),
             };
             let (edges, place) = ((rect.left, rect.right()), (rect.top, rect.height));
             match row.mark {
-                Mark::Drop => {
+                RowState::Drop => {
                     let ring = self.look.scale.size(1.0) as f32;
-                    self.ringed(edges, place, (radius, ring), (theme.accent, fill));
+                    self.bordered_rect(edges, place, (radius, ring), (theme.accent, fill));
                 }
                 _ => self.out.round(edges, place, radius, fill),
             }
         }
         let faint = match row.mark {
-            Mark::Picked => theme.muted,
+            RowState::Picked => theme.muted,
             _ => theme.dim,
         };
 
-        RowLook {
+        RowColors {
             faint,
             fill: fill.unwrap_or(under),
         }
@@ -76,10 +78,10 @@ impl Pen<'_> {
 
     /// Значок в начале строки с верхом `y`; возвращает левый край подписи за ним.
     pub fn row_icon(&mut self, icon: Icon, (x, y, height): (f32, i32, usize), color: u32) -> f32 {
-        let left = x + (self.ui(SIGN) - self.look.scale.icon(Size::S16)) / 2.0;
+        let left = x + (self.scaled(SIGN) - self.look.scale.icon(Size::S16)) / 2.0;
         self.icon(icon, Size::S16, (left, y, height), color);
 
-        x + self.ui(SIGN + SIGN_GAP)
+        x + self.scaled(SIGN + SIGN_GAP)
     }
 
     /// Подпись у правого края `right` строки; возвращает её левый край.
@@ -101,7 +103,7 @@ impl Pen<'_> {
 
     /// Место кнопки у правого края `right` строки `row`.
     pub fn row_button_at(&self, row: Rect, right: f32) -> Rect {
-        let side = self.ui(ROW_BUTTON);
+        let side = self.scaled(ROW_BUTTON);
 
         Rect {
             left: right - side,
@@ -113,12 +115,12 @@ impl Pen<'_> {
 
     /// Кнопка-значок строки на её подложке `fill`.
     pub fn row_button(&mut self, sign: Icon, rect: Rect, (fill, lit): (u32, bool)) {
-        let ghost = Ghost {
+        let ghost = GhostButton {
             rect,
             radius: RADIUS,
             surface: fill,
-            lit,
-            on: false,
+            hovered: lit,
+            is_on: false,
             disabled: false,
         };
         self.icon_button((sign, self.look.theme.dim), ghost);
@@ -133,22 +135,22 @@ impl Pen<'_> {
     }
 
     /// Подвал списка: черта, слева клавиши с подписями, справа `aside`.
-    pub fn list_foot(&mut self, rect: Rect, keys: &[(Act, &str)], aside: &str) {
+    pub fn list_foot(&mut self, rect: Rect, keys: &[(KeyAction, &str)], aside: &str) {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let hair = self.raised_hair();
         let edges = (rect.left, rect.right());
         self.out.fill(edges, rect.top, scale.size(1.0), hair);
         let top = scale.centered(Face::Caption, rect.top, rect.height);
-        let mut x = rect.left + self.ui(FOOT_PAD);
+        let mut x = rect.left + self.scaled(FOOT_PAD);
         for &(key, text) in keys {
             let wrote = self.kbd(key, (x, rect.top, rect.height), None);
             if wrote == 0.0 {
                 continue;
             }
-            x += wrote + self.ui(4.0);
-            x += self.write(Face::Caption, text, (x, top), theme.dim) + self.ui(FOOT_GAP);
+            x += wrote + self.scaled(4.0);
+            x += self.write(Face::Caption, text, (x, top), theme.dim) + self.scaled(FOOT_GAP);
         }
-        let right = rect.right() - self.ui(FOOT_PAD) - self.width(Face::Caption, aside);
+        let right = rect.right() - self.scaled(FOOT_PAD) - self.width(Face::Caption, aside);
         self.write(Face::Caption, aside, (right, top), theme.dim);
     }
 
@@ -163,7 +165,7 @@ impl Pen<'_> {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let cell = self.width(Face::Mono, "0").max(1.0);
         let fits = (room / cell).max(0.0) as usize;
-        let skip = skip(found, fits);
+        let skip = hidden_prefix_len(found, fits);
         let mut shown: String = text.chars().skip(skip).take(fits).collect();
         if fits > 0 && skip + fits < text.chars().count() {
             shown.pop();
@@ -176,10 +178,10 @@ impl Pen<'_> {
         if to > from {
             let edges = (x + from as f32 * cell, x + to as f32 * cell);
             let place = (top, scale.line(Face::Mono));
-            self.out.round(edges, place, self.ui(2.0), theme.found);
+            self.out.round(edges, place, self.scaled(2.0), theme.found);
         }
         let line = self.fonts.lay(Face::Mono, &shown, scale);
-        let tint = Tint {
+        let tint = LineColors {
             spans: spans.into(),
             base: byte(text, skip),
         };
@@ -190,7 +192,7 @@ impl Pen<'_> {
 }
 
 /// Доля `accent` поверх поверхности у выбранной строки (`snout-row`).
-pub(crate) const PICKED: u32 = 0x29;
+pub(crate) const SELECTED_ALPHA: u32 = 0x29;
 /// Ячейка значка в начале строки и промежуток после неё при масштабе 1.
 pub(crate) const SIGN: f32 = 16.0;
 pub(crate) const SIGN_GAP: f32 = 8.0;
@@ -202,7 +204,7 @@ pub(crate) const TALL_RADIUS: f32 = 6.0;
 pub(crate) const ROW_BUTTON: f32 = 24.0;
 pub const ROW_BUTTON_ROOM: f32 = 32.0;
 /// Надпись пустого списка, если место не даёт своей.
-pub const NOTHING: &str = t(Text::NothingFound);
+pub const NOTHING: &str = t(UiText::NothingFound);
 
 /// Поверхность под списком: от неё считаются подложки строк.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -210,16 +212,16 @@ pub enum Surface {
     /// Окошко, меню (`raised`).
     Raised,
     /// Панель файлов на раме: выбранная и показанная строки - цвета темы `picked`, `shown`.
-    Frame,
+    Panel,
     /// Фон окна: стартовый экран.
-    Ground,
+    Window,
     /// Вдавленная рамка: список флажков модалки.
     Inset,
 }
 
 /// Отметка строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mark {
+pub enum RowState {
     Plain,
     /// Выбранная клавишами.
     Picked,
@@ -251,7 +253,7 @@ pub(crate) const FOOT_GAP: f32 = 12.0;
 
 /// Сколько символов строки пропустить слева, чтобы найденное `found` поместилось в `room`
 /// ячеек вместе с десятком символов после него; начало найденного не пропускается.
-pub(crate) fn skip(found: (usize, usize), room: usize) -> usize {
+pub(crate) fn hidden_prefix_len(found: (usize, usize), room: usize) -> usize {
     if found.1 <= room {
         return 0;
     }
@@ -265,10 +267,10 @@ mod tests {
 
     #[test]
     fn far_match_shifts_the_line_into_view() {
-        assert_eq!(skip((5, 10), 80), 0);
-        assert_eq!(skip((100, 110), 80), 40);
+        assert_eq!(hidden_prefix_len((5, 10), 80), 0);
+        assert_eq!(hidden_prefix_len((100, 110), 80), 40);
         // Найденное длиннее места: видно его начало.
-        assert_eq!(skip((100, 300), 80), 100);
+        assert_eq!(hidden_prefix_len((100, 300), 80), 100);
         assert_eq!(crate::util::byte("аб", 1), 2);
     }
 

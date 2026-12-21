@@ -52,7 +52,7 @@ pub use pepe_lib::{
     files::disk::save::Stamp as DiskStamp,
     lang::syntax::{Language, ParseResult, Request},
 };
-use pepe_ui::{picture::Picture, syntax::Colors};
+use pepe_ui::{picture::Picture, syntax::FileHighlight};
 use serde_json::Value;
 
 #[cfg(test)]
@@ -92,7 +92,7 @@ pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileColors {
     pub stamp: Option<DiskStamp>,
-    pub colors: Option<Arc<Colors>>,
+    pub colors: Option<Arc<FileHighlight>>,
 }
 
 /// Что сказала слежка.

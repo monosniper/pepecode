@@ -1,6 +1,6 @@
 //! Окошки вопросов: нажатия, клавиши, протяжка.
 
-use pepe_ui::keys::Act as K;
+use pepe_ui::keys::KeyAction as K;
 
 use super::{
     Popup,

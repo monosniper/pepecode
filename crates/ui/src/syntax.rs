@@ -3,14 +3,14 @@
 use std::sync::Arc;
 
 /// Участок строки одного цвета: байты начала и конца от начала строки и класс цвета.
-pub type Span = (u32, u32, Class);
+pub type Span = (u32, u32, HighlightKind);
 
 /// Цвета строк файла: по списку участков на строку, участки идут по порядку и не пересекаются.
-pub type Colors = Vec<Arc<[Span]>>;
+pub type FileHighlight = Vec<Arc<[Span]>>;
 
 /// Вид подсветки: номер в `SCOPES`. Цвет каждому виду даёт стиль подсветки.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Class(pub u8);
+pub struct HighlightKind(pub u8);
 
 /// Базовые классы встроенных тем: у них по цвету на класс, а не на вид.
 const KEYWORD: u8 = 0;
@@ -116,7 +116,7 @@ const ALIASES: [(&str, &str); 7] = [
 ];
 
 #[allow(non_upper_case_globals)]
-impl Class {
+impl HighlightKind {
     /// Базовый класс: ключевое слово.
     pub const Keyword: Self = Self(KEYWORD);
     /// Базовый класс: строка.
@@ -159,14 +159,14 @@ impl Class {
 
 /// Место в тексте: строка и символ в ней.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct Place {
+pub struct CharPosition {
     pub line: usize,
     pub column: usize,
 }
 
 /// Имена интерфейсов (трейтов) и их методов: у таких строк редактор показывает знак перехода
 /// к реализациям.
-pub type Contracts = Vec<Place>;
+pub type InterfaceNames = Vec<CharPosition>;
 
 #[cfg(test)]
 mod tests {
@@ -174,6 +174,9 @@ mod tests {
 
     #[test]
     fn named_classes_point_at_their_scopes() {
-        assert_eq!(Class::of("constant.numeric"), Some(Class::NUMBER));
+        assert_eq!(
+            HighlightKind::of("constant.numeric"),
+            Some(HighlightKind::NUMBER)
+        );
     }
 }

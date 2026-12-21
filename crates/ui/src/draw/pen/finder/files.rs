@@ -1,30 +1,30 @@
 //! Окошко поиска файла по имени: строка запроса и список.
 
 use super::{
-    super::{FOOT, FindSpot, Pen, Row, Surface, visible_rows},
-    FinderSpot, Strip, foot, mark,
+    super::{FOOT, FindSpot, Pen, RowBackground, Surface, visible_rows},
+    FinderSpot, ListArea, draw_footer, mark,
 };
 use crate::{
     draw::{
-        Area, Elevation, Face, FieldSpot, Icon, Rect,
+        Area, Elevation, Face, FieldLayout, Icon, Rect,
         pen::finder::{
             FILES_TOP, FILES_WIDTH, FileRow, FilesView, LIST_PAD, NAME_ROW, QUERY, ROW_GAP, TALL,
             files_rows,
         },
     },
-    keys::Act,
-    text::{Text, t},
+    keys::KeyAction,
+    text::{UiText, t},
 };
 
 /// Окошко поиска файла; места - от угла области редактора.
-pub struct FilesPlace {
+pub struct FilesLayout {
     pub rect: Rect,
     field: (f32, f32),
-    pub list: Strip,
+    pub list: ListArea,
     wide: usize,
 }
 
-impl FilesPlace {
+impl FilesLayout {
     /// Посреди области `area`, в списке `count` строк.
     pub fn new(pen: &Pen, area: Area, count: usize) -> Self {
         let scale = pen.look.scale;
@@ -33,7 +33,7 @@ impl FilesPlace {
         let query = scale.size(NAME_ROW) + scale.size(QUERY);
         let shown = files_rows(scale.ui, area.height, count);
         let room = area.width.saturating_sub(2 * top) as f32;
-        let width = pen.ui(FILES_WIDTH).min(room);
+        let width = pen.scaled(FILES_WIDTH).min(room);
         let pad = scale.size(LIST_PAD);
         let rect = Rect {
             left: ((area.width as f32 - width) / 2.0).max(0.0),
@@ -41,12 +41,12 @@ impl FilesPlace {
             width,
             height: query + 2 * pad + shown * pitch + scale.size(FOOT),
         };
-        let field = rect.left + pen.ui(40.0);
+        let field = rect.left + pen.scaled(40.0);
 
-        FilesPlace {
+        FilesLayout {
             rect,
-            field: (field, (rect.right() - pen.ui(16.0) - field).max(0.0)),
-            list: Strip {
+            field: (field, (rect.right() - pen.scaled(16.0) - field).max(0.0)),
+            list: ListArea {
                 top: rect.top + (query + pad) as i32,
                 row: pitch,
                 height: shown * pitch,
@@ -55,10 +55,10 @@ impl FilesPlace {
         }
     }
 
-    pub fn field(&self, pen: &Pen) -> FieldSpot {
+    pub fn field(&self, pen: &Pen) -> FieldLayout {
         let scale = pen.look.scale;
 
-        FieldSpot {
+        FieldLayout {
             rect: Rect {
                 top: self.rect.top + scale.size(NAME_ROW) as i32,
                 height: scale.size(QUERY),
@@ -91,22 +91,26 @@ impl FilesPlace {
         let (theme, scale) = (&pen.look.theme, pen.look.scale);
         let rect = self.rect;
         pen.float(rect, Elevation::High);
-        let pad = pen.ui(6.0);
+        let pad = pen.scaled(6.0);
         let (top, row) = (rect.top + pad as i32, scale.size(NAME_ROW) - pad as usize);
-        let x = rect.left + pad + pen.ui(8.0);
+        let x = rect.left + pad + pen.scaled(8.0);
         let at = (x, scale.centered(Face::Label, top, row));
-        let wrote = pen.write(Face::Label, t(Text::FindFile), at, theme.text);
-        pen.kbd(Act::FindFile, (x + wrote + pen.ui(10.0), top, row), None);
+        let wrote = pen.write(Face::Label, t(UiText::FindFile), at, theme.text);
+        pen.kbd(
+            KeyAction::FindFile,
+            (x + wrote + pen.scaled(10.0), top, row),
+            None,
+        );
         pen.query_bar(self.field(pen), (Icon::Search, ""), view.input);
-        let sides = (rect.left + pen.ui(4.0), rect.right() - pen.ui(4.0));
+        let sides = (rect.left + pen.scaled(4.0), rect.right() - pen.scaled(4.0));
         self.list.part(pen, self.wide, |pen| {
             if view.count == 0 {
                 let edges = (rect.left, rect.right());
                 pen.list_empty((edges, 0, scale.size(TALL)), view.empty);
             }
-            let Strip { row, height, .. } = self.list;
+            let ListArea { row, height, .. } = self.list;
             for (index, y) in visible_rows(view.top, row, height, view.count) {
-                let look = Row {
+                let look = RowBackground {
                     rect: Rect {
                         left: sides.0,
                         top: y,
@@ -122,7 +126,7 @@ impl FilesPlace {
         });
         let height = scale.size(FOOT);
         let top = rect.top + (rect.height - height) as i32;
-        foot(
+        draw_footer(
             pen,
             Rect {
                 top,
@@ -136,14 +140,18 @@ impl FilesPlace {
 
 impl Pen<'_> {
     /// Строка файла: значок, имя с набранным, место перехода, каталог.
-    fn file_row(&mut self, look: Row, row: &FileRow) {
+    fn file_row(&mut self, look: RowBackground, row: &FileRow) {
         let scale = self.look.scale;
         let text = self.look.theme.text;
         let Rect { top, height, .. } = look.rect;
         let faint = self.row(look).faint;
         let (sign, color) = self.file_icon(row.name, faint);
-        let x = self.row_icon(sign, (look.rect.left + self.ui(8.0), top, height), color);
-        let edge = look.rect.right() - self.ui(8.0);
+        let x = self.row_icon(
+            sign,
+            (look.rect.left + self.scaled(8.0), top, height),
+            color,
+        );
+        let edge = look.rect.right() - self.scaled(8.0);
         let y = scale.centered(Face::Plain, top, height);
         let name = self.fonts.fit(Face::Plain, row.name, edge - x, scale);
         self.out.text(&name, (x, y), text);
@@ -156,7 +164,7 @@ impl Pen<'_> {
             };
             from += self.write(Face::Plain, &at, (from, y), faint);
         }
-        let from = from + self.ui(8.0);
+        let from = from + self.scaled(8.0);
         let dir = self
             .fonts
             .fit_start(Face::Small, row.dir, edge - from, scale);

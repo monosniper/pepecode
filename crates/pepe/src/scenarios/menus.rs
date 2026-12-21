@@ -4,7 +4,7 @@
 use pepe_ui::{
     draw::pen::Control,
     syntax::SCOPES,
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 use serde_json::{Value, json};
 
@@ -248,9 +248,9 @@ fn environment_section_sums_up_what_is_missing() {
             .iter()
             .find(|row| row.label == "ffmpeg")
             .expect("ffmpeg");
-        assert!(matches!(ffmpeg.control, Control::Mark(false)));
+        assert!(matches!(ffmpeg.control, Control::StatusIcon(false)));
         let git = rows.iter().find(|row| row.label == "git").expect("git");
-        assert!(matches!(git.control, Control::Mark(true)));
+        assert!(matches!(git.control, Control::StatusIcon(true)));
         h.check();
     }
 }
@@ -288,7 +288,7 @@ fn unpacking_repeats_by_itself_after_install() {
         assert!(seven.found.is_some());
         let rows = crate::requirements::view::rows(Some(&needs));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
-        assert!(matches!(row.control, Control::Mark(true)));
+        assert!(matches!(row.control, Control::StatusIcon(true)));
         h.settle();
     });
 }

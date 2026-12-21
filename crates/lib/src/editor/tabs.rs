@@ -7,8 +7,8 @@ use std::{
 };
 
 use pepe_ui::{
-    keys::Act,
-    text::{Text, t},
+    keys::KeyAction,
+    text::{UiText, t},
 };
 
 use super::commands::reveal;
@@ -67,20 +67,20 @@ pub enum PathForm {
 
 impl PathForm {
     /// Вид пути пункта копирования пути `act`.
-    pub fn of_act(act: Act) -> Option<Self> {
+    pub fn of_act(act: KeyAction) -> Option<Self> {
         match act {
-            Act::PathCopy => Some(Self::Full),
-            Act::PathCopyFromRoot => Some(Self::FromRoot),
-            Act::PathCopyName => Some(Self::Name),
+            KeyAction::PathCopy => Some(Self::Full),
+            KeyAction::PathCopyFromRoot => Some(Self::FromRoot),
+            KeyAction::PathCopyName => Some(Self::Name),
             _ => None,
         }
     }
 
-    pub fn label(self) -> (&'static str, Act) {
+    pub fn label(self) -> (&'static str, KeyAction) {
         match self {
-            Self::Full => (t(Text::CopyPath), Act::PathCopy),
-            Self::FromRoot => (t(Text::CopyPathFromRoot), Act::PathCopyFromRoot),
-            Self::Name => (t(Text::CopyName), Act::PathCopyName),
+            Self::Full => (t(UiText::CopyPath), KeyAction::PathCopy),
+            Self::FromRoot => (t(UiText::CopyPathFromRoot), KeyAction::PathCopyFromRoot),
+            Self::Name => (t(UiText::CopyName), KeyAction::PathCopyName),
         }
     }
 
@@ -119,14 +119,14 @@ impl TabAction {
     ];
 
     /// Подпись и действие раскладки; `right` - вкладка в правой панели.
-    pub fn label(self, right: bool) -> (&'static str, Act) {
+    pub fn label(self, right: bool) -> (&'static str, KeyAction) {
         match self {
-            Self::Close => (t(Text::CloseItem), Act::TabsClose),
-            Self::Others => (t(Text::CloseOthers), Act::TabsCloseOthers),
-            Self::Right => (t(Text::CloseRight), Act::TabsCloseRight),
-            Self::All => (t(Text::CloseAll), Act::TabsClosePane),
-            Self::Carry if right => (t(Text::MoveToOtherPane), Act::TabsToLeftPane),
-            Self::Carry => (t(Text::MoveToOtherPane), Act::TabsToRightPane),
+            Self::Close => (t(UiText::CloseItem), KeyAction::TabsClose),
+            Self::Others => (t(UiText::CloseOthers), KeyAction::TabsCloseOthers),
+            Self::Right => (t(UiText::CloseRight), KeyAction::TabsCloseRight),
+            Self::All => (t(UiText::CloseAll), KeyAction::TabsClosePane),
+            Self::Carry if right => (t(UiText::MoveToOtherPane), KeyAction::TabsToLeftPane),
+            Self::Carry => (t(UiText::MoveToOtherPane), KeyAction::TabsToRightPane),
             Self::Path(form) => form.label(),
         }
     }

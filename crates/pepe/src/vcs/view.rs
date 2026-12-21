@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::Names;
+use pepe_ui::draw::NameColors;
 
 use crate::{
     config::view::ChangedFolders,
@@ -25,7 +25,7 @@ impl ViewType for BranchLabel {
 }
 
 /// Чем красить имена файлов; `None` - красить некому.
-pub fn names<'a>(seen: &ViewReader<'a>) -> Option<Names<'a>> {
+pub fn names<'a>(seen: &ViewReader<'a>) -> Option<NameColors<'a>> {
     let painted = seen
         .ids::<FileDecorations>()
         .filter_map(|id| seen.read::<FileDecorations>(id));

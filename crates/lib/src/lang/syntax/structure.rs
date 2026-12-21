@@ -1,7 +1,7 @@
 //! Что известно о коде по дереву разбора: начала строк, свёртки, интерфейсы и их методы,
 //! части текста вложенных языков.
 
-use pepe_ui::syntax::{Contracts, Place};
+use pepe_ui::syntax::{CharPosition, InterfaceNames};
 use tree_sitter::{Range, Tree, TreeCursor};
 
 use super::lines;
@@ -23,10 +23,10 @@ impl LineStarts {
     }
 
     /// Место байта `at`: строка и символ в ней.
-    fn place(&self, text: &[u8], at: usize) -> Place {
+    fn place(&self, text: &[u8], at: usize) -> CharPosition {
         let line = self.line(at);
 
-        Place {
+        CharPosition {
             line,
             column: String::from_utf8_lossy(&text[self.0[line]..at])
                 .chars()
@@ -51,7 +51,7 @@ const METHODS: [&str; 5] = [
 
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
 /// показывает знак перехода к реализациям.
-pub(super) fn contracts(tree: &Tree, text: &[u8], starts: &LineStarts) -> Contracts {
+pub(super) fn contracts(tree: &Tree, text: &[u8], starts: &LineStarts) -> InterfaceNames {
     let mut found = Vec::new();
     walk(tree, |cursor| {
         let node = cursor.node();

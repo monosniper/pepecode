@@ -4,8 +4,8 @@ use std::sync::Arc;
 
 use pepe_core::Cursor as At;
 use pepe_ui::{
-    draw::{MethodSign, TextDecorations},
-    text::Text as Label,
+    draw::{MethodIcon, TextDecorations},
+    text::UiText as Label,
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -614,9 +614,9 @@ fn fold_sign_is_lit_and_folds_by_a_press() {
 fn tip_of_a_sign_comes_after_a_pause() {
     both(FILES, |h| {
         h.open("a.txt", false);
-        let sign = |line| MethodSign {
+        let sign = |line| MethodIcon {
             line,
-            up: false,
+            to_parent: false,
             inherited: false,
             tip: format!("к методу {line}").into(),
         };
@@ -884,7 +884,7 @@ fn fold_sign_of_the_other_side_folds_by_the_first_press() {
 /// Кнопки мыши "назад" и "вперёд" - действия листа фокуса, где бы ни был указатель.
 #[test]
 fn back_and_forward_of_the_mouse_are_acts() {
-    use pepe_ui::keys::Act as K;
+    use pepe_ui::keys::KeyAction as K;
 
     both(FILES, |h| {
         h.open("a.txt", false);
@@ -998,11 +998,11 @@ fn held_key_repeats_only_what_may_be_repeated() {
 
 #[test]
 fn own_strokes_from_the_settings_replace_the_usual() {
-    use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
+    use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
 
     both(FILES, |h| {
         h.configure(|settings| {
-            let stroke = Stroke::new(Mods::ALT, KeyName::Letter(b'D'));
+            let stroke = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
             settings.keymap.set(K::EditDuplicate, vec![stroke]).unwrap();
         });
         h.open("b.txt", false);
@@ -1016,12 +1016,12 @@ fn own_strokes_from_the_settings_replace_the_usual() {
 /// Сочетание, которым открывают строку, в ней её закрывает, даже если у поля на нём своё действие.
 #[test]
 fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
-    use pepe_ui::keys::{Act as K, KeyName, Mods, Stroke};
+    use pepe_ui::keys::{KeyAction as K, KeyName, Mods, Shortcut};
 
     both(FILES, |h| {
         h.configure(|settings| {
             let keys = [KeyName::Letter(b'F'), KeyName::Backspace];
-            let strokes = keys.map(|key| Stroke::new(Mods::CTRL, key));
+            let strokes = keys.map(|key| Shortcut::new(Mods::CTRL, key));
             settings
                 .keymap
                 .set(K::FindInFile, strokes.to_vec())

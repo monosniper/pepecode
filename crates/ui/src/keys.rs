@@ -160,7 +160,7 @@ impl KeyName {
     }
 
     /// Даёт ли клавиша текст при наборе (без Ctrl, Alt и Super): буквы, цифры, знаки, пробел.
-    pub fn types(self) -> bool {
+    pub fn types_text(self) -> bool {
         !matches!(
             self,
             KeyName::F(_)
@@ -200,14 +200,14 @@ impl Display for KeyName {
 
 /// Сочетание: модификаторы и одна клавиша.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-pub struct Stroke {
+pub struct Shortcut {
     pub mods: Mods,
     pub key: KeyName,
 }
 
-impl Stroke {
-    pub const fn new(mods: Mods, key: KeyName) -> Stroke {
-        Stroke { mods, key }
+impl Shortcut {
+    pub const fn new(mods: Mods, key: KeyName) -> Shortcut {
+        Shortcut { mods, key }
     }
 
     /// Каноническая запись для файла настроек: `Ctrl+Alt+Shift+Super+Comma`.
@@ -216,7 +216,7 @@ impl Stroke {
     }
 }
 
-impl Display for Stroke {
+impl Display for Shortcut {
     /// Подпись в интерфейсе: "Ctrl+,", "Alt+Shift+←".
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         write!(f, "{}{}", self.mods, self.key)
@@ -231,7 +231,7 @@ pub enum Group {
     Edit,
     Text,
     Caret,
-    Carets,
+    MultiCaret,
     Code,
     Signature,
     Search,
@@ -297,23 +297,23 @@ macro_rules! acts {
     ($($act:ident $id:literal $group:ident,)*) => {
         /// Действие, которое можно вызвать сочетанием клавиш.
         #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash, PartialOrd, Ord)]
-        pub enum Act {
+        pub enum KeyAction {
             $($act,)*
         }
 
-        impl Act {
-            pub const ALL: &[Act] = &[$(Act::$act,)*];
+        impl KeyAction {
+            pub const ALL: &[KeyAction] = &[$(KeyAction::$act,)*];
 
             /// Имя в файле настроек: `key.<id>`. Не меняется: по нему файл находит действие.
             pub const fn id(self) -> &'static str {
                 match self {
-                    $(Act::$act => $id,)*
+                    $(KeyAction::$act => $id,)*
                 }
             }
 
             pub const fn group(self) -> Group {
                 match self {
-                    $(Act::$act => Group::$group,)*
+                    $(KeyAction::$act => Group::$group,)*
                 }
             }
         }
@@ -386,12 +386,12 @@ acts!(
     CaretFileEndSelect "caret.file_end_select" Caret,
     CaretPageUpSelect "caret.page_up_select" Caret,
     CaretPageDownSelect "caret.page_down_select" Caret,
-    CaretSelectNext "caret.select_next" Carets,
-    CaretDropLast "caret.drop_last" Carets,
-    CaretSelectEvery "caret.select_every" Carets,
-    CaretAddAbove "caret.add_above" Carets,
-    CaretAddBelow "caret.add_below" Carets,
-    CaretSingle "caret.single" Carets,
+    CaretSelectNext "caret.select_next" MultiCaret,
+    CaretDropLast "caret.drop_last" MultiCaret,
+    CaretSelectEvery "caret.select_every" MultiCaret,
+    CaretAddAbove "caret.add_above" MultiCaret,
+    CaretAddBelow "caret.add_below" MultiCaret,
+    CaretSingle "caret.single" MultiCaret,
     CodeDefinition "code.definition" Code,
     CodeImplementation "code.implementation" Code,
     CodeUsages "code.usages" Code,
@@ -445,7 +445,7 @@ acts!(
     UsagesFilter "usages.filter" Fixed,
 );
 
-impl Act {
+impl KeyAction {
     /// Имя действия в интерфейсе.
     pub fn name(self) -> &'static str {
         text::act(self)
@@ -454,24 +454,24 @@ impl Act {
 
 /// Подписи первых сочетаний действий: пустая - у действия нет сочетания.
 #[derive(Clone, Debug, Default, PartialEq)]
-pub struct Labels(Vec<String>);
+pub struct ShortcutLabels(Vec<String>);
 
-impl Labels {
+impl ShortcutLabels {
     /// Подписей нет.
-    pub const NONE: Labels = Labels(Vec::new());
+    pub const NONE: ShortcutLabels = ShortcutLabels(Vec::new());
 
     /// Подписи из пар "действие - первое сочетание".
-    pub fn new(firsts: impl IntoIterator<Item = (Act, Stroke)>) -> Labels {
-        let mut labels = vec![String::new(); Act::ALL.len()];
+    pub fn new(firsts: impl IntoIterator<Item = (KeyAction, Shortcut)>) -> ShortcutLabels {
+        let mut labels = vec![String::new(); KeyAction::ALL.len()];
         for (act, stroke) in firsts {
             labels[act as usize] = stroke.to_string();
         }
 
-        Labels(labels)
+        ShortcutLabels(labels)
     }
 
     /// Подпись сочетания действия; пустая - сочетания нет.
-    pub fn get(&self, act: Act) -> &str {
+    pub fn get(&self, act: KeyAction) -> &str {
         self.0.get(act as usize).map_or("", String::as_str)
     }
 }

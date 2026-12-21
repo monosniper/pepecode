@@ -9,8 +9,11 @@ use pepe_core::Command;
 use pepe_lib::{editor::commands::drag_speed, keymap::Gesture};
 use pepe_ui::draw::{
     TextDecorations,
-    code::{FOLD, GIT, MARK, PLATE_PAD, TEXT_PAD, fold_badge_right, folded_more, folded_span},
-    doc,
+    code::{
+        FOLD, FOLD_BADGE_PAD, GIT, MARK, TEXT_PAD, fold_badge_right, folded_lines_label,
+        folded_span,
+    },
+    docblock,
 };
 
 use super::{
@@ -58,7 +61,7 @@ impl RowLayout<'_> {
         let indent = (row.laid.text().chars()).take_while(|sign| sign.is_whitespace());
 
         (
-            stop(row.from + indent.count()) - PLATE_PAD * ui,
+            stop(row.from + indent.count()) - FOLD_BADGE_PAD * ui,
             fold_badge_right(stop(usize::MAX), self.grid.cell, more, ui),
         )
     }
@@ -80,7 +83,7 @@ impl RowLayout<'_> {
         let first = row.row_in_line == 0;
         let right = gutter - TEXT_PAD * ui;
         let sign = gutter - (MARK + GIT + FOLD + TEXT_PAD) * ui;
-        let contracts = &decor.contracts;
+        let contracts = &decor.interface_names;
         let contract = || {
             contracts
                 .binary_search_by_key(&line, |mark| mark.line)
@@ -96,7 +99,7 @@ impl RowLayout<'_> {
             InputSource::ImplementationIcon(line),
             (sign, sign + MARK * ui),
         ));
-        let more = folded_more(self.editor, line).filter(|_| row.last);
+        let more = folded_lines_label(self.editor, line).filter(|_| row.last);
         let plate = more.map(|more| {
             (
                 InputSource::FoldedLines(line),
@@ -129,7 +132,7 @@ impl RowLayout<'_> {
             .binary_search_by_key(&row.line, |block| block.head)
             .ok()?];
         let top = row.top - (row.row_in_line * self.grid.line) as i32;
-        let links = doc::links(
+        let links = docblock::links(
             (self.look, self.fonts),
             (self.editor, block),
             (place.area(), top),
@@ -156,7 +159,7 @@ impl RowLayout<'_> {
     ) -> Option<TooltipContent> {
         let row = self.row_at_height(at.y - place.y)?;
         let (line, (left, _)) = self.note(decor, &row, place.area().width)?;
-        let (_, text) = decor.note.as_ref()?;
+        let (_, text) = decor.line_end_note.as_ref()?;
         let spot = Rect::new(
             place.x + f64::from(left),
             place.y + f64::from(row.top),
@@ -212,7 +215,7 @@ impl OpenText {
             scrollbar::is_on_mark(seen.look(), (area.width, area.height), row, point)
         };
         let level = |error: bool| {
-            let starts = decor.starts.iter().rev();
+            let starts = decor.problem_lines.iter().rev();
 
             starts.filter(move |start| start.error == error)
         };

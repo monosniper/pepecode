@@ -5,45 +5,47 @@ use std::borrow::Cow;
 
 use super::{
     super::{
-        FOOT, FieldLook, Fill, FindSpot, Pen, Row, Solid, Surface, find::switch_places,
-        visible_rows,
+        FOOT, FieldState, FilledButton, FilledButtonKind, FindSpot, Pen, RowBackground, Surface,
+        find::switch_places, visible_rows,
     },
-    FinderSpot, Strip, foot, mark,
+    FinderSpot, ListArea, draw_footer, mark,
 };
 use crate::{
     draw::{
-        Area, Elevation, Face, FieldSpot, Icon, Rect, Size,
+        Area, Elevation, Face, FieldLayout, Icon, Rect, Size,
         fonts::face::line_height,
-        geom::size,
+        geom::scaled,
         hits::{FindButton, SearchToggle},
-        pen::{button::CHECK, field::Frame, find::switches::switches_width, finder::LIST_PAD},
+        pen::{
+            button::CHECK, field::FieldBorder, find::switches::switches_width, finder::LIST_PAD,
+        },
     },
-    keys::Act,
-    text::{Phrase, Text, t},
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
 };
 
 /// Окошко поиска по проекту; места - от угла области редактора.
-pub struct GrepPlace {
+pub struct GrepLayout {
     pub rect: Rect,
-    query: FieldSpot,
-    replace: Option<(FieldSpot, Rect)>,
+    query: FieldLayout,
+    replace: Option<(FieldLayout, Rect)>,
     switches: [(SearchToggle, Rect); 3],
     body: Rect,
-    pub list: Strip,
+    pub list: ListArea,
     head: Rect,
     /// Область предпросмотра; пустая - места под него нет.
-    pub peek: Area,
+    pub preview: Area,
     foot: Rect,
     wide: usize,
 }
 
-impl GrepPlace {
+impl GrepLayout {
     /// Посреди области `area`; `replacing` - с полем замены.
     pub fn new(pen: &Pen, area: Area, replacing: bool) -> Self {
         let scale = pen.look.scale;
         let margin = scale.size(GREP_MARGIN);
         let width = pen
-            .ui(GREP_WIDTH)
+            .scaled(GREP_WIDTH)
             .min(area.width.saturating_sub(2 * margin) as f32);
         let height = scale
             .size(GREP_HEIGHT)
@@ -54,7 +56,7 @@ impl GrepPlace {
             width,
             height,
         };
-        let (pad, gap) = (pen.ui(12.0), pen.ui(8.0));
+        let (pad, gap) = (pen.scaled(12.0), pen.scaled(8.0));
         let top = rect.top + scale.size(HEAD) as i32;
         let full = Rect {
             left: rect.left + pad,
@@ -68,21 +70,24 @@ impl GrepPlace {
             files: 9_999,
         };
         let status = pen.width(Face::Small, &widest.to_string());
-        let text = full.left + pen.ui(32.0);
-        let mut query = FieldSpot {
+        let text = full.left + pen.scaled(32.0);
+        let mut query = FieldLayout {
             rect: full,
-            text: (text, (full.right() - status - pen.ui(20.0) - text).max(0.0)),
+            text: (
+                text,
+                (full.right() - status - pen.scaled(20.0) - text).max(0.0),
+            ),
             face: Face::Plain,
-            frame: Some(Frame {
+            frame: Some(FieldBorder {
                 radius: 6.0,
-                under: pen.look.theme.raised,
+                surface_color: pen.look.theme.raised,
             }),
         };
         let replace = replacing.then(|| {
             let cut = (full.width + gap) / 2.0;
             query.rect.width -= cut;
             query.text.1 = (query.text.1 - cut).max(0.0);
-            let label = (None, t(Text::ReplaceAll), None);
+            let label = (None, t(UiText::ReplaceAll), None);
             let width = pen.solid_width(full.height as f32, label);
             let button = Rect {
                 left: full.right() - width,
@@ -91,13 +96,13 @@ impl GrepPlace {
             };
             let left = query.rect.right() + gap;
             let room = button.left - gap - left;
-            let field = FieldSpot {
+            let field = FieldLayout {
                 rect: Rect {
                     left,
                     width: room.max(0.0),
                     ..full
                 },
-                text: (left + pen.ui(10.0), (room - pen.ui(20.0)).max(0.0)),
+                text: (left + pen.scaled(10.0), (room - pen.scaled(20.0)).max(0.0)),
                 ..query
             };
 
@@ -107,10 +112,10 @@ impl GrepPlace {
         let body = Rect {
             left: rect.left,
             top: top + scale.size(FIELD_BAND) as i32,
-            width: pen.ui(LIST_WIDTH).min(width * 0.4).max(0.0),
+            width: pen.scaled(LIST_WIDTH).min(width * 0.4).max(0.0),
             height: grep_body(scale.ui, area.height),
         };
-        let tall = scale.size(PEEK_HEAD).min(body.height);
+        let tall = scale.size(PREVIEW_HEADER_HEIGHT).min(body.height);
         let head = Rect {
             left: rect.left + body.width,
             width: rect.right() - (rect.left + body.width),
@@ -126,19 +131,19 @@ impl GrepPlace {
         let shows = peek.height >= line_height(scale.ui) && head.width >= 1.0;
         let row = scale.size(ROW);
 
-        GrepPlace {
+        GrepLayout {
             rect,
             query,
             replace,
             switches: switch_places(pen, (full.right() + gap, full.top, full.height)),
             body,
-            list: Strip {
+            list: ListArea {
                 top: body.top + scale.size(LIST_PAD) as i32,
                 row,
                 height: grep_rows(scale.ui, area.height) * row,
             },
             head,
-            peek: if shows { peek } else { Area::default() },
+            preview: if shows { peek } else { Area::default() },
             foot: Rect {
                 top: rect.top + height.saturating_sub(foot) as i32,
                 height: foot,
@@ -149,7 +154,7 @@ impl GrepPlace {
     }
 
     /// Поле запроса или замены (`replace`).
-    pub fn field(&self, replace: bool) -> Option<FieldSpot> {
+    pub fn field(&self, replace: bool) -> Option<FieldLayout> {
         match replace {
             false => Some(self.query),
             true => self.replace.map(|(field, _)| field),
@@ -177,9 +182,9 @@ impl GrepPlace {
 
     fn check(&self, pen: &Pen, top: i32) -> Rect {
         Rect {
-            left: self.sides(pen).0 + pen.ui(4.0),
+            left: self.sides(pen).0 + pen.scaled(4.0),
             top,
-            width: pen.look.scale.size(CHECK) as f32 + pen.ui(4.0),
+            width: pen.look.scale.size(CHECK) as f32 + pen.scaled(4.0),
             height: self.list.row,
         }
     }
@@ -260,18 +265,18 @@ impl GrepPlace {
         let bottom = head.top + head.height as i32 - ring as i32;
         pen.out.fill(inner, bottom, ring, hair);
         if let Some(place) = view.place {
-            self.named(pen, place);
+            self.draw_preview_header(pen, place);
         }
         if view.count == 0 {
             self.empty(pen, view, lit);
         }
-        let Strip { row, height, .. } = self.list;
+        let ListArea { row, height, .. } = self.list;
         self.list.part(pen, self.wide, |pen| {
             for (index, y) in visible_rows(view.top, row, height, view.count) {
                 self.line(pen, (index, y), view, lit);
             }
         });
-        foot(pen, self.foot, view.more);
+        draw_footer(pen, self.foot, view.more);
     }
 
     /// Название с клавишей, поле запроса со сводкой, переключатели, поле и кнопка замены.
@@ -279,28 +284,28 @@ impl GrepPlace {
         let (theme, scale) = (&pen.look.theme, pen.look.scale);
         let (rect, head) = (self.rect, scale.size(HEAD));
         let (title, act) = match view.replace {
-            Some(_) => (Text::ProjectReplace, Act::ReplaceProject),
-            None => (Text::ProjectSearch, Act::FindProject),
+            Some(_) => (UiText::ProjectReplace, KeyAction::ReplaceProject),
+            None => (UiText::ProjectSearch, KeyAction::FindProject),
         };
-        let x = rect.left + pen.ui(16.0);
+        let x = rect.left + pen.scaled(16.0);
         let at = (x, scale.centered(Face::Title, rect.top, head));
         let wrote = pen.write(Face::Title, t(title), at, theme.text);
-        pen.kbd(act, (x + wrote + pen.ui(8.0), rect.top, head), None);
+        pen.kbd(act, (x + wrote + pen.scaled(8.0), rect.top, head), None);
         let lit = match lit {
             Some(FinderSpot::Find(spot)) => Some(spot),
             _ => None,
         };
-        let look = |id| FieldLook {
+        let look = |id| FieldState {
             focus: view.focus && view.on_replace == (id == 1),
             lit: lit == Some(FindSpot::Field(id)),
             error: false,
         };
         pen.field(self.query, view.input, look(0));
         let field = self.query.rect;
-        let at = (field.left + pen.ui(8.0), field.top, field.height);
+        let at = (field.left + pen.scaled(8.0), field.top, field.height);
         pen.icon(Icon::Search, Size::S16, at, theme.dim);
         let at = (
-            field.right() - pen.ui(10.0) - pen.width(Face::Small, view.status),
+            field.right() - pen.scaled(10.0) - pen.width(Face::Small, view.status),
             scale.centered(Face::Small, field.top, field.height),
         );
         let color = if view.bad { theme.error } else { theme.dim };
@@ -309,35 +314,35 @@ impl GrepPlace {
         if let Some((input, (field, button))) = view.replace.zip(self.replace) {
             pen.field(field, input, look(1));
             let disabled = view.bad || view.count == 0;
-            pen.solid(Solid {
+            pen.solid(FilledButton {
                 rect: button,
-                kind: Fill::Secondary,
+                kind: FilledButtonKind::Secondary,
                 surface: theme.raised,
                 lit: lit == Some(FindSpot::Button(FindButton::ReplaceAll)) && !disabled,
                 disabled,
                 focus: false,
                 sign: None,
-                label: t(Text::ReplaceAll),
+                label: t(UiText::ReplaceAll),
                 key: None,
             });
         }
     }
 
     /// Шапка предпросмотра: каталог, имя и номер строки.
-    fn named(&self, pen: &mut Pen, (dir, name, line): (&str, &str, usize)) {
+    fn draw_preview_header(&self, pen: &mut Pen, (dir, name, line): (&str, &str, usize)) {
         let (theme, scale, head) = (&pen.look.theme, pen.look.scale, self.head);
         let top = |face| scale.centered(face, head.top, head.height);
-        let mut x = head.left + pen.ui(12.0);
+        let mut x = head.left + pen.scaled(12.0);
         x += pen.write(Face::Mono, dir, (x, top(Face::Mono)), theme.dim);
-        x += pen.write(Face::Mono, name, (x, top(Face::Mono)), theme.text) + pen.ui(4.0);
+        x += pen.write(Face::Mono, name, (x, top(Face::Mono)), theme.text) + pen.scaled(4.0);
         pen.write(
             Face::Small,
             &format!(":{line}"),
             (x, top(Face::Small)),
             theme.dim,
         );
-        let note = t(Text::EditsSaveToFile);
-        let x = head.right() - pen.ui(12.0) - pen.width(Face::Caption, note);
+        let note = t(UiText::EditsSaveToFile);
+        let x = head.right() - pen.scaled(12.0) - pen.width(Face::Caption, note);
         pen.write(Face::Caption, note, (x, top(Face::Caption)), theme.dim);
     }
 
@@ -354,21 +359,23 @@ impl GrepPlace {
             true => pen.raised_active(),
             false => pen.raised_hover(),
         };
-        let radius = pen.ui(6.0);
+        let radius = pen.scaled(6.0);
         pen.out.round(edges, (top, height), radius, fill);
-        let x = rect.left + pen.ui(12.0);
+        let x = rect.left + pen.scaled(12.0);
         pen.icon(Icon::Info, Size::S16, (x, top, height), theme.dim);
         let caption = scale.centered(Face::Caption, top, height);
-        let said = t(Text::NothingFoundLooksLike);
-        let x = x + pen.ui(24.0);
+        let said = t(UiText::NothingFoundLooksLike);
+        let x = x + pen.scaled(24.0);
         let x = x + pen.write(Face::Caption, said, (x, caption), theme.muted);
         let mono = scale.centered(Face::Mono, top, height);
         pen.write(Face::Mono, guess, (x, mono), theme.text);
-        let action = t(Text::SearchForIt);
-        let width = pen.width(Face::Caption, action) + pen.kbd_width(Act::ListAccept) + pen.ui(6.0);
-        let at = rect.right() - pen.ui(12.0) - width;
-        let wrote = pen.kbd(Act::ListAccept, (at, top, height), None);
-        let at = (at + wrote + pen.ui(6.0), caption);
+        let action = t(UiText::SearchForIt);
+        let width = pen.width(Face::Caption, action)
+            + pen.kbd_width(KeyAction::ListAccept)
+            + pen.scaled(6.0);
+        let at = rect.right() - pen.scaled(12.0) - width;
+        let wrote = pen.kbd(KeyAction::ListAccept, (at, top, height), None);
+        let at = (at + wrote + pen.scaled(6.0), caption);
         pen.write(Face::Caption, action, at, theme.text);
     }
 
@@ -383,7 +390,7 @@ impl GrepPlace {
         let scale = pen.look.scale;
         let (row, sides) = (self.list.row, self.sides(pen));
         let on_check = lit == Some(FinderSpot::Check(index));
-        let look = pen.row(Row {
+        let look = pen.row(RowBackground {
             rect: Rect {
                 left: sides.0,
                 top: y,
@@ -395,7 +402,7 @@ impl GrepPlace {
             under: Surface::Raised,
         });
         let faint = look.faint;
-        let edge = sides.1 - pen.ui(8.0);
+        let edge = sides.1 - pen.scaled(8.0);
         let small = scale.centered(Face::Small, y, row);
         match (view.row_at)(index) {
             GrepRow::File {
@@ -405,22 +412,22 @@ impl GrepPlace {
                 checked,
                 ..
             } => {
-                let mut x = sides.0 + pen.ui(4.0);
+                let mut x = sides.0 + pen.scaled(4.0);
                 if let Some(on) = checked {
                     let side = scale.size(CHECK);
                     let top = y + (row as i32 - side as i32) / 2;
                     pen.check_box((x, top), (on, on_check), look.fill);
-                    x += side as f32 + pen.ui(6.0);
+                    x += side as f32 + pen.scaled(6.0);
                 }
                 let (sign, color) = pen.file_icon(name, faint);
                 let x = pen.row_icon(sign, (x, y, row), color);
                 let count = count.to_string();
                 let count_at = pen.row_aside((Face::Small, &count), (edge, y, row), faint);
-                let room = count_at - pen.ui(8.0);
+                let room = count_at - pen.scaled(8.0);
                 let name = pen.fonts.fit(Face::Strong, name, room - x, scale);
                 let at = (x, scale.centered(Face::Strong, y, row));
                 pen.out.text(&name, at, pen.look.theme.text);
-                let from = x + name.width() + pen.ui(8.0);
+                let from = x + name.width() + pen.scaled(8.0);
                 let dir = pen.fonts.fit_start(Face::Small, dir, room - from, scale);
                 pen.out.text(&dir, (from, small), faint);
             }
@@ -431,8 +438,8 @@ impl GrepPlace {
                 found,
             } => {
                 let number = (line + 1).to_string();
-                let column = sides.0 + pen.ui(4.0) + pen.ui(NUMBER);
-                let left = column - pen.ui(12.0) - pen.width(Face::Small, &number);
+                let column = sides.0 + pen.scaled(4.0) + pen.scaled(NUMBER);
+                let left = column - pen.scaled(12.0) - pen.width(Face::Small, &number);
                 pen.write(Face::Small, &number, (left, small), faint);
                 let at = (column, scale.centered(Face::Mono, y, row));
                 pen.code_in_row((&text, &colors, found), at, edge - column);
@@ -452,7 +459,7 @@ pub(crate) const FIELD: f32 = 32.0;
 pub(crate) const FIELD_BAND: f32 = 44.0;
 pub(crate) const LIST_WIDTH: f32 = 464.0;
 pub(crate) const ROW: f32 = 24.0;
-pub(crate) const PEEK_HEAD: f32 = 32.0;
+pub(crate) const PREVIEW_HEADER_HEIGHT: f32 = 32.0;
 pub(crate) const NUMBER: f32 = 36.0;
 
 /// Строка списка поиска по проекту.
@@ -478,9 +485,9 @@ pub enum GrepRow<'a> {
 
 /// Окно поиска по проекту для отрисовки.
 pub struct GrepView<'a, 'r> {
-    pub input: crate::draw::Input<'a>,
+    pub input: crate::draw::InputView<'a>,
     /// Поле замены, если окно открыто заменой; клавиши у него - `on_replace`.
-    pub replace: Option<crate::draw::Input<'a>>,
+    pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
     /// Включены ли учёт регистра, целое слово и регулярное выражение.
     pub switches: [bool; 3],
@@ -505,16 +512,16 @@ pub struct GrepView<'a, 'r> {
 
 /// Строк списка окошка поиска по проекту в области текста высотой `height`.
 pub fn grep_rows(scale: f32, height: usize) -> usize {
-    let pad = size(LIST_PAD, scale);
+    let pad = scaled(LIST_PAD, scale);
 
-    (grep_body(scale, height).saturating_sub(2 * pad) / size(ROW, scale)).max(1)
+    (grep_body(scale, height).saturating_sub(2 * pad) / scaled(ROW, scale)).max(1)
 }
 
 /// Высота тела окошка поиска по проекту (список и предпросмотр) в области высотой `height`.
 pub(crate) fn grep_body(scale: f32, height: usize) -> usize {
-    let margin = size(GREP_MARGIN, scale);
-    let height = size(GREP_HEIGHT, scale).min(height.saturating_sub(2 * margin));
-    let taken = size(HEAD, scale) + size(FIELD_BAND, scale) + size(FOOT, scale);
+    let margin = scaled(GREP_MARGIN, scale);
+    let height = scaled(GREP_HEIGHT, scale).min(height.saturating_sub(2 * margin));
+    let taken = scaled(HEAD, scale) + scaled(FIELD_BAND, scale) + scaled(FOOT, scale);
 
     height.saturating_sub(taken)
 }

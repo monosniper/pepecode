@@ -7,13 +7,13 @@ use crate::draw::{FILL_HOVER, Face, Icon, Rect, Size, canvas::blend};
 #[derive(Clone, Copy)]
 pub struct KeyChip<'a> {
     pub label: &'a str,
-    pub look: ChipLook,
+    pub look: ChipState,
     pub at: (f32, i32),
     pub under: u32,
     /// Под указателем плашка или её крестик.
     pub lit: bool,
     /// Под указателем крестик.
-    pub cross: bool,
+    pub remove_hovered: bool,
     /// Плашку можно удалить: место под крестик есть всегда.
     pub removable: bool,
 }
@@ -21,32 +21,32 @@ pub struct KeyChip<'a> {
 impl KeyChip<'_> {
     fn sign(&self, pen: &Pen) -> f32 {
         match self.look {
-            ChipLook::Warned => pen.look.scale.icon(Size::S12) + pen.ui(SIGN_GAP),
+            ChipState::Conflicting => pen.look.scale.icon(Size::S12) + pen.scaled(SIGN_GAP),
             _ => 0.0,
         }
     }
 
     pub fn width(&self, pen: &Pen) -> f32 {
-        let right = match self.removable && self.look != ChipLook::Fixed {
+        let right = match self.removable && self.look != ChipState::Fixed {
             true => CROSS_GAP + CROSS + CROSS_PAD,
             false => PAD,
         };
 
-        pen.ui(PAD) + self.sign(pen) + pen.width(Face::Small, self.label) + pen.ui(right)
+        pen.scaled(PAD) + self.sign(pen) + pen.width(Face::Small, self.label) + pen.scaled(right)
     }
 
     /// Место крестика; у неудаляемой плашки его нет.
-    pub fn cross(&self, pen: &Pen) -> Option<Rect> {
-        let shown = self.removable && self.look != ChipLook::Fixed;
+    pub fn remove_button(&self, pen: &Pen) -> Option<Rect> {
+        let shown = self.removable && self.look != ChipState::Fixed;
 
         shown.then(|| Rect {
             left: self.at.0
-                + pen.ui(PAD)
+                + pen.scaled(PAD)
                 + self.sign(pen)
                 + pen.width(Face::Small, self.label)
-                + pen.ui(CROSS_GAP),
+                + pen.scaled(CROSS_GAP),
             top: self.at.1,
-            width: pen.ui(CROSS),
+            width: pen.scaled(CROSS),
             height: pen.look.scale.size(KEY_CHIP),
         })
     }
@@ -60,13 +60,13 @@ impl KeyChip<'_> {
             width: self.width(pen),
             height: scale.size(KEY_CHIP),
         };
-        let radius = pen.ui(RADIUS);
-        let lit = self.lit && !matches!(self.look, ChipLook::Fixed | ChipLook::Record);
-        if self.look == ChipLook::Focus {
+        let radius = pen.scaled(RADIUS);
+        let lit = self.lit && !matches!(self.look, ChipState::Fixed | ChipState::Recording);
+        if self.look == ChipState::Focus {
             pen.focus_ring(rect, radius, self.under);
         }
         let edge = match self.look {
-            ChipLook::Record => theme.accent,
+            ChipState::Recording => theme.accent,
             _ => theme.control,
         };
         let fill = match lit {
@@ -74,14 +74,14 @@ impl KeyChip<'_> {
             false => theme.background,
         };
         let place = (top, rect.height);
-        pen.ringed(
+        pen.bordered_rect(
             (left, rect.right()),
             place,
             (radius, scale.ui.max(1.0)),
             (edge, fill),
         );
-        let x = left + pen.ui(PAD);
-        if self.look == ChipLook::Warned {
+        let x = left + pen.scaled(PAD);
+        if self.look == ChipState::Conflicting {
             pen.icon(
                 Icon::Warning,
                 Size::S12,
@@ -90,9 +90,9 @@ impl KeyChip<'_> {
             );
         }
         let color = match self.look {
-            ChipLook::Rest | ChipLook::Focus => theme.text,
-            ChipLook::Record | ChipLook::Warned => theme.dim,
-            ChipLook::Fixed => theme.disabled,
+            ChipState::Normal | ChipState::Focus => theme.text,
+            ChipState::Recording | ChipState::Conflicting => theme.dim,
+            ChipState::Fixed => theme.disabled,
         };
         let at = (
             x + self.sign(pen),
@@ -100,11 +100,15 @@ impl KeyChip<'_> {
         );
         pen.write(Face::Small, self.label, at, color);
         if let Some(cross) = self
-            .cross(pen)
-            .filter(|_| lit || self.look == ChipLook::Focus)
+            .remove_button(pen)
+            .filter(|_| lit || self.look == ChipState::Focus)
         {
             let x = cross.left + (cross.width - scale.icon(Size::S12)) / 2.0;
-            let color = if self.cross { theme.text } else { theme.dim };
+            let color = if self.remove_hovered {
+                theme.text
+            } else {
+                theme.dim
+            };
             pen.icon(Icon::X, Size::S12, (x, top, rect.height), color);
         }
     }
@@ -123,15 +127,15 @@ pub(crate) const SIGN_GAP: f32 = 4.0;
 
 /// Вид плашки сочетания.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum ChipLook {
+pub enum ChipState {
     /// Покой: фон и рамка поля; под указателем - подложка наведения и крестик.
-    Rest,
+    Normal,
     /// Выбрана клавишами: кольцо фокуса и крестик.
     Focus,
     /// Идёт запись: рамка `accent`, подпись `dim`.
-    Record,
+    Recording,
     /// Неизменяемая: подпись `disabled`, не нажимается.
     Fixed,
     /// Перекрыта или занята: подпись `dim`, слева `warning`, подсказка с причиной.
-    Warned,
+    Conflicting,
 }

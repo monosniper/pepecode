@@ -3,8 +3,8 @@
 use pepe_core::{Cursor, Encoding};
 use pepe_ui::{
     draw::pen::Tone,
-    keys::Act as K,
-    text::{Phrase, Text as Label, t},
+    keys::KeyAction as K,
+    text::{Phrase, UiText as Label, t},
 };
 
 use super::harness::{Harness, both};

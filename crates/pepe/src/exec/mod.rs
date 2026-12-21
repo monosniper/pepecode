@@ -36,7 +36,7 @@ use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
 use input::{Cursor, HitInfo, Input, Mods, PointerState};
-use pepe_ui::draw::{Display, FontBase, Fonts, Raster};
+use pepe_ui::draw::{DrawList, FontBase, Fonts, Raster};
 use view::{AreaRef, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
 
@@ -122,7 +122,7 @@ pub struct Exec {
     was_animating: bool,
     /// Когда нарисованное сменится само.
     next_frame_at: Option<Instant>,
-    frame: Vec<(AreaRef, Display)>,
+    frame: Vec<(AreaRef, DrawList)>,
     frame_count: usize,
     #[cfg(test)]
     pub counts: Counts,
@@ -351,14 +351,14 @@ impl Exec {
     }
 
     /// Нарисованное области в каждом её месте, снизу вверх.
-    pub fn drawn(&self, area: &AreaRef) -> impl Iterator<Item = &Display> {
-        let of = move |(it, _): &&(AreaRef, Display)| it == area;
+    pub fn drawn(&self, area: &AreaRef) -> impl Iterator<Item = &DrawList> {
+        let of = move |(it, _): &&(AreaRef, DrawList)| it == area;
 
         self.frame.iter().filter(of).map(|(_, list)| list)
     }
 
     /// Нарисованное по порядку, снизу вверх.
-    pub fn frame(&self) -> impl Iterator<Item = &Display> {
+    pub fn frame(&self) -> impl Iterator<Item = &DrawList> {
         self.frame.iter().map(|(_, list)| list)
     }
 
@@ -466,7 +466,7 @@ impl Exec {
             .map(|stack| area_stack::layers(&self.views(), stack, self.now));
         let mut frame = Vec::new();
         for (area, rect) in layers.unwrap_or_default() {
-            let mut list = Display::default();
+            let mut list = DrawList::default();
             let paint = AssertUnwindSafe(|| {
                 let at = (&area, rect);
                 panic_injection::call(area.component, ComponentCall::Paint, || {

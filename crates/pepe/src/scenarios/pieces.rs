@@ -4,14 +4,14 @@
 use pepe_lib::lang::syntax::colors;
 use pepe_ui::{
     draw::Item,
-    syntax::{Class, SCOPES},
+    syntax::{HighlightKind, SCOPES},
 };
 
 use super::harness::{Harness, both};
 use crate::{config::view::Language, layout::view::PROMPT};
 
 /// Вид подсветки класса: имя захвата.
-fn scope(class: Class) -> &'static str {
+fn scope(class: HighlightKind) -> &'static str {
     SCOPES
         .get(usize::from(class.0))
         .map_or("text", |(name, _)| name)

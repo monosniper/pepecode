@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use pepe_lib::hints::crumbs::{Symbol, path as crumbs_path};
 use pepe_ui::draw::{
-    Display, Look,
-    pen::{CRUMBS, Pen, crumb_spots},
+    DrawList, UiStyle,
+    pen::{BREADCRUMBS_HEIGHT, Pen, crumb_spots},
 };
 
 use super::{Hints, view::Breadcrumbs};
@@ -83,7 +83,7 @@ impl ComputeView<Place> for BreadcrumbsBar {
         };
         let blame = seen.place(&blame).map(|(_, place)| place.rect.x);
         let left = blame.map_or(text.x, |left| left.min(text.x));
-        let height = seen.look().scale.size(CRUMBS) as f64;
+        let height = seen.look().scale.size(BREADCRUMBS_HEIGHT) as f64;
 
         Rect::new(
             left,
@@ -190,8 +190,8 @@ impl Hints {
     pub(super) fn paint_breadcrumbs(
         path: &PathBuf,
         rect: Rect,
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let parts = seen.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
         let lit = match seen.hovered_source(&bar_area(path.clone())) {

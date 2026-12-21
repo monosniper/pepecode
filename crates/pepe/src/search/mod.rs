@@ -21,7 +21,7 @@ use pepe_core::Flags;
 use pepe_lib::keymap::Gesture;
 use pepe_ui::{
     draw::{
-        Display, FieldSpot, Fonts, Look, Scale,
+        DrawList, FieldLayout, Fonts, Scale, UiStyle,
         hits::{FindButton, SearchToggle},
         pen::{FindSpot, FinderSpot},
     },
@@ -296,7 +296,7 @@ impl Search {
         &mut self,
         (id, at): (usize, Point),
         cx: &mut Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
+        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
         let Some((spot, left)) = self.field_spot(id, &cx.views()) else {
             return;
@@ -497,9 +497,9 @@ impl Component for Search {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         match area {
             AreaId::Backdrop => self.paint_backdrop((look, seen), out),

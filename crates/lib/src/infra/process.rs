@@ -1,6 +1,6 @@
 //! Дочерние процессы: запуск со сроком и завершение вместе с группой.
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use std::{
     env,
     ffi::{OsStr, OsString},
@@ -263,7 +263,7 @@ pub fn tool(name: &str, home: &Path) -> Option<PathBuf> {
 pub fn command(text: &str, home: &Path) -> Result<Vec<OsString>, String> {
     let expanded = crate::infra::dirs::expand_home(text, home);
     let mut words = expanded.split_whitespace();
-    let program = words.next().ok_or(t(Text::EmptyCommand))?;
+    let program = words.next().ok_or(t(UiText::EmptyCommand))?;
     let found = match program.contains('/') {
         true => Some(PathBuf::from(program)).filter(|path| path.is_relative() || path.is_file()),
         false => tool(program, home),

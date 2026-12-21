@@ -4,9 +4,9 @@
 use std::collections::BTreeSet;
 
 use pepe_core::{Command, Cursor};
-use pepe_ui::keys::Act;
+use pepe_ui::keys::KeyAction;
 use pepe_ui::measure::{
-    self, By, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, RANK, RANKED, time,
+    self, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, Percentile, RANK, RANKED, time,
 };
 
 use super::MeasuredWindow;
@@ -73,8 +73,8 @@ pub(super) fn completion() -> Vec<Measure> {
     }
 
     vec![
-        sample.measure("дополнение, первая буква в строке", first, By::P99),
-        sample.measure("дополнение, следующие буквы", next, By::P99),
+        sample.measure("дополнение, первая буква в строке", first, Percentile::P99),
+        sample.measure("дополнение, следующие буквы", next, Percentile::P99),
     ]
 }
 
@@ -89,7 +89,7 @@ pub(super) fn ranking() -> Vec<Measure> {
     let mut rig = MeasuredWindow::new(&root, &state, SIZE);
     rig.run_until_idle();
     let names = rig.bench.system.list_project_files(&root, &|| true).0.len();
-    rig.act(Act::FindFile);
+    rig.act(KeyAction::FindFile);
     rig.run_until_idle();
     let mut out = Vec::new();
     for typed in RANKED {
@@ -107,7 +107,7 @@ pub(super) fn ranking() -> Vec<Measure> {
             }
         }
         let name = format!("файлы, {names} имён, {typed}");
-        out.push(Measure::of(name, times, RANK, By::P99));
+        out.push(Measure::of(name, times, RANK, Percentile::P99));
     }
 
     out
@@ -142,7 +142,7 @@ pub(super) fn grammars() -> Vec<Measure> {
             continue;
         }
         let name = format!("грамматика {grammar}: загрузка и первая подсветка");
-        out.push(Measure::of(name, vec![spent], GRAMMAR, By::P50));
+        out.push(Measure::of(name, vec![spent], GRAMMAR, Percentile::P50));
     }
 
     out

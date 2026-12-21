@@ -6,7 +6,7 @@ pub const NARROW: usize = 3;
 /// Разметка таблицы: разделитель и ширины колонок в знаках. Считается в фоне по тексту
 /// файла (`measure`), отрисовка берёт готовую.
 #[derive(Debug, Default, PartialEq)]
-pub struct Shape {
+pub struct TableColumns {
     pub separator: char,
     pub widths: Vec<usize>,
 }

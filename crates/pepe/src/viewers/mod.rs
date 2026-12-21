@@ -28,12 +28,12 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Display, Look,
-        pen::{Zoom, archive_rows},
+        DrawList, UiStyle,
+        pen::{ZoomState, archive_rows},
     },
     keys::Context,
     picture::Picture,
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 use view::{ACTS, ViewerContent, ViewerContentView, view_area};
 
@@ -67,7 +67,7 @@ fn read_slot(path: &Path) -> RequestSlot {
 #[derive(Debug)]
 struct PictureTab {
     picture: Arc<Picture>,
-    zoom: Option<Zoom>,
+    zoom: Option<ZoomState>,
     animation_start: Instant,
     video: Option<String>,
 }
@@ -465,9 +465,9 @@ impl Component for Viewers {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         if let AreaId::Viewer(path) = area
             && let Some(sheet) = self.tabs.get(path)

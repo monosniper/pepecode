@@ -6,7 +6,7 @@ use pepe_core::Cursor;
 use pepe_lib::vcs::{branch_review::NETWORK, git};
 use pepe_ui::{
     draw::TextDecorations,
-    text::{Text as Words, t},
+    text::{UiText as Words, t},
 };
 
 use super::{BLAME, DIFF, LineInfo, Review, Vcs, git_output, msg::VcsMsg, output_or_empty};
@@ -46,8 +46,8 @@ impl ComputeView<Decorations> for LineInfo {
         });
 
         TextDecorations {
-            note,
-            changed: Arc::clone(&self.changes),
+            line_end_note: note,
+            changed_lines: Arc::clone(&self.changes),
             ..TextDecorations::default()
         }
     }

@@ -3,7 +3,7 @@
 
 use std::time::{Duration, Instant};
 
-use pepe_ui::measure::{self, By, Measure, Sample, time};
+use pepe_ui::measure::{self, Measure, Percentile, Sample, time};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::MeasuredWindow;
@@ -55,7 +55,7 @@ fn launch() -> Option<Measure> {
         }
     }
 
-    Some(sample.measure("запуск до первого кадра", times, By::P99))
+    Some(sample.measure("запуск до первого кадра", times, Percentile::P99))
 }
 
 /// Шаги колеса вниз над текстом и кадры доезда после каждого, как у окна: едет - пробуждение.
@@ -88,7 +88,7 @@ fn scroll() -> Option<Measure> {
         rig.wait_for_quiet();
     }
 
-    Some(sample.measure("прокрутка колесом, кадр", times, By::P99))
+    Some(sample.measure("прокрутка колесом, кадр", times, Percentile::P99))
 }
 
 /// Буква в середине текста: нажатие и кадр; между нажатиями - тишина, как у окна рабочего
@@ -96,7 +96,7 @@ fn scroll() -> Option<Measure> {
 fn typing() -> Option<Measure> {
     let sample = measure::scroll(true);
     let mut rig = open_sample(&sample)?;
-    for stroke in sample.reach {
+    for stroke in sample.setup_keys {
         rig.key(stroke);
     }
     rig.run_until_idle();
@@ -106,5 +106,5 @@ fn typing() -> Option<Measure> {
         rig.wait_for_quiet();
     }
 
-    Some(sample.measure("набор буквы, нажатие и кадр", times, By::P99))
+    Some(sample.measure("набор буквы, нажатие и кадр", times, Percentile::P99))
 }

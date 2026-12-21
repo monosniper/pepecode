@@ -160,8 +160,8 @@
 
 # 8.32 отпущенное мимо панели ложится в корень
 @ files/drag.rs
--            false => Zone::Pane,
-+            false => Zone::Panel,
+-            false => HitZone::Pane,
++            false => HitZone::Panel,
 
 # 8.33 Ctrl при отпускании не смотрится
 @ files/drag.rs

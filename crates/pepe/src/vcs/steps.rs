@@ -6,8 +6,8 @@ use std::time::{Duration, Instant};
 use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
     draw::{
-        Display, Look,
-        pen::{Pen, PopRow, PopupKind, PopupPlace, PopupView, Sign as Mark},
+        DrawList, UiStyle,
+        pen::{Pen, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon as Mark},
     },
     text::Phrase,
 };
@@ -98,8 +98,8 @@ impl Vcs {
         &self,
         rect: Rect,
         now: Instant,
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let (Some(CurrentStep(step)), Some(since)) = (self.steps.get(&()), preparing_since(seen))
         else {
@@ -107,7 +107,7 @@ impl Vcs {
         };
         let rows = rows(*step, since, now);
         let rows: Vec<_> = (rows.iter())
-            .map(|(text, hint)| PopRow {
+            .map(|(text, hint)| PopupRow {
                 text,
                 sub: "",
                 key: hint,
@@ -115,7 +115,7 @@ impl Vcs {
                 sign: Mark::None,
                 code: None,
                 forget: false,
-                off: false,
+                disabled: false,
             })
             .collect();
         let area = rect.area();
@@ -127,7 +127,7 @@ impl Vcs {
             look: PopupKind::Menu { tall: false },
         };
         let fonts = seen.fonts();
-        let place = PopupPlace::new((look, fonts), &view, area);
+        let place = PopupLayout::new((look, fonts), &view, area);
         let mut pen = Pen { out, look, fonts };
         pen.part(area, |pen| place.paint(pen, &view, None));
     }

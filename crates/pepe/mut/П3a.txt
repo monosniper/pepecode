@@ -10,8 +10,8 @@
 
 # 3a.03 обрезка области не действует
 @ ../../ui/src/draw/raster.rs
--let part = &mut canvas.part(area.left, area.top, area.width, area.height);
-+let part = &mut canvas.part(area.left, area.top, usize::MAX, usize::MAX);
+-let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
++let part = &mut canvas.sub_area(area.left, area.top, usize::MAX, usize::MAX);
 
 # 3a.04 мигание просит кадры без фокуса
 @ texts/mod.rs

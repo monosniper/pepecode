@@ -194,7 +194,7 @@ fn published_decor_is_drawn() {
         let path = h.path("a.txt");
         let plain = frame(h);
         let decor = TextDecorations {
-            changed: vec![1].into(),
+            changed_lines: vec![1].into(),
             ..TextDecorations::default()
         };
         h.exec.send(WitnessMsg::Decor(path.clone(), decor.into()));

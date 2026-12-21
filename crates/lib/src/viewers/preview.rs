@@ -4,7 +4,7 @@
 
 use std::{path::Path, sync::Arc};
 
-pub use pepe_ui::table::{NARROW, Shape, cells};
+pub use pepe_ui::table::{NARROW, TableColumns, cells};
 
 use crate::text::Phrase;
 use crate::{
@@ -19,7 +19,7 @@ use crate::{
 #[derive(Debug, Clone)]
 pub enum Preview {
     Markdown(Arc<Vec<Block>>),
-    Table(Arc<Shape>),
+    Table(Arc<TableColumns>),
     Svg(Arc<Svg>),
 }
 
@@ -94,7 +94,7 @@ const WIDE: usize = 40;
 
 /// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
 /// `SAMPLE` строкам. Вызывать не из UI-потока.
-pub fn measure(text: &str) -> Shape {
+pub fn measure(text: &str) -> TableColumns {
     let mut lines = (crate::lang::syntax::lines(text.as_bytes()))
         .map(|range| &text[range])
         .peekable();
@@ -110,7 +110,7 @@ pub fn measure(text: &str) -> Shape {
         }
     }
 
-    Shape { separator, widths }
+    TableColumns { separator, widths }
 }
 
 /// Таблица ли файл: CSV или TSV по расширению.

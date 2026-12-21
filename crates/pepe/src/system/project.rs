@@ -13,7 +13,7 @@ use pepe_lib::{
         swap::{Refusal, ready, swapped},
     },
 };
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::text::{Phrase, UiText, t};
 
 /// Поиск по проекту.
 pub struct ProjectQuery {
@@ -93,7 +93,7 @@ pub fn replace_in_file(
     });
 
     done.map_err(|refusal| match refusal {
-        Refusal::Changed => swap.failure_message(path, t(Text::ChangedMeanwhile)),
+        Refusal::Changed => swap.failure_message(path, t(UiText::ChangedMeanwhile)),
         Refusal::Unencodable(sign) => {
             let name = relative(path, &swap.root).display();
 

@@ -5,10 +5,10 @@
 //! раздел "Клавиши" - своим видом (`keys`). Подписи - Onest по измеренной ширине.
 
 use crate::draw::{
-    Area, Input,
-    pen::form::{
+    Area, InputView,
+    pen::settings::{
         keys::view::{KeySpot, KeysView},
-        layout::{frame, plan},
+        layout::{row_placements, settings_columns},
     },
 };
 
@@ -31,7 +31,7 @@ pub enum Control {
     /// Сегменты и номер включённого.
     Segments(Vec<String>, usize),
     /// Значок "на месте" (галочка) или "не хватает" (предупреждение); нажимается вся строка.
-    Mark(bool),
+    StatusIcon(bool),
     /// Карточки тем или стилей и номер выбранной.
     Cards(Vec<Card>, usize),
 }
@@ -54,21 +54,21 @@ pub struct Card {
 }
 
 /// Строка экрана настроек.
-pub struct Field<A = ()> {
+pub struct SettingRow<A = ()> {
     pub label: String,
     /// Пояснение под подписью (у группы - рядом).
     pub caption: String,
     pub control: Control,
     /// Что делает строка: его разбирает экран настроек, отрисовке оно не нужно.
-    pub act: A,
+    pub action: A,
 }
 
 /// Что на экране настроек стоит под точкой.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Spot {
+pub enum SettingsPart {
     Section(usize),
     /// Строка раздела и часть в ней.
-    Row(usize, Option<Part>),
+    Row(usize, Option<RowPart>),
     /// Кнопка закрытия в шапке.
     Close,
     /// Путь файла настроек внизу разделов.
@@ -83,7 +83,7 @@ pub enum Spot {
 
 /// Часть строки раздела.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum Part {
+pub enum RowPart {
     /// Карточка или сегмент с этим номером.
     Pick(usize),
     /// "−" у значения.
@@ -94,13 +94,13 @@ pub enum Part {
 
 /// Содержимое раздела: строки или вкладка "Клавиши" со своим видом.
 pub enum Body<'a, A> {
-    Rows(&'a [Field<A>]),
+    Rows(&'a [SettingRow<A>]),
     Keys(&'a KeysView),
 }
 
 /// Экран настроек для отрисовки: разделы и выбранный, содержимое раздела и выбранная строка,
 /// сдвиг колонки, путь файла настроек.
-pub struct Form<'a, A> {
+pub struct SettingsView<'a, A> {
     pub sections: &'a [&'a str],
     pub section: usize,
     pub body: Body<'a, A>,
@@ -111,7 +111,7 @@ pub struct Form<'a, A> {
     pub scroll: f32,
     pub file: &'a str,
     /// Правка значения выбранной строки: текст, курсор и выделение её поля.
-    pub editing: Option<Input<'a>>,
+    pub editing: Option<InputView<'a>>,
     /// Сдвиг модалки от места посреди окна, в пикселях.
     pub shift: (f32, f32),
 }
@@ -156,12 +156,16 @@ pub(crate) const CONTROL_PAD: f32 = 12.0;
 
 /// Высота прокручиваемой колонки раздела (строки после `pinned` закреплённых) и видимая её часть:
 /// по ним ограничивается сдвиг.
-pub fn form_extent<A>(scale: f32, (rows, pinned): (&[Field<A>], usize), area: Area) -> (f32, f32) {
-    let frame = frame(area.width, scale);
+pub fn form_extent<A>(
+    scale: f32,
+    (rows, pinned): (&[SettingRow<A>], usize),
+    area: Area,
+) -> (f32, f32) {
+    let frame = settings_columns(area.width, scale);
     let (head, rest) = rows.split_at(pinned.min(rows.len()));
 
     (
-        plan(rest, frame.column, scale).1,
+        row_placements(rest, frame.column, scale).1,
         area.height as f32 - frame.body - pinned_height(head, frame.column, scale),
     )
 }
@@ -170,42 +174,42 @@ pub fn form_extent<A>(scale: f32, (rows, pinned): (&[Field<A>], usize), area: Ar
 /// у закреплённой строки - `None`.
 pub fn form_span<A>(
     scale: f32,
-    (rows, pinned, picked): (&[Field<A>], usize, usize),
+    (rows, pinned, picked): (&[SettingRow<A>], usize, usize),
     area: Area,
 ) -> Option<(f32, f32)> {
-    let frame = frame(area.width, scale);
-    let (placed, _) = plan(rows.get(pinned..)?, frame.column, scale);
+    let frame = settings_columns(area.width, scale);
+    let (placed, _) = row_placements(rows.get(pinned..)?, frame.column, scale);
     let row = placed.get(picked.checked_sub(pinned)?)?;
 
     Some((row.top - 8.0 * scale, row.top + row.height + 8.0 * scale))
 }
 
 /// Высота закреплённых строк `head` с полем сверху и `PINNED_GAP` снизу; без них - 0.
-pub(crate) fn pinned_height<A>(head: &[Field<A>], column: f32, scale: f32) -> f32 {
+pub(crate) fn pinned_height<A>(head: &[SettingRow<A>], column: f32, scale: f32) -> f32 {
     match head.is_empty() {
         true => 0.0,
-        false => plan(head, column, scale).1 - (BODY_TOP - PINNED_GAP) * scale,
+        false => row_placements(head, column, scale).1 - (BODY_TOP - PINNED_GAP) * scale,
     }
 }
 
 #[cfg(test)]
 pub(super) mod tests {
     use super::*;
-    use crate::draw::pen::form::layout::form_area;
+    use crate::draw::pen::settings::layout::settings_area;
 
-    pub(in crate::draw::pen::form) fn row(control: Control) -> Field {
-        Field {
+    pub(in crate::draw::pen::settings) fn row(control: Control) -> SettingRow {
+        SettingRow {
             label: "строка".into(),
             caption: String::new(),
             control,
-            act: (),
+            action: (),
         }
     }
 
     #[test]
     fn modal_fits_the_window_with_margins() {
         let area = |width, height, scale| {
-            let area = form_area((width, height), scale);
+            let area = settings_area((width, height), scale);
             (area.left, area.top, area.width, area.height)
         };
         assert_eq!(area(1920, 1080, 1.0), (410, 160, 1100, 760));
@@ -217,7 +221,7 @@ pub(super) mod tests {
 
     #[test]
     fn picked_row_span_has_margins_of_8() {
-        let rows: Vec<Field> = (0..30).map(|_| row(Control::Toggle(false))).collect();
+        let rows: Vec<SettingRow> = (0..30).map(|_| row(Control::Toggle(false))).collect();
         let area = Area {
             left: 0,
             top: 0,

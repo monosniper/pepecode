@@ -1,7 +1,7 @@
 //! Докблоки `/** ... */` PHP и JSDoc: где они в тексте и их разметка Markdown для показа
 //! оформленными: описание, затем теги списками с типами и описаниями.
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Многострочные докблоки строк текста `lines`: первая и последняя строка. Перед `/**` в
 /// строке только отступ.
@@ -397,7 +397,7 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
         described(signature.trim(), about)
     }))
     .collect();
-    section(t(Text::DocParams), params);
+    section(t(UiText::DocParams), params);
     let typed = |names: &'static [&'static str]| {
         of(names)
             .map(|tag| {
@@ -406,9 +406,9 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
             })
             .collect::<Vec<_>>()
     };
-    section(t(Text::DocReturns), typed(&["return", "returns"]));
-    section(t(Text::DocType), typed(&["var"]));
-    section(t(Text::DocThrows), typed(&["throws", "throw"]));
+    section(t(UiText::DocReturns), typed(&["return", "returns"]));
+    section(t(UiText::DocType), typed(&["var"]));
+    section(t(UiText::DocThrows), typed(&["throws", "throw"]));
     let seen = (of(&["see", "link"]).map(|tag| {
         let (target, about) = split_word(&tag.text);
 
@@ -417,7 +417,7 @@ pub fn markdown<'a>(lines: impl Iterator<Item = &'a str>) -> String {
             .to_owned()
     }))
     .collect();
-    section(t(Text::DocSee), seen);
+    section(t(UiText::DocSee), seen);
     let known = [
         "deprecated",
         "param",

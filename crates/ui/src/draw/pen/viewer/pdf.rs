@@ -34,7 +34,7 @@ impl Pen<'_> {
                 edges: (left as f32, (left + wide) as f32),
                 top: y as i32,
                 height: tall,
-                lift: Elevation::Sheet,
+                elevation: Elevation::Sheet,
             });
             let ring = left.saturating_sub(hair) as f32;
             let outer = (ring, (left + wide + hair) as f32);

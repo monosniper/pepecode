@@ -1,17 +1,17 @@
 //! Строки раздела экрана настроек: группы, пояснения, карточки, строки с контролом в рамке.
 
-use super::{FormSpot, Rows, shown};
+use super::{Rows, SettingsSpot, shown};
 use crate::draw::{
-    FILL_HOVER, Face, FieldSpot, HAIR, Icon, Input, Rect, Size,
+    FILL_HOVER, Face, FieldLayout, HAIRLINE_ALPHA, Icon, InputView, Rect, Size,
     canvas::blend,
     pen::{
-        FieldLook, Pen,
-        field::Frame as FieldFrame,
-        form::{
-            layout::{Frame, RowPlacement, grid, plan},
+        FieldState, Pen,
+        field::FieldBorder as FieldFrame,
+        settings::{
+            layout::{RowPlacement, SettingsColumns, grid, row_placements},
             view::{
-                CARD_GAP, CONTROL, CONTROL_PAD, Control, Field, Form, Part, ROW_PAD, STEPPER,
-                SWITCH, Spot, VALUE_MIN,
+                CARD_GAP, CONTROL, CONTROL_PAD, Control, ROW_PAD, RowPart, STEPPER, SWITCH,
+                SettingRow, SettingsPart, SettingsView, VALUE_MIN,
             },
         },
     },
@@ -19,18 +19,20 @@ use crate::draw::{
 
 /// Края контрола строки у правого края `right`.
 pub(super) fn control_edges(pen: &Pen, control: &Control, right: f32) -> (f32, f32) {
-    let pad = pen.ui(CONTROL_PAD);
+    let pad = pen.scaled(CONTROL_PAD);
     let width = match control {
-        Control::Toggle(_) | Control::Tile(_) => pen.ui(SWITCH.0),
-        Control::Value(value) => (pen.width(Face::Body, value) + 2.0 * pad).max(pen.ui(VALUE_MIN)),
+        Control::Toggle(_) | Control::Tile(_) => pen.scaled(SWITCH.0),
+        Control::Value(value) => {
+            (pen.width(Face::Body, value) + 2.0 * pad).max(pen.scaled(VALUE_MIN))
+        }
         Control::Button(label) => pen.width(Face::Strong, label) + 2.0 * pad,
-        Control::Stepper(..) => pen.ui(STEPPER),
-        Control::Mark(_) => pen.look.scale.icon(Size::S16),
+        Control::Stepper(..) => pen.scaled(STEPPER),
+        Control::StatusIcon(_) => pen.look.scale.icon(Size::S16),
         Control::Segments(items, _) => {
             let items: f32 = (items.iter())
                 .map(|item| pen.width(Face::Body, item) + 2.0 * pad)
                 .sum();
-            items + pen.ui(4.0)
+            items + pen.scaled(4.0)
         }
         _ => 0.0,
     };
@@ -40,8 +42,8 @@ pub(super) fn control_edges(pen: &Pen, control: &Control, right: f32) -> (f32, f
 
 /// Края сегментов от левого края контрола `left`.
 pub(super) fn segment_edges(pen: &Pen, items: &[String], left: f32) -> Vec<(f32, f32)> {
-    let pad = pen.ui(CONTROL_PAD);
-    let mut x = left + pen.ui(2.0);
+    let pad = pen.scaled(CONTROL_PAD);
+    let mut x = left + pen.scaled(2.0);
     (items.iter())
         .map(|item| {
             let width = pen.width(Face::Body, item) + 2.0 * pad;
@@ -52,10 +54,10 @@ pub(super) fn segment_edges(pen: &Pen, items: &[String], left: f32) -> Vec<(f32,
 }
 
 /// Поле значения строки между `from` и `to` с верхом `top` на поверхности `under`.
-fn value_spot(pen: &Pen, (from, to, top): (f32, f32, i32), under: u32) -> FieldSpot {
-    let pad = pen.ui(CONTROL_PAD);
+fn value_spot(pen: &Pen, (from, to, top): (f32, f32, i32), under: u32) -> FieldLayout {
+    let pad = pen.scaled(CONTROL_PAD);
 
-    FieldSpot {
+    FieldLayout {
         rect: Rect {
             left: from,
             top,
@@ -64,7 +66,10 @@ fn value_spot(pen: &Pen, (from, to, top): (f32, f32, i32), under: u32) -> FieldS
         },
         text: (from + pad, (to - from - 2.0 * pad).max(0.0)),
         face: Face::Body,
-        frame: Some(FieldFrame { radius: 6.0, under }),
+        frame: Some(FieldFrame {
+            radius: 6.0,
+            surface_color: under,
+        }),
     }
 }
 
@@ -81,12 +86,17 @@ struct Edges {
     control_top: i32,
 }
 
-fn edges(pen: &Pen, frame: Frame, control: &Control, (top, place): (f32, &RowPlacement)) -> Edges {
+fn edges(
+    pen: &Pen,
+    frame: SettingsColumns,
+    control: &Control,
+    (top, place): (f32, &RowPlacement),
+) -> Edges {
     let y = top as i32;
     let tall = place.height as usize;
     let (x, wide) = (frame.left + place.left, place.width);
-    let left = x + pen.ui(ROW_PAD);
-    let right = x + wide - pen.ui(ROW_PAD);
+    let left = x + pen.scaled(ROW_PAD);
+    let right = x + wide - pen.scaled(ROW_PAD);
     let (from, to) = control_edges(pen, control, right);
     let control_top = y + (tall as i32 - pen.look.scale.size(CONTROL) as i32) / 2;
 
@@ -105,11 +115,11 @@ fn edges(pen: &Pen, frame: Frame, control: &Control, (top, place): (f32, &RowPla
 /// Поле значения строки `index` в точках колонки строк `rows`.
 pub(super) fn field<A>(
     pen: &Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (rows, first, shift): Rows<A>,
     index: usize,
-) -> Option<FieldSpot> {
-    let (placed, _) = plan(rows, frame.column, pen.look.scale.ui);
+) -> Option<FieldLayout> {
+    let (placed, _) = row_placements(rows, frame.column, pen.look.scale.ui);
     let at = index.checked_sub(first)?;
     let (row, place) = rows.get(at).zip(placed.get(at))?;
     let Control::Value(_) = row.control else {
@@ -128,13 +138,13 @@ pub(super) fn field<A>(
 /// Что под точкой `at` колонки строк `rows`.
 pub(super) fn under<A>(
     pen: &Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (rows, first, shift): Rows<A>,
     at: (f64, f64),
-) -> Option<FormSpot> {
+) -> Option<SettingsSpot> {
     let ui = pen.look.scale.ui;
-    let (placed, _) = plan(rows, frame.column, ui);
-    let spot = |index, part| Some(FormSpot::Spot(Spot::Row(index, part)));
+    let (placed, _) = row_placements(rows, frame.column, ui);
+    let spot = |index, part| Some(SettingsSpot::Spot(SettingsPart::Row(index, part)));
     for (at_row, (row, place)) in rows.iter().zip(&placed).enumerate().rev() {
         let index = first + at_row;
         let top = place.top - shift;
@@ -153,7 +163,7 @@ pub(super) fn under<A>(
                         height: height as usize,
                     };
                     if place.contains(at) {
-                        return spot(index, Some(Part::Pick(card)));
+                        return spot(index, Some(RowPart::Pick(card)));
                     }
                 }
             }
@@ -163,13 +173,15 @@ pub(super) fn under<A>(
                 if let Control::Value(_) = control {
                     let field = value_spot(pen, (edges.from, edges.to, edges.control_top), 0);
                     if field.rect.contains(at) {
-                        return Some(FormSpot::Field(index));
+                        return Some(SettingsSpot::Field(index));
                     }
                 }
                 match control {
                     Control::Stepper(_, off) => {
                         let half = (edges.to - edges.from) / 2.0;
-                        for (step, part) in [Part::Less, Part::More].into_iter().enumerate().rev() {
+                        for (step, part) in
+                            [RowPart::Less, RowPart::More].into_iter().enumerate().rev()
+                        {
                             let place = Rect {
                                 left: edges.from + step as f32 * half,
                                 top: edges.control_top,
@@ -194,7 +206,7 @@ pub(super) fn under<A>(
                                 height: high,
                             };
                             if place.contains(at) {
-                                return spot(index, Some(Part::Pick(part)));
+                                return spot(index, Some(RowPart::Pick(part)));
                             }
                         }
                     }
@@ -221,13 +233,13 @@ pub(super) fn under<A>(
 /// `height`.
 pub(super) fn rows<A>(
     pen: &mut Pen,
-    (frame, height): (Frame, usize),
-    (form, (rows, first, shift)): (&Form<A>, Rows<A>),
-    lit: Option<FormSpot>,
+    (frame, height): (SettingsColumns, usize),
+    (form, (rows, first, shift)): (&SettingsView<A>, Rows<A>),
+    lit: Option<SettingsSpot>,
 ) {
     let theme = pen.look.theme;
     let ui = pen.look.scale.ui;
-    let (placed, _) = plan(rows, frame.column, ui);
+    let (placed, _) = row_placements(rows, frame.column, ui);
     let mut boxed: Option<f32> = None;
     for place in &placed {
         let top = place.top - shift;
@@ -239,7 +251,7 @@ pub(super) fn rows<A>(
                 let edges = (frame.left, frame.left + place.width);
                 let tall = (top + place.height - from).round() as usize;
                 let hair = blend(theme.background, theme.text, 0x26);
-                pen.ringed(
+                pen.bordered_rect(
                     edges,
                     (from.round() as i32, tall),
                     (10.0 * ui, ui.max(1.0)),
@@ -256,11 +268,11 @@ pub(super) fn rows<A>(
         let top = place.top - shift;
         let picked = index == form.picked;
         let part = match lit {
-            Some(FormSpot::Spot(Spot::Row(at, part))) if at == index => Some(part),
-            Some(FormSpot::Field(at)) if at == index => Some(None),
+            Some(SettingsSpot::Spot(SettingsPart::Row(at, part))) if at == index => Some(part),
+            Some(SettingsSpot::Field(at)) if at == index => Some(None),
             _ => None,
         };
-        let field = lit == Some(FormSpot::Field(index));
+        let field = lit == Some(SettingsSpot::Field(index));
         let editing = form.editing.filter(|_| picked);
         paint_row(
             pen,
@@ -273,9 +285,9 @@ pub(super) fn rows<A>(
 
 fn paint_row<A>(
     pen: &mut Pen,
-    frame: Frame,
-    (_, row, top, place): (usize, &Field<A>, f32, &RowPlacement),
-    (picked, part, editing, field): (bool, Option<Option<Part>>, Option<Input>, bool),
+    frame: SettingsColumns,
+    (_, row, top, place): (usize, &SettingRow<A>, f32, &RowPlacement),
+    (picked, part, editing, field): (bool, Option<Option<RowPart>>, Option<InputView>, bool),
 ) {
     let theme = pen.look.theme;
     let (ui, sc) = (pen.look.scale.ui, pen.look.scale);
@@ -303,7 +315,7 @@ fn paint_row<A>(
             for (at, card) in cards.iter().enumerate() {
                 let x = frame.left + (at % per) as f32 * (width + gap);
                 let y = top + (at / per) as f32 * (height + gap);
-                let hovered = part == Some(Some(Part::Pick(at)));
+                let hovered = part == Some(Some(RowPart::Pick(at)));
                 let focus = picked && at == *selected;
                 super::card::card(
                     pen,
@@ -327,7 +339,7 @@ fn paint_row<A>(
             let hair = sc.size(1.0);
             let right = x + wide - ROW_PAD * ui;
             if place.framed.is_some_and(|(first, _)| !first) {
-                let line = blend(theme.background, theme.text, HAIR);
+                let line = blend(theme.background, theme.text, HAIRLINE_ALPHA);
                 pen.out.fill((left, right), y, hair, line);
             }
             if place.framed.is_none() && lit {
@@ -347,12 +359,12 @@ fn paint_row<A>(
             }
             if let Control::Value(value) = control {
                 let spot = value_spot(pen, (from, to, control_top), theme.background);
-                let input = editing.unwrap_or(Input {
+                let input = editing.unwrap_or(InputView {
                     text: value,
                     caret: None,
                     selection: None,
                 });
-                let look = FieldLook {
+                let look = FieldState {
                     focus: picked,
                     lit: field,
                     error: false,
@@ -375,7 +387,7 @@ pub(super) fn paint_control(
     pen: &mut Pen,
     control: &Control,
     (from, to, top): (f32, f32, i32),
-    (picked, lit, part): (bool, bool, Option<Part>),
+    (picked, lit, part): (bool, bool, Option<RowPart>),
 ) {
     let theme = pen.look.theme;
     let (ui, sc) = (pen.look.scale.ui, pen.look.scale);
@@ -386,7 +398,7 @@ pub(super) fn paint_control(
     if picked
         && !matches!(
             control,
-            Control::Toggle(_) | Control::Tile(_) | Control::Mark(_)
+            Control::Toggle(_) | Control::Tile(_) | Control::StatusIcon(_)
         )
     {
         let rect = Rect {
@@ -422,7 +434,7 @@ pub(super) fn paint_control(
             } else {
                 theme.control
             };
-            pen.ringed(
+            pen.bordered_rect(
                 (from, from + wide),
                 (y, high),
                 (high as f32 / 2.0, ring),
@@ -446,15 +458,15 @@ pub(super) fn paint_control(
             } else {
                 theme.raised
             };
-            pen.ringed((from, to), (top, tall), (radius, ring), (edge, fill));
+            pen.bordered_rect((from, to), (top, tall), (radius, ring), (edge, fill));
             let text_top = sc.centered(Face::Strong, top, tall);
             pen.write(Face::Strong, label, (from + pad, text_top), theme.text);
         }
         Control::Stepper(value, off) => {
-            pen.ringed((from, to), (top, tall), (radius, ring), (edge, theme.inset));
+            pen.bordered_rect((from, to), (top, tall), (radius, ring), (edge, theme.inset));
             let middle = (from + to) / 2.0;
             let half = (to - from) / 2.0;
-            let steps = [(Icon::Minus, Part::Less), (Icon::Plus, Part::More)];
+            let steps = [(Icon::Minus, RowPart::Less), (Icon::Plus, RowPart::More)];
             for (index, (sign, step)) in steps.into_iter().enumerate() {
                 let x = from + index as f32 * half;
                 let hovered = lit && part == Some(step);
@@ -489,17 +501,17 @@ pub(super) fn paint_control(
             );
         }
         Control::Segments(items, on) => {
-            let hair = blend(theme.background, theme.text, HAIR);
-            pen.ringed((from, to), (top, tall), (radius, ring), (hair, theme.inset));
+            let hair = blend(theme.background, theme.text, HAIRLINE_ALPHA);
+            pen.bordered_rect((from, to), (top, tall), (radius, ring), (hair, theme.inset));
             let edges = segment_edges(pen, items, from);
             let inner = tall - sc.size(4.0);
             for (index, (item, (left, right))) in items.iter().zip(edges).enumerate() {
                 let y = top + (2.0 * ui) as i32;
-                let hovered = lit && part == Some(Part::Pick(index));
+                let hovered = lit && part == Some(RowPart::Pick(index));
                 let color = match () {
                     _ if index == *on => {
                         let strong = blend(theme.raised, theme.text, 0x26);
-                        pen.ringed(
+                        pen.bordered_rect(
                             (left, right),
                             (y, inner),
                             (4.0 * ui, ring),
@@ -518,7 +530,7 @@ pub(super) fn paint_control(
                 pen.write(Face::Body, item, (left + CONTROL_PAD * ui, text_top), color);
             }
         }
-        Control::Mark(on) => {
+        Control::StatusIcon(on) => {
             let (sign, color) = match on {
                 true => (Icon::Check, theme.success),
                 false => (Icon::Warning, theme.warning),

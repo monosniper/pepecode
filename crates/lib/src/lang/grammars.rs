@@ -23,7 +23,7 @@ pub fn load(name: &str) -> GrammarLoad {
     let found = {
         #[cfg(not(feature = "tests"))]
         {
-            let dir = crate::platform::data().ok_or(crate::text::t(crate::text::Text::NoHome))?;
+            let dir = crate::platform::data().ok_or(crate::text::t(crate::text::UiText::NoHome))?;
             installed(&dir.join("grammars"), name)
         }
         #[cfg(feature = "tests")]

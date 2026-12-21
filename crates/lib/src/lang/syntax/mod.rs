@@ -6,7 +6,7 @@ use std::{cmp::Reverse, collections::HashMap, path::Path};
 use pepe_core::Snapshot;
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 pub mod follow;
 mod own;
@@ -14,7 +14,7 @@ pub mod pieces;
 mod structure;
 
 use own::{po, twig};
-pub use pepe_ui::syntax::{Class, Colors, Contracts, Place, Span};
+pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceNames, Span};
 pub use structure::Folds;
 use structure::{LineStarts, contracts, folds, parts};
 
@@ -281,7 +281,7 @@ impl Language {
     /// Грамматика и запросы подсветки по порядку предпочтения: правила Helix, затем правила
     /// самой грамматики.
     fn grammar(self) -> Result<(tree_sitter::Language, [String; 2]), String> {
-        let (name, helix) = self.grammar_name().ok_or(t(Text::NoGrammar))?;
+        let (name, helix) = self.grammar_name().ok_or(t(UiText::NoGrammar))?;
         let (grammar, own) = crate::lang::grammars::load(name)?;
         // Запросы PHP не красят обращение через `::` к константе класса
         // (`Handler::class`, `Status::ACTIVE`): имя класса в нём - тип, `class` - слово языка.
@@ -307,7 +307,7 @@ pub struct Request {
 pub struct Grammar {
     parser: Parser,
     query: Query,
-    classes: Vec<Option<Class>>,
+    classes: Vec<Option<HighlightKind>>,
 }
 
 impl Grammar {
@@ -328,7 +328,7 @@ impl Grammar {
         let classes = query
             .capture_names()
             .iter()
-            .map(|name| Class::of(name))
+            .map(|name| HighlightKind::of(name))
             .collect();
 
         Ok(Self {
@@ -346,7 +346,7 @@ impl Grammar {
         &mut self,
         text: &[u8],
         ranges: &[Range],
-        classes: &mut [Option<Class>],
+        classes: &mut [Option<HighlightKind>],
     ) -> Option<Tree> {
         self.parser.set_included_ranges(ranges).ok()?;
         let tree = self.parser.parse(text, None)?;
@@ -379,9 +379,9 @@ pub type Grammars = HashMap<Language, Result<Grammar, String>>;
 /// Итог разбора текста для окна.
 #[derive(Debug)]
 pub struct ParseResult {
-    pub colors: Colors,
+    pub colors: FileHighlight,
     pub folds: Folds,
-    pub contracts: Contracts,
+    pub contracts: InterfaceNames,
 }
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
@@ -410,7 +410,7 @@ pub fn colors(
     let starts = LineStarts::new(text);
     let mut classes = vec![None; text.len()];
     // Грамматика, которая не готовится, - ошибка только в первый раз: дальше текст без цветов.
-    let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<Class>]| {
+    let mut mark = |language: Language, ranges: &[Range], classes: &mut [Option<HighlightKind>]| {
         let first = !grammars.contains_key(&language);
         let grammar = grammars
             .entry(language)
@@ -438,7 +438,7 @@ pub fn colors(
         .filter(|_| interfaces)
         .map_or(Vec::new(), |tree| contracts(tree, text, &starts));
     // Вложенный язык, который не удалось разобрать, оставляет текст как есть.
-    let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<Class>]| {
+    let mut nested = |language, ranges: Vec<Range>, classes: &mut [Option<HighlightKind>]| {
         let tree = match ranges.is_empty() {
             true => None,
             false => mark(language, &ranges, classes).ok().flatten(),
@@ -502,7 +502,7 @@ pub fn lines(text: &[u8]) -> impl Iterator<Item = std::ops::Range<usize>> + '_ {
 }
 
 /// Участки одного класса в строке по классу каждого её байта.
-fn spans(classes: &[Option<Class>]) -> Vec<Span> {
+fn spans(classes: &[Option<HighlightKind>]) -> Vec<Span> {
     let mut spans: Vec<Span> = Vec::new();
     for (at, class) in classes.iter().enumerate() {
         let (Some(class), at) = (*class, at as u32) else {
@@ -519,7 +519,7 @@ fn spans(classes: &[Option<Class>]) -> Vec<Span> {
 
 /// Цвета строк текста `text` языка `language`, разобранного целиком (код подсказки сервера);
 /// вызывать не из UI-потока. Грамматики общие для всех вызовов: собираются один раз.
-pub fn snippet_colors(language: Language, text: &str) -> Colors {
+pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
     static GRAMMARS: std::sync::Mutex<Option<Grammars>> = std::sync::Mutex::new(None);
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
@@ -539,7 +539,7 @@ mod tests {
     use super::*;
 
     /// Текст участков строки `line` с их классами.
-    fn colored(language: Language, text: &str, line: usize) -> Vec<(String, Class)> {
+    fn colored(language: Language, text: &str, line: usize) -> Vec<(String, HighlightKind)> {
         let colors = colors(&mut HashMap::new(), language, text.as_bytes())
             .unwrap()
             .colors;
@@ -552,8 +552,8 @@ mod tests {
     }
 
     /// Есть ли участок `text` вида `class` или вида с базовым классом `class`.
-    fn has(colored: &[(String, Class)], text: &str, class: Class) -> bool {
-        let base = |kind: Class| SCOPES[kind.index()].1;
+    fn has(colored: &[(String, HighlightKind)], text: &str, class: HighlightKind) -> bool {
+        let base = |kind: HighlightKind| SCOPES[kind.index()].1;
 
         (colored.iter())
             .any(|(part, kind)| part == text && (*kind == class || base(*kind) == class.0))
@@ -597,11 +597,14 @@ mod tests {
     fn twig_inserts_are_colored_over_html() {
         let text = "<p>{{ user.name|upper }}</p>\n{% if items %}{# заметка #}{% endif %}\n";
         let line = colored(Language::Twig, text, 0);
-        assert!(has(&line, "{{", Class::Tag), "{line:?}");
-        assert!(has(&line, "upper", Class::Function), "{line:?}");
+        assert!(has(&line, "{{", HighlightKind::Tag), "{line:?}");
+        assert!(has(&line, "upper", HighlightKind::Function), "{line:?}");
         let line = colored(Language::Twig, text, 1);
-        assert!(has(&line, "if", Class::Keyword), "{line:?}");
-        assert!(has(&line, "{# заметка #}", Class::Comment), "{line:?}");
+        assert!(has(&line, "if", HighlightKind::Keyword), "{line:?}");
+        assert!(
+            has(&line, "{# заметка #}", HighlightKind::Comment),
+            "{line:?}"
+        );
     }
 
     #[test]
@@ -609,34 +612,45 @@ mod tests {
         let text = b"{{ ab";
         let mut classes = vec![None; text.len()];
         twig(text, &mut classes);
-        assert_eq!(classes[..2], [Some(Class::Tag); 2]);
-        assert!(classes[2..].iter().all(|class| *class != Some(Class::Tag)));
+        assert_eq!(classes[..2], [Some(HighlightKind::Tag); 2]);
+        assert!(
+            classes[2..]
+                .iter()
+                .all(|class| *class != Some(HighlightKind::Tag))
+        );
     }
 
     #[test]
     fn gettext_translation_is_colored() {
         let text = "# заметка\nmsgid \"a\\nb\"\nmsgstr[1] \"с\"\n";
         let comment = colored(Language::Po, text, 0);
-        assert!(has(&comment, "# заметка", Class::Comment), "{comment:?}");
-        let id = colored(Language::Po, text, 1);
-        assert!(has(&id, "msgid", Class::Keyword), "{id:?}");
         assert!(
-            has(&id, "\\n", Class::of("constant.character.escape").unwrap()),
+            has(&comment, "# заметка", HighlightKind::Comment),
+            "{comment:?}"
+        );
+        let id = colored(Language::Po, text, 1);
+        assert!(has(&id, "msgid", HighlightKind::Keyword), "{id:?}");
+        assert!(
+            has(
+                &id,
+                "\\n",
+                HighlightKind::of("constant.character.escape").unwrap()
+            ),
             "{id:?}"
         );
         let plural = colored(Language::Po, text, 2);
-        assert!(has(&plural, "msgstr", Class::Keyword), "{plural:?}");
+        assert!(has(&plural, "msgstr", HighlightKind::Keyword), "{plural:?}");
         assert!(
-            has(&plural, "1", Class::of("constant.numeric").unwrap()),
+            has(&plural, "1", HighlightKind::of("constant.numeric").unwrap()),
             "{plural:?}"
         );
-        assert!(has(&plural, "\"с\"", Class::String), "{plural:?}");
+        assert!(has(&plural, "\"с\"", HighlightKind::String), "{plural:?}");
     }
 
     #[test]
     fn php_variable_is_one_color_with_its_dollar() {
         let line = colored(Language::Php, "<?php\n$cookieName = $this->name;\n", 1);
-        let variable = Class::of("variable").unwrap();
+        let variable = HighlightKind::of("variable").unwrap();
         assert!(has(&line, "$cookieName", variable), "{line:?}");
         assert!(has(&line, "$this", variable), "{line:?}");
     }
@@ -648,11 +662,11 @@ mod tests {
             "<?php\n$a = [Handler::class => [Factory::class], Status::ACTIVE];\n",
             1,
         );
-        assert!(has(&line, "Handler", Class::Type), "{line:?}");
-        assert!(has(&line, "Factory", Class::Type), "{line:?}");
-        assert!(has(&line, "class", Class::Keyword), "{line:?}");
-        assert!(has(&line, "Status", Class::Type), "{line:?}");
-        assert!(has(&line, "ACTIVE", Class::Constant), "{line:?}");
+        assert!(has(&line, "Handler", HighlightKind::Type), "{line:?}");
+        assert!(has(&line, "Factory", HighlightKind::Type), "{line:?}");
+        assert!(has(&line, "class", HighlightKind::Keyword), "{line:?}");
+        assert!(has(&line, "Status", HighlightKind::Type), "{line:?}");
+        assert!(has(&line, "ACTIVE", HighlightKind::Constant), "{line:?}");
     }
 
     #[test]
@@ -668,12 +682,21 @@ mod tests {
         );
 
         assert!(
-            has(&first, "$a", Class::of("variable").unwrap()),
+            has(&first, "$a", HighlightKind::of("variable").unwrap()),
             "{first:?}"
         );
-        assert!(has(&markup, "div", Class::Tag) && has(&markup, "class", Class::Property));
-        assert!(has(&script, "const", Class::Keyword) && has(&script, "script", Class::Tag));
-        assert!(has(&style, "color", Class::Property) && has(&style, "style", Class::Tag));
+        assert!(
+            has(&markup, "div", HighlightKind::Tag)
+                && has(&markup, "class", HighlightKind::Property)
+        );
+        assert!(
+            has(&script, "const", HighlightKind::Keyword)
+                && has(&script, "script", HighlightKind::Tag)
+        );
+        assert!(
+            has(&style, "color", HighlightKind::Property)
+                && has(&style, "style", HighlightKind::Tag)
+        );
     }
 
     #[test]
@@ -716,7 +739,7 @@ mod tests {
         let marks = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
             .contracts;
-        let at = |line, column| Place { line, column };
+        let at = |line, column| CharPosition { line, column };
         assert_eq!(marks, [at(1, 10), at(3, 20)]);
 
         let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
@@ -730,7 +753,7 @@ mod tests {
     fn lone_carriage_returns_split_lines_for_folds_and_marks() {
         let rust = "trait T {\r    fn a(&self);\r    fn b(&self);\r}\r";
         let parsed = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
-        let at = |line, column| Place { line, column };
+        let at = |line, column| CharPosition { line, column };
         assert_eq!(parsed.contracts, [at(0, 6), at(1, 7), at(2, 7)]);
         assert_eq!(parsed.folds, [(0, 2)]);
     }
@@ -739,7 +762,9 @@ mod tests {
     fn sql_keywords_and_strings_are_colored() {
         let sql = colored(Language::Sql, "SELECT id FROM users WHERE name = 'a';\n", 0);
 
-        assert!(has(&sql, "SELECT", Class::Keyword) && has(&sql, "'a'", Class::String));
+        assert!(
+            has(&sql, "SELECT", HighlightKind::Keyword) && has(&sql, "'a'", HighlightKind::String)
+        );
     }
 
     #[test]
@@ -751,19 +776,29 @@ mod tests {
         assert!(has(
             &colored(Language::Sql, text, 0),
             "-- заметка",
-            Class::Comment
+            HighlightKind::Comment
         ));
         let insert = colored(Language::Sql, text, 1);
         assert!(
-            has(&insert, "DUPLICATE", Class::Keyword) && has(&insert, "UPDATE", Class::Keyword)
+            has(&insert, "DUPLICATE", HighlightKind::Keyword)
+                && has(&insert, "UPDATE", HighlightKind::Keyword)
         );
-        assert!(has(&insert, "1", Class::Constant));
+        assert!(has(&insert, "1", HighlightKind::Constant));
         let create = colored(Language::Sql, text, 2);
-        assert!(has(&create, "DATETIME", Class::Type) && has(&create, "INT", Class::Type));
-        assert!(has(&create, "UNSIGNED", Class::Property));
+        assert!(
+            has(&create, "DATETIME", HighlightKind::Type)
+                && has(&create, "INT", HighlightKind::Type)
+        );
+        assert!(has(&create, "UNSIGNED", HighlightKind::Property));
         let select = colored(Language::Sql, text, 3);
-        assert!(has(&select, "COUNT", Class::Function) && has(&select, "TRUE", Class::Constant));
-        assert!(has(&select, "LIMIT", Class::Keyword) && has(&select, "5", Class::Constant));
+        assert!(
+            has(&select, "COUNT", HighlightKind::Function)
+                && has(&select, "TRUE", HighlightKind::Constant)
+        );
+        assert!(
+            has(&select, "LIMIT", HighlightKind::Keyword)
+                && has(&select, "5", HighlightKind::Constant)
+        );
     }
 
     #[test]
@@ -772,15 +807,21 @@ mod tests {
             "// заметка\nfn main() {\n    let s: &'static str = r#\"a\"b\"#;\n    let n = 42;\n}\n";
         let first = colored(Language::Rust, text, 0);
         assert_eq!(first.len(), 1);
-        assert!(has(&first, "// заметка", Class::Comment));
+        assert!(has(&first, "// заметка", HighlightKind::Comment));
         let second = colored(Language::Rust, text, 1);
-        assert!(has(&second, "fn", Class::Keyword) && has(&second, "main", Class::Function));
+        assert!(
+            has(&second, "fn", HighlightKind::Keyword)
+                && has(&second, "main", HighlightKind::Function)
+        );
         let third = colored(Language::Rust, text, 2);
-        assert!(has(&third, "r#\"a\"b\"#", Class::String) && has(&third, "str", Class::Type));
+        assert!(
+            has(&third, "r#\"a\"b\"#", HighlightKind::String)
+                && has(&third, "str", HighlightKind::Type)
+        );
         assert!(has(
             &colored(Language::Rust, text, 3),
             "42",
-            Class::Constant
+            HighlightKind::Constant
         ));
         // Частное правило запроса побеждает общее: метод - функция, а не свойство.
         let call = colored(
@@ -788,7 +829,9 @@ mod tests {
             "fn f(v: Vec<u8>) { v.len(); Vec::new(); }\n",
             0,
         );
-        assert!(has(&call, "len", Class::Function) && has(&call, "Vec", Class::Type));
+        assert!(
+            has(&call, "len", HighlightKind::Function) && has(&call, "Vec", HighlightKind::Type)
+        );
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
         let colors = colors(&mut HashMap::new(), Language::Rust, text.as_bytes())
             .unwrap()
@@ -799,16 +842,21 @@ mod tests {
     #[test]
     fn php_javascript_typescript_and_html_are_colored() {
         let php = colored(Language::Php, "<?php\nfunction f() { return \"x\"; }\n", 1);
-        assert!(has(&php, "function", Class::Keyword) && has(&php, "\"x\"", Class::String));
+        assert!(
+            has(&php, "function", HighlightKind::Keyword)
+                && has(&php, "\"x\"", HighlightKind::String)
+        );
         let js = colored(Language::JavaScript, "const a = `b ${1} c`; // к\n", 0);
-        assert!(has(&js, "const", Class::Keyword) && has(&js, "// к", Class::Comment));
-        assert!(has(&js, "1", Class::Constant));
+        assert!(
+            has(&js, "const", HighlightKind::Keyword) && has(&js, "// к", HighlightKind::Comment)
+        );
+        assert!(has(&js, "1", HighlightKind::Constant));
         let call = colored(Language::JavaScript, "console.log(1);\n", 0);
-        assert!(has(&call, "log", Class::Function));
+        assert!(has(&call, "log", HighlightKind::Function));
         let ts = colored(Language::TypeScript, "let a: number = 1;\n", 0);
-        assert!(has(&ts, "let", Class::Keyword) && has(&ts, "number", Class::Type));
+        assert!(has(&ts, "let", HighlightKind::Keyword) && has(&ts, "number", HighlightKind::Type));
         let html = colored(Language::Html, "<a href=\"x\">т</a>\n", 0);
-        assert!(has(&html, "a", Class::Tag) && has(&html, "href", Class::Property));
+        assert!(has(&html, "a", HighlightKind::Tag) && has(&html, "href", HighlightKind::Property));
     }
 
     #[test]

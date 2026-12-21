@@ -13,9 +13,9 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    draw::pen::{FormSpot, KeySpot, Spot},
-    keys::Act as K,
-    text::{Phrase, Text as Words, t},
+    draw::pen::{KeySpot, SettingsPart, SettingsSpot},
+    keys::KeyAction as K,
+    text::{Phrase, UiText as Words, t},
 };
 
 use super::harness::{HEIGHT, Harness, WIDTH, both};
@@ -109,7 +109,7 @@ fn acts(h: &Harness) -> Vec<K> {
 }
 
 /// Место экрана под точкой.
-fn under(h: &mut Harness, at: Point) -> Option<FormSpot> {
+fn under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     h.exec.move_pointer(at);
     let over = h
         .see::<PointerTarget>(&())
@@ -123,7 +123,7 @@ fn under(h: &mut Harness, at: Point) -> Option<FormSpot> {
 
 /// Точка окна не дальше 120 точек по высоте от `near`, под которой место `wanted`.
 fn found(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
-    let wanted = FormSpot::Spot(Spot::Keys(wanted));
+    let wanted = SettingsSpot::Spot(SettingsPart::Keys(wanted));
     let rows = (near.y - 120.0).max(2.0) as usize..(near.y + 120.0).min(HEIGHT) as usize;
     for y in rows.step_by(5) {
         for x in (2..WIDTH as usize).step_by(5) {
@@ -153,7 +153,7 @@ fn on_row(h: &mut Harness, act: K, pick: fn(KeySpot) -> bool) -> (KeySpot, Point
                 x: x as f64 + 0.5,
                 y: f64::from(*top) + dy,
             };
-            if let Some(FormSpot::Spot(Spot::Keys(spot))) = under(h, at)
+            if let Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) = under(h, at)
                 && pick(spot)
             {
                 return (spot, at);
@@ -193,8 +193,9 @@ fn collision_offers_replace_and_writes_both_lines() {
         h.key("Esc");
         assert!(!drawn(h, &taken), "запись не остановлена");
         let plus = found(h, KeySpot::PopupAdd, add).expect("поверхность закрыта");
-        let open =
-            |h: &mut Harness| under(h, plus) == Some(FormSpot::Spot(Spot::Keys(KeySpot::PopupAdd)));
+        let open = |h: &mut Harness| {
+            under(h, plus) == Some(SettingsSpot::Spot(SettingsPart::Keys(KeySpot::PopupAdd)))
+        };
         h.key("Esc");
         assert!(!open(h), "поверхность осталась");
         assert_eq!(section(h), Some(1));

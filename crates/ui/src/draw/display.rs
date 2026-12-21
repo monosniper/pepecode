@@ -3,15 +3,15 @@
 use std::sync::Arc;
 
 use super::{Area, Elevation, Icon, Line, Size};
-use crate::{draw::pen::viewer::image::Zoom, picture::Picture, syntax::Span, theme::ROMAN};
+use crate::{draw::pen::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
 
 /// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]
 pub enum Item {
     /// Дальше, до своего `End`, - внутри области: её угол - начало отсчёта, за её края рисунок не
     /// выходит.
-    Part(Area),
-    End,
+    BeginClip(Area),
+    EndClip,
     Fill {
         edges: (f32, f32),
         top: i32,
@@ -19,7 +19,7 @@ pub enum Item {
         color: u32,
     },
     /// Заливка долей `alpha` из 255.
-    Veil {
+    FillAlpha {
         edges: (usize, usize),
         top: usize,
         height: usize,
@@ -58,7 +58,7 @@ pub enum Item {
         color: u32,
     },
     /// Волна от края до края над нижним краем `bottom`.
-    Wave {
+    Squiggle {
         edges: (f32, f32),
         bottom: i32,
         color: u32,
@@ -69,7 +69,7 @@ pub enum Item {
         color: u32,
         /// Курсив или полужирный (`theme::{ROMAN, ITALIC, BOLD}`).
         slant: u8,
-        tint: Option<Tint>,
+        tint: Option<LineColors>,
     },
     Icon {
         icon: Icon,
@@ -82,7 +82,7 @@ pub enum Item {
         edges: (f32, f32),
         top: i32,
         height: usize,
-        lift: Elevation,
+        elevation: Elevation,
     },
     /// Затемнение всей области, кроме поверхности возвышения `lift`.
     Scrim {
@@ -106,14 +106,14 @@ pub enum Item {
     },
     /// Кадр `frame` картинки в масштабе `zoom` на всё место `room` от угла области: ближайшим
     /// пикселем на подложке `inset` темы.
-    Zoomed {
+    ZoomedPicture {
         picture: Arc<Picture>,
-        zoom: Zoom,
+        zoom: ZoomState,
         frame: usize,
         room: (usize, usize),
     },
     /// Картинка, уменьшенная до `size` на фоне `background` темы, левым верхним углом в `at`.
-    Shrunk {
+    ScaledPicture {
         picture: Arc<Picture>,
         size: (usize, usize),
         at: (usize, i64),
@@ -123,20 +123,20 @@ pub enum Item {
 /// Цвета подсветки строки: участки в байтах строки файла и байт, с которого начинается
 /// разложенное.
 #[derive(Clone, Debug)]
-pub struct Tint {
+pub struct LineColors {
     pub spans: Arc<[Span]>,
     pub base: usize,
 }
 
 /// Упорядоченный список примитивов.
 #[derive(Clone, Debug, Default)]
-pub struct Display {
+pub struct DrawList {
     items: Vec<Item>,
 }
 
 /// Строка текста в списке: место в координатах окна, без обрезки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Shown<'a> {
+pub struct DrawnText<'a> {
     pub text: &'a str,
     pub left: f32,
     pub top: i32,
@@ -144,16 +144,16 @@ pub struct Shown<'a> {
     pub color: u32,
 }
 
-impl Display {
+impl DrawList {
     pub fn push(&mut self, item: Item) {
         self.items.push(item);
     }
 
     /// Нарисованное `draw` - внутри `area` этой области.
-    pub fn part(&mut self, area: Area, draw: impl FnOnce(&mut Display)) {
-        self.push(Item::Part(area));
+    pub fn part(&mut self, area: Area, draw: impl FnOnce(&mut DrawList)) {
+        self.push(Item::BeginClip(area));
         draw(self);
-        self.push(Item::End);
+        self.push(Item::EndClip);
     }
 
     pub fn fill(&mut self, edges: (f32, f32), top: i32, height: usize, color: u32) {
@@ -187,7 +187,7 @@ impl Display {
     }
 
     /// Строка кода: цвета участков - из `tint`, остальное - `color`.
-    pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<Tint>) {
+    pub fn code(&mut self, line: &Arc<Line>, at: (f32, i32), color: u32, tint: Option<LineColors>) {
         self.push(Item::Text {
             line: Arc::clone(line),
             at,
@@ -211,16 +211,16 @@ impl Display {
     }
 
     /// Строки текста по порядку рисования.
-    pub fn texts(&self) -> Vec<Shown<'_>> {
+    pub fn texts(&self) -> Vec<DrawnText<'_>> {
         let (mut origins, mut texts) = (vec![(0, 0)], Vec::new());
         for item in &self.items {
             let (x, y) = origins.last().copied().unwrap_or_default();
             match item {
-                Item::Part(area) => origins.push((x + area.left, y + area.top)),
-                Item::End => _ = origins.pop(),
+                Item::BeginClip(area) => origins.push((x + area.left, y + area.top)),
+                Item::EndClip => _ = origins.pop(),
                 Item::Text {
                     line, at, color, ..
-                } => texts.push(Shown {
+                } => texts.push(DrawnText {
                     text: line.text(),
                     left: x as f32 + at.0,
                     top: y as i32 + at.1,

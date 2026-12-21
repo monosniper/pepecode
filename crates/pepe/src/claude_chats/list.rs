@@ -4,10 +4,10 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_ui::{
     draw::{
-        Area, Display, Look,
+        Area, DrawList, UiStyle,
         pen::{Pen, row_height},
     },
-    text::Text as Words,
+    text::UiText as Words,
 };
 
 use crate::{
@@ -77,7 +77,7 @@ pub(super) fn area(seen: &ViewReader) -> Option<Area> {
 
 impl SavedChats {
     /// Строки и сколько их видно в месте `area`.
-    pub(super) fn shape(&self, area: Option<Area>, look: &Look) -> Rows<'static> {
+    pub(super) fn shape(&self, area: Option<Area>, look: &UiStyle) -> Rows<'static> {
         let height = area.map_or(0, |area| area.height);
         let page = (height as f64 / row_height(look.scale.ui) as f64).floor();
 
@@ -110,8 +110,8 @@ impl SavedChats {
     pub(super) fn paint(
         &self,
         now: Instant,
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let Some(area) = area(seen) else {
             return;

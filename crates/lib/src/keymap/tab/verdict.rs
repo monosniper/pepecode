@@ -1,13 +1,13 @@
 //! Итог сочетания, записанного действию: свободно, занято, перекрыто или запрещено.
 
-use pepe_ui::keys::{Act, Context, Stroke};
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::keys::{Context, KeyAction, Shortcut};
+use pepe_ui::text::{Phrase, UiText, t};
 
 use super::{Verdict, row};
 use crate::keymap::{self, Bindings, Refusal};
 
 /// Лежит ли контекст `far` выше `near` по вложенности для сочетания `stroke`.
-fn above(near: Context, far: Context, stroke: Stroke) -> bool {
+fn above(near: Context, far: Context, stroke: Shortcut) -> bool {
     let mut context = keymap::parent(near, stroke);
     while let Some(up) = context {
         if up == far {
@@ -20,7 +20,7 @@ fn above(near: Context, far: Context, stroke: Stroke) -> bool {
 }
 
 /// Итог сочетания `stroke`, записанного действию `act` на место `slot`.
-pub fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verdict {
+pub fn verdict(keymap: &Bindings, act: KeyAction, slot: usize, stroke: Shortcut) -> Verdict {
     let Some(row) = row(act) else {
         return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());
     };
@@ -40,7 +40,7 @@ pub fn verdict(keymap: &Bindings, act: Act, slot: usize, stroke: Stroke) -> Verd
             };
             return Verdict::Forbidden(locked.to_string());
         }
-        Err(Refusal::Types(..)) => return Verdict::Forbidden(t(Text::TypesText).into()),
+        Err(Refusal::Types(..)) => return Verdict::Forbidden(t(UiText::TypesText).into()),
         Err(Refusal::Collision { first, .. }) => return Verdict::Collision(first),
         Err(Refusal::Fixed(act)) => {
             return Verdict::Forbidden(Phrase::FixedAct(&act.name()).to_string());

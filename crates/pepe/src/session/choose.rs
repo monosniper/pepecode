@@ -170,14 +170,14 @@ impl Session {
         let Some((_, place)) = cx.views().place(&WELCOME) else {
             return 0;
         };
-        let mut out = Display::default();
+        let mut out = DrawList::default();
         let pen = Pen {
             out: &mut out,
             look: cx.look(),
             fonts: cx.fonts(),
         };
 
-        WelcomePlace::new(&pen, place.rect.area(), self.recent().len()).fit()
+        WelcomeLayout::new(&pen, place.rect.area(), self.recent().len()).fit()
     }
 
     /// Клавиша стартового экрана: стрелки двигают выбор по видимым строкам, Enter открывает

@@ -7,19 +7,21 @@ use super::Item;
 use crate::text::{CountNoun, Phrase};
 
 /// Буква вида варианта, вид подсветки её цвета и что он для сводки.
-pub fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::Class>, CountNoun) {
-    use crate::lang::syntax::Class;
+pub fn kind_of(item: &Item) -> (char, Option<crate::lang::syntax::HighlightKind>, CountNoun) {
+    use crate::lang::syntax::HighlightKind;
     match item.kind {
-        _ if item.phrase => ('s', Some(Class::String), CountNoun::Phrases),
+        _ if item.phrase => ('s', Some(HighlightKind::String), CountNoun::Phrases),
         Some(K::METHOD | K::FUNCTION | K::CONSTRUCTOR) => {
-            ('m', Some(Class::Function), CountNoun::Methods)
+            ('m', Some(HighlightKind::Function), CountNoun::Methods)
         }
-        Some(K::FIELD | K::PROPERTY) => ('p', Some(Class::Property), CountNoun::Properties),
+        Some(K::FIELD | K::PROPERTY) => ('p', Some(HighlightKind::Property), CountNoun::Properties),
         Some(K::CLASS | K::INTERFACE | K::ENUM | K::STRUCT) => {
-            ('t', Some(Class::Type), CountNoun::Classes)
+            ('t', Some(HighlightKind::Type), CountNoun::Classes)
         }
-        Some(K::ENUM_MEMBER | K::CONSTANT) => ('c', Some(Class::Constant), CountNoun::Constants),
-        Some(K::KEYWORD) => ('k', Some(Class::Keyword), CountNoun::Keywords),
+        Some(K::ENUM_MEMBER | K::CONSTANT) => {
+            ('c', Some(HighlightKind::Constant), CountNoun::Constants)
+        }
+        Some(K::KEYWORD) => ('k', Some(HighlightKind::Keyword), CountNoun::Keywords),
         Some(K::VARIABLE) => ('v', None, CountNoun::Variables),
         _ => ('w', None, CountNoun::Words),
     }

@@ -10,16 +10,16 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Icon, Item, Look, Size, TextDecorations, Tint,
+        Area, DrawList, Face, Icon, Item, LineColors, Size, TextDecorations, UiStyle,
         code::{
-            CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, GIT, INLAY_MARGIN, INLAY_PAD, MARK,
-            NUMBER_PAD, PLATE_PAD, TEXT_PAD, folded_more, folded_span, within,
+            CURSOR_WIDTH, FILL_ACTIVE, FILL_SELECTED, FOLD, FOLD_BADGE_PAD, GIT, INLAY_MARGIN,
+            INLAY_PAD, MARK, NUMBER_PAD, TEXT_PAD, folded_lines_label, folded_span, inlays_between,
         },
-        doc,
+        docblock,
         pen::{Notice, Pen},
     },
     semantic,
-    text::{Text as Label, t},
+    text::{UiText as Label, t},
 };
 
 use super::{grid::RowLayout, view::Row};
@@ -36,8 +36,8 @@ use crate::{
 pub(super) fn binary(
     (path, bytes): (&Path, Option<u64>),
     area: Area,
-    (look, seen): (&Look, &ViewReader),
-    out: &mut Display,
+    (look, seen): (&UiStyle, &ViewReader),
+    out: &mut DrawList,
 ) {
     let facts = [format_of(path), bytes.map(size).unwrap_or_default()];
     let facts: Vec<_> = facts.into_iter().filter(|fact| !fact.is_empty()).collect();
@@ -76,7 +76,7 @@ pub(super) struct TextPainter<'a> {
 
 impl TextPainter<'_> {
     /// Весь текст в область `area` списка `out`.
-    pub(super) fn paint(&self, area: Area, out: &mut Display) {
+    pub(super) fn paint(&self, area: Area, out: &mut DrawList) {
         out.part(area, |out| {
             let width = area.width as f32;
             out.fill(
@@ -120,7 +120,7 @@ impl TextPainter<'_> {
     }
 
     /// Полоса прокрутки, отметки строки курсора и замечаний; ошибки - поверх предупреждений.
-    fn bar(&self, size: (usize, usize), alpha: u32, out: &mut Display) {
+    fn bar(&self, size: (usize, usize), alpha: u32, out: &mut DrawList) {
         let (look, editor) = (self.layout.look, self.editor());
         let bar = ScrollbarGeometry {
             height: size.1,
@@ -138,7 +138,7 @@ impl TextPainter<'_> {
         for error in [false, true] {
             for start in self
                 .decor
-                .starts
+                .problem_lines
                 .iter()
                 .filter(|start| start.error == error)
             {
@@ -162,16 +162,16 @@ impl TextPainter<'_> {
     }
 
     /// Ряд без колонок слева: фоны, текст, подчёркивания, подсказки, хвост свёрнутого, курсоры.
-    fn row(&self, row: &Row, selected: &[(Cursor, Cursor)], width: f32, out: &mut Display) {
+    fn row(&self, row: &Row, selected: &[(Cursor, Cursor)], width: f32, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let theme = &look.theme;
-        let more = folded_more(self.editor(), row.line).filter(|_| row.last);
+        let more = folded_lines_label(self.editor(), row.line).filter(|_| row.last);
         self.backgrounds(row, more.as_deref(), width, out);
         self.selections(row, selected, out);
         let left = grid.gutter + row.continuation_indent - grid.shift + row.first_char_x;
         out.code(&row.laid, (left, row.top), theme.text, self.tint(row));
         self.underlines(row, out);
-        for inlay in within(self.editor(), row.line, row.from, row.to) {
+        for inlay in inlays_between(self.editor(), row.line, row.from, row.to) {
             self.inlay(row, inlay, out);
         }
         if let Some(more) = more.filter(|_| self.is_line_end(row)) {
@@ -199,14 +199,14 @@ impl TextPainter<'_> {
 
     /// Фоны под текстом: строка курсора, изменённая строка, плашка свёрнутого с подписью `more`,
     /// найденное, слово-ссылка.
-    fn backgrounds(&self, row: &Row, more: Option<&str>, width: f32, out: &mut Display) {
+    fn backgrounds(&self, row: &Row, more: Option<&str>, width: f32, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let (theme, ui) = (&look.theme, look.scale.ui);
         let (top, height) = (row.top, grid.line);
         if row.line == self.editor().cursor().line {
             out.fill((0.0, width), top, height, theme.current);
         }
-        if self.decor.changed.binary_search(&row.line).is_ok() {
+        if self.decor.changed_lines.binary_search(&row.line).is_ok() {
             out.fill((grid.gutter, width), top, height, theme.changed);
         }
         if let Some(more) = more {
@@ -217,9 +217,9 @@ impl TextPainter<'_> {
             };
             let inset = look.scale.size(1.0);
             let place = (top + inset as i32, height - 2 * inset);
-            out.round(edges, place, PLATE_PAD * ui, look.on_text(fill));
+            out.round(edges, place, FOLD_BADGE_PAD * ui, look.on_text(fill));
         }
-        let marks = &self.decor.marks;
+        let marks = &self.decor.search_matches;
         let first = marks.partition_point(|mark| mark.0 < row.line);
         for &(_, from, to) in marks[first..].iter().take_while(|mark| mark.0 == row.line) {
             let edges = (self.char_edge(row, from), self.char_edge(row, to));
@@ -236,7 +236,7 @@ impl TextPainter<'_> {
 
     /// Выделения ряда: отступ продолжения не выделяется, выделенный перевод строки показан ещё
     /// одной ячейкой.
-    fn selections(&self, row: &Row, selected: &[(Cursor, Cursor)], out: &mut Display) {
+    fn selections(&self, row: &Row, selected: &[(Cursor, Cursor)], out: &mut DrawList) {
         let grid = self.layout.grid;
         let (start, end) = (row.from, if row.last { usize::MAX } else { row.to });
         for &(from, to) in selected {
@@ -270,8 +270,8 @@ impl TextPainter<'_> {
     }
 
     /// Цвета ряда: участки грамматики с токенами сервера поверх.
-    fn tint(&self, row: &Row) -> Option<Tint> {
-        let spans = self.decor.tints.as_ref()?.get(row.line)?;
+    fn tint(&self, row: &Row) -> Option<LineColors> {
+        let spans = self.decor.syntax_colors.as_ref()?.get(row.line)?;
         let buffer = self.editor().buffer();
         let base = match row.from {
             0 => 0,
@@ -284,15 +284,15 @@ impl TextPainter<'_> {
             run => {
                 let column = buffer.line_utf16(row.line, row.from);
 
-                semantic::overlay(spans, run, row.laid.text(), base as u32, column).into()
+                semantic::apply_tokens(spans, run, row.laid.text(), base as u32, column).into()
             }
         };
 
-        Some(Tint { spans, base })
+        Some(LineColors { spans, base })
     }
 
     /// Волны замечаний под строкой; конец за пределом строки - до её конца.
-    fn underlines(&self, row: &Row, out: &mut Display) {
+    fn underlines(&self, row: &Row, out: &mut DrawList) {
         let (theme, grid) = (&self.layout.look.theme, self.layout.grid);
         let problems = &self.decor.problems;
         let first = problems.partition_point(|problem| problem.0 < row.line);
@@ -303,7 +303,7 @@ impl TextPainter<'_> {
         for &(_, from, to, error) in here.filter(|it| meets(it.1, it.2)) {
             let left = self.char_edge(row, from);
             let right = self.char_edge(row, to).min(self.char_edge(row, usize::MAX));
-            out.push(Item::Wave {
+            out.push(Item::Squiggle {
                 edges: (left, right.max(left + grid.cell)),
                 bottom: row.top + grid.line as i32,
                 color: if error { theme.error } else { theme.warning },
@@ -312,7 +312,7 @@ impl TextPainter<'_> {
     }
 
     /// Плашка подсказки в коде: занимает всё своё место, кроме зазоров, подпись - посередине.
-    fn inlay(&self, row: &Row, inlay: &Inlay, out: &mut Display) {
+    fn inlay(&self, row: &Row, inlay: &Inlay, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let (scale, ui) = (look.scale, look.scale.ui);
         let line = self.layout.fonts.lay(Face::Inlay, &inlay.label, scale);
@@ -337,7 +337,7 @@ impl TextPainter<'_> {
 
     /// Колонки номеров и знаков поверх уехавшего под них: номер (у строки курсора - цветом
     /// `accent`, слева черта), знак реализаций, знак свёртки. У рядов продолжения их нет.
-    fn gutter(&self, row: &Row, out: &mut Display) {
+    fn gutter(&self, row: &Row, out: &mut DrawList) {
         let (look, grid, line) = (self.layout.look, self.layout.grid, row.line);
         let (theme, scale, ui) = (&look.theme, look.scale, look.scale.ui);
         let current = line == self.editor().cursor().line;
@@ -378,11 +378,11 @@ impl TextPainter<'_> {
                 color,
             );
         };
-        let contracts = &self.decor.contracts;
+        let contracts = &self.decor.interface_names;
         let contract = contracts.binary_search_by_key(&line, |mark| mark.line);
         match (self.decor.method_sign(line), contract) {
             (Some(method), _) => {
-                let icon = if method.up {
+                let icon = if method.to_parent {
                     Icon::ImplUp
                 } else {
                     Icon::ImplDown
@@ -414,7 +414,7 @@ impl TextPainter<'_> {
     }
 
     /// Оформленный докблок строки ряда и знак его вида: у исходного - книга, у оформленного - код.
-    fn docs(&self, row: &Row, area: Area, out: &mut Display) {
+    fn docs(&self, row: &Row, area: Area, out: &mut DrawList) {
         let (look, grid) = (self.layout.look, self.layout.grid);
         let docs = &self.decor.docs;
         let Ok(at) = docs.binary_search_by_key(&row.line, |block| block.head) else {
@@ -424,7 +424,7 @@ impl TextPainter<'_> {
         // Знак и оформленный блок под указателем - на подложке, знак - цветом текста.
         let lit = self.hovered == Some(InputSource::Docblock(row.line));
         if let Some(block) = tall {
-            doc::paint(
+            docblock::paint(
                 out,
                 (look, self.layout.fonts),
                 (self.editor(), block),
@@ -451,7 +451,7 @@ impl TextPainter<'_> {
     }
 
     /// Подпись после конца строки.
-    fn note(&self, row: &Row, width: usize, out: &mut Display) {
+    fn note(&self, row: &Row, width: usize, out: &mut DrawList) {
         if let Some((line, at)) = self.layout.note(self.decor, row, width) {
             out.text(&line, at, self.layout.look.theme.dim);
         }

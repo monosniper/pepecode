@@ -23,11 +23,11 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area as Field, Display, Look,
-        pen::{POPUP_ROWS, Pen, PopupPlace, PopupSpot, PopupView},
+        Area as Field, DrawList, UiStyle,
+        pen::{POPUP_ROWS, Pen, PopupLayout, PopupSpot, PopupView},
     },
-    keys::Act as K,
-    text::Text as Label,
+    keys::KeyAction as K,
+    text::UiText as Label,
 };
 use view::{CompletionList, CompletionListView, Row};
 
@@ -452,8 +452,8 @@ impl Completion {
     fn with_drawn_list<R>(
         &self,
         (rect, now): (Rect, Instant),
-        (look, seen): (&Look, &ViewReader),
-        using: impl FnOnce(&PopupView, PopupPlace, Field) -> R,
+        (look, seen): (&UiStyle, &ViewReader),
+        using: impl FnOnce(&PopupView, PopupLayout, Field) -> R,
     ) -> Option<R> {
         let (open, view) = (self.open_list.get(&())?, seen.read::<CompletionList>(&())?);
         let scrolled = open.list.drawn_top(now);
@@ -564,9 +564,9 @@ impl Component for Completion {
         _: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let hot = seen
             .read::<PointerTarget>(&())

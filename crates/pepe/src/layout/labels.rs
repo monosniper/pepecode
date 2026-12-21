@@ -1,8 +1,8 @@
 //! Ярлыки раскладки: ширина у тянущейся границы, подсказка места.
 
 use pepe_ui::{
-    draw::{Chip, Display, Face, Look, layout::BorderDrag, splitter},
-    text::{Phrase, Text, t},
+    draw::{DrawList, Face, TooltipLabel, UiStyle, layout::DividerState, splitter},
+    text::{Phrase, UiText, t},
 };
 
 use super::view::{EDGES, LABEL, Split, WindowLayout};
@@ -14,7 +14,7 @@ use crate::exec::{
 };
 
 /// Граница под указателем или пока её тянут; тогда рядом ширина того, что левее.
-pub(super) fn paint_dividers(look: &Look, seen: &ViewReader, out: &mut Display) {
+pub(super) fn paint_dividers(look: &UiStyle, seen: &ViewReader, out: &mut DrawList) {
     let Some((rooms, split)) = seen.read::<WindowLayout>(&()).zip(seen.read::<Split>(&())) else {
         return;
     };
@@ -29,24 +29,24 @@ pub(super) fn paint_dividers(look: &Look, seen: &ViewReader, out: &mut Display) 
                 split.panel,
                 Phrase::SplitTo(DEFAULT_PANEL_WIDTH).to_string(),
             ),
-            _ => (left, t(Text::SplitEven).to_owned()),
+            _ => (left, t(UiText::SplitEven).to_owned()),
         };
         let width = format!("{} px", width.round());
-        let chip = Chip {
+        let chip = TooltipLabel {
             face: Face::Mono,
             text: &width,
             hint: &hint,
         };
         let (grip, chip) = match held {
-            Some(_) => (BorderDrag::Drag, Some(chip)),
-            None => (BorderDrag::Lit, None),
+            Some(_) => (DividerState::Drag, Some(chip)),
+            None => (DividerState::Hovered, None),
         };
         splitter(out, (look, seen.fonts()), gap, grip, chip);
     }
 }
 
 /// Подсказка места под указателем: у кнопки справа, строка - снизу.
-pub(super) fn paint_tooltip(look: &Look, seen: &ViewReader, out: &mut Display) {
+pub(super) fn paint_tooltip(look: &UiStyle, seen: &ViewReader, out: &mut DrawList) {
     let Some(tip) = seen.read::<Tooltip>(&()).and_then(Option::as_ref) else {
         return;
     };
@@ -60,20 +60,20 @@ pub(super) fn paint_tooltip(look: &Look, seen: &ViewReader, out: &mut Display) {
                 "" => String::new(),
                 key => format!("· {key}"),
             };
-            let chip = Chip {
+            let chip = TooltipLabel {
                 face,
                 text: name,
                 hint: &hint,
             };
-            chip.beside(out, look, fonts, spot);
+            chip.draw_beside(out, look, fonts, spot);
         }
         TooltipText::Text(text) => {
-            let chip = Chip {
+            let chip = TooltipLabel {
                 face,
                 text,
                 hint: "",
             };
-            chip.below(out, look, fonts, spot, window.unwrap_or(spot));
+            chip.draw_below(out, look, fonts, spot, window.unwrap_or(spot));
         }
     }
 }

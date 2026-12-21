@@ -9,13 +9,13 @@ use std::{
     time::Duration,
 };
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Показывает системный диалог выбора каталога и ждёт ответа: вызывать не из UI-потока.
 /// `None` - каталог не выбран. Путь приводится к каноническому, как путь из командной строки.
 pub fn choose_folder() -> Option<PathBuf> {
     let chosen = rfd::FileDialog::new()
-        .set_title(t(Text::OpenFolder))
+        .set_title(t(UiText::OpenFolder))
         .pick_folder()?;
 
     fs::canonicalize(chosen).ok().filter(|path| path.is_dir())
@@ -85,5 +85,5 @@ fn trashed(_: &Path) -> Vec<OsString> {
 
 #[cfg(target_os = "macos")]
 pub fn restore(_: &OsStr) -> Result<(), String> {
-    Err(t(Text::Unsupported).into())
+    Err(t(UiText::Unsupported).into())
 }

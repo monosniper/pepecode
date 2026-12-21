@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pepe_ui::{
     draw,
-    draw::{layout, layout::Island, pen::CRUMBS},
+    draw::{layout, layout::PaneAreas, pen::BREADCRUMBS_HEIGHT},
 };
 
 use super::{
@@ -57,7 +57,7 @@ impl ComputeView<PaneRects> for PanesState {
                 ..editor
             };
             let rows = row_count(&self.rows[side], column.width, look, fonts);
-            let mut island = Island::new(area, look.scale.ui, rows);
+            let mut island = PaneAreas::new(area, look.scale.ui, rows);
             // Колонка авторов строк показанного - слева от текста.
             let authors = self.shown[side]
                 .as_ref()
@@ -76,7 +76,7 @@ impl ComputeView<PaneRects> for PanesState {
         let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
         let place = aside.zip(islands[active]).map(|(aside, island)| {
             let (cut, place, gap) =
-                layout::aside(island, aside.share, aside.is_separate_pane, look.scale.ui);
+                layout::with_preview(island, aside.share, aside.is_separate_pane, look.scale.ui);
             islands[active] = Some(cut);
             (place, gap)
         });
@@ -86,7 +86,7 @@ impl ComputeView<PaneRects> for PanesState {
                 .as_ref()
                 .and_then(|it| seen.read::<Breadcrumbs>(it));
             if let (Some(island), Some(_)) = (island, crumbs) {
-                let height = look.scale.size(CRUMBS).min(island.text.height);
+                let height = look.scale.size(BREADCRUMBS_HEIGHT).min(island.text.height);
                 island.text.height -= height;
             }
         }

@@ -12,11 +12,11 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        self, Display, Icon, Look,
+        self, DrawList, Icon, UiStyle,
         hits::BarButton,
-        pen::{ArchiveSheet, ImageView, Notice, Pen, ViewBar, ViewSpot, zoom_off},
+        pen::{ArchiveView, ImageView, Notice, Pen, ViewBar, ViewSpot, zoom_off},
     },
-    text::{CountNoun, Phrase, Text as Label, t},
+    text::{CountNoun, Phrase, UiText as Label, t},
 };
 
 use super::{
@@ -234,8 +234,8 @@ impl ViewerTab {
         &self,
         path: &Path,
         (rect, now): (Rect, Instant),
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let (bar, area) = parts(rect, seen);
         let active = active(path, seen);
@@ -271,7 +271,7 @@ impl ViewerTab {
                         Some(Ok(listing)) => &listing.entries[..],
                         _ => &[],
                     };
-                    let sheet = ArchiveSheet {
+                    let sheet = ArchiveView {
                         name: &name,
                         summary: &summary,
                         button: &button,

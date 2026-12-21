@@ -8,7 +8,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_ui::draw::drawn::{Drawn, Kind};
+use pepe_ui::draw::draw_log::{DrawnItem, Kind};
 
 /// Нарисованное: что, где (левый, верхний, правый, нижний край) и каким цветом.
 #[derive(Clone, Debug, PartialEq)]
@@ -18,8 +18,8 @@ pub struct Entry {
     pub color: u32,
 }
 
-impl From<Drawn> for Entry {
-    fn from(Drawn { kind, place, color }: Drawn) -> Self {
+impl From<DrawnItem> for Entry {
+    fn from(DrawnItem { kind, place, color }: DrawnItem) -> Self {
         let what = match kind {
             Kind::Rect => "прямоугольник".into(),
             Kind::Text {

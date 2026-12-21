@@ -6,12 +6,12 @@ use crate::{draw::code::NOTE_GAP, text::Phrase};
 
 /// Подпись о скрытых строках свёрнутой строки, если строка `index` свёрнута.
 /// Поле плашки свёрнутого вокруг текста строки и подписи о скрытых строках.
-pub const PLATE_PAD: f32 = 4.0;
+pub const FOLD_BADGE_PAD: f32 = 4.0;
 
 /// Правый край плашки свёрнутой строки, текст которой кончается в `end`, с подписью `more`
 /// через ячейку `cell` после него.
 pub fn fold_badge_right(end: f32, cell: f32, more: &str, scale: f32) -> f32 {
-    end + cell * (1 + more.chars().count()) as f32 + PLATE_PAD * scale
+    end + cell * (1 + more.chars().count()) as f32 + FOLD_BADGE_PAD * scale
 }
 
 /// Левый край подписи строки, текст которой кончается в `end`: после плашки свёрнутого с
@@ -22,7 +22,7 @@ pub fn note_left(end: f32, cell: f32, folded: Option<&str>, scale: f32) -> f32 {
     end + NOTE_GAP * cell
 }
 
-pub fn folded_more(editor: &Editor, index: usize) -> Option<String> {
+pub fn folded_lines_label(editor: &Editor, index: usize) -> Option<String> {
     let at = (editor.folds())
         .binary_search_by_key(&index, |fold| fold.head)
         .ok()?;

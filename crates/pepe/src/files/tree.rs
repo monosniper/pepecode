@@ -4,7 +4,7 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use pepe_core::Tree as Core;
 use pepe_ui::draw::{
-    Area as Field, Input, Look,
+    Area as Field, InputView, UiStyle,
     pen::{TreeEdit, row_height, tree_field_spot, tree_node, tree_rows},
 };
 
@@ -63,7 +63,7 @@ impl TreeState {
         at: Point,
         area: Field,
         naming: Option<&NameFieldView>,
-        (look, now): (&Look, Instant),
+        (look, now): (&UiStyle, Instant),
     ) -> Option<usize> {
         let edit = tree_edit(&self.tree, naming);
         let size = (row_height(look.scale.ui), area.height);
@@ -75,7 +75,7 @@ impl TreeState {
 }
 
 /// Сколько строк помещается в дерево высотой `height`.
-pub(super) fn page(height: f64, look: &Look) -> f64 {
+pub(super) fn page(height: f64, look: &UiStyle) -> f64 {
     height / row_height(look.scale.ui) as f64
 }
 
@@ -96,7 +96,7 @@ pub(super) fn tree_edit<'a>(
         at,
         new: naming.new_is_folder,
         depth,
-        input: Input {
+        input: InputView {
             text: &naming.text,
             caret: naming.caret,
             selection: naming.selection,

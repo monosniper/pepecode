@@ -8,7 +8,7 @@ use std::{
 
 use pepe_ui::{
     draw::{Item, USUAL},
-    text::{Text as Words, t},
+    text::{UiText as Words, t},
 };
 
 use super::harness::{Harness, both};
@@ -186,7 +186,7 @@ fn the_cursor_line_is_signed_with_its_author() {
 fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
     let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
 
-    decor.note.clone()
+    decor.line_end_note.clone()
 }
 
 #[test]
@@ -464,7 +464,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         let parts = h.exec.drawn(&column).flat_map(|it| it.items());
         let rights: Vec<usize> = parts
             .filter_map(|it| match it {
-                Item::Part(area) => Some(area.left + area.width),
+                Item::BeginClip(area) => Some(area.left + area.width),
                 _ => None,
             })
             .collect();

@@ -22,8 +22,8 @@ const INSTALL: Duration = Duration::from_secs(600);
 /// Команда запуска сервера записи `entry`: найденного или поставленного в каталог серверов.
 /// Вызывать из фонового потока.
 pub fn provide(entry: &Entry) -> Result<Program, String> {
-    let home = crate::platform::home().ok_or(t(text::Text::NoHome))?;
-    let data = crate::platform::data().ok_or(t(text::Text::NoHome))?;
+    let home = crate::platform::home().ok_or(t(text::UiText::NoHome))?;
+    let data = crate::platform::data().ok_or(t(text::UiText::NoHome))?;
     let look = |name: &str| crate::infra::process::tool(name, &home);
 
     prepare(entry, &home, &data.join("servers"), &look)
@@ -76,7 +76,7 @@ fn install(
             let system = crate::platform::SYSTEM;
             let build = (builds.iter())
                 .find(|build| Some(build.system.as_str()) == system)
-                .ok_or(t(text::Text::NoBuildForSystem))?;
+                .ok_or(t(text::UiText::NoBuildForSystem))?;
             let (curl, tar) = (need("curl")?, need("tar")?);
             made(dir)?;
             let archive = dir.join("server.tar.gz");
@@ -94,7 +94,7 @@ fn install(
             .and_then(
                 |_| match crate::platform::sha256(&archive, INSTALL)? == build.sha256 {
                     true => Ok(()),
-                    false => Err(t(text::Text::ChecksumMismatch).into()),
+                    false => Err(t(text::UiText::ChecksumMismatch).into()),
                 },
             )
             .and_then(|()| {
@@ -166,7 +166,7 @@ fn install(
 fn last_line(output: &str) -> String {
     let last = output.trim().lines().last();
 
-    last.unwrap_or(t(text::Text::NoExplanation)).to_owned()
+    last.unwrap_or(t(text::UiText::NoExplanation)).to_owned()
 }
 
 impl Entry {
@@ -183,7 +183,7 @@ impl Entry {
                     .iter()
                     .find(|build| Some(build.system.as_str()) == system)
                 else {
-                    return t(text::Text::NoBuildForSystem).into();
+                    return t(text::UiText::NoBuildForSystem).into();
                 };
                 let (url, sum) = (&build.url, &build.sha256);
 
@@ -280,7 +280,7 @@ mod tests {
         let servers = place.join("servers");
         let wrong = entry("{dir}/own-lsp --stdio", build("00"));
         let failed = prepare(&wrong, &place, &servers, &look).unwrap_err();
-        assert!(failed.contains(t(text::Text::ChecksumMismatch)));
+        assert!(failed.contains(t(text::UiText::ChecksumMismatch)));
         let right = entry("{dir}/own-lsp --stdio", build(&sum));
         let command = prepare(&right, &place, &servers, &look).unwrap();
         let binary = servers.join("own/1.0/own-lsp");

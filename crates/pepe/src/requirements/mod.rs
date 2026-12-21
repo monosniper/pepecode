@@ -15,7 +15,7 @@ use pepe_lib::{
     lsp::registry,
     platform::needs::{self, CLAUDE_SETUP, Lack, lacking, lacking_grammar, lacking_server},
 };
-use pepe_ui::text::{Phrase, Text as Words, t};
+use pepe_ui::text::{Phrase, UiText as Words, t};
 
 use crate::{
     config::view::{Language, ToolCommands},
@@ -374,7 +374,7 @@ impl Component for Requirements {
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
             RequirementsMsg::Row(row) => {
                 let rows = view::rows(self.requirements().map(|needs| &needs[..]));
-                match rows.get(row).map(|row| row.act) {
+                match rows.get(row).map(|row| row.action) {
                     Some(view::Row::Recheck) => self.check(cx),
                     Some(view::Row::Copy(need)) => self.handle(RequirementsMsg::Copy(need), cx),
                     _ => {}

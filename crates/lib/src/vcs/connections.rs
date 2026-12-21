@@ -2,7 +2,7 @@
 
 use std::{env, fs, path::Path, thread, time::Duration};
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use crate::{
     infra::process::{LOCAL, call},
     vcs::git,
@@ -44,12 +44,14 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
 
         or(
             output.lines().last().map(str::to_owned),
-            t(Text::NotResponding),
+            t(UiText::NotResponding),
         )
     };
     let origin = root.and_then(|root| git::run(root, &["remote", "get-url", "origin"], LOCAL).ok());
     let origin = origin.as_deref().and_then(git::origin);
-    let origin = origin.map_or(t(Text::No).into(), |(host, path)| format!("{host}: {path}"));
+    let origin = origin.map_or(t(UiText::No).into(), |(host, path)| {
+        format!("{host}: {path}")
+    });
     let token = env::var("GITLAB_TOKEN")
         .ok()
         .filter(|token| !token.is_empty());
@@ -85,38 +87,38 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
         )
     });
     let mut report = vec![
-        format!("git: {}", or(version, t(Text::NotInstalled))),
+        format!("git: {}", or(version, t(UiText::NotInstalled))),
         format!(
             "  {}: {}",
-            t(Text::GitName),
-            or(name, t(Text::NotSetNeuter))
+            t(UiText::GitName),
+            or(name, t(UiText::NotSetNeuter))
         ),
         format!(
             "  {}: {}",
-            t(Text::GitEmail),
-            or(email, t(Text::NotSetFeminine))
+            t(UiText::GitEmail),
+            or(email, t(UiText::NotSetFeminine))
         ),
-        format!("  {}: {origin}", t(Text::ProjectOrigin)),
+        format!("  {}: {origin}", t(UiText::ProjectOrigin)),
         String::new(),
         "GitHub".to_owned(),
-        format!("  gh: {}", or(gh, t(Text::GhNotInstalled))),
+        format!("  gh: {}", or(gh, t(UiText::GhNotInstalled))),
         format!("  SSH: {github}"),
         String::new(),
     ];
     match lab {
-        None => report.push(t(Text::GitlabNoHost).into()),
+        None => report.push(t(UiText::GitlabNoHost).into()),
         Some((user, ssh)) => report.extend([
             format!("GitLab ({gitlab})"),
             format!(
                 "  {}: {}",
-                t(Text::GitlabToken),
+                t(UiText::GitlabToken),
                 if token.is_some() {
-                    t(Text::IsSet)
+                    t(UiText::IsSet)
                 } else {
-                    t(Text::NotSet)
+                    t(UiText::NotSet)
                 }
             ),
-            format!("  API: {}", user.unwrap_or(t(Text::ApiNoAnswer).into())),
+            format!("  API: {}", user.unwrap_or(t(UiText::ApiNoAnswer).into())),
             format!("  SSH: {ssh}"),
         ]),
     }
@@ -126,11 +128,11 @@ pub fn connectors(root: Option<&Path>, gitlab: &str) -> String {
     let mut keys: Vec<_> = keys.filter(|name| name.ends_with(".pub")).collect();
     keys.sort();
     let keys = if keys.is_empty() {
-        t(Text::No).into()
+        t(UiText::No).into()
     } else {
         keys.join(", ")
     };
-    report.extend([String::new(), format!("{}: {keys}", t(Text::SshKeys))]);
+    report.extend([String::new(), format!("{}: {keys}", t(UiText::SshKeys))]);
 
     report.join("\n") + "\n"
 }

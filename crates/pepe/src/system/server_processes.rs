@@ -23,7 +23,7 @@ use pepe_lib::{
     lsp::{self, initialize},
     platform,
 };
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
 
 use super::{DocumentNotice, ServerEvent, ServerStart, WakeFn, notification, refusal};
@@ -233,7 +233,7 @@ fn run_server(
         process::end(process);
         return Ok(());
     }
-    let (mut input, output) = pipes.ok_or(t(Text::ServerNoPipes))?;
+    let (mut input, output) = pipes.ok_or(t(UiText::ServerNoPipes))?;
     let mut output = BufReader::new(output);
     let tell = |signal: ServerEvent| {
         feed.send(signal);

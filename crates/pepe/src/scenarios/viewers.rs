@@ -6,9 +6,9 @@ use pepe_ui::{
     draw::{
         Item,
         hits::ZoomButton,
-        pen::{Tone, ViewSpot, Zoom},
+        pen::{Tone, ViewSpot, ZoomState},
     },
-    text::{Text as Label, t},
+    text::{UiText as Label, t},
 };
 
 use super::harness::{Harness, both};
@@ -97,7 +97,7 @@ fn picture(h: &Harness, name: &str) -> Option<((usize, usize), usize, Option<Str
     }
 }
 
-fn zoom(h: &Harness, name: &str) -> Option<Zoom> {
+fn zoom(h: &Harness, name: &str) -> Option<ZoomState> {
     match viewed(h, name)? {
         ViewerContentView::Picture { zoom, .. } => zoom,
         _ => None,
@@ -373,7 +373,7 @@ fn drawn_frame(h: &Harness, name: &str) -> Option<usize> {
     let list = h.exec.drawn(&area).next()?;
 
     list.items().iter().find_map(|item| match item {
-        Item::Zoomed { frame, .. } => Some(*frame),
+        Item::ZoomedPicture { frame, .. } => Some(*frame),
         _ => None,
     })
 }

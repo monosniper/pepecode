@@ -3,11 +3,11 @@
 use pepe_lib::infra::{guard::NOTICE, util::relative};
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Fonts, Icon, Input, Item, Look, Size,
+        Area, DrawList, Face, Fonts, Icon, InputView, Item, Size, UiStyle,
         code::{FILL_ACTIVE, FILL_HOVER},
-        pen::{FieldLook, Pen, Status as Sizes, Tone, status_field},
+        pen::{FieldState, Pen, Status as Sizes, Tone, status_field},
     },
-    text::{CountNoun, Phrase, Text as Label, t},
+    text::{CountNoun, Phrase, UiText as Label, t},
 };
 
 use super::view::{NoticeView, STATUS, StatusInputView, open_input_line};
@@ -54,7 +54,7 @@ pub(super) struct Bar<'a> {
     hovered: Option<InputSource>,
     /// Строка ввода на месте сообщения.
     input_line: Option<&'a StatusInputView>,
-    look: &'a Look,
+    look: &'a UiStyle,
     fonts: &'a Fonts,
 }
 
@@ -241,7 +241,7 @@ impl<'a> Bar<'a> {
         }
     }
 
-    pub(super) fn paint(&self, out: &mut Display) {
+    pub(super) fn paint(&self, out: &mut DrawList) {
         out.part(self.area, |out| _ = self.draw(out));
     }
 
@@ -249,7 +249,7 @@ impl<'a> Bar<'a> {
     pub(super) fn under(&self, at: Point) -> Option<InputSource> {
         let x = at.x as f32 - self.area.left as f32;
         let y = at.y - self.area.top as f64;
-        let places = self.draw(&mut Display::default());
+        let places = self.draw(&mut DrawList::default());
         let mut places = places.into_iter().flatten();
 
         places.find_map(|(spot, (left, right), (top, height))| {
@@ -261,7 +261,7 @@ impl<'a> Bar<'a> {
 
     /// Левый верхний угол места `source` в окне.
     pub(super) fn corner(&self, source: InputSource) -> Option<Point> {
-        let places = self.draw(&mut Display::default());
+        let places = self.draw(&mut DrawList::default());
         let (_, (left, _), (top, _)) = places.into_iter().flatten().find(|it| it.0 == source)?;
 
         Some(Point {
@@ -271,7 +271,7 @@ impl<'a> Bar<'a> {
     }
 
     /// Строка `text` с левого края `left`; итог - её ширина.
-    fn write(&self, out: &mut Display, face: Face, text: &str, left: f32, color: u32) -> f32 {
+    fn write(&self, out: &mut DrawList, face: Face, text: &str, left: f32, color: u32) -> f32 {
         let (scale, height) = (self.look.scale, self.area.height);
         let line = self.fonts.lay(face, text, scale);
         out.text(&line, (left, scale.centered(face, 0, height)), color);
@@ -279,7 +279,7 @@ impl<'a> Bar<'a> {
         line.width()
     }
 
-    fn icon(&self, out: &mut Display, icon: Icon, left: f32, color: u32) -> f32 {
+    fn icon(&self, out: &mut DrawList, icon: Icon, left: f32, color: u32) -> f32 {
         let scale = self.look.scale;
         let top = scale.icon_top(Size::S16, 0, self.area.height);
         out.icon(icon, Size::S16, (left, top), color);
@@ -289,7 +289,7 @@ impl<'a> Bar<'a> {
 
     /// Слева - путь, счётчики замечаний, сообщение и знак работы, справа - пункты и место
     /// курсора. Итог - места нажимаемого.
-    fn draw(&self, out: &mut Display) -> [Option<ClickableItem>; 2] {
+    fn draw(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
         let (theme, ui) = (&self.look.theme, self.look.scale.ui);
         let Area { width, height, .. } = self.area;
         let gap = Sizes::GAP * ui;
@@ -334,14 +334,14 @@ impl<'a> Bar<'a> {
             let label = format!("{}: ", asking.label);
             self.write(out, Face::Caption, &label, left, theme.muted);
             let (look, fonts) = (self.look, self.fonts);
-            let input = Input {
+            let input = InputView {
                 text: &asking.text,
                 caret: asking.caret,
                 selection: asking.selection,
             };
-            let focus = FieldLook {
+            let focus = FieldState {
                 focus: true,
-                ..FieldLook::default()
+                ..FieldState::default()
             };
             let spot = status_field((look, fonts), width, &label);
             Pen { out, look, fonts }.field(spot, input, focus);
@@ -354,7 +354,7 @@ impl<'a> Bar<'a> {
     /// Итог - правый край.
     fn paint_work_indicator(
         &self,
-        out: &mut Display,
+        out: &mut DrawList,
         lit: ActivityView,
         turn: usize,
         left: f32,
@@ -387,7 +387,7 @@ impl<'a> Bar<'a> {
     }
 
     /// Пункты справа; итог - место кодировки.
-    fn items(&self, out: &mut Display) -> Option<ClickableItem> {
+    fn items(&self, out: &mut DrawList) -> Option<ClickableItem> {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let (height, about) = (self.area.height, &self.text_summary);
         let measure = |text: &str| self.fonts.width(Face::Caption, text, scale);

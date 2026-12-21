@@ -6,7 +6,7 @@ use pepe_lib::editor::{
     list::pick,
     scroll::{WheelInput, wheel_of},
 };
-use pepe_ui::{draw::pen::visible_rows, keys::Act};
+use pepe_ui::{draw::pen::visible_rows, keys::KeyAction};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::scroll::{MoveAnimation, Scroll, ScrollRange};
@@ -59,7 +59,7 @@ impl Rows<'_> {
 /// Шаг клавиши `act` по строкам `rows` от строки `from`: на строку, страницу, к краю; `None` - не
 /// шаг. Края берёт список, у которого нет строки ввода (`ends`); строки `skip` переступаются.
 pub fn step(
-    act: Act,
+    act: KeyAction,
     from: usize,
     rows: Rows,
     ends: bool,
@@ -206,7 +206,7 @@ impl List {
     /// Куда действие `act` ведёт выбор: `step` от выбранной.
     pub fn step(
         &self,
-        act: Act,
+        act: KeyAction,
         rows: Rows,
         ends: bool,
         skip: impl Fn(usize) -> bool,
@@ -304,7 +304,7 @@ mod tests {
         (MouseScrollDelta::PixelDelta(by), TouchPhase::Moved)
     }
 
-    fn walk(list: &mut List, act: Act, rows: Rows, now: Instant) {
+    fn walk(list: &mut List, act: KeyAction, rows: Rows, now: Instant) {
         let row = list.step(act, rows, true, |_| false).unwrap();
         list.select(row, rows, now);
     }
@@ -312,20 +312,26 @@ mod tests {
     #[test]
     fn choice_walks_by_keys_and_stays_in_sight() {
         let (now, mut list) = (Instant::now(), List::default());
-        walk(&mut list, Act::ListPageDown, ROWS, now);
+        walk(&mut list, KeyAction::ListPageDown, ROWS, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 1.0));
-        walk(&mut list, Act::ListLast, ROWS, now);
+        walk(&mut list, KeyAction::ListLast, ROWS, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (39, 30.0));
-        walk(&mut list, Act::ListDown, ROWS, now);
-        walk(&mut list, Act::ListUp, ROWS, now);
+        walk(&mut list, KeyAction::ListDown, ROWS, now);
+        walk(&mut list, KeyAction::ListUp, ROWS, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (38, 30.0));
         // Края строки ввода - не списка, заголовки переступаются, остальное - не о списке.
-        assert_eq!(list.step(Act::ListFirst, ROWS, false, |_| false), None);
         assert_eq!(
-            list.step(Act::ListUp, ROWS, true, |row| row == 37),
+            list.step(KeyAction::ListFirst, ROWS, false, |_| false),
+            None
+        );
+        assert_eq!(
+            list.step(KeyAction::ListUp, ROWS, true, |row| row == 37),
             Some(36)
         );
-        assert_eq!(list.step(Act::ListAccept, ROWS, true, |_| false), None);
+        assert_eq!(
+            list.step(KeyAction::ListAccept, ROWS, true, |_| false),
+            None
+        );
         // Строк стало меньше: выбрана последняя.
         list.select(38, Rows::Even { count: 5, page: 10 }, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (4, 0.0));
@@ -346,7 +352,7 @@ mod tests {
         list.wheel(click(100.0), LINE, ROWS, end);
         let late = end + Duration::from_secs(9);
         assert_eq!(list.drawn_top(late), 30.0);
-        walk(&mut list, Act::ListDown, ROWS, late);
+        walk(&mut list, KeyAction::ListDown, ROWS, late);
         assert_eq!((list.selected(), list.drawn_top(late)), (1, 1.0));
     }
 
@@ -362,7 +368,7 @@ mod tests {
             ROWS,
         );
         let picked = list
-            .step(Act::ListPageDown, found, false, |_| false)
+            .step(KeyAction::ListPageDown, found, false, |_| false)
             .unwrap();
         list.select_in_place(picked);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 0.0));
@@ -380,7 +386,7 @@ mod tests {
             max_top: 30.0,
         };
         let (now, mut list) = (Instant::now(), List::default());
-        walk(&mut list, Act::ListPageDown, rows, now);
+        walk(&mut list, KeyAction::ListPageDown, rows, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (2, 24.0));
         list.wheel(fingers(2.0), LINE, rows, now);
         assert_eq!(list.drawn_top(now), 27.0);
@@ -437,6 +443,9 @@ mod tests {
             (10.5, None),
             "строк меньше"
         );
-        assert_eq!(step(Act::ListPageDown, 3, rows, true, |_| false), Some(12));
+        assert_eq!(
+            step(KeyAction::ListPageDown, 3, rows, true, |_| false),
+            Some(12)
+        );
     }
 }

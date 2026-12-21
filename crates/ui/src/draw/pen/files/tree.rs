@@ -6,9 +6,9 @@
 use std::path::{Path, PathBuf};
 
 use crate::{
-    draw::{Input, canvas::blend},
+    draw::{InputView, canvas::blend},
     git_status::{GitStatus, GitStatuses},
-    text::{Text, t},
+    text::{UiText, t},
     theme::Theme,
 };
 
@@ -19,7 +19,7 @@ pub(crate) const HEAD: f32 = 36.0;
 
 /// Худшее замечание под именем `path` среди файлов с замечаниями `flagged` (по порядку путей):
 /// `true` - ошибка, `false` - одни предупреждения; у каталога (`dir`) - по файлам внутри.
-pub fn flag_of(
+pub fn worst_problem_under(
     flagged: &[(std::path::PathBuf, bool)],
     path: &std::path::Path,
     dir: bool,
@@ -47,7 +47,7 @@ pub(in crate::draw) const RAIL: f32 = 30.0;
 
 /// Высота строки дерева, списка и шапки панели (`size-row`).
 pub fn row_height(scale: f32) -> usize {
-    crate::draw::geom::size(ROW, scale)
+    crate::draw::geom::scaled(ROW, scale)
 }
 
 /// Отметки строк дерева.
@@ -75,7 +75,7 @@ pub struct TreeEdit<'a> {
     pub new: Option<bool>,
     /// Уровень вложенности нового.
     pub depth: usize,
-    pub input: Input<'a>,
+    pub input: InputView<'a>,
     /// Ошибка под полем.
     pub error: Option<&'a str>,
 }
@@ -98,7 +98,7 @@ impl TreeEdit<'_> {
     }
 
     /// Что в показанной строке `line`.
-    pub(crate) fn slot(&self, line: usize) -> RowContent {
+    pub(crate) fn row_content(&self, line: usize) -> RowContent {
         match line {
             _ if line < self.at => RowContent::Node(line),
             _ if line == self.at && self.new.is_some() => RowContent::New,
@@ -112,17 +112,17 @@ impl TreeEdit<'_> {
 /// Поле сегмента переключателя шапки.
 pub(crate) const SEGMENT_PAD: f32 = 8.0;
 /// Надпись кнопки настроек в подвале панели.
-pub(crate) const SETTINGS: &str = t(Text::Settings);
+pub(crate) const SETTINGS: &str = t(UiText::Settings);
 
 /// Высота подвала панели (`size-head`).
 pub fn footer_height(scale: f32) -> usize {
-    crate::draw::geom::size(HEAD, scale)
+    crate::draw::geom::scaled(HEAD, scale)
 }
 
 /// Шапка панели файлов: переключатель того, что в панели (надписи и счётчики, включённый
 /// `on`), и кнопка нового файла справа.
 #[derive(Clone, Copy)]
-pub struct Head<'a> {
+pub struct FilesHeader<'a> {
     pub segments: &'a [(String, Option<usize>)],
     pub on: usize,
     pub add: bool,
@@ -130,7 +130,7 @@ pub struct Head<'a> {
 
 /// Нажимаемое место шапки панели.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum HeadSpot {
+pub enum FilesHeaderSpot {
     Segment(usize),
     Add,
     /// Спрятать панель файлов в полоску у края окна.
@@ -138,7 +138,7 @@ pub enum HeadSpot {
 }
 
 /// Корень проекта, состояния его файлов и красить ли папки с изменениями внутри.
-pub type Names<'a> = (&'a Path, &'a GitStatuses, bool);
+pub type NameColors<'a> = (&'a Path, &'a GitStatuses, bool);
 
 /// Цвет имени `path` (папки, если `dir`) поверх цвета `base` места; `root` - корень проекта,
 /// `folders` - красить ли папки с изменениями внутри. Состояние git, кроме игнорируемого, -
@@ -146,7 +146,7 @@ pub type Names<'a> = (&'a Path, &'a GitStatuses, bool);
 /// приглушён; папка с изменениями внутри - цветом изменённого.
 pub fn name_color(
     theme: &Theme,
-    (root, statuses, folders): Names,
+    (root, statuses, folders): NameColors,
     (path, dir): (&Path, bool),
     base: u32,
 ) -> u32 {

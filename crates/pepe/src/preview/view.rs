@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::pen::{MarkdownSpot, Zoom};
+use pepe_ui::draw::pen::{MarkdownSpot, ZoomState};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
@@ -40,7 +40,7 @@ impl ViewType for PreviewPane {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewStateView {
     pub revision: Option<u64>,
-    pub zoom: Option<Zoom>,
+    pub zoom: Option<ZoomState>,
 }
 
 pub struct PreviewState;

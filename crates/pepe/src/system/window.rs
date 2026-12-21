@@ -14,7 +14,7 @@ use pepe_lib::{
     infra::{guard, log},
     keymap::pressed::Pressed,
 };
-use pepe_ui::text::{Text, t};
+use pepe_ui::text::{UiText, t};
 use softbuffer::{Context, Surface};
 use winit::{
     application::ApplicationHandler,
@@ -114,7 +114,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         let context = Context::new(event_loop.owned_display_handle())?;
         self.surface = Some(Surface::new(&context, window)?);
         let RawDisplayHandle::Wayland(display) = event_loop.display_handle()?.as_raw() else {
-            return Err(t(Text::WaylandOnly).into());
+            return Err(t(UiText::WaylandOnly).into());
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
         // останавливается раньше, в `exiting`; не остановился - процесс там же и кончается. При
@@ -175,7 +175,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
             None => match &mut self.window_loop {
                 Some(cycle) => cycle.exec.handle_internal_panic(),
                 None => {
-                    self.error = Some(t(Text::InternalError).into());
+                    self.error = Some(t(UiText::InternalError).into());
                     event_loop.exit();
                 }
             },
@@ -303,7 +303,7 @@ pub fn run(
     }
     ran?;
     match desk.window_loop.is_some_and(|cycle| cycle.exec.crashed()) {
-        true => Err(t(Text::InternalError).into()),
+        true => Err(t(UiText::InternalError).into()),
         false => Ok(()),
     }
 }

@@ -25,8 +25,8 @@ use pepe_lib::{
     platform,
 };
 use pepe_ui::draw::{
-    self, Display, Look,
-    pen::{EmptyPlace, Pen, Tab as Drawn, tab_cross},
+    self, DrawList, UiStyle,
+    pen::{EmptyLayout, Pen, Tab as Drawn, tab_cross},
 };
 use state::PanesState;
 use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, tab_bar_area};
@@ -290,13 +290,13 @@ impl Panes {
     }
 
     /// Место пустого редактора и его частей; есть вкладка или нет проекта - `None`.
-    fn empty_editor(&self, pen: &Pen, seen: &ViewReader) -> Option<(draw::Area, EmptyPlace)> {
+    fn empty_editor(&self, pen: &Pen, seen: &ViewReader) -> Option<(draw::Area, EmptyLayout)> {
         let project = seen.read::<Project>(&())?;
         let none = self.state.get(&())?.rows[0].is_empty();
         let island = seen.read::<PaneRects>(&())?.0[0]?;
         let there = none && !project.as_os_str().is_empty();
 
-        there.then(|| (island.text, EmptyPlace::new(pen, island.text)))
+        there.then(|| (island.text, EmptyLayout::new(pen, island.text)))
     }
 }
 
@@ -487,7 +487,7 @@ impl Component for Panes {
                 })
             }
             AreaId::Editor => {
-                let mut out = Display::default();
+                let mut out = DrawList::default();
                 let (look, fonts) = (seen.look(), seen.fonts());
                 let pen = Pen {
                     out: &mut out,
@@ -522,9 +522,9 @@ impl Component for Panes {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let fonts = seen.fonts();
         let pen = &mut Pen { out, look, fonts };
@@ -546,7 +546,7 @@ impl Component for Panes {
                     Drawn {
                         shown: shown == Some(path),
                         lit: lit.is_some(),
-                        closing: lit == Some(true),
+                        close_hovered: lit == Some(true),
                         ..Self::tab_to_draw(path, name, rect, seen)
                     }
                 });

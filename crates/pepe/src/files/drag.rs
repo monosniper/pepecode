@@ -14,8 +14,8 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Chip, Display, Face, Look,
-        hits::{Target, Zone},
+        DrawList, Face, TooltipLabel, UiStyle,
+        hits::{HitTarget, HitZone},
         pen::row_height,
     },
     text::Phrase,
@@ -93,8 +93,8 @@ impl ComputeView<Place> for DragLabel {
 }
 
 impl DragLabel {
-    pub(super) fn paint(&self, rect: Rect, look: &Look, seen: &ViewReader, out: &mut Display) {
-        let chip = Chip {
+    pub(super) fn paint(&self, rect: Rect, look: &UiStyle, seen: &ViewReader, out: &mut DrawList) {
+        let chip = TooltipLabel {
             face: Face::Body,
             text: &self.name,
             hint: &self.more,
@@ -125,16 +125,18 @@ impl Files {
     pub(super) fn drag_to(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
         let panel = cx.views().place(&PANEL);
         let zone = match panel.is_some_and(|(_, place)| place.rect.contains(at)) {
-            true => Zone::Panel,
-            false => Zone::Pane,
+            true => HitZone::Panel,
+            false => HitZone::Pane,
         };
         // Строка - только под указателем над панелью: над текстом на той же высоте папки нет.
-        let row = (zone == Zone::Panel).then(|| self.row_at(at, cx)).flatten();
+        let row = (zone == HitZone::Panel)
+            .then(|| self.row_at(at, cx))
+            .flatten();
         let copy = is_copy(cx);
         let (Some(shelf), Some(held)) = (self.tree.get_mut(&(), cx), &mut self.pressed_rows) else {
             return;
         };
-        let target = row.map_or(Target::Nothing, Target::Row);
+        let target = row.map_or(HitTarget::Nothing, HitTarget::Row);
         let listed = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
         let dir = drop_dir(&shelf.tree, target, zone).filter(|_| !listed);
         let dir = dir.filter(|dir| droppable(&held.paths, dir, copy));

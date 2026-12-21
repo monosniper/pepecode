@@ -419,7 +419,7 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool)> {
     let signs = decor.map(|it| {
         it.method_signs
             .iter()
-            .map(|sign| (sign.line, sign.up))
+            .map(|sign| (sign.line, sign.to_parent))
             .collect()
     });
 
@@ -580,7 +580,7 @@ fn sign_of_an_interface_asks_for_its_implementations() {
         h.open("t.rs", false);
         h.settle();
         let contracts = h.see::<Decorations>(&(ComponentId::Highlighting, h.path("t.rs")));
-        let line = contracts.and_then(|it| it.contracts.first().map(|place| place.line));
+        let line = contracts.and_then(|it| it.interface_names.first().map(|place| place.line));
         let line = line.expect("знак интерфейса");
         h.answers(IMPLEMENTATION, Ok(json!([place(h, "b.rs", 2, 3)])));
         let path = h.path("t.rs");

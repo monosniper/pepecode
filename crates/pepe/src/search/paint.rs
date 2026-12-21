@@ -8,13 +8,13 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        self, Area, Display, Elevation, Fonts, Look,
+        self, Area, DrawList, Elevation, Fonts, UiStyle,
         pen::{
-            FilesPlace, FilesView, FindPlace, FindSpot, FindView, FinderSpot, GrepPlace, GrepView,
-            Pen, field_at, files_rows, grep_rows,
+            FilesLayout, FilesView, FindLayout, FindSpot, FindView, FinderSpot, GrepLayout,
+            GrepView, Pen, field_at, files_rows, grep_rows,
         },
     },
-    text::{Phrase, Text, t},
+    text::{Phrase, UiText, t},
 };
 
 use super::{
@@ -54,23 +54,23 @@ fn has_room(area: Area) -> bool {
 
 /// Место строки: у поиска в тексте - окошко, у прочих - текст активной панели: они листаются
 /// и закрываются над ним всем.
-pub(super) fn place(line: &SearchLine, look: &Look, seen: &ViewReader) -> Rect {
+pub(super) fn place(line: &SearchLine, look: &UiStyle, seen: &ViewReader) -> Rect {
     let area = active_text_area(seen);
     match line.mode {
         SearchMode::Find(_) if has_room(area) => with_measuring_pen(look, seen.fonts(), |pen| {
             let view = find_view(line, (None, 0), None, false);
 
-            to_window_rect(FindPlace::new(pen, &view, area).rect, area)
+            to_window_rect(FindLayout::new(pen, &view, area).rect, area)
         }),
         _ => area.into(),
     }
 }
 
 /// Место предпросмотра в окошке поиска по проекту.
-pub(super) fn preview_rect(replacing: bool, look: &Look, seen: &ViewReader) -> Rect {
+pub(super) fn preview_rect(replacing: bool, look: &UiStyle, seen: &ViewReader) -> Rect {
     let area = active_text_area(seen);
     let peek = with_measuring_pen(look, seen.fonts(), |pen| {
-        GrepPlace::new(pen, area, replacing).peek
+        GrepLayout::new(pen, area, replacing).preview
     });
     let corner = Rect::from(peek);
 
@@ -82,12 +82,12 @@ pub(super) fn preview_rect(replacing: bool, look: &Look, seen: &ViewReader) -> R
 }
 
 /// Строк в списке окошка поиска по проекту.
-pub(super) fn grep_page(look: &Look, seen: &ViewReader) -> usize {
+pub(super) fn grep_page(look: &UiStyle, seen: &ViewReader) -> usize {
     grep_rows(look.scale.ui, active_text_area(seen).height)
 }
 
 /// Строк, которые помещаются в окошко поиска файла.
-pub(super) fn files_page(look: &Look, seen: &ViewReader) -> usize {
+pub(super) fn files_page(look: &UiStyle, seen: &ViewReader) -> usize {
     files_rows(look.scale.ui, active_text_area(seen).height, usize::MAX)
 }
 
@@ -121,9 +121,9 @@ fn with_files<R>(
         .map_or(String::new(), |root| name(root));
     let row_at = |index: usize| files.rows[index].row(&root);
     let empty = match (files.names.is_empty(), line.query_field.text().is_empty()) {
-        (true, _) => Text::ReadingFileList,
-        (false, true) => Text::FileNameHint,
-        (false, false) => Text::NothingFound,
+        (true, _) => UiText::ReadingFileList,
+        (false, true) => UiText::FileNameHint,
+        (false, false) => UiText::NothingFound,
     };
     let total = Phrase::OfFiles {
         found: files.rows.len(),
@@ -243,20 +243,20 @@ impl Search {
         &self,
         id: usize,
         seen: &ViewReader,
-    ) -> Option<(draw::FieldSpot, f64)> {
+    ) -> Option<(draw::FieldLayout, f64)> {
         let (line, area) = (self.line.get(&())?, active_text_area(seen));
         let (bad, replace) = (line.error_text(), id == 1);
         let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| match &line.mode {
             SearchMode::Find(_) => {
                 let view = find_view(line, self.counter(seen), bad.as_deref(), false);
 
-                FindPlace::new(pen, &view, area).field(pen, replace)
+                FindLayout::new(pen, &view, area).field(pen, replace)
             }
             SearchMode::File(files) => {
-                Some(FilesPlace::new(pen, area, files.rows.len()).field(pen))
+                Some(FilesLayout::new(pen, area, files.rows.len()).field(pen))
             }
             SearchMode::Grep(_) => {
-                GrepPlace::new(pen, area, line.replacement_field.is_some()).field(replace)
+                GrepLayout::new(pen, area, line.replacement_field.is_some()).field(replace)
             }
         })?;
 
@@ -289,13 +289,13 @@ impl Search {
         let found = with_measuring_pen(seen.look(), seen.fonts(), |pen| match &line.mode {
             SearchMode::Find(_) => {
                 let view = find_view(line, self.counter(seen), bad.as_deref(), false);
-                let place = FindPlace::new(pen, &view, area);
+                let place = FindLayout::new(pen, &view, area);
                 let spot = place.under(pen, point);
 
                 Ok(spot.map(|(spot, rect, off)| (FinderSpot::Find(spot), rect, off)))
             }
             SearchMode::File(files) => {
-                let place = FilesPlace::new(pen, area, files.rows.len());
+                let place = FilesLayout::new(pen, area, files.rows.len());
                 if !place.rect.contains(point) {
                     let past = PassThrough {
                         press: true,
@@ -314,7 +314,7 @@ impl Search {
                     .map(|spot| (spot, place.rect, false)))
             }
             SearchMode::Grep(grep) => {
-                let place = GrepPlace::new(pen, area, line.replacement_field.is_some());
+                let place = GrepLayout::new(pen, area, line.replacement_field.is_some());
                 // Мимо окошка под затемнением левая кнопка только закрывает его,
                 // правая - меню того, что под ним.
                 if !place.rect.contains(point) {
@@ -376,7 +376,12 @@ impl Search {
         })
     }
 
-    pub(super) fn draw(&self, now: Instant, (look, seen): (&Look, &ViewReader), out: &mut Display) {
+    pub(super) fn draw(
+        &self,
+        now: Instant,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
+    ) {
         let Some(line) = self.line.get(&()) else {
             return;
         };
@@ -396,19 +401,19 @@ impl Search {
                     _ => None,
                 };
                 pen.part(area, |pen| {
-                    FindPlace::new(pen, &view, area).paint(pen, &view, lit);
+                    FindLayout::new(pen, &view, area).paint(pen, &view, lit);
                 });
             }
             SearchMode::File(files) => {
                 with_files((line, files, files.list.drawn_top(now)), seen, |view| {
                     pen.part(area, |pen| {
-                        FilesPlace::new(pen, area, view.count).paint(pen, view, lit);
+                        FilesLayout::new(pen, area, view.count).paint(pen, view, lit);
                     });
                 })
             }
             SearchMode::Grep(grep) => {
                 with_grep((line, grep, grep.list.drawn_top(now)), focus, |view| {
-                    let place = GrepPlace::new(&pen, area, view.replace.is_some());
+                    let place = GrepLayout::new(&pen, area, view.replace.is_some());
                     pen.part(area, |pen| place.paint(pen, view, lit));
                 })
             }
@@ -416,13 +421,13 @@ impl Search {
     }
 
     /// Затемняет окно вокруг окошка поиска по проекту.
-    pub(super) fn paint_backdrop(&self, (look, seen): (&Look, &ViewReader), out: &mut Display) {
+    pub(super) fn paint_backdrop(&self, (look, seen): (&UiStyle, &ViewReader), out: &mut DrawList) {
         let (area, fonts) = (active_text_area(seen), seen.fonts());
         let Some(line) = self.line.get(&()).filter(|_| has_room(area)) else {
             return;
         };
         let mut pen = Pen { out, look, fonts };
-        let rect = GrepPlace::new(&pen, area, line.replacement_field.is_some()).rect;
+        let rect = GrepLayout::new(&pen, area, line.replacement_field.is_some()).rect;
         let hole = draw::Rect {
             left: rect.left + area.left as f32,
             top: rect.top + area.top as i32,

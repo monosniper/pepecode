@@ -9,7 +9,7 @@ use super::{
     view::{AreaRef, HeldModifiers, MIN_AREA_REF, Place, PlaceId, PlaceView, PointerTarget},
 };
 use crate::registry::Style;
-use pepe_ui::draw::{Fonts, Look, USUAL};
+use pepe_ui::draw::{Fonts, USUAL, UiStyle};
 
 /// Семейство публикует один компонент `C`.
 pub struct SinglePublisher<C>(PhantomData<fn(C)>);
@@ -237,7 +237,7 @@ impl<'a> ViewReader<'a> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&self) -> &'a Look {
+    pub fn look(&self) -> &'a UiStyle {
         self.read::<Style>(&()).map_or(&USUAL, |look| look)
     }
 
@@ -328,7 +328,7 @@ impl<'a> TrackingReader<'a> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&mut self) -> &'a Look {
+    pub fn look(&mut self) -> &'a UiStyle {
         self.read::<Style>(&()).map_or(&USUAL, |look| look)
     }
 }

@@ -4,11 +4,11 @@
 use pepe_lib::vcs::{branch_review::Target, git};
 use pepe_ui::{
     draw::{
-        FieldSpot, Fonts, Scale,
+        FieldLayout, Fonts, Scale,
         pen::{field_at, status_field},
     },
     keys::Mods,
-    text::{Phrase, Text as Words, t},
+    text::{Phrase, UiText as Words, t},
 };
 
 use super::{Vcs, msg::VcsMsg};
@@ -103,7 +103,7 @@ impl ComputeView<Place> for ReviewLinkLine {
 }
 
 /// Поле в строке статуса на месте `status`, от его угла.
-fn spot(seen: &ViewReader, status: Rect) -> FieldSpot {
+fn spot(seen: &ViewReader, status: Rect) -> FieldLayout {
     status_field((seen.look(), seen.fonts()), status.width as usize, &label())
 }
 
@@ -168,7 +168,7 @@ impl Vcs {
         &mut self,
         at: Point,
         cx: &mut Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldSpot), (&Fonts, Scale)),
+        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
         let Some((_, status)) = cx.views().place(&STATUS) else {
             return;

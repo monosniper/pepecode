@@ -2,13 +2,13 @@
 
 use super::Pen;
 use crate::draw::{
-    Area, Face, Fonts, Icon, Look, Rect, Scale, Size,
+    Area, Face, Fonts, Icon, Rect, Scale, Size, UiStyle,
     pen::status::{STATUS, Status},
 };
 
 /// Состояние поля.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct FieldLook {
+pub struct FieldState {
     pub focus: bool,
     /// Под указателем.
     pub lit: bool,
@@ -16,18 +16,23 @@ pub struct FieldLook {
 }
 
 /// Сдвиг текста поля влево: курсор виден всегда.
-fn shift(stops: &[f32], (width, scale): (f32, Scale), input: Input) -> f32 {
-    let at = stop(stops, input.caret.unwrap_or(0));
+fn shift(stops: &[f32], (width, scale): (f32, Scale), input: InputView) -> f32 {
+    let at = char_edge(stops, input.caret.unwrap_or(0));
 
     (at + CARET * scale.ui - width).max(0.0)
 }
 
 /// Символ поля `input` на месте `spot` у колонки `x`: ближайшая граница, и за краями поля.
-pub fn field_at((fonts, scale): (&Fonts, Scale), spot: FieldSpot, input: Input, x: f64) -> usize {
+pub fn field_at(
+    (fonts, scale): (&Fonts, Scale),
+    spot: FieldLayout,
+    input: InputView,
+    x: f64,
+) -> usize {
     let line = fonts.lay(spot.face, input.text, scale);
     let stops = line.stops();
     let x = (x - f64::from(spot.text.0)) as f32 + shift(stops, (spot.text.1, scale), input);
-    let away = |at: usize| (stop(stops, at) - x).abs();
+    let away = |at: usize| (char_edge(stops, at) - x).abs();
 
     (0..=input.text.chars().count())
         .min_by(|&a, &b| away(a).total_cmp(&away(b)))
@@ -36,7 +41,7 @@ pub fn field_at((fonts, scale): (&Fonts, Scale), spot: FieldSpot, input: Input, 
 
 /// Поле строки ввода на месте строки статуса шириной `width` после подписи `label`: до правого
 /// края, пунктов справа при строке ввода нет.
-pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -> FieldSpot {
+pub fn status_field((look, fonts): (&UiStyle, &Fonts), width: usize, label: &str) -> FieldLayout {
     let scale = look.scale;
     let (gap, pad, side) = (
         Status::GAP * scale.ui,
@@ -46,9 +51,9 @@ pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -
     let left = side + fonts.width(Face::Caption, label, scale) + 2.0 * pad;
     let right = width as f32 - side - gap - pad;
     let room = (right - left).max(1.0);
-    let (height, inline) = (scale.size(STATUS), scale.size(INLINE));
+    let (height, inline) = (scale.size(STATUS), scale.size(INLINE_FIELD_HEIGHT));
 
-    FieldSpot {
+    FieldLayout {
         rect: Rect {
             left: left - pad,
             top: (height as i32 - inline as i32) / 2,
@@ -57,21 +62,26 @@ pub fn status_field((look, fonts): (&Look, &Fonts), width: usize, label: &str) -
         },
         text: (left, room),
         face: Face::Mono,
-        frame: Some(Frame {
+        frame: Some(FieldBorder {
             radius: 4.0,
-            under: look.theme.chrome,
+            surface_color: look.theme.chrome,
         }),
     }
 }
 
 impl Pen<'_> {
     /// Строка набора окошка: значок, поле в фокусе, у пустого - надпись `empty`, черта снизу.
-    pub fn query_bar(&mut self, spot: FieldSpot, (icon, empty): (Icon, &str), input: Input) {
+    pub fn query_bar(&mut self, spot: FieldLayout, (icon, empty): (Icon, &str), input: InputView) {
         let (rect, dim) = (spot.rect, self.look.theme.dim);
         let Rect {
             left, top, height, ..
         } = rect;
-        self.icon(icon, Size::S16, (left + self.ui(16.0), top, height), dim);
+        self.icon(
+            icon,
+            Size::S16,
+            (left + self.scaled(16.0), top, height),
+            dim,
+        );
         if input.text.is_empty() {
             let at = (
                 spot.text.0,
@@ -79,9 +89,9 @@ impl Pen<'_> {
             );
             self.write(Face::Body, empty, at, dim);
         }
-        let focus = FieldLook {
+        let focus = FieldState {
             focus: true,
-            ..FieldLook::default()
+            ..FieldState::default()
         };
         self.field(spot, input, focus);
         let ring = self.look.scale.size(1.0);
@@ -90,13 +100,13 @@ impl Pen<'_> {
         self.out.fill((left, rect.right()), rule, ring, hair);
     }
 
-    pub fn field(&mut self, spot: FieldSpot, input: Input, look: FieldLook) {
+    pub fn field(&mut self, spot: FieldLayout, input: InputView, look: FieldState) {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let (rect, face) = (spot.rect, spot.face);
         if let Some(frame) = spot.frame {
-            let radius = self.ui(frame.radius);
+            let radius = self.scaled(frame.radius);
             if look.focus {
-                self.focus_ring(rect, radius, frame.under);
+                self.focus_ring(rect, radius, frame.surface_color);
             }
             let edge = match (look.error, look.lit) {
                 (true, _) => theme.error,
@@ -105,7 +115,7 @@ impl Pen<'_> {
             };
             let ring = scale.size(1.0) as f32;
             let (edges, place) = ((rect.left, rect.right()), (rect.top, rect.height));
-            self.ringed(edges, place, (radius, ring), (edge, theme.inset));
+            self.bordered_rect(edges, place, (radius, ring), (edge, theme.inset));
         }
         let (x, width) = spot.text;
         let (left, y) = (x.max(0.0), scale.centered(face, rect.top, rect.height));
@@ -121,12 +131,15 @@ impl Pen<'_> {
         self.out.part(clip, |out| {
             let tall = scale.line(face);
             if let Some((from, to)) = input.selection {
-                let edges = (origin + stop(stops, from), origin + stop(stops, to));
+                let edges = (
+                    origin + char_edge(stops, from),
+                    origin + char_edge(stops, to),
+                );
                 out.fill(edges, y, tall, theme.selection);
             }
             out.text(&line, (origin, y), theme.text);
             if let Some(caret) = input.caret.filter(|_| look.focus) {
-                let caret = origin + stop(stops, caret);
+                let caret = origin + char_edge(stops, caret);
                 let thick = (CARET * scale.ui).round().max(1.0);
                 out.fill((caret, caret + thick), y, tall, theme.cursor);
             }
@@ -135,7 +148,7 @@ impl Pen<'_> {
 }
 
 /// Поле ввода в строку: высота (`size-inline-control`) и поле текста внутри.
-pub(crate) const INLINE: f32 = 20.0;
+pub(crate) const INLINE_FIELD_HEIGHT: f32 = 20.0;
 pub(crate) const FIELD_PAD: f32 = 6.0;
 
 /// Курсор поля - брусок шириной 2.
@@ -144,7 +157,7 @@ pub(crate) const CARET: f32 = 2.0;
 /// Поле ввода для отрисовки: текст, курсор (`None` - поле не правится) и выделение, номера
 /// символов.
 #[derive(Clone, Copy)]
-pub struct Input<'a> {
+pub struct InputView<'a> {
     pub text: &'a str,
     pub caret: Option<usize>,
     pub selection: Option<(usize, usize)>,
@@ -152,25 +165,25 @@ pub struct Input<'a> {
 
 /// Рамка поля: скругление при масштабе 1 и цвет поверхности под полем (по нему - кольцо фокуса).
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Frame {
+pub struct FieldBorder {
     pub radius: f32,
-    pub under: u32,
+    pub surface_color: u32,
 }
 
 /// Место поля на холсте.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct FieldSpot {
+pub struct FieldLayout {
     /// Где поле принимает указатель; у поля в рамке - сама рамка.
     pub rect: Rect,
     /// Левый край и ширина текста; текст стоит посередине `rect` по высоте.
     pub text: (f32, f32),
     pub face: Face,
     /// `None` - строка набора окошка без своей рамки.
-    pub frame: Option<Frame>,
+    pub frame: Option<FieldBorder>,
 }
 
 /// Граница символа `index` по границам `stops` разложенной строки; за концом - её конец.
-pub(crate) fn stop(stops: &[f32], index: usize) -> f32 {
+pub(crate) fn char_edge(stops: &[f32], index: usize) -> f32 {
     stops
         .get(index)
         .or(stops.last())

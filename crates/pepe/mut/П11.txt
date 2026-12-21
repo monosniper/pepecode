@@ -165,7 +165,7 @@
 
 # 11.33 упавшее чтение молчит
 @ exec/component.rs
--Answer::Failed => Err(t(Text::ClipboardStopped).into()),
+-Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
 +Answer::Failed => Ok(None),
 
 # 11.34 ждущие вставки переживают сброс

@@ -1,6 +1,6 @@
 //! Полоса прокрутки редактора: черта, ползунок, отметки строки курсора и замечаний.
 
-use crate::draw::geom::size;
+use crate::draw::geom::scaled;
 
 /// Ширина полосы прокрутки у правого края кадра и ширина ползунка посередине неё.
 const BAR_WIDTH: f32 = 14.0;
@@ -26,7 +26,7 @@ pub fn thumb_columns(width: usize, scale: f32) -> (usize, usize) {
 
     (
         left.min(width),
-        (left + size(THUMB_WIDTH, scale)).min(width),
+        (left + scaled(THUMB_WIDTH, scale)).min(width),
     )
 }
 

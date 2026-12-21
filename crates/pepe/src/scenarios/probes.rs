@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::{HoverContents, InlayHintLabel, MarkedString};
-use pepe_ui::{draw::TextDecorations, text::Text as Label};
+use pepe_ui::{draw::TextDecorations, text::UiText as Label};
 
 use crate::{
     disk::{

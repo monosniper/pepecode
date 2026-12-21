@@ -5,8 +5,8 @@ use std::{sync::Arc, time::Instant};
 use pepe_lib::{popup::label, search::fuzzy::find};
 use pepe_ui::{
     draw::{Icon, pen::POPUP_ROWS},
-    keys::Act as K,
-    text::{Phrase, Text, t},
+    keys::KeyAction as K,
+    text::{Phrase, UiText, t},
 };
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -26,13 +26,13 @@ use crate::{
 /// Виды использований в шапке списка мест по порядку, цифра - номер и единица: значок и
 /// подсказка.
 pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
-    (Icon::Object, t(Text::ViaThis)),
-    (Icon::Class, t(Text::ViaSelf)),
-    (Icon::ClassStatic, t(Text::ViaStatic)),
-    (Icon::ImplUp, t(Text::ViaParent)),
-    (Icon::Import, t(Text::InUseImports)),
-    (Icon::Eye, t(Text::Reading)),
-    (Icon::Pencil, t(Text::Writing)),
+    (Icon::Object, t(UiText::ViaThis)),
+    (Icon::Class, t(UiText::ViaSelf)),
+    (Icon::ClassStatic, t(UiText::ViaStatic)),
+    (Icon::ImplUp, t(UiText::ViaParent)),
+    (Icon::Import, t(UiText::InUseImports)),
+    (Icon::Eye, t(UiText::Reading)),
+    (Icon::Pencil, t(UiText::Writing)),
 ];
 
 /// Действия меню; прочие его закрывают.

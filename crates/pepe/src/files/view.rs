@@ -1,7 +1,7 @@
 use std::{collections::BTreeSet, path::PathBuf, sync::Arc};
 
 use pepe_core::Node;
-use pepe_ui::{git_status::GitStatuses, keys::Act, text::Text};
+use pepe_ui::{git_status::GitStatuses, keys::KeyAction, text::UiText};
 
 use crate::exec::{
     AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
@@ -57,7 +57,7 @@ pub fn is_covered_by_list(seen: &ViewReader) -> bool {
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelListView {
     /// Подпись сегмента.
-    pub label: Text,
+    pub label: UiText,
     /// Сколько в нём строк.
     pub count: usize,
 }
@@ -74,10 +74,10 @@ impl ViewType for PanelList {
 /// открывает список. Пока какой-нибудь список показан, сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTabView {
-    pub label: Text,
+    pub label: UiText,
     /// Сколько строк будет в списке.
     pub count: usize,
-    pub act: Act,
+    pub act: KeyAction,
 }
 
 pub struct PanelTab;

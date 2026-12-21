@@ -2,15 +2,15 @@
 
 pub(crate) mod switches;
 
-use super::{FieldLook, Fill, Ghost, Pen, Solid};
+use super::{FieldState, FilledButton, FilledButtonKind, GhostButton, Pen};
 use crate::{
     draw::{
-        Area, Elevation, Face, FieldSpot, Icon, Rect,
+        Area, Elevation, Face, FieldLayout, Icon, Rect,
         hits::{FindButton, SearchToggle},
         pen::find::switches::{GAP as SWITCH_GAP, SIDE, SWITCHES, switches_width},
     },
-    keys::Act,
-    text::{Phrase, Text, t},
+    keys::KeyAction,
+    text::{Phrase, UiText, t},
 };
 
 /// Нажимаемое в окошке поиска.
@@ -24,7 +24,7 @@ pub enum FindSpot {
 
 impl FindSpot {
     /// Название и действие кнопки для подсказки; у полей и кнопок с надписью её нет.
-    pub fn tip(self) -> Option<(&'static str, Option<Act>)> {
+    pub fn tip(self) -> Option<(&'static str, Option<KeyAction>)> {
         match self {
             FindSpot::Switch(switch) => {
                 let found = SWITCHES.iter().find(|(it, ..)| *it == switch);
@@ -32,12 +32,12 @@ impl FindSpot {
                 found.map(|&(_, _, name, act)| (t(name), Some(act)))
             }
             FindSpot::Button(FindButton::Expand) => {
-                Some((t(Text::ReplaceRow), Some(Act::ReplaceInFile)))
+                Some((t(UiText::ReplaceRow), Some(KeyAction::ReplaceInFile)))
             }
             FindSpot::Button(button) => {
                 let &(_, _, act) = BUTTONS.iter().find(|(it, ..)| *it == button)?;
                 let name = match button {
-                    FindButton::Close => t(Text::CloseFind),
+                    FindButton::Close => t(UiText::CloseFind),
                     _ => act.name(),
                 };
 
@@ -64,14 +64,14 @@ pub(super) fn switch_places(
             width: side as f32,
             height: side,
         };
-        left += side as f32 + pen.ui(SWITCH_GAP);
+        left += side as f32 + pen.scaled(SWITCH_GAP);
 
         (switch, rect)
     })
 }
 
 /// Окошко поиска в файле в углу редактора; места - от угла его области.
-pub struct FindPlace {
+pub struct FindLayout {
     pub rect: Rect,
     expand: Rect,
     field: (f32, f32),
@@ -82,14 +82,14 @@ pub struct FindPlace {
     replace: Option<((f32, f32), [Rect; 2])>,
     row: usize,
     /// К соседнему вхождению и к замене не перейти.
-    none: bool,
+    has_no_matches: bool,
     text: String,
-    wrong: bool,
+    has_error: bool,
 }
 
-impl FindPlace {
+impl FindLayout {
     pub fn new(pen: &Pen, view: &FindView, area: Area) -> Self {
-        let (text, wrong) = match (view.bad, view.counter) {
+        let (text, has_error) = match (view.bad, view.counter) {
             (Some(bad), _) => (bad.to_owned(), true),
             (None, None) => (String::new(), false),
             (None, Some((_, 0))) => (WIDEST.to_owned(), true),
@@ -99,13 +99,13 @@ impl FindPlace {
             (None, Some((None, count))) => (count.to_string(), false),
         };
         let scale = pen.look.scale;
-        let width = pen.ui(WIDTH).min(area.width as f32);
+        let width = pen.scaled(WIDTH).min(area.width as f32);
         let row = scale.size(HEIGHT);
-        let left = (area.width as f32 - width - pen.ui(AWAY)).max(0.0);
+        let left = (area.width as f32 - width - pen.scaled(EDGE_GAP)).max(0.0);
         let replacing = view.replace.is_some();
         let rect = Rect {
             left,
-            top: pen.ui(TOP) as i32,
+            top: pen.scaled(TOP) as i32,
             width,
             height: if replacing { 2 * row } else { row },
         };
@@ -117,24 +117,24 @@ impl FindPlace {
             width: side as f32,
             height: side,
         };
-        let mut right = rect.right() - pen.ui(RIGHT);
+        let mut right = rect.right() - pen.scaled(RIGHT);
         let mut buttons = [rect; 3];
         for button in buttons.iter_mut().rev() {
             right -= side as f32;
             *button = square(right);
-            right -= pen.ui(GAP);
+            right -= pen.scaled(GAP);
         }
         let widest = pen.width(Face::Small, WIDEST);
-        let room = widest.max(pen.width(Face::Small, &text)) + pen.ui(12.0);
+        let room = widest.max(pen.width(Face::Small, &text)) + pen.scaled(12.0);
         let counter = (right - room, room);
-        let switches = counter.0 - pen.ui(GAP) - switches_width(scale.ui);
-        let expand = square(left + pen.ui(LEFT));
-        let from = expand.right() + pen.ui(8.0);
-        let field = (from, (switches - pen.ui(8.0) - from).max(0.0));
+        let switches = counter.0 - pen.scaled(GAP) - switches_width(scale.ui);
+        let expand = square(left + pen.scaled(LEFT));
+        let from = expand.right() + pen.scaled(8.0);
+        let field = (from, (switches - pen.scaled(8.0) - from).max(0.0));
         let replace = replacing.then(|| {
-            let mut right = rect.right() - pen.ui(RIGHT);
+            let mut right = rect.right() - pen.scaled(RIGHT);
             let mut solid = [rect; 2];
-            for (button, label) in solid.iter_mut().zip([Text::ReplaceAll, Text::Replace]) {
+            for (button, label) in solid.iter_mut().zip([UiText::ReplaceAll, UiText::Replace]) {
                 let width = pen.solid_width(BUTTON, (None, t(label), None));
                 *button = Rect {
                     left: right - width,
@@ -142,13 +142,13 @@ impl FindPlace {
                     width,
                     height: side,
                 };
-                right -= width + pen.ui(GAP);
+                right -= width + pen.scaled(GAP);
             }
 
-            ((from, (right - pen.ui(8.0) - from).max(0.0)), solid)
+            ((from, (right - pen.scaled(8.0) - from).max(0.0)), solid)
         });
 
-        FindPlace {
+        FindLayout {
             rect,
             expand,
             field,
@@ -157,24 +157,24 @@ impl FindPlace {
             buttons,
             replace,
             row,
-            none: view.bad.is_some() || view.counter.is_none_or(|(_, count)| count == 0),
+            has_no_matches: view.bad.is_some() || view.counter.is_none_or(|(_, count)| count == 0),
             text,
-            wrong,
+            has_error,
         }
     }
 
     /// Поле поиска или замены (`replace`).
-    pub fn field(&self, pen: &Pen, replace: bool) -> Option<FieldSpot> {
+    pub fn field(&self, pen: &Pen, replace: bool) -> Option<FieldLayout> {
         let ((left, width), top) = match replace {
             false => (self.field, self.rect.top),
             true => (self.replace?.0, self.rect.top + self.row as i32),
         };
 
-        Some(FieldSpot {
+        Some(FieldLayout {
             rect: Rect {
-                left: left - pen.ui(4.0),
+                left: left - pen.scaled(4.0),
                 top,
-                width: width + pen.ui(4.0),
+                width: width + pen.scaled(4.0),
                 height: self.row,
             },
             text: (left, width),
@@ -185,7 +185,7 @@ impl FindPlace {
 
     /// Часть под точкой, её место и отключена ли она.
     pub fn under(&self, pen: &Pen, at: (f64, f64)) -> Option<(FindSpot, Rect, bool)> {
-        let button = |(button, rect)| (FindSpot::Button(button), rect, self.off(button));
+        let button = |(button, rect)| (FindSpot::Button(button), rect, self.is_disabled(button));
         let fields = [false, true].into_iter().filter_map(|replace| {
             let spot = self.field(pen, replace)?;
 
@@ -208,21 +208,21 @@ impl FindPlace {
         parts.find(|(_, rect, _)| rect.contains(at))
     }
 
-    fn off(&self, button: FindButton) -> bool {
-        self.none && !matches!(button, FindButton::Expand | FindButton::Close)
+    fn is_disabled(&self, button: FindButton) -> bool {
+        self.has_no_matches && !matches!(button, FindButton::Expand | FindButton::Close)
     }
 
     pub fn paint(&self, pen: &mut Pen, view: &FindView, lit: Option<FindSpot>) {
         let (theme, scale) = (&pen.look.theme, pen.look.scale);
         let (rect, row) = (self.rect, self.row);
         pen.float(rect, Elevation::Low);
-        let ghost = |button, rect| Ghost {
+        let ghost = |button, rect| GhostButton {
             rect,
             radius: 4.0,
             surface: theme.raised,
-            lit: lit == Some(FindSpot::Button(button)) && !self.off(button),
-            on: false,
-            disabled: self.off(button),
+            hovered: lit == Some(FindSpot::Button(button)) && !self.is_disabled(button),
+            is_on: false,
+            disabled: self.is_disabled(button),
         };
         let chevron = match view.replace {
             Some(_) => Icon::ChevronDown,
@@ -232,7 +232,7 @@ impl FindPlace {
         for (id, input) in [Some(view.input), view.replace].into_iter().enumerate() {
             let replace = id == 1;
             if let Some((input, spot)) = input.zip(self.field(pen, replace)) {
-                let look = FieldLook {
+                let look = FieldState {
                     focus: view.focus && view.on_replace == replace,
                     lit: lit == Some(FindSpot::Field(id)),
                     error: false,
@@ -243,13 +243,17 @@ impl FindPlace {
         pen.switches(&self.switches, view.switches, lit);
         let (from, room) = self.counter;
         let at = (
-            from + room - pen.ui(6.0) - pen.width(Face::Small, &self.text),
+            from + room - pen.scaled(6.0) - pen.width(Face::Small, &self.text),
             scale.centered(Face::Small, rect.top, row),
         );
-        let color = if self.wrong { theme.error } else { theme.dim };
+        let color = if self.has_error {
+            theme.error
+        } else {
+            theme.dim
+        };
         pen.write(Face::Small, &self.text, at, color);
         let ring = scale.size(1.0);
-        let rule = from + room + pen.ui(2.0);
+        let rule = from + room + pen.scaled(2.0);
         let tall = scale.size(24.0);
         let top = rect.top + (row as i32 - tall as i32) / 2;
         let hair = pen.raised_hair();
@@ -263,16 +267,16 @@ impl FindPlace {
         let under = rect.top + row as i32;
         pen.out.fill((rect.left, rect.right()), under, ring, hair);
         let labels = [
-            (FindButton::ReplaceAll, Text::ReplaceAll),
-            (FindButton::Replace, Text::Replace),
+            (FindButton::ReplaceAll, UiText::ReplaceAll),
+            (FindButton::Replace, UiText::Replace),
         ];
         for (rect, (button, label)) in solid.into_iter().zip(labels) {
-            pen.solid(Solid {
+            pen.solid(FilledButton {
                 rect,
-                kind: Fill::Secondary,
+                kind: FilledButtonKind::Secondary,
                 surface: theme.raised,
-                lit: lit == Some(FindSpot::Button(button)) && !self.none,
-                disabled: self.none,
+                lit: lit == Some(FindSpot::Button(button)) && !self.has_no_matches,
+                disabled: self.has_no_matches,
                 focus: false,
                 sign: None,
                 label: t(label),
@@ -292,12 +296,12 @@ impl Pen<'_> {
     ) {
         let theme = &self.look.theme;
         for ((&(switch, rect), (_, sign, ..)), on) in places.iter().zip(SWITCHES).zip(on) {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect,
                 radius: 4.0,
                 surface: theme.raised,
-                lit: lit == Some(FindSpot::Switch(switch)),
-                on,
+                hovered: lit == Some(FindSpot::Switch(switch)),
+                is_on: on,
                 disabled: false,
             };
             self.icon_button((sign, theme.dim), ghost);
@@ -312,24 +316,24 @@ pub(crate) const HEIGHT: f32 = 36.0;
 pub(crate) const LEFT: f32 = 6.0;
 pub(crate) const RIGHT: f32 = 4.0;
 pub(crate) const TOP: f32 = 8.0;
-pub(crate) const AWAY: f32 = 22.0;
+pub(crate) const EDGE_GAP: f32 = 22.0;
 pub(crate) const BUTTON: f32 = 24.0;
 pub(crate) const GAP: f32 = 4.0;
 /// Самый широкий счётчик: место под него не зависит от числа найденного.
-pub(crate) const WIDEST: &str = t(Text::NoMatchesTitle);
+pub(crate) const WIDEST: &str = t(UiText::NoMatchesTitle);
 
 /// Кнопки окошка по порядку и их действия.
-pub(crate) const BUTTONS: [(FindButton, Icon, Act); 3] = [
-    (FindButton::Previous, Icon::ArrowUp, Act::FindPrev),
-    (FindButton::Next, Icon::ArrowDown, Act::FindNext),
-    (FindButton::Close, Icon::X, Act::CommonCancel),
+pub(crate) const BUTTONS: [(FindButton, Icon, KeyAction); 3] = [
+    (FindButton::Previous, Icon::ArrowUp, KeyAction::FindPrev),
+    (FindButton::Next, Icon::ArrowDown, KeyAction::FindNext),
+    (FindButton::Close, Icon::X, KeyAction::CommonCancel),
 ];
 
 /// Окошко поиска по файлу для отрисовки.
 pub struct FindView<'a> {
-    pub input: crate::draw::Input<'a>,
+    pub input: crate::draw::InputView<'a>,
     /// Поле замены, если строка замены открыта; клавиши у него, а не у поля поиска - `on_replace`.
-    pub replace: Option<crate::draw::Input<'a>>,
+    pub replace: Option<crate::draw::InputView<'a>>,
     pub on_replace: bool,
     /// Клавиши у окошка: у поля с клавишами - кольцо фокуса и курсор.
     pub focus: bool,

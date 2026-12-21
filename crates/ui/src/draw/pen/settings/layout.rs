@@ -2,10 +2,10 @@
 
 use crate::draw::{
     Area,
-    pen::form::view::{
-        BODY_SIDE, BODY_TOP, CARD_GAP, COLUMN, Card, Control, Field, GROUP_GAP, GROUP_HEAD, HEAD,
-        MODAL, MODAL_MARGIN, NAV, NOTE, ROW, STYLE_CARD, THEME_CARD, TILE, TILE_GAP, TILE_WIDTH,
-        TILES,
+    pen::settings::view::{
+        BODY_SIDE, BODY_TOP, CARD_GAP, COLUMN, Card, Control, GROUP_GAP, GROUP_HEAD, HEAD, MODAL,
+        MODAL_MARGIN, NAV, NOTE, ROW, STYLE_CARD, SettingRow, THEME_CARD, TILE, TILE_GAP,
+        TILE_WIDTH, TILES,
     },
 };
 
@@ -23,7 +23,7 @@ pub(crate) struct RowPlacement {
 
 /// Части экрана в области шириной `width`.
 #[derive(Clone, Copy)]
-pub(crate) struct Frame {
+pub(crate) struct SettingsColumns {
     pub(crate) nav: f32,
     /// Левый край и ширина содержимого, верх содержимого (под шапкой).
     pub(crate) left: f32,
@@ -32,7 +32,7 @@ pub(crate) struct Frame {
 }
 
 /// Место модалки настроек в окне размером `width` на `height`: посередине.
-pub fn form_area((width, height): (usize, usize), scale: f32) -> Area {
+pub fn settings_area((width, height): (usize, usize), scale: f32) -> Area {
     let margin = 2.0 * MODAL_MARGIN * scale;
     let fit = |most: f32, room: usize| (most * scale).min(room as f32 - margin).max(0.0) as usize;
     let (inner_width, inner_height) = (fit(MODAL.0, width), fit(MODAL.1, height));
@@ -45,12 +45,12 @@ pub fn form_area((width, height): (usize, usize), scale: f32) -> Area {
     }
 }
 
-pub(crate) fn frame(width: usize, scale: f32) -> Frame {
+pub(crate) fn settings_columns(width: usize, scale: f32) -> SettingsColumns {
     let nav = (NAV * scale).min(width as f32 * 0.35);
     let side = BODY_SIDE * scale;
     let column = (width as f32 - nav - 2.0 * side).max(0.0);
 
-    Frame {
+    SettingsColumns {
         nav,
         left: nav + side,
         column,
@@ -88,7 +88,11 @@ pub(crate) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32
 }
 
 /// Места строк `rows` в содержимом шириной `column` от его верха и высота всего содержимого.
-pub(crate) fn plan<A>(rows: &[Field<A>], column: f32, scale: f32) -> (Vec<RowPlacement>, f32) {
+pub(crate) fn row_placements<A>(
+    rows: &[SettingRow<A>],
+    column: f32,
+    scale: f32,
+) -> (Vec<RowPlacement>, f32) {
     let mut top = BODY_TOP * scale;
     let mut placed = Vec::with_capacity(rows.len());
     let (per, tile) = tiles(column, scale);
@@ -166,7 +170,7 @@ mod tests {
             row(Control::Group),
             row(Control::Button("Открыть".into())),
         ];
-        let (placed, total) = plan(&rows, 760.0, 1.0);
+        let (placed, total) = row_placements(&rows, 760.0, 1.0);
         assert_eq!(placed[1].framed, Some((true, false)));
         assert_eq!(placed[2].framed, Some((false, true)));
         assert_eq!(placed[5].framed, Some((true, true)));

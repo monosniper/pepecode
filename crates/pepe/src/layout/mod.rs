@@ -11,7 +11,7 @@ use labels::{paint_dividers, paint_tooltip};
 use msg::LayoutMsg;
 use pepe_ui::{
     draw::{
-        self, Display, Item, Look,
+        self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
         layout::PaneSplit,
         title::{Button, Heading},
@@ -153,7 +153,7 @@ impl ComputeView<WindowLayout> for Sizes {
         WindowLayoutView {
             panel: layout.panel,
             rail: layout.rail,
-            columns: [layout.own, layout.other],
+            columns: [layout.active_pane, layout.other_pane],
             dividers: [
                 gap(pepe_ui::draw::layout::panel_gap(&layout)),
                 gap(pepe_ui::draw::layout::pane_gap(&layout)),
@@ -295,9 +295,9 @@ impl Component for Layout {
         area: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let theme = &look.theme;
         match area {
@@ -330,7 +330,7 @@ impl Component for Layout {
                         width,
                         height,
                     } = landing.area();
-                    out.push(Item::Veil {
+                    out.push(Item::FillAlpha {
                         edges: (left, left + width),
                         top,
                         height,
@@ -338,7 +338,7 @@ impl Component for Layout {
                         alpha: FILL_SELECTED,
                     });
                 }
-                let radius = pepe_ui::draw::layout::SHEET_RADIUS * look.scale.ui;
+                let radius = pepe_ui::draw::layout::PAGE_RADIUS * look.scale.ui;
                 for sheet in sheets(seen) {
                     let (left, right) = (sheet.left as f32, sheet.right() as f32);
                     let bottom = (sheet.top + sheet.height) as f32 - radius;

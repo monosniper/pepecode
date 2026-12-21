@@ -8,11 +8,11 @@ use std::time::Instant;
 use pepe_lib::{infra::process::LOCAL, vcs::branch_review::NETWORK};
 use pepe_ui::{
     draw::{
-        Area as Board, Display, FieldSpot, Look,
+        Area as Board, DrawList, FieldLayout, UiStyle,
         pen::{BranchLine, BranchSpot, BranchesView, FindSpot, FinderSpot, Pen},
     },
     keys::Mods,
-    text::{Phrase, Text as Words, t},
+    text::{Phrase, UiText as Words, t},
 };
 use rows::{branches_anchor, output_or_none, rows};
 use winit::event::{MouseScrollDelta, TouchPhase};
@@ -469,7 +469,7 @@ impl Vcs {
         &mut self,
         at: Point,
         cx: &mut Cx<Self>,
-        give: impl FnOnce(&mut Field, (f64, FieldSpot), (&pepe_ui::draw::Fonts, pepe_ui::draw::Scale)),
+        give: impl FnOnce(&mut Field, (f64, FieldLayout), (&pepe_ui::draw::Fonts, pepe_ui::draw::Scale)),
     ) {
         let seen = cx.views();
         let Some((board, open)) = branches_anchor(&seen).zip(self.branches.get(&())) else {
@@ -541,15 +541,15 @@ impl Vcs {
                 click_group: (2, 0),
                 ..HitInfo::default()
             },
-            BranchSpot::Float | BranchSpot::Outside => HitInfo::default(),
+            BranchSpot::Background | BranchSpot::Outside => HitInfo::default(),
         })
     }
 
     pub(super) fn branch_paint(
         &self,
         now: Instant,
-        (look, seen): (&Look, &ViewReader),
-        out: &mut Display,
+        (look, seen): (&UiStyle, &ViewReader),
+        out: &mut DrawList,
     ) {
         let (Some(open), Some(board)) = (self.branches.get(&()), branches_anchor(seen)) else {
             return;

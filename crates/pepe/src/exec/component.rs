@@ -20,8 +20,8 @@ use super::{
 use crate::system::{ClipboardRead, ClipboardText, System};
 pub(super) use delivery::Delivery;
 use pepe_ui::{
-    draw::{Display, Fonts, Look},
-    text::{Text, t},
+    draw::{DrawList, Fonts, UiStyle},
+    text::{UiText, t},
 };
 
 /// Срок владельца.
@@ -79,9 +79,9 @@ pub trait Component: ViewSource + Sized + 'static {
         _area: &AreaId,
         _rect: Rect,
         _now: Instant,
-        _look: &Look,
+        _look: &UiStyle,
         _seen: &ViewReader,
-        _out: &mut Display,
+        _out: &mut DrawList,
     ) {
     }
 
@@ -115,7 +115,7 @@ pub enum ExecEvent {
     /// Действие пользователя.
     UserInput(UserInputKind),
     /// Действия не сделать: почему.
-    ActionRefused(Text),
+    ActionRefused(UiText),
     ComponentPanicked(ComponentId),
     /// Упал код вне компонентов, или сообщения пошли по кругу.
     InternalError,
@@ -267,7 +267,7 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&self) -> &'a Look {
+    pub fn look(&self) -> &'a UiStyle {
         self.views.look()
     }
 
@@ -322,13 +322,13 @@ impl<'a, C: Component> Cx<'a, C> {
         self.query(Query::paste(), move |answer| {
             reply(match answer {
                 Answer::Fresh(pasted) | Answer::Cached(pasted) => pasted,
-                Answer::Failed => Err(t(Text::ClipboardStopped).into()),
+                Answer::Failed => Err(t(UiText::ClipboardStopped).into()),
             })
         });
     }
 
     /// Действия не сделать: причина - пользователю.
-    pub fn refuse(&mut self, why: Text) {
+    pub fn refuse(&mut self, why: UiText) {
         panic_injection::checkpoint();
         self.effects
             .steps
@@ -568,7 +568,7 @@ macro_rules! declare {
                 (area, rect): (&AreaRef, Rect),
                 now: Instant,
                 seen: &ViewReader,
-                out: &mut Display,
+                out: &mut DrawList,
             ) {
                 match area.component {
                     $($(#[$on])? ComponentId::$name => self.$field.paint(&area.area, rect, now, seen.look(), seen, out),)+

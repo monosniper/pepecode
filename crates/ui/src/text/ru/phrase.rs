@@ -3,7 +3,7 @@
 use std::fmt::{self, Formatter};
 
 use super::text;
-use crate::text::{CountNoun, Phrase, Text};
+use crate::text::{CountNoun, Phrase, UiText};
 use crate::util::plural;
 use pepe_core::Problem;
 
@@ -315,7 +315,11 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {
-            write!(f, "нет грамматики {name}; {}", text(Text::InstallGrammars))
+            write!(
+                f,
+                "нет грамматики {name}; {}",
+                text(UiText::InstallGrammars)
+            )
         }
         Phrase::GrammarFailed { name, error } => write!(f, "грамматика {name}: {error}"),
         Phrase::GrammarAbi {
@@ -326,7 +330,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         } => write!(
             f,
             "грамматика {name}: версия ABI {abi}, редактор читает {min}-{max}; {}",
-            text(Text::InstallGrammars)
+            text(UiText::InstallGrammars)
         ),
         Phrase::Package(name) => write!(f, "пакет: {name}"),
         Phrase::HighlightFailed { language, error } => write!(f, "подсветка {language}: {error}"),
@@ -346,7 +350,9 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::LineSkipped(megabytes) => {
             write!(f, "строка вывода больше {megabytes} МБ пропущена")
         }
-        Phrase::PdfNotParsedBecause(error) => write!(f, "{}: {error:?}", text(Text::PdfNotParsed)),
+        Phrase::PdfNotParsedBecause(error) => {
+            write!(f, "{}: {error:?}", text(UiText::PdfNotParsed))
+        }
         Phrase::PictureTooBig { width, height } => {
             write!(f, "картинка {width}x{height} слишком большая")
         }

@@ -1,7 +1,7 @@
 //! Подсказка параметров у курсора: вопрос серверу, ответ, перегрузки, её место.
 
 use pepe_lib::{hints::signature::Help, lsp::Call};
-use pepe_ui::{draw::Signature, keys::Act as K, text::Phrase};
+use pepe_ui::{draw::Signature, keys::KeyAction as K, text::Phrase};
 
 use super::{
     Hints,

@@ -15,7 +15,7 @@ use crate::{
 };
 
 /// Часть рисунка: путь SVG в сетке мастера, обведённый линией или залитый.
-pub(crate) enum Part {
+pub(crate) enum IconPath {
     Line(&'static str),
     Fill(&'static str),
 }
@@ -41,7 +41,7 @@ impl Size {
 
     /// Сторона значка в пикселях.
     pub(crate) fn side(self, scale: f32) -> usize {
-        crate::draw::geom::size(self.spec().0, scale)
+        crate::draw::geom::scaled(self.spec().0, scale)
     }
 
     /// Сторона значка в пикселях для раскладки рядом с текстом.
@@ -57,26 +57,26 @@ impl Size {
 
 /// Растры значков при одном масштабе: доли покрытия по строкам квадрата со стороной значка.
 #[derive(Default)]
-pub(crate) struct Rasters {
+pub(crate) struct IconCache {
     scale: f32,
-    done: HashMap<(Icon, Size), Vec<u8>>,
+    cached: HashMap<(Icon, Size), Vec<u8>>,
 }
 
-impl Rasters {
+impl IconCache {
     /// Растр значка `icon` мастера `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
     pub(crate) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
         if self.scale != scale {
             *self = Self {
                 scale,
-                done: HashMap::new(),
+                cached: HashMap::new(),
             };
         }
 
-        (self.done.entry((icon, size))).or_insert_with(|| raster(icon, size, scale))
+        (self.cached.entry((icon, size))).or_insert_with(|| raster(icon, size, scale))
     }
 }
 
-impl Rasters {
+impl IconCache {
     /// Единственное рисование значка: значок `icon` мастера `size` цветом `color` от точки `at`
     /// (левый край округляется до пикселя: линии набора стоят на сетке).
     pub(crate) fn draw(
@@ -93,8 +93,8 @@ impl Rasters {
         {
             let (x, y) = (left.round(), top as f32);
             let place = (x, y, x + side as f32, y + side as f32);
-            crate::draw::drawn::note(
-                crate::draw::drawn::Kind::Icon(icon),
+            crate::draw::draw_log::log_drawn(
+                crate::draw::draw_log::Kind::Icon(icon),
                 canvas.area,
                 place,
                 color,
@@ -141,8 +141,8 @@ fn raster(icon: Icon, size: Size, scale: f32) -> Vec<u8> {
         let mut stroke = Stroke::new(width * scale);
         stroke.cap(Cap::Butt).join(Join::Miter).scale(false);
         let (path, line) = match *part {
-            Part::Line(path) => (path, true),
-            Part::Fill(path) => (path, false),
+            IconPath::Line(path) => (path, true),
+            IconPath::Fill(path) => (path, false),
         };
         let mut mask = Mask::new(path);
         if line {
@@ -297,7 +297,7 @@ mod tests {
 
     #[test]
     fn every_icon_rasterizes_to_its_side_at_every_scale() {
-        let mut rasters = Rasters::default();
+        let mut rasters = IconCache::default();
         for scale in [1.0, 1.25, 2.0] {
             for icon in Icon::ALL {
                 for size in [Size::S12, Size::S16, Size::S20] {
@@ -312,7 +312,7 @@ mod tests {
 
     #[test]
     fn line_of_the_16_master_is_one_crisp_pixel_at_scale_1_and_two_at_2() {
-        let mut rasters = Rasters::default();
+        let mut rasters = IconCache::default();
         // Минус - линия по y = 8.5 от x = 3.5 до 13.5.
         let alpha = rasters.get(Icon::Minus, Size::S16, 1.0).to_vec();
         let column = |alpha: &[u8], side: usize, x: usize| -> Vec<u8> {
@@ -328,7 +328,7 @@ mod tests {
 
     #[test]
     fn icon_is_tinted_by_its_coverage_and_clipped_by_the_canvas() {
-        let mut rasters = Rasters::default();
+        let mut rasters = IconCache::default();
         let (width, height) = (20, 20);
         let mut pixels = vec![0x10_10_10; width * height];
         let mut canvas = crate::draw::canvas::tests::whole(&mut pixels, width);

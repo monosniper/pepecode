@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::layout::Island;
+use pepe_ui::draw::layout::PaneAreas;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
@@ -62,7 +62,7 @@ impl ViewType for Tabs {
 /// этом месте.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneRectsView(
-    pub [Option<Island>; 2],
+    pub [Option<PaneAreas>; 2],
     pub Option<(pepe_ui::draw::Area, usize)>,
 );
 

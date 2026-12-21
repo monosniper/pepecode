@@ -1,17 +1,17 @@
 //! Выделение в документе: место под точкой, ссылка, слово и абзац, текст между двумя местами.
 
-use super::{Document, Line, Plate, TextRun};
+use super::{BlockDecoration, Document, Line, TextRun};
 use crate::{
     draw::{
         Face,
-        pen::{Pen, field::stop, markdown::CODE_PAD},
+        pen::{Pen, field::char_edge, markdown::CODE_PAD},
     },
-    markdown::Kind,
+    markdown::BlockKind,
 };
 
 impl Line {
     pub(super) fn texts(&self) -> impl Iterator<Item = &TextRun> {
-        self.pieces.iter().filter(|piece| !piece.mark)
+        self.pieces.iter().filter(|piece| !piece.is_list_marker)
     }
 
     pub(super) fn chars(&self) -> usize {
@@ -27,7 +27,7 @@ impl Line {
 
     /// Лежит ли строка между местами `from` и `to`: пустая - если внутри, иначе - если
     /// задета.
-    pub(super) fn within(&self, (from, to): (MarkdownSpot, MarkdownSpot)) -> bool {
+    pub(super) fn is_between(&self, (from, to): (MarkdownSpot, MarkdownSpot)) -> bool {
         let (start, end) = (self.spot(0), self.spot(self.chars()));
 
         start < to && (end > from || (start == end && start >= from))
@@ -68,7 +68,7 @@ impl Line {
 
 /// Что под точкой документа.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Pointed {
+pub enum DocumentHit {
     /// Ссылка или картинка со ссылкой и её адрес.
     Link(String),
     /// Текст строки.
@@ -91,7 +91,7 @@ impl Document {
         let index = (self.lines.partition_point(below)).min(self.lines.len().checked_sub(1)?);
         let line = &self.lines[index];
         let mut count = 0;
-        for piece in line.pieces.iter().filter(|piece| !piece.mark) {
+        for piece in line.pieces.iter().filter(|piece| !piece.is_list_marker) {
             let laid = pen.fonts.lay(piece.face, &piece.text, pen.look.scale);
             let pad = match piece.face == Face::ProseCode {
                 true => CODE_PAD * scale,
@@ -102,7 +102,7 @@ impl Document {
             if x < left + laid.width() {
                 let nearest = (0..=size)
                     .min_by(|a, b| {
-                        let off = |at| (left + stop(laid.stops(), at) - x).abs();
+                        let off = |at| (left + char_edge(laid.stops(), at) - x).abs();
                         off(*a).total_cmp(&off(*b))
                     })
                     .unwrap_or_default();
@@ -116,7 +116,7 @@ impl Document {
 
     /// Ссылка или текст под точкой `(x, y)` от угла области со сдвигом `shift`; ссылки -
     /// поверх текста.
-    pub fn pointed(&self, (x, y): (f32, f32), shift: f32, pen: &Pen) -> Pointed {
+    pub fn hit_at(&self, (x, y): (f32, f32), shift: f32, pen: &Pen) -> DocumentHit {
         let scale = pen.look.scale.ui;
         let at = |top: f32| (top - shift).round();
         let within = |left: f32, width: f32, top: f32, tall: f32| {
@@ -135,9 +135,9 @@ impl Document {
                 if let Some(url) = &piece.url
                     && within(left, laid.width(), line.top, line.height)
                 {
-                    return Pointed::Link(url.clone());
+                    return DocumentHit::Link(url.clone());
                 }
-                if !piece.mark {
+                if !piece.is_list_marker {
                     let (from, to) = edges.unwrap_or((left, left));
                     edges = Some((from.min(left), to.max(left + laid.width())));
                 }
@@ -147,22 +147,24 @@ impl Document {
             }
         }
         for &(plate, left, right, top, tall) in &self.plates {
-            let (Plate::Picture(block) | Plate::Stand(block)) = plate else {
+            let (BlockDecoration::Picture(block) | BlockDecoration::ImagePlaceholder(block)) =
+                plate
+            else {
                 continue;
             };
-            let Kind::Image(image) = &self.blocks[block].kind else {
+            let BlockKind::Image(image) = &self.blocks[block].kind else {
                 continue;
             };
-            let remote = (image.shown.is_none() && image.remote()).then(|| image.src.clone());
+            let remote = (image.raster.is_none() && image.remote()).then(|| image.src.clone());
             if let Some(url) = image.link.clone().or(remote)
                 && within(left, right - left, top, tall)
             {
-                return Pointed::Link(url);
+                return DocumentHit::Link(url);
             }
         }
         match text {
-            true => Pointed::Text,
-            false => Pointed::Nothing,
+            true => DocumentHit::Text,
+            false => DocumentHit::Nothing,
         }
     }
 
@@ -217,7 +219,7 @@ impl Document {
         let chosen = (a.min(b), a.max(b));
         let mut text = String::new();
         let mut started = false;
-        for line in (self.lines.iter()).filter(|line| line.within(chosen)) {
+        for line in (self.lines.iter()).filter(|line| line.is_between(chosen)) {
             if started {
                 text.push_str(line.separator);
             }

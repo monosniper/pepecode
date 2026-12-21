@@ -4,8 +4,11 @@ use std::sync::Arc;
 
 use pepe_core::{Cursor, Editor};
 use pepe_ui::draw::{
-    DocBlock, Face, Fonts, Line, Look, TextDecorations,
-    code::{NOTE_MIN, digits, folded_more, gutter_width, note_left, seek_line, sign_start, within},
+    DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
+    code::{
+        NOTE_MIN, digits, folded_lines_label, grapheme_start, gutter_width, inlays_between,
+        note_left, seek_line,
+    },
 };
 
 use super::view::{Grid, Row};
@@ -19,7 +22,7 @@ use crate::{
 const WINDOW_STEP: usize = 64;
 
 impl Grid {
-    fn new(editor: &Editor, left: f64, look: &Look, fonts: &Fonts) -> Self {
+    fn new(editor: &Editor, left: f64, look: &UiStyle, fonts: &Fonts) -> Self {
         let cell = fonts.cell(look.scale);
 
         Grid {
@@ -42,7 +45,7 @@ pub(super) struct RowLayout<'a> {
     /// Верх в рядах.
     pub(super) top: f64,
     pub(super) grid: Grid,
-    pub(super) look: &'a Look,
+    pub(super) look: &'a UiStyle,
     pub(super) fonts: &'a Fonts,
     pub(super) width: usize,
 }
@@ -51,7 +54,7 @@ impl<'a> RowLayout<'a> {
     pub(super) fn new(
         editor: &'a Editor,
         (left, top): (f64, f64),
-        (look, fonts): (&'a Look, &'a Fonts),
+        (look, fonts): (&'a UiStyle, &'a Fonts),
         width: usize,
     ) -> Self {
         RowLayout {
@@ -90,12 +93,15 @@ impl<'a> RowLayout<'a> {
         row: &Row,
         width: usize,
     ) -> Option<(Arc<Line>, (f32, i32))> {
-        let (_, text) = decor.note.as_ref().filter(|note| note.0 == row.line)?;
+        let (_, text) = decor
+            .line_end_note
+            .as_ref()
+            .filter(|note| note.0 == row.line)?;
         if !self.is_line_end(row) || self.doc(decor, row.line).is_some() {
             return None;
         }
         let (look, grid) = (self.look, self.grid);
-        let more = folded_more(self.editor, row.line);
+        let more = folded_lines_label(self.editor, row.line);
         let end = self.char_edge(row, usize::MAX);
         let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
         let room = scrollbar::left_edge(width, look.scale) as f32 - left;
@@ -154,7 +160,7 @@ impl<'a> RowLayout<'a> {
         };
         let text = buffer.line(line, from..to);
         let laid = self.fonts.lay(Face::Code, &text, self.look.scale);
-        let laid = match within(editor, line, from, to) {
+        let laid = match inlays_between(editor, line, from, to) {
             [] => laid,
             inlays => Arc::new(laid.spread(from, inlays, grid.cell)),
         };
@@ -214,7 +220,7 @@ impl<'a> RowLayout<'a> {
 
     /// Подсказка окна `row` под местом `x`: символ, перед которым она стоит.
     fn inlay(&self, row: &Row, x: f32) -> Option<usize> {
-        let inlays = within(self.editor, row.line, row.from, row.to);
+        let inlays = inlays_between(self.editor, row.line, row.from, row.to);
 
         inlays.iter().find_map(|inlay| {
             let right = *row.laid.stops().get(inlay.at.column - row.from)?;
@@ -239,7 +245,7 @@ impl<'a> RowLayout<'a> {
             (Some(left), None) => left,
             _ => right,
         };
-        let column = row.from + sign_start(stops, column);
+        let column = row.from + grapheme_start(stops, column);
         let column = match row.last {
             true => column,
             false => column.min(row.end.saturating_sub(1).max(row.start)),
@@ -269,7 +275,7 @@ impl<'a> RowLayout<'a> {
 
         Cursor {
             line: row.line,
-            column: (row.from + sign_start(stops, column)).min(last),
+            column: (row.from + grapheme_start(stops, column)).min(last),
         }
     }
 }

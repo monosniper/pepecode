@@ -7,13 +7,13 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_ui::draw::hits::{Target, Zone};
+use pepe_ui::draw::hits::{HitTarget, HitZone};
 
 use crate::files::{
     Bin,
     file_undo::{Step, mark},
 };
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Что делать с занятым или свободным местом назначения.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -85,8 +85,8 @@ pub fn plan(from: &[PathBuf], dir: &Path, copy: bool) -> Result<Vec<Job>, &'stat
     for path in tops {
         if dir.starts_with(path) {
             return Err(match copy {
-                true => t(Text::CannotCopyIntoItself),
-                false => t(Text::CannotMoveIntoItself),
+                true => t(UiText::CannotCopyIntoItself),
+                false => t(UiText::CannotMoveIntoItself),
             });
         }
         let Some(name) = path.file_name() else {
@@ -229,16 +229,16 @@ pub fn transfer_one(
 
 /// Папка, в которую ляжет бросок над `hot` в части окна `zone`: папка строки (у файла - его
 /// папка), над остальной панелью - корень проекта.
-pub fn drop_dir(tree: &pepe_core::Tree, hot: Target, zone: Zone) -> Option<PathBuf> {
+pub fn drop_dir(tree: &pepe_core::Tree, hot: HitTarget, zone: HitZone) -> Option<PathBuf> {
     match hot {
-        Target::Row(row) => {
+        HitTarget::Row(row) => {
             let node = tree.nodes().get(row)?;
             match node.dir {
                 true => Some(node.path.clone()),
                 false => node.path.parent().map(Path::to_owned),
             }
         }
-        _ if zone == Zone::Panel => Some(tree.root().to_owned()),
+        _ if zone == HitZone::Panel => Some(tree.root().to_owned()),
         _ => None,
     }
 }

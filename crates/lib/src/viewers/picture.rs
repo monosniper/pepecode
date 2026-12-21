@@ -5,7 +5,7 @@ use std::{io::Cursor, path::Path, sync::LazyLock};
 
 use resvg::{tiny_skia, usvg};
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 use zune_core::{bytestream::ZCursor, colorspace::ColorSpace, options::DecoderOptions};
 
 /// Наибольшие сторона и число пикселей картинки: картинка 20000x20000 заняла бы 1.6 ГБ.
@@ -31,7 +31,7 @@ pub fn is_svg(path: &Path) -> bool {
 /// Читает и декодирует картинку: вызывать не из UI-потока. Паника декодера на кривом файле
 /// становится ошибкой: поток, открывающий файл, должен дойти до конца.
 pub fn open(path: &Path) -> Result<Picture, String> {
-    crate::infra::guard::guarded(t(Text::DecoderFailed), || decode(path))
+    crate::infra::guard::guarded(t(UiText::DecoderFailed), || decode(path))
 }
 
 fn decode(path: &Path) -> Result<Picture, String> {
@@ -44,7 +44,7 @@ fn decode(path: &Path) -> Result<Picture, String> {
     } else if bytes.starts_with(b"GIF8") {
         gif(&bytes)
     } else {
-        Err(t(Text::NotPicture).into())
+        Err(t(UiText::NotPicture).into())
     }
 }
 
@@ -58,7 +58,7 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(usvg::FontdbResolve
 /// Рисует SVG `text` в растр: вызывать не из UI-потока. Ошибка разбора - с местом:
 /// "строка:столбец: что не так".
 pub fn svg(text: &str) -> Result<Picture, String> {
-    crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(text))
+    crate::infra::guard::guarded(t(UiText::SvgFailed), || render_svg(text))
         .map(|(picture, _)| picture)
 }
 
@@ -68,7 +68,7 @@ pub fn open_sized(path: &Path) -> Result<(Picture, (usize, usize)), String> {
     if is_svg(path) {
         let text = crate::infra::util::read_text(path).map_err(|error| error.to_string())?;
 
-        return crate::infra::guard::guarded(t(Text::SvgFailed), || render_svg(&text));
+        return crate::infra::guard::guarded(t(UiText::SvgFailed), || render_svg(&text));
     }
     let mut picture = open(path)?;
     picture.frames.clear();
@@ -93,7 +93,7 @@ fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
                         .unwrap_or(&message);
                     format!("{at}: {message}")
                 }
-                usvg::Error::InvalidSize => t(Text::SvgNoSize).into(),
+                usvg::Error::InvalidSize => t(UiText::SvgNoSize).into(),
                 error => error.to_string(),
             }
         })?;
@@ -104,7 +104,7 @@ fn render_svg(text: &str) -> Result<(Picture, (usize, usize)), String> {
     let (width, height) = (side(size.width()), side(size.height()));
     check(width, height)?;
     let mut pixmap =
-        tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(t(Text::SvgTooLarge))?;
+        tiny_skia::Pixmap::new(width as u32, height as u32).ok_or(t(UiText::SvgTooLarge))?;
     let transform = tiny_skia::Transform::from_scale(zoom, zoom);
     resvg::render(&tree, transform, &mut pixmap.as_mut());
     let pixels = pixmap.pixels().iter().map(|pixel| {
@@ -148,7 +148,7 @@ pub fn png(bytes: &[u8]) -> Result<Picture, String> {
     check(width, height)?;
     let size = reader
         .output_buffer_size()
-        .ok_or(t(Text::PictureTooBigForMemory))?;
+        .ok_or(t(UiText::PictureTooBigForMemory))?;
     let mut buffer = vec![0; size];
     reader
         .next_frame(&mut buffer)
@@ -189,7 +189,7 @@ fn jpeg(bytes: &[u8]) -> Result<Picture, String> {
     decoder
         .decode_headers()
         .map_err(|error| error.to_string())?;
-    let (width, height) = decoder.dimensions().ok_or(t(Text::NoPictureSize))?;
+    let (width, height) = decoder.dimensions().ok_or(t(UiText::NoPictureSize))?;
     check(width, height)?;
     let rgb = decoder.decode().map_err(|error| error.to_string())?;
     let (pixels, _) = rgb.as_chunks::<3>();
@@ -260,7 +260,7 @@ fn gif(bytes: &[u8]) -> Result<Picture, String> {
     }
     let first = (frames.first_mut())
         .map(|(pixels, _)| std::mem::take(pixels))
-        .ok_or(t(Text::GifNoFrames))?;
+        .ok_or(t(UiText::GifNoFrames))?;
     if !whole || frames.len() == 1 {
         frames.clear();
     }

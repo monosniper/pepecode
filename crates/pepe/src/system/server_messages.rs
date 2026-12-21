@@ -20,14 +20,14 @@ use lsp_types::{
 use pepe_core::Snapshot;
 use pepe_lib::{
     diag::Problem,
-    lang::{semantic_tokens::Token, syntax::Class},
+    lang::{semantic_tokens::Token, syntax::HighlightKind},
     lsp::{
         self, Progress,
         abilities::{ServerCapabilities, legend, offers_hierarchy},
         problems::problems,
     },
 };
-use pepe_ui::text::{Phrase, Text, t};
+use pepe_ui::text::{Phrase, UiText, t};
 use serde_json::{Value, json};
 
 /// Каким запустить сервер языка.
@@ -134,7 +134,7 @@ pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 pub struct ServerFeatures {
     pub capabilities: ServerCapabilities,
     /// Класс цвета каждого вида токенов; пусто - токенов он не даёт.
-    pub legend: Arc<[Option<Class>]>,
+    pub legend: Arc<[Option<HighlightKind>]>,
 }
 
 /// Что прислал процесс сервера сам.
@@ -162,7 +162,7 @@ pub enum ServerEvent {
 pub fn refusal(message: &Value) -> Option<String> {
     let said = message.get("error")?.get("message").and_then(Value::as_str);
 
-    Some(Phrase::ServerSays(&said.unwrap_or(t(Text::NoExplanation))).to_string())
+    Some(Phrase::ServerSays(&said.unwrap_or(t(UiText::NoExplanation))).to_string())
 }
 
 impl ServerEvent {

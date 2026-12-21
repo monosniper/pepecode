@@ -27,10 +27,10 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Display, Look,
-        pen::{POPUP_ROWS, Pen, WelcomePlace, WelcomeSpot},
+        DrawList, UiStyle,
+        pen::{POPUP_ROWS, Pen, WelcomeLayout, WelcomeSpot},
     },
-    text::{Phrase, Text as Label, t},
+    text::{Phrase, UiText as Label, t},
 };
 use storage::AfterSave;
 use view::{ClosedFilePlacement, RecentProjects, RecentProjectsView, WELCOME};
@@ -403,14 +403,14 @@ impl Component for Session {
     fn hit_test(&self, _: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
         let (_, place) = seen.place(&WELCOME)?;
         let rect = place.rect;
-        let mut out = Display::default();
+        let mut out = DrawList::default();
         let (look, fonts) = (seen.look(), seen.fonts());
         let pen = Pen {
             out: &mut out,
             look,
             fonts,
         };
-        let welcome = WelcomePlace::new(&pen, rect.area(), self.recent().len());
+        let welcome = WelcomeLayout::new(&pen, rect.area(), self.recent().len());
         let hand = |act: K, source| HitInfo {
             action: Some(Action::Key(act)),
             source,
@@ -446,14 +446,14 @@ impl Component for Session {
         _: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &Look,
+        look: &UiStyle,
         seen: &ViewReader,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         let fonts = seen.fonts();
         let pen = &mut Pen { out, look, fonts };
         let area = rect.area();
-        let welcome = WelcomePlace::new(pen, area, self.recent().len());
+        let welcome = WelcomeLayout::new(pen, area, self.recent().len());
         let hot = Self::spot(seen.hovered_source(&WELCOME));
         let logo = seen.read::<Favicon>(&()).map(|icon| &*icon.0);
         let recent = (self.recent(), self.selected());

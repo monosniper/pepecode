@@ -265,7 +265,7 @@ pub(crate) fn decor(path: &PathBuf, seen: &ViewReader) -> TextDecorations {
     let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
 
     own.filter_map(|id| seen.read::<Decorations>(id))
-        .fold(TextDecorations::default(), TextDecorations::or)
+        .fold(TextDecorations::default(), TextDecorations::merged_with)
 }
 
 pub struct Text;

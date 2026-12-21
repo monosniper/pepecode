@@ -6,31 +6,32 @@ use std::path::{Path, PathBuf};
 
 use pepe_core::{Tree, is_outside_project};
 
-use super::{FieldLook, Ghost, Mark, Pen, Row, Surface, visible_rows};
+use super::{FieldState, GhostButton, Pen, RowBackground, RowState, Surface, visible_rows};
 use crate::draw::{
-    Area, Display, Face, FieldSpot, Fonts, HAIR, Icon, Look, Names, Rect, Scale, Size,
+    Area, DrawList, Face, FieldLayout, Fonts, HAIRLINE_ALPHA, Icon, NameColors, Rect, Scale, Size,
+    UiStyle,
     canvas::blend,
     layout::SPACE,
     name_color,
     pen::{
-        field::{FIELD_PAD, Frame, INLINE},
+        field::{FIELD_PAD, FieldBorder, INLINE_FIELD_HEIGHT},
         files::tree::{
-            BUTTON, GAP, HEAD, Head, HeadSpot, ICON, NAME_RIGHT, RowContent, SEGMENT_PAD, SETTINGS,
-            TreeEdit, TreeMarks, flag_of, row_height,
+            BUTTON, FilesHeader, FilesHeaderSpot, GAP, HEAD, ICON, NAME_RIGHT, RowContent,
+            SEGMENT_PAD, SETTINGS, TreeEdit, TreeMarks, row_height, worst_problem_under,
         },
     },
 };
 
 /// Места шапки шириной `width`; переключатель из одного варианта не показывается.
 #[derive(Clone, Debug)]
-pub struct HeadPlace {
+pub struct FilesHeaderLayout {
     segments: Vec<Rect>,
     add: Option<Rect>,
     hide: Rect,
 }
 
-impl HeadPlace {
-    pub fn new((look, fonts): (&Look, &Fonts), width: usize, head: &Head) -> Self {
+impl FilesHeaderLayout {
+    pub fn new((look, fonts): (&UiStyle, &Fonts), width: usize, head: &FilesHeader) -> Self {
         let (scale, ui) = (look.scale, look.scale.ui);
         let side = scale.size(BUTTON);
         let top = (scale.size(HEAD) - side) as i32 / 2;
@@ -57,30 +58,32 @@ impl HeadPlace {
         let shown = segments.len() > 1;
         let right = width as f32;
 
-        HeadPlace {
+        FilesHeaderLayout {
             segments: if shown { segments } else { Vec::new() },
             add: (head.add).then(|| button(right - (SPACE + 2.0 * BUTTON + GAP) * ui, side as f32)),
             hide: button(right - (SPACE + BUTTON) * ui, side as f32),
         }
     }
 
-    fn spots(&self) -> impl Iterator<Item = (HeadSpot, Rect)> {
+    fn spots(&self) -> impl Iterator<Item = (FilesHeaderSpot, Rect)> {
         let segments = self.segments.iter().enumerate();
-        let segments = segments.map(|(index, rect)| (HeadSpot::Segment(index), *rect));
-        let add = self.add.map(|rect| (HeadSpot::Add, rect));
+        let segments = segments.map(|(index, rect)| (FilesHeaderSpot::Segment(index), *rect));
+        let add = self.add.map(|rect| (FilesHeaderSpot::Add, rect));
 
-        segments.chain(add).chain([(HeadSpot::Hide, self.hide)])
+        segments
+            .chain(add)
+            .chain([(FilesHeaderSpot::Hide, self.hide)])
     }
 
     /// Что под точкой.
-    pub fn under(&self, at: (f64, f64)) -> Option<HeadSpot> {
+    pub fn under(&self, at: (f64, f64)) -> Option<FilesHeaderSpot> {
         let mut spots = self.spots();
 
         spots.find(|(_, rect)| rect.contains(at)).map(|(it, _)| it)
     }
 
     /// Место кнопки `spot`; её нет - `None`.
-    pub fn rect(&self, spot: HeadSpot) -> Option<Rect> {
+    pub fn rect(&self, spot: FilesHeaderSpot) -> Option<Rect> {
         let mut spots = self.spots();
 
         spots.find(|(it, _)| *it == spot).map(|(_, rect)| rect)
@@ -88,12 +91,12 @@ impl HeadPlace {
 }
 
 /// Кнопка настроек в подвале `area` панели.
-pub fn setup_button((look, fonts): (&Look, &Fonts), area: Area) -> Rect {
+pub fn setup_button((look, fonts): (&UiStyle, &Fonts), area: Area) -> Rect {
     let scale = look.scale;
     let footer = scale.size(HEAD);
     let side = scale.size(BUTTON);
     let pen = Pen {
-        out: &mut Display::default(),
+        out: &mut DrawList::default(),
         look,
         fonts,
     };
@@ -109,7 +112,7 @@ pub fn setup_button((look, fonts): (&Look, &Fonts), area: Area) -> Rect {
 }
 
 /// Кнопки полоски спрятанной панели: файлы и настройки.
-pub fn rail_buttons(look: &Look, area: Area) -> [Rect; 2] {
+pub fn rail_buttons(look: &UiStyle, area: Area) -> [Rect; 2] {
     let scale = look.scale;
     let (side, space) = (scale.size(BUTTON), scale.size(SPACE));
     let left = area.left as f32 + (area.width.saturating_sub(side) / 2) as f32;
@@ -127,12 +130,12 @@ pub fn rail_buttons(look: &Look, area: Area) -> [Rect; 2] {
 }
 
 /// Поле имени в строке дерева шириной `width` с верхом `top` на уровне `depth`.
-pub fn tree_field_spot(scale: Scale, width: usize, (depth, top): (usize, i32)) -> FieldSpot {
+pub fn tree_field_spot(scale: Scale, width: usize, (depth, top): (usize, i32)) -> FieldLayout {
     let ui = scale.ui;
     let edge = SPACE * ui;
     let step = (ICON + GAP) * ui;
     let (left, right) = (edge + depth as f32 * step + 2.0 * step, width as f32 - edge);
-    let (row, inline) = (row_height(ui), scale.size(INLINE));
+    let (row, inline) = (row_height(ui), scale.size(INLINE_FIELD_HEIGHT));
 
     tree_field_at(
         scale,
@@ -156,31 +159,31 @@ pub fn tree_node(edit: Option<TreeEdit>, line: usize) -> Option<usize> {
         return Some(line);
     };
     let renamed = edit.new.is_none() && edit.at == line;
-    match edit.slot(line) {
+    match edit.row_content(line) {
         RowContent::Node(index) if !renamed => Some(index),
         _ => None,
     }
 }
 
 /// Поле имени на месте `rect`.
-pub fn tree_field_at(scale: Scale, rect: Rect) -> FieldSpot {
+pub fn tree_field_at(scale: Scale, rect: Rect) -> FieldLayout {
     let pad = FIELD_PAD * scale.ui;
 
-    FieldSpot {
+    FieldLayout {
         rect,
         text: (rect.left + pad, (rect.width - 2.0 * pad).max(1.0)),
         face: Face::Mono,
         // Цвет под рамкой ставит `Pen::tree`: он от темы.
-        frame: Some(Frame {
+        frame: Some(FieldBorder {
             radius: 4.0,
-            under: 0,
+            surface_color: 0,
         }),
     }
 }
 
 /// Что в дереве под указателем.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TreeLit {
+pub enum TreeHover {
     Row(usize),
     Field,
 }
@@ -188,35 +191,35 @@ pub enum TreeLit {
 impl Pen<'_> {
     /// Шапка шириной `width`: переключатель, включённый сегмент - на подложке, кнопка нового файла
     /// и кнопка, прячущая панель.
-    pub fn files_head(&mut self, width: usize, head: &Head, lit: Option<HeadSpot>) {
-        let place = HeadPlace::new((self.look, self.fonts), width, head);
+    pub fn files_head(&mut self, width: usize, head: &FilesHeader, lit: Option<FilesHeaderSpot>) {
+        let place = FilesHeaderLayout::new((self.look, self.fonts), width, head);
         let theme = &self.look.theme;
         let scale = self.look.scale;
         self.out
             .fill((0.0, width as f32), 0, scale.size(HEAD), theme.chrome);
-        let ghost = |rect, radius, spot| Ghost {
+        let ghost = |rect, radius, spot| GhostButton {
             rect,
             radius,
             surface: theme.chrome,
-            lit: lit == Some(spot),
-            on: false,
+            hovered: lit == Some(spot),
+            is_on: false,
             disabled: false,
         };
         let segments = head.segments.iter().zip(&place.segments).enumerate();
         for (index, ((label, count), rect)) in segments {
             let on = index == head.on;
-            let ghost = Ghost {
-                on,
+            let ghost = GhostButton {
+                is_on: on,
                 // Щелчок по показанному дереву ничего не делает.
                 disabled: index == 0 && on,
-                ..ghost(*rect, 6.0, HeadSpot::Segment(index))
+                ..ghost(*rect, 6.0, FilesHeaderSpot::Segment(index))
             };
             let color = self.ghost(ghost, theme.muted);
-            let left = rect.left + self.ui(SEGMENT_PAD);
+            let left = rect.left + self.scaled(SEGMENT_PAD);
             let at = |face: Face| scale.centered(face, rect.top, rect.height);
             let written = self.write(Face::Label, label, (left, at(Face::Label)), color);
             if let Some(count) = count {
-                let left = left + written + self.ui(GAP);
+                let left = left + written + self.scaled(GAP);
                 self.write(
                     Face::Small,
                     &count.to_string(),
@@ -226,9 +229,12 @@ impl Pen<'_> {
             }
         }
         if let Some(rect) = place.add {
-            self.icon_button((Icon::Plus, theme.muted), ghost(rect, 4.0, HeadSpot::Add));
+            self.icon_button(
+                (Icon::Plus, theme.muted),
+                ghost(rect, 4.0, FilesHeaderSpot::Add),
+            );
         }
-        let hide = ghost(place.hide, 4.0, HeadSpot::Hide);
+        let hide = ghost(place.hide, 4.0, FilesHeaderSpot::Hide);
         self.icon_button((Icon::ChevronLeft, theme.muted), hide);
     }
 
@@ -241,14 +247,18 @@ impl Pen<'_> {
             area.height.saturating_sub(footer) as i32,
         );
         self.out.fill(edges, top, footer, theme.chrome);
-        self.out
-            .fill(edges, top, scale.size(1.0), self.look.on_frame(HAIR));
-        let ghost = Ghost {
+        self.out.fill(
+            edges,
+            top,
+            scale.size(1.0),
+            self.look.on_frame(HAIRLINE_ALPHA),
+        );
+        let ghost = GhostButton {
             rect: setup_button((self.look, self.fonts), area),
             radius: 4.0,
             surface: theme.chrome,
-            lit,
-            on: false,
+            hovered: lit,
+            is_on: false,
             disabled: false,
         };
         self.labeled_button((Icon::Sliders, SETTINGS, Face::Body), ghost, theme.muted);
@@ -260,12 +270,12 @@ impl Pen<'_> {
         let icons = [Icon::Folder, Icon::Sliders];
         let buttons = rail_buttons(self.look, area).into_iter().zip(icons);
         for (index, (rect, icon)) in buttons.enumerate() {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect,
                 radius: 4.0,
                 surface: theme.chrome,
-                lit: lit == Some(index),
-                on: false,
+                hovered: lit == Some(index),
+                is_on: false,
                 disabled: false,
             };
             self.icon_button((icon, theme.dim), ghost);
@@ -285,15 +295,15 @@ impl Pen<'_> {
         let Area { width, height, .. } = area;
         self.out.fill((0.0, width as f32), 0, height, theme.chrome);
         let row_height = row_height(scale.ui);
-        let left = self.ui(SPACE);
+        let left = self.scaled(SPACE);
         let mut visible = visible_rows(top, row_height, height, usize::MAX).peekable();
         let first = visible.peek().map_or(0, |&(row, _)| row);
         for ((row, (text, path)), (_, y)) in rows.enumerate().skip(first).zip(visible) {
             let mark = match row == picked {
-                true => Mark::Picked,
-                false => Mark::Plain,
+                true => RowState::Picked,
+                false => RowState::Plain,
             };
-            let ink = self.row(Row {
+            let ink = self.row(RowBackground {
                 rect: Rect {
                     left,
                     top: y,
@@ -302,7 +312,7 @@ impl Pen<'_> {
                 },
                 mark,
                 lit: lit == Some(row),
-                under: Surface::Frame,
+                under: Surface::Panel,
             });
             let name = path.file_name().map(|name| name.to_string_lossy());
             let indent = match name {
@@ -323,21 +333,21 @@ impl Pen<'_> {
     pub fn tree(
         &mut self,
         area: Area,
-        (tree, top, names, flagged): (&Tree, f64, Option<Names>, &[(PathBuf, bool)]),
+        (tree, top, names, flagged): (&Tree, f64, Option<NameColors>, &[(PathBuf, bool)]),
         edit: Option<TreeEdit>,
         marks: TreeMarks,
-        lit: Option<TreeLit>,
+        lit: Option<TreeHover>,
     ) {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let Area { width, height, .. } = area;
         self.out.fill((0.0, width as f32), 0, height, theme.chrome);
         let row_height = row_height(scale.ui);
-        let place = (self.ui(SPACE), width as f32 - self.ui(SPACE));
-        let hair = self.look.on_frame(HAIR);
+        let place = (self.scaled(SPACE), width as f32 - self.scaled(SPACE));
+        let hair = self.look.on_frame(HAIRLINE_ALPHA);
         let step = (ICON + GAP) * scale.ui;
         let total = tree_rows(tree.nodes().len(), edit);
         for (line, top) in visible_rows(top, row_height, height, total) {
-            let slot = edit.map_or(RowContent::Node(line), |edit| edit.slot(line));
+            let slot = edit.map_or(RowContent::Node(line), |edit| edit.row_content(line));
             let node = match slot {
                 RowContent::Node(index) => Some((index, &tree.nodes()[index])),
                 _ => None,
@@ -374,12 +384,12 @@ impl Pen<'_> {
             if renamed.is_none() {
                 let found = marks.found == Some(&*node.path);
                 let mark = match () {
-                    _ if marks.drop == Some(index) => Mark::Drop,
-                    _ if (marks.focused || found) && tree.is_marked(index) => Mark::Picked,
-                    _ if marks.shown == Some(&*node.path) => Mark::Shown,
-                    _ => Mark::Plain,
+                    _ if marks.drop == Some(index) => RowState::Drop,
+                    _ if (marks.focused || found) && tree.is_marked(index) => RowState::Picked,
+                    _ if marks.shown == Some(&*node.path) => RowState::Shown,
+                    _ => RowState::Plain,
                 };
-                self.row(Row {
+                self.row(RowBackground {
                     rect: Rect {
                         left: place.0,
                         top,
@@ -387,8 +397,8 @@ impl Pen<'_> {
                         height: row_height,
                     },
                     mark,
-                    lit: lit == Some(TreeLit::Row(index)),
-                    under: Surface::Frame,
+                    lit: lit == Some(TreeHover::Row(index)),
+                    under: Surface::Panel,
                 });
             }
             let name = node.name();
@@ -417,11 +427,11 @@ impl Pen<'_> {
                 }
                 None => theme.text,
             };
-            let end = place.1 - self.ui(NAME_RIGHT);
+            let end = place.1 - self.scaled(NAME_RIGHT);
             let name = self.fonts.fit(Face::Body, &name, end - text_left, scale);
             let y = scale.centered(Face::Body, top, row_height);
             self.out.text(&name, (text_left, y), color);
-            if let Some(error) = flag_of(flagged, &node.path, node.dir) {
+            if let Some(error) = worst_problem_under(flagged, &node.path, node.dir) {
                 let bottom = y + scale.line(Face::Body) as i32;
                 self.wave((text_left, text_left + name.width()), bottom, error);
             }
@@ -432,15 +442,15 @@ impl Pen<'_> {
         &mut self,
         (width, depth, top): (usize, usize, i32),
         edit: TreeEdit,
-        lit: Option<TreeLit>,
+        lit: Option<TreeHover>,
     ) {
         let mut spot = tree_field_spot(self.look.scale, width, (depth, top));
         if let Some(frame) = &mut spot.frame {
-            frame.under = self.look.theme.chrome;
+            frame.surface_color = self.look.theme.chrome;
         }
-        let look = FieldLook {
+        let look = FieldState {
             focus: true,
-            lit: lit == Some(TreeLit::Field),
+            lit: lit == Some(TreeHover::Field),
             error: edit.error.is_some(),
         };
         self.field(spot, edit.input, look);
@@ -450,8 +460,8 @@ impl Pen<'_> {
     fn tree_error(&mut self, width: usize, (left, top, row): (f32, i32, usize), edit: TreeEdit) {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         self.icon(Icon::Warning, Size::S16, (left, top, row), theme.error);
-        let left = left + self.ui(ICON + GAP);
-        let room = width as f32 - self.ui(SPACE) - left;
+        let left = left + self.scaled(ICON + GAP);
+        let room = width as f32 - self.scaled(SPACE) - left;
         let text = edit.error.unwrap_or_default();
         let line = self.fonts.fit(Face::Caption, text, room, scale);
         let y = scale.centered(Face::Caption, top, row);
@@ -469,20 +479,20 @@ mod tests {
         let segments = [("Файлы".to_owned(), None), ("Список".to_owned(), Some(3))];
         let (add, look) = (true, &crate::draw::USUAL);
         let fonts = Fonts::new();
-        let head = |segments| Head {
+        let head = |segments| FilesHeader {
             segments,
             on: 0,
             add,
         };
-        let one = HeadPlace::new((look, &fonts), 272, &head(&segments[..1]));
-        let under = |place: &HeadPlace, x| place.under((x, 18.0));
+        let one = FilesHeaderLayout::new((look, &fonts), 272, &head(&segments[..1]));
+        let under = |place: &FilesHeaderLayout, x| place.under((x, 18.0));
         assert_eq!(under(&one, 20.0), None, "переключатель из одного варианта");
-        assert_eq!(under(&one, 255.0), Some(HeadSpot::Hide));
-        assert_eq!(under(&one, 225.0), Some(HeadSpot::Add));
+        assert_eq!(under(&one, 255.0), Some(FilesHeaderSpot::Hide));
+        assert_eq!(under(&one, 225.0), Some(FilesHeaderSpot::Add));
         assert_eq!(one.under((255.0, 2.0)), None);
-        assert_eq!(one.rect(HeadSpot::Segment(0)), None);
-        let two = HeadPlace::new((look, &fonts), 272, &head(&segments));
-        assert_eq!(under(&two, 20.0), Some(HeadSpot::Segment(0)));
-        assert_eq!(under(&two, 80.0), Some(HeadSpot::Segment(1)));
+        assert_eq!(one.rect(FilesHeaderSpot::Segment(0)), None);
+        let two = FilesHeaderLayout::new((look, &fonts), 272, &head(&segments));
+        assert_eq!(under(&two, 20.0), Some(FilesHeaderSpot::Segment(0)));
+        assert_eq!(under(&two, 80.0), Some(FilesHeaderSpot::Segment(1)));
     }
 }

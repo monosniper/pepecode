@@ -80,7 +80,7 @@ fn reset_of_talk_closes_its_listing() {
 fn note(h: &Harness, name: &str) -> Option<(usize, String)> {
     let decor = h.see::<Decorations>(&(ComponentId::Vcs, h.path(name)))?;
 
-    decor.note.clone()
+    decor.line_end_note.clone()
 }
 
 /// `Vcs` упал на ответе об авторах строк показанного текста: авторы спрошены заново, подпись есть.

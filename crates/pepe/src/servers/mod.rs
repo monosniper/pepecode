@@ -29,8 +29,8 @@ use pepe_lib::{
     },
 };
 use pepe_ui::{
-    keys::Act,
-    text::{Phrase, Text as Words, t},
+    keys::KeyAction,
+    text::{Phrase, UiText as Words, t},
 };
 
 use crate::{
@@ -346,7 +346,7 @@ fn refuse(asker: Responder<Servers>, why: NoAnswerReason, cx: &mut Cx<Servers>) 
 
 /// Отказ сервера и каким сочетанием его поднять.
 fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
-    let key = &cx.look().keys.get(Act::CodeDefinition);
+    let key = &cx.look().keys.get(KeyAction::CodeDefinition);
 
     Phrase::ServerRestartsBy {
         failure: &failure,

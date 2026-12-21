@@ -48,7 +48,7 @@ pub(super) struct TextMatches {
 impl ComputeView<Decorations> for TextMatches {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
         TextDecorations {
-            marks: self.places.clone(),
+            search_matches: self.places.clone(),
             ..TextDecorations::default()
         }
     }

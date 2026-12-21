@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::{Command, Cursor, Editor};
-use pepe_ui::text::{Phrase, Text as Label};
+use pepe_ui::text::{Phrase, UiText as Label};
 
 use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
 use crate::{

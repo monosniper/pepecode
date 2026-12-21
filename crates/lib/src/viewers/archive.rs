@@ -12,7 +12,7 @@ use std::{
 };
 
 use crate::infra::process;
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Срок распаковки системной программой.
 const UNPACK: Duration = Duration::from_secs(600);
@@ -178,7 +178,7 @@ fn tar_stream(path: &Path, format: Format) -> Result<(Box<dyn Read>, Option<Chil
                 Some(output) => Ok((Box::new(output), Some(unpacker))),
                 None => {
                     finish(Some(unpacker));
-                    Err(t(Text::NoUnpackOutput).into())
+                    Err(t(UiText::NoUnpackOutput).into())
                 }
             }
         }
@@ -234,7 +234,7 @@ fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
         }
         headers += 1;
         match (header.entry_size().unwrap_or(u64::MAX), headers) {
-            (size, _) if size > HEADER => Err(t(Text::ArchiveHugeHeader).into()),
+            (size, _) if size > HEADER => Err(t(UiText::ArchiveHugeHeader).into()),
             (_, headers) if headers > FILES => Err(Phrase::ArchiveFiles(FILES).to_string()),
             _ => Ok(()),
         }
@@ -274,9 +274,9 @@ pub fn list(path: &Path, format: Format) -> Result<Listing, String> {
                 add(name.to_string_lossy().into_owned(), entry.size(), dir)
             })?;
         }
-        Format::Gz => return Err(t(Text::GzNotArchive).into()),
-        Format::SevenZ => return Err(t(Text::SevenZOnlyUnpack).into()),
-        Format::Rar => return Err(t(Text::RarOnlyUnpack).into()),
+        Format::Gz => return Err(t(UiText::GzNotArchive).into()),
+        Format::SevenZ => return Err(t(UiText::SevenZOnlyUnpack).into()),
+        Format::Rar => return Err(t(UiText::RarOnlyUnpack).into()),
     }
     let (count, size) = (entries.len(), entries.iter().map(|(_, size)| size).sum());
     entries.sort();
@@ -310,7 +310,7 @@ pub fn target(path: &Path) -> PathBuf {
     let stem = &name[..cut];
     let parent = path.parent().unwrap_or(Path::new("."));
     let stem = if stem.is_empty() {
-        t(Text::ArchiveStem)
+        t(UiText::ArchiveStem)
     } else {
         stem
     };
@@ -502,7 +502,7 @@ mod tests {
         let long = tar::EntryType::GNULongName;
         fs::write(&bomb, tar_of(&[("././@LongLink", long, HEADER + 1, 0)])).unwrap();
         let refused = list(&bomb, Format::Tar).err();
-        assert_eq!(refused.as_deref(), Some(t(Text::ArchiveHugeHeader)));
+        assert_eq!(refused.as_deref(), Some(t(UiText::ArchiveHugeHeader)));
     }
 
     #[test]

@@ -15,7 +15,7 @@ use std::{
 
 use serde_json::{Value, json};
 
-use crate::text::{Phrase, Text, t};
+use crate::text::{Phrase, UiText, t};
 
 /// Что произошло в чате.
 #[derive(Debug)]
@@ -89,7 +89,7 @@ impl fmt::Debug for Chat {
 /// для сессии `session`: ищет программу и запись сессии на диске, поэтому вызывается из фонового
 /// потока.
 pub fn prepare(command: &str, root: &Path, session: &str) -> Result<Launch, String> {
-    let home = crate::platform::home().ok_or(t(Text::NoHome))?;
+    let home = crate::platform::home().ok_or(t(UiText::NoHome))?;
     let words = crate::infra::process::command(command, &home)?;
     let resume = recorded(root, session).is_some_and(|file| file.exists());
 
@@ -108,7 +108,7 @@ pub fn spawn(
     session: &str,
 ) -> Result<(Child, ChildStdin, ChildStdout, ChildStderr), String> {
     let mut words = launch.words.iter();
-    let program = words.next().ok_or(t(Text::EmptyClaudeCommand))?;
+    let program = words.next().ok_or(t(UiText::EmptyClaudeCommand))?;
     let stream = [
         "--input-format",
         "stream-json",
@@ -157,7 +157,7 @@ pub fn spawn(
     let (Some(input), Some(output), Some(errors)) = pipes else {
         crate::infra::process::end(process);
 
-        return Err(t(Text::ClaudeNoPipes).into());
+        return Err(t(UiText::ClaudeNoPipes).into());
     };
 
     Ok((process, input, output, errors))
@@ -187,7 +187,7 @@ impl Chat {
         let verdict = match input {
             Some(input) => json!({"behavior": "allow", "updatedInput": input}),
             None => {
-                json!({"behavior": "deny", "message": t(Text::UserDenied), "interrupt": false})
+                json!({"behavior": "deny", "message": t(UiText::UserDenied), "interrupt": false})
             }
         };
         let response = json!({"subtype": "success", "request_id": id, "response": verdict});
@@ -394,7 +394,7 @@ pub fn read(open: &mut bool, event: &Value) -> (String, Option<ChatUpdate>) {
             ));
         }
         (Some("rate_limit_event"), _) if event["rate_limit_info"]["status"] == "rejected" => {
-            lines += &format!("{}\n", t(Text::ChatLimit));
+            lines += &format!("{}\n", t(UiText::ChatLimit));
         }
         (Some("result"), _) => {
             if event["is_error"] == true {

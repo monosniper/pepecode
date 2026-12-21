@@ -5,7 +5,7 @@ use std::{path::PathBuf, process::Command};
 use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
 use pepe_ui::{
     draw::pen::Tone,
-    text::{Phrase, Text as Words, t},
+    text::{Phrase, UiText as Words, t},
 };
 
 use super::{
@@ -112,7 +112,7 @@ fn open_texts_follow_the_switched_branch() {
             h.finish(done);
         }
         let note = h.see::<Decorations>(&(ComponentId::Vcs, h.path("a.txt")));
-        let note = note.and_then(|it| it.note.clone());
+        let note = note.and_then(|it| it.line_end_note.clone());
         assert!(
             note.as_ref()
                 .is_none_or(|(_, it)| !it.ends_with("· начало")),

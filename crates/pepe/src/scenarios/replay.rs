@@ -11,7 +11,7 @@ use pepe_lib::{
     session::projects::session_name,
 };
 use pepe_replay::{Button as Finger, Entry, FONTS, Frame, Outcome, Place, Record, Step};
-use pepe_ui::draw::{FONT_SIZE, FontBase, drawn};
+use pepe_ui::draw::{FONT_SIZE, FontBase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -576,14 +576,14 @@ impl Player {
     fn picture(&mut self) -> Frame {
         let (width, height) = self.size;
         let mut points = vec![0; width * height];
-        drawn::clear();
+        draw_log::clear();
         self.harness.exec.raster(&mut points, self.size);
 
         Frame {
             width,
             height,
             points,
-            list: drawn::list().into_iter().map(Entry::from).collect(),
+            list: draw_log::list().into_iter().map(Entry::from).collect(),
         }
     }
 

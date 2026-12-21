@@ -2,8 +2,8 @@
 
 use pepe_lib::keymap::{Bindings, parent, pressed::Pressed};
 use pepe_ui::{
-    keys::{KeyName, Stroke},
-    text::Text,
+    keys::{KeyName, Shortcut},
+    text::UiText,
 };
 
 use super::{Action, Context, Input, InputSource, K, Mods};
@@ -86,17 +86,17 @@ fn context_priority(context: Context) -> usize {
 const SETTINGS_IGNORED: &[K] = &[K::TabsClose, K::FindInFile, K::ReplaceInFile];
 
 /// Чем экран с клавишами отказывает правке текста под ним и что он пропускает молча.
-fn refusal(context: Context) -> Option<(Text, &'static [K])> {
+fn refusal(context: Context) -> Option<(UiText, &'static [K])> {
     match context {
         Context::Settings => Some((
-            Text::EditInSettings,
+            UiText::EditInSettings,
             &[K::CodeDefinition, K::CodeImplementation, K::EditCopy],
         )),
         Context::Opening => Some((
-            Text::EditWhileOpening,
+            UiText::EditWhileOpening,
             &[K::CodeDefinition, K::CodeImplementation],
         )),
-        Context::Tree => Some((Text::EditInFiles, &[])),
+        Context::Tree => Some((UiText::EditInFiles, &[])),
         _ => None,
     }
 }
@@ -123,12 +123,12 @@ enum Unhandled {
     Stop,
     /// К тексту под экраном.
     Text(K),
-    Refuse(Text),
+    Refuse(UiText),
 }
 
 struct KeyLookup<'a> {
     bindings: &'a Bindings,
-    shortcut: Option<Stroke>,
+    shortcut: Option<Shortcut>,
 }
 
 impl KeyLookup<'_> {
@@ -233,7 +233,7 @@ impl KeyLookup<'_> {
         &self,
         context: Context,
         reading: &KeyMeaning,
-        (text, silent): (Text, &[K]),
+        (text, silent): (UiText, &[K]),
     ) -> Unhandled {
         let opening = context == Context::Opening;
         // Правка, которой список на месте дерева не берёт, - о тексте под ним.

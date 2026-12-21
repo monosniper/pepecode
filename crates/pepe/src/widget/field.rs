@@ -3,8 +3,8 @@
 
 use pepe_lib::editor::input_field::{self, KeyOutcome};
 use pepe_ui::{
-    draw::{FieldSpot, Fonts, Input, Scale, pen::field_at},
-    keys::{Act, Mods},
+    draw::{FieldLayout, Fonts, InputView, Scale, pen::field_at},
+    keys::{KeyAction, Mods},
 };
 
 use crate::{
@@ -13,29 +13,29 @@ use crate::{
 };
 
 /// Действия раскладки, которые берёт поле.
-pub const ACTS: &[Act] = &[
-    Act::CaretLeft,
-    Act::CaretLeftSelect,
-    Act::CaretRight,
-    Act::CaretRightSelect,
-    Act::CaretWordLeft,
-    Act::CaretWordLeftSelect,
-    Act::CaretWordRight,
-    Act::CaretWordRightSelect,
-    Act::CaretLineStart,
-    Act::CaretLineStartSelect,
-    Act::CaretLineEnd,
-    Act::CaretLineEndSelect,
-    Act::EditBackspace,
-    Act::EditDeleteWordLeft,
-    Act::EditDelete,
-    Act::EditDeleteWordRight,
-    Act::EditSelectAll,
-    Act::EditUndo,
-    Act::EditRedo,
-    Act::EditCopy,
-    Act::EditCut,
-    Act::EditPaste,
+pub const ACTS: &[KeyAction] = &[
+    KeyAction::CaretLeft,
+    KeyAction::CaretLeftSelect,
+    KeyAction::CaretRight,
+    KeyAction::CaretRightSelect,
+    KeyAction::CaretWordLeft,
+    KeyAction::CaretWordLeftSelect,
+    KeyAction::CaretWordRight,
+    KeyAction::CaretWordRightSelect,
+    KeyAction::CaretLineStart,
+    KeyAction::CaretLineStartSelect,
+    KeyAction::CaretLineEnd,
+    KeyAction::CaretLineEndSelect,
+    KeyAction::EditBackspace,
+    KeyAction::EditDeleteWordLeft,
+    KeyAction::EditDelete,
+    KeyAction::EditDeleteWordRight,
+    KeyAction::EditSelectAll,
+    KeyAction::EditUndo,
+    KeyAction::EditRedo,
+    KeyAction::EditCopy,
+    KeyAction::EditCut,
+    KeyAction::EditPaste,
 ];
 
 /// Что ввод сделал с полем.
@@ -68,7 +68,7 @@ impl Field {
         &self.0.text
     }
 
-    pub fn input(&self) -> Input<'_> {
+    pub fn input(&self) -> InputView<'_> {
         self.0.input()
     }
 
@@ -83,15 +83,15 @@ impl Field {
         self.0.place(to, true);
     }
 
-    pub fn act(&mut self, act: Act) -> FieldOutcome {
+    pub fn act(&mut self, act: KeyAction) -> FieldOutcome {
         let select = matches!(
             act,
-            Act::CaretLeftSelect
-                | Act::CaretRightSelect
-                | Act::CaretWordLeftSelect
-                | Act::CaretWordRightSelect
-                | Act::CaretLineStartSelect
-                | Act::CaretLineEndSelect
+            KeyAction::CaretLeftSelect
+                | KeyAction::CaretRightSelect
+                | KeyAction::CaretWordLeftSelect
+                | KeyAction::CaretWordRightSelect
+                | KeyAction::CaretLineStartSelect
+                | KeyAction::CaretLineEndSelect
         );
         let mods = if select { Mods::SHIFT } else { Mods::NONE };
 
@@ -101,7 +101,7 @@ impl Field {
     /// Действие вместе с буфером обмена; прочитанное из него придёт владельцу сообщением `pasted`.
     pub fn act_with_clipboard<C: Component>(
         &mut self,
-        act: Act,
+        act: KeyAction,
         pasted: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static,
         cx: &mut Cx<C>,
     ) -> FieldOutcome {
@@ -128,7 +128,7 @@ impl Field {
         self.key(None, Some(text), Mods::NONE)
     }
 
-    fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> FieldOutcome {
+    fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> FieldOutcome {
         match self.0.key(act, text, mods) {
             KeyOutcome::Passed => FieldOutcome::NotHandled,
             KeyOutcome::Moved => FieldOutcome::Unchanged,
@@ -158,7 +158,7 @@ impl Field {
     /// выделение от прежнего места), слово, всё.
     pub fn press(
         &mut self,
-        (x, spot): (f64, FieldSpot),
+        (x, spot): (f64, FieldLayout),
         (clicks, extend): (usize, bool),
         by: (&Fonts, Scale),
     ) {
@@ -167,7 +167,7 @@ impl Field {
     }
 
     /// Нажатый указатель ведут над колонкой `x`: выделение тянется за ним.
-    pub fn drag_selection(&mut self, (x, spot): (f64, FieldSpot), by: (&Fonts, Scale)) {
+    pub fn drag_selection(&mut self, (x, spot): (f64, FieldLayout), by: (&Fonts, Scale)) {
         let at = field_at(by, spot, self.input(), x);
         self.0.place(at, true);
     }
@@ -183,7 +183,7 @@ mod tests {
 
     use super::*;
 
-    const SPOT: FieldSpot = FieldSpot {
+    const SPOT: FieldLayout = FieldLayout {
         rect: Rect {
             left: 10.0,
             top: 0,
@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn every_listed_act_is_taken_and_no_other() {
-        for &act in Act::ALL {
+        for &act in KeyAction::ALL {
             let taken = Field::new("раз два").act(act) != FieldOutcome::NotHandled;
             assert_eq!(taken, ACTS.contains(&act), "{act:?}");
         }
@@ -233,7 +233,7 @@ mod tests {
     fn clipboard_goes_through_the_owner() {
         let mut field = Field::new("раз два");
         assert_eq!(
-            field.act(Act::EditCopy),
+            field.act(KeyAction::EditCopy),
             FieldOutcome::Unchanged,
             "не выделено"
         );
@@ -242,8 +242,8 @@ mod tests {
             text: "раз".into(),
             cut,
         };
-        assert_eq!(field.act(Act::EditCopy), copy(false));
-        assert_eq!(field.act(Act::EditCut), copy(true));
+        assert_eq!(field.act(KeyAction::EditCopy), copy(false));
+        assert_eq!(field.act(KeyAction::EditCut), copy(true));
         assert_eq!(field.text(), "раз два", "не записано - не стёрто");
         field.delete_cut_text();
         assert_eq!(field.text(), " два");
@@ -252,19 +252,19 @@ mod tests {
         field.delete_cut_text();
         assert_eq!(field.text(), " два");
         key(&mut field, "Home");
-        assert_eq!(field.act(Act::EditPaste), FieldOutcome::Paste);
+        assert_eq!(field.act(KeyAction::EditPaste), FieldOutcome::Paste);
         field.paste("  пять \nшесть\n");
         assert_eq!(field.text(), "пять два");
-        assert_eq!(field.act(Act::EditUndo), FieldOutcome::Edited);
+        assert_eq!(field.act(KeyAction::EditUndo), FieldOutcome::Edited);
         assert_eq!(field.text(), " два");
-        field.act(Act::EditUndo);
+        field.act(KeyAction::EditUndo);
         assert_eq!(field.text(), "раз два");
-        assert_eq!(field.act(Act::EditUndo), FieldOutcome::Unchanged);
+        assert_eq!(field.act(KeyAction::EditUndo), FieldOutcome::Unchanged);
     }
 
     #[test]
     fn pointer_places_selects_and_drags() {
-        let (fonts, scale) = (Fonts::new(), Scale::USUAL);
+        let (fonts, scale) = (Fonts::new(), Scale::DEFAULT);
         let by = (&fonts, scale);
         let cell = f64::from(fonts.width(Face::Mono, "0", scale));
         let at = |sign: f64| (20.0 + sign * cell, SPOT);

@@ -17,9 +17,9 @@ use pepe_lib::{
     keymap::Bindings,
 };
 use pepe_ui::{
-    draw::{FONT_SIZE, Look, Scale},
-    keys::Labels,
-    text::{Phrase, Text as Words, t},
+    draw::{FONT_SIZE, Scale, UiStyle},
+    keys::ShortcutLabels,
+    text::{Phrase, UiText as Words, t},
 };
 use view::{
     ChangedFolders, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
@@ -60,7 +60,7 @@ struct AppliedSettings {
     settings: Arc<Settings>,
     keymap: Arc<Bindings>,
     /// Подписи сочетаний.
-    key_labels: Labels,
+    key_labels: ShortcutLabels,
     /// Путь файла настроек для экрана настроек: дом - `~`.
     shown: Arc<str>,
 }
@@ -167,10 +167,10 @@ impl ComputeView<Languages> for EnabledLanguages {
 }
 
 impl ComputeView<Style> for AppliedSettings {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Arc<Look> {
+    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Arc<UiStyle> {
         let window = seen.read::<Window>(&()).map_or(1.0, |window| window.scale);
 
-        Arc::new(Look {
+        Arc::new(UiStyle {
             theme: self.settings.theme,
             scale: Scale {
                 ui: window as f32 * self.settings.zoom,

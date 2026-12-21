@@ -2,7 +2,7 @@
 
 use pepe_ui::{
     draw::{
-        Area, Display, Face, Fonts, Icon, Item, Look, Size,
+        Area, DrawList, Face, Fonts, Icon, Item, Size, UiStyle,
         code::{FILL_ACTIVE, FILL_HOVER},
         title::{Button, Heading, Title},
     },
@@ -16,7 +16,7 @@ pub(super) struct TitleBar<'a> {
     pub(super) heading: Heading<'a>,
     pub(super) maximized: bool,
     pub(super) area: Area,
-    pub(super) look: &'a Look,
+    pub(super) look: &'a UiStyle,
     pub(super) fonts: &'a Fonts,
 }
 
@@ -49,7 +49,7 @@ impl TitleBar<'_> {
         if let Some((.., button)) = heads.find(|&(from, to, _)| within(from, to, wide)) {
             return Some(button);
         }
-        let round = Title::round(height, ui);
+        let round = Title::window_button(height, ui);
         let mut buttons = Title::WINDOW.into_iter().enumerate();
 
         buttons.find_map(|(index, button)| {
@@ -65,7 +65,7 @@ impl TitleBar<'_> {
         &self,
         favicon: Option<&Picture>,
         hot: Option<InputSource>,
-        out: &mut Display,
+        out: &mut DrawList,
     ) {
         out.part(self.area, |out| {
             let Area { width, height, .. } = self.area;
@@ -92,7 +92,7 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка проекта: значок приложения, имя, стрелка.
-    fn project(&self, left: f32, favicon: Option<&Picture>, out: &mut Display) {
+    fn project(&self, left: f32, favicon: Option<&Picture>, out: &mut DrawList) {
         let (look, height) = (self.look, self.area.height);
         let (scale, ui) = (look.scale, look.scale.ui);
         let left = left + Title::PAD * ui;
@@ -116,7 +116,7 @@ impl TitleBar<'_> {
     }
 
     /// Кнопка ветки: знак, имя, стрелка.
-    fn branch(&self, left: f32, out: &mut Display) {
+    fn branch(&self, left: f32, out: &mut DrawList) {
         let (look, height) = (self.look, self.area.height);
         let (scale, gap, muted) = (look.scale, Title::GAP * look.scale.ui, look.theme.muted);
         let sign = scale.icon_top(Size::S16, 0, height);
@@ -130,10 +130,10 @@ impl TitleBar<'_> {
     }
 
     /// Круглые кнопки окна.
-    fn window(&self, hot: Option<InputSource>, out: &mut Display) {
+    fn window(&self, hot: Option<InputSource>, out: &mut DrawList) {
         let (look, Area { width, height, .. }) = (self.look, self.area);
         let (scale, theme) = (look.scale, &look.theme);
-        let (top, round) = Title::round(height, scale.ui);
+        let (top, round) = Title::window_button(height, scale.ui);
         for (index, button) in Title::WINDOW.into_iter().enumerate() {
             let center = Title::center(index, width, scale.ui);
             let half = round as f32 / 2.0;

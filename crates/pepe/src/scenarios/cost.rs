@@ -182,7 +182,7 @@ fn window_backdrop_fills_each_point_once() {
         let root = crate::exec::view::ROOT;
         let window = crate::exec::place_of(&h.exec, &root).unwrap();
         let filled: f64 = (h.exec.drawn(&root))
-            .flat_map(pepe_ui::draw::Display::items)
+            .flat_map(pepe_ui::draw::DrawList::items)
             .map(|item| match *item {
                 pepe_ui::draw::Item::Fill { edges, height, .. } => {
                     f64::from(edges.1 - edges.0) * height as f64

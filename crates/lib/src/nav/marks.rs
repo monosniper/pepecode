@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_core::Cursor;
-use pepe_ui::{draw::MethodSign, text::Phrase};
+use pepe_ui::{draw::MethodIcon, text::Phrase};
 
 use super::hierarchy::{DEPTH, Hierarchy, Step, Type, TypeKey};
 use crate::lang::syntax::follow::moved_line;
@@ -150,7 +150,7 @@ impl Hierarchy {
 
     /// Знаки у методов классов файла `path` (проект - `root`) по тому, что известно об иерархии,
     /// и вопросы о недостающем.
-    pub fn signs(&self, path: &Path, root: &Path) -> (Vec<MethodMark>, Vec<MethodSign>, Vec<Step>) {
+    pub fn signs(&self, path: &Path, root: &Path) -> (Vec<MethodMark>, Vec<MethodIcon>, Vec<Step>) {
         let known = self;
         let mut steps = Vec::new();
         // Строка метода: имя и смыслы знака.
@@ -179,9 +179,9 @@ impl Hierarchy {
                 .map(|meaning| meaning.tip.as_str())
                 .collect();
             tips.dedup();
-            signs.push(MethodSign {
+            signs.push(MethodIcon {
                 line,
-                up,
+                to_parent: up,
                 inherited: meanings.iter().any(|meaning| meaning.inherited),
                 tip: Arc::from(tips.join("; ")),
             });
@@ -201,7 +201,7 @@ impl Hierarchy {
 /// заменено, снимается.
 pub fn shift(
     marks: &mut Vec<MethodMark>,
-    signs: &mut Arc<Vec<MethodSign>>,
+    signs: &mut Arc<Vec<MethodIcon>>,
     moves: &[pepe_core::TextChange],
 ) {
     let line = |line| moved_line(line, moves);
@@ -209,7 +209,7 @@ pub fn shift(
     let shifted = signs.iter().filter_map(|sign| {
         let line = line(sign.line)?;
 
-        Some(MethodSign {
+        Some(MethodIcon {
             line,
             ..sign.clone()
         })

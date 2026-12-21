@@ -4,27 +4,27 @@
 pub(crate) mod view;
 
 use super::{
-    FormSpot,
+    SettingsSpot,
     row::{control_edges, paint_control, segment_edges},
 };
 use crate::{
     draw::{
-        Area, ChipLook, FILL_HOVER, FILL_SELECTED, Face, FieldSpot, Icon, Input, Rect, Size,
+        Area, ChipState, FILL_HOVER, FILL_SELECTED, Face, FieldLayout, Icon, InputView, Rect, Size,
         canvas::blend,
         pen::{
-            FieldLook, Ghost, KEY_CHIP, KeyChip, Pen,
-            field::Frame as FieldFrame,
-            form::{
+            FieldState, GhostButton, KEY_CHIP, KeyChip, Pen,
+            field::FieldBorder as FieldFrame,
+            settings::{
                 keys::view::{
                     BUTTON, BUTTONS, CHIP_GAP, EMPTY_TOP, KeyLine, KeyRow, KeySearch, KeySpot,
                     KeysView, SEARCH, SEARCH_GAP, SEARCH_PAD, SEGMENTS_GAP, column, pinned, plan,
                 },
-                layout::Frame,
-                view::{BODY_TOP, CONTROL, Control, Part, ROW, ROW_PAD, Spot},
+                layout::SettingsColumns,
+                view::{BODY_TOP, CONTROL, Control, ROW, ROW_PAD, RowPart, SettingsPart},
             },
         },
     },
-    text::{Text, t},
+    text::{UiText, t},
 };
 
 pub(crate) mod popup;
@@ -45,8 +45,8 @@ fn line_of(spot: KeySpot) -> Option<usize> {
 }
 
 /// Места закреплённого верха: поле, переключатель, ряд сегментов, "Сбросить все".
-struct Top {
-    field: FieldSpot,
+struct KeysHeader {
+    field: FieldLayout,
     toggle: Rect,
     segments: Vec<(f32, f32)>,
     row: i32,
@@ -55,7 +55,7 @@ struct Top {
     reset: Rect,
 }
 
-fn top(pen: &Pen, frame: Frame, view: &KeysView, body: usize) -> Top {
+fn top(pen: &Pen, frame: SettingsColumns, view: &KeysView, body: usize) -> KeysHeader {
     let theme = &pen.look.theme;
     let (ui, sc) = (pen.look.scale.ui, pen.look.scale);
     let (left, wide) = column(frame, ui);
@@ -70,13 +70,13 @@ fn top(pen: &Pen, frame: Frame, view: &KeysView, body: usize) -> Top {
     let pad = SEARCH_PAD * ui;
     let sign = sc.icon(Size::S16);
     let text_left = left + pad + sign + 8.0 * ui;
-    let field = FieldSpot {
+    let field = FieldLayout {
         rect,
         text: (text_left, (rect.right() - pad - text_left).max(0.0)),
         face: Face::Body,
         frame: Some(FieldFrame {
             radius: 6.0,
-            under: theme.background,
+            surface_color: theme.background,
         }),
     };
     let toggle = Rect {
@@ -90,7 +90,7 @@ fn top(pen: &Pen, frame: Frame, view: &KeysView, body: usize) -> Top {
     let (from, to) = control_edges(pen, &segments, left);
     let (from, to) = (left, left + (to - from));
     let high = sc.size(CONTROL);
-    let label = t(Text::ResetAll);
+    let label = t(UiText::ResetAll);
     let wide_reset = pen.labeled_width(Face::Body, label);
     let reset = Rect {
         left: left + wide - wide_reset,
@@ -99,7 +99,7 @@ fn top(pen: &Pen, frame: Frame, view: &KeysView, body: usize) -> Top {
         height: high,
     };
 
-    Top {
+    KeysHeader {
         field,
         toggle,
         segments: segment_edges(pen, &view.segments, from),
@@ -134,7 +134,7 @@ fn row_place(pen: &Pen, row: &KeyRow, (left, wide): (f32, f32), y: f32) -> RowPl
                 at: (0.0, 0),
                 under: 0,
                 lit: false,
-                cross: false,
+                remove_hovered: false,
                 removable: true,
             };
             shown.width(pen)
@@ -161,27 +161,28 @@ fn row_place(pen: &Pen, row: &KeyRow, (left, wide): (f32, f32), y: f32) -> RowPl
 /// Что под точкой модалки `at` во вкладке: поле поиска, верх и строки списка.
 pub(super) fn under(
     pen: &Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (view, scroll): (&KeysView, f32),
     (width, height): (f32, usize),
     at: (f64, f64),
-) -> Option<FormSpot> {
+) -> Option<SettingsSpot> {
     let body = frame.body as usize;
     if top(pen, frame, view, body).field.rect.contains(at) {
-        return Some(FormSpot::Field(0));
+        return Some(SettingsSpot::Field(0));
     }
     let _ = width;
-    spot_under(pen, frame, (view, scroll), height, at).map(|spot| FormSpot::Spot(Spot::Keys(spot)))
+    spot_under(pen, frame, (view, scroll), height, at)
+        .map(|spot| SettingsSpot::Spot(SettingsPart::Keys(spot)))
 }
 
 /// Поле поиска вкладки в точках модалки.
-pub(super) fn search_field(pen: &Pen, frame: Frame, view: &KeysView) -> FieldSpot {
+pub(super) fn search_field(pen: &Pen, frame: SettingsColumns, view: &KeysView) -> FieldLayout {
     top(pen, frame, view, frame.body as usize).field
 }
 
 fn spot_under(
     pen: &Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (view, scroll): (&KeysView, f32),
     height: usize,
     at: (f64, f64),
@@ -246,10 +247,10 @@ fn spot_under(
                 at: (x, place.chip_top),
                 under: 0,
                 lit: false,
-                cross: false,
+                remove_hovered: false,
                 removable: true,
             };
-            if shown.cross(pen).is_some_and(|it| it.contains(at)) {
+            if shown.remove_button(pen).is_some_and(|it| it.contains(at)) {
                 return Some(KeySpot::Remove(index, chip));
             }
             let whole = Rect {
@@ -290,19 +291,19 @@ fn spot_under(
 /// Рисует вкладку в модалке `(width, height)`; `hover` - что под указателем.
 pub(super) fn paint(
     pen: &mut Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (view, scroll): (&KeysView, f32),
     (width, height): (usize, usize),
-    hover: Option<FormSpot>,
+    hover: Option<SettingsSpot>,
 ) {
     let ui = pen.look.scale.ui;
     let body = frame.body as usize;
     let top_height = pinned(ui) as usize;
     let lit = match hover {
-        Some(FormSpot::Spot(Spot::Keys(spot))) => Some(spot),
+        Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => Some(spot),
         _ => None,
     };
-    let field = hover == Some(FormSpot::Field(0));
+    let field = hover == Some(SettingsSpot::Field(0));
     let list = Area {
         left: 0,
         top: body + top_height,
@@ -334,7 +335,7 @@ pub(super) fn paint(
 
 fn paint_top(
     pen: &mut Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     view: &KeysView,
     (lit, field_lit): (Option<KeySpot>, bool),
 ) {
@@ -347,7 +348,7 @@ fn paint_top(
             caret,
             selection,
         } => (
-            Input {
+            InputView {
                 text,
                 caret: *caret,
                 selection: *selection,
@@ -355,7 +356,7 @@ fn paint_top(
             caret.is_some(),
         ),
         KeySearch::Press(_) => (
-            Input {
+            InputView {
                 text: "",
                 caret: None,
                 selection: None,
@@ -364,7 +365,7 @@ fn paint_top(
         ),
     };
     let field = place.field;
-    let look = FieldLook {
+    let look = FieldState {
         focus,
         lit: field_lit,
         error: false,
@@ -380,8 +381,8 @@ fn paint_top(
     );
     let text_left = field.text.0;
     let empty = match &view.search {
-        KeySearch::Text { text, .. } if text.is_empty() => Some(t(Text::FindAct)),
-        KeySearch::Press(None) => Some(t(Text::PressStroke)),
+        KeySearch::Text { text, .. } if text.is_empty() => Some(t(UiText::FindAct)),
+        KeySearch::Press(None) => Some(t(UiText::PressStroke)),
         _ => None,
     };
     if let Some(empty) = empty {
@@ -392,43 +393,43 @@ fn paint_top(
         let chip_top = top + (tall as i32 - sc.size(KEY_CHIP) as i32) / 2;
         let chip = KeyChip {
             label,
-            look: ChipLook::Rest,
+            look: ChipState::Normal,
             at: (text_left - 4.0 * ui, chip_top),
             under: theme.background,
             lit: false,
-            cross: false,
+            remove_hovered: false,
             removable: false,
         };
         chip.paint(pen);
     }
-    let toggle = Ghost {
+    let toggle = GhostButton {
         rect: place.toggle,
         radius: 6.0,
         surface: theme.background,
-        lit: lit == Some(KeySpot::ByPress),
-        on: view.by_press,
+        hovered: lit == Some(KeySpot::ByPress),
+        is_on: view.searches_by_key_press,
         disabled: false,
     };
     pen.icon_button((Icon::Keyboard, theme.dim), toggle);
     let segments = Control::Segments(view.segments.clone(), view.segment);
     let hovered = (0..view.segments.len()).find(|&index| lit == Some(KeySpot::Segment(index)));
-    let state = (false, hovered.is_some(), hovered.map(Part::Pick));
+    let state = (false, hovered.is_some(), hovered.map(RowPart::Pick));
     paint_control(pen, &segments, (place.from, place.to, place.row), state);
-    let reset = Ghost {
+    let reset = GhostButton {
         rect: place.reset,
         radius: 4.0,
         surface: theme.background,
-        lit: lit == Some(KeySpot::ResetAll) && view.changed,
-        on: false,
+        hovered: lit == Some(KeySpot::ResetAll) && view.changed,
+        is_on: false,
         disabled: !view.changed,
     };
-    let sign = (Icon::RotateCcw, t(Text::ResetAll), Face::Body);
+    let sign = (Icon::RotateCcw, t(UiText::ResetAll), Face::Body);
     pen.labeled_button(sign, reset, theme.muted);
 }
 
 fn paint_list(
     pen: &mut Pen,
-    frame: Frame,
+    frame: SettingsColumns,
     (view, scroll): (&KeysView, f32),
     height: usize,
     lit: Option<KeySpot>,
@@ -511,7 +512,7 @@ fn paint_row(
             at: (x, place.chip_top),
             under,
             lit: matches!(lit, Some(KeySpot::Chip(line, it) | KeySpot::Remove(line, it)) if (line, it) == (index, at)),
-            cross: lit == Some(KeySpot::Remove(index, at)),
+            remove_hovered: lit == Some(KeySpot::Remove(index, at)),
             removable: true,
         };
         shown.paint(pen);
@@ -519,7 +520,7 @@ fn paint_row(
     }
     if picked || lit_row {
         let button = |pen: &mut Pen, at: f32, (sign, spot): (Icon, KeySpot)| {
-            let ghost = Ghost {
+            let ghost = GhostButton {
                 rect: Rect {
                     left: at,
                     top: place.chip_top,
@@ -528,8 +529,8 @@ fn paint_row(
                 },
                 radius: 4.0,
                 surface: under,
-                lit: lit == Some(spot),
-                on: false,
+                hovered: lit == Some(spot),
+                is_on: false,
                 disabled: false,
             };
             pen.icon_button((sign, theme.dim), ghost);

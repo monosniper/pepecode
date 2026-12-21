@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::pen::Zoom;
+use pepe_ui::draw::pen::ZoomState;
 
 use crate::exec::{ComponentId, SinglePublisher, ViewType, input::K, view::AreaId, view::AreaRef};
 
@@ -39,7 +39,7 @@ pub enum ViewerContentView {
         size: (usize, usize),
         frames: usize,
         /// Заданный масштаб; `None` - вписана целиком.
-        zoom: Option<Zoom>,
+        zoom: Option<ZoomState>,
         /// Действующий масштаб; `None` - вида нет на экране.
         scale: Option<f32>,
         /// Сведения о видео, если это его кадр.

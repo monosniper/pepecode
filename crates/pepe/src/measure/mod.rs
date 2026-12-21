@@ -17,7 +17,7 @@ use std::{
 use pepe_core::Command;
 use pepe_lib::keymap::{Bindings, pressed::press};
 use pepe_ui::{
-    keys::Act,
+    keys::KeyAction,
     measure::{self, time},
 };
 
@@ -181,7 +181,7 @@ impl MeasuredWindow {
     }
 
     /// Первое сочетание действия `act` по умолчанию.
-    fn act(&mut self, act: Act) {
+    fn act(&mut self, act: KeyAction) {
         let strokes = Bindings::default().strokes(act);
         self.bench.exec.key(&press::of(strokes[0]));
     }

@@ -3,7 +3,7 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_lib::lang::syntax::colors;
-use pepe_ui::{draw::TextDecorations, syntax::Colors};
+use pepe_ui::{draw::TextDecorations, syntax::FileHighlight};
 
 use super::{
     harness::{Harness, both},
@@ -31,7 +31,7 @@ fn decor<'a>(h: &'a Harness, name: &str) -> Option<&'a TextDecorations> {
 /// Цвета строки: текст участка за участком.
 fn spans(h: &Harness, name: &str, line: usize) -> Vec<String> {
     let text = h.see::<Text>(&h.path(name)).unwrap().snapshot.line(line);
-    let tints = decor(h, name).and_then(|decor| decor.tints.clone());
+    let tints = decor(h, name).and_then(|decor| decor.syntax_colors.clone());
     let line = tints.map_or(Arc::from([]), |tints| Arc::clone(&tints[line]));
 
     line.iter()
@@ -44,7 +44,7 @@ fn folds(h: &Harness, name: &str) -> Vec<(usize, usize)> {
 }
 
 /// Цвета всего текста `text`, разобранного отдельно.
-fn fresh(language: Language, text: &str) -> Colors {
+fn fresh(language: Language, text: &str) -> FileHighlight {
     let parsed = colors(&mut Default::default(), language, text.as_bytes());
 
     parsed.unwrap().colors
@@ -98,7 +98,7 @@ fn colours_and_folds_follow_the_edit_until_the_fresh_answer() {
         assert_eq!(folds(h, "a.rs"), [(1, 2), (4, 5)]);
         h.settle();
         let text = h.text("a.rs");
-        let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
+        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
         assert_eq!(*tints, fresh(Language::Rust, &text));
     });
 }
@@ -276,7 +276,7 @@ fn fallen_parse_is_told_and_the_next_edit_is_parsed() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
         h.settle();
-        let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
+        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
         assert_eq!(*tints, fresh(Language::Rust, CODE));
     });
 }
@@ -361,7 +361,7 @@ fn fallen_owner_keeps_the_colours_and_parses_again() {
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)]);
         h.settle();
         assert_eq!(h.parsed(), ["a.rs"]);
-        let tints = decor(h, "a.rs").unwrap().tints.clone().unwrap();
+        let tints = decor(h, "a.rs").unwrap().syntax_colors.clone().unwrap();
         assert_eq!(*tints, fresh(Language::Rust, &h.text("a.rs")));
     });
 }

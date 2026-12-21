@@ -109,8 +109,8 @@
 
 # 15.20 волна не рисуется во вкладках
 @ panes/tab_bar.rs
--            flagged: flag_of(files_with_problems(seen), path, false),
-+            flagged: None,
+-            problem_is_error: worst_problem_under(files_with_problems(seen), path, false),
++            problem_is_error: None,
 
 # 15.21 проверка не назначается после набора
 @ diag/mod.rs
