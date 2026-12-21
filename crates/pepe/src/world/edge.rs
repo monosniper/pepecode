@@ -250,8 +250,13 @@ impl World for Edge {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let look = |name: &str| process::tool(name, &home);
+        // В тестах грамматики вкомпилированы (`grammars::load`): файлы их не нужны.
+        let grammars = data.join("grammars");
+        let has = |path: &Path| {
+            path.is_file() || (cfg!(test) && path.parent() == Some(grammars.as_path()))
+        };
 
-        environment::check_environment(claude, servers, look, Path::is_file, &data)
+        environment::check_environment(claude, servers, look, has, &data)
     }
 
     fn install(&self, missing: Missing) -> Installed {
