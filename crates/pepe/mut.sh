@@ -14,13 +14,13 @@
 #   +строка              - добавлена
 # Отступы при поиске не важны, место в файле обязано быть одно.
 #
-# MUT_DIR - копия (её target остаётся между прогонами), MUT_CARGO - чем звать cargo,
+# MUT_DIR - копия (по умолчанию target/mut, её target остаётся между прогонами), MUT_CARGO - чем
+# звать cargo, MUT_WRAP - команда, через которую идут сборка и тесты каждой поломки,
 # MUT_TESTS - фильтры тестов через пробел (незамеченные ими - прогнать всеми),
-# MUT_TIMEOUT - предел одного прогона тестов в секундах.
-# Сборка и тесты каждой поломки берут место cage.sh по отдельности (если он есть): долгий список не держит место.
-# Сам mut.sh звать без cage.sh.
+# MUT_TIMEOUT - предел прогона тестов с поломкой в секундах; по умолчанию - втрое дольше прогона без
+# поломок, который идёт без предела.
 exec python3 - "$(dirname "$(readlink -f "$0")")" "$@" <<'PY'
-import os, re, subprocess, sys
+import os, re, shlex, subprocess, sys, time
 
 crate, args = sys.argv[1], sys.argv[2:]
 check = args[:1] == ['--check']
@@ -32,12 +32,11 @@ if args[:1] == ['--only']:
 if not args:
     sys.exit('mut.sh [--check] [--only <часть имени>] <список>...')
 root = os.path.dirname(os.path.dirname(crate))
-home = os.path.expanduser('~/claude-work')
-copy = os.environ.get('MUT_DIR', home + '/pepe-wt/.mut')
+copy = os.environ.get('MUT_DIR', os.path.join(root, 'target', 'mut'))
 cargo = os.environ.get('MUT_CARGO', 'cargo')
 filters = os.environ.get('MUT_TESTS', '').split()
-limit = int(os.environ.get('MUT_TIMEOUT', '180'))
-cage = [path] if os.path.exists(path := os.path.expanduser('~/claude-work/pepe-polish/cage.sh')) else []
+limit = 0
+wrap = shlex.split(os.environ.get('MUT_WRAP', ''))
 env = dict(os.environ, PEPE_DIR=copy, RUST_TEST_THREADS=os.environ.get('RUST_TEST_THREADS', '2'))
 src = os.path.join(crate if check else os.path.join(copy, os.path.relpath(crate, root)), 'src')
 
@@ -86,15 +85,18 @@ def write(texts):
 
 
 def tests():
-    """('ok' | 'red' | 'build', подробности)."""
-    build = subprocess.run(cage + [cargo, 'test', '-p', 'pepe', '--lib', '--no-run'], cwd=copy,
+    """('ok' | 'red' | 'build', подробности); `spent` - сколько секунд шли тесты."""
+    global spent
+    build = subprocess.run(wrap + [cargo, 'test', '-p', 'pepe', '--lib', '--no-run'], cwd=copy,
                            env=env, capture_output=True, text=True)
     binary = re.search(r'Executable .*\((.*)\)', build.stderr)
     if build.returncode or not binary:
         return 'build', '; '.join(re.findall(r'^error.*', build.stderr, re.M)[:3]) or build.stderr[-300:]
-    run = subprocess.run(cage + ['timeout', '-k', '10', str(limit), 'nice', '-n', '19',
+    start = time.monotonic()
+    run = subprocess.run(wrap + ['timeout', '-k', '10', str(limit), 'nice', '-n', '19',
                                  os.path.join(copy, binary[1]), *filters], cwd=copy,
                          env=env, capture_output=True, text=True)
+    spent = time.monotonic() - start
     if run.returncode in (124, 137):
         return 'red', 'зависание'
     red = re.findall(r'^test (\S+) \.\.\. FAILED', run.stdout, re.M)
@@ -111,6 +113,7 @@ if not check:
     state, what = tests()
     if state != 'ok':
         sys.exit(print('без поломок:', state, what) or 2)
+    limit = int(os.environ.get('MUT_TIMEOUT') or max(60, 3 * spent))
 total, missed, same, broken = 0, [], [], []
 for path in args:
     for it in parse(path):
