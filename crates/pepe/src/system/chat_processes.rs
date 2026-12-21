@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_lib::{
-    chat::{self, Chat as Process, ChatThreadInput, ChatUpdate, LINE, prepare, read, read_stderr},
+    chat::{self, Chat, ChatThreadInput, ChatUpdate, LINE, prepare, read, read_stderr},
     infra::{panics, process, util},
 };
 use pepe_ui::text::Phrase;
@@ -19,7 +19,7 @@ use super::{ChatEvent, ChatStart, WakeFn};
 use crate::exec::work::{SubscriptionId, SubscriptionSender};
 
 pub(super) struct ChatProcesses {
-    chats: Mutex<BTreeMap<SubscriptionId, Process>>,
+    chats: Mutex<BTreeMap<SubscriptionId, Chat>>,
     wake: WakeFn,
 }
 
@@ -31,13 +31,13 @@ impl ChatProcesses {
         }
     }
 
-    fn chats(&self) -> MutexGuard<'_, BTreeMap<SubscriptionId, Process>> {
+    fn chats(&self) -> MutexGuard<'_, BTreeMap<SubscriptionId, Chat>> {
         self.chats.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Поток чата: запуск, события до конца вывода, последним - `Ended`.
     pub(super) fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
-        let (chat, pipes) = Process::new();
+        let (chat, pipes) = Chat::new();
         self.chats().insert(feed.id(), chat);
         let wake = self.wake.clone();
         panics::spawn("чат", move || {

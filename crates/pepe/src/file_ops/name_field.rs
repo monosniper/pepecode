@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_lib::files::file_ops::stem;
 use pepe_ui::draw::{
-    FieldLayout, Fonts, Rect as Place, Scale,
+    FieldLayout, Fonts, Rect, Scale,
     pen::{field_at, tree_field_at},
 };
 
@@ -143,7 +143,7 @@ impl FileOps {
 /// Место поля в окне.
 fn field_spot(now: Instant, seen: &ViewReader) -> Option<FieldLayout> {
     let place = seen.place(&NAME)?.1.at(now);
-    let rect = Place {
+    let rect = Rect {
         left: place.x as f32,
         top: place.y as i32,
         width: place.width as f32,

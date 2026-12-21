@@ -5,7 +5,7 @@ use pepe_ui::{
     draw::{
         Area as Board,
         pen::{BranchesLayout, Pen},
-        title::{Heading as Title, Title as Places},
+        title::{Heading, Title as Places},
     },
     text::{Phrase, UiText, t},
 };
@@ -47,7 +47,7 @@ pub(super) fn branches_anchor(seen: &ViewReader) -> Option<BranchesAnchor> {
         .read::<BranchLabel>(&())
         .map_or("", |it: &BranchLabelView| it.branch.as_str());
     let (look, fonts) = (seen.look(), seen.fonts());
-    let heading = Title {
+    let heading = Heading {
         project: &project,
         branch,
         checkout: true,

@@ -5,7 +5,7 @@ use pepe_ui::{
     draw::{
         Area, DrawList, Face, Fonts, Icon, InputView, Item, Size, UiStyle,
         code::{FILL_ACTIVE, FILL_HOVER},
-        pen::{FieldState, Pen, Status as Sizes, Tone, status_field},
+        pen::{FieldState, Pen, Status, Tone, status_field},
     },
     text::{CountNoun, Phrase, UiText, t},
 };
@@ -292,10 +292,10 @@ impl<'a> Bar<'a> {
     fn draw(&self, out: &mut DrawList) -> [Option<ClickableItem>; 2] {
         let (theme, ui) = (&self.look.theme, self.look.scale.ui);
         let Area { width, height, .. } = self.area;
-        let gap = Sizes::GAP * ui;
+        let gap = Status::GAP * ui;
         let TextSummary { path, problems, .. } = &self.text_summary;
         out.fill((0.0, width as f32), 0, height, theme.chrome);
-        let mut left = Sizes::LEFT * ui;
+        let mut left = Status::LEFT * ui;
         if !path.is_empty() {
             left += self.write(out, Face::Caption, path, left, theme.dim) + gap;
         }
@@ -391,16 +391,16 @@ impl<'a> Bar<'a> {
         let (theme, scale) = (&self.look.theme, self.look.scale);
         let (height, about) = (self.area.height, &self.text_summary);
         let measure = |text: &str| self.fonts.width(Face::Caption, text, scale);
-        let mut right = self.area.width as f32 - Sizes::LEFT * scale.ui;
+        let mut right = self.area.width as f32 - Status::LEFT * scale.ui;
         right -= measure(&about.position);
         self.write(out, Face::Caption, &about.position, right, theme.accent);
         let mut encoding = None;
         for (index, item) in about.items.iter().enumerate().rev() {
             let width = measure(item);
-            right -= Sizes::GAP * scale.ui + width;
+            right -= Status::GAP * scale.ui + width;
             let mut color = theme.muted;
             if about.encoding == Some(index) {
-                let (pad, tall) = (Sizes::ITEM_PAD * scale.ui, scale.size(Sizes::ITEM));
+                let (pad, tall) = (Status::ITEM_PAD * scale.ui, scale.size(Status::ITEM));
                 let top = (height as i32 - tall as i32) / 2;
                 let edges = (right - pad, right + width + pad);
                 if self.hovered == Some(InputSource::Encoding) {
