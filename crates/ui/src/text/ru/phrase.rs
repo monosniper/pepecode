@@ -69,7 +69,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoAct(id) => write!(f, "нет действия \"{id}\""),
         Phrase::BadStroke(piece) => write!(
             f,
-            "не понял сочетание \"{piece}\": знаки - именами, буквы - латиницей"
+            "сочетание \"{piece}\" не распознано: знаки - именами, буквы - латиницей"
         ),
         Phrase::FixedAct(name) => write!(f, "действие \"{name}\" неизменяемо"),
         Phrase::LockedStroke { stroke, context } => {
@@ -288,7 +288,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::ChatError(cause) => write!(f, "[ошибка] {cause}"),
         Phrase::ServerNotAsked(why) => write!(f, "языковой сервер не спрошен: {why}"),
         Phrase::NoServerFor(language) => write!(f, "у языка {language} нет языкового сервера"),
-        Phrase::Opening(url) => write!(f, "открываю {url}"),
+        Phrase::Opening(url) => write!(f, "открытие {url}"),
         Phrase::OnlyInLibraries(hidden) => write!(f, "реализации только в библиотеках: {hidden}"),
         Phrase::Overrides { owner, method } => write!(f, "Переопределяет {owner}::{method}"),
         Phrase::Implements { owner, method } => write!(f, "Реализует {owner}::{method}"),

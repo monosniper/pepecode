@@ -1,6 +1,8 @@
 #!/usr/bin/env python3
 """Тексты интерфейса только в каталоге crates/ui/src/text/: кириллица в строковом литерале .rs
 вне каталога, #[cfg(test)], комментариев и журнала - ошибка.
+В самом каталоге редактор не говорит о себе: глагол от первого лица или "я", "мы", "мой", "наш" в
+литерале - ошибка с подсказкой.
 texts.py <каталог>; печатает файл:строка: литерал, код выхода 1 при находках."""
 import os
 import re
@@ -19,6 +21,46 @@ TEST_MOD = re.compile(
 # Не код программы: каталог текстов, сборочный сценарий, инструмент замеров (feature measure).
 SKIP = ('crates/ui/src/text/', 'crates/ui/build.rs', 'crates/ui/src/measure.rs',
         'crates/pepe/src/measure/')
+CATALOG = 'crates/ui/src/text/'
+WORD = re.compile('[А-Яа-яЁё]+')
+PRONOUNS = set("""я меня мне мной мною мы нас нам нами мой моя моё мое мои моего моей моему моим
+моих моими мою наш наша наше наши нашего нашей нашему нашим наших нашими нашу""".split())
+# Окончания глагола в первом лице, у других частей речи редкие; NOUNS - такие существительные.
+ENDINGS = ('аю', 'яю', 'лю', 'аюсь', 'яюсь', 'люсь')
+NOUNS = set('краю раю чаю сараю случаю обычаю стилю нулю полю рулю рублю королю кораблю'.split())
+VERBS = set("""ищу жду пишу гружу загружу строю построю вижу иду беру возьму найду нахожу хожу
+прошу могу хочу буду начну попробую посмотрю проверю запущу открою закрою сохраню покажу скажу
+кладу веду несу жму получу ищем ждём ждем пишем грузим строим готовим читаем делаем проверяем
+сохраняем открываем получаем начинаем можем будем сделаем попробуем посмотрим найдём найдем
+загружаем считаем ставим""".split())
+# Существительное для идущей работы вместо глагола.
+NOUN_FOR = {'ищу': 'Поиск', 'ищем': 'Поиск', 'нахожу': 'Поиск', 'жду': 'Ожидание',
+            'пишу': 'Запись', 'гружу': 'Загрузка', 'загружаю': 'Загрузка', 'строю': 'Построение',
+            'читаю': 'Чтение', 'готовлю': 'Подготовка', 'считаю': 'Подсчёт',
+            'получаю': 'Получение', 'открываю': 'Открытие', 'проверяю': 'Проверка',
+            'спрашиваю': 'Запрос', 'устанавливаю': 'Установка', 'ставлю': 'Установка',
+            'достаю': 'Получение', 'раскладываю': 'Раскладка', 'ждём': 'Ожидание'}
+
+
+def first_person(text):
+    """(сдвиг, слово) литерала от первого лица."""
+    found = []
+    for m in WORD.finditer(text):
+        word, low = m.group(), m.group().lower()
+        if low in PRONOUNS or low in VERBS or (
+                len(low) > 3 and low.endswith(ENDINGS) and low not in NOUNS):
+            found.append((m.start(), word))
+    return found
+
+
+def hint(word):
+    low = word.lower()
+    if low in PRONOUNS:
+        return 'без "я" и "мы": безлично ("не найдено") или к человеку на "вы"'
+    noun = NOUN_FOR.get(low)
+    if noun:
+        return f'идущая работа - существительным: "{noun}…"'
+    return 'идущая работа - существительным ("Поиск…"), итог - безлично ("не удалось открыть")'
 
 
 def literals(src):
@@ -131,6 +173,14 @@ def main():
                 continue
             path = os.path.join(base, name)
             rel = os.path.relpath(path, root)
+            if rel.startswith(CATALOG):
+                with open(path, encoding='utf-8') as f:
+                    for line, text in literals(f.read()):
+                        for at, word in first_person(text):
+                            at = line + text.count('\n', 0, at)
+                            print(f'{rel}:{at}: "{word}" от первого лица: {hint(word)}')
+                            found += 1
+                continue
             inside = any(path.startswith(test) for test in tests if test.endswith(os.sep))
             if rel.startswith(SKIP) or path in tests or inside:
                 continue

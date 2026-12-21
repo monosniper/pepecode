@@ -115,7 +115,7 @@ enum ConflictChoice {
 fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
     match (gone, dirty) {
         (false, _) => &[
-            (ConflictChoice::KeepMine, UiText::WriteMine),
+            (ConflictChoice::KeepMine, UiText::WriteOwn),
             (ConflictChoice::TakeFromDisk, UiText::TakeFromDisk),
         ],
         (true, true) => &[

@@ -200,7 +200,7 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
     });
 }
 
-/// Список, обрезанный по пределу, - с "+" в сводке; пока поиск идёт - "ищу…".
+/// Список, обрезанный по пределу, - с "+" в сводке; пока поиск идёт - "поиск…".
 #[test]
 fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
     let many = "x\n".repeat(1100);

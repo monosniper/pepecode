@@ -222,7 +222,7 @@ pub enum UiText {
     FileChangedOnDisk,
     ChangedWithEdits,
     ChangedNoEdits,
-    WriteMine,
+    WriteOwn,
     TakeFromDisk,
     FileDeletedFromDisk,
     DeletedWithEdits,

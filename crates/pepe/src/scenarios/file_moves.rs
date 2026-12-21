@@ -140,7 +140,7 @@ fn disk_question_tells_of_unsaved_edits_only_when_there_are_some() {
             assert!(changed.text.contains(edits));
             assert_eq!(
                 buttons(changed),
-                [t(UiText::WriteMine), t(UiText::TakeFromDisk)]
+                [t(UiText::WriteOwn), t(UiText::TakeFromDisk)]
             );
             assert_eq!(changed.focus, Focus::Button(1));
         },
