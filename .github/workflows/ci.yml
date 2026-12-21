@@ -5,13 +5,16 @@ on:
     branches: [main]
   pull_request:
     branches: [main]
+  workflow_dispatch:
 
 env:
   CARGO_TERM_COLOR: always
 
 jobs:
   check:
-    runs-on: ubuntu-latest
+    # Система и версии шрифтов - как у принятых итогов replay/: их размеры в итогах, а знаки
+    # рисуются ими.
+    runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@v4
       # Компилятор C для грамматик tree-sitter в тестах - в образе; Wayland грузится dlopen.
@@ -20,7 +23,9 @@ jobs:
           components: rustfmt, clippy
       - uses: Swatinem/rust-cache@v2
       # Запасные шрифты записей replay/ (tools/replay): эмодзи и широкие знаки.
-      - run: sudo apt-get update && sudo apt-get install -y fonts-noto-color-emoji fonts-noto-cjk
+      - run: >-
+          sudo apt-get update && sudo apt-get install -y --allow-downgrades
+          fonts-noto-color-emoji=2.047-0ubuntu0.24.04.1 fonts-noto-cjk=1:20230817+repack1-3
       - run: cargo fmt --all --check
       - run: cargo clippy --workspace --all-targets -- -D warnings
       # Без возможности `tests` у pepe-lib: настоящий буфер обмена и загрузка грамматик.
