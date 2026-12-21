@@ -29,7 +29,7 @@ use crate::{
         view::WorkIndicator,
         work::{DependsOn, Query, Subscription},
     },
-    world::{Found, Inlays, ServerReply},
+    system::{Inlays, ServerAnswer, ServerReply},
 };
 
 impl Kind {
@@ -65,7 +65,7 @@ fn request<R: Request>(
     sub: &Subscription,
     params: &R::Params,
     about: Option<DependsOn>,
-    read: impl FnOnce(Value) -> Found + Send + 'static,
+    read: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
 ) -> Query<ServerReply> {
     let server = sub.id();
     let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
@@ -74,7 +74,7 @@ fn request<R: Request>(
         let answer = answer.map(|said: Result<Value, String>| {
             ServerReply(said.map(|result| Arc::new(read(result))))
         });
-        world.ask(server, R::METHOD, params, answer);
+        world.ask_server(server, R::METHOD, params, answer);
     });
 
     match about {
@@ -118,7 +118,7 @@ pub(super) fn symbols(sub: &Subscription, file: &std::path::Path) -> Query<Serve
     request::<DocumentSymbolRequest>(sub, &params, about, |result| {
         let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
 
-        Found::Symbols(symbols.map(Arc::new))
+        ServerAnswer::Symbols(symbols.map(Arc::new))
     })
 }
 
@@ -142,7 +142,7 @@ pub(super) fn tokens(
             None => Vec::new(),
         };
 
-        Found::Tokens(decode(&data, &legend).into())
+        ServerAnswer::Tokens(decode(&data, &legend).into())
     })
 }
 
@@ -151,7 +151,7 @@ fn places(
     (method, at): (Places, TextDocumentPositionParams),
 ) -> Query<ServerReply> {
     let about = Some(DependsOn::Project);
-    let read = move |result| Found::Places(lsp::locations(lsp::places(method, result)));
+    let read = move |result| ServerAnswer::Places(lsp::locations(lsp::places(method, result)));
     let goto = |at| GotoDefinitionParams {
         text_document_position_params: at,
         work_done_progress_params: work(),
@@ -193,7 +193,7 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
             request::<TypeHierarchyPrepare>(sub, &params, about, |result| {
                 let items = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
 
-                Found::Types(items.unwrap_or_default())
+                ServerAnswer::TypeHierarchy(items.unwrap_or_default())
             })
         }
         Step::Supers(item) => {
@@ -206,7 +206,7 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
             request::<TypeHierarchySupertypes>(sub, &params, about, |result| {
                 let items = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
 
-                Found::Types(items.unwrap_or_default())
+                ServerAnswer::TypeHierarchy(items.unwrap_or_default())
             })
         }
         Step::Subs(item) => {
@@ -219,7 +219,7 @@ fn types(sub: &Subscription, step: Step) -> Query<ServerReply> {
             request::<TypeHierarchySubtypes>(sub, &params, about, |result| {
                 let items = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
 
-                Found::Types(items.unwrap_or_default())
+                ServerAnswer::TypeHierarchy(items.unwrap_or_default())
             })
         }
     }
@@ -240,7 +240,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
             };
 
             request::<HoverRequest>(sub, &params, Some(DependsOn::Project), |result| {
-                Found::Info(lsp::parse::<HoverRequest>(result).flatten())
+                ServerAnswer::Hover(lsp::parse::<HoverRequest>(result).flatten())
             })
         }
         Kind::Complete(at) => {
@@ -255,7 +255,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
             };
 
             request::<Completion>(sub, &params, None, |result| {
-                Found::Completed(lsp::parse::<Completion>(result).flatten())
+                ServerAnswer::Completions(lsp::parse::<Completion>(result).flatten())
             })
         }
         Kind::Signature(call, at) => {
@@ -266,7 +266,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
             };
 
             request::<SignatureHelpRequest>(sub, &params, None, |result| {
-                Found::Signature(lsp::parse::<SignatureHelpRequest>(result).flatten())
+                ServerAnswer::Signature(lsp::parse::<SignatureHelpRequest>(result).flatten())
             })
         }
         Kind::Fixes(problems, at) => {
@@ -275,14 +275,14 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
             request::<CodeActionRequest>(sub, &params, None, |result| {
                 let actions = lsp::parse::<CodeActionRequest>(result).flatten();
 
-                Found::Fixes(actions.unwrap_or_default())
+                ServerAnswer::Fixes(actions.unwrap_or_default())
             })
         }
         Kind::Resolve(action) => {
             request::<CodeActionResolveRequest>(sub, &action, None, |result| {
                 let action = lsp::parse::<CodeActionResolveRequest>(result);
 
-                Found::Resolved(action.map(Box::new))
+                ServerAnswer::ResolvedFix(action.map(Box::new))
             })
         }
         Kind::Inlays(lines) => {
@@ -297,7 +297,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: Kind) -> Query<Se
             request::<InlayHintRequest>(sub, &params, about, |result| {
                 let hints = lsp::parse::<InlayHintRequest>(result).flatten();
 
-                Found::Inlays(Inlays(hints.unwrap_or_default()))
+                ServerAnswer::Inlays(Inlays(hints.unwrap_or_default()))
             })
         }
         Kind::Types(step) => types(sub, step),

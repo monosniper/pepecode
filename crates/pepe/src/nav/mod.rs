@@ -42,8 +42,8 @@ use crate::{
         msg::{Kind, Question, Told},
     },
     status::msg::StatusMsg,
+    system::ServerAnswer,
     texts::view::{Beneath, Caret, Decorations, HoveredChar, Text, Viewport, beneath},
-    world::Found,
 };
 use marks::Signs;
 use msg::{NavMsg, Word};
@@ -173,7 +173,7 @@ impl Nav {
         };
         if let Some((_, address)) = link_at(&text.snapshot, cursor) {
             cx.send(StatusMsg::Show(Phrase::Opening(&address).to_string()));
-            let browse = Query::new(WorkQueue::Programs, move |world| world.browse(&address));
+            let browse = Query::new(WorkQueue::Programs, move |world| world.open_url(&address));
             return cx.query(browse, NavMsg::Browsed);
         }
         #[expect(
@@ -194,7 +194,7 @@ impl Nav {
 
                 Some(lines.join("\n"))
             };
-            let is_dir = |dir: &Path| world.list(dir).is_ok();
+            let is_dir = |dir: &Path| world.list_dir(dir).is_ok();
 
             namespace_dir((&root, &path, &namespace), read, is_dir)
         });
@@ -286,7 +286,7 @@ impl Nav {
         let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
             return;
         };
-        let found = matches!(&*said.found, Found::Places(places) if !places.is_empty());
+        let found = matches!(&*said.found, ServerAnswer::Places(places) if !places.is_empty());
         let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
         let asked = (word.path.clone(), word.revision, word.line, word.start);
         let pointed = self.hovering == Some(asked);

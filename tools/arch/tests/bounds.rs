@@ -14,9 +14,9 @@ pub enum Action { Save, Quit, Undo }
 ",
     ),
     (
-        "src/world/mod.rs",
+        "src/system/mod.rs",
         "use crate::{exec::work::{SubscriptionSender, PendingReply}, registry};
-pub trait World {}
+pub trait System {}
 ",
     ),
     (
@@ -145,13 +145,13 @@ const BAD: &[(&str, &str, &str, &str)] = &[
         "Н2:1",
     ),
     (
-        "src/world/mod.rs",
+        "src/system/mod.rs",
         "use crate::{exec",
         "use super::{guard::msg::GuardMsg, exec",
         "Н2:1",
     ),
     (
-        "src/world/mod.rs",
+        "src/system/mod.rs",
         "registry}",
         "guard::msg::GuardMsg}",
         "Н2:1",

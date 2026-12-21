@@ -40,7 +40,7 @@ impl Servers {
             let tokens = ask::tokens(&process.sub, &text.snapshot, legend);
             asks.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
         }
-        if abilities.own.symbols {
+        if abilities.capabilities.symbols {
             let outline = ask::symbols(&process.sub, path);
             asks.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
@@ -75,7 +75,7 @@ impl Servers {
                     true => Invalidation::Nothing,
                     false => Invalidation::File(path.clone()),
                 };
-                process.note(touch, Note::Close(path.clone()), cx);
+                process.note(touch, DocumentNotice::Close(path.clone()), cx);
             }
         }
     }
@@ -165,12 +165,12 @@ impl Servers {
             return;
         };
         match &*found {
-            Found::Tokens(list) => {
+            ServerAnswer::Tokens(list) => {
                 let tokens = Tokens::new(revision, text, list.clone());
                 self.tokens.insert(path.clone(), tokens, cx);
                 self.follow(&path, cx);
             }
-            Found::Symbols(Some(symbols)) => {
+            ServerAnswer::Symbols(Some(symbols)) => {
                 let found = crumbs::symbols(Some((**symbols).clone()), &text.snapshot);
                 let (symbols, found) = (symbols.clone(), Arc::new(found));
                 let shape = Shape(OutlineView {

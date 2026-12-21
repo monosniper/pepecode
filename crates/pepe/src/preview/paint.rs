@@ -23,7 +23,7 @@ use crate::{
     },
     panes::view::{PaneRects, text_area},
     texts::view::{Caret, Text, Viewport},
-    widget::measured,
+    widget::with_measuring_pen,
 };
 
 /// Место предпросмотра `path` без границы над текстом и зазор перед ним; нет места - не на
@@ -54,7 +54,7 @@ fn share(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
         return 0.0;
     };
     let rows = (view.total.saturating_sub(1)).max(1) as f32;
-    let top = view.top + view.glide.map_or(0.0, |glide| glide.left(now));
+    let top = view.top + view.glide.map_or(0.0, |glide| glide.offset(now));
 
     (top as f32 / rows).clamp(0.0, 1.0)
 }
@@ -77,7 +77,7 @@ pub(super) fn laid(
     };
     let (rect, _) = place(path, seen)?;
     let area = rect.area();
-    let document = measured(seen.look(), seen.fonts(), |pen| {
+    let document = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
         pen.markdown_layout(blocks, area.width)
     });
     let shift = document.shift(area.height, share(path, seen, now));
@@ -98,7 +98,7 @@ impl Laid {
     pub(super) fn spot(&self, at: Point, seen: &ViewReader) -> Option<MarkdownSpot> {
         let local = self.local(at);
 
-        measured(seen.look(), seen.fonts(), |pen| {
+        with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             self.document.spot(local, self.shift, pen)
         })
     }
@@ -106,7 +106,7 @@ impl Laid {
     fn pointed(&self, at: Point, seen: &ViewReader) -> Pointed {
         let local = self.local(at);
 
-        measured(seen.look(), seen.fonts(), |pen| {
+        with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             self.document.pointed(local, self.shift, pen)
         })
     }
@@ -182,7 +182,8 @@ pub(super) fn under(
             let room = (rect.width as usize, rect.height as usize);
             let zoom = zoom_in(picture, shot.zoom, room).scale;
             let local = (at.x - rect.x, at.y - rect.y);
-            let (_, places) = measured(seen.look(), seen.fonts(), |pen| pen.zoom_places(room));
+            let (_, places) =
+                with_measuring_pen(seen.look(), seen.fonts(), |pen| pen.zoom_places(room));
             match places.into_iter().find(|(_, place)| place.contains(local)) {
                 Some((button, _)) if zoom_off(button, zoom) => HitInfo::default(),
                 Some((button, _)) => at_spot(AsideSpot::Zoom(button), Cursor::Pointer),

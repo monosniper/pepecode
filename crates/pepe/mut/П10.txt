@@ -103,7 +103,7 @@
 
 # 10.22 Down не шагает по строкам
 @ completion/mod.rs
--                Some(row) => return open.list.choose(row, open.rows(), now),
+-                Some(row) => return open.list.select(row, open.rows(), now),
 +                Some(_) => return,
 
 # 10.23 строка под указателем не рука

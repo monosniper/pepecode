@@ -39,12 +39,12 @@ use crate::{
         msg::{FileTint, Question},
     },
     search::view::Prompt,
+    system::{self, ProjectMatches},
     texts::{
         msg::{Aim, Cause, How, TextsMsg},
         view::Text,
     },
     widget::list::{List, Rows},
-    world::{self, Grepped},
 };
 
 const GREP: RequestSlot = RequestSlot::new("grep");
@@ -244,14 +244,14 @@ impl Search {
             (encoding != Encoding::UTF8).then(|| (path.clone(), encoding))
         });
         let question = format!("{} {:?} {text}", root.display(), line.flags);
-        let grep = world::Grep {
+        let grep = system::ProjectQuery {
             root: root.clone(),
             query,
             text,
             encodings: open.collect(),
         };
         let query = Query::cancellable(WorkQueue::Search, move |world, wanted| {
-            world.grep(&grep, &|| wanted.is_needed())
+            world.search_project(&grep, &|| wanted.is_needed())
         });
         cx.query(
             query.cached_for(DependsOn::Project, question).in_slot(GREP),
@@ -260,15 +260,15 @@ impl Search {
     }
 
     /// Найдено: сохранённое, затем свежее, если оно другое. Выбор в списке того же искомого стоит.
-    pub(super) fn grepped(&mut self, answer: Answer<Grepped>, cx: &mut Cx<Self>) {
+    pub(super) fn grepped(&mut self, answer: Answer<ProjectMatches>, cx: &mut Cx<Self>) {
         let Some((line, _)) = self.grep() else {
             return;
         };
-        let nothing = || Grepped {
-            of: (line.query.text().to_owned(), line.flags),
+        let nothing = || ProjectMatches {
+            query: (line.query.text().to_owned(), line.flags),
             lines: Arc::default(),
-            more: false,
-            guess: None,
+            is_truncated: false,
+            suggestion: None,
         };
         let found = match answer {
             Answer::Fresh(found) | Answer::Cached(found) => found,
@@ -277,16 +277,16 @@ impl Search {
         let Some(grep) = self.grep_mut(cx) else {
             return;
         };
-        let again = !grep.busy && grep.of.as_ref() == Some(&found.of);
+        let again = !grep.busy && grep.of.as_ref() == Some(&found.query);
         grep.lines = found.lines.to_vec();
         grep.rows = entries(grep.lines.iter().map(|line| line.path.as_path()));
-        (grep.more, grep.guess, grep.busy) = (found.more, found.guess, false);
-        grep.last.clone_from(&found.of.0);
-        (grep.of, grep.stale) = (Some(found.of), false);
+        (grep.more, grep.guess, grep.busy) = (found.is_truncated, found.suggestion, false);
+        grep.last.clone_from(&found.query.0);
+        (grep.of, grep.stale) = (Some(found.query), false);
         match again {
             true => {
                 let last = grep.lines.len().saturating_sub(1);
-                grep.list.mark(grep.list.picked().min(last));
+                grep.list.select_in_place(grep.list.selected().min(last));
             }
             false => grep.list = List::default(),
         }
@@ -348,7 +348,7 @@ impl Search {
     /// Предпросмотр - на выбранной строке: её файл открыт ради неё, найденное в нём выделено.
     fn peek(&mut self, cx: &mut Cx<Self>) {
         let picked = self.grep().and_then(|(_, grep)| {
-            let line = grep.lines.get(grep.list.picked())?;
+            let line = grep.lines.get(grep.list.selected())?;
             let end = line.column + line.found.1 - line.found.0;
 
             Some((line.path.clone(), (line.line, line.column), end))
@@ -436,7 +436,7 @@ impl Search {
         let (now, page) = (cx.now, self.grep_page(cx));
         if let Some(grep) = self.grep_mut(cx) {
             let count = grep.rows.len();
-            grep.list.mark(index);
+            grep.list.select_in_place(index);
             let row = entry_of(&grep.rows, index);
             grep.list.show(row, Rows::Even { count, page }, now);
         }
@@ -474,7 +474,7 @@ impl Search {
         };
         match grep.lines.is_empty() {
             true => self.take_guess(cx),
-            false => self.open_hit(grep.list.picked(), aside, cx),
+            false => self.open_hit(grep.list.selected(), aside, cx),
         }
     }
 

@@ -27,11 +27,11 @@ use crate::{
         Servers,
         msg::{Kind, Question, Told},
     },
+    system::ServerAnswer,
     texts::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
-    world::Found,
 };
 
 /// Место вопроса об исправлениях у курсора.
@@ -96,7 +96,7 @@ impl Diag {
         }
         let actions = match reply {
             Reply::Answered(Told::Cached(said) | Told::Fresh(said)) => match &*said.found {
-                Found::Fixes(actions) => actions.clone(),
+                ServerAnswer::Fixes(actions) => actions.clone(),
                 _ => Vec::new(),
             },
             Reply::Answered(Told::Refused(_)) => Vec::new(),
@@ -167,7 +167,7 @@ impl Diag {
         let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
             return;
         };
-        if let Found::Resolved(Some(action)) = &*said.found
+        if let ServerAnswer::ResolvedFix(Some(action)) = &*said.found
             && let Some(edit) = &action.edit
         {
             Self::amend(asked, said.revision, edit, cx);

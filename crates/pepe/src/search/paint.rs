@@ -34,7 +34,7 @@ use crate::{
     },
     layout::view::PROMPT,
     panes::view::pane,
-    widget::measured,
+    widget::with_measuring_pen,
 };
 
 /// Прямоугольник `rect` от угла `area` - в окне.
@@ -57,7 +57,7 @@ fn there(area: Area) -> bool {
 pub(super) fn place(line: &Line, look: &Look, seen: &ViewReader) -> Rect {
     let area = pane(seen);
     match line.of {
-        Of::Find(_) if there(area) => measured(look, seen.fonts(), |pen| {
+        Of::Find(_) if there(area) => with_measuring_pen(look, seen.fonts(), |pen| {
             let view = find_view(line, (None, 0), None, false);
 
             inside(FindPlace::new(pen, &view, area).rect, area)
@@ -69,7 +69,7 @@ pub(super) fn place(line: &Line, look: &Look, seen: &ViewReader) -> Rect {
 /// Место предпросмотра в окошке поиска по проекту.
 pub(super) fn peek(replacing: bool, look: &Look, seen: &ViewReader) -> Rect {
     let area = pane(seen);
-    let peek = measured(look, seen.fonts(), |pen| {
+    let peek = with_measuring_pen(look, seen.fonts(), |pen| {
         GrepPlace::new(pen, area, replacing).peek
     });
     let corner = Rect::from(peek);
@@ -136,7 +136,7 @@ fn with_files<R>(
         count: files.rows.len(),
         row_at: &row_at,
         top,
-        picked: files.list.picked(),
+        picked: files.list.selected(),
         empty: t(empty),
         total: &total,
     })
@@ -161,7 +161,7 @@ fn with_grep<R>(
     let wrong = line.wrong();
     let bad = wrong.is_some();
     let status = wrong.unwrap_or_else(|| status((grep.busy, typed), &grep.lines, grep.more));
-    let picked = grep.lines.get(grep.list.picked());
+    let picked = grep.lines.get(grep.list.selected());
     let dir = picked.and_then(|line| Some(format!("{}/", line.name.rsplit_once('/')?.0)));
     let place = picked.map(|line| {
         let name = line.name.rsplit_once('/').map_or(&*line.name, |it| it.1);
@@ -183,7 +183,7 @@ fn with_grep<R>(
         count: grep.rows.len(),
         row_at: &row_at,
         top,
-        picked: entry_of(&grep.rows, grep.list.picked()),
+        picked: entry_of(&grep.rows, grep.list.selected()),
         status: &status,
         empty: empty(grep.busy, typed),
         guess: grep.guess.as_deref().filter(|_| grep.lines.is_empty()),
@@ -246,7 +246,7 @@ impl Search {
     ) -> Option<(draw::FieldSpot, f64)> {
         let (line, area) = (self.line.get(&())?, pane(seen));
         let (bad, replace) = (line.wrong(), id == 1);
-        let spot = measured(seen.look(), seen.fonts(), |pen| match &line.of {
+        let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| match &line.of {
             Of::Find(_) => {
                 let view = find_view(line, self.counter(seen), bad.as_deref(), false);
 
@@ -282,7 +282,7 @@ impl Search {
         let point = (at.x - area.left as f64, at.y - area.top as f64);
         let bad = line.wrong();
         let nowhere = HitInfo::default();
-        let found = measured(seen.look(), seen.fonts(), |pen| match &line.of {
+        let found = with_measuring_pen(seen.look(), seen.fonts(), |pen| match &line.of {
             Of::Find(_) => {
                 let view = find_view(line, self.counter(seen), bad.as_deref(), false);
                 let place = FindPlace::new(pen, &view, area);
@@ -303,7 +303,7 @@ impl Search {
                         ..HitInfo::default()
                     });
                 }
-                let list = (files.list.drawn(now), files.rows.len());
+                let list = (files.list.drawn_top(now), files.rows.len());
 
                 Ok(place
                     .under(pen, point, list)
@@ -327,7 +327,7 @@ impl Search {
                 }
 
                 Ok(with_grep(
-                    (line, grep, grep.list.drawn(now)),
+                    (line, grep, grep.list.drawn_top(now)),
                     false,
                     |view| place.under(pen, point, view),
                 ))
@@ -395,12 +395,12 @@ impl Search {
                     FindPlace::new(pen, &view, area).paint(pen, &view, lit);
                 });
             }
-            Of::File(files) => with_files((line, files, files.list.drawn(now)), seen, |view| {
+            Of::File(files) => with_files((line, files, files.list.drawn_top(now)), seen, |view| {
                 pen.part(area, |pen| {
                     FilesPlace::new(pen, area, view.count).paint(pen, view, lit);
                 });
             }),
-            Of::Grep(grep) => with_grep((line, grep, grep.list.drawn(now)), focus, |view| {
+            Of::Grep(grep) => with_grep((line, grep, grep.list.drawn_top(now)), focus, |view| {
                 let place = GrepPlace::new(&pen, area, view.replace.is_some());
                 pen.part(area, |pen| place.paint(pen, view, lit));
             }),

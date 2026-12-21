@@ -41,8 +41,8 @@
 
 # b.07 щелчок прибавляется к инерции
 @ widget/scroll.rs
--                let pushed = self.glide.filter(|glide| glide.decay == PUSH_DECAY);
-+                let pushed = self.glide;
+-                let pushed = self.animation.filter(|glide| glide.decay == PUSH_DECAY);
++                let pushed = self.animation;
 
 # b.08 инерция не гаснет
 @ widget/scroll.rs
@@ -67,8 +67,8 @@
 
 # b.12 пальцы двигают от конечного места, а не от нарисованного
 @ widget/scroll.rs
--                let to = within(drawn + path, drawn, span.last);
-+                let to = within(span.at + path, drawn, span.last);
+-                let to = clamp_to_range(drawn + path, drawn, span.max);
++                let to = clamp_to_range(span.position + path, drawn, span.max);
 
 # b.13 отрыв пальцев бросает инерцию от конечного места
 @ widget/scroll.rs
@@ -77,13 +77,13 @@
 
 # b.14 предела у конца файла нет
 @ texts/open.rs
--            last: self.editor.rows() as f64 - 1.0,
-+            last: self.editor.rows() as f64 + 10.0,
+-            max: self.editor.rows() as f64 - 1.0,
++            max: self.editor.rows() as f64 + 10.0,
 
 # b.15 у предела доезд замедляется: часть пути за ним забыта
 @ widget/scroll.rs
--        self.glide = Glide::new(path, goal - to, decay, now);
-+        self.glide = Glide::new(to - drawn, 0.0, decay, now);
+-        self.animation = MoveAnimation::new(path, goal - to, decay, now);
++        self.animation = MoveAnimation::new(to - drawn, 0.0, decay, now);
 
 # b.16 место за пределом дёргается назад
 @ widget/scroll.rs
@@ -104,13 +104,13 @@
 
 # b.19 курсор показывается в ряду под нижним краем
 @ texts/open.rs
--            .show((row, row + 1.0), page, self.editor.top(), now);
-+            .show((row, row), page, self.editor.top(), now);
+-            .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
++            .scroll_into_view((row, row), page, self.editor.top(), now);
 
 # b.20 курсор справа от края не показывается
 @ texts/open.rs
--        (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
-+        (self.across).show((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
+-        (self.across).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
++        (self.across).scroll_into_view((cell, cell + 1.0), columns + 1e6, self.editor.left(), now)
 
 # b.21 страница встаёт сразу
 @ texts/edit.rs
@@ -131,13 +131,13 @@
 
 # b.24 вбок листается без предела
 @ texts/open.rs
--            last: if wraps { 0.0 } else { longest - columns },
-+            last: if wraps { 0.0 } else { longest + columns },
+-            max: if wraps { 0.0 } else { longest - columns },
++            max: if wraps { 0.0 } else { longest + columns },
 
 # b.25 переносимый текст едет вбок
 @ texts/open.rs
--            last: if wraps { 0.0 } else { longest - columns },
-+            last: if wraps { 50.0 } else { longest - columns },
+-            max: if wraps { 0.0 } else { longest - columns },
++            max: if wraps { 50.0 } else { longest - columns },
 
 # b.26 перечитывание обрывает доезд
 @ texts/open.rs
@@ -147,7 +147,7 @@
 
 # b.27 перечитывание прыгает в конец доезда
 @ widget/scroll.rs
-     pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<Paused>) {
+     pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
 -        let shift = self.drawn(at, now) - at;
 +        let shift = 0.0;
 
@@ -190,18 +190,18 @@
 # b.35 протяжка ползунка не останавливает доезд
 @ widget/scroll.rs
 -        let stopped = self.stop(at, now);
-         self.moved = Some(now);
+         self.last_scroll = Some(now);
 +        let stopped = 0.0;
 
 # b.36 полоса гаснет в руке
 @ widget/scroll.rs
--self.hovered || self.grip.is_some()
+-self.hovered || self.thumb_grab_offset.is_some()
 +self.hovered
 
 # b.37 меню у текста не едет вбок
 @ texts/view.rs
--        x: view.across.map(|glide| glide.against(cell)),
-+        x: view.across.map(|glide| glide.against(0.0)),
+-        x: view.across.map(|glide| glide.reversed_in_units(cell)),
++        x: view.across.map(|glide| glide.reversed_in_units(0.0)),
 
 # b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs

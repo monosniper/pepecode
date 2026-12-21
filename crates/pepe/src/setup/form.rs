@@ -65,7 +65,7 @@ impl Setup {
             body,
             pinned: 0,
             picked: open.row,
-            scroll: open.sight.drawn(now) as f32,
+            scroll: open.sight.drawn_top(now) as f32,
             file: &sees.file,
             editing,
             shift: self.shift,
@@ -183,7 +183,7 @@ impl Setup {
                 edges: &spans,
                 page: 1,
                 view,
-                last: (total - view).max(0.0),
+                max_top: (total - view).max(0.0),
             };
             if row < spans.len() {
                 open.sight.show(row, rows, now);

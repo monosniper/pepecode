@@ -14,11 +14,11 @@ use crate::{
     },
     hints::view::{InlayHints, SignatureHint},
     popup::view::OpenMenu,
+    system::ServerEvent,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Text, Viewport},
     },
-    world::ServerSignal,
 };
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha beta\ngamma\n"), ("b.rs", "b\n")];
@@ -497,7 +497,7 @@ fn faults(h: &mut Harness) {
         code: None,
     };
     let problems = vec![problem(0, 5, "нет alpha"), problem(1, 5, "нет gamma")];
-    h.signal(|| ServerSignal::Problems {
+    h.signal(|| ServerEvent::Problems {
         path: path.clone(),
         revision,
         problems: problems.clone(),

@@ -15,9 +15,9 @@ use crate::{
         msg::{Answer as Needed, Purpose, Question},
     },
     status::msg::StatusMsg,
+    system::DiskStamp,
     texts::view::Text,
-    widget::list::Sight,
-    world::DiskStamp,
+    widget::list::ListScroll,
 };
 use pepe_lib::viewers::{
     archive::{self, Listing},
@@ -41,7 +41,7 @@ impl Viewers {
             ViewKind::Archive(format) => Shows::Archive(Packed {
                 format,
                 listing: None,
-                sight: Sight::default(),
+                sight: ListScroll::default(),
                 unpacking: false,
                 target: None,
             }),
@@ -78,7 +78,7 @@ impl Viewers {
                 });
             }
             ViewKind::Video => {
-                let query = Query::new(WorkQueue::Reads, move |world| world.video(&owned));
+                let query = Query::new(WorkQueue::Reads, move |world| world.video_preview(&owned));
                 let query = query
                     .in_slot(slot)
                     .indicator(WorkIndicator::ReadingVideoFrame);

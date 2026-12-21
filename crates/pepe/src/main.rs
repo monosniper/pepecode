@@ -12,9 +12,9 @@ use pepe::{
     servers::msg::ServersMsg,
     session::msg::SessionMsg,
     status::msg::StatusMsg,
+    system::{self, ApplyFn, Launch, StartupTask},
     texts::msg::{How, TextsMsg},
     vcs::msg::VcsMsg,
-    world::{self, Late, Launch, Then},
 };
 use pepe_lib::{
     config::settings,
@@ -25,8 +25,8 @@ use pepe_lib::{
 };
 
 /// Запасные шрифты системы (эмодзи, CJK): до них такие знаки рисуются заглушкой.
-fn fonts() -> Late {
-    Box::new(|_| -> Then {
+fn fonts() -> StartupTask {
+    Box::new(|_| -> ApplyFn {
         let base = platform::system_fonts();
 
         Box::new(move |exec| exec.system_fonts(&base))
@@ -34,8 +34,8 @@ fn fonts() -> Late {
 }
 
 /// Значок приложения - установленный, из темы значков пользователя; нет его - заголовок без него.
-fn favicon() -> Late {
-    Box::new(|scale| -> Then {
+fn favicon() -> StartupTask {
+    Box::new(|scale| -> ApplyFn {
         // С запасом: уменьшение усредняет участки, большой источник даёт чёткий край.
         let size = if scale > 1.5 { 512 } else { 256 };
         let path = format!("icons/hicolor/{size}x{size}/apps/pepe.png");
@@ -57,7 +57,7 @@ fn main() -> ExitCode {
     {
         return pepe::measure::run();
     }
-    let (config, state) = world::dirs();
+    let (config, state) = system::dirs();
     log::start(state.clone());
     guard::install();
     let launch = match Launch::parse(env::args_os().skip(1), || projects::last(state.as_deref())) {
@@ -79,7 +79,7 @@ fn main() -> ExitCode {
     let shown = (file.as_deref())
         .map(|file| pepe_lib::infra::dirs::shorten_home(file, &home.clone().unwrap_or_default()))
         .unwrap_or_default();
-    let run = world::run(launch.root, state, vec![favicon(), fonts()], |exec| {
+    let run = system::run(launch.root, state, vec![favicon(), fonts()], |exec| {
         exec.send(ConfigMsg::Settings(Box::new(settings)));
         exec.send(ConfigMsg::File { file, home, shown });
         if let Some(problem) = problems.into_iter().next() {

@@ -93,7 +93,7 @@ impl Listed {
         let y = at.y - area.top as f64;
         let size = (row_height(seen.look().scale.ui), area.height);
 
-        self.list.under(y, size, self.rows.len(), now)
+        self.list.row_at(y, size, self.rows.len(), now)
     }
 
     pub(super) fn under(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
@@ -124,14 +124,14 @@ impl Listed {
             .rows
             .iter()
             .map(|(text, path)| (text.as_str(), path.as_path()));
-        let top = self.list.drawn(now);
+        let top = self.list.drawn_top(now);
         out.part(area, |out| {
             let mut pen = Pen {
                 out,
                 look,
                 fonts: seen.fonts(),
             };
-            pen.files_list(area, rows, (self.list.picked(), lit), top);
+            pen.files_list(area, rows, (self.list.selected(), lit), top);
         });
     }
 }

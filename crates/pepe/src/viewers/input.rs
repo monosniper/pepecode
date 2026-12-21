@@ -70,7 +70,7 @@ impl Viewers {
                 count: packed.count(),
                 page,
             };
-            packed.sight.push(lines, rows, now);
+            packed.sight.scroll_smoothly(lines, rows, now);
         }
     }
 

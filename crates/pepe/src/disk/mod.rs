@@ -28,11 +28,11 @@ use crate::{
             WorkQueue,
         },
     },
+    system::{DiskStamp, Replacement, System, WatchEvent},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{DiskStamp, Swap, Watched, World},
 };
 use check::compare;
 use msg::{Check, DiskEvent, DiskMsg, Settings, Tally, Written};
@@ -158,9 +158,9 @@ impl ComputeView<FileQuestion> for Asked {
 struct Watch(PathBuf);
 
 impl SubscriptionSource for Watch {
-    type Item = Watched;
+    type Item = WatchEvent;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<Watched>) {
+    fn open(self, world: &dyn System, feed: SubscriptionSender<WatchEvent>) {
         world.watch(self.0, feed);
     }
 }
@@ -275,7 +275,13 @@ impl Disk {
 
     /// Замена в файлах `files`: каждый пишется своей работой, если с тех пор, как его прочли для
     /// замены, он тот же; у открытого с правками файл не трогается.
-    fn swap(&mut self, files: Vec<PathBuf>, swap: &Arc<Swap>, done: Tally, cx: &mut Cx<Self>) {
+    fn swap(
+        &mut self,
+        files: Vec<PathBuf>,
+        swap: &Arc<Replacement>,
+        done: Tally,
+        cx: &mut Cx<Self>,
+    ) {
         let (left, tally) = self.swapping.get_or_insert_default();
         tally.count += done.count;
         tally.files += done.files;
@@ -283,12 +289,14 @@ impl Disk {
         for path in files {
             if cx.read::<Text>(&path).is_some_and(|text| text.dirty) {
                 let why = t(Label::ChangedMeanwhile);
-                tally.failed.push(swap.refused(&path, why));
+                tally.failed.push(swap.failure_message(&path, why));
                 continue;
             }
             *left += 1;
             let (file, swap) = (path.clone(), swap.clone());
-            let query = Query::new(WorkQueue::Writes, move |world| world.swap(&file, &swap));
+            let query = Query::new(WorkQueue::Writes, move |world| {
+                world.replace_in_file(&file, &swap)
+            });
             cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
                 DiskMsg::Swapped {
                     path: path.clone(),
@@ -355,8 +363,8 @@ impl Component for Disk {
 
     fn handle(&mut self, msg: DiskMsg, cx: &mut Cx<Self>) {
         match msg {
-            DiskMsg::Seen(Watched::Paths(paths)) => self.seen(paths, cx),
-            DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
+            DiskMsg::Seen(WatchEvent::Paths(paths)) => self.seen(paths, cx),
+            DiskMsg::Seen(WatchEvent::EventsLost) | DiskMsg::Sweep => self.sweep(cx),
             DiskMsg::Checked {
                 path,
                 revision,
@@ -396,7 +404,7 @@ impl Component for Disk {
             DiskMsg::Live { path, live: true } => _ = self.live.insert(path),
             DiskMsg::Live { path, live: false } => _ = self.live.remove(&path),
             DiskMsg::Settings(Settings { file, values }, asker) => {
-                let write = move |world: &dyn World| world.settings(&file, &values);
+                let write = move |world: &dyn System| world.write_settings(&file, &values);
                 let query =
                     Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
                 cx.answer_with_query(asker, query, |answer| match answer {

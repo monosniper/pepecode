@@ -5,7 +5,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     exec::{Reply, work::Answer},
     need::msg as need,
-    world::{ChatSignal, Pasted},
+    system::{ChatEvent, ClipboardRead},
 };
 
 #[derive(Debug)]
@@ -15,7 +15,7 @@ pub enum TalkMsg {
     /// Ответ `Need` о Claude Code.
     Present(Reply<need::Answer>),
     /// Буфер обмена прочитан для строки `number`.
-    Pasted(u64, Pasted),
+    Pasted(u64, ClipboardRead),
     /// Стенограмма нового чата в каталоге `root` создана или нет; `text` - его первое сообщение.
     Made {
         root: PathBuf,
@@ -23,7 +23,7 @@ pub enum TalkMsg {
         answer: Answer<Result<PathBuf, String>>,
     },
     /// Процесс чата `chat` сказал.
-    Said(u64, ChatSignal),
+    Said(u64, ChatEvent),
     /// Ответ на первый в очереди запрос разрешения.
     Permit(bool),
     /// Сохранённые чаты списком в панели файлов.

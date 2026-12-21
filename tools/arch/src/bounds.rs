@@ -294,9 +294,9 @@ fn named(source: &Source) -> Vec<(String, usize)> {
     named
 }
 
-/// Н2: `exec/`, `world/`, `widget/` компонентов не знают; списки - в `list.rs`.
+/// Н2: `exec/`, `system/`, `widget/` компонентов не знают; списки - в `registry.rs`.
 fn imports(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
-    if !["exec", "world", "widget"].contains(&source.dir()) {
+    if !["exec", "system", "widget"].contains(&source.dir()) {
         return;
     }
     for (name, line) in named(source) {

@@ -211,8 +211,8 @@
 
 # 9.39 строение не спрашивается
 @ servers/follow.rs
--        if abilities.own.symbols {
-+        if abilities.own.symbols && path.as_os_str().is_empty() {
+-        if abilities.capabilities.symbols {
++        if abilities.capabilities.symbols && path.as_os_str().is_empty() {
 
 # 9.40 сброс Servers забывает отложенное
 @ servers/mod.rs
@@ -278,19 +278,19 @@
 +            request::<Completion>(sub, &params, Some(DependsOn::Project), |result| {
 
 # 9.51 замечания к чужой версии показаны
-@ world/serve.rs
+@ system/server_processes.rs
 -            Some(doc) if version.is_some_and(|version| version != doc.version) => {
 +            Some(doc) if version.is_some_and(|version| version < doc.version) => {
 
 # 9.52 ответ сервера не будит цикл
-@ world/serve.rs
+@ system/server_processes.rs
                      answer.send(refusal.map_or(Ok(result.unwrap_or_default()), Err));
 -                    wake();
 
 # 9.53 отказ на приветствие принят за готовность
-@ world/said.rs
+@ system/server_messages.rs
 -        if let Some(refusal) = refusal(message) {
--            return ServerSignal::Refused(refusal);
+-            return ServerEvent::InitializeFailed(refusal);
 -        }
 
 # 9.54 окошек нехватки сразу несколько
@@ -385,5 +385,5 @@
 
 # 9.72 правка уходит целиком
 @ servers/mod.rs
--                    joined(&journal?.since(known)?, most)
-+                    joined(&journal?.since(known)?, most.min(0))
+-                    |known, most| joined(&journal?.since(known)?, most),
++                    |known, most| joined(&journal?.since(known)?, most.min(0)),

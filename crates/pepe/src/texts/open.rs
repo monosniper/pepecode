@@ -28,8 +28,8 @@ use crate::{
         view::{Point, Rect},
     },
     panes::view::text_area,
-    widget::scroll::{Bar, Scroll, Span},
-    world::DiskStamp,
+    system::DiskStamp,
+    widget::scroll::{Scroll, ScrollRange, ScrollbarGeometry},
 };
 
 pub(super) struct Open {
@@ -124,21 +124,21 @@ impl Open {
     }
 
     /// Ряды: верх и наибольший верх.
-    fn rows_span(&self) -> Span {
-        Span {
-            at: self.editor.top(),
-            last: self.editor.rows() as f64 - 1.0,
+    fn rows_span(&self) -> ScrollRange {
+        ScrollRange {
+            position: self.editor.top(),
+            max: self.editor.rows() as f64 - 1.0,
         }
     }
 
     /// Ячейки: левый край и наибольший при `columns` видимых; переносимый текст вбок не ходит.
-    fn cells_span(&self, columns: f64) -> Span {
+    fn cells_span(&self, columns: f64) -> ScrollRange {
         let longest = self.editor.buffer().longest_line() as f64;
         let wraps = self.editor.wrap_width() > 0;
 
-        Span {
-            at: self.editor.left(),
-            last: if wraps { 0.0 } else { longest - columns },
+        ScrollRange {
+            position: self.editor.left(),
+            max: if wraps { 0.0 } else { longest - columns },
         }
     }
 
@@ -153,7 +153,7 @@ impl Open {
 
     /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
     pub(super) fn due(&self, now: Instant) -> Option<(Instant, bool)> {
-        let dues = [self.down.due(now), self.across.due(now)];
+        let dues = [self.down.next_redraw(now), self.across.next_redraw(now)];
         let frames = |&(at, frames): &(Instant, bool)| (!frames, at);
 
         dues.into_iter().flatten().min_by_key(frames)
@@ -190,12 +190,12 @@ impl Open {
     /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; доезд не
     /// прерван.
     pub(super) fn append(&mut self, text: String, room: Option<Room>, now: Instant) {
-        let (last, top) = (self.rows_span().last, self.editor.top());
+        let (last, top) = (self.rows_span().max, self.editor.top());
         self.under_way(Command::Append(text), now);
         if let Some(Room { page, .. }) = room
             && last < top + page
         {
-            let grown = self.rows_span().last;
+            let grown = self.rows_span().max;
             self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
         }
     }
@@ -288,7 +288,7 @@ impl Open {
             (Follow::Reveal, Some(room)) => self.reveal(room, now),
             (Follow::Land { center }, Some(Room { columns, page, .. })) => {
                 let row = self.editor.row_at(self.editor.cursor());
-                let rows = (self.down).land((row, center), page, self.rows_span(), now);
+                let rows = (self.down).scroll_to_row((row, center), page, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
                 self.shift((cells, rows));
             }
@@ -311,7 +311,7 @@ impl Open {
         let row = self.editor.row_at(self.editor.cursor()) as f64;
         let rows = self
             .down
-            .show((row, row + 1.0), page, self.editor.top(), now);
+            .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
         let cells = self.reveal_cell(columns, now);
         self.shift((cells, rows));
     }
@@ -319,7 +319,7 @@ impl Open {
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
         let cell = cursor_column(&self.editor);
 
-        (self.across).show((cell, cell + 1.0), columns, self.editor.left(), now)
+        (self.across).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
     /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; доезды прерваны.
@@ -327,16 +327,16 @@ impl Open {
         let (cells, rows) = (self.cells_span(columns), self.rows_span());
         let mut shift = (0.0, 0.0);
         if across != 0.0 {
-            shift.0 = self.across.nudge(across, cells, now);
+            shift.0 = self.across.scroll_by(across, cells, now);
         }
         if down != 0.0 {
-            shift.1 = self.down.nudge(down, rows, now);
+            shift.1 = self.down.scroll_by(down, rows, now);
         }
         self.shift(shift);
     }
 
     /// Ползунок полосы `bar` ведут на высоте `y` области.
-    pub(super) fn drag_bar(&mut self, y: f64, bar: Bar, now: Instant) {
+    pub(super) fn drag_bar(&mut self, y: f64, bar: ScrollbarGeometry, now: Instant) {
         let rows = self.down.drag_bar(y, bar, self.editor.top(), now);
         self.shift((0.0, rows));
     }
@@ -391,7 +391,7 @@ impl Open {
 
     /// Видимость полосы прокрутки.
     pub(super) fn bar(&self, now: Instant) -> u32 {
-        self.down.bar(now)
+        self.down.scrollbar_alpha(now)
     }
 
     /// Когда текст стоит: после последнего доезда.

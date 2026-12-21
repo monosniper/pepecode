@@ -44,11 +44,11 @@ use crate::{
         msg::{Kind, Question, Told},
     },
     status::msg::StatusMsg,
+    system::ServerAnswer,
     texts::{
         msg::TextsEvent,
         view::{Decorations, HoveredChar, Text, Viewport, facing},
     },
-    world::Found,
 };
 use card::{card, card_path};
 use crumbs::Bar;
@@ -239,7 +239,7 @@ impl Hints {
         let Reply::Answered(Told::Cached(said) | Told::Fresh(said)) = reply else {
             return;
         };
-        let Found::Info(Some(hover)) = &*said.found else {
+        let ServerAnswer::Hover(Some(hover)) = &*said.found else {
             return;
         };
         if self.word.as_ref() != Some(&word) || said.revision != word.revision {
@@ -269,7 +269,7 @@ impl Hints {
     /// Адрес `url` - браузеру.
     fn browse(url: String, cx: &mut Cx<Self>) {
         let address = url.clone();
-        let browse = Query::new(WorkQueue::Programs, move |world| world.browse(&address));
+        let browse = Query::new(WorkQueue::Programs, move |world| world.open_url(&address));
         cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
     }
 }

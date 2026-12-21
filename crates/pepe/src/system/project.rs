@@ -16,7 +16,7 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, Text, t};
 
 /// Поиск по проекту.
-pub struct Grep {
+pub struct ProjectQuery {
     pub root: PathBuf,
     pub query: Arc<Query>,
     /// Искомое, каким его набрали.
@@ -27,18 +27,18 @@ pub struct Grep {
 
 /// Найденное по проекту.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Grepped {
+pub struct ProjectMatches {
     /// Искомое и переключатели.
-    pub of: (String, Flags),
+    pub query: (String, Flags),
     pub lines: Arc<[Line]>,
     /// Найдено больше, чем в `lines`.
-    pub more: bool,
+    pub is_truncated: bool,
     /// Не нашлось ничего, а в проекте есть близкое имя.
-    pub guess: Option<String>,
+    pub suggestion: Option<String>,
 }
 
-pub fn grep(grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
-    let Grep {
+pub fn search_project(grep: &ProjectQuery, still: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {
+    let ProjectQuery {
         root,
         query,
         text,
@@ -48,53 +48,57 @@ pub fn grep(grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
     let (lines, more) = scan::search(root, query, encodings, &stale);
     let guesses = lines.is_empty() && still() && !query.flags().regex;
 
-    Grepped {
-        of: (text.clone(), query.flags()),
+    ProjectMatches {
+        query: (text.clone(), query.flags()),
         lines: lines.into(),
-        more,
-        guess: guesses.then(|| scan::guess(root, text, &stale)).flatten(),
+        is_truncated: more,
+        suggestion: guesses.then(|| scan::guess(root, text, &stale)).flatten(),
     }
 }
 
 /// Что чем заменять.
 #[derive(Debug)]
-pub struct Swap {
+pub struct Replacement {
     pub root: PathBuf,
     pub query: Arc<Query>,
-    pub with: String,
+    pub new_text: String,
 }
 
-impl Swap {
-    pub fn by(&self) -> (&Query, &str) {
-        (&self.query, &self.with)
+impl Replacement {
+    pub fn query_and_replacement(&self) -> (&Query, &str) {
+        (&self.query, &self.new_text)
     }
 
     /// Файл `path` и почему он не заменён.
-    pub fn refused(&self, path: &Path, why: &str) -> String {
+    pub fn failure_message(&self, path: &Path, why: &str) -> String {
         format!("{}: {why}", relative(path, &self.root).display())
     }
 }
 
 /// Есть ли в файле что менять; знак не его кодировки - есть: о нём скажет запись.
-pub fn fits(path: &Path, swap: &Swap) -> bool {
-    !matches!(swapped(path, swap.by()), Ok(None))
+pub fn has_matches(path: &Path, swap: &Replacement) -> bool {
+    !matches!(swapped(path, swap.query_and_replacement()), Ok(None))
 }
 
 /// Меняет файл; итог - сколько замен или отказ словами. `meanwhile` - между чтением и записью.
-pub fn swap(path: &Path, swap: &Swap, meanwhile: impl FnOnce()) -> Result<usize, String> {
-    let done = ready(path, swap.by()).and_then(|ready| {
+pub fn replace_in_file(
+    path: &Path,
+    swap: &Replacement,
+    meanwhile: impl FnOnce(),
+) -> Result<usize, String> {
+    let done = ready(path, swap.query_and_replacement()).and_then(|ready| {
         meanwhile();
 
         ready.map_or(Ok(0), |ready| ready.write())
     });
 
     done.map_err(|refusal| match refusal {
-        Refusal::Changed => swap.refused(path, t(Text::ChangedMeanwhile)),
+        Refusal::Changed => swap.failure_message(path, t(Text::ChangedMeanwhile)),
         Refusal::Unencodable(sign) => {
             let name = relative(path, &swap.root).display();
 
             Phrase::Unencodable(&name, sign).to_string()
         }
-        Refusal::Failed(error) => swap.refused(path, &error.to_string()),
+        Refusal::Failed(error) => swap.failure_message(path, &error.to_string()),
     })
 }

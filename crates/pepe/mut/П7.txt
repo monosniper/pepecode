@@ -187,7 +187,7 @@
  self.leave_failed(cx);
 
 # 7.39 каталог, появившийся при подписке на предка, не слушается
-@ world/watch.rs
+@ system/folder_watcher.rs
 -        (*armed, again) = (wanted, false);
 +        *armed = wanted;
 +        return;

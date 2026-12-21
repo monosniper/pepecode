@@ -19,7 +19,7 @@ use pepe_lib::{
 use super::DiskStamp;
 
 /// Файла нет: нет его самого или каталога на пути к нему.
-fn absent(error: &io::Error) -> bool {
+fn is_not_found(error: &io::Error) -> bool {
     use io::ErrorKind::{NotADirectory, NotFound};
 
     matches!(error.kind(), NotFound | NotADirectory)
@@ -28,7 +28,7 @@ fn absent(error: &io::Error) -> bool {
 pub(super) fn stamp(path: &Path) -> io::Result<Option<DiskStamp>> {
     match fs::metadata(path) {
         Ok(file) => Ok(Some((file.modified().ok(), file.len()))),
-        Err(error) if absent(&error) => Ok(None),
+        Err(error) if is_not_found(&error) => Ok(None),
         Err(error) => Err(error),
     }
 }
@@ -40,13 +40,13 @@ pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer,
 }
 
 /// Имя каталога восстановления окна без проекта: у сеансов проектов имя начинается с `%`.
-const LOOSE: &str = "no-project";
+const NO_PROJECT_DIR: &str = "no-project";
 
 /// Каталог восстановления проекта `root` в каталоге состояния `state`; пустой корень - окно
 /// без проекта.
 fn recovery(state: &Path, root: &Path) -> PathBuf {
     let name = match root.as_os_str().is_empty() {
-        true => LOOSE.into(),
+        true => NO_PROJECT_DIR.into(),
         false => session_name(root),
     };
 
@@ -77,12 +77,12 @@ pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[Rescued
 }
 
 /// Файл каталога состояния `name`.
-pub(crate) fn recall(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
+pub(crate) fn read_state(state: Option<&Path>, name: &Path) -> Option<Vec<u8>> {
     read_regular(&state?.join(name), STATE).ok()
 }
 
 /// Файлы каталога состояния - заменой, каталоги на пути создаются; отказ - в журнал.
-pub(crate) fn keep(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
+pub(crate) fn write_state(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
     let Some(state) = state else {
         return;
     };
@@ -100,21 +100,21 @@ pub(crate) fn keep(state: Option<&Path>, files: &[(PathBuf, Vec<u8>)]) {
 
 /// Окно, каким его закрыли: развёрнутое или размер.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub(crate) enum Kept {
+pub(crate) enum SavedWindow {
     Maximized,
     Size(u32, u32),
 }
 
 /// Окно из файла `window` каталога состояния.
-pub(crate) fn kept_window(state: Option<&Path>) -> Option<Kept> {
-    let kept = recall(state, Path::new(WINDOW))?;
+pub(crate) fn saved_window(state: Option<&Path>) -> Option<SavedWindow> {
+    let kept = read_state(state, Path::new(WINDOW))?;
     let kept = String::from_utf8_lossy(&kept);
     if kept.trim() == "maximized" {
-        return Some(Kept::Maximized);
+        return Some(SavedWindow::Maximized);
     }
     let (width, height) = kept.trim().split_once(' ')?;
 
-    Some(Kept::Size(width.parse().ok()?, height.parse().ok()?))
+    Some(SavedWindow::Size(width.parse().ok()?, height.parse().ok()?))
 }
 
 /// Файл окна в каталоге состояния.

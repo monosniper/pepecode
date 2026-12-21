@@ -17,11 +17,11 @@ use crate::{
     },
     panes::view::ShownFiles,
     status::msg::StatusMsg,
+    system::GitOutput,
     texts::{
         msg::{Aim, Cause, TextsMsg},
         view::{Caret, Decorations, Journal, Text},
     },
-    world::GitSaid,
 };
 
 impl ComputeView<Decorations> for Lines {
@@ -92,7 +92,7 @@ impl Vcs {
         let file = path.clone();
         let query = Query::new(WorkQueue::Git, move |world| {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
-                return GitSaid(Some(String::new()));
+                return GitOutput(Some(String::new()));
             };
             let name = name.to_string_lossy();
 
@@ -115,7 +115,7 @@ impl Vcs {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitSaid>,
+        answer: Answer<GitOutput>,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&path) else {
@@ -193,13 +193,13 @@ impl Vcs {
         let (file, base, revision) = (path.clone(), base.clone(), text.revision());
         let query = Query::new(WorkQueue::Git, move |world| {
             let (Some(dir), Some(name)) = (file.parent(), file.file_name()) else {
-                return GitSaid(Some(String::new()));
+                return GitOutput(Some(String::new()));
             };
             let name = name.to_string_lossy();
             // Рабочий каталог просмотра - частичный клон: содержимое git дочитывает с сервера.
             let diff = ["diff", "-U0", &base, "HEAD", "--", &name];
 
-            GitSaid(Some(world.git(dir, &diff, NETWORK).unwrap_or_default()))
+            GitOutput(Some(world.git(dir, &diff, NETWORK).unwrap_or_default()))
         });
         let question = format!("diff {}", self.review.as_ref().map_or("", |it| &it.base));
         let query = query.cached_for(DependsOn::File(path.clone()), question);
@@ -220,7 +220,7 @@ impl Vcs {
         &mut self,
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitSaid>,
+        answer: Answer<GitOutput>,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&path) else {

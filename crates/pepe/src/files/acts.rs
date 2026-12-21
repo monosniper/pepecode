@@ -144,7 +144,7 @@ impl Files {
             None => {
                 if let Some(shelf) = self.shelf.get_mut(&(), cx) {
                     let (top, rows) = (shelf.sight.top(), shelf.rows(page));
-                    shelf.sight.roll(-top, rows, now);
+                    shelf.sight.scroll_by(-top, rows, now);
                 }
             }
         }

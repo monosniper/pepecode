@@ -32,7 +32,7 @@ use serde_json::{Value, json};
 
 /// Каким запустить сервер языка.
 #[derive(Clone, Debug)]
-pub struct Start {
+pub struct ServerStart {
     pub root: PathBuf,
     pub command: Vec<OsString>,
     /// Настройки сервера в приветствии.
@@ -41,7 +41,7 @@ pub struct Start {
 
 /// Уведомление серверу языка о тексте.
 #[derive(Clone, Debug)]
-pub enum Note {
+pub enum DocumentNotice {
     Open {
         text: Snapshot,
         /// Имя языка по протоколу.
@@ -55,63 +55,63 @@ pub enum Note {
     Close(PathBuf),
 }
 
-impl Note {
+impl DocumentNotice {
     pub fn path(&self) -> &Path {
         match self {
-            Note::Open { text, .. } | Note::Change { text, .. } => text.path(),
-            Note::Close(path) => path,
+            DocumentNotice::Open { text, .. } | DocumentNotice::Change { text, .. } => text.path(),
+            DocumentNotice::Close(path) => path,
         }
     }
 
     /// Письмо серверу; `version` - номер текста у него. Большой текст собирается здесь.
-    pub fn letter(self, version: i32) -> Value {
+    pub fn into_message(self, version: i32) -> Value {
         let uri = lsp::uri(self.path());
         match self {
-            Note::Open { text, language } => {
+            DocumentNotice::Open { text, language } => {
                 let language = language.to_owned();
                 let text_document = TextDocumentItem::new(uri, language, version, text.text());
 
-                notice::<DidOpenTextDocument>(&DidOpenTextDocumentParams { text_document })
+                notification::<DidOpenTextDocument>(&DidOpenTextDocumentParams { text_document })
             }
-            Note::Change { text, part } => {
+            DocumentNotice::Change { text, part } => {
                 let whole = || TextDocumentContentChangeEvent {
                     range: None,
                     range_length: None,
                     text: text.text(),
                 };
 
-                notice::<DidChangeTextDocument>(&DidChangeTextDocumentParams {
+                notification::<DidChangeTextDocument>(&DidChangeTextDocumentParams {
                     text_document: VersionedTextDocumentIdentifier::new(uri, version),
                     content_changes: vec![part.unwrap_or_else(whole)],
                 })
             }
-            Note::Close(_) => {
+            DocumentNotice::Close(_) => {
                 let text_document = TextDocumentIdentifier::new(uri);
 
-                notice::<DidCloseTextDocument>(&DidCloseTextDocumentParams { text_document })
+                notification::<DidCloseTextDocument>(&DidCloseTextDocumentParams { text_document })
             }
         }
     }
 }
 
 /// Письмо с уведомлением `N`.
-pub fn notice<N: Notification>(params: &N::Params) -> Value {
+pub fn notification<N: Notification>(params: &N::Params) -> Value {
     json!({"jsonrpc": "2.0", "method": N::METHOD, "params": params})
 }
 
 /// Ответ сервера языка, разобранный по виду вопроса; позиции в строках - в единицах UTF-16.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Found {
+pub enum ServerAnswer {
     /// Файл, строка и позиция.
     Places(Vec<(PathBuf, usize, usize)>),
-    Info(Option<Hover>),
-    Completed(Option<CompletionResponse>),
+    Hover(Option<Hover>),
+    Completions(Option<CompletionResponse>),
     Signature(Option<SignatureHelp>),
     Fixes(Vec<CodeActionOrCommand>),
-    Resolved(Option<Box<CodeAction>>),
+    ResolvedFix(Option<Box<CodeAction>>),
     Inlays(Inlays),
     Symbols(Option<Arc<DocumentSymbolResponse>>),
-    Types(Vec<TypeHierarchyItem>),
+    TypeHierarchy(Vec<TypeHierarchyItem>),
     Tokens(Arc<[Token]>),
 }
 
@@ -127,23 +127,23 @@ impl PartialEq for Inlays {
 
 /// Ответ сервера языка; отказ - его слова. Полоса помнит только ответы.
 #[derive(Clone, Debug, PartialEq)]
-pub struct ServerReply(pub Result<Arc<Found>, String>);
+pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 
 /// Что сервер объявил о себе.
 #[derive(Debug, Default)]
-pub struct Abilities {
-    pub own: ServerCapabilities,
+pub struct ServerFeatures {
+    pub capabilities: ServerCapabilities,
     /// Класс цвета каждого вида токенов; пусто - токенов он не даёт.
     pub legend: Arc<[Option<Class>]>,
 }
 
 /// Что прислал процесс сервера сам.
 #[derive(Debug)]
-pub enum ServerSignal {
+pub enum ServerEvent {
     /// Сервер готов к вопросам.
-    Ready(Box<Abilities>),
+    Ready(Box<ServerFeatures>),
     /// Сервер ответил на приветствие отказом.
-    Refused(String),
+    InitializeFailed(String),
     /// Процесс не запустился.
     NotStarted(String),
     /// Ход работы с меткой и её доля в процентах.
@@ -155,7 +155,7 @@ pub enum ServerSignal {
         problems: Vec<Problem>,
     },
     /// Процесс кончился.
-    Lost,
+    Exited,
 }
 
 /// Слова сервера об отказе в ответе `message`.
@@ -165,11 +165,11 @@ pub fn refusal(message: &Value) -> Option<String> {
     Some(Phrase::ServerSays(&said.unwrap_or(t(Text::NoExplanation))).to_string())
 }
 
-impl ServerSignal {
+impl ServerEvent {
     /// Ответ `message` на приветствие.
-    pub fn greeted(message: &mut Value) -> ServerSignal {
+    pub fn from_initialize(message: &mut Value) -> ServerEvent {
         if let Some(refusal) = refusal(message) {
-            return ServerSignal::Refused(refusal);
+            return ServerEvent::InitializeFailed(refusal);
         }
         let result = message.get_mut("result").map(Value::take);
         let result = result.unwrap_or_default();
@@ -182,17 +182,20 @@ impl ServerSignal {
         };
         let legend = legend(&said).into();
 
-        ServerSignal::Ready(Box::new(Abilities { own, legend }))
+        ServerEvent::Ready(Box::new(ServerFeatures {
+            capabilities: own,
+            legend,
+        }))
     }
 
     /// Уведомление `message`, если оно нужно редактору. `known` - какой текст сервер держит под
     /// этим путём и версией; `Break` - версия другая, замечания к ней не нужны.
-    pub fn said(
+    pub fn from_notification(
         message: &mut Value,
         known: impl FnOnce(&Path, Option<i32>) -> ControlFlow<(), Option<u64>>,
-    ) -> Option<ServerSignal> {
+    ) -> Option<ServerEvent> {
         if let Some((kind, done)) = lsp::progress(message) {
-            return Some(ServerSignal::Progress(
+            return Some(ServerEvent::Progress(
                 kind,
                 lsp::progress_token(message),
                 done,
@@ -211,7 +214,7 @@ impl ServerSignal {
         };
         let problems = problems(params.diagnostics);
 
-        Some(ServerSignal::Problems {
+        Some(ServerEvent::Problems {
             path,
             revision,
             problems,

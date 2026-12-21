@@ -435,7 +435,7 @@ impl Component for Files {
                     (_, Some(_)) => Some(TreeLit::Field),
                     _ => None,
                 };
-                let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn(now));
+                let (area, top): (draw::Area, f64) = (rect.area(), shelf.sight.drawn_top(now));
                 let names = names(seen);
                 pen.part(area, |pen| {
                     pen.tree(
@@ -452,7 +452,11 @@ impl Component for Files {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        if let Some(at) = self.shelf.get(&()).and_then(|it| it.sight.due(now)) {
+        if let Some(at) = self
+            .shelf
+            .get(&())
+            .and_then(|it| it.sight.animation_end(now))
+        {
             let (frames, why) = (RedrawNeed::UntilDeadline, GLIDE_DEADLINE);
 
             return Some(Deadline {

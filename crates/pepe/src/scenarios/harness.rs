@@ -82,14 +82,15 @@ use crate::{
     search::view::{Kind, Prompt, PromptView},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
+    system::{
+        self, ChatEvent, ChatStart, ChatUpdate, CheckResults, ClipboardReadFn, ClipboardText,
+        DiskStamp, DocumentNotice, FileChange, GrammarPool, Installed, Job, Missing, ParseResult,
+        ProjectMatches, ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent,
+        ServerStart, System, SystemClipboard, WatchEvent, store,
+    },
     texts::{
         msg::{How, TextsMsg},
         view::{Caret, Text, Viewport, peeked},
-    },
-    world::{
-        self, Board, ChatSignal, ChatStart, ChatUpdate, CheckResults, Clip, DiskStamp, FileChange,
-        GrammarPool, Grep, Grepped, Installed, Job, Missing, Note, ParseResult, Pasting, Request,
-        Requirement, RescuedFile, ServerSignal, Start, Swap, Watched, World, store,
     },
 };
 
@@ -114,10 +115,10 @@ pub struct Recorded {
 }
 
 struct Server {
-    start: Start,
+    start: ServerStart,
     since: Instant,
     docs: BTreeMap<PathBuf, Snapshot>,
-    feed: SubscriptionSender<ServerSignal>,
+    feed: SubscriptionSender<ServerEvent>,
 }
 
 impl Server {
@@ -127,7 +128,7 @@ impl Server {
 }
 
 /// Первый язык сервера с командой подложного края.
-fn server_of(start: &Start) -> Language {
+fn server_of(start: &ServerStart) -> Language {
     let name = lsp::server_name(&start.command).unwrap();
     let module = match name.strip_prefix(RECORDED) {
         Some(module) => module.parse().ok(),
@@ -149,14 +150,14 @@ struct Held {
 /// Процесс чата: запуск, сказанное ему, ответы на запросы разрешений.
 struct Chat {
     start: ChatStart,
-    feed: SubscriptionSender<ChatSignal>,
+    feed: SubscriptionSender<ChatEvent>,
     said: Vec<String>,
     permits: Vec<(String, bool)>,
 }
 
 struct State {
     now: Instant,
-    watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<Watched>)>,
+    watches: BTreeMap<SubscriptionId, (PathBuf, SubscriptionSender<WatchEvent>)>,
     chats: BTreeMap<SubscriptionId, Chat>,
     /// Номер последней сессии чата.
     sessions: u64,
@@ -195,7 +196,7 @@ struct State {
     /// Отказ поиска команды сервера.
     no_server: Option<String>,
     /// Запуски серверов по порядку.
-    starts: Vec<Start>,
+    starts: Vec<ServerStart>,
     /// Правки серверам: диапазоном ли каждая.
     ranges: Vec<bool>,
     /// Команды, которые искались.
@@ -218,7 +219,7 @@ struct State {
     recorded: Option<Recorded>,
     /// Метка ответов сервера: сменилась - свежий ответ другой при том же вопросе.
     mark: &'static str,
-    board: Board,
+    board: SystemClipboard,
     /// Отказ буфера обмена.
     broken_board: Option<String>,
     /// Файл, который сменят снаружи между чтением и записью замены, и его текст.
@@ -321,12 +322,12 @@ impl Bin for Fake {
     }
 }
 
-impl World for Fake {
+impl System for Fake {
     fn now(&self) -> Instant {
         self.state().now
     }
 
-    fn list(&self, dir: &Path) -> io::Result<Vec<pepe_core::Entry>> {
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<pepe_core::Entry>> {
         assert!(!dir.ends_with("упадёт"), "чтение каталога упало");
         self.state().listed.push(dir.to_owned());
 
@@ -358,7 +359,11 @@ impl World for Fake {
         Ok((ViewKind::read(path, wanted)?, stamp))
     }
 
-    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+    fn write_settings(
+        &self,
+        file: &Path,
+        values: &[(String, Option<String>)],
+    ) -> Result<String, String> {
         assert!(!file.ends_with("упадёт.conf"), "запись настроек упала");
         if self.state().no_writes {
             return Err("нет прав".into());
@@ -379,14 +384,14 @@ impl World for Fake {
         store::forget_rescued(Some(&self.saved), root, files);
     }
 
-    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
+    fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
         assert!(!self.state().recall_falls, "чтение состояния упало");
-        store::recall(Some(&self.saved), name)
+        store::read_state(Some(&self.saved), name)
     }
 
-    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
         assert!(!self.state().keep_falls, "запись состояния упала");
-        store::keep(Some(&self.saved), files);
+        store::write_state(Some(&self.saved), files);
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -438,7 +443,7 @@ impl World for Fake {
 
         // Разборов разом - не больше потоков сценариев; лишний набор готовится долго, и разбор
         // падает до него.
-        let made = HIGHLIGHTING.made();
+        let made = HIGHLIGHTING.created_count();
         assert!(
             made <= 64,
             "наборов грамматик приготовлено {made}: разобравший свой не вернул"
@@ -447,11 +452,11 @@ impl World for Fake {
         HIGHLIGHTING.parse(request, 0)
     }
 
-    fn copy(&self, clip: Clip) {
+    fn copy(&self, clip: ClipboardText) {
         self.state().board.copy(clip);
     }
 
-    fn paste(&self) -> Pasting {
+    fn paste(&self) -> ClipboardReadFn {
         let state = self.state();
         match state.broken_board.clone() {
             Some(error) if error.is_empty() => Box::new(|| panic!("чтение буфера упало")),
@@ -460,7 +465,7 @@ impl World for Fake {
         }
     }
 
-    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
         state.walks += 1;
@@ -471,43 +476,47 @@ impl World for Fake {
         (files, cut)
     }
 
-    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
+    fn search_project(
+        &self,
+        grep: &ProjectQuery,
+        still: &(dyn Fn() -> bool + Sync),
+    ) -> ProjectMatches {
         assert!(!grep.text.contains('¶'), "поиск упал");
         let mut state = self.state();
         state.greps += 1;
         state.dropped += usize::from(!still());
         drop(state);
-        world::grep(grep, still)
+        system::search_project(grep, still)
     }
 
-    fn fits(&self, path: &Path, swap: &Swap) -> bool {
-        world::fits(path, swap)
+    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool {
+        system::has_matches(path, swap)
     }
 
-    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String> {
+    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String> {
         let text = fs::read_to_string(path).unwrap_or_default();
         assert!(!text.contains('§'), "запись упала");
         let mut state = self.state();
         if state.no_writes {
-            return Err(swap.refused(path, "нет прав"));
+            return Err(swap.failure_message(path, "нет прав"));
         }
         let meddled = state.meddled.take_if(|(it, _)| it == path);
         drop(state);
 
-        world::swap(path, swap, || {
+        system::replace_in_file(path, swap, || {
             if let Some((path, text)) = meddled {
                 fs::write(path, text).unwrap();
             }
         })
     }
 
-    fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
+    fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
         let mut state = self.state();
         state.watched += 1;
         state.watches.insert(feed.id(), (root, feed));
     }
 
-    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
+    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
         let mut state = self.state();
         state.started += 1;
         state.starts.push(start.clone());
@@ -520,7 +529,7 @@ impl World for Fake {
             None => state.abilities.clone(),
         };
         if let Some(able) = able {
-            feed.send(ServerSignal::greeted(&mut able.clone()));
+            feed.send(ServerEvent::from_initialize(&mut able.clone()));
         }
         let server = Server {
             start,
@@ -532,27 +541,27 @@ impl World for Fake {
     }
 
     /// Правка диапазоном обязана давать тот же текст, что и целиком.
-    fn note(&self, server: SubscriptionId, note: Note) {
+    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice) {
         let mut state = self.state();
         let what = match &note {
-            Note::Open { .. } => "open",
-            Note::Change { .. } => "change",
-            Note::Close(_) => "close",
+            DocumentNotice::Open { .. } => "open",
+            DocumentNotice::Change { .. } => "change",
+            DocumentNotice::Close(_) => "close",
         };
         let path = note.path().to_owned();
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         state.notes.push(format!("{what} {name}"));
-        if let Note::Change { part, .. } = &note {
+        if let DocumentNotice::Change { part, .. } = &note {
             state.ranges.push(part.is_some());
         }
         let Some(service) = state.services.get_mut(&server) else {
             return;
         };
         match note {
-            Note::Open { text, .. } => {
+            DocumentNotice::Open { text, .. } => {
                 assert!(service.docs.insert(path, text).is_none(), "второй didOpen");
             }
-            Note::Change { text, part } => {
+            DocumentNotice::Change { text, part } => {
                 let known = service.docs.insert(path, text.clone());
                 let known = known.expect("didChange закрытого").text();
                 if let Some((part, range)) = part.and_then(|it| Some((it.clone(), it.range?))) {
@@ -561,13 +570,13 @@ impl World for Fake {
                     assert_eq!(now, text.text(), "правка диапазоном");
                 }
             }
-            Note::Close(_) => {
+            DocumentNotice::Close(_) => {
                 assert!(service.docs.remove(&path).is_some(), "didClose закрытого");
             }
         }
     }
 
-    fn ask(
+    fn ask_server(
         &self,
         server: SubscriptionId,
         method: &'static str,
@@ -596,7 +605,7 @@ impl World for Fake {
         });
     }
 
-    fn provide(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, entry: &Entry) -> Result<Vec<OsString>, String> {
         let mut state = self.state();
         state.provided.push(entry.name.clone());
         if let Some(recorded) = &state.recorded {
@@ -615,7 +624,7 @@ impl World for Fake {
         }
     }
 
-    fn survey(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
+    fn check_environment(&self, claude: &str, servers: &[Entry]) -> Vec<Requirement> {
         let mut state = self.state();
         state.surveys += 1;
         if let Some(recorded) = &state.recorded {
@@ -651,7 +660,7 @@ impl World for Fake {
         std::mem::replace(&mut state.install, Installed::Done)
     }
 
-    fn browse(&self, address: &str) -> Result<(), String> {
+    fn open_url(&self, address: &str) -> Result<(), String> {
         self.state().browsed.push(address.to_owned());
 
         Ok(())
@@ -664,7 +673,7 @@ impl World for Fake {
     }
 
     /// Подложные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
-    fn video(&self, path: &Path) -> Result<(Picture, String), String> {
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
         let absent = self.state().absent.clone();
         if let Some(name) = ["ffprobe", "ffmpeg"]
             .iter()
@@ -701,7 +710,7 @@ impl World for Fake {
         (done, archive::target_name(path))
     }
 
-    fn play(&self, path: &Path) -> Result<(), String> {
+    fn open_externally(&self, path: &Path) -> Result<(), String> {
         self.state().played.push(path.to_owned());
 
         Ok(())
@@ -718,24 +727,29 @@ impl World for Fake {
         self.state().git.checkout(root, name, remote)
     }
 
-    fn prepare(
+    fn prepare_review(
         &self,
         _: Option<&Path>,
-        target: &crate::world::Target,
+        target: &crate::system::Target,
         step: &dyn Fn(usize),
-    ) -> crate::world::Prepared {
+    ) -> crate::system::PreparedReview {
         let prepared = self.state().git.prepare(target);
         step(1);
 
         prepared
     }
 
-    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+    fn open_window(
+        &self,
+        root: &Path,
+        base: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<(), String> {
         self.state().git.launch(root, base, label)
     }
 
-    fn inspect(&self, mut job: Job) -> CheckResults {
-        let fall = |target: &world::CheckTarget| target.path.ends_with("упадёт.rs");
+    fn run_checks(&self, mut job: Job) -> CheckResults {
+        let fall = |target: &system::CheckTarget| target.path.ends_with("упадёт.rs");
         assert!(!job.targets.iter().any(fall), "проверка упала");
         let mut state = self.state();
         state.inspected += 1;
@@ -774,20 +788,20 @@ impl World for Fake {
         })
     }
 
-    fn connections(&self, _: Option<&Path>, gitlab: &str) -> String {
+    fn connections_report(&self, _: Option<&Path>, gitlab: &str) -> String {
         assert!(gitlab != "упадёт", "отчёт о подключениях упал");
 
         format!("git: есть\nGitLab {gitlab}: нет ключа")
     }
 
-    fn withdraw(&self, _: SubscriptionId, request: RequestId) {
+    fn cancel_request(&self, _: SubscriptionId, request: RequestId) {
         let mut state = self.state();
         let before = state.held.len();
         state.held.retain(|held| held.id != request);
         state.withdrawn += before - state.held.len();
     }
 
-    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
         let mut state = self.state();
         state.sessions += 1;
         let script = home.join(format!("{}.md", state.sessions));
@@ -799,7 +813,7 @@ impl World for Fake {
         Ok(script)
     }
 
-    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
+    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
         let mut state = self.state();
         state.chatted.push(start.clone());
         let chat = Chat {
@@ -811,23 +825,23 @@ impl World for Fake {
         state.chats.insert(chat.feed.id(), chat);
     }
 
-    fn say(&self, chat: SubscriptionId, text: &str) {
+    fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
         if let Some(chat) = self.state().chats.get_mut(&chat) {
             chat.said.push(text.to_owned());
         }
     }
 
-    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
+    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
         if let Some(chat) = self.state().chats.get_mut(&chat) {
             chat.permits.push((id.to_owned(), input.is_some()));
         }
     }
 
-    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
-        world::saved(home)
+    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        system::saved_chats(home)
     }
 
-    fn stop(&self, id: SubscriptionId) {
+    fn stop_subscription(&self, id: SubscriptionId) {
         let mut state = self.state();
         assert!(
             state.services.remove(&id).is_some()
@@ -1144,7 +1158,7 @@ impl Harness {
             pages: Vec::new(),
             recorded: None,
             mark: "",
-            board: Board::default(),
+            board: SystemClipboard::default(),
             broken_board: None,
             meddled: None,
             walks: 0,
@@ -1902,7 +1916,7 @@ impl Harness {
                 .filter(|change| change.path.parent() == Some(&dir))
                 .collect();
             if !inside.is_empty() {
-                feed.send(Watched::Paths(inside));
+                feed.send(WatchEvent::Paths(inside));
             }
         }
     }
@@ -1910,11 +1924,11 @@ impl Harness {
     /// Слежка потеряла часть событий.
     pub fn watch_lost(&mut self) {
         let feeds = self.feeds();
-        feeds[0].1.send(Watched::Lost);
+        feeds[0].1.send(WatchEvent::EventsLost);
     }
 
     /// Слежки по каталогам.
-    fn feeds(&self) -> Vec<(PathBuf, SubscriptionSender<Watched>)> {
+    fn feeds(&self) -> Vec<(PathBuf, SubscriptionSender<WatchEvent>)> {
         self.world.state().watches.values().cloned().collect()
     }
 
@@ -2033,7 +2047,7 @@ impl Harness {
 
     /// Другая программа положила в буфер обмена `text`.
     pub fn foreign(&self, text: &str) {
-        self.world.state().board.foreign(text);
+        self.world.state().board.set_from_outside(text);
     }
 
     /// Буфер обмена отказывает словами `error`; пусто - чтение падает.
@@ -2104,7 +2118,7 @@ impl Harness {
             }
         });
         let problems = problems.collect();
-        self.signal(|| ServerSignal::Problems {
+        self.signal(|| ServerEvent::Problems {
             path: path.clone(),
             revision,
             problems: Vec::clone(&problems),
@@ -2177,7 +2191,7 @@ impl Harness {
         self.world.state().provided.clone()
     }
 
-    pub fn starts(&self) -> Vec<Start> {
+    pub fn starts(&self) -> Vec<ServerStart> {
         self.world.state().starts.clone()
     }
 
@@ -2209,22 +2223,25 @@ impl Harness {
         state
             .chats
             .values()
-            .map(|it| it.start.script.clone())
+            .map(|it| it.start.transcript.clone())
             .collect()
     }
 
     /// Что сказано чату стенограммы `script` и ответы на его запросы разрешений.
     pub fn told(&self, script: &Path) -> (Vec<String>, Vec<(String, bool)>) {
         let state = self.world.state();
-        let chat = state.chats.values().find(|it| it.start.script == script);
+        let chat = state
+            .chats
+            .values()
+            .find(|it| it.start.transcript == script);
 
         chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
     }
 
     /// Процесс чата стенограммы `script` говорит; дописанное он, как край, сначала пишет в
     /// файл.
-    pub fn claude(&mut self, script: &Path, signal: ChatSignal) {
-        if let ChatSignal::Update(ChatUpdate::Appended(text)) = &signal {
+    pub fn claude(&mut self, script: &Path, signal: ChatEvent) {
+        if let ChatEvent::Update(ChatUpdate::Appended(text)) = &signal {
             self.claude_wrote(script, text);
         }
         self.claude_said(script, signal);
@@ -2237,10 +2254,13 @@ impl Harness {
     }
 
     /// Процесс чата стенограммы `script` говорит, сказанное доставлено.
-    pub fn claude_said(&mut self, script: &Path, signal: ChatSignal) {
+    pub fn claude_said(&mut self, script: &Path, signal: ChatEvent) {
         let feed = {
             let state = self.world.state();
-            let chat = state.chats.values().find(|it| it.start.script == script);
+            let chat = state
+                .chats
+                .values()
+                .find(|it| it.start.transcript == script);
             chat.expect("чат идёт").feed.clone()
         };
         feed.send(signal);
@@ -2248,7 +2268,7 @@ impl Harness {
     }
 
     /// Все серверы говорят сами.
-    pub fn signal(&self, said: impl Fn() -> ServerSignal) {
+    pub fn signal(&self, said: impl Fn() -> ServerEvent) {
         for server in self.world.state().services.values() {
             server.feed.send(said());
         }
@@ -2268,7 +2288,7 @@ impl Harness {
             let known = |path: &Path, _| {
                 ControlFlow::Continue(server.docs.get(path).map(Snapshot::revision))
             };
-            let signal = ServerSignal::said(&mut said.clone(), known);
+            let signal = ServerEvent::from_notification(&mut said.clone(), known);
             server
                 .feed
                 .send(signal.expect("уведомление нужно редактору"));
@@ -2282,7 +2302,7 @@ impl Harness {
 
     /// Все серверы ответили на приветствие.
     pub fn servers_ready(&self) {
-        self.signal(|| ServerSignal::greeted(&mut able()));
+        self.signal(|| ServerEvent::from_initialize(&mut able()));
     }
 
     /// На вопрос `method` сервер отвечает `said`.
@@ -2314,7 +2334,7 @@ impl Harness {
             if state.now - server.since < Duration::from_secs(60) {
                 state.deferred.insert(server.language());
             }
-            server.feed.send(ServerSignal::Lost);
+            server.feed.send(ServerEvent::Exited);
         }
     }
 

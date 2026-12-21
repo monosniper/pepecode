@@ -25,7 +25,9 @@ impl Talk {
             return self.say(script, named.unwrap_or(root), &text, cx);
         }
         let title = format!("{}{}\n", chat::TITLE, root.display());
-        let made = Query::new(WorkQueue::FileOps, move |world| world.script(&home, &title));
+        let made = Query::new(WorkQueue::FileOps, move |world| {
+            world.create_transcript(&home, &title)
+        });
         cx.query(made, move |answer| TalkMsg::Made {
             root: root.clone(),
             text: text.clone(),
@@ -80,7 +82,7 @@ impl Talk {
                     command: command.unwrap_or_default(),
                     root,
                     session,
-                    script: script.clone(),
+                    transcript: script.clone(),
                 };
                 let said = move |signal| TalkMsg::Said(number, signal);
                 Some((number, cx.subscribe(Converse(start), said)))
@@ -106,25 +108,25 @@ impl Talk {
         };
         let id = chat.sub.id();
         cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
-            world.say(id, &text)
+            world.send_to_chat(id, &text)
         });
         chat.turns += 1;
         chats.busy(now);
     }
 
     /// Процесс чата `number` сказал; чата нет - устаревшее, отброшено.
-    pub(super) fn said(&mut self, number: u64, signal: ChatSignal, cx: &mut Cx<Self>) {
+    pub(super) fn said(&mut self, number: u64, signal: ChatEvent, cx: &mut Cx<Self>) {
         let chats = self.chats.get(&());
         let Some(script) = chats.and_then(|it| it.number(number)).cloned() else {
             return;
         };
         let update = match signal {
-            ChatSignal::Launched(Ok(())) => return log!("чат Claude: {}", script.display()),
-            ChatSignal::Launched(Err(error)) => {
+            ChatEvent::Launched(Ok(())) => return log!("чат Claude: {}", script.display()),
+            ChatEvent::Launched(Err(error)) => {
                 cx.send(StatusMsg::Fail(error));
                 return self.stop(&script, cx);
             }
-            ChatSignal::Update(update) => update,
+            ChatEvent::Update(update) => update,
         };
         match update {
             ChatUpdate::Appended(text) => cx.send(TextsMsg::Append { path: script, text }),
@@ -194,7 +196,7 @@ impl Talk {
             let (sub, id) = (chat.sub.id(), ask.id);
             let input = allowed.then_some(ask.input);
             cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
-                world.permit(sub, &id, input);
+                world.answer_permission(sub, &id, input);
             });
         }
     }

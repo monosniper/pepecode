@@ -211,7 +211,7 @@
 +            Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => {
 
 # r.10 зажатые модификаторы от окна до исполнителя не доходят
-@ world/cycle.rs
+@ system/window_loop.rs
 -                self.exec.modifiers(self.mods);
 
 # r.11 пункт меню серый, если действия нет у самой области: предки не смотрятся

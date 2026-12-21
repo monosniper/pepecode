@@ -48,8 +48,10 @@ use crate::{
     },
     need::{Need, msg as need},
     status::msg::StatusMsg,
+    system::{
+        DocumentNotice, ServerAnswer, ServerEvent, ServerFeatures, ServerReply, ServerStart, System,
+    },
     texts::view::{Decorations, Journal, Text, TextView},
-    world::{Abilities, Found, Note, ServerReply, ServerSignal, Start, World},
 };
 use known::{Held, Shape, Tokens};
 use msg::{Kind, Question, Said, ServersMsg, Told, Why};
@@ -92,7 +94,7 @@ struct Process {
     sub: Subscription,
     started: Instant,
     /// `None` - на приветствие не ответил.
-    abilities: Option<Box<Abilities>>,
+    abilities: Option<Box<ServerFeatures>>,
     indexing: Indexing,
     /// С какого времени он без перерыва занят.
     busy: Option<Instant>,
@@ -170,7 +172,10 @@ impl ComputeView<ServerActivity> for Process {
     fn compute_view(&self, _: &Program, _: &mut TrackingReader) -> RunningView {
         RunningView {
             ready: self.abilities.is_some(),
-            symbols: self.abilities.as_ref().is_some_and(|it| it.own.symbols),
+            symbols: self
+                .abilities
+                .as_ref()
+                .is_some_and(|it| it.capabilities.symbols),
             busy: self.busy.map(|since| (since, self.scanning())),
             percent: self.percent,
         }
@@ -237,13 +242,13 @@ impl Default for Servers {
     }
 }
 
-struct Serve(Start);
+struct Serve(ServerStart);
 
 impl SubscriptionSource for Serve {
-    type Item = ServerSignal;
+    type Item = ServerEvent;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<ServerSignal>) {
-        world.serve(self.0, feed);
+    fn open(self, world: &dyn System, feed: SubscriptionSender<ServerEvent>) {
+        world.start_server(self.0, feed);
     }
 }
 
@@ -253,9 +258,11 @@ impl Process {
         self.indexing.busy() && !self.indexing.scanned
     }
 
-    fn note(&self, touch: Invalidation, note: Note, cx: &mut Cx<Servers>) {
+    fn note(&self, touch: Invalidation, note: DocumentNotice, cx: &mut Cx<Servers>) {
         let server = self.sub.id();
-        cx.notify(&self.sub, touch, move |world| world.note(server, note));
+        cx.notify(&self.sub, touch, move |world| {
+            world.notify_server(server, note)
+        });
     }
 
     /// Нынешний текст отправлен; `false` - сервер его уже знал.
@@ -276,10 +283,13 @@ impl Process {
         let (note, touch, same) = match known {
             Some(known) => {
                 let journal = cx.read::<Journal>(path);
-                let part = ranged(abilities.own.sync, known, &snapshot, |known, most| {
-                    joined(&journal?.since(known)?, most)
-                });
-                let note = Note::Change {
+                let part = ranged(
+                    abilities.capabilities.sync,
+                    known,
+                    &snapshot,
+                    |known, most| joined(&journal?.since(known)?, most),
+                );
+                let note = DocumentNotice::Change {
                     text: snapshot,
                     part,
                 };
@@ -287,7 +297,7 @@ impl Process {
                 (note, Invalidation::File(path.clone()), false)
             }
             None => {
-                let note = Note::Open {
+                let note = DocumentNotice::Open {
                     text: snapshot,
                     language: language.id(),
                 };

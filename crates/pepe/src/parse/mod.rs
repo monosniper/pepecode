@@ -23,8 +23,8 @@ use crate::{
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
+    system::{FileColors, ParseResult, Request, System},
     texts::view::{Decorations, Journal, Text},
-    world::{FileColors, ParseResult, Request, World},
 };
 use msg::{FileTint, ParseEvent, ParseMsg, Question};
 
@@ -99,7 +99,7 @@ fn slot(path: &Path) -> RequestSlot {
 
 /// Цвета файла на диске; `known` - прежние: файл тот же - они и есть.
 fn file_colors(
-    world: &dyn World,
+    world: &dyn System,
     path: &Path,
     (language, installed): (Language, u64),
     known: Option<FileColors>,

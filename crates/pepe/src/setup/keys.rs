@@ -26,8 +26,8 @@ use crate::{
         msg::{Ask, Choice, Picked, Question, Size},
     },
     status::msg::StatusMsg,
-    widget::field::{self, Field, Outcome},
-    world::Pasted,
+    system::ClipboardRead,
+    widget::field::{self, Field, FieldOutcome},
 };
 
 /// Окошко сброса всех сочетаний.
@@ -130,7 +130,7 @@ impl Setup {
             Step::Searched => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     open.keys.searched();
-                    open.sight = crate::widget::list::Sight::default();
+                    open.sight = crate::widget::list::ListScroll::default();
                 }
             }
             Step::Store(values, notice) => {
@@ -196,7 +196,7 @@ impl Setup {
                 return self.submit_gitlab(cx);
             }
             if let Some(field) = self.open.get_mut(&(), cx).and_then(|it| it.gitlab.as_mut()) {
-                field.serve(act, SetupMsg::Pasted, cx);
+                field.act_with_clipboard(act, SetupMsg::Pasted, cx);
             }
             return;
         }
@@ -244,8 +244,12 @@ impl Setup {
                 open.keys.field_mut().set("");
                 Step::Searched
             }
-            act => match open.keys.field_mut().serve(act, SetupMsg::Pasted, cx) {
-                Outcome::Edited => Step::Searched,
+            act => match open
+                .keys
+                .field_mut()
+                .act_with_clipboard(act, SetupMsg::Pasted, cx)
+            {
+                FieldOutcome::Edited => Step::Searched,
                 _ => Step::Nothing,
             },
         }
@@ -258,10 +262,10 @@ impl Setup {
         };
         let edited = match open.gitlab.as_mut() {
             Some(field) => {
-                field.typed(text);
+                field.insert_typed(text);
                 false
             }
-            None => open.keys.field_mut().typed(text) == Outcome::Edited,
+            None => open.keys.field_mut().insert_typed(text) == FieldOutcome::Edited,
         };
         if edited {
             self.keys_step(Step::Searched, cx);
@@ -269,7 +273,7 @@ impl Setup {
     }
 
     /// Прочитанное из буфера - в поле поиска или узла GitLab; отказ - "буфер занят".
-    pub(super) fn pasted(&mut self, pasted: Pasted, cx: &mut Cx<Self>) {
+    pub(super) fn pasted(&mut self, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         let text = match pasted {
             Ok(Some(clip)) => clip.text,
             Ok(None) => return,
@@ -332,7 +336,7 @@ impl Setup {
                 Some(ESC) => keys.toggle_press(),
                 stroke => keys.press_heard(stroke),
             }
-            open.sight = crate::widget::list::Sight::default();
+            open.sight = crate::widget::list::ListScroll::default();
             Step::Nothing
         } else {
             popup_key(keys, stroke, keymap)
@@ -374,7 +378,7 @@ impl Setup {
             }
             KeySpot::Segment(segment) => {
                 keys.set_segment(segment);
-                open.sight = crate::widget::list::Sight::default();
+                open.sight = crate::widget::list::ListScroll::default();
                 Step::Nothing
             }
             KeySpot::ResetAll => {

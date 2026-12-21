@@ -15,17 +15,17 @@ use pepe_lib::{
 use pepe_ui::text::Phrase;
 use serde_json::Value;
 
-use super::{ChatSignal, ChatStart, Wake};
+use super::{ChatEvent, ChatStart, WakeFn};
 use crate::exec::work::{SubscriptionId, SubscriptionSender};
 
-pub(super) struct Chatting {
+pub(super) struct ChatProcesses {
     chats: Mutex<BTreeMap<SubscriptionId, Process>>,
-    wake: Wake,
+    wake: WakeFn,
 }
 
-impl Chatting {
-    pub(super) fn new(wake: Wake) -> Self {
-        Chatting {
+impl ChatProcesses {
+    pub(super) fn new(wake: WakeFn) -> Self {
+        ChatProcesses {
             chats: Mutex::default(),
             wake,
         }
@@ -36,7 +36,7 @@ impl Chatting {
     }
 
     /// Поток чата: запуск, события до конца вывода, последним - `Ended`.
-    pub(super) fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
+    pub(super) fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
         let (chat, pipes) = Process::new();
         self.chats().insert(feed.id(), chat);
         let wake = self.wake.clone();
@@ -46,9 +46,9 @@ impl Chatting {
                 wake();
             };
             if guard::catch(|| run(&start, pipes, &tell)).is_none() {
-                log!("поток чата упал: {}", start.script.display());
+                log!("поток чата упал: {}", start.transcript.display());
             }
-            tell(ChatSignal::Update(ChatUpdate::Ended));
+            tell(ChatEvent::Update(ChatUpdate::Ended));
         });
     }
 
@@ -79,12 +79,12 @@ impl Chatting {
 
 /// Запускает claude и читает его события до конца вывода. Чат, закрытый до запуска процесса,
 /// процесс сразу гасит.
-fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatSignal)) {
+fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatEvent)) {
     let ChatStart {
         command,
         root,
         session,
-        script,
+        transcript: script,
     } = start;
     let launch = prepare(command, root, session);
     let started = (launch.as_ref())
@@ -92,7 +92,7 @@ fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatSignal)) {
         .and_then(|launch| chat::spawn(launch, root, session));
     let (child, input, output, errors) = match started {
         Ok(started) => started,
-        Err(error) => return tell(ChatSignal::Launched(Err(error))),
+        Err(error) => return tell(ChatEvent::Launched(Err(error))),
     };
     {
         let mut process = pipes.process.lock().unwrap_or_else(PoisonError::into_inner);
@@ -101,7 +101,7 @@ fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatSignal)) {
         }
         *process = chat::Process::Running(child);
     }
-    tell(ChatSignal::Launched(Ok(())));
+    tell(ChatEvent::Launched(Ok(())));
     chat::write(input, pipes.lines);
     let said = guard::spawn("ошибки чата", move || complaint(errors));
     // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так. Файл
@@ -111,7 +111,7 @@ fn run(start: &ChatStart, pipes: Pipes, tell: &dyn Fn(ChatSignal)) {
         if let ChatUpdate::Appended(text) = &update {
             append(&mut file, script, text);
         }
-        tell(ChatSignal::Update(update));
+        tell(ChatEvent::Update(update));
     };
     let mut open = false;
     for (line, cut) in util::lines(BufReader::new(output), LINE) {
@@ -146,7 +146,7 @@ fn append(file: &mut Option<fs::File>, script: &Path, text: &str) {
 }
 
 /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка - `title`.
-pub(super) fn script(home: &Path, title: &str) -> Result<PathBuf, String> {
+pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, String> {
     let script = home.join(format!("{}.md", chat::session()?));
     let created = fs::create_dir_all(home).and_then(|()| {
         match OpenOptions::new()
@@ -166,7 +166,7 @@ pub(super) fn script(home: &Path, title: &str) -> Result<PathBuf, String> {
 }
 
 /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
-pub(crate) fn saved(home: &Path) -> Vec<(PathBuf, String)> {
+pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
     let files = fs::read_dir(home).into_iter().flatten().flatten();
     let mut chats: Vec<_> = files
         .filter_map(|file| Some((file.metadata().ok()?.modified().ok()?, file.path())))

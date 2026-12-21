@@ -35,7 +35,7 @@ use crate::{
     hints::msg::HintsMsg,
     panes::view::text_area,
     popup::msg::{Anchor, PopupMsg},
-    widget::{bar, scroll::Bar},
+    widget::{scroll::ScrollbarGeometry, scrollbar},
 };
 
 /// Место знака или плашки: левый и правый край от края области.
@@ -180,7 +180,7 @@ impl Open {
     /// колонки.
     fn beyond(&self, at: Point, place: Rect, now: Instant, seen: &ViewReader) -> bool {
         let (x, y) = (at.x - place.x, at.y - place.y);
-        let bar = bar::left(place.area().width, seen.look().scale) as f64;
+        let bar = scrollbar::left_edge(place.area().width, seen.look().scale) as f64;
         if !(0.0..=place.height).contains(&y) || x > bar {
             return true;
         }
@@ -203,7 +203,7 @@ impl Open {
         let hit = |line: usize| {
             let row = (editor.row_of(line), editor.rows());
 
-            bar::on_mark(seen.look(), (area.width, area.height), row, point)
+            scrollbar::is_on_mark(seen.look(), (area.width, area.height), row, point)
         };
         let level = |error: bool| {
             let starts = decor.starts.iter().rev();
@@ -217,8 +217,8 @@ impl Open {
     }
 
     /// Полоса прокрутки области `place`.
-    fn scrollbar(&self, place: Rect, seen: &ViewReader) -> Bar {
-        Bar {
+    fn scrollbar(&self, place: Rect, seen: &ViewReader) -> ScrollbarGeometry {
+        ScrollbarGeometry {
             height: place.area().height,
             line: seen.look().line(),
             scale: seen.look().scale.ui,
@@ -231,7 +231,7 @@ impl Open {
         let grid = self.sheet(place, now, seen).grid;
         let width = place.area().width;
         let (x, y) = (at.x - place.x, at.y - place.y);
-        let bar = bar::left(width, seen.look().scale) as f64;
+        let bar = scrollbar::left_edge(width, seen.look().scale) as f64;
         let cell = f64::from(grid.cell);
         // Края текста по горизонтали: за номерами строк и у полосы прокрутки.
         let numbers = width as f64 - grid.columns(width) * cell;
@@ -294,7 +294,7 @@ impl Texts {
         if let Some(line) = open.problem_mark(&decor, at, place, seen).filter(|_| !over) {
             return hand(InputSource::ProblemMark(line));
         }
-        if !over && bar.is_some() && x >= bar::left(width, seen.look().scale) as f32 {
+        if !over && bar.is_some() && x >= scrollbar::left_edge(width, seen.look().scale) as f32 {
             return hand(InputSource::Scrollbar);
         }
         let sheet = open.sheet(place, now, seen);

@@ -4,7 +4,7 @@ use crate::{
     exec::{Reply, work::Answer},
     popup::msg::Picked,
     servers::msg::Told,
-    world::CheckResults,
+    system::CheckResults,
 };
 
 /// Исправления, спрошенные о месте текста.

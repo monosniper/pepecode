@@ -136,7 +136,7 @@ impl Search {
         };
         let of = root.clone();
         let walk = Query::cancellable(WorkQueue::Search, move |world, wanted| {
-            let (files, cut) = world.files(&root, &|| wanted.is_needed());
+            let (files, cut) = world.list_project_files(&root, &|| wanted.is_needed());
             let names = files.into_iter();
 
             (
@@ -235,7 +235,7 @@ impl Search {
         let names = names.into_iter();
         let rows: Vec<_> = names.map(|it| Hit::new(it, root, typed, place)).collect();
         let kept = (files.ranked.as_ref() == Some(&text))
-            .then(|| files.rows.get(files.list.picked()))
+            .then(|| files.rows.get(files.list.selected()))
             .flatten()
             .and_then(|old| rows.iter().position(|row| row.label == old.label));
         files.list = List::new(kept.unwrap_or(0));
@@ -247,7 +247,7 @@ impl Search {
     pub(super) fn open_file(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let hit = self
             .files()
-            .and_then(|(_, files)| files.rows.get(files.list.picked()));
+            .and_then(|(_, files)| files.rows.get(files.list.selected()));
         let Some((path, at)) = hit.map(|hit| (hit.path.clone(), hit.place)) else {
             return;
         };

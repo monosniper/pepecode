@@ -32,8 +32,8 @@ use crate::{
         msg::{Ask as Dialog, Choice, Picked, Question as Window},
     },
     status::msg::StatusMsg,
+    system::{Installed, Missing, Requirement},
     texts::view::Text,
-    world::{Installed, Missing, Requirement},
 };
 use msg::{Answer, NeedMsg, Purpose, Question};
 use view::Environment;
@@ -216,7 +216,7 @@ impl Need {
         let terminal = matches!(wait.ask, Ask::Terminal(..));
         match (option, terminal, lack.missing) {
             (GO, false, Missing::Claude) => {
-                let browse = Query::new(WorkQueue::Programs, |world| world.browse(CLAUDE_SETUP));
+                let browse = Query::new(WorkQueue::Programs, |world| world.open_url(CLAUDE_SETUP));
                 cx.query(browse, NeedMsg::Browsed);
                 answer(wait, Answer::Dropped, cx);
             }
@@ -286,7 +286,7 @@ impl Need {
         self.surveying = true;
         let (claude, servers) = (tools.claude.clone(), registry::entries(&tools.servers));
         let survey = Query::new(WorkQueue::Programs, move |world| {
-            world.survey(&claude, &servers)
+            world.check_environment(&claude, &servers)
         });
         let survey = survey
             .in_slot(SURVEY)

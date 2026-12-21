@@ -28,7 +28,7 @@ use crate::{
     },
     panes::view::{PaneRects, ShownFiles},
     texts::view::Text,
-    widget::measured,
+    widget::with_measuring_pen,
 };
 
 /// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ листа над текстом.
@@ -48,7 +48,7 @@ pub(super) fn parts(rect: Rect, seen: &ViewReader) -> (draw::Area, draw::Area) {
         ..area
     };
 
-    measured(seen.look(), seen.fonts(), |pen| pen.view_parts(whole))
+    with_measuring_pen(seen.look(), seen.fonts(), |pen| pen.view_parts(whole))
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
@@ -275,7 +275,7 @@ impl Sheet {
                         button: &button,
                         busy: packed.unpacking,
                         entries,
-                        top: packed.sight.drawn(now),
+                        top: packed.sight.drawn_top(now),
                         notice: notice.as_ref(),
                     };
                     pen.archive(room, sheet, lit == Some(ViewSpot::Unpack));
@@ -314,7 +314,7 @@ impl Sheet {
             let (x, y) = (at.x - area.left as f64, at.y - area.top as f64);
             Rect::from(area).contains(at).then_some((x, y))
         };
-        let spot = measured(seen.look(), seen.fonts(), |pen| {
+        let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             if let Some(at) = inside(bar) {
                 let button = Bar::new(path, self, seen).under(bar.width, at, pen);
                 return button.map(|_| (ViewSpot::Player, false));

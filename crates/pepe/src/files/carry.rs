@@ -152,7 +152,7 @@ impl Files {
             let rows = shelf.rows(page);
             shelf
                 .sight
-                .roll(speed(at, &cx.views()) * seconds, rows, cx.now);
+                .scroll_by(speed(at, &cx.views()) * seconds, rows, cx.now);
         }
         let more = match held.paths.len() {
             0 | 1 => String::new(),

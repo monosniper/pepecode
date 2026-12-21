@@ -19,12 +19,12 @@ use crate::{
         view::{Area, AreaKind, AreaView, KeyHandling, MoveAnimationXY, PlaceView, Point, Rect},
     },
     file_ops::view::{NameField, NamingView},
-    widget::list::{Rows, Sight},
+    widget::list::{ListScroll, Rows},
 };
 
 pub(super) struct Shelf {
     pub(super) tree: Core,
-    pub(super) sight: Sight,
+    pub(super) sight: ListScroll,
     pub(super) keys: bool,
     pub(super) found: Option<PathBuf>,
     pub(super) drop: Option<PathBuf>,
@@ -34,7 +34,7 @@ impl Shelf {
     pub(super) fn new(root: PathBuf) -> Self {
         Shelf {
             tree: Core::new(root),
-            sight: Sight::default(),
+            sight: ListScroll::default(),
             keys: false,
             found: None,
             drop: None,
@@ -42,7 +42,7 @@ impl Shelf {
     }
 
     pub(super) fn rows(&self, page: f64) -> Rows<'static> {
-        Rows::Cut {
+        Rows::PartialLast {
             count: self.tree.nodes().len(),
             page,
         }
@@ -68,7 +68,7 @@ impl Shelf {
         let edit = edit(&self.tree, naming);
         let size = (row_height(look.scale.ui), area.height);
         let count = tree_rows(self.tree.nodes().len(), edit);
-        let line = self.sight.under(at.y, size, count, now)?;
+        let line = self.sight.row_at(at.y, size, count, now)?;
 
         tree_node(edit, line)
     }
@@ -168,7 +168,10 @@ impl ComputeView<NameFieldPlace> for Shelf {
         Some(PlaceView {
             slide: MoveAnimationXY {
                 x: None,
-                y: self.sight.glide().map(|glide| glide.against(row)),
+                y: self
+                    .sight
+                    .animation()
+                    .map(|glide| glide.reversed_in_units(row)),
             },
             ..rect.into()
         })

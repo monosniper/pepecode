@@ -5,7 +5,7 @@ use pepe_lib::files::{file_moves::Transfer, file_undo::FileOpResult};
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::Picked,
-    world::Pasted,
+    system::ClipboardRead,
 };
 
 /// Строка имени по номеру: чей это итог.
@@ -54,7 +54,7 @@ pub enum FileOpsMsg {
     /// Ответ о занятом месте переноса с этим номером.
     Taken { number: u64, answer: Reply<Picked> },
     /// Буфер обмена прочитан для поля имени.
-    Pasted(Number, Pasted),
+    Pasted(Number, ClipboardRead),
 }
 
 #[derive(Debug)]

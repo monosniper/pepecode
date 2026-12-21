@@ -21,11 +21,11 @@ use crate::{
         msg::{Kind, Question, ServersMsg, Step, Told, Why},
         view::{LanguageServer, Problems, ServedView, ServerState},
     },
+    system::{ServerAnswer, ServerEvent},
     texts::{
         msg::TextsMsg,
         view::{Decorations, Text},
     },
-    world::{Found, ServerSignal},
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -93,7 +93,7 @@ fn defining(h: &Harness) -> bool {
 }
 
 fn progress(h: &mut Harness, kind: Progress, token: &str, done: Option<u64>) {
-    h.signal(|| ServerSignal::Progress(kind, token.into(), done));
+    h.signal(|| ServerEvent::Progress(kind, token.into(), done));
     while h.exec.receive_background() {}
 }
 
@@ -246,7 +246,10 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         let Some(Reply::Answered(Told::Cached(said))) = all.last() else {
             panic!("{all:?}");
         };
-        assert_eq!(*said.found, Found::Places(vec![(h.path("b.rs"), 3, 1)]));
+        assert_eq!(
+            *said.found,
+            ServerAnswer::Places(vec![(h.path("b.rs"), 3, 1)])
+        );
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         assert_eq!(said.revision, revision);
         h.settle();
@@ -258,7 +261,10 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
             panic!("свежий - последним");
         };
-        assert_eq!(*said.found, Found::Places(vec![(h.path("b.rs"), 4, 1)]));
+        assert_eq!(
+            *said.found,
+            ServerAnswer::Places(vec![(h.path("b.rs"), 4, 1)])
+        );
     });
 }
 
@@ -306,7 +312,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
             panic!("исправления");
         };
-        let Found::Fixes(actions) = &*said.found else {
+        let ServerAnswer::Fixes(actions) = &*said.found else {
             panic!("{said:?}");
         };
         let lsp_types::CodeActionOrCommand::CodeAction(action) = &actions[0] else {
@@ -321,7 +327,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
             panic!("правки");
         };
         let edit = |action: &lsp_types::CodeAction| action.edit.is_some();
-        assert!(matches!(&*said.found, Found::Resolved(Some(action)) if edit(action)));
+        assert!(matches!(&*said.found, ServerAnswer::ResolvedFix(Some(action)) if edit(action)));
     });
 }
 
@@ -555,7 +561,10 @@ fn hierarchy_does_not_send_the_text() {
             let Some(Reply::Answered(Told::Fresh(said))) = told(h).last().cloned() else {
                 panic!("{method}");
             };
-            assert_eq!(*said.found, Found::Types(vec![typed.clone()]));
+            assert_eq!(
+                *said.found,
+                ServerAnswer::TypeHierarchy(vec![typed.clone()])
+            );
         }
         assert!(h.notes().is_empty());
         ask(h, "a.rs", Kind::Types(Step::Outline(h.path("b.rs"))));
@@ -683,8 +692,8 @@ fn server_that_did_not_start_tells_why_and_waits_for_the_request() {
             text(h);
             ask(h, "a.rs", PLACE());
             match greeting.clone() {
-                Some(said) => h.signal(|| ServerSignal::greeted(&mut said.clone())),
-                None => h.signal(|| ServerSignal::NotStarted("не удалось запустить".into())),
+                Some(said) => h.signal(|| ServerEvent::from_initialize(&mut said.clone())),
+                None => h.signal(|| ServerEvent::NotStarted("не удалось запустить".into())),
             }
             while h.exec.receive_background() {}
             h.fallen(Language::Rust);
@@ -859,7 +868,7 @@ fn problems_of_a_closed_file_are_kept_until_the_server_takes_them_back() {
             code: None,
         };
         let say = |h: &mut Harness, problems: Vec<Problem>| {
-            h.signal(|| ServerSignal::Problems {
+            h.signal(|| ServerEvent::Problems {
                 path: path.clone(),
                 revision: None,
                 problems: problems.clone(),

@@ -66,12 +66,12 @@ use crate::{
         },
     },
     status::msg::StatusMsg,
+    system::{RescuedFile, store::WINDOW},
     texts::{
         self,
         msg::{TextsEvent, TextsMsg},
         view::{Text, TextPlacement},
     },
-    world::{RescuedFile, store::WINDOW},
 };
 
 /// Запись окна и сеанса - не раньше этого после прошлой, если были действия.
@@ -279,7 +279,7 @@ impl Component for Session {
                     // В открытом проекте папка открывается в новом окне.
                     Some(_) => {
                         let launch = Query::new(WorkQueue::Programs, move |world| {
-                            world.launch(&root, None, None)
+                            world.open_window(&root, None, None)
                         });
                         cx.query(launch.in_slot(LAUNCH), SessionMsg::Launched);
                     }

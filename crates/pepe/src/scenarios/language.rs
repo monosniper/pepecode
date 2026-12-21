@@ -37,11 +37,11 @@ use crate::{
     panes::view::ShownFiles,
     popup::view::{MenuView, OpenMenu},
     setup::view::SCREEN,
+    system::ServerEvent,
     texts::{
         msg::{Cause, TextsMsg},
         view::{Caret, Decorations, Text, Viewport},
     },
-    world::ServerSignal,
 };
 
 fn at(line: usize, column: usize) -> Cursor {
@@ -208,7 +208,7 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).map(|text| text.revision());
         let problems = vec![warning, error];
-        h.signal(|| ServerSignal::Problems {
+        h.signal(|| ServerEvent::Problems {
             path: path.clone(),
             revision,
             problems: problems.clone(),

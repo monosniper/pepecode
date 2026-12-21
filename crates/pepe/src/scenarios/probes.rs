@@ -40,12 +40,12 @@ use crate::{
         Servers,
         msg::{Kind, Question, Told},
     },
+    system::{Inlays, ServerAnswer, ServerEvent, ServerReply, ServerStart, System},
     texts::{
         msg::{Did, How, TextsEvent, TextsMsg},
         view::{Decorations, Text},
     },
     widget::list::{List, Rows},
-    world::{Found, Inlays, ServerReply, ServerSignal, Start, World},
 };
 
 /// Сколько действий пользователя видел `Echo`.
@@ -274,13 +274,13 @@ pub struct Witness {
 }
 
 /// Слова ответа: подсказка и подсказки в коде, остальное - видом.
-fn words(found: &Found) -> String {
+fn words(found: &ServerAnswer) -> String {
     match found {
-        Found::Info(Some(hover)) => match &hover.contents {
+        ServerAnswer::Hover(Some(hover)) => match &hover.contents {
             HoverContents::Scalar(MarkedString::String(text)) => text.clone(),
             other => format!("{other:?}"),
         },
-        Found::Inlays(Inlays(hints)) => match hints.first().map(|it| &it.label) {
+        ServerAnswer::Inlays(Inlays(hints)) => match hints.first().map(|it| &it.label) {
             Some(InlayHintLabel::String(text)) => text.clone(),
             _ => String::new(),
         },
@@ -291,15 +291,15 @@ fn words(found: &Found) -> String {
 struct Serve;
 
 impl SubscriptionSource for Serve {
-    type Item = ServerSignal;
+    type Item = ServerEvent;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<ServerSignal>) {
-        let start = Start {
+    fn open(self, world: &dyn System, feed: SubscriptionSender<ServerEvent>) {
+        let start = ServerStart {
             root: PathBuf::new(),
             command: vec!["python".into()],
             options: None,
         };
-        world.serve(start, feed);
+        world.start_server(start, feed);
     }
 }
 
@@ -489,7 +489,7 @@ impl Witness {
         match act {
             K::CommonCancel => _ = self.hits.remove(&(), cx),
             K::ListAccept | K::ListOpenAside => {
-                let (path, at) = (root.join(&rows[list.picked()]), None);
+                let (path, at) = (root.join(&rows[list.selected()]), None);
                 let how = How {
                     show: true,
                     aside: act == K::ListOpenAside,
@@ -498,12 +498,12 @@ impl Witness {
                 cx.send(TextsMsg::Open { path, at, how });
             }
             _ => {
-                let shape = Rows::Cut {
+                let shape = Rows::PartialLast {
                     count: rows.len(),
                     page: 9.5,
                 };
                 if let Some(row) = list.step(act, shape, true, |_| false) {
-                    list.choose(row, shape, cx.now);
+                    list.select(row, shape, cx.now);
                 }
             }
         }
@@ -713,8 +713,8 @@ impl Component for Witness {
                 };
                 let id = sub.id();
                 let query = Query::to_process(sub, move |world, answer| {
-                    let read = |_| ServerReply(Ok(Arc::new(Found::Info(None))));
-                    world.ask(id, "нет", serde_json::Value::Null, answer.map(read));
+                    let read = |_| ServerReply(Ok(Arc::new(ServerAnswer::Hover(None))));
+                    world.ask_server(id, "нет", serde_json::Value::Null, answer.map(read));
                 })
                 .cached_for(DependsOn::Project, "вопрос".into());
                 if cancel {

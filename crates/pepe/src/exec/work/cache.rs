@@ -3,7 +3,7 @@
 use std::{collections::BTreeMap, path::PathBuf};
 
 use super::{ServerProcess, SubscriptionId, WorkQueue};
-use crate::world::{FileColors, GitSaid, Grepped, ServerReply};
+use crate::system::{FileColors, GitOutput, ProjectMatches, ServerReply};
 
 /// Что уведомление сменило для отвечающего.
 #[derive(Clone, Debug, PartialEq)]
@@ -103,8 +103,8 @@ impl<V> AnswerCache<V> {
 pub struct AnswerCaches {
     pub(super) server: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
     colors: AnswerCache<FileColors>,
-    found: AnswerCache<Grepped>,
-    git: AnswerCache<GitSaid>,
+    found: AnswerCache<ProjectMatches>,
+    git: AnswerCache<GitOutput>,
 }
 
 impl AnswerCaches {
@@ -161,7 +161,7 @@ impl CacheableAnswer for FileColors {
     }
 }
 
-impl CacheableAnswer for Grepped {
+impl CacheableAnswer for ProjectMatches {
     const CACHE_LIMIT: usize = 32;
 
     fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
@@ -169,7 +169,7 @@ impl CacheableAnswer for Grepped {
     }
 }
 
-impl CacheableAnswer for GitSaid {
+impl CacheableAnswer for GitOutput {
     fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
         (lane == WorkQueue::Git).then_some(&mut caches.git)
     }

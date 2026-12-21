@@ -9,7 +9,7 @@ use pepe_ui::{
 
 use crate::{
     exec::{Component, Cx},
-    world::Pasted,
+    system::ClipboardRead,
 };
 
 /// Действия раскладки, которые берёт поле.
@@ -40,11 +40,11 @@ pub const ACTS: &[Act] = &[
 
 /// Что ввод сделал с полем.
 #[derive(Clone, Debug, PartialEq)]
-pub enum Outcome {
+pub enum FieldOutcome {
     /// Действие не поля.
-    Passed,
+    NotHandled,
     /// Текст прежний.
-    Same,
+    Unchanged,
     Edited,
     /// Положить `text` в буфер обмена; `cut` - положено, и выделенное стирает `cut_out`.
     Copy {
@@ -83,7 +83,7 @@ impl Field {
         self.0.place(to, true);
     }
 
-    pub fn act(&mut self, act: Act) -> Outcome {
+    pub fn act(&mut self, act: Act) -> FieldOutcome {
         let select = matches!(
             act,
             Act::CaretLeftSelect
@@ -99,50 +99,50 @@ impl Field {
     }
 
     /// Действие вместе с буфером обмена; прочитанное из него придёт владельцу сообщением `pasted`.
-    pub fn serve<C: Component>(
+    pub fn act_with_clipboard<C: Component>(
         &mut self,
         act: Act,
-        pasted: impl Fn(Pasted) -> C::Msg + Send + Sync + 'static,
+        pasted: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static,
         cx: &mut Cx<C>,
-    ) -> Outcome {
+    ) -> FieldOutcome {
         match self.act(act) {
-            Outcome::Copy { text, cut } => {
+            FieldOutcome::Copy { text, cut } => {
                 cx.copy(text);
                 if !cut {
-                    return Outcome::Same;
+                    return FieldOutcome::Unchanged;
                 }
-                self.cut_out();
+                self.delete_cut_text();
 
-                Outcome::Edited
+                FieldOutcome::Edited
             }
-            Outcome::Paste => {
+            FieldOutcome::Paste => {
                 cx.paste(pasted);
 
-                Outcome::Same
+                FieldOutcome::Unchanged
             }
             other => other,
         }
     }
 
-    pub fn typed(&mut self, text: &str) -> Outcome {
+    pub fn insert_typed(&mut self, text: &str) -> FieldOutcome {
         self.key(None, Some(text), Mods::NONE)
     }
 
-    fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> Outcome {
+    fn key(&mut self, act: Option<Act>, text: Option<&str>, mods: Mods) -> FieldOutcome {
         match self.0.key(act, text, mods) {
-            KeyOutcome::Passed => Outcome::Passed,
-            KeyOutcome::Moved => Outcome::Same,
-            KeyOutcome::Edited => Outcome::Edited,
+            KeyOutcome::Passed => FieldOutcome::NotHandled,
+            KeyOutcome::Moved => FieldOutcome::Unchanged,
+            KeyOutcome::Edited => FieldOutcome::Edited,
             KeyOutcome::Copy(cut) => match self.0.selected_text() {
-                Some(text) => Outcome::Copy { text, cut },
-                None => Outcome::Same,
+                Some(text) => FieldOutcome::Copy { text, cut },
+                None => FieldOutcome::Unchanged,
             },
-            KeyOutcome::Paste => Outcome::Paste,
+            KeyOutcome::Paste => FieldOutcome::Paste,
         }
     }
 
     /// Вырезанное легло в буфер обмена: выделенное стёрто.
-    pub fn cut_out(&mut self) {
+    pub fn delete_cut_text(&mut self) {
         if self.0.selection().is_some() {
             self.0.erase(true, false);
         }
@@ -167,7 +167,7 @@ impl Field {
     }
 
     /// Нажатый указатель ведут над колонкой `x`: выделение тянется за ним.
-    pub fn pull(&mut self, (x, spot): (f64, FieldSpot), by: (&Fonts, Scale)) {
+    pub fn drag_selection(&mut self, (x, spot): (f64, FieldSpot), by: (&Fonts, Scale)) {
         let at = field_at(by, spot, self.input(), x);
         self.0.place(at, true);
     }
@@ -196,7 +196,7 @@ mod tests {
     };
 
     /// Нажатие `stroke` в строке ввода: действие по раскладке, иначе набранное.
-    fn key(field: &mut Field, stroke: &str) -> Outcome {
+    fn key(field: &mut Field, stroke: &str) -> FieldOutcome {
         let pressed = pressed(stroke);
         let act = (pressed.stroke())
             .and_then(|stroke| Bindings::default().find(stroke, &[Context::Prompt]));
@@ -207,7 +207,7 @@ mod tests {
     #[test]
     fn every_listed_act_is_taken_and_no_other() {
         for &act in Act::ALL {
-            let taken = Field::new("раз два").act(act) != Outcome::Passed;
+            let taken = Field::new("раз два").act(act) != FieldOutcome::NotHandled;
             assert_eq!(taken, ACTS.contains(&act), "{act:?}");
         }
     }
@@ -225,37 +225,41 @@ mod tests {
             (Some(7), None)
         );
         key(&mut field, "Shift+Left");
-        assert_eq!(field.typed("й"), Outcome::Edited);
+        assert_eq!(field.insert_typed("й"), FieldOutcome::Edited);
         assert_eq!(field.text(), "раз двй");
     }
 
     #[test]
     fn clipboard_goes_through_the_owner() {
         let mut field = Field::new("раз два");
-        assert_eq!(field.act(Act::EditCopy), Outcome::Same, "не выделено");
+        assert_eq!(
+            field.act(Act::EditCopy),
+            FieldOutcome::Unchanged,
+            "не выделено"
+        );
         field.select(0, 3);
-        let copy = |cut| Outcome::Copy {
+        let copy = |cut| FieldOutcome::Copy {
             text: "раз".into(),
             cut,
         };
         assert_eq!(field.act(Act::EditCopy), copy(false));
         assert_eq!(field.act(Act::EditCut), copy(true));
         assert_eq!(field.text(), "раз два", "не записано - не стёрто");
-        field.cut_out();
+        field.delete_cut_text();
         assert_eq!(field.text(), " два");
         // Пока писали в буфер, выделение сняли: стирать нечего.
         key(&mut field, "End");
-        field.cut_out();
+        field.delete_cut_text();
         assert_eq!(field.text(), " два");
         key(&mut field, "Home");
-        assert_eq!(field.act(Act::EditPaste), Outcome::Paste);
+        assert_eq!(field.act(Act::EditPaste), FieldOutcome::Paste);
         field.paste("  пять \nшесть\n");
         assert_eq!(field.text(), "пять два");
-        assert_eq!(field.act(Act::EditUndo), Outcome::Edited);
+        assert_eq!(field.act(Act::EditUndo), FieldOutcome::Edited);
         assert_eq!(field.text(), " два");
         field.act(Act::EditUndo);
         assert_eq!(field.text(), "раз два");
-        assert_eq!(field.act(Act::EditUndo), Outcome::Same);
+        assert_eq!(field.act(Act::EditUndo), FieldOutcome::Unchanged);
     }
 
     #[test]
@@ -267,9 +271,9 @@ mod tests {
         let mut field = Field::new("раз два");
         field.press(at(2.2), (1, false), by);
         assert_eq!(field.input().caret, Some(2));
-        field.pull(at(5.8), by);
+        field.drag_selection(at(5.8), by);
         assert_eq!(field.input().selection, Some((2, 6)));
-        field.pull((-500.0, SPOT), by);
+        field.drag_selection((-500.0, SPOT), by);
         assert_eq!(field.input().selection, Some((0, 2)), "за краем поля");
         field.press(at(5.0), (1, true), by);
         assert_eq!(field.input().selection, Some((2, 5)), "с Shift");

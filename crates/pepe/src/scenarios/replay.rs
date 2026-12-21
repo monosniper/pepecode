@@ -243,7 +243,7 @@ impl Player {
         let address = serde_json::to_string(&root.display().to_string()).expect("строка");
         let address = address.trim_matches('"').to_owned();
         let placed = |said: &str| said.replace("<проект>", &address);
-        let title = crate::world::title(&root);
+        let title = crate::system::title(&root);
         let session = record
             .session
             .replace("<проект>", root.to_str().expect("путь"));

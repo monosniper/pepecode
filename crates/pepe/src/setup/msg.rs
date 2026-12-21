@@ -1,7 +1,7 @@
 use crate::{
     exec::{Reply, work::Answer},
     popup::msg::Picked,
-    world::Pasted,
+    system::ClipboardRead,
 };
 
 #[derive(Debug)]
@@ -12,7 +12,7 @@ pub enum SetupMsg {
     /// Отчёт о подключениях: строки.
     Reported(Answer<Vec<String>>),
     /// Прочитанное из буфера обмена - в поле.
-    Pasted(Pasted),
+    Pasted(ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
     Reset(Reply<Picked>),
 }

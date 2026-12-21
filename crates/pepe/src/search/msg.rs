@@ -5,7 +5,7 @@ use pepe_core::Cursor;
 use crate::{
     exec::{Reply, view::Origin, work::Answer},
     parse::msg::FileTint,
-    world::{Grepped, Pasted, Swap},
+    system::{ClipboardRead, ProjectMatches, Replacement},
 };
 
 /// Вхождение: строка, первый символ и символ за последним.
@@ -49,7 +49,7 @@ pub enum SearchMsg {
     },
     /// Файлы, подходящие под набранное, лучшие первыми.
     Ranked(Answer<Vec<String>>),
-    Grepped(Answer<Grepped>),
+    Grepped(Answer<ProjectMatches>),
     /// Цвета файла найденных строк.
     Tinted {
         path: PathBuf,
@@ -58,7 +58,7 @@ pub enum SearchMsg {
     /// Что менять по проекту.
     Planned(Answer<Plan>),
     /// Буфер обмена прочитан для строки с этим номером.
-    Pasted(u64, Pasted),
+    Pasted(u64, ClipboardRead),
 }
 
 /// Что сделать, когда вхождения найдены.
@@ -77,7 +77,7 @@ pub enum Then {
 pub struct Plan {
     pub files: Vec<PathBuf>,
     pub texts: Vec<Edits>,
-    pub swap: Arc<Swap>,
+    pub swap: Arc<Replacement>,
 }
 
 /// Правки текста `revision` файла `path`.

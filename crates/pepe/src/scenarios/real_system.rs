@@ -24,8 +24,8 @@ use winit::{
 };
 
 use super::{
-    Edge, Language, Wake, World,
-    cycle::{Asks, Cycle, PACE},
+    Language, RealSystem, System, WakeFn,
+    window_loop::{MIN_WAKE_INTERVAL, WindowLoop, WindowRequests},
 };
 use crate::{
     config::msg::ConfigMsg,
@@ -50,7 +50,7 @@ const LIMIT: Duration = Duration::from_secs(20);
 
 struct Rig {
     home: TempDir,
-    cycle: Cycle,
+    cycle: WindowLoop,
     woken: Receiver<()>,
 }
 
@@ -62,7 +62,7 @@ fn plainly() -> Box<Settings> {
     settings
 }
 
-fn wake() -> (Wake, Receiver<()>) {
+fn wake() -> (WakeFn, Receiver<()>) {
     let (woke, woken) = mpsc::channel();
 
     (Arc::new(move || _ = woke.send(())), woken)
@@ -83,7 +83,7 @@ fn opened(
     name: &str,
     (file, text): (&str, &str),
     settings: impl FnOnce(&Rig) -> Box<Settings>,
-    edge: impl FnOnce(PathBuf, Wake) -> Arc<dyn World>,
+    edge: impl FnOnce(PathBuf, WakeFn) -> Arc<dyn System>,
 ) -> Rig {
     let home = TempDir::new(name);
     let root = home.join("p");
@@ -92,7 +92,7 @@ fn opened(
     let (wake, woken) = wake();
     let world = edge(home.join("state"), wake.clone());
     let mut rig = Rig {
-        cycle: Cycle::new(world, root, view(), wake),
+        cycle: WindowLoop::new(world, root, view(), wake),
         woken,
         home,
     };
@@ -121,7 +121,7 @@ fn plain(name: &str, file: (&str, &str)) -> Rig {
         name,
         file,
         |_| plainly(),
-        |state, wake| Arc::new(Edge::new(Some(state), wake)),
+        |state, wake| Arc::new(RealSystem::new(Some(state), wake)),
     )
 }
 
@@ -129,7 +129,7 @@ fn plain(name: &str, file: (&str, &str)) -> Rig {
 fn faked(h: &Harness, name: &str) -> Rig {
     let (wake, woken) = wake();
     let mut rig = Rig {
-        cycle: Cycle::new(h.world.clone(), h.path(""), view(), wake),
+        cycle: WindowLoop::new(h.world.clone(), h.path(""), view(), wake),
         woken,
         home: TempDir::new("edge-faked"),
     };
@@ -152,15 +152,15 @@ impl Rig {
     }
 
     /// Один оборот цикла окна; спит не дольше `limit`.
-    fn turn(&mut self, limit: Duration) -> Asks {
-        let asks = self.cycle.rest();
+    fn turn(&mut self, limit: Duration) -> WindowRequests {
+        let asks = self.cycle.prepare_sleep();
         if asks.redraw {
             self.cycle.frame();
         }
-        let until = asks.until.map(|at| at - Instant::now());
+        let until = asks.sleep_until.map(|at| at - Instant::now());
         let sleep = until.map_or(limit, |until| until.min(limit));
         if self.woken.recv_timeout(sleep).is_ok() {
-            self.cycle.news();
+            self.cycle.receive_background();
         }
 
         asks
@@ -333,14 +333,14 @@ fn neighbours_of_the_project_wake_nobody() {
 
 /// Край и цикл с файлом `sub/a.txt`, сменившимся молча: записан он через другое своё имя, в
 /// каталоге, за которым не следят.
-fn deaf(name: &str) -> (Rig, Arc<Edge>) {
+fn deaf(name: &str) -> (Rig, Arc<RealSystem>) {
     let mut kept = None;
     let rig = opened(
         name,
         ("sub/a.txt", "раз"),
         |_| plainly(),
         |state, wake| {
-            let edge = Arc::new(Edge::new(Some(state), wake));
+            let edge = Arc::new(RealSystem::new(Some(state), wake));
             kept = Some(edge.clone());
 
             edge
@@ -360,7 +360,7 @@ fn lost_events_check_every_text() {
     rig.calm();
     let path = rig.path("sub/a.txt");
     assert_eq!(read(&rig.cycle.exec, &path).as_deref(), Some("раз"));
-    edge.overflow();
+    edge.report_lost_events();
     rig.until_text("sub/a.txt", "чужое, подлиннее");
 }
 
@@ -430,7 +430,7 @@ fn ended(rig: Rig) -> Rig {
     let (done, end) = mpsc::channel();
     std::thread::spawn(move || {
         let mut rig = rig;
-        rig.cycle.end();
+        rig.cycle.shut_down();
         let _ = done.send(rig);
     });
 
@@ -479,8 +479,8 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
         crate::status::view::lit(&exec.views()).is_none()
     });
     rig.cycle.frame();
-    let asks = rig.cycle.rest();
-    assert_eq!((asks.until, asks.redraw), (None, false));
+    let asks = rig.cycle.prepare_sleep();
+    assert_eq!((asks.sleep_until, asks.redraw), (None, false));
     let at = spot(&rig.cycle.exec, &text_area(h.path("a.txt")), 3, 3);
     rig.event(moved(at.x, at.y));
     rig.event(wheel(
@@ -488,23 +488,26 @@ fn idle_window_sleeps_and_a_hidden_one_does_not_spin() {
         TouchPhase::Moved,
     ));
     // Кадр - к своему времени, а не к последнему пробуждению.
-    assert!(rig.cycle.rest().redraw);
+    assert!(rig.cycle.prepare_sleep().redraw);
     let (before, step) = (rig.cycle.exec.now(), Duration::from_millis(5));
     h.tick(step);
     rig.cycle.frame();
     assert_eq!(rig.cycle.exec.now(), before + step);
     // Кадров композитор не даёт: доезд будит не чаще своего шага.
     for _ in 0..3 {
-        let asks = rig.cycle.rest();
+        let asks = rig.cycle.prepare_sleep();
         assert!(asks.redraw);
-        assert_eq!(asks.until, Some(rig.cycle.exec.now() + PACE));
-        h.tick(PACE);
+        assert_eq!(
+            asks.sleep_until,
+            Some(rig.cycle.exec.now() + MIN_WAKE_INTERVAL)
+        );
+        h.tick(MIN_WAKE_INTERVAL);
     }
     h.tick(Duration::from_secs(5));
-    rig.cycle.rest();
+    rig.cycle.prepare_sleep();
     rig.cycle.frame();
-    let asks = rig.cycle.rest();
-    assert_eq!((asks.until, asks.redraw), (None, false));
+    let asks = rig.cycle.prepare_sleep();
+    assert_eq!((asks.sleep_until, asks.redraw), (None, false));
 }
 
 #[test]
@@ -514,9 +517,9 @@ fn frame_is_asked_when_the_drawn_is_gone() {
     rig.key("Ctrl+W");
     let path = rig.path("a.txt");
     assert!(rig.cycle.exec.read::<Text>(&path).is_none());
-    assert!(rig.cycle.rest().redraw);
+    assert!(rig.cycle.prepare_sleep().redraw);
     rig.cycle.frame();
-    assert!(!rig.cycle.rest().redraw);
+    assert!(!rig.cycle.prepare_sleep().redraw);
 }
 
 #[test]
@@ -546,8 +549,8 @@ fn pointer_events_reach_the_text() {
     let mut rig = plain("edge-pointer", ("a.txt", &lines()));
     rig.calm();
     rig.point("a.txt", 2, 3);
-    assert_eq!(rig.cycle.rest().cursor, Some(Cursor::Text));
-    assert_eq!(rig.cycle.rest().cursor, None, "вид курсора тот же");
+    assert_eq!(rig.cycle.prepare_sleep().cursor, Some(Cursor::Text));
+    assert_eq!(rig.cycle.prepare_sleep().cursor, None, "вид курсора тот же");
     rig.event(pressed(MouseButton::Middle));
     let path = rig.path("a.txt");
     let caret = |rig: &Rig| rig.cycle.exec.read::<Caret>(&path).unwrap().cursor;
@@ -574,7 +577,7 @@ fn pointer_events_reach_the_text() {
     rig.event(WindowEvent::CursorLeft {
         device_id: DeviceId::dummy(),
     });
-    assert_eq!(rig.cycle.rest().cursor, Some(Cursor::Default));
+    assert_eq!(rig.cycle.prepare_sleep().cursor, Some(Cursor::Default));
 }
 
 #[test]
@@ -639,7 +642,7 @@ fn language_server_is_told_asked_and_put_out() {
         ("a.py", "😀 имя"),
         python,
         |state, wake| {
-            let edge = Arc::new(Edge::new(Some(state), wake));
+            let edge = Arc::new(RealSystem::new(Some(state), wake));
             kept = Some(edge.clone());
 
             edge
@@ -700,7 +703,7 @@ fn language_server_is_told_asked_and_put_out() {
 #[test]
 fn server_dead_at_once_is_not_raised_again() {
     let mut rig = opened("edge-dead", ("a.py", "умри"), python, |state, wake| {
-        Arc::new(Edge::new(Some(state), wake))
+        Arc::new(RealSystem::new(Some(state), wake))
     });
     let start = Instant::now();
     while !rig.path("starts").exists() {
@@ -729,7 +732,7 @@ fn chat_process_writes_its_script() {
         settings.claude = command.clone();
         settings
     };
-    let world = |state, wake| -> Arc<dyn World> { Arc::new(Edge::new(Some(state), wake)) };
+    let world = |state, wake| -> Arc<dyn System> { Arc::new(RealSystem::new(Some(state), wake)) };
     let mut rig = opened("edge-chat", ("a.txt", "раз"), settings, world);
     rig.cycle.exec.send(crate::talk::msg::TalkMsg::Ask);
     rig.until("строка сообщения", |exec| {

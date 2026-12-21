@@ -24,8 +24,8 @@ use crate::{
         msg::{Anchor, Ask, Choice, Item, Listing, Picked, Question, Sign, Size},
     },
     status::msg::StatusMsg,
+    system::{DiskStamp, System},
     texts::{msg::TextsMsg, view::Text},
-    world::{DiskStamp, World},
 };
 
 /// Места вопросов и чтения.
@@ -39,7 +39,7 @@ const GO: usize = 1;
 
 /// Файл `path`, прочитанный в кодировке `encoding`; байты не в ней - отказ.
 fn read_in(
-    world: &dyn World,
+    world: &dyn System,
     path: &Path,
     encoding: Encoding,
 ) -> Result<(Buffer, DiskStamp), String> {

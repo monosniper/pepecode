@@ -9,7 +9,7 @@ use std::{
 use pepe_lib::keymap::pressed::{self, Pressed};
 use winit::event::{ElementState, MouseButton, WindowEvent};
 
-use super::{Wake, World, lanes::Lanes};
+use super::{System, WakeFn, worker_threads::WorkerThreads};
 use crate::exec::{
     Exec, WindowOp,
     input::{Button, Cursor, Mods},
@@ -18,16 +18,16 @@ use crate::exec::{
 
 /// Не чаще этого будит срок, который пробуждение не сняло, и доезд в окне, которому композитор
 /// кадров не даёт.
-pub(super) const PACE: Duration = Duration::from_millis(50);
+pub(super) const MIN_WAKE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Точка вне окна.
 const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };
 
 /// Просьбы к окну перед сном.
 #[derive(Debug, PartialEq)]
-pub(super) struct Asks {
+pub(super) struct WindowRequests {
     /// До какого срока спать; `None` - до события.
-    pub(super) until: Option<Instant>,
+    pub(super) sleep_until: Option<Instant>,
     pub(super) redraw: bool,
     /// Сменившийся вид курсора.
     pub(super) cursor: Option<Cursor>,
@@ -36,37 +36,42 @@ pub(super) struct Asks {
     pub(super) exit: bool,
 }
 
-pub(super) struct Cycle {
+pub(super) struct WindowLoop {
     pub(super) exec: Exec,
-    world: Arc<dyn World>,
-    lanes: Lanes,
+    system: Arc<dyn System>,
+    workers: WorkerThreads,
     view: WindowView,
     /// Где указатель.
-    at: Point,
+    pointer: Point,
     mods: Mods,
     /// Вид курсора у окна.
     cursor: Option<Cursor>,
     /// Который кадр исполнителя показан.
-    shown: usize,
+    shown_frame: usize,
     /// Время последнего пробуждения исполнителя.
-    woken: Option<Instant>,
+    last_wake: Option<Instant>,
 }
 
-impl Cycle {
-    pub(super) fn new(world: Arc<dyn World>, root: PathBuf, view: WindowView, wake: Wake) -> Self {
-        let mut exec = Exec::new(world.clone(), root, view, false);
+impl WindowLoop {
+    pub(super) fn new(
+        system: Arc<dyn System>,
+        root: PathBuf,
+        view: WindowView,
+        wake: WakeFn,
+    ) -> Self {
+        let mut exec = Exec::new(system.clone(), root, view, false);
         exec.start();
 
-        Cycle {
+        WindowLoop {
             exec,
-            lanes: Lanes::new(world.clone(), wake),
-            world,
+            workers: WorkerThreads::new(system.clone(), wake),
+            system,
             view,
-            at: OUTSIDE,
+            pointer: OUTSIDE,
             mods: Mods::NONE,
             cursor: None,
-            shown: 0,
-            woken: None,
+            shown_frame: 0,
+            last_wake: None,
         }
     }
 
@@ -74,17 +79,19 @@ impl Cycle {
     pub(super) fn event(&mut self, event: &WindowEvent, maximized: bool) {
         match event {
             WindowEvent::CloseRequested => self.exec.close_requested(),
-            WindowEvent::Resized(size) => self.look(WindowView {
+            WindowEvent::Resized(size) => self.set_window_view(WindowView {
                 width: f64::from(size.width),
                 height: f64::from(size.height),
                 maximized,
                 ..self.view
             }),
-            WindowEvent::ScaleFactorChanged { scale_factor, .. } => self.look(WindowView {
-                scale: *scale_factor,
-                ..self.view
-            }),
-            WindowEvent::Focused(focused) => self.look(WindowView {
+            WindowEvent::ScaleFactorChanged { scale_factor, .. } => {
+                self.set_window_view(WindowView {
+                    scale: *scale_factor,
+                    ..self.view
+                })
+            }
+            WindowEvent::Focused(focused) => self.set_window_view(WindowView {
                 focused: *focused,
                 ..self.view
             }),
@@ -92,12 +99,12 @@ impl Cycle {
                 self.mods = pressed::mods(mods.state());
                 self.exec.modifiers(self.mods);
             }
-            WindowEvent::CursorMoved { position, .. } => self.point(Point {
+            WindowEvent::CursorMoved { position, .. } => self.move_pointer(Point {
                 x: position.x,
                 y: position.y,
             }),
             WindowEvent::CursorLeft { .. } => {
-                self.at = OUTSIDE;
+                self.pointer = OUTSIDE;
                 self.exec.pointer_left();
             }
             WindowEvent::MouseInput { state, button, .. } => {
@@ -110,27 +117,27 @@ impl Cycle {
                     MouseButton::Other(_) => return,
                 };
                 match state {
-                    ElementState::Pressed => self.exec.press(self.at, button),
-                    ElementState::Released => self.exec.release(self.at, button),
+                    ElementState::Pressed => self.exec.press(self.pointer, button),
+                    ElementState::Released => self.exec.release(self.pointer, button),
                 }
             }
             WindowEvent::MouseWheel { delta, phase, .. } => {
-                self.exec.wheel(self.at, *delta, *phase);
+                self.exec.wheel(self.pointer, *delta, *phase);
             }
             WindowEvent::PinchGesture { delta, phase, .. } => self.exec.pinch(*delta, *phase),
             _ => {}
         }
     }
 
-    fn look(&mut self, view: WindowView) {
+    fn set_window_view(&mut self, view: WindowView) {
         if view != self.view {
             self.view = view;
             self.exec.window(view);
         }
     }
 
-    fn point(&mut self, at: Point) {
-        self.at = at;
+    fn move_pointer(&mut self, at: Point) {
+        self.pointer = at;
         self.exec.move_pointer(at);
     }
 
@@ -143,8 +150,8 @@ impl Cycle {
     }
 
     /// Разбудили: итоги работ и пришедшее само - исполнителю.
-    pub(super) fn news(&mut self) {
-        while let Some(done) = self.lanes.ready() {
+    pub(super) fn receive_background(&mut self) {
+        while let Some(done) = self.workers.try_finished() {
             self.exec.work_finished(done);
         }
         while self.exec.receive_background() {}
@@ -155,40 +162,40 @@ impl Cycle {
         if self.exec.is_animating() {
             self.wake();
         }
-        self.shown = self.exec.frame_count();
+        self.shown_frame = self.exec.frame_count();
     }
 
     fn wake(&mut self) {
         self.exec.wake();
-        self.woken = Some(self.exec.now());
+        self.last_wake = Some(self.exec.now());
     }
 
     /// Когда будить: срок исполнителя, а уже разбуженный им и не снятый - через `PACE`.
-    fn due(&mut self) -> Option<Instant> {
+    fn next_wake(&mut self) -> Option<Instant> {
         let at = self.exec.sleep_until()?;
 
-        Some(match self.woken {
-            Some(woken) if at <= woken => woken + PACE,
+        Some(match self.last_wake {
+            Some(woken) if at <= woken => woken + MIN_WAKE_INTERVAL,
             _ => at,
         })
     }
 
     /// Перед сном: наступившие сроки, взятые работы - полосам, просьбы - окну.
-    pub(super) fn rest(&mut self) -> Asks {
-        let mut until = self.due();
-        if until.is_some_and(|at| at <= self.world.now()) {
+    pub(super) fn prepare_sleep(&mut self) -> WindowRequests {
+        let mut until = self.next_wake();
+        if until.is_some_and(|at| at <= self.system.now()) {
             self.wake();
-            until = self.due();
+            until = self.next_wake();
         }
         for work in self.exec.take_works() {
-            self.lanes.start(work);
+            self.workers.start(work);
         }
         let cursor = Some(self.exec.cursor()).filter(|cursor| self.cursor != Some(*cursor));
         self.cursor = cursor.or(self.cursor);
 
-        Asks {
-            until,
-            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown,
+        WindowRequests {
+            sleep_until: until,
+            redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
             cursor,
             window: self.exec.take_window_ops(),
             exit: self.exec.should_close(),
@@ -197,18 +204,18 @@ impl Cycle {
 
     /// Цикл кончился: начатые записи доходят до конца. Выхода не просили - окно пропало само,
     /// правки спасены.
-    pub(super) fn end(&mut self) {
+    pub(super) fn shut_down(&mut self) {
         if !self.exec.should_close() {
             self.exec.handle_window_lost();
         }
         loop {
             for work in self.exec.take_works() {
-                self.lanes.start(work);
+                self.workers.start(work);
             }
             if self.exec.should_close() {
                 return;
             }
-            let Some(done) = self.lanes.wait() else {
+            let Some(done) = self.workers.wait() else {
                 return;
             };
             self.exec.work_finished(done);

@@ -40,12 +40,12 @@ use crate::{
         msg::{Ask, Choice, Picked, Question, Size},
     },
     status::msg::StatusMsg,
+    system::ClipboardRead,
     texts::{
         msg::{How, TextsMsg},
         view::Text,
     },
-    widget::field::{Field, Outcome},
-    world::Pasted,
+    widget::field::{Field, FieldOutcome},
 };
 use msg::{FileOpsEvent, FileOpsMsg, Number};
 use name::Name;
@@ -154,7 +154,7 @@ fn unsaved(path: &Path, cx: &mut Cx<FileOps>) {
 /// Работа с диском `job`: ни повтор, ни сброс её не снимают, окно ждёт её конца.
 fn work<V: Send + 'static>(
     name: &'static str,
-    job: impl FnOnce(&dyn crate::world::World) -> V + Send + 'static,
+    job: impl FnOnce(&dyn crate::system::System) -> V + Send + 'static,
 ) -> Query<V> {
     Query::new(WorkQueue::FileOps, job)
         .in_slot(RequestSlot::new(name))
@@ -466,14 +466,14 @@ impl Component for FileOps {
         match input {
             Input::Action(K::ListAccept, _) => self.typed(cx),
             Input::Action(K::CommonCancel, _) | Input::Close => _ = self.name.remove(&(), cx),
-            Input::Text(text) => self.edit(cx, |field| field.typed(&text)),
+            Input::Text(text) => self.edit(cx, |field| field.insert_typed(&text)),
             Input::Action(act, _) => {
                 let Some(name) = self.name.get_mut(&(), cx) else {
                     return;
                 };
                 let number = name.number;
                 let pasted = move |pasted| FileOpsMsg::Pasted(number, pasted);
-                if name.field.serve(act, pasted, cx) == Outcome::Edited {
+                if name.field.act_with_clipboard(act, pasted, cx) == FieldOutcome::Edited {
                     name.error = None;
                 }
             }
@@ -491,7 +491,7 @@ impl Component for FileOps {
                 });
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
-            Input::Drag { at, .. } => self.point(at, cx, Field::pull),
+            Input::Drag { at, .. } => self.point(at, cx, Field::drag_selection),
             _ => {}
         }
     }

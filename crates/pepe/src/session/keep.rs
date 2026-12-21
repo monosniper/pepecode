@@ -127,7 +127,7 @@ impl Session {
         }
         if files != self.written {
             self.written.clone_from(&files);
-            let job = move |world: &dyn crate::world::World| world.keep(&files);
+            let job = move |world: &dyn crate::system::System| world.write_state(&files);
             cx.query(Query::new(WorkQueue::Writes, job).in_slot(KEPT), |_| {
                 SessionMsg::Kept
             });
@@ -169,9 +169,9 @@ impl Session {
             return;
         }
         let file = root.clone();
-        let promoted = move |world: &dyn crate::world::World| {
-            let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
-            world.keep(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
+        let promoted = move |world: &dyn crate::system::System| {
+            let listed = world.read_state(Path::new(RECENT)).unwrap_or_default();
+            world.write_state(&[(PathBuf::from(RECENT), promote(&file, &listed))]);
         };
         cx.query(
             Query::new(WorkQueue::Writes, promoted).in_slot(RECENT_KEPT),
@@ -187,7 +187,7 @@ impl Session {
         }
         let file = (session_file(&root), root.clone());
         let read = Query::new(WorkQueue::Programs, move |world| {
-            let text = world.recall(&file.0).unwrap_or_default();
+            let text = world.read_state(&file.0).unwrap_or_default();
 
             Box::new(resume(&text, world))
         })
@@ -355,7 +355,7 @@ impl Session {
         let Some(root) = self.root.clone() else {
             return;
         };
-        let job = move |world: &dyn crate::world::World| world.forget_rescued(&root, &files);
+        let job = move |world: &dyn crate::system::System| world.forget_rescued(&root, &files);
         cx.query(Query::new(WorkQueue::Writes, job).in_slot(FORGET), |_| {
             SessionMsg::Kept
         });
@@ -363,7 +363,7 @@ impl Session {
 }
 
 /// Сеанс из текста его файла; файлы, которых с прошлого сеанса не стало, не открываются.
-fn resume(text: &[u8], world: &dyn crate::world::World) -> Resume {
+fn resume(text: &[u8], world: &dyn crate::system::System) -> Resume {
     let lines = || text.split(|&byte| byte == b'\n');
     let of = |kind: &str| {
         let paths =

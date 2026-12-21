@@ -7,13 +7,13 @@ use pepe_ui::draw::{
 
 /// Что отмечено у полосы.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Mark {
+pub enum ScrollbarMark {
     Caret,
     Problem { error: bool },
 }
 
 /// Левый край полосы в области шириной `width`.
-pub fn left(width: usize, scale: Scale) -> usize {
+pub fn left_edge(width: usize, scale: Scale) -> usize {
     pepe_ui::draw::scrollbar::bar_left(width, scale.ui)
 }
 
@@ -26,7 +26,7 @@ pub fn paint(
     thumb: (f64, f64),
     alpha: u32,
 ) {
-    let track = left(width, look.scale);
+    let track = left_edge(width, look.scale);
     let (top, bottom) = (thumb.0 as usize, (thumb.0 + thumb.1) as usize);
     out.push(Item::Veil {
         edges: (track, (track + look.scale.size(1.0)).min(width)),
@@ -50,18 +50,18 @@ pub fn mark(
     look: &Look,
     (width, height): (usize, usize),
     row: (usize, usize),
-    mark: Mark,
+    mark: ScrollbarMark,
 ) {
     let (theme, ui) = (&look.theme, look.scale.ui);
     let right = width as f32;
     let (edges, color) = match mark {
-        Mark::Caret => {
+        ScrollbarMark::Caret => {
             let inset = CARET_MARK_INSET * ui;
-            let track = left(width, look.scale) as f32;
+            let track = left_edge(width, look.scale) as f32;
 
             ((track + inset, right - inset), theme.accent)
         }
-        Mark::Problem { error } => {
+        ScrollbarMark::Problem { error } => {
             let color = if error { theme.error } else { theme.warning };
 
             ((right - PROBLEM_MARK * ui, right), color)
@@ -73,7 +73,7 @@ pub fn mark(
 
 /// Попадает ли точка `(x, y)` области `width` на `height` в отметку замечаний ряда `row` из
 /// `rows`: отметка ловит указатель на полосу шире себя.
-pub fn on_mark(
+pub fn is_on_mark(
     look: &Look,
     (width, height): (usize, usize),
     row: (usize, usize),

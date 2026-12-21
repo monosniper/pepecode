@@ -20,7 +20,7 @@ use crate::{
         },
     },
     panes::{GHOST, msg::PanesMsg},
-    widget::scroll::Glide,
+    widget::scroll::MoveAnimation,
 };
 
 /// За это время сдвиг проходит примерно две трети пути, в секундах.
@@ -35,7 +35,9 @@ type Spot = (f32, f32);
 
 /// Доезд из `from` в `to` с начала `start`.
 fn slide(from: Spot, to: Spot, start: Instant) -> MoveAnimationXY {
-    let side = |from: f32, to: f32| Glide::stopping(f64::from(to - from), THERE, GLIDE, start);
+    let side = |from: f32, to: f32| {
+        MoveAnimation::without_limit(f64::from(to - from), THERE, GLIDE, start)
+    };
 
     MoveAnimationXY {
         x: side(from.0, to.0),
@@ -59,7 +61,8 @@ pub(super) struct Shift {
 
 impl Shift {
     pub(super) fn at(&self, now: Instant) -> Spot {
-        let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now)) as f32;
+        let left =
+            |glide: Option<MoveAnimation>| glide.map_or(0.0, |glide| glide.offset(now)) as f32;
 
         (
             self.to.0 + left(self.slide.x),

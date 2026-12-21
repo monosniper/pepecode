@@ -24,7 +24,7 @@ pub struct Launch {
 
 /// Почему не запустились: слова и код выхода.
 #[derive(Debug, PartialEq)]
-pub struct Refused(pub String, pub u8);
+pub struct LaunchError(pub String, pub u8);
 
 /// Хеш коммита: 40 или 64 шестнадцатеричных знака.
 fn is_revision(base: &str) -> bool {
@@ -37,13 +37,13 @@ impl Launch {
     pub fn parse(
         arguments: impl IntoIterator<Item = OsString>,
         last: impl FnOnce() -> Option<PathBuf>,
-    ) -> Result<Launch, Refused> {
+    ) -> Result<Launch, LaunchError> {
         let mut arguments = arguments.into_iter();
         let path = arguments.next().map(PathBuf::from);
         let mut word = || Some(arguments.next()?.to_string_lossy().into_owned());
         let (base, label) = (word(), word());
         if let Some(base) = base.as_ref().filter(|base| !is_revision(base)) {
-            return Err(Refused(Phrase::NotRevision(&base).to_string(), 2));
+            return Err(LaunchError(Phrase::NotRevision(&base).to_string(), 2));
         }
         let launch = Launch {
             base,
@@ -55,7 +55,7 @@ impl Launch {
 
             return Ok(Launch { root, ..launch });
         };
-        let refused = |error| Refused(format!("pepe: {}: {error}", path.display()), 1);
+        let refused = |error| LaunchError(format!("pepe: {}: {error}", path.display()), 1);
         let path = fs::canonicalize(&path).map_err(refused)?;
 
         Ok(match path.parent() {
@@ -78,7 +78,7 @@ mod tests {
 
     use super::*;
 
-    fn parse(words: &[&str]) -> Result<Launch, Refused> {
+    fn parse(words: &[&str]) -> Result<Launch, LaunchError> {
         let last = || Some(PathBuf::from("/last"));
 
         Launch::parse(words.iter().map(OsString::from), last)

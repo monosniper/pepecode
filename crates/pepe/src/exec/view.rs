@@ -8,7 +8,7 @@ use super::{
     published::{AnyPublisher, ExecPublisher, HasPublisher, ViewType},
 };
 pub use crate::registry::{AreaId, WorkIndicator};
-use crate::widget::scroll::Glide;
+use crate::widget::scroll::MoveAnimation;
 
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct Point {
@@ -203,8 +203,8 @@ impl ViewType for Area {
 /// Доезд текста, с которым едет место, в точках.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveAnimationXY {
-    pub x: Option<Glide>,
-    pub y: Option<Glide>,
+    pub x: Option<MoveAnimation>,
+    pub y: Option<MoveAnimation>,
 }
 
 /// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
@@ -244,7 +244,7 @@ pub struct ClampedPosition {
 impl PlaceView {
     /// Прямоугольник в `now`.
     pub fn at(&self, now: Instant) -> Rect {
-        let left = |glide: Option<Glide>| glide.map_or(0.0, |glide| glide.left(now));
+        let left = |glide: Option<MoveAnimation>| glide.map_or(0.0, |glide| glide.offset(now));
         let across = left(self.slide.x);
         let x = match self.clamp {
             Some(ClampedPosition { left, within }) => (left + across).clamp(within.0, within.1),

@@ -14,11 +14,11 @@ use serde_json::json;
 use super::harness::{Harness, both};
 use crate::{
     exec::{ComponentId, view::Stack},
+    system::ChatEvent,
     talk::{
         msg::TalkMsg,
         view::{LINE, PermissionRequest},
     },
-    world::ChatSignal,
 };
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
@@ -48,12 +48,12 @@ pub(super) fn chatting(h: &mut Harness) {
     tell(h, "сделай");
 }
 
-fn said(text: &str) -> ChatSignal {
-    ChatSignal::Update(ChatUpdate::Appended(text.into()))
+fn said(text: &str) -> ChatEvent {
+    ChatEvent::Update(ChatUpdate::Appended(text.into()))
 }
 
-fn update(update: ChatUpdate) -> ChatSignal {
-    ChatSignal::Update(update)
+fn update(update: ChatUpdate) -> ChatEvent {
+    ChatEvent::Update(update)
 }
 
 fn text_of(h: &Harness, path: &Path) -> String {
@@ -85,14 +85,14 @@ fn new_chat_starts_after_its_script_is_opened_and_writes_into_it() {
         assert_eq!(text_of(h, &script), title(h));
         assert_eq!(h.tabs(), "!a.txt *1.md|");
         let start = h.chatted().pop().expect("чат запущен");
-        assert_eq!((start.session.as_str(), &start.script), ("1", &script));
+        assert_eq!((start.session.as_str(), &start.transcript), ("1", &script));
         assert_eq!(start.root, h.path(""));
         let claude = pepe_lib::config::settings::Settings::default().claude;
         assert_eq!(start.command, claude);
         assert_eq!(h.told(&script).0, ["сделай"]);
         assert_eq!(h.sign(), "Chatting", "ход идёт");
 
-        h.claude(&script, ChatSignal::Launched(Ok(())));
+        h.claude(&script, ChatEvent::Launched(Ok(())));
         h.claude(&script, said("\n> сделай\n\nГотово."));
         assert_eq!(
             text_of(h, &script),
@@ -276,7 +276,7 @@ fn failed_launch_stops_the_chat() {
     both(FILES, |h| {
         chatting(h);
         let script = script(1);
-        h.claude(&script, ChatSignal::Launched(Err("нет claude".into())));
+        h.claude(&script, ChatEvent::Launched(Err("нет claude".into())));
         assert!(h.chats().is_empty());
         assert_eq!(h.notice(), Some(("нет claude", Tone::Error)));
     });
@@ -511,6 +511,9 @@ fn chat_works_in_the_folder_of_its_first_line() {
         tell(h, "дальше");
         let start = h.chatted().pop().expect("чат запущен");
         assert_eq!(start.root, PathBuf::from("/где-то"));
-        assert_eq!((start.session.as_str(), start.script), ("сессия", saved));
+        assert_eq!(
+            (start.session.as_str(), start.transcript),
+            ("сессия", saved)
+        );
     });
 }

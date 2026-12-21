@@ -3,7 +3,7 @@
 use std::sync::{Arc, Weak, mpsc::Sender};
 
 use super::{FinishFn, RequestId, ServerProcess, WorkQueue};
-use crate::{exec::Msg, world::World};
+use crate::{exec::Msg, system::System};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct SubscriptionId(u64);
@@ -12,7 +12,7 @@ pub struct SubscriptionId(u64);
 pub trait SubscriptionSource: Send + 'static {
     type Item: Send + 'static;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<Self::Item>);
+    fn open(self, world: &dyn System, feed: SubscriptionSender<Self::Item>);
 }
 
 /// Конец подписки у `World`: каждое значение уходит хозяину сообщением.
@@ -57,7 +57,7 @@ pub struct Subscription {
     _alive: Arc<()>,
 }
 
-type OpenFn = Box<dyn FnOnce(&dyn World, Sender<BackgroundMessage>)>;
+type OpenFn = Box<dyn FnOnce(&dyn System, Sender<BackgroundMessage>)>;
 
 pub(in crate::exec) struct NewSubscription {
     pub(super) id: SubscriptionId,
@@ -82,7 +82,7 @@ impl Subscription {
     ) -> (Subscription, NewSubscription) {
         let (id, alive) = (SubscriptionId(number), Arc::new(()));
         let weak = Arc::downgrade(&alive);
-        let open = move |world: &dyn World, sender: Sender<BackgroundMessage>| {
+        let open = move |world: &dyn System, sender: Sender<BackgroundMessage>| {
             let send = Arc::new(move |it| {
                 // Исполнителя нет: слушать некому.
                 let _ = sender.send(BackgroundMessage::Item(id, item(it)));

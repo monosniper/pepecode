@@ -10,7 +10,7 @@ use crate::{
         work::Answer,
     },
     popup::msg::Picked,
-    world::RescuedFile,
+    system::RescuedFile,
 };
 
 #[derive(Debug)]

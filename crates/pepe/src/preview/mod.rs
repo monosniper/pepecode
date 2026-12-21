@@ -43,8 +43,8 @@ use crate::{
     panes::view::{ShownFiles, text_area},
     search::view::{Kind, Prompt},
     status::msg::StatusMsg,
+    system::ClipboardText,
     texts::{msg::TextsMsg, view::Text},
-    world::Clip,
 };
 
 /// Доля места текста под предпросмотром: при запуске и после двойного щелчка по границе,
@@ -364,7 +364,7 @@ impl Preview {
             return;
         };
         let address = url.clone();
-        let query = Query::new(WorkQueue::Programs, move |world| world.browse(&address));
+        let query = Query::new(WorkQueue::Programs, move |world| world.open_url(&address));
         cx.query(query, move |answer| PreviewMsg::Browsed {
             url: url.clone(),
             answer,
@@ -384,7 +384,10 @@ impl Preview {
             .zip(laid)
             .map(|(chosen, laid)| laid.document.text(chosen.from, chosen.to));
         if let Some(text) = text.filter(|text| !text.is_empty()) {
-            cx.copy(Clip { text, lines: false });
+            cx.copy(ClipboardText {
+                text,
+                whole_lines: false,
+            });
         }
     }
 

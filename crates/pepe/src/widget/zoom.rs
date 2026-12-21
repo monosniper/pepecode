@@ -14,8 +14,8 @@ pub struct Zoom {
 }
 
 /// Целые шаги, если набрались.
-fn steps(path: &mut f64, unit: f64) -> Option<i32> {
-    let steps = scroll::steps(path, unit) as i32;
+fn take_whole_steps(path: &mut f64, unit: f64) -> Option<i32> {
+    let steps = scroll::take_whole_steps(path, unit) as i32;
 
     (steps != 0).then_some(steps)
 }
@@ -29,7 +29,7 @@ impl Zoom {
             WheelInput::Release => self.wheel = 0.0,
         }
 
-        steps(&mut self.wheel, ZOOM_LINES)
+        take_whole_steps(&mut self.wheel, ZOOM_LINES)
     }
 
     pub fn pinch(&mut self, delta: f64, phase: TouchPhase) -> Option<i32> {
@@ -38,7 +38,7 @@ impl Zoom {
             _ => self.pinch = 0.0,
         }
 
-        steps(&mut self.pinch, PINCH_STEP)
+        take_whole_steps(&mut self.pinch, PINCH_STEP)
     }
 }
 

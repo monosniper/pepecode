@@ -12,38 +12,38 @@ use pepe_lib::{
     platform::{FileChange, Watcher},
 };
 
-use super::{Wake, Watched};
+use super::{WakeFn, WatchEvent};
 use crate::exec::work::{SubscriptionId, SubscriptionSender};
 
 struct Watch {
     /// Каталог: слышно о том, что лежит прямо в нём.
     root: PathBuf,
-    feed: SubscriptionSender<Watched>,
+    feed: SubscriptionSender<WatchEvent>,
 }
 
 #[derive(Default)]
-struct State {
+struct WatcherState {
     /// `None` - слежки нет: ещё не просили или она остановилась.
     watcher: Option<Watcher>,
     watches: BTreeMap<SubscriptionId, Watch>,
     /// Каталоги, на которые подписано ядро.
-    armed: BTreeSet<PathBuf>,
+    watched_dirs: BTreeSet<PathBuf>,
 }
 
-pub(super) struct Watching {
-    state: Arc<Mutex<State>>,
-    wake: Wake,
+pub(super) struct FolderWatcher {
+    state: Arc<Mutex<WatcherState>>,
+    wake: WakeFn,
 }
 
 /// Пачка от ядра: пути и потеряна ли часть событий; ошибка - слежка остановилась.
 type Batch = Result<(Vec<FileChange>, bool), String>;
 
-fn lock(state: &Mutex<State>) -> MutexGuard<'_, State> {
+fn lock(state: &Mutex<WatcherState>) -> MutexGuard<'_, WatcherState> {
     state.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
 /// Что слушать ради каталогов `roots`: каждый и его ближайшего живого предка.
-fn places(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
+fn dirs_to_watch(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet<PathBuf> {
     let mut found = BTreeSet::new();
     for root in roots.iter().filter(|root| root.is_absolute()) {
         let above = root.ancestors().skip(1).find(|dir| is_dir(dir));
@@ -57,14 +57,14 @@ fn places(roots: &[PathBuf], is_dir: &impl Fn(&Path) -> bool) -> BTreeSet<PathBu
 /// Подписки ядра - по нынешним каталогам; `again` - подписаться и на те, что уже слушали: по их
 /// путям могли встать другие каталоги. Каталог, который появился, пока подписывались на его
 /// предка, ядро не назовёт: сверка - до тех пор, пока слушается всё нынешнее.
-fn arm(
+fn update_watched_dirs(
     (watcher, armed): (&mut Watcher, &mut BTreeSet<PathBuf>),
     roots: &[PathBuf],
     mut again: bool,
     is_dir: impl Fn(&Path) -> bool,
 ) {
     loop {
-        let wanted = places(roots, &is_dir);
+        let wanted = dirs_to_watch(roots, &is_dir);
         if !again && wanted == *armed {
             return;
         }
@@ -82,25 +82,30 @@ fn arm(
     }
 }
 
-impl State {
+impl WatcherState {
     fn arm(&mut self, again: bool) {
         let Some(watcher) = &mut self.watcher else {
             return;
         };
         let roots = self.watches.values().map(|watch| watch.root.clone());
         let roots: Vec<PathBuf> = roots.collect();
-        arm((watcher, &mut self.armed), &roots, again, Path::is_dir);
+        update_watched_dirs(
+            (watcher, &mut self.watched_dirs),
+            &roots,
+            again,
+            Path::is_dir,
+        );
     }
 
     /// Пачка `batch` - слушающим. Сменился сам каталог слежки или его предок - что в нём
     /// сменилось, не узнать: об этом говорится одной из слежек. `true` - кому-то сказано.
-    fn heard(&mut self, batch: Batch) -> bool {
+    fn dispatch(&mut self, batch: Batch) -> bool {
         let (changes, lost) = match batch {
             Ok(heard) => heard,
             Err(_) => {
-                *self = State {
+                *self = WatcherState {
                     watches: std::mem::take(&mut self.watches),
-                    ..State::default()
+                    ..WatcherState::default()
                 };
                 (Vec::new(), true)
             }
@@ -117,7 +122,7 @@ impl State {
         }
         let mut told = false;
         if let Some(watch) = self.watches.values().find(|watch| moved(watch)) {
-            watch.feed.send(Watched::Lost);
+            watch.feed.send(WatchEvent::EventsLost);
             told = true;
         }
         for watch in self.watches.values().filter(|watch| !moved(watch)) {
@@ -127,7 +132,7 @@ impl State {
             };
             let inside: Vec<FileChange> = changes.iter().filter(inside).cloned().collect();
             if !inside.is_empty() {
-                watch.feed.send(Watched::Paths(inside));
+                watch.feed.send(WatchEvent::Paths(inside));
                 told = true;
             }
         }
@@ -137,9 +142,13 @@ impl State {
 }
 
 /// Принимает пачку; края нет - слушать некому.
-fn receive(state: &Weak<Mutex<State>>, wake: &Wake, batch: Batch) -> Result<(), EventLoopClosed> {
+fn receive(
+    state: &Weak<Mutex<WatcherState>>,
+    wake: &WakeFn,
+    batch: Batch,
+) -> Result<(), EventLoopClosed> {
     let state = state.upgrade().ok_or(EventLoopClosed)?;
-    let told = lock(&state).heard(batch);
+    let told = lock(&state).dispatch(batch);
     if told {
         wake();
     }
@@ -147,15 +156,15 @@ fn receive(state: &Weak<Mutex<State>>, wake: &Wake, batch: Batch) -> Result<(), 
     Ok(())
 }
 
-impl Watching {
-    pub(super) fn new(wake: Wake) -> Self {
-        Watching {
+impl FolderWatcher {
+    pub(super) fn new(wake: WakeFn) -> Self {
+        FolderWatcher {
             state: Arc::default(),
             wake,
         }
     }
 
-    pub(super) fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
+    pub(super) fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
         let mut state = lock(&self.state);
         if state.watcher.is_none() {
             let (shared, wake) = (Arc::downgrade(&self.state), self.wake.clone());
@@ -170,7 +179,7 @@ impl Watching {
     }
 
     #[cfg(test)]
-    pub(super) fn overflow(&self) {
+    pub(super) fn report_lost_events(&self) {
         let batch = Ok((Vec::new(), true));
         assert!(receive(&Arc::downgrade(&self.state), &self.wake, batch).is_ok());
     }
@@ -206,7 +215,7 @@ mod tests {
 
             is
         };
-        arm(
+        update_watched_dirs(
             (&mut watcher, &mut armed),
             std::slice::from_ref(&root),
             true,

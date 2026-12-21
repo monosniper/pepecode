@@ -44,12 +44,12 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     layout::view::PROMPT,
     status::msg::StatusMsg,
+    system::ClipboardRead,
     texts::{
         msg::{Cause, TextsEvent},
         view::Decorations,
     },
-    widget::field::{Field, Outcome},
-    world::Pasted,
+    widget::field::{Field, FieldOutcome},
 };
 
 #[cfg(test)]
@@ -222,7 +222,7 @@ impl Search {
             _ => self.edit(cx, |field, number, cx| {
                 let pasted = move |pasted| SearchMsg::Pasted(number, pasted);
 
-                field.serve(act, pasted, cx)
+                field.act_with_clipboard(act, pasted, cx)
             }),
         }
     }
@@ -236,11 +236,11 @@ impl Search {
                 let Some(row) = files.list.step(act, rows, false, |_| false) else {
                     return false;
                 };
-                if row != files.list.picked()
+                if row != files.list.selected()
                     && let Some(line) = self.line.get_mut(&(), cx)
                     && let Of::File(files) = &mut line.of
                 {
-                    files.list.choose(row, rows, now);
+                    files.list.select(row, rows, now);
                 }
             }
             _ => return false,
@@ -253,13 +253,13 @@ impl Search {
     fn edit(
         &mut self,
         cx: &mut Cx<Self>,
-        edit: impl FnOnce(&mut Field, u64, &mut Cx<Self>) -> Outcome,
+        edit: impl FnOnce(&mut Field, u64, &mut Cx<Self>) -> FieldOutcome,
     ) {
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
         let (number, before) = (line.number, line.query.text().to_owned());
-        let edited = edit(line.typing(), number, cx) == Outcome::Edited;
+        let edited = edit(line.typing(), number, cx) == FieldOutcome::Edited;
         // Файлы ранжируются на каждую правку.
         if line.query.text() != before || edited && matches!(line.of, Of::File(_)) {
             self.retyped(cx);
@@ -359,7 +359,7 @@ impl Search {
                 if let Some(line) = self.line.get_mut(&(), cx)
                     && let Of::File(files) = &mut line.of
                 {
-                    files.list.mark(row);
+                    files.list.select_in_place(row);
                 }
                 self.open_file(shift, cx);
             }
@@ -368,13 +368,13 @@ impl Search {
     }
 
     /// Прочитанное из буфера обмена - строке `number`, если она ещё открыта.
-    fn pasted(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
+    fn pasted(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         match pasted {
             Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
                 self.edit(cx, |field, _, _| {
                     field.paste(&clip.text);
 
-                    Outcome::Edited
+                    FieldOutcome::Edited
                 });
             }
             Ok(_) => {}
@@ -457,7 +457,7 @@ impl Component for Search {
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Action(act, _) => self.act(act, cx),
-            Input::Text(text) => self.edit(cx, |field, _, _| field.typed(&text)),
+            Input::Text(text) => self.edit(cx, |field, _, _| field.insert_typed(&text)),
             Input::Close => self.close(cx),
             Input::FocusChild(child) => {
                 if let Some(grep) = self.grep_mut(cx) {
@@ -474,7 +474,7 @@ impl Component for Search {
                 at,
                 source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(id))),
                 ..
-            } => self.aim_field((id, at), cx, Field::pull),
+            } => self.aim_field((id, at), cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
             _ => {}
         }

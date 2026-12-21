@@ -138,13 +138,13 @@
 
 # d25 доезд, прерванный до первого шага, показывает полосу
 @ widget/scroll.rs
--                false => self.before,
+-                false => self.previous_scroll,
 +                false => Some(now),
 
 # d26 прерванный доезд полосы не показывает вовсе
 @ widget/scroll.rs
 -                true => Some(now),
-+                true => self.before,
++                true => self.previous_scroll,
 
 # d27 запись по ответу о закрытии гасит строку статуса
 @ texts/mod.rs

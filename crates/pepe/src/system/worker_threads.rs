@@ -8,22 +8,22 @@ use std::{
     thread::Builder,
 };
 
-use super::{Wake, World};
+use super::{System, WakeFn};
 use crate::exec::work::{FinishedWork, RunnableWork};
 
-pub(super) struct Lanes {
-    world: Arc<dyn World>,
-    wake: Wake,
+pub(super) struct WorkerThreads {
+    system: Arc<dyn System>,
+    wake: WakeFn,
     done: Sender<FinishedWork>,
     finished: Receiver<FinishedWork>,
 }
 
-impl Lanes {
-    pub(super) fn new(world: Arc<dyn World>, wake: Wake) -> Self {
+impl WorkerThreads {
+    pub(super) fn new(system: Arc<dyn System>, wake: WakeFn) -> Self {
         let (done, finished) = mpsc::channel();
 
-        Lanes {
-            world,
+        WorkerThreads {
+            system,
             wake,
             done,
             finished,
@@ -35,7 +35,7 @@ impl Lanes {
     pub(super) fn start(&self, work: RunnableWork) {
         let name = format!("{:?}", work.queue());
         let work = Arc::new(Mutex::new(Some(work)));
-        let (world, done, wake) = (self.world.clone(), self.done.clone(), self.wake.clone());
+        let (world, done, wake) = (self.system.clone(), self.done.clone(), self.wake.clone());
         let run = move || {
             let taken = work.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(taken) = taken {
@@ -51,7 +51,7 @@ impl Lanes {
     }
 
     /// Итог, если он уже есть.
-    pub(super) fn ready(&self) -> Option<FinishedWork> {
+    pub(super) fn try_finished(&self) -> Option<FinishedWork> {
         self.finished.try_recv().ok()
     }
 

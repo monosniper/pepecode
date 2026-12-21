@@ -50,8 +50,8 @@ use crate::{
     },
     need::msg::Purpose,
     status::msg::StatusMsg,
-    widget::list::Sight,
-    world::DiskStamp,
+    system::DiskStamp,
+    widget::list::ListScroll,
 };
 
 const FRAME_DEADLINE: &str = "кадр анимации";
@@ -77,7 +77,7 @@ struct Packed {
     format: Format,
     /// `None` - читается.
     listing: Option<Result<Arc<Listing>, String>>,
-    sight: Sight,
+    sight: ListScroll,
     unpacking: bool,
     /// Имя места распаковки: считается в работе, без диска в доставке.
     target: Option<String>,
@@ -330,7 +330,9 @@ impl Viewers {
             return;
         }
         let (owned, path) = (path.to_owned(), path.to_owned());
-        let query = Query::new(WorkQueue::Programs, move |world| world.play(&owned));
+        let query = Query::new(WorkQueue::Programs, move |world| {
+            world.open_externally(&owned)
+        });
         cx.query(query, move |answer| ViewersMsg::Played {
             path: path.clone(),
             answer,
@@ -487,7 +489,7 @@ impl Component for Viewers {
                     name: FRAME_DEADLINE,
                 })
             }
-            Shows::Archive(packed) => packed.sight.due(now).map(|at| Deadline {
+            Shows::Archive(packed) => packed.sight.animation_end(now).map(|at| Deadline {
                 at,
                 redraw: RedrawNeed::UntilDeadline,
                 name: GLIDE_DEADLINE,

@@ -115,8 +115,8 @@
 
 # 6.18 номер выбранной строки - среди видимых
 @ popup/menu.rs
--        let picked = self.shown.get(self.list.picked()).map(|row| row.item);
-+        let picked = self.shown.get(self.list.picked()).map(|_| self.list.picked());
+-        let picked = self.shown.get(self.list.selected()).map(|row| row.item);
++        let picked = self.shown.get(self.list.selected()).map(|_| self.list.picked());
 
 # 6.19 щелчок выбирает строку по номеру среди видимых
 @ popup/menu.rs
@@ -234,7 +234,7 @@
 
 # 6.41 список: строк меньше, а верх прежний
 @ widget/list.rs
--        self.at = self.at.min(rows.last());
+-        self.position = self.position.min(rows.last());
 
 # 6.42 список: разная высота листается строками
 @ widget/list.rs
@@ -243,12 +243,12 @@
 
 # 6.43 список: под указателем - строка без доезда
 @ widget/list.rs
--        visible_rows(self.drawn(now), row, height, count)
-+        visible_rows(self.at.floor(), row, height, count)
+-        visible_rows(self.drawn_top(now), row, height, count)
++        visible_rows(self.position.floor(), row, height, count)
 
 # 6.44 строка поиска: протяжка не выделяет
 @ search/mod.rs
--            } => self.aim_field((id, at), cx, Field::pull),
+-            } => self.aim_field((id, at), cx, Field::drag_selection),
 +            } => _ = (id, at),
 
 # 6.45 строка поиска: нажатия подряд в разных местах - одно место
@@ -267,9 +267,9 @@
 
 # 6.48 найденное под именами файлов: показывается строка по номеру найденного
 @ widget/list.rs
-     pub fn mark(&mut self, row: usize) {
-         self.picked = row;
-+        self.sight.at = row as f64;
+     pub fn select_in_place(&mut self, row: usize) {
+         self.selected = row;
++        self.scroll.position = row as f64;
      }
 
 # 6.49 клавиша мимо текста снимает сообщение строки статуса

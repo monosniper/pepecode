@@ -11,7 +11,7 @@ use pepe_ui::draw::{
 use super::view::{Grid, Row};
 use crate::{
     exec::view::{Point, Rect},
-    widget::bar,
+    widget::scrollbar,
 };
 
 /// Окно непереносимой строки кончается и начинается на ячейке, кратной этому: табы считаются так
@@ -98,7 +98,7 @@ impl<'a> Sheet<'a> {
         let more = folded_more(self.editor, row.line);
         let end = self.stop(row, usize::MAX);
         let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
-        let room = bar::left(width, look.scale) as f32 - left;
+        let room = scrollbar::left_edge(width, look.scale) as f32 - left;
         if room < NOTE_MIN * grid.cell {
             return None;
         }

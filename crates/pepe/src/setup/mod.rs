@@ -51,7 +51,7 @@ use crate::{
     servers::view::LanguageServer,
     widget::{
         field::Field,
-        list::{Rows, Sight},
+        list::{ListScroll, Rows},
     },
 };
 
@@ -125,7 +125,7 @@ struct Open {
     /// Выбранная строка раздела.
     row: usize,
     /// Колонка раздела.
-    sight: Sight,
+    sight: ListScroll,
     keys: KeysTab<Field>,
     /// Поле узла GitLab, пока его правят.
     gitlab: Option<Field>,
@@ -271,7 +271,7 @@ impl Setup {
             Some(open) => {
                 open.section = section;
                 open.row = first;
-                open.sight = Sight::default();
+                open.sight = ListScroll::default();
                 open.keys = KeysTab::default();
                 open.moving = None;
             }
@@ -279,7 +279,7 @@ impl Setup {
                 let open = Open {
                     section,
                     row: first,
-                    sight: Sight::default(),
+                    sight: ListScroll::default(),
                     keys: KeysTab::default(),
                     gitlab: None,
                     moving: None,
@@ -352,7 +352,7 @@ impl Setup {
         self.connecting = true;
         let root = cx.read::<Project>(&()).cloned();
         let report = Query::new(WorkQueue::Programs, move |world| {
-            let report = world.connections(root.as_deref(), &gitlab);
+            let report = world.connections_report(root.as_deref(), &gitlab);
 
             report.lines().map(str::to_owned).collect::<Vec<_>>()
         });
@@ -560,7 +560,7 @@ impl Component for Setup {
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
-        let due = self.open.get(&())?.sight.due(now)?;
+        let due = self.open.get(&())?.sight.animation_end(now)?;
 
         Some(crate::exec::Deadline {
             at: due,

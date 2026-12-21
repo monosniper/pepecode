@@ -19,8 +19,8 @@ use crate::{
         Servers,
         msg::{Kind, Question, Told, Why},
     },
+    system::ServerAnswer,
     texts::view::{Journal, Text, Viewport},
-    world::Found,
 };
 
 /// Подсказки текста и номер текста их мест.
@@ -130,7 +130,7 @@ impl Hints {
             }
             Told::Refused(_) => return,
         };
-        let Found::Inlays(hints) = &*said.found else {
+        let ServerAnswer::Inlays(hints) = &*said.found else {
             return;
         };
         let text = cx

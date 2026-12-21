@@ -32,7 +32,7 @@ pub use published::{
 pub(crate) use tracked::views_from_state;
 pub use tracked::{ComputeView, TrackedMap, TrackedState, ViewSource};
 
-use crate::world::World;
+use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
 use input::{Cursor, HitInfo, Input, Mods, PointerState};
@@ -94,7 +94,7 @@ pub struct Counts {
 struct ComponentPanicked;
 
 pub struct Exec {
-    system: Arc<dyn World>,
+    system: Arc<dyn System>,
     fonts: Fonts,
     raster: Raster,
     components: Components,
@@ -133,7 +133,7 @@ pub struct Exec {
 /// Запуск и внешние события.
 impl Exec {
     pub fn new(
-        system: Arc<dyn World>,
+        system: Arc<dyn System>,
         root: PathBuf,
         window: WindowView,
         reverse_order: bool,

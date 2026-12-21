@@ -61,13 +61,13 @@
 # 22.11 сообщение не уходит процессу
 @ talk/chats.rs
 -        cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
--            world.say(id, &text)
+-            world.send_to_chat(id, &text)
 -        });
 +        drop((id, text));
 
 # 22.12 ответ на запрос разрешения не уходит процессу
 @ talk/chats.rs
--                world.permit(sub, &id, input);
+-                world.answer_permission(sub, &id, input);
 +                drop((world, sub, id, input));
 
 # 22.13 запрос разрешения кончившегося чата остаётся в строке статуса

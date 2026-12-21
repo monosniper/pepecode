@@ -12,12 +12,12 @@
 +let error = pepe_ui::text::t(Label::ClipboardBusy).to_owned() + &error[..0];
 
 # 11.03 метка строк переживает чужую копию
-@ world/board.rs
+@ system/clipboard.rs
 -let lines = text.is_some() && text == known;
 +let lines = text.is_some() && known.is_some();
 
 # 11.04 метка строк переживает свою копию выделенного
-@ world/board.rs
+@ system/clipboard.rs
 -self.lines = lines.then(|| text.clone());
 +self.lines = Some(text.clone()).filter(|_| lines || self.lines.is_some());
 
@@ -160,7 +160,7 @@
 
 # 11.32 вырезанное из поля остаётся
 @ widget/field.rs
--                self.cut_out();
+-                self.delete_cut_text();
 +                let _ = cut;
 
 # 11.33 упавшее чтение молчит

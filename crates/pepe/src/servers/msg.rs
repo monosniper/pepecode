@@ -10,7 +10,7 @@ use pepe_lib::{
 use crate::{
     exec::{QuestionId, Reply, Responder, work::Answer},
     need,
-    world::{Found, ServerReply, ServerSignal},
+    system::{ServerAnswer, ServerEvent, ServerReply},
 };
 
 /// Вопрос о тексте `revision` файла `path`; места в нём - в символах.
@@ -71,7 +71,7 @@ pub enum Told {
 #[derive(Clone, Debug, PartialEq)]
 pub struct Said {
     pub revision: u64,
-    pub found: Arc<Found>,
+    pub found: Arc<ServerAnswer>,
 }
 
 /// Почему ответа нет.
@@ -104,7 +104,7 @@ pub enum ServersMsg {
     Allowed(usize, Reply<need::msg::Answer>),
     /// Команда сервера модуля готова или не нашлась.
     Provided(usize, Answer<Result<Vec<OsString>, String>>),
-    Signal(Program, ServerSignal),
+    Signal(Program, ServerEvent),
     /// Строение или токены текста `revision`.
     Told {
         path: PathBuf,

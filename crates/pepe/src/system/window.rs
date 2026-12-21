@@ -26,7 +26,7 @@ use winit::{
     window::{Window, WindowId},
 };
 
-use super::{Edge, Wake, cycle::Cycle, store::Kept};
+use super::{RealSystem, WakeFn, store::SavedWindow, window_loop::WindowLoop};
 use crate::exec::{
     Exec, WindowOp,
     view::{Project, WindowView},
@@ -35,26 +35,26 @@ use crate::exec::{
 type Failure = Box<dyn Error>;
 
 /// Что сделать исполнителю с собранным в фоне.
-pub type Then = Box<dyn FnOnce(&mut Exec) + Send>;
+pub type ApplyFn = Box<dyn FnOnce(&mut Exec) + Send>;
 
 /// Фоновая работа запуска при масштабе экрана.
-pub type Late = Box<dyn FnOnce(f64) -> Then + Send>;
+pub type StartupTask = Box<dyn FnOnce(f64) -> ApplyFn + Send>;
 
 /// Окно и то, что в нём открыть.
-struct Desk<F> {
+struct WindowApp<F> {
     root: PathBuf,
     /// Начало работы; `None` - уже начата.
-    begin: Option<F>,
-    edge: Arc<Edge>,
-    wake: Wake,
+    on_start: Option<F>,
+    system: Arc<RealSystem>,
+    wake: WakeFn,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
-    cycle: Option<Cycle>,
+    window_loop: Option<WindowLoop>,
     /// Фоновые работы запуска: их начинает открытие окна.
-    late: Vec<Late>,
-    collected: (Sender<Then>, Receiver<Then>),
-    failed: Option<Failure>,
+    startup_tasks: Vec<StartupTask>,
+    startup_results: (Sender<ApplyFn>, Receiver<ApplyFn>),
+    error: Option<Failure>,
     /// Проект, имя которого в заголовке окна.
-    titled: Option<PathBuf>,
+    title_project: Option<PathBuf>,
 }
 
 /// Заголовок окна проекта `root`.
@@ -66,7 +66,7 @@ pub(crate) fn title(root: &Path) -> String {
 }
 
 /// Просит окно; композитор, который так не умеет, - строка журнала.
-fn ask(window: &Window, op: WindowOp) {
+fn apply_window_op(window: &Window, op: WindowOp) {
     match op {
         WindowOp::DragMove => {
             if let Err(error) = window.drag_window() {
@@ -83,9 +83,9 @@ fn ask(window: &Window, op: WindowOp) {
     }
 }
 
-impl<F: FnOnce(&mut Exec)> Desk<F> {
+impl<F: FnOnce(&mut Exec)> WindowApp<F> {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Failure> {
-        let Some(begin) = self.begin.take() else {
+        let Some(begin) = self.on_start.take() else {
             return Ok(());
         };
         let attributes = Window::default_attributes()
@@ -95,9 +95,9 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
         // Окно встаёт таким, каким его закрыли.
-        let attributes = match self.edge.kept_window() {
-            Some(Kept::Maximized) => attributes.with_maximized(true),
-            Some(Kept::Size(width, height)) => {
+        let attributes = match self.system.saved_window() {
+            Some(SavedWindow::Maximized) => attributes.with_maximized(true),
+            Some(SavedWindow::Size(width, height)) => {
                 attributes.with_inner_size(PhysicalSize::new(width, height))
             }
             None => attributes,
@@ -119,13 +119,13 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
         // останавливается раньше, в `exiting`; не остановился - процесс там же и кончается. При
         // панике то же делает `drop` буфера.
-        unsafe { self.edge.clipboard().attach(display.display.as_ptr()) };
+        unsafe { self.system.clipboard().attach(display.display.as_ptr()) };
         let (root, wake) = (std::mem::take(&mut self.root), self.wake.clone());
-        let mut cycle = Cycle::new(self.edge.clone(), root, view, wake);
+        let mut cycle = WindowLoop::new(self.system.clone(), root, view, wake);
         begin(&mut cycle.exec);
-        self.cycle = Some(cycle);
-        for work in self.late.drain(..) {
-            let (collected, wake) = (self.collected.0.clone(), self.wake.clone());
+        self.window_loop = Some(cycle);
+        for work in self.startup_tasks.drain(..) {
+            let (collected, wake) = (self.startup_results.0.clone(), self.wake.clone());
             guard::spawn("запуск", move || {
                 // Цикла нет: собранное не нужно.
                 let _ = collected.send(work(view.scale));
@@ -138,7 +138,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
 
     /// Кадр исполнителя - в окно.
     fn draw(&mut self) -> Result<(), Failure> {
-        let (Some(surface), Some(cycle)) = (&mut self.surface, &mut self.cycle) else {
+        let (Some(surface), Some(cycle)) = (&mut self.surface, &mut self.window_loop) else {
             return Ok(());
         };
         cycle.frame();
@@ -161,7 +161,7 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
 
     /// Событие `handle` за границей паник: упавшее пропущено, череда - выход; ошибка окна -
     /// выход с ней.
-    fn guarded(
+    fn with_panic_guard(
         &mut self,
         event_loop: &ActiveEventLoop,
         handle: impl FnOnce(&mut Self) -> Result<(), Failure>,
@@ -169,13 +169,13 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
         match guard::catch(|| handle(self)) {
             Some(Ok(())) => {}
             Some(Err(error)) => {
-                self.failed = Some(error);
+                self.error = Some(error);
                 event_loop.exit();
             }
-            None => match &mut self.cycle {
+            None => match &mut self.window_loop {
                 Some(cycle) => cycle.exec.handle_internal_panic(),
                 None => {
-                    self.failed = Some(t(Text::InternalError).into());
+                    self.error = Some(t(Text::InternalError).into());
                     event_loop.exit();
                 }
             },
@@ -183,46 +183,46 @@ impl<F: FnOnce(&mut Exec)> Desk<F> {
     }
 
     /// Просьбы цикла перед сном - окну.
-    fn rest(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(surface), Some(cycle)) = (&self.surface, &mut self.cycle) else {
+    fn apply_window_requests(&mut self, event_loop: &ActiveEventLoop) {
+        let (Some(surface), Some(cycle)) = (&self.surface, &mut self.window_loop) else {
             return;
         };
-        let asks = cycle.rest();
+        let asks = cycle.prepare_sleep();
         if asks.exit {
             return event_loop.exit();
         }
         // Заголовок - за корнем проекта; спросить его у окна нельзя: Wayland не отвечает.
         let root = cycle.exec.read::<Project>(&()).cloned().unwrap_or_default();
-        if self.titled.as_ref() != Some(&root) {
+        if self.title_project.as_ref() != Some(&root) {
             surface.window().set_title(&title(&root));
-            self.titled = Some(root);
+            self.title_project = Some(root);
         }
         if let Some(cursor) = asks.cursor {
             surface.window().set_cursor(cursor);
         }
         for op in asks.window {
-            ask(surface.window(), op);
+            apply_window_op(surface.window(), op);
         }
         if asks.redraw {
             surface.window().request_redraw();
         }
-        let until = asks.until;
+        let until = asks.sleep_until;
         event_loop.set_control_flow(until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
-impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
+impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.guarded(event_loop, |desk| desk.open(event_loop));
+        self.with_panic_guard(event_loop, |desk| desk.open(event_loop));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
-        self.guarded(event_loop, |desk| {
-            let Some(cycle) = &mut desk.cycle else {
+        self.with_panic_guard(event_loop, |desk| {
+            let Some(cycle) = &mut desk.window_loop else {
                 return Ok(());
             };
-            cycle.news();
-            while let Ok(then) = desk.collected.1.try_recv() {
+            cycle.receive_background();
+            while let Ok(then) = desk.startup_results.1.try_recv() {
                 then(&mut cycle.exec);
             }
 
@@ -231,8 +231,8 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        self.guarded(event_loop, |desk| {
-            let Some(cycle) = &mut desk.cycle else {
+        self.with_panic_guard(event_loop, |desk| {
+            let Some(cycle) = &mut desk.window_loop else {
                 return Ok(());
             };
             match event {
@@ -253,20 +253,20 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.guarded(event_loop, |desk| {
-            desk.rest(event_loop);
+        self.with_panic_guard(event_loop, |desk| {
+            desk.apply_window_requests(event_loop);
 
             Ok(())
         });
     }
 
     fn exiting(&mut self, _: &ActiveEventLoop) {
-        self.cycle.iter_mut().for_each(Cycle::end);
-        self.edge.close();
-        if !self.edge.clipboard().stop() {
+        self.window_loop.iter_mut().for_each(WindowLoop::shut_down);
+        self.system.close();
+        if !self.system.clipboard().stop() {
             log!("поток буфера обмена не остановился: процесс завершается без него");
             log::flush();
-            std::process::exit(self.failed.is_some().into());
+            std::process::exit(self.error.is_some().into());
         }
     }
 }
@@ -276,33 +276,33 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for Desk<F> {
 pub fn run(
     root: PathBuf,
     state: Option<PathBuf>,
-    late: Vec<Late>,
+    late: Vec<StartupTask>,
     begin: impl FnOnce(&mut Exec),
 ) -> Result<(), Failure> {
     let event_loop = EventLoop::new()?;
     let proxy = event_loop.create_proxy();
-    let wake: Wake = Arc::new(move || {
+    let wake: WakeFn = Arc::new(move || {
         // Цикла нет: будить некого.
         let _ = proxy.send_event(());
     });
-    let mut desk = Desk {
+    let mut desk = WindowApp {
         root,
-        begin: Some(begin),
-        edge: Arc::new(Edge::new(state, wake.clone())),
+        on_start: Some(begin),
+        system: Arc::new(RealSystem::new(state, wake.clone())),
         wake,
         surface: None,
-        cycle: None,
-        late,
-        collected: mpsc::channel(),
-        failed: None,
-        titled: None,
+        window_loop: None,
+        startup_tasks: late,
+        startup_results: mpsc::channel(),
+        error: None,
+        title_project: None,
     };
     let ran = event_loop.run_app(&mut desk);
-    if let Some(error) = desk.failed {
+    if let Some(error) = desk.error {
         return Err(error);
     }
     ran?;
-    match desk.cycle.is_some_and(|cycle| cycle.exec.crashed()) {
+    match desk.window_loop.is_some_and(|cycle| cycle.exec.crashed()) {
         true => Err(t(Text::InternalError).into()),
         false => Ok(()),
     }

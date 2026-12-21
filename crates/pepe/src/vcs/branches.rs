@@ -30,13 +30,13 @@ use crate::{
     },
     layout::view::FRAME,
     status::msg::StatusMsg,
+    system::{ClipboardRead, GitOutput, Target},
     widget::{
-        field::{self, Field, Outcome},
-        joined,
+        concat_actions,
+        field::{self, Field, FieldOutcome},
         list::{List, Rows},
-        measured,
+        with_measuring_pen,
     },
-    world::{GitSaid, Pasted, Target},
 };
 
 /// Область окошка веток.
@@ -63,7 +63,7 @@ const OWN: &[K] = &[
     K::ListOpenAside,
     K::FindSelectFound,
 ];
-const ACTS: &[K] = &joined::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 /// Строка окошка.
 #[derive(Clone, Debug, PartialEq)]
@@ -120,7 +120,7 @@ impl ComputeView<Place> for Branches {
         let Some(board) = board(&seen.views()) else {
             return PlaceView::default();
         };
-        let rect = measured(look, seen.fonts(), |pen| self.place(pen, board).rect);
+        let rect = with_measuring_pen(look, seen.fonts(), |pen| self.place(pen, board).rect);
 
         Rect::new(
             f64::from(rect.left),
@@ -175,7 +175,7 @@ impl Vcs {
             Row::Branch { name, .. } => Some(name.clone()),
             Row::Title(_) => None,
         };
-        let old = (open.rows.get(open.list.picked())).and_then(label);
+        let old = (open.rows.get(open.list.selected())).and_then(label);
         let same = old.filter(|_| kept);
         let at = (same.as_ref())
             .and_then(|old| rows.iter().position(|row| label(row).as_ref() == Some(old)));
@@ -187,7 +187,7 @@ impl Vcs {
             open.rows = rows;
             match same.is_some() {
                 // Список с сервера пришёл позже: он стоит, где был.
-                true => open.list.mark(picked),
+                true => open.list.select_in_place(picked),
                 false => open.list = List::new(picked),
             }
         }
@@ -208,7 +208,7 @@ impl Vcs {
                 "refs/remotes/origin",
             ];
 
-            GitSaid(world.git(&root, &known, LOCAL).ok())
+            GitOutput(world.git(&root, &known, LOCAL).ok())
         });
         cx.query(known.in_slot(KNOWN), VcsMsg::Known);
         let root = self.root.clone();
@@ -217,7 +217,7 @@ impl Vcs {
             // Сервер может быть недоступен: тогда остаётся список, известный локально.
             let served = world.git(&root, &["ls-remote", "--heads", "origin"], NETWORK);
 
-            GitSaid(served.ok())
+            GitOutput(served.ok())
         });
         let about = crate::exec::work::DependsOn::File(self.root.clone());
         let served = served
@@ -226,7 +226,7 @@ impl Vcs {
         cx.query(served.in_slot(SERVED), VcsMsg::Served);
     }
 
-    pub(super) fn known(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
+    pub(super) fn known(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
         let Some(known) = said(answer).filter(|_| !self.served) else {
             return;
         };
@@ -238,7 +238,7 @@ impl Vcs {
         self.offer(true, cx);
     }
 
-    pub(super) fn served(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
+    pub(super) fn served(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
         self.branching = false;
         let Some(served) = said(answer) else {
             return;
@@ -258,7 +258,7 @@ impl Vcs {
         let page = board(&seen)
             .zip(self.branches.get(&()))
             .map_or(1, |(board, open)| {
-                measured(cx.look(), cx.fonts(), |pen| open.place(pen, board).rows())
+                with_measuring_pen(cx.look(), cx.fonts(), |pen| open.place(pen, board).rows())
             });
 
         Rows::Even { count, page }
@@ -284,21 +284,25 @@ impl Vcs {
             _ => {
                 if let Some(row) = open.list.step(act, rows, false, |row| open.title(row)) {
                     if let Some(open) = self.branches.get_mut(&(), cx)
-                        && row != open.list.picked()
+                        && row != open.list.selected()
                     {
-                        open.list.choose(row, rows, now);
+                        open.list.select(row, rows, now);
                     }
                     return;
                 }
                 self.edit(cx, |field, cx| {
-                    field.serve(act, move |pasted| VcsMsg::Pasted(number, pasted), cx)
+                    field.act_with_clipboard(act, move |pasted| VcsMsg::Pasted(number, pasted), cx)
                 });
             }
         }
     }
 
     /// Правка поля; другое набранное - список заново.
-    fn edit(&mut self, cx: &mut Cx<Self>, edit: impl FnOnce(&mut Field, &mut Cx<Self>) -> Outcome) {
+    fn edit(
+        &mut self,
+        cx: &mut Cx<Self>,
+        edit: impl FnOnce(&mut Field, &mut Cx<Self>) -> FieldOutcome,
+    ) {
         let Some(open) = self.branches.get_mut(&(), cx) else {
             return;
         };
@@ -313,13 +317,13 @@ impl Vcs {
         }
     }
 
-    pub(super) fn pasted(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
+    pub(super) fn pasted(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         match pasted {
             Ok(Some(clip)) if self.branches.get(&()).is_some_and(|it| it.number == number) => {
                 self.edit(cx, |field, _| {
                     field.paste(&clip.text);
 
-                    Outcome::Edited
+                    FieldOutcome::Edited
                 });
             }
             Ok(_) => {}
@@ -398,14 +402,18 @@ impl Vcs {
         }
         let root = self.has_project().then(|| self.root.clone());
         let query = Query::with_progress(WorkQueue::Git, move |world, step| {
-            world.prepare(root.as_deref(), &target, step)
+            world.prepare_review(root.as_deref(), &target, step)
         });
         self.steps.insert((), super::Steps(0), cx);
         let query = query.indicator(WorkIndicator::Viewing).in_slot(VIEW);
         cx.query_with_progress(query, VcsMsg::Step, VcsMsg::Prepared);
     }
 
-    pub(super) fn prepared(&mut self, answer: Answer<crate::world::Prepared>, cx: &mut Cx<Self>) {
+    pub(super) fn prepared(
+        &mut self,
+        answer: Answer<crate::system::PreparedReview>,
+        cx: &mut Cx<Self>,
+    ) {
         self.steps.remove(&(), cx);
         let prepared = match answer {
             Answer::Cached(prepared) | Answer::Fresh(prepared) => prepared,
@@ -416,7 +424,7 @@ impl Vcs {
             Err(error) => return cx.send(StatusMsg::Fail(error)),
         };
         let query = Query::new(WorkQueue::Programs, move |world| {
-            world.launch(&root, base.as_deref(), Some(&label))
+            world.open_window(&root, base.as_deref(), Some(&label))
         });
         cx.query(query.in_slot(LAUNCH), VcsMsg::Launched);
     }
@@ -437,7 +445,7 @@ impl Vcs {
         match source {
             InputSource::Row(row) => {
                 if let Some(open) = self.branches.get_mut(&(), cx) {
-                    open.list.mark(row);
+                    open.list.select_in_place(row);
                 }
                 self.submit(cx);
             }
@@ -463,7 +471,7 @@ impl Vcs {
         let Some((board, open)) = board(&seen).zip(self.branches.get(&())) else {
             return;
         };
-        let spot = measured(cx.look(), cx.fonts(), |pen| {
+        let spot = with_measuring_pen(cx.look(), cx.fonts(), |pen| {
             open.place(pen, board).field(pen)
         });
         let (fonts, scale) = (cx.fonts(), cx.look().scale);
@@ -483,7 +491,7 @@ impl Vcs {
     pub(super) fn branch_input(&mut self, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Action(act, source) => self.branch_act(act, source, cx),
-            Input::Text(text) => self.edit(cx, |field, _| field.typed(&text)),
+            Input::Text(text) => self.edit(cx, |field, _| field.insert_typed(&text)),
             Input::Close => _ = self.branches.remove(&(), cx),
             Input::Pointer {
                 at,
@@ -495,7 +503,7 @@ impl Vcs {
                 at,
                 source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(_))),
                 ..
-            } => self.aim_field(at, cx, Field::pull),
+            } => self.aim_field(at, cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.branch_wheel((delta, phase), cx),
             _ => {}
         }
@@ -510,8 +518,8 @@ impl Vcs {
         let open = self.branches.get(&())?;
         let board = board(seen)?;
         let point = (at.x, at.y - board.top as f64);
-        let list = (open.list.drawn(now), open.rows.len());
-        let spot = measured(seen.look(), seen.fonts(), |pen| {
+        let list = (open.list.drawn_top(now), open.rows.len());
+        let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
             open.place(pen, board)
                 .under(pen, point, list, |row| open.title(row))
         });
@@ -563,8 +571,8 @@ impl Vcs {
             left: board.left,
             input: open.field.input(),
             lines: &lines,
-            top: open.list.drawn(now),
-            picked: open.list.picked(),
+            top: open.list.drawn_top(now),
+            picked: open.list.selected(),
             counter: &counter,
         };
         let lit = match seen.hovered_source(&LINE) {

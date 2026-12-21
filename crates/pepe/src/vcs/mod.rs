@@ -38,8 +38,8 @@ use crate::{
     layout::view::WindowLayout,
     panes::view::{ShownFiles, text_area},
     status::view::StatusInput,
+    system::{GitOutput, System},
     texts::view::{Decorations, Viewport},
-    world::{GitSaid, World},
 };
 use branches::{Branches, LINE};
 use changes::Changes;
@@ -235,14 +235,16 @@ impl ComputeView<Place> for Column {
 }
 
 /// Вывод команды git; отказ - пустой: каталог вне репозитория, программы нет.
-fn said(world: &dyn World, dir: &Path, arguments: &[&str]) -> GitSaid {
-    GitSaid(Some(world.git(dir, arguments, LOCAL).unwrap_or_default()))
+fn said(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
+    GitOutput(Some(world.git(dir, arguments, LOCAL).unwrap_or_default()))
 }
 
 /// Сказанное git; отказ полосы - пусто.
-fn heard(answer: Answer<GitSaid>) -> String {
+fn heard(answer: Answer<GitOutput>) -> String {
     match answer {
-        Answer::Cached(GitSaid(said)) | Answer::Fresh(GitSaid(said)) => said.unwrap_or_default(),
+        Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => {
+            said.unwrap_or_default()
+        }
         Answer::Failed => String::new(),
     }
 }

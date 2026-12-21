@@ -10,11 +10,11 @@ use pepe_ui::measure::{
 };
 
 use super::Rig;
+use crate::system::System;
 use crate::texts::{
     msg::TextsMsg,
     view::{Text, TextView, Viewport},
 };
-use crate::world::World;
 
 /// Окно замера.
 const SIZE: (usize, usize) = (1920, 1013);
@@ -88,7 +88,7 @@ pub(super) fn ranking() -> Vec<Measure> {
     let (_, state) = measure::place("ranking", &[]);
     let mut rig = Rig::new(&root, &state, SIZE);
     rig.settle();
-    let names = rig.bench.edge.files(&root, &|| true).0.len();
+    let names = rig.bench.system.list_project_files(&root, &|| true).0.len();
     rig.act(Act::FindFile);
     rig.settle();
     let mut out = Vec::new();

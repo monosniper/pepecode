@@ -18,11 +18,11 @@ use crate::{
         work::Answer,
     },
     layout::view::FRAME,
+    system::GitOutput,
     vcs::{
         Vcs,
         view::{BranchLabel, HeadingView},
     },
-    world::GitSaid,
 };
 
 /// Сколько последних по коммиту локальных веток стоит в группе "Недавние".
@@ -74,7 +74,7 @@ impl Branches {
     }
 
     pub(super) fn picked(&self) -> Option<(&str, bool)> {
-        match self.rows.get(self.list.picked())? {
+        match self.rows.get(self.list.selected())? {
             Row::Branch { name, remote, .. } => Some((name, *remote)),
             Row::Title(_) => None,
         }
@@ -135,9 +135,9 @@ fn groups(locals: &[String], origins: &[String], typed: &str) -> Vec<(String, Op
 }
 
 /// Сказанное git; отказ - `None`.
-pub(super) fn said(answer: Answer<GitSaid>) -> Option<String> {
+pub(super) fn said(answer: Answer<GitOutput>) -> Option<String> {
     match answer {
-        Answer::Cached(GitSaid(said)) | Answer::Fresh(GitSaid(said)) => said,
+        Answer::Cached(GitOutput(said)) | Answer::Fresh(GitOutput(said)) => said,
         Answer::Failed => None,
     }
 }

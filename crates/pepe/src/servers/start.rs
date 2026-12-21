@@ -72,7 +72,9 @@ impl Servers {
             return;
         };
         self.stage(module, Stage::Providing, cx);
-        let find = Query::new(WorkQueue::Programs, move |world| world.provide(&entry));
+        let find = Query::new(WorkQueue::Programs, move |world| {
+            world.find_or_install_server(&entry)
+        });
         cx.query(
             find.in_slot(slot(module))
                 .indicator(WorkIndicator::Providing),
@@ -139,7 +141,7 @@ impl Servers {
         };
         let custom = cx.read::<ToolCommands>(&()).filter(|_| self.review);
         let entry = custom.and_then(|it| registry::entry(module, &it.servers));
-        let start = Start {
+        let start = ServerStart {
             root,
             command: command.clone(),
             options: entry.and_then(|entry| entry.review),
@@ -237,24 +239,24 @@ impl Servers {
         cx.send(StatusMsg::Fail(failure));
     }
 
-    pub(super) fn heard(&mut self, command: Program, signal: ServerSignal, cx: &mut Cx<Self>) {
+    pub(super) fn heard(&mut self, command: Program, signal: ServerEvent, cx: &mut Cx<Self>) {
         match signal {
-            ServerSignal::Ready(abilities) => {
+            ServerEvent::Ready(abilities) => {
                 if let Some(process) = self.processes.get_mut(&command, cx) {
                     process.abilities = Some(abilities);
                 }
                 self.serve_open(&command, cx);
             }
-            ServerSignal::Refused(words) => {
+            ServerEvent::InitializeFailed(words) => {
                 let failure = restarts_by(&words, cx);
                 self.lost(&command, Some(failure), cx);
             }
-            ServerSignal::NotStarted(error) => self.lost(&command, Some(error), cx),
-            ServerSignal::Lost => self.lost(&command, None, cx),
-            ServerSignal::Progress(kind, token, done) => {
+            ServerEvent::NotStarted(error) => self.lost(&command, Some(error), cx),
+            ServerEvent::Exited => self.lost(&command, None, cx),
+            ServerEvent::Progress(kind, token, done) => {
                 self.progress(&command, (kind, token, done), cx);
             }
-            ServerSignal::Problems {
+            ServerEvent::Problems {
                 path,
                 revision,
                 problems,

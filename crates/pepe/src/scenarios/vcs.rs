@@ -23,9 +23,9 @@ use crate::{
     layout::view::FRAME,
     panes::view::strip,
     status::view::Notice,
+    system::{PreparedReview, Target},
     texts::view::{Caret, Decorations},
     vcs::msg::VcsMsg,
-    world::{Prepared, Target},
 };
 
 /// Подложной git: настоящая программа в каталоге сценария, просмотр и окна - записью.
@@ -33,7 +33,7 @@ use crate::{
 pub struct Git {
     /// Команды по порядку.
     pub calls: Vec<String>,
-    pub prepared: Option<Prepared>,
+    pub prepared: Option<PreparedReview>,
     /// Запущенные окна: проект, ревизия, подпись.
     pub launches: Vec<(PathBuf, Option<String>, Option<String>)>,
 }
@@ -61,7 +61,7 @@ impl Git {
         run.map(drop)
     }
 
-    pub fn prepare(&mut self, target: &Target) -> Prepared {
+    pub fn prepare(&mut self, target: &Target) -> PreparedReview {
         self.calls.push(format!("prepare {target:?}"));
 
         self.prepared.clone().unwrap_or(Err("просмотра нет".into()))

@@ -9,7 +9,7 @@ use std::{
 /// сокращается.
 const ALLOWED: &[(&str, usize)] = &[
     // Кнопки мыши окна - именами ввода; действия им даёт раскладка.
-    ("crates/pepe/src/world/cycle.rs", 2),
+    ("crates/pepe/src/system/window_loop.rs", 2),
     ("crates/ui/src/text/ru/mod.rs", 4),
     ("crates/ui/src/text/ru/phrase.rs", 1),
 ];

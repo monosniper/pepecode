@@ -33,12 +33,13 @@ use crate::{
         work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender},
     },
     preview::view::{PreviewPane, preview_area},
-    viewers::view::{ViewedView, ViewerContent, view_area},
-    world::{
-        Bin, ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, Grep, Grepped, Installed, Job,
-        Missing, Note, ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile,
-        ServerSignal, Start, Swap, Target, Watched, World,
+    system::{
+        Bin, ChatEvent, ChatStart, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp,
+        DocumentNotice, Installed, Job, Missing, ParseResult, PreparedReview, ProjectMatches,
+        ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent, ServerStart,
+        System, Target, WatchEvent,
     },
+    viewers::view::{ViewedView, ViewerContent, view_area},
 };
 
 fn viewed(h: &Harness, name: &str) -> Option<ViewedView> {
@@ -158,11 +159,11 @@ impl Bin for Fallen {
     }
 }
 
-impl World for Fallen {
+impl System for Fallen {
     fn now(&self) -> Instant {
         fall()
     }
-    fn list(&self, _: &Path) -> io::Result<Vec<Entry>> {
+    fn list_dir(&self, _: &Path) -> io::Result<Vec<Entry>> {
         fall()
     }
     fn stamp(&self, _: &Path) -> io::Result<Option<DiskStamp>> {
@@ -177,7 +178,7 @@ impl World for Fallen {
     fn write(&self, _: &Snapshot) -> io::Result<DiskStamp> {
         fall()
     }
-    fn settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
+    fn write_settings(&self, _: &Path, _: &[(String, Option<String>)]) -> Result<String, String> {
         fall()
     }
     fn rescue(&self, _: &Path, _: &Snapshot) {
@@ -189,10 +190,10 @@ impl World for Fallen {
     fn forget_rescued(&self, _: &Path, _: &[RescuedFile]) {
         fall()
     }
-    fn recall(&self, _: &Path) -> Option<Vec<u8>> {
+    fn read_state(&self, _: &Path) -> Option<Vec<u8>> {
         fall()
     }
-    fn keep(&self, _: &[(PathBuf, Vec<u8>)]) {
+    fn write_state(&self, _: &[(PathBuf, Vec<u8>)]) {
         fall()
     }
     fn is_dir(&self, _: &Path) -> bool {
@@ -207,34 +208,34 @@ impl World for Fallen {
     fn highlight(&self, _: &Request, _: u64) -> Result<ParseResult, String> {
         fall()
     }
-    fn copy(&self, _: Clip) {
+    fn copy(&self, _: ClipboardText) {
         fall()
     }
-    fn paste(&self) -> Pasting {
+    fn paste(&self) -> ClipboardReadFn {
         fall()
     }
-    fn files(&self, _: &Path, _: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+    fn list_project_files(&self, _: &Path, _: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
         fall()
     }
-    fn grep(&self, _: &Grep, _: &(dyn Fn() -> bool + Sync)) -> Grepped {
+    fn search_project(&self, _: &ProjectQuery, _: &(dyn Fn() -> bool + Sync)) -> ProjectMatches {
         fall()
     }
-    fn fits(&self, _: &Path, _: &Swap) -> bool {
+    fn has_matches(&self, _: &Path, _: &Replacement) -> bool {
         fall()
     }
-    fn swap(&self, _: &Path, _: &Swap) -> Result<usize, String> {
+    fn replace_in_file(&self, _: &Path, _: &Replacement) -> Result<usize, String> {
         fall()
     }
-    fn watch(&self, _: PathBuf, _: SubscriptionSender<Watched>) {
+    fn watch(&self, _: PathBuf, _: SubscriptionSender<WatchEvent>) {
         fall()
     }
-    fn serve(&self, _: Start, _: SubscriptionSender<ServerSignal>) {
+    fn start_server(&self, _: ServerStart, _: SubscriptionSender<ServerEvent>) {
         fall()
     }
-    fn note(&self, _: SubscriptionId, _: Note) {
+    fn notify_server(&self, _: SubscriptionId, _: DocumentNotice) {
         fall()
     }
-    fn ask(
+    fn ask_server(
         &self,
         _: SubscriptionId,
         _: &'static str,
@@ -243,43 +244,43 @@ impl World for Fallen {
     ) {
         fall()
     }
-    fn withdraw(&self, _: SubscriptionId, _: RequestId) {
+    fn cancel_request(&self, _: SubscriptionId, _: RequestId) {
         fall()
     }
-    fn script(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
+    fn create_transcript(&self, _: &Path, _: &str) -> Result<PathBuf, String> {
         fall()
     }
-    fn chat(&self, _: ChatStart, _: SubscriptionSender<ChatSignal>) {
+    fn start_chat(&self, _: ChatStart, _: SubscriptionSender<ChatEvent>) {
         fall()
     }
-    fn say(&self, _: SubscriptionId, _: &str) {
+    fn send_to_chat(&self, _: SubscriptionId, _: &str) {
         fall()
     }
-    fn permit(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
+    fn answer_permission(&self, _: SubscriptionId, _: &str, _: Option<Value>) {
         fall()
     }
-    fn chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
+    fn saved_chats(&self, _: &Path) -> Vec<(PathBuf, String)> {
         fall()
     }
-    fn provide(&self, _: &Served) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, _: &Served) -> Result<Vec<OsString>, String> {
         fall()
     }
-    fn survey(&self, _: &str, _: &[Served]) -> Vec<Requirement> {
+    fn check_environment(&self, _: &str, _: &[Served]) -> Vec<Requirement> {
         fall()
     }
     fn install(&self, _: Missing) -> Installed {
         fall()
     }
-    fn browse(&self, _: &str) -> Result<(), String> {
+    fn open_url(&self, _: &str) -> Result<(), String> {
         fall()
     }
-    fn inspect(&self, _: Job) -> CheckResults {
+    fn run_checks(&self, _: Job) -> CheckResults {
         fall()
     }
     fn picture(&self, _: &Path) -> Result<Picture, String> {
         fall()
     }
-    fn video(&self, _: &Path) -> Result<(Picture, String), String> {
+    fn video_preview(&self, _: &Path) -> Result<(Picture, String), String> {
         fall()
     }
     fn archive(&self, _: &Path, _: Format) -> (Result<Listing, String>, String) {
@@ -288,7 +289,7 @@ impl World for Fallen {
     fn unpack(&self, _: &Path, _: Format) -> (Result<PathBuf, String>, String) {
         fall()
     }
-    fn play(&self, _: &Path) -> Result<(), String> {
+    fn open_externally(&self, _: &Path) -> Result<(), String> {
         fall()
     }
     fn git(&self, _: &Path, _: &[&str], _: Duration) -> Result<String, String> {
@@ -297,10 +298,10 @@ impl World for Fallen {
     fn checkout(&self, _: &Path, _: &str, _: bool) -> Result<(), String> {
         fall()
     }
-    fn prepare(&self, _: Option<&Path>, _: &Target, _: &dyn Fn(usize)) -> Prepared {
+    fn prepare_review(&self, _: Option<&Path>, _: &Target, _: &dyn Fn(usize)) -> PreparedReview {
         fall()
     }
-    fn launch(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
+    fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
         fall()
     }
     fn preview(&self, _: &Path, _: &str, _: Images) -> (Preview, Images) {
@@ -312,10 +313,10 @@ impl World for Fallen {
     fn page(&self, _: &Document, _: usize, _: usize) -> Option<Picture> {
         fall()
     }
-    fn connections(&self, _: Option<&Path>, _: &str) -> String {
+    fn connections_report(&self, _: Option<&Path>, _: &str) -> String {
         fall()
     }
-    fn stop(&self, _: SubscriptionId) {
+    fn stop_subscription(&self, _: SubscriptionId) {
         fall()
     }
 }

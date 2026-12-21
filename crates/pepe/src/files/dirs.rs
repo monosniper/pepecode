@@ -25,7 +25,7 @@ impl Files {
     pub(super) fn list(&mut self, dir: PathBuf, loud: bool, cx: &mut Cx<Self>) {
         let of = dir.clone();
         let query = Query::new(WorkQueue::Reads, move |world| {
-            let read = world.list(&of);
+            let read = world.list_dir(&of);
 
             read.map_err(|error| format!("{}: {error}", of.display()))
         });
@@ -107,7 +107,7 @@ impl Files {
             return;
         };
         let rows = shelf.rows(page);
-        shelf.sight.roll(0.0, rows, cx.now);
+        shelf.sight.scroll_by(0.0, rows, cx.now);
         for dir in unread {
             self.list(dir, false, cx);
         }

@@ -20,14 +20,14 @@ use crate::{
     },
     files::view::NameFieldPlace,
     widget::{
+        concat_actions,
         field::{self, Field},
-        joined,
     },
 };
 
 /// Свои действия поля имени, кроме действий поля ввода.
 const OWN: &[K] = &[K::CommonCancel, K::ListAccept];
-const ACTS: &[K] = &joined::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 pub(super) struct Name {
     /// Которое это поле с начала работы: итоги и прочитанное из буфера - тому, что просило.

@@ -7,7 +7,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     exec::{view::Point, work::Answer},
-    world::{DiskStamp, Pasted},
+    system::{ClipboardRead, DiskStamp},
 };
 
 pub type Loaded = Result<(Buffer, DiskStamp), String>;
@@ -125,7 +125,7 @@ pub enum TextsMsg {
     /// Перенос строк текста с клавишами - противоположный нынешнему.
     Wrap,
     /// Буфер обмена прочитан для первой из ждущих вставок.
-    Pasted(Pasted),
+    Pasted(ClipboardRead),
     /// Докблоки текста `revision` и что с ними сделать.
     Blocks {
         path: PathBuf,

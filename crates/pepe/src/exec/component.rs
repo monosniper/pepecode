@@ -17,7 +17,7 @@ use super::{
         RequestId, RequestSlot, Subscription, SubscriptionSource, WorkOp, WorkQueue,
     },
 };
-use crate::world::{Clip, Pasted, World};
+use crate::system::{ClipboardRead, ClipboardText, System};
 pub(super) use delivery::Delivery;
 use pepe_ui::{
     draw::{Display, Fonts, Look},
@@ -158,7 +158,7 @@ pub(super) enum Step {
     ReleasePointer(ComponentId),
     Window(WindowOp),
     /// Текст - в буфер обмена.
-    Copy(Clip),
+    Copy(ClipboardText),
     /// Вопрос службе; снятый до доставки - не доставляется.
     Ask {
         id: QuestionId,
@@ -312,13 +312,13 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Текст - в буфер обмена: его ждать не надо, а прежнее чтение буфера запись не обгонит.
-    pub fn copy(&mut self, clip: impl Into<Clip>) {
+    pub fn copy(&mut self, clip: impl Into<ClipboardText>) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::Copy(clip.into()));
     }
 
     /// Чтение буфера обмена: несколько идут по порядку просьб, копия за ними их не меняет.
-    pub fn paste(&mut self, reply: impl Fn(Pasted) -> C::Msg + Send + Sync + 'static) {
+    pub fn paste(&mut self, reply: impl Fn(ClipboardRead) -> C::Msg + Send + Sync + 'static) {
         self.query(Query::paste(), move |answer| {
             reply(match answer {
                 Answer::Fresh(pasted) | Answer::Cached(pasted) => pasted,
@@ -396,7 +396,7 @@ impl<'a, C: Component> Cx<'a, C> {
         &mut self,
         sub: &Subscription,
         touch: Invalidation,
-        run: impl FnOnce(&dyn World) + Send + 'static,
+        run: impl FnOnce(&dyn System) + Send + 'static,
     ) {
         panic_injection::checkpoint();
         let (lane, run) = (sub.queue(), Box::new(run));

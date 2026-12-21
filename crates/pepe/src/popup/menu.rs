@@ -148,7 +148,7 @@ impl Menu {
     pub(super) fn opened(&mut self, now: Instant) {
         let checked = |shown: &Shown| self.items[shown.item].sign == Some(Sign::Check);
         if let Some(row) = self.shown.iter().position(checked) {
-            self.list.choose(row, self.rows(), now);
+            self.list.select(row, self.rows(), now);
         }
     }
 
@@ -187,14 +187,14 @@ impl Menu {
     /// Строки `items` вместо прежних: выбор - на строке того же места в файле, иначе на том же
     /// номере.
     pub(super) fn reload(&mut self, items: Vec<Item>, now: Instant) {
-        let picked = self.list.picked();
+        let picked = self.list.selected();
         let place = (self.shown.get(picked)).and_then(|row| self.items[row.item].place.clone());
         self.items = items.into();
         self.refilter();
         let same = |shown: &Shown| self.items[shown.item].place == place;
         let kept = place.is_some().then(|| self.shown.iter().position(same));
         let row = kept.flatten().unwrap_or(picked);
-        self.list.choose(row, self.rows(), now);
+        self.list.select(row, self.rows(), now);
     }
 
     /// Вид использований `bit` скрыт или возвращён.
@@ -227,7 +227,7 @@ impl Menu {
     /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
     pub(super) fn act(&mut self, act: K, shift: bool, now: Instant) -> Step {
         let forgets = self.items.iter().any(|item| item.forget);
-        let picked = self.shown.get(self.list.picked()).map(|row| row.item);
+        let picked = self.shown.get(self.list.selected()).map(|row| row.item);
         // Клавиша, подписанная у выбранной строки, выбирает её.
         let own = picked.filter(|&item| self.items[item].key == Some(act));
         match act {
@@ -250,7 +250,7 @@ impl Menu {
             }),
             _ => match self.list.step(act, self.rows(), true, |_| false) {
                 Some(row) => {
-                    self.list.choose(row, self.rows(), now);
+                    self.list.select(row, self.rows(), now);
 
                     Step::Stay
                 }
@@ -283,7 +283,7 @@ impl Menu {
 
     /// Верх видимого, нарисованный в `now`.
     pub(super) fn drawn(&self, now: Instant) -> f64 {
-        self.list.drawn(now)
+        self.list.drawn_top(now)
     }
 
     pub(super) fn due(&self, now: Instant) -> Option<Instant> {
@@ -305,7 +305,7 @@ impl Menu {
             items: Arc::clone(&self.items),
             shown: Arc::clone(&self.shown),
             off,
-            picked: self.list.picked(),
+            picked: self.list.selected(),
             top: self.list.top(),
             tall: self.tall,
             typed: self.typed.clone(),

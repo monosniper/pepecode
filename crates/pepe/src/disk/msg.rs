@@ -7,13 +7,13 @@ use crate::{
     exec::{QuestionId, Reply, Responder, view::Point, work::Answer},
     popup::msg::Picked,
     status::msg::StatusMsg,
-    world::{DiskStamp, Swap, Watched},
+    system::{DiskStamp, Replacement, WatchEvent},
 };
 
 #[derive(Debug)]
 pub enum DiskMsg {
     /// От слежки.
-    Seen(Watched),
+    Seen(WatchEvent),
     /// Сменилось что угодно (ветка, поставлен git): событие обо всём и сверка открытых.
     Sweep,
     /// Итог сверки текста `revision`.
@@ -37,7 +37,7 @@ pub enum DiskMsg {
     /// Замена в файлах, которые не открыты, по одному; `done` - что уже сделано в текстах.
     Swap {
         files: Vec<PathBuf>,
-        swap: Arc<Swap>,
+        swap: Arc<Replacement>,
         done: Tally,
     },
     /// Итог замены в файле.

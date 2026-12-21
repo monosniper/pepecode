@@ -52,15 +52,15 @@ use crate::{
         Servers,
         msg::{Kind, Question, Told, Why},
     },
+    system::ServerAnswer,
     texts::{
         msg::{Did, TextsEvent, TextsMsg},
         view::{Caret, Journal, Text, peeked},
     },
     widget::{
         list::{List, Rows},
-        measured,
+        with_measuring_pen,
     },
-    world::Found,
 };
 
 /// Место вопроса о вариантах.
@@ -124,7 +124,7 @@ impl Completion {
         let found = self.listed((rect, now), (look, seen), |list, place, room| {
             let point = (at.x - room.left as f64, at.y - room.top as f64);
 
-            measured(look, fonts, |pen| place.under(pen, list, point))
+            with_measuring_pen(look, fonts, |pen| place.under(pen, list, point))
         });
         let Some(Some((PopupSpot::Row(row), _))) = found else {
             return Some(HitInfo::default());
@@ -178,7 +178,7 @@ impl ComputeView<CompletionList> for Open {
             path: self.completing.file.clone(),
             at: (self.completing.line, self.completing.start),
             rows: items.map(|item| row(item, &self.typed)).collect(),
-            picked: self.list.picked(),
+            picked: self.list.selected(),
             top: self.list.top(),
             typed: self.typed.clone(),
             summary: self.summary.clone(),
@@ -322,7 +322,7 @@ impl Completion {
         let items = match told {
             Told::Cached(said) | Told::Fresh(said) if said.revision == text.revision() => {
                 let found = Arc::try_unwrap(said.found).unwrap_or_else(|found| (*found).clone());
-                let Found::Completed(result) = found else {
+                let ServerAnswer::Completions(result) = found else {
                     return;
                 };
 
@@ -426,8 +426,8 @@ impl Completion {
         let now = cx.now;
         let picked = match self.open.get_mut(&(), cx) {
             Some(open) => match open.list.step(act, open.rows(), false, |_| false) {
-                Some(row) => return open.list.choose(row, open.rows(), now),
-                None => open.list.picked(),
+                Some(row) => return open.list.select(row, open.rows(), now),
+                None => open.list.selected(),
             },
             None => return,
         };
@@ -446,7 +446,7 @@ impl Completion {
         using: impl FnOnce(&PopupView, PopupPlace, Field) -> R,
     ) -> Option<R> {
         let (open, view) = (self.open.get(&())?, seen.read::<CompletionList>(&())?);
-        let scrolled = open.list.drawn(now);
+        let scrolled = open.list.drawn_top(now);
 
         lay_list(
             (&open.anchor(), view),

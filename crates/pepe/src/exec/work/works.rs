@@ -17,7 +17,7 @@ use crate::{
         component::{Step, withdrawn_msg},
         work::RequestId,
     },
-    world::World,
+    system::System,
 };
 
 struct Request {
@@ -78,7 +78,7 @@ impl RunnableWork {
     }
 
     /// Исполняет работу; на любом потоке.
-    pub fn run(self, world: &dyn World) -> FinishedWork {
+    pub fn run(self, world: &dyn System) -> FinishedWork {
         let RunnableWork {
             id,
             queue: lane,
@@ -135,7 +135,7 @@ impl Works {
     }
 
     /// Исполняет заказанное; что из него сразу следует - в `steps`.
-    pub(in crate::exec) fn apply(&mut self, op: WorkOp, world: &dyn World, steps: &mut Vec<Step>) {
+    pub(in crate::exec) fn apply(&mut self, op: WorkOp, world: &dyn System, steps: &mut Vec<Step>) {
         match op {
             WorkOp::Start {
                 id,
@@ -151,7 +151,7 @@ impl Works {
                     return;
                 }
                 self.caches.invalidate(lane, touch);
-                let run = Box::new(move |world: &dyn World| {
+                let run = Box::new(move |world: &dyn System| {
                     run(world);
 
                     WorkOutcome::Sent
@@ -211,7 +211,7 @@ impl Works {
         id: RequestId,
         owner: ComponentId,
         start: PreparedQuery,
-        world: &dyn World,
+        world: &dyn System,
         steps: &mut Vec<Step>,
     ) {
         let PreparedQuery {
@@ -262,7 +262,7 @@ impl Works {
         owner: ComponentId,
         slot: &RequestSlot,
         but: impl Fn(&Request) -> bool,
-        world: &dyn World,
+        world: &dyn System,
         steps: &mut Vec<Step>,
     ) {
         self.drop_requests(
@@ -275,12 +275,12 @@ impl Works {
         steps.extend(closed.filter_map(|(id, it)| withdrawn_msg(it.service, id).map(Step::Msg)));
     }
 
-    fn drop_requests(&mut self, dropped: impl Fn(&Request) -> bool, world: &dyn World) {
+    fn drop_requests(&mut self, dropped: impl Fn(&Request) -> bool, world: &dyn System) {
         for (id, request) in self.requests.extract_if(.., |_, it| dropped(it)) {
             if let WorkQueue::Server(ServerProcess(server)) = request.queue
                 && request.is_sent
             {
-                world.withdraw(server, id);
+                world.cancel_request(server, id);
             }
         }
         let table = &self.requests;
@@ -296,7 +296,7 @@ impl Works {
     pub(in crate::exec) fn cancel_all_of(
         &mut self,
         part: ComponentId,
-        world: &dyn World,
+        world: &dyn System,
     ) -> Vec<Step> {
         self.drop_requests(|it| it.owner == part && !it.must_finish, world);
         let closed = self
@@ -315,7 +315,7 @@ impl Works {
     /// Кончает подписки, чьё значение хозяин уронил; запросам в их полосы - отказ.
     pub(in crate::exec) fn close_dropped_subscriptions(
         &mut self,
-        world: &dyn World,
+        world: &dyn System,
         steps: &mut Vec<Step>,
     ) {
         let ended = self
@@ -325,7 +325,7 @@ impl Works {
             let lane = WorkQueue::Server(ServerProcess(id));
             self.queues.remove(&lane);
             self.caches.server.remove(&id);
-            world.stop(id);
+            world.stop_subscription(id);
             let gone = self.requests.extract_if(.., |_, it| it.queue == lane);
             steps.extend(gone.map(|(_, it)| Step::Msg((it.on_failure)())));
         }
@@ -405,7 +405,7 @@ impl Works {
     pub(in crate::exec) fn finish_work(
         &mut self,
         done: FinishedWork,
-        world: &dyn World,
+        world: &dyn System,
     ) -> Option<Msg> {
         if let Some(queue) = self.queues.get_mut(&done.queue) {
             queue.running -= 1;
@@ -421,7 +421,9 @@ impl Works {
             Some(WorkOutcome::Sent) => {
                 match (self.requests.get_mut(&id), done.queue) {
                     (Some(request), _) => request.is_sent = true,
-                    (None, WorkQueue::Server(ServerProcess(server))) => world.withdraw(server, id),
+                    (None, WorkQueue::Server(ServerProcess(server))) => {
+                        world.cancel_request(server, id)
+                    }
                     (None, _) => {}
                 }
 

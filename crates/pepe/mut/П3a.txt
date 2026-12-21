@@ -128,7 +128,7 @@
 
 # 3a.28 подпись строки заходит на полосу прокрутки
 @ texts/grid.rs
--let room = bar::left(width, look.scale) as f32 - left;
+-let room = scrollbar::left_edge(width, look.scale) as f32 - left;
 +let room = width as f32 - left;
 
 # 3a.29 докблок рисуется и строкой, и оформленным

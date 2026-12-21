@@ -10,11 +10,11 @@ use crate::{
     },
     files::view::ExpandedFolders,
     status::msg::StatusMsg,
+    system::{DiskStamp, FileChange, System},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{DiskStamp, FileChange, World},
 };
 use pepe_lib::{diag::COPY, files::disk::save::is_temporary, infra::guard::NOTICE};
 use pepe_ui::text::Phrase;
@@ -25,7 +25,7 @@ use std::{
 };
 
 /// Читает файл и сравнивает с `contents`.
-pub(super) fn compare(world: &dyn World, path: &Path, contents: &[Content]) -> Check {
+pub(super) fn compare(world: &dyn System, path: &Path, contents: &[Content]) -> Check {
     let stamp = match world.stamp(path) {
         Ok(Some(stamp)) => stamp,
         Ok(None) => return Check::Gone,

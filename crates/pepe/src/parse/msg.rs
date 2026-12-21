@@ -4,7 +4,7 @@ use pepe_ui::syntax::Colors;
 
 use crate::{
     exec::{QuestionId, Responder, work::Answer},
-    world::ParseResult,
+    system::ParseResult,
 };
 
 /// Цвета строк файла, куски которого показаны вне его вкладки. Вопрос, заданный последним,

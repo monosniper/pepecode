@@ -4,7 +4,7 @@ use crate::{
     config::view::Language,
     exec::{QuestionId, Reply, Responder, work},
     popup::msg::Picked,
-    world::{Installed, Requirement},
+    system::{Installed, Requirement},
 };
 
 /// О чём спрашивают.

@@ -37,7 +37,7 @@ use crate::{
         views_from_state,
     },
     panes::view::ShownFiles,
-    widget::measured,
+    widget::with_measuring_pen,
 };
 
 /// Открытое или ждущее окошко вопроса.
@@ -409,8 +409,9 @@ impl Popup {
         if *area != AreaId::Menu {
             let view = seen.read::<Dialog>(area)?;
             let place = view.lay((look, fonts), window(seen));
-            let spot =
-                view.with(|dialog| measured(look, fonts, |pen| place.under(pen, dialog, point)));
+            let spot = view.with(|dialog| {
+                with_measuring_pen(look, fonts, |pen| place.under(pen, dialog, point))
+            });
 
             let cursor = match spot {
                 None => Cursor::Default,
@@ -430,7 +431,7 @@ impl Popup {
         let found = self.listed((rect, now), (look, seen), |list, place, room| {
             let corner = (room.left as f64, room.top as f64);
             let point = (point.0 - corner.0, point.1 - corner.1);
-            let found = measured(look, fonts, |pen| place.under(pen, list, point));
+            let found = with_measuring_pen(look, fonts, |pen| place.under(pen, list, point));
 
             found.map(|(found, at)| (found, spot(at, corner)))
         });

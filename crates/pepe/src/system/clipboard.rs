@@ -4,45 +4,57 @@ use pepe_lib::infra::clipboard::{Clipboard, Link};
 
 /// Текст буфера обмена.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Clip {
+pub struct ClipboardText {
     pub text: String,
     /// Строки курсоров, скопированные без выделения: вставляются целыми строками.
-    pub lines: bool,
+    pub whole_lines: bool,
 }
 
-impl From<String> for Clip {
+impl From<String> for ClipboardText {
     fn from(text: String) -> Self {
-        Clip { text, lines: false }
+        ClipboardText {
+            text,
+            whole_lines: false,
+        }
     }
 }
 
 /// Итог чтения: `None` - вставлять нечего, отказ - словами системы.
-pub type Pasted = Result<Option<Clip>, String>;
+pub type ClipboardRead = Result<Option<ClipboardText>, String>;
 /// Ожидание ответа на просьбу прочитать буфер; на любом потоке.
-pub type Pasting = Box<dyn FnOnce() -> Pasted + Send>;
+pub type ClipboardReadFn = Box<dyn FnOnce() -> ClipboardRead + Send>;
 
 #[derive(Default)]
-pub(crate) struct Board {
+pub(crate) struct SystemClipboard {
     clipboard: Clipboard,
     /// Последние скопированные строки: то же в буфере - значит, в нём они.
     lines: Option<String>,
 }
 
-impl Board {
-    pub(crate) fn copy(&mut self, Clip { text, lines }: Clip) {
+impl SystemClipboard {
+    pub(crate) fn copy(
+        &mut self,
+        ClipboardText {
+            text,
+            whole_lines: lines,
+        }: ClipboardText,
+    ) {
         self.lines = lines.then(|| text.clone());
         self.clipboard.copy(text);
     }
 
     /// Просьба прочитать встаёт за прежними записями сразу, следующие записи её не обгонят.
-    pub(crate) fn paste(&self) -> Pasting {
+    pub(crate) fn paste(&self) -> ClipboardReadFn {
         let (reader, known) = (self.clipboard.reader(), self.lines.clone());
 
         Box::new(move || {
             let text = reader.read()?;
             let lines = text.is_some() && text == known;
 
-            Ok(text.map(|text| Clip { text, lines }))
+            Ok(text.map(|text| ClipboardText {
+                text,
+                whole_lines: lines,
+            }))
         })
     }
 
@@ -52,7 +64,7 @@ impl Board {
 
     /// Другая программа положила в буфер `text`.
     #[cfg(test)]
-    pub(crate) fn foreign(&mut self, text: &str) {
+    pub(crate) fn set_from_outside(&mut self, text: &str) {
         self.clipboard.copy(text.to_owned());
     }
 

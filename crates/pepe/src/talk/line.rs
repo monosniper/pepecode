@@ -14,8 +14,9 @@ use crate::{
     },
     status::view::STATUS,
     widget::{
+        concat_actions,
         field::{self, Field},
-        joined, measured,
+        with_measuring_pen,
     },
 };
 
@@ -27,7 +28,7 @@ const OWN: &[K] = &[
     K::ListOpenAside,
     K::FindSelectFound,
 ];
-const ACTS: &[K] = &joined::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 pub(super) struct Line {
     /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
@@ -75,7 +76,7 @@ fn area(seen: &ViewReader) -> Option<Area> {
 pub(super) fn spot(seen: &ViewReader) -> Option<(FieldSpot, Area)> {
     let area = area(seen)?;
     let label = t(Text::ClaudeLabel);
-    let spot = measured(seen.look(), seen.fonts(), |pen| {
+    let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
         pen.status_field(area.width, label)
     });
 

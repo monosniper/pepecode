@@ -10,7 +10,7 @@ use pepe_lib::{
 use pepe_ui::draw::Look;
 
 use crate::exec::{SinglePublisher, ViewType};
-pub use crate::world::Language;
+pub use crate::system::Language;
 
 /// Номера включённых модулей языков.
 #[derive(Clone, Debug, PartialEq)]

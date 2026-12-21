@@ -116,12 +116,12 @@
 +for path in [active, other]
 
 # 5.25 набор грамматик прежней установки в ходу
-@ world/grammars.rs
+@ system/grammar_pool.rs
 -if ready.installed < installed {
 +if ready.installed < installed && false {
 
 # 5.26 набор грамматик не возвращён
-@ world/grammars.rs
+@ system/grammar_pool.rs
 -ready.free.push(grammars);
 +drop(grammars);
 

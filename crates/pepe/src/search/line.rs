@@ -23,8 +23,8 @@ use crate::{
     },
     panes::view::{PaneRects, ShownFiles},
     widget::{
+        concat_actions,
         field::{self, Field},
-        joined,
     },
 };
 
@@ -77,17 +77,19 @@ const FILE: &[K] = &[
     K::ListOpenAside,
     K::FindSelectFound,
 ];
-const FIND_ACTS: &[K] =
-    &joined::<{ FIND.len() + SWITCHES.len() + field::ACTS.len() }>(&[FIND, SWITCHES, field::ACTS]);
-const GREP_ACTS: &[K] =
-    &joined::<{ GREP.len() + PAGES.len() + SWITCHES.len() + field::ACTS.len() }>(&[
-        GREP,
-        PAGES,
-        SWITCHES,
-        field::ACTS,
-    ]);
-const FILE_ACTS: &[K] =
-    &joined::<{ FILE.len() + PAGES.len() + field::ACTS.len() }>(&[FILE, PAGES, field::ACTS]);
+const FIND_ACTS: &[K] = &concat_actions::<{ FIND.len() + SWITCHES.len() + field::ACTS.len() }>(&[
+    FIND,
+    SWITCHES,
+    field::ACTS,
+]);
+const GREP_ACTS: &[K] = &concat_actions::<
+    { GREP.len() + PAGES.len() + SWITCHES.len() + field::ACTS.len() },
+>(&[GREP, PAGES, SWITCHES, field::ACTS]);
+const FILE_ACTS: &[K] = &concat_actions::<{ FILE.len() + PAGES.len() + field::ACTS.len() }>(&[
+    FILE,
+    PAGES,
+    field::ACTS,
+]);
 
 /// Действия строки, пока клавиши у предпросмотра.
 const PEEK_ACTS: &[K] = &[K::CommonCancel];
@@ -214,7 +216,7 @@ impl ComputeView<Prompt> for Line {
             selection,
             rows: rows.map(|(count, list, version)| RowsView {
                 count,
-                picked: list.picked(),
+                picked: list.selected(),
                 top: list.top(),
                 version,
             }),

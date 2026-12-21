@@ -25,11 +25,11 @@ use crate::{
         msg::StatusMsg,
         view::{AskingView, STATUS, StatusInput},
     },
+    system::ClipboardRead,
     widget::{
+        concat_actions,
         field::{self, Field},
-        joined,
     },
-    world::Pasted,
 };
 
 pub(super) const LINK: AreaRef = AreaRef {
@@ -38,7 +38,7 @@ pub(super) const LINK: AreaRef = AreaRef {
 };
 
 const OWN: &[K] = &[K::CommonCancel, K::ListAccept, K::GitReview];
-const ACTS: &[K] = &joined::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
+const ACTS: &[K] = &concat_actions::<{ OWN.len() + field::ACTS.len() }>(&[OWN, field::ACTS]);
 
 /// Открытая строка ссылки.
 pub(super) struct Link {
@@ -130,8 +130,11 @@ impl Vcs {
             K::ListAccept => self.submit_link(cx),
             _ => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
-                    link.field
-                        .serve(act, move |pasted| VcsMsg::Linked(number, pasted), cx);
+                    link.field.act_with_clipboard(
+                        act,
+                        move |pasted| VcsMsg::Linked(number, pasted),
+                        cx,
+                    );
                 }
             }
         }
@@ -148,7 +151,7 @@ impl Vcs {
         }
     }
 
-    pub(super) fn linked(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
+    pub(super) fn linked(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         match pasted {
             Ok(Some(clip)) if self.link.get(&()).is_some_and(|it| it.number == number) => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
@@ -183,7 +186,7 @@ impl Vcs {
             Input::Action(act, _) => self.link_act(act, cx),
             Input::Text(text) => {
                 if let Some(link) = self.link.get_mut(&(), cx) {
-                    link.field.typed(&text);
+                    link.field.insert_typed(&text);
                 }
             }
             Input::Close => _ = self.link.remove(&(), cx),
@@ -201,7 +204,7 @@ impl Vcs {
                 });
                 cx.capture_pointer(PointerCapture::FieldSelection);
             }
-            Input::Drag { at, .. } => self.aim_link(at, cx, Field::pull),
+            Input::Drag { at, .. } => self.aim_link(at, cx, Field::drag_selection),
             _ => {}
         }
     }

@@ -470,7 +470,9 @@
 
 # 2.18 серверу не сказано, что ответ на уходящий вопрос не нужен
 @ exec/work/works.rs
--                    (None, WorkQueue::Server(ServerProcess(server))) => world.withdraw(server, id),
+-                    (None, WorkQueue::Server(ServerProcess(server))) => {
+-                        world.cancel_request(server, id)
+-                    }
 +
 
 # 2.19 череда считается по одному компоненту
@@ -1103,8 +1105,8 @@
 
 # 6.06 потерянные события слежки забыты
 @ disk/mod.rs
--DiskMsg::Seen(Watched::Lost) | DiskMsg::Sweep => self.sweep(cx),
-+DiskMsg::Seen(Watched::Lost) => {}
+-DiskMsg::Seen(WatchEvent::EventsLost) | DiskMsg::Sweep => self.sweep(cx),
++DiskMsg::Seen(WatchEvent::EventsLost) => {}
 +DiskMsg::Sweep => self.sweep(cx),
 
 # 6.07 брошенное кругом исчезновение никому не сказано

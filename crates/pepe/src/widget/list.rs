@@ -9,7 +9,7 @@ use pepe_lib::editor::{
 use pepe_ui::{draw::pen::visible_rows, keys::Act};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
-use super::scroll::{Glide, Scroll, Span};
+use super::scroll::{MoveAnimation, Scroll, ScrollRange};
 
 /// Строки списка и окно, в которое они видны.
 #[derive(Clone, Copy, Debug)]
@@ -17,22 +17,22 @@ pub enum Rows<'a> {
     /// Одной высоты: сколько всего и сколько видно сразу. Место меряется в строках.
     Even { count: usize, page: usize },
     /// То же, а видно сразу нецелое число: нижняя строка обрезана.
-    Cut { count: usize, page: f64 },
+    PartialLast { count: usize, page: f64 },
     /// Разной высоты: верх и низ каждой, высота окна и наибольшее место - в точках экрана;
     /// `page` - на сколько строк шагает страница.
     Uneven {
         edges: &'a [(f64, f64)],
         page: usize,
         view: f64,
-        last: f64,
+        max_top: f64,
     },
 }
 
 impl Rows<'_> {
-    fn shape(&self) -> (usize, usize) {
+    fn counts(&self) -> (usize, usize) {
         match *self {
             Rows::Even { count, page } => (count, page),
-            Rows::Cut { count, page } => (count, page as usize),
+            Rows::PartialLast { count, page } => (count, page as usize),
             Rows::Uneven { edges, page, .. } => (edges.len(), page),
         }
     }
@@ -41,8 +41,8 @@ impl Rows<'_> {
     fn last(&self) -> f64 {
         match *self {
             Rows::Even { count, page } => count.saturating_sub(page) as f64,
-            Rows::Cut { count, page } => (count as f64 - page).max(0.0),
-            Rows::Uneven { last, .. } => last,
+            Rows::PartialLast { count, page } => (count as f64 - page).max(0.0),
+            Rows::Uneven { max_top: last, .. } => last,
         }
     }
 
@@ -50,7 +50,7 @@ impl Rows<'_> {
     fn place(&self, row: usize) -> ((f64, f64), f64) {
         match *self {
             Rows::Even { page, .. } => ((row as f64, row as f64 + 1.0), page.max(1) as f64),
-            Rows::Cut { page, .. } => ((row as f64, row as f64 + 1.0), page),
+            Rows::PartialLast { page, .. } => ((row as f64, row as f64 + 1.0), page),
             Rows::Uneven { edges, view, .. } => (edges.get(row).copied().unwrap_or_default(), view),
         }
     }
@@ -65,58 +65,60 @@ pub fn step(
     ends: bool,
     skip: impl Fn(usize) -> bool,
 ) -> Option<usize> {
-    pick(Some(act), from, rows.shape(), ends, skip)
+    pick(Some(act), from, rows.counts(), ends, skip)
 }
 
 /// Что из строк видно: место и прокрутка. Выбор - у владельца.
 #[derive(Debug, Default)]
-pub struct Sight {
+pub struct ListScroll {
     /// Место: верх видимого.
-    at: f64,
+    position: f64,
     scroll: Scroll,
 }
 
-impl Sight {
-    fn span(&self, rows: Rows) -> Span {
-        Span {
-            at: self.at,
-            last: rows.last(),
+impl ListScroll {
+    fn span(&self, rows: Rows) -> ScrollRange {
+        ScrollRange {
+            position: self.position,
+            max: rows.last(),
         }
     }
 
     /// Строка `row` видна, доезд прерван.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
         let (edges, view) = rows.place(row);
-        self.at += self.scroll.show(edges, view, self.at, now);
-        self.at = self.at.min(rows.last());
+        self.position += self
+            .scroll
+            .scroll_into_view(edges, view, self.position, now);
+        self.position = self.position.min(rows.last());
     }
 
     /// То же, а невидимая встаёт на долю `lead` высоты от верха, а не у ближнего края.
     pub fn show_below(&mut self, row: usize, lead: f64, rows: Rows, now: Instant) {
-        self.stop(now);
+        self.stop_animation(now);
         let ((from, to), view) = rows.place(row);
-        if from < self.at || to > self.at + view {
-            self.roll(from - (view * lead).floor() - self.at, rows, now);
+        if from < self.position || to > self.position + view {
+            self.scroll_by(from - (view * lead).floor() - self.position, rows, now);
         }
     }
 
     /// Сдвиг на `path` сразу, доезд прерван.
-    pub fn roll(&mut self, path: f64, rows: Rows, now: Instant) {
-        let to = self.scroll.drawn(self.at, now) + path;
-        self.stop(now);
-        self.at = to.clamp(0.0, rows.last());
+    pub fn scroll_by(&mut self, path: f64, rows: Rows, now: Instant) {
+        let to = self.scroll.drawn(self.position, now) + path;
+        self.stop_animation(now);
+        self.position = to.clamp(0.0, rows.last());
     }
 
     /// Шаг клавишей на `lines` строк: с доездом, как щелчок колеса.
-    pub fn push(&mut self, lines: f64, rows: Rows, now: Instant) {
-        self.at += self
+    pub fn scroll_smoothly(&mut self, lines: f64, rows: Rows, now: Instant) {
+        self.position += self
             .scroll
             .wheel(WheelInput::Push(lines), self.span(rows), now);
     }
 
     /// Доезд прерван на нарисованном.
-    pub fn stop(&mut self, now: Instant) {
-        self.at += self.scroll.stop(self.at, now);
+    pub fn stop_animation(&mut self, now: Instant) {
+        self.position += self.scroll.stop(self.position, now);
     }
 
     /// Колесо или тачпад; `line` - высота строки кода, в которой меряется их путь.
@@ -128,29 +130,29 @@ impl Sight {
         now: Instant,
     ) {
         let wheel = match rows {
-            Rows::Even { .. } | Rows::Cut { .. } => wheel_of(delta, phase, line),
+            Rows::Even { .. } | Rows::PartialLast { .. } => wheel_of(delta, phase, line),
             Rows::Uneven { .. } => wheel_of(delta, phase, line).times(line),
         };
-        self.at += self.scroll.wheel(wheel, self.span(rows), now);
+        self.position += self.scroll.wheel(wheel, self.span(rows), now);
     }
 
     /// Место, в котором строки встанут.
     pub fn top(&self) -> f64 {
-        self.at
+        self.position
     }
 
-    pub fn glide(&self) -> Option<Glide> {
+    pub fn animation(&self) -> Option<MoveAnimation> {
         self.scroll.glide()
     }
 
     /// Место, нарисованное в `now`.
-    pub fn drawn(&self, now: Instant) -> f64 {
-        self.scroll.drawn(self.at, now)
+    pub fn drawn_top(&self, now: Instant) -> f64 {
+        self.scroll.drawn(self.position, now)
     }
 
     /// До какого времени строки едут и кадр нужен каждый; стоят - `None`.
-    pub fn due(&self, now: Instant) -> Option<Instant> {
-        let glide = self.glide().map(|glide| glide.end());
+    pub fn animation_end(&self, now: Instant) -> Option<Instant> {
+        let glide = self.animation().map(|glide| glide.end());
 
         glide.filter(|&end| now < end)
     }
@@ -162,11 +164,11 @@ impl Sight {
         count: usize,
         now: Instant,
     ) -> impl Iterator<Item = (usize, i32)> + use<> {
-        visible_rows(self.drawn(now), row, height, count)
+        visible_rows(self.drawn_top(now), row, height, count)
     }
 
     /// Строка под точкой на высоте `y` полосы - та, что там нарисована.
-    pub fn under(
+    pub fn row_at(
         &self,
         y: f64,
         (row, height): (usize, usize),
@@ -184,21 +186,21 @@ impl Sight {
 /// `Sight` с выбранной строкой.
 #[derive(Debug, Default)]
 pub struct List {
-    picked: usize,
-    sight: Sight,
+    selected: usize,
+    scroll: ListScroll,
 }
 
 impl List {
     /// Список с начала, выбрана строка `picked`.
-    pub fn new(picked: usize) -> Self {
+    pub fn new(selected: usize) -> Self {
         List {
-            picked,
+            selected,
             ..List::default()
         }
     }
 
-    pub fn picked(&self) -> usize {
-        self.picked
+    pub fn selected(&self) -> usize {
+        self.selected
     }
 
     /// Куда действие `act` ведёт выбор: `step` от выбранной.
@@ -209,24 +211,24 @@ impl List {
         ends: bool,
         skip: impl Fn(usize) -> bool,
     ) -> Option<usize> {
-        step(act, self.picked, rows, ends, skip)
+        step(act, self.selected, rows, ends, skip)
     }
 
     /// Выбрана строка `row`, за последней - последняя; она видна, доезд прерван.
-    pub fn choose(&mut self, row: usize, rows: Rows, now: Instant) {
-        self.picked = row.min(rows.shape().0.saturating_sub(1));
-        self.show(self.picked, rows, now);
+    pub fn select(&mut self, row: usize, rows: Rows, now: Instant) {
+        self.selected = row.min(rows.counts().0.saturating_sub(1));
+        self.show(self.selected, rows, now);
     }
 
     /// Выбрана строка `row`, список стоит: по ней щёлкнули, или её место среди нарисованных -
     /// другое (найденное под именем файла), и его показывает `show`.
-    pub fn mark(&mut self, row: usize) {
-        self.picked = row;
+    pub fn select_in_place(&mut self, row: usize) {
+        self.selected = row;
     }
 
     /// Строка `row` видна, доезд прерван.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
-        self.sight.show(row, rows, now);
+        self.scroll.show(row, rows, now);
     }
 
     /// `Sight::wheel`.
@@ -237,22 +239,22 @@ impl List {
         rows: Rows,
         now: Instant,
     ) {
-        self.sight.wheel(wheel, line, rows, now);
+        self.scroll.wheel(wheel, line, rows, now);
     }
 
     /// Место, в котором список встанет.
     pub fn top(&self) -> f64 {
-        self.sight.top()
+        self.scroll.top()
     }
 
     /// Место, нарисованное в `now`.
-    pub fn drawn(&self, now: Instant) -> f64 {
-        self.sight.drawn(now)
+    pub fn drawn_top(&self, now: Instant) -> f64 {
+        self.scroll.drawn_top(now)
     }
 
     /// До какого времени список едет и кадр нужен каждый; стоит - `None`.
     pub fn due(&self, now: Instant) -> Option<Instant> {
-        self.sight.due(now)
+        self.scroll.animation_end(now)
     }
 
     /// `Sight::visible`.
@@ -262,12 +264,18 @@ impl List {
         count: usize,
         now: Instant,
     ) -> impl Iterator<Item = (usize, i32)> + use<> {
-        self.sight.visible(size, count, now)
+        self.scroll.visible(size, count, now)
     }
 
     /// `Sight::under`.
-    pub fn under(&self, y: f64, size: (usize, usize), count: usize, now: Instant) -> Option<usize> {
-        self.sight.under(y, size, count, now)
+    pub fn row_at(
+        &self,
+        y: f64,
+        size: (usize, usize),
+        count: usize,
+        now: Instant,
+    ) -> Option<usize> {
+        self.scroll.row_at(y, size, count, now)
     }
 }
 
@@ -298,19 +306,19 @@ mod tests {
 
     fn walk(list: &mut List, act: Act, rows: Rows, now: Instant) {
         let row = list.step(act, rows, true, |_| false).unwrap();
-        list.choose(row, rows, now);
+        list.select(row, rows, now);
     }
 
     #[test]
     fn choice_walks_by_keys_and_stays_in_sight() {
         let (now, mut list) = (Instant::now(), List::default());
         walk(&mut list, Act::ListPageDown, ROWS, now);
-        assert_eq!((list.picked(), list.drawn(now)), (10, 1.0));
+        assert_eq!((list.selected(), list.drawn_top(now)), (10, 1.0));
         walk(&mut list, Act::ListLast, ROWS, now);
-        assert_eq!((list.picked(), list.drawn(now)), (39, 30.0));
+        assert_eq!((list.selected(), list.drawn_top(now)), (39, 30.0));
         walk(&mut list, Act::ListDown, ROWS, now);
         walk(&mut list, Act::ListUp, ROWS, now);
-        assert_eq!((list.picked(), list.drawn(now)), (38, 30.0));
+        assert_eq!((list.selected(), list.drawn_top(now)), (38, 30.0));
         // Края строки ввода - не списка, заголовки переступаются, остальное - не о списке.
         assert_eq!(list.step(Act::ListFirst, ROWS, false, |_| false), None);
         assert_eq!(
@@ -319,27 +327,27 @@ mod tests {
         );
         assert_eq!(list.step(Act::ListAccept, ROWS, true, |_| false), None);
         // Строк стало меньше: выбрана последняя.
-        list.choose(38, Rows::Even { count: 5, page: 10 }, now);
-        assert_eq!((list.picked(), list.drawn(now)), (4, 0.0));
-        list.choose(3, Rows::Even { count: 0, page: 10 }, now);
-        assert_eq!(list.picked(), 0);
+        list.select(38, Rows::Even { count: 5, page: 10 }, now);
+        assert_eq!((list.selected(), list.drawn_top(now)), (4, 0.0));
+        list.select(3, Rows::Even { count: 0, page: 10 }, now);
+        assert_eq!(list.selected(), 0);
     }
 
     #[test]
     fn wheel_rolls_past_the_choice_until_a_key() {
         let (now, mut list) = (Instant::now(), List::default());
         list.wheel(click(2.0), LINE, ROWS, now);
-        assert_eq!(list.drawn(now), 0.0, "доезд только начат");
+        assert_eq!(list.drawn_top(now), 0.0, "доезд только начат");
         let end = list.due(now).unwrap();
         assert!(list.due(end).is_none());
-        assert_eq!((list.picked(), list.drawn(end)), (0, 6.0));
+        assert_eq!((list.selected(), list.drawn_top(end)), (0, 6.0));
         list.wheel(fingers(10.0), LINE, ROWS, end);
-        assert_eq!(list.drawn(end), 6.75, "путь пальцев - в строках кода");
+        assert_eq!(list.drawn_top(end), 6.75, "путь пальцев - в строках кода");
         list.wheel(click(100.0), LINE, ROWS, end);
         let late = end + Duration::from_secs(9);
-        assert_eq!(list.drawn(late), 30.0);
+        assert_eq!(list.drawn_top(late), 30.0);
         walk(&mut list, Act::ListDown, ROWS, late);
-        assert_eq!((list.picked(), list.drawn(late)), (1, 1.0));
+        assert_eq!((list.selected(), list.drawn_top(late)), (1, 1.0));
     }
 
     /// Найденное под именами файлов: шагают по найденному, показывают нарисованную строку.
@@ -356,10 +364,10 @@ mod tests {
         let picked = list
             .step(Act::ListPageDown, found, false, |_| false)
             .unwrap();
-        list.mark(picked);
-        assert_eq!((list.picked(), list.drawn(now)), (10, 0.0));
+        list.select_in_place(picked);
+        assert_eq!((list.selected(), list.drawn_top(now)), (10, 0.0));
         list.show(picked + 3, drawn, now);
-        assert_eq!((list.picked(), list.drawn(now)), (10, 4.0));
+        assert_eq!((list.selected(), list.drawn_top(now)), (10, 4.0));
     }
 
     #[test]
@@ -369,22 +377,22 @@ mod tests {
             edges: &edges,
             page: 2,
             view: 40.0,
-            last: 30.0,
+            max_top: 30.0,
         };
         let (now, mut list) = (Instant::now(), List::default());
         walk(&mut list, Act::ListPageDown, rows, now);
-        assert_eq!((list.picked(), list.drawn(now)), (2, 24.0));
+        assert_eq!((list.selected(), list.drawn_top(now)), (2, 24.0));
         list.wheel(fingers(2.0), LINE, rows, now);
-        assert_eq!(list.drawn(now), 27.0);
+        assert_eq!(list.drawn_top(now), 27.0);
         list.wheel(fingers(20.0), LINE, rows, now);
-        assert_eq!(list.drawn(now), 30.0);
+        assert_eq!(list.drawn_top(now), 30.0);
     }
 
     #[test]
     fn row_under_the_point_is_the_drawn_one() {
         let (now, mut list) = (Instant::now(), List::default());
         list.wheel(fingers(10.0), LINE, ROWS, now);
-        let under = |y| list.under(y, (24, 240), 40, now);
+        let under = |y| list.row_at(y, (24, 240), 40, now);
         assert_eq!(
             (under(0.0), under(5.9), under(6.0)),
             (Some(0), Some(0), Some(1))
@@ -393,7 +401,7 @@ mod tests {
             (under(239.0), under(240.0), under(-1.0)),
             (Some(10), None, None)
         );
-        assert_eq!(list.under(30.0, (24, 240), 1, now), None);
+        assert_eq!(list.row_at(30.0, (24, 240), 1, now), None);
         let tops: Vec<_> = list.visible((24, 50), 40, now).collect();
         assert_eq!(tops, [(0, -18), (1, 6), (2, 30)]);
     }
@@ -401,8 +409,8 @@ mod tests {
     /// Дерево файлов: видно нецелое число строк, показанная встаёт с запасом сверху.
     #[test]
     fn cut_rows_are_shown_below_the_top_and_rolled_to_the_last_one() {
-        let (now, mut sight) = (Instant::now(), Sight::default());
-        let rows = Rows::Cut {
+        let (now, mut sight) = (Instant::now(), ListScroll::default());
+        let rows = Rows::PartialLast {
             count: 40,
             page: 9.5,
         };
@@ -412,19 +420,23 @@ mod tests {
         assert_eq!(sight.top(), 17.0);
         sight.show(26, rows, now);
         assert_eq!(sight.top(), 17.5, "целиком");
-        sight.roll(100.0, rows, now);
+        sight.scroll_by(100.0, rows, now);
         assert_eq!(sight.top(), 30.5);
         sight.wheel(click(-1.0), LINE, rows, now);
-        assert_eq!((sight.top(), sight.drawn(now)), (27.5, 30.5));
-        sight.roll(
+        assert_eq!((sight.top(), sight.drawn_top(now)), (27.5, 30.5));
+        sight.scroll_by(
             0.0,
-            Rows::Cut {
+            Rows::PartialLast {
                 count: 20,
                 page: 9.5,
             },
             now,
         );
-        assert_eq!((sight.top(), sight.due(now)), (10.5, None), "строк меньше");
+        assert_eq!(
+            (sight.top(), sight.animation_end(now)),
+            (10.5, None),
+            "строк меньше"
+        );
         assert_eq!(step(Act::ListPageDown, 3, rows, true, |_| false), Some(12));
     }
 }

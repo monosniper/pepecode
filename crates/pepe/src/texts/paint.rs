@@ -26,8 +26,8 @@ use super::{grid::Sheet, view::Row};
 use crate::{
     exec::{ViewReader, input::InputSource},
     widget::{
-        bar::{self, Mark},
-        scroll::Bar,
+        scroll::ScrollbarGeometry,
+        scrollbar::{self, ScrollbarMark},
     },
 };
 
@@ -122,19 +122,19 @@ impl Pane<'_> {
     /// Полоса прокрутки, отметки строки курсора и замечаний; ошибки - поверх предупреждений.
     fn bar(&self, size: (usize, usize), alpha: u32, out: &mut Display) {
         let (look, editor) = (self.sheet.look, self.editor());
-        let bar = Bar {
+        let bar = ScrollbarGeometry {
             height: size.1,
             line: self.sheet.grid.line,
             scale: look.scale.ui,
             rows: editor.rows(),
         };
         if let Some(thumb) = bar.thumb(self.sheet.top).filter(|_| alpha > 0) {
-            bar::paint(out, look, size, thumb, alpha);
+            scrollbar::paint(out, look, size, thumb, alpha);
         }
         let mut mark = |line, mark| {
-            bar::mark(out, look, size, (editor.row_of(line), editor.rows()), mark);
+            scrollbar::mark(out, look, size, (editor.row_of(line), editor.rows()), mark);
         };
-        mark(editor.cursor().line, Mark::Caret);
+        mark(editor.cursor().line, ScrollbarMark::Caret);
         for error in [false, true] {
             for start in self
                 .decor
@@ -142,7 +142,7 @@ impl Pane<'_> {
                 .iter()
                 .filter(|start| start.error == error)
             {
-                mark(start.line, Mark::Problem { error });
+                mark(start.line, ScrollbarMark::Problem { error });
             }
         }
     }

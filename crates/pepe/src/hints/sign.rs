@@ -21,11 +21,11 @@ use crate::{
         Servers,
         msg::{Kind, Question, Told, Why},
     },
+    system::ServerAnswer,
     texts::{
         msg::Did,
         view::{Beneath, Caret, Text, beneath, facing},
     },
-    world::Found,
 };
 
 /// Место вопроса о параметрах.
@@ -151,7 +151,7 @@ impl Hints {
         };
         let help = match told {
             Told::Cached(said) | Told::Fresh(said) => match &*said.found {
-                Found::Signature(help) => help.clone(),
+                ServerAnswer::Signature(help) => help.clone(),
                 _ => return,
             },
             Told::Refused(Why::NotTrigger) => return,

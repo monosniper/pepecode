@@ -25,8 +25,8 @@ use crate::{
         msg::{Kind, Question, Step as Asked, Told, Why},
         view::Outline,
     },
+    system::ServerAnswer,
     texts::view::{Decorations, Journal, Text},
-    world::Found,
 };
 
 /// Знаки у методов текста и ссылка под указателем в нём.
@@ -180,8 +180,8 @@ impl Nav {
             _ => return self.hierarchy.unask(&step),
         };
         let said = match &*said.found {
-            Found::Types(items) => Said::Items(Some(items.clone())),
-            Found::Symbols(symbols) => Said::Outline(Type::all(symbols.as_deref())),
+            ServerAnswer::TypeHierarchy(items) => Said::Items(Some(items.clone())),
+            ServerAnswer::Symbols(symbols) => Said::Outline(Type::all(symbols.as_deref())),
             _ => return,
         };
         self.hierarchy.answered(step, said);

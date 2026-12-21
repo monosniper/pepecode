@@ -8,7 +8,7 @@ use pepe_ui::{
 
 use crate::{
     exec::{SinglePublisher, ViewType},
-    world::Requirement,
+    system::Requirement,
 };
 
 /// Что из нужного редактору есть на машине; `None` - проверки ещё не было.

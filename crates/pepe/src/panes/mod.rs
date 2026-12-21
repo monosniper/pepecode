@@ -49,7 +49,7 @@ use crate::{
         msg::TextsMsg,
         view::{Caret, Text},
     },
-    widget::scroll::Whole,
+    widget::scroll::RowScroll,
 };
 
 /// Протягиваемая вкладка над окном.
@@ -88,7 +88,7 @@ pub struct Panes {
     bands: TrackedMap<Band>,
     ghost: TrackedMap<Ghost>,
     held: Option<Held>,
-    wheel: Whole,
+    wheel: RowScroll,
     /// Порядок вкладок прошлого сеанса, пока его тексты читаются.
     order: Option<Order>,
 }
@@ -122,7 +122,7 @@ impl Default for Panes {
             bands: TrackedMap::with_initial([(false, Band), (true, Band)]),
             ghost: TrackedMap::default(),
             held: None,
-            wheel: Whole::default(),
+            wheel: RowScroll::default(),
             order: None,
         }
     }

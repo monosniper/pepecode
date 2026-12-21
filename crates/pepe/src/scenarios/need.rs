@@ -18,7 +18,7 @@ use crate::{
     },
     popup::view::Dialog,
     servers::view::{LanguageServer, ServerState},
-    world::{Installed, Missing},
+    system::{Installed, Missing},
 };
 
 const FILES: &[(&str, &str)] = &[("a.php", "<?php\n"), ("b.php", "<?php\n"), ("a.rs", "a\n")];

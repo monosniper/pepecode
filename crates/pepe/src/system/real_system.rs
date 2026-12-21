@@ -35,70 +35,73 @@ use pepe_ui::{picture::Picture, text::Phrase};
 use serde_json::Value;
 
 use super::{
-    ChatSignal, ChatStart, CheckResults, Clip, DiskStamp, GrammarPool, Grep, Grepped, Installed,
-    Job, Missing, Note, ParseResult, Pasting, Prepared, Request, Requirement, RescuedFile,
-    ServerSignal, Start, Swap, Target, Wake, Watched, World,
-    board::Board,
-    chat::{self, Chatting},
+    ChatEvent, ChatStart, CheckResults, ClipboardReadFn, ClipboardText, DiskStamp, DocumentNotice,
+    GrammarPool, Installed, Job, Missing, ParseResult, PreparedReview, ProjectMatches,
+    ProjectQuery, Replacement, Request, Requirement, RescuedFile, ServerEvent, ServerStart, System,
+    Target, WakeFn, WatchEvent,
+    chat_processes::{self, ChatProcesses},
+    clipboard::SystemClipboard,
+    folder_watcher::FolderWatcher,
     project,
-    serve::Serving,
+    server_processes::ServerProcesses,
     store,
-    watch::Watching,
 };
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
 /// раз за запуск, а не у каждого края.
-static HIGHLIGHTING: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
+static GRAMMAR_POOL: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
 
-pub struct Edge {
+pub struct RealSystem {
     /// Каталог состояния.
     state: Option<PathBuf>,
-    watching: Watching,
-    serving: Serving,
-    chatting: Chatting,
-    board: Mutex<Board>,
+    watcher: FolderWatcher,
+    servers: ServerProcesses,
+    chats: ChatProcesses,
+    system_clipboard: Mutex<SystemClipboard>,
 }
 
-impl Edge {
-    pub fn new(state: Option<PathBuf>, wake: Wake) -> Self {
-        Edge {
+impl RealSystem {
+    pub fn new(state: Option<PathBuf>, wake: WakeFn) -> Self {
+        RealSystem {
             state,
-            watching: Watching::new(wake.clone()),
-            serving: Serving::new(wake.clone()),
-            chatting: Chatting::new(wake),
-            board: Mutex::default(),
+            watcher: FolderWatcher::new(wake.clone()),
+            servers: ServerProcesses::new(wake.clone()),
+            chats: ChatProcesses::new(wake),
+            system_clipboard: Mutex::default(),
         }
     }
 
     /// Ядро потеряло часть событий слежки.
     #[cfg(test)]
-    pub(super) fn overflow(&self) {
-        self.watching.overflow();
+    pub(super) fn report_lost_events(&self) {
+        self.watcher.report_lost_events();
     }
 
-    fn board(&self) -> MutexGuard<'_, Board> {
-        self.board.lock().unwrap_or_else(PoisonError::into_inner)
+    fn lock_clipboard(&self) -> MutexGuard<'_, SystemClipboard> {
+        self.system_clipboard
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
     }
 
     /// Буфер обмена для окна: дисплей и остановка.
     pub(super) fn clipboard(&self) -> Link {
-        self.board().link()
+        self.lock_clipboard().link()
     }
 
     /// Окно, каким его закрыли.
-    pub(super) fn kept_window(&self) -> Option<store::Kept> {
-        store::kept_window(self.state.as_deref())
+    pub(super) fn saved_window(&self) -> Option<store::SavedWindow> {
+        store::saved_window(self.state.as_deref())
     }
 
     /// Окно закрыто: процессы редактора не переживают.
     pub fn close(&self) {
-        self.serving.close();
-        self.chatting.close();
+        self.servers.close();
+        self.chats.close();
     }
 }
 
-impl Bin for Edge {
+impl Bin for RealSystem {
     fn put(&self, path: &Path) -> Result<Option<OsString>, String> {
         SystemBin.put(path)
     }
@@ -108,8 +111,8 @@ impl Bin for Edge {
     }
 }
 
-impl World for Edge {
-    fn list(&self, dir: &Path) -> io::Result<Vec<Entry>> {
+impl System for RealSystem {
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<Entry>> {
         file_ops::read(dir)
     }
 
@@ -133,7 +136,11 @@ impl World for Edge {
         save::write(snapshot)
     }
 
-    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String> {
+    fn write_settings(
+        &self,
+        file: &Path,
+        values: &[(String, Option<String>)],
+    ) -> Result<String, String> {
         save::write_settings(file, values)
     }
 
@@ -149,12 +156,12 @@ impl World for Edge {
         store::forget_rescued(self.state.as_deref(), root, files);
     }
 
-    fn recall(&self, name: &Path) -> Option<Vec<u8>> {
-        store::recall(self.state.as_deref(), name)
+    fn read_state(&self, name: &Path) -> Option<Vec<u8>> {
+        store::read_state(self.state.as_deref(), name)
     }
 
-    fn keep(&self, files: &[(PathBuf, Vec<u8>)]) {
-        store::keep(self.state.as_deref(), files);
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]) {
+        store::write_state(self.state.as_deref(), files);
     }
 
     fn is_dir(&self, path: &Path) -> bool {
@@ -170,84 +177,88 @@ impl World for Edge {
     }
 
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String> {
-        HIGHLIGHTING.parse(request, installed)
+        GRAMMAR_POOL.parse(request, installed)
     }
 
-    fn copy(&self, clip: Clip) {
-        self.board().copy(clip);
+    fn copy(&self, clip: ClipboardText) {
+        self.lock_clipboard().copy(clip);
     }
 
-    fn paste(&self) -> Pasting {
-        self.board().paste()
+    fn paste(&self) -> ClipboardReadFn {
+        self.lock_clipboard().paste()
     }
 
-    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
+    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool) {
         listed(root, &|| !still())
     }
 
-    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped {
-        project::grep(grep, still)
+    fn search_project(
+        &self,
+        grep: &ProjectQuery,
+        still: &(dyn Fn() -> bool + Sync),
+    ) -> ProjectMatches {
+        project::search_project(grep, still)
     }
 
-    fn fits(&self, path: &Path, swap: &Swap) -> bool {
-        project::fits(path, swap)
+    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool {
+        project::has_matches(path, swap)
     }
 
-    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String> {
-        project::swap(path, swap, || {})
+    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String> {
+        project::replace_in_file(path, swap, || {})
     }
 
-    fn watch(&self, root: PathBuf, feed: SubscriptionSender<Watched>) {
-        self.watching.watch(root, feed);
+    fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
+        self.watcher.watch(root, feed);
     }
 
-    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
-        self.serving.serve(start, feed);
+    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
+        self.servers.start_server(start, feed);
     }
 
-    fn note(&self, server: SubscriptionId, note: Note) {
-        self.serving.note(server, note);
+    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice) {
+        self.servers.notify_server(server, note);
     }
 
-    fn ask(
+    fn ask_server(
         &self,
         server: SubscriptionId,
         method: &'static str,
         params: Value,
         answer: PendingReply<Result<Value, String>>,
     ) {
-        self.serving.ask(server, (method, params), answer);
+        self.servers.ask(server, (method, params), answer);
     }
 
-    fn withdraw(&self, server: SubscriptionId, request: RequestId) {
-        self.serving.withdraw(server, request);
+    fn cancel_request(&self, server: SubscriptionId, request: RequestId) {
+        self.servers.cancel_request(server, request);
     }
 
-    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
-        chat::script(home, title)
+    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
+        chat_processes::create_transcript(home, title)
     }
 
-    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>) {
-        self.chatting.chat(start, feed);
+    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
+        self.chats.start_chat(start, feed);
     }
 
-    fn say(&self, chat: SubscriptionId, text: &str) {
-        self.chatting.say(chat, text);
+    fn send_to_chat(&self, chat: SubscriptionId, text: &str) {
+        self.chats.say(chat, text);
     }
 
-    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
-        self.chatting.permit(chat, id, input);
+    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>) {
+        self.chats.permit(chat, id, input);
     }
 
-    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
-        chat::saved(home)
+    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)> {
+        chat_processes::saved_chats(home)
     }
 
-    fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String> {
+    fn find_or_install_server(&self, entry: &Served) -> Result<Vec<OsString>, String> {
         registry::provide(entry)
     }
 
-    fn survey(&self, claude: &str, servers: &[Served]) -> Vec<Requirement> {
+    fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement> {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
         let look = |name: &str| process::tool(name, &home);
@@ -260,7 +271,7 @@ impl World for Edge {
         needs::install(missing)
     }
 
-    fn browse(&self, address: &str) -> Result<(), String> {
+    fn open_url(&self, address: &str) -> Result<(), String> {
         platform::open(OsStr::new(address))
     }
 
@@ -268,7 +279,7 @@ impl World for Edge {
         viewers::picture::open(path)
     }
 
-    fn video(&self, path: &Path) -> Result<(Picture, String), String> {
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
         viewers::video::open(path)
     }
 
@@ -283,7 +294,7 @@ impl World for Edge {
         (done, archive::target_name(path))
     }
 
-    fn play(&self, path: &Path) -> Result<(), String> {
+    fn open_externally(&self, path: &Path) -> Result<(), String> {
         platform::open(path.as_os_str())
     }
 
@@ -307,11 +318,21 @@ impl World for Edge {
         done.map(drop)
     }
 
-    fn prepare(&self, root: Option<&Path>, target: &Target, step: &dyn Fn(usize)) -> Prepared {
+    fn prepare_review(
+        &self,
+        root: Option<&Path>,
+        target: &Target,
+        step: &dyn Fn(usize),
+    ) -> PreparedReview {
         branch_review::prepare(root, target, step)
     }
 
-    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String> {
+    fn open_window(
+        &self,
+        root: &Path,
+        base: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<(), String> {
         // Команда - из запуска этого окна: путь к своему файлу пропадает после пересборки.
         let command = env::args_os().next().unwrap_or_default();
         // Подпись - третьим аргументом: без ревизии она встала бы на её место.
@@ -329,7 +350,7 @@ impl World for Edge {
         }
     }
 
-    fn inspect(&self, job: Job) -> CheckResults {
+    fn run_checks(&self, job: Job) -> CheckResults {
         checks::inspect_job(job)
     }
 
@@ -347,14 +368,14 @@ impl World for Edge {
         document.page(page, width)
     }
 
-    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String {
+    fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String {
         pepe_lib::vcs::connections::connectors(root, gitlab)
     }
 
-    fn stop(&self, id: SubscriptionId) {
-        self.watching.stop(id);
-        self.serving.stop(id);
-        self.chatting.stop(id);
+    fn stop_subscription(&self, id: SubscriptionId) {
+        self.watcher.stop(id);
+        self.servers.stop(id);
+        self.chats.stop(id);
     }
 }
 
@@ -365,22 +386,22 @@ mod tests {
     use pepe_core::Buffer;
 
     use super::*;
-    use crate::world::Language;
+    use crate::system::Language;
 
     /// Второй край не готовит грамматики заново.
     #[test]
-    fn edges_share_prepared_grammars() {
+    fn real_systems_share_prepared_grammars() {
         let text = Buffer::opaque(Path::new("a.rs")).snapshot();
         let request = Request {
             language: Language::Rust,
             text,
         };
-        let wake: Wake = Arc::new(|| {});
+        let wake: WakeFn = Arc::new(|| {});
         for _ in 0..2 {
-            Edge::new(None, wake.clone())
+            RealSystem::new(None, wake.clone())
                 .highlight(&request, 0)
                 .unwrap();
         }
-        assert_eq!(HIGHLIGHTING.made(), 1);
+        assert_eq!(GRAMMAR_POOL.created_count(), 1);
     }
 }

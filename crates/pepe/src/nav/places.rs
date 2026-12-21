@@ -38,11 +38,11 @@ use crate::{
         msg::{Kind, Question, Told, Why},
     },
     status::msg::StatusMsg,
+    system::ServerAnswer,
     texts::{
         msg::{Aim, Cause, How, TextsMsg},
         view::{Journal, Text},
     },
-    world::Found,
 };
 
 /// Место вопроса о местах.
@@ -142,7 +142,7 @@ impl Nav {
         };
         let shown = Self::shown(cx).is_some_and(|path| path == asked.path);
         let same = cx.read::<Text>(&asked.path).map(|text| text.revision()) == Some(said.revision);
-        let Found::Places(places) = &*said.found else {
+        let ServerAnswer::Places(places) = &*said.found else {
             return;
         };
         if !(shown && same) {

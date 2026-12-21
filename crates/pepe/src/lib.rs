@@ -42,4 +42,4 @@ pub mod viewers;
 pub mod widget;
 // Край: файлы, часы, процессы и потоки живут здесь.
 #[expect(clippy::disallowed_methods, clippy::disallowed_types)]
-pub mod world;
+pub mod system;

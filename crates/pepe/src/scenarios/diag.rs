@@ -19,11 +19,11 @@ use crate::{
     },
     files::view::{FileDecorations, NamePaintView, TREE},
     panes::view::strip,
+    system::ServerEvent,
     texts::{
         msg::TextsMsg,
         view::{Caret, Decorations, Text},
     },
-    world::ServerSignal,
 };
 
 const FILES: &[(&str, &str)] = &[
@@ -83,7 +83,7 @@ fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
 fn say(h: &mut Harness, name: &str, problems: &[Problem]) {
     let path = h.path(name);
     let revision = h.see::<Text>(&path).map(|text| text.revision());
-    h.signal(|| ServerSignal::Problems {
+    h.signal(|| ServerEvent::Problems {
         path: path.clone(),
         revision,
         problems: problems.to_vec(),
@@ -159,7 +159,7 @@ fn problems_about_a_closed_opening_wait_for_fresh_ones() {
             paths: vec![path.clone()],
         });
         h.open("a.rs", false);
-        h.signal(|| ServerSignal::Problems {
+        h.signal(|| ServerEvent::Problems {
             path: path.clone(),
             revision: old,
             problems: vec![problem(1, (4, 5), "не найдено b")],

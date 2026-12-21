@@ -103,7 +103,7 @@ impl Vcs {
     /// Выбранный файл открыт (`aside` - в соседней панели).
     fn open_change(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let changes = self.changes.get(&());
-        let Some((_, path)) = changes.and_then(|it| it.rows.get(it.list.picked())) else {
+        let Some((_, path)) = changes.and_then(|it| it.rows.get(it.list.selected())) else {
             return;
         };
         let how = How {
@@ -131,7 +131,7 @@ impl Vcs {
                 if let Some(row) = to
                     && let Some(changes) = self.changes.get_mut(&(), cx)
                 {
-                    changes.list.choose(row, rows, now);
+                    changes.list.select(row, rows, now);
                 }
             }
         }
@@ -144,7 +144,7 @@ impl Vcs {
 
         changes
             .list
-            .under(at.y - place.y, size, changes.rows.len(), now)
+            .row_at(at.y - place.y, size, changes.rows.len(), now)
     }
 
     pub(super) fn change_input(&mut self, input: Input, cx: &mut Cx<Self>) {
@@ -159,7 +159,7 @@ impl Vcs {
                     .views()
                     .modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
                 if let Some(changes) = self.changes.get_mut(&(), cx) {
-                    changes.list.mark(row);
+                    changes.list.select_in_place(row);
                 }
                 self.open_change(shift, cx);
             }
@@ -218,9 +218,9 @@ impl Vcs {
             fonts: seen.fonts(),
         };
         let area = place.rect.area();
-        let top = changes.list.drawn(now);
+        let top = changes.list.drawn_top(now);
         pen.part(area, |pen| {
-            pen.files_list(area, rows, (changes.list.picked(), lit), top)
+            pen.files_list(area, rows, (changes.list.selected(), lit), top)
         });
     }
 

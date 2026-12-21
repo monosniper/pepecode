@@ -70,7 +70,7 @@ impl Files {
             let rows = shelf.rows(page);
             match shelf.tree.selected() {
                 Some(row) => shelf.sight.show(row, rows, now),
-                None => shelf.sight.roll(0.0, rows, now),
+                None => shelf.sight.scroll_by(0.0, rows, now),
             }
         }
     }
@@ -83,7 +83,7 @@ impl Files {
         };
         let dir = shelf.tree.toggle(row).map(Path::to_owned);
         let rows = shelf.rows(page);
-        shelf.sight.roll(0.0, rows, now);
+        shelf.sight.scroll_by(0.0, rows, now);
         if let Some(dir) = dir {
             self.list(dir, true, cx);
         }

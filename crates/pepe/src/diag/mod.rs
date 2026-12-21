@@ -28,11 +28,11 @@ use crate::{
     file_ops::msg::FileOpsEvent,
     files::view::{FileDecorations, NamePaintView},
     servers::view::{Problems, ProblemsView},
+    system::DiskStamp,
     texts::{
         msg::{Aim, Cause, Over, TextsEvent, TextsMsg},
         view::{Decorations, Journal, Text},
     },
-    world::DiskStamp,
 };
 use checks::Queue;
 use msg::{Asked, DiagMsg};

@@ -3,43 +3,43 @@
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
-use super::{Edge, Wake, lanes::Lanes};
+use super::{RealSystem, WakeFn, worker_threads::WorkerThreads};
 use crate::exec::{Exec, view::WindowView};
 
-pub struct Bench {
+pub struct HeadlessWindow {
     pub exec: Exec,
-    pub edge: Arc<Edge>,
-    lanes: Lanes,
+    pub system: Arc<RealSystem>,
+    workers: WorkerThreads,
     /// Работ отдано полосам и не вернулось.
     pending: usize,
 }
 
-impl Bench {
+impl HeadlessWindow {
     /// Проект `root`, каталог состояния `state`, окно `view`.
     pub fn new(root: PathBuf, state: PathBuf, view: WindowView) -> Self {
-        let wake: Wake = Arc::new(|| {});
-        let edge = Arc::new(Edge::new(Some(state), wake.clone()));
-        let mut exec = Exec::new(edge.clone(), root, view, false);
+        let wake: WakeFn = Arc::new(|| {});
+        let system = Arc::new(RealSystem::new(Some(state), wake.clone()));
+        let mut exec = Exec::new(system.clone(), root, view, false);
         exec.start();
 
-        Bench {
+        HeadlessWindow {
             exec,
-            lanes: Lanes::new(edge.clone(), wake),
-            edge,
+            workers: WorkerThreads::new(system.clone(), wake),
+            system,
             pending: 0,
         }
     }
 
     /// Работы, взятые исполнителем, - потокам полос.
-    pub fn give(&mut self) {
+    pub fn start_works(&mut self) {
         let works = self.exec.take_works();
         self.pending += works.len();
-        works.into_iter().for_each(|work| self.lanes.start(work));
+        works.into_iter().for_each(|work| self.workers.start(work));
     }
 
     /// Готовый итог - исполнителю; `false` - готового нет.
-    pub fn take(&mut self) -> bool {
-        let Some(finished) = self.lanes.ready() else {
+    pub fn deliver_finished(&mut self) -> bool {
+        let Some(finished) = self.workers.try_finished() else {
             return false;
         };
         self.pending -= 1;
@@ -50,7 +50,7 @@ impl Bench {
 
     /// Ждёт итога не дольше `limit` и отдаёт его исполнителю; `false` - не дождались.
     pub fn wait(&mut self, limit: Duration) -> bool {
-        let Some(finished) = self.lanes.wait_for(limit) else {
+        let Some(finished) = self.workers.wait_for(limit) else {
             return false;
         };
         self.pending -= 1;

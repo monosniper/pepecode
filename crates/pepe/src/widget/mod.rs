@@ -1,9 +1,9 @@
 //! Общее поведение: код один, значение - у владельца.
 
-pub mod bar;
 pub mod field;
 pub mod list;
 pub mod scroll;
+pub mod scrollbar;
 pub mod zoom;
 
 use pepe_ui::{
@@ -12,14 +12,14 @@ use pepe_ui::{
 };
 
 /// Мерка без рисунка.
-pub fn measured<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
+pub fn with_measuring_pen<R>(look: &Look, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
     let out = &mut Display::default();
 
     using(&Pen { out, look, fonts })
 }
 
 /// Действия `parts` одним списком из `N`: область берёт действия поля или списка и свои.
-pub const fn joined<const N: usize>(parts: &[&[Act]]) -> [Act; N] {
+pub const fn concat_actions<const N: usize>(parts: &[&[Act]]) -> [Act; N] {
     let mut all = [Act::ALL[0]; N];
     let (mut part, mut count) = (0, 0);
     while part < parts.len() {

@@ -25,11 +25,11 @@ use crate::{
     config::msg::ConfigMsg,
     exec::view::{Point, WindowView},
     panes::view::ShownFiles,
+    system::{HeadlessWindow, System},
     texts::{
         msg::{How, TextsMsg},
         view::{Text, Viewport},
     },
-    world::{Bench, World},
 };
 
 /// Дольше этого тишины и первого кадра не ждут.
@@ -51,7 +51,7 @@ pub fn run() -> ExitCode {
 
 /// Окно без дисплея с кадром в память.
 struct Rig {
-    bench: Bench,
+    bench: HeadlessWindow,
     size: (usize, usize),
     pixels: Vec<u32>,
 }
@@ -66,9 +66,9 @@ impl Rig {
             maximized: false,
             focused: true,
         };
-        let mut bench = Bench::new(root.to_owned(), state.to_owned(), view);
+        let mut bench = HeadlessWindow::new(root.to_owned(), state.to_owned(), view);
         bench.exec.send(ConfigMsg::Settings(Box::default()));
-        let home = bench.edge.home();
+        let home = bench.system.home();
         bench.exec.send(ConfigMsg::File {
             file: None,
             home,
@@ -113,15 +113,15 @@ impl Rig {
     fn until(&mut self, done: impl Fn(&Self) -> bool) -> bool {
         let started = Instant::now();
         loop {
-            self.bench.give();
+            self.bench.start_works();
             if done(self) {
                 return true;
             }
-            if self.bench.take() || self.bench.exec.receive_background() {
+            if self.bench.deliver_finished() || self.bench.exec.receive_background() {
                 continue;
             }
             let due = self.bench.exec.sleep_until();
-            if due.is_some_and(|at| at <= self.bench.edge.now()) {
+            if due.is_some_and(|at| at <= self.bench.system.now()) {
                 self.bench.exec.wake();
                 continue;
             }
@@ -139,8 +139,8 @@ impl Rig {
 
     /// Работы - полосам, готовые итоги и пришедшее само - исполнителю, не дожидаясь.
     fn pump(&mut self) {
-        self.bench.give();
-        while self.bench.take() {}
+        self.bench.start_works();
+        while self.bench.deliver_finished() {}
         while self.bench.exec.receive_background() {}
     }
 
@@ -149,18 +149,18 @@ impl Rig {
     fn quiet(&mut self) {
         let mut last = Instant::now();
         while last.elapsed() < QUIET {
-            self.bench.give();
-            if self.bench.take() || self.bench.exec.receive_background() {
+            self.bench.start_works();
+            if self.bench.deliver_finished() || self.bench.exec.receive_background() {
                 last = Instant::now();
                 continue;
             }
             std::thread::sleep(Duration::from_micros(500));
         }
         let due = self.bench.exec.sleep_until();
-        if due.is_some_and(|at| at <= self.bench.edge.now()) {
+        if due.is_some_and(|at| at <= self.bench.system.now()) {
             self.bench.exec.wake();
         }
-        self.bench.give();
+        self.bench.start_works();
     }
 
     /// Работы полос кончились, наступивших сроков нет.

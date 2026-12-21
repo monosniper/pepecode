@@ -24,7 +24,7 @@ use crate::{
         view::Rect,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
-    widget::list::{Rows, Sight},
+    widget::list::{ListScroll, Rows},
 };
 
 /// Шаг доезда: страница посередине, подъезд полосы и просьбы видимого - кадр за кадром.
@@ -48,8 +48,8 @@ impl Job {
 pub(super) struct Book {
     document: Document,
     pub(super) pages: Vec<(f32, f32)>,
-    pub(super) sight: Sight,
-    pub(super) strip: Sight,
+    pub(super) sight: ListScroll,
+    pub(super) strip: ListScroll,
     /// Нарисованные страницы: ширина и картинка.
     pub(super) drawn: HashMap<usize, (usize, Arc<Picture>)>,
     pub(super) thumbs: HashMap<usize, Arc<Picture>>,
@@ -91,8 +91,8 @@ impl Book {
         Book {
             document,
             pages,
-            sight: Sight::default(),
-            strip: Sight::default(),
+            sight: ListScroll::default(),
+            strip: ListScroll::default(),
             drawn: HashMap::new(),
             thumbs: HashMap::new(),
             thumb_width: 0,
@@ -124,7 +124,7 @@ impl Book {
     /// Срок следующего шага: кадр за кадром, пока страницы или полоса едут, и один в конце
     /// доезда, когда бы он ни пришёл.
     pub(super) fn due(&self, now: Instant) -> Option<Instant> {
-        let glides = [self.sight.glide(), self.strip.glide()];
+        let glides = [self.sight.animation(), self.strip.animation()];
         let end = glides
             .into_iter()
             .flatten()
@@ -157,7 +157,7 @@ impl Book {
     /// Шаг клавишей на `lines` строк с доездом.
     pub(super) fn push(&mut self, lines: f64, frame: Frame, now: Instant) {
         let rows = self.page_rows(frame);
-        self.sight.push(lines, rows, now);
+        self.sight.scroll_smoothly(lines, rows, now);
     }
 
     /// Страницы встают на начало страницы `page`, без доезда.
@@ -168,7 +168,8 @@ impl Book {
         };
         let to = top.saturating_sub(frame.gap) as f64 / frame.line as f64;
         let rows = rows(&placed, frame, frame.gap);
-        self.sight.roll(to - self.sight.drawn(now), rows, now);
+        self.sight
+            .scroll_by(to - self.sight.drawn_top(now), rows, now);
     }
 
     /// Страница посередине нарисованного в `now`, подъезд полосы к ней, забывание далёкого;
@@ -176,7 +177,7 @@ impl Book {
     fn step(&mut self, frame: Frame, now: Instant) -> BTreeSet<Job> {
         let line = frame.line as f64;
         let placed = self.placed(frame);
-        let top = self.sight.drawn(now) * line;
+        let top = self.sight.drawn_top(now) * line;
         let shown = visible(&placed, top, frame.view);
         let middle = top + frame.view as f64 / 2.0;
         self.current = (placed.iter())
@@ -196,7 +197,7 @@ impl Book {
             && let Some(&(top, height)) = thumbs.get(self.current)
         {
             self.followed = Some(self.current);
-            let seen = self.strip.drawn(now) * line;
+            let seen = self.strip.drawn_top(now) * line;
             let bottom = (top + height + frame.line) as f64;
             let to = if (top as f64) < seen {
                 Some(top.saturating_sub(frame.thumb_gap) as f64 / line)
@@ -206,13 +207,14 @@ impl Book {
                 None
             };
             if let Some(to) = to {
-                self.strip.roll(to - self.strip.drawn(now), strip, now);
+                self.strip
+                    .scroll_by(to - self.strip.drawn_top(now), strip, now);
             }
         }
         if self.thumb_width != frame.thumb {
             (self.thumb_width, self.thumbs) = (frame.thumb, HashMap::new());
         }
-        let seen = visible(&thumbs, self.strip.drawn(now) * line, frame.view);
+        let seen = visible(&thumbs, self.strip.drawn_top(now) * line, frame.view);
         let keep = seen.start.saturating_sub(THUMBS_AROUND)..seen.end + THUMBS_AROUND;
         self.thumbs.retain(|page, _| keep.contains(page));
         wanted.extend(seen.map(|page| Job {
@@ -275,7 +277,7 @@ impl Book {
             }
             let (document, asked) = (self.document.clone(), self.document.clone());
             let draw =
-                move |world: &dyn crate::world::World| world.page(&document, job.page, job.width);
+                move |world: &dyn crate::system::System| world.page(&document, job.page, job.width);
             let query = Query::new(WorkQueue::PdfPages, draw).in_slot(job.slot(path));
             let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::Paged {
@@ -301,7 +303,7 @@ impl Book {
             drawn: &self.drawn,
             left: frame.left,
             width: frame.width,
-            top: self.sight.drawn(now) * line,
+            top: self.sight.drawn_top(now) * line,
         };
         pen.pdf(room, pages);
         let thumbs = self.thumbs_placed(frame);
@@ -321,7 +323,7 @@ impl Book {
             left: frame.strip,
             width: frame.thumb,
             pad: frame.pad,
-            top: self.strip.drawn(now) * frame.line as f64,
+            top: self.strip.drawn_top(now) * frame.line as f64,
             current: self.current,
         }
     }

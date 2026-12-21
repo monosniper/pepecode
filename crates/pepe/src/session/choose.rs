@@ -145,9 +145,9 @@ impl Session {
             });
         }
         let root = root.to_owned();
-        let forgotten = move |world: &dyn crate::world::World| {
-            let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
-            world.keep(&[(PathBuf::from(RECENT), without(&root, &listed))]);
+        let forgotten = move |world: &dyn crate::system::System| {
+            let listed = world.read_state(Path::new(RECENT)).unwrap_or_default();
+            world.write_state(&[(PathBuf::from(RECENT), without(&root, &listed))]);
         };
         cx.query(
             Query::new(WorkQueue::Writes, forgotten).in_slot(RECENT_KEPT),
@@ -247,8 +247,8 @@ impl Session {
 }
 
 /// Недавние проекты, которые есть на диске, с подписью от домашнего каталога.
-pub(super) fn recent(world: &dyn crate::world::World) -> Vec<(PathBuf, String)> {
-    let listed = world.recall(Path::new(RECENT)).unwrap_or_default();
+pub(super) fn recent(world: &dyn crate::system::System) -> Vec<(PathBuf, String)> {
+    let listed = world.read_state(Path::new(RECENT)).unwrap_or_default();
     let home = world.home().unwrap_or_default();
     let there = parse(&listed).into_iter().filter(|path| world.is_dir(path));
 

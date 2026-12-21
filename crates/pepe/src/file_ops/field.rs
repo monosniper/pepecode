@@ -76,15 +76,19 @@ impl FileOps {
     }
 
     /// Правка снимает отказ под полем.
-    pub(super) fn edit(&mut self, cx: &mut Cx<Self>, edit: impl FnOnce(&mut Field) -> Outcome) {
+    pub(super) fn edit(
+        &mut self,
+        cx: &mut Cx<Self>,
+        edit: impl FnOnce(&mut Field) -> FieldOutcome,
+    ) {
         if let Some(name) = self.name.get_mut(&(), cx)
-            && edit(&mut name.field) == Outcome::Edited
+            && edit(&mut name.field) == FieldOutcome::Edited
         {
             name.error = None;
         }
     }
 
-    pub(super) fn pasted(&mut self, number: Number, pasted: Pasted, cx: &mut Cx<Self>) {
+    pub(super) fn pasted(&mut self, number: Number, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         match pasted {
             Ok(Some(clip)) => {
                 if let Some(name) = self.named(Some(number), cx) {

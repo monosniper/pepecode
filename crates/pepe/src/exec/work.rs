@@ -11,7 +11,7 @@ use std::{
 
 use super::{ComponentId, Msg, ask::QuestionId};
 pub use crate::registry::WorkIndicator;
-use crate::world::{Pasted, World};
+use crate::system::{ClipboardRead, System};
 pub use cache::{AnswerCache, AnswerCaches, CacheableAnswer, DependsOn, Invalidation};
 pub(super) use subscription::{BackgroundMessage, NewSubscription};
 pub use subscription::{Subscription, SubscriptionId, SubscriptionSender, SubscriptionSource};
@@ -142,15 +142,15 @@ impl<V> PendingReply<V> {
     }
 }
 
-type WorkFn<T> = Box<dyn FnOnce(&dyn World) -> T + Send>;
+type WorkFn<T> = Box<dyn FnOnce(&dyn System) -> T + Send>;
 
-type RevalidateFn<V> = Box<dyn FnOnce(&dyn World, Option<V>) -> V + Send>;
+type RevalidateFn<V> = Box<dyn FnOnce(&dyn System, Option<V>) -> V + Send>;
 
 /// Ожидание ответа на поданную просьбу.
 type WaitFn<V> = Box<dyn FnOnce() -> V + Send>;
-type StartThenWaitFn<V> = Box<dyn FnOnce(&dyn World) -> WaitFn<V>>;
-type AskProcessFn<V> = Box<dyn FnOnce(&dyn World, PendingReply<V>) + Send>;
-type ProgressFn<V> = Box<dyn FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send>;
+type StartThenWaitFn<V> = Box<dyn FnOnce(&dyn System) -> WaitFn<V>>;
+type AskProcessFn<V> = Box<dyn FnOnce(&dyn System, PendingReply<V>) + Send>;
+type ProgressFn<V> = Box<dyn FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send>;
 
 enum QueryJob<V> {
     /// Ответ - итог работы.
@@ -192,18 +192,18 @@ pub struct Query<V> {
 }
 
 impl<V> Query<V> {
-    pub fn new(lane: WorkQueue, run: impl FnOnce(&dyn World) -> V + Send + 'static) -> Self {
+    pub fn new(lane: WorkQueue, run: impl FnOnce(&dyn System) -> V + Send + 'static) -> Self {
         Self::with(lane, QueryJob::Run(Box::new(run)))
     }
 
     /// Долгая работа, которая бросается, когда её ответ больше не нужен.
     pub fn cancellable(
         lane: WorkQueue,
-        run: impl FnOnce(&dyn World, &CancelToken) -> V + Send + 'static,
+        run: impl FnOnce(&dyn System, &CancelToken) -> V + Send + 'static,
     ) -> Self {
         let needed = Arc::new(());
         let wanted = CancelToken(Arc::downgrade(&needed));
-        let job = QueryJob::Run(Box::new(move |world: &dyn World| run(world, &wanted)));
+        let job = QueryJob::Run(Box::new(move |world: &dyn System| run(world, &wanted)));
 
         Query {
             needed,
@@ -215,7 +215,7 @@ impl<V> Query<V> {
     /// сообщениями до ответа (`Cx::query_stepped`); у снятой работы - не приходят.
     pub fn with_progress(
         lane: WorkQueue,
-        run: impl FnOnce(&dyn World, &dyn Fn(usize)) -> V + Send + 'static,
+        run: impl FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send + 'static,
     ) -> Self {
         Self::with(lane, QueryJob::WithProgress(Box::new(run)))
     }
@@ -223,7 +223,7 @@ impl<V> Query<V> {
     /// Вопрос процессу подписки `sub`.
     pub fn to_process(
         sub: &Subscription,
-        send: impl FnOnce(&dyn World, PendingReply<V>) + Send + 'static,
+        send: impl FnOnce(&dyn System, PendingReply<V>) + Send + 'static,
     ) -> Self {
         Self::with(sub.queue(), QueryJob::AskProcess(Box::new(send)))
     }
@@ -233,7 +233,7 @@ impl<V> Query<V> {
     pub fn revalidating(
         lane: WorkQueue,
         (about, question): (DependsOn, String),
-        run: impl FnOnce(&dyn World, Option<V>) -> V + Send + 'static,
+        run: impl FnOnce(&dyn System, Option<V>) -> V + Send + 'static,
     ) -> Self
     where
         V: CacheableAnswer,
@@ -311,7 +311,7 @@ impl<V> Query<V> {
     }
 }
 
-impl Query<Pasted> {
+impl Query<ClipboardRead> {
     /// Чтение буфера обмена.
     pub fn paste() -> Self {
         Self::with(
@@ -340,7 +340,7 @@ type BeginFn = Box<
         &mut AnswerCaches,
         RequestId,
         Sender<BackgroundMessage>,
-        &dyn World,
+        &dyn System,
     ) -> (Option<Msg>, RunFn),
 >;
 

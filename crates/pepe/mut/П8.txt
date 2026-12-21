@@ -113,7 +113,7 @@
 
 # 8.24 правка не снимает отказ под полем
 @ file_ops/field.rs
- && edit(&mut name.field) == Outcome::Edited
+ && edit(&mut name.field) == FieldOutcome::Edited
  {
 -            name.error = None;
 
@@ -124,7 +124,10 @@
 
 # 8.26 поле имени не едет с деревом
 @ files/shelf.rs
--                y: self.sight.glide().map(|glide| glide.against(row)),
+-                y: self
+-                    .sight
+-                    .animation()
+-                    .map(|glide| glide.reversed_in_units(row)),
 +                y: None,
 
 # 8.27 поле имени нажимается и за шапкой

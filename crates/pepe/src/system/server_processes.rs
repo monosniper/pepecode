@@ -26,54 +26,54 @@ use pepe_lib::{
 use pepe_ui::text::{Phrase, Text, t};
 use serde_json::{Value, json};
 
-use super::{Note, ServerSignal, Start, Wake, notice, refusal};
+use super::{DocumentNotice, ServerEvent, ServerStart, WakeFn, notification, refusal};
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Текст у сервера: номер версии у него и ревизия.
-struct Doc {
+struct ServerDocument {
     version: i32,
     revision: u64,
 }
 
 /// Вопрос без ответа: метод и место ответа.
-type Asked = (&'static str, PendingReply<Result<Value, String>>);
+type PendingRequest = (&'static str, PendingReply<Result<Value, String>>);
 
 /// Разговор с процессом.
-struct Talk {
+struct ServerConnection {
     /// Сообщения серверу: поток ввода пишет их по порядку после приветствия.
-    letters: Sender<Value>,
-    docs: HashMap<PathBuf, Doc>,
-    asked: HashMap<u64, Asked>,
-    number: u64,
+    outgoing: Sender<Value>,
+    docs: HashMap<PathBuf, ServerDocument>,
+    pending_requests: HashMap<u64, PendingRequest>,
+    last_request_id: u64,
     /// `None` - процесс ещё не запущен.
     process: Option<Child>,
 }
 
-type Talks = Arc<Mutex<BTreeMap<SubscriptionId, Talk>>>;
+type ServerConnections = Arc<Mutex<BTreeMap<SubscriptionId, ServerConnection>>>;
 
-pub(super) struct Serving {
-    talks: Talks,
-    wake: Wake,
+pub(super) struct ServerProcesses {
+    talks: ServerConnections,
+    wake: WakeFn,
 }
 
 fn lock(
-    talks: &Mutex<BTreeMap<SubscriptionId, Talk>>,
-) -> MutexGuard<'_, BTreeMap<SubscriptionId, Talk>> {
+    talks: &Mutex<BTreeMap<SubscriptionId, ServerConnection>>,
+) -> MutexGuard<'_, BTreeMap<SubscriptionId, ServerConnection>> {
     talks.lock().unwrap_or_else(PoisonError::into_inner)
 }
 
-impl Talk {
+impl ServerConnection {
     fn send(&self, letter: Value) {
         // Процесс кончился: об этом скажет его поток.
-        let _ = self.letters.send(letter);
+        let _ = self.outgoing.send(letter);
     }
 
     /// Номер, под которым текст уведомления узнает сервер; `None` - он этого файла не держит.
-    fn version(&mut self, note: &Note) -> Option<i32> {
+    fn version(&mut self, note: &DocumentNotice) -> Option<i32> {
         let path = note.path();
         match note {
-            Note::Open { text, .. } => {
-                let doc = Doc {
+            DocumentNotice::Open { text, .. } => {
+                let doc = ServerDocument {
                     version: 1,
                     revision: text.revision(),
                 };
@@ -81,19 +81,19 @@ impl Talk {
 
                 Some(1)
             }
-            Note::Change { text, .. } => {
+            DocumentNotice::Change { text, .. } => {
                 let doc = self.docs.get_mut(path)?;
                 doc.version += 1;
                 doc.revision = text.revision();
 
                 Some(doc.version)
             }
-            Note::Close(_) => self.docs.remove(path).map(|doc| doc.version),
+            DocumentNotice::Close(_) => self.docs.remove(path).map(|doc| doc.version),
         }
     }
 
     /// Какой текст сервер держит под этим путём; замечания к другой его версии не нужны.
-    fn known(&self, path: &Path, version: Option<i32>) -> ControlFlow<(), Option<u64>> {
+    fn document_revision(&self, path: &Path, version: Option<i32>) -> ControlFlow<(), Option<u64>> {
         match self.docs.get(path) {
             Some(doc) if version.is_some_and(|version| version != doc.version) => {
                 ControlFlow::Break(())
@@ -103,47 +103,51 @@ impl Talk {
     }
 }
 
-impl Serving {
-    pub(super) fn new(wake: Wake) -> Self {
-        Serving {
-            talks: Talks::default(),
+impl ServerProcesses {
+    pub(super) fn new(wake: WakeFn) -> Self {
+        ServerProcesses {
+            talks: ServerConnections::default(),
             wake,
         }
     }
 
     /// Поток сервера: запуск, чтение до конца его вывода; не запустился - `NotStarted`, кончился -
     /// `Lost`.
-    pub(super) fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>) {
+    pub(super) fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
         let (letters, queue) = mpsc::channel();
-        let talk = Talk {
-            letters,
+        let talk = ServerConnection {
+            outgoing: letters,
             docs: HashMap::new(),
-            asked: HashMap::new(),
-            number: 0,
+            pending_requests: HashMap::new(),
+            last_request_id: 0,
             process: None,
         };
         lock(&self.talks).insert(feed.id(), talk);
         let (talks, wake) = (self.talks.clone(), self.wake.clone());
         guard::spawn("сервер языка", move || {
-            let listen = || listen(&start, (&talks, queue), (&feed, &wake));
+            let listen = || run_server(&start, (&talks, queue), (&feed, &wake));
             feed.send(match guard::catch(listen) {
-                Some(Err(error)) => ServerSignal::NotStarted(error),
-                Some(Ok(())) | None => ServerSignal::Lost,
+                Some(Err(error)) => ServerEvent::NotStarted(error),
+                Some(Ok(())) | None => ServerEvent::Exited,
             });
             wake();
         });
     }
 
     /// Дело к серверу `server`; погашенному - ничего.
-    fn with<T>(&self, server: SubscriptionId, act: impl FnOnce(&mut Talk) -> T) -> Option<T> {
+    fn with_connection<T>(
+        &self,
+        server: SubscriptionId,
+        act: impl FnOnce(&mut ServerConnection) -> T,
+    ) -> Option<T> {
         lock(&self.talks).get_mut(&server).map(act)
     }
 
-    pub(super) fn note(&self, server: SubscriptionId, note: Note) {
-        if let Some(Some(version)) = self.with(server, |talk| talk.version(&note)) {
+    pub(super) fn notify_server(&self, server: SubscriptionId, note: DocumentNotice) {
+        if let Some(Some(version)) = self.with_connection(server, |talk| talk.version(&note)) {
             // Большой текст собирается, никого не задерживая.
-            let letter = note.letter(version);
-            self.with(server, |talk| talk.send(letter));
+            let letter = note.into_message(version);
+            self.with_connection(server, |talk| talk.send(letter));
         }
     }
 
@@ -153,24 +157,27 @@ impl Serving {
         (method, params): (&'static str, Value),
         answer: PendingReply<Result<Value, String>>,
     ) {
-        self.with(server, |talk| {
-            talk.number += 1;
-            let id = talk.number;
+        self.with_connection(server, |talk| {
+            talk.last_request_id += 1;
+            let id = talk.last_request_id;
             let letter = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-            talk.asked.insert(id, (method, answer));
+            talk.pending_requests.insert(id, (method, answer));
             talk.send(letter);
         });
     }
 
-    pub(super) fn withdraw(&self, server: SubscriptionId, request: RequestId) {
-        self.with(server, |talk| {
-            let asked = talk.asked.iter().find(|(_, (_, it))| it.id() == request);
+    pub(super) fn cancel_request(&self, server: SubscriptionId, request: RequestId) {
+        self.with_connection(server, |talk| {
+            let asked = talk
+                .pending_requests
+                .iter()
+                .find(|(_, (_, it))| it.id() == request);
             if let Some(id) = asked.map(|(id, _)| *id) {
-                talk.asked.remove(&id);
+                talk.pending_requests.remove(&id);
                 // Номер вне `i32` протокол назвать не даёт; отмена - лишь просьба.
                 if let Ok(id) = i32::try_from(id) {
                     let id = NumberOrString::Number(id);
-                    talk.send(notice::<Cancel>(&CancelParams { id }));
+                    talk.send(notification::<Cancel>(&CancelParams { id }));
                 }
             }
         });
@@ -192,10 +199,10 @@ impl Serving {
 }
 
 /// Запускает сервер, здоровается и читает сказанное до конца вывода; отказ - не запустился.
-fn listen(
-    start: &Start,
-    (talks, queue): (&Talks, Receiver<Value>),
-    (feed, wake): (&SubscriptionSender<ServerSignal>, &Wake),
+fn run_server(
+    start: &ServerStart,
+    (talks, queue): (&ServerConnections, Receiver<Value>),
+    (feed, wake): (&SubscriptionSender<ServerEvent>, &WakeFn),
 ) -> Result<(), String> {
     log!("запуск языкового сервера: {}", lsp::shown(&start.command));
     // Пониженный приоритет: индексация не отнимает процессор у окна.
@@ -228,7 +235,7 @@ fn listen(
     }
     let (mut input, output) = pipes.ok_or(t(Text::ServerNoPipes))?;
     let mut output = BufReader::new(output);
-    let tell = |signal: ServerSignal| {
+    let tell = |signal: ServerEvent| {
         feed.send(signal);
         wake();
     };
@@ -253,11 +260,11 @@ fn listen(
                 talk.send(json!({"jsonrpc": "2.0", "id": id, "result": result}));
             }
             (Some(id), None) if *id == json!(0) => {
-                talk.send(notice::<Initialized>(&InitializedParams {}));
-                tell(ServerSignal::greeted(&mut message));
+                talk.send(notification::<Initialized>(&InitializedParams {}));
+                tell(ServerEvent::from_initialize(&mut message));
             }
             (Some(id), None) => {
-                let asked = id.as_u64().and_then(|id| talk.asked.remove(&id));
+                let asked = id.as_u64().and_then(|id| talk.pending_requests.remove(&id));
                 if let Some((method, answer)) = asked {
                     let refusal = refusal(&message);
                     if let Some(refusal) = &refusal {
@@ -269,7 +276,9 @@ fn listen(
                 }
             }
             (None, _) => {
-                let signal = ServerSignal::said(&mut message, |path, at| talk.known(path, at));
+                let signal = ServerEvent::from_notification(&mut message, |path, at| {
+                    talk.document_revision(path, at)
+                });
                 signal.into_iter().for_each(tell);
             }
         }

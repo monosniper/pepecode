@@ -10,7 +10,7 @@ use crate::{
     exec::Cx,
     setup::view::SettingsState,
     status::msg::StatusMsg,
-    world::{Clip, Pasted},
+    system::{ClipboardRead, ClipboardText},
 };
 
 /// Место, в которое ляжет вставка: текст, его состояние, курсор и выделение.
@@ -48,7 +48,10 @@ impl Texts {
         let (lines, lone) = (selected.is_none(), editor.carets().nth(1).is_none());
         let line = editor.cursor().line;
         let text = selected.unwrap_or_else(|| editor.line_text());
-        cx.copy(Clip { text, lines });
+        cx.copy(ClipboardText {
+            text,
+            whole_lines: lines,
+        });
         match (cut, lines) {
             (true, true) => self.typed(path, Command::CutLine, Follow::Reveal, cx),
             (true, false) => {
@@ -75,11 +78,14 @@ impl Texts {
 
     /// Прочитанное - в место просьбы, если оно то же; строки, скопированные без выделения, -
     /// целыми строками над курсором без выделения.
-    pub(super) fn pasted(&mut self, pasted: Pasted, cx: &mut Cx<Self>) {
+    pub(super) fn pasted(&mut self, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         let Some(spot) = self.pasting.pop_front() else {
             return;
         };
-        let Clip { text, lines } = match pasted {
+        let ClipboardText {
+            text,
+            whole_lines: lines,
+        } = match pasted {
             Ok(Some(clip)) => clip,
             Ok(None) => return,
             Err(error) => {

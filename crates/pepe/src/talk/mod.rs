@@ -49,12 +49,12 @@ use crate::{
     },
     panes::view::ShownFiles,
     status::msg::StatusMsg,
+    system::{ChatEvent, ChatStart, ClipboardRead, System},
     texts::{
         msg::{How, TextsMsg},
         view::Text,
     },
     widget::field::Field,
-    world::{ChatSignal, ChatStart, Pasted, World},
 };
 use line::{Line, SEND};
 use list::Listed;
@@ -162,10 +162,10 @@ impl Chats {
 struct Converse(ChatStart);
 
 impl SubscriptionSource for Converse {
-    type Item = ChatSignal;
+    type Item = ChatEvent;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<ChatSignal>) {
-        world.chat(self.0, feed);
+    fn open(self, world: &dyn System, feed: SubscriptionSender<ChatEvent>) {
+        world.start_chat(self.0, feed);
     }
 }
 
@@ -194,12 +194,12 @@ impl Talk {
                 };
                 let number = line.number;
                 let pasted = move |pasted| TalkMsg::Pasted(number, pasted);
-                line.field.serve(act, pasted, cx);
+                line.field.act_with_clipboard(act, pasted, cx);
             }
         }
     }
 
-    fn pasted(&mut self, number: u64, pasted: Pasted, cx: &mut Cx<Self>) {
+    fn pasted(&mut self, number: u64, pasted: ClipboardRead, cx: &mut Cx<Self>) {
         match pasted {
             Ok(Some(clip)) if self.line.get(&()).is_some_and(|it| it.number == number) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
@@ -219,7 +219,7 @@ impl Talk {
         let (Some(home), Some(_)) = (chat::home(), cx.read::<Project>(&())) else {
             return;
         };
-        let read = Query::new(WorkQueue::Reads, move |world| world.chats(&home));
+        let read = Query::new(WorkQueue::Reads, move |world| world.saved_chats(&home));
         cx.query(read.indicator(WorkIndicator::Searching), TalkMsg::Chats);
     }
 
@@ -250,7 +250,7 @@ impl Talk {
     /// Выбранная стенограмма открыта, с `aside` - в соседней панели; список остаётся.
     fn pick(&mut self, aside: bool, cx: &mut Cx<Self>) {
         let listed = self.listed.get(&());
-        let Some((_, path)) = listed.and_then(|it| it.rows.get(it.list.picked())) else {
+        let Some((_, path)) = listed.and_then(|it| it.rows.get(it.list.selected())) else {
             return;
         };
         let how = How {
@@ -278,7 +278,7 @@ impl Talk {
                 };
                 let rows = listed.shape(area, look);
                 if let Some(row) = listed.list.step(act, rows, true, |_| false) {
-                    listed.list.choose(row, rows, now);
+                    listed.list.select(row, rows, now);
                 }
             }
         }
@@ -309,7 +309,7 @@ impl Talk {
                 let held = cx.read::<HeldModifiers>(&());
                 let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
                 if let Some(listed) = self.listed.get_mut(&(), cx) {
-                    listed.list.mark(row);
+                    listed.list.select_in_place(row);
                     self.pick(shift, cx);
                 }
             }
@@ -368,7 +368,7 @@ impl Component for Talk {
             Input::Action(act, _) => self.act(act, cx),
             Input::Text(text) => {
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.field.typed(&text);
+                    line.field.insert_typed(&text);
                 }
             }
             Input::Close => _ = self.line.remove(&(), cx),
@@ -400,7 +400,8 @@ impl Component for Talk {
                 };
                 let by = (cx.fonts(), cx.look().scale);
                 if let Some(line) = self.line.get_mut(&(), cx) {
-                    line.field.pull((at.x - area.left as f64, spot), by);
+                    line.field
+                        .drag_selection((at.x - area.left as f64, spot), by);
                 }
             }
             _ => {}

@@ -195,7 +195,7 @@ impl Setup {
                 Some(field) => field,
                 None => open.keys.field_mut(),
             };
-            return field.pull((at.x, spot), by);
+            return field.drag_selection((at.x, spot), by);
         }
         let Some(from) = open.moving.replace(at) else {
             return;
@@ -227,7 +227,7 @@ impl Setup {
                 edges: &spans,
                 page: 1,
                 view,
-                last: (total - view).max(0.0),
+                max_top: (total - view).max(0.0),
             };
             open.sight.wheel(wheel, line, rows, now);
         }

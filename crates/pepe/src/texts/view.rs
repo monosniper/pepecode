@@ -14,8 +14,8 @@ use crate::{
         view::{AreaId, AreaRef, MoveAnimationXY, Place, PlaceId, Point},
     },
     panes::view::{ShownFiles, text_area},
-    widget::scroll::Glide,
-    world::DiskStamp,
+    system::DiskStamp,
+    widget::scroll::MoveAnimation,
 };
 
 #[derive(Clone, Debug)]
@@ -124,9 +124,9 @@ pub struct ViewportView {
     pub top: f64,
     pub left: f64,
     pub grid: Grid,
-    pub glide: Option<Glide>,
+    pub glide: Option<MoveAnimation>,
     /// То же у `left`, в ячейках.
-    pub across: Option<Glide>,
+    pub across: Option<MoveAnimation>,
     /// Видимые ряды с `top`; у скрытого текста - пусто.
     pub rows: Vec<Row>,
     /// Рядов во всём тексте.
@@ -186,8 +186,8 @@ pub fn beneath(path: &PathBuf, at: (usize, usize), seen: &mut TrackingReader) ->
         y: place.rect.y + spot.y + line + part(view.top * line),
     };
     let slide = MoveAnimationXY {
-        x: view.across.map(|glide| glide.against(cell)),
-        y: view.glide.map(|glide| glide.against(line)),
+        x: view.across.map(|glide| glide.reversed_in_units(cell)),
+        y: view.glide.map(|glide| glide.reversed_in_units(line)),
     };
 
     Some(Beneath::Seen(point, slide))

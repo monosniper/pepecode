@@ -41,9 +41,9 @@
 
 # 18.08 перемена в .git не старит ответы и не спрашивает состояния
 @ vcs/project.rs
--    pub(super) fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
+-    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
 -        self.outdate(&[], true, cx);
-+    pub(super) fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
++    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
 
 # 18.09 окно просмотра подписывает ветку, а не просматриваемое
 @ vcs/project.rs
@@ -177,8 +177,8 @@
 
 # 18.33 подготовка просмотра шагов не отдаёт
 @ vcs/branches.rs
--            world.prepare(root.as_deref(), &target, step)
-+            world.prepare(root.as_deref(), &target, &|_| drop(step))
+-            world.prepare_review(root.as_deref(), &target, step)
++            world.prepare_review(root.as_deref(), &target, &|_| drop(step))
 
 # 18.34 окошко шагов остаётся после готовности просмотра
 @ vcs/branches.rs

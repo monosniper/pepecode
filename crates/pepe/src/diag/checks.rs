@@ -20,8 +20,8 @@ use crate::{
         Cx,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
+    system::{CheckTarget, Job},
     texts::view::Text,
-    world::{CheckTarget, Job},
 };
 
 /// Место задания проверок.
@@ -128,7 +128,7 @@ impl Diag {
         self.queue.waiting.extend(rest);
         self.queue.running = true;
         let generation = job.generation;
-        let query = Query::new(WorkQueue::Programs, move |world| world.inspect(job));
+        let query = Query::new(WorkQueue::Programs, move |world| world.run_checks(job));
         cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
             DiagMsg::Checked { generation, answer }
         });

@@ -76,7 +76,7 @@ impl Servers {
             return;
         };
         let abilities = process.abilities.as_ref();
-        if let Some(why) = abilities.and_then(|it| question.kind.refusal(&it.own)) {
+        if let Some(why) = abilities.and_then(|it| question.kind.refusal(&it.capabilities)) {
             return refuse(asker, why, cx);
         }
         if about {

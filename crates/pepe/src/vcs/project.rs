@@ -32,16 +32,16 @@ use crate::{
         Need,
         msg::{Answer as Needed, Purpose, Question},
     },
-    world::{GitSaid, Watched, World},
+    system::{GitOutput, System, WatchEvent},
 };
 
 /// Слежка за каталогом `.git`.
 struct GitWatch(PathBuf);
 
 impl SubscriptionSource for GitWatch {
-    type Item = Watched;
+    type Item = WatchEvent;
 
-    fn open(self, world: &dyn World, feed: SubscriptionSender<Watched>) {
+    fn open(self, world: &dyn System, feed: SubscriptionSender<WatchEvent>) {
         world.watch(self.0, feed);
     }
 }
@@ -90,12 +90,12 @@ impl Vcs {
                 "HEAD",
             ];
 
-            GitSaid(Some(world.git(&root, &range, LOCAL).unwrap_or_default()))
+            GitOutput(Some(world.git(&root, &range, LOCAL).unwrap_or_default()))
         });
         cx.query(query.in_slot(REVIEWED), VcsMsg::Reviewed);
     }
 
-    pub(super) fn reviewed(&mut self, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
+    pub(super) fn reviewed(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
         let listed = heard(answer);
         let listed = git::statuses(&listed);
         if let Some(Review { label: Some(_), .. }) = &self.review {
@@ -229,7 +229,7 @@ impl Vcs {
             let listed = top.and_then(|top| Ok((top, world.git(&root, &STATUS, LOCAL)?)));
             let said = listed.map(|(top, listed)| format!("{}\0{listed}", top.trim_end()));
 
-            GitSaid(Some(said.unwrap_or_default()))
+            GitOutput(Some(said.unwrap_or_default()))
         });
         let query = query
             .cached_for(DependsOn::Project, question)
@@ -237,7 +237,7 @@ impl Vcs {
         cx.query(query, move |answer| VcsMsg::Statuses(asked, answer));
     }
 
-    pub(super) fn statuses(&mut self, asked: u64, answer: Answer<GitSaid>, cx: &mut Cx<Self>) {
+    pub(super) fn statuses(&mut self, asked: u64, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
         if asked != self.status_asked || !self.has_project() {
             return;
         }
@@ -293,9 +293,9 @@ impl Vcs {
     }
 
     /// Каталог `.git` сменился не нами: всё, что знает git, устарело.
-    pub(super) fn seen(&mut self, watched: Watched, cx: &mut Cx<Self>) {
+    pub(super) fn seen(&mut self, watched: WatchEvent, cx: &mut Cx<Self>) {
         self.outdate(&[], true, cx);
-        if matches!(watched, Watched::Lost) {
+        if matches!(watched, WatchEvent::EventsLost) {
             self.heads(cx);
         }
     }

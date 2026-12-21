@@ -1,23 +1,23 @@
 //! Край: часы, файлы и слежка, процессы серверов языка.
 
+mod chat_processes;
+mod clipboard;
+mod folder_watcher;
+mod grammar_pool;
 #[cfg(feature = "measure")]
-mod bench;
-mod board;
-mod chat;
-mod cycle;
-mod edge;
-mod grammars;
-mod lanes;
+mod headless;
 mod launch;
 mod project;
-mod said;
+mod real_system;
 #[cfg(test)]
-#[path = "../scenarios/edge.rs"]
+#[path = "../scenarios/real_system.rs"]
 mod scenarios;
-mod serve;
+mod server_messages;
+mod server_processes;
 pub(crate) mod store;
-mod watch;
 mod window;
+mod window_loop;
+mod worker_threads;
 
 use std::{
     ffi::OsString,
@@ -55,35 +55,38 @@ pub use pepe_lib::{
 use pepe_ui::{picture::Picture, syntax::Colors};
 use serde_json::Value;
 
+#[cfg(test)]
+pub(crate) use chat_processes::saved_chats;
+#[cfg(test)]
+pub(crate) use clipboard::SystemClipboard;
+pub use clipboard::{ClipboardRead, ClipboardReadFn, ClipboardText};
+pub use grammar_pool::GrammarPool;
 #[cfg(feature = "measure")]
-pub use bench::Bench;
-#[cfg(test)]
-pub(crate) use board::Board;
-pub use board::{Clip, Pasted, Pasting};
-#[cfg(test)]
-pub(crate) use chat::saved;
-pub use edge::Edge;
-pub use grammars::GrammarPool;
+pub use headless::HeadlessWindow;
 pub use launch::{Launch, dirs};
-pub use project::{Grep, Grepped, Swap};
+pub use project::{ProjectMatches, ProjectQuery, Replacement};
 #[cfg(test)]
-pub(crate) use project::{fits, grep, swap};
-pub use said::{Abilities, Found, Inlays, Note, ServerReply, ServerSignal, Start, notice, refusal};
+pub(crate) use project::{has_matches, replace_in_file, search_project};
+pub use real_system::RealSystem;
+pub use server_messages::{
+    DocumentNotice, Inlays, ServerAnswer, ServerEvent, ServerFeatures, ServerReply, ServerStart,
+    notification, refusal,
+};
 #[cfg(test)]
 pub(crate) use window::title;
-pub use window::{Late, Then, run};
+pub use window::{ApplyFn, StartupTask, run};
 
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Вывод команды git; `None` - отказ, он не помнится.
 #[derive(Clone, Debug, PartialEq)]
-pub struct GitSaid(pub Option<String>);
+pub struct GitOutput(pub Option<String>);
 
 /// Подготовленный просмотр: рабочий каталог, ревизия сравнения и подпись, или отказ словами.
-pub type Prepared = Result<(PathBuf, Option<String>, String), String>;
+pub type PreparedReview = Result<(PathBuf, Option<String>, String), String>;
 
 /// Будит цикл окна; зовётся с любого потока после того, как ему есть что забрать.
-pub type Wake = Arc<dyn Fn() + Send + Sync>;
+pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
 /// Цвета строк файла на диске и его отметка; `None` в цветах - их нет.
 #[derive(Clone, Debug, Default, PartialEq)]
@@ -94,11 +97,11 @@ pub struct FileColors {
 
 /// Что сказала слежка.
 #[derive(Clone, Debug)]
-pub enum Watched {
+pub enum WatchEvent {
     Paths(Vec<FileChange>),
     /// Часть событий потеряна: какие пути сменились, не узнать. Говорится один раз, а не каждой
     /// слежке: это обо всём.
-    Lost,
+    EventsLost,
 }
 
 /// Запуск чата: команда из настроек, каталог, в котором он работает, сессия и стенограмма, в
@@ -108,23 +111,23 @@ pub struct ChatStart {
     pub command: String,
     pub root: PathBuf,
     pub session: String,
-    pub script: PathBuf,
+    pub transcript: PathBuf,
 }
 
 /// Что сказал процесс чата; последним - `Update(ChatUpdate::Ended)`.
 #[derive(Debug)]
-pub enum ChatSignal {
+pub enum ChatEvent {
     /// Процесс запущен или не смог.
     Launched(Result<(), String>),
     Update(ChatUpdate),
 }
 
 /// Край; корзина - его же (`Bin`).
-pub trait World: Bin + Send + Sync {
+pub trait System: Bin + Send + Sync {
     fn now(&self) -> Instant;
 
     /// Содержимое каталога.
-    fn list(&self, dir: &Path) -> io::Result<Vec<Entry>>;
+    fn list_dir(&self, dir: &Path) -> io::Result<Vec<Entry>>;
 
     /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<DiskStamp>>;
@@ -137,7 +140,11 @@ pub trait World: Bin + Send + Sync {
     fn write(&self, snapshot: &Snapshot) -> io::Result<DiskStamp>;
     /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
     /// или отказ словами.
-    fn settings(&self, file: &Path, values: &[(String, Option<String>)]) -> Result<String, String>;
+    fn write_settings(
+        &self,
+        file: &Path,
+        values: &[(String, Option<String>)],
+    ) -> Result<String, String>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
     /// Спасённое проекта `root`.
@@ -146,9 +153,9 @@ pub trait World: Bin + Send + Sync {
     /// позже остаётся.
     fn forget_rescued(&self, root: &Path, files: &[RescuedFile]);
     /// Файл каталога состояния, путь от него; нет каталога или файла - `None`.
-    fn recall(&self, name: &Path) -> Option<Vec<u8>>;
+    fn read_state(&self, name: &Path) -> Option<Vec<u8>>;
     /// Файлы каталога состояния, пути от него, - заменой; отказ - в журнал.
-    fn keep(&self, files: &[(PathBuf, Vec<u8>)]);
+    fn write_state(&self, files: &[(PathBuf, Vec<u8>)]);
     /// Есть ли каталог `path`.
     fn is_dir(&self, path: &Path) -> bool;
     /// Домашний каталог пользователя.
@@ -159,25 +166,29 @@ pub trait World: Bin + Send + Sync {
     /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
     fn highlight(&self, request: &Request, installed: u64) -> Result<ParseResult, String>;
     /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
-    fn copy(&self, clip: Clip);
+    fn copy(&self, clip: ClipboardText);
     /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
-    fn paste(&self) -> Pasting;
+    fn paste(&self) -> ClipboardReadFn;
     /// Файлы проекта `root`, пути от него, и обрезан ли обход; `still` - нужны ли они ещё.
-    fn files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool);
-    fn grep(&self, grep: &Grep, still: &(dyn Fn() -> bool + Sync)) -> Grepped;
+    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool);
+    fn search_project(
+        &self,
+        grep: &ProjectQuery,
+        still: &(dyn Fn() -> bool + Sync),
+    ) -> ProjectMatches;
     /// Есть ли в файле `path` что менять.
-    fn fits(&self, path: &Path, swap: &Swap) -> bool;
+    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool;
     /// Замена в файле `path`: сколько их сделано или отказ словами. Файл, сменившийся за время
     /// замены, не пишется.
-    fn swap(&self, path: &Path, swap: &Swap) -> Result<usize, String>;
+    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String>;
     /// Слежка за тем, что лежит прямо в каталоге `dir`.
-    fn watch(&self, dir: PathBuf, feed: SubscriptionSender<Watched>);
+    fn watch(&self, dir: PathBuf, feed: SubscriptionSender<WatchEvent>);
 
     /// Процесс сервера языка.
-    fn serve(&self, start: Start, feed: SubscriptionSender<ServerSignal>);
-    fn note(&self, server: SubscriptionId, note: Note);
+    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>);
+    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice);
     /// Отправляет серверу вопрос `method`; ответ или слова отказа - когда придут.
-    fn ask(
+    fn ask_server(
         &self,
         server: SubscriptionId,
         method: &'static str,
@@ -185,41 +196,41 @@ pub trait World: Bin + Send + Sync {
         answer: PendingReply<Result<Value, String>>,
     );
     /// Ответ на вопрос не нужен; вопрос мог быть уже отвечен.
-    fn withdraw(&self, server: SubscriptionId, request: RequestId);
+    fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
     /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка -
     /// `title`.
-    fn script(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
+    fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
     /// Процесс чата; сказанное им дописывается и в файл стенограммы.
-    fn chat(&self, start: ChatStart, feed: SubscriptionSender<ChatSignal>);
+    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>);
     /// Сообщение пользователя чату.
-    fn say(&self, chat: SubscriptionId, text: &str);
+    fn send_to_chat(&self, chat: SubscriptionId, text: &str);
     /// Ответ на запрос разрешения `id`: при согласии - входные данные вызова.
-    fn permit(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
+    fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
     /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
-    fn chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
+    fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
     /// Команда сервера записи `entry`: найденного или поставленного.
-    fn provide(&self, entry: &Served) -> Result<Vec<OsString>, String>;
+    fn find_or_install_server(&self, entry: &Served) -> Result<Vec<OsString>, String>;
     /// Что из нужного редактору есть на машине; `claude` - команда чата.
-    fn survey(&self, claude: &str, servers: &[Served]) -> Vec<Requirement>;
+    fn check_environment(&self, claude: &str, servers: &[Served]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, missing: Missing) -> Installed;
     /// Открывает страницу в браузере.
-    fn browse(&self, address: &str) -> Result<(), String>;
+    fn open_url(&self, address: &str) -> Result<(), String>;
     /// Прогоняет свои проверки кода задания: команды из настроек по его файлам.
-    fn inspect(&self, job: Job) -> CheckResults;
+    fn run_checks(&self, job: Job) -> CheckResults;
 
     /// Картинка файла.
     fn picture(&self, path: &Path) -> Result<Picture, String>;
     /// Кадр-превью видео и строка сведений о нём ("2:35 · h264"); ffprobe и ffmpeg.
-    fn video(&self, path: &Path) -> Result<(Picture, String), String>;
+    fn video_preview(&self, path: &Path) -> Result<(Picture, String), String>;
     /// Содержимое архива и имя места, куда ляжет распаковка.
     fn archive(&self, path: &Path, format: Format) -> (Result<Listing, String>, String);
     /// Распаковка архива рядом с ним: место распакованного и имя места следующей распаковки.
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
     /// Открывает файл программой системы.
-    fn play(&self, path: &Path) -> Result<(), String>;
+    fn open_externally(&self, path: &Path) -> Result<(), String>;
     /// Служебная команда git в каталоге `dir` без хуков репозитория, со сроком `limit`: вывод
     /// или отказ словами.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
@@ -228,10 +239,20 @@ pub trait World: Bin + Send + Sync {
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
     /// Рабочий каталог просмотра `target` для проекта `root`: путь, ревизия сравнения, подпись;
     /// `step` - номер начатого шага.
-    fn prepare(&self, root: Option<&Path>, target: &Target, step: &dyn Fn(usize)) -> Prepared;
+    fn prepare_review(
+        &self,
+        root: Option<&Path>,
+        target: &Target,
+        step: &dyn Fn(usize),
+    ) -> PreparedReview;
     /// Ещё одно окно редактора с проектом `root`, просмотр от `base` с подписью `label`; ждёт
     /// его конца, итог - отказ словами.
-    fn launch(&self, root: &Path, base: Option<&str>, label: Option<&str>) -> Result<(), String>;
+    fn open_window(
+        &self,
+        root: &Path,
+        base: Option<&str>,
+        label: Option<&str>,
+    ) -> Result<(), String>;
     /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
     /// кэш `images`, он возвращается следующему разбору.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (Preview, Images);
@@ -240,8 +261,8 @@ pub trait World: Bin + Send + Sync {
     /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
     /// Отчёт о подключениях: git, GitHub, GitLab узла `gitlab`, ключи SSH; `root` - проект.
-    fn connections(&self, root: Option<&Path>, gitlab: &str) -> String;
+    fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
 
     /// Подписки больше нет: слежка снята, процесс погашен.
-    fn stop(&self, id: SubscriptionId);
+    fn stop_subscription(&self, id: SubscriptionId);
 }

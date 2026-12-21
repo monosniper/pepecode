@@ -5,7 +5,7 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 use crate::{
     exec::{Reply, view::Origin, work::Answer},
     need::msg::Answer as Needed,
-    world::{GitSaid, Pasted, Prepared, Watched},
+    system::{ClipboardRead, GitOutput, PreparedReview, WatchEvent},
 };
 
 #[derive(Debug)]
@@ -18,35 +18,35 @@ pub enum VcsMsg {
     /// панели.
     Changes,
     /// Файлы, изменённые от ревизии просмотра: `git diff --name-status`.
-    Reviewed(Answer<GitSaid>),
+    Reviewed(Answer<GitOutput>),
     /// Текущая ветка, локальные ветки, есть ли каталог `.git`.
     Heads(Answer<Heads>),
     /// Состояния файлов на вопрос с этим номером.
-    Statuses(u64, Answer<GitSaid>),
+    Statuses(u64, Answer<GitOutput>),
     /// Авторы строк текста `revision`.
     Blamed {
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitSaid>,
+        answer: Answer<GitOutput>,
     },
     /// Строки текста `revision`, изменённые от ревизии просмотра.
     Diffed {
         path: PathBuf,
         revision: u64,
-        answer: Answer<GitSaid>,
+        answer: Answer<GitOutput>,
     },
     /// F7, Shift+F7: к следующему (1) или прошлому (-1) изменённому месту показанного текста.
     Jump(isize),
     /// Слежка за каталогом `.git`.
-    Seen(Watched),
+    Seen(WatchEvent),
     /// Ответ `Need` о программе git.
     Needed(Reply<Needed>),
     /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
     Ask { origin: Origin, checkout: bool },
     /// Ветки origin, известные локально.
-    Known(Answer<GitSaid>),
+    Known(Answer<GitOutput>),
     /// Ветки origin с сервера.
-    Served(Answer<GitSaid>),
+    Served(Answer<GitOutput>),
     /// Проект переключён на ветку `name` либо причина отказа.
     Switched {
         name: String,
@@ -55,13 +55,13 @@ pub enum VcsMsg {
     /// Подготовка рабочего каталога просмотра начала шаг с этим номером.
     Step(usize),
     /// Рабочий каталог просмотра готов.
-    Prepared(Answer<Prepared>),
+    Prepared(Answer<PreparedReview>),
     /// Окно просмотра закрылось; отказ - словами.
     Launched(Answer<Result<(), String>>),
     /// Прочитанное из буфера обмена - окошку с этим номером.
-    Pasted(u64, Pasted),
+    Pasted(u64, ClipboardRead),
     /// Прочитанное из буфера обмена - строке ссылки с этим номером.
-    Linked(u64, Pasted),
+    Linked(u64, ClipboardRead),
     /// Колесо над шапкой или подвалом панели файлов: листает список изменённых, как над ним.
     Wheel((MouseScrollDelta, TouchPhase)),
 }

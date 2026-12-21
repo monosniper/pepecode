@@ -18,33 +18,33 @@ use crate::{
         view::{FileQuestion, Project, WorkIndicator},
         work::{Answer, CancelToken, Query, RequestSlot, WorkQueue},
     },
+    system::{Replacement, System},
     texts::{
         msg::TextsMsg,
         view::{Text, TextView},
     },
-    world::{Swap, World},
 };
 
 const SWAP: RequestSlot = RequestSlot::new("swap");
 
 /// Обходит проект: правки открытых текстов `open` и файлы, в которых есть что менять.
 fn plan(
-    world: &dyn World,
-    swap: Arc<Swap>,
+    world: &dyn System,
+    swap: Arc<Replacement>,
     open: &HashMap<PathBuf, Snapshot>,
     skipped: &dyn Fn(&PathBuf) -> bool,
     wanted: &CancelToken,
 ) -> Plan {
     let (mut changed, mut texts) = (Vec::new(), Vec::new());
-    let (files, _) = world.files(&swap.root, &|| wanted.is_needed());
+    let (files, _) = world.list_project_files(&swap.root, &|| wanted.is_needed());
     let files = files.into_iter().map(|file| swap.root.join(file));
-    let (query, with) = swap.by();
+    let (query, with) = swap.query_and_replacement();
     for path in files.filter(|path| !skipped(path)) {
         if !wanted.is_needed() {
             break;
         }
         let Some(snapshot) = open.get(&path) else {
-            if world.fits(&path, &swap) {
+            if world.has_matches(&path, &swap) {
                 changed.push(path);
             }
             continue;
@@ -82,10 +82,10 @@ impl Search {
         else {
             return;
         };
-        let swap = Arc::new(Swap {
+        let swap = Arc::new(Replacement {
             root: root.clone(),
             query: query.clone(),
-            with: with.text().to_owned(),
+            new_text: with.text().to_owned(),
         });
         let skipped = grep.skipped.clone();
         let open = cx.ids::<Text>().filter_map(|path| {
@@ -134,7 +134,7 @@ impl Search {
                 true => held.then_some(Label::EditNotEditable),
             };
             if let Some(why) = why {
-                done.failed.push(swap.refused(&path, t(why)));
+                done.failed.push(swap.failure_message(&path, t(why)));
                 continue;
             }
             done.count += swaps.len();
