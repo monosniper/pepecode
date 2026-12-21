@@ -56,8 +56,8 @@
 
 # 18.10 F7 идёт назад
 @ registry.rs
--        K::CodeNextChange => VcsMsg::Jump(1).into(),
-+        K::CodeNextChange => VcsMsg::Jump(-1).into(),
+-        KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
++        KeyAction::CodeNextChange => VcsMsg::Jump(-1).into(),
 
 # 18.11 курсор встаёт на первое изменённое место и не у только что открытого
 @ vcs/lines.rs
@@ -66,7 +66,7 @@
 
 # 18.12 F7 без изменённых мест молчит
 @ vcs/lines.rs
--            None => cx.send(StatusMsg::Show(t(Words::NoChangedLines).into())),
+-            None => cx.send(StatusMsg::Show(t(UiText::NoChangedLines).into())),
 +            None => {}
 
 # 18.13 имена окна просмотра - по рабочему каталогу, а не от ревизии просмотра
@@ -147,8 +147,8 @@
 
 # 18.27 кнопка ветки работает в окне просмотра
 @ layout/mod.rs
--                    Some(Button::Branch) if head.heading.checkout => {
-+                    Some(Button::Branch) => {
+-                    Some(Button::Branch) if head.heading.checkout => hand(
++                    Some(Button::Branch) => hand(
 
 # 18.28 колонку авторов тянут без пределов
 @ vcs/mod.rs
@@ -162,8 +162,8 @@
 
 # 18.30 Esc не убирает список изменений
 @ vcs/changes.rs
--            K::CommonCancel => _ = self.changes.remove(&(), cx),
-+            K::CommonCancel => {}
+-            KeyAction::CommonCancel => _ = self.changes.remove(&(), cx),
++            KeyAction::CommonCancel => {}
 
 # 18.31 выбор стоит не на ветке, а на шапке группы
 @ vcs/branches.rs
@@ -218,8 +218,8 @@
 
 # 18.39 повторное Ctrl+Shift+M не закрывает строку ссылки
 @ vcs/link.rs
--            K::CommonCancel | K::GitReview => _ = self.link.remove(&(), cx),
-+            K::CommonCancel => _ = self.link.remove(&(), cx),
+-            KeyAction::CommonCancel | KeyAction::GitReview => _ = self.link.remove(&(), cx),
++            KeyAction::CommonCancel => _ = self.link.remove(&(), cx),
 
 # 18.40 сегмента "Изменения" без списка нет
 @ files/panel.rs

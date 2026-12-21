@@ -51,8 +51,8 @@
 
 # 16.11 одна перегрузка забирает стрелки у текста
 @ hints/signature.rs
--        const SINGLE_ACTIONS: &[K] = &[K::CommonCancel];
-+        const SINGLE_ACTIONS: &[K] = &[K::CommonCancel, K::SignaturePrev, K::SignatureNext];
+-        const SINGLE_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel];
++        const SINGLE_ACTIONS: &[KeyAction] = &[KeyAction::CommonCancel, KeyAction::SignaturePrev, KeyAction::SignatureNext];
 
 # 16.12 подсказки в коде не едут за правками
 @ hints/inlays.rs

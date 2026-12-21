@@ -61,7 +61,9 @@
 
 # 5.14 об упавшем разборе не сказано
 @ highlighting/mod.rs
--return cx.emit(HighlightingEvent::Failed(t(Words::HighlightStopped).into()));
+-                return cx.emit(HighlightingEvent::Failed(
+-                    t(UiText::HighlightStopped).into(),
+-                ));
 +return;
 
 # 5.15 вопрос, вставший в очередь второй раз, разбирается зря

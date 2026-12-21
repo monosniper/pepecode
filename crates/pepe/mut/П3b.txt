@@ -116,8 +116,8 @@
 
 # b.21 страница встаёт сразу
 @ texts/edit.rs
--K::CaretPageDown => turn(page, false),
-+K::CaretPageDown => {
+-KeyAction::CaretPageDown => turn(page, false),
++KeyAction::CaretPageDown => {
 +let motion = Motion::Lines(page as isize);
 +Some((Command::Move { motion, select: false }, ScrollMode::Reveal))
 +}

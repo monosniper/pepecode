@@ -22,18 +22,24 @@
 
 # 10.06 слово не сужает, а снимает список
 @ completion/mod.rs
--                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(is_typed_word) {
-+                if act != Some(K::EditBackspace) {
+-                if act != Some(KeyAction::EditBackspace)
+-                    && !text.as_deref().is_some_and(is_typed_word)
+-                {
++                if act != Some(KeyAction::EditBackspace) {
 
 # 10.07 Backspace снимает список
 @ completion/mod.rs
--                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(is_typed_word) {
+-                if act != Some(KeyAction::EditBackspace)
+-                    && !text.as_deref().is_some_and(is_typed_word)
+-                {
 +                if !text.as_deref().is_some_and(is_typed_word) {
 
 # 10.08 прочая клавиша оставляет список
 @ completion/mod.rs
--                if act != Some(K::EditBackspace) && !text.as_deref().is_some_and(is_typed_word) {
-+                if act == Some(K::CommonCancel) {
+-                if act != Some(KeyAction::EditBackspace)
+-                    && !text.as_deref().is_some_and(is_typed_word)
+-                {
++                if act == Some(KeyAction::CommonCancel) {
 
 # 10.09 закрытый список не снимает вопрос: ответ открывает его снова
 @ completion/mod.rs
@@ -60,8 +66,8 @@
 
 # 10.13 Tab вставляет первую строку, а не выбранную
 @ completion/mod.rs
--            K::CompletionInsert => self.insert(picked, cx),
-+            K::CompletionInsert => self.insert(0, cx),
+-            KeyAction::CompletionInsert => self.insert(picked, cx),
++            KeyAction::CompletionInsert => self.insert(0, cx),
 
 # 10.14 курсор после вставки остаётся в начале слова
 @ completion/mod.rs
@@ -100,8 +106,8 @@
 
 # 10.21 Esc не снимает список
 @ completion/mod.rs
--            K::CommonCancel => self.close(cx),
-+            K::CommonCancel => {}
+-            KeyAction::CommonCancel => self.close(cx),
++            KeyAction::CommonCancel => {}
 
 # 10.22 Down не шагает по строкам
 @ completion/mod.rs

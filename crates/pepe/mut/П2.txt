@@ -424,7 +424,7 @@
 # 2.07 вторая просьба "поверх" за время записи теряет "поверх"
 @ texts/files.rs
 -overwrite: over || open.pending_save.is_some_and(|again| again.overwrite),
-+overwrite,
++overwrite: over,
 
 # 2.09 запросам в погасшую полосу нет отказа
 @ exec/work/works.rs
@@ -451,7 +451,7 @@
 @ popup/mod.rs
  if let Some(modal) = replaced {
 -cx.answer(modal.asker, Reply::Withdrawn);
-+release(modal);
++drop(modal);
 
 # 2.14 снятый ждущий вопрос остаётся в очереди Popup
 @ popup/mod.rs
@@ -573,7 +573,7 @@
 -                .get(&path)
 -                .is_some_and(|it| !it.how.for_preview)
 -        {
-+        if how.for_preview && self.opening.get(&path).is_some_and(|it| it.how.aside) {
++        if how.for_preview && self.opening.get(&path).is_some_and(|it| it.how.in_other_pane) {
 
 # 3.15 сжатое до точки место предпросмотра - не место предпросмотра
 @ search/grep.rs

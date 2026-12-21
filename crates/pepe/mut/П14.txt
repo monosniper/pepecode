@@ -282,7 +282,7 @@
 # 14.49 строка статуса говорит о вкладке под окошком
 @ status/bar.rs
 -let file = current_text(seen)?;
-+let file = seen.read::<crate::panes::view::Shown>(&())?.active()?;
++let file = seen.read::<crate::panes::view::ShownFiles>(&())?.active()?;
 
 # 14.50 цвета найденного не приходят
 @ search/grep.rs

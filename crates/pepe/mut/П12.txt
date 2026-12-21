@@ -16,7 +16,7 @@
 # 12.4 выбранное в предпросмотре ухода не пишет
 @ history/mod.rs
 -JumpCause::SearchResult => true,
-+JumpCause::SearchResult => !searching(seen),
++JumpCause::SearchResult => !is_searching(seen),
 
 # 12.5 шаг истории сам пишет уход
 @ history/mod.rs
@@ -116,8 +116,8 @@
 
 # 12.21 предыдущая - следующая
 @ registry.rs
--K::TabsPrev => PanesMsg::Cycle(-1).into(),
-+K::TabsPrev => PanesMsg::Cycle(1).into(),
+-KeyAction::TabsPrev => PanesMsg::Cycle(-1).into(),
++KeyAction::TabsPrev => PanesMsg::Cycle(1).into(),
 
 # 12.22 выбор той же панели отдаёт ей клавиши заново
 = клавиши и так у редактора: дерева ещё нет
@@ -137,7 +137,7 @@
 @ panes/mod.rs
 -            ) => self.switch_tab(cx, |sides| sides.show(&path)),
 +            ) => {
-+                if let Some(sides) = self.sides.get_mut(&(), cx) {
++                if let Some(sides) = self.state.get_mut(&(), cx) {
 +                    sides.show(&path);
 +                }
 +            }

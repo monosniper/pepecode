@@ -45,8 +45,8 @@
 
 # 19.06 поставленная программа не перечитывает вид
 @ viewers/read.rs
--            (AfterInstall::Reread, Needed::Installed) => {
-+            (AfterInstall::Reread, Needed::Declined) => {
+-            (AfterInstall::Reread, RequirementAnswer::Installed) => {
++            (AfterInstall::Reread, RequirementAnswer::Declined) => {
 
 # 19.07 архив без программы молчит о ней
 @ viewers/read.rs
@@ -170,8 +170,8 @@
 
 # 19.30 отказ PDF - под заголовком картинки
 @ viewers/mod.rs
--        ViewKind::Pdf => Label::PdfUnreadable,
-+        ViewKind::Pdf => Label::PictureUnreadable,
+-        ViewKind::Pdf => UiText::PdfUnreadable,
++        ViewKind::Pdf => UiText::PictureUnreadable,
 
 # 19.31 в строке статуса нет страницы PDF
 @ status/bar.rs

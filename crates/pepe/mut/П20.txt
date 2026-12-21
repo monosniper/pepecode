@@ -1,7 +1,7 @@
 # 20.01 выделение невыбранной ветки фокуса берёт Ctrl+C: предпросмотр - оверлей в цепочке клавиш при любом фокусе
 @ preview/mod.rs
 -            ..AreaView::without_keys(AreaKind::Pane)
-+            ..AreaView::without_keys(AreaKind::Overlay { dismiss: false, passes: true })
++            ..AreaView::without_keys(AreaKind::Overlay { closes_on_outside_click: false, click_through: true })
 # 20.02 разбор отстал от текста: после ответа последняя ревизия не разбирается
 @ preview/mod.rs
              shot.revision = Some(revision);
@@ -24,7 +24,7 @@
 # 20.05 предпросмотр у текста левой панели, а не активной
 @ preview/mod.rs
 -        let path = seen.read::<ShownFiles>(&())?.active()?.clone();
-+        let path = seen.read::<ShownFiles>(&())?.active_preview_path[0].clone()?;
++        let path = seen.read::<ShownFiles>(&())?.shown[0].clone()?;
 # 20.06 текст разбирается один раз: правка не разбирается
 @ preview/mod.rs
 -        if shot.requested_revision == Some(revision) || parsing {

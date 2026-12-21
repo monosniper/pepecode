@@ -19,7 +19,7 @@
 # 17.03 переход по месту в правленом файле без сдвига
 @ nav/places.rs
 -        let moves = known.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
-+        let moves = known.and(None::<Vec<pepe_core::Change>>).filter(|_| cx.read::<Journal>(&path).is_some());
++        let moves = known.and(None::<Vec<pepe_core::TextChange>>).filter(|_| cx.read::<Journal>(&path).is_some());
 
 # 17.04 строки кода мест не встают в список
 @ nav/places.rs
@@ -150,7 +150,7 @@
 # 17.28 нажатие знака у метода не ведёт к переходу
 @ texts/pointer.rs
 -            InputSource::ImplementationIcon(_) => cx.act(
--                Action::Key(K::CodeDefinition),
+-                Action::Key(KeyAction::CodeDefinition),
 -                source,
 -                text_area(path.clone()),
 -            ),

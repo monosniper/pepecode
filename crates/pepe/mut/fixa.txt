@@ -55,7 +55,7 @@
 +    if !rect.contains(at) && false {
 # fa.13 нажатие мимо окошка поиска по проекту срабатывает и в тексте под ним
 @ search/paint.rs
--                    let act = Some(Action::Key(K::CommonCancel));
+-                    let act = Some(Action::Key(KeyAction::CommonCancel));
 +                    let act = None;
 @ search/paint.rs
 -                        right_press: true,

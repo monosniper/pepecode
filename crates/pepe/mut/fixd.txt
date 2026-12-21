@@ -153,8 +153,8 @@
 
 # d28 запись по Ctrl+S строку статуса не гасит
 @ texts/mod.rs
--            Input::Action(K::FileSave, _) => self.save(path, (false, true), cx),
-+            Input::Action(K::FileSave, _) => self.save(path, (false, false), cx),
+-            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, true), cx),
++            Input::Action(KeyAction::FileSave, _) => self.save(path, (false, false), cx),
 
 # d29 клавиши - тексту, только когда файл прочтён
 @ texts/files.rs

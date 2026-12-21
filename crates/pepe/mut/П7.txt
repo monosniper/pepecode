@@ -8,8 +8,7 @@
 # 7.02 запись без знака
 @ disk/mod.rs
 -        cx.query(query.indicator(WorkIndicator::Saving), move |answer| {
--            DiskMsg::Written {
-+cx.query(query, move |answer| DiskMsg::Written {
++        cx.query(query, move |answer| {
 
 # 7.03 знак переживает сброс хозяина
 @ exec/work/works.rs

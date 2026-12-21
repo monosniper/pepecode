@@ -51,7 +51,7 @@
 # e09 окошко другого вида веток - с прежним местом открытия
 @ vcs/branches.rs
 -                    action: Action::Key(act),
-+                    action: open.origin.act,
++                    action: open.origin.action,
 
 # e10 список файлов заново при любой перемене на диске
 @ search/mod.rs

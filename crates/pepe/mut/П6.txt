@@ -13,8 +13,10 @@
 
 # 6.03 Delete в меню без крестиков молчит
 @ popup/menu.rs
--            K::RecentForget if forgets => match picked.filter(|&item| self.items[item].removable) {
-+            K::RecentForget => match picked.filter(|&item| forgets && self.items[item].removable) {
+-            KeyAction::RecentForget if forgets => {
+-                match picked.filter(|&item| self.items[item].removable) {
++            KeyAction::RecentForget => {
++                match picked.filter(|&item| forgets && self.items[item].removable) {
 
 # 6.04 серый пункт выбирается: меню закрыто, причины нет
 @ popup/mod.rs
@@ -81,7 +83,7 @@
 # 6.12 Enter на строке с флажком нажимает основную кнопку
 @ popup/modal.rs
 -            ModalAction::Stay => {}
-+            ModalAction::Stay if act == K::ListAccept => return DialogOutcome::Press(view.buttons.len() - 1),
++            ModalAction::Stay if act == KeyAction::ListAccept => return DialogOutcome::Press(view.buttons.len() - 1),
 +            ModalAction::Stay => {}
 
 # 6.13 флажки ответа - какими были при открытии
@@ -119,7 +121,7 @@
 -            .visible_items
 -            .get(self.list.selected())
 -            .map(|row| row.item);
-+        let picked = self.visible_items.get(self.list.selected()).map(|_| self.list.picked());
++        let picked = self.visible_items.get(self.list.selected()).map(|_| self.list.selected());
 
 # 6.19 щелчок выбирает строку по номеру среди видимых
 @ popup/menu.rs
@@ -278,10 +280,10 @@
 
 # 6.49 клавиша мимо текста снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Key)) => self.clear_notice(cx),
++Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Key)) => self.clear_notice(cx),
  Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,
 
 # 6.50 нажатие в меню снимает сообщение строки статуса
 @ status/mod.rs
-+Event::Exec(ExecEvent::UserInput(crate::exec::Action::Press)) => self.clear_notice(cx),
++Event::Exec(ExecEvent::UserInput(crate::exec::UserInputKind::Press)) => self.clear_notice(cx),
  Event::Exec(ExecEvent::UserInput(_)) => self.shows_internal_error = false,

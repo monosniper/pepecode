@@ -126,8 +126,8 @@
 
 # 15.23 исправлять нечего - молча
 @ diag/fixes.rs
--        cx.send(NavMsg::Tip(t(Label::NothingToFix).into()));
-+        let _ = (cx, NavMsg::Follow, t(Label::NothingToFix));
+-        cx.send(NavMsg::Tip(t(UiText::NothingToFix).into()));
++        let _ = (cx, NavMsg::Follow, t(UiText::NothingToFix));
 
 # 15.24 подсказка от другого владельца не показана
 @ nav/mod.rs

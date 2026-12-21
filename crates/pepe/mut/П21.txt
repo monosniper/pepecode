@@ -52,7 +52,7 @@
 
 # 21.11 Ctrl+Tab под экраном не закрывает его
 @ settings_screen/mod.rs
--    K::TabsNext,
+-    KeyAction::TabsNext,
 +
 
 # 21.12 экран настроек прячет текст под собой, как окошко поиска: перенос не доходит
@@ -69,5 +69,5 @@
 
 # 21.14 копия с Shift под экраном настроек молчит
 @ exec/input/keys.rs
--            Some(act @ K::EditCopy) if shift => Unhandled::Text(act),
-+            Some(act @ K::EditCopy) if shift && !silent.contains(&act) => Unhandled::Text(act),
+-            Some(act @ KeyAction::EditCopy) if shift => Unhandled::Text(act),
++            Some(act @ KeyAction::EditCopy) if shift && !silent.contains(&act) => Unhandled::Text(act),

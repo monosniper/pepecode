@@ -30,7 +30,7 @@
 -                path: to,
 -                live: true,
 -            });
-+            drop(send);
++            drop(to);
 
 # 22.06 чат переименованной стенограммы остаётся под прежним путём
 @ claude_chats/chats.rs
@@ -97,8 +97,8 @@
 
 # 22.18 Esc строки сообщения отправляет набранное
 @ claude_chats/mod.rs
--            K::CommonCancel => _ = self.line.remove(&(), cx),
-+            K::CommonCancel => {
+-            KeyAction::CommonCancel => _ = self.line.remove(&(), cx),
++            KeyAction::CommonCancel => {
 +                if let Some(line) = self.line.remove(&(), cx) {
 +                    self.send_message(line.field.text().to_owned(), cx);
 +                }

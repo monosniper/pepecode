@@ -1,6 +1,6 @@
 # 8.01 прочитанное прежним запросом доходит: у чтения каталога нет места
 @ files/dirs.rs
--let query = query.in_slot(At::for_file("dir", &dir));
+-let query = query.in_slot(RequestSlot::for_file("dir", &dir));
 
 # 8.02 показанный путь гаснет с первым вводом
 @ files/choose.rs
@@ -17,7 +17,7 @@
 
 # 8.04 Esc не прокручивает к выбранной
 @ files/acts.rs
- K::CommonCancel => {
+ KeyAction::CommonCancel => {
  let page = self.page(&cx.views());
 -                self.scroll_to_selected(page, cx);
 
@@ -192,8 +192,8 @@
 
 # 8.38 меню предлагает вставить, когда нечего
 @ files/acts.rs
--            K::EditPaste => clip,
-+            K::EditPaste => true,
+-            KeyAction::EditPaste => clip,
++            KeyAction::EditPaste => true,
 
 # 8.39 появившийся список панель не показывает
 @ files/mod.rs
