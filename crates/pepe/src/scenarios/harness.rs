@@ -464,13 +464,9 @@ impl World for Fake {
         assert!(!root.join("упадёт.txt").exists(), "обход упал");
         let mut state = self.state();
         state.walks += 1;
-        let (cut, sorted) = (state.cut, state.recorded.is_none());
+        let cut = state.cut;
         drop(state);
-        let (mut files, _) = listed(root, &|| !still());
-        // В записях порядок обхода - как при их съёмке.
-        if sorted {
-            files.sort();
-        }
+        let (files, _) = listed(root, &|| !still());
 
         (files, cut)
     }
@@ -481,14 +477,7 @@ impl World for Fake {
         state.greps += 1;
         state.dropped += usize::from(!still());
         drop(state);
-        let mut found = world::grep(grep, still);
-        if self.state().recorded.is_none() {
-            let mut lines = found.lines.to_vec();
-            lines.sort_by(|a, b| (&a.path, a.line).cmp(&(&b.path, b.line)));
-            found.lines = lines.into();
-        }
-
-        found
+        world::grep(grep, still)
     }
 
     fn fits(&self, path: &Path, swap: &Swap) -> bool {

@@ -17,12 +17,15 @@ const SKIPPED: [&str; 3] = ["target", "node_modules", "vendor"];
 pub const WALKED: usize = 200_000;
 
 /// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
-/// и каталогов из `SKIPPED`, но не больше `WALKED`; `stale` - обход больше не нужен.
+/// и каталогов из `SKIPPED`, но не больше `WALKED`, по порядку имён; `stale` - обход больше не
+/// нужен.
 pub fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() -> bool) {
     let Ok(entries) = fs::read_dir(root.join(dir)) else {
         return;
     };
-    for entry in entries.flatten() {
+    let mut entries: Vec<_> = entries.flatten().collect();
+    entries.sort_by_key(|entry| entry.file_name());
+    for entry in entries {
         if files.len() >= WALKED || stale() {
             return;
         }
