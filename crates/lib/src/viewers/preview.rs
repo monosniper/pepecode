@@ -89,7 +89,7 @@ pub fn keep_last(old: Option<&Preview>, ready: Preview) -> Preview {
 
 /// По скольким первым строкам считаются ширины колонок.
 const SAMPLE: usize = 2000;
-/// Наибольшая ширина колонки в знаках.
+/// Наибольшая ширина колонки в символах.
 const MAX_COLUMN_WIDTH: usize = 40;
 
 /// Разметка таблицы по тексту `text`: разделитель - по первой строке, ширины - по первым
@@ -119,7 +119,7 @@ pub fn is_table(path: &Path) -> bool {
         .is_some_and(|extension| ["csv", "tsv"].contains(&extension.to_ascii_lowercase().as_str()))
 }
 
-/// Разделитель колонок: самый частый вне кавычек знак из `,`, `;`, табуляции и `|` в строке.
+/// Разделитель колонок: самый частый вне кавычек символ из `,`, `;`, табуляции и `|` в строке.
 fn separator(line: &str) -> char {
     let count = |sign: char| {
         let mut quoted = false;

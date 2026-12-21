@@ -125,7 +125,7 @@ impl Watcher {
             | WatchMask::DELETE_SELF
             | WatchMask::MOVE_SELF
             | WatchMask::ONLYDIR;
-        // Каталог, который пропал раньше подписки, уберёт из дерева сверка каталога над ним.
+        // Каталог, который пропал раньше подписки, уберёт из дерева проверка каталога над ним.
         if let Ok(wd) = self.watches.add(dir, mask) {
             watched.insert(wd, dir.to_owned());
         }

@@ -27,7 +27,7 @@ impl Editor {
         std::mem::replace(&mut self.left, left) != left
     }
 
-    /// Выделяет слово, знаки или пробелы, в которые входит символ справа от места `cursor`
+    /// Выделяет слово, символы или пробелы, в которые входит символ справа от места `cursor`
     /// (в конце строки - слева).
     pub(super) fn select_word(&mut self, cursor: Cursor) -> bool {
         let Cursor { line, column } = self.clamp(cursor);
@@ -87,7 +87,7 @@ impl Editor {
             (Motion::Right | Motion::WordRight, _) if column == self.len(line) && line < last => {
                 (line + 1, 0)
             }
-            // Шаг - графема: курсор не встаёт внутрь эмодзи или знака с ударением.
+            // Шаг - графема: курсор не встаёт внутрь эмодзи или символа с ударением.
             (Motion::Left, _) => (
                 line,
                 self.grapheme_boundary(line, column.saturating_sub(1), false),

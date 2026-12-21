@@ -10,7 +10,7 @@ use super::sync;
 pub struct ServerFeatures {
     /// Единицы позиций правок диапазонами; `None` - сервер принимает только весь текст.
     pub sync: Option<sync::PositionEncoding>,
-    /// Знаки, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
+    /// Символы, набор которых спрашивает параметры вызова; `None` - сервер их не подсказывает.
     pub signature: Option<Vec<char>>,
     /// Сервер отдаёт структуру файла (`documentSymbol`).
     pub symbols: bool,
@@ -18,7 +18,7 @@ pub struct ServerFeatures {
     pub actions: bool,
     /// Сервер отдаёт подсказки в коде (`inlayHint`).
     pub inlays: bool,
-    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов знаки.
+    /// Сервер отдаёт иерархию типов (`typeHierarchyProvider`): по ней у методов значки.
     pub hierarchy: bool,
 }
 

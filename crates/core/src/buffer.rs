@@ -433,13 +433,13 @@ impl Snapshot {
         &self.path
     }
 
-    /// Пишет текст в кодировке файла; знак, которого в ней нет, - ошибка, см.
+    /// Пишет текст в кодировке файла; символ, которого в ней нет, - ошибка, см.
     /// `unencodable`.
     pub fn write_to(&self, mut writer: impl io::Write) -> io::Result<()> {
         self.encoding.write(self.text.chunks(), &mut writer)
     }
 
-    /// Первый знак текста, которого нет в кодировке файла: такой текст в ней не записать.
+    /// Первый символ текста, которого нет в кодировке файла: такой текст в ней не записать.
     pub fn unencodable(&self) -> Option<char> {
         self.encoding.unencodable(self.text.chunks())
     }

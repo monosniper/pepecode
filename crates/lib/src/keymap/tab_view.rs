@@ -1,5 +1,5 @@
 //! Вид вкладки "Клавиши" для отрисовки (`KeysView`): поле поиска, сегменты, строки действий
-//! с плашками, всплывающая поверхность записи с итогом и кнопками.
+//! с плашками, всплывающее окошко записи с итогом и кнопками.
 
 use pepe_ui::draw::{
     ChipState,
@@ -121,7 +121,7 @@ impl<F: SearchInput> KeysTab<F> {
         }
     }
 
-    /// Поверхность записи у строки `line`.
+    /// Окошко записи у строки `line`.
     fn popup_view(&self, facts: KeymapInfo, held: Mods, line: usize) -> RecordPopup {
         let popup = *self.popup().expect("поверхность открыта");
         let keymap = facts.keymap;

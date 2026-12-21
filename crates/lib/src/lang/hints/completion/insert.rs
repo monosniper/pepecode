@@ -55,7 +55,7 @@ pub fn insertion(
         column: from.unwrap_or(completing.start).min(cursor.column),
     };
     let line = snapshot.line(cursor.line);
-    // Переменная PHP вставляется со знаком `$`, который уже набран перед словом.
+    // Переменная PHP вставляется с символом `$`, который уже набран перед словом.
     let typed: String = line.chars().take(word.column).collect();
     if from.is_none() && item.text.starts_with('$') && typed.ends_with('$') {
         word.column -= 1;

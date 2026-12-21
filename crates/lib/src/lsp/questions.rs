@@ -32,14 +32,14 @@ pub fn places(method: PlacesKind, result: Value) -> Option<GotoDefinitionRespons
 pub enum SignatureTrigger {
     /// Вручную: Ctrl+P.
     Manual,
-    /// Набран знак вызова сервера.
+    /// Набран символ вызова сервера.
     Typed(char),
     /// Подсказка видна, а курсор или текст сдвинулись.
     Moved,
 }
 
 impl SignatureTrigger {
-    /// `context` вопроса: как он вызван (вручную, знаком, сдвигом) и видна ли уже подсказка.
+    /// `context` вопроса: как он вызван (вручную, символом, сдвигом) и видна ли уже подсказка.
     pub fn context(&self) -> SignatureHelpContext {
         let (trigger_kind, trigger_character) = match self {
             SignatureTrigger::Manual => (SignatureHelpTriggerKind::INVOKED, None),

@@ -22,7 +22,7 @@ pub fn is_pdf(path: &Path) -> bool {
 pub fn parse(path: &Path) -> Result<(Pdf, Vec<(f32, f32)>), String> {
     let bytes = crate::infra::util::read_regular(path, crate::infra::util::MAX_FILE_SIZE)
         .map_err(|error| error.to_string())?;
-    // Кривой файл не роняет поток открытия: вкладка появляется с ошибкой.
+    // Паника на кривом файле не завершает поток открытия: вкладка появляется с ошибкой.
     let (pdf, pages) = crate::infra::panics::guarded(t(UiText::PdfNotParsed), || {
         let pdf =
             Pdf::new(bytes).map_err(|error| Phrase::PdfNotParsedBecause(&error).to_string())?;
@@ -56,7 +56,7 @@ pub fn draw<'a>(
         y_scale: scale,
         bg_color: WHITE,
     };
-    // Кривой файл не роняет редактор: страница просто не появится.
+    // Паника на кривом файле перехватывается: страница просто не появится.
     let pixmap = crate::infra::panics::catch(|| {
         let render = RenderSettings::default();
         hayro::render(source, cache, &Default::default(), &render, &settings)
@@ -132,7 +132,7 @@ pub const THUMBS_AROUND: usize = 10;
 /// Строк прокрутки на нажатие стрелки.
 pub const ARROW: f64 = 3.0;
 
-/// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине знака кода `cell`.
+/// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине символа кода `cell`.
 pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> PdfLayout {
     let line = pepe_ui::draw::line_height(scale);
     let (thumb, column) = (

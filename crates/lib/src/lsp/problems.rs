@@ -12,7 +12,7 @@ use crate::diag::{Code, PROBLEMS, Problem};
 /// Предел строки и столбца из уведомления сервера: дальше - "до конца".
 const MAX_POSITION: usize = 1 << 24;
 
-/// Предел сообщения замечания в знаках: длиннее - обрезается многоточием.
+/// Предел сообщения замечания в символах: длиннее - обрезается многоточием.
 const MESSAGE: usize = 1000;
 
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
@@ -48,7 +48,7 @@ pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
         .collect()
 }
 
-/// Сообщение не длиннее `MESSAGE` знаков.
+/// Сообщение не длиннее `MESSAGE` символов.
 fn truncate_message(message: &str) -> String {
     match message.char_indices().nth(MESSAGE) {
         Some((at, _)) => format!("{}…", &message[..at]),

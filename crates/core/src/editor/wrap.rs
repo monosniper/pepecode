@@ -119,7 +119,7 @@ fn inlay_cells(inlays: &[Inlay], sign: &cells::Grapheme) -> usize {
     at.map(Inlay::cells).sum()
 }
 
-/// `breaks` проходом по графемам строки `text` с табами, широкими знаками или подсказками
+/// `breaks` проходом по графемам строки `text` с табами, широкими символами или подсказками
 /// `inlays`: ряд меряется в ячейках, подсказка идёт в ряд вместе с графемой после неё.
 // ponytail: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
 // табом после подсказки может разойтись на ячейку-другую.
@@ -269,7 +269,7 @@ impl Editor {
             self.grapheme_boundary(line, at - 1, false)
         });
         // ponytail: ряд смотрится на 256 символов дальше ячейки цели; в строке из одних
-        // комбинирующих знаков курсор встанет левее цели.
+        // комбинирующих символов курсор встанет левее цели.
         let reach = end.min(start + goal.saturating_sub(lead) + 256);
         let text = self.buffer.line(line, start..reach);
         let fit = cells::graphemes(&text, lead).take_while(|sign| sign.end <= goal);
@@ -322,8 +322,8 @@ impl Editor {
         self.wraps.revision = self.buffer.revision();
         self.wraps.lines.clear();
         if width > 0 {
-            // Строка: номер, первый символ, число символов, есть ли таб или знак не из ASCII:
-            // знак шире ячейки.
+            // Строка: номер, первый символ, число символов, есть ли таб или символ не из ASCII:
+            // символ шире ячейки.
             let (mut line, mut begin, mut len, mut tab) = (0, 0, 0, false);
             let wide = |part: &str| part.contains('\t') || !part.is_ascii();
             let mut found = Vec::new();
@@ -478,7 +478,7 @@ mod tests {
         assert_eq!(split("漢漢漢漢", 5), [2, 3]);
         // Семья из пяти символов - одна графема в две ячейки.
         assert_eq!(split("ab👨\u{200d}👩\u{200d}👧cd", 3), [2, 7]);
-        // Комбинирующий знак ячейки не занимает.
+        // Комбинирующий символ ячейки не занимает.
         assert_eq!(split("e\u{301}e\u{301}e\u{301}", 3), []);
     }
 

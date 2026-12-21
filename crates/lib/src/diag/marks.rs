@@ -80,7 +80,7 @@ pub fn underlines(problems: &[Problem], last: usize) -> Underlines {
             } else {
                 usize::MAX
             };
-            // Пустое место ошибки (пропущен знак) подчёркивается на ширину символа.
+            // Пустое место ошибки (пропущен символ) подчёркивается на ширину символа.
             lines.push((line, from, to.max(from.saturating_add(1)), problem.error));
         }
     }

@@ -198,8 +198,8 @@ fn is_visible_outside(visibility: &Visibility, top: bool) -> bool {
     }
 }
 
-/// Н1: наружу - `msg.rs`, `view.rs`, тип компонента с конструктором; в `view.rs` нет `&mut`, кроме
-/// чтения `&mut Reader`.
+/// Правило 1: наружу - `msg.rs`, `view.rs`, тип компонента с конструктором; в `view.rs` нет
+/// `&mut`, кроме чтения `&mut Reader`.
 fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if source.name() == "view.rs" {
         let word = |at: usize| source.tokens.get(at).map_or("", |(it, _)| it);
@@ -302,7 +302,7 @@ fn named(source: &Source) -> Vec<(String, usize)> {
     named
 }
 
-/// Н2: `exec/`, `system/`, `widget/` компонентов не знают; списки - в `registry.rs`.
+/// Правило 2: `exec/`, `system/`, `widget/` компонентов не знают; списки - в `registry.rs`.
 fn imports(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if !["exec", "system", "widget"].contains(&source.dir()) {
         return;
@@ -314,7 +314,7 @@ fn imports(source: &Source, components: &Components, errors: &mut Vec<Finding>) 
     }
 }
 
-/// Н4: состояние компонента без ячеек и статиков.
+/// Правило 4: состояние компонента без ячеек и статиков.
 fn cells(source: &Source, errors: &mut Vec<Finding>) {
     const NAMES: &[&str] = &[
         "Cell",
@@ -338,7 +338,7 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
     }
 }
 
-/// Н3 и Н5: вид сброса и разбор сообщений - в `handle` и в помощниках.
+/// Правила 3 и 5: вид сброса и разбор сообщений - в `handle` и в помощниках.
 fn calls(source: &Source, errors: &mut Vec<Finding>) {
     let mut unnamed = |sig: &syn::Signature, block: &syn::Block| {
         for line in WildcardFinder::find_lines(sig, block) {
@@ -579,7 +579,7 @@ impl<'ast> Visit<'ast> for HandledActions {
     }
 }
 
-/// Образцы разбора `act` в таблице домов.
+/// Образцы разбора `act` в таблице обработчиков по умолчанию.
 struct DefaultHandlers<'a>(&'a mut HandledActions);
 
 impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
@@ -589,7 +589,7 @@ impl<'ast> Visit<'ast> for DefaultHandlers<'_> {
     }
 }
 
-/// Н6: у каждого действия есть область, которая его берёт, или дом.
+/// Правило 6: у каждого действия есть область, которая его берёт, или обработчик по умолчанию.
 fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) {
     let mut owned = HandledActions::default();
     for source in sources {

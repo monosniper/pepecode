@@ -247,7 +247,7 @@ fn tag<'a>(text: &'a str, names: &[&str]) -> Option<(String, &'a str, usize)> {
     Some((name, href, end + 1))
 }
 
-/// Знаки `&lt;` и подобные текста кода - сами знаки.
+/// Сущности `&lt;` и подобные в тексте кода - сами символы.
 fn unescape(text: &str) -> String {
     (text.replace("&lt;", "<").replace("&gt;", ">"))
         .replace("&quot;", "\"")
@@ -557,7 +557,7 @@ mod tests {
                 "```\n$a = 1;\n```",
             ]
         );
-        // Неизвестные теги и знак "меньше" остаются текстом.
+        // Неизвестные теги и символ "меньше" остаются текстом.
         assert_eq!(html("a < b, <foo>"), "a < b, <foo>");
     }
 

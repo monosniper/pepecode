@@ -96,7 +96,7 @@ impl Component for UnsavedChanges {
 
 /// Правка дерева: файл, что, на что, ожидаемое нарушение.
 const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
-    // Н1: видимость.
+    // Правило 1: видимость.
     ("src/texts/mod.rs", "mod open;", "pub mod open;", "Н1:2"),
     ("src/texts/mod.rs", "const ACTS", "pub const ACTS", "Н1:5"),
     (
@@ -131,7 +131,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "&'a mut TextView",
         "Н1:2",
     ),
-    // Н2: импорты.
+    // Правило 2: импорты.
     (
         "src/exec/input.rs",
         "crate::registry::default_handler",
@@ -156,7 +156,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "unsaved_changes::msg::UnsavedChangesMsg}",
         "Н2:1",
     ),
-    // Н3: сброс.
+    // Правило 3: сброс.
     (
         "src/unsaved_changes/mod.rs",
         "*self = UnsavedChanges::default();",
@@ -169,7 +169,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "..self.kept()",
         "Н3:17",
     ),
-    // Н4: ячейки.
+    // Правило 4: ячейки.
     ("src/texts/open.rs", "top: f64", "top: Cell<f64>", "Н4:1"),
     (
         "src/texts/mod.rs",
@@ -177,7 +177,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "static LEFT: AtomicU64 = 0; const ACTS",
         "Н4:5 Н4:5",
     ),
-    // Н5: разбор сообщений.
+    // Правило 5: разбор сообщений.
     ("src/texts/mod.rs", "TextsMsg::Close =>", "_ =>", "Н5:14"),
     (
         "src/texts/mod.rs",
@@ -241,7 +241,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
         "if let UnsavedChangesMsg::Quit = msg {}",
         "Н5:5",
     ),
-    // Н6: действие без владельца.
+    // Правило 6: действие без владельца.
     ("src/exec/input.rs", "Undo }", "Undo, Find }", "Н6:2"),
     (
         "src/registry.rs",

@@ -85,7 +85,7 @@ impl Tree {
         &self.nodes
     }
 
-    /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых едут за ним.
+    /// Путь `old` переехал в `new`: раскрытые внутри свёрнутых переезжают за ним.
     pub fn follow_move(&mut self, old: &Path, new: &Path) {
         self.open_inside_collapsed = std::mem::take(&mut self.open_inside_collapsed)
             .into_iter()
@@ -330,7 +330,7 @@ mod tests {
             .collect()
     }
 
-    /// Строки дерева: отступ по глубине, имя, у каталога - знак раскрытия.
+    /// Строки дерева: отступ по глубине, имя, у каталога - значок раскрытия.
     fn rows(tree: &Tree) -> Vec<String> {
         tree.nodes()
             .iter()

@@ -1,5 +1,5 @@
-//! Вкладка "Клавиши": поле поиска, выбранное действие, сегмент, поиск по нажатию, всплывающая
-//! поверхность записи; список действий по поиску и сегменту, итог записанного сочетания и
+//! Вкладка "Клавиши": поле поиска, выбранное действие, сегмент, поиск по нажатию, всплывающее
+//! окошко записи; список действий по поиску и сегменту, итог записанного сочетания и
 //! значения `key.*` для файла настроек. Неизменяемые действия и жесты мыши во вкладке не
 //! показываются. Вид для отрисовки собирает `keys_view`.
 
@@ -97,11 +97,11 @@ pub struct Recording {
     pub reset: bool,
 }
 
-/// Всплывающая поверхность записи у плашки строки.
+/// Всплывающее окошко записи у плашки строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct RecordPopupState {
     pub act: KeyAction,
-    /// Плашка списка, у которой поверхность; `None` - у "+" строки.
+    /// Плашка списка, у которой окошко; `None` - у "+" строки.
     pub chip: Option<usize>,
     /// Выбранная клавишами плашка; длина списка - "+".
     pub focus: usize,
@@ -338,8 +338,8 @@ impl<F: SearchInput> KeysTab<F> {
         }
     }
 
-    /// Открывает поверхность действия `act` у плашки `chip` (`None` - у "+"): с записью на месте
-    /// `record` или без неё. Повторное открытие у того же места закрывает поверхность.
+    /// Открывает окошко записи действия `act` у плашки `chip` (`None` - у "+"): с записью на месте
+    /// `record` или без неё. Повторное открытие у того же места закрывает окошко.
     pub fn open(&mut self, act: KeyAction, chip: Option<usize>, record: Option<usize>) {
         let again = self.popup.take();
         if again.is_some_and(|popup| (popup.act, popup.chip) == (act, chip)) {
@@ -358,7 +358,7 @@ impl<F: SearchInput> KeysTab<F> {
         });
     }
 
-    /// Сброс действия упёрся в сочетание `stroke`, отданное другому: поверхность с итогом
+    /// Сброс действия упёрся в сочетание `stroke`, отданное другому: окошко с итогом
     /// столкновения у "+" строки.
     pub fn reset_collides(&mut self, act: KeyAction, slot: usize, stroke: Shortcut) {
         self.picked = Some(act);
@@ -389,7 +389,7 @@ impl<F: SearchInput> KeysTab<F> {
         }
     }
 
-    /// Запись на месте `slot` в открытой поверхности.
+    /// Запись на месте `slot` в открытом окошке.
     pub fn record_at(&mut self, slot: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = slot;
@@ -397,7 +397,7 @@ impl<F: SearchInput> KeysTab<F> {
         self.record_focused();
     }
 
-    /// Запись отменена: плашки без изменений, поверхность остаётся.
+    /// Запись отменена: плашки без изменений, окошко остаётся.
     pub fn stop_recording(&mut self) {
         if let Some(popup) = &mut self.popup {
             popup.record = None;
@@ -411,7 +411,7 @@ impl<F: SearchInput> KeysTab<F> {
         }
     }
 
-    /// Выбор клавишами плашки в поверхности на шаг `step`; `count` - плашек у действия.
+    /// Выбор клавишами плашки в окошке на шаг `step`; `count` - плашек у действия.
     pub fn focus_step(&mut self, step: isize, count: usize) {
         if let Some(popup) = &mut self.popup {
             popup.focus = popup.focus.saturating_add_signed(step).min(count);
@@ -430,7 +430,7 @@ impl<F: SearchInput> KeysTab<F> {
         })
     }
 
-    /// Основная кнопка поверхности: назначить (заменить) записанное. Возвращает значения для
+    /// Основная кнопка окошка: назначить (заменить) записанное. Возвращает значения для
     /// файла настроек и сообщение о снятом с другого действия; запрет начинает запись заново.
     pub fn confirm(&mut self, keymap: &Bindings) -> Option<(Values, Option<String>)> {
         let popup = self.popup?;

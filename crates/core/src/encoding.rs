@@ -42,7 +42,7 @@ const CHARSETS: [&Charset; 23] = {
     ]
 };
 
-/// Знак, которого нет в кодировке: текст с ним в ней не записать.
+/// Символ, которого нет в кодировке: текст с ним в ней не записать.
 #[derive(Debug, PartialEq)]
 struct Unencodable(char);
 
@@ -114,7 +114,7 @@ impl Encoding {
         }
     }
 
-    /// UTF-8 или UTF-16: в них есть любой знак.
+    /// UTF-8 или UTF-16: в них есть любой символ.
     fn is_unicode(self) -> bool {
         self.charset == encoding_rs::UTF_8 || self.utf16().is_some()
     }
@@ -129,7 +129,7 @@ impl Encoding {
         }
     }
 
-    /// Пишет куски текста `chunks` в `output` в этой кодировке с её меткой. Знак, которого
+    /// Пишет куски текста `chunks` в `output` в этой кодировке с её меткой. Символ, которого
     /// в кодировке нет, - ошибка `InvalidData` с `Unencodable`.
     pub fn write<'a>(
         self,
@@ -180,7 +180,7 @@ impl Encoding {
         Ok(())
     }
 
-    /// Первый знак кусков текста `chunks`, которого нет в этой кодировке.
+    /// Первый символ кусков текста `chunks`, которого нет в этой кодировке.
     pub fn unencodable<'a>(self, chunks: impl Iterator<Item = &'a str>) -> Option<char> {
         if self.is_unicode() {
             return None;
@@ -199,9 +199,9 @@ fn has_bom(charset: &'static Charset) -> bool {
 }
 
 /// Текст байтов `bytes` и их кодировка. Метка порядка байтов решает сразу; иначе - `wanted`,
-/// если байты в ней читаются и это не UTF-8 с не-ASCII знаками, затем UTF-8, затем догадка
+/// если байты в ней читаются и это не UTF-8 с не-ASCII символами, затем UTF-8, затем догадка
 /// по байтам. `None` - не текст:
-/// байты, которых нет в кодировке, управляющие знаки не в UTF или текст, который не
+/// байты, которых нет в кодировке, управляющие символы не в UTF или текст, который не
 /// записывается обратно теми же байтами.
 pub fn decode(bytes: &[u8], wanted: Option<Encoding>) -> Option<(String, Encoding)> {
     if let Some((charset, skip)) = Charset::for_bom(bytes) {
@@ -230,7 +230,7 @@ pub fn decode(bytes: &[u8], wanted: Option<Encoding>) -> Option<(String, Encodin
     read(bytes, encoding).map(|text| (text, encoding))
 }
 
-/// Байт управляющего знака, которого в тексте не бывает: всё ниже пробела, кроме табуляции,
+/// Байт управляющего символа, которого в тексте не бывает: всё ниже пробела, кроме табуляции,
 /// переводов строки и страницы, `ESC` и конца файла DOS.
 fn control(byte: u8) -> bool {
     matches!(byte, 0..=8 | 0x0e..=0x19 | 0x1c..=0x1f)

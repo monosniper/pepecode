@@ -134,7 +134,7 @@ const PAD: [KeyCode; 10] = [
     KeyCode::Numpad9,
 ];
 
-/// Знаки по месту на раскладке US.
+/// Клавиши символов по месту на раскладке US.
 const SIGNS: [(KeyCode, KeyName); 16] = [
     (KeyCode::Comma, KeyName::Comma),
     (KeyCode::Period, KeyName::Period),
@@ -183,7 +183,7 @@ impl KeyPress {
 
     /// Сочетание нажатия: именованная клавиша - по имени (цифровой блок без NumLock остаётся
     /// стрелками), латинская буква - по символу (AZERTY, Dvorak), прочее - по месту на
-    /// раскладке US (кириллица, цифры, знаки, цифровой блок). Одни модификаторы и неопознанная
+    /// раскладке US (кириллица, цифры, символы, цифровой блок). Одни модификаторы и неопознанная
     /// клавиша - `None`.
     pub fn stroke(&self) -> Option<Shortcut> {
         let key = match &self.logical {
@@ -279,7 +279,7 @@ pub mod press {
     /// Цифры под Shift на раскладке US, от 0 до 9.
     const SHIFTED_DIGITS: &str = ")!@#$%^&*(";
 
-    /// Знаки раскладки US: без Shift и с Shift.
+    /// Символы раскладки US: без Shift и с Shift.
     const SIGN_SYMBOLS: [(KeyName, char, char); 16] = [
         (KeyName::Comma, ',', '<'),
         (KeyName::Period, '.', '>'),
@@ -305,7 +305,7 @@ pub mod press {
         'ы', 'е', 'г', 'м', 'ц', 'ч', 'н', 'я',
     ];
 
-    /// Русская раскладка: знаковые клавиши с буквами и точкой.
+    /// Русская раскладка: клавиши символов, на которых буквы и точка.
     const RUSSIAN_SIGNS: [(char, KeyCode); 8] = [
         ('б', KeyCode::Comma),
         ('ю', KeyCode::Period),
@@ -340,7 +340,7 @@ pub mod press {
     }
 
     /// Нажатие символа `symbol` на месте `code`: Shift уже учтён в символе, с Ctrl буква даёт
-    /// управляющий знак, как в xkb.
+    /// управляющий символ, как в xkb.
     fn typed(symbol: char, code: KeyCode, mods: Mods) -> KeyPress {
         let text = match symbol.is_ascii_alphabetic() && mods.has(Mods::CTRL) {
             true => char::from(symbol.to_ascii_uppercase() as u8 & 0x1f).to_string(),
@@ -469,7 +469,7 @@ pub mod press {
             false => sign,
         };
         let mut pressed = typed(symbol, code, mods);
-        // Управляющий знак xkb даёт только латиница.
+        // Управляющий символ xkb даёт только латиница.
         pressed.text = Some(symbol.to_string().into());
 
         pressed
@@ -543,7 +543,7 @@ mod tests {
         // Русская "б" на месте запятой - Ctrl+,; немецкая "ö" на месте ";" - Ctrl+;.
         assert_eq!(stroke("б", KeyCode::Comma), ctrl(KeyName::Comma));
         assert_eq!(stroke("ö", KeyCode::Semicolon), ctrl(KeyName::Semicolon));
-        // Dvorak: знаки по месту QWERTY; клавиша с запятой стоит на месте W - это Ctrl+W.
+        // Dvorak: символы по месту QWERTY; клавиша с запятой стоит на месте W - это Ctrl+W.
         assert_eq!(stroke(",", KeyCode::KeyW), ctrl(KeyName::Letter(b'W')));
         assert_eq!(stroke(";", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
         // Цифровой блок с NumLock - его клавиши, без NumLock - стрелки; Enter блока - Enter.

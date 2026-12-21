@@ -56,7 +56,7 @@ pub fn spawn<T: Send + 'static>(
     let builder = thread::Builder::new().name(name.to_owned());
     #[cfg(feature = "tests")]
     if dry::skips(name) {
-        // `join` такого потока - `Err`, как у упавшего.
+        // `join` такого потока - `Err`, как у запаниковавшего.
         let skipped = builder.spawn(|| panic::resume_unwind(Box::new(())));
         return skipped.expect("поток не запущен");
     }

@@ -523,7 +523,7 @@ mod tests {
         let place = crate::infra::util::TempDir::new("partial");
         let packed = place.join("partial.tar");
         let file = tar::EntryType::Regular;
-        // Второй файл - внутри первого: распаковка падает после первого.
+        // Второй файл - внутри первого: распаковка завершается ошибкой после первого.
         let entries = [("a", file, 3, 3), ("a/b", file, 3, 3)];
         fs::write(&packed, tar_of(&entries)).unwrap();
         let target = place.join("partial");

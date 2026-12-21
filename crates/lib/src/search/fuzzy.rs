@@ -97,7 +97,7 @@ fn find_prepared(query: &FuzzyQuery, text: &str) -> Option<Match> {
     found(3000 + letters_score, marks)
 }
 
-/// Идут ли знаки `wanted` в `text` строчными по порядку: без выделения памяти.
+/// Идут ли символы `wanted` в `text` строчными по порядку: без выделения памяти.
 fn subsequence(wanted: &[char], text: &str) -> bool {
     let mut letters = text.chars().map(lowercase);
 
@@ -109,8 +109,8 @@ fn subsequence(wanted: &[char], text: &str) -> bool {
 fn lowercase(sign: char) -> char {
     sign.to_lowercase().next().unwrap_or(sign)
 }
-/// Сколько правок (вставка, удаление, замена, перестановка соседних знаков) отделяет `typed`
-/// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре знака, не
+/// Сколько правок (вставка, удаление, замена, перестановка соседних символов) отделяет `typed`
+/// от начала `name`; `None` - больше допустимого: одна правка на каждые четыре символа, не
 /// меньше одной.
 pub fn typo_distance(typed: &str, name: &str) -> Option<usize> {
     let (typed, name) = (lower(typed), lower(name));
@@ -149,7 +149,7 @@ pub fn distance(a: &[char], b: &[char]) -> usize {
     rows[a.len()][b.len()]
 }
 
-/// Знаки строки строчными, по одному на знак: номера знаков совпадают с исходной строкой.
+/// Символы строки строчными, по одному на символ: номера символов совпадают с исходной строкой.
 pub fn lower(text: &str) -> Vec<char> {
     text.chars().map(lowercase).collect()
 }
@@ -190,7 +190,7 @@ fn camel_case_parts(wanted: &[char], raw: &[char], text: &[char]) -> Option<Vec<
             if text[j] != wanted[i] {
                 continue;
             }
-            // Следующий знак - сразу за этим (тот же кусок) или с начала слова дальше.
+            // Следующий символ - сразу за этим (тот же кусок) или с начала слова дальше.
             best[at(i, j)] = match i + 1 == n {
                 true => 0,
                 false => best[at(i + 1, j + 1)].min(after[j + 2]),
@@ -220,7 +220,7 @@ fn camel_case_parts(wanted: &[char], raw: &[char], text: &[char]) -> Option<Vec<
     Some(pieces)
 }
 
-/// Знаки `wanted` в `text` по порядку (обе строчными): очки за плотность (подряд и с начала
+/// Символы `wanted` в `text` по порядку (обе строчными): очки за плотность (подряд и с начала
 /// слова - выше) и совпавшие участки.
 fn in_order(wanted: &[char], text: &[char]) -> Option<(i32, Vec<(usize, usize)>)> {
     let mut next = wanted.iter().peekable();

@@ -36,7 +36,7 @@ pub enum Code {
 
 impl Problem {
     /// Замечание своей проверки `check` к строке `line` (от нуля): от первого непробельного
-    /// знака `from` до конца строки.
+    /// символа `from` до конца строки.
     pub fn from_check(check: &str, line: usize, from: usize, message: &str) -> Self {
         Self {
             start: Cursor { line, column: from },

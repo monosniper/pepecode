@@ -50,7 +50,7 @@ const METHODS: [&str; 5] = [
 ];
 
 /// Имена интерфейсов (трейтов) и их методов в дереве разбора. У таких строк редактор
-/// показывает знак перехода к реализациям.
+/// показывает значок перехода к реализациям.
 pub(super) fn interface_names(tree: &Tree, text: &[u8], starts: &LineStarts) -> InterfaceNames {
     let mut found = Vec::new();
     walk(tree, |cursor| {

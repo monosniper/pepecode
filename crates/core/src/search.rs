@@ -13,7 +13,7 @@ pub struct SearchFlags {
     pub regex: bool,
 }
 
-/// Ошибка в регулярном выражении: номер знака, у которого она, и что не так.
+/// Ошибка в регулярном выражении: номер символа, у которого она, и что не так.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct BadPattern {
     pub at: usize,
@@ -74,7 +74,7 @@ impl Query {
     }
 
     /// Вхождения в строку без перевода строки: границы в байтах, по порядку, без перекрытий.
-    /// У целого слова соседние знаки - не знаки слова.
+    /// У целого слова соседние символы - не символы слова.
     fn spans<'a>(&'a self, line: &'a str) -> impl Iterator<Item = (usize, usize)> + 'a {
         let mut at = 0;
         std::iter::from_fn(move || {
@@ -112,7 +112,7 @@ impl Query {
     }
 
     /// Вхождения в строку без перевода строки и их замены по шаблону `with`: столбцы в
-    /// символах. В регулярном выражении `$1`, `${1}`, `${имя}` - группы, `$$` - знак `$`;
+    /// символах. В регулярном выражении `$1`, `${1}`, `${имя}` - группы, `$$` - символ `$`;
     /// простой текст заменяется шаблоном как есть.
     pub fn replacements(&self, line: &str, with: &str) -> Vec<(usize, usize, String)> {
         self.swapped(line, Some(with))
@@ -184,7 +184,7 @@ impl Query {
     }
 }
 
-/// Вхождение с байта `start` по `end` стоит целым словом: соседние знаки - не знаки слова.
+/// Вхождение с байта `start` по `end` стоит целым словом: соседние символы - не символы слова.
 fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
     let before = line[..start].chars().next_back();
     let after = line[end..].chars().next();
@@ -192,7 +192,7 @@ fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
     !before.is_some_and(crate::is_word) && !after.is_some_and(crate::is_word)
 }
 
-/// Разбор регулярного выражения `text`: ошибка - номером знака и видом.
+/// Разбор регулярного выражения `text`: ошибка - номером символа и видом.
 fn check(text: &str) -> Result<(), BadPattern> {
     use regex_syntax::ast::ErrorKind as Ast;
 
@@ -299,7 +299,7 @@ mod tests {
         assert_eq!(query("", false, false, false).all("текст"), []);
         assert_eq!(query("aa", true, false, false).first("baaaa"), Some((1, 3)));
         assert_eq!(query("x", true, false, false).first("baaaa"), None);
-        // Знаки выражений в простом тексте - просто знаки.
+        // Символы выражений в простом тексте - просто символы.
         assert_eq!(query("a.b", true, false, false).all("axb a.b"), [(4, 7)]);
     }
 

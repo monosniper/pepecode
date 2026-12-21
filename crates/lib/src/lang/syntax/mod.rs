@@ -717,7 +717,7 @@ mod tests {
 
     #[test]
     fn declaration_and_its_brace_on_the_next_line_fold_once() {
-        // Класс и метод со скобкой на следующей строке: знак свёртки - на строке объявления.
+        // Класс и метод со скобкой на следующей строке: значок свёртки - на строке объявления.
         let php = "<?php\nclass A\n{\n    public function b(): void\n    {\n        $c = 1;\n        \
                    $d = 2;\n    }\n}\n";
         let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
