@@ -20,7 +20,7 @@
 +
 +        ready_again(path, swap)
 @ system/project.rs
- /// Есть ли в файле что менять; знак не его кодировки - есть: о нём скажет запись.
+ /// Есть ли в файле что менять; символ не его кодировки - есть: о нём скажет запись.
 +fn ready_again(path: &Path, swap: &Replacement) -> Result<usize, ReplaceError> {
 +    prepare_replacement(path, swap.query_and_replacement())?.map_or(Ok(0), |ready| ready.write())
 +}

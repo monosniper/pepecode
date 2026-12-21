@@ -1,4 +1,4 @@
-//! Настоящий край: часы, диск, слежка и процессы этой машины.
+//! Настоящая система: часы, диск, слежка и процессы этой машины.
 
 use std::{
     env,
@@ -49,7 +49,7 @@ use super::{
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
 /// Грамматики общие у процесса, как библиотеки, из которых они загружены: каждая готовится один
-/// раз за запуск, а не у каждого края.
+/// раз за запуск, а не у каждой системы.
 static GRAMMAR_POOL: LazyLock<GrammarPool> = LazyLock::new(GrammarPool::default);
 
 pub struct RealSystem {
@@ -388,7 +388,7 @@ mod tests {
     use super::*;
     use crate::system::Language;
 
-    /// Второй край не готовит грамматики заново.
+    /// Вторая система не готовит грамматики заново.
     #[test]
     fn real_systems_share_prepared_grammars() {
         let text = Buffer::without_text(Path::new("a.rs")).snapshot();

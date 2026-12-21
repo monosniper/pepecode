@@ -1,4 +1,4 @@
-//! Указатель: попадание, нажатие, счёт щелчков, захват и протяжка, наведение, подсказка.
+//! Указатель: попадание, нажатие, счёт щелчков, захват и перетаскивание, наведение, подсказка.
 
 mod capture;
 mod hover;
@@ -27,10 +27,10 @@ use crate::{
 /// Наибольшее время между нажатиями двойного щелчка.
 const DOUBLE_CLICK_TIME: Duration = Duration::from_millis(400);
 
-/// Путь при масштабе 1, после которого нажатое несут.
+/// Путь при масштабе 1, после которого нажатое перетаскивают.
 const DRAG_THRESHOLD: f64 = 5.0;
 
-/// Шаг протяжки за краем и наибольший промежуток между шагами, который в нём считается.
+/// Шаг автопрокрутки и наибольший промежуток между шагами, который в ней считается.
 const AUTOSCROLL_INTERVAL: Duration = Duration::from_millis(16);
 const AUTOSCROLL_MAX_STEP: Duration = Duration::from_millis(50);
 
@@ -41,7 +41,7 @@ struct CapturedPointer {
     capture: PointerCapture,
     press_point: Point,
     moved: bool,
-    /// Когда был шаг за краем; `None` - указатель не за краем.
+    /// Когда был шаг автопрокрутки; `None` - указатель не за краем.
     last_autoscroll: Option<Instant>,
 }
 
@@ -86,7 +86,7 @@ impl PointerState {
         self.key_since_click = true;
     }
 
-    /// Нажатое несут: Esc это отменяет.
+    /// Нажатое перетаскивают: Esc это отменяет.
     pub(super) fn is_dragging_item(&self) -> bool {
         (self.captured.as_ref()).is_some_and(|it| it.capture == PointerCapture::DragItem)
     }
@@ -97,7 +97,7 @@ impl PointerState {
         self.captured.take_if(|it| it.area.component == part);
     }
 
-    /// Ближайший срок: шаг протяжки за краем, подсказка.
+    /// Ближайший срок: шаг автопрокрутки, подсказка.
     pub(in crate::exec) fn next_deadline(&self) -> Option<Instant> {
         let pull = self.captured.as_ref().and_then(|it| it.last_autoscroll);
 
@@ -157,7 +157,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Указатель ушёл из окна: отпускания может не быть, протяжка кончена там, где он был.
+    /// Указатель ушёл из окна: отпускания может не быть, перетаскивание кончено там, где он был.
     pub fn pointer_left(&mut self) {
         if !self.takes_input() {
             return;
@@ -182,7 +182,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Щипок тачпада над последней точкой указателя.
+    /// Жест масштаба на тачпаде над последней точкой указателя.
     pub fn pinch(&mut self, delta: f64, phase: TouchPhase) {
         if !self.takes_input() {
             return;
@@ -196,7 +196,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Окно закрывают: ввод рамки, модальность его не держит.
+    /// Окно закрывают: это ввод фона окна, модальность его не держит.
     pub fn close_requested(&mut self) {
         if !self.takes_input() {
             return;
@@ -228,7 +228,7 @@ impl Exec {
             if !self.area_contains(&area, at) {
                 continue;
             }
-            // Владелец упал - ввода нет.
+            // Владелец запаниковал - ввода нет.
             if let Some(under) = self.hit_test(&area, at).ok()?
                 && !past(under.passes_through)
             {
@@ -284,7 +284,7 @@ impl Exec {
         }
     }
 
-    /// Нажатие, которое прошло мимо открытого: рамке, области под точкой или её действию.
+    /// Нажатие, которое прошло мимо открытого: фону окна, области под точкой или её действию.
     fn press_below_overlays(
         &mut self,
         (area, under): (AreaRef, HitInfo),
@@ -316,7 +316,7 @@ impl Exec {
                 return;
             }
         }
-        // Область с клавишами отвечает о точке иначе, чем без них.
+        // Область с фокусом отвечает о точке иначе, чем без него.
         let Some((area, under)) = self.area_at(at, pressed) else {
             return;
         };
@@ -367,16 +367,16 @@ impl Exec {
         view.is_some_and(|view| matches!(view.kind, AreaKind::Frame | AreaKind::ResizeBorder))
     }
 
-    /// Края окна: модальность их не держит.
+    /// Граница окна: модальность её не держит.
     fn is_resize_border(&self, area: &AreaRef) -> bool {
         let view = self.read::<Area>(area);
 
         view.is_some_and(|view| view.kind == AreaKind::ResizeBorder)
     }
 
-    /// Оверлеи, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли его.
-    /// Края окна выше оверлеев, но они мимо них и всё пропускают; вопрос о файле пропускает к
-    /// строкам ввода.
+    /// Окошки поверх, мимо которых точка в `area`: закрываются ли нажатием мимо и пропускают ли
+    /// его. Граница окна выше окошек поверх, но она мимо них и всё пропускает; вопрос о файле
+    /// пропускает к строкам ввода.
     fn overlays_above(&self, area: &AreaRef) -> Vec<(AreaRef, (bool, bool))> {
         let (seen, rim) = (self.views(), self.is_resize_border(area));
         let kind = |it: &AreaRef| seen.read::<Area>(it).map(|view| view.kind);
@@ -408,14 +408,15 @@ impl Exec {
         above.filter_map(overlay).collect()
     }
 
-    /// Закрыта ли область `area` от указателя оверлеем, который его не пропускает.
+    /// Закрыта ли область `area` от указателя окошком поверх, которое его не пропускает.
     fn is_blocked_by_overlay(&self, area: &AreaRef) -> bool {
         self.overlays_above(area)
             .iter()
             .any(|(_, (_, passes))| !passes)
     }
 
-    /// Строки ввода, мимо которых нажали в `area`. Нажатие в оверлей - не мимо: он открыт над ними.
+    /// Строки ввода, мимо которых нажали в `area`. Нажатие в окошко поверх - не мимо: оно открыто
+    /// над ними.
     fn inputs_clicked_outside(&self, area: &AreaRef) -> Vec<AreaRef> {
         let seen = self.views();
         let path = area_stack::ancestors(&seen, area);
@@ -495,7 +496,7 @@ impl Exec {
         area_stack::ancestors(&seen, area).iter().any(deaf)
     }
 
-    /// Клавиши у строки ввода, которая нажатием мимо неё в `area` их не отдаёт:
+    /// Фокус у строки ввода, которая нажатием мимо неё в `area` его не отдаёт:
     /// строки ссылки и сообщения - никому, строка поиска в тексте - кроме текста.
     fn input_keeps_focus(&self, area: &AreaRef) -> bool {
         let seen = self.views();
@@ -533,7 +534,7 @@ impl Exec {
         None
     }
 
-    /// Клавиши - области `area`: верхний уровень у исполнителя, контейнеры - своими доставками.
+    /// Фокус - области `area`: верхний уровень у исполнителя, контейнеры - своими доставками.
     pub(in crate::exec) fn set_focus(&mut self, area: &AreaRef, pointer: bool) {
         let path = area_stack::ancestors(&self.views(), area);
         let Some(top) = path.last().cloned() else {

@@ -16,8 +16,8 @@ use crate::exec::{
     view::{Point, WindowView},
 };
 
-/// Не чаще этого будит срок, который пробуждение не сняло, и доезд в окне, которому композитор
-/// кадров не даёт.
+/// Не чаще этого будит срок, который пробуждение не сняло, и плавное движение в окне, которому
+/// композитор кадров не даёт.
 pub(super) const MIN_WAKE_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Точка вне окна.
@@ -157,7 +157,7 @@ impl WindowLoop {
         while self.exec.receive_background() {}
     }
 
-    /// Композитор ждёт кадра: едущее - на своё место к этому времени.
+    /// Композитор ждёт кадра: плавно движущееся - на своё место к этому времени.
     pub(super) fn frame(&mut self) {
         if self.exec.is_animating() {
             self.wake();
@@ -170,7 +170,8 @@ impl WindowLoop {
         self.last_wake = Some(self.exec.now());
     }
 
-    /// Когда будить: срок исполнителя, а уже разбуженный им и не снятый - через `PACE`.
+    /// Когда будить: срок исполнителя, а уже разбуженный им и не снятый - через
+    /// `MIN_WAKE_INTERVAL`.
     fn next_wake(&mut self) -> Option<Instant> {
         let at = self.exec.sleep_until()?;
 
@@ -180,7 +181,7 @@ impl WindowLoop {
         })
     }
 
-    /// Перед сном: наступившие сроки, взятые работы - полосам, просьбы - окну.
+    /// Перед сном: наступившие сроки, взятые работы - очередям работ, просьбы - окну.
     pub(super) fn prepare_sleep(&mut self) -> WindowRequests {
         let mut until = self.next_wake();
         if until.is_some_and(|at| at <= self.system.now()) {
@@ -203,7 +204,7 @@ impl WindowLoop {
     }
 
     /// Цикл кончился: начатые записи доходят до конца. Выхода не просили - окно пропало само,
-    /// правки спасены.
+    /// правки записаны в аварийные копии.
     pub(super) fn shut_down(&mut self) {
         if !self.exec.should_close() {
             self.exec.handle_window_lost();

@@ -1,4 +1,4 @@
-//! Публикация: пересчёт видов тронутых экземпляров и тех, кто прочёл сменившееся.
+//! Публикация: пересчёт изменённых видов и тех, кто прочёл сменившееся.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -14,7 +14,7 @@ use super::{
     view::{Area, AreaRef, Place, StackView},
 };
 
-/// Пересчётов одного экземпляра за публикацию; больше - круг видов.
+/// Пересчётов одного вида за публикацию; больше - бесконечный цикл.
 const MAX_RECOMPUTES: usize = 64;
 
 /// Кто из видов что прочёл.
@@ -25,7 +25,7 @@ pub(super) struct DependencyGraph {
 }
 
 impl DependencyGraph {
-    /// Экземпляр `key` прочёл `reads`; пусто - экземпляра нет.
+    /// Вид `key` прочёл `reads`; пусто - вида нет.
     fn set(&mut self, key: &ViewId, mut reads: Vec<Dependency>) {
         reads.sort();
         reads.dedup();
@@ -72,7 +72,7 @@ struct Publication {
 }
 
 impl Exec {
-    /// Публикует тронутое `touched` и своё `own`; наблюдателям - один шаг на публикацию.
+    /// Публикует изменённое `touched` и своё `own`; наблюдателям - один шаг на публикацию.
     pub(super) fn publish(
         &mut self,
         touched: impl IntoIterator<Item = ViewId>,

@@ -40,10 +40,10 @@ use pepe_ui::draw::{DrawList, FontBase, Fonts, Raster};
 use view::{AreaRef, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
 
-/// Шагов стека за одно событие; больше - круг сообщений.
+/// Шагов стека за одно событие; больше - бесконечный цикл сообщений.
 pub(crate) const MAX_STEPS: usize = 100_000;
 
-/// Столько паник за `SPAN` - череда: выход.
+/// Столько паник за `PANIC_WINDOW` - несколько паник подряд: выход.
 const MAX_PANICS: usize = 3;
 const PANIC_WINDOW: Duration = Duration::from_secs(10);
 
@@ -82,7 +82,7 @@ impl ComponentCall {
 #[cfg(test)]
 #[derive(Debug, Default)]
 pub struct Counts {
-    /// Пересчёты видов по экземплярам.
+    /// Пересчёты по видам.
     pub views: BTreeMap<ViewId, usize>,
     /// Доставки по компонентам.
     pub deliveries: BTreeMap<ComponentId, usize>,
@@ -90,7 +90,7 @@ pub struct Counts {
     pub inputs: Vec<(AreaRef, Input)>,
 }
 
-/// Владелец области упал, отвечая на вопрос.
+/// Владелец области запаниковал, отвечая на вопрос.
 struct ComponentPanicked;
 
 pub struct Exec {
@@ -103,22 +103,22 @@ pub struct Exec {
     step_stack: Vec<Step>,
     area_stack: AreaStack,
     pointer: PointerState,
-    /// Просьбы к окну с прошлого `take_window`.
+    /// Просьбы к окну с прошлого `take_window_ops`.
     window_ops: Vec<WindowOp>,
     works: Works,
     background_messages: mpsc::Receiver<BackgroundMessage>,
     now: Instant,
     /// Последний выданный номер запроса, вопроса, подписки.
     last_number: u64,
-    /// Когда падали за `SPAN`.
+    /// Когда паниковали за `PANIC_WINDOW`.
     recent_panics: Vec<Instant>,
     /// Просили выйти: ввода нет, начатое доходит до конца.
     exit_requested: bool,
-    /// Череда паник: стек не исполняется.
+    /// Несколько паник подряд: стек не исполняется.
     crashed: bool,
     /// Версия опубликованного, по которой нарисован кадр; `None` - кадр не целый.
     painted_version: Option<u64>,
-    /// В прошлом такте что-то ехало.
+    /// В прошлой обработке события что-то плавно двигалось.
     was_animating: bool,
     /// Когда нарисованное сменится само.
     next_frame_at: Option<Instant>,
@@ -186,7 +186,8 @@ impl Exec {
         }
     }
 
-    /// Первый такт: начальное состояние опубликовано, наблюдатели видят всё как появление.
+    /// Первая обработка события: начальное состояние опубликовано, наблюдатели видят всё как
+    /// появление.
     pub fn start(&mut self) {
         self.begin();
         self.push(Step::Changed(vec![ViewId::Window(()), ViewId::Project(())]));
@@ -194,7 +195,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Экземпляры всех компонентов.
+    /// Виды всех компонентов.
     fn all_view_ids(&self) -> Vec<ViewId> {
         let mut keys = Vec::new();
         for &part in ComponentId::ALL {
@@ -211,7 +212,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Пришли шрифты системы: у знаков, которых в своих нет, другая ширина.
+    /// Пришли шрифты системы: у символов, которых в своих нет, другая ширина.
     pub fn system_fonts(&mut self, base: &FontBase) {
         self.begin();
         self.fonts.system(base);
@@ -263,7 +264,7 @@ impl Exec {
         true
     }
 
-    /// Пробуждение: наступившие сроки, кадр доезда.
+    /// Пробуждение: наступившие сроки, кадр плавного движения.
     pub fn wake(&mut self) {
         self.begin();
         self.autoscroll_step();
@@ -280,7 +281,7 @@ impl Exec {
         self.finish();
     }
 
-    /// Когда проснуться; пока что-то едет - сразу.
+    /// Когда проснуться; пока что-то плавно движется - сразу.
     pub fn sleep_until(&mut self) -> Option<Instant> {
         self.sleep_until_except(None)
     }
@@ -309,7 +310,8 @@ impl Exec {
         }
     }
 
-    /// Упал код вне компонентов: правки - в каталог восстановления, череда паник - выход.
+    /// Паника в коде вне компонентов: правки - в каталог восстановления, несколько паник подряд -
+    /// выход.
     pub fn handle_internal_panic(&mut self) {
         self.begin();
         self.rescue();
@@ -331,7 +333,7 @@ impl Exec {
         std::mem::take(&mut self.window_ops)
     }
 
-    /// Работы, которые полосы готовы отдать.
+    /// Работы, которые очереди работ готовы отдать.
     pub fn take_works(&mut self) -> Vec<RunnableWork> {
         self.works.take()
     }
@@ -367,12 +369,12 @@ impl Exec {
         self.frame_count
     }
 
-    /// Едет ли что-то: нужен кадр за кадром.
+    /// Движется ли что-то плавно: нужен кадр за кадром.
     pub fn is_animating(&self) -> bool {
         self.was_animating
     }
 
-    /// Время последнего такта.
+    /// Время последней обработки события.
     pub fn now(&self) -> Instant {
         self.now
     }
@@ -400,12 +402,12 @@ impl Exec {
         self.pointer.cursor
     }
 
-    /// Окно закрыто: просили выйти или череда паник, и начатые записи кончились.
+    /// Окно закрыто: просили выйти или было несколько паник подряд, и начатые записи кончились.
     pub fn should_close(&self) -> bool {
         (self.exit_requested || self.crashed) && !self.works.has_must_finish_work()
     }
 
-    /// Выход - из-за череды паник.
+    /// Выход - из-за нескольких паник подряд.
     pub fn crashed(&self) -> bool {
         self.crashed
     }
@@ -416,13 +418,13 @@ impl Exec {
     }
 }
 
-/// Такт.
+/// Обработка события.
 impl Exec {
     fn begin(&mut self) {
         self.now = self.system.now();
     }
 
-    /// Тишина, перепроверка наведения, знаки работ, кадр; паника в них - сброс и кадр заново.
+    /// Тишина, перепроверка наведения, значки работ, кадр; паника в них - сброс и кадр заново.
     fn finish(&mut self) {
         loop {
             self.run();
@@ -440,7 +442,7 @@ impl Exec {
             let gliding = dues
                 .iter()
                 .any(|due| due.redraw == RedrawNeed::UntilDeadline);
-            // Первый такт после доезда показывает конечное место.
+            // Первая обработка события после плавного движения показывает конечное место.
             let moved = std::mem::replace(&mut self.was_animating, gliding) || gliding;
             let once = dues
                 .iter()
@@ -523,7 +525,7 @@ impl Exec {
         }
     }
 
-    /// Шаг на стек; после череды паник стек пуст и пуст остаётся.
+    /// Шаг на стек; после нескольких паник подряд стек пуст и пуст остаётся.
     fn push(&mut self, step: Step) {
         if !self.crashed {
             self.step_stack.push(step);
@@ -539,8 +541,8 @@ impl Exec {
         parts
     }
 
-    /// Стек до тишины. Круг сообщений - то, что выше наименьшей высоты стека за вторую половину
-    /// предела: ниже неё он не опускался.
+    /// Стек до тишины. Бесконечный цикл сообщений - то, что выше наименьшей высоты стека за вторую
+    /// половину предела: ниже неё он не опускался.
     fn run(&mut self) {
         let (mut steps, mut floor) = (0, usize::MAX);
         while let Some(step) = self.step_stack.pop() {
@@ -680,14 +682,15 @@ impl Exec {
         catch_unwind(deliver).is_ok()
     }
 
-    /// Заказанное - полосам сразу, затем публикация; сменившееся - наблюдателям, за ним шаги.
+    /// Заказанное - очередям работ сразу, затем публикация; сменившееся - наблюдателям, за ним
+    /// шаги.
     fn commit(&mut self, out: Effects) {
         self.last_number = out.last_number;
         self.submit_works(out.works, out.steps);
         self.publish(out.touched_views, Vec::new());
     }
 
-    /// Заказанное - полосам, шаги - на стек.
+    /// Заказанное - очередям работ, шаги - на стек.
     fn submit_works(&mut self, works: impl IntoIterator<Item = WorkOp>, mut steps: Vec<Step>) {
         for op in works {
             self.works.apply(op, &*self.system, &mut steps);
@@ -699,9 +702,9 @@ impl Exec {
         }
     }
 
-    /// Компонент упал: сброс и публикация всего его, правки в каталог восстановления; затем его
-    /// запросы и вопросы сняты, подписки открыты по живым `Sub`, `changed` по живому и
-    /// оборванному.
+    /// Компонент запаниковал: сброс и публикация всего его, правки в каталог восстановления; затем
+    /// его запросы и вопросы отменены, подписки открыты по живым `Subscription`, `changed` по
+    /// живому и прерванному.
     fn reset_panicked(&mut self, part: ComponentId, torn: InterruptedDelivery) {
         if self.crashed {
             return;
@@ -735,7 +738,7 @@ impl Exec {
         self.step_stack.extend(changed);
     }
 
-    /// `changed` компоненту по живым экземплярам и по `torn`.
+    /// `changed` компоненту по живым видам и по `torn`.
     fn resend_views(&mut self, part: ComponentId, torn: Vec<ViewId>) {
         let mut keys = torn;
         for &family in ViewTypeId::ALL {
@@ -749,7 +752,8 @@ impl Exec {
         }
     }
 
-    /// Круг сообщений брошен: счёт - как у паники, всем - `changed` по живому и по брошенному.
+    /// Бесконечный цикл сообщений прерван: счёт - как у паники, всем - `changed` по живому и по
+    /// брошенному.
     fn break_message_loop(&mut self, circle: Vec<Step>) {
         self.rescue();
         if self.count_panic() >= MAX_PANICS {
@@ -766,7 +770,7 @@ impl Exec {
         }
     }
 
-    /// Которая это паника за `SPAN`, чьи бы они ни были.
+    /// Которая это паника за `PANIC_WINDOW`, чьи бы они ни были.
     fn count_panic(&mut self) -> usize {
         self.recent_panics
             .retain(|at| self.now - *at < PANIC_WINDOW);
@@ -785,7 +789,7 @@ impl Exec {
         }
     }
 
-    /// Череда паник или упавший сброс: выход, стек не исполняется.
+    /// Несколько паник подряд или паника при сбросе: выход, стек не исполняется.
     fn give_up(&mut self) {
         self.step_stack.clear();
         self.crashed = true;
@@ -811,7 +815,7 @@ impl Exec {
         self.components.rows()
     }
 
-    /// Компонент упал в покое.
+    /// Компонент запаниковал в покое.
     pub fn panic_component(&mut self, part: ComponentId) {
         self.begin();
         self.reset_panicked(part, InterruptedDelivery::default());
@@ -823,7 +827,7 @@ impl Exec {
         self.works.subscriptions()
     }
 
-    /// Ближайший срок компонентов и указателя, кадры доезда не в счёт.
+    /// Ближайший срок компонентов и указателя, кадры плавного движения не в счёт.
     pub fn next_deadline(&mut self) -> Option<Instant> {
         let pointing = self.pointer.next_deadline();
         let due: Vec<Deadline> = ComponentId::ALL
@@ -834,7 +838,7 @@ impl Exec {
         due.into_iter().map(|due| due.at).chain(pointing).min()
     }
 
-    /// Каждый компонент ещё раз получает `changed` по всем живым экземплярам; `true` -
+    /// Каждый компонент ещё раз получает `changed` по всем живым видам; `true` -
     /// опубликованное не сменилось.
     pub fn resend_changes_nothing(&mut self, parts: &[ComponentId]) -> bool {
         let before = self.published.version();

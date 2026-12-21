@@ -1,4 +1,4 @@
-//! Учёт работ: полосы, взятые и конченые работы, вопросы и подписки по хозяину.
+//! Учёт работ: очереди работ, взятые и конченые работы, вопросы и подписки по владельцу.
 
 use std::{
     collections::{BTreeMap, VecDeque},
@@ -27,9 +27,9 @@ struct Request {
     slot: Option<RequestSlot>,
     on_failure: Box<dyn FnOnce() -> Msg + Send>,
     must_finish: bool,
-    /// Знак и с какого времени он горит.
+    /// Значок и с какого времени он показан.
     indicator: Option<(WorkIndicator, Instant)>,
-    /// Работа взята из полосы.
+    /// Работа взята из очереди.
     is_running: bool,
     /// Вопрос ушёл процессу.
     is_sent: bool,
@@ -50,7 +50,7 @@ struct QueueState {
     running_must_finish: usize,
 }
 
-/// Работа, взятая из полосы.
+/// Работа, взятая из очереди.
 pub struct RunnableWork {
     id: Option<RequestId>,
     /// Имя места запроса.
@@ -60,7 +60,7 @@ pub struct RunnableWork {
     run: RunFn,
 }
 
-/// Конец взятой работы; `None` в `done` - она упала.
+/// Конец взятой работы; `None` в `done` - она запаниковала.
 pub struct FinishedWork {
     id: Option<RequestId>,
     queue: WorkQueue,
@@ -98,7 +98,7 @@ impl RunnableWork {
     }
 }
 
-/// Идёт ли другой запрос того же места в ту же полосу: у полосы, где начатому дают кончиться.
+/// Идёт ли другой запрос того же места в ту же очередь: у очереди, где начатому дают кончиться.
 fn slot_is_running(table: &BTreeMap<RequestId, Request>, item: &QueuedWork) -> bool {
     let Some(request) = item.id.and_then(|id| table.get(&id)) else {
         return false;
@@ -112,7 +112,7 @@ fn slot_is_running(table: &BTreeMap<RequestId, Request>, item: &QueuedWork) -> b
             .any(|it| it.is_running && place(it) == place(request))
 }
 
-/// Учёт работ, вопросов и подписок по хозяину.
+/// Учёт работ, вопросов и подписок по владельцу.
 pub(in crate::exec) struct Works {
     requests: BTreeMap<RequestId, Request>,
     open_questions: BTreeMap<QuestionId, OpenQuestion>,
@@ -198,7 +198,7 @@ impl Works {
         }
     }
 
-    /// Принимает ли полоса работу.
+    /// Принимает ли очередь работу.
     fn accepts_work(&self, lane: WorkQueue) -> bool {
         match lane {
             WorkQueue::Server(ServerProcess(server)) => self.subscriptions.contains_key(&server),
@@ -256,7 +256,8 @@ impl Works {
         }
     }
 
-    /// Освобождает место: запрос, кроме `but` и меняющего мир, и вопрос, которые его держат, сняты.
+    /// Освобождает место: запрос, кроме `but` и того, что должен дойти до конца, и вопрос, которые
+    /// его держат, отменены.
     fn cancel_slot(
         &mut self,
         owner: ComponentId,
@@ -291,8 +292,8 @@ impl Works {
         }
     }
 
-    /// Хозяин сброшен: его запросы, кроме меняющих мир, и вопросы сняты, вопросам к нему -
-    /// `Gone`.
+    /// Владелец сброшен: его запросы, кроме тех, что должны дойти до конца, и вопросы отменены,
+    /// вопросам к нему - `ServiceReset`.
     pub(in crate::exec) fn cancel_all_of(
         &mut self,
         part: ComponentId,
@@ -312,7 +313,7 @@ impl Works {
             .collect()
     }
 
-    /// Кончает подписки, чьё значение хозяин уронил; запросам в их полосы - отказ.
+    /// Кончает подписки, чьё значение владелец выбросил; запросам в их очереди - отказ.
     pub(in crate::exec) fn close_dropped_subscriptions(
         &mut self,
         world: &dyn System,
@@ -336,7 +337,7 @@ impl Works {
         self.open_questions.contains_key(&id)
     }
 
-    /// Последний ответ дан; `false` - вопрос уже снят.
+    /// Последний ответ дан; `false` - вопрос уже отменён.
     pub(in crate::exec) fn close_question(&mut self, id: QuestionId) -> bool {
         self.open_questions.remove(&id).is_some()
     }
@@ -346,7 +347,7 @@ impl Works {
         self.requests.contains_key(&id)
     }
 
-    /// Следующие работы полос в пределах их параллельности.
+    /// Следующие работы очередей в пределах их параллельности.
     pub(in crate::exec) fn take(&mut self) -> Vec<RunnableWork> {
         let (table, mut taken) = (&mut self.requests, Vec::new());
         for (&lane, queue) in &mut self.queues {
@@ -380,7 +381,7 @@ impl Works {
         taken
     }
 
-    /// Знаки работ по порядку; у вида работ - с начала первой.
+    /// Значки работ по порядку; время каждого - с начала первой его работы.
     pub(in crate::exec) fn indicators(&self) -> Vec<(WorkIndicator, Instant)> {
         let mut signs: Vec<(WorkIndicator, Instant)> = Vec::new();
         for (sign, since) in self.requests.values().filter_map(|it| it.indicator) {
@@ -401,7 +402,7 @@ impl Works {
         self.queues.values().any(keeps)
     }
 
-    /// Конец работы: сообщение хозяину; у отменённой и у отправки - ничего.
+    /// Конец работы: сообщение владельцу; у отменённой и у отправки - ничего.
     pub(in crate::exec) fn finish_work(
         &mut self,
         done: FinishedWork,
@@ -433,7 +434,7 @@ impl Works {
         }
     }
 
-    /// Пришедшее само: сообщение хозяину; от конченой подписки и отменённому вопросу - ничего.
+    /// Пришедшее само: сообщение владельцу; от конченой подписки и отменённому вопросу - ничего.
     pub(in crate::exec) fn accept_background(&mut self, arrival: BackgroundMessage) -> Option<Msg> {
         match arrival {
             BackgroundMessage::Item(id, msg) => self.subscriptions.contains_key(&id).then_some(msg),

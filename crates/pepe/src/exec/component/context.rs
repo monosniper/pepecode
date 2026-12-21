@@ -51,14 +51,14 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::Event(event.into()));
     }
 
-    /// Клавиши - области `area`; у строки, которая их взяла, просьба их не отнимает.
+    /// Фокус - области `area`; у строки, которая его взяла, просьба его не отнимает.
     pub fn focus(&mut self, area: AreaRef) {
         panic_injection::checkpoint();
         let pointer = false;
         self.effects.steps.push(Step::Focus { area, pointer });
     }
 
-    /// Действие - области `at` или её предку, затем дому.
+    /// Действие - области `at` или её предку, затем обработчику по умолчанию.
     pub fn act(&mut self, act: Action, source: InputSource, at: AreaRef) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::Action(act, source, at));
@@ -70,7 +70,7 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::CapturePointer(C::ID, grab));
     }
 
-    /// Захваченный указатель больше не нужен: шагов протяжки и отпускания не будет.
+    /// Захваченный указатель больше не нужен: шагов перетаскивания и отпускания не будет.
     pub fn release_pointer(&mut self) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::ReleasePointer(C::ID));
@@ -118,14 +118,14 @@ impl<'a, C: Component> Cx<'a, C> {
         self.effects.steps.push(Step::Exit);
     }
 
-    /// Открыт проект `root`: корень публикует исполнитель, просит один `Session`, когда `Guard`
-    /// согласился.
+    /// Открыт проект `root`: корень публикует исполнитель, просит один `Session`, когда
+    /// `UnsavedChanges` согласился.
     pub fn set_project(&mut self, root: std::path::PathBuf) {
         panic_injection::checkpoint();
         self.effects.steps.push(Step::Project(root));
     }
 
-    /// Запрос полосе: сохранённый ответ, если полоса его помнит, затем свежий или отказ.
+    /// Запрос очереди работ: сохранённый ответ, если очередь его помнит, затем свежий или отказ.
     pub fn query<V: Send + 'static>(
         &mut self,
         query: Query<V>,
@@ -142,7 +142,7 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Запрос работы с ходом (`Query::stepped`): номера шагов - сообщениями `step` до ответа.
+    /// Запрос работы с ходом (`Query::with_progress`): номера шагов - сообщениями `step` до ответа.
     pub fn query_with_progress<V: Send + 'static>(
         &mut self,
         query: Query<V>,
@@ -177,8 +177,9 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Мир сменился не нашей работой или нашей командой: сохранённые ответы полосы `lane` о том,
-    /// что назвал `touch`, устарели. Уведомление процесса старит их само: `tell`.
+    /// Снаружи что-то сменилось не нашей работой или нашей командой: сохранённые ответы очереди
+    /// работ `lane` о том, что назвал `touch`, устарели. Уведомление процесса старит их само:
+    /// `notify`.
     pub fn invalidate_answers(&mut self, lane: WorkQueue, touch: Invalidation) {
         panic_injection::checkpoint();
         self.effects.works.push(WorkOp::Invalidate {
@@ -187,7 +188,8 @@ impl<'a, C: Component> Cx<'a, C> {
         });
     }
 
-    /// Запрос или вопрос с местом `slot` не нужен; работу, которая меняет мир, это не снимает.
+    /// Запрос или вопрос с местом `slot` не нужен; работу, которая должна дойти до конца, это не
+    /// отменяет.
     pub fn cancel(&mut self, slot: RequestSlot) {
         panic_injection::checkpoint();
         let owner = C::ID;

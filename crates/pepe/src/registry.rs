@@ -1,5 +1,5 @@
-//! Единственное место списков: компоненты, службы, события, семейства ключей, виды областей,
-//! дома действий. Запись - одна строка.
+//! Единственное место списков: компоненты, службы, события, роды видов, виды областей,
+//! обработчики действий по умолчанию. Запись - одна строка.
 
 use std::path::PathBuf;
 
@@ -97,7 +97,7 @@ macro_rules! events {
 }
 pub(crate) use events;
 
-/// Семейства ключей: имя, поле опубликованного, тип ключа.
+/// Роды видов: имя, поле опубликованного, тип рода.
 macro_rules! view_types {
     ($into:ident) => {
         $into! {
@@ -186,16 +186,16 @@ pub(crate) use view_types;
 pub enum AreaId {
     Root,
     Frame,
-    /// Края окна, за которые меняют его размер.
+    /// Граница окна, за которую меняют его размер.
     ResizeBorder,
-    /// Рама вокруг островов.
+    /// Скруглённые углы панелей.
     PaneCorners,
     Editor,
     /// Полоса вкладок левой или правой панели.
     TabBar {
         right: bool,
     },
-    /// Несомое под указателем: вкладка, строки дерева.
+    /// Перетаскиваемое под указателем: вкладка, строки дерева.
     DragPreview,
     Text(PathBuf),
     InputLine,
@@ -209,7 +209,7 @@ pub enum AreaId {
     Menu,
     /// Список дополнения.
     Completion,
-    /// Окошко стоящего вопроса.
+    /// Окошко вопроса о файле.
     FileQuestion(FileQuestionId),
     InfoPopup,
     /// Подсказка параметров у курсора.
@@ -226,7 +226,7 @@ pub enum AreaId {
     Tree,
     /// Список владельца на месте дерева.
     PanelList,
-    /// Полоска спрятанной панели файлов.
+    /// Свёрнутая панель файлов.
     CollapsedPanel,
     /// Поле имени в строке дерева.
     NameField,
@@ -236,14 +236,14 @@ pub enum AreaId {
     Blame(PathBuf),
     /// Предпросмотр справа от текста.
     Preview(PathBuf),
-    /// Полоса крошек под текстом.
+    /// Полоса хлебных крошек под текстом.
     Breadcrumbs(PathBuf),
     /// Стартовый экран.
     Welcome,
 }
 
-/// Знак работы в строке статуса. Его зажигает работа (`Query::sign`) или вид чужого процесса
-/// (`Activity`).
+/// Значок работы в строке статуса. Его показывает работа (`Query::indicator`) или вид чужого
+/// процесса (`Activity`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum WorkIndicator {
     Opening,
@@ -269,7 +269,7 @@ pub enum WorkIndicator {
     Installing,
 }
 
-/// Знаки, которых зажечь некому: номер задачи плана, с которой появится хозяин.
+/// Значки, которые показать некому: номер задачи плана, с которой появится владелец.
 #[cfg(test)]
 pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
 
@@ -283,7 +283,7 @@ pub(crate) fn edited<'a>(seen: &ViewReader<'a>) -> impl Iterator<Item = &'a Snap
     texts.filter(|text| text.dirty).map(|text| &text.snapshot)
 }
 
-/// Переход: у знака текста - его цели, иначе - по действию.
+/// Переход: у значка в тексте - его цели, иначе - по действию.
 fn navigation_msg(key: KeyAction, source: InputSource, at: AreaRef) -> Option<Msg> {
     Some(match (key, source, at.area) {
         (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
@@ -297,8 +297,8 @@ fn navigation_msg(key: KeyAction, source: InputSource, at: AreaRef) -> Option<Ms
     })
 }
 
-/// Дом действия, нажатого указателем в точке окна `point`: о точке знает только меню проекта,
-/// оно встаёт под заголовком у неё.
+/// Обработчик по умолчанию действия, нажатого указателем в точке окна `point`: о точке знает
+/// только меню проекта, оно встаёт под заголовком у неё.
 pub(crate) fn default_handler_at(
     act: Action,
     source: InputSource,
@@ -319,8 +319,8 @@ pub(crate) fn default_handler_at(
     }
 }
 
-/// Дом действия: сообщение его владельцу; `at` - область, от которой действие пришло. Дома нет у
-/// действий, которые берут только области.
+/// Обработчик действия по умолчанию: сообщение его владельцу; `at` - область, от которой
+/// действие пришло. Обработчика по умолчанию нет у действий, которые берут только области.
 pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> Option<Msg> {
     if let Action::Key(
         key @ (KeyAction::CodeDefinition | KeyAction::CodeImplementation | KeyAction::CodeUsages),

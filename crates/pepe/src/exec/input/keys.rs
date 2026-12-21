@@ -1,4 +1,5 @@
-//! Клавиши: цепочка звеньев, что звено читает в нажатии, путь действия до хозяина.
+//! Клавиши: цепочка обработчиков нажатия, что обработчик читает в нажатии, путь действия до
+//! владельца.
 
 use pepe_lib::keymap::{Bindings, key_press::KeyPress, parent};
 use pepe_ui::{
@@ -33,7 +34,7 @@ const NO_REPEAT: &[KeyAction] = &[
     KeyAction::RecentForget,
 ];
 
-/// Правка текста: поверх экрана, который держит клавиши, её не делают.
+/// Правка текста: поверх экрана с фокусом её не делают.
 const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditUndo,
     KeyAction::EditRedo,
@@ -59,7 +60,7 @@ fn has_extra_modifier(act: KeyAction, mods: Mods) -> bool {
     }
 }
 
-/// Место звена в цепочке клавиш сверху вниз.
+/// Место обработчика нажатия в цепочке клавиш сверху вниз.
 fn context_priority(context: Context) -> usize {
     const ORDER: [Context; 16] = [
         Context::Drag,
@@ -93,7 +94,7 @@ const SETTINGS_IGNORED: &[KeyAction] = &[
     KeyAction::ReplaceInFile,
 ];
 
-/// Чем экран с клавишами отказывает правке текста под ним и что он пропускает молча.
+/// Чем экран с фокусом отказывает правке текста под ним и что он пропускает молча.
 fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
     match context {
         Context::Settings => Some((
@@ -113,23 +114,23 @@ fn refusal(context: Context) -> Option<(UiText, &'static [KeyAction])> {
     }
 }
 
-/// Нажатие, прочитанное звеном.
+/// Нажатие, прочитанное обработчиком.
 #[derive(Debug, PartialEq)]
 enum KeyMeaning {
-    /// Действие звена.
+    /// Действие обработчика.
     ContextAction(KeyAction),
-    /// Сочетание окна: оно мимо звена, если звено не держит его само.
+    /// Сочетание окна: оно мимо обработчика, если обработчик не держит его сам.
     GlobalAction(KeyAction),
     /// Действия нет.
     Nothing,
-    /// Нажатие не этому звену.
+    /// Нажатие не этому обработчику.
     NotForContext,
 }
 
-/// Куда нажатие идёт от звена, которое его не взяло.
+/// Куда нажатие идёт от обработчика, который его не взял.
 #[derive(Debug, PartialEq)]
 enum Unhandled {
-    /// К звену ниже.
+    /// К обработчику ниже.
     Down,
     /// Никуда.
     Stop,
@@ -203,7 +204,8 @@ impl KeyLookup<'_> {
                 let text = |act: &KeyAction| {
                     shift && matches!(act, KeyAction::EditCopy | KeyAction::EditCut)
                 };
-                // Сочетание с лишним модификатором - не действие звена: оно идёт ниже, к тексту.
+                // Сочетание с лишним модификатором - не действие обработчика: оно идёт ниже,
+                // к тексту.
                 let stray = |act: &KeyAction| {
                     self.shortcut
                         .is_some_and(|it| has_extra_modifier(*act, it.mods))
@@ -235,7 +237,7 @@ impl KeyLookup<'_> {
         }
     }
 
-    /// Путь нажатия от звена `context`, которое прочло `reading` и не взяло его.
+    /// Путь нажатия от обработчика `context`, который прочёл `reading` и не взял его.
     fn route_unhandled(&self, context: Context, reading: &KeyMeaning) -> Unhandled {
         match context {
             Context::Drag
@@ -252,7 +254,7 @@ impl KeyLookup<'_> {
         }
     }
 
-    /// Нажатие над текстом под экраном, который держит клавиши.
+    /// Нажатие над текстом под экраном с фокусом.
     fn pass_to_text_below(
         &self,
         context: Context,
@@ -303,7 +305,7 @@ fn normalize_enter(reading: KeyMeaning, context: Context, view: &AreaView) -> Ke
     }
 }
 
-/// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих знаков.
+/// Набранное: без Ctrl и Alt, вне меню и без Super, и без управляющих символов.
 fn typed(press: &KeyPress, context: Context) -> Option<&str> {
     let held = [Mods::CTRL, Mods::ALT, Mods::SUPER];
     let held = held
@@ -315,12 +317,12 @@ fn typed(press: &KeyPress, context: Context) -> Option<&str> {
     text.filter(|text| plain && !text.chars().any(char::is_control))
 }
 
-/// Кто дал области место; у корня и оверлея - никто.
+/// Кто дал области место; у корня и окошка поверх - никто.
 pub(super) fn parent_area<'a>(seen: &ViewReader<'a>, area: &AreaRef) -> Option<&'a AreaRef> {
     seen.place(area).map(|(by, _)| by).filter(|by| *by != area)
 }
 
-/// Звенья цепочки клавиш сверху вниз: лист фокуса с предками и оверлеи по своим слоям.
+/// Обработчики нажатия сверху вниз: область с фокусом с предками и окошки поверх по своим слоям.
 fn key_handlers<'a>(seen: &ViewReader<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     let Some(stack) = seen.read::<Stack>(&()) else {
         return Vec::new();
@@ -348,7 +350,7 @@ fn key_handlers<'a>(seen: &ViewReader<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     over.into_iter().chain(path).chain(below).collect()
 }
 
-/// Звено, которое берёт все нажатия сочетаниями; под окошком вопроса его нет.
+/// Обработчик, который берёт все нажатия сочетаниями; под окошком вопроса его нет.
 fn shortcut_capturer<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a AreaRef> {
     let modal = |view: &AreaView| {
         view.key_handling
@@ -364,7 +366,8 @@ fn shortcut_capturer<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a Ar
         .map(|(area, _)| *area)
 }
 
-/// Есть ли у действия `act` у области `at` хозяин: она сама, предок или дом.
+/// Есть ли у действия `act` у области `at` владелец: она сама, предок или обработчик по
+/// умолчанию.
 pub fn has_handler(seen: &mut TrackingReader, act: KeyAction, at: &AreaRef) -> bool {
     let mut next = Some(at);
     while let Some(area) = next {
@@ -500,7 +503,7 @@ impl Exec {
         }
     }
 
-    /// Область, куда ведут клавиши редактора, у кого бы они ни были.
+    /// Область, куда идут клавиши редактора, у кого бы ни был фокус.
     pub(super) fn text_area(&self) -> AreaRef {
         let seen = self.views();
         let mut leaf = &EDITOR;
@@ -519,7 +522,6 @@ impl Exec {
         self.run();
     }
 
-    /// Действие - дому.
     pub(super) fn send_to_default_handler(
         &mut self,
         act: Action,
@@ -531,7 +533,6 @@ impl Exec {
         }
     }
 
-    /// Лист фокуса.
     pub(super) fn focused_area(&self) -> AreaRef {
         let stack = self.read::<Stack>(&());
 
@@ -539,7 +540,7 @@ impl Exec {
     }
 
     /// Действие мимо цепочки клавиш: области `at` или ближайшему предку, у которого оно есть,
-    /// иначе дому. Оверлеи в этом пути не стоят.
+    /// иначе обработчику по умолчанию. Окошек поверх в этом пути нет.
     pub(in crate::exec) fn route(&mut self, act: Action, source: InputSource, at: AreaRef) {
         let seen = self.views();
         if let Action::Key(act) = act {

@@ -46,7 +46,7 @@ pub enum FieldOutcome {
     /// Текст прежний.
     Unchanged,
     Edited,
-    /// Положить `text` в буфер обмена; `cut` - положено, и выделенное стирает `cut_out`.
+    /// Положить `text` в буфер обмена; `cut` - положено, и выделенное стирает `delete_cut_text`.
     Copy {
         text: String,
         cut: bool,
@@ -166,7 +166,7 @@ impl Field {
         self.0.press(at, clicks, extend);
     }
 
-    /// Нажатый указатель ведут над колонкой `x`: выделение тянется за ним.
+    /// Нажатый указатель тянут над колонкой `x`: выделение тянется за ним.
     pub fn drag_selection(&mut self, (x, spot): (f64, FieldLayout), by: (&Fonts, Scale)) {
         let at = field_at(by, spot, self.input(), x);
         self.0.place(at, true);

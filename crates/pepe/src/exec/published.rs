@@ -1,4 +1,4 @@
-//! Опубликованное: семейства экземпляров, их версии и чтение.
+//! Опубликованное: роды видов, виды, их версии и чтение.
 
 use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
@@ -11,16 +11,16 @@ use super::{
 use crate::registry::Style;
 use pepe_ui::draw::{Fonts, USUAL, UiStyle};
 
-/// Семейство публикует один компонент `C`.
+/// Виды рода публикует один компонент `C`.
 pub struct SinglePublisher<C>(PhantomData<fn(C)>);
 
-/// Экземпляры семейства публикуют многие; чей экземпляр, говорит его id.
+/// Виды рода публикуют многие; чей вид, говорит его id.
 pub struct AnyPublisher;
 
-/// Семейство публикует исполнитель.
+/// Виды рода публикует исполнитель.
 pub struct ExecPublisher;
 
-/// Кто публикует экземпляр `Id`; `None` - исполнитель.
+/// Кто публикует вид `Id`; `None` - исполнитель.
 pub trait PublisherKind<Id> {
     fn publisher(id: &Id) -> Option<ComponentId>;
 }
@@ -43,12 +43,12 @@ impl<Id> PublisherKind<Id> for ExecPublisher {
     }
 }
 
-/// Id экземпляра семейства многих публикующих.
+/// Id вида рода, у которого много публикующих.
 pub trait HasPublisher {
     fn publisher(&self) -> ComponentId;
 }
 
-/// Компоненту `C` можно питать семейство.
+/// Компоненту `C` можно публиковать виды рода.
 pub trait CanBePublishedBy<C> {}
 
 impl<C> CanBePublishedBy<C> for SinglePublisher<C> {}
@@ -60,7 +60,7 @@ pub trait ViewType: Sized + 'static {
     type Value: PartialEq + Debug;
 }
 
-/// Место семейства в опубликованном; выводит `list::families!`.
+/// Место рода вида в опубликованном; выводит `registry::view_types!`.
 pub trait StoredView: ViewType {
     fn table(published: &Published) -> &Table<Self>;
     fn view_id(id: &Self::Id) -> ViewId;
@@ -74,12 +74,12 @@ struct VersionedValue<V> {
 
 pub struct Table<K: ViewType>(BTreeMap<K::Id, VersionedValue<K::Value>>);
 
-/// Что сделала публикация экземпляра.
+/// Что сделала публикация вида.
 #[derive(Clone, Copy, PartialEq)]
 pub(super) enum PutResult {
     Unchanged,
     Changed,
-    /// Экземпляр появился или исчез: сменился и список семейства.
+    /// Вид появился или исчез: сменился и список видов рода.
     AddedOrRemoved,
 }
 
@@ -119,15 +119,14 @@ macro_rules! declare {
             pub const ALL: &[ViewTypeId] = &[$($(#[$on])? ViewTypeId::$name,)+];
         }
 
-        /// Экземпляр семейства.
         #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
         pub enum ViewId { $($(#[$on])? $name(<$path as ViewType>::Id),)+ }
 
-        /// Посчитанный вид экземпляра.
+        /// Посчитанное значение вида.
         #[derive(Debug)]
         pub enum ViewValue { $($(#[$on])? $name(<$path as ViewType>::Value),)+ }
 
-        /// Всё опубликованное; версии всех экземпляров - из одного счётчика.
+        /// Всё опубликованное; версии всех видов - из одного счётчика.
         pub struct Published {
             $($(#[$on])? $field: Table<$path>,)+
             version: u64,
@@ -152,14 +151,14 @@ macro_rules! declare {
                 }
             }
 
-            /// Живые экземпляры семейства.
+            /// Живые виды рода.
             pub(super) fn all(&self, family: ViewTypeId) -> Vec<ViewId> {
                 match family {
                     $($(#[$on])? ViewTypeId::$name => self.$field.0.keys().cloned().map(ViewId::$name).collect(),)+
                 }
             }
 
-            /// Живые экземпляры, которые опубликовал `part`.
+            /// Живые виды, которые опубликовал `part`.
             pub(super) fn published_by(&self, part: ComponentId) -> Vec<ViewId> {
                 let mut all = Vec::new();
                 $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(ViewId::$name));)+
@@ -174,7 +173,7 @@ macro_rules! declare {
                 match self { $($(#[$on])? ViewId::$name(_) => ViewTypeId::$name,)+ }
             }
 
-            /// Кто публикует экземпляр.
+            /// Кто публикует вид.
             pub fn publisher(&self) -> Option<ComponentId> {
                 match self {
                     $($(#[$on])? ViewId::$name(id) => <<$path as ViewType>::Publisher as PublisherKind<_>>::publisher(id),)+
@@ -206,7 +205,8 @@ impl Published {
     }
 }
 
-/// Чтение опубликованного. Ссылки живут столько, сколько доставка, а не столько, сколько `Seen`.
+/// Чтение опубликованного. Ссылки живут столько, сколько доставка, а не столько, сколько сам
+/// `ViewReader`.
 #[derive(Clone, Copy)]
 pub struct ViewReader<'a> {
     pub(super) published: &'a Published,
@@ -284,7 +284,7 @@ impl<'a> ViewReader<'a> {
     }
 }
 
-/// Что прочёл вид экземпляра.
+/// Что прочёл вид при пересчёте.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub(super) enum Dependency {
     View(ViewId),

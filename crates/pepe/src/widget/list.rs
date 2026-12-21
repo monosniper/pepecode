@@ -84,7 +84,7 @@ impl ListScroll {
         }
     }
 
-    /// Строка `row` видна, доезд прерван.
+    /// Строка `row` видна, плавная прокрутка прервана.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
         let (edges, view) = rows.place(row);
         self.position += self
@@ -102,21 +102,21 @@ impl ListScroll {
         }
     }
 
-    /// Сдвиг на `path` сразу, доезд прерван.
+    /// Сдвиг на `path` сразу, плавная прокрутка прервана.
     pub fn scroll_by(&mut self, path: f64, rows: Rows, now: Instant) {
         let to = self.scroll.drawn(self.position, now) + path;
         self.stop_animation(now);
         self.position = to.clamp(0.0, rows.max_top());
     }
 
-    /// Шаг клавишей на `lines` строк: с доездом, как щелчок колеса.
+    /// Шаг клавишей на `lines` строк: с плавной прокруткой, как щелчок колеса.
     pub fn scroll_smoothly(&mut self, lines: f64, rows: Rows, now: Instant) {
         self.position += self
             .scroll
             .wheel(WheelInput::Notch(lines), self.span(rows), now);
     }
 
-    /// Доезд прерван на нарисованном.
+    /// Плавная прокрутка прервана на нарисованном.
     pub fn stop_animation(&mut self, now: Instant) {
         self.position += self.scroll.stop(self.position, now);
     }
@@ -150,7 +150,7 @@ impl ListScroll {
         self.scroll.drawn(self.position, now)
     }
 
-    /// До какого времени строки едут и кадр нужен каждый; стоят - `None`.
+    /// До какого времени строки движутся и кадр нужен каждый; стоят - `None`.
     pub fn animation_end(&self, now: Instant) -> Option<Instant> {
         let glide = self.animation().map(|glide| glide.end());
 
@@ -183,7 +183,7 @@ impl ListScroll {
     }
 }
 
-/// `Sight` с выбранной строкой.
+/// `ListScroll` с выбранной строкой.
 #[derive(Debug, Default)]
 pub struct List {
     selected: usize,
@@ -214,7 +214,7 @@ impl List {
         step(act, self.selected, rows, ends, skip)
     }
 
-    /// Выбрана строка `row`, за последней - последняя; она видна, доезд прерван.
+    /// Выбрана строка `row`, за последней - последняя; она видна, плавная прокрутка прервана.
     pub fn select(&mut self, row: usize, rows: Rows, now: Instant) {
         self.selected = row.min(rows.counts().0.saturating_sub(1));
         self.show(self.selected, rows, now);
@@ -226,12 +226,12 @@ impl List {
         self.selected = row;
     }
 
-    /// Строка `row` видна, доезд прерван.
+    /// Строка `row` видна, плавная прокрутка прервана.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
         self.scroll.show(row, rows, now);
     }
 
-    /// `Sight::wheel`.
+    /// `ListScroll::wheel`.
     pub fn wheel(
         &mut self,
         wheel: (MouseScrollDelta, TouchPhase),
@@ -252,12 +252,12 @@ impl List {
         self.scroll.drawn_top(now)
     }
 
-    /// До какого времени список едет и кадр нужен каждый; стоит - `None`.
+    /// До какого времени список движется и кадр нужен каждый; стоит - `None`.
     pub fn animation_end(&self, now: Instant) -> Option<Instant> {
         self.scroll.animation_end(now)
     }
 
-    /// `Sight::visible`.
+    /// `ListScroll::visible`.
     pub fn visible(
         &self,
         size: (usize, usize),
@@ -267,7 +267,7 @@ impl List {
         self.scroll.visible(size, count, now)
     }
 
-    /// `Sight::under`.
+    /// `ListScroll::row_at`.
     pub fn row_at(
         &self,
         y: f64,

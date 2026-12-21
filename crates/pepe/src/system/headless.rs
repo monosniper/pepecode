@@ -1,5 +1,5 @@
-//! Окно без дисплея для инструмента замеров (`pepe --measure`): исполнитель над настоящим
-//! краем, взятые работы - потокам полос, итога можно ждать со сроком.
+//! Окно без дисплея для инструмента замеров (`pepe --measure`): исполнитель над настоящей
+//! системой, взятые работы - потокам очередей работ, итога можно ждать со сроком.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -10,7 +10,7 @@ pub struct HeadlessWindow {
     pub exec: Exec,
     pub system: Arc<RealSystem>,
     workers: WorkerThreads,
-    /// Работ отдано полосам и не вернулось.
+    /// Работ отдано очередям работ и не вернулось.
     pending: usize,
 }
 
@@ -30,7 +30,7 @@ impl HeadlessWindow {
         }
     }
 
-    /// Работы, взятые исполнителем, - потокам полос.
+    /// Работы, взятые исполнителем, - потокам очередей работ.
     pub fn start_works(&mut self) {
         let works = self.exec.take_works();
         self.pending += works.len();
@@ -59,7 +59,7 @@ impl HeadlessWindow {
         true
     }
 
-    /// Сколько работ у полос.
+    /// Сколько работ у очередей работ.
     pub fn pending(&self) -> usize {
         self.pending
     }

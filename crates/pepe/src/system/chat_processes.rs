@@ -64,13 +64,13 @@ impl ChatProcesses {
         }
     }
 
-    /// Процесс гаснет вместе с чатом.
+    /// Процесс останавливается вместе с чатом.
     pub(super) fn stop(&self, chat: SubscriptionId) {
         let chat = self.chats().remove(&chat);
         drop(chat);
     }
 
-    /// Гасит всё: чаты редактора не переживают.
+    /// Останавливает всё: чаты редактора не переживают.
     pub(super) fn close(&self) {
         let chats = std::mem::take(&mut *self.chats());
         drop(chats);
@@ -78,7 +78,7 @@ impl ChatProcesses {
 }
 
 /// Запускает claude и читает его события до конца вывода. Чат, закрытый до запуска процесса,
-/// процесс сразу гасит.
+/// процесс сразу останавливает.
 fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
     let ChatStart {
         command,

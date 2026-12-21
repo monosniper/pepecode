@@ -1,4 +1,4 @@
-//! Файлы: отметка, чтение, запись, спасённое.
+//! Файлы: отметка, чтение, запись, аварийные копии.
 
 use std::{
     fs, io,
@@ -64,12 +64,12 @@ pub(crate) fn rescue(state: Option<&Path>, root: &Path, text: &Snapshot) {
     }
 }
 
-/// Спасённое проекта `root`.
+/// Аварийные копии проекта `root`.
 pub(crate) fn rescued(state: Option<&Path>, root: &Path) -> Vec<RescuedFile> {
     state.map_or_else(Vec::new, |state| rescue_files::read(&recovery(state, root)))
 }
 
-/// Спасённое проекта `root` о файлах `files` убрано, если оно то же.
+/// Аварийные копии проекта `root` файлов `files` убраны, если они те же.
 pub(crate) fn forget_rescued(state: Option<&Path>, root: &Path, files: &[RescuedFile]) {
     if let Some(state) = state {
         rescue_files::forget_same(&recovery(state, root), files);

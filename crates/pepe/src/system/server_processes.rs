@@ -112,7 +112,7 @@ impl ServerProcesses {
     }
 
     /// Поток сервера: запуск, чтение до конца его вывода; не запустился - `NotStarted`, кончился -
-    /// `Lost`.
+    /// `Exited`.
     pub(super) fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>) {
         let (letters, queue) = mpsc::channel();
         let talk = ServerConnection {
@@ -134,7 +134,7 @@ impl ServerProcesses {
         });
     }
 
-    /// Дело к серверу `server`; погашенному - ничего.
+    /// Дело к серверу `server`; остановленному - ничего.
     fn with_connection<T>(
         &self,
         server: SubscriptionId,
@@ -190,7 +190,7 @@ impl ServerProcesses {
             .for_each(process::end);
     }
 
-    /// Гасит всё: серверы редактора не переживают.
+    /// Останавливает всё: серверы редактора не переживают.
     pub(super) fn close(&self) {
         let talks = std::mem::take(&mut *lock(&self.talks));
         let processes = talks.into_values().filter_map(|talk| talk.process);
@@ -198,7 +198,7 @@ impl ServerProcesses {
     }
 }
 
-/// Запускает сервер, здоровается и читает сказанное до конца вывода; отказ - не запустился.
+/// Запускает сервер, здоровается и читает его вывод до конца; отказ - не запустился.
 fn run_server(
     start: &ServerStart,
     (talks, queue): (&ServerConnections, Receiver<Value>),
@@ -228,7 +228,7 @@ fn run_server(
     if let Some(talk) = lock(talks).get_mut(&feed.id()) {
         talk.process = left.take();
     }
-    // Погашен, пока запускался.
+    // Остановлен, пока запускался.
     if let Some(process) = left {
         process::end(process);
         return Ok(());

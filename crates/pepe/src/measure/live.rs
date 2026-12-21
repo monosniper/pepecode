@@ -1,5 +1,6 @@
-//! Запуск до первого кадра с текстом, прокрутка колесом с доездом, набор - нажатие и кадр: тот
-//! же сценарий, что у окна без дисплея рабочего редактора (`pepe --measure`), его пороги.
+//! Запуск до первого кадра с текстом, прокрутка колесом с плавной прокруткой, набор - нажатие и
+//! кадр: тот же сценарий, что у окна без дисплея рабочего редактора (`pepe --measure`), его
+//! пороги.
 
 use std::time::{Duration, Instant};
 
@@ -13,7 +14,7 @@ use crate::exec::view::Point;
 const LAUNCHES: usize = 20;
 const KEYS: usize = 300;
 const WHEEL_STEPS: usize = 30;
-/// Сколько после шага колеса идут кадры доезда и через сколько друг за другом.
+/// Сколько после шага колеса идут кадры плавной прокрутки и через сколько друг за другом.
 const ANIMATION_DURATION: Duration = Duration::from_millis(250);
 const FRAME_INTERVAL: Duration = Duration::from_millis(8);
 
@@ -24,7 +25,7 @@ pub(super) fn rows() -> Vec<Measure> {
         .collect()
 }
 
-/// Окно сценария `sample` с его файлом, показанным, и тишиной полос.
+/// Окно сценария `sample` с его файлом, показанным, и тишиной очередей работ.
 fn open_sample(sample: &Sample) -> Option<MeasuredWindow> {
     let mut rig = MeasuredWindow::new(&sample.root, &sample.state, sample.size);
     rig.open(&sample.file);
@@ -58,7 +59,8 @@ fn launch() -> Option<Measure> {
     Some(sample.measure("запуск до первого кадра", times, Percentile::P99))
 }
 
-/// Шаги колеса вниз над текстом и кадры доезда после каждого, как у окна: едет - пробуждение.
+/// Шаги колеса вниз над текстом и кадры плавной прокрутки после каждого, как у окна: движется -
+/// пробуждение.
 fn scroll() -> Option<Measure> {
     let sample = measure::scroll(false);
     let mut rig = open_sample(&sample)?;

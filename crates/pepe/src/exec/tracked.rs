@@ -1,4 +1,4 @@
-//! Отслеживаемое состояние: `&mut` к единице метит экземпляры, которые она питает.
+//! Отслеживаемое состояние: `&mut` к нему метит виды, которые от него зависят.
 
 use std::collections::BTreeMap;
 
@@ -7,7 +7,7 @@ use super::{
     published::{TrackingReader, ViewId, ViewType, ViewValue},
 };
 
-/// Единица состояния: чья она и какие экземпляры питает; выводит `feeds!`.
+/// Чьё состояние и какие виды от него зависят; выводит `views_from_state!`.
 pub trait TrackedState: Sized + 'static {
     type Owner: Component;
     type Id: Ord + Clone;
@@ -15,16 +15,16 @@ pub trait TrackedState: Sized + 'static {
     fn affected_views(id: &Self::Id, out: &mut dyn FnMut(ViewId));
 }
 
-/// Вид экземпляра семейства `K`: функция единицы и прочитанного чужого.
+/// Значение вида рода `K`: функция отслеживаемого состояния и прочитанного чужого.
 pub trait ComputeView<K: ViewType>: TrackedState {
     fn compute_view(&self, id: &Self::Id, seen: &mut TrackingReader) -> K::Value;
 }
 
-/// Виды компонента по экземпляру; выводит `feeds!`.
+/// Значения видов компонента по `ViewId`; выводит `views_from_state!`.
 pub trait ViewSource {
-    /// Вид экземпляра `key`; `None` - единицы нет.
+    /// Значение вида `key`; `None` - такого отслеживаемого состояния нет.
     fn compute_view(&self, key: &ViewId, seen: &mut TrackingReader) -> Option<ViewValue>;
-    /// Экземпляры всех единиц.
+    /// Виды всех отслеживаемых состояний.
     fn view_ids(&self, out: &mut dyn FnMut(ViewId));
 }
 
@@ -37,7 +37,8 @@ impl<T: TrackedState> Default for TrackedMap<T> {
 }
 
 impl<T: TrackedState> TrackedMap<T> {
-    /// Единицы, которые есть у компонента с начала: их экземпляры публикует старт исполнителя.
+    /// Отслеживаемые состояния, которые есть у компонента с начала: их виды публикует старт
+    /// исполнителя.
     pub fn with_initial(units: impl IntoIterator<Item = (T::Id, T)>) -> Self {
         TrackedMap(units.into_iter().collect())
     }
@@ -46,7 +47,7 @@ impl<T: TrackedState> TrackedMap<T> {
         self.0.get(id)
     }
 
-    /// Id всех единиц - копией: перебор с правкой.
+    /// Id всех отслеживаемых состояний - копией: перебор с правкой.
     pub fn ids(&self) -> Vec<T::Id> {
         self.0.keys().cloned().collect()
     }
@@ -78,7 +79,8 @@ impl<T: TrackedState> TrackedMap<T> {
         Some(unit)
     }
 
-    /// Та же единица под id `new`; прежняя единица `new` выброшена. `None` - единицы `old` нет.
+    /// То же состояние под id `new`; прежнее состояние `new` выброшено. `None` - состояния `old`
+    /// нет.
     pub fn rename(&mut self, old: &T::Id, new: T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
         panic_injection::checkpoint();
         let unit = self.0.remove(old)?;
@@ -89,8 +91,8 @@ impl<T: TrackedState> TrackedMap<T> {
     }
 }
 
-/// Какие единицы компонента какие экземпляры питают. Запись экземпляра - и образец, и значение:
-/// `id` в ней - id единицы; значение, которое образцом не написать, - после `=`.
+/// От каких отслеживаемых состояний компонента зависят какие виды. Запись вида - и образец, и
+/// значение: `id` в ней - id состояния; значение, которое образцом не написать, - после `=`.
 macro_rules! views_from_state {
     (@value ($($shape:tt)+) $value:expr) => { $value };
     (@value ($($shape:tt)+)) => { $($shape)+ };
@@ -130,7 +132,7 @@ macro_rules! views_from_state {
                 seen: &mut $crate::exec::TrackingReader,
             ) -> Option<$crate::exec::ViewValue> {
                 let _ = &seen;
-                // Экземпляру с id `()` образец его не даёт.
+                // Виду с id `()` образец его не даёт.
                 $(
                     let $id = &();
                     let _ = $id;

@@ -1,4 +1,4 @@
-//! Редактор: исполнитель, край и компоненты.
+//! Редактор: исполнитель, система и компоненты.
 
 // Макрос `log!`.
 #[macro_use]
@@ -26,7 +26,7 @@ pub mod panes;
 pub mod popup;
 pub mod preview;
 pub mod requirements;
-// Край сценариев - настоящие файлы, часы и потоки.
+// Система сценариев - настоящие файлы, часы и потоки.
 pub mod claude_chats;
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
@@ -40,6 +40,6 @@ pub mod texts;
 pub mod vcs;
 pub mod viewers;
 pub mod widget;
-// Край: файлы, часы, процессы и потоки живут здесь.
+// Система: файлы, часы, процессы и потоки живут здесь.
 #[expect(clippy::disallowed_methods, clippy::disallowed_types)]
 pub mod system;

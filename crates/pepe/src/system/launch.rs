@@ -26,7 +26,7 @@ pub struct Launch {
 #[derive(Debug, PartialEq)]
 pub struct LaunchError(pub String, pub u8);
 
-/// Хеш коммита: 40 или 64 шестнадцатеричных знака.
+/// Хеш коммита: 40 или 64 шестнадцатеричных символа.
 fn is_revision(base: &str) -> bool {
     matches!(base.len(), 40 | 64) && base.bytes().all(|byte| byte.is_ascii_hexdigit())
 }

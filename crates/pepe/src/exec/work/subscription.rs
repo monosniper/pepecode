@@ -1,4 +1,4 @@
-//! Подписки: источник, конец у World, открытие.
+//! Подписки: источник, конец у `System`, открытие.
 
 use std::sync::{Arc, Weak, mpsc::Sender};
 
@@ -15,7 +15,7 @@ pub trait SubscriptionSource: Send + 'static {
     fn open(self, world: &dyn System, feed: SubscriptionSender<Self::Item>);
 }
 
-/// Конец подписки у `World`: каждое значение уходит хозяину сообщением.
+/// Конец подписки у `System`: каждое значение уходит владельцу сообщением.
 pub struct SubscriptionSender<T> {
     id: SubscriptionId,
     send: Arc<dyn Fn(T) + Send + Sync>,
@@ -40,13 +40,13 @@ impl<T> SubscriptionSender<T> {
     }
 }
 
-/// Пришедшее от `World` само.
+/// Пришедшее от `System` само.
 pub(in crate::exec) enum BackgroundMessage {
-    /// Значение подписки: сообщение хозяину.
+    /// Значение подписки: сообщение владельцу.
     Item(SubscriptionId, Msg),
     /// Ответ на отправленный вопрос.
     Reply(RequestId, FinishFn),
-    /// Шаг работы с ходом: сообщение хозяину, пока работа не снята и не кончена.
+    /// Шаг работы с ходом: сообщение владельцу, пока работа не отменена и не кончена.
     Progress(RequestId, Msg),
 }
 
@@ -70,7 +70,7 @@ impl Subscription {
         self.id
     }
 
-    /// Полоса процесса.
+    /// Очередь работ процесса.
     pub fn queue(&self) -> WorkQueue {
         WorkQueue::Server(ServerProcess(self.id))
     }

@@ -125,7 +125,7 @@ impl PartialEq for Inlays {
     }
 }
 
-/// Ответ сервера языка; отказ - его слова. Полоса помнит только ответы.
+/// Ответ сервера языка; отказ - его слова. Очередь работ помнит только ответы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 

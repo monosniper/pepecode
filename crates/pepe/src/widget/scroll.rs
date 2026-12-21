@@ -1,5 +1,6 @@
-//! Прокрутка: колесо, доезд, инерция, предел, показ места, полоса. Место - у владельца: верх
-//! текста в рядах, верх списка в строках или пикселях. Действие отдаёт, на сколько его сдвинуть.
+//! Прокрутка: колесо, плавная прокрутка, инерция, предел, показ места, полоса. Место - у
+//! владельца: верх текста в рядах, верх списка в строках или пикселях. Действие отдаёт, на
+//! сколько его сдвинуть.
 
 use std::time::{Duration, Instant};
 
@@ -19,12 +20,12 @@ pub struct ScrollRange {
     pub max: f64,
 }
 
-/// Доезд: убывающая добавка к месту.
+/// Плавная прокрутка: убывающая добавка к месту.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct MoveAnimation {
-    /// Путь от начала доезда.
+    /// Путь от начала плавной прокрутки.
     path: f64,
-    /// Его часть за пределом: до предела доезд идёт, будто предела нет.
+    /// Его часть за пределом: до предела плавная прокрутка идёт, будто предела нет.
     overshoot: f64,
     /// Время, за которое остаток пути сокращается в e раз, в секундах.
     decay: f64,
@@ -95,7 +96,8 @@ impl MoveAnimation {
         self.overshoot - self.remaining(now)
     }
 
-    /// Тот же доезд у места, которое едет навстречу и меряется единицами в `unit` раз мельче.
+    /// Та же плавная прокрутка у места, которое движется навстречу и меряется единицами в `unit`
+    /// раз мельче.
     pub fn reversed_in_units(self, unit: f64) -> MoveAnimation {
         MoveAnimation {
             path: -self.path * unit,
@@ -113,7 +115,7 @@ pub(super) fn take_whole_steps(path: &mut f64, unit: f64) -> isize {
     steps as isize
 }
 
-/// Прокрутка целыми рядами, без доезда.
+/// Прокрутка целыми рядами, без плавной прокрутки.
 #[derive(Debug, Default)]
 pub struct RowScroll {
     /// Путь пальцев, ещё не набравший на ряд.
@@ -140,7 +142,7 @@ impl RowScroll {
     }
 }
 
-/// Остаток прерванного доезда.
+/// Остаток прерванной плавной прокрутки.
 #[derive(Clone, Copy, Debug)]
 pub struct PausedAnimation {
     path: f64,
@@ -168,9 +170,9 @@ pub struct Scroll {
     animation: Option<MoveAnimation>,
     /// Недавний путь пальцев с затуханием `VELOCITY_DECAY` и когда он посчитан.
     impulse: Option<(f64, Instant)>,
-    /// Когда прокручивали; пока едет - конец доезда.
+    /// Когда прокручивали; пока движется - конец плавной прокрутки.
     last_scroll: Option<Instant>,
-    /// Когда прокручивали до нынешнего доезда: прерванный до первого шага, он полосы не
+    /// Когда прокручивали до нынешней плавной прокрутки: прерванная до первого шага, она полосы не
     /// показывает.
     previous_scroll: Option<Instant>,
     /// Где внутри ползунка его держат.
@@ -193,7 +195,7 @@ impl Scroll {
         self.animation.is_some_and(|glide| now < glide.end)
     }
 
-    /// Щелчки копятся в доезде, пальцы двигают сразу, оторванные дают инерцию.
+    /// Щелчки копятся в плавной прокрутке, пальцы двигают сразу, оторванные дают инерцию.
     pub fn wheel(&mut self, wheel: WheelInput, span: ScrollRange, now: Instant) -> f64 {
         let drawn = self.drawn(span.position, now);
         match wheel {
@@ -221,7 +223,7 @@ impl Scroll {
         }
     }
 
-    /// Сдвиг на `path` сразу: доезд прерван.
+    /// Сдвиг на `path` сразу: плавная прокрутка прервана.
     pub fn scroll_by(&mut self, path: f64, span: ScrollRange, now: Instant) -> f64 {
         let drawn = self.drawn(span.position, now);
         let to = clamp_to_range(drawn + path, drawn, span.max);
@@ -233,7 +235,7 @@ impl Scroll {
         to - span.position
     }
 
-    /// Доезд на `lines` строк, после которого строка `row` видна среди `page`.
+    /// Плавная прокрутка на `lines` строк, после которой строка `row` видна среди `page`.
     pub fn page(
         &mut self,
         (row, page): (f64, f64),
@@ -247,8 +249,8 @@ impl Scroll {
         self.start(drawn, path, NOTCH_DECAY, span, now)
     }
 
-    /// Отрезок от `from` до `to` виден в окне размером `view`, длиннее окна - с начала; доезд
-    /// прерван.
+    /// Отрезок от `from` до `to` виден в окне размером `view`, длиннее окна - с начала; плавная
+    /// прокрутка прервана.
     pub fn scroll_into_view(
         &mut self,
         (from, to): (f64, f64),
@@ -265,8 +267,8 @@ impl Scroll {
         stopped + shift
     }
 
-    /// Переход к ряду `row` в окне из `page` рядов: ряд виден, с `center` - в середине; доезд
-    /// прерван.
+    /// Переход к ряду `row` в окне из `page` рядов: ряд виден, с `center` - в середине; плавная
+    /// прокрутка прервана.
     pub fn scroll_to_row(
         &mut self,
         (row, center): (usize, bool),
@@ -287,7 +289,7 @@ impl Scroll {
         top - at
     }
 
-    /// Доезд прерван на нарисованном, скорость пальцев забыта.
+    /// Плавная прокрутка прервана на нарисованном, скорость пальцев забыта.
     pub fn stop(&mut self, at: f64, now: Instant) -> f64 {
         let shift = self.drawn(at, now) - at;
         self.cancel_animation(now);
@@ -296,7 +298,7 @@ impl Scroll {
         shift
     }
 
-    /// Место сейчас сменится мимо прокрутки: доезд стоит на нарисованном до `resume`.
+    /// Место сейчас сменится мимо прокрутки: плавная прокрутка стоит на нарисованном до `resume`.
     pub fn pause(&mut self, at: f64, now: Instant) -> (f64, Option<PausedAnimation>) {
         let shift = self.drawn(at, now) - at;
         let moving = self.animation.filter(|glide| now < glide.end);
@@ -328,7 +330,7 @@ impl Scroll {
         shift
     }
 
-    /// Ползунок ведут на высоте `y` области: взят в месте нажатия, мимо ползунка - серединой.
+    /// Ползунок тянут на высоте `y` области: взят в месте нажатия, мимо ползунка - серединой.
     pub fn drag_bar(&mut self, y: f64, bar: ScrollbarGeometry, at: f64, now: Instant) -> f64 {
         let drawn = self.drawn(at, now);
         let Some(thumb) = bar.thumb(drawn) else {
@@ -350,7 +352,7 @@ impl Scroll {
         self.thumb_grab_offset = None;
     }
 
-    /// Указатель встал на полосу или сошёл с неё: гаснет она с этого времени.
+    /// Указатель встал на полосу или сошёл с неё: исчезает она с этого времени.
     pub fn hover_bar(&mut self, hovered: bool, now: Instant) {
         (self.hovered, self.last_scroll) = (hovered, Some(now));
     }
@@ -382,7 +384,7 @@ impl Scroll {
         }
     }
 
-    /// Доезд на `path` от нарисованного места `drawn`; место сразу конечное.
+    /// Плавная прокрутка на `path` от нарисованного места `drawn`; место сразу конечное.
     fn start(&mut self, drawn: f64, path: f64, decay: f64, span: ScrollRange, now: Instant) -> f64 {
         let goal = drawn + path;
         let to = clamp_to_range(goal, drawn, span.max);
@@ -396,7 +398,8 @@ impl Scroll {
         to - span.position
     }
 
-    /// Доезда нет; ехал - прокручивали до `now`, а не успел тронуться - прокрутки не было.
+    /// Плавной прокрутки нет; шла - прокручивали до `now`, а не успела тронуться - прокрутки не
+    /// было.
     fn cancel_animation(&mut self, now: Instant) {
         if let Some(glide) = self.animation.filter(|glide| now < glide.end) {
             self.last_scroll = match now > glide.start {
@@ -504,14 +507,14 @@ mod tests {
         assert_eq!(scroll.scrollbar_alpha(after(now, 1000)), 255);
         assert_eq!(scroll.scrollbar_alpha(after(now, 1100)), 127);
         assert_eq!(scroll.scrollbar_alpha(after(now, 1200)), 0);
-        // Под указателем видна, сошёл - гаснет с этого времени.
+        // Под указателем видна, сошёл - исчезает с этого времени.
         scroll.hover_bar(true, after(now, 4000));
         assert_eq!(scroll.scrollbar_alpha(after(now, 9000)), 255);
         assert_eq!(scroll.next_redraw(after(now, 4000)), None);
         scroll.hover_bar(false, after(now, 9000));
         assert_eq!(scroll.scrollbar_alpha(after(now, 10_100)), 127);
 
-        // Мимо ползунка - берётся серединой; доезд стоит.
+        // Мимо ползунка - берётся серединой; плавная прокрутка стоит.
         at += scroll.wheel(
             WheelInput::Notch(-30.0),
             ScrollRange {

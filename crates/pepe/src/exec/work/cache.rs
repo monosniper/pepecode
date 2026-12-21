@@ -1,4 +1,4 @@
-//! Память полос: ответы по версиям того, о чём они.
+//! Память очередей работ: ответы по версиям того, о чём они.
 
 use std::{collections::BTreeMap, path::PathBuf};
 
@@ -23,10 +23,10 @@ pub enum DependsOn {
 type Version = (u64, u64);
 type CacheKey = (String, DependsOn, Version);
 
-/// Сколько ответов помнит полоса, если их вид не говорит иного.
+/// Сколько ответов помнит очередь работ, если их вид не говорит иного.
 const DEFAULT_CACHE_LIMIT: usize = 256;
 
-/// Ответы полосы; лишние вытесняются по давности.
+/// Ответы очереди работ; лишние вытесняются по давности.
 pub(super) struct Cache<V> {
     entries: BTreeMap<CacheKey, (V, u64)>,
     use_counter: u64,
@@ -53,7 +53,7 @@ impl<V: Clone> Cache<V> {
     }
 }
 
-/// Память полосы: ответы и версии того, что отвечающему отправлено.
+/// Память очереди работ: ответы и версии того, что отвечающему отправлено.
 pub struct AnswerCache<V> {
     pub(super) cache: Cache<V>,
     global_version: u64,
@@ -98,7 +98,7 @@ impl<V> AnswerCache<V> {
     }
 }
 
-/// Память полос по типу ответа; у процесса - пока жива его подписка.
+/// Память очередей работ по типу ответа; у процесса - пока жива его подписка.
 #[derive(Default)]
 pub struct AnswerCaches {
     pub(super) server: BTreeMap<SubscriptionId, AnswerCache<ServerReply>>,
@@ -126,12 +126,12 @@ impl AnswerCaches {
     }
 }
 
-/// Ответ, который помнит полоса.
+/// Ответ, который помнит очередь работ.
 pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
-    /// Сколько таких ответов помнит полоса.
+    /// Сколько таких ответов помнит очередь работ.
     const CACHE_LIMIT: usize = DEFAULT_CACHE_LIMIT;
 
-    /// Память полосы `lane`; `None` - эта полоса таких ответов не помнит.
+    /// Память очереди работ `lane`; `None` - эта очередь таких ответов не помнит.
     fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>>;
 
     /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.

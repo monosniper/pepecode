@@ -1,4 +1,4 @@
-//! Край: часы, файлы и слежка, процессы серверов языка.
+//! Система: часы, файлы и слежка, процессы серверов языка.
 
 mod chat_processes;
 mod clipboard;
@@ -105,7 +105,7 @@ pub enum WatchEvent {
 }
 
 /// Запуск чата: команда из настроек, каталог, в котором он работает, сессия и стенограмма, в
-/// которую дописывается сказанное.
+/// которую дописываются ответы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatStart {
     pub command: String,
@@ -122,7 +122,7 @@ pub enum ChatEvent {
     Update(ChatUpdate),
 }
 
-/// Край; корзина - его же (`Bin`).
+/// Система; корзина - её же (`Trash`).
 pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
 
@@ -147,10 +147,10 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<String, String>;
     /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
     fn rescue(&self, root: &Path, text: &Snapshot);
-    /// Спасённое проекта `root`.
+    /// Аварийные копии проекта `root`.
     fn rescued(&self, root: &Path) -> Vec<RescuedFile>;
-    /// Спасённое проекта `root` о файлах `files` больше не нужно - если оно то же: спасённое
-    /// позже остаётся.
+    /// Аварийные копии проекта `root` файлов `files` больше не нужны - если они те же: записанные
+    /// позже остаются.
     fn forget_rescued(&self, root: &Path, files: &[RescuedFile]);
     /// Файл каталога состояния, путь от него; нет каталога или файла - `None`.
     fn read_state(&self, name: &Path) -> Option<Vec<u8>>;
@@ -167,7 +167,7 @@ pub trait System: Trash + Send + Sync {
     fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String>;
     /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
     fn copy(&self, clip: ClipboardText);
-    /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток полосы.
+    /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток очереди работ.
     fn paste(&self) -> ClipboardReadFn;
     /// Файлы проекта `root`, пути от него, и обрезан ли обход; `still` - нужны ли они ещё.
     fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool);
@@ -201,7 +201,7 @@ pub trait System: Trash + Send + Sync {
     /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка -
     /// `title`.
     fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
-    /// Процесс чата; сказанное им дописывается и в файл стенограммы.
+    /// Процесс чата; его ответы дописываются и в файл стенограммы.
     fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>);
     /// Сообщение пользователя чату.
     fn send_to_chat(&self, chat: SubscriptionId, text: &str);
@@ -263,6 +263,6 @@ pub trait System: Trash + Send + Sync {
     /// Отчёт о подключениях: git, GitHub, GitLab узла `gitlab`, ключи SSH; `root` - проект.
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
 
-    /// Подписки больше нет: слежка снята, процесс погашен.
+    /// Подписки больше нет: слежка остановлена, процесс остановлен.
     fn stop_subscription(&self, id: SubscriptionId);
 }

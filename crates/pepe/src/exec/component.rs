@@ -40,13 +40,13 @@ pub enum RedrawNeed {
     Nothing,
     /// Один кадр в срок: нарисованное к нему сменится само.
     AtDeadline,
-    /// Кадры всё время до срока и один после: нарисованное едет.
+    /// Кадры всё время до срока и один после: нарисованное плавно движется.
     UntilDeadline,
 }
 
 pub trait Component: ViewSource + Sized + 'static {
     const ID: ComponentId;
-    /// Семейства, за которыми следит.
+    /// Роды видов, за которыми следит.
     const WATCHES: &'static [ViewTypeId];
     type Msg: Debug + Send + Into<Msg> + 'static;
     type Event: Debug + Into<Event> + 'static;
@@ -55,7 +55,7 @@ pub trait Component: ViewSource + Sized + 'static {
 
     fn on(&mut self, _event: &Event, _cx: &mut Cx<Self>) {}
 
-    /// Экземпляр сменился, появился или исчез.
+    /// Вид сменился, появился или исчез.
     fn changed(&mut self, _key: &ViewId, _cx: &mut Cx<Self>) {}
 
     fn input(&mut self, _area: &AreaId, _input: Input, _cx: &mut Cx<Self>) {}
@@ -118,7 +118,7 @@ pub enum ExecEvent {
     /// Действия не сделать: почему.
     ActionRefused(UiText),
     ComponentPanicked(ComponentId),
-    /// Упал код вне компонентов, или сообщения пошли по кругу.
+    /// Паника в коде вне компонентов или бесконечный цикл сообщений.
     InternalError,
 }
 
@@ -127,7 +127,7 @@ pub enum ExecEvent {
 pub enum WindowOp {
     /// Окно идёт за указателем, пока кнопка зажата.
     DragMove,
-    /// Край окна идёт за указателем.
+    /// Граница окна идёт за указателем.
     DragResize(ResizeDirection),
     Minimize,
     /// Развернуть или вернуть прежний размер.
@@ -140,14 +140,14 @@ pub(super) enum Step {
     Event(Event),
     /// Опубликованное сменилось: наблюдателям.
     Changed(Vec<ViewId>),
-    /// Живые экземпляры и экземпляры оборванной доставки - сброшенному.
+    /// Живые виды и виды прерванной доставки - сброшенному.
     ResendViews(ComponentId, Vec<ViewId>),
     Input(AreaRef, Input),
     Focus {
         area: AreaRef,
         pointer: bool,
     },
-    /// Выбор в окошке стоящего вопроса - владельцу вопроса.
+    /// Выбор в окошке вопроса о файле - владельцу вопроса.
     FileQuestionAnswered {
         key: FileQuestionId,
         choice: usize,
@@ -160,7 +160,7 @@ pub(super) enum Step {
     Window(WindowOp),
     /// Текст - в буфер обмена.
     Copy(ClipboardText),
-    /// Вопрос службе; снятый до доставки - не доставляется.
+    /// Вопрос службе; отменённый до доставки - не доставляется.
     Ask {
         id: QuestionId,
         msg: Msg,
@@ -184,7 +184,7 @@ pub(super) enum Step {
     Project(std::path::PathBuf),
 }
 
-/// Что доставка сделала: тронутое, работа, шаги.
+/// Что доставка сделала: изменённое, работа, шаги.
 pub(super) struct Effects {
     pub(super) touched_views: BTreeSet<ViewId>,
     pub(super) works: Vec<WorkOp>,
@@ -220,10 +220,10 @@ impl Effects {
     }
 }
 
-/// Что осталось от оборванной доставки.
+/// Что осталось от прерванной доставки.
 #[derive(Default)]
 pub(super) struct InterruptedDelivery {
-    /// Экземпляры, о которых она говорила.
+    /// Виды, о которых она говорила.
     pub(super) view_ids: Vec<ViewId>,
     /// Заказанные в ней подписки.
     pub(super) new_subscriptions: Vec<NewSubscription>,
@@ -371,7 +371,7 @@ crate::registry::events!(declare_events);
 
 macro_rules! declare_services {
     ($($name:ident = $path:path;)+) => {
-        /// Вопрос `id` к службе `part` снят; `None` - это не служба.
+        /// Вопрос `id` к службе `part` отменён; `None` - это не служба.
         pub(super) fn withdrawn_msg(part: ComponentId, id: QuestionId) -> Option<Msg> {
             match part {
                 $(ComponentId::$name => Some(<$path as Service>::withdrawn_msg(id).into()),)+

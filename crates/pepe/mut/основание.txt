@@ -151,7 +151,7 @@
              .filter(|it| !under.keeps_focus && !self.input_keeps_focus(it))
          {
 @ exec/input/pointer.rs
- // Область с клавишами отвечает о точке иначе, чем без них.
+ // Область с фокусом отвечает о точке иначе, чем без него.
 -let Some((area, under)) = self.area_at(at, pressed) else {
 -return;
 -};

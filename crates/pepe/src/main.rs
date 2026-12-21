@@ -24,7 +24,7 @@ use pepe_lib::{
     viewers::picture,
 };
 
-/// Запасные шрифты системы (эмодзи, CJK): до них такие знаки рисуются заглушкой.
+/// Запасные шрифты системы (эмодзи, CJK): до них такие символы рисуются заглушкой.
 fn fonts() -> StartupTask {
     Box::new(|_| -> ApplyFn {
         let base = platform::system_fonts();

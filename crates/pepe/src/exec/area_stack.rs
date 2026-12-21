@@ -1,4 +1,4 @@
-//! `Stack`: порядок видимых областей и выбор на верхнем уровне; фокус - спуск по выборам.
+//! `AreaStack`: порядок видимых областей и выбор на верхнем уровне; фокус - спуск по выборам.
 
 use std::{collections::BTreeMap, time::Instant};
 
@@ -14,7 +14,7 @@ pub(super) struct AreaStack {
     next: u64,
     /// Выбранный ребёнок корня.
     pub(super) focused_root_child: AreaRef,
-    /// Куда вернуть клавиши, когда область, которая их взяла, исчезнет.
+    /// Куда вернуть фокус, когда область, которая его взяла, исчезнет.
     focus_return: BTreeMap<AreaRef, AreaRef>,
 }
 
@@ -41,8 +41,8 @@ pub(super) fn ancestors(seen: &ViewReader, area: &AreaRef) -> Vec<AreaRef> {
 }
 
 /// Что рисуется в `now` снизу вверх: каждая видимая область в каждом её месте; место, которое
-/// не поверх, - сразу над давшей его областью. Рамка окна нажимается поверх строк ввода, а рисуется
-/// под ними; строки ввода - под рамой: её углы лежат поверх их теней.
+/// не поверх, - сразу над давшей его областью. Фон окна нажимается поверх строк ввода, а
+/// рисуется под ними; строки ввода - под углами панелей: углы лежат поверх их теней.
 pub(super) fn layers(seen: &ViewReader, stack: &StackView, now: Instant) -> Vec<(AreaRef, Rect)> {
     let mut layers = Vec::new();
     let drawn = |area: &&AreaRef| {
@@ -80,8 +80,8 @@ const INPUT_LINE_LEVEL: usize = 2;
 const FRAME_LEVEL: usize = 3;
 const RESIZE_BORDER_LEVEL: usize = 10;
 
-/// Уровень области в порядке поверх. Рамка окна - под затемнением и оверлеями: окошко и экран
-/// настроек закрывают и её.
+/// Уровень области в порядке поверх. Фон окна - под затемнением и окошками поверх: окошко и
+/// экран настроек закрывают и его.
 fn level(seen: &ViewReader, area: &AreaRef) -> usize {
     let Some(view) = seen.read::<Area>(area) else {
         return 0;
@@ -114,7 +114,7 @@ fn is_visible(seen: &ViewReader, area: &AreaRef) -> bool {
 }
 
 impl AreaStack {
-    /// Выбран ребёнок корня `area`; не указателем - область, которая взяла клавиши, их держит и
+    /// Выбран ребёнок корня `area`; не указателем - область, которая взяла фокус, его держит и
     /// запоминает, куда вернуть.
     pub(super) fn select_root_child(&mut self, area: AreaRef, pointer: bool, seen: &ViewReader) {
         if area == self.focused_root_child || !self.open_order.contains_key(&area) {
@@ -157,7 +157,7 @@ impl AreaStack {
             self.open_order.insert(area.clone(), self.next);
             if seen.read::<Area>(area).is_some_and(|view| view.takes_focus) {
                 let before = std::mem::replace(&mut self.focused_root_child, area.clone());
-                // Строка вместо строки вернёт клавиши туда, откуда их взяла прежняя.
+                // Строка вместо строки вернёт фокус туда, откуда его взяла прежняя.
                 let gone = line(&before) || !self.open_order.contains_key(&before);
                 let back = self
                     .focus_return
@@ -209,7 +209,8 @@ impl AreaStack {
         (view, former)
     }
 
-    /// Спуск от `top` по выборам контейнеров, пока ребёнок виден.
+    /// Область с фокусом: спуск от выбранного ребёнка корня по выборам контейнеров, пока ребёнок
+    /// виден.
     fn focused_area(&self, seen: &ViewReader) -> AreaRef {
         let mut leaf = &self.focused_root_child;
         while let Some(child) = seen

@@ -13,7 +13,7 @@ pub trait Service: Component {
     type Reply: 'static;
 
     fn question_msg(question: Self::Question, asker: Responder<Self>) -> Self::Msg;
-    /// Вопрос снят: отвечать некому.
+    /// Вопрос отменён: отвечать некому.
     fn withdrawn_msg(id: QuestionId) -> Self::Msg;
 }
 
@@ -21,7 +21,7 @@ pub trait Service: Component {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Reply<R> {
     Answered(R),
-    /// Вопрос снят без ответа.
+    /// Вопрос отменён без ответа.
     Withdrawn,
     /// Отвечающий сброшен.
     ServiceReset,

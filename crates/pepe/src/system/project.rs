@@ -78,7 +78,7 @@ impl Replacement {
     }
 }
 
-/// Есть ли в файле что менять; знак не его кодировки - есть: о нём скажет запись.
+/// Есть ли в файле что менять; символ не его кодировки - есть: о нём скажет запись.
 pub fn has_matches(path: &Path, swap: &Replacement) -> bool {
     !matches!(swapped(path, swap.query_and_replacement()), Ok(None))
 }

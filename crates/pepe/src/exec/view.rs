@@ -1,4 +1,4 @@
-//! Ключи исполнителя и семейства многих публикующих: области, места, стоящие вопросы.
+//! Роды видов исполнителя и многих публикующих: области, места, вопросы о файлах.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -44,7 +44,7 @@ impl Rect {
     }
 
     /// Область списка рисования: целые точки. Половина точки - вверх, как у рядов текста: их сдвиг
-    /// округлён вниз, и окошко у строки едет вместе с ней.
+    /// округлён вниз, и окошко у строки движется вместе с ней.
     pub fn area(&self) -> pepe_ui::draw::Area {
         let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
 
@@ -103,7 +103,7 @@ pub(super) const MIN_AREA_REF: AreaRef = AreaRef {
     area: AreaId::Root,
 };
 
-/// Область редактора: сюда клавиши возвращаются, когда некуда больше.
+/// Область редактора: сюда фокус возвращается, когда некуда больше.
 pub const EDITOR: AreaRef = AreaRef {
     component: ComponentId::Panes,
     area: AreaId::Editor,
@@ -111,16 +111,17 @@ pub const EDITOR: AreaRef = AreaRef {
 
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AreaKind {
-    /// Рамка окна: нажимается поверх строк ввода, под затемнением и оверлеями; окошко, которое не
-    /// пропускает нажатий, держит и её.
+    /// Фон окна: нажимается поверх строк ввода, под затемнением и окошками поверх; окошко, которое
+    /// не пропускает нажатий, держит и его.
     Frame,
-    /// Края окна: поверх всего, модальность их не держит.
+    /// Граница окна: поверх всего, модальность её не держит.
     ResizeBorder,
     Pane,
-    /// Строка ввода; `dismiss` - её закрывает нажатие левой кнопкой мимо неё и её детей.
+    /// Строка ввода; `closes_on_outside_click` - её закрывает нажатие левой кнопкой мимо неё и её
+    /// детей.
     InputLine {
         closes_on_outside_click: bool,
-        /// Нажатие мимо клавиш у неё не отнимает: строки ссылки и сообщения.
+        /// Нажатие мимо фокус у неё не отнимает: строки ссылки и сообщения.
         keeps_focus: bool,
         /// Над затемнением и экраном настроек: окошко веток.
         above_backdrop: bool,
@@ -132,9 +133,9 @@ pub enum AreaKind {
         click_through: bool,
     },
     Floating,
-    /// Рисуется поверх обычных областей и строк ввода и под остальными: рама.
+    /// Рисуется поверх обычных областей и строк ввода и под остальными: углы панелей.
     PaneCorners,
-    /// Затемнение окна вместе с рамкой, под меню и окошками; указателя не берёт.
+    /// Затемнение окна вместе с его фоном, под меню и окошками; указателя не берёт.
     Backdrop,
 }
 
@@ -143,7 +144,7 @@ pub struct KeyHandling {
     pub context: Context,
     /// Принимает набор текста.
     pub accepts_text: bool,
-    /// Видит нажатия, которых не берёт, кроме одних модификаторов (`Input::Passed`).
+    /// Видит нажатия, которых не берёт, кроме одних модификаторов (`Input::UnhandledKey`).
     pub sees_unhandled: bool,
 }
 
@@ -159,9 +160,9 @@ pub struct AreaView {
     pub kind: AreaKind,
     pub origin: Option<Origin>,
     pub key_handling: Option<KeyHandling>,
-    /// Появившись, область берёт клавиши.
+    /// Появившись, область берёт фокус.
     pub takes_focus: bool,
-    /// Какой ребёнок контейнера принимает клавиши.
+    /// Ребёнок контейнера, у которого фокус.
     pub focused_child: Option<AreaRef>,
     /// Действия раскладки, которые область берёт сейчас.
     pub actions: &'static [KeyAction],
@@ -200,14 +201,15 @@ impl ViewType for Area {
     type Value = AreaView;
 }
 
-/// Доезд текста, с которым едет место, в точках.
+/// Плавная прокрутка текста, с которой движется место, в точках.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct MoveAnimationXY {
     pub x: Option<MoveAnimation>,
     pub y: Option<MoveAnimation>,
 }
 
-/// Чьё место и какая область его дала: она и есть родитель; у корня, оверлея и подсказки - сама.
+/// Чьё место и какая область его дала: она и есть родитель; у корня, окошка поверх и подсказки -
+/// сама.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlaceId {
     pub area: AreaRef,
@@ -228,7 +230,7 @@ pub struct PlaceView {
     pub rect: Rect,
     /// Место поверх остальных мест той же области.
     pub on_top: bool,
-    /// Едет вместе с текстом.
+    /// Движется вместе с текстом.
     pub animation: MoveAnimationXY,
     pub clamp: Option<ClampedPosition>,
 }
@@ -283,7 +285,7 @@ impl HasPublisher for PlaceId {
     }
 }
 
-/// Стоящий вопрос владельца `Part` о пути.
+/// Вопрос о файле: его владелец и путь.
 pub type FileQuestionId = (ComponentId, PathBuf);
 
 impl HasPublisher for FileQuestionId {
@@ -296,7 +298,7 @@ impl HasPublisher for FileQuestionId {
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileQuestionView {
     pub title: String,
-    /// Имя плашкой в начале пояснения.
+    /// Имя подписью на фоне в начале пояснения.
     pub name: String,
     pub text: String,
     pub options: Vec<String>,
@@ -376,7 +378,7 @@ impl ViewType for Project {
     type Value = PathBuf;
 }
 
-/// Знаки наших работ: вид и с какого времени горит.
+/// Значки наших работ: значок и с какого времени он показан.
 pub struct WorkIndicators;
 
 impl ViewType for WorkIndicators {
@@ -394,7 +396,7 @@ pub struct ActivityView {
     pub percent: Option<u64>,
 }
 
-/// Знак чужих процессов компонента `Part`; `None` - они стоят.
+/// Значок чужих процессов компонента; `None` - они стоят.
 pub struct Activity;
 
 impl ViewType for Activity {
@@ -415,14 +417,14 @@ pub struct StackView {
     pub order: Vec<AreaRef>,
     /// Выбранный ребёнок корня.
     pub focused_root_child: AreaRef,
-    /// Лист спуска от `top`.
+    /// Область с фокусом: конец спуска от выбранного ребёнка корня.
     pub focused_area: AreaRef,
-    /// Куда клавиши вернутся от `top`, который их взял.
+    /// Куда фокус вернётся от выбранного ребёнка корня, который его взял.
     pub focus_return: Option<AreaRef>,
 }
 
 impl StackView {
-    /// У кого клавиши, если не считать строки ввода, которая их взяла.
+    /// У кого фокус, если не считать строки ввода, которая его взяла.
     pub fn focus_without_input(&self) -> &AreaRef {
         self.focus_return
             .as_ref()

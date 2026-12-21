@@ -1,4 +1,4 @@
-//! Захват указателя нажатой областью и протяжка.
+//! Захват указателя нажатой областью и перетаскивание.
 
 use std::time::Instant;
 
@@ -10,7 +10,7 @@ use crate::exec::{
     view::Point,
 };
 
-/// Захват и протяжка.
+/// Захват и перетаскивание.
 impl Exec {
     /// Нажатая область компонента `part` захватывает указатель до отпускания.
     pub(in crate::exec) fn capture_pointer(&mut self, part: ComponentId, grab: PointerCapture) {
@@ -30,7 +30,7 @@ impl Exec {
         }
     }
 
-    /// Захваченный указатель ведут в точку `at`.
+    /// Захваченный указатель тянут в точку `at`.
     pub(super) fn drag(&mut self, at: Point) {
         let far = DRAG_THRESHOLD
             * self
@@ -46,13 +46,13 @@ impl Exec {
         }
     }
 
-    /// Шаг протяжки в точку `at`; `since` - прошлый шаг за краем, если указатель стоит.
+    /// Шаг перетаскивания в точку `at`; `since` - прошлый шаг автопрокрутки, если указатель стоит.
     pub(super) fn drag_step(&mut self, at: Point, since: Option<Instant>) {
         let Some(area) = self.pointer.captured.as_ref().map(|it| it.area.clone()) else {
             return;
         };
         let beyond = matches!(self.hit_test(&area, at), Ok(Some(under)) if under.autoscrolls);
-        // Владелец мог упасть: захвата нет.
+        // Владелец мог запаниковать: захвата нет.
         let now = self.now;
         let Some(held) = &mut self.pointer.captured else {
             return;
@@ -75,7 +75,7 @@ impl Exec {
         }
     }
 
-    /// Указатель стоит за краем: протяжка идёт к нему по времени.
+    /// Автопрокрутка: указатель стоит за краем, перетаскивание идёт к нему по времени.
     pub(in crate::exec) fn autoscroll_step(&mut self) {
         let since = self
             .pointer
@@ -90,7 +90,7 @@ impl Exec {
         }
     }
 
-    /// Захват кончен в точке `at`: после шагов за краем - ещё шаг туда, где отпустили.
+    /// Захват кончен в точке `at`: после шагов автопрокрутки - ещё шаг туда, где отпустили.
     pub(super) fn finish_drag(&mut self, at: Point) {
         self.pointer.pressed = None;
         let Some(held) = self.pointer.captured.take() else {
@@ -127,7 +127,7 @@ impl Exec {
         }
     }
 
-    /// Указатель отняли: несомое возвращается, прочее кончено там, где указатель был.
+    /// Указатель отняли: перетаскиваемое возвращается, прочее кончено там, где указатель был.
     pub(super) fn handle_pointer_lost(&mut self) {
         match self.pointer.is_dragging_item() {
             true => self.cancel_drag(),
