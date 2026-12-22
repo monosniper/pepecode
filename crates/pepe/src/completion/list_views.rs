@@ -1,12 +1,12 @@
-//! Виды открытого списка дополнения: строки вариантов, область и место.
+//! Публикует виды открытого списка дополнения: строки вариантов, область и место.
 
 use super::*;
 
-/// Строка варианта: буква и цвет вида, пояснение, совпавшие с набранным `typed` буквы.
+/// Строка списка для варианта `item`; `typed` - набранное, его буквы в подписи подсвечиваются.
 fn row(item: &Candidate, typed: &str) -> Row {
     let (letter, class, _) = kind_of(item);
     let hint = if item.phrase { PHRASE } else { &item.hint };
-    let marks = find(typed, &item.label).map(|found| found.letters());
+    let marks = find(typed, &item.label).map(|fuzzy_match| fuzzy_match.letters());
 
     Row {
         label: item.label.clone(),
@@ -19,11 +19,11 @@ fn row(item: &Candidate, typed: &str) -> Row {
 
 impl ComputeView<CompletionList> for OpenList {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> CompletionListView {
-        let items = self.completing.items.iter();
+        let items = self.candidates.items.iter();
 
         CompletionListView {
-            path: self.completing.file.clone(),
-            at: (self.completing.line, self.completing.start),
+            path: self.candidates.file.clone(),
+            at: (self.candidates.line, self.candidates.start),
             rows: items.map(|item| row(item, &self.typed)).collect(),
             selected: self.list.selected(),
             top: self.list.top(),
@@ -41,7 +41,7 @@ impl ComputeView<Area> for OpenList {
                 accepts_text: false,
                 sees_unhandled: true,
             }),
-            actions: ACTS,
+            actions: ACTIONS,
             ..AreaView::without_keys(AreaKind::Overlay {
                 closes_on_outside_click: true,
                 click_through: true,
@@ -51,7 +51,7 @@ impl ComputeView<Area> for OpenList {
 }
 
 impl ComputeView<Place> for OpenList {
-    /// У начала слова и сдвигается вместе с текстом.
+    /// Список стоит у начала слова и прокручивается вместе с текстом.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let view = ComputeView::<CompletionList>::compute_view(self, &(), views);
 

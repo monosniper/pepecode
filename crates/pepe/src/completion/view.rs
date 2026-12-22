@@ -13,8 +13,8 @@ use crate::{
     popup::view::PopupContent,
 };
 
-/// Строка списка: подпись, пояснение, буква вида и вид подсветки её цвета, совпавшие с набранным
-/// буквы подписи.
+/// Строка списка: `letter` - буква типа варианта, `class` - тип подсветки, чьим цветом она
+/// нарисована, `marks` - буквы подписи, совпавшие с набранным.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Row {
     pub label: String,
@@ -24,8 +24,8 @@ pub struct Row {
     pub marks: Vec<usize>,
 }
 
-/// Открытый список: файл и начало набираемого слова, строки, выбор, верх видимого без плавной
-/// прокрутки, набранное и сводка вариантов по видам.
+/// Открытый список: `at` - начало набираемого слова, `top` - верх видимой части без плавной
+/// прокрутки, `summary` - сколько вариантов каждого типа.
 #[derive(Clone, Debug, PartialEq)]
 pub struct CompletionListView {
     pub path: PathBuf,
@@ -42,7 +42,7 @@ impl PopupContent for CompletionListView {
         &self,
         (at, scrolled): ((f64, f64), f64),
         style: &UiStyle,
-        using: impl FnOnce(&PopupView) -> R,
+        callback: impl FnOnce(&PopupView) -> R,
     ) -> R {
         let theme = &style.theme;
         let rows: Vec<PopupRow> = (self.rows.iter())
@@ -64,7 +64,7 @@ impl PopupContent for CompletionListView {
             })
             .collect();
 
-        using(&PopupView {
+        callback(&PopupView {
             at,
             scrolled,
             rows: &rows,

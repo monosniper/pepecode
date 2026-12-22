@@ -1,5 +1,5 @@
-//! Список дополнения у курсора: варианты сервера языка, без него - слова и фразы файла; выбор
-//! встаёт правкой тексту.
+//! Список дополнения у курсора: варианты берёт у сервера языка, а без него - из слов файла, и
+//! вставляет выбранный в текст.
 
 mod list_views;
 pub mod msg;
@@ -64,10 +64,8 @@ use crate::{
     },
 };
 
-/// Место запроса о вариантах.
 const COMPLETION_REQUEST: RequestSlot = RequestSlot::new("complete");
 
-/// Срок плавной прокрутки списка.
 const SCROLL_DEADLINE: &str = "движение дополнения";
 
 const LIST: AreaKey = AreaKey {
@@ -75,8 +73,8 @@ const LIST: AreaKey = AreaKey {
     area: AreaId::Completion,
 };
 
-/// Действия списка; прочие нажатия идут в текст, а список решает по `Input::Passed`.
-const ACTS: &[KeyAction] = &[
+/// Действия списка; прочие нажатия идут в текст, а список узнаёт о них из `Input::UnhandledKey`.
+const ACTIONS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
     KeyAction::ListPageUp,
@@ -85,28 +83,29 @@ const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-/// Список, кэш фраз и вставка до своей правки.
 #[derive(Default)]
 pub struct Completion {
     open_list: TrackedMap<OpenList>,
+    /// Вставка, правка которой ещё не выполнена.
     pending_insertion: Option<PendingInsertion>,
     phrase_cache: PhraseCache,
 }
 
-/// Открытый список: варианты у начала слова в тексте `revision`, набранное, сводка и выбор.
+/// Открытый список вариантов для слова в тексте `revision`.
 struct OpenList {
     revision: u64,
-    completing: CandidateList,
+    candidates: CandidateList,
     typed: String,
     summary: String,
     list: List,
 }
 
-/// Вставка в текст `path` с номером `revision`: места курсора после неё.
+/// Вставка в текст `path` ревизии `revision` и место курсора после неё; если второе место есть, до
+/// него выделяется текст.
 struct PendingInsertion {
     path: PathBuf,
     revision: u64,
-    places: (TextPosition, Option<TextPosition>),
+    caret_positions: (TextPosition, Option<TextPosition>),
 }
 
 views_from_state! { Completion {
@@ -118,22 +117,24 @@ views_from_state! { Completion {
 } }
 
 impl Completion {
-    /// Строка списка под точкой.
+    /// Строка списка под точкой `point`.
     fn list_hit_test(
         &self,
         _: &AreaId,
-        at: Point,
+        point: Point,
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
         let (style, fonts) = (views.style(), views.fonts());
         let rect = views.place(&LIST)?.1.at(now);
-        let found = self.with_drawn_list((rect, now), (style, views), |list, place, room| {
-            let point = (at.x - room.left as f64, at.y - room.top as f64);
+        let hit = self.with_drawn_list((rect, now), (style, views), |popup_view, layout, area| {
+            let list_point = (point.x - area.left as f64, point.y - area.top as f64);
 
-            with_measuring_pen(style, fonts, |painter| place.under(painter, list, point))
+            with_measuring_pen(style, fonts, |painter| {
+                layout.under(painter, popup_view, list_point)
+            })
         });
-        let Some(Some((PopupSpot::Row(row), _))) = found else {
+        let Some(Some((PopupSpot::Row(row), _))) = hit else {
             return Some(HitInfo::default());
         };
 
@@ -148,7 +149,7 @@ impl Completion {
 impl OpenList {
     fn rows(&self) -> Rows<'static> {
         Rows::Even {
-            count: self.completing.items.len(),
+            count: self.candidates.items.len(),
             page: POPUP_ROWS,
         }
     }
@@ -156,27 +157,27 @@ impl OpenList {
     fn anchor(&self) -> Anchor {
         let CandidateList {
             file, line, start, ..
-        } = &self.completing;
+        } = &self.candidates;
 
         Anchor::Text(file.clone(), (*line, *start))
     }
 }
 
-/// Набранное слово: список стоит.
+/// Состоит ли `text` из букв слова: такой набор список не закрывает.
 fn is_typed_word(text: &str) -> bool {
-    !text.is_empty() && (text.chars()).all(|sign| is_word(sign) || sign == '$')
+    !text.is_empty() && (text.chars()).all(|character| is_word(character) || character == '$')
 }
 
-/// Над списком окошко или меню: списку не стоять.
+/// Открыто ли окошко или меню, под которым списка быть не должно.
 fn is_covered(cx: &Cx<Completion>) -> bool {
     cx.read::<OpenMenu>(&()).is_some() || cx.read::<Dialog>(&AreaId::Modal).is_some()
 }
 
 impl Completion {
-    /// Набор или стирание в тексте `path`: список сужается по набранному или закрыт, затем
-    /// вопрос серверу; без языка - слова файла.
+    /// После набора или стирания сужает список по набранному или закрывает его и спрашивает сервер о
+    /// вариантах. В тексте без языка предлагает слова файла.
     fn handle_typing(&mut self, path: &PathBuf, typed: Option<&str>, cx: &mut Cx<Self>) {
-        let (views, open) = (cx.views(), self.open_list.get(&()));
+        let (views, open_list) = (cx.views(), self.open_list.get(&()));
         let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
         else {
             return self.close(cx);
@@ -185,27 +186,34 @@ impl Completion {
         {
             return self.close(cx);
         }
-        let at = caret.position;
-        let (before, _, prefix) = typing(&text.snapshot, at);
-        let dot = text.language != Some(Language::Php);
-        let triggered = typed.is_some_and(|typed| trigger(&before, typed, dot));
-        if prefix.is_empty() && !triggered || typed.is_none() && open.is_none() {
+        let position = caret.position;
+        let (text_before, _, prefix) = typing(&text.snapshot, position);
+        let is_dot_trigger = text.language != Some(Language::Php);
+        let is_triggered = typed.is_some_and(|typed| trigger(&text_before, typed, is_dot_trigger));
+        if prefix.is_empty() && !is_triggered || typed.is_none() && open_list.is_none() {
             return self.close(cx);
         }
-        let asking = text.parsed_as().is_some();
-        let items = match asking {
-            // Пока ответа нет, открытый список этой строки сужается по набранному.
+        let has_language = text.parsed_as().is_some();
+        let items = match has_language {
+            // Пока сервер не ответил, показываем прежние варианты этой строки.
             true => (self.open_list.get_mut(&(), cx))
-                .filter(|open| open.completing.file == *path && open.completing.line == at.line)
-                .map(|open| std::mem::take(&mut open.completing.items))
+                .filter(|open_list| {
+                    open_list.candidates.file == *path && open_list.candidates.line == position.line
+                })
+                .map(|open_list| std::mem::take(&mut open_list.candidates.items))
                 .unwrap_or_default(),
-            false => words::words(&text.snapshot, at.line, &prefix, &mut self.phrase_cache),
+            false => words::words(
+                &text.snapshot,
+                position.line,
+                &prefix,
+                &mut self.phrase_cache,
+            ),
         };
-        if self.show_candidates(path, items, cx) && asking {
+        if self.try_show_candidates(path, items, cx) && has_language {
             let question = ServerQuestion {
                 path: path.clone(),
                 revision: text.revision(),
-                kind: QuestionKind::Complete(at),
+                kind: QuestionKind::Complete(position),
             };
             let path = path.clone();
             cx.ask::<Servers>(question, COMPLETION_REQUEST, move |reply| {
@@ -214,9 +222,10 @@ impl Completion {
         }
     }
 
-    /// Варианты `items` у слова перед курсором текста `path` и фразы кода перед ними; нет их -
-    /// список свёрнут, вопрос остаётся. Под окошком или меню списка нет: `false`.
-    fn show_candidates(
+    /// Показывает фразы кода и варианты `items` для слова перед курсором; если их нет, убирает
+    /// список. Возвращает `false`, если список показывать нельзя: текст закрыт или открыто окошко либо
+    /// меню.
+    fn try_show_candidates(
         &mut self,
         path: &PathBuf,
         mut items: Vec<Candidate>,
@@ -227,21 +236,21 @@ impl Completion {
         else {
             return false;
         };
-        let at = caret.position;
-        let (before, start, prefix) = typing(&text.snapshot, at);
+        let position = caret.position;
+        let (text_before, start, prefix) = typing(&text.snapshot, position);
         narrow(&mut items, &prefix);
         let texts = views
             .ids::<Text>()
             .filter_map(|path| views.read::<Text>(path));
         let texts: Vec<&Snapshot> = texts.map(|text| &text.snapshot).collect();
-        let key = (path.clone(), text.revision(), at.line, prefix.clone());
-        let found = words::phrases(
-            (&texts, path, at.line),
+        let key = (path.clone(), text.revision(), position.line, prefix.clone());
+        let phrases = words::phrases(
+            (&texts, path, position.line),
             &mut self.phrase_cache,
             key,
-            &before,
+            &text_before,
         );
-        let items: Vec<Candidate> = found.into_iter().chain(items).collect();
+        let items: Vec<Candidate> = phrases.into_iter().chain(items).collect();
         if is_covered(cx) {
             self.close(cx);
 
@@ -252,47 +261,48 @@ impl Completion {
 
             return true;
         }
-        let open = OpenList {
+        let open_list = OpenList {
             revision: text.revision(),
             summary: summary(&items),
-            completing: CandidateList {
+            candidates: CandidateList {
                 file: path.clone(),
-                line: at.line,
+                line: position.line,
                 start,
                 items,
             },
             typed: prefix,
             list: List::default(),
         };
-        self.open_list.insert((), open, cx);
+        self.open_list.insert((), open_list, cx);
 
         true
     }
 
-    /// Список закрыт, вопрос отменён.
+    /// Закрывает список и отменяет вопрос серверу.
     fn close(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(COMPLETION_REQUEST);
         self.open_list.remove(&(), cx);
     }
 
-    /// Ответ о вариантах у курсора текста `path`; о другом тексте - отброшен. Сервера нет или
-    /// он не готов - слова файла.
-    fn answered(&mut self, path: &PathBuf, told: ServerResponse, cx: &mut Cx<Self>) {
+    /// Показывает варианты из ответа, если текст с тех пор не менялся. Если сервера нет или он не
+    /// готов, предлагает слова файла.
+    fn server_answered(&mut self, path: &PathBuf, response: ServerResponse, cx: &mut Cx<Self>) {
         let views = cx.views();
         let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
         else {
             return;
         };
-        let items = match told {
-            ServerResponse::Cached(said) | ServerResponse::Fresh(said)
-                if said.revision == text.revision() =>
+        let items = match response {
+            ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)
+                if answer.revision == text.revision() =>
             {
-                let found = Arc::try_unwrap(said.found).unwrap_or_else(|found| (*found).clone());
-                let ServerAnswer::Completions(result) = found else {
+                let server_answer = Arc::try_unwrap(answer.found)
+                    .unwrap_or_else(|server_answer| (*server_answer).clone());
+                let ServerAnswer::Completions(completions) = server_answer else {
                     return;
                 };
 
-                server::items(result)
+                server::items(completions)
             }
             ServerResponse::Refused(NoAnswerReason::NoServer | NoAnswerReason::NotReady) => {
                 let (_, _, prefix) = typing(&text.snapshot, caret.position);
@@ -306,80 +316,80 @@ impl Completion {
             }
             _ => return,
         };
-        self.show_candidates(path, items, cx);
+        self.try_show_candidates(path, items, cx);
     }
 
-    /// Вставка варианта `item`: список закрыт, правка - по номеру текста; текст поправлен мимо
-    /// списка - ничего, правка сервера задевает слово - отказ.
-    fn insert(&mut self, item: usize, cx: &mut Cx<Self>) {
+    /// Закрывает список и вставляет вариант `index`, если текст не менялся мимо списка. Когда правка
+    /// сервера задевает набираемое слово, отказывает.
+    fn insert(&mut self, index: usize, cx: &mut Cx<Self>) {
         cx.cancel(COMPLETION_REQUEST);
-        let Some(open) = self.open_list.remove(&(), cx) else {
+        let Some(open_list) = self.open_list.remove(&(), cx) else {
             return;
         };
-        let completing = &open.completing;
+        let candidates = &open_list.candidates;
         let views = cx.views();
-        let path = &completing.file;
+        let path = &candidates.file;
         let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
         else {
             return;
         };
-        let Some(item) = completing
+        let Some(item) = candidates
             .items
-            .get(item)
-            .filter(|_| text.revision() == open.revision)
+            .get(index)
+            .filter(|_| text.revision() == open_list.revision)
         else {
             return;
         };
-        let Some(insertion) = insertion(&text.snapshot, caret.position, completing, item) else {
+        let Some(insertion) = insertion(&text.snapshot, caret.position, candidates, item) else {
             return;
         };
         let Ok(Insertion {
-            all,
+            all: changes,
             word,
-            text: put,
+            text: inserted_text,
         }) = insertion
         else {
             return cx.refuse(UiText::CompletionClash);
         };
-        let at = |offset| shifted(word, &put[..byte(&put, offset)]);
-        let (from, to) = item.caret.unwrap_or((put.chars().count(), 0));
+        let position_at = |offset| shifted(word, &inserted_text[..byte(&inserted_text, offset)]);
+        let (start, end) = item.caret.unwrap_or((inserted_text.chars().count(), 0));
         let revision = text.revision();
         self.pending_insertion = Some(PendingInsertion {
             path: path.clone(),
             revision,
-            places: (at(from), (to > from).then(|| at(to))),
+            caret_positions: (position_at(start), (end > start).then(|| position_at(end))),
         });
         cx.send(TextsMsg::Edit {
             path: path.clone(),
             revision,
-            command: Command::Replace(all),
+            command: Command::Replace(changes),
             reveal: false,
         });
     }
 
-    /// Команда текста `path` исполнена: если это правка вставки, курсор - после вставленного
-    /// или выделение.
+    /// Если выполненная команда - правка вставки, ставит курсор после вставленного или выделяет его
+    /// часть.
     fn finish_insertion(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(PendingInsertion {
-            path: of,
+            path: edited_path,
             revision,
-            places: (from, to),
+            caret_positions: (caret, selection_end),
         }) = self.pending_insertion.take()
         else {
             return;
         };
         let changes = cx
             .read::<Journal>(path)
-            .and_then(|it| it.changes_since(revision));
-        let first = changes.as_ref().and_then(|changes| changes.first());
-        let Some(text) = cx.read::<Text>(path).filter(|_| of == *path) else {
+            .and_then(|journal| journal.changes_since(revision));
+        let first_change = changes.as_ref().and_then(|changes| changes.first());
+        let Some(text) = cx.read::<Text>(path).filter(|_| edited_path == *path) else {
             return;
         };
-        if first.is_none_or(|change| change.from != revision) {
+        if first_change.is_none_or(|change| change.from != revision) {
             return;
         }
         let revision = text.revision();
-        let place = |caret_position, select| TextsMsg::Edit {
+        let set_caret = |caret_position, select| TextsMsg::Edit {
             path: path.clone(),
             revision,
             command: Command::SetCaret {
@@ -388,43 +398,46 @@ impl Completion {
             },
             reveal: !select,
         };
-        cx.send(place(from, false));
-        if let Some(to) = to {
-            cx.send(place(to, true));
+        cx.send(set_caret(caret, false));
+        if let Some(selection_end) = selection_end {
+            cx.send(set_caret(selection_end, true));
         }
     }
 
-    fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
+    fn handle_action(&mut self, action: KeyAction, cx: &mut Cx<Self>) {
         let now = cx.now;
         let selected = match self.open_list.get_mut(&(), cx) {
-            Some(open) => match open.list.step(act, open.rows(), false, |_| false) {
-                Some(row) => return open.list.select(row, open.rows(), now),
-                None => open.list.selected(),
+            Some(open_list) => match open_list
+                .list
+                .step(action, open_list.rows(), false, |_| false)
+            {
+                Some(row) => return open_list.list.select(row, open_list.rows(), now),
+                None => open_list.list.selected(),
             },
             None => return,
         };
-        match act {
+        match action {
             KeyAction::CompletionInsert => self.insert(selected, cx),
             KeyAction::CommonCancel => self.close(cx),
             _ => {}
         }
     }
 
-    /// Список с нарисованным верхом в `now` и его место `rect` в окне.
+    /// Вызывает `callback` со списком, каким он нарисован в момент `now` в прямоугольнике `rect`.
     fn with_drawn_list<R>(
         &self,
         (rect, now): (Rect, Instant),
         (style, views): (&UiStyle, &ViewReader),
-        using: impl FnOnce(&PopupView, PopupLayout, PixelRect) -> R,
+        callback: impl FnOnce(&PopupView, PopupLayout, PixelRect) -> R,
     ) -> Option<R> {
-        let (open, view) = (self.open_list.get(&())?, views.read::<CompletionList>(&())?);
-        let scrolled = open.list.drawn_top(now);
+        let (open_list, view) = (self.open_list.get(&())?, views.read::<CompletionList>(&())?);
+        let drawn_top = open_list.list.drawn_top(now);
 
         lay_list(
-            (&open.anchor(), view),
-            (rect, scrolled),
+            (&open_list.anchor(), view),
+            (rect, drawn_top),
             (style, views),
-            using,
+            callback,
         )
     }
 }
@@ -438,50 +451,50 @@ impl Component for Completion {
 
     fn handle(&mut self, msg: CompletionMsg, cx: &mut Cx<Self>) {
         let CompletionMsg::Answered(path, reply) = msg;
-        if let Reply::Answered(told) = reply {
-            self.answered(&path, told, cx);
+        if let Reply::Answered(response) = reply {
+            self.server_answered(&path, response, cx);
         }
     }
 
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         let Event::Texts(TextsEvent::CommandDone {
-            path,
-            command_kind: did,
-            ..
+            path, command_kind, ..
         }) = event
         else {
             return;
         };
         self.finish_insertion(path, cx);
-        match did {
-            CommandKind::Typed(typed) => self.handle_typing(path, Some(typed), cx),
+        match command_kind {
+            CommandKind::Typed(typed_text) => self.handle_typing(path, Some(typed_text), cx),
             CommandKind::Erased => self.handle_typing(path, None, cx),
             CommandKind::Other => {}
         }
     }
 
-    /// Текст списка закрыт, над списком окошко или меню - список закрыт.
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        let Some(open) = self.open_list.get(&()) else {
+    /// Закрывает список, если закрыт его текст или открылось окошко либо меню.
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        let Some(open_list) = self.open_list.get(&()) else {
             return;
         };
-        let gone = match key {
-            ViewId::Text(path) => *path == open.completing.file && cx.read::<Text>(path).is_none(),
+        let must_close = match view_id {
+            ViewId::Text(path) => {
+                *path == open_list.candidates.file && cx.read::<Text>(path).is_none()
+            }
             ViewId::OpenMenu(()) | ViewId::Dialog(AreaId::Modal) => is_covered(cx),
             _ => false,
         };
-        if gone {
+        if must_close {
             self.close(cx);
         }
     }
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        let line = cx.style().line();
+        let line_height = cx.style().line();
         match input {
-            Input::Action(act, _) => self.act(act, cx),
-            // Слово и Backspace сужают список, прочее его закрывает.
-            Input::UnhandledKey { action: act, text } => {
-                if act != Some(KeyAction::EditBackspace)
+            Input::Action(action, _) => self.handle_action(action, cx),
+            // Буквы слова и Backspace сужают список, прочие клавиши его закрывают.
+            Input::UnhandledKey { action, text } => {
+                if action != Some(KeyAction::EditBackspace)
                     && !text.as_deref().is_some_and(is_typed_word)
                 {
                     self.close(cx);
@@ -490,9 +503,11 @@ impl Component for Completion {
             Input::Close => self.close(cx),
             Input::Wheel { delta, phase, .. } => {
                 let now = cx.now;
-                if let Some(open) = self.open_list.get_mut(&(), cx) {
-                    let rows = open.rows();
-                    open.list.wheel((delta, phase), line as f64, rows, now);
+                if let Some(open_list) = self.open_list.get_mut(&(), cx) {
+                    let rows = open_list.rows();
+                    open_list
+                        .list
+                        .wheel((delta, phase), line_height as f64, rows, now);
                 }
             }
             Input::Pointer {
@@ -504,22 +519,22 @@ impl Component for Completion {
         }
     }
 
-    /// Короткий список колесом не листается: оно - тексту.
+    /// Над коротким списком, который не прокручивается, колесо прокручивает текст.
     fn hit_test(
         &self,
         area: &AreaId,
-        at: Point,
+        point: Point,
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        let under = self.list_hit_test(area, at, now, views)?;
-        let long =
-            (self.open_list.get(&())).is_some_and(|open| open.completing.items.len() > POPUP_ROWS);
+        let hit_info = self.list_hit_test(area, point, now, views)?;
+        let is_scrollable = (self.open_list.get(&()))
+            .is_some_and(|open_list| open_list.candidates.items.len() > POPUP_ROWS);
 
-        Some(if long {
-            under
+        Some(if is_scrollable {
+            hit_info
         } else {
-            under.with_wheel_to_text()
+            hit_info.with_wheel_to_text()
         })
     }
 
@@ -535,22 +550,22 @@ impl Component for Completion {
         let hovered_spot = views
             .read::<PointerTarget>(&())
             .and_then(|target| target.hovered.as_ref());
-        let hovered = hovered_spot.and_then(|(over, spot)| match spot {
-            HitSpot::Row(row) if *over == LIST => Some(PopupSpot::Row(*row)),
+        let hovered = hovered_spot.and_then(|(area_key, spot)| match spot {
+            HitSpot::Row(row) if *area_key == LIST => Some(PopupSpot::Row(*row)),
             _ => None,
         });
         let fonts = views.fonts();
         let mut painter = Painter { out, style, fonts };
-        self.with_drawn_list((rect, now), (style, views), |list, place, room| {
-            painter.part(room, |painter| place.paint(painter, list, hovered));
+        self.with_drawn_list((rect, now), (style, views), |popup_view, layout, area| {
+            painter.part(area, |painter| layout.paint(painter, popup_view, hovered));
         });
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let at = self.open_list.get(&())?.list.animation_end(now)?;
+        let deadline = self.open_list.get(&())?.list.animation_end(now)?;
 
         Some(Deadline {
-            at,
+            at: deadline,
             redraw: RedrawNeed::UntilDeadline,
             name: SCROLL_DEADLINE,
         })

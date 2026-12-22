@@ -38,12 +38,12 @@
 
 # pointer_and_drag.08 короткий список дополнения колесо берёт себе
 @ completion/mod.rs
--        Some(if long {
--            under
+-        Some(if is_scrollable {
+-            hit_info
 -        } else {
--            under.with_wheel_to_text()
+-            hit_info.with_wheel_to_text()
 -        })
-+        Some(under)
++        Some(hit_info)
 
 # pointer_and_drag.09 строка статуса колесо берёт себе
 @ status/mod.rs
