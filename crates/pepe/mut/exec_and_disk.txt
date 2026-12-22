@@ -883,7 +883,7 @@
 # exec_and_disk.4.02 вопрос не следует за переименованным
 @ unsaved_changes/mod.rs
 -        *files = update_paths(std::mem::take(files), cx);
-+        files.retain(|path, _| revision(path, cx).is_some());
++        files.retain(|path, _| text_revision(path, cx).is_some());
          let is_same_revision = |path, revision: &u64| text_revision(path, cx) == Some(*revision);
 
 # exec_and_disk.4.03 чистый текст пишется
