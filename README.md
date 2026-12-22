@@ -95,6 +95,7 @@ python3 tools/texts.py .
 | Ctrl+Shift+Z, Ctrl+Y | Повторить |
 | Ctrl+A | Выделить всё |
 | Ctrl+D | Дублировать строку |
+| Ctrl+/ | Закомментировать строку |
 | Enter | Новая строка |
 | Tab | Отступ |
 | Shift+Tab | Убрать отступ |

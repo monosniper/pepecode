@@ -22,6 +22,7 @@ use crate::{
 const NO_REPEAT: &[KeyAction] = &[
     KeyAction::ProjectOpen,
     KeyAction::FileSave,
+    KeyAction::EditComment,
     KeyAction::TabsClose,
     KeyAction::TabsClosePane,
     KeyAction::TabsCloseOthers,
@@ -42,6 +43,7 @@ const EDIT_ACTIONS: &[KeyAction] = &[
     KeyAction::EditCut,
     KeyAction::EditPaste,
     KeyAction::EditDuplicate,
+    KeyAction::EditComment,
 ];
 
 /// Есть ли среди зажатых модификаторов такой, которого нет в сочетании действия: тогда нажатие его

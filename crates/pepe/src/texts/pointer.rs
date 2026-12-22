@@ -19,6 +19,7 @@ use pepe_ui::draw::{
 
 use super::{
     Texts, caret_target,
+    edit::comment_marks,
     grid::RowLayout,
     msg::{JumpCause, OpenParams, TextsMsg},
     open::{OpenText, ScrollMode},
@@ -542,6 +543,7 @@ impl Texts {
             (KeyAction::EditCut, has_selection),
             (KeyAction::EditCopy, has_selection),
             (KeyAction::EditPaste, true),
+            (KeyAction::EditComment, comment_marks(path).is_some()),
             (KeyAction::CaretSelectNext, true),
             (KeyAction::CaretSelectEvery, true),
             (KeyAction::CaretSingle, open_text.has_multiple_carets()),

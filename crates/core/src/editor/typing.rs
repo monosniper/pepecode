@@ -79,16 +79,9 @@ impl Editor {
 
     /// См. `Command::Duplicate`.
     pub(super) fn duplicate(&mut self) -> bool {
-        let (start, end) = self
-            .selection()
-            .unwrap_or((self.caret_position, self.caret_position));
-        // Если выделение кончается в начале строки, эту строку оно не захватывает.
-        let last_line = match end.line > start.line && end.column == 0 {
-            true => end.line - 1,
-            false => end.line,
-        };
+        let (first_line, last_line) = self.main_caret().lines();
         let lines_start = self.buffer.index(TextPosition {
-            line: start.line,
+            line: first_line,
             column: 0,
         });
         let lines_end = self.buffer.index(TextPosition {
@@ -102,7 +95,7 @@ impl Editor {
             return false;
         }
         let move_to_copy = |position: TextPosition| TextPosition {
-            line: position.line + last_line - start.line + 1,
+            line: position.line + last_line - first_line + 1,
             ..position
         };
         (self.caret_position, self.anchor) = (move_to_copy(position), move_to_copy(anchor));

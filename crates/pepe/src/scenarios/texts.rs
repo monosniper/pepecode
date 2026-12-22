@@ -26,7 +26,7 @@ use crate::{
 const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\nчетыре")];
 
 /// Курсоры текста `name` в виде "строка:столбец", а у выделения - место курсора и начало выделения.
-fn carets_text(h: &Harness, name: &str) -> String {
+pub(super) fn carets_text(h: &Harness, name: &str) -> String {
     let format_position = |it: TextPosition| format!("{}:{}", it.line, it.column);
     let ranges = &h.see::<Caret>(&h.path(name)).unwrap().carets;
     let formatted = ranges.iter().map(|range| match range.has_selection() {
@@ -56,7 +56,7 @@ fn move_caret(h: &mut Harness, name: &str, target: impl Into<JumpTarget>) {
 
 /// Удаляет с диска файл, в тексте которого есть правки: появляется вопрос, и текст больше не
 /// правится.
-fn delete_on_disk(h: &mut Harness, name: &str) {
+pub(super) fn delete_on_disk(h: &mut Harness, name: &str) {
     std::fs::remove_file(h.path(name)).unwrap();
     h.watched(&[name]);
     h.work();
@@ -461,7 +461,7 @@ fn switched_wrap_outlives_the_tab_the_rename_and_a_panic() {
 }
 
 /// Тексты пунктов открытого меню.
-fn menu_texts(h: &Harness) -> Vec<String> {
+pub(super) fn menu_texts(h: &Harness) -> Vec<String> {
     let menu = h.see::<OpenMenu>(&());
 
     menu.map_or(Vec::new(), |menu| {
@@ -537,7 +537,7 @@ fn menu_of_the_text_goes_by_its_state() {
     });
 }
 
-fn menu_area() -> crate::exec::view::AreaKey {
+pub(super) fn menu_area() -> crate::exec::view::AreaKey {
     crate::exec::view::AreaKey::new(ComponentId::Popup, AreaId::Menu)
 }
 

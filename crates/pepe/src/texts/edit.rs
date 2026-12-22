@@ -1,9 +1,9 @@
 //! Команды тексту: правки, движение курсора, переходы и перенос строк.
 
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
-use pepe_core::{Command, Motion, TextPosition};
-use pepe_lib::keymap::edit;
+use pepe_core::{Command, CommentMarks, Motion, TextPosition};
+use pepe_lib::{keymap::edit, lang::syntax::Language};
 use pepe_ui::text::UiText;
 
 use super::{
@@ -78,6 +78,15 @@ pub(super) fn is_covered(views: &ViewReader) -> bool {
 
     stack.is_some_and(|stack| stack.order.iter().any(is_backdrop))
         && search_preview_text(views).is_none()
+}
+
+/// Знаки комментария в файле `path`.
+#[expect(
+    clippy::disallowed_methods,
+    reason = "знаки комментария - по имени файла и при выключенном языке"
+)]
+pub(super) fn comment_marks(path: &Path) -> Option<CommentMarks> {
+    Language::of(path)?.comment_marks()
 }
 
 /// Команда тексту для действия и прокрутка после неё; `page` - рядов на странице.

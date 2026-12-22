@@ -28,6 +28,7 @@ const ACTS: &[KeyAction] = &[
     KeyAction::EditDeleteWordLeft,
     KeyAction::EditDeleteWordRight,
     KeyAction::EditDuplicate,
+    KeyAction::EditComment,
     KeyAction::EditUndo,
     KeyAction::EditRedo,
     KeyAction::EditSelectAll,

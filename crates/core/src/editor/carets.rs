@@ -54,6 +54,23 @@ impl Caret {
     fn end(&self) -> TextPosition {
         self.position.max(self.anchor)
     }
+
+    /// Первая и последняя строки курсора и его выделения. Если выделение кончается в начале строки,
+    /// эту строку оно не захватывает.
+    pub(super) fn lines(&self) -> (usize, usize) {
+        let (start, end) = (self.start(), self.end());
+        let is_last_excluded = end.line > start.line && end.column == 0;
+
+        (start.line, end.line - usize::from(is_last_excluded))
+    }
+
+    /// Курсор, места которого перенесла `new_position`.
+    pub(super) fn moved(&self, new_position: impl Fn(TextPosition) -> TextPosition) -> Self {
+        Self {
+            anchor: new_position(self.anchor),
+            ..Self::at(new_position(self.position))
+        }
+    }
 }
 
 impl Editor {
@@ -90,7 +107,7 @@ impl Editor {
         })
     }
 
-    fn main_caret(&self) -> Caret {
+    pub(super) fn main_caret(&self) -> Caret {
         Caret {
             position: self.caret_position,
             anchor: self.anchor,
@@ -221,17 +238,25 @@ impl Editor {
                 goal_column: if has_edits { position.column } else { goal },
             };
         }
-        if let Some((first_edit, other_edits)) = self.undo[undo_len_before..].split_first_mut() {
-            let main_caret = carets[carets.len() - 1];
+        self.join_edits(undo_len_before, &carets);
+        self.set_carets(new_carets);
+
+        changed
+    }
+
+    /// Делает правки с записи `first` стопки отмены одним шагом; его отмена возвращает курсоры
+    /// `old_carets`.
+    pub(super) fn join_edits(&mut self, first: usize, old_carets: &[Caret]) {
+        if let (Some((first_edit, other_edits)), Some((main_caret, other_carets))) = (
+            self.undo[first..].split_first_mut(),
+            old_carets.split_last(),
+        ) {
             (first_edit.position, first_edit.anchor) = (main_caret.position, main_caret.anchor);
-            first_edit.other_carets = carets[..carets.len() - 1].to_vec();
+            first_edit.other_carets = other_carets.to_vec();
             other_edits
                 .iter_mut()
                 .for_each(|edit| edit.undone_with_previous = true);
         }
-        self.set_carets(new_carets);
-
-        changed
     }
 
     /// Склеивает набранное подряд, чтобы оно отменялось одним шагом. Правки последней команды,

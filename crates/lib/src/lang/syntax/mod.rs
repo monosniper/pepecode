@@ -3,7 +3,7 @@
 
 use std::{cmp::Reverse, collections::HashMap, path::Path};
 
-use pepe_core::Snapshot;
+use pepe_core::{CommentMarks, Snapshot};
 use tree_sitter::{Parser, Query, QueryCursor, Range, StreamingIterator, Tree};
 
 use crate::text::{Phrase, UiText, t};
@@ -208,6 +208,39 @@ impl Language {
             Self::Make => "makefile",
             other => Self::MODULES[other.module()],
         }
+    }
+
+    /// Знаки комментария языка: строчного, а если его нет - блочного. `None` - комментариев в языке
+    /// нет.
+    pub fn comment_marks(self) -> Option<CommentMarks> {
+        let (open, close) = match self {
+            Self::Php
+            | Self::JavaScript
+            | Self::TypeScript
+            | Self::Tsx
+            | Self::Rust
+            | Self::Go
+            | Self::Java
+            | Self::C
+            | Self::Cpp => ("//", None),
+            // В файлах `.env` и `.properties` комментарий начинается только с `#`, а не с `;`.
+            Self::Yaml
+            | Self::Shell
+            | Self::Make
+            | Self::Toml
+            | Self::Python
+            | Self::Ini
+            | Self::Graphql
+            | Self::Ruby
+            | Self::Po => ("#", None),
+            Self::Sql | Self::Lua => ("--", None),
+            Self::Css => ("/*", Some("*/")),
+            Self::Html | Self::Xml | Self::Markdown => ("<!--", Some("-->")),
+            Self::Twig => ("{#", Some("#}")),
+            Self::Json | Self::Diff => return None,
+        };
+
+        Some(CommentMarks { open, close })
     }
 
     /// Наибольший файл, который подсвечивается.
@@ -868,6 +901,33 @@ mod tests {
             .unwrap()
             .colors;
         assert_eq!(colors.len(), 6);
+    }
+
+    /// Строка в знаках комментария языка раскрашена комментарием целиком.
+    #[test]
+    fn comment_marks_make_a_comment_in_the_grammar_of_the_language() {
+        let languages = Language::TABLE.iter().map(|(language, _)| *language);
+        for language in languages.chain([Language::Tsx]) {
+            let Some(marks) = language.comment_marks() else {
+                assert!(matches!(language, Language::Json | Language::Diff));
+                continue;
+            };
+            let close = marks
+                .close
+                .map_or(String::new(), |close| format!(" {close}"));
+            let line = format!("{} x{close}", marks.open);
+            let (text, index) = match language {
+                Language::Php => (format!("<?php\n{line}\n"), 1),
+                _ => (format!("{line}\n"), 0),
+            };
+            let colored = colored(language, &text, index);
+            // В Markdown комментарий - вставка HTML.
+            let kind = match language {
+                Language::Markdown => HighlightKind::Tag,
+                _ => HighlightKind::Comment,
+            };
+            assert!(has_span(&colored, &line, kind), "{language:?} {colored:?}");
+        }
     }
 
     #[test]

@@ -356,6 +356,7 @@ define_actions!(
     EditRedo "edit.redo" Edit,
     EditSelectAll "edit.select_all" Edit,
     EditDuplicate "edit.duplicate" Text,
+    EditComment "edit.comment" Text,
     EditNewline "edit.newline" Text,
     EditIndent "edit.indent" Text,
     EditUnindent "edit.unindent" Text,

@@ -38,6 +38,7 @@ pub(in crate::text) const fn act(action: KeyAction) -> &'static str {
         KeyAction::EditRedo => "Повторить",
         KeyAction::EditSelectAll => "Выделить всё",
         KeyAction::EditDuplicate => "Дублировать строку",
+        KeyAction::EditComment => "Закомментировать строку",
         KeyAction::EditNewline => "Новая строка",
         KeyAction::EditIndent => "Отступ",
         KeyAction::EditUnindent => "Убрать отступ",

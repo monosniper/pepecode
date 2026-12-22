@@ -15,7 +15,7 @@ pub use buffer::{
     Buffer, EditPoint, MAX_FILE_SIZE, Snapshot, TextChange, TextPosition, merge_changes,
 };
 pub use cells::TAB_WIDTH;
-pub use editor::{CaretRange, Command, Editor, Fold, INLAY_SIZE, Inlay, Motion};
+pub use editor::{CaretRange, Command, CommentMarks, Editor, Fold, INLAY_SIZE, Inlay, Motion};
 pub use encoding::{FileEncoding, decode};
 pub use search::{PatternError, PatternErrorKind, Query, SearchFlags};
 pub use tree::{DiskEntry, Node, Tree, is_outside_project};

@@ -14,6 +14,7 @@ mod carets;
 mod folds;
 mod history;
 mod inlays;
+mod lines;
 mod motion;
 mod typing;
 mod wrap;
@@ -22,6 +23,7 @@ use carets::Caret;
 pub use carets::CaretRange;
 use history::Edit;
 pub use inlays::{INLAY_SIZE, Inlay};
+pub use lines::CommentMarks;
 
 /// Число правок во всех редакторах. Номер состояния текста поэтому не повторяется у файла, который
 /// закрыли и открыли заново, и запись, начатая прежним редактором, не помечает новый сохранённым.
@@ -119,6 +121,9 @@ pub enum Command {
     /// Вставляет ниже копию строки курсора или строк выделения; курсор и выделение переходят на
     /// копию.
     Duplicate,
+    /// Ставит знак комментария после отступа каждой непустой строки курсоров и выделений, а если
+    /// закомментированы все - снимает его.
+    ToggleComment(CommentMarks),
     /// Удаляет строку курсора с переводом строки (последнюю - с переводом перед ней). Курсор встаёт
     /// в ту же колонку строки, которая оказалась на её месте. Удаляемый текст отдаёт `line_text`.
     CutLine,
@@ -161,6 +166,7 @@ impl Command {
                 | Command::Indent
                 | Command::Delete(_)
                 | Command::Duplicate
+                | Command::ToggleComment(_)
                 | Command::CutLine
                 | Command::InsertLine(_)
         )
@@ -508,6 +514,7 @@ impl Editor {
                 editor.edit(editor.selected(), indent_unit, false)
             }),
             Command::Duplicate => self.for_each_caret(|editor, _| editor.duplicate()),
+            Command::ToggleComment(marks) => self.toggle_comment(marks),
             Command::CutLine => {
                 self.keep_one_caret_per_line();
                 self.for_each_caret(|editor, _| editor.cut_line())

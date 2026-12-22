@@ -53,7 +53,7 @@ use crate::{
     viewers::view::viewer_area,
 };
 use clip::PasteTarget;
-use edit::{CaretTarget, caret_target, command_for, is_covered, shows_caret};
+use edit::{CaretTarget, caret_target, command_for, comment_marks, is_covered, shows_caret};
 use msg::{JumpTarget, OpenParams, TextPointer, TextsEvent, TextsMsg};
 use open::{OpenText, ScrollMode, VisibleSize};
 use paint::TextPainter;
@@ -377,6 +377,12 @@ impl Component for Texts {
                 self.copy(path, action == KeyAction::EditCut, cx);
             }
             Input::Action(KeyAction::EditPaste, _) => self.paste(path, cx),
+            Input::Action(KeyAction::EditComment, _) => {
+                if let Some(marks) = comment_marks(path) {
+                    let command = Command::ToggleComment(marks);
+                    self.run_key_command(path, command, ScrollMode::Reveal, cx);
+                }
+            }
             Input::Action(action, _) => {
                 let page = self
                     .visible_size(path, cx)

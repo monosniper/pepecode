@@ -131,6 +131,7 @@ pub const DEFAULTS: &[Binding] = &[
     ),
     binding(EditSelectAll, EDITOR_AND_TREE, &[ctrl(letter(b'A'))]),
     binding(EditDuplicate, EDITOR, &[ctrl(letter(b'D'))]),
+    binding(EditComment, EDITOR, &[ctrl(Slash)]),
     binding(EditNewline, EDITOR, &[plain(Enter)]),
     binding(EditIndent, EDITOR, &[plain(Tab)]),
     binding(EditUnindent, EDITOR, &[shift(Tab)]),
