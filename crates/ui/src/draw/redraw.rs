@@ -88,6 +88,10 @@ impl FrameRaster {
         let last = self.last.take().filter(|last| {
             last.size == size && last.theme == style.theme && last.scale == style.scale
         });
+        if last.is_none() {
+            // Прежние изменения названы для другого окна: их места могут лежать за его краем.
+            self.damage.clear();
+        }
         let window = PixelRect {
             width: size.0,
             height: size.1,
@@ -481,9 +485,10 @@ mod tests {
                     _ => items[index] = numbers.item(&fonts),
                 }
             }
+            // Область с теми же местами внутри время от времени сдвигается.
             let part = PixelRect {
-                left: 13,
-                top: 17,
+                left: 13 + frame / 7 % 3,
+                top: 17 + frame / 11 % 3,
                 width: 90,
                 height: 70,
             };
@@ -566,6 +571,26 @@ mod tests {
         pixels.fill(1);
         raster.redraw(lists.to_vec(), (&large, &fonts), &mut pixels, SIZE, 1);
         assert!(pixels == whole(&lists, (&large, &fonts), SIZE));
+    }
+
+    /// Окно уменьшилось, а буферу два кадра: место прежнего кадра в новом окне не помещается.
+    #[test]
+    fn shrunk_window_forgets_the_places_of_the_larger_one() {
+        let fonts = Fonts::new();
+        let look = (&DEFAULT_STYLE, &fonts);
+        let small = (SIZE.0 / 2, SIZE.1 / 2);
+        let mut raster = FrameRaster::default();
+        let mut pixels = vec![1; SIZE.0 * SIZE.1];
+        for color in [1, 2, 3] {
+            let lists = vec![list_of(&[background(color)])];
+            raster.redraw(lists, look, &mut pixels, SIZE, 2);
+        }
+        pixels.truncate(small.0 * small.1);
+        for color in [4, 5] {
+            let lists = vec![list_of(&[background(color)])];
+            raster.redraw(lists, look, &mut pixels, small, 2);
+            assert!(pixels.iter().all(|pixel| *pixel == color));
+        }
     }
 
     /// Окошко закрывает затемнение без выреза так же, как затемнение с вырезом: на его краях нет

@@ -92,3 +92,7 @@
 @ ../../ui/src/draw/redraw.rs
 -            0 => vec![window],
 +            _ if age < 5 => vec![window],
+
+# redraw.19 изменения большого окна помнятся в уменьшенном
+@ ../../ui/src/draw/redraw.rs
+-            self.damage.clear();

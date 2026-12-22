@@ -77,6 +77,25 @@ fn work_without_parses(h: &mut Harness) -> Vec<RunnableWork> {
     }
 }
 
+/// Строка и границы её цвета прежние, сменился только вид: ключевое слово стало комментарием.
+#[test]
+fn word_that_became_a_comment_is_repainted() {
+    in_both_orders(&[("a.rs", "\nfn\n")], |h| {
+        h.open("a.rs", false);
+        let color_of_word = |h: &Harness| {
+            let colors = decorations(h, "a.rs").and_then(|it| it.syntax_colors.clone());
+
+            colors.map(|colors| colors[1].to_vec())
+        };
+        let keyword = color_of_word(h).unwrap();
+        h.type_in("/*");
+        h.settle();
+        let comment = color_of_word(h).unwrap();
+        assert_eq!((spans(h, "a.rs", 1), comment.len()), (vec!["fn".into()], 1));
+        assert_ne!(keyword, comment);
+    });
+}
+
 /// Цвет вида подсветки есть только в теме, а не в списке рисования: кадр всё равно меняется.
 #[test]
 fn new_colour_of_a_syntax_kind_repaints_the_text() {
