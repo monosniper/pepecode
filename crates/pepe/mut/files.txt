@@ -104,7 +104,7 @@
 @ file_ops/field.rs
          let is_same = |name_field: &NameFieldState| Some(name_field.number) == number;
 -        if !self.name_field.get(&()).is_some_and(is_same) {
-+        if !self.name_field.get(&()).is_some_and(|name| same(name) || number.is_some()) {
++        if !self.name_field.get(&()).is_some_and(|name_field| is_same(name_field) || number.is_some()) {
 
 # files.8.22 вырезанное после вставки не забыто
 @ file_ops/mod.rs

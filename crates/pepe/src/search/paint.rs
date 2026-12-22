@@ -221,10 +221,7 @@ fn hit_info(spot: FinderSpot, rect: Rect, is_disabled: bool) -> HitInfo {
         },
         FinderSpot::Find(find_spot) => {
             let tooltip = find_spot.tip().map(|(name, action)| TooltipContent {
-                text: TooltipText::Button {
-                    name,
-                    action,
-                },
+                text: TooltipText::Button { name, action },
                 anchor: rect,
             });
 

@@ -78,8 +78,8 @@
 -        }
 @ search/find.rs
 +        if let AfterSearch::ReportReplaced(count) = after {
-+            let said = Phrase::Replaced { count, files: 1 }.to_string();
-+            cx.send(StatusMsg::Done(said));
++            let report = Phrase::Replaced { count, files: 1 }.to_string();
++            cx.send(StatusMsg::Done(report));
 +        }
          if after != AfterSearch::KeepSelection {
 

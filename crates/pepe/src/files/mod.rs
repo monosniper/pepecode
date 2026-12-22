@@ -488,11 +488,7 @@ impl Component for Files {
         {
             let (redraw, name) = (RedrawNeed::UntilDeadline, SCROLL_DEADLINE);
 
-            return Some(Deadline {
-                at,
-                redraw,
-                name,
-            });
+            return Some(Deadline { at, redraw, name });
         }
         let at = self
             .pressed_rows
@@ -500,11 +496,7 @@ impl Component for Files {
             .and_then(PressedRows::expands_at)?;
         let (redraw, name) = (RedrawNeed::Nothing, EXPAND_DEADLINE);
 
-        Some(Deadline {
-            at,
-            redraw,
-            name,
-        })
+        Some(Deadline { at, redraw, name })
     }
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {

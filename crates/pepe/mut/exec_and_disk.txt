@@ -359,7 +359,7 @@
 @ disk/check.rs
 -        if conflict.reload_revision.take() != Some(revision)
 -            || self.pending_writes.get(&path).is_some()
-+        asked.reload_revision = None;
++        conflict.reload_revision = None;
 +if self.pending_writes.get(&path).is_some()
          {
 
@@ -504,7 +504,7 @@
 -                Some((known_stamp, Ok(Some(current_stamp))))
 -                    if current_stamp != known_stamp && !is_own_content() =>
 -                {
-+                Some((known, Ok(Some(now)))) if now != known && (!ours() || true) => {
++                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp && (!is_own_content() || true) => {
 
 # exec_and_disk.3.04 просьба записать ещё раз забыта
 @ texts/files.rs
@@ -706,8 +706,8 @@
 -            || self.pending_writes.get(&path).is_some()
 -        {
 -            return;
-+        if let Some(asked) = self.conflicts.get_mut(&path, cx) {
-+asked.reload_revision = None;
++        if let Some(conflict) = self.conflicts.get_mut(&path, cx) {
++conflict.reload_revision = None;
          }
 
 # exec_and_disk.3.37 сброс Texts ждущего чтения не забывает
@@ -919,7 +919,7 @@
              cx.send(StatusMsg::Fail(format!("{}: {error}", path.display())));
          }
 +if let DiskState::ForeignContent { stamp, .. } = &disk_state {
-+asked.disk_stamp = Some(*stamp);
++conflict.disk_stamp = Some(*stamp);
 +}
          self.apply_disk_state(path, revision, disk_state, cx);
 
@@ -1094,7 +1094,7 @@
 -                Some((known_stamp, Ok(Some(current_stamp))))
 -                    if current_stamp != known_stamp && !is_own_content() =>
 -                {
-+                Some((known, Ok(now))) if now != Some(known) && !ours() => {
++                Some((known_stamp, Ok(current_stamp))) if current_stamp != Some(known_stamp) && !is_own_content() => {
                      return WriteResult::Refused;
                  }
 +                Some((_, Ok(None))) => return WriteResult::Refused,

@@ -130,10 +130,10 @@
 -                Some((known_stamp, Ok(Some(current_stamp))))
 -                    if current_stamp != known_stamp && !is_own_content() =>
 -                {
-+                Some((known, Ok(Some(now)))) if now != known && !ours() && false => {
++                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp && !is_own_content() && false => {
                      return WriteResult::Refused;
                  }
-+                Some((known, Ok(Some(now)))) if now != known => return WriteResult::Refused,
++                Some((known_stamp, Ok(Some(current_stamp)))) if current_stamp != known_stamp => return WriteResult::Refused,
 
 # saving_and_closing.13.r03 проверка файлов на диске не узнаёт своё прежнее изменение
 @ disk/check.rs

@@ -129,8 +129,8 @@ impl Vcs {
                 self.open_change(action == KeyAction::ListOpenAside, cx)
             }
             _ => {
-                let target =
-                    (self.changes.get(&())).and_then(|it| it.list.step(action, rows, true, |_| false));
+                let target = (self.changes.get(&()))
+                    .and_then(|it| it.list.step(action, rows, true, |_| false));
                 if let Some(row) = target
                     && let Some(changes) = self.changes.get_mut(&(), cx)
                 {

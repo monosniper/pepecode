@@ -158,7 +158,7 @@
 -            Ok(Some(stamp)) if Some(stamp) == unreadable_stamp => {
 -                DiskState::Unreadable { stamp, error: None }
 -            }
-+            Ok(Some(stamp)) if Some(stamp) == unread => DiskState::Unreadable { stamp, error: Some("снова".into()) },
++            Ok(Some(stamp)) if Some(stamp) == unreadable_stamp => DiskState::Unreadable { stamp, error: Some("снова".into()) },
 
 # status_bar.7.30 отказ взять с диска молчит
 @ disk/check.rs

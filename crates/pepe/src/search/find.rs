@@ -207,14 +207,8 @@ impl Search {
             Answer::Fresh(matches) | Answer::Cached(matches) => Arc::new(matches),
             Answer::Failed => Arc::default(),
         };
-        self.text_matches.insert(
-            path,
-            TextMatches {
-                matches,
-                revision,
-            },
-            cx,
-        );
+        self.text_matches
+            .insert(path, TextMatches { matches, revision }, cx);
         if after != AfterSearch::KeepSelection {
             self.jump(0, cx);
         }
