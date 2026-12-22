@@ -73,7 +73,7 @@ impl Hints {
             let Some(text) = cx.read::<Text>(&path).filter(|text| text.supported) else {
                 continue;
             };
-            let Some(language) = text.parsed_as() else {
+            let Some(language) = text.served_as() else {
                 continue;
             };
             let (revision, line_count) = (text.revision(), text.snapshot.line_count());

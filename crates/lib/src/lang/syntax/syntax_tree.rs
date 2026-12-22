@@ -11,7 +11,7 @@ use super::{
     byte_edits::{ByteEdits, merge_ranges, touches},
     custom_parsers::{TwigInsert, paint_twig_insert, twig_inserts},
     parse_without_grammar, spans,
-    structure::{LineStarts, collect_folds, find_interface_names, node_ranges, visible_folds},
+    structure::{Block, LineStarts, find_blocks, find_interface_names, node_ranges, visible_folds},
 };
 use crate::text::Phrase;
 
@@ -19,7 +19,22 @@ use crate::text::Phrase;
 pub struct SyntaxTree {
     text: Snapshot,
     has_lone_returns: bool,
-    document: Document,
+    document: Arc<Document>,
+}
+
+/// Дерево текста крупнее этого освобождает фоновый поток: на каждый мегабайт текста уходят
+/// миллисекунды, а последним деревом мог владеть поток окна.
+const MAX_QUICKLY_DROPPED_SIZE: usize = 256 << 10;
+
+impl Drop for SyntaxTree {
+    fn drop(&mut self) {
+        if self.text.len_bytes() > MAX_QUICKLY_DROPPED_SIZE {
+            let document = Arc::clone(&self.document);
+            crate::infra::panics::spawn("освобождение дерева", move || {
+                drop(document)
+            });
+        }
+    }
 }
 
 impl SyntaxTree {
@@ -61,6 +76,8 @@ struct Layer {
     tree: Tree,
     /// Участки текста на вложенном языке; у языка файла их нет.
     ranges: Vec<Range<usize>>,
+    /// Что в слое можно свернуть.
+    blocks: Vec<Block>,
 }
 
 /// Захват запроса подсветки. Порядок - порядок раскраски: внешние узлы раньше вложенных, а у
@@ -133,7 +150,7 @@ pub fn parse_snapshot(
         syntax_tree: Some(Arc::new(SyntaxTree {
             text: snapshot.clone(),
             has_lone_returns: lines.has_lone_returns,
-            document,
+            document: Arc::new(document),
         })),
         ..result
     })
@@ -213,14 +230,11 @@ fn parse_document(
 
 impl Document {
     fn result(&self, text: &[u8], lines: &LineStarts) -> ParseResult {
-        let mut folds = Vec::new();
-        for layer in &self.layers {
-            collect_folds(&layer.tree, lines, &mut folds);
-        }
+        let blocks = self.layers.iter().flat_map(|layer| &layer.blocks);
 
         ParseResult {
             colors: self.colors.clone(),
-            folds: visible_folds(folds),
+            folds: visible_folds(blocks, lines),
             interface_names: (self.interface_names.iter())
                 .map(|&byte| lines.position(text, byte))
                 .collect(),
@@ -260,10 +274,15 @@ impl Previous<'_> {
         changed: &[Range<usize>],
     ) -> Vec<Range<usize>> {
         (ranges.into_iter())
-            .map(|range| self.edits.to_new(range))
-            .filter(|(range, is_kept)| *is_kept && !touches(changed, range))
-            .map(|(range, _)| range)
+            .filter_map(|range| self.kept_range(range, changed))
             .collect()
+    }
+
+    /// Прежний участок на своём месте в нынешнем тексте; `None` - его задел один из `changed`.
+    fn kept_range(&self, range: Range<usize>, changed: &[Range<usize>]) -> Option<Range<usize>> {
+        let (range, is_kept) = self.edits.to_new(range);
+
+        (is_kept && !touches(changed, &range)).then_some(range)
     }
 }
 
@@ -327,6 +346,7 @@ impl Parse<'_> {
             let changed = Vec::from([whole]);
             let layer = Layer {
                 language,
+                blocks: find_blocks(&tree, self.lines, &changed),
                 tree,
                 ranges,
             };
@@ -354,11 +374,21 @@ impl Parse<'_> {
             &new_captures,
             &previous.edits,
         ));
+        let mut blocks = find_blocks(&tree, self.lines, &changed);
+        blocks.extend(old_layer.blocks.iter().filter_map(|block| {
+            let bytes = previous.kept_range(block.bytes.clone(), &changed)?;
+
+            Some(Block {
+                bytes,
+                ..block.clone()
+            })
+        }));
         self.recolored.extend(recolored);
         let layer = Layer {
             language,
             tree,
             ranges,
+            blocks,
         };
 
         Ok(Some(ParsedLayer { layer, changed }))
@@ -808,7 +838,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
         };
         let interface_names = match layers[0].language {
             Language::Rust | Language::Php | Language::TypeScript => {
-                find_interface_names(&layers[0].tree, &[whole]).0
+                find_interface_names(&layers[0].tree, std::slice::from_ref(&whole)).0
             }
             _ => Vec::new(),
         };
@@ -821,6 +851,7 @@ class A extends B { function b($x) { return $this->c(self::D, "x $x"); } }
                     language: layer.language,
                     tree: layer.tree.clone(),
                     ranges: layer.ranges.clone(),
+                    blocks: find_blocks(&layer.tree, &lines, std::slice::from_ref(&whole)),
                 })
                 .collect(),
             twig_inserts,

@@ -220,7 +220,7 @@ impl Hints {
         };
         let language = cx
             .read::<Text>(&word.path)
-            .and_then(|text| text.parsed_as());
+            .and_then(|text| text.served_as());
         if language.is_none() {
             return;
         }

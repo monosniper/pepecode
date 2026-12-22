@@ -29,6 +29,7 @@
 
 # session.23.06 аварийная копия не забывается после записи (П2, В23)
 @ session/mod.rs
+                 if cx.read::<Text>(path).is_some_and(|text| !text.dirty) {
 -                    self.forget_restored(path, cx);
 +                    let _ = path;
 
@@ -330,3 +331,13 @@
 @ session/storage.rs
 -        if self.edited_texts.values().all(|edited| edited.is_copied) {
 +        if false {
+
+# session.24.17 отброшенное восстановленное предлагается снова
+@ session/mod.rs
+                 self.forget_copies(cx, |edited_path| edited_path == path);
+-                self.forget_restored(path, cx);
+
+# session.24.18 восстановленное и отброшенное при выходе предлагается снова
+@ session/storage.rs
+-                self.forget_rescued(restored.into_values().collect(), cx);
++                let _ = restored;

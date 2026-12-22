@@ -240,6 +240,31 @@ fn newest_of_two_copies_is_restored() {
     }
 }
 
+/// Восстановленные правки отброшены: в следующий раз о них не спросят.
+#[test]
+fn discarded_restored_text_is_forgotten() {
+    let closed: fn(&mut Harness) = |h| {
+        let paths = vec![h.path("a.rs")];
+        h.exec.send(TextsMsg::CloseDiscarding { paths });
+    };
+    let exited: fn(&mut Harness) = |h| h.exec.send(SessionMsg::Exit);
+    for action in [closed, exited] {
+        for reversed in [false, true] {
+            let mut h = Harness::not_started(FILES, reversed);
+            let root = h.see::<Project>(&()).unwrap().clone();
+            let directory = h.state_file("recovery").join(session_name(&root));
+            rescue_files::write_abandoned(&directory, &h.path("a.rs"), "правка\n").unwrap();
+            h.begin();
+            h.key("Enter");
+            h.settle();
+            assert_eq!(h.text("a.rs"), "правка\n");
+            action(&mut h);
+            h.settle();
+            assert_eq!(h.rescue_copy_count(), 0);
+        }
+    }
+}
+
 /// Запись на месте оборвал сбой: прежнее содержимое файла предлагают вернуть.
 #[test]
 fn backup_left_by_a_broken_write_is_offered() {

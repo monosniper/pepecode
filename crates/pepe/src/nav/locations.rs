@@ -108,7 +108,7 @@ impl Nav {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        if text.parsed_as().is_none() || !text.supported {
+        if text.served_as().is_none() || !text.supported {
             let reason = t(UiText::NoLanguageForFile);
             return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
         }

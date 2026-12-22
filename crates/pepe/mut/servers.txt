@@ -168,8 +168,8 @@
 
 # servers.9.30 нетекст показан серверу
 @ servers/mod.rs
--    text.parsed_as().filter(|_| text.supported)
-+    text.parsed_as()
+-    text.served_as().filter(|_| text.supported)
++    text.served_as()
 
 # servers.9.31 большой текст разбирается и уходит серверу
 @ texts/view.rs

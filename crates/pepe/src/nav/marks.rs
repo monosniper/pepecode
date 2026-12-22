@@ -57,7 +57,7 @@ impl Nav {
             self.method_icons.remove(path, cx);
             return;
         };
-        let (revision, is_parsed) = (text.revision(), text.parsed_as().is_some());
+        let (revision, is_parsed) = (text.revision(), text.served_as().is_some());
         let icons_revision = self
             .method_icons
             .get(path)
@@ -124,7 +124,7 @@ impl Nav {
         };
         let (revision, can_ask) = (
             text.revision(),
-            text.parsed_as().is_some() && text.supported,
+            text.served_as().is_some() && text.supported,
         );
         let root = super::locations::project_root(cx);
         let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &root);

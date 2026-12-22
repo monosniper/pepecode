@@ -58,6 +58,13 @@ impl TextView {
         self.language
             .filter(|language| self.snapshot.len_bytes() <= language.limit())
     }
+
+    /// Язык, по которому текстом занимаются сервер языка и подсказки. Файл больше порога им не
+    /// показывается.
+    pub fn served_as(&self) -> Option<Language> {
+        self.language
+            .filter(|language| self.snapshot.len_bytes() <= language.served_limit())
+    }
 }
 
 /// Содержимое сравнивается по ревизии.

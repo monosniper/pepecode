@@ -48,7 +48,7 @@ impl Diag {
         if !text.supported {
             return;
         }
-        if text.parsed_as().is_none() {
+        if text.served_as().is_none() {
             return Self::report_no_fixes(cx);
         }
         let caret_position = caret.position;
@@ -168,7 +168,7 @@ impl Diag {
         }
         let Some(text) = cx
             .read::<Text>(&request.path)
-            .filter(|text| text.parsed_as().is_some())
+            .filter(|text| text.served_as().is_some())
         else {
             return;
         };

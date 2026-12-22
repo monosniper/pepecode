@@ -100,7 +100,7 @@ fn has_breadcrumbs(path: &PathBuf, views: &ViewReader) -> bool {
     let Some(text) = views.read::<Text>(path).filter(|text| text.supported) else {
         return false;
     };
-    let module = text.parsed_as().map(|language| language.module());
+    let module = text.served_as().map(|language| language.module());
 
     module.is_some_and(|module| {
         views

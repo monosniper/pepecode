@@ -21,9 +21,12 @@ pub use pepe_ui::syntax::{CharPosition, FileHighlight, HighlightKind, InterfaceN
 pub use structure::Folds;
 pub use syntax_tree::{PreviousParse, SyntaxTree, parse_snapshot};
 
-/// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
-/// а разбор идёт заново после каждой правки.
-pub const MAX_HIGHLIGHTED_SIZE: usize = 1 << 20;
+/// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста. В
+/// пределе помещается код в 300 тыс. строк.
+pub const MAX_HIGHLIGHTED_SIZE: usize = 12 << 20;
+/// Файл крупнее этого серверу языка не показывается: он держит его у себя целиком и разбирает
+/// медленнее подсветки.
+const MAX_SERVED_SIZE: usize = 1 << 20;
 /// Предел размера файла у языков со своим разбором без дерева (Markdown, переводы gettext):
 /// на байт текста им нужен только байт классов.
 const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
@@ -218,6 +221,14 @@ impl Language {
         match self {
             Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
             _ => MAX_HIGHLIGHTED_SIZE,
+        }
+    }
+
+    /// Наибольший файл, который показывается серверу языка.
+    pub fn served_limit(self) -> usize {
+        match self {
+            Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
+            _ => MAX_SERVED_SIZE,
         }
     }
 

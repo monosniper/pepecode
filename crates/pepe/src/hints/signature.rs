@@ -126,7 +126,7 @@ impl Hints {
         let views = cx.views();
         let path = current_text(&views)?;
         let text = views.read::<Text>(path).filter(|text| text.supported)?;
-        text.parsed_as()?;
+        text.served_as()?;
         let caret = views
             .read::<Caret>(path)
             .filter(|caret| caret.selection.is_none())?;

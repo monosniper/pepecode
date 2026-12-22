@@ -62,8 +62,14 @@ fn swap_bytes(path: &[u8], from: u8, to: u8) -> Vec<u8> {
 #[derive(Debug)]
 pub struct HeldCopy {
     path: PathBuf,
-    /// Замок держится, пока файл открыт.
-    _locked_file: File,
+    locked_file: File,
+}
+
+impl Drop for HeldCopy {
+    /// Замок снимается сразу: закрытый здесь файл ещё мог бы унаследовать запускаемый процесс.
+    fn drop(&mut self) {
+        let _ = self.locked_file.unlock();
+    }
 }
 
 impl HeldCopy {
@@ -95,16 +101,14 @@ impl HeldCopy {
             fill(writer)
         })?;
 
-        Ok(HeldCopy {
-            path,
-            _locked_file: locked_file,
-        })
+        Ok(HeldCopy { path, locked_file })
     }
 
     pub fn path(&self) -> &Path {
         &self.path
     }
 
+    /// Удаляет копию.
     pub fn remove(self) {
         remove_copy(&self.path);
     }
@@ -160,7 +164,7 @@ pub fn write_abandoned(directory: &Path, source: &Path, text: &str) -> io::Resul
         writer.write_all(text.as_bytes())
     })?;
 
-    Ok(copy.path)
+    Ok(copy.path.clone())
 }
 
 /// Удаляет файл копии и опустевший каталог.

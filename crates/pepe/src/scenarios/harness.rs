@@ -1381,7 +1381,7 @@ impl Harness {
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
         for path in texts {
-            let language = views.read::<Text>(path).and_then(|text| text.language);
+            let language = views.read::<Text>(path).and_then(|text| text.served_as());
             let Some(language) = language.filter(|_| state.server_lookup_error.is_none()) else {
                 continue;
             };

@@ -883,11 +883,11 @@ fn foreign_code_is_served_without_building_it() {
 
 /// Серверу не отправляют слишком большой текст и файл, который не текст.
 #[test]
-fn server_is_not_shown_what_is_not_parsed() {
+fn server_is_not_shown_large_and_binary_files() {
     in_both_orders(FILES, |h| {
         open_rust_file(h);
         h.take_notices();
-        let large_text = "я".repeat(Language::Rust.limit() / 2 + 1);
+        let large_text = "я".repeat(Language::Rust.served_limit() / 2 + 1);
         h.key("Ctrl+A");
         h.change_on_disk("a.rs", &large_text);
         h.settle();

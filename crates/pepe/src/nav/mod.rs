@@ -257,7 +257,7 @@ impl Nav {
             .and_then(|((path, (line, column)), text)| {
                 let (start, end) = text.snapshot.word_at(line, column)?;
                 let revision = text.revision();
-                let can_ask = text.supported && text.parsed_as().is_some();
+                let can_ask = text.supported && text.served_as().is_some();
 
                 Some((
                     CtrlWord {

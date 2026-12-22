@@ -72,7 +72,7 @@ fn docs_id(path: &Path) -> (crate::exec::ComponentId, PathBuf) {
 impl Hints {
     /// Оформляются ли докблоки текста: файл лежит вне проекта, а его язык - в `DOCUMENTED`.
     fn renders_docblocks(path: &PathBuf, cx: &Cx<Self>) -> bool {
-        let language = cx.read::<Text>(path).and_then(|text| text.parsed_as());
+        let language = cx.read::<Text>(path).and_then(|text| text.served_as());
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
 
         is_outside_project(path, &root)

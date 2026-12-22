@@ -167,48 +167,87 @@ const IMPORTS: [&str; 3] = [
     "import_statement",
 ];
 
-/// Добавляет в `folds` свёртки дерева разбора: узлы длиной от трёх строк, кроме корня. Последняя
-/// строка узла остаётся видна: на ней закрывающая скобка или тег. Подряд идущие строки подключений
-/// сворачиваются вместе под первой из них.
-pub(super) fn collect_folds(tree: &Tree, line_starts: &LineStarts, folds: &mut Folds) {
-    // Подключения, идущие подряд на нынешней глубине и выше: глубина и строки.
-    let mut imports: Vec<(u32, usize, usize)> = Vec::new();
-    let add_imports = |folds: &mut Folds, (_, start, end): (u32, usize, usize)| {
-        if end > start {
-            folds.push((start, end));
+/// Узел или подряд идущие строки подключений, которые можно свернуть, - байты текста.
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct Block {
+    pub bytes: ops::Range<usize>,
+    pub is_imports: bool,
+}
+
+impl Block {
+    /// Первая строка и последняя скрываемая. Последняя строка узла остаётся видна: на ней
+    /// закрывающая скобка или тег. Подключения сворачиваются под первым из них целиком.
+    fn fold(&self, line_starts: &LineStarts) -> (usize, usize) {
+        let first = line_starts.line(self.bytes.start);
+        let last = line_starts.line(self.bytes.end.saturating_sub(1));
+
+        (first, if self.is_imports { last } else { last - 1 })
+    }
+}
+
+/// Блоки дерева разбора, задевшие участки `ranges`: узлы длиной от трёх строк, кроме корня, и подряд
+/// идущие подключения. Среди подключений могут быть и не задетые.
+pub(super) fn find_blocks(
+    tree: &Tree,
+    line_starts: &LineStarts,
+    ranges: &[ops::Range<usize>],
+) -> Vec<Block> {
+    let mut blocks = Vec::new();
+    // Подключения, идущие подряд на нынешней глубине и выше: глубина, первая и последняя строки, байты.
+    let mut imports: Vec<(u32, (usize, usize), ops::Range<usize>)> = Vec::new();
+    let add_imports = |blocks: &mut Vec<Block>, (_, (first, last), bytes)| {
+        if last > first {
+            blocks.push(Block {
+                bytes,
+                is_imports: true,
+            });
         }
     };
     walk(tree, |cursor| {
         let (node, depth) = (cursor.node(), cursor.depth());
+        let bytes = node.byte_range();
         let (start, end) = line_starts.node_lines(&node);
         let is_import = IMPORTS.contains(&node.kind());
         while let Some(last_imports) =
             imports.pop_if(|it| it.0 > depth || (it.0 == depth && !is_import))
         {
-            add_imports(folds, last_imports);
+            add_imports(&mut blocks, last_imports);
         }
         if is_import {
             match imports.last_mut() {
-                Some(last_imports) if last_imports.0 == depth => last_imports.2 = end,
-                _ => imports.push((depth, start, end)),
+                Some((import_depth, import_lines, import_bytes)) if *import_depth == depth => {
+                    import_lines.1 = end;
+                    import_bytes.end = bytes.end;
+                }
+                _ => imports.push((depth, (start, end), bytes.clone())),
             }
         }
-        if node.is_named() && depth > 0 && end >= start + 2 {
-            folds.push((start, end - 1));
+        let is_touched = touches(ranges, &bytes);
+        if is_touched && node.is_named() && depth > 0 && end >= start + 2 {
+            blocks.push(Block {
+                bytes,
+                is_imports: false,
+            });
         }
 
         // В узле из одной строки сворачивать нечего.
-        end > start
+        is_touched && end > start
     });
     for last_imports in imports {
-        add_imports(folds, last_imports);
+        add_imports(&mut blocks, last_imports);
     }
+
+    blocks
 }
 
 /// Свёртки по порядку строк без лишних. У строки одна свёртка: самая внешняя из начинающихся на
 /// ней. Из свёрток, кончающихся на одной строке, остаётся начинающаяся раньше: объявление со
 /// скобкой на следующей строке сворачивается вместе со скобкой.
-pub(super) fn visible_folds(mut folds: Folds) -> Folds {
+pub(super) fn visible_folds<'a>(
+    blocks: impl Iterator<Item = &'a Block>,
+    line_starts: &LineStarts,
+) -> Folds {
+    let mut folds: Folds = blocks.map(|block| block.fold(line_starts)).collect();
     folds.sort_by_key(|&(head, last)| (head, Reverse(last)));
     folds.dedup_by_key(|fold| fold.0);
     folds.sort_by_key(|&(head, last)| (last, head));

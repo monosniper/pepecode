@@ -388,7 +388,7 @@ fn parsed_texts<'a>(
 
 /// Язык, серверу которого показывают текст; `None` - текст слишком большой или это не текст.
 fn server_language(text: &TextView) -> Option<Language> {
-    text.parsed_as().filter(|_| text.supported)
+    text.served_as().filter(|_| text.supported)
 }
 
 impl Component for Servers {

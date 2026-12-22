@@ -149,6 +149,8 @@ impl Session {
             AfterSave::Exit => {
                 // О правках уже спросили: оставшиеся отброшены.
                 self.forget_copies(cx, |_| true);
+                let restored = std::mem::take(&mut self.restored_copies);
+                self.forget_rescued(restored.into_values().collect(), cx);
                 cx.exit();
             }
             AfterSave::OpenProject(root) => cx.set_project(root),
@@ -416,6 +418,9 @@ impl Session {
     }
 
     fn forget_rescued(&self, copies: Vec<PathBuf>, cx: &mut Cx<Self>) {
+        if copies.is_empty() {
+            return;
+        }
         let job = move |system: &dyn crate::system::System| system.forget_rescued(&copies);
         cx.query(
             Query::new(WorkQueue::Rescue, job)
@@ -425,7 +430,7 @@ impl Session {
         );
     }
 
-    /// Файл `path` записан: восстановленная копия его текста больше не нужна.
+    /// Файл `path` записан или закрыт: восстановленная копия его текста больше не нужна.
     pub(super) fn forget_restored(&mut self, path: &Path, cx: &mut Cx<Self>) {
         if let Some(copy) = self.restored_copies.remove(path) {
             self.forget_rescued(vec![copy], cx);

@@ -136,8 +136,8 @@ pub struct Session {
     age_counter: u64,
     /// Файлы аварийной копии, о которых сейчас спрашивает окошко.
     pending_rescued: Vec<RescuedFile>,
-    /// Копии, восстановленные в этом окне, по исходным файлам: они удаляются, когда файл записан или
-    /// у окна появилась своя копия его текста.
+    /// Копии, восстановленные в этом окне, по исходным файлам: они удаляются, когда файл записан
+    /// или закрыт или у окна появилась своя копия его текста.
     restored_copies: BTreeMap<PathBuf, PathBuf>,
     edited_texts: BTreeMap<PathBuf, EditedText>,
     /// Когда писать аварийные копии: правки к этому времени затихли.
@@ -340,6 +340,7 @@ impl Component for Session {
                 root,
             }) => {
                 self.forget_copies(cx, |edited_path| edited_path == path);
+                self.forget_restored(path, cx);
                 if self.root.as_ref() == Some(root) {
                     self.remember_file_state(path, view_state.clone(), cx);
                 }

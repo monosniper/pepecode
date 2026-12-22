@@ -194,7 +194,7 @@ impl Completion {
         if prefix.is_empty() && !is_triggered || typed.is_none() && open_list.is_none() {
             return self.close(cx);
         }
-        let has_language = text.parsed_as().is_some();
+        let has_language = text.served_as().is_some();
         let items = match has_language {
             // Пока сервер не ответил, показываем прежние варианты этой строки.
             true => (self.open_list.get_mut(&(), cx))
