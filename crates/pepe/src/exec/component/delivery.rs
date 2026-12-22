@@ -26,14 +26,14 @@ impl Delivery<'_> {
         }
     }
 
-    /// Экземпляры, о которых она говорит компоненту `part`.
-    pub(in crate::exec) fn view_ids(&self, part: ComponentId) -> Vec<ViewId> {
+    /// Экземпляры, о которых она говорит компоненту `component`.
+    pub(in crate::exec) fn view_ids(&self, component: ComponentId) -> Vec<ViewId> {
         let Delivery::Changed(keys) = self else {
             return Vec::new();
         };
 
         keys.iter()
-            .filter(|key| watches(part, key))
+            .filter(|key| watches(component, key))
             .cloned()
             .collect()
     }

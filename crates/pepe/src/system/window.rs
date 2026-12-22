@@ -197,8 +197,8 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
             surface.window().set_title(&title(&root));
             self.title_project = Some(root);
         }
-        if let Some(cursor) = asks.cursor {
-            surface.window().set_cursor(cursor);
+        if let Some(cursor_icon) = asks.cursor_icon {
+            surface.window().set_cursor(cursor_icon);
         }
         for op in asks.window {
             apply_window_op(surface.window(), op);
@@ -302,7 +302,10 @@ pub fn run(
         return Err(error);
     }
     ran?;
-    match desk.window_loop.is_some_and(|cycle| cycle.exec.crashed()) {
+    match desk
+        .window_loop
+        .is_some_and(|cycle| cycle.exec.has_crashed())
+    {
         true => Err(t(UiText::InternalError).into()),
         false => Ok(()),
     }

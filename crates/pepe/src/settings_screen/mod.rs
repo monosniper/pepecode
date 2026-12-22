@@ -13,13 +13,13 @@ use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use msg::SettingsScreenMsg;
 use pepe_lib::{
-    config::settings::Settings, editor::list::nearest_selectable, keymap::tab::KeysTab,
+    config::settings::Settings, editor::list::nearest_selectable, keymap::keys_page::KeysPage,
 };
 use pepe_ui::{
     draw::{
-        Area as Room, DrawList, FieldLayout, InputView, UiStyle,
-        pen::{
-            Body, Card, KeysView, Pen, RowPart, SettingRow, SettingsLayout, SettingsPart,
+        DrawList, FieldLayout, InputView, PixelRect, UiStyle,
+        parts::{
+            Body, Card, KeysView, Painter, RowPart, SettingRow, SettingsLayout, SettingsPart,
             SettingsSpot, SettingsView, style_cards,
         },
     },
@@ -38,9 +38,9 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, Context, Cursor, HitInfo, Input, InputSource, PointerCapture},
+        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
         view::{
-            Area, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
+            Area, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place, PlaceId,
             PlaceView, Point, PointerTarget, Project, Rect, Window, WorkIndicator,
         },
         views_from_state,
@@ -49,7 +49,7 @@ use crate::{
     panes::view::{ShownFiles, Tabs},
     requirements::{
         msg::RequirementsMsg,
-        view::{self as need, Environment},
+        view::{Environment, RequirementRowAction, requirement_rows},
     },
     servers::view::LanguageServer,
     widget::{
@@ -58,13 +58,13 @@ use crate::{
     },
 };
 
-const SCROLL_DEADLINE: &str = "доезд колонки настроек";
+const SCROLL_DEADLINE: &str = "движение колонки настроек";
 
 /// Отчёт о подключениях.
 const CONNECT: RequestSlot = RequestSlot::new("connections");
 
 /// Поле экрана.
-const FIELD_AREA: AreaRef = AreaRef {
+const FIELD_AREA: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
     area: AreaId::SettingsField,
 };
@@ -89,7 +89,7 @@ const SCREEN_ACTS: &[KeyAction] = &[
 /// Что принимает поле экрана.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum FocusedField {
-    /// Поиск вкладки "Клавиши": `strokes` - берёт все нажатия сочетаниями (запись, поиск по
+    /// Поиск вкладки "Клавиши": `captures_shortcuts` - берёт все нажатия сочетаниями (запись, поиск по
     /// нажатию, окошко записи).
     Keys { captures_shortcuts: bool },
     /// Узел GitLab.
@@ -98,10 +98,8 @@ enum FocusedField {
 
 impl ComputeView<Area> for FocusedField {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
-        let (acts, strokes) = match *self {
-            FocusedField::Keys {
-                captures_shortcuts: strokes,
-            } => (keys::ACTS, strokes),
+        let (acts, captures_shortcuts) = match *self {
+            FocusedField::Keys { captures_shortcuts } => (keys::ACTS, captures_shortcuts),
             FocusedField::Gitlab => (keys::GITLAB_ACTS, false),
         };
 
@@ -112,15 +110,15 @@ impl ComputeView<Area> for FocusedField {
                 sees_unhandled: false,
             }),
             actions: acts,
-            captures_shortcuts: strokes,
+            captures_shortcuts,
             ..AreaView::without_keys(AreaKind::Pane)
         }
     }
 }
 
 impl ComputeView<Place> for FocusedField {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        full_window_place(seen)
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        full_window_place(views)
     }
 }
 
@@ -130,8 +128,8 @@ struct OpenScreen {
     /// Выбранная строка раздела.
     row: usize,
     /// Колонка раздела.
-    sight: ListScroll,
-    keys: KeysTab<Field>,
+    list_scroll: ListScroll,
+    keys: KeysPage<Field>,
     /// Поле узла GitLab, пока его правят.
     gitlab: Option<Field>,
     /// Прошлая точка указателя, пока экран тянут за шапку.
@@ -151,11 +149,10 @@ impl OpenScreen {
         }
         (self.section == KEYS).then(|| {
             let keys = &self.keys;
-            let strokes = keys.recording() || keys.by_press().is_some() || keys.popup().is_some();
+            let captures_shortcuts =
+                keys.is_recording() || keys.by_press().is_some() || keys.popup().is_some();
 
-            FocusedField::Keys {
-                captures_shortcuts: strokes,
-            }
+            FocusedField::Keys { captures_shortcuts }
         })
     }
 }
@@ -177,8 +174,8 @@ impl ComputeView<Area> for OpenScreen {
 }
 
 impl ComputeView<Place> for OpenScreen {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        full_window_place(seen)
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        full_window_place(views)
     }
 }
 
@@ -193,16 +190,16 @@ impl ComputeView<SettingsState> for OpenScreen {
 }
 
 /// Всё окно.
-fn full_window_place(seen: &mut TrackingReader) -> PlaceView {
-    let window = seen.read::<Window>(&());
+fn full_window_place(views: &mut TrackingReader) -> PlaceView {
+    let window = views.read::<Window>(&());
 
     window.map_or(PlaceView::default(), |it| {
         Rect::new(0.0, 0.0, it.width, it.height).into()
     })
 }
 
-fn window(seen: &ViewReader) -> Room {
-    let window = seen.read::<Window>(&());
+fn window(views: &ViewReader) -> PixelRect {
+    let window = views.read::<Window>(&());
 
     window
         .map_or(Rect::default(), |it| {
@@ -213,8 +210,8 @@ fn window(seen: &ViewReader) -> Room {
 
 /// Чтение экрана: показ, место, высоты.
 struct ScreenInputs<'a> {
-    seen: ViewReader<'a>,
-    look: &'a UiStyle,
+    views: ViewReader<'a>,
+    style: &'a UiStyle,
     settings: Arc<Settings>,
     file: Arc<str>,
 }
@@ -239,12 +236,12 @@ views_from_state! { SettingsScreen {
 } }
 
 impl SettingsScreen {
-    fn screen_inputs<'a>(&self, seen: &ViewReader<'a>) -> Option<ScreenInputs<'a>> {
-        let tuning = seen.read::<CurrentSettings>(&())?;
+    fn screen_inputs<'a>(&self, views: &ViewReader<'a>) -> Option<ScreenInputs<'a>> {
+        let tuning = views.read::<CurrentSettings>(&())?;
 
         Some(ScreenInputs {
-            seen: *seen,
-            look: seen.look(),
+            views: *views,
+            style: views.style(),
             settings: Arc::clone(&tuning.settings),
             file: Arc::clone(&tuning.file),
         })
@@ -261,11 +258,11 @@ impl SettingsScreen {
     /// Экран на разделе `section`: первая выбираемая строка, колонка с начала; "Подключения"
     /// без отчёта - отчёт; "Окружение" без итога - проверка.
     fn show(&mut self, section: usize, cx: &mut Cx<Self>) {
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        self.update_cards(&sees.settings);
-        let rows = self.rows(section, &sees, &EMPTY_INPUTS);
+        self.update_cards(&inputs.settings);
+        let rows = self.rows(section, &inputs, &EMPTY_INPUTS);
         let last = rows.len().saturating_sub(1);
         let first = nearest_selectable(0, 1, last, |row| {
             rows.get(row)
@@ -279,16 +276,16 @@ impl SettingsScreen {
             Some(open) => {
                 open.section = section;
                 open.row = first;
-                open.sight = ListScroll::default();
-                open.keys = KeysTab::default();
+                open.list_scroll = ListScroll::default();
+                open.keys = KeysPage::default();
                 open.last_drag_point = None;
             }
             None => {
                 let open = OpenScreen {
                     section,
                     row: first,
-                    sight: ListScroll::default(),
-                    keys: KeysTab::default(),
+                    list_scroll: ListScroll::default(),
+                    keys: KeysPage::default(),
                     gitlab: None,
                     last_drag_point: None,
                     pressed: None,
@@ -359,8 +356,8 @@ impl SettingsScreen {
         };
         self.connecting = true;
         let root = cx.read::<Project>(&()).cloned();
-        let report = Query::new(WorkQueue::Programs, move |world| {
-            let report = world.connections_report(root.as_deref(), &gitlab);
+        let report = Query::new(WorkQueue::Programs, move |system| {
+            let report = system.connections_report(root.as_deref(), &gitlab);
 
             report.lines().map(str::to_owned).collect::<Vec<_>>()
         });
@@ -396,7 +393,7 @@ impl Component for SettingsScreen {
             SettingsScreenMsg::Toggle { connections } => self.toggle(connections, cx),
             SettingsScreenMsg::Reported(answer) => self.reported(answer),
             SettingsScreenMsg::Pasted(pasted) => self.pasted(pasted, cx),
-            SettingsScreenMsg::Reset(reply) => self.reset_answered(reply, cx),
+            SettingsScreenMsg::ResetAnswered(reply) => self.reset_answered(reply, cx),
         }
         self.sync(cx);
     }
@@ -421,7 +418,7 @@ impl Component for SettingsScreen {
                 let under = self.open.get(&()).map(|open| open.text_below.clone());
                 let tabs = cx.read::<Tabs>(&());
                 let open = |path: &PathBuf| {
-                    tabs.is_some_and(|it| it.rows.iter().flatten().any(|tab| tab == path))
+                    tabs.is_some_and(|it| it.tabs.iter().flatten().any(|tab| tab == path))
                 };
                 if let (Some(shown), Some(under)) = (shown, under)
                     && Some(&shown) != under.as_ref()
@@ -450,7 +447,7 @@ impl Component for SettingsScreen {
                 let focused = cx.read::<Window>(&()).is_some_and(|it| it.focused);
                 if !focused
                     && let Some(open) = self.open.get_mut(&(), cx)
-                    && open.keys.recording()
+                    && open.keys.is_recording()
                 {
                     open.keys.stop_recording();
                 }
@@ -466,15 +463,15 @@ impl Component for SettingsScreen {
             Input::Action(act, _) if typing => self.field_act(act, cx),
             Input::Action(act, _) => self.screen_key(act, cx),
             Input::Text(text) if typing => self.typed(&text, cx),
-            Input::Shortcut(stroke) => self.handle_shortcut(stroke, cx),
+            Input::Shortcut(shortcut) => self.handle_shortcut(shortcut, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source,
+                spot,
                 clicks,
             } => {
-                let spot = match source {
-                    InputSource::Settings(spot) => Some(spot),
+                let spot = match spot {
+                    HitSpot::Settings(spot) => Some(spot),
                     _ => None,
                 };
                 self.click((spot, at, clicks), cx);
@@ -497,26 +494,26 @@ impl Component for SettingsScreen {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
         if !matches!(area, AreaId::Settings | AreaId::SettingsField) {
             return None;
         }
         let open = self.open.get(&())?;
-        let sees = self.screen_inputs(seen)?;
-        let spot = self.spot(open, (&sees, now), at);
-        let cursor = match spot {
-            None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => Cursor::Default,
-            Some(SettingsSpot::Spot(SettingsPart::Head)) => Cursor::Grab,
+        let inputs = self.screen_inputs(views)?;
+        let spot = self.spot_at(open, (&inputs, now), at);
+        let cursor_icon = match spot {
+            None | Some(SettingsSpot::Spot(SettingsPart::Outside)) => CursorIcon::Default,
+            Some(SettingsSpot::Spot(SettingsPart::Head)) => CursorIcon::Grab,
             Some(SettingsSpot::Field(_)) if open.section == KEYS || open.gitlab.is_some() => {
-                Cursor::Text
+                CursorIcon::Text
             }
-            Some(_) => Cursor::Pointer,
+            Some(_) => CursorIcon::Pointer,
         };
 
         Some(HitInfo {
-            source: spot.map_or(InputSource::Unnamed, InputSource::Settings),
-            cursor,
+            spot: spot.map_or(HitSpot::Unnamed, HitSpot::Settings),
+            cursor_icon,
             // Нажатия подряд по шапке и по полю - свои.
             click_group: match spot {
                 Some(SettingsSpot::Spot(SettingsPart::Head)) => (1, 0),
@@ -532,45 +529,43 @@ impl Component for SettingsScreen {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         if *area != AreaId::Settings {
             return;
         }
-        let (Some(open), Some(sees)) = (self.open.get(&()), self.screen_inputs(seen)) else {
+        let (Some(open), Some(inputs)) = (self.open.get(&()), self.screen_inputs(views)) else {
             return;
         };
-        let lit = seen
+        let hovered = views
             .read::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.as_ref());
-        let lit = lit.and_then(|(over, source)| match source {
-            InputSource::Settings(spot) if over.component == ComponentId::SettingsScreen => {
-                Some(*spot)
-            }
+            .and_then(|target| target.hovered.as_ref());
+        let hovered_spot = hovered.and_then(|(over, hit_spot)| match hit_spot {
+            HitSpot::Settings(spot) if over.component == ComponentId::SettingsScreen => Some(*spot),
             _ => None,
         });
-        let fonts = seen.fonts();
-        let place = SettingsLayout::new(look, window(seen), self.dialog_offset);
-        let mut pen = Pen { out, look, fonts };
+        let fonts = views.fonts();
+        let place = SettingsLayout::new(style, window(views), self.dialog_offset);
+        let mut painter = Painter { out, style, fonts };
         match open.section {
             KEYS => {
-                let view: KeysView = keys::view(open, &sees);
-                let form = self.form(open, (&sees, now), Body::<()>::Keys(&view), None);
-                place.paint(&mut pen, &form, lit);
+                let view: KeysView = keys::view(open, &inputs);
+                let form = self.form(open, (&inputs, now), Body::<()>::Keys(&view), None);
+                place.paint(&mut painter, &form, hovered_spot);
             }
             _ => {
-                let rows = self.shown_rows(open, &sees);
+                let rows = self.shown_rows(open, &inputs);
                 let editing = open.gitlab.as_ref().map(Field::input);
-                let form = self.form(open, (&sees, now), Body::Rows(&rows), editing);
-                place.paint(&mut pen, &form, lit);
+                let form = self.form(open, (&inputs, now), Body::Rows(&rows), editing);
+                place.paint(&mut painter, &form, hovered_spot);
             }
         }
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<crate::exec::Deadline> {
-        let due = self.open.get(&())?.sight.animation_end(now)?;
+        let due = self.open.get(&())?.list_scroll.animation_end(now)?;
 
         Some(crate::exec::Deadline {
             at: due,

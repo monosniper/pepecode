@@ -23,7 +23,7 @@ impl LineStarts {
     }
 
     /// Место байта `at`: строка и символ в ней.
-    fn place(&self, text: &[u8], at: usize) -> CharPosition {
+    fn position(&self, text: &[u8], at: usize) -> CharPosition {
         let line = self.line(at);
 
         CharPosition {
@@ -53,8 +53,8 @@ const METHODS: [&str; 5] = [
 /// показывает значок перехода к реализациям.
 pub(super) fn interface_names(tree: &Tree, text: &[u8], starts: &LineStarts) -> InterfaceNames {
     let mut found = Vec::new();
-    walk(tree, |cursor| {
-        let node = cursor.node();
+    walk(tree, |position| {
+        let node = position.node();
         // Предки ищутся только у методов: подъём к родителю в tree-sitter - спуск от корня.
         let owner = match (
             CONTRACTS.contains(&node.kind()),
@@ -71,7 +71,7 @@ pub(super) fn interface_names(tree: &Tree, text: &[u8], starts: &LineStarts) -> 
             .child_by_field_name("name")
             .zip(owner.and_then(|owner| owner.child_by_field_name("name")));
         if let Some((name, _)) = names {
-            found.push(starts.place(text, name.start_byte()));
+            found.push(starts.position(text, name.start_byte()));
         }
     });
 
@@ -93,10 +93,10 @@ pub(super) fn folds(tree: Option<&Tree>, starts: &LineStarts, found: &mut Folds)
     };
     // Последняя строка узла: узел, кончающийся переводом строки, не занимает следующую.
     let last = |node: &tree_sitter::Node| starts.line(node.end_byte().saturating_sub(1));
-    walk(tree, |cursor| {
-        let node = cursor.node();
+    walk(tree, |position| {
+        let node = position.node();
         let (start, end) = (starts.line(node.start_byte()), last(&node));
-        if node.is_named() && cursor.depth() > 0 && end >= start + 2 {
+        if node.is_named() && position.depth() > 0 && end >= start + 2 {
             found.push((start, end - 1));
         }
         // Подряд идущие строки подключений сворачиваются вместе под первой из них.
@@ -114,8 +114,8 @@ pub(super) fn folds(tree: Option<&Tree>, starts: &LineStarts, found: &mut Folds)
 /// Участки узлов вида `kind` в дереве разбора; с `parent` - только лежащих в узле такого вида.
 pub(super) fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range> {
     let mut found = Vec::new();
-    walk(tree, |cursor| {
-        let node = cursor.node();
+    walk(tree, |position| {
+        let node = position.node();
         // Сначала вид узла: подъём к родителю в tree-sitter - спуск от корня.
         let inside = || {
             parent.is_none_or(|parent| node.parent().is_some_and(|above| above.kind() == parent))
@@ -130,15 +130,15 @@ pub(super) fn parts(tree: &Tree, kind: &str, parent: Option<&str>) -> Vec<Range>
 
 /// Обходит дерево разбора в глубину, показывая `visit` каждый узел.
 fn walk(tree: &Tree, mut visit: impl FnMut(&TreeCursor)) {
-    let mut cursor = tree.walk();
+    let mut position = tree.walk();
     loop {
-        visit(&cursor);
+        visit(&position);
         // Вниз, иначе вправо, иначе вверх до первого правого соседа.
-        if cursor.goto_first_child() {
+        if position.goto_first_child() {
             continue;
         }
-        while !cursor.goto_next_sibling() {
-            if !cursor.goto_parent() {
+        while !position.goto_next_sibling() {
+            if !position.goto_parent() {
                 return;
             }
         }

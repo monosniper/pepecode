@@ -5,53 +5,53 @@ use pepe_ui::{git_status::GitStatuses, keys::KeyAction, text::UiText};
 
 use crate::exec::{
     AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{AreaId, AreaRef, PlaceView},
+    view::{AreaId, AreaKey, PlaceView},
 };
 
-const fn files_area(area: AreaId) -> AreaRef {
-    AreaRef {
+const fn files_area(area: AreaId) -> AreaKey {
+    AreaKey {
         component: ComponentId::Files,
         area,
     }
 }
 
 /// Панель файлов: шапка, дерево или список, подвал.
-pub const PANEL: AreaRef = files_area(AreaId::FilesPanel);
+pub const PANEL: AreaKey = files_area(AreaId::FilesPanel);
 /// Дерево в панели.
-pub const TREE: AreaRef = files_area(AreaId::Tree);
-pub const COLLAPSED_PANEL: AreaRef = files_area(AreaId::CollapsedPanel);
+pub const TREE: AreaKey = files_area(AreaId::Tree);
+pub const COLLAPSED_PANEL: AreaKey = files_area(AreaId::CollapsedPanel);
 
-/// Область списка владельца `part` на месте дерева.
-pub const fn panel_list_area(part: ComponentId) -> AreaRef {
-    AreaRef {
-        component: part,
+/// Область списка владельца `component` на месте дерева.
+pub const fn panel_list_area(component: ComponentId) -> AreaKey {
+    AreaKey {
+        component,
         area: AreaId::PanelList,
     }
 }
 
 /// Открыта строка со своим списком или полем в строке дерева - файл по имени, окошко веток, имя
 /// в дереве: список в панели, который владелец просит показать, не показывается.
-pub fn is_covered_by_list(seen: &ViewReader) -> bool {
-    let order = seen
+pub fn is_covered_by_list(views: &ViewReader) -> bool {
+    let order = views
         .read::<crate::exec::view::Stack>(&())
         .map(|it| &it.order);
-    let open = |area: &AreaRef| order.is_some_and(|order| order.contains(area));
-    let prompt = seen.read::<crate::search::view::Prompt>(&());
+    let open = |area: &AreaKey| order.is_some_and(|order| order.contains(area));
+    let prompt = views.read::<crate::search::view::Prompt>(&());
     let file = prompt.is_some_and(|it| it.kind == crate::search::view::SearchKind::File);
-    let branches = AreaRef {
+    let branches = AreaKey {
         component: ComponentId::Vcs,
         area: AreaId::InputLine,
     };
-    let name = AreaRef {
+    let name = AreaKey {
         component: ComponentId::FileOps,
         area: AreaId::NameField,
     };
 
-    (file && open(&crate::layout::view::PROMPT)) || open(&branches) || open(&name)
+    (file && open(&crate::search::view::INPUT_LINE)) || open(&branches) || open(&name)
 }
 
-/// Список владельца `Part` на месте дерева. Опубликованный занимает место дерева и берёт фокус,
-/// из нескольких - открытый последним; его область - `listing(part)`. Убирает его владелец, по
+/// Список владельца `ComponentId` на месте дерева. Опубликованный занимает место дерева и берёт фокус,
+/// из нескольких - открытый последним; его область - `panel_list_area(component)`. Убирает его владелец, по
 /// `CommonCancel` своей области тоже: так дерево возвращает сегмент шапки.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelListView {
@@ -69,7 +69,7 @@ impl ViewType for PanelList {
     type Value = PanelListView;
 }
 
-/// Сегмент шапки владельца `Part` без списка на месте дерева: нажатие - действие `act`, оно
+/// Сегмент шапки владельца `ComponentId` без списка на месте дерева: нажатие - действие `act`, оно
 /// открывает список. Пока какой-нибудь список показан, сегментов нет.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PanelTabView {
@@ -145,9 +145,9 @@ impl ViewType for FileTree {
 }
 
 /// Место поля имени в дереве; `None` - поля нет или его строки нет.
-pub struct NameFieldPlace;
+pub struct NameFieldRect;
 
-impl ViewType for NameFieldPlace {
+impl ViewType for NameFieldRect {
     type Publisher = SinglePublisher<super::Files>;
     type Id = ();
     type Value = Option<PlaceView>;
@@ -175,10 +175,10 @@ impl ViewType for FileDecorations {
 }
 
 /// Файлы с замечаниями по порядку путей: волна под именем.
-pub fn files_with_problems<'a>(seen: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
-    let painted = seen
+pub fn files_with_problems<'a>(views: &ViewReader<'a>) -> &'a [(PathBuf, bool)] {
+    let painted = views
         .ids::<FileDecorations>()
-        .filter_map(|id| seen.read::<FileDecorations>(id));
+        .filter_map(|id| views.read::<FileDecorations>(id));
     let mut problems = painted.filter_map(|paint| match paint {
         FileDecorationsView::Problems(list) => Some(&**list),
         FileDecorationsView::Git { .. } => None,

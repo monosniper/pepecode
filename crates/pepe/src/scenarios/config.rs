@@ -4,7 +4,7 @@
 use std::fs;
 
 use pepe_lib::config::settings;
-use pepe_ui::draw::pen::Tone;
+use pepe_ui::draw::parts::Tone;
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
@@ -64,7 +64,7 @@ fn code_size_reset_is_stored_in_the_file() {
         let text = on_file(h);
         assert!(text.contains("theme = forest"), "{text}");
         assert_eq!(settings::parse(&text).0.code_size, Some(13.0));
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
         // Ответ записи применён: тема из файла.
         assert_eq!(theme(h), "forest");
     });
@@ -80,7 +80,7 @@ fn refused_write_is_reported() {
         h.work();
         let (text, tone) = h.notice().expect("отказ");
         assert_eq!(tone, Tone::Error, "{text}");
-        assert!(!h.exec.crashed());
+        assert!(!h.exec.has_crashed());
     });
 }
 

@@ -6,10 +6,10 @@ use pepe_lib::{
     editor::{list::scroll_lines, scroll::wheel_of},
     viewers::{
         pdf::ARROW,
-        zoom::{PER_LINE, PictureZoom, STEP, ZoomOp, zoom_key},
+        zoom::{PER_LINE, PictureZoom, ZOOM_STEP, ZoomOp, zoom_key},
     },
 };
-use pepe_ui::draw::{hits::ZoomButton, pen::ViewSpot};
+use pepe_ui::draw::{buttons::ZoomButton, parts::ViewerSpot};
 
 use super::pdf::frame_in;
 use super::{TabContent, ViewerTab, Viewers, WheelEvent, archive_page, content_rect};
@@ -70,7 +70,7 @@ impl Viewers {
                 count: packed.count(),
                 page,
             };
-            packed.sight.scroll_smoothly(lines, rows, now);
+            packed.list_scroll.scroll_smoothly(lines, rows, now);
         }
     }
 
@@ -78,28 +78,28 @@ impl Viewers {
     pub(super) fn press(
         &mut self,
         path: &PathBuf,
-        (spot, at): (ViewSpot, Point),
+        (spot, at): (ViewerSpot, Point),
         cx: &mut Cx<Self>,
     ) {
         match spot {
-            ViewSpot::Play | ViewSpot::Player => self.play(path, cx),
-            ViewSpot::Zoom(button) => {
+            ViewerSpot::Play | ViewerSpot::Player => self.play(path, cx),
+            ViewerSpot::Zoom(button) => {
                 let op = match button {
-                    ZoomButton::Out => ZoomOp::By(1.0 / STEP, None),
+                    ZoomButton::Out => ZoomOp::By(1.0 / ZOOM_STEP, None),
                     ZoomButton::Toggle => ZoomOp::Toggle,
-                    ZoomButton::In => ZoomOp::By(STEP, None),
+                    ZoomButton::In => ZoomOp::By(ZOOM_STEP, None),
                     ZoomButton::Fit => ZoomOp::Fit,
                 };
                 self.zoom(path, op, cx);
             }
-            ViewSpot::Picture => {
+            ViewerSpot::Picture => {
                 if let Some(sheet) = self.tabs.get_mut(path, cx) {
                     sheet.last_drag_point = Some(at);
                     cx.capture_pointer(PointerCapture::Drag);
                 }
             }
-            ViewSpot::Unpack => self.unpack(path, cx),
-            ViewSpot::Thumb(page) => {
+            ViewerSpot::Unpack => self.unpack(path, cx),
+            ViewerSpot::Thumb(page) => {
                 let Some(rect) = content_rect(path, &cx.views()) else {
                     return;
                 };
@@ -128,11 +128,11 @@ impl Viewers {
         (at, wheel): (Point, WheelEvent),
         cx: &mut Cx<Self>,
     ) {
-        let seen = cx.views();
-        let (Some(rect), line) = (content_rect(path, &seen), seen.look().line() as f64) else {
+        let views = cx.views();
+        let (Some(rect), line) = (content_rect(path, &views), views.style().line() as f64) else {
             return;
         };
-        let (now, page) = (cx.now, archive_page(path, &seen));
+        let (now, page) = (cx.now, archive_page(path, &views));
         match self.tabs.get(path).map(|sheet| &sheet.content) {
             Some(TabContent::Picture(_)) => {
                 use pepe_lib::editor::scroll::WheelInput::{Fingers, Notch};
@@ -147,11 +147,11 @@ impl Viewers {
                         count: packed.count(),
                         page,
                     };
-                    packed.sight.wheel(wheel, line, rows, now);
+                    packed.list_scroll.wheel(wheel, line, rows, now);
                 }
             }
             Some(TabContent::Pdf(Some(_))) => {
-                let frame = frame_in(rect, &seen);
+                let frame = frame_in(rect, &views);
                 if let Some(book) = self.pdf_tab_mut(path, cx) {
                     book.wheel((at.x - rect.x, wheel), (frame, line), now);
                     self.settle(path, cx);

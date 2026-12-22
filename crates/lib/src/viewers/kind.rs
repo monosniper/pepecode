@@ -11,7 +11,7 @@ pub fn format_of(path: &Path) -> String {
 
 /// Чем файл показывается во вкладке: по расширению.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum ViewKind {
+pub enum ContentKind {
     Text,
     Picture,
     Video,
@@ -19,7 +19,7 @@ pub enum ViewKind {
     Archive(crate::viewers::archive::Format),
 }
 
-impl ViewKind {
+impl ContentKind {
     pub fn of(path: &Path) -> Self {
         if let Some(format) = crate::viewers::archive::format(path) {
             return Self::Archive(format);
@@ -36,7 +36,7 @@ impl ViewKind {
     /// если байты в ней читаются (`Buffer::open_in`).
     pub fn read(
         path: &Path,
-        wanted: Option<pepe_core::Encoding>,
+        wanted: Option<pepe_core::FileEncoding>,
     ) -> std::io::Result<pepe_core::Buffer> {
         crate::infra::util::regular(path, crate::infra::util::MAX_FILE_SIZE)?;
         match Self::of(path) {

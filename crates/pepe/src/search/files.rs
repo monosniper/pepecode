@@ -2,12 +2,12 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::search::{
-    files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_place},
+    files::{MAX_FILES, MAX_RESULTS, by_path_suffix, split_position},
     fuzzy,
 };
-use pepe_ui::{draw::pen::FileRow, text::Phrase};
+use pepe_ui::{draw::parts::FoundFileRow, text::Phrase};
 
 use super::{
     Search,
@@ -18,7 +18,7 @@ use super::{
 use crate::{
     exec::{
         Cx,
-        view::{Origin, Project, WorkIndicator},
+        view::{OpenCause, Project, WorkIndicator},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     status::msg::StatusMsg,
@@ -59,11 +59,16 @@ pub(super) struct FileMatch {
     /// Номера символов набранного в имени.
     letters: Vec<usize>,
     /// Место, к которому перейти.
-    place: Option<Cursor>,
+    place: Option<TextPosition>,
 }
 
 impl FileMatch {
-    fn new(label: String, root: &std::path::Path, typed: &str, place: Option<Cursor>) -> Self {
+    fn new(
+        label: String,
+        root: &std::path::Path,
+        typed: &str,
+        place: Option<TextPosition>,
+    ) -> Self {
         let mut hit = FileMatch {
             path: root.join(&label),
             label,
@@ -82,22 +87,22 @@ impl FileMatch {
     }
 
     /// Строка списка; у файла в корне каталогом - имя проекта `root`.
-    pub(super) fn row<'a>(&'a self, root: &'a str) -> FileRow<'a> {
+    pub(super) fn row<'a>(&'a self, root: &'a str) -> FoundFileRow<'a> {
         let (dir, name) = self.parts();
 
-        FileRow {
+        FoundFileRow {
             path: &self.path,
             name,
             dir: if dir.is_empty() { root } else { dir },
             letters: &self.letters,
-            place: self.place,
+            position: self.place,
         }
     }
 }
 
 impl Search {
     /// Окошко поиска файла: файлы проекта - заново, список - по прежним; открытое закрывается.
-    pub(super) fn open_files(&mut self, origin: Origin, cx: &mut Cx<Self>) {
+    pub(super) fn open_files(&mut self, cause: OpenCause, cx: &mut Cx<Self>) {
         if self.files().is_some() {
             self.close(cx);
             return;
@@ -108,7 +113,7 @@ impl Search {
         self.close(cx);
         let mut files = std::mem::take(&mut self.saved.files);
         files.ranked = None;
-        self.open(origin, (String::new(), None), SearchMode::File(files), cx);
+        self.open(cause, (String::new(), None), SearchMode::File(files), cx);
         self.scan_project(cx);
         self.rank_files(cx);
     }
@@ -135,8 +140,8 @@ impl Search {
             return;
         };
         let of = root.clone();
-        let walk = Query::cancellable(WorkQueue::Search, move |world, wanted| {
-            let (files, cut) = world.list_project_files(&root, &|| wanted.is_needed());
+        let walk = Query::cancellable(WorkQueue::Search, move |system, wanted| {
+            let (files, cut) = system.list_project_files(&root, &|| wanted.is_needed());
             let names = files.into_iter();
 
             (
@@ -198,7 +203,7 @@ impl Search {
         };
         let (names, text) = (files.names.clone(), line.query_field.text());
         let absolute = text.trim_start().starts_with('/');
-        let typed = split_place(text, root).0.to_owned();
+        let typed = split_position(text, root).0.to_owned();
         let rank = Query::cancellable(WorkQueue::Search, move |_, wanted| {
             if !wanted.is_needed() {
                 return Vec::new();
@@ -232,7 +237,7 @@ impl Search {
         let Some(files) = self.files_mut(cx) else {
             return;
         };
-        let (typed, place) = split_place(&text, root);
+        let (typed, place) = split_position(&text, root);
         let names = names.into_iter();
         let rows: Vec<_> = names
             .map(|it| FileMatch::new(it, root, typed, place))
@@ -269,7 +274,7 @@ impl Search {
     pub(super) fn file_rows(&self, cx: &Cx<Self>) -> Rows<'static> {
         Rows::Even {
             count: self.files().map_or(0, |(_, files)| files.rows.len()),
-            page: paint::files_page(cx.look(), &cx.views()),
+            page: paint::files_page(cx.style(), &cx.views()),
         }
     }
 }

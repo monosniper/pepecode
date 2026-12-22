@@ -4,11 +4,11 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Input, InputSource},
+        input::{Button, HitSpot, Input},
         view::Point,
         work::WorkQueue,
     },
-    layout::view::FRAME,
+    layout::view::WINDOW_BACKGROUND,
     texts::{msg::TextsMsg, view::Text},
 };
 
@@ -66,18 +66,18 @@ fn another_word_cancels_the_question_about_the_former() {
         assert!(h.hint().unwrap().starts_with("beta"));
         // Отправка идёт, а слово уже другое.
         h.point("a.rs", 1, 0);
-        let sending = h.start();
+        let sending = h.run_works();
         h.point("a.rs", 0, 0);
         h.finish(sending);
         assert_eq!(h.cancelled_requests(), 2);
         h.settle();
         assert!(h.hint().unwrap().starts_with("alpha"));
         // Два вопроса, не начатые: до сервера дошёл только последний.
-        let asked = h.asked();
+        let asked = h.hover_requests();
         h.point("a.rs", 1, 0);
         h.point("a.rs", 0, 6);
         h.settle();
-        assert_eq!(h.asked(), asked + 1);
+        assert_eq!(h.hover_requests(), asked + 1);
     });
 }
 
@@ -98,13 +98,13 @@ fn pointer_moved_to_the_frame_takes_the_hint_and_the_question_off() {
         assert_eq!(h.cancelled_requests(), 1);
         h.settle();
         assert_eq!(h.hint(), None);
-        let left = (h.text_area("a.rs"), Input::Leave(InputSource::Text));
+        let left = (h.text_area("a.rs"), Input::Leave(HitSpot::Text));
         assert!(h.exec.counts.inputs.contains(&left));
         assert!(
             h.exec
                 .counts
                 .inputs
-                .contains(&(FRAME, Input::Enter(InputSource::Unnamed)))
+                .contains(&(WINDOW_BACKGROUND, Input::Enter(HitSpot::Unnamed)))
         );
     });
 }
@@ -126,7 +126,7 @@ fn answer_to_the_panicked_is_not_delivered() {
             h.settle();
             assert_eq!(h.hint(), None);
             assert!(!h.exec.counts.deliveries.contains_key(&ComponentId::Hints));
-            assert_eq!(h.asked(), usize::from(sent));
+            assert_eq!(h.hover_requests(), usize::from(sent));
         });
     }
 }
@@ -184,7 +184,7 @@ fn reopened_file_shows_the_saved_answers_at_once() {
         h.mark("?");
         // Чтение файла исполнено, сервер ещё не отвечал.
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         let known = h.outline("a.rs").map(|it| it.1);
         assert_eq!(known, Some(outline), "о файле");
@@ -203,7 +203,7 @@ fn file_changed_while_closed_has_no_saved_answer() {
         h.settle();
         h.change_on_disk("a.rs", "alpha and more\n");
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         assert_eq!(h.outline("a.rs"), None);
         h.point("a.rs", 0, 0);
@@ -250,7 +250,7 @@ fn pointer_on_a_closed_text_asks_nothing() {
         h.close("a.rs");
         h.settle();
         assert_eq!(h.hint(), None);
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert_eq!(h.hint(), None);
     });
 }
@@ -341,7 +341,7 @@ fn answers_outlive_our_writes_and_a_foreign_change_takes_only_its_own() {
             h.close("a.rs");
             h.settle();
             h.ask_open("a.rs", false);
-            let read = h.start();
+            let read = h.run_works();
             h.finish(read);
             h.point("a.rs", 0, 0);
             let outline = h.outline("a.rs").is_some();

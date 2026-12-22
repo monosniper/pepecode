@@ -1,11 +1,11 @@
-//! История переходов: места, к которым можно вернуться. Писать ли уход с места, решает `left`, кто
+//! История переходов: места, к которым можно вернуться. Писать ли уход с места, решает `record_leave`, кто
 //! бы ни просил перехода.
 
 pub mod msg;
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::infra::util::path_after_move;
 
 use crate::{
@@ -24,15 +24,15 @@ use crate::{
 use msg::HistoryMsg;
 
 /// Сколько мест помнит история.
-const MAX_PLACES: usize = 100;
+const MAX_LOCATIONS: usize = 100;
 
 /// Место в файле.
-type Place = (PathBuf, Cursor);
+type Location = (PathBuf, TextPosition);
 
 #[derive(Default)]
 pub struct History {
-    back: Vec<Place>,
-    forward: Vec<Place>,
+    back: Vec<Location>,
+    forward: Vec<Location>,
     /// Проект, о котором она.
     root: Option<PathBuf>,
 }
@@ -42,9 +42,9 @@ views_from_state! { History {} }
 impl History {
     /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
     /// ходят, пока ищут, истории не засоряют: в ней остаётся место, с которого искать начали.
-    fn record_leave(&mut self, from: &Place, cause: JumpCause, seen: &ViewReader) {
+    fn record_leave(&mut self, from: &Location, cause: JumpCause, views: &ViewReader) {
         let written = match cause {
-            JumpCause::Jump => !is_searching(seen),
+            JumpCause::Jump => !is_searching(views),
             JumpCause::SearchStep { first } => first,
             JumpCause::SearchResult => true,
             JumpCause::NoHistory => false,
@@ -54,20 +54,20 @@ impl History {
         }
         self.back.push(from.clone());
         self.forward.clear();
-        if self.back.len() > MAX_PLACES {
+        if self.back.len() > MAX_LOCATIONS {
             self.back.remove(0);
         }
     }
 
     /// Место показанного.
-    fn current_place(seen: &ViewReader) -> Option<Place> {
-        let path = seen.read::<ShownFiles>(&())?.active()?;
+    fn current_location(views: &ViewReader) -> Option<Location> {
+        let path = views.read::<ShownFiles>(&())?.active()?;
 
-        Some((path.clone(), seen.read::<Caret>(path)?.cursor))
+        Some((path.clone(), views.read::<Caret>(path)?.position))
     }
 
     /// Место шага от места `here`; оно само встаёт в обратный путь.
-    fn step(&mut self, back: bool, here: Option<Place>) -> Option<Place> {
+    fn step(&mut self, back: bool, here: Option<Location>) -> Option<Location> {
         let (from, to) = match back {
             true => (&mut self.back, &mut self.forward),
             false => (&mut self.forward, &mut self.back),
@@ -86,7 +86,7 @@ impl History {
     }
 
     /// Файл или папка `old` переехали в `new`: места в них ведут по новому пути.
-    fn move_places(&mut self, old: &Path, new: &Path) {
+    fn move_locations(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
             if let Some(to) = path_after_move(path, old, new) {
                 *path = to;
@@ -102,14 +102,14 @@ impl Component for History {
     type Event = crate::exec::Never;
 
     fn handle(&mut self, HistoryMsg::Step { back }: HistoryMsg, cx: &mut Cx<Self>) {
-        let here = Self::current_place(&cx.views());
-        if let Some((path, cursor)) = self.step(back, here) {
+        let here = Self::current_location(&cx.views());
+        if let Some((path, position)) = self.step(back, here) {
             let how = OpenParams {
                 show: true,
                 cause: JumpCause::NoHistory,
                 ..OpenParams::default()
             };
-            let at = Some((cursor.line, cursor.column).into());
+            let at = Some((position.line, position.column).into());
             cx.send(TextsMsg::Open { path, at, how });
         }
     }
@@ -121,14 +121,14 @@ impl Component for History {
                 cause,
                 ..
             }) => self.record_leave(from, *cause, &cx.views()),
-            Event::Panes(PanesEvent::PlaceLeft { from, searching }) => {
+            Event::Panes(PanesEvent::LocationLeft { from, searching }) => {
                 let cause = match searching {
                     true => JumpCause::NoHistory,
                     false => JumpCause::Jump,
                 };
                 self.record_leave(from, cause, &cx.views());
             }
-            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_places(old, new),
+            Event::FileOps(FileOpsEvent::Moved { old, new }) => self.move_locations(old, new),
             _ => {}
         }
     }
@@ -158,38 +158,41 @@ impl Component for History {
 mod tests {
     use super::*;
 
-    fn place(name: &str, line: usize) -> Place {
-        (PathBuf::from(name), Cursor { line, column: 0 })
+    fn location(name: &str, line: usize) -> Location {
+        (PathBuf::from(name), TextPosition { line, column: 0 })
     }
 
     #[test]
     fn step_skips_the_place_of_the_caret_and_keeps_the_way_back() {
         let mut history = History {
-            back: vec![place("a", 1), place("b", 2)],
+            back: vec![location("a", 1), location("b", 2)],
             ..History::default()
         };
-        assert_eq!(history.step(true, Some(place("b", 2))), Some(place("a", 1)));
-        assert_eq!(history.forward, [place("b", 2)]);
+        assert_eq!(
+            history.step(true, Some(location("b", 2))),
+            Some(location("a", 1))
+        );
+        assert_eq!(history.forward, [location("b", 2)]);
         assert_eq!(history.step(true, None), None);
         assert_eq!(
-            history.step(false, Some(place("a", 1))),
-            Some(place("b", 2))
+            history.step(false, Some(location("a", 1))),
+            Some(location("b", 2))
         );
-        assert_eq!(history.back, [place("a", 1)]);
+        assert_eq!(history.back, [location("a", 1)]);
     }
 
     #[test]
     fn places_of_a_moved_folder_lead_to_the_new_one() {
         let mut history = History {
-            back: vec![place("/p/dir/a.rs", 3), place("/p/other.rs", 1)],
-            forward: vec![place("/p/dir/b.rs", 0)],
+            back: vec![location("/p/dir/a.rs", 3), location("/p/other.rs", 1)],
+            forward: vec![location("/p/dir/b.rs", 0)],
             root: None,
         };
-        history.move_places(Path::new("/p/dir"), Path::new("/p/new"));
+        history.move_locations(Path::new("/p/dir"), Path::new("/p/new"));
         assert_eq!(
             history.back,
-            [place("/p/new/a.rs", 3), place("/p/other.rs", 1)]
+            [location("/p/new/a.rs", 3), location("/p/other.rs", 1)]
         );
-        assert_eq!(history.forward, [place("/p/new/b.rs", 0)]);
+        assert_eq!(history.forward, [location("/p/new/b.rs", 0)]);
     }
 }

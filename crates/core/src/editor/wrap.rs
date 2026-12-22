@@ -6,7 +6,7 @@ use std::borrow::Cow;
 use ropey::RopeSlice;
 
 use super::{Editor, Inlay, inlays::on_line};
-use crate::buffer::Cursor;
+use crate::buffer::TextPosition;
 use crate::cells::{self, TAB_WIDTH};
 
 /// Отступ продолжения строки сверх отступа самой строки, в ячейках.
@@ -49,7 +49,7 @@ impl LineWraps {
     }
 }
 
-fn blank(sign: &str) -> bool {
+fn is_blank(sign: &str) -> bool {
     matches!(sign, " " | "\t")
 }
 
@@ -64,7 +64,7 @@ fn without_newline(line: RopeSlice) -> RopeSlice {
 }
 
 /// Отступ рядов продолжения строки `line` в ячейках при ширине `width`: отступ строки и ещё
-/// `EXTRA`, но не больше половины ширины.
+/// `CONTINUATION_INDENT`, но не больше половины ширины.
 fn continuation_indent(line: RopeSlice, width: usize) -> usize {
     let own = (line.chars())
         .take_while(|&sign| matches!(sign, ' ' | '\t'))
@@ -121,7 +121,7 @@ fn inlay_cells(inlays: &[Inlay], sign: &cells::Grapheme) -> usize {
 
 /// `breaks` проходом по графемам строки `text` с табами, широкими символами или подсказками
 /// `inlays`: ряд меряется в ячейках, подсказка идёт в ряд вместе с графемой после неё.
-// ponytail: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
+// Ограничение: таб после подсказки встаёт по ячейке с её шириной, а отрисовка - без неё; ряд с
 // табом после подсказки может разойтись на ячейку-другую.
 fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out: &mut Vec<usize>) {
     let (mut start, mut cell, mut room) = (0, 0, width.max(1));
@@ -130,7 +130,7 @@ fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out:
     let (mut space, mut tabbed, mut hang, mut words) = (None, false, false, false);
     for sign in cells::graphemes(text, 0) {
         let (column, glyph) = (sign.column, sign.text);
-        if hang && !blank(glyph) {
+        if hang && !is_blank(glyph) {
             out.push(column);
             (start, cell, room, space, hang) = (column, 0, (width - lead).max(1), None, false);
         }
@@ -142,7 +142,7 @@ fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out:
                 cell = next;
                 break;
             }
-            if blank(glyph) {
+            if is_blank(glyph) {
                 (cell, hang) = (next, true);
                 break;
             }
@@ -155,9 +155,9 @@ fn cell_breaks(text: &str, (width, lead): (usize, usize), inlays: &[Inlay], out:
                 false => cell - from,
             };
         }
-        words |= !blank(glyph);
+        words |= !is_blank(glyph);
         tabbed |= glyph == "\t";
-        if blank(glyph) && words && !hang {
+        if is_blank(glyph) && words && !hang {
             (space, tabbed) = (Some((sign.next(), cell)), false);
         }
     }
@@ -214,7 +214,7 @@ impl Editor {
 
     /// Верх области просмотра местом текста: начало первого видимого ряда и доля ряда,
     /// на которую область сдвинута ниже него.
-    pub fn top_place(&self) -> (Cursor, f64) {
+    pub fn top_position(&self) -> (TextPosition, f64) {
         let row = self.top.floor() as usize;
         let line = self.line_at(row);
         let piece = row - self.row_of(line);
@@ -223,42 +223,45 @@ impl Editor {
             None => 0,
         };
 
-        (Cursor { line, column }, self.top.fract())
+        (TextPosition { line, column }, self.top.fract())
     }
 
-    /// Ряд экрана, в котором стоит место `cursor`.
-    pub fn row_at(&self, cursor: Cursor) -> usize {
-        self.row_of(cursor.line) + self.row_in_line(cursor)
+    /// Ряд экрана, в котором стоит место `position`.
+    pub fn row_at(&self, position: TextPosition) -> usize {
+        self.row_of(position.line) + self.row_in_line(position)
     }
 
-    /// Номер ряда строки, в котором стоит место `cursor`: ноль - первый ряд.
-    fn row_in_line(&self, cursor: Cursor) -> usize {
-        (self.breaks(cursor.line)).partition_point(|&at| at <= cursor.column)
+    /// Номер ряда строки, в котором стоит место `position`: ноль - первый ряд.
+    fn row_in_line(&self, position: TextPosition) -> usize {
+        (self.breaks(position.line)).partition_point(|&at| at <= position.column)
     }
 
-    /// Ячейка места `cursor` от начала его ряда на экране, с отступом продолжения: к ней курсор
+    /// Ячейка места `position` от начала его ряда на экране, с отступом продолжения: к ней курсор
     /// стремится при движении по рядам. Табы ряда продолжения отсчитаны от его начала.
-    pub fn row_column(&self, cursor: Cursor) -> usize {
-        let (start, lead) = match self.row_in_line(cursor) {
+    pub fn row_column(&self, position: TextPosition) -> usize {
+        let (start, lead) = match self.row_in_line(position) {
             0 => (0, 0),
             piece => (
-                self.breaks(cursor.line)[piece - 1],
-                self.continuation_indent(cursor.line),
+                self.breaks(position.line)[piece - 1],
+                self.continuation_indent(position.line),
             ),
         };
 
-        cells::advance(&self.buffer.line(cursor.line, start..cursor.column), lead)
+        cells::advance(
+            &self.buffer.line(position.line, start..position.column),
+            lead,
+        )
     }
 
-    /// Ячейка места `cursor` от начала строки, без подсказок: колонка для людей.
-    pub fn cell_column(&self, cursor: Cursor) -> usize {
-        cells::advance(&self.buffer.line(cursor.line, 0..cursor.column), 0)
+    /// Ячейка места `position` от начала строки, без подсказок: колонка для людей.
+    pub fn cell_column(&self, position: TextPosition) -> usize {
+        cells::advance(&self.buffer.line(position.line, 0..position.column), 0)
     }
 
     /// Место в ряду `piece` строки `line` у ячейки `goal` от начала ряда на экране: за последней
     /// графемой, целиком лежащей левее неё. В ряду, за которым идёт продолжение, курсор не
     /// встаёт после его последней графемы: там он стоял бы уже в начале следующего ряда.
-    pub(super) fn in_piece(&self, line: usize, piece: usize, goal: usize) -> usize {
+    pub(super) fn column_in_piece(&self, line: usize, piece: usize, goal: usize) -> usize {
         let breaks = self.breaks(line);
         let piece = piece.min(breaks.len());
         let (start, lead) = match piece {
@@ -268,7 +271,7 @@ impl Editor {
         let end = (breaks.get(piece)).map_or(self.len(line), |&at| {
             self.grapheme_boundary(line, at - 1, false)
         });
-        // ponytail: ряд смотрится на 256 символов дальше ячейки цели; в строке из одних
+        // Ограничение: ряд смотрится на 256 символов дальше ячейки цели; в строке из одних
         // комбинирующих символов курсор встанет левее цели.
         let reach = end.min(start + goal.saturating_sub(lead) + 256);
         let text = self.buffer.line(line, start..reach);
@@ -279,19 +282,19 @@ impl Editor {
             .min(end)
     }
 
-    /// Начало (`end` - конец) ряда, в котором стоит место `cursor`; уже стоящее там - начало
+    /// Начало (`end` - конец) ряда, в котором стоит место `position`; уже стоящее там - начало
     /// (конец) строки.
-    pub(super) fn row_edge(&self, cursor: Cursor, end: bool) -> usize {
-        let breaks = self.breaks(cursor.line);
-        let piece = self.row_in_line(cursor);
+    pub(super) fn row_edge(&self, position: TextPosition, end: bool) -> usize {
+        let breaks = self.breaks(position.line);
+        let piece = self.row_in_line(position);
         let edge = match end {
-            true => (breaks.get(piece)).map_or(self.len(cursor.line), |&at| {
-                self.grapheme_boundary(cursor.line, at - 1, false)
+            true => (breaks.get(piece)).map_or(self.len(position.line), |&at| {
+                self.grapheme_boundary(position.line, at - 1, false)
             }),
             false => piece.checked_sub(1).map_or(0, |piece| breaks[piece]),
         };
-        match (edge == cursor.column, end) {
-            (true, true) => self.len(cursor.line),
+        match (edge == position.column, end) {
+            (true, true) => self.len(position.line),
             (true, false) => 0,
             (false, _) => edge,
         }
@@ -303,7 +306,7 @@ impl Editor {
         if width == self.wraps.width {
             return false;
         }
-        let (place, part) = self.top_place();
+        let (place, part) = self.top_position();
         self.wraps.width = width;
         self.rewrap_all();
         if width > 0 {
@@ -532,7 +535,7 @@ mod tests {
             [0, 1, 2, 3, 4, 5, 6, 7].map(|row| editor.line_at(row)),
             [0, 1, 1, 1, 2, 3, 3, 4]
         );
-        let at = |column| Cursor { line: 1, column };
+        let at = |column| TextPosition { line: 1, column };
         assert_eq!(
             [0, 3, 4, 8, 11].map(|column| editor.row_at(at(column))),
             [1, 1, 2, 3, 3]
@@ -561,9 +564,9 @@ mod tests {
         let mut editor = wrapped("aaaa bbbb\nc\ndddd eeee", 6);
         assert_eq!((editor.breaks(0), editor.breaks(2)), (&[5][..], &[5][..]));
         let place = |editor: &mut Editor, line, column| {
-            let cursor = Cursor { line, column };
+            let caret_position = TextPosition { line, column };
             editor.apply(Command::SetCaret {
-                cursor,
+                caret_position,
                 select: false,
             });
         };
@@ -576,7 +579,7 @@ mod tests {
         assert_eq!((editor.breaks(2), editor.rows()), (&[5][..], 5));
         place(&mut editor, 0, 0);
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 0 },
+            caret_position: TextPosition { line: 1, column: 0 },
             select: true,
         });
         editor.apply(Command::Delete(Motion::Right));
@@ -599,10 +602,10 @@ mod tests {
                 select: false,
             });
 
-            (editor.cursor().line, editor.cursor().column)
+            (editor.caret_position().line, editor.caret_position().column)
         };
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 7 },
+            caret_position: TextPosition { line: 1, column: 7 },
             select: false,
         });
         // Колонка 7 на экране: во втором ряду это второй символ после отступа 6.
@@ -617,11 +620,11 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::LineEnd), (1, 19));
         // Новый курсор строкой ниже встаёт в следующий ряд той же строки.
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 1 },
+            caret_position: TextPosition { line: 1, column: 1 },
             select: false,
         });
         assert!(editor.apply(Command::AddCaretLine(1)));
-        let carets: Vec<_> = editor.carets().map(|(cursor, _)| cursor.column).collect();
+        let carets: Vec<_> = editor.carets().map(|caret| caret.position.column).collect();
         assert_eq!(carets, [1, 12]);
     }
 

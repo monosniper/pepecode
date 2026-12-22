@@ -16,7 +16,7 @@ impl FileOps {
             return;
         };
         let (number, text) = (Some(name.number), name.field.text());
-        let Some(fit) = fitting(text, name.new_is_folder.is_some()) else {
+        let Some(fit) = valid_name(text, name.new_is_folder.is_some()) else {
             let error = match text.is_empty() {
                 true => t(UiText::NeedName).to_owned(),
                 false => Phrase::BadName(&text).to_string(),

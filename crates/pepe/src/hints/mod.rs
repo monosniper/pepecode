@@ -20,7 +20,7 @@ use pepe_lib::{
     lang::syntax::Language,
 };
 use pepe_ui::{
-    draw::{DrawList, UiStyle, pen::Pen},
+    draw::{DrawList, UiStyle, parts::Painter},
     keys::KeyAction,
     text::Phrase,
 };
@@ -32,8 +32,8 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed, Reply,
         TrackedMap, TrackingReader, UserInputKind, ViewId, ViewReader, ViewTypeId,
-        input::{Button, Cursor as Pointer, HitInfo, Input, InputSource, Mods},
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, Point, Rect},
+        input::{Button, CursorIcon, HitInfo, HitSpot, Input, Mods},
+        view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, Point, Rect},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -41,7 +41,7 @@ use crate::{
     popup::view::OpenMenu,
     servers::{
         Servers,
-        msg::{Question, QuestionKind, ServerResponse},
+        msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
     status::msg::StatusMsg,
     system::ServerAnswer,
@@ -62,12 +62,12 @@ use view::{Breadcrumbs, Hover, HoverView, InlayHints, InlayHintsView, SignatureH
 const HOVER_REQUEST: RequestSlot = RequestSlot::new("hover");
 const HOVER_DEADLINE: &str = "подсказка у слова";
 
-const CARD_AREA: AreaRef = AreaRef {
+const CARD_AREA: AreaKey = AreaKey {
     component: ComponentId::Hints,
     area: AreaId::InfoPopup,
 };
 
-const SIGNATURE_AREA: AreaRef = AreaRef {
+const SIGNATURE_AREA: AreaKey = AreaKey {
     component: ComponentId::Hints,
     area: AreaId::Signature,
 };
@@ -116,8 +116,8 @@ views_from_state! { Hints {
     docs: DocblocksState[id: (ComponentId, PathBuf)] => { Decorations(id) }
     breadcrumbs: BreadcrumbsBar[path: PathBuf] => {
         Breadcrumbs(path),
-        Area(AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }, .. })
+        Area(AreaKey { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Hints, area: AreaId::Breadcrumbs(path) }, .. })
             = { let area = breadcrumbs::bar_area(path); PlaceId { parent: area.clone(), area } },
     }
 } }
@@ -141,8 +141,8 @@ impl ComputeView<Area> for HoverCardAnchor {
 }
 
 /// Верх и левый край видимого текста: прокрутка вниз и вбок убирает подсказку о слове.
-fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
-    let view = seen.read::<Viewport>(path)?;
+fn scroll(views: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
+    let view = views.read::<Viewport>(path)?;
 
     Some((view.top.to_bits(), view.left.to_bits()))
 }
@@ -150,13 +150,13 @@ fn scroll(seen: &ViewReader, path: &PathBuf) -> Option<(u64, u64)> {
 impl Hints {
     /// Слово под свободным указателем в поддержанном тексте с фокусом; без Ctrl.
     fn hovered_word(cx: &Cx<Self>) -> Option<HoveredWord> {
-        let seen = cx.views();
-        if seen.modifiers_held(Mods::CTRL) {
+        let views = cx.views();
+        if views.are_modifiers_held(Mods::CTRL) {
             return None;
         }
-        let (path, (line, column)) = seen.read::<HoveredChar>(&())?;
-        let text = seen.read::<Text>(path).filter(|text| text.supported)?;
-        if current_text(&seen) != Some(path) {
+        let (path, (line, column)) = views.read::<HoveredChar>(&())?;
+        let text = views.read::<Text>(path).filter(|text| text.supported)?;
+        if current_text(&views) != Some(path) {
             return None;
         }
         let (start, _) = text.snapshot.word_at(*line, *column)?;
@@ -164,7 +164,7 @@ impl Hints {
         Some(HoveredWord {
             path: path.clone(),
             revision: text.revision(),
-            scroll: scroll(&seen, path),
+            scroll: scroll(&views, path),
             line: *line,
             column: start,
         })
@@ -177,7 +177,7 @@ impl Hints {
         if word == self.word {
             return;
         }
-        let over = cx.views().hovered_source(&CARD_AREA).is_some();
+        let over = cx.views().hovered_spot(&CARD_AREA).is_some();
         if word.is_none() && over && self.card.get(&()).is_some() {
             return;
         }
@@ -223,10 +223,10 @@ impl Hints {
         if language.is_none() {
             return;
         }
-        let question = Question {
+        let question = ServerQuestion {
             path: word.path.clone(),
             revision: word.revision,
-            kind: QuestionKind::Hover(pepe_core::Cursor {
+            kind: QuestionKind::Hover(pepe_core::TextPosition {
                 line: word.line,
                 column: word.column,
             }),
@@ -277,7 +277,7 @@ impl Hints {
     /// Адрес `url` - браузеру.
     fn browse(url: String, cx: &mut Cx<Self>) {
         let address = url.clone();
-        let browse = Query::new(WorkQueue::Programs, move |world| world.open_url(&address));
+        let browse = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
         cx.query(browse, move |answer| HintsMsg::Browsed(url.clone(), answer));
     }
 }
@@ -380,7 +380,7 @@ impl Component for Hints {
             ViewId::LanguageServer(_) => self.ask_inlays(cx),
             ViewId::Place(PlaceId {
                 area:
-                    AreaRef {
+                    AreaKey {
                         component: ComponentId::Texts,
                         area: AreaId::Text(_),
                     },
@@ -406,7 +406,7 @@ impl Component for Hints {
                 AreaId::InfoPopup,
                 Input::Pointer {
                     button: Button::Left,
-                    source: InputSource::Row(index),
+                    spot: HitSpot::Row(index),
                     ..
                 },
             ) => {
@@ -419,7 +419,7 @@ impl Component for Hints {
                 AreaId::Breadcrumbs(path),
                 Input::Pointer {
                     button: Button::Left,
-                    source: InputSource::Row(index),
+                    spot: HitSpot::Row(index),
                     ..
                 },
             ) => Self::open_breadcrumb(path, index, cx),
@@ -438,22 +438,28 @@ impl Component for Hints {
     }
 
     /// Карточка и подсказка параметров указатель держат: под ними нажимаются только ссылки.
-    fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        _: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
         match area {
             AreaId::Signature => return Some(HitInfo::default()),
-            AreaId::Breadcrumbs(path) => return Some(Self::breadcrumb_under(path, at, seen)),
+            AreaId::Breadcrumbs(path) => return Some(Self::breadcrumb_under(path, at, views)),
             _ => {}
         }
         let x = |rect: &pepe_ui::draw::Rect| rect.left..rect.left + rect.width;
         let y = |rect: &pepe_ui::draw::Rect| rect.top..rect.top + rect.height as i32;
-        let link = self.links(seen).into_iter().position(|(rect, _)| {
+        let link = self.links(views).into_iter().position(|(rect, _)| {
             x(&rect).contains(&(at.x as f32)) && y(&rect).contains(&(at.y as i32))
         });
 
         Some(match link {
             Some(index) => HitInfo {
-                source: InputSource::Row(index),
-                cursor: Pointer::Pointer,
+                spot: HitSpot::Row(index),
+                cursor_icon: CursorIcon::Pointer,
                 ..HitInfo::default()
             },
             None => HitInfo::default(),
@@ -465,42 +471,45 @@ impl Component for Hints {
         area: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         if let AreaId::Breadcrumbs(path) = area {
-            return Self::paint_breadcrumbs(path, rect, (look, seen), out);
+            return Self::paint_breadcrumbs(path, rect, (style, views), out);
         }
-        let (hover, fault) = (seen.read::<Hover>(&()), seen.read::<HoveredProblem>(&()));
+        let (hover, fault) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
         let path = match area {
             AreaId::InfoPopup => card_path(hover, fault),
-            AreaId::Signature => self.signature.get(&()).map(|sign| &sign.position.path),
+            AreaId::Signature => self
+                .signature
+                .get(&())
+                .map(|signature| &signature.position.path),
             _ => None,
         };
-        let Some((_, room)) = path.and_then(|path| seen.place(&text_area(path.clone()))) else {
+        let Some((_, room)) = path.and_then(|path| views.place(&text_area(path.clone()))) else {
             return;
         };
-        let (room, fonts) = (room.rect, seen.fonts());
+        let (room, fonts) = (room.rect, views.fonts());
         let at = pepe_ui::draw::Rect {
             left: (rect.x - room.x) as f32,
             top: (rect.y - room.y) as i32,
             width: rect.width as f32,
             height: rect.height as usize,
         };
-        let mut pen = Pen { out, look, fonts };
-        pen.part(room.area(), |pen| match area {
+        let mut painter = Painter { out, style, fonts };
+        painter.part(room.area(), |painter| match area {
             AreaId::InfoPopup => {
-                if let Some((card, error)) = card((hover, fault), room, (look, fonts)) {
-                    card.paint(pen, at, error);
+                if let Some((card, error)) = card((hover, fault), room, (style, fonts)) {
+                    card.paint(painter, at, error);
                 }
             }
             _ => {
-                let Some(sign) = self.signature.get(&()) else {
+                let Some(signature) = self.signature.get(&()) else {
                     return;
                 };
-                let view = signature_hint_view(sign);
-                signature_widget(&view).paint(pen.out, look, fonts, at);
+                let view = signature_hint_view(signature);
+                signature_widget(&view).paint(painter.out, style, fonts, at);
             }
         });
     }

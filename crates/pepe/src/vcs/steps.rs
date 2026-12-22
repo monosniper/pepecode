@@ -7,7 +7,7 @@ use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        pen::{Pen, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon},
+        parts::{Painter, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon},
     },
     text::Phrase,
 };
@@ -17,14 +17,14 @@ use crate::{
     exec::{
         ComponentId, ComputeView, TrackingReader, ViewReader,
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Rect, WorkIndicator,
+            Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceView, Rect, WorkIndicator,
             WorkIndicators,
         },
     },
     panes::view::{PaneRects, ShownFiles, active_text_area},
 };
 
-pub(super) const STEPS_AREA: AreaRef = AreaRef {
+pub(super) const STEPS_AREA: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::InfoPopup,
 };
@@ -50,10 +50,10 @@ impl ComputeView<Area> for CurrentStep {
 
 impl ComputeView<Place> for CurrentStep {
     /// Место текста активной панели.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        seen.read::<PaneRects>(&());
-        seen.read::<ShownFiles>(&());
-        let area = active_text_area(&seen.views());
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        views.read::<PaneRects>(&());
+        views.read::<ShownFiles>(&());
+        let area = active_text_area(&views.views());
 
         Rect::new(
             area.left as f64,
@@ -66,11 +66,11 @@ impl ComputeView<Place> for CurrentStep {
 }
 
 /// С какого времени готовится просмотр: по нему значок вращается и идут секунды.
-fn preparing_since(seen: &ViewReader) -> Option<Instant> {
-    let working = seen.read::<WorkIndicators>(&())?;
+fn preparing_since(views: &ViewReader) -> Option<Instant> {
+    let working = views.read::<WorkIndicators>(&())?;
 
     (working.iter())
-        .find(|(sign, _)| *sign == WorkIndicator::Viewing)
+        .find(|(indicator, _)| *indicator == WorkIndicator::PreparingReview)
         .map(|&(_, since)| since)
 }
 
@@ -98,10 +98,10 @@ impl Vcs {
         &self,
         rect: Rect,
         now: Instant,
-        (look, seen): (&UiStyle, &ViewReader),
+        (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let (Some(CurrentStep(step)), Some(since)) = (self.steps.get(&()), preparing_since(seen))
+        let (Some(CurrentStep(step)), Some(since)) = (self.steps.get(&()), preparing_since(views))
         else {
             return;
         };
@@ -112,7 +112,7 @@ impl Vcs {
                 sub: "",
                 key: hint,
                 marks: (&[], &[]),
-                sign: RowIcon::None,
+                icon: RowIcon::None,
                 code: None,
                 forget: false,
                 disabled: false,
@@ -123,19 +123,19 @@ impl Vcs {
             at: (area.width as f64 * 0.25, area.height as f64 * 0.3),
             scrolled: 0.0,
             rows: &rows,
-            picked: *step,
-            look: PopupKind::Menu { tall: false },
+            selected: *step,
+            kind: PopupKind::Menu { tall: false },
         };
-        let fonts = seen.fonts();
-        let place = PopupLayout::new((look, fonts), &view, area);
-        let mut pen = Pen { out, look, fonts };
-        pen.part(area, |pen| place.paint(pen, &view, None));
+        let fonts = views.fonts();
+        let place = PopupLayout::new((style, fonts), &view, area);
+        let mut painter = Painter { out, style, fonts };
+        painter.part(area, |painter| place.paint(painter, &view, None));
     }
 
     /// Следующий кадр значка идущего шага.
-    pub(super) fn steps_due(&self, now: Instant, seen: &ViewReader) -> Option<Instant> {
+    pub(super) fn steps_due(&self, now: Instant, views: &ViewReader) -> Option<Instant> {
         self.steps.get(&())?;
-        let since = preparing_since(seen)?;
+        let since = preparing_since(views)?;
         let turns = now.saturating_duration_since(since).as_millis() / SPINNER_INTERVAL.as_millis();
 
         Some(since + SPINNER_INTERVAL * (turns as u32 + 1))

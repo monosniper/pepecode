@@ -32,26 +32,26 @@ pub fn scaled(pixels: f32, scale: f32) -> usize {
 
 /// Прямоугольник кадра, в пикселях.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
-pub struct Area {
+pub struct PixelRect {
     pub left: usize,
     pub top: usize,
     pub width: usize,
     pub height: usize,
 }
 
-impl Area {
+impl PixelRect {
     pub fn right(&self) -> usize {
         self.left + self.width
     }
 }
 
-impl From<Area> for Rect {
-    fn from(area: Area) -> Self {
+impl From<PixelRect> for Rect {
+    fn from(rect: PixelRect) -> Self {
         Rect {
-            left: area.left as f32,
-            top: area.top as i32,
-            width: area.width as f32,
-            height: area.height,
+            left: rect.left as f32,
+            top: rect.top as i32,
+            width: rect.width as f32,
+            height: rect.height,
         }
     }
 }

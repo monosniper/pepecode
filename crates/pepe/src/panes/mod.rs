@@ -18,7 +18,7 @@ use std::{
 
 use drag::{DraggedTab, PressedTab, TabShift};
 use msg::{PanesEvent, PanesMsg, TabOrder};
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
     editor::scroll::wheel_of,
     infra::util::{display_path, name},
@@ -26,7 +26,7 @@ use pepe_lib::{
 };
 use pepe_ui::draw::{
     self, DrawList, UiStyle,
-    pen::{EmptyLayout, Pen, Tab, tab_cross},
+    parts::{NoFilesLayout, Painter, Tab, tab_cross},
 };
 use state::PanesState;
 use view::{NewPanePreview, PaneRects, ShownFiles, Tabs, tab_bar_area};
@@ -35,11 +35,8 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, RedrawNeed, Reply, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{
-            Action, Button, Cursor as Pointer, HitInfo, Input, InputSource, TooltipContent,
-            TooltipText,
-        },
-        view::{Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack},
+        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, TooltipContent, TooltipText},
+        view::{Area, AreaId, AreaKey, EDITOR, Place, PlaceId, Point, Project, Rect, Stack},
         views_from_state,
     },
     layout::view::Favicon,
@@ -53,12 +50,12 @@ use crate::{
 };
 
 /// Перетаскиваемая вкладка над окном.
-const DRAGGED_TAB_AREA: AreaRef = AreaRef {
+const DRAGGED_TAB_AREA: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
 
-const TAB_MOVE_DEADLINE: &str = "доезд вкладок";
+const TAB_MOVE_DEADLINE: &str = "движение вкладок";
 
 /// Вкладка файла; место её в ряду - у панелей.
 struct TabState {
@@ -98,14 +95,14 @@ views_from_state! { Panes {
         ShownFiles(id),
         Tabs(id),
         PaneRects(id),
-        Area(AreaRef { component: ComponentId::Panes, area: AreaId::Editor }),
+        Area(AreaKey { component: ComponentId::Panes, area: AreaId::Editor }),
     }
     tabs: TabState[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: EDITOR }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: EDITOR }),
     }
     tab_bars: TabBar[right: bool] => {
-        Area(AreaRef { component: ComponentId::Panes, area: AreaId::TabBar { right } }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Panes, area: AreaId::TabBar { right } }, parent: EDITOR }),
+        Area(AreaKey { component: ComponentId::Panes, area: AreaId::TabBar { right } }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Panes, area: AreaId::TabBar { right } }, parent: EDITOR }),
     }
     dragged_tab: DraggedTab[id: ()] => {
         NewPanePreview(id),
@@ -176,7 +173,7 @@ impl Panes {
             let mut tab = TabState::new(opened);
             // Вкладку прошлого сеанса ставит его порядок.
             tab.is_placed = (self.saved_tabs.iter())
-                .any(|order| order.rows.iter().flatten().any(|it| it == path));
+                .any(|order| order.tabs.iter().flatten().any(|it| it == path));
             self.tabs.insert(path.clone(), tab, cx);
             added.push(path.clone());
         }
@@ -209,29 +206,29 @@ impl Panes {
     /// Вкладки панелей по порядку.
     #[cfg(test)]
     pub(crate) fn rows(&self) -> [Vec<PathBuf>; 2] {
-        (self.state.get(&())).map_or(Default::default(), |sides| sides.rows.clone())
+        (self.state.get(&())).map_or(Default::default(), |sides| sides.tabs.clone())
     }
 
     /// Место, с которого уходят: файл активной панели и курсор в нём.
-    fn current_place(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
+    fn current_location(&self, cx: &Cx<Self>) -> Option<(PathBuf, TextPosition)> {
         let path = self.shown()?;
-        let cursor = cx.read::<Caret>(&path)?.cursor;
+        let position = cx.read::<Caret>(&path)?.position;
 
-        Some((path, cursor))
+        Some((path, position))
     }
 
     /// Пользователь выбирает вкладку или панель: сменился активный файл - он ушёл с прежнего.
     fn switch_tab(&mut self, cx: &mut Cx<Self>, step: impl FnOnce(&mut PanesState)) {
-        let here = self.current_place(cx);
+        let here = self.current_location(cx);
         let Some(sides) = self.state.get_mut(&(), cx) else {
             return;
         };
         step(sides);
         let now = sides.active();
-        if let Some((path, cursor)) = here.filter(|(path, _)| Some(path) != now) {
+        if let Some((path, position)) = here.filter(|(path, _)| Some(path) != now) {
             let searching = is_searching(&cx.views());
-            cx.emit(PanesEvent::PlaceLeft {
-                from: (path, cursor),
+            cx.emit(PanesEvent::LocationLeft {
+                from: (path, position),
                 searching,
             });
             cx.send(PanesMsg::Reveal);
@@ -290,20 +287,24 @@ impl Panes {
     }
 
     /// Место пустого редактора и его частей; есть вкладка или нет проекта - `None`.
-    fn empty_editor(&self, pen: &Pen, seen: &ViewReader) -> Option<(draw::Area, EmptyLayout)> {
-        let project = seen.read::<Project>(&())?;
-        let none = self.state.get(&())?.rows[0].is_empty();
-        let island = seen.read::<PaneRects>(&())?.0[0]?;
+    fn empty_editor(
+        &self,
+        painter: &Painter,
+        views: &ViewReader,
+    ) -> Option<(draw::PixelRect, NoFilesLayout)> {
+        let project = views.read::<Project>(&())?;
+        let none = self.state.get(&())?.tabs[0].is_empty();
+        let pane = views.read::<PaneRects>(&())?.0[0]?;
         let there = none && !project.as_os_str().is_empty();
 
-        there.then(|| (island.text, EmptyLayout::new(pen, island.text)))
+        there.then(|| (pane.text, NoFilesLayout::new(painter, pane.text)))
     }
 }
 
 /// Фокус - у редактора, у предпросмотра рядом с текстом (выделение в нём фокус у редактора
 /// не отнимает) или у строки ввода, взявшей его у них, а не у панели рядом.
-fn is_editor_focused(seen: &ViewReader) -> bool {
-    let stack = seen.read::<Stack>(&());
+fn is_editor_focused(views: &ViewReader) -> bool {
+    let stack = views.read::<Stack>(&());
 
     stack.is_none_or(|stack| {
         *stack.focus_without_input() == EDITOR
@@ -373,9 +374,9 @@ impl Component for Panes {
                     Self::copy_path(&path, form, cx);
                 }
             }
-            PanesMsg::Picked { opened, answer } => {
+            PanesMsg::MenuAnswered { opened, answer } => {
                 if let Reply::Answered(PopupAnswer::Item { item, .. }) = answer {
-                    self.picked(opened, item, cx);
+                    self.menu_answered(opened, item, cx);
                 }
             }
             PanesMsg::Reveal => self.scroll_rows(0, true, cx),
@@ -386,7 +387,7 @@ impl Component for Panes {
         match (area, input) {
             (
                 AreaId::Editor,
-                Input::FocusChild(AreaRef {
+                Input::FocusChild(AreaKey {
                     area: AreaId::Text(path),
                     ..
                 }),
@@ -394,15 +395,15 @@ impl Component for Panes {
             (
                 AreaId::TabBar { right },
                 Input::Pointer {
-                    at, button, source, ..
+                    at, button, spot, ..
                 },
-            ) => self.press(*right, (at, source), button, cx),
+            ) => self.press(*right, (at, spot), button, cx),
             (
                 AreaId::Editor,
                 Input::Pointer {
                     at,
                     button: Button::Right,
-                    source: InputSource::EditorMargin,
+                    spot: HitSpot::EditorMargin,
                     ..
                 },
             ) => self.margin_menu(at, cx),
@@ -415,7 +416,7 @@ impl Component for Panes {
                     .state
                     .get(&())
                     .is_some_and(|it| it.right_active == *right);
-                let wheel = wheel_of(delta, phase, cx.look().line() as f64);
+                let wheel = wheel_of(delta, phase, cx.style().line() as f64);
                 if own {
                     let rows = self.wheel.wheel(wheel);
                     self.scroll_rows(rows, false, cx);
@@ -437,24 +438,24 @@ impl Component for Panes {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
-        let hand = |act, source| HitInfo {
+        let hand = |act, spot| HitInfo {
             action: act,
-            source,
-            cursor: Pointer::Pointer,
+            spot,
+            cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         };
         match area {
             AreaId::TabBar { right } => {
                 let band = tab_bar_area(*right);
-                let place = seen.place(&band)?.1.rect;
+                let place = views.place(&band)?.1.rect;
                 let point = (at.x - place.x, at.y - place.y);
-                let mut tabs = self.visible_tabs(*right, now, seen).into_iter().rev();
+                let mut tabs = self.visible_tabs(*right, now, views).into_iter().rev();
                 let Some((index, path, rect)) = tabs.find(|(.., rect)| rect.contains(point)) else {
                     return Some(HitInfo::default());
                 };
-                let cross = tab_cross(rect, seen.look().scale.ui).contains(point);
+                let cross = tab_cross(rect, views.style().scale.ui).contains(point);
                 let spot = Rect::new(
                     place.x + f64::from(rect.left),
                     place.y + f64::from(rect.top),
@@ -467,13 +468,15 @@ impl Component for Panes {
                     .as_ref()
                     .is_some_and(|held| held.pressed_at != at);
                 let tip = (!cross && !pulled).then(|| {
-                    let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
+                    let root = views
+                        .read::<Project>(&())
+                        .map_or(Path::new(""), |root| root);
                     let home = platform::home().unwrap_or_default();
                     let text = TooltipText::Text(display_path(path, root, &home).into());
 
                     TooltipContent { text, anchor: spot }
                 });
-                let source = InputSource::Tab {
+                let hit_spot = HitSpot::Tab {
                     right: *right,
                     index,
                     cross,
@@ -483,31 +486,31 @@ impl Component for Panes {
                     menu_action: Some(Action::Menu),
                     click_group: (index, usize::from(cross)),
                     tooltip: tip,
-                    ..hand(None, source)
+                    ..hand(None, hit_spot)
                 })
             }
             AreaId::Editor => {
                 let mut out = DrawList::default();
-                let (look, fonts) = (seen.look(), seen.fonts());
-                let pen = Pen {
+                let (style, fonts) = (views.style(), views.fonts());
+                let painter = Painter {
                     out: &mut out,
-                    look,
+                    style,
                     fonts,
                 };
                 // Поле вокруг текста: правая кнопка - меню показанного текста.
-                let Some((area, place)) = self.empty_editor(&pen, seen) else {
+                let Some((area, place)) = self.empty_editor(&painter, views) else {
                     return Some(HitInfo {
                         menu_action: Some(Action::Menu),
-                        source: InputSource::EditorMargin,
+                        spot: HitSpot::EditorMargin,
                         ..HitInfo::default()
                     });
                 };
                 let at = (at.x - area.left as f64, at.y - area.top as f64);
 
                 Some(match place.under(at) {
-                    Some(act) => hand(Some(Action::Key(act)), InputSource::EmptyEditorButton(act)),
+                    Some(act) => hand(Some(Action::Key(act)), HitSpot::EmptyEditorButton(act)),
                     None if place.logo.contains(at) => HitInfo {
-                        source: InputSource::Logo,
+                        spot: HitSpot::Logo,
                         ..HitInfo::default()
                     },
                     None => HitInfo::default(),
@@ -522,47 +525,49 @@ impl Component for Panes {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let fonts = seen.fonts();
-        let pen = &mut Pen { out, look, fonts };
+        let fonts = views.fonts();
+        let painter = &mut Painter { out, style, fonts };
         match area {
             AreaId::TabBar { right } => {
                 let Some(sides) = self.state.get(&()) else {
                     return;
                 };
                 let shown = sides.shown[usize::from(*right)].as_ref();
-                let hot = seen.hovered_source(&tab_bar_area(*right));
-                let tabs = self.visible_tabs(*right, now, seen);
+                let hovered_spot = views.hovered_spot(&tab_bar_area(*right));
+                let tabs = self.visible_tabs(*right, now, views);
                 let names: Vec<String> = tabs.iter().map(|(_, path, _)| name(path)).collect();
                 let tabs = tabs.iter().zip(&names).map(|(&(at, path, rect), name)| {
-                    let lit = match hot {
-                        Some(InputSource::Tab { index, cross, .. }) if index == at => Some(cross),
+                    let hovered = match hovered_spot {
+                        Some(HitSpot::Tab { index, cross, .. }) if index == at => Some(cross),
                         _ => None,
                     };
 
                     Tab {
                         shown: shown == Some(path),
-                        lit: lit.is_some(),
-                        close_hovered: lit == Some(true),
-                        ..Self::tab_to_draw(path, name, rect, seen)
+                        hovered: hovered.is_some(),
+                        close_hovered: hovered == Some(true),
+                        ..Self::tab_to_draw(path, name, rect, views)
                     }
                 });
                 let tabs: Vec<Tab> = tabs.collect();
-                let focused = *right == sides.right_active && is_editor_focused(seen);
+                let focused = *right == sides.right_active && is_editor_focused(views);
                 let area = rect.area();
-                pen.part(area, |pen| pen.tabs(area, &tabs, focused));
+                painter.part(area, |painter| painter.tabs(area, &tabs, focused));
             }
             AreaId::Editor => {
-                if let Some((area, place)) = self.empty_editor(pen, seen) {
-                    let (lit, calm) = match seen.hovered_source(&EDITOR) {
-                        Some(InputSource::EmptyEditorButton(act)) => (Some(act), true),
-                        hot => (None, hot != Some(InputSource::Logo)),
+                if let Some((area, place)) = self.empty_editor(painter, views) {
+                    let (hovered_button, is_logo_gray) = match views.hovered_spot(&EDITOR) {
+                        Some(HitSpot::EmptyEditorButton(act)) => (Some(act), true),
+                        other => (None, other != Some(HitSpot::Logo)),
                     };
-                    let logo = seen.read::<Favicon>(&()).map(|icon| (&*icon.0, calm));
-                    pen.part(area, |pen| place.paint(pen, lit, logo));
+                    let logo = views
+                        .read::<Favicon>(&())
+                        .map(|icon| (&*icon.0, is_logo_gray));
+                    painter.part(area, |painter| place.paint(painter, hovered_button, logo));
                 }
             }
             AreaId::DragPreview => {
@@ -574,9 +579,9 @@ impl Component for Panes {
                         height: rect.height as usize,
                     };
                     let name = name(&ghost.path);
-                    pen.tab_ghost(Tab {
+                    painter.tab_ghost(Tab {
                         shown: true,
-                        ..Self::tab_to_draw(&ghost.path, &name, rect, seen)
+                        ..Self::tab_to_draw(&ghost.path, &name, rect, views)
                     });
                 }
             }
@@ -585,8 +590,8 @@ impl Component for Panes {
     }
 
     /// Плавное движение соседей и отпущенной вкладки.
-    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
-        let at = self.shift_ends(now).chain(self.arrival_time(seen)).min()?;
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
+        let at = self.shift_ends(now).chain(self.arrival_time(views)).min()?;
         let (frames, why) = (RedrawNeed::UntilDeadline, TAB_MOVE_DEADLINE);
 
         Some(Deadline {

@@ -4,7 +4,7 @@
 use std::{cmp::Reverse, collections::HashMap, path::PathBuf};
 
 use lsp_types::{CodeActionOrCommand, WorkspaceEdit};
-use pepe_core::{Command, Cursor};
+use pepe_core::{Command, TextPosition};
 use pepe_lib::{
     diag::{
         fixes::{Fix, fixes, text_edits},
@@ -21,11 +21,11 @@ use crate::{
     panes::view::ShownFiles,
     popup::{
         Popup,
-        msg::{Anchor, Item, MenuRequest, PopupAnswer, PopupRequest, RowIcon},
+        msg::{Anchor, Item, ItemIcon, MenuRequest, PopupAnswer, PopupRequest},
     },
     servers::{
         Servers,
-        msg::{Question, QuestionKind, ServerResponse},
+        msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
     system::ServerAnswer,
     texts::{
@@ -54,13 +54,13 @@ impl Diag {
         if text.parsed_as().is_none() {
             return Self::report_no_fixes(cx);
         }
-        let at = caret.cursor;
+        let at = caret.position;
         let asked = FixRequest {
             path: path.clone(),
             revision: text.revision(),
             at: (at.line, at.column),
         };
-        let question = Question {
+        let question = ServerQuestion {
             path: path.clone(),
             revision: asked.revision,
             kind: QuestionKind::Fixes(server_problems_at(path, at, &cx.views()), at),
@@ -77,8 +77,8 @@ impl Diag {
         let shown =
             cx.read::<ShownFiles>(&()).and_then(|shown| shown.active()) == Some(&asked.path);
         let text = cx.read::<Text>(&asked.path);
-        let caret = cx.read::<Caret>(&asked.path).map(|caret| caret.cursor);
-        let here = Cursor {
+        let caret = cx.read::<Caret>(&asked.path).map(|caret| caret.position);
+        let here = TextPosition {
             line: asked.at.0,
             column: asked.at.1,
         };
@@ -128,17 +128,17 @@ impl Diag {
         let items = (list.iter())
             .map(|fix| Item {
                 text: fix.title.clone(),
-                icon: Some(RowIcon::Fix),
+                icon: Some(ItemIcon::Fix),
                 ..Item::default()
             })
             .collect();
         self.shown_fixes = list;
         let listing = MenuRequest {
-            origin: None,
+            cause: None,
             anchor: Anchor::Text(asked.path.clone(), asked.at),
             items,
             two_line_rows: false,
-            places: None,
+            locations_header: None,
         };
         cx.ask::<Popup>(PopupRequest::Menu(listing), FIXES_MENU, move |reply| {
             DiagMsg::FixChosen(asked.clone(), reply)
@@ -169,7 +169,7 @@ impl Diag {
         else {
             return;
         };
-        let question = Question {
+        let question = ServerQuestion {
             path: asked.path.clone(),
             revision: text.revision(),
             kind: QuestionKind::Resolve(Box::new(action)),
@@ -202,10 +202,11 @@ impl Diag {
             return;
         };
         let mut lines = HashMap::new();
-        let mut at = |at: Cursor| chars(&text.snapshot, at, &mut lines);
+        let mut at = |at: TextPosition| chars(&text.snapshot, at, &mut lines);
         let edits = text_edits(edit, &lsp::uri(&asked.path)).into_iter();
         let edits = edits.map(|(start, end, text)| (at(start), at(end), text));
-        let mut edits: Vec<(usize, (Cursor, Cursor, String))> = edits.enumerate().collect();
+        let mut edits: Vec<(usize, (TextPosition, TextPosition, String))> =
+            edits.enumerate().collect();
         // С конца к началу: правки на одном месте идут в порядке сервера.
         edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
         let edits = edits.into_iter().map(|(_, edit)| edit).collect();
@@ -219,6 +220,6 @@ impl Diag {
 
     /// Исправлять нечего: подсказка у курсора - у переходов.
     fn report_no_fixes(cx: &mut Cx<Self>) {
-        cx.send(NavMsg::Tip(t(UiText::NothingToFix).into()));
+        cx.send(NavMsg::ShowHint(t(UiText::NothingToFix).into()));
     }
 }

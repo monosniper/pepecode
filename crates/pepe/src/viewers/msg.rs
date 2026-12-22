@@ -53,7 +53,7 @@ pub enum ViewersMsg {
         answer: Answer<Option<Picture>>,
     },
     /// Ответ `Requirements` о недостающей программе.
-    Needed {
+    RequirementAnswered {
         path: PathBuf,
         retry: AfterInstall,
         reply: Reply<RequirementAnswer>,

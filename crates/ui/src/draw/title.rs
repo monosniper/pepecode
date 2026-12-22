@@ -14,12 +14,12 @@ const GAP: f32 = 6.0;
 const ICON: f32 = 20.0;
 /// Круглые кнопки окна: сторона, шаг между центрами, отступ от правого края.
 const WINDOW_BUTTON_SIZE: f32 = 24.0;
-const STEP: f32 = 36.0;
+const WINDOW_BUTTON_STEP: f32 = 36.0;
 const RIGHT: f32 = 4.0;
 
 /// Кнопка заголовка.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Button {
+pub enum TitleButton {
     /// Проект: список проектов.
     Project,
     /// Ветка: переключение ветки.
@@ -29,7 +29,11 @@ pub enum Button {
     Close,
 }
 
-const WINDOW: [Button; 3] = [Button::Minimize, Button::Maximize, Button::Close];
+const WINDOW: [TitleButton; 3] = [
+    TitleButton::Minimize,
+    TitleButton::Maximize,
+    TitleButton::Close,
+];
 
 pub fn title_height(scale: f32) -> usize {
     crate::draw::geom::scaled(HEIGHT, scale)
@@ -45,14 +49,14 @@ pub struct Heading<'a> {
 }
 
 /// Места кнопок заголовка.
-pub struct Title;
+pub struct TitleBarLayout;
 
-impl Title {
+impl TitleBarLayout {
     /// Сторона значка приложения и промежуток между частями кнопки.
     pub const ICON: f32 = ICON;
     pub const GAP: f32 = GAP;
     pub const PAD: f32 = PAD;
-    pub const WINDOW: [Button; 3] = WINDOW;
+    pub const WINDOW: [TitleButton; 3] = WINDOW;
 
     /// Верх и высота кнопок проекта и ветки в заголовке высотой `height`.
     pub fn button(height: usize, scale: f32) -> (i32, usize) {
@@ -74,7 +78,7 @@ impl Title {
     }
 
     /// Левый и правый край кнопок проекта и ветки, у отсутствующей они совпадают; `measure` - ширина текста начертанием.
-    pub fn places(
+    pub fn button_edges(
         measure: &mut dyn FnMut(Face, &str) -> f32,
         scale: f32,
         heading: Heading,
@@ -104,5 +108,6 @@ impl Title {
 
 /// Середина кнопки окна номер `index` слева направо в заголовке шириной `width`.
 fn window_center(index: usize, width: usize, scale: f32) -> f32 {
-    width as f32 - (RIGHT + WINDOW_BUTTON_SIZE / 2.0 + (2 - index) as f32 * STEP) * scale
+    width as f32
+        - (RIGHT + WINDOW_BUTTON_SIZE / 2.0 + (2 - index) as f32 * WINDOW_BUTTON_STEP) * scale
 }

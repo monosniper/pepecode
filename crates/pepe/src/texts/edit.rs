@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use pepe_core::{Command, Cursor, Motion};
+use pepe_core::{Command, Motion, TextPosition};
 use pepe_lib::keymap::edit;
 use pepe_ui::text::UiText;
 
@@ -15,8 +15,8 @@ use super::{
 use crate::{
     exec::{
         Cx, ViewReader,
-        input::{InputSource, KeyAction},
-        view::{Area, AreaId, AreaKind, AreaRef, EDITOR, Stack},
+        input::{HitSpot, KeyAction},
+        view::{Area, AreaId, AreaKey, AreaKind, EDITOR, Stack},
     },
     hints::view::InlayHints,
     panes::view::{ShownFiles, text_area},
@@ -30,9 +30,9 @@ pub(super) struct CaretTarget<'a> {
     pub(super) in_preview: bool,
 }
 
-pub(super) fn caret_target<'a>(seen: &ViewReader<'a>) -> Option<CaretTarget<'a>> {
-    if let Some(path) = search_preview_text(seen) {
-        let typed = seen.read::<Stack>(&())?.focused_area == text_area(path.clone());
+pub(super) fn caret_target<'a>(views: &ViewReader<'a>) -> Option<CaretTarget<'a>> {
+    if let Some(path) = search_preview_text(views) {
+        let typed = views.read::<Stack>(&())?.focused_area == text_area(path.clone());
 
         return typed.then_some(CaretTarget {
             path,
@@ -40,15 +40,15 @@ pub(super) fn caret_target<'a>(seen: &ViewReader<'a>) -> Option<CaretTarget<'a>>
         });
     }
     // Затемнение окошка поиска по проекту; экран настроек текст под собой не прячет.
-    let veils = |area: &AreaRef| {
-        let view = seen.read::<Area>(area);
+    let veils = |area: &AreaKey| {
+        let view = views.read::<Area>(area);
 
         area.area == AreaId::Backdrop && view.is_some_and(|view| view.kind == AreaKind::Backdrop)
     };
-    if seen.read::<Stack>(&())?.order.iter().any(veils) {
+    if views.read::<Stack>(&())?.order.iter().any(veils) {
         return None;
     }
-    let path = seen.read::<ShownFiles>(&())?.active()?;
+    let path = views.read::<ShownFiles>(&())?.active()?;
 
     Some(CaretTarget {
         path,
@@ -57,8 +57,8 @@ pub(super) fn caret_target<'a>(seen: &ViewReader<'a>) -> Option<CaretTarget<'a>>
 }
 
 /// Рисуется ли курсор в тексте `typed`: клавиши у него или у строки ввода, взявшей их у редактора.
-pub(super) fn shows_caret(typed: &CaretTarget, seen: &ViewReader) -> bool {
-    let stack = seen.read::<Stack>(&());
+pub(super) fn shows_caret(typed: &CaretTarget, views: &ViewReader) -> bool {
+    let stack = views.read::<Stack>(&());
 
     typed.in_preview || stack.is_none_or(|stack| *stack.focus_without_input() == EDITOR)
 }
@@ -113,7 +113,7 @@ impl Texts {
         if command.changes_text() && Self::is_read_only(path, cx) {
             return cx.refuse(UiText::EditNotEditable);
         }
-        let (place, did) = (Self::place(path, cx), CommandKind::from(&command));
+        let (place, did) = (Self::text_rect(path, cx), CommandKind::from(&command));
         if let Some(open) = self.open.get_mut(path, cx) {
             let before = open.editor().buffer().revision();
             open.stop_animations(cx.now);
@@ -164,7 +164,7 @@ impl Texts {
         follow: ScrollMode,
         cx: &mut Cx<Self>,
     ) {
-        if cx.views().captured_source(&text_area(path.clone())) == Some(InputSource::Text) {
+        if cx.views().captured_source(&text_area(path.clone())) == Some(HitSpot::Text) {
             cx.release_pointer();
         }
         self.run(path, command, follow, cx);
@@ -177,10 +177,13 @@ impl Texts {
         };
         let end = open.editor().buffer().line_len(line);
         for (column, select) in [(0, false), (end, true)] {
-            let cursor = Cursor { line, column };
+            let caret_position = TextPosition { line, column };
             self.run(
                 path,
-                Command::SetCaret { cursor, select },
+                Command::SetCaret {
+                    caret_position,
+                    select,
+                },
                 ScrollMode::Stay,
                 cx,
             );
@@ -199,10 +202,10 @@ impl Texts {
     }
 
     /// Показанное место: файл с клавишами и курсор в нём.
-    fn current_place(&self, cx: &Cx<Self>) -> Option<(PathBuf, Cursor)> {
+    fn current_location(&self, cx: &Cx<Self>) -> Option<(PathBuf, TextPosition)> {
         let path = cx.read::<ShownFiles>(&())?.active()?;
 
-        Some((path.clone(), self.open.get(path)?.editor().cursor()))
+        Some((path.clone(), self.open.get(path)?.editor().caret_position()))
     }
 
     /// Переход к файлу `path`, а с `aim` - к месту в нём; предпросмотр (`peek`) ставит его в
@@ -214,7 +217,7 @@ impl Texts {
         cause: JumpCause,
         cx: &mut Cx<Self>,
     ) {
-        let from = self.current_place(cx);
+        let from = self.current_location(cx);
         let to = aim.and_then(|aim| {
             let center = aim.center;
             let follow = match peek {
@@ -239,26 +242,29 @@ impl Texts {
         aim: JumpTarget,
         follow: ScrollMode,
         cx: &mut Cx<Self>,
-    ) -> Option<Cursor> {
+    ) -> Option<TextPosition> {
         let buffer = self.open.get(path)?.editor().buffer();
-        let within = |at: Cursor| match aim.utf16 {
-            true => pepe_lib::lsp::cursor(buffer, at.line, at.column),
+        let within = |at: TextPosition| match aim.utf16 {
+            true => pepe_lib::lsp::position_in_buffer(buffer, at.line, at.column),
             false => at,
         };
-        let (cursor, end) = (within(aim.at), aim.end.map(within));
-        let place = |cursor, select| Command::SetCaret { cursor, select };
+        let (position, end) = (within(aim.at), aim.end.map(within));
+        let place = |caret_position, select| Command::SetCaret {
+            caret_position,
+            select,
+        };
         match end {
             Some(end) => {
                 let start = match follow {
                     ScrollMode::UpperThird => follow,
                     _ => ScrollMode::Stay,
                 };
-                self.run_command(path, place(cursor, false), (start, true), cx);
+                self.run_command(path, place(position, false), (start, true), cx);
                 self.run_command(path, place(end, true), (follow, true), cx);
             }
-            None => self.run_command(path, place(cursor, false), (follow, true), cx),
+            None => self.run_command(path, place(position, false), (follow, true), cx),
         }
 
-        Some(cursor)
+        Some(position)
     }
 }

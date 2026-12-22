@@ -4,8 +4,8 @@ use std::{path::PathBuf, time::Instant};
 
 use pepe_ui::{
     draw::{
-        Area, DrawList, UiStyle,
-        pen::{Pen, row_height},
+        DrawList, PixelRect, UiStyle,
+        parts::{Painter, row_height},
     },
     text::UiText,
 };
@@ -13,8 +13,8 @@ use pepe_ui::{
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, HitInfo, InputSource, KeyAction},
-        view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Point},
+        input::{Context, HitInfo, HitSpot, KeyAction},
+        view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
     files::view::{PanelList, PanelListView, panel_list_area},
     widget::list::{List, Rows},
@@ -50,7 +50,7 @@ impl ComputeView<PanelList> for SavedChats {
     }
 }
 
-impl ComputeView<AreaKey> for SavedChats {
+impl ComputeView<Area> for SavedChats {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             key_handling: Some(KeyHandling {
@@ -66,8 +66,8 @@ impl ComputeView<AreaKey> for SavedChats {
 }
 
 /// Место списка в окне.
-pub(super) fn area(seen: &ViewReader) -> Option<Area> {
-    let rect = seen
+pub(super) fn area(views: &ViewReader) -> Option<PixelRect> {
+    let rect = views
         .place(&panel_list_area(crate::exec::ComponentId::ClaudeChats))?
         .1
         .rect;
@@ -77,9 +77,9 @@ pub(super) fn area(seen: &ViewReader) -> Option<Area> {
 
 impl SavedChats {
     /// Строки и сколько их видно в месте `area`.
-    pub(super) fn shape(&self, area: Option<Area>, look: &UiStyle) -> Rows<'static> {
-        let height = area.map_or(0, |area| area.height);
-        let page = (height as f64 / row_height(look.scale.ui) as f64).floor();
+    pub(super) fn shape(&self, rect: Option<PixelRect>, style: &UiStyle) -> Rows<'static> {
+        let height = rect.map_or(0, |area| area.height);
+        let page = (height as f64 / row_height(style.scale.ui) as f64).floor();
 
         Rows::Even {
             count: self.rows.len(),
@@ -88,18 +88,18 @@ impl SavedChats {
     }
 
     /// Строка под точкой окна.
-    pub(super) fn row(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
-        let area = area(seen)?;
+    pub(super) fn row(&self, at: Point, now: Instant, views: &ViewReader) -> Option<usize> {
+        let area = area(views)?;
         let y = at.y - area.top as f64;
-        let size = (row_height(seen.look().scale.ui), area.height);
+        let size = (row_height(views.style().scale.ui), area.height);
 
         self.list.row_at(y, size, self.rows.len(), now)
     }
 
-    pub(super) fn under(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
-        match self.row(at, now, seen) {
+    pub(super) fn under(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
+        match self.row(at, now, views) {
             Some(row) => HitInfo {
-                source: InputSource::Row(row),
+                spot: HitSpot::Row(row),
                 click_group: (0, row),
                 ..HitInfo::default()
             },
@@ -110,29 +110,29 @@ impl SavedChats {
     pub(super) fn paint(
         &self,
         now: Instant,
-        (look, seen): (&UiStyle, &ViewReader),
+        (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let Some(area) = area(seen) else {
+        let Some(area) = area(views) else {
             return;
         };
-        let lit = match seen.hovered_source(&panel_list_area(crate::exec::ComponentId::ClaudeChats))
-        {
-            Some(InputSource::Row(row)) => Some(row),
-            _ => None,
-        };
+        let hovered =
+            match views.hovered_spot(&panel_list_area(crate::exec::ComponentId::ClaudeChats)) {
+                Some(HitSpot::Row(row)) => Some(row),
+                _ => None,
+            };
         let rows = self
             .rows
             .iter()
             .map(|(text, path)| (text.as_str(), path.as_path()));
         let top = self.list.drawn_top(now);
         out.part(area, |out| {
-            let mut pen = Pen {
+            let mut painter = Painter {
                 out,
-                look,
-                fonts: seen.fonts(),
+                style,
+                fonts: views.fonts(),
             };
-            pen.files_list(area, rows, (self.list.selected(), lit), top);
+            painter.files_list(area, rows, (self.list.selected(), hovered), top);
         });
     }
 }

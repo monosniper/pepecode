@@ -2,7 +2,7 @@
 
 use std::{collections::BTreeMap, path::PathBuf};
 
-use super::{ServerProcess, SubscriptionId, WorkQueue};
+use super::{ProcessQueue, SubscriptionId, WorkQueue};
 use crate::system::{FileColors, GitOutput, ProjectMatches, ServerReply};
 
 /// Что уведомление сменило для отвечающего.
@@ -86,8 +86,8 @@ impl<V> AnswerCache<V> {
         }
     }
 
-    fn invalidate(&mut self, touch: Invalidation) {
-        match touch {
+    fn invalidate(&mut self, invalidation: Invalidation) {
+        match invalidation {
             Invalidation::Nothing => {}
             Invalidation::File(path) => {
                 *self.file_versions.entry(path).or_default() += 1;
@@ -108,14 +108,16 @@ pub struct AnswerCaches {
 }
 
 impl AnswerCaches {
-    pub(super) fn invalidate(&mut self, lane: WorkQueue, touch: Invalidation) {
-        match lane {
-            WorkQueue::Server(ServerProcess(server)) => {
-                self.server.entry(server).or_default().invalidate(touch)
-            }
-            WorkQueue::Highlight => self.colors.invalidate(touch),
-            WorkQueue::Search => self.found.invalidate(touch),
-            WorkQueue::Git => self.git.invalidate(touch),
+    pub(super) fn invalidate(&mut self, queue: WorkQueue, invalidation: Invalidation) {
+        match queue {
+            WorkQueue::Process(ProcessQueue(server)) => self
+                .server
+                .entry(server)
+                .or_default()
+                .invalidate(invalidation),
+            WorkQueue::Highlight => self.colors.invalidate(invalidation),
+            WorkQueue::Search => self.found.invalidate(invalidation),
+            WorkQueue::Git => self.git.invalidate(invalidation),
             WorkQueue::Reads
             | WorkQueue::Writes
             | WorkQueue::FileOps
@@ -131,8 +133,8 @@ pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
     /// Сколько таких ответов помнит очередь работ.
     const CACHE_LIMIT: usize = DEFAULT_CACHE_LIMIT;
 
-    /// Память очереди работ `lane`; `None` - эта очередь таких ответов не помнит.
-    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>>;
+    /// Память очереди работ `queue`; `None` - эта очередь таких ответов не помнит.
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>>;
 
     /// Помнить ли ответ; отказ не помнится и показанного сохранённого не сменяет.
     fn is_cacheable(&self) -> bool {
@@ -141,9 +143,9 @@ pub trait CacheableAnswer: Clone + PartialEq + Send + 'static {
 }
 
 impl CacheableAnswer for ServerReply {
-    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
-        match lane {
-            WorkQueue::Server(ServerProcess(server)) => {
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        match queue {
+            WorkQueue::Process(ProcessQueue(server)) => {
                 Some(caches.server.entry(server).or_default())
             }
             _ => None,
@@ -156,22 +158,22 @@ impl CacheableAnswer for ServerReply {
 }
 
 impl CacheableAnswer for FileColors {
-    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
-        (lane == WorkQueue::Highlight).then_some(&mut caches.colors)
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (queue == WorkQueue::Highlight).then_some(&mut caches.colors)
     }
 }
 
 impl CacheableAnswer for ProjectMatches {
     const CACHE_LIMIT: usize = 32;
 
-    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
-        (lane == WorkQueue::Search).then_some(&mut caches.found)
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (queue == WorkQueue::Search).then_some(&mut caches.found)
     }
 }
 
 impl CacheableAnswer for GitOutput {
-    fn answer_cache(caches: &mut AnswerCaches, lane: WorkQueue) -> Option<&mut AnswerCache<Self>> {
-        (lane == WorkQueue::Git).then_some(&mut caches.git)
+    fn answer_cache(caches: &mut AnswerCaches, queue: WorkQueue) -> Option<&mut AnswerCache<Self>> {
+        (queue == WorkQueue::Git).then_some(&mut caches.git)
     }
 
     fn is_cacheable(&self) -> bool {

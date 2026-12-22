@@ -229,7 +229,7 @@ pub struct Theme {
     /// Цвета видов подсветки, в порядке `syntax::SCOPES`.
     pub syntax: [u32; SCOPES.len()],
     /// Начертания видов подсветки, в том же порядке.
-    pub slant: [u8; SCOPES.len()],
+    pub font_style: [u8; SCOPES.len()],
 }
 
 impl Theme {
@@ -343,7 +343,7 @@ impl Theme {
         if colors.is_empty() {
             return self;
         }
-        self.slant = [ROMAN; SCOPES.len()];
+        self.font_style = [ROMAN; SCOPES.len()];
         for (index, (scope, _)) in SCOPES.iter().enumerate() {
             let mut name = *scope;
             self.syntax[index] = loop {
@@ -377,7 +377,7 @@ mod tests {
         // Вид, о котором стиль молчит, - цвет текста.
         assert_eq!(color("special"), Theme::DARK.text);
         assert_eq!(label(idea), "IDEA Darcula");
-        assert_eq!(theme.slant, [ROMAN; SCOPES.len()]);
+        assert_eq!(theme.font_style, [ROMAN; SCOPES.len()]);
         // Встроенная тема: вид берёт цвет ближайшего вида выше по точкам, без него - текста.
         assert_eq!(
             Theme::DARK.syntax[HighlightKind::of("keyword.control").unwrap().index()],
@@ -397,10 +397,10 @@ mod tests {
         assert_eq!(dark.syntax[at("punctuation.bracket")], 0x9e9b97);
         assert_eq!(dark.syntax[at("constant.character.escape")], 0xd0e37d);
         assert_eq!(dark.syntax[at("constant.numeric")], 0xc1b3ef);
-        assert_eq!(dark.slant[at("comment.block.documentation")], ITALIC);
-        assert_eq!(dark.slant[at("variable.parameter")], ITALIC);
-        assert_eq!(dark.slant[at("markup.heading")], BOLD);
-        assert_eq!(dark.slant[at("variable")], ROMAN);
+        assert_eq!(dark.font_style[at("comment.block.documentation")], ITALIC);
+        assert_eq!(dark.font_style[at("variable.parameter")], ITALIC);
+        assert_eq!(dark.font_style[at("markup.heading")], BOLD);
+        assert_eq!(dark.font_style[at("variable")], ROMAN);
     }
 
     #[test]

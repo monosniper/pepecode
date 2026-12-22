@@ -1,6 +1,6 @@
 //! Подсказки в коде: место под них в разложенной строке, подписи на фоне и щелчок по ним.
 
-use pepe_core::{Cursor, Editor, Inlay, cells::column_at_cell};
+use pepe_core::{Editor, Inlay, TextPosition, cells::column_at_cell};
 
 use crate::draw::fonts::glyphs::LaidOutLine;
 
@@ -18,7 +18,7 @@ pub fn inlays_between(editor: &Editor, index: usize, from: usize, to: usize) -> 
 
 /// Раздвигает окно `laid` строки с символа `from` (текст окна - `source`) под подсказки
 /// `inlays`: символ после подсказки и всё правее встают дальше на её ширину.
-pub(crate) fn place(
+pub(crate) fn shift_for_inlays(
     laid: &mut LaidOutLine,
     source: &str,
     from: usize,
@@ -64,10 +64,10 @@ pub fn seek_line(editor: &Editor, index: usize, cell: usize) -> (usize, usize) {
     (at.0, at.1 + extra)
 }
 
-/// Ячеек под подсказками строки курсора `cursor` до него: курсор стоит после подсказки своего
+/// Ячеек под подсказками строки курсора `position` до него: курсор стоит после подсказки своего
 /// символа.
-pub fn cells_before(editor: &Editor, cursor: Cursor) -> usize {
-    let before = (editor.inlays(cursor.line).iter()).take_while(|inlay| inlay.at <= cursor);
+pub fn cells_before(editor: &Editor, position: TextPosition) -> usize {
+    let before = (editor.inlays(position.line).iter()).take_while(|inlay| inlay.at <= position);
 
     before.map(Inlay::cells).sum()
 }

@@ -36,13 +36,13 @@ pub fn scroll_lines(act: Option<KeyAction>, step: f64, page: f64) -> Option<f64>
     })
 }
 
-/// Выбор действием `act` в списке из `count` строк при `page` видимых, выбрана `picked`.
+/// Выбор действием `act` в списке из `count` строк при `page` видимых, выбрана `selected`.
 /// Строки и страницы упираются в края, а не идут по кругу; края - если `edges` (у списка под
 /// строкой ввода Home и End остаются полю). Строки, для которых `skip` истинно (заголовки
 /// групп), переступаются в сторону шага. `None` - действие не для списка или он пуст.
 pub fn next_selected(
     act: Option<KeyAction>,
-    picked: usize,
+    selected: usize,
     (count, page): (usize, usize),
     edges: bool,
     skip: impl Fn(usize) -> bool,
@@ -51,9 +51,9 @@ pub fn next_selected(
         step_for_action(act).filter(|shift| edges || !matches!(shift, ListStep::Edge(_)))?;
     let last = count.checked_sub(1)?;
     let (to, toward) = match shift {
-        ListStep::Line(sign) => (picked.saturating_add_signed(sign), sign),
+        ListStep::Line(sign) => (selected.saturating_add_signed(sign), sign),
         ListStep::Page(sign) => (
-            picked.saturating_add_signed(sign * page.max(1) as isize),
+            selected.saturating_add_signed(sign * page.max(1) as isize),
             sign,
         ),
         ListStep::Edge(sign) if sign < 0 => (0, 1),

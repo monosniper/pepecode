@@ -37,8 +37,8 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&self) -> &'a UiStyle {
-        self.views.look()
+    pub fn style(&self) -> &'a UiStyle {
+        self.views.style()
     }
 
     pub fn send(&mut self, msg: impl Into<Msg>) {
@@ -52,16 +52,16 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Фокус - области `area`; у строки, которая его взяла, просьба его не отнимает.
-    pub fn focus(&mut self, area: AreaRef) {
+    pub fn focus(&mut self, area: AreaKey) {
         panic_injection::checkpoint();
         let pointer = false;
         self.effects.steps.push(Step::Focus { area, pointer });
     }
 
     /// Действие - области `at` или её предку, затем обработчику по умолчанию.
-    pub fn act(&mut self, act: Action, source: InputSource, at: AreaRef) {
+    pub fn act(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
         panic_injection::checkpoint();
-        self.effects.steps.push(Step::Action(act, source, at));
+        self.effects.steps.push(Step::Action(act, spot, at));
     }
 
     /// Нажатая область захватывает указатель до отпускания: зовётся в доставке нажатия.
@@ -165,26 +165,26 @@ impl<'a, C: Component> Cx<'a, C> {
     pub fn notify(
         &mut self,
         sub: &Subscription,
-        touch: Invalidation,
+        invalidation: Invalidation,
         run: impl FnOnce(&dyn System) + Send + 'static,
     ) {
         panic_injection::checkpoint();
-        let (lane, run) = (sub.queue(), Box::new(run));
+        let (queue, run) = (sub.queue(), Box::new(run));
         self.effects.works.push(WorkOp::Notify {
-            queue: lane,
-            invalidation: touch,
+            queue,
+            invalidation,
             run,
         });
     }
 
     /// Снаружи что-то сменилось не нашей работой или нашей командой: сохранённые ответы очереди
-    /// работ `lane` о том, что назвал `touch`, устарели. Уведомление процесса старит их само:
+    /// работ `queue` о том, что назвал `invalidation`, устарели. Уведомление процесса старит их само:
     /// `notify`.
-    pub fn invalidate_answers(&mut self, lane: WorkQueue, touch: Invalidation) {
+    pub fn invalidate_answers(&mut self, queue: WorkQueue, invalidation: Invalidation) {
         panic_injection::checkpoint();
         self.effects.works.push(WorkOp::Invalidate {
-            queue: lane,
-            invalidation: touch,
+            queue,
+            invalidation,
         });
     }
 
@@ -226,8 +226,8 @@ impl<'a, C: Component> Cx<'a, C> {
             slot,
             on_service_reset: reply(Reply::ServiceReset).into(),
         };
-        let asker = Responder::new(id, C::ID, Arc::new(move |answer| reply(answer).into()));
-        let msg = S::question_msg(question, asker).into();
+        let responder = Responder::new(id, C::ID, Arc::new(move |answer| reply(answer).into()));
+        let msg = S::question_msg(question, responder).into();
         self.effects.works.push(WorkOp::Ask {
             id,
             question: asked,
@@ -236,36 +236,36 @@ impl<'a, C: Component> Cx<'a, C> {
     }
 
     /// Последний ответ спросившему.
-    pub fn answer(&mut self, asker: Responder<C>, reply: Reply<C::Reply>)
+    pub fn answer(&mut self, responder: Responder<C>, reply: Reply<C::Reply>)
     where
         C: Service,
     {
         panic_injection::checkpoint();
-        let (id, msg) = (asker.id, (asker.reply)(reply));
+        let (id, msg) = (responder.id, (responder.reply)(reply));
         self.effects.steps.push(Step::FinalReply { id, msg });
     }
 
     /// Ответ, за которым будут ещё: вопрос остаётся.
-    pub fn answer_partially(&mut self, asker: &Responder<C>, reply: C::Reply)
+    pub fn answer_partially(&mut self, responder: &Responder<C>, reply: C::Reply)
     where
         C: Service,
     {
         panic_injection::checkpoint();
-        let (id, msg) = (asker.id, (asker.reply)(Reply::Answered(reply)));
+        let (id, msg) = (responder.id, (responder.reply)(Reply::Answered(reply)));
         self.effects.steps.push(Step::PartialReply { id, msg });
     }
 
     /// Вместо своего ответа - запрос от имени спросившего: его место, его ответы.
     pub fn answer_with_query<V: Send + 'static>(
         &mut self,
-        asker: Responder<C>,
+        responder: Responder<C>,
         query: Query<V>,
         reply: impl Fn(Answer<V>) -> C::Reply + Send + Sync + 'static,
     ) where
         C: Service,
     {
         panic_injection::checkpoint();
-        let Responder { id, reply: to, .. } = asker;
+        let Responder { id, reply: to, .. } = responder;
         let start = PreparedQuery::new(query, Arc::new(move |it| to(Reply::Answered(reply(it)))));
         self.effects.works.push(WorkOp::AnswerWithQuery {
             question: id,

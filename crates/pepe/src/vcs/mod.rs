@@ -1,5 +1,5 @@
 //! Git: ветка проекта в заголовке, состояния файлов для цвета имён, авторы строк и подпись
-//! строки курсора. Команды git - очередь работ `WorkQueue::Git`, её память старит только `Vcs`.
+//! строки курсора. Команды git - очередь работ `WorkQueue::Git`, её кэш объявляет устаревшим только `Vcs`.
 
 mod branches;
 mod changes;
@@ -18,7 +18,7 @@ use std::{
 };
 
 use pepe_lib::{infra::process::LOCAL_TIMEOUT, vcs::git::Blames};
-use pepe_ui::draw::{DrawList, UiStyle, pen::Pen};
+use pepe_ui::draw::{DrawList, UiStyle, parts::Painter};
 
 use crate::files::view::{FileDecorations, FileDecorationsView};
 use crate::{
@@ -26,9 +26,9 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, Cursor as Pointer, HitInfo, Input, InputSource, PointerCapture},
+        input::{Button, CursorIcon, HitInfo, HitSpot, Input, PointerCapture},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point, Rect,
+            Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point, Rect,
             Window,
         },
         views_from_state,
@@ -53,7 +53,7 @@ use view::{
 /// Изменения подряд за это время - один вопрос о состояниях файлов.
 const STATUS_DELAY: Duration = Duration::from_millis(300);
 const STATUS_DEADLINE: &str = "состояния файлов";
-const SCROLL_DEADLINE: &str = "доезд списка";
+const SCROLL_DEADLINE: &str = "движение списка";
 const STEPS_DEADLINE: &str = "кадр шага подготовки";
 
 const STATUSES: RequestSlot = RequestSlot::new("status");
@@ -127,8 +127,8 @@ pub struct Vcs {
 views_from_state! { Vcs {
     columns: BlameColumnState[path: PathBuf] => {
         BlameColumn(path),
-        Area(AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
+        Area(AreaKey { component: ComponentId::Vcs, area: AreaId::Blame(path) }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Vcs, area: AreaId::Blame(path) }, .. })
             = column_place(path),
     }
     branches: Branches[id: ()] => {
@@ -137,7 +137,7 @@ views_from_state! { Vcs {
     }
     changes: Changes[id: ()] => {
         PanelList(ComponentId::Vcs),
-        Area(AreaRef { component: ComponentId::Vcs, area: AreaId::PanelList }),
+        Area(AreaKey { component: ComponentId::Vcs, area: AreaId::PanelList }),
     }
     link: ReviewLinkLine[id: ()] => {
         StatusInput(ComponentId::Vcs),
@@ -179,13 +179,13 @@ const AUTHORS_MIN: f32 = 80.0;
 const AUTHORS_MAX: f32 = 600.0;
 /// Место перетаскивания при масштабе 1 - по столько по обе стороны правого края колонки: половина
 /// зазора между страницами панелей. Место колонки берёт и его половину над текстом.
-const GRIP: f32 = 3.0;
+const DIVIDER_GRAB_WIDTH: f32 = 3.0;
 
 /// Колонка авторов строк показанного текста: её ширина при масштабе 1.
 struct BlameColumnState(f32);
 
-fn column_area(path: PathBuf) -> AreaRef {
-    AreaRef {
+fn column_area(path: PathBuf) -> AreaKey {
+    AreaKey {
         component: ComponentId::Vcs,
         area: AreaId::Blame(path),
     }
@@ -215,31 +215,33 @@ impl ComputeView<Area> for BlameColumnState {
 }
 
 impl ComputeView<Place> for BlameColumnState {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
-        let shown = seen.read::<ShownFiles>(&()).cloned();
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        let shown = views.read::<ShownFiles>(&()).cloned();
         let side = shown.and_then(|it| it.shown.iter().position(|it| it.as_ref() == Some(path)));
         let room = side
-            .zip(seen.read::<WindowLayout>(&()))
+            .zip(views.read::<WindowLayout>(&()))
             .map(|(side, rooms)| rooms.columns[side].width);
-        let text = seen
+        let text = views
             .place(&text_area(path.clone()))
             .map(|(_, place)| place.rect);
         let (Some(room), Some(text)) = (room, text) else {
             return PlaceView::default();
         };
         let authors = BlameColumnView { width: self.0 };
-        let ui = seen.look().scale.ui;
+        let ui = views.style().scale.ui;
         let width = blame_column_width(authors, ui, room) as f64;
-        let grip = f64::from(GRIP * ui);
+        let grip = f64::from(DIVIDER_GRAB_WIDTH * ui);
 
         Rect::new(text.x - width, text.y, width + grip, text.height).into()
     }
 }
 
 /// Вывод команды git; отказ - пустой: каталог вне репозитория, программы нет.
-fn git_output(world: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
+fn git_output(system: &dyn System, dir: &Path, arguments: &[&str]) -> GitOutput {
     GitOutput(Some(
-        world.git(dir, arguments, LOCAL_TIMEOUT).unwrap_or_default(),
+        system
+            .git(dir, arguments, LOCAL_TIMEOUT)
+            .unwrap_or_default(),
     ))
 }
 
@@ -285,7 +287,7 @@ impl Vcs {
         let Some((_, place)) = cx.views().place(&column_area(path.clone())) else {
             return;
         };
-        let width = ((x - place.rect.x) / f64::from(cx.look().scale.ui)) as f32;
+        let width = ((x - place.rect.x) / f64::from(cx.style().scale.ui)) as f32;
         let width = width.clamp(AUTHORS_MIN, AUTHORS_MAX);
         self.authors = Some(width);
         if let Some(column) = self.columns.get_mut(path, cx) {
@@ -294,13 +296,13 @@ impl Vcs {
     }
 
     /// Место перетаскивания по обе стороны правого края колонки.
-    fn column_under(path: &Path, at: Point, seen: &ViewReader) -> HitInfo {
-        let place = seen.place(&column_area(path.to_owned()));
-        let grip = f64::from(GRIP * seen.look().scale.ui);
+    fn column_under(path: &Path, at: Point, views: &ViewReader) -> HitInfo {
+        let place = views.place(&column_area(path.to_owned()));
+        let grip = f64::from(DIVIDER_GRAB_WIDTH * views.style().scale.ui);
         match place {
             Some((_, place)) if at.x >= place.rect.x + place.rect.width - 2.0 * grip => HitInfo {
-                source: InputSource::DragHandle,
-                cursor: Pointer::EwResize,
+                spot: HitSpot::BlameDivider,
+                cursor_icon: CursorIcon::EwResize,
                 ..HitInfo::default()
             },
             _ => HitInfo::default(),
@@ -322,12 +324,12 @@ impl Component for Vcs {
     fn handle(&mut self, msg: VcsMsg, cx: &mut Cx<Self>) {
         match msg {
             VcsMsg::Wheel(wheel) => self.change_wheel(wheel, cx),
-            VcsMsg::Review { base, label } => {
+            VcsMsg::ReviewWindow { base, label } => {
                 self.review = Some(Review { base, label });
                 self.publish_heading(cx);
                 self.review_files(cx);
             }
-            VcsMsg::Reviewed(answer) => self.reviewed(answer, cx),
+            VcsMsg::ChangedFilesListed(answer) => self.reviewed(answer, cx),
             VcsMsg::Blame => {
                 self.blame_enabled = !self.blame_enabled;
                 self.blame_shown(cx);
@@ -349,14 +351,17 @@ impl Component for Vcs {
                 answer,
             } => self.diffed(path, revision, answer, cx),
             VcsMsg::Jump(step) => self.jump(step, cx),
-            VcsMsg::Needed(reply) => self.needed(reply, cx),
-            VcsMsg::Changes if self.review.is_none() => self.ask_link(cx),
-            VcsMsg::Changes => {
+            VcsMsg::RequirementAnswered(reply) => self.needed(reply, cx),
+            VcsMsg::OpenReview if self.review.is_none() => self.ask_link(cx),
+            VcsMsg::OpenReview => {
                 self.show_list_pending = true;
                 self.review_files(cx);
             }
             VcsMsg::LinkPasted(number, pasted) => self.linked(number, pasted, cx),
-            VcsMsg::OpenBranches { origin, checkout } => self.ask_branch(origin, checkout, cx),
+            VcsMsg::OpenBranches {
+                origin: cause,
+                checkout,
+            } => self.ask_branch(cause, checkout, cx),
             VcsMsg::KnownRemoteBranches(answer) => self.known_branches_received(answer, cx),
             VcsMsg::RemoteBranches(answer) => self.remote_branches_received(answer, cx),
             VcsMsg::Switched { name, answer } => self.switched(&name, answer, cx),
@@ -399,7 +404,7 @@ impl Component for Vcs {
                 AreaId::Blame(_),
                 Input::Pointer {
                     button: Button::Left,
-                    source: InputSource::DragHandle,
+                    spot: HitSpot::BlameDivider,
                     ..
                 },
             ) => cx.capture_pointer(PointerCapture::Drag),
@@ -407,7 +412,7 @@ impl Component for Vcs {
                 AreaId::Blame(path),
                 Input::Drag {
                     at,
-                    source: InputSource::DragHandle,
+                    spot: HitSpot::BlameDivider,
                     ..
                 },
             ) => self.drag_column(path, at.x, cx),
@@ -420,13 +425,13 @@ impl Component for Vcs {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
         match area {
-            AreaId::InputLine => self.branch_under(at, now, seen),
-            AreaId::PanelList => Some(self.change_under(at, now, seen)),
-            AreaId::Status => self.link_under(at, seen),
-            AreaId::Blame(path) => Some(Self::column_under(path, at, seen)),
+            AreaId::InputLine => self.branch_under(at, now, views),
+            AreaId::PanelList => Some(self.change_under(at, now, views)),
+            AreaId::Status => self.link_under(at, views),
+            AreaId::Blame(path) => Some(Self::column_under(path, at, views)),
             _ => None,
         }
     }
@@ -437,36 +442,38 @@ impl Component for Vcs {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         let AreaId::Blame(path) = area else {
             match area {
-                AreaId::InputLine => self.branch_paint(now, (look, seen), out),
-                AreaId::PanelList => self.change_paint(now, (look, seen), out),
-                AreaId::InfoPopup => self.steps_paint(rect, now, (look, seen), out),
+                AreaId::InputLine => self.branch_paint(now, (style, views), out),
+                AreaId::PanelList => self.change_paint(now, (style, views), out),
+                AreaId::InfoPopup => self.steps_paint(rect, now, (style, views), out),
                 _ => {}
             }
             return;
         };
         let blames = self.lines.get(path).and_then(|it| it.blame.as_ref());
-        let (Some(blames), Some(viewport)) = (blames, seen.read::<Viewport>(path)) else {
+        let (Some(blames), Some(viewport)) = (blames, views.read::<Viewport>(path)) else {
             return;
         };
         let rows = viewport
             .rows
             .iter()
             .map(|row| (row.top, row.line, row.row_in_line == 0));
-        let mut pen = Pen {
+        let mut painter = Painter {
             out,
-            look,
-            fonts: seen.fonts(),
+            style,
+            fonts: views.fonts(),
         };
         // Над текстом - только место перетаскивания.
-        let grip = f64::from(GRIP * look.scale.ui);
+        let grip = f64::from(DIVIDER_GRAB_WIDTH * style.scale.ui);
         let area = Rect::new(rect.x, rect.y, rect.width - grip, rect.height).area();
-        pen.part(area, |pen| pen.authors(area, look.line(), blames, rows));
+        painter.part(area, |painter| {
+            painter.authors(area, style.line(), blames, rows)
+        });
     }
 
     fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
@@ -496,7 +503,7 @@ impl Component for Vcs {
 
     /// Вопрос о состояниях файлов; список окошка веток плавно прокручивается и значок шага
     /// подготовки вращается - кадры.
-    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
         let glide = self.branch_due(now).or(self.change_due(now));
         let glide = glide.map(|at| Deadline {
             at,
@@ -508,7 +515,7 @@ impl Component for Vcs {
             redraw: RedrawNeed::Nothing,
             name: STATUS_DEADLINE,
         });
-        let steps = self.steps_due(now, seen).map(|at| Deadline {
+        let steps = self.steps_due(now, views).map(|at| Deadline {
             at,
             redraw: RedrawNeed::AtDeadline,
             name: STEPS_DEADLINE,

@@ -3,7 +3,7 @@
 use std::sync::{Arc, Weak};
 
 use crate::{
-    draw::{canvas::blend, pen::ImageView},
+    draw::{canvas::blend, parts::ImageView},
     picture::Picture,
 };
 

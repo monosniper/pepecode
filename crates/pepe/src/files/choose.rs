@@ -27,10 +27,10 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 /// Выбор и раскрытие.
 impl Files {
     /// Сколько строк дерева видно.
-    pub(super) fn page(&self, seen: &ViewReader) -> f64 {
-        let place = seen.place(&TREE);
+    pub(super) fn page(&self, views: &ViewReader) -> f64 {
+        let place = views.place(&TREE);
 
-        place.map_or(0.0, |(_, place)| page(place.rect.height, seen.look()))
+        place.map_or(0.0, |(_, place)| page(place.rect.height, views.style()))
     }
 
     /// Строка дерева в точке `at` окна.
@@ -38,16 +38,16 @@ impl Files {
         self.row_under(at, cx.now, &cx.views())
     }
 
-    pub(super) fn row_under(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
-        let place = seen.place(&TREE)?.1.rect;
-        let naming = seen.read::<NameField>(&());
+    pub(super) fn row_under(&self, at: Point, now: Instant, views: &ViewReader) -> Option<usize> {
+        let place = views.place(&TREE)?.1.rect;
+        let naming = views.read::<NameField>(&());
         let inside = Point {
             x: at.x - place.x,
             y: at.y - place.y,
         };
         let shelf = self.tree.get(&())?;
 
-        shelf.under(inside, place.area(), naming, (seen.look(), now))
+        shelf.under(inside, place.area(), naming, (views.style(), now))
     }
 
     /// Выбор меняет пользователь: ждавшее своих строк больше не выберется.
@@ -85,7 +85,7 @@ impl Files {
         let rows = shelf.rows(page);
         shelf.scroll.scroll_by(0.0, rows, now);
         if let Some(dir) = dir {
-            self.list(dir, true, cx);
+            self.read_dir(dir, true, cx);
         }
     }
 
@@ -164,18 +164,18 @@ impl Files {
         if Gesture::TreeRange.is_held(mods) {
             return shelf.tree.extend(row);
         }
-        let keep = shelf.tree.is_marked(row) && shelf.tree.selected_nodes().len() > 1;
+        let keep = shelf.tree.is_marked(row) && shelf.tree.marked_nodes().len() > 1;
         if !keep {
             shelf.tree.select(row);
         }
-        let marked = shelf.tree.selected_nodes();
+        let marked = shelf.tree.marked_nodes();
         let paths = marked.iter().map(|node| node.path.clone()).collect();
         self.pressed_rows = Some(PressedRows::new(row, keep, paths));
         cx.capture_pointer(PointerCapture::DragItem);
     }
 
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
-        let (page, line, now) = (self.page(&cx.views()), cx.look().line() as f64, cx.now);
+        let (page, line, now) = (self.page(&cx.views()), cx.style().line() as f64, cx.now);
         if let Some(shelf) = self.tree.get_mut(&(), cx) {
             let rows = shelf.rows(page);
             shelf.scroll.wheel(wheel, line, rows, now);
@@ -202,7 +202,7 @@ impl Files {
             return;
         }
         self.close_list(cx);
-        cx.send(LayoutMsg::ShowPanel);
+        cx.send(LayoutMsg::ExpandPanel);
         let open = |dir: &&Path| {
             shelf
                 .row_of(dir)

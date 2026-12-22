@@ -3,14 +3,14 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::editor::tabs::CloseAction;
+use pepe_lib::editor::tabs::TabsToClose;
 
 use super::msg::TabOrder;
 
 /// Куда бросят перетаскиваемую вкладку.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum DropTarget {
-    /// В ряд левой или правой панели перед вкладкой `slot` этого ряда.
+    /// В ряд левой или правой панели перед вкладкой `index` этого ряда.
     Row { right: bool, index: usize },
     /// В новую правую панель.
     NewPane,
@@ -18,7 +18,7 @@ pub(super) enum DropTarget {
 
 #[derive(Default)]
 pub(super) struct PanesState {
-    pub(super) rows: [Vec<PathBuf>; 2],
+    pub(super) tabs: [Vec<PathBuf>; 2],
     pub(super) shown: [Option<PathBuf>; 2],
     /// Верхний видимый ряд полосы.
     pub(super) first_visible_rows: [usize; 2],
@@ -38,20 +38,20 @@ impl PanesState {
 
     /// Панель и место вкладки в ней.
     pub(super) fn find(&self, path: &PathBuf) -> Option<(usize, usize)> {
-        let at = |side: usize| self.rows[side].iter().position(|it| it == path);
+        let at = |side: usize| self.tabs[side].iter().position(|it| it == path);
 
         [0, 1].into_iter().find_map(|side| Some((side, at(side)?)))
     }
 
     /// Панель одна.
     pub(super) fn is_single(&self) -> bool {
-        self.rows[1].is_empty()
+        self.tabs[1].is_empty()
     }
 
     /// Вкладка появилась - в конце активной панели.
     pub(super) fn add(&mut self, path: PathBuf) {
         if self.find(&path).is_none() {
-            self.rows[self.active_index()].push(path);
+            self.tabs[self.active_index()].push(path);
             self.collapse_empty();
         }
     }
@@ -61,7 +61,7 @@ impl PanesState {
         let Some((side, at)) = self.find(path) else {
             return;
         };
-        let row = &mut self.rows[side];
+        let row = &mut self.tabs[side];
         row.remove(at);
         if self.shown[side].as_ref() == Some(path) {
             self.shown[side] = row.get(at).or(row.last()).cloned();
@@ -76,7 +76,7 @@ impl PanesState {
     /// Файл вкладки зовётся иначе.
     pub(super) fn rename(&mut self, old: &PathBuf, new: &PathBuf) {
         if let Some((side, at)) = self.find(old) {
-            self.rows[side][at].clone_from(new);
+            self.tabs[side][at].clone_from(new);
             if self.shown[side].as_ref() == Some(old) {
                 self.shown[side] = Some(new.clone());
             }
@@ -86,7 +86,7 @@ impl PanesState {
     /// Вкладка, которую ещё не ставили: конец активной панели или соседней (`aside`).
     pub(super) fn place_tab(&mut self, path: &PathBuf, aside: bool) {
         self.remove(path);
-        self.rows[usize::from(self.right_active != aside)].push(path.clone());
+        self.tabs[usize::from(self.right_active != aside)].push(path.clone());
         self.collapse_empty();
     }
 
@@ -101,7 +101,7 @@ impl PanesState {
             Some(right) => usize::from(right),
             None => 1 - from,
         };
-        if alone && self.rows[0].len() < 2 || !alone && to == from {
+        if alone && self.tabs[0].len() < 2 || !alone && to == from {
             return false;
         }
         self.remove(path);
@@ -109,7 +109,7 @@ impl PanesState {
             // Остальные - по другую сторону от перенесённой.
             self.swap_panes();
         }
-        self.rows[to].push(path.clone());
+        self.tabs[to].push(path.clone());
         self.collapse_empty();
         self.show(path);
 
@@ -132,10 +132,10 @@ impl PanesState {
             return false;
         }
         match to == from {
-            true => _ = self.rows[from].remove(at),
+            true => _ = self.tabs[from].remove(at),
             false => self.remove(path),
         }
-        self.rows[to].insert(slot, path.clone());
+        self.tabs[to].insert(slot, path.clone());
         self.collapse_empty();
         self.show(path);
 
@@ -156,21 +156,21 @@ impl PanesState {
 
     /// Вкладка активной панели на `step` дальше показанной по кругу.
     pub(super) fn next_tab(&self, step: isize) -> Option<PathBuf> {
-        let row = &self.rows[self.active_index()];
+        let row = &self.tabs[self.active_index()];
         let at = row.iter().position(|it| Some(it) == self.active())? as isize + step;
 
         row.get(at.rem_euclid(row.len() as isize) as usize).cloned()
     }
 
     /// Вкладки, которые закрывает пункт `action` вкладки `path`: её панели, показанные - последними.
-    pub(super) fn tabs_to_close(&self, path: &PathBuf, action: CloseAction) -> Vec<PathBuf> {
+    pub(super) fn tabs_to_close(&self, path: &PathBuf, action: TabsToClose) -> Vec<PathBuf> {
         let Some((side, at)) = self.find(path) else {
             return Vec::new();
         };
-        let picked = self.rows[side].iter().enumerate();
-        let picked = picked.filter(|(other, _)| action.closes(at, *other));
+        let selected = self.tabs[side].iter().enumerate();
+        let selected = selected.filter(|(other, _)| action.closes(at, *other));
         let shown = self.shown[side].as_ref();
-        let (last, mut first): (Vec<_>, Vec<_>) = picked
+        let (last, mut first): (Vec<_>, Vec<_>) = selected
             .map(|(_, path)| path.clone())
             .partition(|path| Some(path) == shown);
         first.extend(last);
@@ -181,18 +181,18 @@ impl PanesState {
     /// Вкладки - по порядку прошлого сеанса `order`, вкладки не из него - за ними в своей панели;
     /// показанное сеанса показано, когда его вкладка только что появилась (`added`).
     pub(super) fn restore_order(&mut self, order: &TabOrder, added: &[PathBuf]) {
-        let present: Vec<PathBuf> = self.rows.iter().flatten().cloned().collect();
-        let listed = |path: &PathBuf| order.rows.iter().flatten().any(|it| it == path);
+        let present: Vec<PathBuf> = self.tabs.iter().flatten().cloned().collect();
+        let listed = |path: &PathBuf| order.tabs.iter().flatten().any(|it| it == path);
         let mut rows: [Vec<PathBuf>; 2] = Default::default();
         for (side, row) in rows.iter_mut().enumerate() {
-            let kept = order.rows[side]
+            let kept = order.tabs[side]
                 .iter()
                 .filter(|path| present.contains(path));
             row.extend(kept.cloned());
-            row.extend(self.rows[side].iter().filter(|path| !listed(path)).cloned());
+            row.extend(self.tabs[side].iter().filter(|path| !listed(path)).cloned());
         }
-        self.rows = rows;
-        for (row, shown) in self.rows.iter().zip(&mut self.shown) {
+        self.tabs = rows;
+        for (row, shown) in self.tabs.iter().zip(&mut self.shown) {
             if shown.as_ref().is_some_and(|shown| !row.contains(shown)) {
                 *shown = None;
             }
@@ -210,19 +210,19 @@ impl PanesState {
     }
 
     fn swap_panes(&mut self) {
-        self.rows.swap(0, 1);
+        self.tabs.swap(0, 1);
         self.shown.swap(0, 1);
         self.first_visible_rows.swap(0, 1);
     }
 
     /// Опустевшая панель закрыта: остаётся одна, она и активна.
     fn collapse_empty(&mut self) {
-        if self.rows[0].is_empty() {
+        if self.tabs[0].is_empty() {
             self.swap_panes();
             self.right_active = false;
         }
         self.right_active &= !self.is_single();
-        for (row, shown) in self.rows.iter().zip(&mut self.shown) {
+        for (row, shown) in self.tabs.iter().zip(&mut self.shown) {
             if shown.is_none() {
                 *shown = row.last().cloned();
             }
@@ -237,7 +237,7 @@ mod tests {
     /// Ряды "a b | c", показанное в скобках, активная - со звёздочкой.
     fn picture(sides: &PanesState) -> String {
         let row = |side: usize| {
-            let tabs = sides.rows[side].iter().map(|path| {
+            let tabs = sides.tabs[side].iter().map(|path| {
                 let shown = sides.shown[side].as_ref() == Some(path);
                 let name = path.display();
 
@@ -373,9 +373,9 @@ mod tests {
                 .map(|path| path.display().to_string())
                 .collect::<String>()
         };
-        assert_eq!(closing(CloseAction::This), "b");
-        assert_eq!(closing(CloseAction::Others), "ac");
-        assert_eq!(closing(CloseAction::Right), "c");
-        assert_eq!(closing(CloseAction::All), "acb");
+        assert_eq!(closing(TabsToClose::This), "b");
+        assert_eq!(closing(TabsToClose::Others), "ac");
+        assert_eq!(closing(TabsToClose::Right), "c");
+        assert_eq!(closing(TabsToClose::All), "acb");
     }
 }

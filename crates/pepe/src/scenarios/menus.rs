@@ -2,7 +2,7 @@
 //! подвале, раздел "Окружение" и действие, повторённое после установки программы.
 
 use pepe_ui::{
-    draw::pen::Control,
+    draw::parts::Control,
     syntax::SCOPES,
     text::{Phrase, UiText, t},
 };
@@ -11,7 +11,7 @@ use serde_json::{Value, json};
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
-        input::{Button, InputSource},
+        input::{Button, HitSpot},
         view::{Point, PointerTarget},
     },
     popup::view::OpenMenu,
@@ -44,7 +44,7 @@ fn pick(h: &mut Harness, text: &str) {
 
 /// Правая кнопка в точке `at`, затем пункт `text`: что скопировано.
 fn copied_by(h: &mut Harness, at: Point, text: &str) -> Option<String> {
-    h.press(at, Button::Right);
+    h.click_at(at, Button::Right);
     pick(h, text);
 
     h.copied()
@@ -121,7 +121,7 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
         h.settle();
         let list = h.see::<OpenMenu>(&()).expect("список мест");
         let inside = list.items.iter().find(|it| {
-            it.place
+            it.location
                 .as_ref()
                 .is_some_and(|(path, line)| *path == h.path("b.rs") && *line == 2)
         });
@@ -139,7 +139,7 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
         let (from, to) = (spans[0].0, spans[spans.len() - 1].1);
         assert!(to > from, "{inside:?}");
         let fn_line = list.items.iter().find(|it| {
-            it.place
+            it.location
                 .as_ref()
                 .is_some_and(|(path, line)| *path == h.path("b.rs") && *line == 0)
         });
@@ -156,7 +156,7 @@ fn screen(h: &Harness) -> Option<(usize, usize)> {
 }
 
 /// Точка окна над местом с источником нажатия `wanted`: ищется указателем по сетке.
-fn find(h: &mut Harness, wanted: InputSource) -> Point {
+fn find(h: &mut Harness, wanted: HitSpot) -> Point {
     for y in (2..super::harness::HEIGHT as usize).step_by(4) {
         for x in (2..super::harness::WIDTH as usize).step_by(4) {
             let at = Point {
@@ -166,8 +166,8 @@ fn find(h: &mut Harness, wanted: InputSource) -> Point {
             h.exec.move_pointer(at);
             let over = h
                 .see::<PointerTarget>(&())
-                .and_then(|hot| hot.hovered.clone());
-            if over.is_some_and(|(_, source)| source == wanted) {
+                .and_then(|hovered| hovered.hovered.clone());
+            if over.is_some_and(|(_, spot)| spot == wanted) {
                 return at;
             }
         }
@@ -184,14 +184,14 @@ fn find(h: &mut Harness, wanted: InputSource) -> Point {
 fn settings_button_of_the_footer_opens_and_closes_the_screen() {
     in_both_orders(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
-        let footer = find(h, InputSource::SettingsButton);
-        h.press(footer, Button::Left);
+        let footer = find(h, HitSpot::SettingsButton);
+        h.click_at(footer, Button::Left);
         h.settle();
         assert!(screen(h).is_some(), "открыт кнопкой");
-        h.press(footer, Button::Left);
+        h.click_at(footer, Button::Left);
         h.settle();
         assert_eq!(screen(h), None, "закрыт той же кнопкой");
-        h.press(footer, Button::Left);
+        h.click_at(footer, Button::Left);
         h.settle();
         assert!(screen(h).is_some(), "открыт снова");
         h.key("Esc");
@@ -199,7 +199,7 @@ fn settings_button_of_the_footer_opens_and_closes_the_screen() {
 
         h.key("Ctrl+Comma");
         assert!(screen(h).is_some());
-        h.press(footer, Button::Left);
+        h.click_at(footer, Button::Left);
         h.settle();
         assert_eq!(screen(h), None, "затемнение над кнопкой");
         assert_eq!(h.tabs(), "!*a.txt|");
@@ -242,7 +242,7 @@ fn environment_section_sums_up_what_is_missing() {
             "{words:?}"
         );
         let needs = h.see::<Environment>(&()).unwrap().clone();
-        let rows = crate::requirements::view::rows(needs.as_deref());
+        let rows = crate::requirements::view::requirement_rows(needs.as_deref());
         assert_eq!(rows[0].label, missing);
         let ffmpeg = rows
             .iter()
@@ -274,7 +274,7 @@ fn unpacking_repeats_by_itself_after_install() {
         );
         h.set_missing_programs(&[]);
         h.key("Enter");
-        let installed = h.start();
+        let installed = h.run_works();
         h.finish(installed);
         while h.exec.receive_background() {}
         assert_eq!(h.title(), None);
@@ -286,7 +286,7 @@ fn unpacking_repeats_by_itself_after_install() {
         let needs = h.see::<Environment>(&()).unwrap().clone().unwrap();
         let seven = needs.iter().find(|it| it.name == "7z").expect("строка 7z");
         assert!(seven.found.is_some());
-        let rows = crate::requirements::view::rows(Some(&needs));
+        let rows = crate::requirements::view::requirement_rows(Some(&needs));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::StatusIcon(true)));
         h.settle();

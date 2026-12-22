@@ -6,16 +6,16 @@ mod zoomed_image;
 use cosmic_text::{FontSystem, SwashCache};
 
 use super::{
-    Area, DrawList, Fonts, UiStyle,
+    DrawList, Fonts, PixelRect, UiStyle,
     display::{Item, LineColors},
 };
 use crate::draw::{
     Rect,
     canvas::{Canvas, squiggle},
-    floating::{Shadows, is_dark, scrim},
     fonts::glyphs::draw_glyphs,
     icons::IconCache,
-    pen::viewer::image::ImageView,
+    overlays::{Shadows, is_dark, scrim},
+    parts::viewer::image::ImageView,
     raster::{scaled_images::ScaledImages, zoomed_image::ZoomedImage},
 };
 
@@ -27,7 +27,7 @@ pub struct Raster {
     /// Последняя нарисованная картинка в масштабе: смена кадра анимации рисует в тот же буфер.
     zoomed_image: ZoomedImage,
     /// Уменьшенные картинки предпросмотра: живут между кадрами.
-    // ponytail: по одному размеру на картинку без вытеснения; вытеснять по кадру, если память станет мешать.
+    // Ограничение: по одному размеру на картинку без вытеснения; вытеснять по кадру, если память станет мешать.
     shrunk: ScaledImages,
 }
 
@@ -49,19 +49,19 @@ impl Raster {
     pub fn draw(
         &mut self,
         display: &DrawList,
-        (look, fonts): (&UiStyle, &Fonts),
+        (style, fonts): (&UiStyle, &Fonts),
         pixels: &mut [u32],
         (width, height): (usize, usize),
     ) {
-        let area = Area {
+        let rect = PixelRect {
             left: 0,
             top: 0,
             width,
             height,
         };
-        let mut canvas = Canvas::new(pixels, width, area);
+        let mut canvas = Canvas::new(pixels, width, rect);
         let items = &mut display.items().iter();
-        fonts.with_font_system(|fonts| self.run(items, &mut canvas, look, fonts));
+        fonts.with_font_system(|fonts| self.run(items, &mut canvas, style, fonts));
     }
 
     /// Примитивы до конца области или списка.
@@ -69,14 +69,14 @@ impl Raster {
         &mut self,
         items: &mut impl Iterator<Item = &'a Item>,
         canvas: &mut Canvas,
-        look: &UiStyle,
+        style: &UiStyle,
         fonts: &mut FontSystem,
     ) {
         while let Some(item) = items.next() {
             match *item {
                 Item::BeginClip(area) => {
                     let part = &mut canvas.sub_area(area.left, area.top, area.width, area.height);
-                    self.run(&mut *items, part, look, fonts);
+                    self.run(&mut *items, part, style, fonts);
                 }
                 Item::EndClip => return,
                 Item::Fill {
@@ -124,31 +124,31 @@ impl Raster {
                     edges,
                     bottom,
                     color,
-                } => squiggle(canvas, edges.0, edges.1, bottom, look.scale.ui, color),
+                } => squiggle(canvas, edges.0, edges.1, bottom, style.scale.ui, color),
                 Item::Text {
                     ref line,
                     at,
                     color,
-                    slant,
+                    font_style,
                     ref tint,
                 } => {
                     let tint = tint.as_ref();
                     let tint =
-                        tint.map(|LineColors { spans, base }| (&spans[..], *base, &look.theme));
+                        tint.map(|LineColors { spans, base }| (&spans[..], *base, &style.theme));
                     let glyphs = (&mut *fonts, &mut self.glyphs);
-                    draw_glyphs(canvas, glyphs, &line.laid, at, (color, slant), tint);
+                    draw_glyphs(canvas, glyphs, &line.laid, at, (color, font_style), tint);
                 }
                 Item::Icon {
                     icon,
                     size,
                     at,
                     color,
-                } => (self.icons).draw(canvas, look.scale.ui, icon, size, at, color),
+                } => (self.icons).draw(canvas, style.scale.ui, icon, size, at, color),
                 Item::Shadow {
                     edges: (left, right),
                     top,
                     height,
-                    elevation: lift,
+                    shape,
                 } => {
                     let rect = Rect {
                         left,
@@ -156,14 +156,14 @@ impl Raster {
                         width: right - left,
                         height,
                     };
-                    let dark = is_dark(look.theme.background);
-                    (self.shadows).draw(canvas, look.scale.ui, (rect, lift), dark);
+                    let dark = is_dark(style.theme.background);
+                    (self.shadows).draw(canvas, style.scale.ui, (rect, shape), dark);
                 }
                 Item::Scrim {
                     edges: (left, right),
                     top,
                     height,
-                    lift,
+                    shape: floating_shape,
                 } => {
                     let rect = Rect {
                         left,
@@ -171,12 +171,12 @@ impl Raster {
                         width: right - left,
                         height,
                     };
-                    let alpha = scrim(look.theme.background);
+                    let alpha = scrim(style.theme.background);
                     let hole = (
                         (left, right),
                         top,
                         height,
-                        lift.radius_of(rect, look.scale.ui),
+                        floating_shape.radius_of(rect, style.scale.ui),
                     );
                     canvas.scrim((0, alpha), Some(hole));
                 }
@@ -202,7 +202,7 @@ impl Raster {
                         frame,
                         video: false,
                     };
-                    let pixels = self.zoomed_image.render(shot, room, look.theme.inset);
+                    let pixels = self.zoomed_image.render(shot, room, style.theme.inset);
                     canvas.blit((pixels, room.0), room.1, 0, 0);
                 }
                 Item::ScaledPicture {
@@ -210,7 +210,7 @@ impl Raster {
                     size,
                     at,
                 } => {
-                    let key = (size.0, size.1, look.theme.background);
+                    let key = (size.0, size.1, style.theme.background);
                     let pixels = self.shrunk.get(picture, key);
                     canvas.blit((pixels, size.0), size.1, at.0, at.1);
                 }
@@ -222,7 +222,7 @@ impl Raster {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::draw::{Elevation, Icon, Size, USUAL};
+    use crate::draw::{DEFAULT_STYLE, FloatingShape, Icon, Size};
 
     const SIDE: usize = 60;
 
@@ -232,22 +232,22 @@ mod tests {
         draw(&mut list);
         let mut pixels = vec![under; SIDE * SIDE];
         let fonts = Fonts::new();
-        Raster::default().draw(&list, (&USUAL, &fonts), &mut pixels, (SIDE, SIDE));
+        Raster::default().draw(&list, (&DEFAULT_STYLE, &fonts), &mut pixels, (SIDE, SIDE));
 
         pixels
     }
 
     #[test]
     fn nested_parts_shift_and_clip_and_end_in_their_order() {
-        let area = |left, top, width, height| Area {
+        let rect = |left, top, width, height| PixelRect {
             left,
             top,
             width,
             height,
         };
         let pixels = drawn(0, |out| {
-            out.part(area(10, 10, 30, 30), |out| {
-                out.part(area(5, 5, 10, 100), |out| {
+            out.part(rect(10, 10, 30, 30), |out| {
+                out.part(rect(5, 5, 10, 100), |out| {
                     out.fill((-100.0, 100.0), -100, 1000, 1);
                     out.icon(Icon::Folder, Size::S16, (-8.0, -8), 2);
                 });
@@ -276,7 +276,7 @@ mod tests {
                 edges: (20.0, 40.0),
                 top: 20,
                 height: 20,
-                elevation: Elevation::Low,
+                shape: FloatingShape::Popup,
             });
         });
         assert_eq!(pixels[30 * SIDE + 30], light, "под поверхностью");

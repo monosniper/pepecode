@@ -14,5 +14,5 @@ pub enum SettingsScreenMsg {
     /// Прочитанное из буфера обмена - в поле.
     Pasted(ClipboardRead),
     /// Ответ окошка "Сбросить все сочетания?".
-    Reset(Reply<PopupAnswer>),
+    ResetAnswered(Reply<PopupAnswer>),
 }

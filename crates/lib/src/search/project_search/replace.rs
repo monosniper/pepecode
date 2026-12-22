@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Encoding, Query};
+use pepe_core::{FileEncoding, Query};
 
 use super::MAX_SEARCHED_FILE_SIZE;
 use crate::files::disk::save::{self, FileStamp};
@@ -16,7 +16,7 @@ use crate::files::disk::save::{self, FileStamp};
 pub fn swapped(
     path: &Path,
     (query, with): (&Query, &str),
-) -> Result<Option<(String, Encoding, usize)>, char> {
+) -> Result<Option<(String, FileEncoding, usize)>, char> {
     let bytes = crate::infra::util::read_regular(path, MAX_SEARCHED_FILE_SIZE).unwrap_or_default();
     if bytes.contains(&0) {
         return Ok(None);
@@ -43,7 +43,7 @@ pub struct PreparedReplacement {
     /// Отметка до чтения.
     stamp: Option<FileStamp>,
     text: String,
-    encoding: Encoding,
+    encoding: FileEncoding,
     count: usize,
 }
 
@@ -119,7 +119,7 @@ mod tests {
     fn encoding_of_the_file_is_kept_or_refuses() {
         let dir = TempDir::new("swap-cp1251");
         let path = dir.join("a.txt");
-        let cp1251 = Encoding::named("windows-1251").unwrap();
+        let cp1251 = FileEncoding::named("windows-1251").unwrap();
         let text = crate::files::disk::encodings::tests::SAMPLE;
         fs::write(&path, encoded(text, cp1251)).unwrap();
         let query = Query::new("булок", SearchFlags::default()).unwrap();

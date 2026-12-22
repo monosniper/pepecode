@@ -9,11 +9,11 @@ use pepe_lib::{
     editor::input_field::Field,
     keymap::{
         Bindings,
-        tab::{KeymapInfo, KeysTab},
+        keys_page::{KeymapInfo, KeysPage},
     },
 };
 use pepe_ui::{
-    draw::pen::{KeySpot, SettingsPart, SettingsSpot},
+    draw::parts::{KeySpot, SettingsPart, SettingsSpot},
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -22,19 +22,19 @@ use super::harness::{HEIGHT, Harness, WIDTH, in_both_orders};
 use crate::{
     config::view::{CurrentSettings, Keymap},
     exec::{
-        input::{Button, InputSource},
+        input::{Button, HitSpot},
         view::{Point, PointerTarget},
     },
     settings_screen::view::{SCREEN, SettingsState},
 };
 
-/// Два изменённых сочетания эталона.
+/// Два изменённых сочетания записи.
 const KEYED: &str = "key.edit.duplicate = Alt+D\nkey.find.file = Ctrl+P\n";
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n")];
 
 /// Высота поля поиска и отрезков вкладки: около неё переключатель и "Сбросить все".
-const HEAD: Point = Point { x: 0.0, y: 110.0 };
+const HEADER_POINT: Point = Point { x: 0.0, y: 110.0 };
 
 /// Файл настроек `KEYED`, он же - действующие настройки.
 fn keyed(h: &mut Harness) {
@@ -59,11 +59,11 @@ fn section(h: &Harness) -> Option<usize> {
     h.see::<SettingsState>(&()).map(|it| it.selected.0)
 }
 
-fn strokes(h: &Harness, act: KeyAction) -> Vec<String> {
+fn shortcuts(h: &Harness, act: KeyAction) -> Vec<String> {
     let keymap = h.see::<Keymap>(&()).unwrap();
 
     keymap
-        .strokes(act)
+        .shortcuts(act)
         .iter()
         .map(ToString::to_string)
         .collect()
@@ -113,10 +113,10 @@ fn under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     h.exec.move_pointer(at);
     let over = h
         .see::<PointerTarget>(&())
-        .and_then(|hot| hot.hovered.clone());
+        .and_then(|hovered| hovered.hovered.clone());
 
     match over {
-        Some((_, InputSource::Settings(spot))) => Some(spot),
+        Some((_, HitSpot::Settings(spot))) => Some(spot),
         _ => None,
     }
 }
@@ -165,7 +165,7 @@ fn on_row(h: &mut Harness, act: KeyAction, pick: fn(KeySpot) -> bool) -> (KeySpo
 }
 
 fn click(h: &mut Harness, at: Point) {
-    h.press(at, Button::Left);
+    h.click_at(at, Button::Left);
     h.settle();
 }
 
@@ -189,7 +189,7 @@ fn collision_offers_replace_and_writes_both_lines() {
         });
         click(h, add);
         h.key("Ctrl+B");
-        let taken = Phrase::StrokeOf(&KeyAction::CodeDefinition.name()).to_string();
+        let taken = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
         assert!(drawn(h, &taken), "{:?}", words(h));
         assert!(drawn(h, t(UiText::Replace)));
         h.key("Esc");
@@ -217,11 +217,11 @@ fn collision_offers_replace_and_writes_both_lines() {
         h.key("Ctrl+B");
         click_spot(h, KeySpot::Confirm, add);
         h.work();
-        assert!(strokes(h, KeyAction::CodeDefinition).is_empty());
-        assert_eq!(strokes(h, KeyAction::CodeSignature), ["Ctrl+P", "Ctrl+B"]);
+        assert!(shortcuts(h, KeyAction::CodeDefinition).is_empty());
+        assert_eq!(shortcuts(h, KeyAction::CodeSignature), ["Ctrl+P", "Ctrl+B"]);
         let stored = settings::parse(&on_file(h)).0.keymap;
-        assert!(stored.strokes(KeyAction::CodeDefinition).is_empty());
-        let stored: Vec<String> = (stored.strokes(KeyAction::CodeSignature).iter())
+        assert!(stored.shortcuts(KeyAction::CodeDefinition).is_empty());
+        let stored: Vec<String> = (stored.shortcuts(KeyAction::CodeSignature).iter())
             .map(ToString::to_string)
             .collect();
         assert_eq!(stored, ["Ctrl+P", "Ctrl+B"]);
@@ -238,14 +238,14 @@ fn search_by_press_finds_the_last_stroke_and_toggles_off() {
         let tabs = h.tabs();
         let all = acts(h);
         assert!(all.len() > 1);
-        click_spot(h, KeySpot::ByPress, HEAD);
+        click_spot(h, KeySpot::ByPress, HEADER_POINT);
         h.key("Ctrl+W");
         h.key("Alt+D");
         assert_eq!(acts(h), [KeyAction::EditDuplicate]);
         assert_eq!(h.tabs(), tabs, "Ctrl+W исполнено");
-        click_spot(h, KeySpot::ByPress, HEAD);
+        click_spot(h, KeySpot::ByPress, HEADER_POINT);
         assert_eq!(acts(h), all, "поиск по нажатию не выключен");
-        click_spot(h, KeySpot::ByPress, HEAD);
+        click_spot(h, KeySpot::ByPress, HEADER_POINT);
         h.key("Esc");
         h.key("Alt+D");
         assert_eq!(acts(h), all, "Esc не выключил поиск по нажатию");
@@ -269,20 +269,32 @@ fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
         assert_eq!(h.title(), None, "окошко у сброса строки");
         let usual = Bindings::default();
         let usual = |act: KeyAction| -> Vec<String> {
-            usual.strokes(act).iter().map(ToString::to_string).collect()
+            usual
+                .shortcuts(act)
+                .iter()
+                .map(ToString::to_string)
+                .collect()
         };
         assert_eq!(
-            strokes(h, KeyAction::EditDuplicate),
+            shortcuts(h, KeyAction::EditDuplicate),
             usual(KeyAction::EditDuplicate)
         );
         assert!(!on_file(h).contains("key.edit.duplicate"), "{}", on_file(h));
-        assert!(h.see::<Keymap>(&()).unwrap().changed(KeyAction::FindFile));
-        click_spot(h, KeySpot::ResetAll, HEAD);
+        assert!(
+            h.see::<Keymap>(&())
+                .unwrap()
+                .is_changed(KeyAction::FindFile)
+        );
+        click_spot(h, KeySpot::ResetAll, HEADER_POINT);
         assert_eq!(h.title().as_deref(), Some(t(UiText::ResetAllQuestion)));
         h.key("Left");
         h.key("Enter");
         h.work();
-        assert!(!h.see::<Keymap>(&()).unwrap().changed(KeyAction::FindFile));
+        assert!(
+            !h.see::<Keymap>(&())
+                .unwrap()
+                .is_changed(KeyAction::FindFile)
+        );
         assert!(!on_file(h).contains("key.find.file"), "{}", on_file(h));
         h.key("Ctrl+A");
         h.type_in(KeyAction::EditRedo.name());
@@ -290,7 +302,7 @@ fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
             matches!(it, KeySpot::Remove(_, 1))
         });
         click(h, cross);
-        assert_eq!(strokes(h, KeyAction::EditRedo), ["Ctrl+Shift+Z"]);
+        assert_eq!(shortcuts(h, KeyAction::EditRedo), ["Ctrl+Shift+Z"]);
         assert!(on_file(h).contains("key.edit.redo"), "{}", on_file(h));
     });
 }
@@ -317,7 +329,7 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
             keymap: &keymap,
             problems: &problems,
         };
-        let lines = KeysTab::<Field>::default().lines(facts);
+        let lines = KeysPage::<Field>::default().lines(facts);
         let order: Vec<KeyAction> = lines.iter().filter_map(|it| it.act()).collect();
         h.key("Down");
         h.key("Enter");
@@ -325,8 +337,8 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
         h.key("Alt+Shift+D");
         h.key("Enter");
         h.work();
-        assert!(strokes(h, order[1]).contains(&"Alt+Shift+D".to_owned()));
-        assert!(!strokes(h, order[0]).contains(&"Alt+Shift+D".to_owned()));
+        assert!(shortcuts(h, order[1]).contains(&"Alt+Shift+D".to_owned()));
+        assert!(!shortcuts(h, order[0]).contains(&"Alt+Shift+D".to_owned()));
         assert_eq!(section(h), Some(1));
         h.key("Ctrl+Comma");
         assert_eq!(section(h), None);

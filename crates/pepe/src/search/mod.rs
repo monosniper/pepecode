@@ -22,8 +22,8 @@ use pepe_lib::keymap::Gesture;
 use pepe_ui::{
     draw::{
         DrawList, FieldLayout, Fonts, Scale, UiStyle,
-        hits::{FindButton, SearchToggle},
-        pen::{FindSpot, FinderSpot},
+        buttons::{FindButton, SearchToggle},
+        parts::{FindSpot, FinderSpot},
     },
     keys::Mods,
     text::Phrase,
@@ -35,14 +35,14 @@ use crate::{
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, KeyAction, PointerCapture},
+        input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
-            Area, AreaId, AreaRef, HeldModifiers, Origin, Place, PlaceId, Point, Project, Rect,
+            Area, AreaId, AreaKey, HeldModifiers, OpenCause, Place, PlaceId, Point, Project, Rect,
         },
         views_from_state,
     },
     file_ops::msg::FileOpsEvent,
-    layout::view::PROMPT,
+    search::view::INPUT_LINE,
     status::msg::StatusMsg,
     system::ClipboardRead,
     texts::{
@@ -55,13 +55,13 @@ use crate::{
 #[cfg(test)]
 pub(crate) use line::ACTS;
 
-const BACKDROP: AreaRef = AreaRef {
+const BACKDROP: AreaKey = AreaKey {
     component: ComponentId::Search,
     area: AreaId::Backdrop,
 };
 
 const TYPING_DEADLINE: &str = "набор";
-const SCROLL_DEADLINE: &str = "доезд списка";
+const SCROLL_DEADLINE: &str = "движение списка";
 
 /// Что закрытая строка оставляет следующей.
 #[derive(Default)]
@@ -77,9 +77,9 @@ pub struct Search {
     found: TrackedMap<TextMatches>,
     previewed: TrackedMap<PreviewedFile>,
     /// Есть, пока открыто окошко поиска по проекту.
-    veil: TrackedMap<Backdrop>,
+    backdrop: TrackedMap<Backdrop>,
     saved: SavedSearch,
-    /// Проект, о котором `kept`.
+    /// Проект, о котором `saved`.
     root: Option<PathBuf>,
     /// Сколько строк открыто за всё время.
     opened: u64,
@@ -88,17 +88,17 @@ pub struct Search {
 views_from_state! { Search {
     line: SearchLine[id: ()] => {
         Prompt(id),
-        Area(AreaRef { component: ComponentId::Search, area: AreaId::InputLine }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Search, area: AreaId::InputLine }, .. })
-            = PlaceId::self_placed(PROMPT),
+        Area(AreaKey { component: ComponentId::Search, area: AreaId::InputLine }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Search, area: AreaId::InputLine }, .. })
+            = PlaceId::self_placed(INPUT_LINE),
     }
     found: TextMatches[path: PathBuf] => { Decorations((ComponentId::Search, path)) }
-    veil: Backdrop[id: ()] => {
+    backdrop: Backdrop[id: ()] => {
         Area(BACKDROP),
         Place(PlaceId { area: BACKDROP, parent: BACKDROP }),
     }
     previewed: PreviewedFile[path: PathBuf] => {
-        Place(PlaceId { area: AreaRef { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: PROMPT }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Texts, area: AreaId::Text(path) }, parent: INPUT_LINE }),
     }
 } }
 
@@ -107,17 +107,17 @@ impl Search {
     /// Строка вместо открытой, клавиши - ей.
     fn open(
         &mut self,
-        origin: Origin,
+        cause: OpenCause,
         (text, with): (String, Option<String>),
         of: SearchMode,
         cx: &mut Cx<Self>,
     ) {
         self.opened += 1;
         let flags = self.line.get(&()).map_or(self.saved.flags, |it| it.flags);
-        let line = SearchLine::new((self.opened, origin), text, with, flags, of);
+        let line = SearchLine::new((self.opened, cause), text, with, flags, of);
         let again = matches!(line.mode, SearchMode::Find(_));
         if matches!(line.mode, SearchMode::Grep(_)) {
-            self.veil.insert((), Backdrop, cx);
+            self.backdrop.insert((), Backdrop, cx);
         }
         match self.line.insert((), line, cx) {
             // Найденное стоит, пока ищут заново.
@@ -128,7 +128,7 @@ impl Search {
             Some(former) => self.close_and_keep(former, cx),
             None => {}
         }
-        cx.focus(PROMPT);
+        cx.focus(INPUT_LINE);
     }
 
     /// Открытая строка закрыта.
@@ -153,7 +153,7 @@ impl Search {
                 self.saved.files = files;
             }
             SearchMode::Grep(grep) => {
-                self.veil.remove(&(), cx);
+                self.backdrop.remove(&(), cx);
                 self.close_project_search(*grep, cx);
             }
         }
@@ -197,7 +197,7 @@ impl Search {
             matches!(line.mode, SearchMode::File(_)),
         );
         let aside =
-            act == KeyAction::ListOpenAside || cx.views().modifiers_held(Gesture::Aside.mods());
+            act == KeyAction::ListOpenAside || cx.views().are_modifiers_held(Gesture::Aside.mods());
         match act {
             KeyAction::CommonCancel
             | KeyAction::FindInFile
@@ -310,22 +310,22 @@ impl Search {
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
-        let Some((spot, left)) = self.field_spot(id, &cx.views()) else {
+        let Some((spot, left)) = self.field_layout(id, &cx.views()) else {
             return;
         };
-        let by = (cx.fonts(), cx.look().scale);
+        let by = (cx.fonts(), cx.style().scale);
         if let Some(line) = self.line.get_mut(&(), cx) {
             give(line.field(id), (at.x - left, spot), by);
         }
     }
 
-    /// Нажатие в место `source`, `clicks`-е подряд.
-    fn press(&mut self, at: Point, (source, clicks): (InputSource, usize), cx: &mut Cx<Self>) {
+    /// Нажатие в место `spot`, `clicks`-е подряд.
+    fn press(&mut self, at: Point, (hit_spot, clicks): (HitSpot, usize), cx: &mut Cx<Self>) {
         let shift = cx
             .read::<HeldModifiers>(&())
             .is_some_and(|held| held.has(Mods::SHIFT));
-        let spot = match source {
-            InputSource::Finder(spot) => Some(spot),
+        let spot = match hit_spot {
+            HitSpot::Finder(spot) => Some(spot),
             _ => None,
         };
         let button = match spot {
@@ -373,7 +373,7 @@ impl Search {
                 if let Some(line) = self.line.get_mut(&(), cx)
                     && let SearchMode::File(files) = &mut line.mode
                 {
-                    files.list.select_in_place(row);
+                    files.list.select_without_scroll(row);
                 }
                 self.open_file(shift, cx);
             }
@@ -409,9 +409,9 @@ impl Component for Search {
 
     fn handle(&mut self, msg: SearchMsg, cx: &mut Cx<Self>) {
         match msg {
-            SearchMsg::Find { origin, replace } => self.open_find(origin, replace, cx),
-            SearchMsg::Grep { origin, replace } => self.open_grep(origin, replace, cx),
-            SearchMsg::File(origin) => self.open_files(origin, cx),
+            SearchMsg::Find { cause, replace } => self.open_find(cause, replace, cx),
+            SearchMsg::Grep { cause, replace } => self.open_grep(cause, replace, cx),
+            SearchMsg::File(cause) => self.open_files(cause, cx),
             SearchMsg::Cancel => self.close(cx),
             SearchMsg::Step { back } => self.jump(if back { -1 } else { 1 }, cx),
             SearchMsg::Found {
@@ -423,7 +423,7 @@ impl Component for Search {
             SearchMsg::FilesListed { root, answer } => self.scan_finished(root, answer, cx),
             SearchMsg::Ranked(answer) => self.ranked(answer, cx),
             SearchMsg::ProjectMatches(answer) => self.results_received(answer, cx),
-            SearchMsg::Tinted { path, reply } => self.colors_received(&path, reply, cx),
+            SearchMsg::ColorsReceived { path, reply } => self.colors_received(&path, reply, cx),
             SearchMsg::Planned(answer) => self.planned(answer, cx),
             SearchMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
         }
@@ -481,12 +481,12 @@ impl Component for Search {
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source,
+                spot,
                 clicks,
-            } => self.press(at, (source, clicks), cx),
+            } => self.press(at, (spot, clicks), cx),
             Input::Drag {
                 at,
-                source: InputSource::Finder(FinderSpot::Find(FindSpot::Field(id))),
+                spot: HitSpot::Finder(FinderSpot::Find(FindSpot::Field(id))),
                 ..
             } => self.with_field_at((id, at), cx, Field::drag_selection),
             Input::Wheel { delta, phase, .. } => self.wheel((delta, phase), cx),
@@ -499,9 +499,9 @@ impl Component for Search {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
-        (*area == AreaId::InputLine).then(|| self.point(at, now, seen))
+        (*area == AreaId::InputLine).then(|| self.point(at, now, views))
     }
 
     fn paint(
@@ -509,13 +509,13 @@ impl Component for Search {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         match area {
-            AreaId::Backdrop => self.paint_backdrop((look, seen), out),
-            _ => self.draw(now, (look, seen), out),
+            AreaId::Backdrop => self.paint_backdrop((style, views), out),
+            _ => self.draw(now, (style, views), out),
         }
     }
 

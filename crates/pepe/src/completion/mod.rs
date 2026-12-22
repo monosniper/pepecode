@@ -8,10 +8,10 @@ pub mod view;
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use msg::CompletionMsg;
-use pepe_core::{Command, Cursor, Snapshot, is_word};
+use pepe_core::{Command, Snapshot, TextPosition, is_word};
 use pepe_lib::{
     lang::{
-        hints::completion::{
+        completion::{
             Candidate, CandidateList,
             insert::{Insertion, insertion},
             server, shifted,
@@ -24,8 +24,8 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area as Field, DrawList, UiStyle,
-        pen::{POPUP_ROWS, Pen, PopupLayout, PopupSpot, PopupView},
+        DrawList, PixelRect, UiStyle,
+        parts::{POPUP_ROWS, Painter, PopupLayout, PopupSpot, PopupView},
     },
     keys::KeyAction,
     text::UiText,
@@ -36,9 +36,9 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, Context, Cursor as Pointer, HitInfo, Input, InputSource},
+        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, Place, PlaceId, PlaceView,
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceId, PlaceView,
             PointerTarget,
         },
         view::{Point, Rect},
@@ -51,7 +51,7 @@ use crate::{
     },
     servers::{
         Servers,
-        msg::{NoAnswerReason, Question, QuestionKind, ServerResponse},
+        msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
     system::ServerAnswer,
     texts::{
@@ -68,9 +68,9 @@ use crate::{
 const COMPLETION_REQUEST: RequestSlot = RequestSlot::new("complete");
 
 /// Срок плавной прокрутки списка.
-const SCROLL_DEADLINE: &str = "доезд дополнения";
+const SCROLL_DEADLINE: &str = "движение дополнения";
 
-const LIST: AreaRef = AreaRef {
+const LIST: AreaKey = AreaKey {
     component: ComponentId::Completion,
     area: AreaId::Completion,
 };
@@ -106,7 +106,7 @@ struct OpenList {
 struct PendingInsertion {
     path: PathBuf,
     revision: u64,
-    places: (Cursor, Option<Cursor>),
+    places: (TextPosition, Option<TextPosition>),
 }
 
 views_from_state! { Completion {
@@ -119,21 +119,27 @@ views_from_state! { Completion {
 
 impl Completion {
     /// Строка списка под точкой.
-    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let rect = seen.place(&LIST)?.1.at(now);
-        let found = self.with_drawn_list((rect, now), (look, seen), |list, place, room| {
+    fn list_hit_test(
+        &self,
+        _: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        let (style, fonts) = (views.style(), views.fonts());
+        let rect = views.place(&LIST)?.1.at(now);
+        let found = self.with_drawn_list((rect, now), (style, views), |list, place, room| {
             let point = (at.x - room.left as f64, at.y - room.top as f64);
 
-            with_measuring_pen(look, fonts, |pen| place.under(pen, list, point))
+            with_measuring_pen(style, fonts, |painter| place.under(painter, list, point))
         });
         let Some(Some((PopupSpot::Row(row), _))) = found else {
             return Some(HitInfo::default());
         };
 
         Some(HitInfo {
-            source: InputSource::Row(row),
-            cursor: Pointer::Pointer,
+            spot: HitSpot::Row(row),
+            cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         })
     }
@@ -170,15 +176,16 @@ impl Completion {
     /// Набор или стирание в тексте `path`: список сужается по набранному или закрыт, затем
     /// вопрос серверу; без языка - слова файла.
     fn handle_typing(&mut self, path: &PathBuf, typed: Option<&str>, cx: &mut Cx<Self>) {
-        let (seen, open) = (cx.views(), self.open_list.get(&()));
-        let (Some(text), Some(caret)) = (seen.read::<Text>(path), seen.read::<Caret>(path)) else {
+        let (views, open) = (cx.views(), self.open_list.get(&()));
+        let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
+        else {
             return self.close(cx);
         };
-        if search_preview_text(&seen) == Some(path) || caret.selection.is_some() || !text.supported
+        if search_preview_text(&views) == Some(path) || caret.selection.is_some() || !text.supported
         {
             return self.close(cx);
         }
-        let at = caret.cursor;
+        let at = caret.position;
         let (before, _, prefix) = typing(&text.snapshot, at);
         let dot = text.language != Some(Language::Php);
         let triggered = typed.is_some_and(|typed| trigger(&before, typed, dot));
@@ -195,7 +202,7 @@ impl Completion {
             false => words::words(&text.snapshot, at.line, &prefix, &mut self.phrase_cache),
         };
         if self.show_candidates(path, items, cx) && asking {
-            let question = Question {
+            let question = ServerQuestion {
                 path: path.clone(),
                 revision: text.revision(),
                 kind: QuestionKind::Complete(at),
@@ -215,16 +222,17 @@ impl Completion {
         mut items: Vec<Candidate>,
         cx: &mut Cx<Self>,
     ) -> bool {
-        let seen = cx.views();
-        let (Some(text), Some(caret)) = (seen.read::<Text>(path), seen.read::<Caret>(path)) else {
+        let views = cx.views();
+        let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
+        else {
             return false;
         };
-        let at = caret.cursor;
+        let at = caret.position;
         let (before, start, prefix) = typing(&text.snapshot, at);
         narrow(&mut items, &prefix);
-        let texts = seen
+        let texts = views
             .ids::<Text>()
-            .filter_map(|path| seen.read::<Text>(path));
+            .filter_map(|path| views.read::<Text>(path));
         let texts: Vec<&Snapshot> = texts.map(|text| &text.snapshot).collect();
         let key = (path.clone(), text.revision(), at.line, prefix.clone());
         let found = words::phrases(
@@ -270,8 +278,9 @@ impl Completion {
     /// Ответ о вариантах у курсора текста `path`; о другом тексте - отброшен. Сервера нет или
     /// он не готов - слова файла.
     fn answered(&mut self, path: &PathBuf, told: ServerResponse, cx: &mut Cx<Self>) {
-        let seen = cx.views();
-        let (Some(text), Some(caret)) = (seen.read::<Text>(path), seen.read::<Caret>(path)) else {
+        let views = cx.views();
+        let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
+        else {
             return;
         };
         let items = match told {
@@ -286,11 +295,11 @@ impl Completion {
                 server::items(result)
             }
             ServerResponse::Refused(NoAnswerReason::NoServer | NoAnswerReason::NotReady) => {
-                let (_, _, prefix) = typing(&text.snapshot, caret.cursor);
+                let (_, _, prefix) = typing(&text.snapshot, caret.position);
 
                 words::words(
                     &text.snapshot,
-                    caret.cursor.line,
+                    caret.position.line,
                     &prefix,
                     &mut self.phrase_cache,
                 )
@@ -308,9 +317,10 @@ impl Completion {
             return;
         };
         let completing = &open.completing;
-        let seen = cx.views();
+        let views = cx.views();
         let path = &completing.file;
-        let (Some(text), Some(caret)) = (seen.read::<Text>(path), seen.read::<Caret>(path)) else {
+        let (Some(text), Some(caret)) = (views.read::<Text>(path), views.read::<Caret>(path))
+        else {
             return;
         };
         let Some(item) = completing
@@ -320,7 +330,7 @@ impl Completion {
         else {
             return;
         };
-        let Some(insertion) = insertion(&text.snapshot, caret.cursor, completing, item) else {
+        let Some(insertion) = insertion(&text.snapshot, caret.position, completing, item) else {
             return;
         };
         let Ok(Insertion {
@@ -369,10 +379,13 @@ impl Completion {
             return;
         }
         let revision = text.revision();
-        let place = |cursor, select| TextsMsg::Edit {
+        let place = |caret_position, select| TextsMsg::Edit {
             path: path.clone(),
             revision,
-            command: Command::SetCaret { cursor, select },
+            command: Command::SetCaret {
+                caret_position,
+                select,
+            },
             reveal: !select,
         };
         cx.send(place(from, false));
@@ -383,7 +396,7 @@ impl Completion {
 
     fn act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let picked = match self.open_list.get_mut(&(), cx) {
+        let selected = match self.open_list.get_mut(&(), cx) {
             Some(open) => match open.list.step(act, open.rows(), false, |_| false) {
                 Some(row) => return open.list.select(row, open.rows(), now),
                 None => open.list.selected(),
@@ -391,7 +404,7 @@ impl Completion {
             None => return,
         };
         match act {
-            KeyAction::CompletionInsert => self.insert(picked, cx),
+            KeyAction::CompletionInsert => self.insert(selected, cx),
             KeyAction::CommonCancel => self.close(cx),
             _ => {}
         }
@@ -401,16 +414,16 @@ impl Completion {
     fn with_drawn_list<R>(
         &self,
         (rect, now): (Rect, Instant),
-        (look, seen): (&UiStyle, &ViewReader),
-        using: impl FnOnce(&PopupView, PopupLayout, Field) -> R,
+        (style, views): (&UiStyle, &ViewReader),
+        using: impl FnOnce(&PopupView, PopupLayout, PixelRect) -> R,
     ) -> Option<R> {
-        let (open, view) = (self.open_list.get(&())?, seen.read::<CompletionList>(&())?);
+        let (open, view) = (self.open_list.get(&())?, views.read::<CompletionList>(&())?);
         let scrolled = open.list.drawn_top(now);
 
         lay_list(
             (&open.anchor(), view),
             (rect, scrolled),
-            (look, seen),
+            (style, views),
             using,
         )
     }
@@ -463,7 +476,7 @@ impl Component for Completion {
     }
 
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
-        let line = cx.look().line();
+        let line = cx.style().line();
         match input {
             Input::Action(act, _) => self.act(act, cx),
             // Слово и Backspace сужают список, прочее его закрывает.
@@ -484,7 +497,7 @@ impl Component for Completion {
             }
             Input::Pointer {
                 button: Button::Left,
-                source: InputSource::Row(row),
+                spot: HitSpot::Row(row),
                 ..
             } => self.insert(row, cx),
             _ => {}
@@ -497,9 +510,9 @@ impl Component for Completion {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
-        let under = self.hit_test(area, at, now, seen)?;
+        let under = self.list_hit_test(area, at, now, views)?;
         let long =
             (self.open_list.get(&())).is_some_and(|open| open.completing.items.len() > POPUP_ROWS);
 
@@ -515,21 +528,21 @@ impl Component for Completion {
         _: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let hot = seen
+        let hovered_spot = views
             .read::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.as_ref());
-        let lit = hot.and_then(|(over, source)| match source {
-            InputSource::Row(row) if *over == LIST => Some(PopupSpot::Row(*row)),
+            .and_then(|target| target.hovered.as_ref());
+        let hovered = hovered_spot.and_then(|(over, spot)| match spot {
+            HitSpot::Row(row) if *over == LIST => Some(PopupSpot::Row(*row)),
             _ => None,
         });
-        let fonts = seen.fonts();
-        let mut pen = Pen { out, look, fonts };
-        self.with_drawn_list((rect, now), (look, seen), |list, place, room| {
-            pen.part(room, |pen| place.paint(pen, list, lit));
+        let fonts = views.fonts();
+        let mut painter = Painter { out, style, fonts };
+        self.with_drawn_list((rect, now), (style, views), |list, place, room| {
+            painter.part(room, |painter| place.paint(painter, list, hovered));
         });
     }
 

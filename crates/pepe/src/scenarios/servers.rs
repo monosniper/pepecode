@@ -1,15 +1,15 @@
 //! Серверы языка: запуск, готовность, вопросы и отказы, тексты, их ответы.
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
     diag::Problem,
-    lsp::{PlacesKind, Progress, SignatureTrigger},
+    lsp::{LocationKind, Progress, SignatureTrigger},
 };
 use serde_json::{Value, json};
 
 use super::{
     harness::{Harness, default_capabilities, in_both_orders},
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -19,7 +19,8 @@ use crate::{
     },
     servers::{
         msg::{
-            HierarchyRequest, NoAnswerReason, Question, QuestionKind, ServerResponse, ServersMsg,
+            HierarchyRequest, NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse,
+            ServersMsg,
         },
         view::{LanguageServer, LanguageServerView, Problems, ServerState},
     },
@@ -42,25 +43,25 @@ const DEFINITION: &str = "textDocument/definition";
 const HOVER: &str = "textDocument/hover";
 const CHANGE: &str = "change a.rs";
 
-fn at(line: usize, column: usize) -> Cursor {
-    Cursor { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
 /// Вопрос о нынешнем тексте файла.
 fn ask(h: &mut Harness, name: &str, kind: QuestionKind) {
     let path = h.path(name);
     let revision = h.see::<Text>(&path).map_or(0, |text| text.revision());
-    let question = Question {
+    let question = ServerQuestion {
         path,
         revision,
         kind,
     };
-    h.exec.send(ObserverProbeMsg::AskNow(question));
+    h.exec.send(ObserverProbeMsg::AskServer(question));
 }
 
 /// Пришедшие ответы по порядку.
 fn received_replies(h: &Harness) -> Vec<Reply<ServerResponse>> {
-    h.see::<ObserverRecord>(&())
+    h.see::<ObserverLog>(&())
         .map_or(Vec::new(), |it| it.told.clone())
 }
 
@@ -80,18 +81,18 @@ fn state(h: &Harness) -> Option<ServerState> {
 }
 
 fn activity(h: &Harness) -> Option<(WorkIndicator, Option<u64>)> {
-    let lit = (*h.see::<Activity>(&ComponentId::Servers)?)?;
+    let hovered = (*h.see::<Activity>(&ComponentId::Servers)?)?;
 
-    Some((lit.indicator, lit.percent))
+    Some((hovered.indicator, hovered.percent))
 }
 
 fn defining(h: &Harness) -> bool {
-    let signs = h.see::<WorkIndicators>(&()).unwrap();
+    let indicators = h.see::<WorkIndicators>(&()).unwrap();
 
-    signs
+    indicators
         .iter()
-        .any(|(sign, _)| *sign == WorkIndicator::Defining)
-        || activity(h).is_some_and(|(sign, _)| sign == WorkIndicator::Defining)
+        .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer)
+        || activity(h).is_some_and(|(indicator, _)| indicator == WorkIndicator::QueryingServer)
 }
 
 fn progress(h: &mut Harness, kind: Progress, token: &str, done: Option<u64>) {
@@ -99,7 +100,7 @@ fn progress(h: &mut Harness, kind: Progress, token: &str, done: Option<u64>) {
     while h.exec.receive_background() {}
 }
 
-/// Возможности подложного сервера и ещё `more`.
+/// Возможности поддельного сервера и ещё `more`.
 fn able_to(more: Value) -> Value {
     let mut able = default_capabilities();
     let all = able.pointer_mut("/result/capabilities").unwrap();
@@ -113,7 +114,7 @@ fn text(h: &mut Harness) {
     h.open("a.rs", false);
 }
 
-const PLACE: fn() -> QuestionKind = || QuestionKind::Places(PlacesKind::Definition, at(0, 0));
+const PLACE: fn() -> QuestionKind = || QuestionKind::Locations(LocationKind::Definition, at(0, 0));
 
 /// Каждый отказ назван своим словом.
 #[test]
@@ -164,7 +165,7 @@ fn every_refusal_tells_why() {
         let revision = h.see::<Text>(&path).unwrap().revision();
         h.key("x");
         let kind = QuestionKind::Hover(at(0, 0));
-        h.exec.send(ObserverProbeMsg::AskNow(Question {
+        h.exec.send(ObserverProbeMsg::AskServer(ServerQuestion {
             path,
             revision,
             kind,
@@ -176,8 +177,8 @@ fn every_refusal_tells_why() {
 #[test]
 fn only_the_signs_of_the_server_ask_for_the_parameters() {
     in_both_orders(FILES, |h| {
-        let signs = json!({"signatureHelpProvider": {"triggerCharacters": ["("]}});
-        h.set_initialize_result(Some(able_to(signs)));
+        let indicators = json!({"signatureHelpProvider": {"triggerCharacters": ["("]}});
+        h.set_initialize_result(Some(able_to(indicators)));
         text(h);
         ask(
             h,
@@ -256,7 +257,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         };
         assert_eq!(
             *said.found,
-            ServerAnswer::Places(vec![(h.path("b.rs"), 3, 1)])
+            ServerAnswer::Locations(vec![(h.path("b.rs"), 3, 1)])
         );
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         assert_eq!(said.revision, revision);
@@ -277,7 +278,7 @@ fn saved_answer_comes_at_once_and_the_fresh_one_only_when_it_differs() {
         };
         assert_eq!(
             *said.found,
-            ServerAnswer::Places(vec![(h.path("b.rs"), 4, 1)])
+            ServerAnswer::Locations(vec![(h.path("b.rs"), 4, 1)])
         );
     });
 }
@@ -313,7 +314,7 @@ fn fixes_are_asked_with_the_problems_and_finished_by_the_server() {
         let problem = Problem {
             start: at(0, 0),
             end: at(0, 5),
-            error: true,
+            is_error: true,
             message: "нет".into(),
             code: None,
         };
@@ -377,16 +378,16 @@ fn place_is_asked_in_the_units_of_the_protocol() {
     in_both_orders(&[("a.rs", "😀 имя\n")], |h| {
         text(h);
         for (method, name) in [
-            (PlacesKind::Definition, DEFINITION),
-            (PlacesKind::Implementation, "textDocument/implementation"),
-            (PlacesKind::References, "textDocument/references"),
+            (LocationKind::Definition, DEFINITION),
+            (LocationKind::Implementation, "textDocument/implementation"),
+            (LocationKind::References, "textDocument/references"),
         ] {
-            ask(h, "a.rs", QuestionKind::Places(method, at(0, 2)));
+            ask(h, "a.rs", QuestionKind::Locations(method, at(0, 2)));
             h.settle();
             let heard = h.take_requests(name);
             assert_eq!(heard[0]["position"], json!({"line": 0, "character": 3}));
             let declared = &heard[0]["context"]["includeDeclaration"];
-            let used = method == PlacesKind::References;
+            let used = method == LocationKind::References;
             assert_eq!(*declared, if used { json!(false) } else { Value::Null });
         }
         // Место за концом текста - не паника.
@@ -406,7 +407,7 @@ fn question_about_places_waits_for_the_server_to_come_and_read_the_project() {
         h.set_initialize_result(None);
         h.ask_open("a.rs", false);
         while state(h).is_none() {
-            let done = h.start();
+            let done = h.run_works();
             h.finish(done);
             h.exec.receive_background();
         }
@@ -443,7 +444,7 @@ fn newer_question_about_places_takes_the_place_of_the_waiting_one() {
         ask(
             h,
             "a.rs",
-            QuestionKind::Places(PlacesKind::References, at(1, 0)),
+            QuestionKind::Locations(LocationKind::References, at(1, 0)),
         );
         h.servers_ready();
         h.settle();
@@ -459,7 +460,10 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
     in_both_orders(FILES, |h| {
         text(h);
         progress(h, Progress::Begin, "чтение", Some(10));
-        assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(10))));
+        assert_eq!(
+            activity(h),
+            Some((WorkIndicator::ScanningProject, Some(10)))
+        );
         assert!(!served(h, Language::Rust).unwrap().project_indexed);
         for kind in [
             QuestionKind::Hover(at(0, 0)),
@@ -478,18 +482,21 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert!(h.take_requests(DEFINITION).is_empty());
         assert_eq!(
             activity(h),
-            Some((WorkIndicator::Indexing, Some(10))),
+            Some((WorkIndicator::ScanningProject, Some(10))),
             "чтение важнее"
         );
 
         progress(h, Progress::Begin, "ещё", Some(50));
         assert_eq!(
             activity(h),
-            Some((WorkIndicator::Indexing, Some(30))),
+            Some((WorkIndicator::ScanningProject, Some(30))),
             "среднее"
         );
         progress(h, Progress::Report, "чтение", None);
-        assert_eq!(activity(h), Some((WorkIndicator::Indexing, Some(30))));
+        assert_eq!(
+            activity(h),
+            Some((WorkIndicator::ScanningProject, Some(30)))
+        );
         progress(h, Progress::End, "чтение", None);
         h.work();
         assert_eq!(
@@ -502,9 +509,9 @@ fn first_reading_of_the_project_holds_the_questions_about_it() {
         assert!(defining(h));
         assert_eq!(activity(h), None);
         h.settle();
-        assert_eq!(activity(h), Some((WorkIndicator::Referencing, Some(50))));
+        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(50))));
         progress(h, Progress::Report, "ещё", Some(70));
-        assert_eq!(activity(h), Some((WorkIndicator::Referencing, Some(70))));
+        assert_eq!(activity(h), Some((WorkIndicator::IndexingUsages, Some(70))));
         progress(h, Progress::End, "ещё", None);
         assert_eq!(activity(h), None);
         ask(h, "a.rs", QuestionKind::Hover(at(0, 0)));
@@ -819,7 +826,7 @@ fn server_is_not_shown_what_is_not_parsed() {
     });
 }
 
-/// Правка уходит диапазоном (его сверяет подложной сервер), целиком - когда он их не принимает.
+/// Правка уходит диапазоном (его сверяет поддельный сервер), целиком - когда он их не принимает.
 #[test]
 fn edit_goes_as_a_range_where_the_server_takes_them() {
     in_both_orders(&[("a.rs", "😀 раз\nдва\n")], |h| {
@@ -904,7 +911,7 @@ fn problems_of_a_closed_file_are_retained_until_the_server_takes_them_back() {
         let problem = |line| Problem {
             start: at(line, 0),
             end: at(line, 2),
-            error: false,
+            is_error: false,
             message: "лишнее".into(),
             code: None,
         };
@@ -957,7 +964,7 @@ fn language_turned_off_while_the_server_is_looked_for() {
     in_both_orders(FILES, |h| {
         h.ask_open("a.rs", false);
         while state(h) != Some(ServerState::Preparing) {
-            let done = h.start();
+            let done = h.run_works();
             h.finish(done);
             h.exec.receive_background();
         }

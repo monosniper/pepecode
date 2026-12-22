@@ -8,7 +8,7 @@ use crate::search::fuzzy::byte;
 
 /// Куда двигается курсор строки ввода.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CursorMove {
+pub enum CaretMove {
     Left,
     Right,
     WordLeft,
@@ -179,12 +179,12 @@ impl Field {
 
     /// Двигает курсор; с `select` выделение тянется за ним, без - снимается (а шаг влево или
     /// вправо при выделении встаёт на его край).
-    pub fn move_caret(&mut self, step: CursorMove, select: bool) {
+    pub fn move_caret(&mut self, step: CaretMove, select: bool) {
         if !select && let Some((from, to)) = self.selection() {
             self.anchor = None;
             match step {
-                CursorMove::Left => return self.caret = from,
-                CursorMove::Right => return self.caret = to,
+                CaretMove::Left => return self.caret = from,
+                CaretMove::Right => return self.caret = to,
                 _ => {}
             }
         }
@@ -194,12 +194,12 @@ impl Field {
             self.anchor = None;
         }
         self.caret = match step {
-            CursorMove::Left => self.caret.saturating_sub(1),
-            CursorMove::Right => (self.caret + 1).min(self.len()),
-            CursorMove::WordLeft => self.word(self.caret, false),
-            CursorMove::WordRight => self.word(self.caret, true),
-            CursorMove::Home => 0,
-            CursorMove::End => self.len(),
+            CaretMove::Left => self.caret.saturating_sub(1),
+            CaretMove::Right => (self.caret + 1).min(self.len()),
+            CaretMove::WordLeft => self.word(self.caret, false),
+            CaretMove::WordRight => self.word(self.caret, true),
+            CaretMove::Home => 0,
+            CaretMove::End => self.len(),
         };
     }
 
@@ -263,24 +263,24 @@ impl Field {
 
     /// Действие раскладки `act` с набранным `text` и зажатыми `mods`: курсор (по словам,
     /// выделяя), стирание (слово), выделить всё, отмена и возврат, ввод текста; копирование,
-    /// вырезание и вставку решает владелец буфера обмена. Что не берёт `takes` - `Passed`.
+    /// вырезание и вставку решает владелец буфера обмена. Чего не берёт `handles` - `KeyOutcome::NotHandled`.
     pub fn key(&mut self, act: Option<KeyAction>, text: Option<&str>, mods: Mods) -> KeyOutcome {
         if !Self::handles(act, text, mods) {
             return KeyOutcome::NotHandled;
         }
         let step = match act {
-            Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CursorMove::Left),
-            Some(KeyAction::CaretRight | KeyAction::CaretRightSelect) => Some(CursorMove::Right),
+            Some(KeyAction::CaretLeft | KeyAction::CaretLeftSelect) => Some(CaretMove::Left),
+            Some(KeyAction::CaretRight | KeyAction::CaretRightSelect) => Some(CaretMove::Right),
             Some(KeyAction::CaretWordLeft | KeyAction::CaretWordLeftSelect) => {
-                Some(CursorMove::WordLeft)
+                Some(CaretMove::WordLeft)
             }
             Some(KeyAction::CaretWordRight | KeyAction::CaretWordRightSelect) => {
-                Some(CursorMove::WordRight)
+                Some(CaretMove::WordRight)
             }
             Some(KeyAction::CaretLineStart | KeyAction::CaretLineStartSelect) => {
-                Some(CursorMove::Home)
+                Some(CaretMove::Home)
             }
-            Some(KeyAction::CaretLineEnd | KeyAction::CaretLineEndSelect) => Some(CursorMove::End),
+            Some(KeyAction::CaretLineEnd | KeyAction::CaretLineEndSelect) => Some(CaretMove::End),
             _ => None,
         };
         if let Some(step) = step {
@@ -348,8 +348,8 @@ impl Field {
     fn word(&self, at: usize, forward: bool) -> usize {
         let (head, tail) = self.text.split_at(byte(&self.text, at));
         match forward {
-            true => at + pepe_core::word(tail.chars()),
-            false => at - pepe_core::word(head.chars().rev()),
+            true => at + pepe_core::word_step_len(tail.chars()),
+            false => at - pepe_core::word_step_len(head.chars().rev()),
         }
     }
 
@@ -372,11 +372,12 @@ mod tests {
     use super::*;
     use pepe_ui::keys::Context;
 
-    /// Нажатие `stroke` в поле строки ввода, как его видит раскладка по умолчанию.
-    fn key(field: &mut Field, stroke: &str) -> KeyOutcome {
-        let pressed = crate::keymap::key_press::press::pressed(stroke);
-        let act = (pressed.stroke())
-            .and_then(|stroke| crate::keymap::Bindings::default().find(stroke, &[Context::Prompt]));
+    /// Нажатие `shortcut` в поле строки ввода, как его видит раскладка по умолчанию.
+    fn key(field: &mut Field, shortcut: &str) -> KeyOutcome {
+        let pressed = crate::keymap::key_press::press::pressed(shortcut);
+        let act = (pressed.shortcut()).and_then(|recorded| {
+            crate::keymap::Bindings::default().find(recorded, &[Context::Prompt])
+        });
         field.key(act, pressed.text.as_deref(), pressed.mods)
     }
 
@@ -385,25 +386,25 @@ mod tests {
         let mut field = Field::new("абвгд".into());
         field.place(1, false);
         field.place(3, true);
-        field.move_caret(CursorMove::Left, false);
+        field.move_caret(CaretMove::Left, false);
         assert_eq!((field.caret, field.selection()), (1, None));
         field.place(3, true);
-        field.move_caret(CursorMove::Right, false);
+        field.move_caret(CaretMove::Right, false);
         assert_eq!((field.caret, field.selection()), (3, None));
     }
 
     #[test]
     fn steps_stop_at_the_edges() {
         let mut field = Field::new("аб".into());
-        field.move_caret(CursorMove::Right, false);
+        field.move_caret(CaretMove::Right, false);
         assert_eq!(field.caret, 2);
-        field.move_caret(CursorMove::Home, false);
-        field.move_caret(CursorMove::Left, false);
+        field.move_caret(CaretMove::Home, false);
+        field.move_caret(CaretMove::Left, false);
         assert_eq!(field.caret, 0);
-        field.move_caret(CursorMove::WordLeft, false);
+        field.move_caret(CaretMove::WordLeft, false);
         assert_eq!(field.caret, 0);
-        field.move_caret(CursorMove::End, true);
-        field.move_caret(CursorMove::WordRight, true);
+        field.move_caret(CaretMove::End, true);
+        field.move_caret(CaretMove::WordRight, true);
         assert_eq!(field.selection(), Some((0, 2)));
     }
 
@@ -414,7 +415,7 @@ mod tests {
         assert_eq!(field.text, "раз два ");
         field.erase(true, false);
         assert_eq!(field.text, "раз два");
-        field.move_caret(CursorMove::Home, false);
+        field.move_caret(CaretMove::Home, false);
         field.erase(false, true);
         assert_eq!(field.text, " два");
         field.select_all();
@@ -508,7 +509,7 @@ mod tests {
     fn typing_in_a_row_is_undone_at_once_and_a_step_aside_breaks_the_run() {
         let mut field = Field::new("раз".into());
         typed(&mut field, " два");
-        field.move_caret(CursorMove::Left, false);
+        field.move_caret(CaretMove::Left, false);
         typed(&mut field, "!");
         assert_eq!(field.text, "раз дв!а");
         assert!(field.undo_or_redo(true));

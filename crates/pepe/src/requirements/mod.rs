@@ -31,13 +31,13 @@ use crate::{
     highlighting::msg::HighlightingMsg,
     popup::{
         Popup,
-        msg::{PopupAnswer, PopupRequest, Question as Window, QuestionOption},
+        msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     status::msg::StatusMsg,
     system::{InstallResult, Installable, Requirement},
     texts::view::Text,
 };
-use msg::{Purpose, Question, RequirementAnswer, RequirementsMsg};
+use msg::{Purpose, RequirementAnswer, RequirementQuestion, RequirementsMsg};
 use view::Environment;
 
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
@@ -50,7 +50,7 @@ const CONFIRM_BUTTON: usize = 1;
 /// О чём вопрос.
 #[derive(Clone, Debug)]
 enum QuestionSubject {
-    ComponentQuestion(Question),
+    ComponentQuestion(RequirementQuestion),
     /// Грамматика языка открытого текста.
     Grammar(Language),
     /// Команда установки для терминала.
@@ -117,11 +117,14 @@ impl Default for Requirements {
 }
 
 impl Service for Requirements {
-    type Question = Question;
+    type Question = RequirementQuestion;
     type Reply = RequirementAnswer;
 
-    fn question_msg(question: Question, asker: Responder<Requirements>) -> RequirementsMsg {
-        RequirementsMsg::Ask(question, asker)
+    fn question_msg(
+        question: RequirementQuestion,
+        responder: Responder<Requirements>,
+    ) -> RequirementsMsg {
+        RequirementsMsg::Ask(question, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> RequirementsMsg {
@@ -130,20 +133,20 @@ impl Service for Requirements {
 }
 
 fn answer(wait: PendingQuestion, answer: RequirementAnswer, cx: &mut Cx<Requirements>) {
-    if let Some(asker) = wait.responder {
-        cx.answer(asker, Reply::Answered(answer));
+    if let Some(responder) = wait.responder {
+        cx.answer(responder, Reply::Answered(answer));
     }
 }
 
 /// Окошко о недостающей программе; `terminal` - команда, которая уже скопирована для терминала.
-fn window(lack: MissingRequirement, terminal: Option<&str>) -> Window {
+fn dialog(lack: MissingRequirement, terminal: Option<&str>) -> PopupQuestion {
     let (name, text) = lack.dialog_text(terminal);
     let options: &[UiText] = match (terminal, lack.missing) {
         (Some(_), _) => &[UiText::Understood],
         (None, Installable::Claude) => &[UiText::Cancel, UiText::OpenLink],
         (None, _) => &[UiText::Cancel, UiText::Install],
     };
-    Window {
+    PopupQuestion {
         title: lack.title(),
         name,
         text: text.into(),
@@ -153,7 +156,7 @@ fn window(lack: MissingRequirement, terminal: Option<&str>) -> Window {
             .collect(),
         primary: options.len() - 1,
         cancel: Some(CANCEL_BUTTON),
-        ..Window::default()
+        ..PopupQuestion::default()
     }
 }
 
@@ -170,10 +173,11 @@ impl Requirements {
             return Availability::Unknown;
         };
         let lack = match ask {
-            QuestionSubject::ComponentQuestion(Question::Programs { programs, purpose }) => {
-                lacking(needs, programs, *purpose, &tools.claude)
-            }
-            QuestionSubject::ComponentQuestion(Question::Server(language)) => {
+            QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
+                programs,
+                purpose,
+            }) => lacking(needs, programs, *purpose, &tools.claude),
+            QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
                 lacking_server(needs, *language, &tools.servers, &self.allowed)
             }
             QuestionSubject::Grammar(language) => {
@@ -202,8 +206,8 @@ impl Requirements {
                         QuestionSubject::Terminal(_, command) => Some(command.as_str()),
                         _ => None,
                     };
-                    let window = PopupRequest::Question(window(lack, terminal));
-                    cx.ask::<Popup>(window, DIALOG_REQUEST, RequirementsMsg::Picked);
+                    let window = PopupRequest::Question(dialog(lack, terminal));
+                    cx.ask::<Popup>(window, DIALOG_REQUEST, RequirementsMsg::DialogAnswered);
                     self.open_dialog = Some((lack, wait));
                 }
                 Availability::Unknown | Availability::Lack(_) => self.pending.push_back(wait),
@@ -213,7 +217,7 @@ impl Requirements {
 
     /// Ответ окошка: отмена и команда для терминала то же до перезапуска не спрашивают.
     /// Отменённое не нами окошко встанет со следующим поводом.
-    fn picked(&mut self, said: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+    fn dialog_answered(&mut self, said: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
         let Some((lack, wait)) = self.open_dialog.take() else {
             return;
         };
@@ -223,7 +227,8 @@ impl Requirements {
         let terminal = matches!(wait.subject, QuestionSubject::Terminal(..));
         match (option, terminal, lack.missing) {
             (CONFIRM_BUTTON, false, Installable::Claude) => {
-                let browse = Query::new(WorkQueue::Programs, |world| world.open_url(CLAUDE_SETUP));
+                let browse =
+                    Query::new(WorkQueue::Programs, |system| system.open_url(CLAUDE_SETUP));
                 cx.query(browse, RequirementsMsg::Browsed);
                 answer(wait, RequirementAnswer::Declined, cx);
             }
@@ -234,7 +239,8 @@ impl Requirements {
             (CONFIRM_BUTTON, false, missing) => {
                 self.install_number += 1;
                 let number = self.install_number;
-                let install = Query::new(WorkQueue::Programs, move |world| world.install(missing));
+                let install =
+                    Query::new(WorkQueue::Programs, move |system| system.install(missing));
                 cx.query(install.indicator(WorkIndicator::Installing), move |done| {
                     RequirementsMsg::Installed(number, done)
                 });
@@ -292,8 +298,8 @@ impl Requirements {
         };
         self.check_running = true;
         let (claude, servers) = (tools.claude.clone(), registry::entries(&tools.servers));
-        let survey = Query::new(WorkQueue::Programs, move |world| {
-            world.check_environment(&claude, &servers)
+        let survey = Query::new(WorkQueue::Programs, move |system| {
+            system.check_environment(&claude, &servers)
         });
         let survey = survey
             .in_slot(ENVIRONMENT_CHECK)
@@ -338,7 +344,7 @@ impl Requirements {
         let its = |wait: &PendingQuestion| {
             wait.responder
                 .as_ref()
-                .is_some_and(|asker| asker.id() == id)
+                .is_some_and(|responder| responder.id() == id)
         };
         self.pending.retain(|wait| !its(wait));
         for (_, wait) in self.installing.values_mut() {
@@ -365,10 +371,10 @@ impl Component for Requirements {
 
     fn handle(&mut self, msg: RequirementsMsg, cx: &mut Cx<Self>) {
         match msg {
-            RequirementsMsg::Ask(question, asker) => {
+            RequirementsMsg::Ask(question, responder) => {
                 self.pending.push_back(PendingQuestion {
                     subject: QuestionSubject::ComponentQuestion(question),
-                    responder: Some(asker),
+                    responder: Some(responder),
                 });
                 self.ask_next(cx);
             }
@@ -376,10 +382,12 @@ impl Component for Requirements {
             RequirementsMsg::ShowReport if self.requirements().is_some() => {}
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
             RequirementsMsg::Row(row) => {
-                let rows = view::rows(self.requirements().map(|needs| &needs[..]));
+                let rows = view::requirement_rows(self.requirements().map(|needs| &needs[..]));
                 match rows.get(row).map(|row| row.action) {
-                    Some(view::Row::Recheck) => self.check(cx),
-                    Some(view::Row::Copy(need)) => self.handle(RequirementsMsg::Copy(need), cx),
+                    Some(view::RequirementRowAction::Recheck) => self.check(cx),
+                    Some(view::RequirementRowAction::Copy(need)) => {
+                        self.handle(RequirementsMsg::Copy(need), cx)
+                    }
                     _ => {}
                 }
             }
@@ -395,7 +403,7 @@ impl Component for Requirements {
                 cx.copy(text);
             }
             RequirementsMsg::CheckResult(done) => self.apply_report(done, cx),
-            RequirementsMsg::Picked(said) => self.picked(said, cx),
+            RequirementsMsg::DialogAnswered(said) => self.dialog_answered(said, cx),
             RequirementsMsg::Installed(number, done) => self.installed(number, done, cx),
             RequirementsMsg::Browsed(work::Answer::Fresh(Err(error))) => {
                 cx.send(StatusMsg::Fail(error))

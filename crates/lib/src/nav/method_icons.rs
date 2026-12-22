@@ -8,7 +8,7 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_ui::{draw::MethodIcon, text::Phrase};
 
 use super::hierarchy::{DEPTH, Hierarchy, HierarchyStep, Type, TypeKey};
@@ -21,15 +21,15 @@ pub struct MethodLinks {
     pub line: usize,
     pub name: String,
     pub up: bool,
-    pub targets: Vec<(PathBuf, Cursor)>,
+    pub targets: Vec<(PathBuf, TextPosition)>,
 }
 
 /// Смысл значка у метода: куда ведёт и что о нём сказать.
 struct MethodRelation {
     up: bool,
     inherited: bool,
-    targets: Vec<(PathBuf, Cursor)>,
-    tip: String,
+    targets: Vec<(PathBuf, TextPosition)>,
+    tooltip: String,
 }
 
 impl Hierarchy {
@@ -40,7 +40,7 @@ impl Hierarchy {
         parent: &TypeKey,
         method: &str,
         steps: &mut Vec<HierarchyStep>,
-    ) -> Option<(PathBuf, Cursor, &str)> {
+    ) -> Option<(PathBuf, TextPosition, &str)> {
         let mut key = parent;
         for _ in 0..DEPTH {
             let known = self.type_of(key, steps)?;
@@ -131,7 +131,7 @@ impl Hierarchy {
                     up: true,
                     inherited: !interface,
                     targets: vec![(file, place)],
-                    tip: tip.to_string(),
+                    tooltip: tip.to_string(),
                 };
                 found.push((at.line, method.to_owned(), meaning));
             }
@@ -144,7 +144,7 @@ impl Hierarchy {
             let meaning = MethodRelation {
                 up: false,
                 inherited: true,
-                tip: Phrase::OverriddenIn(targets.len()).to_string(),
+                tooltip: Phrase::OverriddenIn(targets.len()).to_string(),
                 targets,
             };
             found.push((at.line, method.clone(), meaning));
@@ -164,7 +164,7 @@ impl Hierarchy {
         let mut steps = Vec::new();
         // Строка метода: имя и смыслы значка.
         let mut lines: BTreeMap<usize, (String, Vec<MethodRelation>)> = BTreeMap::new();
-        // ponytail: строки методов вкладки - из последнего ответа о структуре; значок,
+        // Ограничение: строки методов вкладки - из последнего ответа о структуре; значок,
         // пересчитанный между правкой и следующим ответом, может встать на прежнюю строку до
         // этого ответа.
         let types = match known.files.get(path) {
@@ -177,7 +177,7 @@ impl Hierarchy {
                 meanings.push(meaning);
             }
         }
-        let (mut marks, mut signs) = (Vec::new(), Vec::new());
+        let (mut marks, mut method_icons) = (Vec::new(), Vec::new());
         for (line, (name, meanings)) in lines {
             let up = meanings.iter().any(|meaning| meaning.up);
             let mut targets: Vec<_> = (meanings.iter())
@@ -186,14 +186,14 @@ impl Hierarchy {
             targets.dedup();
             let mut tips: Vec<&str> = meanings
                 .iter()
-                .map(|meaning| meaning.tip.as_str())
+                .map(|meaning| meaning.tooltip.as_str())
                 .collect();
             tips.dedup();
-            signs.push(MethodIcon {
+            method_icons.push(MethodIcon {
                 line,
                 to_parent: up,
                 inherited: meanings.iter().any(|meaning| meaning.inherited),
-                tip: Arc::from(tips.join("; ")),
+                tooltip: Arc::from(tips.join("; ")),
             });
             marks.push(MethodLinks {
                 line,
@@ -203,28 +203,28 @@ impl Hierarchy {
             });
         }
 
-        (marks, signs, steps)
+        (marks, method_icons, steps)
     }
 }
 
-/// Значки `marks` и их вид `signs` сдвигаются вслед за правками `moves`: значок, начало строки
+/// Значки `marks` и их вид `method_icons` сдвигаются вслед за правками `edits`: значок, начало строки
 /// которого заменено, снимается.
 pub fn shift(
     marks: &mut Vec<MethodLinks>,
-    signs: &mut Arc<Vec<MethodIcon>>,
-    moves: &[pepe_core::TextChange],
+    method_icons: &mut Arc<Vec<MethodIcon>>,
+    edits: &[pepe_core::TextChange],
 ) {
-    let line = |line| moved_line(line, moves);
+    let line = |line| moved_line(line, edits);
     marks.retain_mut(|mark| line(mark.line).map(|at| mark.line = at).is_some());
-    let shifted = signs.iter().filter_map(|sign| {
-        let line = line(sign.line)?;
+    let shifted = method_icons.iter().filter_map(|icon| {
+        let line = line(icon.line)?;
 
         Some(MethodIcon {
             line,
-            ..sign.clone()
+            ..icon.clone()
         })
     });
     let mut shifted: Vec<_> = shifted.collect();
-    shifted.dedup_by_key(|sign| sign.line);
-    *signs = Arc::new(shifted);
+    shifted.dedup_by_key(|icon| icon.line);
+    *method_icons = Arc::new(shifted);
 }

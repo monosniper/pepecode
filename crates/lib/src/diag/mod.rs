@@ -3,7 +3,7 @@
 
 use std::{collections::HashSet, path::PathBuf};
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 pub mod checks;
 pub mod fixes;
@@ -19,9 +19,9 @@ pub const PROBLEMS: usize = 10_000;
 /// единицах UTF-16, своей проверки - в символах.
 #[derive(Clone, Debug, PartialEq)]
 pub struct Problem {
-    pub start: Cursor,
-    pub end: Cursor,
-    pub error: bool,
+    pub start: TextPosition,
+    pub end: TextPosition,
+    pub is_error: bool,
     pub message: String,
     /// Код замечания сервера.
     pub code: Option<Code>,
@@ -39,12 +39,12 @@ impl Problem {
     /// символа `from` до конца строки.
     pub fn from_check(check: &str, line: usize, from: usize, message: &str) -> Self {
         Self {
-            start: Cursor { line, column: from },
-            end: Cursor {
+            start: TextPosition { line, column: from },
+            end: TextPosition {
                 line,
                 column: usize::MAX,
             },
-            error: false,
+            is_error: false,
             message: format!("{check}: {message}"),
             code: None,
         }

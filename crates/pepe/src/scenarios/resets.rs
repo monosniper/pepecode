@@ -27,7 +27,7 @@ const FILES: &[(&str, &str)] = &[("a.txt", "а\n"), ("b.txt", "б\n")];
 
 /// Сохранённый чат есть; список чатов показан в панели файлов.
 fn listed(h: &mut Harness) {
-    let home = chat::home().unwrap();
+    let home = chat::transcripts_dir().unwrap();
     fs::create_dir_all(&home).unwrap();
     fs::write(home.join("чат.md"), "# Claude: /p\n\n> раз\n").unwrap();
     h.exec.send(ClaudeChatsMsg::List);
@@ -61,9 +61,9 @@ fn line_with_its_own_list_closes_the_shown_listing() {
     });
 }
 
-/// Сброс `Talk`, чей список в панели: список закрыт, фокус - у текста.
+/// Сброс `ClaudeChats`, чей список в панели: список закрыт, фокус - у текста.
 #[test]
-fn reset_of_talk_closes_its_listing() {
+fn reset_of_claude_chats_closes_its_listing() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         listed(h);
@@ -130,13 +130,13 @@ fn listing_of_the_former_project_is_dropped() {
         fs::write(h.path("f.txt"), "е").unwrap();
         h.watched(&["src/e.txt", "f.txt"]);
         while h.exec.receive_background() {}
-        let read = h.start();
+        let read = h.run_works();
         assert!(!read.is_empty(), "чтений нет");
         h.exec.set_project(h.path("src/in"));
         h.finish(read);
         h.settle();
         assert_eq!(h.tree(), ["d.txt"]);
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
     });
 }
 
@@ -154,13 +154,13 @@ fn listing_of_the_former_inner_root_is_dropped() {
         fs::write(h.path("src/e.txt"), "д").unwrap();
         h.watched(&["src/e.txt"]);
         while h.exec.receive_background() {}
-        let read = h.start();
+        let read = h.run_works();
         assert!(!read.is_empty(), "чтений нет");
         h.exec.set_project(dir.clone());
         h.finish(read);
         h.settle();
         assert_eq!(h.tree(), ["src>", "a.txt"]);
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
         h.check();
     }
 }
@@ -190,7 +190,7 @@ fn reread_overtaken_by_a_write_is_dropped() {
         h.key("Ctrl+Comma");
         h.key("Right");
         h.assert_panicked();
-        let read = h.start();
+        let read = h.run_works();
         assert!(!read.is_empty(), "перечитывания нет");
         h.key("Right");
         h.work();
@@ -208,15 +208,15 @@ fn reread_overtaken_by_a_write_is_dropped() {
 }
 
 fn signs(h: &Harness) -> Vec<WorkIndicator> {
-    let signs = h.see::<WorkIndicators>(&()).unwrap();
+    let indicators = h.see::<WorkIndicators>(&()).unwrap();
 
-    signs.iter().map(|(sign, _)| *sign).collect()
+    indicators.iter().map(|(indicator, _)| *indicator).collect()
 }
 
-/// `Need` запаниковал, пока шла проверка окружения: её значок работы исчез, поздний итог отброшен,
+/// `Requirements` запаниковал, пока шла проверка окружения: её значок работы исчез, поздний итог отброшен,
 /// вторая проверка не начата.
 #[test]
-fn survey_answered_after_the_reset_of_need_is_dropped() {
+fn survey_answered_after_the_reset_of_requirements_is_dropped() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
@@ -231,7 +231,7 @@ fn survey_answered_after_the_reset_of_need_is_dropped() {
         h.set_missing_programs(&["git"]);
         h.key("Enter");
         assert!(signs(h).contains(&WorkIndicator::CheckingEnvironment));
-        let going = h.start();
+        let going = h.run_works();
         assert_eq!(h.surveys(), surveys + 1, "проверка начата");
         h.panic_at(ComponentId::Requirements, ComponentCall::Handle, 0);
         h.key("Enter");

@@ -7,8 +7,9 @@ use std::{
     time::Duration,
 };
 
+use pepe_core::CaretRange;
 use pepe_lib::session::{
-    places::places,
+    file_view_states::file_view_states,
     projects::{parse, session_name},
 };
 use pepe_ui::text::{UiText, t};
@@ -19,7 +20,7 @@ use crate::{
         ComponentId,
         input::{Button, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, Project, Tooltip},
+        view::{AreaId, AreaKey, EDITOR, Point, Project, Tooltip},
     },
     layout::view::Split,
     popup::view::OpenMenu,
@@ -27,7 +28,7 @@ use crate::{
     texts::view::{Caret, Text, Viewport},
 };
 
-const MENU: AreaRef = AreaRef {
+const MENU: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Menu,
 };
@@ -56,9 +57,9 @@ fn write_session(h: &Harness, text: &str) {
 }
 
 fn caret(h: &Harness, name: &str) -> (usize, usize) {
-    let cursor = h.see::<Caret>(&h.path(name)).unwrap().cursor;
+    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
 
-    (cursor.line, cursor.column)
+    (position.line, position.column)
 }
 
 /// Строки `count` с номером.
@@ -77,7 +78,7 @@ fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
         kept.push_str("place мусор <проект>/x\n");
         write_session(&h, &kept);
         h.exec.start();
-        let read = h.start();
+        let read = h.run_works();
         h.configure(|_| {});
         h.open("a.txt", false);
         h.key("End");
@@ -88,7 +89,7 @@ fn places_of_closed_files_are_limited_and_those_of_the_session_go_first() {
         h.resize(700.0, 400.0);
         due(&mut h);
         let written = session(&h).expect("сеанс записан");
-        let kept = places(written.as_bytes());
+        let kept = file_view_states(written.as_bytes());
         let has = |name: &str| kept.iter().any(|(path, _)| *path == h.path(name));
         assert_eq!(kept.len(), 500);
         assert!(has("a.txt"), "место закрытого");
@@ -131,7 +132,7 @@ fn reopened_file_comes_back_to_its_place_clamped_to_a_shortened_file() {
         let written = session(h).expect("сеанс записан");
         let a = h.path("a.txt");
         assert!(
-            places(written.as_bytes())
+            file_view_states(written.as_bytes())
                 .iter()
                 .all(|(path, _)| *path != a),
             "{written}"
@@ -157,7 +158,9 @@ type Placed = (Vec<(usize, usize, usize, usize)>, f64, f64, usize);
 fn placed(h: &Harness, name: &str) -> Placed {
     let path = h.path(name);
     let carets = h.see::<Caret>(&path).unwrap().carets.iter();
-    let carets = carets.map(|(at, from)| (from.line, from.column, at.line, at.column));
+    let carets = carets.map(|CaretRange { anchor, position }| {
+        (anchor.line, anchor.column, position.line, position.column)
+    });
     let view = h.see::<Viewport>(&path).unwrap();
 
     (carets.collect(), view.top, view.left, view.total)
@@ -326,7 +329,7 @@ fn last_row_passes_the_pick_up_and_the_open_project_stays() {
 }
 
 /// Точка крестика строки `text` области `area`: справа от подписи, с подсказкой "убрать".
-fn cross(h: &mut Harness, area: &AreaRef, text: &str) -> Point {
+fn cross(h: &mut Harness, area: &AreaKey, text: &str) -> Point {
     let row = h.label(area, text);
     let place = place_of(&h.exec, area).unwrap();
     let mut at = Point {
@@ -356,7 +359,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         h.key("Down");
         h.key("Down");
         let at = cross(&mut h, &WELCOME, "p2");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         h.settle();
         assert_eq!(recent(&h), (vec!["p1".into(), "p3".into()], 2));
         assert_eq!(
@@ -382,7 +385,7 @@ fn recent_project_is_forgotten_by_the_cross_of_its_row() {
         assert_eq!(items(&h)[..2], ["p1", "p3"]);
         assert_eq!(h.see::<OpenMenu>(&()).unwrap().selected, 1);
         let at = cross(&mut h, &MENU, "p1");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         h.settle();
         assert!(h.popup(AreaId::Menu));
         assert_eq!(items(&h).len(), 2);
@@ -401,7 +404,7 @@ fn delete_in_the_row_menu_of_the_welcome_forgets_the_project() {
     for reversed in [false, true] {
         let mut h = welcomed(&["p1", "p2", "p3"], reversed);
         let p2 = h.label(&WELCOME, "p2");
-        h.press(p2, Button::Right);
+        h.click_at(p2, Button::Right);
         h.settle();
         assert!(h.popup(AreaId::Menu));
         h.key("Delete");

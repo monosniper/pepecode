@@ -1,15 +1,15 @@
 use std::path::PathBuf;
 
-use pepe_core::Cursor;
-use pepe_lib::editor::tabs::{CloseAction, PathForm};
+use pepe_core::TextPosition;
+use pepe_lib::editor::tabs::{PathForm, TabsToClose};
 
 use crate::{exec::Reply, popup::msg::PopupAnswer};
 
 #[derive(Debug)]
 pub enum PanesMsg {
-    /// Вкладка открытого текста: в панели с фокусом или соседней (`aside`); уже стоящая остаётся
-    /// на месте, а с `aside` из панели с фокусом переезжает. Показанная берёт фокус, если не
-    /// `stay`.
+    /// Вкладка открытого текста: в панели с фокусом или соседней (`in_other_pane`); уже стоящая остаётся
+    /// на месте, а с `in_other_pane` из панели с фокусом переезжает. Показанная берёт фокус, если не
+    /// `keep_focus`.
     PlaceTab {
         path: PathBuf,
         in_other_pane: bool,
@@ -21,7 +21,7 @@ pub enum PanesMsg {
     /// Вкладки прошлого сеанса встанут по его порядку, как только откроются их тексты.
     RestoreOrder(TabOrder),
     /// Закрыть вкладки панели с фокусом: какие - относительно показанной.
-    Close(CloseAction),
+    Close(TabsToClose),
     /// Записать показанное в активной панели.
     SaveShown,
     /// Фокус - левой или правой панели.
@@ -33,7 +33,7 @@ pub enum PanesMsg {
     /// Путь показанной вкладки - в буфер обмена.
     CopyPath(PathForm),
     /// Ответ меню вкладки, чей текст открыт под номером `opened`.
-    Picked {
+    MenuAnswered {
         opened: u64,
         answer: Reply<PopupAnswer>,
     },
@@ -44,7 +44,7 @@ pub enum PanesMsg {
 /// Порядок вкладок прошлого сеанса: ряды панелей, показанное в активной и в другой.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct TabOrder {
-    pub rows: [Vec<PathBuf>; 2],
+    pub tabs: [Vec<PathBuf>; 2],
     pub shown: Option<PathBuf>,
     pub other: Option<PathBuf>,
 }
@@ -52,8 +52,8 @@ pub struct TabOrder {
 #[derive(Debug)]
 pub enum PanesEvent {
     /// Пользователь ушёл с места другой вкладкой или панелью.
-    PlaceLeft {
-        from: (PathBuf, Cursor),
+    LocationLeft {
+        from: (PathBuf, TextPosition),
         /// В нём искали: строка поиска закрывается раньше, чем о событии узнают.
         searching: bool,
     },

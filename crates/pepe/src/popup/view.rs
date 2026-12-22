@@ -1,16 +1,15 @@
 use std::{path::Path, sync::Arc};
 
 use pepe_ui::draw::{
-    self, Area as Field, UiStyle,
-    pen::{
-        ButtonKind, Check, Dialog as Drawn, Focus, PopupKind, PopupLayout, PopupRow, PopupView,
-        RowIcon as Mark,
+    self, PixelRect, UiStyle,
+    parts::{
+        ButtonKind, Check, Focus, ModalDialog, PopupKind, PopupLayout, PopupRow, PopupView, RowIcon,
     },
 };
 
 use super::{
     menu::USAGE_KINDS,
-    msg::{Anchor, Item, RowIcon},
+    msg::{Anchor, Item, ItemIcon},
 };
 use crate::{
     exec::{
@@ -18,7 +17,7 @@ use crate::{
         view::{AreaId, ClampedPosition, MoveAnimationXY, PlaceView, Rect, Window},
     },
     panes::view::text_area,
-    texts::view::{TextPosition, text_position},
+    texts::view::{PositionOnScreen, text_position},
 };
 
 /// Окошко вопроса.
@@ -43,7 +42,7 @@ pub struct DialogView {
 }
 
 impl DialogView {
-    pub(super) fn with<R>(&self, using: impl FnOnce(&Drawn) -> R) -> R {
+    pub(super) fn with<R>(&self, using: impl FnOnce(&ModalDialog) -> R) -> R {
         let check = |(name, dir, on)| Check { name, dir, on };
         let checks = self
             .checks
@@ -53,7 +52,7 @@ impl DialogView {
         let buttons = self.buttons.iter().map(|(label, role)| (&label[..], *role));
         let buttons: Vec<(&str, ButtonKind)> = buttons.collect();
 
-        using(&Drawn {
+        using(&ModalDialog {
             width: self.width,
             warning: self.warning,
             title: &self.title,
@@ -90,25 +89,25 @@ pub struct OpenMenuView {
     pub two_line_rows: bool,
     /// Набранное.
     pub typed: String,
-    pub places: Option<PlacesView>,
+    pub places: Option<LocationsView>,
 }
 
 /// Шапка и счётчик списка мест.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PlacesView {
+pub struct LocationsView {
     pub title: String,
     pub name: String,
     pub counter: String,
     pub hidden: Option<u8>,
 }
 
-/// Список, который кладёт и рисует `PopupPlace`: меню и дополнение.
+/// Список в своём окошке: меню и дополнение; место ему - `place_list`, раскладка - `lay_list`.
 pub(crate) trait PopupContent {
     /// Список у точки `at` с нарисованным верхом `scrolled`.
     fn with<R>(
         &self,
         at: ((f64, f64), f64),
-        look: &UiStyle,
+        style: &UiStyle,
         using: impl FnOnce(&PopupView) -> R,
     ) -> R;
 }
@@ -117,10 +116,10 @@ impl PopupContent for OpenMenuView {
     fn with<R>(
         &self,
         at: ((f64, f64), f64),
-        look: &UiStyle,
+        style: &UiStyle,
         using: impl FnOnce(&PopupView) -> R,
     ) -> R {
-        OpenMenuView::with(self, at, look, using)
+        OpenMenuView::with(self, at, style, using)
     }
 }
 
@@ -143,7 +142,7 @@ impl OpenMenuView {
     pub(super) fn with<R>(
         &self,
         (at, scrolled): ((f64, f64), f64),
-        look: &UiStyle,
+        style: &UiStyle,
         using: impl FnOnce(&PopupView) -> R,
     ) -> R {
         let rows: Vec<PopupRow> = (self.visible_items.iter().enumerate())
@@ -153,9 +152,9 @@ impl OpenMenuView {
                 PopupRow {
                     text: &item.text,
                     sub: &item.detail,
-                    key: item.key.map_or("", |act| look.keys.get(act)),
+                    key: item.key.map_or("", |act| style.keys.get(act)),
                     marks: (&shown.marks.0, &shown.marks.1),
-                    sign: row_icon(item),
+                    icon: row_icon(item),
                     code: item.code.as_ref().map(|code| (&code.spans[..], code.found)),
                     forget: item.removable,
                     disabled: self.disabled.get(row).copied().unwrap_or_default(),
@@ -171,7 +170,7 @@ impl OpenMenuView {
                 .collect()
         });
         let kind = match &self.places {
-            Some(places) => PopupKind::Places {
+            Some(places) => PopupKind::Locations {
                 title: &places.title,
                 name: &places.name,
                 typed: &self.typed,
@@ -188,26 +187,26 @@ impl OpenMenuView {
             at,
             scrolled,
             rows: &rows,
-            picked: self.selected,
-            look: kind,
+            selected: self.selected,
+            kind,
         })
     }
 }
 
-fn row_icon(item: &Item) -> Mark<'_> {
+fn row_icon(item: &Item) -> RowIcon<'_> {
     use pepe_ui::draw::Icon;
 
-    match (&item.place, item.icon) {
+    match (&item.location, item.icon) {
         (Some((file, _)), _) => {
             let name = Path::file_name(file).and_then(|name| name.to_str());
 
-            Mark::File(name.unwrap_or_default())
+            RowIcon::File(name.unwrap_or_default())
         }
-        (None, None) => Mark::None,
-        (None, Some(RowIcon::Folder)) => Mark::Icon(Icon::Folder),
-        (None, Some(RowIcon::FolderOpen)) => Mark::Icon(Icon::FolderOpen),
-        (None, Some(RowIcon::Check)) => Mark::Icon(Icon::Check),
-        (None, Some(RowIcon::Fix)) => Mark::Warning(Icon::Bulb),
+        (None, None) => RowIcon::None,
+        (None, Some(ItemIcon::Folder)) => RowIcon::Icon(Icon::Folder),
+        (None, Some(ItemIcon::FolderOpen)) => RowIcon::Icon(Icon::FolderOpen),
+        (None, Some(ItemIcon::Check)) => RowIcon::Icon(Icon::Check),
+        (None, Some(ItemIcon::Fix)) => RowIcon::Warning(Icon::Bulb),
     }
 }
 
@@ -228,8 +227,8 @@ impl ViewType for OpenMenu {
 }
 
 /// Окно целиком.
-pub(super) fn window(seen: &ViewReader) -> Field {
-    let window = seen.read::<Window>(&());
+pub(super) fn window(views: &ViewReader) -> PixelRect {
+    let window = views.read::<Window>(&());
 
     let window = window.map_or(Rect::default(), |it| {
         Rect::new(0.0, 0.0, it.width, it.height)
@@ -245,12 +244,12 @@ pub(super) fn offset_rect(rect: draw::Rect, (x, y): (f64, f64)) -> Rect {
 }
 
 /// Область, в которой стоит меню: у места текста - его, над областью - её, иначе всё окно.
-fn available_area(anchor: &Anchor, seen: &ViewReader) -> Option<Field> {
+fn available_area(anchor: &Anchor, views: &ViewReader) -> Option<PixelRect> {
     match anchor {
-        Anchor::Point(_) => Some(window(seen)),
-        Anchor::Area(area, _) => Some(seen.place(area)?.1.rect.area()),
+        Anchor::Point(_) => Some(window(views)),
+        Anchor::Area(area, _) => Some(views.place(area)?.1.rect.area()),
         Anchor::Text(path, _) => {
-            let (_, place) = seen.place(&text_area(path.clone()))?;
+            let (_, place) = views.place(&text_area(path.clone()))?;
 
             Some(place.rect.area())
         }
@@ -262,27 +261,27 @@ fn available_area(anchor: &Anchor, seen: &ViewReader) -> Option<Field> {
 pub(crate) fn place_list(
     anchor: &Anchor,
     view: &impl PopupContent,
-    seen: &mut TrackingReader,
+    views: &mut TrackingReader,
 ) -> PlaceView {
     let (at, slide) = match anchor {
         Anchor::Point(at) => {
-            seen.read::<Window>(&());
+            views.read::<Window>(&());
             (*at, MoveAnimationXY::default())
         }
         Anchor::Area(area, at) => {
-            seen.place(area);
+            views.place(area);
             (*at, MoveAnimationXY::default())
         }
-        Anchor::Text(path, at) => match text_position(path, *at, seen) {
-            Some(TextPosition::Visible(at, slide)) => (at, slide),
-            Some(TextPosition::OutOfView(at)) => (at, MoveAnimationXY::default()),
+        Anchor::Text(path, at) => match text_position(path, *at, views) {
+            Some(PositionOnScreen::Visible(at, slide)) => (at, slide),
+            Some(PositionOnScreen::OutOfView(at)) => (at, MoveAnimationXY::default()),
             None => return PlaceView::default(),
         },
     };
-    let Some(room) = available_area(anchor, &seen.views()) else {
+    let Some(room) = available_area(anchor, &views.views()) else {
         return PlaceView::default();
     };
-    let by = (seen.look(), seen.fonts());
+    let by = (views.style(), views.fonts());
     let corner = (room.left as f64, room.top as f64);
     let at = (at.x - corner.0, at.y - corner.1);
     let place = view.with((at, 0.0), by.0, |it| PopupLayout::new(by, it, room));
@@ -305,14 +304,14 @@ pub(crate) fn place_list(
 pub(crate) fn lay_list<R>(
     (anchor, view): (&Anchor, &impl PopupContent),
     (rect, scrolled): (Rect, f64),
-    (look, seen): (&UiStyle, &ViewReader),
-    using: impl FnOnce(&pepe_ui::draw::pen::PopupView, PopupLayout, Field) -> R,
+    (style, views): (&UiStyle, &ViewReader),
+    using: impl FnOnce(&pepe_ui::draw::parts::PopupView, PopupLayout, PixelRect) -> R,
 ) -> Option<R> {
-    let room = available_area(anchor, seen)?;
+    let room = available_area(anchor, views)?;
     let at = (rect.x - room.left as f64, rect.y - room.top as f64);
 
-    Some(view.with((at, scrolled), look, |list| {
-        let mut place = PopupLayout::new((look, seen.fonts()), list, room);
+    Some(view.with((at, scrolled), style, |list| {
+        let mut place = PopupLayout::new((style, views.fonts()), list, room);
         place.rect.left = at.0 as f32;
         place.rect.top = (at.1 - 0.5).ceil() as i32;
 

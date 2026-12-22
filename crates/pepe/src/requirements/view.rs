@@ -2,7 +2,7 @@ use std::sync::Arc;
 
 use pepe_lib::platform::environment::Kind;
 use pepe_ui::{
-    draw::pen::{Control, SettingRow},
+    draw::parts::{Control, SettingRow},
     text::{Phrase, UiText, t},
 };
 
@@ -22,7 +22,7 @@ impl ViewType for Environment {
 
 /// Что делает строка раздела "Окружение".
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum Row {
+pub enum RequirementRowAction {
     Nothing,
     /// Проверить окружение заново.
     Recheck,
@@ -32,7 +32,7 @@ pub enum Row {
 
 /// Строки раздела "Окружение" экрана настроек по итогу проверки `needs`: итог, кнопка проверки
 /// и нужное по группам; `None` - проверки ещё не было.
-pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
+pub fn requirement_rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<RequirementRowAction>> {
     let row = |label: &str, caption: &str, control, act| SettingRow {
         label: label.to_owned(),
         caption: caption.to_owned(),
@@ -44,7 +44,7 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
             t(UiText::WorkCheckingEnvironment),
             "",
             Control::Note,
-            Row::Nothing,
+            RequirementRowAction::Nothing,
         )];
     };
     let total = needs.iter().filter(|need| need.found.is_none()).count();
@@ -53,12 +53,12 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
         count => Phrase::Missing(count).to_string(),
     };
     let mut rows = vec![
-        row(&summary, "", Control::Group, Row::Nothing),
+        row(&summary, "", Control::Group, RequirementRowAction::Nothing),
         row(
             t(UiText::Recheck),
             t(UiText::RecheckNote),
             Control::Button(t(UiText::Recheck).into()),
-            Row::Recheck,
+            RequirementRowAction::Recheck,
         ),
     ];
     let groups = [
@@ -67,7 +67,12 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
         (t(UiText::Grammars), Kind::Grammar),
     ];
     for (label, kind) in groups {
-        rows.push(row(label, "", Control::Group, Row::Nothing));
+        rows.push(row(
+            label,
+            "",
+            Control::Group,
+            RequirementRowAction::Nothing,
+        ));
         for (index, need) in needs.iter().enumerate() {
             if need.kind != kind {
                 continue;
@@ -78,20 +83,25 @@ pub fn rows(needs: Option<&[Requirement]>) -> Vec<SettingRow<Row>> {
             };
             let caption = format!("{} · {detail}", need.purpose);
             let control = Control::StatusIcon(need.found.is_some());
-            rows.push(row(&need.name, &caption, control, Row::Copy(index)));
+            rows.push(row(
+                &need.name,
+                &caption,
+                control,
+                RequirementRowAction::Copy(index),
+            ));
         }
     }
     rows.push(row(
         t(UiText::GrammarsNote),
         "",
         Control::Note,
-        Row::Nothing,
+        RequirementRowAction::Nothing,
     ));
     rows.push(row(
         t(UiText::EnvironmentNote),
         "",
         Control::Note,
-        Row::Nothing,
+        RequirementRowAction::Nothing,
     ));
 
     rows

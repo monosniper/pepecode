@@ -19,7 +19,7 @@ pub use crate::draw::{
 
 use pepe_core::Editor;
 
-pub const CURSOR_WIDTH: f32 = 2.0;
+pub const CARET_WIDTH: f32 = 2.0;
 
 /// Отступ подписи строки от её конца, в символах.
 const NOTE_GAP: f32 = 4.0;
@@ -27,10 +27,10 @@ const NOTE_GAP: f32 = 4.0;
 pub const NOTE_MIN: f32 = 12.0;
 
 /// Ячейка строки, в которой стоит курсор.
-pub fn cursor_column(editor: &Editor) -> f64 {
-    let cursor = editor.cursor();
+pub fn caret_column(editor: &Editor) -> f64 {
+    let position = editor.caret_position();
 
-    (editor.cell_column(cursor) + inlay::cells_before(editor, cursor)) as f64
+    (editor.cell_column(position) + inlay::cells_before(editor, position)) as f64
 }
 
 /// Первая видимая строка списка с дробным верхом `top` (в строках высотой `line` пикселей) и

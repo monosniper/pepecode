@@ -4,12 +4,12 @@ use std::{collections::BTreeMap, fmt::Debug, marker::PhantomData};
 
 use super::{
     Component, ComponentId,
-    input::{InputSource, Mods},
+    input::{HitSpot, Mods},
     panic_injection,
-    view::{AreaRef, HeldModifiers, MIN_AREA_REF, Place, PlaceId, PlaceView, PointerTarget},
+    view::{AreaKey, HeldModifiers, MIN_AREA_KEY, Place, PlaceId, PlaceView, PointerTarget},
 };
 use crate::registry::Style;
-use pepe_ui::draw::{Fonts, USUAL, UiStyle};
+use pepe_ui::draw::{DEFAULT_STYLE, Fonts, UiStyle};
 
 /// Виды рода публикует один компонент `C`.
 pub struct SinglePublisher<C>(PhantomData<fn(C)>);
@@ -60,7 +60,7 @@ pub trait ViewType: Sized + 'static {
     type Value: PartialEq + Debug;
 }
 
-/// Место рода вида в опубликованном; выводит `registry::view_types!`.
+/// Место типа вида в опубликованном; выводит `registry::view_types!`.
 pub trait StoredView: ViewType {
     fn table(published: &Published) -> &Table<Self>;
     fn view_id(id: &Self::Id) -> ViewId;
@@ -147,22 +147,22 @@ macro_rules! declare {
                             self.$field.put(id, Some(value), &mut self.version)
                         }
                     )+
-                    (key, _) => unreachable!("вид другого семейства у {key:?}"),
+                    (key, _) => unreachable!("вид другого типа у {key:?}"),
                 }
             }
 
-            /// Живые виды рода.
-            pub(super) fn all(&self, family: ViewTypeId) -> Vec<ViewId> {
-                match family {
+            /// Живые виды типа.
+            pub(super) fn all(&self, view_type: ViewTypeId) -> Vec<ViewId> {
+                match view_type {
                     $($(#[$on])? ViewTypeId::$name => self.$field.0.keys().cloned().map(ViewId::$name).collect(),)+
                 }
             }
 
-            /// Живые виды, которые опубликовал `part`.
-            pub(super) fn published_by(&self, part: ComponentId) -> Vec<ViewId> {
+            /// Живые виды, которые опубликовал `component`.
+            pub(super) fn published_by(&self, component: ComponentId) -> Vec<ViewId> {
                 let mut all = Vec::new();
                 $($(#[$on])? all.extend(self.$field.0.keys().cloned().map(ViewId::$name));)+
-                all.retain(|key| key.publisher() == Some(part));
+                all.retain(|key| key.publisher() == Some(component));
 
                 all
             }
@@ -237,36 +237,37 @@ impl<'a> ViewReader<'a> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&self) -> &'a UiStyle {
-        self.read::<Style>(&()).map_or(&USUAL, |look| look)
+    pub fn style(&self) -> &'a UiStyle {
+        self.read::<Style>(&())
+            .map_or(&DEFAULT_STYLE, |style| style)
     }
 
     /// Место области `area` под указателем.
-    pub fn hovered_source(&self, area: &AreaRef) -> Option<InputSource> {
+    pub fn hovered_spot(&self, area: &AreaKey) -> Option<HitSpot> {
         let (over, source) = self.read::<PointerTarget>(&())?.hovered.as_ref()?;
 
         (over == area).then_some(*source)
     }
 
     /// Место области `area`, за которое её держит указатель.
-    pub fn captured_source(&self, area: &AreaRef) -> Option<InputSource> {
+    pub fn captured_source(&self, area: &AreaKey) -> Option<HitSpot> {
         let (held, source) = self.read::<PointerTarget>(&())?.captured.as_ref()?;
 
         (held == area).then_some(*source)
     }
 
     /// Зажаты ли модификаторы `mods`.
-    pub fn modifiers_held(&self, mods: Mods) -> bool {
+    pub fn are_modifiers_held(&self, mods: Mods) -> bool {
         self.read::<HeldModifiers>(&())
             .is_some_and(|held| held.has(mods))
     }
 
     /// Непустое место области `area` и кто его дал; из нескольких - то, что поверх.
-    pub fn place(&self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
+    pub fn place(&self, area: &AreaKey) -> Option<(&'a AreaKey, &'a PlaceView)> {
         panic_injection::checkpoint();
         let from = PlaceId {
             area: area.clone(),
-            parent: MIN_AREA_REF,
+            parent: MIN_AREA_KEY,
         };
         let mut places = Place::table(self.published).0.range(from..);
         let mut found = None;
@@ -290,7 +291,7 @@ pub(super) enum Dependency {
     View(ViewId),
     ViewList(ViewTypeId),
     /// Место области, кто бы его ни дал.
-    AreaPlace(AreaRef),
+    AreaPlace(AreaKey),
 }
 
 /// Чтение опубликованного видом: прочитанное записано.
@@ -317,7 +318,7 @@ impl<'a> TrackingReader<'a> {
         self.views.ids::<K>()
     }
 
-    pub fn place(&mut self, area: &AreaRef) -> Option<(&'a AreaRef, &'a PlaceView)> {
+    pub fn place(&mut self, area: &AreaKey) -> Option<(&'a AreaKey, &'a PlaceView)> {
         self.dependencies.push(Dependency::AreaPlace(area.clone()));
 
         self.views.place(area)
@@ -328,7 +329,8 @@ impl<'a> TrackingReader<'a> {
     }
 
     /// Цвета, размеры и подписи клавиш.
-    pub fn look(&mut self) -> &'a UiStyle {
-        self.read::<Style>(&()).map_or(&USUAL, |look| look)
+    pub fn style(&mut self) -> &'a UiStyle {
+        self.read::<Style>(&())
+            .map_or(&DEFAULT_STYLE, |style| style)
     }
 }

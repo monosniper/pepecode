@@ -1,6 +1,6 @@
 use std::path::PathBuf;
 
-use pepe_lib::viewers::{preview::Preview, preview_images::Images};
+use pepe_lib::viewers::{preview::PreviewContent, preview_images::Images};
 
 use crate::exec::work::Answer;
 
@@ -12,7 +12,7 @@ pub enum PreviewMsg {
     Parsed {
         path: PathBuf,
         revision: u64,
-        answer: Answer<(Preview, Images)>,
+        answer: Answer<(PreviewContent, Images)>,
     },
     /// Ссылка открыта браузером или нет.
     Browsed {

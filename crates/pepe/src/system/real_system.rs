@@ -10,7 +10,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
 use pepe_lib::{
     diag::checks,
     files::{SystemTrash, Trash, disk::save, file_ops},
@@ -20,14 +20,14 @@ use pepe_lib::{
     platform::{self, environment, requirements},
     search::files::project_files,
     vcs::{
-        branch_review::{self, NETWORK},
+        branch_review::{self, GIT_NETWORK_TIMEOUT},
         git,
     },
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
         pdf::Document,
-        preview::{self, Preview},
+        preview::{self, PreviewContent},
         preview_images::Images,
     },
 };
@@ -124,7 +124,7 @@ impl System for RealSystem {
         store::stamp(path)
     }
 
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
+    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         store::read(path, wanted)
     }
 
@@ -261,10 +261,10 @@ impl System for RealSystem {
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement> {
         let home = platform::home().unwrap_or_default();
         let data = platform::data().unwrap_or_default();
-        let look = |name: &str| process::tool(name, &home);
+        let style = |name: &str| process::tool(name, &home);
         let has = |path: &Path| path.is_file();
 
-        environment::check_environment(claude, servers, look, has, grammars::available, &data)
+        environment::check_environment(claude, servers, style, has, grammars::available, &data)
     }
 
     fn install(&self, missing: Installable) -> InstallResult {
@@ -303,7 +303,9 @@ impl System for RealSystem {
     }
 
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String> {
-        let run = |arguments: &[&str]| process::call("git", arguments, Some(root), None, NETWORK);
+        let run = |arguments: &[&str]| {
+            process::call("git", arguments, Some(root), None, GIT_NETWORK_TIMEOUT)
+        };
         let tracked = format!("origin/{name}");
         let done = match remote {
             true => {
@@ -354,7 +356,7 @@ impl System for RealSystem {
         checks::inspect_job(job)
     }
 
-    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {
         let preview = preview::parse(path, text, &mut images);
 
         (preview, images)

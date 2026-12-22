@@ -5,7 +5,7 @@ use std::fmt::{self, Formatter};
 use super::text;
 use crate::text::{CountNoun, Phrase, UiText};
 use crate::util::plural;
-use pepe_core::PatternError;
+use pepe_core::PatternErrorKind;
 
 pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result {
     match phrase {
@@ -67,26 +67,26 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NoCheckSetting(key) => write!(f, "у проверки нет настройки \"{key}\""),
         Phrase::UnknownModule(name) => write!(f, "нет модуля языка \"{name}\""),
         Phrase::NoAct(id) => write!(f, "нет действия \"{id}\""),
-        Phrase::BadStroke(piece) => write!(
+        Phrase::BadShortcut(piece) => write!(
             f,
             "сочетание \"{piece}\" не распознано: знаки - именами, буквы - латиницей"
         ),
         Phrase::FixedAct(name) => write!(f, "действие \"{name}\" неизменяемо"),
-        Phrase::LockedStroke { stroke, context } => {
-            write!(f, "{stroke} {context} неизменяемо")
+        Phrase::LockedShortcut { shortcut, context } => {
+            write!(f, "{shortcut} {context} неизменяемо")
         }
-        Phrase::TypingStroke { stroke, context } => write!(
+        Phrase::TypingShortcut { shortcut, context } => write!(
             f,
-            "{stroke} набирает текст {context}: нужен Ctrl, Alt или Super"
+            "{shortcut} набирает текст {context}: нужен Ctrl, Alt или Super"
         ),
-        Phrase::StrokeCollision {
-            stroke,
+        Phrase::ShortcutCollision {
+            shortcut,
             context,
             first,
             second,
         } => write!(
             f,
-            "{stroke} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
+            "{shortcut} у двух действий {context}: \"{first}\" и \"{second}\", работает \"{first}\""
         ),
         Phrase::OnOff { what, value } => {
             write!(f, "{what} включается словом on или off, а не \"{value}\"")
@@ -121,14 +121,14 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::NotWrittenFiles { first, count } => {
             write!(f, "{first}; не записано файлов: {count}")
         }
-        Phrase::BadPattern { at, problem } => {
+        Phrase::PatternError { at, problem } => {
             write!(f, "знак {}: ", at + 1)?;
             match problem {
-                PatternError::Unclosed(bracket) => write!(f, "не закрыта {bracket}"),
-                PatternError::Unopened => write!(f, "лишняя )"),
-                PatternError::NothingToRepeat => write!(f, "повтор без знака"),
-                PatternError::Escape => write!(f, "неизвестное после \\"),
-                PatternError::Other => write!(f, "ошибка в выражении"),
+                PatternErrorKind::Unclosed(bracket) => write!(f, "не закрыта {bracket}"),
+                PatternErrorKind::Unopened => write!(f, "лишняя )"),
+                PatternErrorKind::NothingToRepeat => write!(f, "повтор без знака"),
+                PatternErrorKind::Escape => write!(f, "неизвестное после \\"),
+                PatternErrorKind::Other => write!(f, "ошибка в выражении"),
             }
         }
         Phrase::Replaced { count, files } => write!(
@@ -170,11 +170,15 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         ),
         Phrase::Act { act, name } => write!(f, "{} {name}", text(act)),
         Phrase::ActCount { act, count } => write!(f, "{}: {count}", text(act)),
-        Phrase::Done { back, what } => match back {
+        Phrase::Done { is_undo, what } => match is_undo {
             true => write!(f, "отменено: {what}"),
             false => write!(f, "повторено: {what}"),
         },
-        Phrase::NotDone { back, what, reason } => match back {
+        Phrase::NotDone {
+            is_undo,
+            what,
+            reason,
+        } => match is_undo {
             true => write!(f, "не отменено: {what}: {reason}"),
             false => write!(f, "не повторено: {what}: {reason}"),
         },
@@ -300,8 +304,8 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::Overload(at, of) => write!(f, "{at} из {of}"),
         Phrase::ChangedActs(count) => write!(f, "Изменённые · {count}"),
         Phrase::KeyErrors(count) => write!(f, "Ошибки · {count}"),
-        Phrase::NothingOn(stroke) => write!(f, "На {stroke} ничего нет"),
-        Phrase::StrokeOf(act) => write!(f, "Уже у \"{act}\""),
+        Phrase::NothingOn(shortcut) => write!(f, "На {shortcut} ничего нет"),
+        Phrase::ShortcutTakenBy(act) => write!(f, "Уже у \"{act}\""),
         Phrase::WorksHere { context, act } => {
             write!(f, "{context} работает это, в остальных местах - \"{act}\"")
         }
@@ -311,7 +315,7 @@ pub(in crate::text) fn phrase(phrase: Phrase, f: &mut Formatter) -> fmt::Result 
         Phrase::OverlappedBy { context, act } => write!(f, "{context} перекрыто: \"{act}\""),
         Phrase::TakenBy(act) => write!(f, "занято: \"{act}\""),
         Phrase::NeighborHas { context, act } => write!(f, "{context}: \"{act}\""),
-        Phrase::TakenFrom { stroke, act } => write!(f, "{stroke} снято с \"{act}\""),
+        Phrase::TakenFrom { shortcut, act } => write!(f, "{shortcut} снято с \"{act}\""),
         Phrase::ChangedCount(count) => write!(f, "Изменено: {count}"),
         Phrase::Deprecated(text) => write!(f, "**Устарело.** {text}"),
         Phrase::NoGrammarFile(name) => {

@@ -2,11 +2,11 @@ use std::path::PathBuf;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
 /// Поле имени в строке дерева.
-pub const NAME: AreaRef = AreaRef {
+pub const NAME: AreaKey = AreaKey {
     component: ComponentId::FileOps,
     area: AreaId::NameField,
 };

@@ -85,7 +85,7 @@ impl Theme {
                 ],
                 0xece9e5,
             ),
-            slant: {
+            font_style: {
                 let slants = table(
                     &[
                         ("comment", ITALIC as u32),
@@ -162,7 +162,7 @@ impl Theme {
                 ],
                 0x24292f,
             ),
-            slant: [ROMAN; SCOPES.len()],
+            font_style: [ROMAN; SCOPES.len()],
         }
         .with_files()
     };
@@ -221,7 +221,7 @@ impl Theme {
                 ],
                 0xcdd6f4,
             ),
-            slant: [ROMAN; SCOPES.len()],
+            font_style: [ROMAN; SCOPES.len()],
         }
         .with_files()
     };
@@ -280,7 +280,7 @@ impl Theme {
                 ],
                 0x4a3f2f,
             ),
-            slant: [ROMAN; SCOPES.len()],
+            font_style: [ROMAN; SCOPES.len()],
         }
         .with_files()
     };
@@ -339,7 +339,7 @@ impl Theme {
                 ],
                 0xc8d6c3,
             ),
-            slant: [ROMAN; SCOPES.len()],
+            font_style: [ROMAN; SCOPES.len()],
         }
         .with_files()
     };

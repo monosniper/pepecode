@@ -1,5 +1,5 @@
-//! Значки интерфейса и типов файлов: набор ДС (`set`), растр со сглаживанием и его кэш; значок
-//! типа файла с цветом (`file_sign`), значок на фоне (`icon_badge`).
+//! Значки интерфейса и типов файлов: значки `assets/icons` (`set`), растр со сглаживанием и его кэш; значок
+//! типа файла с цветом (`file_icon`), значок на фоне (`icon_badge`).
 
 mod set;
 
@@ -14,13 +14,13 @@ use crate::{
     theme::FileKind,
 };
 
-/// Часть рисунка: путь SVG в сетке мастера, обведённый линией или залитый.
+/// Часть рисунка: путь SVG в сетке значка, обведённый линией или залитый.
 pub(crate) enum IconPath {
     Line(&'static str),
     Fill(&'static str),
 }
 
-/// Мастер значка ДС: 12 - бейджи, пилюли, флажки; 16 - строки, кнопки, меню, заголовок;
+/// Размер сетки значка: 12 - бейджи, пилюли, флажки; 16 - строки, кнопки, меню, заголовок;
 /// 20 - пустые состояния и крупные значки просмотра.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
 pub enum Size {
@@ -63,7 +63,7 @@ pub(crate) struct IconCache {
 }
 
 impl IconCache {
-    /// Растр значка `icon` мастера `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
+    /// Растр значка `icon` размера сетки `size` при масштабе `scale`; масштаб сменился - кэш пустеет.
     pub(crate) fn get(&mut self, icon: Icon, size: Size, scale: f32) -> &[u8] {
         if self.scale != scale {
             *self = Self {
@@ -77,7 +77,7 @@ impl IconCache {
 }
 
 impl IconCache {
-    /// Единственное рисование значка: значок `icon` мастера `size` цветом `color` от точки `at`
+    /// Единственное рисование значка: значок `icon` размера сетки `size` цветом `color` от точки `at`
     /// (левый край округляется до пикселя: линии набора стоят на сетке).
     pub(crate) fn draw(
         &mut self,
@@ -95,14 +95,14 @@ impl IconCache {
             let place = (x, y, x + side as f32, y + side as f32);
             crate::draw::draw_log::log_drawn(
                 crate::draw::draw_log::Kind::Icon(icon),
-                canvas.area,
+                canvas.rect,
                 place,
                 color,
             );
         }
         let alpha = self.get(icon, size, scale);
         let left = left.round() as i32;
-        let width = canvas.area.width as i32;
+        let width = canvas.rect.width as i32;
         let (from, to) = (
             (-left).clamp(0, side as i32),
             (width - left).clamp(0, side as i32),
@@ -246,12 +246,12 @@ const BY_EXTENSION: [Entry; 37] = [
 ];
 
 /// Значок файла с именем `name`: по имени целиком, иначе по расширению, иначе общий.
-pub fn file(name: &str) -> Icon {
+pub fn file_icon(name: &str) -> Icon {
     entry(name).map_or(Icon::File, |&(_, icon, _)| icon)
 }
 
 /// Тип файла с именем `name` для цвета значка; `None` - значок цвета третичного текста.
-pub(crate) fn kind(name: &str) -> Option<FileKind> {
+pub(crate) fn file_kind(name: &str) -> Option<FileKind> {
     entry(name).and_then(|&(.., kind)| kind)
 }
 
@@ -278,21 +278,21 @@ mod tests {
 
     #[test]
     fn icon_is_picked_by_the_name_then_by_the_extension() {
-        assert_eq!(file("main.rs"), Icon::LogoRust);
-        assert_eq!(file("INDEX.PHP"), Icon::LogoPhp);
-        assert_eq!(file("x.tsx"), Icon::LogoReact);
-        assert_eq!(file("LICENSE"), Icon::LogoLicense);
-        assert_eq!(file("Makefile"), Icon::Terminal);
-        assert_eq!(file("archive.tar.gz"), Icon::Archive);
-        assert_eq!(file("logo.PNG"), Icon::Image);
-        assert_eq!(file("README"), Icon::File);
-        assert_eq!(file(".env"), Icon::Sliders);
-        assert_eq!(file("Dockerfile.dev"), file("dockerfile"));
-        assert_eq!(file("dockerfile-notes.md"), file("a.md"));
-        assert_eq!(kind("a.PHP"), Some(FileKind::Php));
-        assert_eq!(kind("x.tsx"), Some(FileKind::Script));
-        assert_eq!(kind("pack.tar.gz"), Some(FileKind::Archive));
-        assert_eq!(kind("README"), None);
+        assert_eq!(file_icon("main.rs"), Icon::LogoRust);
+        assert_eq!(file_icon("INDEX.PHP"), Icon::LogoPhp);
+        assert_eq!(file_icon("x.tsx"), Icon::LogoReact);
+        assert_eq!(file_icon("LICENSE"), Icon::LogoLicense);
+        assert_eq!(file_icon("Makefile"), Icon::Terminal);
+        assert_eq!(file_icon("archive.tar.gz"), Icon::Archive);
+        assert_eq!(file_icon("logo.PNG"), Icon::Image);
+        assert_eq!(file_icon("README"), Icon::File);
+        assert_eq!(file_icon(".env"), Icon::Sliders);
+        assert_eq!(file_icon("Dockerfile.dev"), file_icon("dockerfile"));
+        assert_eq!(file_icon("dockerfile-notes.md"), file_icon("a.md"));
+        assert_eq!(file_kind("a.PHP"), Some(FileKind::Php));
+        assert_eq!(file_kind("x.tsx"), Some(FileKind::Script));
+        assert_eq!(file_kind("pack.tar.gz"), Some(FileKind::Archive));
+        assert_eq!(file_kind("README"), None);
     }
 
     #[test]
@@ -318,11 +318,11 @@ mod tests {
         let column = |alpha: &[u8], side: usize, x: usize| -> Vec<u8> {
             (0..side).map(|y| alpha[y * side + x]).collect()
         };
-        let lit = |column: Vec<u8>| column.iter().filter(|&&a| a > 0).count();
+        let hovered = |column: Vec<u8>| column.iter().filter(|&&a| a > 0).count();
         assert_eq!(column(&alpha, 16, 8)[8], 255);
-        assert_eq!(lit(column(&alpha, 16, 8)), 1);
+        assert_eq!(hovered(column(&alpha, 16, 8)), 1);
         let alpha = rasters.get(Icon::Minus, Size::S16, 2.0).to_vec();
-        assert_eq!(lit(column(&alpha, 32, 16)), 2);
+        assert_eq!(hovered(column(&alpha, 32, 16)), 2);
         assert_eq!(column(&alpha, 32, 16)[17], 255);
     }
 

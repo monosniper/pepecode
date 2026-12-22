@@ -5,25 +5,25 @@ use std::time::Duration;
 
 use pepe_ui::text::{UiText, t};
 
-use super::harness::{self, HEAD, HEIGHT, Harness, LINE, WIDTH, in_both_orders};
+use super::harness::{self, HEIGHT, Harness, ROW_HEIGHT, TITLE_BUTTON_Y, WIDTH, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        input::{Cursor, Input, InputSource},
-        view::{AreaId, AreaRef, Point, Rect, WindowView},
+        input::{CursorIcon, HitSpot, Input},
+        view::{AreaId, AreaKey, Point, Rect, WindowView},
     },
-    layout::view::FRAME,
-    layout::view::PROMPT,
+    layout::view::WINDOW_BACKGROUND,
     panes::view::ShownFiles,
+    search::view::INPUT_LINE,
     texts::view::{Caret, Viewport},
 };
 
-const MENU: AreaRef = AreaRef {
+const MENU: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Menu,
 };
 
-const MODAL: AreaRef = AreaRef {
+const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Modal,
 };
@@ -163,7 +163,7 @@ fn menu_by_its_line(h: &Harness) -> Rect {
         .find(|(_, text)| text == "x11")
         .expect("строки нет");
     assert!(
-        (menu.y - line.y - LINE - TOP).abs() < 1e-6,
+        (menu.y - line.y - ROW_HEIGHT - TOP).abs() < 1e-6,
         "{menu:?} {line:?}"
     );
 
@@ -186,19 +186,19 @@ fn menu_keeps_to_its_line_to_a_point() {
         h.menu_at_caret("a.rs");
         let together = |h: &Harness| {
             let menu = h.rows(&MENU)[0].0.y;
-            let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+            let position = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
             let rows = h.rows(&h.text_area("a.rs"));
-            let row = rows.iter().find(|row| row.1 == cursor.line.to_string());
+            let row = rows.iter().find(|row| row.1 == position.line.to_string());
 
             menu - row.expect("строки нет").0.y
         };
-        assert_eq!(together(h), 1.25 * (LINE + TOP));
+        assert_eq!(together(h), 1.25 * (ROW_HEIGHT + TOP));
         h.wheel(at, 1.0);
         let top = |h: &Harness| h.rows(&MENU)[0].0.y;
         let start = top(h);
         for _ in 0..40 {
             h.advance_and_wake(Duration::from_millis(7));
-            assert_eq!(together(h), 1.25 * (LINE + TOP));
+            assert_eq!(together(h), 1.25 * (ROW_HEIGHT + TOP));
         }
         assert!(top(h) < start - 50.0, "меню ехало");
     });
@@ -215,12 +215,12 @@ fn menu_at_the_text_rides_with_its_line_and_is_pressed_where_it_is_drawn() {
             h.wait(40);
         }
         let after = menu_by_its_line(h);
-        assert!((before.y - after.y - 3.0 * LINE).abs() < 1e-6);
+        assert!((before.y - after.y - 3.0 * ROW_HEIGHT).abs() < 1e-6);
 
         scroll(h, -1.0);
         h.wait(20);
         let menu = menu_by_its_line(h);
-        assert!(menu.y < before.y - LINE, "ещё едет");
+        assert!(menu.y < before.y - ROW_HEIGHT, "ещё едет");
         h.click_label(&MENU, "Отменить");
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(h.text("a.rs"), lines());
@@ -236,16 +236,16 @@ fn pointer_is_rechecked_when_a_window_opens_under_it() {
             x: WIDTH / 2.0,
             y: HEIGHT / 2.0 + 1.0,
         });
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         h.quit();
         let button = h.label(&MODAL, t(UiText::Cancel));
         h.key("Esc");
         h.exec.move_pointer(button);
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         h.quit();
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.key("Esc");
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
     });
 }
 
@@ -260,7 +260,7 @@ fn pointer_is_rechecked_on_every_frame_of_the_animation() {
         };
         // Меню наезжает на неподвижный указатель.
         h.wheel(at, -1.0);
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         let mut seen = Vec::new();
         for _ in 0..9 {
             let menu = menu_by_its_line(h);
@@ -269,24 +269,27 @@ fn pointer_is_rechecked_on_every_frame_of_the_animation() {
                 .iter()
                 .all(|by| menu.contains(Point { y: at.y + by, ..at }));
             let expected = if inside {
-                Cursor::Pointer
+                CursorIcon::Pointer
             } else if menu.contains(at) {
-                Cursor::Default
+                CursorIcon::Default
             } else {
-                Cursor::Text
+                CursorIcon::Text
             };
-            assert_eq!(h.exec.cursor(), expected, "{menu:?}");
+            assert_eq!(h.exec.cursor_icon(), expected, "{menu:?}");
             seen.push(expected);
             h.wait(20);
         }
-        assert!(seen.contains(&Cursor::Text) && seen.contains(&Cursor::Pointer));
+        assert!(seen.contains(&CursorIcon::Text) && seen.contains(&CursorIcon::Pointer));
     });
 }
 
 #[test]
 fn targets_of_one_area_get_leave_and_enter() {
     in_both_orders(&[], |h| {
-        let frame = |x| Point { x, y: HEAD };
+        let frame = |x| Point {
+            x,
+            y: TITLE_BUTTON_Y,
+        };
         h.exec.move_pointer(frame(5.0));
         h.exec.counts = Default::default();
         h.exec.move_pointer(frame(6.0));
@@ -297,7 +300,7 @@ fn targets_of_one_area_get_leave_and_enter() {
                 .counts
                 .inputs
                 .iter()
-                .filter(|(area, _)| *area == FRAME);
+                .filter(|(area, _)| *area == WINDOW_BACKGROUND);
 
             of.map(|(_, it)| it.clone()).filter(edge).collect()
         };
@@ -306,8 +309,8 @@ fn targets_of_one_area_get_leave_and_enter() {
         assert_eq!(
             inputs(h),
             [
-                Input::Leave(InputSource::MenuButton),
-                Input::Enter(InputSource::CloseButton)
+                Input::Leave(HitSpot::MenuButton),
+                Input::Enter(HitSpot::CloseButton)
             ]
         );
     });
@@ -333,15 +336,15 @@ fn text_with_two_places_is_laid_by_the_one_above_and_drawn_in_both() {
         assert_eq!(drawn.len(), 2);
         assert!(drawn.iter().all(|list| !list.is_empty()));
         assert_ne!(drawn[0][0].0, drawn[1][0].0);
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
 
         // Нажатие в предпросмотре - по его переносу, фокус - у текста в нём.
         h.click(&area, 1, 2);
-        let column = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column;
+        let column = h.see::<Caret>(&h.path("a.rs")).unwrap().position.column;
         assert!(column > 20, "{column}");
         assert_eq!(h.focus(), area);
         h.key("Esc");
-        assert!(!h.visible(&PROMPT));
+        assert!(!h.visible(&INPUT_LINE));
         assert_eq!((rows(h, "a.rs"), h.focus()), (1, area.clone()));
         assert_eq!(h.exec.drawn(&area).count(), 1);
 

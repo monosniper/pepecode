@@ -9,7 +9,7 @@ impl Servers {
         for (path, _, language) in texts(cx) {
             let process = self.processes.get(command);
             if self.command(language.module()) == Some(command)
-                && process.is_some_and(|process| !process.docs.contains_key(path))
+                && process.is_some_and(|process| !process.sent_texts.contains_key(path))
             {
                 self.sync_text(path, cx);
             }
@@ -32,16 +32,16 @@ impl Servers {
             return;
         };
         process.send(path, (text, language), cx);
-        let Some(abilities) = &process.abilities else {
+        let Some(known_features) = &process.known_features else {
             return;
         };
         let mut asks = Vec::new();
-        if !abilities.legend.is_empty() {
-            let legend = abilities.legend.clone();
+        if !known_features.legend.is_empty() {
+            let legend = known_features.legend.clone();
             let tokens = ask::tokens(&process.sub, &text.snapshot, legend);
             asks.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
         }
-        if abilities.capabilities.symbols {
+        if known_features.features.symbols {
             let outline = ask::symbols(&process.sub, path);
             asks.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
@@ -65,18 +65,18 @@ impl Servers {
         let late = self.due.contains_key(path);
         for command in self.processes.ids() {
             let held = self.processes.get(&command);
-            if Some(&command) == but || held.is_none_or(|it| !it.docs.contains_key(path)) {
+            if Some(&command) == but || held.is_none_or(|it| !it.sent_texts.contains_key(path)) {
                 continue;
             }
             let Some(process) = self.processes.get_mut(&command, cx) else {
                 continue;
             };
-            if let Some(sent) = process.docs.remove(path) {
-                let touch = match sent.unchanged && !late {
+            if let Some(sent) = process.sent_texts.remove(path) {
+                let invalidation = match sent.unchanged && !late {
                     true => Invalidation::Nothing,
                     false => Invalidation::File(path.clone()),
                 };
-                process.note(touch, DocumentNotice::Close(path.clone()), cx);
+                process.note(invalidation, DocumentNotice::Close(path.clone()), cx);
             }
         }
     }
@@ -98,7 +98,7 @@ impl Servers {
         let Some((_, process)) = self.ready(language.module()) else {
             return;
         };
-        if !process.docs.contains_key(path) {
+        if !process.sent_texts.contains_key(path) {
             self.sync_text(path, cx);
             self.retry(cx);
         } else if !process.knows(path, text.revision()) {

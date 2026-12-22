@@ -2,7 +2,7 @@
 
 use super::{
     harness::{Harness, in_both_orders},
-    probes::ObserverRecord,
+    probes::ObserverLog,
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -31,7 +31,7 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
             [(2, "замечание 1".into())],
             "замечание сдвинуто тем же тактом"
         );
-        assert_eq!(h.see::<Caret>(&a).unwrap().cursor.line, 1);
+        assert_eq!(h.see::<Caret>(&a).unwrap().position.line, 1);
         assert_eq!(
             h.see::<Journal>(&a)
                 .unwrap()
@@ -48,13 +48,13 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
             ViewTypeId::Area,
             ViewTypeId::Problems,
         ];
-        for family in texts {
+        for view_type in texts {
             let recomputed: Vec<_> = h
                 .exec
                 .counts
                 .views
                 .iter()
-                .filter(|(key, _)| key.view_type() == family)
+                .filter(|(key, _)| key.view_type() == view_type)
                 .collect();
             assert_eq!(recomputed.len(), 1, "{recomputed:?}");
             assert_eq!(*recomputed[0].1, 1, "{recomputed:?}");
@@ -138,7 +138,7 @@ fn receivers_of_one_event_read_the_same_whatever_their_order() {
         for _ in 0..3 {
             h.key("x");
         }
-        let marks = &h.see::<ObserverRecord>(&()).unwrap().marks;
+        let marks = &h.see::<ObserverLog>(&()).unwrap().marks;
         assert_eq!(marks, &[None, Some(1), Some(2)]);
     });
 }
@@ -167,7 +167,7 @@ fn vanished_instance_asks_for_a_frame() {
         h.key("x");
         h.rewrite("a.txt", "чужое");
         h.key("Ctrl+S");
-        let refused = h.start();
+        let refused = h.run_works();
         let frames = h.exec.frame_count();
         h.finish(refused);
         assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_none());
@@ -188,9 +188,9 @@ fn click_takes_the_near_edge_and_hover_takes_the_sign() {
         h.advance_and_wake(pepe_lib::hints::hover::HOVER_DELAY);
         h.settle();
         assert!(h.hint().unwrap().starts_with('a'));
-        h.press(at, Button::Left);
-        let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
-        assert_eq!(cursor.column, 1);
+        h.click_at(at, Button::Left);
+        let position = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
+        assert_eq!(position.column, 1);
     });
 }
 
@@ -217,7 +217,7 @@ fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
         for _ in 0..rows(h) {
             h.key("Down");
         }
-        let line = h.see::<Caret>(&path).unwrap().cursor;
+        let line = h.see::<Caret>(&path).unwrap().position;
         assert!(line.column > 0, "вниз - по рядам переноса");
     });
 }

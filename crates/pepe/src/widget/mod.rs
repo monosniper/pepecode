@@ -7,15 +7,19 @@ pub mod scrollbar;
 pub mod zoom;
 
 use pepe_ui::{
-    draw::{DrawList, Fonts, UiStyle, pen::Pen},
+    draw::{DrawList, Fonts, UiStyle, parts::Painter},
     keys::KeyAction,
 };
 
-/// Мерка без рисунка.
-pub fn with_measuring_pen<R>(look: &UiStyle, fonts: &Fonts, using: impl FnOnce(&Pen) -> R) -> R {
+/// Измерение без рисунка.
+pub fn with_measuring_pen<R>(
+    style: &UiStyle,
+    fonts: &Fonts,
+    using: impl FnOnce(&Painter) -> R,
+) -> R {
     let out = &mut DrawList::default();
 
-    using(&Pen { out, look, fonts })
+    using(&Painter { out, style, fonts })
 }
 
 /// Действия `parts` одним списком из `N`: область берёт действия поля или списка и свои.

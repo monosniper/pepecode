@@ -245,12 +245,12 @@ impl ServerEntry {
     }
 
     /// Готовая команда запуска, если программа и файлы каталога сервера `dir` на месте:
-    /// `look` ищет программу по имени, `has` - есть ли файл. Иначе - чего нет.
+    /// `style` ищет программу по имени, `has` - есть ли файл. Иначе - чего нет.
     pub fn located(
         &self,
         dir: &Path,
         home: &Path,
-        look: &dyn Fn(&str) -> Option<PathBuf>,
+        style: &dyn Fn(&str) -> Option<PathBuf>,
         has: &dyn Fn(&Path) -> bool,
     ) -> Result<Program, String> {
         let text = crate::infra::dirs::expand_home(&self.command, home);
@@ -260,13 +260,13 @@ impl ServerEntry {
             Some(inside) => {
                 let name = Path::new(inside).file_name().and_then(|name| name.to_str());
                 let placed = PathBuf::from(expand_dir(first, dir));
-                name.and_then(look)
+                name.and_then(style)
                     .or(Some(placed).filter(|path| has(path)))
             }
             None if first.contains('/') => {
                 Some(PathBuf::from(first)).filter(|path| path.is_relative() || has(path))
             }
-            None => look(first),
+            None => style(first),
         };
         let program = program.ok_or_else(|| Phrase::NoProgram(&first).to_string())?;
         let mut command = vec![program.into_os_string()];

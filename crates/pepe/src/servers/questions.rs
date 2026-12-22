@@ -6,9 +6,14 @@ use super::*;
 /// Вопросы.
 impl Servers {
     /// Просьба о местах поднимает и сервер, который ждал её.
-    pub(super) fn asked(&mut self, question: Question, asker: Responder<Self>, cx: &mut Cx<Self>) {
+    pub(super) fn asked(
+        &mut self,
+        question: ServerQuestion,
+        responder: Responder<Self>,
+        cx: &mut Cx<Self>,
+    ) {
         let text = cx.read::<Text>(&question.path);
-        if let (QuestionKind::Places(..), Some(language)) =
+        if let (QuestionKind::Locations(..), Some(language)) =
             (&question.kind, text.and_then(server_language))
         {
             let module = language.module();
@@ -21,22 +26,22 @@ impl Servers {
             }
         }
         let since = cx.now;
-        self.ask_or_wait(question, asker, since, cx);
+        self.ask_or_wait(question, responder, since, cx);
     }
 
     /// Вопрос - серверу от имени спросившего; рано - ждёт; некому или не о чем - отказ.
     pub(super) fn ask_or_wait(
         &mut self,
-        question: Question,
-        asker: Responder<Self>,
+        question: ServerQuestion,
+        responder: Responder<Self>,
         since: Instant,
         cx: &mut Cx<Self>,
     ) {
         let Some(text) = cx.read::<Text>(&question.path) else {
-            return refuse(asker, NoAnswerReason::Stale, cx);
+            return refuse(responder, NoAnswerReason::Stale, cx);
         };
         let language = server_language(text);
-        let places = matches!(question.kind, QuestionKind::Places(..));
+        let places = matches!(question.kind, QuestionKind::Locations(..));
         let custom = cx.read::<ToolCommands>(&()).map(|tools| &tools.servers);
         let entry = |language: Language| registry::entry(language.module(), custom?);
         let Some(language) = language.filter(|&language| entry(language).is_some()) else {
@@ -45,14 +50,14 @@ impl Servers {
                 cx.send(StatusMsg::Show(none));
             }
 
-            return refuse(asker, NoAnswerReason::NoServer, cx);
+            return refuse(responder, NoAnswerReason::NoServer, cx);
         };
         let module = language.module();
         // Подсказки в коде - о тексте, который сервер узнал, иерархия - о проекте.
         let waits = matches!(question.kind, QuestionKind::Inlays(_));
         let about = !waits && !matches!(question.kind, QuestionKind::TypeHierarchy(_));
         if about && question.revision != text.revision() {
-            return refuse(asker, NoAnswerReason::Stale, cx);
+            return refuse(responder, NoAnswerReason::Stale, cx);
         }
         let able = |process: &RunningServer| {
             !(question.kind.needs_indexed_project() && process.is_indexing())
@@ -64,12 +69,12 @@ impl Servers {
                 self.prepare(language, cx);
             }
             if !(waits || places) || !self.is_expected(module) {
-                return refuse(asker, NoAnswerReason::NotReady, cx);
+                return refuse(responder, NoAnswerReason::NotReady, cx);
             }
             if let Some(waiting) = self.waiting.get_mut(&(), cx) {
                 waiting.0.push(WaitingQuestion {
                     question,
-                    asker,
+                    responder,
                     since,
                     module,
                 });
@@ -79,16 +84,16 @@ impl Servers {
         let Some(process) = self.processes.get_mut(&command, cx) else {
             return;
         };
-        let abilities = process.abilities.as_ref();
-        if let Some(why) = abilities.and_then(|it| question.kind.refusal(&it.capabilities)) {
-            return refuse(asker, why, cx);
+        let known_features = process.known_features.as_ref();
+        if let Some(why) = known_features.and_then(|it| question.kind.refusal(&it.features)) {
+            return refuse(responder, why, cx);
         }
         if about {
             process.send(&question.path, (text, language), cx);
         }
         let revision = text.revision();
         let query = ask::query(&process.sub, &text.snapshot, question.kind);
-        cx.answer_with_query(asker, query, move |answer| {
+        cx.answer_with_query(responder, query, move |answer| {
             let said = |found| TextAnswer { revision, found };
             match answer {
                 Answer::Cached(ServerReply(Ok(found))) => ServerResponse::Cached(said(found)),
@@ -116,7 +121,7 @@ impl Servers {
             .map(|it| std::mem::take(&mut it.0))
             .unwrap_or_default()
         {
-            self.ask_or_wait(wait.question, wait.asker, wait.since, cx);
+            self.ask_or_wait(wait.question, wait.responder, wait.since, cx);
         }
     }
 
@@ -138,7 +143,7 @@ impl Servers {
             return;
         };
         for wait in waiting.0.extract_if(.., |wait| gone(wait)) {
-            refuse(wait.asker, why.clone(), cx);
+            refuse(wait.responder, why.clone(), cx);
         }
     }
 

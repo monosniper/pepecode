@@ -17,7 +17,7 @@ use crate::{
     },
     popup::{
         Popup,
-        msg::{PopupAnswer, PopupRequest, Question, QuestionOption},
+        msg::{PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     texts::{msg::TextsMsg, view::Text},
 };
@@ -49,7 +49,7 @@ pub struct UnsavedChanges {
 
 /// Кто спросил о смене проекта и записи каких файлов она ждёт после "Сохранить".
 struct ProjectSwitch {
-    asker: Responder<UnsavedChanges>,
+    responder: Responder<UnsavedChanges>,
     files_to_save: Option<FileRevisions>,
 }
 
@@ -79,7 +79,7 @@ fn question(exit: bool, files: &FileRevisions) -> PopupRequest {
     };
     let row = |path: &PathBuf| (path.to_string_lossy().into_owned(), true);
 
-    PopupRequest::Question(Question {
+    PopupRequest::Question(PopupQuestion {
         title: t(title).into(),
         text: t(UiText::UnsavedWillBeLost).into(),
         checks: files.keys().map(row).collect(),
@@ -92,7 +92,7 @@ fn question(exit: bool, files: &FileRevisions) -> PopupRequest {
         primary: SAVE_BUTTON,
         cancel: Some(CANCEL_BUTTON),
         save: Some((SAVE_BUTTON, exit)),
-        ..Question::default()
+        ..PopupQuestion::default()
     })
 }
 
@@ -195,12 +195,12 @@ impl UnsavedChanges {
     }
 
     /// Сменить проект: правок нет - сразу, есть - с вопросом; прежний спросивший получает отказ.
-    fn switch_project(&mut self, asker: Responder<UnsavedChanges>, cx: &mut Cx<Self>) {
+    fn switch_project(&mut self, responder: Responder<UnsavedChanges>, cx: &mut Cx<Self>) {
         self.answer_switch(false, cx);
         let dirty = cx.ids::<Text>().filter(|path| is_dirty(path, cx));
         let dirty: Vec<PathBuf> = dirty.cloned().collect();
         if dirty.is_empty() {
-            return cx.answer(asker, Reply::Answered(true));
+            return cx.answer(responder, Reply::Answered(true));
         }
         let waiting = Self::file_revisions(dirty, cx);
         let question = question(false, &waiting);
@@ -210,7 +210,7 @@ impl UnsavedChanges {
             rows,
         });
         self.project_switch = Some(ProjectSwitch {
-            asker,
+            responder,
             files_to_save: None,
         });
         cx.ask::<Popup>(question, SWITCH_PROJECT, UnsavedChangesMsg::SwitchAnswered);
@@ -221,8 +221,8 @@ impl UnsavedChanges {
         if self.switch_question.take().is_some() {
             cx.cancel(SWITCH_PROJECT);
         }
-        if let Some(ProjectSwitch { asker, .. }) = self.project_switch.take() {
-            cx.answer(asker, Reply::Answered(go));
+        if let Some(ProjectSwitch { responder, .. }) = self.project_switch.take() {
+            cx.answer(responder, Reply::Answered(go));
         }
     }
 
@@ -327,7 +327,7 @@ impl Component for UnsavedChanges {
                     _ => {}
                 }
             }
-            UnsavedChangesMsg::SwitchProject(asker) => self.switch_project(asker, cx),
+            UnsavedChangesMsg::SwitchProject(responder) => self.switch_project(responder, cx),
             UnsavedChangesMsg::SwitchAnswered(answer) => {
                 let Some(asked) = self.switch_question.take() else {
                     return;
@@ -355,7 +355,7 @@ impl Component for UnsavedChanges {
                 if self
                     .project_switch
                     .as_ref()
-                    .is_some_and(|it| it.asker.id() == id)
+                    .is_some_and(|it| it.responder.id() == id)
                 {
                     self.project_switch = None;
                     self.answer_switch(false, cx);
@@ -425,13 +425,16 @@ impl Component for UnsavedChanges {
     }
 }
 
-/// Смена проекта спрашивает `Guard`: несохранённое не теряется молча.
+/// Смена проекта спрашивает `UnsavedChanges`: несохранённое не теряется молча.
 impl Service for UnsavedChanges {
     type Question = CanSwitchProject;
     type Reply = bool;
 
-    fn question_msg(_: CanSwitchProject, asker: Responder<UnsavedChanges>) -> UnsavedChangesMsg {
-        UnsavedChangesMsg::SwitchProject(asker)
+    fn question_msg(
+        _: CanSwitchProject,
+        responder: Responder<UnsavedChanges>,
+    ) -> UnsavedChangesMsg {
+        UnsavedChangesMsg::SwitchProject(responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> UnsavedChangesMsg {

@@ -2,28 +2,28 @@
 
 use std::time::{Duration, Instant};
 
-use super::{InputSource, TooltipText};
-use crate::exec::view::AreaRef;
+use super::{HitSpot, TooltipText};
+use crate::exec::view::AreaKey;
 
 /// Сколько указатель стоит на месте до подсказки-строки.
 const TOOLTIP_DELAY: Duration = Duration::from_millis(500);
 
-type HoveredSpot = (AreaRef, InputSource);
+type AreaSpot = (AreaKey, HitSpot);
 
 #[derive(Default)]
 pub(super) struct TooltipTimer {
     /// Место под указателем и срок его подсказки.
-    hovered: Option<(HoveredSpot, Instant)>,
+    hovered: Option<(AreaSpot, Instant)>,
     /// Когда подсказку показывали последний раз.
     last_shown: Option<Instant>,
 }
 
 impl TooltipTimer {
-    /// Когда показать подсказку `text` места `place`: не позже `now` - уже показывать. Сразу
+    /// Когда показать подсказку места под указателем `under`: не позже `now` - уже показывать. Сразу
     /// после соседней пауза не выдерживается.
     pub(super) fn show_at(
         &mut self,
-        under: Option<(HoveredSpot, &TooltipText)>,
+        under: Option<(AreaSpot, &TooltipText)>,
         now: Instant,
     ) -> Option<Instant> {
         let Some((place, text)) = under else {

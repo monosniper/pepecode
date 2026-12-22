@@ -89,7 +89,7 @@ fn main() -> ExitCode {
             exec.send(ServersMsg::Review);
             exec.send(SessionMsg::Review);
             let label = launch.label;
-            exec.send(VcsMsg::Review { base, label });
+            exec.send(VcsMsg::ReviewWindow { base, label });
         }
         if let Some(path) = journal {
             exec.send(StatusMsg::Journal(path));

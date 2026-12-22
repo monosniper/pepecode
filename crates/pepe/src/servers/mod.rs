@@ -17,14 +17,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::joined;
+use pepe_core::merge_changes;
 use pepe_lib::{
     hints::breadcrumbs,
     infra::panics::NOTICE,
     lsp::{
         self, Program, Progress,
-        indexing::{Indexing, ProgressUpdate},
         registry::{self, Install, ServerOverride},
+        server_progress::{ProgressUpdate, ServerProgress},
         sync::range_change,
     },
 };
@@ -46,7 +46,10 @@ use crate::{
             SubscriptionSource, WorkQueue,
         },
     },
-    requirements::{Requirements, msg as need},
+    requirements::{
+        Requirements,
+        msg::{RequirementAnswer, RequirementQuestion},
+    },
     status::msg::StatusMsg,
     system::{
         DocumentNotice, KnownServerFeatures, ServerAnswer, ServerEvent, ServerReply, ServerStart,
@@ -54,7 +57,7 @@ use crate::{
     },
     texts::view::{Decorations, Journal, Text, TextView},
 };
-use msg::{NoAnswerReason, Question, QuestionKind, ServerResponse, ServersMsg, TextAnswer};
+use msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse, ServersMsg, TextAnswer};
 use text_info::{FileProblems, OutlineState, Tokens};
 use view::{
     LanguageServer, LanguageServerView, Outline, OutlineView, Problems, ServerActivity,
@@ -73,7 +76,7 @@ const TYPING_DEADLINE: &str = "пауза набора";
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ServerStage {
     Idle,
-    /// `Need` спрошен, можно ли ставить.
+    /// `Requirements` спрошен, можно ли ставить.
     AwaitingPermission,
     /// Команда находится или ставится.
     Providing,
@@ -95,12 +98,12 @@ struct RunningServer {
     sub: Subscription,
     started: Instant,
     /// `None` - на приветствие не ответил.
-    abilities: Option<Box<KnownServerFeatures>>,
-    indexing: Indexing,
+    known_features: Option<Box<KnownServerFeatures>>,
+    indexing: ServerProgress,
     /// С какого времени он без перерыва занят.
     busy: Option<Instant>,
     percent: Option<u64>,
-    docs: BTreeMap<PathBuf, SentText>,
+    sent_texts: BTreeMap<PathBuf, SentText>,
 }
 
 /// Текст, отправленный серверу.
@@ -112,8 +115,8 @@ struct SentText {
 
 /// Вопрос, который ждёт сервера или текста у него.
 struct WaitingQuestion {
-    question: Question,
-    asker: Responder<Servers>,
+    question: ServerQuestion,
+    responder: Responder<Servers>,
     since: Instant,
     /// Модуль языка.
     module: usize,
@@ -149,9 +152,9 @@ views_from_state! { Servers {
 } }
 
 impl ComputeView<LanguageServer> for LanguageModule {
-    fn compute_view(&self, _: &usize, seen: &mut TrackingReader) -> LanguageServerView {
+    fn compute_view(&self, _: &usize, views: &mut TrackingReader) -> LanguageServerView {
         let command = self.command.as_ref();
-        let running = command.and_then(|command| seen.read::<ServerActivity>(command));
+        let running = command.and_then(|command| views.read::<ServerActivity>(command));
         let state = match (self.stage, command) {
             (ServerStage::Providing, _) => ServerState::Preparing,
             (_, Some(command)) if command.is_empty() => ServerState::Absent,
@@ -172,11 +175,11 @@ impl ComputeView<LanguageServer> for LanguageModule {
 impl ComputeView<ServerActivity> for RunningServer {
     fn compute_view(&self, _: &Program, _: &mut TrackingReader) -> ServerActivityView {
         ServerActivityView {
-            ready: self.abilities.is_some(),
+            ready: self.known_features.is_some(),
             symbols: self
-                .abilities
+                .known_features
                 .as_ref()
-                .is_some_and(|it| it.capabilities.symbols),
+                .is_some_and(|it| it.features.symbols),
             busy: self.busy.map(|since| (since, self.is_indexing())),
             percent: self.percent,
         }
@@ -186,43 +189,43 @@ impl ComputeView<ServerActivity> for RunningServer {
 impl ComputeView<Activity> for WaitingQuestions {
     /// Чтение проекта важнее вопроса о местах, а тот - дальнейшей индексации; значок работы
     /// вопроса, который ушёл серверу, показан сам.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<ActivityView> {
-        let all: Vec<_> = seen.ids::<ServerActivity>().collect();
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<ActivityView> {
+        let all: Vec<_> = views.ids::<ServerActivity>().collect();
         let all = all
             .into_iter()
-            .filter_map(|id| seen.read::<ServerActivity>(id));
+            .filter_map(|id| views.read::<ServerActivity>(id));
         let busy: Vec<_> = all.filter_map(|it| Some((it.busy?, it.percent))).collect();
-        let work = |sign, first| {
+        let work = |indicator, first| {
             let mine = busy.iter().filter(|((_, scan), _)| *scan == first);
             let found = mine.min_by_key(|((since, _), _)| *since)?;
             let &((since, _), percent) = found;
 
             Some(ActivityView {
-                indicator: sign,
+                indicator,
                 since,
                 percent,
             })
         };
         let mut started = |wait: &&WaitingQuestion| {
-            let served = seen.read::<LanguageServer>(&wait.module);
+            let served = views.read::<LanguageServer>(&wait.module);
 
-            matches!(wait.question.kind, QuestionKind::Places(..))
+            matches!(wait.question.kind, QuestionKind::Locations(..))
                 && served.is_some_and(|it| it.state == ServerState::Running)
         };
         let wanted = self.0.iter().find(&mut started).map(|wait| ActivityView {
-            indicator: WorkIndicator::Defining,
+            indicator: WorkIndicator::QueryingServer,
             since: wait.since,
             percent: None,
         });
-        if let Some(lit) = work(WorkIndicator::Indexing, true).or(wanted) {
-            return Some(lit);
+        if let Some(hovered) = work(WorkIndicator::ScanningProject, true).or(wanted) {
+            return Some(hovered);
         }
-        let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
-        let asked = ours
+        let works = views.read::<WorkIndicators>(&()).into_iter().flatten();
+        let asked = works
             .into_iter()
-            .any(|(sign, _)| *sign == WorkIndicator::Defining);
+            .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer);
 
-        work(WorkIndicator::Referencing, false).filter(|_| !asked)
+        work(WorkIndicator::IndexingUsages, false).filter(|_| !asked)
     }
 }
 
@@ -248,8 +251,8 @@ struct ServerSubscription(ServerStart);
 impl SubscriptionSource for ServerSubscription {
     type Item = ServerEvent;
 
-    fn open(self, world: &dyn System, feed: SubscriptionSender<ServerEvent>) {
-        world.start_server(self.0, feed);
+    fn open(self, system: &dyn System, feed: SubscriptionSender<ServerEvent>) {
+        system.start_server(self.0, feed);
     }
 }
 
@@ -259,10 +262,10 @@ impl RunningServer {
         self.indexing.busy() && !self.indexing.project_indexed
     }
 
-    fn note(&self, touch: Invalidation, note: DocumentNotice, cx: &mut Cx<Servers>) {
+    fn note(&self, invalidation: Invalidation, note: DocumentNotice, cx: &mut Cx<Servers>) {
         let server = self.sub.id();
-        cx.notify(&self.sub, touch, move |world| {
-            world.notify_server(server, note)
+        cx.notify(&self.sub, invalidation, move |system| {
+            system.notify_server(server, note)
         });
     }
 
@@ -273,22 +276,22 @@ impl RunningServer {
         (text, language): (&TextView, Language),
         cx: &mut Cx<Servers>,
     ) {
-        let Some(abilities) = &self.abilities else {
+        let Some(known_features) = &self.known_features else {
             return;
         };
         let (revision, snapshot) = (text.revision(), text.snapshot.clone());
-        let known = self.docs.get(path).map(|sent| sent.revision);
+        let known = self.sent_texts.get(path).map(|sent| sent.revision);
         if known == Some(revision) {
             return;
         }
-        let (note, touch, same) = match known {
+        let (note, invalidation, same) = match known {
             Some(known) => {
                 let journal = cx.read::<Journal>(path);
                 let part = range_change(
-                    abilities.capabilities.sync,
+                    known_features.features.sync,
                     known,
                     &snapshot,
-                    |known, most| joined(&journal?.changes_since(known)?, most),
+                    |known, most| merge_changes(&journal?.changes_since(known)?, most),
                 );
                 let note = DocumentNotice::Change {
                     text: snapshot,
@@ -306,8 +309,8 @@ impl RunningServer {
                 (note, Invalidation::Nothing, !text.dirty)
             }
         };
-        self.note(touch, note, cx);
-        self.docs.insert(
+        self.note(invalidation, note, cx);
+        self.sent_texts.insert(
             path.clone(),
             SentText {
                 revision,
@@ -317,18 +320,18 @@ impl RunningServer {
     }
 
     fn knows(&self, path: &Path, revision: u64) -> bool {
-        self.docs
+        self.sent_texts
             .get(path)
             .is_some_and(|it| it.revision == revision)
     }
 }
 
 impl Service for Servers {
-    type Question = Question;
+    type Question = ServerQuestion;
     type Reply = ServerResponse;
 
-    fn question_msg(question: Question, asker: Responder<Servers>) -> ServersMsg {
-        ServersMsg::Ask(question, asker)
+    fn question_msg(question: ServerQuestion, responder: Responder<Servers>) -> ServersMsg {
+        ServersMsg::Ask(question, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> ServersMsg {
@@ -341,13 +344,13 @@ fn slot(module: usize) -> RequestSlot {
     RequestSlot::for_file("server", Path::new(Language::MODULES[module]))
 }
 
-fn refuse(asker: Responder<Servers>, why: NoAnswerReason, cx: &mut Cx<Servers>) {
-    cx.answer(asker, Reply::Answered(ServerResponse::Refused(why)));
+fn refuse(responder: Responder<Servers>, why: NoAnswerReason, cx: &mut Cx<Servers>) {
+    cx.answer(responder, Reply::Answered(ServerResponse::Refused(why)));
 }
 
 /// Отказ сервера и каким сочетанием его поднять.
 fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
-    let key = &cx.look().keys.get(KeyAction::CodeDefinition);
+    let key = &cx.style().keys.get(KeyAction::CodeDefinition);
 
     Phrase::ServerRestartsBy {
         failure: &failure,
@@ -360,10 +363,10 @@ fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
 fn texts<'a>(
     cx: &Cx<'a, Servers>,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a TextView, Language)> + use<'a> {
-    let seen = cx.views();
+    let views = cx.views();
 
-    seen.ids::<Text>().filter_map(move |path| {
-        let text = seen.read::<Text>(path)?;
+    views.ids::<Text>().filter_map(move |path| {
+        let text = views.read::<Text>(path)?;
 
         Some((path, text, server_language(text)?))
     })
@@ -387,16 +390,16 @@ impl Component for Servers {
 
     fn handle(&mut self, msg: ServersMsg, cx: &mut Cx<Self>) {
         match msg {
-            ServersMsg::Ask(question, asker) => self.asked(question, asker, cx),
+            ServersMsg::Ask(question, responder) => self.asked(question, responder, cx),
             ServersMsg::Withdrawn(id) => {
                 if let Some(waiting) = self.waiting.get_mut(&(), cx) {
-                    waiting.0.retain(|wait| wait.asker.id() != id);
+                    waiting.0.retain(|wait| wait.responder.id() != id);
                 }
             }
             ServersMsg::Review => self.review = true,
-            ServersMsg::Allowed(module, said) => self.allowed(module, said, cx),
-            ServersMsg::Provided(module, command) => self.provided(module, command, cx),
-            ServersMsg::Signal(command, signal) => self.handle_signal(command, signal, cx),
+            ServersMsg::RequirementAnswered(module, said) => self.allowed(module, said, cx),
+            ServersMsg::ProgramFound(module, command) => self.provided(module, command, cx),
+            ServersMsg::ProcessEvent(command, signal) => self.handle_signal(command, signal, cx),
             ServersMsg::TextInfoReceived {
                 path,
                 revision,
@@ -414,7 +417,7 @@ impl Component for Servers {
             let Some(process) = self.processes.get_mut(&command, cx) else {
                 continue;
             };
-            for (path, sent) in &mut process.docs {
+            for (path, sent) in &mut process.sent_texts {
                 sent.unchanged &= !all && !paths.contains(path);
             }
             if *all {

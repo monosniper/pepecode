@@ -1,10 +1,10 @@
 //! Итог работы, который пришёл не вовремя: чтение, запись, проверка файлов, ответ сервера, выход.
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use super::{
     harness::{CLOSE, Harness, in_both_orders},
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     exec::{view::AreaId, work::WorkQueue},
@@ -29,7 +29,7 @@ fn drop_text(h: &mut Harness, name: &str) {
 }
 
 fn answers(h: &Harness) -> Vec<Option<String>> {
-    h.see::<ObserverRecord>(&())
+    h.see::<ObserverLog>(&())
         .map_or(Vec::new(), |note| note.answers.clone())
 }
 
@@ -37,7 +37,7 @@ fn answers(h: &Harness) -> Vec<Option<String>> {
 fn read_of_the_closed_project_opens_nothing() {
     in_both_orders(FILES, |h| {
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         project(h, "другой");
         h.finish(read);
         h.settle();
@@ -51,10 +51,10 @@ fn file_left_and_opened_again_while_read_is_opened_once() {
     for leave in leave {
         in_both_orders(FILES, |h| {
             h.ask_open("a.rs", false);
-            let first = h.start();
+            let first = h.run_works();
             leave(h);
             h.ask_open("a.rs", false);
-            let second = h.start();
+            let second = h.run_works();
             h.finish(first);
             assert_eq!(h.text("a.rs"), "<закрыт>", "прежнее чтение заменено");
             h.finish(second);
@@ -70,9 +70,9 @@ fn file_being_read_is_not_read_again_and_is_shown_as_asked_last() {
     in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         h.ask_open("a.rs", true);
-        assert!(h.start().is_empty(), "читается");
+        assert!(h.run_works().is_empty(), "читается");
         h.finish(read);
         h.settle();
         assert_eq!(h.reads(), 2);
@@ -112,7 +112,7 @@ fn taken_for_the_former_question_leaves_the_new_one() {
         h.key("x");
         h.change_on_disk("a.rs", "раз\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         drop_text(h, "a.rs");
         h.open("a.rs", false);
         h.key("y");
@@ -156,10 +156,10 @@ fn check_overtaken_by_the_reload_asks_nothing() {
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         h.watched(&["a.rs"]);
         assert!(h.exec.receive_background());
-        let check = h.start();
+        let check = h.run_works();
         h.finish(taken);
         h.key("y");
         h.finish(check);
@@ -173,7 +173,7 @@ fn waiting_question_is_withdrawn_from_the_service() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.exec
-            .send(ObserverProbeMsg::Ask(QuestionKind::Inlays(0..1)));
+            .send(ObserverProbeMsg::AskOnEdit(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.exec.send(ObserverProbeMsg::Cancel);
         h.wait(300);
@@ -198,11 +198,11 @@ fn taken_from_disk_for_the_former_opening_is_dropped() {
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         assert_eq!(taken.len(), 1);
         drop_text(h, "a.rs");
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         h.key("y");
         h.finish(taken);
@@ -219,11 +219,11 @@ fn written_for_the_former_opening_does_not_stamp_the_new_one() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let written = h.start();
+        let written = h.run_works();
         drop_text(h, "a.rs");
         h.rewrite("a.rs", "записано другим\n");
         h.ask_open("a.rs", false);
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         h.key("y");
         h.finish(written);
@@ -282,7 +282,7 @@ fn save_asked_while_writing_writes_the_latest_text() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.key("y");
         h.key("Ctrl+S");
         h.quit();
@@ -298,11 +298,9 @@ fn save_asked_while_writing_writes_the_latest_text() {
 fn question_asked_by_the_change_is_answered_about_the_changed_text() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
-        h.exec
-            .send(ObserverProbeMsg::Ask(QuestionKind::Hover(Cursor {
-                line: 0,
-                column: 0,
-            })));
+        h.exec.send(ObserverProbeMsg::AskOnEdit(QuestionKind::Hover(
+            TextPosition { line: 0, column: 0 },
+        )));
         h.key("x");
         h.settle();
         h.key("y");
@@ -368,7 +366,7 @@ fn question_about_the_file_waits_for_the_pause() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.exec
-            .send(ObserverProbeMsg::Ask(QuestionKind::Inlays(0..1)));
+            .send(ObserverProbeMsg::AskOnEdit(QuestionKind::Inlays(0..1)));
         let former = h.outline("a.rs");
         h.take_notices();
         h.key(" ");
@@ -473,7 +471,7 @@ fn exit_lets_the_rest_of_the_receivers_finish() {
         h.key("x");
         h.quit();
         h.key("Enter");
-        let write = h.start();
+        let write = h.run_works();
         h.finish(write);
         assert!(!h.exec.should_close(), "запись получателя не кончилась");
         h.key("y");
@@ -481,6 +479,6 @@ fn exit_lets_the_rest_of_the_receivers_finish() {
         h.settle();
         assert!(h.exec.should_close());
         assert_eq!(std::fs::read_to_string(trace).unwrap(), "след");
-        assert_eq!(h.see::<ObserverRecord>(&()).unwrap().written, 1);
+        assert_eq!(h.see::<ObserverLog>(&()).unwrap().written, 1);
     });
 }

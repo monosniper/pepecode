@@ -7,8 +7,6 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_ui::draw::hits::{HitTarget, HitZone};
-
 use crate::files::{
     Trash,
     file_undo::{UndoStep, fingerprint},
@@ -227,19 +225,19 @@ pub fn transfer_one(
     Ok(Some(to))
 }
 
-/// Папка, в которую ляжет бросок над `hot` в части окна `zone`: папка строки (у файла - его
-/// папка), над остальной панелью - корень проекта.
-pub fn drop_dir(tree: &pepe_core::Tree, hot: HitTarget, zone: HitZone) -> Option<PathBuf> {
-    match hot {
-        HitTarget::Row(row) => {
+/// Папка, в которую ляжет бросок: папка строки `row` (у файла - его папка), над остальной панелью
+/// (`over_panel`) - корень проекта.
+pub fn drop_dir(tree: &pepe_core::Tree, row: Option<usize>, over_panel: bool) -> Option<PathBuf> {
+    match row {
+        Some(row) => {
             let node = tree.nodes().get(row)?;
             match node.dir {
                 true => Some(node.path.clone()),
                 false => node.path.parent().map(Path::to_owned),
             }
         }
-        _ if zone == HitZone::Panel => Some(tree.root().to_owned()),
-        _ => None,
+        None if over_panel => Some(tree.root().to_owned()),
+        None => None,
     }
 }
 

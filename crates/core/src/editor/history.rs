@@ -1,7 +1,7 @@
 //! Отмена и возврат, состояние текста и признак несохранённых правок.
 
 use super::{Editor, carets::Caret};
-use crate::buffer::Cursor;
+use crate::buffer::TextPosition;
 
 /// Правка текста и то, что нужно для её отмены.
 pub(super) struct Edit {
@@ -11,8 +11,8 @@ pub(super) struct Edit {
     pub(super) removed: String,
     pub(super) inserted: String,
     /// Курсор и якорь до правки.
-    pub(super) cursor: Cursor,
-    pub(super) anchor: Cursor,
+    pub(super) position: TextPosition,
+    pub(super) anchor: TextPosition,
     /// Остальные курсоры до правки: у первой правки команды, сделанной несколькими курсорами.
     pub(super) others: Vec<Caret>,
     /// Отменяется и возвращается вместе с правкой под ней в стопке.
@@ -49,8 +49,8 @@ impl Editor {
         while let Some(edit) = self.undo.pop() {
             let end = edit.at + edit.inserted.chars().count();
             self.buffer.replace(edit.at..end, &edit.removed);
-            (self.cursor, self.anchor) = (edit.cursor, edit.anchor);
-            self.goal_column = edit.cursor.column;
+            (self.caret_position, self.anchor) = (edit.position, edit.anchor);
+            self.goal_column = edit.position.column;
             self.other_carets.clone_from(&edit.others);
             let joined = edit.undone_with_previous;
             self.redo.push(edit);
@@ -129,7 +129,7 @@ mod tests {
     fn replace_is_one_undo_step() {
         let mut editor = Editor::new(buffer("replace", "<?php\nnew Fo"));
         editor.apply(Command::Type("x".into()));
-        let at = |line, column| Cursor { line, column };
+        let at = |line, column| TextPosition { line, column };
         let edits = vec![
             (at(1, 4), at(1, 6), "Foo".to_owned()),
             (at(0, 6), at(0, 6), "\nuse A\\Foo;".to_owned()),
@@ -229,7 +229,7 @@ mod tests {
         let mut editor = Editor::new(buffer("snapshot-step", ""));
         editor.apply(Command::Type("а".into()));
         let saved = editor.state();
-        editor.snapshot();
+        editor.take_snapshot();
         editor.apply(Command::Type("б".into()));
 
         // Запись снимка завершилась после следующей буквы: отмена возвращает к записанному.
@@ -268,7 +268,7 @@ mod tests {
         let mut editor = Editor::new(buffer("written", ""));
         editor.apply(Command::Type("а".into()));
         let state = editor.state();
-        editor.snapshot();
+        editor.take_snapshot();
         editor.apply(Command::Type("б".into()));
         editor.apply(Command::Saved(state));
         assert!(editor.is_dirty());
@@ -309,15 +309,15 @@ mod tests {
     #[test]
     fn other_encoding_is_an_edit_until_written() {
         let mut editor = Editor::new(buffer("encode", "а"));
-        let cp1251 = crate::encoding::Encoding::named("windows-1251").unwrap();
+        let cp1251 = crate::encoding::FileEncoding::named("windows-1251").unwrap();
         assert!(editor.apply(Command::Encode(cp1251)));
         assert!(editor.is_dirty());
         let state = editor.state();
-        editor.snapshot();
+        editor.take_snapshot();
         assert!(editor.apply(Command::Saved(state)));
         assert!(!editor.is_dirty());
         assert!(!editor.apply(Command::Encode(cp1251)));
-        editor.apply(Command::Encode(crate::encoding::Encoding::UTF8));
+        editor.apply(Command::Encode(crate::encoding::FileEncoding::UTF8));
         assert!(editor.is_dirty());
     }
 }

@@ -3,7 +3,7 @@
 use std::path::Path;
 
 use pepe_ui::{
-    draw::pen::Focus,
+    draw::parts::Focus,
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };

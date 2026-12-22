@@ -29,14 +29,14 @@ const REPLACE_PROJECT: RequestSlot = RequestSlot::new("swap");
 
 /// Обходит проект: правки открытых текстов `open` и файлы, в которых есть что менять.
 fn plan(
-    world: &dyn System,
+    system: &dyn System,
     swap: Arc<Replacement>,
     open: &HashMap<PathBuf, Snapshot>,
     skipped: &dyn Fn(&PathBuf) -> bool,
     wanted: &CancelToken,
 ) -> ReplacePlan {
     let (mut changed, mut texts) = (Vec::new(), Vec::new());
-    let (files, _) = world.list_project_files(&swap.root, &|| wanted.is_needed());
+    let (files, _) = system.list_project_files(&swap.root, &|| wanted.is_needed());
     let files = files.into_iter().map(|file| swap.root.join(file));
     let (query, with) = swap.query_and_replacement();
     for path in files.filter(|path| !skipped(path)) {
@@ -44,18 +44,18 @@ fn plan(
             break;
         }
         let Some(snapshot) = open.get(&path) else {
-            if world.has_matches(&path, &swap) {
+            if system.has_matches(&path, &swap) {
                 changed.push(path);
             }
             continue;
         };
-        let swaps = snapshot.swaps(query, with, || wanted.is_needed());
-        if let Some(swaps) = swaps.filter(|swaps| !swaps.is_empty()) {
+        let replacements = snapshot.replacements(query, with, || wanted.is_needed());
+        if let Some(replacements) = replacements.filter(|replacements| !replacements.is_empty()) {
             let revision = snapshot.revision();
             texts.push(TextReplacements {
                 path,
                 revision,
-                replacements: swaps,
+                replacements,
             });
         }
     }
@@ -97,8 +97,8 @@ impl Search {
                 .then(|| (path.clone(), text.snapshot.clone()))
         });
         let open: HashMap<PathBuf, Snapshot> = open.collect();
-        let query = Query::cancellable(WorkQueue::Search, move |world, wanted| {
-            plan(world, swap, &open, &|path| skipped.contains(path), wanted)
+        let query = Query::cancellable(WorkQueue::Search, move |system, wanted| {
+            plan(system, swap, &open, &|path| skipped.contains(path), wanted)
         });
         cx.query(
             query
@@ -126,7 +126,7 @@ impl Search {
         for TextReplacements {
             path,
             revision,
-            replacements: swaps,
+            replacements,
         } in texts
         {
             let now = cx.read::<Text>(&path).map(TextView::revision);
@@ -141,12 +141,12 @@ impl Search {
                 done.failed.push(swap.failure_message(&path, t(why)));
                 continue;
             }
-            done.count += swaps.len();
+            done.count += replacements.len();
             done.files += 1;
             cx.send(TextsMsg::Edit {
                 path,
                 revision,
-                command: Command::Replace(swaps),
+                command: Command::Replace(replacements),
                 reveal: false,
             });
         }

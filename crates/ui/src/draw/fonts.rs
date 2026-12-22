@@ -1,4 +1,4 @@
-//! Мерка текста и разложенные строки.
+//! Измерение текста и разложенные строки.
 
 mod code_zoom;
 pub(crate) mod face;
@@ -13,9 +13,9 @@ use std::{
 
 use cosmic_text::FontSystem;
 
-use super::{Face, FontBase, Scale};
+use super::{Face, FontDatabase, Scale};
 use crate::draw::{
-    code::inlay::place,
+    code::inlay::shift_for_inlays,
     fonts::glyphs::{LaidOutLine, add_system, own_fonts, shape_at},
 };
 
@@ -54,7 +54,7 @@ impl Line {
     /// символа строки файла, с которого она начинается.
     pub fn spread(&self, from: usize, inlays: &[pepe_core::Inlay], cell: f32) -> Line {
         let mut line = self.clone();
-        place(&mut line.laid, &self.text, from, inlays, cell);
+        shift_for_inlays(&mut line.laid, &self.text, from, inlays, cell);
 
         line
     }
@@ -86,7 +86,7 @@ struct Inner {
     frame: u64,
 }
 
-/// Шрифты: мерка и кэш разложенных строк. О модели не знает; чтение меняет только кэш, поэтому
+/// Шрифты: измерение текста и кэш разложенных строк. О модели не знает; чтение меняет только кэш, поэтому
 /// он за `RefCell`, и наружу занятым не выходит.
 pub struct Fonts {
     inner: RefCell<Inner>,
@@ -111,7 +111,7 @@ impl Fonts {
     }
 
     /// Шрифты системы запасными: эмодзи, CJK и письменности, которых нет во встроенных.
-    pub fn system(&mut self, base: &FontBase) {
+    pub fn system(&mut self, base: &FontDatabase) {
         let inner = self.inner.get_mut();
         add_system(&mut inner.system, base);
         inner.lines.clear();
@@ -228,7 +228,7 @@ mod tests {
             assert_eq!(other.width(), 2.0 * line.width());
         }
         // Шрифты системы могли дать символ, которого не было.
-        fonts.system(&FontBase::new());
+        fonts.system(&FontDatabase::new());
         assert!(!Arc::ptr_eq(&line, &fonts.lay(Face::Code, "строка", usual)));
     }
 

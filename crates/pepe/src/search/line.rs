@@ -2,9 +2,9 @@
 
 use std::sync::Arc;
 
-use pepe_core::{BadPattern, Query, SearchFlags};
+use pepe_core::{PatternError, Query, SearchFlags};
 use pepe_ui::{
-    draw::{InputView, hits::SearchToggle},
+    draw::{InputView, buttons::SearchToggle},
     text::Phrase,
 };
 
@@ -19,7 +19,7 @@ use crate::{
     exec::{
         ComputeView, TrackingReader,
         input::{Context, KeyAction},
-        view::{Area, AreaKind, AreaView, KeyHandling, Origin, Place, PlaceView},
+        view::{Area, AreaKind, AreaView, KeyHandling, OpenCause, Place, PlaceView},
     },
     panes::view::{PaneRects, ShownFiles},
     widget::{
@@ -31,7 +31,7 @@ use crate::{
 pub(super) struct SearchLine {
     /// Которая это строка с начала работы: прочитанное из буфера - той, что просила.
     pub(super) number: u64,
-    origin: Origin,
+    cause: OpenCause,
     pub(super) query_field: Field,
     /// Поле замены, если открыто.
     pub(super) replacement_field: Option<Field>,
@@ -40,7 +40,7 @@ pub(super) struct SearchLine {
     pub(super) flags: SearchFlags,
     /// Искомое; `None` - искать нечего.
     pub(super) query: Option<Arc<Query>>,
-    pub(super) pattern_error: Option<BadPattern>,
+    pub(super) pattern_error: Option<PatternError>,
     pub(super) mode: SearchMode,
 }
 
@@ -111,7 +111,7 @@ pub(crate) const ACTS: [&[KeyAction]; 3] = [FIND_ACTS, GREP_ACTS, FILE_ACTS];
 
 impl SearchLine {
     pub(super) fn new(
-        (number, origin): (u64, Origin),
+        (number, cause): (u64, OpenCause),
         text: String,
         with: Option<String>,
         flags: SearchFlags,
@@ -119,7 +119,7 @@ impl SearchLine {
     ) -> Self {
         SearchLine {
             number,
-            origin,
+            cause,
             query_field: Field::new(text),
             // Клавиши - пустому полю замены.
             replace_focused: with.as_ref().is_some_and(String::is_empty),
@@ -187,9 +187,9 @@ impl SearchLine {
 
     /// Ошибка в выражении словами.
     pub(super) fn error_text(&self) -> Option<String> {
-        let BadPattern { at, problem } = self.pattern_error?;
+        let PatternError { at, problem } = self.pattern_error?;
 
-        Some(Phrase::BadPattern { at, problem }.to_string())
+        Some(Phrase::PatternError { at, problem }.to_string())
     }
 
     /// Клавиши у предпросмотра.
@@ -240,7 +240,7 @@ impl ComputeView<Area> for SearchLine {
         let peeking = self.is_preview_focused();
 
         AreaView {
-            origin: Some(self.origin.clone()),
+            cause: Some(self.cause.clone()),
             key_handling: Some(KeyHandling {
                 context: if peeking {
                     Context::Peek
@@ -276,11 +276,11 @@ impl ComputeView<Area> for SearchLine {
 
 impl ComputeView<Place> for SearchLine {
     /// Поиск в тексте - в углу текста активной панели, окошки - над всем её текстом.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        seen.read::<PaneRects>(&());
-        seen.read::<ShownFiles>(&());
-        let look = seen.look();
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        views.read::<PaneRects>(&());
+        views.read::<ShownFiles>(&());
+        let style = views.style();
 
-        paint::place(self, look, &seen.views()).into()
+        paint::line_rect(self, style, &views.views()).into()
     }
 }

@@ -22,7 +22,7 @@ use pepe_ui::{
     text::{Phrase, UiText, t},
 };
 use view::{
-    ChangedFolders, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
+    ChangedFoldersSetting, CheckSettings, CheckSettingsView, CurrentSettings, CurrentSettingsView,
     InlaySetting, Keymap, Language, Languages, LanguagesView, Style, ToolCommands,
     ToolCommandsView, WrapSetting,
 };
@@ -142,7 +142,7 @@ views_from_state! { Config {
         Style(id),
         WrapSetting(id),
         Keymap(id),
-        ChangedFolders(id),
+        ChangedFoldersSetting(id),
         InlaySetting(id),
         CurrentSettings(id),
     }
@@ -167,8 +167,8 @@ impl ComputeView<Languages> for EnabledLanguages {
 }
 
 impl ComputeView<Style> for AppliedSettings {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Arc<UiStyle> {
-        let window = seen.read::<Window>(&()).map_or(1.0, |window| window.scale);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Arc<UiStyle> {
+        let window = views.read::<Window>(&()).map_or(1.0, |window| window.scale);
 
         Arc::new(UiStyle {
             theme: self.settings.theme,
@@ -187,7 +187,7 @@ impl ComputeView<WrapSetting> for AppliedSettings {
     }
 }
 
-impl ComputeView<ChangedFolders> for AppliedSettings {
+impl ComputeView<ChangedFoldersSetting> for AppliedSettings {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> bool {
         self.settings.changed_folders
     }
@@ -285,7 +285,7 @@ impl Config {
         let Some(file) = self.file.clone() else {
             return cx.send(StatusMsg::Fail(t(UiText::NoSettingsDir).into()));
         };
-        // Записи идут очередью работ записи по одной и с `keep`: новый запрос того же места прежний
+        // Записи идут очередью работ записи по одной и с `must_finish`: новый запрос того же места прежний
         // не отменяет, ответы приходят по порядку, текст поздней содержит значения ранних.
         cx.ask::<Disk>(SettingsWrite { file, values }, STORE, ConfigMsg::Stored);
     }
@@ -425,8 +425,8 @@ impl Config {
             return;
         };
         let applies = self.apply_count;
-        let read = Query::new(WorkQueue::Reads, move |world| {
-            match world.read(&file, None) {
+        let read = Query::new(WorkQueue::Reads, move |system| {
+            match system.read(&file, None) {
                 Err(error) if error.kind() == io::ErrorKind::NotFound => Some(String::new()),
                 read => read.ok().map(|(buffer, _)| buffer.snapshot().text()),
             }

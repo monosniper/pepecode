@@ -31,6 +31,8 @@ while True:
                 'diagnostics': [{'range': {'start': zero, 'end': zero}, 'message': said}]}})
     elif method == 'textDocument/hover':
         at = params['position']
+        # Ответ приходит, когда вопрос уже отправлен и окно спит.
+        time.sleep(0.1)
         said = 'место %d:%d' % (at['line'], at['character'])
         send({'id': message['id'], 'result': {'contents': said}})
     elif method == 'textDocument/documentSymbol' and not shaped:

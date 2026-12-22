@@ -85,12 +85,12 @@ impl FileProblems {
                 continue;
             }
             let spots = &mut remarks.problems.ranges;
-            let Some(moves) = journal.and_then(|journal| journal.changes_since(from)) else {
+            let Some(edits) = journal.and_then(|journal| journal.changes_since(from)) else {
                 spots.clear();
                 continue;
             };
             spots.retain_mut(|(start, end, _)| {
-                let span = moved_span((*start, *end), &moves, |spot| spot.utf16);
+                let span = moved_span((*start, *end), &edits, |spot| spot.utf16);
                 if let Some(span) = span {
                     (*start, *end) = span;
                 }
@@ -129,9 +129,9 @@ impl Tokens {
     /// Места - к тексту `text`; журнал правок не помнит - токены годятся, если строк столько же.
     pub(super) fn follow(&mut self, text: &TextView, journal: Option<&JournalView>) -> bool {
         let lines = text.snapshot.line_count();
-        let moves = journal.and_then(|journal| journal.changes_since(self.revision));
+        let edits = journal.and_then(|journal| journal.changes_since(self.revision));
         self.revision = text.revision();
-        let kept = moves.is_some() || lines == self.lines;
+        let kept = edits.is_some() || lines == self.lines;
         self.lines = lines;
         let shift = |tokens: Vec<Token>, change: &TextChange| {
             let kept = tokens.into_iter();
@@ -139,8 +139,8 @@ impl Tokens {
             kept.filter_map(|token| shift_token(token, change))
                 .collect()
         };
-        if let Some(moves) = moves.filter(|moves| !moves.is_empty()) {
-            self.list = moves.iter().fold(self.list.to_vec(), shift).into();
+        if let Some(edits) = edits.filter(|edits| !edits.is_empty()) {
+            self.list = edits.iter().fold(self.list.to_vec(), shift).into();
         }
 
         kept

@@ -1,18 +1,18 @@
 //! Дополнение: набор открывает список вариантов сервера, без сервера - слов файла; клавиши
 //! списка, вставка, место у слова.
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use serde_json::json;
 
-use super::harness::{Harness, LINE, in_both_orders};
+use super::harness::{Harness, ROW_HEIGHT, in_both_orders};
 use crate::{
     completion::view::{CompletionList, CompletionListView},
     exec::{
         ComponentCall, ComponentId,
         input::Button,
-        view::{AreaId, AreaRef, Rect},
+        view::{AreaId, AreaKey, Rect},
     },
-    layout::view::PROMPT,
+    search::view::INPUT_LINE,
     texts::{
         msg::{JumpCause, TextsMsg},
         view::{Caret, Text, Viewport},
@@ -25,7 +25,7 @@ pub(super) const FILES: &[(&str, &str)] = &[
     ("c.txt", "слово словарь\nсл\n"),
 ];
 
-pub(super) const LIST: AreaRef = AreaRef {
+pub(super) const LIST: AreaKey = AreaKey {
     component: ComponentId::Completion,
     area: AreaId::Completion,
 };
@@ -39,18 +39,18 @@ fn labels(h: &Harness) -> Option<(Vec<&str>, usize)> {
     let offer = offer(h)?;
     let labels = offer.rows.iter().map(|row| row.label.as_str()).collect();
 
-    Some((labels, offer.picked))
+    Some((labels, offer.selected))
 }
 
-fn caret(h: &Harness, name: &str) -> Cursor {
-    h.see::<Caret>(&h.path(name)).unwrap().cursor
+fn caret(h: &Harness, name: &str) -> TextPosition {
+    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
 /// Курсор в тексте `name` на месте `at` без следа в истории.
 fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
     h.open(name, false);
     let path = h.path(name);
-    h.exec.send(TextsMsg::MoveCursor {
+    h.exec.send(TextsMsg::MoveCaret {
         path,
         at: at.into(),
         cause: JumpCause::NoHistory,
@@ -109,7 +109,7 @@ fn typed_letter_opens_the_list_of_the_server_and_tab_inserts() {
         assert!(h.visible(&LIST));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpha\n");
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 5 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 5 });
         assert_eq!(labels(h), None);
     });
 }
@@ -153,7 +153,7 @@ fn down_picks_the_next_and_esc_closes() {
         listed(h);
         h.key("Down");
         assert_eq!(labels(h), Some((vec!["alpha", "alpine"], 1)));
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 3 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 3 });
         h.key("Esc");
         assert_eq!(labels(h), None);
         assert_eq!(h.text("a.rs"), "alpha\nalp\n");
@@ -186,7 +186,7 @@ fn press_on_a_row_inserts_it_and_beside_closes() {
         assert!(labels(h).is_some());
         h.click(&h.text_area("a.rs"), 0, 0);
         assert_eq!(labels(h), None);
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 0, column: 0 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 0, column: 0 });
     });
 }
 
@@ -204,8 +204,8 @@ fn answer_about_the_former_text_is_dropped() {
             path,
             revision,
             command: pepe_core::Command::Replace(vec![(
-                Cursor { line: 0, column: 0 },
-                Cursor { line: 0, column: 0 },
+                TextPosition { line: 0, column: 0 },
+                TextPosition { line: 0, column: 0 },
                 "// ".into(),
             )]),
             reveal: false,
@@ -225,7 +225,7 @@ fn insertion_takes_the_word_typed_after_the_answer() {
         assert_eq!(labels(h), Some((vec!["alpine"], 0)));
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 6 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 6 });
     });
 }
 
@@ -236,7 +236,7 @@ fn insertion_into_a_text_edited_aside_does_not_take_the_old_place() {
         listed(h);
         let path = h.path("a.rs");
         let revision = h.see::<Text>(&path).unwrap().revision();
-        let start = Cursor { line: 1, column: 0 };
+        let start = TextPosition { line: 1, column: 0 };
         h.exec.send(TextsMsg::Edit {
             path,
             revision,
@@ -290,7 +290,10 @@ fn under_its_line(h: &Harness, text: &str) -> f64 {
         .expect("строки нет")
         .0;
     let way = row.y - line.y;
-    assert!(way > LINE && way < 3.0 * LINE, "{row:?} {line:?}");
+    assert!(
+        way > ROW_HEIGHT && way < 3.0 * ROW_HEIGHT,
+        "{row:?} {line:?}"
+    );
 
     way
 }
@@ -370,7 +373,7 @@ fn list_stands_over_the_find_line() {
         h.click(&h.text_area("a.rs"), 8, 2);
         h.key("p");
         h.settle();
-        assert!(h.visible(&PROMPT), "строки поиска нет");
+        assert!(h.visible(&INPUT_LINE), "строки поиска нет");
         assert!(
             h.rows(&h.text_area("a.rs"))
                 .iter()
@@ -379,7 +382,7 @@ fn list_stands_over_the_find_line() {
         assert!(h.visible(&LIST), "списка нет: {:?}", labels(h));
         let order = &h.see::<crate::exec::view::Stack>(&()).unwrap().order;
         let at = |area| order.iter().position(|it| it == area).unwrap();
-        assert!(at(&LIST) < at(&PROMPT), "{order:?}");
+        assert!(at(&LIST) < at(&INPUT_LINE), "{order:?}");
     });
 }
 
@@ -461,7 +464,7 @@ fn edits_elsewhere_come_with_the_word() {
         h.settle();
         h.key("Tab");
         assert_eq!(h.text("a.rs"), "use a;\nalpha\nalpine\n");
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 2, column: 6 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 2, column: 6 });
     });
 }
 
@@ -471,8 +474,11 @@ fn pointer_over_a_row_lights_it_and_is_a_hand() {
         listed(h);
         let at = h.label(&LIST, "alpine");
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), crate::exec::input::Cursor::Pointer);
-        h.press(at, Button::Left);
+        assert_eq!(
+            h.exec.cursor_icon(),
+            crate::exec::input::CursorIcon::Pointer
+        );
+        h.click_at(at, Button::Left);
         assert_eq!(h.text("a.rs"), "alpha\nalpine\n");
     });
 }
@@ -497,7 +503,7 @@ fn right_press_in_the_text_closes_the_list() {
         long(h, |_| 2);
         assert!(h.visible(&LIST));
         let at = h.at(&h.text_area("a.rs"), 8, 3);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert!(!h.visible(&LIST), "список закрыт");
     });
 }

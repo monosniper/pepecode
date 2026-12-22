@@ -12,7 +12,7 @@ impl Preview {
         let Some(shot) = self.text_previews.get_mut(path, cx) else {
             return;
         };
-        let Some(Ready::Svg(svg)) = &shot.parsed else {
+        let Some(PreviewContent::Svg(svg)) = &shot.parsed else {
             return;
         };
         let Some(picture) = &svg.picture else {
@@ -35,9 +35,9 @@ impl Preview {
             PreviewSpot::Grip => cx.capture_pointer(PointerCapture::Drag),
             PreviewSpot::Zoom(button) => {
                 let op = match button {
-                    ZoomButton::Out => ZoomOp::By(1.0 / STEP, None),
+                    ZoomButton::Out => ZoomOp::By(1.0 / ZOOM_STEP, None),
                     ZoomButton::Toggle => ZoomOp::Toggle,
-                    ZoomButton::In => ZoomOp::By(STEP, None),
+                    ZoomButton::In => ZoomOp::By(ZOOM_STEP, None),
                     ZoomButton::Fit => ZoomOp::Fit,
                 };
                 self.zoom(path, op, cx);
@@ -52,15 +52,10 @@ impl Preview {
     }
 
     /// Перетаскивание: граница, картинка SVG или выделение.
-    pub(super) fn drag(
-        &mut self,
-        path: &PathBuf,
-        (at, source): (Point, InputSource),
-        cx: &mut Cx<Self>,
-    ) {
-        match source {
-            InputSource::Preview(PreviewSpot::Grip) => self.drag_divider(path, at.x, cx),
-            InputSource::Preview(PreviewSpot::Picture) => {
+    pub(super) fn drag(&mut self, path: &PathBuf, (at, spot): (Point, HitSpot), cx: &mut Cx<Self>) {
+        match spot {
+            HitSpot::Preview(PreviewSpot::Grip) => self.drag_divider(path, at.x, cx),
+            HitSpot::Preview(PreviewSpot::Picture) => {
                 let from = (self.text_previews.get_mut(path, cx))
                     .and_then(|shot| shot.last_drag_point.replace(at));
                 if let Some(from) = from {
@@ -73,8 +68,8 @@ impl Preview {
 
     /// Границу тянут к точке `x` окна: доля от неё до правого края предпросмотра.
     fn drag_divider(&mut self, path: &std::path::Path, x: f64, cx: &mut Cx<Self>) {
-        let seen = cx.views();
-        let Some((left, right)) = paint::divider_range(path, &seen) else {
+        let views = cx.views();
+        let Some((left, right)) = paint::divider_range(path, &views) else {
             return;
         };
         let share = (right - x) / (right - left).max(1.0);
@@ -89,15 +84,15 @@ impl Preview {
         (at, wheel): (Point, WheelEvent),
         cx: &mut Cx<Self>,
     ) {
-        let svg =
-            |it: &TextPreview| matches!(&it.parsed, Some(Ready::Svg(svg)) if svg.picture.is_some());
+        let svg = |it: &TextPreview| matches!(&it.parsed, Some(PreviewContent::Svg(svg)) if svg.picture.is_some());
         let svg = self.text_previews.get(path).is_some_and(svg);
         if !svg {
             let path = path.clone();
             return cx.send(TextsMsg::Scroll { path, wheel });
         }
-        let seen = cx.views();
-        let (Some(room), line) = (paint::svg_area(path, &seen), seen.look().line() as f64) else {
+        let views = cx.views();
+        let (Some(room), line) = (paint::svg_area(path, &views), views.style().line() as f64)
+        else {
             return;
         };
         use pepe_lib::editor::scroll::WheelInput::{Fingers, Notch};

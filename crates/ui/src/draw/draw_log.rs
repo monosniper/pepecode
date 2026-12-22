@@ -1,11 +1,11 @@
 //! Список нарисованного за кадр - для проверок смысла вида в тестах, без картинок и эталонов.
 //! Есть только в тестовой сборке (`cfg(test)` или фича `drawn`): общие примитивы (`Canvas::fill`,
-//! `Canvas::round`, `Canvas::blit`, глифы текста, `Rasters::draw`) пишут в него, что нарисовали, где и каким
+//! `Canvas::round`, `Canvas::blit`, глифы текста, `IconCache::draw`) пишут в него, что нарисовали, где и каким
 //! цветом. Список свой у потока, начинается заново с `clear`.
 
 use std::cell::RefCell;
 
-use crate::draw::{Area, Icon};
+use crate::draw::{Icon, PixelRect};
 
 /// Что нарисовано.
 #[derive(Clone, Debug, PartialEq)]
@@ -27,20 +27,20 @@ pub enum Kind {
 
 /// Место в кадре, в пикселях от его левого верхнего угла; правый и нижний края - снаружи.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub struct Place {
+pub struct Bounds {
     pub left: f32,
     pub top: f32,
     pub right: f32,
     pub bottom: f32,
 }
 
-impl From<Area> for Place {
-    fn from(area: Area) -> Self {
-        Place {
-            left: area.left as f32,
-            top: area.top as f32,
-            right: (area.left + area.width) as f32,
-            bottom: (area.top + area.height) as f32,
+impl From<PixelRect> for Bounds {
+    fn from(rect: PixelRect) -> Self {
+        Bounds {
+            left: rect.left as f32,
+            top: rect.top as f32,
+            right: (rect.left + rect.width) as f32,
+            bottom: (rect.top + rect.height) as f32,
         }
     }
 }
@@ -48,7 +48,7 @@ impl From<Area> for Place {
 #[derive(Clone, Debug, PartialEq)]
 pub struct DrawnItem {
     pub kind: Kind,
-    pub place: Place,
+    pub bounds: Bounds,
     pub color: u32,
 }
 
@@ -56,19 +56,25 @@ thread_local! {
     static LIST: RefCell<Vec<DrawnItem>> = const { RefCell::new(Vec::new()) };
 }
 
-/// Записывает нарисованное в области `area` холста: `place` - от её угла, запись - обрезанная
+/// Записывает нарисованное в области `rect` холста: `bounds` - от её угла, запись - обрезанная
 /// по области, в координатах кадра; вне области - не пишется.
-pub(super) fn log_drawn(kind: Kind, area: Area, place: (f32, f32, f32, f32), color: u32) {
-    let (left, top, right, bottom) = place;
-    let (x, y) = (area.left as f32, area.top as f32);
-    let place = Place {
+pub(super) fn log_drawn(kind: Kind, rect: PixelRect, place_rect: (f32, f32, f32, f32), color: u32) {
+    let (left, top, right, bottom) = place_rect;
+    let (x, y) = (rect.left as f32, rect.top as f32);
+    let bounds = Bounds {
         left: x + left.max(0.0),
         top: y + top.max(0.0),
-        right: x + right.min(area.width as f32),
-        bottom: y + bottom.min(area.height as f32),
+        right: x + right.min(rect.width as f32),
+        bottom: y + bottom.min(rect.height as f32),
     };
-    if place.left < place.right && place.top < place.bottom {
-        LIST.with(|list| list.borrow_mut().push(DrawnItem { kind, place, color }));
+    if bounds.left < bounds.right && bounds.top < bounds.bottom {
+        LIST.with(|list| {
+            list.borrow_mut().push(DrawnItem {
+                kind,
+                bounds,
+                color,
+            })
+        });
     }
 }
 

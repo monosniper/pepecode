@@ -1,4 +1,4 @@
-//! Значки из `assets/icons/{12,16,20}/<имя>.svg` в перечисление `Icon` с рисунками мастеров
+//! Значки из `assets/icons/{12,16,20}/<имя>.svg` в перечисление `Icon` с рисунками по размерам сетки
 //! (`OUT_DIR/icons.rs`, подключает `draw/icons/set.rs`).
 
 use std::{env, fmt::Write, fs, path::Path};
@@ -17,11 +17,11 @@ fn main() {
     let names: Vec<&String> = masters[0].1.iter().map(|(name, _)| name).collect();
     for (size, icons) in &masters {
         let other: Vec<&String> = icons.iter().map(|(name, _)| name).collect();
-        assert_eq!(names, other, "у мастера {size} другой набор значков");
+        assert_eq!(names, other, "у размера {size} другой набор значков");
     }
 
     let mut out = String::new();
-    out += "/// Значок интерфейса из набора ДС.\n";
+    out += "/// Значок интерфейса.\n";
     out += "#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]\npub enum Icon {\n";
     for name in &names {
         writeln!(out, "    {},", camel(name)).unwrap();
@@ -31,7 +31,7 @@ fn main() {
     for name in &names {
         writeln!(out, "        Self::{},", camel(name)).unwrap();
     }
-    out += "    ];\n\n    /// Части рисунка мастера `size`.\n";
+    out += "    ];\n\n    /// Части рисунка в сетке `size`.\n";
     out += "    pub(super) const fn art(self, size: Size) -> &'static [IconPath] {\n";
     out += "        match (self, size) {\n";
     for (size, icons) in &masters {
@@ -51,7 +51,7 @@ fn main() {
     .unwrap();
 }
 
-/// Значки каталога мастера по имени файла: части рисунка (залита ли, путь).
+/// Значки каталога одного размера сетки по имени файла: части рисунка (залита ли, путь).
 fn icons(folder: &Path) -> Vec<(String, Vec<(bool, String)>)> {
     let mut icons: Vec<_> = fs::read_dir(folder)
         .unwrap_or_else(|error| panic!("{}: {error}", folder.display()))

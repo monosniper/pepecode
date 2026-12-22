@@ -4,16 +4,16 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
     exec::{Reply, work::Answer},
-    requirements::msg as need,
+    requirements::msg::RequirementAnswer,
     system::{ChatEvent, ClipboardRead},
 };
 
 #[derive(Debug)]
 pub enum ClaudeChatsMsg {
-    /// Строка сообщения Claude; есть ли Claude Code, сначала спрашивается `Need`.
+    /// Строка сообщения Claude; есть ли Claude Code, сначала спрашивается `Requirements`.
     OpenMessageLine,
-    /// Ответ `Need` о Claude Code.
-    ProgramChecked(Reply<need::RequirementAnswer>),
+    /// Ответ `Requirements` о Claude Code.
+    RequirementAnswered(Reply<RequirementAnswer>),
     /// Буфер обмена прочитан для строки `number`.
     Pasted(u64, ClipboardRead),
     /// Стенограмма нового чата в каталоге `root` создана или нет; `text` - его первое сообщение.
@@ -23,7 +23,7 @@ pub enum ClaudeChatsMsg {
         answer: Answer<Result<PathBuf, String>>,
     },
     /// Процесс чата `chat` сказал.
-    Signal(u64, ChatEvent),
+    ProcessEvent(u64, ChatEvent),
     /// Ответ на первый в очереди запрос разрешения.
     PermissionAnswered(bool),
     /// Сохранённые чаты списком в панели файлов.

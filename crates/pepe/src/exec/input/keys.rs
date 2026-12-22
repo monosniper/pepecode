@@ -7,13 +7,13 @@ use pepe_ui::{
     text::UiText,
 };
 
-use super::{Action, Context, Input, InputSource, KeyAction, Mods};
+use super::{Action, Context, HitSpot, Input, KeyAction, Mods};
 use crate::{
     exec::{
         Exec, area_stack,
         component::{Event, ExecEvent, Step, UserInputKind},
         published::{TrackingReader, ViewReader},
-        view::{Area, AreaKind, AreaRef, AreaView, EDITOR, Stack},
+        view::{Area, AreaKey, AreaKind, AreaView, EDITOR, Stack},
     },
     registry::{Keymap, default_handler},
 };
@@ -150,8 +150,9 @@ impl KeyLookup<'_> {
         self.bindings.find(self.shortcut?, chain)
     }
 
-    fn modifiers_held(&self, mods: Mods) -> bool {
-        self.shortcut.is_some_and(|stroke| stroke.mods.has(mods))
+    fn are_modifiers_held(&self, mods: Mods) -> bool {
+        self.shortcut
+            .is_some_and(|shortcut| shortcut.mods.has(mods))
     }
 
     /// Контекст и его предки для этого нажатия.
@@ -162,7 +163,7 @@ impl KeyLookup<'_> {
     }
 
     fn interpret(&self, context: Context) -> KeyMeaning {
-        let ctrl = self.modifiers_held(Mods::CTRL);
+        let ctrl = self.are_modifiers_held(Mods::CTRL);
         let global = self.find(&[Context::Global]);
         let own = || self.find(&[context]);
         let reading =
@@ -196,11 +197,12 @@ impl KeyLookup<'_> {
             | Context::Opening
             | Context::Tree
             | Context::Viewer => {
-                let strokes = |act: &KeyAction| self.bindings.strokes(*act);
-                let chord = |act: &KeyAction| strokes(act).iter().any(|it| it.mods.has(Mods::CTRL));
+                let shortcuts = |act: &KeyAction| self.bindings.shortcuts(*act);
+                let chord =
+                    |act: &KeyAction| shortcuts(act).iter().any(|it| it.mods.has(Mods::CTRL));
                 let window = |act: &KeyAction| ctrl && chord(act) || *act == KeyAction::PanelFiles;
                 // С Shift файлы дерева не копируются и не вырезаются: это о тексте под ним.
-                let shift = context == Context::Tree && self.modifiers_held(Mods::SHIFT);
+                let shift = context == Context::Tree && self.are_modifiers_held(Mods::SHIFT);
                 let text = |act: &KeyAction| {
                     shift && matches!(act, KeyAction::EditCopy | KeyAction::EditCut)
                 };
@@ -269,8 +271,8 @@ impl KeyLookup<'_> {
             return Unhandled::Stop;
         }
         let (ctrl, shift) = (
-            self.modifiers_held(Mods::CTRL),
-            self.modifiers_held(Mods::SHIFT),
+            self.are_modifiers_held(Mods::CTRL),
+            self.are_modifiers_held(Mods::SHIFT),
         );
         let letter = (self.shortcut).is_some_and(|it| matches!(it.key, KeyName::Letter(_)));
         match self.find(&[Context::Editor]) {
@@ -318,16 +320,16 @@ fn typed(press: &KeyPress, context: Context) -> Option<&str> {
 }
 
 /// Кто дал области место; у корня и окошка поверх - никто.
-pub(super) fn parent_area<'a>(seen: &ViewReader<'a>, area: &AreaRef) -> Option<&'a AreaRef> {
-    seen.place(area).map(|(by, _)| by).filter(|by| *by != area)
+pub(super) fn parent_area<'a>(views: &ViewReader<'a>, area: &AreaKey) -> Option<&'a AreaKey> {
+    views.place(area).map(|(by, _)| by).filter(|by| *by != area)
 }
 
 /// Обработчики нажатия сверху вниз: область с фокусом с предками и окошки поверх по своим слоям.
-fn key_handlers<'a>(seen: &ViewReader<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
-    let Some(stack) = seen.read::<Stack>(&()) else {
+fn key_handlers<'a>(views: &ViewReader<'a>) -> Vec<(&'a AreaKey, &'a AreaView)> {
+    let Some(stack) = views.read::<Stack>(&()) else {
         return Vec::new();
     };
-    let view = |area: &'a AreaRef| seen.read::<Area>(area).map(|view| (area, view));
+    let view = |area: &'a AreaKey| views.read::<Area>(area).map(|view| (area, view));
     let place = |view: &AreaView| {
         view.key_handling
             .map_or(0, |keys| context_priority(keys.context))
@@ -341,7 +343,7 @@ fn key_handlers<'a>(seen: &ViewReader<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
     let mut next = Some(&stack.focused_area);
     while let Some((area, view)) = next.and_then(view) {
         path.push((area, view));
-        next = parent_area(seen, area);
+        next = parent_area(views, area);
     }
     let leaf = path.iter().find(|(_, view)| view.key_handling.is_some());
     let leaf = leaf.map_or(usize::MAX, |(_, view)| place(view));
@@ -351,7 +353,7 @@ fn key_handlers<'a>(seen: &ViewReader<'a>) -> Vec<(&'a AreaRef, &'a AreaView)> {
 }
 
 /// Обработчик, который берёт все нажатия сочетаниями; под окошком вопроса его нет.
-fn shortcut_capturer<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a AreaRef> {
+fn shortcut_capturer<'a>(links: &[(&'a AreaKey, &'a AreaView)]) -> Option<&'a AreaKey> {
     let modal = |view: &AreaView| {
         view.key_handling
             .is_some_and(|keys| keys.context == Context::Modal)
@@ -368,19 +370,19 @@ fn shortcut_capturer<'a>(links: &[(&'a AreaRef, &'a AreaView)]) -> Option<&'a Ar
 
 /// Есть ли у действия `act` у области `at` владелец: она сама, предок или обработчик по
 /// умолчанию.
-pub fn has_handler(seen: &mut TrackingReader, act: KeyAction, at: &AreaRef) -> bool {
+pub fn has_handler(views: &mut TrackingReader, act: KeyAction, at: &AreaKey) -> bool {
     let mut next = Some(at);
     while let Some(area) = next {
-        if seen
+        if views
             .read::<Area>(area)
             .is_some_and(|view| view.actions.contains(&act))
         {
             return true;
         }
-        next = seen.place(area).map(|(by, _)| by).filter(|by| *by != area);
+        next = views.place(area).map(|(by, _)| by).filter(|by| *by != area);
     }
 
-    default_handler(Action::Key(act), InputSource::Keyboard, at.clone()).is_some()
+    default_handler(Action::Key(act), HitSpot::Keyboard, at.clone()).is_some()
 }
 
 impl Exec {
@@ -410,22 +412,22 @@ impl Exec {
 
     fn press_key(&mut self, press: &KeyPress) {
         let usual = Bindings::default();
-        let seen = self.views();
+        let views = self.views();
         let table = KeyLookup {
-            bindings: seen.read::<Keymap>(&()).map_or(&usual, |it| it),
-            shortcut: press.stroke(),
+            bindings: views.read::<Keymap>(&()).map_or(&usual, |it| it),
+            shortcut: press.shortcut(),
         };
-        let links = key_handlers(&seen);
+        let links = key_handlers(&views);
         if let Some(area) = shortcut_capturer(&links).cloned() {
             if !press.is_modifier() {
-                self.push(Step::Input(area, Input::Shortcut(press.stroke())));
+                self.push(Step::Input(area, Input::Shortcut(press.shortcut())));
             }
             return;
         }
         if self.pointer.is_dragging_item() && table.find(&[Context::Drag]).is_some() {
             return self.cancel_drag();
         }
-        let (source, leaf) = (InputSource::Keyboard, self.focused_area());
+        let (spot, leaf) = (HitSpot::Keyboard, self.focused_area());
         let (mut step, mut passed, mut stopped) = (None, Vec::new(), false);
         let mut once = NO_REPEAT;
         for (area, view) in links {
@@ -442,11 +444,11 @@ impl Exec {
                     if view.no_repeat.contains(act) {
                         once = view.no_repeat;
                     }
-                    Some((Some(*act), to(Input::Action(*act, source))))
+                    Some((Some(*act), to(Input::Action(*act, spot))))
                 }
                 (KeyMeaning::GlobalAction(act), _) => Some((
                     Some(*act),
-                    Step::Action(Action::Key(*act), source, leaf.clone()),
+                    Step::Action(Action::Key(*act), spot, leaf.clone()),
                 )),
                 (KeyMeaning::Nothing | KeyMeaning::ContextAction(_), Some(text))
                     if keys.accepts_text =>
@@ -467,7 +469,7 @@ impl Exec {
                         Unhandled::Text(act) => {
                             let to = self.text_area();
 
-                            Some((Some(act), Step::Action(Action::Key(act), source, to)))
+                            Some((Some(act), Step::Action(Action::Key(act), spot, to)))
                         }
                         Unhandled::Refuse(text) => {
                             let refused = Event::Exec(ExecEvent::ActionRefused(text));
@@ -487,7 +489,7 @@ impl Exec {
 
             Some((
                 Some(act),
-                Step::Action(Action::Key(act), source, leaf.clone()),
+                Step::Action(Action::Key(act), spot, leaf.clone()),
             ))
         };
         let silent =
@@ -504,10 +506,10 @@ impl Exec {
     }
 
     /// Область, куда идут клавиши редактора, у кого бы ни был фокус.
-    pub(super) fn text_area(&self) -> AreaRef {
-        let seen = self.views();
+    pub(super) fn text_area(&self) -> AreaKey {
+        let views = self.views();
         let mut leaf = &EDITOR;
-        while let Some(child) = seen
+        while let Some(child) = views
             .read::<Area>(leaf)
             .and_then(|view| view.focused_child.as_ref())
         {
@@ -522,18 +524,13 @@ impl Exec {
         self.run();
     }
 
-    pub(super) fn send_to_default_handler(
-        &mut self,
-        act: Action,
-        source: InputSource,
-        at: AreaRef,
-    ) {
-        if let Some(msg) = default_handler(act, source, at) {
+    pub(super) fn send_to_default_handler(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
+        if let Some(msg) = default_handler(act, spot, at) {
             self.push(Step::Msg(msg));
         }
     }
 
-    pub(super) fn focused_area(&self) -> AreaRef {
+    pub(super) fn focused_area(&self) -> AreaKey {
         let stack = self.read::<Stack>(&());
 
         stack.map_or(crate::exec::view::ROOT, |stack| stack.focused_area.clone())
@@ -541,18 +538,18 @@ impl Exec {
 
     /// Действие мимо цепочки клавиш: области `at` или ближайшему предку, у которого оно есть,
     /// иначе обработчику по умолчанию. Окошек поверх в этом пути нет.
-    pub(in crate::exec) fn route(&mut self, act: Action, source: InputSource, at: AreaRef) {
-        let seen = self.views();
+    pub(in crate::exec) fn route(&mut self, act: Action, spot: HitSpot, at: AreaKey) {
+        let views = self.views();
         if let Action::Key(act) = act {
-            let takes = |area: &AreaRef| {
-                let view = seen.read::<Area>(area);
+            let takes = |area: &AreaKey| {
+                let view = views.read::<Area>(area);
 
                 view.is_some_and(|view| view.actions.contains(&act))
             };
-            if let Some(area) = area_stack::ancestors(&seen, &at).into_iter().find(takes) {
-                return self.push(Step::Input(area, Input::Action(act, source)));
+            if let Some(area) = area_stack::ancestors(&views, &at).into_iter().find(takes) {
+                return self.push(Step::Input(area, Input::Action(act, spot)));
             }
         }
-        self.send_to_default_handler(act, source, at);
+        self.send_to_default_handler(act, spot, at);
     }
 }

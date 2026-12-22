@@ -13,10 +13,10 @@ use bar::Bar;
 use msg::StatusMsg;
 use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
-    draw::{DrawList, UiStyle, pen::Tone},
+    draw::{DrawList, UiStyle, parts::Tone},
     text::{Phrase, UiText, t},
 };
-use view::{Notice, NoticeView, STATUS, current_indicator};
+use view::{Notice, NoticeView, STATUS_AREA, current_indicator};
 
 use crate::{
     disk::{
@@ -26,7 +26,7 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, ExecEvent, RedrawNeed,
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Action, Button, Cursor, HitInfo, Input, InputSource},
+        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input},
         view::{Area, AreaId, AreaKind, AreaView, Point, Rect},
         views_from_state,
     },
@@ -64,12 +64,12 @@ pub struct Status {
 
 views_from_state! { Status {
     messages: StatusMessages[id: ()] => { Notice(id) }
-    area: StatusArea[id: ()] => { Area(STATUS) }
+    area: StatusArea[id: ()] => { Area(STATUS_AREA) }
 } }
 
 impl ComputeView<Notice> for StatusMessages {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<NoticeView> {
-        let closing = seen.read::<ExitPending>(&()).map(|()| NoticeView {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<NoticeView> {
+        let closing = views.read::<ExitPending>(&()).map(|()| NoticeView {
             text: t(UiText::WindowClosesAfterSave).into(),
             tone: Tone::Plain,
         });
@@ -147,15 +147,15 @@ impl Status {
     }
 
     /// Строка в месте `rect`.
-    fn bar<'a>(&self, rect: Rect, now: Instant, seen: &ViewReader<'a>) -> Bar<'a> {
+    fn bar<'a>(&self, rect: Rect, now: Instant, views: &ViewReader<'a>) -> Bar<'a> {
         let turn = self.spinner_frame(now) as usize;
-        let notice = seen.read::<Notice>(&()).and_then(Option::as_ref);
+        let notice = views.read::<Notice>(&()).and_then(Option::as_ref);
 
         Bar::new(
             rect.area(),
             notice,
-            current_indicator(seen).map(|lit| (lit, turn)),
-            seen,
+            current_indicator(views).map(|hovered| (hovered, turn)),
+            views,
         )
     }
 }
@@ -211,8 +211,8 @@ impl Component for Status {
                 self.writes_finished(cx)
             }
             ViewId::WorkIndicators(()) | ViewId::Activity(_) => {
-                let lit = current_indicator(&cx.views()).map(|_| cx.now);
-                self.indicator_since = lit.map(|now| self.indicator_since.unwrap_or(now));
+                let hovered = current_indicator(&cx.views()).map(|_| cx.now);
+                self.indicator_since = hovered.map(|now| self.indicator_since.unwrap_or(now));
             }
             _ => {}
         }
@@ -222,22 +222,22 @@ impl Component for Status {
     fn input(&mut self, _: &AreaId, input: Input, cx: &mut Cx<Self>) {
         let Input::Pointer {
             button: Button::Left,
-            source,
+            spot,
             ..
         } = input
         else {
             return;
         };
-        if source == InputSource::Encoding {
-            let place = cx.views().place(&STATUS).map(|(_, place)| place.rect);
-            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(source));
+        if spot == HitSpot::Encoding {
+            let place = cx.views().place(&STATUS_AREA).map(|(_, place)| place.rect);
+            let corner = place.and_then(|rect| self.bar(rect, cx.now, &cx.views()).corner(spot));
             if let Some(mut at) = corner {
-                at.y += cx.look().line() as f64;
+                at.y += cx.style().line() as f64;
                 cx.send(DiskMsg::Encoding { at });
             }
             return;
         }
-        if source != InputSource::Notice {
+        if spot != HitSpot::Notice {
             return;
         }
         if let Some(path) = self.journal.clone() {
@@ -253,16 +253,16 @@ impl Component for Status {
         }
     }
 
-    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
-        let place = seen.place(&STATUS).map(|(_, place)| place.rect);
-        let spot = place.and_then(|rect| self.bar(rect, now, seen).under(at));
+    fn hit_test(&self, _: &AreaId, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
+        let place = views.place(&STATUS_AREA).map(|(_, place)| place.rect);
+        let spot = place.and_then(|rect| self.bar(rect, now, views).under(at));
 
         let under = match spot {
             // Нажатие на кодировку при её меню закрывает его.
-            Some(source) => HitInfo {
-                action: (source == InputSource::Encoding).then_some(Action::Menu),
-                cursor: Cursor::Pointer,
-                source,
+            Some(spot) => HitInfo {
+                action: (spot == HitSpot::Encoding).then_some(Action::Menu),
+                cursor_icon: CursorIcon::Pointer,
+                spot,
                 ..HitInfo::default()
             },
             None => HitInfo::default(),
@@ -277,15 +277,15 @@ impl Component for Status {
         rect: Rect,
         now: Instant,
         _: &UiStyle,
-        seen: &ViewReader,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        self.bar(rect, now, seen).paint(out);
+        self.bar(rect, now, views).paint(out);
     }
 
     /// Значок с процентами не вращается.
-    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
-        current_indicator(seen).filter(|lit| lit.percent.is_none())?;
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
+        current_indicator(views).filter(|hovered| hovered.percent.is_none())?;
 
         Some(Deadline {
             at: self.indicator_since? + SPINNER_INTERVAL * (self.spinner_frame(now) + 1),

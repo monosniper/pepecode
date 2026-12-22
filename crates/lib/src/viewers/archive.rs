@@ -24,7 +24,7 @@ const MAX_LISTED: usize = 20_000;
 const MAX_UNPACKED_SIZE: u64 = 16 << 30;
 /// Предел числа файлов и папок в архиве.
 const MAX_ENTRIES: usize = 200_000;
-/// Предел сжатия: распакованное больше сжатого в `RATIO` раз и больше `FREE` байт - архив-бомба.
+/// Предел сжатия: распакованное больше сжатого в `MAX_COMPRESSION_RATIO` раз и больше `MIN_RATIO_CHECK_SIZE` байт - архив-бомба.
 const MAX_COMPRESSION_RATIO: u64 = 200;
 const MIN_RATIO_CHECK_SIZE: u64 = 256 << 20;
 /// Предел служебной записи tar (длинное имя, заголовок pax), байт: она читается в память.
@@ -220,7 +220,7 @@ fn walk_tar(
     walked
 }
 
-/// Проверка tar до чтения списка и распаковки: служебные записи не длиннее `HEADER`, а
+/// Проверка tar до чтения списка и распаковки: служебные записи не длиннее `MAX_HEADER_LINE`, а
 /// файлов и байт - не больше пределов.
 fn check_tar_limits(path: &Path, format: Format) -> Result<(), String> {
     let (mut tally, mut headers) = (ArchiveCounts::of(path)?, 0);

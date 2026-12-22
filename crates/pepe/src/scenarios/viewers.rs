@@ -1,12 +1,12 @@
-//! Просмотрщики: картинка, анимация, кадр видео подложным ffmpeg, архив, отказы, перечитывание,
+//! Просмотрщики: картинка, анимация, кадр видео поддельным ffmpeg, архив, отказы, перечитывание,
 //! переименование и закрытие вкладки.
 
 use pepe_lib::{infra::util::size, keymap::key_press::press};
 use pepe_ui::{
     draw::{
         Item,
-        hits::ZoomButton,
-        pen::{Tone, ViewSpot, ZoomState},
+        buttons::ZoomButton,
+        parts::{Tone, ViewerSpot, ZoomState},
     },
     text::{UiText, t},
 };
@@ -15,11 +15,11 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Cursor, InputSource},
+        input::{Button, CursorIcon, HitSpot},
         view::{Point, PointerTarget, WorkIndicator},
     },
     requirements::msg::RequirementsMsg,
-    viewers::view::{ViewerContent, ViewerContentView, view_area},
+    viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
 
 /// Картинка 4 на 2.
@@ -107,10 +107,10 @@ fn zoom(h: &Harness, name: &str) -> Option<ZoomState> {
 fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
     match viewed(h, name)? {
         ViewerContentView::Note {
-            error,
+            is_error,
             title,
             detail,
-        } => Some((error, title, detail)),
+        } => Some((is_error, title, detail)),
         _ => None,
     }
 }
@@ -135,22 +135,25 @@ fn picture_is_read_on_open_and_a_broken_one_says_why() {
     });
 }
 
-/// Кадр видео даёт подложный ffmpeg; пока он готовится - надпись о ходе и значок работы.
+/// Кадр видео даёт поддельный ffmpeg; пока он готовится - надпись о ходе и значок работы.
 #[test]
 fn video_frame_comes_from_ffmpeg_with_its_info() {
     in_both_orders(FILES, |h| {
         h.ask_open("clip.mp4", false);
-        let finished = h.start();
+        let finished = h.run_works();
         h.finish(finished);
         let getting = (false, t(UiText::GettingFrame).to_owned(), String::new());
         assert_eq!(note(h, "clip.mp4"), Some(getting));
-        assert_eq!(h.sign(), format!("{:?}", WorkIndicator::ReadingVideoFrame));
+        assert_eq!(
+            h.indicator(),
+            format!("{:?}", WorkIndicator::ReadingVideoFrame)
+        );
         h.settle();
         assert_eq!(
             picture(h, "clip.mp4"),
             Some(((2, 1), 0, Some("0:01 · h264".into())))
         );
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
         h.open("broken.mp4", false);
         let (error, title, detail) = note(h, "broken.mp4").expect("надпись");
         assert_eq!((error, title), (true, t(UiText::FrameFailed).to_owned()));
@@ -251,7 +254,7 @@ fn view_follows_a_rename_and_is_forgotten_with_its_tab() {
         h.settle();
         assert_eq!(viewed(h, "b.png"), None);
         h.ask_open("bad.png", false);
-        let finished = h.start();
+        let finished = h.run_works();
         h.finish(finished);
         h.close("bad.png");
         h.settle();
@@ -313,7 +316,7 @@ fn status_tells_the_size_and_the_zoom_of_a_picture() {
     in_both_orders(FILES, |h| {
         binary(h);
         let status = |h: &Harness| {
-            let rows = h.rows(&crate::status::view::STATUS);
+            let rows = h.rows(&crate::status::view::STATUS_AREA);
             let size = rows.into_iter().map(|(_, text)| text);
 
             size.filter(|text| text.contains('x') && text.ends_with('%'))
@@ -369,7 +372,7 @@ fn rename_keeps_the_zoom() {
 
 /// Кадр анимации в нарисованном виде файла `name`.
 fn drawn_frame(h: &Harness, name: &str) -> Option<usize> {
-    let area = view_area(h.path(name));
+    let area = viewer_area(h.path(name));
     let list = h.exec.drawn(&area).next()?;
 
     list.items().iter().find_map(|item| match item {
@@ -407,11 +410,14 @@ fn other_pane_view_has_no_buttons() {
         h.open("a.txt", true);
         let fit = spot(h, "a.png", t(UiText::Fit));
         h.exec.move_pointer(fit);
-        assert_eq!(h.exec.cursor(), Cursor::Default);
-        let hot = h
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
+        let hovered = h
             .see::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.clone());
-        assert!(!matches!(hot, Some((_, InputSource::Viewer(_)))), "{hot:?}");
+            .and_then(|hovered_spot| hovered_spot.hovered.clone());
+        assert!(
+            !matches!(hovered, Some((_, HitSpot::Viewer(_)))),
+            "{hovered:?}"
+        );
     });
 }
 
@@ -429,14 +435,14 @@ fn closed_archive_is_not_unpacked() {
 
 /// Подписи вида файла `name` по порядку рисования.
 fn words(h: &Harness, name: &str) -> Vec<String> {
-    let rows = h.rows(&view_area(h.path(name)));
+    let rows = h.rows(&viewer_area(h.path(name)));
 
     rows.into_iter().map(|(_, text)| text).collect()
 }
 
 /// Сколько примитивов в нарисованном виде файла `name`.
 fn items(h: &Harness, name: &str) -> usize {
-    let area = view_area(h.path(name));
+    let area = viewer_area(h.path(name));
 
     h.exec
         .drawn(&area)
@@ -446,7 +452,7 @@ fn items(h: &Harness, name: &str) -> usize {
 
 /// Середина подписи `text` вида файла `name`.
 fn spot(h: &Harness, name: &str, text: &str) -> Point {
-    h.label(&view_area(h.path(name)), text)
+    h.label(&viewer_area(h.path(name)), text)
 }
 
 /// Вид картинки: полоса с именем, пилюля сведений, панель масштаба; под кнопкой - рука, над
@@ -462,7 +468,7 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
             assert!(drawn.iter().any(|it| it == word), "{word}: {drawn:?}");
         }
         assert!(!drawn.iter().any(|it| it == t(UiText::OpenInPlayer)));
-        let area = view_area(h.path("a.png"));
+        let area = viewer_area(h.path("a.png"));
         let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let rows = h.rows(&area);
         let name = rows
@@ -477,27 +483,31 @@ fn picture_is_drawn_with_its_bar_pill_and_dock() {
         let fit = spot(h, "a.png", t(UiText::Fit));
         let quiet = items(h, "a.png");
         h.exec.move_pointer(fit);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert_eq!(
             items(h, "a.png"),
             quiet + 1,
             "подложка кнопки под указателем"
         );
-        let hot = h
+        let hovered = h
             .see::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.clone());
-        let fit_source = InputSource::Viewer(ViewSpot::Zoom(ZoomButton::Fit));
-        assert_eq!(hot, Some((view_area(h.path("a.png")), fit_source)));
+            .and_then(|hovered_spot| hovered_spot.hovered.clone());
+        let fit_source = HitSpot::Viewer(ViewerSpot::Zoom(ZoomButton::Fit));
+        assert_eq!(hovered, Some((viewer_area(h.path("a.png")), fit_source)));
         h.exec.move_pointer(Point {
             x: fit.x,
             y: fit.y - 100.0,
         });
-        assert_eq!(h.exec.cursor(), Cursor::Grab, "над картинкой - хватка");
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::Grab,
+            "над картинкой - хватка"
+        );
         let percent = spot(h, "a.png", "100%");
-        h.press(percent, Button::Left);
+        h.click_at(percent, Button::Left);
         let zoomed = zoom(h, "a.png").expect("масштаб задан");
         assert!(words(h, "a.png").contains(&format!("{:.0}%", zoomed.scale * 100.0)));
-        h.press(fit, Button::Left);
+        h.click_at(fit, Button::Left);
         assert_eq!(zoom(h, "a.png"), None, "вписана");
     });
 }
@@ -511,11 +521,11 @@ fn other_pane_zoom_button_press_only_picks_the_pane() {
         h.open("a.png", false);
         h.open("a.txt", true);
         let percent = spot(h, "a.png", "100%");
-        h.press(percent, Button::Left);
-        assert_eq!(h.focus(), view_area(h.path("a.png")), "панель выбрана");
+        h.click_at(percent, Button::Left);
+        assert_eq!(h.focus(), viewer_area(h.path("a.png")), "панель выбрана");
         assert_eq!(zoom(h, "a.png"), None, "масштаб прежний");
         h.advance_and_wake(std::time::Duration::from_secs(1));
-        h.press(percent, Button::Left);
+        h.click_at(percent, Button::Left);
         assert!(
             zoom(h, "a.png").is_some(),
             "кнопка активной панели нажимается"
@@ -539,19 +549,23 @@ fn video_frame_plays_from_its_buttons() {
         );
         let player = spot(h, "clip.mp4", t(UiText::OpenInPlayer));
         h.exec.move_pointer(player);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        h.press(player, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(player, Button::Left);
         h.settle();
         assert_eq!(h.played(), [h.path("clip.mp4")]);
-        let area = view_area(h.path("clip.mp4"));
+        let area = viewer_area(h.path("clip.mp4"));
         let place = h.exec.views().place(&area).expect("место вида").1.rect;
         let middle = Point {
             x: place.x + place.width / 2.0,
             y: place.y + place.height / 2.0 + 15.0,
         };
         h.exec.move_pointer(middle);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer, "кнопка посреди кадра");
-        h.press(middle, Button::Left);
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::Pointer,
+            "кнопка посреди кадра"
+        );
+        h.click_at(middle, Button::Left);
         h.settle();
         assert_eq!(h.played(), [h.path("clip.mp4")]);
     });
@@ -572,8 +586,8 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
         }
         let unpack = spot(h, "a.zip", &button);
         h.exec.move_pointer(unpack);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        h.press(unpack, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(unpack, Button::Left);
         let busy = matches!(
             viewed(h, "a.zip"),
             Some(ViewerContentView::Archive {
@@ -586,7 +600,7 @@ fn archive_is_drawn_and_unpacks_from_its_button() {
             x: unpack.x + 1.0,
             y: unpack.y,
         });
-        assert_eq!(h.exec.cursor(), Cursor::Default, "отключена");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "отключена");
         h.settle();
         assert!(h.path("a").join("b/c.txt").exists(), "распаковано");
     });
@@ -649,13 +663,13 @@ fn pdf(pages: usize) -> Vec<u8> {
 const PDFS: &[(&str, &str)] = &[("a.txt", "a\n"), ("bad.pdf", "не PDF")];
 
 /// Документ из 30 страниц - `a.pdf`, из двух - `b.pdf`.
-fn books(h: &Harness) {
+fn write_pdfs(h: &Harness) {
     std::fs::write(h.path("a.pdf"), pdf(30)).unwrap();
     std::fs::write(h.path("b.pdf"), pdf(2)).unwrap();
 }
 
 /// Опубликованное о PDF `name`: страниц, страница посередине, верх страниц и полосы.
-fn book(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
+fn pdf_position(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
     match viewed(h, name)? {
         ViewerContentView::Pdf {
             pages,
@@ -669,7 +683,7 @@ fn book(h: &Harness, name: &str) -> Option<(Option<usize>, usize, f64, f64)> {
 }
 
 /// Нарисованные страницы (номер и ширина) и миниатюры PDF `name`.
-fn sheets(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
+fn drawn_pages(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
     match viewed(h, name) {
         Some(ViewerContentView::Pdf { drawn, thumbs, .. }) => (drawn, thumbs),
         other => panic!("{other:?}"),
@@ -678,7 +692,7 @@ fn sheets(h: &Harness, name: &str) -> (Vec<(usize, usize)>, Vec<usize>) {
 
 /// Место вида файла `name`.
 fn view_rect(h: &Harness, name: &str) -> crate::exec::view::Rect {
-    let area = view_area(h.path(name));
+    let area = viewer_area(h.path(name));
 
     h.exec.views().place(&area).expect("место вида").1.rect
 }
@@ -686,7 +700,7 @@ fn view_rect(h: &Harness, name: &str) -> crate::exec::view::Rect {
 /// Середина номера миниатюры `number` в нарисованном виде файла `name`: номера, кроме
 /// текущего, приглушены, и `rows` их не видит.
 fn thumb(h: &Harness, name: &str, number: usize) -> Point {
-    let area = view_area(h.path(name));
+    let area = viewer_area(h.path(name));
     let list = h.exec.drawn(&area).next().expect("вид нарисован");
     let texts = list.texts();
     let found = texts.iter().find(|it| it.text == number.to_string());
@@ -700,7 +714,7 @@ fn thumb(h: &Harness, name: &str, number: usize) -> Point {
 
 /// Ширины страниц и миниатюр в нарисованном виде файла `name`.
 fn page_widths(h: &Harness, name: &str) -> Vec<usize> {
-    let area = view_area(h.path(name));
+    let area = viewer_area(h.path(name));
     let list = h.exec.drawn(&area).next().expect("вид нарисован");
 
     list.items()
@@ -717,13 +731,13 @@ fn page_widths(h: &Harness, name: &str) -> Vec<usize> {
 #[test]
 fn pdf_opens_and_draws_only_what_is_seen() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
-        let (pages, current, _, _) = book(h, "a.pdf").unwrap();
+        let (pages, current, _, _) = pdf_position(h, "a.pdf").unwrap();
         assert_eq!(pages, Some(30));
         assert!(current < 3, "страница посередине видимого: {current}");
         let shown = format!("стр. {} из 30", current + 1);
-        let (drawn, thumbs) = sheets(h, "a.pdf");
+        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
         assert!(!drawn.is_empty() && drawn.len() < 10, "{drawn:?}");
         assert!(drawn.iter().all(|(page, _)| *page < 10), "{drawn:?}");
         assert!(thumbs.contains(&0) && thumbs.len() < 30, "{thumbs:?}");
@@ -735,7 +749,7 @@ fn pdf_opens_and_draws_only_what_is_seen() {
             assert!(words.iter().any(|it| it == word), "{word}: {words:?}");
         }
         thumb(h, "a.pdf", 1);
-        let status = h.rows(&crate::status::view::STATUS);
+        let status = h.rows(&crate::status::view::STATUS_AREA);
         assert!(status.iter().any(|(_, text)| *text == shown), "{status:?}");
         assert!(page_widths(h, "a.pdf").len() == drawn.len() + thumbs.len());
     });
@@ -746,23 +760,23 @@ fn pdf_opens_and_draws_only_what_is_seen() {
 #[test]
 fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.pages();
-        let first = book(h, "a.pdf").unwrap().1;
+        let first = pdf_position(h, "a.pdf").unwrap().1;
         for _ in 0..3 {
             h.key("PageDown");
         }
-        let (_, current, top, _) = book(h, "a.pdf").unwrap();
+        let (_, current, top, _) = pdf_position(h, "a.pdf").unwrap();
         assert!(top > 0.0, "место встало сразу");
         assert_eq!(current, first, "страница посередине - по нарисованному");
         assert!(h.exec.sleep_until().is_some(), "доезд - сроком");
         h.wait(30);
         h.settle();
-        let middle = book(h, "a.pdf").unwrap().1;
+        let middle = pdf_position(h, "a.pdf").unwrap().1;
         h.wait(2000);
         h.settle();
-        let last = book(h, "a.pdf").unwrap().1;
+        let last = pdf_position(h, "a.pdf").unwrap().1;
         assert!(
             first < middle && middle < last,
             "посреди доезда: {first} {middle} {last}"
@@ -770,18 +784,18 @@ fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
         h.key("End");
         h.wait(2000);
         h.settle();
-        let end = book(h, "a.pdf").unwrap().1;
+        let end = pdf_position(h, "a.pdf").unwrap().1;
         assert!((27..30).contains(&end), "посередине у конца: {end}");
         assert_eq!(h.exec.sleep_until(), None, "доехали");
-        let (drawn, thumbs) = sheets(h, "a.pdf");
+        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
         assert!(drawn.iter().all(|(page, _)| *page >= 20), "{drawn:?}");
         assert!(drawn.iter().any(|(page, _)| *page == 29), "{drawn:?}");
         assert!(thumbs.contains(&end), "полоса подъехала: {thumbs:?}");
-        assert!(book(h, "a.pdf").unwrap().3 > 0.0);
+        assert!(pdf_position(h, "a.pdf").unwrap().3 > 0.0);
         h.key("Home");
         h.wait(2000);
         h.settle();
-        assert_eq!(book(h, "a.pdf").unwrap().1, first);
+        assert_eq!(pdf_position(h, "a.pdf").unwrap().1, first);
         let words = words(h, "a.pdf");
         let shown = format!("стр. {} из 30", first + 1);
         assert!(words.contains(&shown), "{words:?}");
@@ -792,7 +806,7 @@ fn keys_scroll_pages_and_the_middle_page_follows_by_deadline() {
 #[test]
 fn pages_scrolled_out_of_sight_are_not_drawn() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.pages();
         h.key("End");
@@ -802,7 +816,7 @@ fn pages_scrolled_out_of_sight_are_not_drawn() {
         h.settle();
         let drawn = h.pages();
         assert!(drawn.iter().all(|(page, _)| *page < 20), "{drawn:?}");
-        let (pages, thumbs) = sheets(h, "a.pdf");
+        let (pages, thumbs) = drawn_pages(h, "a.pdf");
         assert!(pages.iter().all(|(page, _)| *page < 10), "{pages:?}");
         assert!(thumbs.iter().all(|page| *page < 20), "{thumbs:?}");
     });
@@ -812,9 +826,9 @@ fn pages_scrolled_out_of_sight_are_not_drawn() {
 #[test]
 fn wheel_scrolls_the_part_under_the_pointer() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
-        let first = book(h, "a.pdf").unwrap().1;
+        let first = pdf_position(h, "a.pdf").unwrap().1;
         let rect = view_rect(h, "a.pdf");
         let strip = Point {
             x: rect.x + rect.width - 20.0,
@@ -823,7 +837,7 @@ fn wheel_scrolls_the_part_under_the_pointer() {
         h.wheel(strip, 3.0);
         h.wait(1000);
         h.settle();
-        let (_, current, top, strip_top) = book(h, "a.pdf").unwrap();
+        let (_, current, top, strip_top) = pdf_position(h, "a.pdf").unwrap();
         assert_eq!((current, top), (first, 0.0), "страницы стоят");
         assert!(strip_top > 0.0, "полоса уехала");
         let pages = Point {
@@ -833,7 +847,7 @@ fn wheel_scrolls_the_part_under_the_pointer() {
         h.wheel(pages, 3.0);
         h.wait(1000);
         h.settle();
-        assert!(book(h, "a.pdf").unwrap().2 > 0.0, "страницы уехали");
+        assert!(pdf_position(h, "a.pdf").unwrap().2 > 0.0, "страницы уехали");
     });
 }
 
@@ -841,28 +855,28 @@ fn wheel_scrolls_the_part_under_the_pointer() {
 #[test]
 fn thumb_press_goes_to_its_page() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
         let quiet = items(h, "a.pdf");
         h.exec.move_pointer(third);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        let hot = h
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        let hovered = h
             .see::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.clone());
-        let thumb = InputSource::Viewer(ViewSpot::Thumb(2));
-        assert_eq!(hot, Some((view_area(h.path("a.pdf")), thumb)));
+            .and_then(|hovered_spot| hovered_spot.hovered.clone());
+        let thumb = HitSpot::Viewer(ViewerSpot::Thumb(2));
+        assert_eq!(hovered, Some((viewer_area(h.path("a.pdf")), thumb)));
         assert_eq!(
             items(h, "a.pdf"),
             quiet,
             "кольцо ярче - то же число примитивов"
         );
-        h.press(third, Button::Left);
+        h.click_at(third, Button::Left);
         h.settle();
-        let (_, current, top, _) = book(h, "a.pdf").unwrap();
+        let (_, current, top, _) = pdf_position(h, "a.pdf").unwrap();
         assert!(top > 0.0 && current >= 2, "{current} {top}");
         h.wait(1000);
-        assert_eq!(book(h, "a.pdf").unwrap().1, current, "без доезда");
+        assert_eq!(pdf_position(h, "a.pdf").unwrap().1, current, "без доезда");
         let words = words(h, "a.pdf");
         let shown = format!("стр. {} из 30", current + 1);
         assert!(words.contains(&shown), "{words:?}");
@@ -871,7 +885,11 @@ fn thumb_press_goes_to_its_page() {
             x: rect.x + 40.0,
             y: rect.y + 40.0,
         });
-        assert_eq!(h.exec.cursor(), Cursor::Default, "над страницами - стрелка");
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::Default,
+            "над страницами - стрелка"
+        );
     });
 }
 
@@ -879,16 +897,16 @@ fn thumb_press_goes_to_its_page() {
 #[test]
 fn page_of_the_previous_width_is_asked_again() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
-        let (before, _) = sheets(h, "a.pdf");
+        let (before, _) = drawn_pages(h, "a.pdf");
         let width = before[0].1;
         h.pages();
         h.resize(1000.0, 500.0);
         let drawn = page_widths(h, "a.pdf");
         assert!(!drawn.contains(&width), "прежняя ширина: {drawn:?}");
         h.settle();
-        let (after, _) = sheets(h, "a.pdf");
+        let (after, _) = drawn_pages(h, "a.pdf");
         assert!(after[0].1 > width, "{after:?}");
         assert!(h.pages().iter().any(|(_, it)| *it == after[0].1));
         assert!(page_widths(h, "a.pdf").contains(&after[0].1));
@@ -899,12 +917,12 @@ fn page_of_the_previous_width_is_asked_again() {
 #[test]
 fn code_size_asks_pages_again() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
-        let width = sheets(h, "a.pdf").0[0].1;
+        let width = drawn_pages(h, "a.pdf").0[0].1;
         h.configure(|settings| settings.code_size = Some(26.0));
         h.settle();
-        let (after, _) = sheets(h, "a.pdf");
+        let (after, _) = drawn_pages(h, "a.pdf");
         assert!(after[0].1 < width, "{after:?}");
         assert!(page_widths(h, "a.pdf").contains(&after[0].1));
     });
@@ -933,17 +951,25 @@ fn broken_pdf_says_why() {
 #[test]
 fn changed_pdf_is_read_again() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         std::fs::write(h.path("a.pdf"), pdf(5)).unwrap();
         h.watched(&["a.pdf"]);
         h.settle();
-        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(5), "по слежке");
+        assert_eq!(
+            pdf_position(h, "a.pdf").and_then(|it| it.0),
+            Some(5),
+            "по слежке"
+        );
         std::fs::write(h.path("a.pdf"), pdf(7)).unwrap();
         h.focus_window(false);
         h.focus_window(true);
         h.settle();
-        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(7), "по фокусу");
+        assert_eq!(
+            pdf_position(h, "a.pdf").and_then(|it| it.0),
+            Some(7),
+            "по фокусу"
+        );
     });
 }
 
@@ -951,18 +977,18 @@ fn changed_pdf_is_read_again() {
 #[test]
 fn pages_of_the_previous_document_are_dropped() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.key("End");
         h.wait(30);
-        let started = h.start();
+        let started = h.run_works();
         std::fs::write(h.path("a.pdf"), pdf(3)).unwrap();
         h.watched(&["a.pdf"]);
         h.settle();
-        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(3));
+        assert_eq!(pdf_position(h, "a.pdf").and_then(|it| it.0), Some(3));
         h.finish(started);
         h.settle();
-        let (drawn, thumbs) = sheets(h, "a.pdf");
+        let (drawn, thumbs) = drawn_pages(h, "a.pdf");
         assert!(drawn.iter().all(|(page, _)| *page < 3), "{drawn:?}");
         assert!(thumbs.iter().all(|page| *page < 3), "{thumbs:?}");
     });
@@ -972,18 +998,18 @@ fn pages_of_the_previous_document_are_dropped() {
 #[test]
 fn rename_keeps_the_page() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         let third = thumb(h, "a.pdf", 3);
         // Страницы у третьей спрошены, ответы придут под прежним именем.
-        h.press(third, Button::Left);
-        let before = book(h, "a.pdf").unwrap();
+        h.click_at(third, Button::Left);
+        let before = pdf_position(h, "a.pdf").unwrap();
         h.rename("a.pdf", "c.pdf");
         h.settle();
         assert_eq!(viewed(h, "a.pdf"), None);
-        let after = book(h, "c.pdf").expect("вид переехал");
+        let after = pdf_position(h, "c.pdf").expect("вид переехал");
         assert_eq!((after.1, after.2), (before.1, before.2));
-        let (drawn, thumbs) = sheets(h, "c.pdf");
+        let (drawn, thumbs) = drawn_pages(h, "c.pdf");
         assert!(drawn.iter().any(|(page, _)| *page == after.1), "{drawn:?}");
         assert!(
             thumbs.contains(&after.1),
@@ -996,7 +1022,7 @@ fn rename_keeps_the_page() {
 #[test]
 fn hidden_pdf_asks_nothing() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.open("a.txt", false);
         h.pages();
@@ -1006,7 +1032,7 @@ fn hidden_pdf_asks_nothing() {
         std::fs::write(h.path("a.pdf"), pdf(3)).unwrap();
         h.watched(&["a.pdf"]);
         h.settle();
-        assert_eq!(book(h, "a.pdf").and_then(|it| it.0), Some(3));
+        assert_eq!(pdf_position(h, "a.pdf").and_then(|it| it.0), Some(3));
         assert_eq!(h.pages(), [], "перечитанный тоже");
         h.open("a.pdf", false);
         assert!(!h.pages().is_empty(), "показан - просит");
@@ -1017,13 +1043,13 @@ fn hidden_pdf_asks_nothing() {
 #[test]
 fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
-        let first = book(h, "a.pdf").unwrap().1;
+        let first = pdf_position(h, "a.pdf").unwrap().1;
         h.open("a.txt", true);
         let third = thumb(h, "a.pdf", 3);
         h.exec.move_pointer(third);
-        assert_eq!(h.exec.cursor(), Cursor::Default);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         let rect = view_rect(h, "a.pdf");
         h.wheel(
             Point {
@@ -1034,8 +1060,8 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
         );
         h.wait(1000);
         h.settle();
-        assert!(book(h, "a.pdf").unwrap().2 > 0.0, "колесо листает");
-        assert!(book(h, "a.pdf").unwrap().1 > first);
+        assert!(pdf_position(h, "a.pdf").unwrap().2 > 0.0, "колесо листает");
+        assert!(pdf_position(h, "a.pdf").unwrap().1 > first);
     });
 }
 
@@ -1043,13 +1069,13 @@ fn other_pane_pdf_scrolls_but_its_thumbs_are_quiet() {
 #[test]
 fn other_pane_thumb_press_only_picks_the_pane() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.open("a.txt", true);
         let third = thumb(h, "a.pdf", 3);
-        h.press(third, Button::Left);
+        h.click_at(third, Button::Left);
         h.settle();
-        assert_eq!(book(h, "a.pdf").unwrap().2, 0.0, "страницы стоят");
+        assert_eq!(pdf_position(h, "a.pdf").unwrap().2, 0.0, "страницы стоят");
     });
 }
 
@@ -1057,15 +1083,15 @@ fn other_pane_thumb_press_only_picks_the_pane() {
 #[test]
 fn closed_pdf_drops_late_pages() {
     in_both_orders(PDFS, |h| {
-        books(h);
+        write_pdfs(h);
         h.open("a.pdf", false);
         h.key("PageDown");
-        let started = h.start();
+        let started = h.run_works();
         h.close("a.pdf");
         h.finish(started);
         h.settle();
         assert_eq!(viewed(h, "a.pdf"), None);
         h.open("b.pdf", false);
-        assert_eq!(book(h, "b.pdf").and_then(|it| it.0), Some(2));
+        assert_eq!(pdf_position(h, "b.pdf").and_then(|it| it.0), Some(2));
     });
 }

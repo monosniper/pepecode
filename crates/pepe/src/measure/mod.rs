@@ -178,14 +178,14 @@ impl MeasuredWindow {
     }
 
     /// Нажатие по записи клавиши: `"PageDown"`.
-    fn key(&mut self, stroke: &str) {
-        self.bench.exec.key(&press::pressed(stroke));
+    fn key(&mut self, shortcut: &str) {
+        self.bench.exec.key(&press::pressed(shortcut));
     }
 
     /// Первое сочетание действия `act` по умолчанию.
     fn act(&mut self, act: KeyAction) {
-        let strokes = Bindings::default().strokes(act);
-        self.bench.exec.key(&press::of(strokes[0]));
+        let shortcuts = Bindings::default().shortcuts(act);
+        self.bench.exec.key(&press::of(shortcuts[0]));
     }
 
     /// Набор строки одним нажатием.

@@ -57,18 +57,18 @@ pub enum Phrase<'a> {
     NoCheckSetting(&'a dyn Display),
     UnknownModule(&'a dyn Display),
     NoAct(&'a dyn Display),
-    BadStroke(&'a dyn Display),
+    BadShortcut(&'a dyn Display),
     FixedAct(&'a dyn Display),
-    LockedStroke {
-        stroke: &'a dyn Display,
+    LockedShortcut {
+        shortcut: &'a dyn Display,
         context: &'a dyn Display,
     },
-    TypingStroke {
-        stroke: &'a dyn Display,
+    TypingShortcut {
+        shortcut: &'a dyn Display,
         context: &'a dyn Display,
     },
-    StrokeCollision {
-        stroke: &'a dyn Display,
+    ShortcutCollision {
+        shortcut: &'a dyn Display,
         context: &'a dyn Display,
         first: &'a dyn Display,
         second: &'a dyn Display,
@@ -109,9 +109,9 @@ pub enum Phrase<'a> {
         first: &'a dyn Display,
         count: usize,
     },
-    BadPattern {
+    PatternError {
         at: usize,
-        problem: pepe_core::PatternError,
+        problem: pepe_core::PatternErrorKind,
     },
     Replaced {
         count: usize,
@@ -150,11 +150,11 @@ pub enum Phrase<'a> {
         count: usize,
     },
     Done {
-        back: bool,
+        is_undo: bool,
         what: &'a dyn Display,
     },
     NotDone {
-        back: bool,
+        is_undo: bool,
         what: &'a dyn Display,
         reason: &'a dyn Display,
     },
@@ -308,7 +308,7 @@ pub enum Phrase<'a> {
     /// Поиск по нажатию ничего не нашёл.
     NothingOn(&'a dyn Display),
     /// Сочетание уже у другого действия того же места.
-    StrokeOf(&'a dyn Display),
+    ShortcutTakenBy(&'a dyn Display),
     /// Действие записи - во вложенном месте: там работает оно, выше - `act`.
     WorksHere {
         context: &'a dyn Display,
@@ -333,7 +333,7 @@ pub enum Phrase<'a> {
     },
     /// После замены: сочетание снято с другого действия.
     TakenFrom {
-        stroke: &'a dyn Display,
+        shortcut: &'a dyn Display,
         act: &'a dyn Display,
     },
     /// Сколько действий изменено.

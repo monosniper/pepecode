@@ -3,7 +3,7 @@
 use std::path::{Path, PathBuf};
 
 use pepe_core::Command;
-use pepe_lib::{infra::util::path_after_move, session::places::Placement};
+use pepe_lib::{infra::util::path_after_move, session::file_view_states::FileViewState};
 use pepe_ui::text::Phrase;
 
 use super::{
@@ -26,7 +26,7 @@ use crate::{
         msg::{PanesMsg, TabOrder},
         view::text_area,
     },
-    session::view::ClosedFilePlacement,
+    session::view::ClosedFileState,
     status::msg::StatusMsg,
     unsaved_changes::msg::UnsavedChangesMsg,
 };
@@ -120,9 +120,9 @@ impl Texts {
             self.encodings.get(&path).copied(),
             how.template,
         );
-        let read = Query::new(WorkQueue::Reads, move |world| {
-            let created = template.map_or(Ok(()), |template| world.create(&file, template));
-            let read = created.and_then(|()| world.read(&file, wanted));
+        let read = Query::new(WorkQueue::Reads, move |system| {
+            let created = template.map_or(Ok(()), |template| system.create(&file, template));
+            let read = created.and_then(|()| system.read(&file, wanted));
 
             read.map_err(|error| format!("{}: {error}", file.display()))
         });
@@ -157,7 +157,7 @@ impl Texts {
             open.replace(text);
         }
         // Место прошлого закрытия; цель перехода важнее его курсора.
-        if let Some(placement) = cx.read::<ClosedFilePlacement>(&path) {
+        if let Some(placement) = cx.read::<ClosedFileState>(&path) {
             open.put(placement);
         }
         self.open.insert(path.clone(), open, cx);
@@ -183,12 +183,12 @@ impl Texts {
         let empty = self.open.iter().next().is_none() && self.opening.is_empty();
         let order = match empty {
             true => TabOrder {
-                rows: [tabs, sides],
+                tabs: [tabs, sides],
                 shown,
                 other,
             },
             false => TabOrder {
-                rows: [all.clone(), Vec::new()],
+                tabs: [all.clone(), Vec::new()],
                 ..TabOrder::default()
             },
         };
@@ -310,11 +310,11 @@ impl Texts {
             if let Some(wraps) = open.wraps {
                 self.wraps.insert(path.clone(), wraps);
             }
-            let (path, placement) = (path.clone(), Placement::of(open.editor()));
+            let (path, view_state) = (path.clone(), FileViewState::of(open.editor()));
             let root = self.root.clone().unwrap_or_default();
             cx.emit(TextsEvent::Closed {
                 path,
-                placement,
+                view_state,
                 root,
             });
         }

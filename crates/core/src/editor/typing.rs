@@ -4,7 +4,7 @@ use std::{ops::Range, sync::atomic::Ordering};
 
 use super::history::Edit;
 use super::{EDITS, Editor, Motion};
-use crate::buffer::Cursor;
+use crate::buffer::TextPosition;
 
 impl Editor {
     pub(super) fn append(&mut self, text: &str) -> bool {
@@ -16,7 +16,7 @@ impl Editor {
 
     /// Шаг отступа у строки курсора: им отступает Enter.
     pub fn indent_unit(&self) -> &'static str {
-        self.indent(self.cursor.line, usize::MAX).1
+        self.indent(self.caret_position.line, usize::MAX).1
     }
 
     /// Отступ строки `line` до символа `column` и шаг отступа файла: таб, если в отступе
@@ -37,7 +37,7 @@ impl Editor {
     pub(super) fn new_line(&mut self) -> bool {
         let lb = self.buffer.line_break;
         if self.between_pair(false) {
-            let line = self.cursor.line;
+            let line = self.caret_position.line;
             let (indent, step) = self.indent(line, usize::MAX);
             let text = format!("{lb}{indent}{step}{lb}{indent}");
             let range = self.selected();
@@ -46,15 +46,17 @@ impl Editor {
                 &self.normalize_line_breaks(&text, range),
                 false,
             );
-            let inside = Cursor {
+            let inside = TextPosition {
                 line: line + 1,
                 column: indent.chars().count() + step.len(),
             };
-            (self.cursor, self.anchor, self.goal_column) = (inside, inside, inside.column);
+            (self.caret_position, self.anchor, self.goal_column) = (inside, inside, inside.column);
 
             return changed;
         }
-        let start = self.selection().map_or(self.cursor, |(start, _)| start);
+        let start = self
+            .selection()
+            .map_or(self.caret_position, |(start, _)| start);
         let (indent, step) = self.indent(start.line, start.column);
         let before: String = (self.buffer.content(start.line).chars())
             .take(start.column)
@@ -75,46 +77,48 @@ impl Editor {
 
     /// Копия строки курсора (или строк выделения) ниже; курсор и выделение - на копии.
     pub(super) fn duplicate(&mut self) -> bool {
-        let (start, end) = self.selection().unwrap_or((self.cursor, self.cursor));
+        let (start, end) = self
+            .selection()
+            .unwrap_or((self.caret_position, self.caret_position));
         // Выделение до начала строки эту строку не захватывает.
         let last = match end.line > start.line && end.column == 0 {
             true => end.line - 1,
             false => end.line,
         };
-        let from = self.buffer.index(Cursor {
+        let from = self.buffer.index(TextPosition {
             line: start.line,
             column: 0,
         });
-        let to = self.buffer.index(Cursor {
+        let to = self.buffer.index(TextPosition {
             line: last,
             column: self.buffer.line_len(last),
         });
         let lines = self.buffer.text.slice(from..to).to_string();
         let text = format!("{}{lines}", self.buffer.line_break);
-        let (cursor, anchor) = (self.cursor, self.anchor);
+        let (position, anchor) = (self.caret_position, self.anchor);
         if !self.edit(to..to, &text, false) {
             return false;
         }
-        let down = |at: Cursor| Cursor {
+        let down = |at: TextPosition| TextPosition {
             line: at.line + last - start.line + 1,
             ..at
         };
-        (self.cursor, self.anchor) = (down(cursor), down(anchor));
-        self.goal_column = self.cursor.column;
+        (self.caret_position, self.anchor) = (down(position), down(anchor));
+        self.goal_column = self.caret_position.column;
 
         true
     }
 
     /// См. `Command::CutLine`.
     pub(super) fn cut_line(&mut self) -> bool {
-        let Cursor { line, column } = self.cursor;
-        let goal = self.row_column(self.cursor);
-        let start = |line| self.buffer.index(Cursor { line, column: 0 });
+        let TextPosition { line, column } = self.caret_position;
+        let goal = self.row_column(self.caret_position);
+        let start = |line| self.buffer.index(TextPosition { line, column: 0 });
         let (range, after) = match (line + 1 < self.buffer.line_count(), line) {
             (true, _) => (start(line)..start(line + 1), line),
             (false, 0) => (0..self.buffer.len_chars(), 0),
             (false, above) => {
-                let end = Cursor {
+                let end = TextPosition {
                     line: above - 1,
                     column: self.len(above - 1),
                 };
@@ -125,30 +129,34 @@ impl Editor {
         if !self.edit(range, "", false) {
             return false;
         }
-        let cursor = Cursor {
+        let position = TextPosition {
             line: after,
             column: column.min(self.len(after)),
         };
-        (self.cursor, self.anchor, self.goal_column) = (cursor, cursor, goal);
+        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal);
 
         true
     }
 
     /// См. `Command::InsertLine`.
     pub(super) fn insert_line(&mut self, text: &str) -> bool {
-        let (cursor, goal, lines) = (self.cursor, self.goal_column, self.buffer.line_count());
-        let at = self.buffer.index(Cursor {
-            line: cursor.line,
+        let (position, goal, lines) = (
+            self.caret_position,
+            self.goal_column,
+            self.buffer.line_count(),
+        );
+        let at = self.buffer.index(TextPosition {
+            line: position.line,
             column: 0,
         });
         if !self.edit(at..at, &self.normalize_line_breaks(text, at..at), false) {
             return false;
         }
-        let cursor = Cursor {
-            line: cursor.line + self.buffer.line_count() - lines,
-            ..cursor
+        let position = TextPosition {
+            line: position.line + self.buffer.line_count() - lines,
+            ..position
         };
-        (self.cursor, self.anchor, self.goal_column) = (cursor, cursor, goal);
+        (self.caret_position, self.anchor, self.goal_column) = (position, position, goal);
 
         true
     }
@@ -169,7 +177,7 @@ impl Editor {
     }
 
     /// Правки `edits` одним шагом отмены, см. `Command::Replace`.
-    pub(super) fn replace(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
+    pub(super) fn replace(&mut self, edits: Vec<(TextPosition, TextPosition, String)>) -> bool {
         let mut changed = false;
         for (start, end, text) in edits {
             let start = self.buffer.index(self.clamp(start));
@@ -189,12 +197,15 @@ impl Editor {
         changed
     }
 
-    /// Правки `edits` в стороне от курсора, см. `Command::Amend`.
-    pub(super) fn replace_elsewhere(&mut self, edits: Vec<(Cursor, Cursor, String)>) -> bool {
-        let at = |editor: &Self, cursor| editor.buffer.index(editor.clamp(cursor));
-        let (mut cursor, mut anchor) = (at(self, self.cursor), at(self, self.anchor));
+    /// Правки `edits` в стороне от курсора, см. `Command::ReplaceElsewhere`.
+    pub(super) fn replace_elsewhere(
+        &mut self,
+        edits: Vec<(TextPosition, TextPosition, String)>,
+    ) -> bool {
+        let at = |editor: &Self, position| editor.buffer.index(editor.clamp(position));
+        let (mut position, mut anchor) = (at(self, self.caret_position), at(self, self.anchor));
         // Область просмотра тоже остаётся на своём тексте.
-        let (place, part) = self.top_place();
+        let (place, part) = self.top_position();
         let mut top = at(self, place);
         // Места идут с конца к началу: сдвиг от правки касается только того, что за ней.
         let shifts: Vec<_> = (edits.iter())
@@ -213,7 +224,7 @@ impl Editor {
             return false;
         }
         for (start, end, inserted) in shifts {
-            for spot in [&mut cursor, &mut anchor, &mut top] {
+            for spot in [&mut position, &mut anchor, &mut top] {
                 if *spot >= end {
                     *spot = *spot - (end - start) + inserted;
                 } else if *spot > start {
@@ -221,8 +232,9 @@ impl Editor {
                 }
             }
         }
-        (self.cursor, self.anchor) = (self.buffer.cursor(cursor), self.buffer.cursor(anchor));
-        self.top = self.row_at(self.buffer.cursor(top)) as f64 + part;
+        (self.caret_position, self.anchor) =
+            (self.buffer.position(position), self.buffer.position(anchor));
+        self.top = self.row_at(self.buffer.position(top)) as f64 + part;
 
         true
     }
@@ -272,7 +284,7 @@ impl Editor {
                 at: range.start,
                 removed,
                 inserted: text.to_owned(),
-                cursor: self.cursor,
+                position: self.caret_position,
                 anchor: self.anchor,
                 others: Vec::new(),
                 undone_with_previous: false,
@@ -292,7 +304,7 @@ impl Editor {
         let (Some(sign), None) = (signs.next(), signs.next()) else {
             return None;
         };
-        let (at, rope) = (self.buffer.index(self.cursor), &self.buffer.text);
+        let (at, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
         let next = (at < rope.len_chars()).then(|| rope.char(at));
         let before = at.checked_sub(1).map(|at| rope.char(at));
         let closer = PAIRS
@@ -306,23 +318,23 @@ impl Editor {
             let range = self.selected();
             let inner = rope.slice(range.clone()).to_string();
             self.edit(range, &format!("{sign}{inner}{close}"), false);
-            let shift = |cursor: Cursor, by: usize| Cursor {
-                column: cursor.column + by,
-                ..cursor
+            let shift = |position: TextPosition, by: usize| TextPosition {
+                column: position.column + by,
+                ..position
             };
             let same = start.line == end.line;
-            (self.anchor, self.cursor) = (shift(start, 1), shift(end, usize::from(same)));
-            self.goal_column = self.cursor.column;
+            (self.anchor, self.caret_position) = (shift(start, 1), shift(end, usize::from(same)));
+            self.goal_column = self.caret_position.column;
 
             return Some(true);
         }
         if next == Some(sign) && (quote || PAIRS.iter().any(|(_, close)| *close == sign)) {
-            let cursor = Cursor {
-                column: self.cursor.column + 1,
-                ..self.cursor
+            let position = TextPosition {
+                column: self.caret_position.column + 1,
+                ..self.caret_position
             };
 
-            return Some(self.put(cursor, false, false));
+            return Some(self.put(position, false, false));
         }
         // Пара нужна, только если дальше пусто, пробел или закрывающий символ: перед словом
         // скобка набирается одна. Кавычка после буквы - апостроф, после `&` и `<` - время
@@ -349,7 +361,7 @@ impl Editor {
     /// Стоит ли курсор без выделения между открывающим и закрывающим символом одной пары
     /// скобок, а при `quotes` - и между двумя одинаковыми кавычками.
     fn between_pair(&self, quotes: bool) -> bool {
-        let (at, rope) = (self.buffer.index(self.cursor), &self.buffer.text);
+        let (at, rope) = (self.buffer.index(self.caret_position), &self.buffer.text);
         let (Some(before), true) = (
             at.checked_sub(1),
             self.selection().is_none() && at < rope.len_chars(),
@@ -373,11 +385,11 @@ mod tests {
     fn amend_keeps_the_cursor_selection_and_view_on_their_text() {
         let mut editor = Editor::new(buffer("amend", "<?php\n\nclass A {}\n$b = new B();\n"));
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 3, column: 9 },
+            caret_position: TextPosition { line: 3, column: 9 },
             select: false,
         });
         editor.apply(Command::SetCaret {
-            cursor: Cursor {
+            caret_position: TextPosition {
                 line: 3,
                 column: 12,
             },
@@ -385,8 +397,8 @@ mod tests {
         });
         editor.apply(Command::Scroll(2.0));
         let edits = vec![(
-            Cursor { line: 1, column: 0 },
-            Cursor { line: 1, column: 0 },
+            TextPosition { line: 1, column: 0 },
+            TextPosition { line: 1, column: 0 },
             "use X\\B;\n".into(),
         )];
         assert!(editor.apply(Command::ReplaceElsewhere(edits)));
@@ -395,8 +407,8 @@ mod tests {
             "<?php\nuse X\\B;\n\nclass A {}\n$b = new B();\n"
         );
         assert_eq!(
-            editor.cursor(),
-            Cursor {
+            editor.caret_position(),
+            TextPosition {
                 line: 4,
                 column: 12
             }
@@ -404,8 +416,8 @@ mod tests {
         assert_eq!(
             editor.selection(),
             Some((
-                Cursor { line: 4, column: 9 },
-                Cursor {
+                TextPosition { line: 4, column: 9 },
+                TextPosition {
                     line: 4,
                     column: 12
                 }
@@ -459,12 +471,15 @@ mod tests {
             })
         };
         typed(&mut editor, " f(");
-        assert_eq!((text(&editor), editor.cursor().column), ("x f()".into(), 4));
+        assert_eq!(
+            (text(&editor), editor.caret_position().column),
+            ("x f()".into(), 4)
+        );
         typed(&mut editor, "'a");
         assert_eq!(text(&editor), "x f('a')");
         typed(&mut editor, "')");
         assert_eq!(
-            (text(&editor), editor.cursor().column),
+            (text(&editor), editor.caret_position().column),
             ("x f('a')".into(), 8)
         );
         // Перед словом скобка одна, после буквы кавычка - апостроф.
@@ -481,10 +496,10 @@ mod tests {
         typed(&mut block, "{");
         block.apply(Command::NewLine);
         assert_eq!(
-            (text(&block), block.cursor()),
+            (text(&block), block.caret_position()),
             (
                 "  if x {\n      \n  }".into(),
-                Cursor { line: 1, column: 6 }
+                TextPosition { line: 1, column: 6 }
             )
         );
         block.apply(Command::Undo);
@@ -519,7 +534,7 @@ mod tests {
         }
 
         assert_eq!(text(&editor), "раз две три");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 7 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 7 });
         assert!(editor.apply(Command::Undo));
         assert_eq!(text(&editor), "раз два три");
         assert_eq!(
@@ -540,7 +555,7 @@ mod tests {
 
         assert!(editor.apply(Command::Delete(Motion::Left)));
         assert_eq!(text(&editor), "перваявторая строка\nтретья");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 6 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 6 });
         assert!(editor.apply(Command::Delete(Motion::WordRight)));
         assert_eq!(text(&editor), "первая строка\nтретья");
         assert!(editor.apply(Command::Delete(Motion::Right)));
@@ -564,7 +579,7 @@ mod tests {
         place(&mut editor, 1, 2, false);
         editor.apply(Command::Indent);
         assert_eq!(text(&editor), "\t\tа\n      б\n");
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 6 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 6 });
     }
 
     #[test]
@@ -578,7 +593,7 @@ mod tests {
         editor.apply(Command::NewLine);
         // После открывающей скобки - на шаг правее.
         assert_eq!(text(&editor), "    если {\r\n        \r\n\tконец");
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 8 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 8 });
 
         // Внутри отступа переносится только его часть слева от курсора.
         place(&mut editor, 0, 2, false);
@@ -598,12 +613,12 @@ mod tests {
         place(&mut editor, 0, 1, false);
         editor.apply(Command::Duplicate);
         assert_eq!(text(&editor), "раз\nраз\nдва\nтри");
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 1 });
         // Строки выделения - целиком, выделение переезжает на копию.
         place(&mut editor, 2, 1, true);
         editor.apply(Command::Duplicate);
         assert_eq!(text(&editor), "раз\nраз\nдва\nраз\nдва\nтри");
-        assert_eq!(editor.cursor(), Cursor { line: 4, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 4, column: 1 });
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "раз\nраз\nдва\nтри");
     }
@@ -616,16 +631,16 @@ mod tests {
         assert_eq!(cut, "раз\n");
         editor.apply(Command::CutLine);
         assert_eq!(text(&editor), "два\nтри");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 2 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 2 });
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "раз\nдва\nтри");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 2 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 2 });
         editor.apply(Command::Redo);
         // Вставка - над строкой курсора, курсор остаётся у своего текста.
         place(&mut editor, 1, 1, false);
         editor.apply(Command::InsertLine(cut));
         assert_eq!(text(&editor), "два\nраз\nтри");
-        assert_eq!(editor.cursor(), Cursor { line: 2, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 2, column: 1 });
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "два\nтри");
     }
@@ -637,7 +652,7 @@ mod tests {
         assert_eq!(editor.line_text(), "длинная\r\n");
         editor.apply(Command::CutLine);
         assert_eq!(text(&editor), "а");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 1 });
         // Колонка, к которой курсор стремится, остаётся прежней.
         editor.apply(Command::InsertLine("длинная\n".into()));
         assert_eq!(text(&editor), "длинная\r\nа");
@@ -645,7 +660,7 @@ mod tests {
             motion: Motion::Lines(-1),
             select: false,
         });
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 5 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 5 });
         // Единственная строка вырезается целиком, пустой файл не правится.
         let mut editor = Editor::new(buffer("cut-only", "одна"));
         editor.apply(Command::CutLine);
@@ -665,7 +680,7 @@ mod tests {
         place(&mut editor, 2, 1, false);
         editor.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&editor), "а\r\r\nб");
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 0 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 0 });
         for motion in [
             Motion::WordLeft,
             Motion::WordRight,
@@ -697,7 +712,7 @@ mod tests {
             editor.apply(Command::Insert(pasted.into()));
 
             assert_eq!(text(&editor), expected);
-            assert_eq!(editor.cursor(), Cursor { line: 3, column: 6 });
+            assert_eq!(editor.caret_position(), TextPosition { line: 3, column: 6 });
             editor.apply(Command::Undo);
             assert_eq!(text(&editor), file);
         }
@@ -722,7 +737,7 @@ mod tests {
         place(&mut editor, 2, 0, false);
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "а\nб\r\r\nв");
-        assert_eq!(editor.cursor(), Cursor { line: 3, column: 0 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 3, column: 0 });
         editor.apply(Command::Undo);
         assert_eq!(text(&editor), "а\nб\rв");
 
@@ -730,7 +745,7 @@ mod tests {
         place(&mut editor, 1, 1, false);
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "а\rб\r\n\nв");
-        assert_eq!(editor.cursor(), Cursor { line: 2, column: 0 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 2, column: 0 });
     }
 
     #[test]

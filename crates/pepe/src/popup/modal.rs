@@ -8,15 +8,15 @@ use pepe_lib::{
 };
 use pepe_ui::{
     draw::{
-        Area, Fonts, UiStyle,
-        pen::{ButtonKind, Focus, ModalLayout},
+        Fonts, PixelRect, UiStyle,
+        parts::{ButtonKind, Focus, ModalLayout},
     },
     keys::KeyAction,
     text::Phrase,
 };
 
 use super::{
-    msg::{DialogWidth, Question, QuestionOption},
+    msg::{DialogWidth, PopupQuestion, QuestionOption},
     view::DialogView,
 };
 use crate::exec::view::{FileQuestionView, Point};
@@ -92,8 +92,8 @@ impl DialogState {
         &mut self,
         at: Point,
         view: &DialogView,
-        (look, fonts): (&UiStyle, &Fonts),
-        window: Area,
+        (style, fonts): (&UiStyle, &Fonts),
+        window: PixelRect,
     ) {
         let Some(from) = self.drag_point.replace(at) else {
             return;
@@ -106,7 +106,7 @@ impl DialogState {
             shift,
             ..view.clone()
         };
-        self.shift = moved.place((look, fonts), window).shift;
+        self.shift = moved.layout((style, fonts), window).shift;
     }
 
     /// Ответ отдан.
@@ -120,7 +120,7 @@ impl DialogState {
 }
 
 /// Вид кнопок: теряющая данные, основная, прочие - `rest`. Выбранный сначала отказ - не основная.
-fn buttons(question: &Question, rest: ButtonKind) -> Vec<(String, ButtonKind)> {
+fn buttons(question: &PopupQuestion, rest: ButtonKind) -> Vec<(String, ButtonKind)> {
     let only = question.options.len() == 1;
     let role = |at: usize, danger: bool| match at == question.primary {
         _ if danger => ButtonKind::Danger,
@@ -136,9 +136,9 @@ fn buttons(question: &Question, rest: ButtonKind) -> Vec<(String, ButtonKind)> {
 
 /// Вид окошка вопроса; строки-пути - от корня проекта `root`.
 pub(super) fn question_view(
-    question: &Question,
+    question: &PopupQuestion,
     of: &DialogState,
-    (root, look): (&Path, &UiStyle),
+    (root, style): (&Path, &UiStyle),
 ) -> DialogView {
     let check = |(row, on): &(String, bool)| match question.paths {
         true => (name(Path::new(row)), folder(Path::new(row), root), *on),
@@ -153,8 +153,8 @@ pub(super) fn question_view(
     let focus = of.focus(question.primary);
     let note = match focus {
         Focus::Row(_) => Phrase::RowNotButton {
-            enter: &look.keys.get(KeyAction::ListAccept),
-            tab: &look.keys.get(KeyAction::FocusNext),
+            enter: &style.keys.get(KeyAction::ListAccept),
+            tab: &style.keys.get(KeyAction::FocusNext),
         }
         .to_string(),
         Focus::Button(_) => String::new(),
@@ -183,10 +183,10 @@ pub(super) fn question_view(
 
 /// Вид окошка вопроса о файле: закрыть его нельзя, только ответить.
 pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> DialogView {
-    let question = Question {
+    let question = PopupQuestion {
         options: asked.options.iter().map(QuestionOption::new).collect(),
         primary: asked.primary,
-        ..Question::default()
+        ..PopupQuestion::default()
     };
 
     DialogView {
@@ -206,7 +206,7 @@ pub(super) fn file_question_view(asked: &FileQuestionView, of: &DialogState) -> 
 
 impl DialogView {
     /// Место частей окошка в окне `window`.
-    pub(super) fn place(&self, by: (&UiStyle, &Fonts), window: Area) -> ModalLayout {
+    pub(super) fn layout(&self, by: (&UiStyle, &Fonts), window: PixelRect) -> ModalLayout {
         self.with(|dialog| ModalLayout::new(by, dialog, window))
     }
 }

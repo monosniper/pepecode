@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::viewers::kind::ViewKind;
+use pepe_lib::viewers::kind::ContentKind;
 
 use super::open::OpenText;
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
         view::{Area, AreaKind, AreaView, KeyHandling},
     },
     preview::view::preview_area,
-    viewers::view::view_area,
+    viewers::view::viewer_area,
 };
 
 /// Действия текста; первое - только при нескольких курсорах.
@@ -68,8 +68,8 @@ const ACTS: &[KeyAction] = &[
 
 impl ComputeView<Area> for OpenText {
     fn compute_view(&self, path: &PathBuf, _: &mut TrackingReader) -> AreaView {
-        let active = match ViewKind::of(path).edits_text() {
-            false => Some(view_area(path.clone())),
+        let active = match ContentKind::of(path).edits_text() {
+            false => Some(viewer_area(path.clone())),
             true => self.preview_focused.then(|| preview_area(path.clone())),
         };
         AreaView {

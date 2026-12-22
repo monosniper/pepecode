@@ -4,7 +4,7 @@ use std::{path::PathBuf, time::Instant};
 
 use super::{
     ComponentId,
-    input::{Action, Context, InputSource, KeyAction, Mods, TooltipContent},
+    input::{Action, Context, HitSpot, KeyAction, Mods, TooltipContent},
     published::{AnyPublisher, ExecPublisher, HasPublisher, ViewType},
 };
 pub use crate::registry::{AreaId, WorkIndicator};
@@ -45,10 +45,10 @@ impl Rect {
 
     /// Область списка рисования: целые точки. Половина точки - вверх, как у рядов текста: их сдвиг
     /// округлён вниз, и окошко у строки движется вместе с ней.
-    pub fn area(&self) -> pepe_ui::draw::Area {
+    pub fn area(&self) -> pepe_ui::draw::PixelRect {
         let whole = |side: f64| (side - 0.5).ceil().max(0.0) as usize;
 
-        pepe_ui::draw::Area {
+        pepe_ui::draw::PixelRect {
             left: whole(self.x),
             top: whole(self.y),
             width: whole(self.width),
@@ -64,47 +64,47 @@ impl Rect {
     }
 }
 
-impl From<pepe_ui::draw::Area> for Rect {
-    fn from(area: pepe_ui::draw::Area) -> Self {
+impl From<pepe_ui::draw::PixelRect> for Rect {
+    fn from(rect: pepe_ui::draw::PixelRect) -> Self {
         let [x, y, width, height] =
-            [area.left, area.top, area.width, area.height].map(|side| side as f64);
+            [rect.left, rect.top, rect.width, rect.height].map(|side| side as f64);
 
         Rect::new(x, y, width, height)
     }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct AreaRef {
+pub struct AreaKey {
     pub component: ComponentId,
     pub area: AreaId,
 }
 
-impl AreaRef {
+impl AreaKey {
     pub fn new(component: ComponentId, area: AreaId) -> Self {
-        AreaRef { component, area }
+        AreaKey { component, area }
     }
 }
 
-impl HasPublisher for AreaRef {
+impl HasPublisher for AreaKey {
     fn publisher(&self) -> ComponentId {
         self.component
     }
 }
 
 /// Корень дерева областей: окно.
-pub const ROOT: AreaRef = AreaRef {
+pub const ROOT: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::Root,
 };
 
 /// Наименьшая по порядку: с неё начинается перебор мест области.
-pub(super) const MIN_AREA_REF: AreaRef = AreaRef {
+pub(super) const MIN_AREA_KEY: AreaKey = AreaKey {
     component: ComponentId::ALL[0],
     area: AreaId::Root,
 };
 
 /// Область редактора: сюда фокус возвращается, когда некуда больше.
-pub const EDITOR: AreaRef = AreaRef {
+pub const EDITOR: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::Editor,
 };
@@ -113,7 +113,7 @@ pub const EDITOR: AreaRef = AreaRef {
 pub enum AreaKind {
     /// Фон окна: нажимается поверх строк ввода, под затемнением и окошками поверх; окошко, которое
     /// не пропускает нажатий, держит и его.
-    Frame,
+    WindowBackground,
     /// Граница окна: поверх всего, модальность её не держит.
     ResizeBorder,
     Pane,
@@ -150,25 +150,25 @@ pub struct KeyHandling {
 
 /// Каким действием и откуда открыта область.
 #[derive(Clone, Debug, PartialEq)]
-pub struct Origin {
+pub struct OpenCause {
     pub action: Action,
-    pub source: InputSource,
+    pub spot: HitSpot,
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct AreaView {
     pub kind: AreaKind,
-    pub origin: Option<Origin>,
+    pub cause: Option<OpenCause>,
     pub key_handling: Option<KeyHandling>,
     /// Появившись, область берёт фокус.
     pub takes_focus: bool,
     /// Ребёнок контейнера, у которого фокус.
-    pub focused_child: Option<AreaRef>,
+    pub focused_child: Option<AreaKey>,
     /// Действия раскладки, которые область берёт сейчас.
     pub actions: &'static [KeyAction],
     /// Какие из них удержание клавиши не повторяет.
     pub no_repeat: &'static [KeyAction],
-    /// Область берёт все нажатия сочетаниями (`Input::Stroke`), раскладка не работает; под
+    /// Область берёт все нажатия сочетаниями (`Input::Shortcut`), раскладка не работает; под
     /// окошком вопроса молчит.
     pub captures_shortcuts: bool,
     /// Левое нажатие мимо открытого меню в область и её детей только закрывает меню: панель
@@ -181,7 +181,7 @@ impl AreaView {
     pub fn without_keys(kind: AreaKind) -> Self {
         AreaView {
             kind,
-            origin: None,
+            cause: None,
             key_handling: None,
             takes_focus: false,
             focused_child: None,
@@ -197,7 +197,7 @@ pub struct Area;
 
 impl ViewType for Area {
     type Publisher = AnyPublisher;
-    type Id = AreaRef;
+    type Id = AreaKey;
     type Value = AreaView;
 }
 
@@ -212,13 +212,13 @@ pub struct MoveAnimationXY {
 /// сама.
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub struct PlaceId {
-    pub area: AreaRef,
-    pub parent: AreaRef,
+    pub area: AreaKey,
+    pub parent: AreaKey,
 }
 
 impl PlaceId {
     /// Область ставит себя сама.
-    pub fn self_placed(area: AreaRef) -> Self {
+    pub fn self_placed(area: AreaKey) -> Self {
         let parent = area.clone();
 
         PlaceId { area, parent }
@@ -294,7 +294,7 @@ impl HasPublisher for FileQuestionId {
     }
 }
 
-/// Вопрос, который ждёт решения, пока не разрешён факт.
+/// Вопрос, который ждёт решения, пока на вопрос о файле не ответили.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileQuestionView {
     pub title: String,
@@ -337,8 +337,8 @@ impl ViewType for Window {
 /// Что под указателем и что он захватил: область и место в ней.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PointerTargetView {
-    pub hovered: Option<(AreaRef, InputSource)>,
-    pub captured: Option<(AreaRef, InputSource)>,
+    pub hovered: Option<(AreaKey, HitSpot)>,
+    pub captured: Option<(AreaKey, HitSpot)>,
 }
 
 pub struct PointerTarget;
@@ -414,18 +414,18 @@ impl HasPublisher for ComponentId {
 #[derive(Clone, Debug, PartialEq)]
 pub struct StackView {
     /// Видимые области сверху вниз.
-    pub order: Vec<AreaRef>,
+    pub order: Vec<AreaKey>,
     /// Выбранный ребёнок корня.
-    pub focused_root_child: AreaRef,
+    pub focused_root_child: AreaKey,
     /// Область с фокусом: конец спуска от выбранного ребёнка корня.
-    pub focused_area: AreaRef,
+    pub focused_area: AreaKey,
     /// Куда фокус вернётся от выбранного ребёнка корня, который его взял.
-    pub focus_return: Option<AreaRef>,
+    pub focus_return: Option<AreaKey>,
 }
 
 impl StackView {
     /// У кого фокус, если не считать строки ввода, которая его взяла.
-    pub fn focus_without_input(&self) -> &AreaRef {
+    pub fn focus_without_input(&self) -> &AreaKey {
         self.focus_return
             .as_ref()
             .unwrap_or(&self.focused_root_child)

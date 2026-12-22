@@ -5,7 +5,7 @@ use lsp_types::{
     NumberOrString, PartialResultParams, Position, TextDocumentPositionParams,
     WorkDoneProgressParams,
 };
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use crate::diag::{Code, PROBLEMS, Problem};
 
@@ -17,13 +17,13 @@ const MESSAGE: usize = 1000;
 
 /// Ошибки и предупреждения из уведомления сервера; сведения и советы не показываются.
 pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
-    let point = |at: Position| Cursor {
+    let point = |at: Position| TextPosition {
         line: (at.line as usize).min(MAX_POSITION),
         column: (at.character as usize).min(MAX_POSITION),
     };
     let problem = |value: Diagnostic| {
         // Без важности - ошибка.
-        let error = match value.severity.unwrap_or(DiagnosticSeverity::ERROR) {
+        let is_error = match value.severity.unwrap_or(DiagnosticSeverity::ERROR) {
             DiagnosticSeverity::ERROR => true,
             DiagnosticSeverity::WARNING => false,
             _ => return None,
@@ -36,7 +36,7 @@ pub fn problems(list: Vec<Diagnostic>) -> Vec<Problem> {
         Some(Problem {
             start: point(value.range.start),
             end: point(value.range.end),
-            error,
+            is_error,
             message: truncate_message(value.message.lines().next().unwrap_or_default()),
             code,
         })
@@ -61,10 +61,10 @@ fn truncate_message(message: &str) -> String {
 /// из контекста вопроса.
 pub fn fixes(at: TextDocumentPositionParams, problems: &[Problem]) -> CodeActionParams {
     let point = lsp_types::Range::new(at.position, at.position);
-    let place = |at: Cursor| Position::new(at.line as u32, at.column as u32);
+    let place = |at: TextPosition| Position::new(at.line as u32, at.column as u32);
     let diagnostic = |problem: &Problem| {
         let range = lsp_types::Range::new(place(problem.start), place(problem.end));
-        let severity = match problem.error {
+        let severity = match problem.is_error {
             true => DiagnosticSeverity::ERROR,
             false => DiagnosticSeverity::WARNING,
         };
@@ -118,12 +118,12 @@ mod tests {
         ]});
         let found = problems(diagnostics(params));
         assert_eq!(found.len(), 3);
-        assert!(found[0].error && found[2].error);
+        assert!(found[0].is_error && found[2].is_error);
         assert_eq!(found[2].code, Some(Code::Number(7)));
         assert_eq!(found[1].message, "Method nope() not found");
         assert_eq!(
             found[1].start,
-            Cursor {
+            TextPosition {
                 line: 51,
                 column: 8
             }
@@ -154,11 +154,11 @@ mod tests {
     /// Вопрос об исправлениях несёт замечания места с их кодом и просит только `quickfix`.
     #[test]
     fn fixes_question_carries_the_problems_and_asks_only_quick_fixes() {
-        let at = |column| pepe_core::Cursor { line: 99, column };
+        let at = |column| pepe_core::TextPosition { line: 99, column };
         let problem = Problem {
             start: at(62),
             end: at(87),
-            error: false,
+            is_error: false,
             message: "m".into(),
             code: Some(Code::Text("c".into())),
         };

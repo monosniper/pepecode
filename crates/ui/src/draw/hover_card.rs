@@ -3,13 +3,13 @@
 
 pub(crate) mod text_layout;
 
-use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle, pen::Pen};
+use super::{Face, Fonts, Icon, LineColors, Rect, Scale, Size, UiStyle, parts::Painter};
 use crate::{
     draw::{
-        Area, Elevation, FILL_ACTIVE,
+        FILL_ACTIVE, FloatingShape, PixelRect,
         canvas::blend,
-        floating::anchor_by,
         hover_card::text_layout::{CodeLine, InfoColors, TextRun, TextSetter},
+        overlays::anchor_by,
     },
     syntax::Span,
 };
@@ -133,18 +133,18 @@ impl HoverCard {
         }
     }
 
-    /// Место под словом, левый нижний угол которого - `at` (от угла области `area`), а если снизу
+    /// Место под словом, левый нижний угол которого - `at` (от угла области `rect`), а если снизу
     /// не хватает места - над ним.
-    pub fn rect(&self, at: (f64, f64), area: Area, look: &UiStyle) -> Rect {
-        let ui = look.scale.ui;
+    pub fn rect(&self, at: (f64, f64), rect: PixelRect, style: &UiStyle) -> Rect {
+        let ui = style.scale.ui;
         let away = ((GAP_TO_WORD * ui) as i32, MARGIN * ui);
 
-        anchor_by(look.line(), at, (self.width, self.height), area, away)
+        anchor_by(style.line(), at, (self.width, self.height), rect, away)
     }
 
     /// Ссылки описания на месте `rect`: прямоугольник текста ссылки и адрес.
-    pub fn links(&self, rect: Rect, look: &UiStyle, fonts: &Fonts) -> Vec<(Rect, String)> {
-        let scale = look.scale;
+    pub fn links(&self, rect: Rect, style: &UiStyle, fonts: &Fonts) -> Vec<(Rect, String)> {
+        let scale = style.scale;
         let (pad_y, pad_x) = (PAD.0 * scale.ui, PAD.1 * scale.ui);
         let body = scale.line(Face::Body);
         let mut top = rect.top;
@@ -154,7 +154,7 @@ impl HoverCard {
                 for (index, pieces) in lines.iter().enumerate() {
                     let row = top + pad_y as i32 + (index * body) as i32;
                     for piece in pieces {
-                        let RunStyle::Link(url) = &piece.look else {
+                        let RunStyle::Link(url) = &piece.style else {
                             continue;
                         };
                         let width = fonts.width(piece.face, piece.text.trim_end(), scale);
@@ -176,9 +176,9 @@ impl HoverCard {
     }
 
     /// Рисует карточку на месте `rect`; `error` - ошибка ли замечание.
-    pub fn paint(&self, pen: &mut Pen, rect: Rect, error: bool) {
-        let (look, fonts) = (pen.look, pen.fonts);
-        let (theme, scale) = (&look.theme, look.scale);
+    pub fn paint(&self, painter: &mut Painter, rect: Rect, error: bool) {
+        let (style, fonts) = (painter.style, painter.fonts);
+        let (theme, scale) = (&style.theme, style.scale);
         let ui = scale.ui;
         let (pad_y, pad_x) = (PAD.0 * ui, PAD.1 * ui);
         let icon = 24.0 * ui;
@@ -187,7 +187,7 @@ impl HoverCard {
             scale.line(Face::Mono),
             scale.line(Face::Body),
         );
-        pen.float(rect, Elevation::Low);
+        painter.float(rect, FloatingShape::Popup);
         let Rect { left, top, .. } = rect;
         let mut y = top;
         let x = left + pad_x;
@@ -197,47 +197,50 @@ impl HoverCard {
             let part_height = self.tall(part, scale);
             match part {
                 CardPart::Diag(lines) => {
-                    let (sign, color) = match error {
+                    let (severity_icon, color) = match error {
                         false => (Icon::Warning, theme.warning),
                         true => (Icon::Error, theme.error),
                     };
                     let row_top = part_top + pad_y as i32;
-                    let sign_top = scale.icon_top(Size::S16, row_top, diag);
-                    pen.out.icon(sign, Size::S16, (x, sign_top), color);
+                    let icon_top = scale.icon_top(Size::S16, row_top, diag);
+                    painter
+                        .out
+                        .icon(severity_icon, Size::S16, (x, icon_top), color);
                     for (index, text) in lines.iter().enumerate() {
                         let row = row_top + (index * diag) as i32;
                         let top = scale.centered(Face::Body, row, diag);
-                        pen.write(Face::Body, text, (x + icon, top), theme.text);
+                        painter.write(Face::Body, text, (x + icon, top), theme.text);
                     }
                     // Черта под замечанием отделяет его от кода и описания ниже.
                     if place + 1 < count {
                         let ring = scale.size(1.0);
                         let rule = part_top + (part_height - ring) as i32;
-                        let hair = pen.raised_hair();
-                        pen.out.fill((left, rect.right()), rule, ring, hair);
+                        let hair = painter.raised_hair();
+                        painter.out.fill((left, rect.right()), rule, ring, hair);
                     }
                 }
                 CardPart::Code(code) => {
                     // Код - во всю ширину карточки, у края карточки скруглён по ней.
-                    let radius = Elevation::Low.radius() * ui;
+                    let radius = FloatingShape::Popup.radius() * ui;
                     let edges = (left, rect.right());
-                    pen.out
+                    painter
+                        .out
                         .round(edges, (part_top, part_height), radius, theme.inset);
                     let corner = (radius.ceil() as usize).min(part_height / 2);
                     if place > 0 {
-                        pen.out.fill(edges, part_top, corner, theme.inset);
+                        painter.out.fill(edges, part_top, corner, theme.inset);
                     }
                     if place + 1 < count {
                         let bottom = part_top + (part_height - corner) as i32;
-                        pen.out.fill(edges, bottom, corner, theme.inset);
+                        painter.out.fill(edges, bottom, corner, theme.inset);
                     }
-                    let clip = Area {
+                    let clip = PixelRect {
                         left: 0,
                         top: 0,
                         width: (rect.right() - pad_x).max(0.0) as usize,
                         height: usize::MAX,
                     };
-                    pen.out.part(clip, |out| {
+                    painter.out.part(clip, |out| {
                         for (index, row) in code.iter().enumerate() {
                             let top = part_top + pad_y as i32 + (index * mono) as i32;
                             let line = fonts.lay(Face::Mono, &row.text, scale);
@@ -259,8 +262,8 @@ impl HoverCard {
                         let row = part_top + pad_y as i32 + (index * body) as i32;
                         for it in pieces {
                             super::docblock::piece(
-                                pen.out,
-                                (look, fonts),
+                                painter.out,
+                                (style, fonts),
                                 it,
                                 (x, row, body),
                                 (CARD, ink),
@@ -327,8 +330,8 @@ pub(crate) struct InfoStyle {
 }
 
 impl InfoStyle {
-    pub(crate) fn face(&self, look: &RunStyle) -> Face {
-        match look {
+    pub(crate) fn face(&self, style: &RunStyle) -> Face {
+        match style {
             RunStyle::Strong => self.strong,
             RunStyle::Code | RunStyle::Block => self.code,
             _ => self.body,

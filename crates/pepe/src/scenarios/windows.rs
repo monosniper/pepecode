@@ -3,9 +3,9 @@
 
 use std::{path::Path, sync::Arc};
 
-use pepe_core::Encoding;
+use pepe_core::FileEncoding;
 use pepe_ui::{
-    draw::pen::{
+    draw::parts::{
         ButtonKind,
         ButtonKind::{Danger, Primary, Secondary},
     },
@@ -15,14 +15,14 @@ use pepe_ui::{
 
 use super::{
     harness::in_both_orders,
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     exec::view::{AreaId, Point},
     popup::{
         msg::{
-            Anchor, CodeSnippet, DialogWidth, Item, MenuRequest, PlacesHeader, PopupRequest,
-            Question, QuestionOption, RowIcon,
+            Anchor, CodeSnippet, DialogWidth, Item, ItemIcon, LocationsHeader, MenuRequest,
+            PopupQuestion, PopupRequest, QuestionOption,
         },
         view::Dialog,
     },
@@ -51,12 +51,14 @@ const LOOKS: &[(&str, f32, &[ButtonKind], bool)] = &[
 ];
 
 /// Окошко `name` о файлах проекта `root`.
-pub fn window(name: &str, root: &Path) -> Question {
+pub fn window(name: &str, root: &Path) -> PopupQuestion {
     let path = |name: &str| root.join(name).to_string_lossy().into_owned();
     let choice = |text| QuestionOption::new(t(text));
     let danger = |text| QuestionOption::danger(t(text));
-    let latin = Encoding::named("windows-1251").expect("кодировка").name();
-    let unsaved = |exit, title, files: &[&str]| Question {
+    let latin = FileEncoding::named("windows-1251")
+        .expect("кодировка")
+        .name();
+    let unsaved = |exit, title, files: &[&str]| PopupQuestion {
         title: t(title).into(),
         text: t(UiText::UnsavedWillBeLost).into(),
         checks: files.iter().map(|name| (path(name), true)).collect(),
@@ -69,19 +71,19 @@ pub fn window(name: &str, root: &Path) -> Question {
         primary: 2,
         cancel: Some(1),
         save: Some((2, exit)),
-        ..Question::default()
+        ..PopupQuestion::default()
     };
-    let pair = |title: String, name: &str, text, yes| Question {
+    let pair = |title: String, name: &str, text, yes| PopupQuestion {
         title,
         name: name.into(),
         text: t(text).into(),
         options: vec![choice(UiText::Cancel), choice(yes)],
         primary: 1,
         cancel: Some(0),
-        ..Question::default()
+        ..PopupQuestion::default()
     };
     let trash = |name, text| pair(t(UiText::TrashQuestion).into(), name, text, UiText::ToTrash);
-    let taken = |text, checks| Question {
+    let taken = |text, checks| PopupQuestion {
         title: t(UiText::NameTaken).into(),
         name: "a.txt".into(),
         text: t(text).into(),
@@ -95,7 +97,7 @@ pub fn window(name: &str, root: &Path) -> Question {
         cancel: Some(3),
         warning: true,
         size: DialogWidth::Wide,
-        ..Question::default()
+        ..PopupQuestion::default()
     };
     let need = |purpose: String, what: &str, name: &str, text, yes| {
         let title = Phrase::NeedFor {
@@ -106,7 +108,7 @@ pub fn window(name: &str, root: &Path) -> Question {
         pair(title.to_string(), name, text, yes)
     };
     let archive = || Phrase::ForArchives(&"7z").to_string();
-    let warned = |question| Question {
+    let warned = |question| PopupQuestion {
         warning: true,
         ..question
     };
@@ -145,12 +147,12 @@ pub fn window(name: &str, root: &Path) -> Question {
                 UiText::SaveInUtf8,
             );
 
-            warned(Question {
+            warned(PopupQuestion {
                 size: DialogWidth::Wide,
                 ..question
             })
         }
-        "после-сбоя" => Question {
+        "после-сбоя" => PopupQuestion {
             title: Phrase::RescueFound(2).to_string(),
             name: "a.txt, b.php".into(),
             text: t(UiText::RestoreHint).into(),
@@ -158,16 +160,16 @@ pub fn window(name: &str, root: &Path) -> Question {
             primary: 1,
             warning: true,
             size: DialogWidth::Wide,
-            ..Question::default()
+            ..PopupQuestion::default()
         },
-        "сброс-сочетаний" => Question {
+        "сброс-сочетаний" => PopupQuestion {
             title: t(UiText::ResetAllQuestion).into(),
             name: Phrase::ChangedCount(3).to_string(),
-            options: vec![danger(UiText::ResetStroke), choice(UiText::Cancel)],
+            options: vec![danger(UiText::ResetShortcut), choice(UiText::Cancel)],
             primary: 1,
             cancel: Some(1),
             size: DialogWidth::Small,
-            ..Question::default()
+            ..PopupQuestion::default()
         },
         "пакет" => {
             let package = Phrase::AptPackage(&"p7zip-full").to_string();
@@ -202,7 +204,7 @@ pub fn window(name: &str, root: &Path) -> Question {
                 UiText::Install,
             );
 
-            Question {
+            PopupQuestion {
                 options: vec![choice(UiText::Understood)],
                 primary: 0,
                 ..question
@@ -230,20 +232,20 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
             found: (8, 11),
         }),
         usage_kinds: kinds,
-        place: Some((root.join("b.rs"), line)),
+        location: Some((root.join("b.rs"), line)),
         ..plain("    let имя = открыть(имя);", None)
     };
     let of = |anchor, items| MenuRequest {
-        origin: None,
+        cause: None,
         anchor,
         items,
         two_line_rows: false,
-        places: None,
+        locations_header: None,
     };
     let window = |x, y| Anchor::Point(Point { x, y });
     let under = || Anchor::Text(root.join("a.txt"), (1, 2));
     let places = |title, hidden| {
-        Some(PlacesHeader {
+        Some(LocationsHeader {
             title,
             name: "имя".into(),
             hidden,
@@ -254,10 +256,10 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
             let recent = |name| Item {
                 detail: "~/code".into(),
                 removable: true,
-                ..signed(RowIcon::Folder, plain(name, None))
+                ..signed(ItemIcon::Folder, plain(name, None))
             };
             let open = plain("Открыть папку", Some(KeyAction::ProjectOpen));
-            let open = signed(RowIcon::FolderOpen, open);
+            let open = signed(ItemIcon::FolderOpen, open);
 
             MenuRequest {
                 two_line_rows: true,
@@ -279,12 +281,12 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
         "кодировки" => {
             let item = |at| plain(&format!("Кодировка {at}"), None);
             let mut items: Vec<_> = (0..40).map(item).collect();
-            items[30].icon = Some(RowIcon::Check);
+            items[30].icon = Some(ItemIcon::Check);
 
             of(window(300.0, 100.0), items)
         }
         "исправления" => {
-            let fix = |text| signed(RowIcon::Fix, plain(text, None));
+            let fix = |text| signed(ItemIcon::Fix, plain(text, None));
 
             of(
                 under(),
@@ -292,14 +294,14 @@ pub fn listing(name: &str, root: &Path) -> MenuRequest {
             )
         }
         "определения" => MenuRequest {
-            places: places(UiText::Definitions, None),
+            locations_header: places(UiText::Definitions, None),
             ..of(under(), vec![usage(1, 0), usage(7, 0)])
         },
         "использования" => {
             let items = vec![usage(1, 1 << 6), usage(7, 1 << 5), usage(9, 1 | 1 << 5)];
 
             MenuRequest {
-                places: places(UiText::Usages, Some(1 << 6)),
+                locations_header: places(UiText::Usages, Some(1 << 6)),
                 ..of(under(), items)
             }
         }
@@ -313,16 +315,15 @@ fn window_looks_follow_from_the_question() {
     in_both_orders(&[("a.txt", "один\n")], |h| {
         for (number, (name, width, roles, warning)) in LOOKS.iter().enumerate() {
             let question = window(name, &h.path(""));
-            h.exec
-                .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Question(
-                    question,
-                ))));
+            h.exec.send(ObserverProbeMsg::AskPopup(Box::new(
+                PopupRequest::Question(question),
+            )));
             let view = h.see::<Dialog>(&AreaId::Modal).expect("окошко");
             let shown: Vec<ButtonKind> = view.buttons.iter().map(|(_, role)| *role).collect();
             assert_eq!((view.width, &shown[..]), (*width, *roles), "{name}");
             assert_eq!((view.close, view.warning), (true, *warning), "{name}");
             let answers = h
-                .see::<ObserverRecord>(&())
+                .see::<ObserverLog>(&())
                 .map_or(0, |note| note.chosen.len());
             assert_eq!(answers, 0, "{name}: {number}");
         }

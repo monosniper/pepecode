@@ -6,7 +6,7 @@ use hayro::{
     PixmapSettings, RenderCache, RenderSettings, hayro_syntax::Pdf,
     vello_cpu::color::palette::css::WHITE,
 };
-use pepe_ui::draw::Area;
+use pepe_ui::draw::PixelRect;
 
 use crate::text::{Phrase, UiText, t};
 use crate::viewers::picture::Picture;
@@ -132,15 +132,15 @@ pub const THUMBS_AROUND: usize = 10;
 /// Строк прокрутки на нажатие стрелки.
 pub const ARROW: f64 = 3.0;
 
-/// Рамка PDF в области вкладки `area` при масштабе `scale` и ширине символа кода `cell`.
-pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> PdfLayout {
+/// Рамка PDF в области вкладки `rect` при масштабе `scale` и ширине символа кода `cell`.
+pub fn pdf_frame(rect: PixelRect, scale: f32, cell: f32) -> PdfLayout {
     let line = pepe_ui::draw::line_height(scale);
     let (thumb, column) = (
         (THUMB * scale) as usize,
         (THUMBNAILS_WIDTH * scale) as usize,
     );
     let pad = column.saturating_sub(thumb) / 2;
-    let strip = area.width.saturating_sub(column);
+    let strip = rect.width.saturating_sub(column);
     let width = (strip as f32 - 4.0 * cell).clamp(100.0, WIDEST) as usize;
 
     PdfLayout {
@@ -148,7 +148,7 @@ pub fn pdf_frame(area: Area, scale: f32, cell: f32) -> PdfLayout {
         width,
         gap: (PAGE_GAP * scale) as usize,
         thumb_gap: (THUMB_GAP * scale) as usize,
-        view: area.height,
+        view: rect.height,
         line,
         strip,
         thumb,

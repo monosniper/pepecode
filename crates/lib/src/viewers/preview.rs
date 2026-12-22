@@ -1,4 +1,4 @@
-//! Разбор текста для предпросмотра справа (вызывается в потоке разбора `Viewers`): Markdown -
+//! Разбор текста для предпросмотра справа (вызывается в потоке разбора `Preview`): Markdown -
 //! в блоки документа, CSV и TSV - в разметку таблицы, SVG - в растр. Отрисовка берёт готовое.
 //! Нейтральный модуль: чистые функции без состояния.
 
@@ -17,7 +17,7 @@ use crate::{
 
 /// Готовое для предпросмотра.
 #[derive(Debug, Clone)]
-pub enum Preview {
+pub enum PreviewContent {
     Markdown(Arc<Vec<Block>>),
     Table(Arc<TableColumns>),
     Svg(Arc<Svg>),
@@ -32,13 +32,13 @@ pub struct Svg {
 
 /// Файл крупнее не разбирается для предпросмотра: блоки раскладываются по ширине в потоке
 /// окна, на 1 МБ Markdown это 12 мс.
-pub const LIMIT: usize = 256 << 10;
+pub const MAX_PREVIEW_SIZE: usize = 256 << 10;
 
-/// Надпись вместо предпросмотра файла крупнее `LIMIT`.
-pub fn too_large() -> Preview {
-    let note = Phrase::PreviewTooBig(LIMIT >> 10).to_string();
+/// Надпись вместо предпросмотра файла крупнее `MAX_PREVIEW_SIZE`.
+pub fn too_large() -> PreviewContent {
+    let note = Phrase::PreviewTooBig(MAX_PREVIEW_SIZE >> 10).to_string();
 
-    Preview::Markdown(Arc::new(markdown::blocks(&note)))
+    PreviewContent::Markdown(Arc::new(markdown::blocks(&note)))
 }
 
 /// Есть ли у файла предпросмотр справа: Markdown, таблица или SVG.
@@ -50,9 +50,9 @@ pub fn has(path: &Path) -> bool {
 
 /// Готовое для предпросмотра текста `text` файла `path`; картинки Markdown берутся из
 /// `images`. Вызывать не из UI-потока.
-pub fn parse(path: &Path, text: &str, images: &mut Images) -> Preview {
+pub fn parse(path: &Path, text: &str, images: &mut Images) -> PreviewContent {
     if is_table(path) {
-        return Preview::Table(Arc::new(measure(text)));
+        return PreviewContent::Table(Arc::new(measure(text)));
     }
     if is_svg(path) {
         let svg = match crate::viewers::picture::svg(text) {
@@ -65,20 +65,20 @@ pub fn parse(path: &Path, text: &str, images: &mut Images) -> Preview {
                 error: Some(error),
             },
         };
-        return Preview::Svg(Arc::new(svg));
+        return PreviewContent::Svg(Arc::new(svg));
     }
 
     let blocks = markdown::blocks_with(text, &mut |src| images.load(path, src));
 
-    Preview::Markdown(Arc::new(blocks))
+    PreviewContent::Markdown(Arc::new(blocks))
 }
 
 /// Новое готовое `ready` на место прежнего `old`: SVG с ошибкой разбора держит последнюю
 /// удачную картинку.
-pub fn keep_last(old: Option<&Preview>, ready: Preview) -> Preview {
+pub fn keep_last(old: Option<&PreviewContent>, ready: PreviewContent) -> PreviewContent {
     match (old, ready) {
-        (Some(Preview::Svg(old)), Preview::Svg(new)) if new.picture.is_none() => {
-            Preview::Svg(Arc::new(Svg {
+        (Some(PreviewContent::Svg(old)), PreviewContent::Svg(new)) if new.picture.is_none() => {
+            PreviewContent::Svg(Arc::new(Svg {
                 picture: old.picture.clone(),
                 error: new.error.clone(),
             }))
@@ -167,8 +167,8 @@ mod tests {
         let svg = |width| {
             format!(r#"<svg xmlns="http://www.w3.org/2000/svg" width="{width}" height="10"/>"#)
         };
-        let size = |preview: &Preview| match preview {
-            Preview::Svg(svg) => {
+        let size = |preview: &PreviewContent| match preview {
+            PreviewContent::Svg(svg) => {
                 (svg.picture.as_ref()).map(|picture| (picture.width, picture.height))
             }
             _ => None,
@@ -180,9 +180,9 @@ mod tests {
         assert_eq!(size(&edited), Some((1024, 512)));
         let broken = keep_last(Some(&edited), parse(path, "<svg"));
         assert_eq!(size(&broken), Some((1024, 512)));
-        assert!(matches!(&broken, Preview::Svg(svg) if svg.error.is_some()));
+        assert!(matches!(&broken, PreviewContent::Svg(svg) if svg.error.is_some()));
         let fixed = keep_last(Some(&broken), parse(path, &svg(10)));
-        assert!(matches!(&fixed, Preview::Svg(svg) if svg.error.is_none()));
+        assert!(matches!(&fixed, PreviewContent::Svg(svg) if svg.error.is_none()));
     }
 
     #[test]

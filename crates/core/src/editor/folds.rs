@@ -1,7 +1,7 @@
 //! Свёрнутые строки: ряды экрана, свёртка, высокая строка, скрытие.
 
 use super::{Editor, Fold};
-use crate::buffer::Cursor;
+use crate::buffer::TextPosition;
 
 impl Editor {
     /// Свёрнутое по порядку строк.
@@ -110,14 +110,14 @@ impl Editor {
             let at = self.folds.partition_point(|fold| fold.head < head);
             self.folds.insert(at, Fold { head, last, rows });
             // Курсор со скрытой строки встаёт в конец строки, которая осталась видна.
-            let hidden = |cursor: Cursor| head < cursor.line && cursor.line <= last;
-            (self.other_carets).retain(|caret| !hidden(caret.cursor) && !hidden(caret.anchor));
-            if hidden(self.cursor) || hidden(self.anchor) {
-                let end = Cursor {
+            let hidden = |position: TextPosition| head < position.line && position.line <= last;
+            (self.other_carets).retain(|caret| !hidden(caret.position) && !hidden(caret.anchor));
+            if hidden(self.caret_position) || hidden(self.anchor) {
+                let end = TextPosition {
                     line: head,
                     column: self.len(head),
                 };
-                (self.cursor, self.anchor, self.goal_column) = (end, end, end.column);
+                (self.caret_position, self.anchor, self.goal_column) = (end, end, end.column);
             }
 
             return true;

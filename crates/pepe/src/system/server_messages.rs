@@ -23,8 +23,8 @@ use pepe_lib::{
     lang::{semantic_tokens::Token, syntax::HighlightKind},
     lsp::{
         self, Progress,
-        abilities::{ServerFeatures, offers_hierarchy, token_kinds},
         problems::problems,
+        server_features::{ServerFeatures, offers_hierarchy, token_kinds},
     },
 };
 use pepe_ui::text::{Phrase, UiText, t};
@@ -103,7 +103,7 @@ pub fn notification<N: Notification>(params: &N::Params) -> Value {
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerAnswer {
     /// Файл, строка и позиция.
-    Places(Vec<(PathBuf, usize, usize)>),
+    Locations(Vec<(PathBuf, usize, usize)>),
     Hover(Option<Hover>),
     Completions(Option<CompletionResponse>),
     Signature(Option<SignatureHelp>),
@@ -132,7 +132,7 @@ pub struct ServerReply(pub Result<Arc<ServerAnswer>, String>);
 /// Что сервер объявил о себе.
 #[derive(Debug, Default)]
 pub struct KnownServerFeatures {
-    pub capabilities: ServerFeatures,
+    pub features: ServerFeatures,
     /// Класс цвета каждого вида токенов; пусто - токенов он не даёт.
     pub legend: Arc<[Option<HighlightKind>]>,
 }
@@ -183,7 +183,7 @@ impl ServerEvent {
         let legend = token_kinds(&said).into();
 
         ServerEvent::Ready(Box::new(KnownServerFeatures {
-            capabilities: own,
+            features: own,
             legend,
         }))
     }

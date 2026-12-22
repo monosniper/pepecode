@@ -251,7 +251,7 @@ const VIOLATIONS: &[(&str, &str, &str, &str)] = &[
     ),
 ];
 
-/// Нарушения дерева `OK` с правкой `edit`: "Н1:строка файла" через пробел.
+/// Нарушения дерева `VALID_SOURCES` с правкой `edit`: "Н1:строка файла" через пробел.
 fn errors(number: usize, edit: Option<(&str, &str, &str)>) -> String {
     let name = format!("pepe-arch-{}-{number}", std::process::id());
     let root: PathBuf = std::env::temp_dir().join(name);

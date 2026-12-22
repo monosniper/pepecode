@@ -315,29 +315,30 @@ fn language(settings: &mut Settings, key: &str, rest: &str, value: &str) -> Resu
 /// другому действию выше по файлу, - ошибка строки, работает первое.
 fn keys(settings: &mut Settings, id: &str, value: &str) -> Result<(), String> {
     let act = keymap::act(id).ok_or(Phrase::NoAct(&id).to_string())?;
-    let strokes = keymap::parse(value).map_err(|piece| Phrase::BadStroke(&piece).to_string())?;
-    let refusal = match settings.keymap.set(act, strokes) {
+    let shortcuts =
+        keymap::parse(value).map_err(|piece| Phrase::BadShortcut(&piece).to_string())?;
+    let refusal = match settings.keymap.set(act, shortcuts) {
         Ok(()) => return Ok(()),
         Err(refusal) => refusal,
     };
     let problem = match refusal {
-        keymap::BindError::Fixed(act) => Phrase::FixedAct(&act.name()).to_string(),
-        keymap::BindError::Locked(stroke, context) => Phrase::LockedStroke {
-            stroke: &stroke,
+        keymap::BindError::NotChangeable(act) => Phrase::FixedAct(&act.name()).to_string(),
+        keymap::BindError::TakenByFixed(shortcut, context) => Phrase::LockedShortcut {
+            shortcut: &shortcut,
             context: &context.name(),
         }
         .to_string(),
-        keymap::BindError::Types(stroke, context) => Phrase::TypingStroke {
-            stroke: &stroke,
+        keymap::BindError::TypesText(shortcut, context) => Phrase::TypingShortcut {
+            shortcut: &shortcut,
             context: &context.name(),
         }
         .to_string(),
         keymap::BindError::Collision {
-            stroke,
+            shortcut,
             context,
             first,
-        } => Phrase::StrokeCollision {
-            stroke: &stroke,
+        } => Phrase::ShortcutCollision {
+            shortcut: &shortcut,
             context: &context.name(),
             first: &first.name(),
             second: &act.name(),
@@ -582,9 +583,9 @@ mod tests {
 
         let keymap = &settings.keymap;
         let alt_d = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
-        assert_eq!(keymap.strokes(KeyAction::EditDuplicate)[0], alt_d);
-        assert_eq!(keymap.strokes(KeyAction::CodeSignature), []);
-        assert!(!keymap.changed(KeyAction::ViewWrap) && !keymap.changed(KeyAction::FindFile));
+        assert_eq!(keymap.shortcuts(KeyAction::EditDuplicate)[0], alt_d);
+        assert_eq!(keymap.shortcuts(KeyAction::CodeSignature), []);
+        assert!(!keymap.is_changed(KeyAction::ViewWrap) && !keymap.is_changed(KeyAction::FindFile));
         assert_eq!(
             problems,
             [

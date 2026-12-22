@@ -23,7 +23,7 @@ mod enabled {
 
     use super::{ComponentCall, ComponentId};
 
-    /// Паника в `call`-м по счёту вызове `at` компонента: 0 - до его кода, `n` - перед `n`-м
+    /// Паника в `call_number`-м по счёту вызове `method` компонента: 0 - до его кода, `n` - перед `n`-м
     /// обращением, на единицу больше обращений - при возврате.
     #[derive(Clone, Copy, Debug, PartialEq)]
     pub struct InjectedPanic {
@@ -66,14 +66,14 @@ mod enabled {
     }
 
     pub(in crate::exec) fn call<R>(
-        part: ComponentId,
+        component: ComponentId,
         at: ComponentCall,
         run: impl FnOnce() -> R,
     ) -> R {
         let _off = ResetOnDrop;
         if let Some(bomb) = INJECTED
             .get()
-            .filter(|it| (it.component, it.method) == (part, at))
+            .filter(|it| (it.component, it.method) == (component, at))
         {
             let call = CALLS.replace(CALLS.get() + 1);
             if call == bomb.call_number {
@@ -97,10 +97,10 @@ mod enabled {
     }
 
     /// Именованная точка посреди доставки.
-    pub(in crate::exec) fn checkpoint_at(part: ComponentId, at: ComponentCall) {
+    pub(in crate::exec) fn checkpoint_at(component: ComponentId, at: ComponentCall) {
         if let Some(bomb) = INJECTED
             .get()
-            .filter(|it| (it.component, it.method) == (part, at))
+            .filter(|it| (it.component, it.method) == (component, at))
         {
             let call = CALLS.replace(CALLS.get() + 1);
             if (call, 0) == (bomb.call_number, bomb.checkpoint) {

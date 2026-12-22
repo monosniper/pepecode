@@ -19,12 +19,12 @@ use crate::{
     panes::view::text_area,
     servers::{
         Servers,
-        msg::{NoAnswerReason, Question, QuestionKind, ServerResponse},
+        msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
     system::ServerAnswer,
     texts::{
         msg::CommandKind,
-        view::{Caret, Text, TextPosition, current_text, text_position},
+        view::{Caret, PositionOnScreen, Text, current_text, text_position},
     },
 };
 
@@ -74,28 +74,28 @@ impl ComputeView<Area> for SignatureState {
 
 impl ComputeView<Place> for SignatureState {
     /// Над строкой места, о котором ответ, у текста с фокусом; сдвигается с текстом.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
         let path = &self.position.path;
-        if current_text(&seen.views()) != Some(path) {
+        if current_text(&views.views()) != Some(path) {
             return PlaceView::default();
         }
         let at = (self.position.at.line, self.position.at.column);
-        let Some(TextPosition::Visible(at, slide)) = text_position(path, at, seen) else {
+        let Some(PositionOnScreen::Visible(at, slide)) = text_position(path, at, views) else {
             return PlaceView::default();
         };
-        let Some((_, room)) = seen.place(&text_area(path.clone())) else {
+        let Some((_, room)) = views.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
-        let view = ComputeView::<SignatureHint>::compute_view(self, &(), seen);
-        let (look, fonts) = (seen.look(), seen.fonts());
+        let view = ComputeView::<SignatureHint>::compute_view(self, &(), views);
+        let (style, fonts) = (views.style(), views.fonts());
         let room = room.rect;
-        let within = pepe_ui::draw::Area {
+        let within = pepe_ui::draw::PixelRect {
             left: 0,
             top: 0,
             ..room.area()
         };
         let tip = signature_widget(&view);
-        let rect = tip.rect((at.x - room.x, at.y - room.y), within, look, fonts);
+        let rect = tip.rect((at.x - room.x, at.y - room.y), within, style, fonts);
 
         PlaceView {
             animation: slide,
@@ -115,18 +115,18 @@ pub(super) fn signature_widget(view: &SignatureHintView) -> Signature<'_> {
 impl Hints {
     /// Курсор текста с фокусом без выделения, поддержанного и с языком.
     fn caret_position(cx: &Cx<Self>) -> Option<SignaturePosition> {
-        let seen = cx.views();
-        let path = current_text(&seen)?;
-        let text = seen.read::<Text>(path).filter(|text| text.supported)?;
+        let views = cx.views();
+        let path = current_text(&views)?;
+        let text = views.read::<Text>(path).filter(|text| text.supported)?;
         text.parsed_as()?;
-        let caret = seen
+        let caret = views
             .read::<Caret>(path)
             .filter(|it| it.selection.is_none())?;
 
         Some(SignaturePosition {
             path: path.clone(),
             revision: text.revision(),
-            at: caret.cursor,
+            at: caret.position,
         })
     }
 
@@ -138,7 +138,7 @@ impl Hints {
 
             return;
         };
-        let question = Question {
+        let question = ServerQuestion {
             path: spot.path.clone(),
             revision: spot.revision,
             kind: QuestionKind::Signature(call, spot.at),
@@ -229,30 +229,30 @@ impl Hints {
         }
         let spot = shown.position.clone();
         let revision = cx.read::<Text>(path).map(|text| text.revision());
-        let cursor = cx.read::<Caret>(path).map(|caret| caret.cursor);
-        if (revision, cursor) != (Some(spot.revision), Some(spot.at)) {
+        let position = cx.read::<Caret>(path).map(|caret| caret.position);
+        if (revision, position) != (Some(spot.revision), Some(spot.at)) {
             self.ask_signature(SignatureTrigger::Moved, cx);
         }
     }
 
     pub(super) fn switch_overload(&mut self, step: isize, cx: &mut Cx<Self>) {
-        if let Some(sign) = self.signature.get_mut(&(), cx) {
-            sign.help.next_overload(step);
+        if let Some(signature) = self.signature.get_mut(&(), cx) {
+            signature.help.next_overload(step);
         }
     }
 }
 
-pub(super) fn signature_hint_view(sign: &SignatureState) -> SignatureHintView {
-    let (label, active) = sign.help.shown();
-    let count = sign.help.list.len();
+pub(super) fn signature_hint_view(signature: &SignatureState) -> SignatureHintView {
+    let (label, active) = signature.help.shown();
+    let count = signature.help.list.len();
     let hint = match count > 1 {
-        true => Phrase::Overload(sign.help.chosen + 1, count).to_string(),
+        true => Phrase::Overload(signature.help.chosen + 1, count).to_string(),
         false => String::new(),
     };
 
     SignatureHintView {
-        path: sign.position.path.clone(),
-        at: sign.position.at,
+        path: signature.position.path.clone(),
+        at: signature.position.at,
         label: label.to_owned(),
         active,
         hint,

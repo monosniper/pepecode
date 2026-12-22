@@ -12,7 +12,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("ro/b.rs", "beta\n")];
 
-/// То же без прав доступа: отказ записи подложной системы, он и под root.
+/// То же без прав доступа: отказ записи поддельной системы, он и под root.
 #[test]
 fn quit_with_one_refused_write_keeps_the_window_and_the_edits() {
     in_both_orders(&[("a.rs", "alpha\n"), ("нельзя.rs", "beta\n")], |h| {
@@ -108,7 +108,7 @@ fn panic_of_the_disk_during_the_write_then_save_again() {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
         let path = h.path("ro/b.rs");
         h.exec.send(DiskMsg::ChatTranscript { path, live: false });
@@ -133,7 +133,7 @@ fn panic_of_the_disk_during_the_write_then_close() {
             h.open("a.rs", false);
             h.key("x");
             h.key("Ctrl+S");
-            let first = h.start();
+            let first = h.run_works();
             h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             let path = h.path("ro/b.rs");
             h.exec.send(DiskMsg::ChatTranscript { path, live: false });
@@ -167,7 +167,7 @@ fn typed_during_the_confirmed_write_keeps_the_tab_and_the_window() {
             }
             h.settle();
             h.key("Enter");
-            let first = h.start();
+            let first = h.run_works();
             h.key("y");
             h.finish(first);
             h.settle();
@@ -190,7 +190,7 @@ fn undone_during_the_write_is_asked_about_on_close() {
             h.open("a.rs", false);
             h.key("x");
             h.key("Ctrl+S");
-            let first = h.start();
+            let first = h.run_works();
             h.key("Ctrl+Z");
             assert_eq!(h.text("a.rs"), "alpha\n");
             assert!(h.dirty("a.rs"), "на диск идёт другое");

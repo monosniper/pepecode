@@ -1,10 +1,10 @@
 use std::path::PathBuf;
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use pepe_lib::{
-    lsp::PlacesKind,
-    nav::{hierarchy::HierarchyStep, places::PlaceLine},
+    lsp::LocationKind,
+    nav::{hierarchy::HierarchyStep, locations::LocationLine},
 };
 
 use crate::{
@@ -26,10 +26,10 @@ pub struct CtrlWord {
 
 /// Вопрос о местах: номер, вид, место вопроса и текст, о котором спросили.
 #[derive(Clone, Debug)]
-pub struct PlacesRequest {
+pub struct LocationsRequest {
     pub(super) serial: u64,
-    pub(super) method: PlacesKind,
-    pub(super) from: Cursor,
+    pub(super) kind: LocationKind,
+    pub(super) from: TextPosition,
     pub(super) path: PathBuf,
     pub(super) revision: u64,
 }
@@ -37,26 +37,26 @@ pub struct PlacesRequest {
 #[derive(Debug)]
 pub enum NavMsg {
     /// Ctrl+B: ссылка под курсором - браузеру, пространство имён PHP - дереву, иначе определение.
-    Follow,
+    GoTo,
     /// Подсказка у курсора показанного текста от другого владельца ("исправлять нечего").
-    Tip(String),
+    ShowHint(String),
     /// Места вида в месте показанного текста, без него - у курсора.
-    Define(PlacesKind, Option<Cursor>),
+    FindLocations(LocationKind, Option<TextPosition>),
     /// Нажат значок у строки текста: у метода - его родители или наследники, у интерфейса - его
     /// реализации.
     MethodIconPressed { path: PathBuf, line: usize },
     /// Ответ серверов о местах.
-    PlacesFound(PlacesRequest, Reply<ServerResponse>),
+    LocationsFound(LocationsRequest, Reply<ServerResponse>),
     /// Ответ о слове под указателем с Ctrl.
     CtrlWordAnswered(CtrlWord, Reply<ServerResponse>),
     /// Ответ о шаге иерархии типов.
     HierarchyAnswered(HierarchyStep, Reply<ServerResponse>),
     /// Выбор в списке мест `id`.
-    Picked(u64, Reply<PopupAnswer>),
+    LocationPicked(u64, Reply<PopupAnswer>),
     /// Строки кода мест списка `id`.
-    Lines(u64, Answer<Vec<PlaceLine>>),
+    LinesRead(u64, Answer<Vec<LocationLine>>),
     /// Цвета строк файла для списка `id`.
-    ColorsReady {
+    ColorsReceived {
         id: u64,
         path: PathBuf,
         reply: Reply<FileLineColors>,

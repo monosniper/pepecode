@@ -4,11 +4,11 @@
 
 use pepe_lib::keymap::{
     Bindings,
-    tab::{self, ENTER, ESC, KeymapInfo, KeysRow, RecordedInput, SearchInput, Values},
-    tab_view::slot,
+    keys_page::{self, ENTER, ESC, KeyLine, KeymapInfo, RecordedInput, SearchInput, Values},
+    keys_page_view::slot,
 };
 use pepe_ui::{
-    draw::pen::{KeySpot, KeysView},
+    draw::parts::{KeySpot, KeysView},
     keys::{KeyAction, KeyName, Mods, Shortcut},
     text::{Phrase, UiText, t},
 };
@@ -23,7 +23,7 @@ use crate::{
     exec::{Cx, Reply, work::RequestSlot},
     popup::{
         Popup,
-        msg::{DialogWidth, PopupAnswer, PopupRequest, Question, QuestionOption},
+        msg::{DialogWidth, PopupAnswer, PopupQuestion, PopupRequest, QuestionOption},
     },
     status::msg::StatusMsg,
     system::ClipboardRead,
@@ -86,18 +86,18 @@ impl SearchInput for Field {
 }
 
 /// Что знает вкладка о раскладке.
-fn keymap_info<'a>(sees: &'a ScreenInputs) -> KeymapInfo<'a> {
+fn keymap_info<'a>(inputs: &'a ScreenInputs) -> KeymapInfo<'a> {
     KeymapInfo {
-        keymap: &sees.settings.keymap,
-        problems: &sees.settings.key_problems,
+        keymap: &inputs.settings.keymap,
+        problems: &inputs.settings.key_problems,
     }
 }
 
 /// Вид вкладки.
-pub(super) fn view(open: &OpenScreen, sees: &ScreenInputs) -> KeysView {
+pub(super) fn view(open: &OpenScreen, inputs: &ScreenInputs) -> KeysView {
     open.keys.view(
-        keymap_info(sees),
-        SettingsScreen::held_modifiers(&sees.seen),
+        keymap_info(inputs),
+        SettingsScreen::held_modifiers(&inputs.views),
     )
 }
 
@@ -122,18 +122,21 @@ impl SettingsScreen {
         match step {
             KeysOutcome::Nothing => {}
             KeysOutcome::Reveal => {
-                let Some(sees) = self.screen_inputs(&cx.views()) else {
+                let Some(inputs) = self.screen_inputs(&cx.views()) else {
                     return;
                 };
-                let picked = self.open.get(&()).and_then(|open| view(open, &sees).picked);
-                if let Some(line) = picked {
+                let selected = self
+                    .open
+                    .get(&())
+                    .and_then(|open| view(open, &inputs).selected);
+                if let Some(line) = selected {
                     self.reveal(line, cx);
                 }
             }
             KeysOutcome::SearchChanged => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
                     open.keys.select_first_found();
-                    open.sight = crate::widget::list::ListScroll::default();
+                    open.list_scroll = crate::widget::list::ListScroll::default();
                 }
             }
             KeysOutcome::Store(values, notice) => {
@@ -143,22 +146,22 @@ impl SettingsScreen {
                 }
             }
             KeysOutcome::AskResetAll(count) => {
-                let question = Question {
+                let question = PopupQuestion {
                     title: t(UiText::ResetAllQuestion).into(),
                     name: Phrase::ChangedCount(count).to_string(),
                     options: vec![
-                        QuestionOption::danger(t(UiText::ResetStroke)),
+                        QuestionOption::danger(t(UiText::ResetShortcut)),
                         QuestionOption::new(t(UiText::Cancel)),
                     ],
                     primary: 1,
                     cancel: Some(1),
                     size: DialogWidth::Small,
-                    ..Question::default()
+                    ..PopupQuestion::default()
                 };
                 cx.ask::<Popup>(
                     PopupRequest::Question(question),
                     RESET,
-                    SettingsScreenMsg::Reset,
+                    SettingsScreenMsg::ResetAnswered,
                 );
             }
             KeysOutcome::ShowSection(section) => self.show(section, cx),
@@ -174,21 +177,21 @@ impl SettingsScreen {
         else {
             return;
         };
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         if let Some(open) = self.open.get_mut(&(), cx) {
             open.keys.close_popup();
         }
-        cx.send(ConfigMsg::Store(tab::reset_all(keymap_info(&sees))));
+        cx.send(ConfigMsg::Store(keys_page::reset_all(keymap_info(&inputs))));
     }
 
     /// Строк 32 в видимой части списка вкладки: страница PgUp и PgDn.
-    fn keys_page(&self, open: &OpenScreen, sees: &ScreenInputs) -> usize {
-        let (_, visible, _) = self.extent(open, sees);
-        let ui = f64::from(sees.look.scale.ui);
+    fn keys_page(&self, open: &OpenScreen, inputs: &ScreenInputs) -> usize {
+        let (_, visible, _) = self.extent(open, inputs);
+        let ui = f64::from(inputs.style.scale.ui);
 
-        (visible / (f64::from(pepe_ui::draw::pen::FORM_ROW) * ui)).max(1.0) as usize
+        (visible / (f64::from(pepe_ui::draw::parts::SETTING_ROW_HEIGHT) * ui)).max(1.0) as usize
     }
 
     /// Действие поля: GitLab - Enter и Esc записывают набранное; вкладка "Клавиши" - строки,
@@ -207,7 +210,7 @@ impl SettingsScreen {
             }
             return;
         }
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let step = match act {
@@ -216,8 +219,8 @@ impl SettingsScreen {
                 KeysOutcome::ShowSection((KEYS + SECTIONS.len() - 1) % SECTIONS.len())
             }
             _ => {
-                let page = self.keys_page(open, &sees);
-                self.keys_list(act, page, &sees, cx)
+                let page = self.keys_page(open, &inputs);
+                self.keys_list(act, page, &inputs, cx)
             }
         };
         self.apply_keys_outcome(step, cx);
@@ -228,29 +231,29 @@ impl SettingsScreen {
         &mut self,
         act: KeyAction,
         page: usize,
-        sees: &ScreenInputs,
+        inputs: &ScreenInputs,
         cx: &mut Cx<Self>,
     ) -> KeysOutcome {
         let Some(open) = self.open.get_mut(&(), cx) else {
             return KeysOutcome::Nothing;
         };
-        let facts = keymap_info(sees);
+        let facts = keymap_info(inputs);
         let lines = open.keys.lines(facts);
-        let picked = open.keys.selected_line(&lines).unwrap_or(0);
+        let selected = open.keys.selected_line(&lines).unwrap_or(0);
         let skip = |at: usize| lines[at].act().is_none();
         let shape = (lines.len(), page);
         if let Some(line) =
-            pepe_lib::editor::list::next_selected(Some(act), picked, shape, false, skip)
+            pepe_lib::editor::list::next_selected(Some(act), selected, shape, false, skip)
         {
             open.keys.pick(&lines, line);
             return KeysOutcome::Reveal;
         }
         match act {
             KeyAction::ListAccept => {
-                let Some(act) = lines.get(picked).and_then(KeysRow::act) else {
+                let Some(act) = lines.get(selected).and_then(KeyLine::act) else {
                     return KeysOutcome::Nothing;
                 };
-                let empty = facts.keymap.strokes(act).is_empty();
+                let empty = facts.keymap.shortcuts(act).is_empty();
                 open.keys
                     .open(act, (!empty).then_some(0), empty.then_some(0));
 
@@ -313,28 +316,28 @@ impl SettingsScreen {
 
     /// Нажатие, пока поле берёт все сочетания: Tab - разделы; запись, поиск по нажатию,
     /// окошко записи.
-    pub(super) fn handle_shortcut(&mut self, stroke: Option<Shortcut>, cx: &mut Cx<Self>) {
-        if let Some(stroke) = stroke
-            && stroke.key == KeyName::Tab
-            && Mods::SHIFT.has(stroke.mods)
+    pub(super) fn handle_shortcut(&mut self, shortcut: Option<Shortcut>, cx: &mut Cx<Self>) {
+        if let Some(recorded) = shortcut
+            && recorded.key == KeyName::Tab
+            && Mods::SHIFT.has(recorded.mods)
         {
-            let step = match stroke.mods.has(Mods::SHIFT) {
+            let step = match recorded.mods.has(Mods::SHIFT) {
                 true => SECTIONS.len() - 1,
                 false => 1,
             };
             return self
                 .apply_keys_outcome(KeysOutcome::ShowSection((KEYS + step) % SECTIONS.len()), cx);
         }
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let keymap = &sees.settings.keymap;
+        let keymap = &inputs.settings.keymap;
         let Some(open) = self.open.get_mut(&(), cx) else {
             return;
         };
         let keys = &mut open.keys;
-        let step = if keys.recording() {
-            match stroke {
+        let step = if keys.is_recording() {
+            match shortcut {
                 Some(ESC) => {
                     keys.stop_recording();
                     KeysOutcome::Nothing
@@ -342,8 +345,8 @@ impl SettingsScreen {
                 Some(ENTER) if keys.verdict(keymap).is_some_and(|it| it.can_confirm()) => {
                     confirm(keys, keymap)
                 }
-                Some(stroke) => {
-                    keys.record_input(RecordedInput::Stroke(stroke));
+                Some(shortcut) => {
+                    keys.record_input(RecordedInput::Shortcut(shortcut));
                     KeysOutcome::Nothing
                 }
                 None => {
@@ -352,24 +355,24 @@ impl SettingsScreen {
                 }
             }
         } else if keys.by_press().is_some() {
-            match stroke {
+            match shortcut {
                 Some(ESC) => keys.toggle_press(),
-                stroke => keys.search_by_press(stroke),
+                shortcut => keys.search_by_press(shortcut),
             }
-            open.sight = crate::widget::list::ListScroll::default();
+            open.list_scroll = crate::widget::list::ListScroll::default();
             KeysOutcome::Nothing
         } else {
-            popup_key(keys, stroke, keymap)
+            popup_key(keys, shortcut, keymap)
         };
         self.apply_keys_outcome(step, cx);
     }
 
     /// Щелчок по месту `spot` вкладки; мимо окошка записи - оно закрыто.
-    pub(super) fn press_keys_spot(&mut self, spot: KeySpot, cx: &mut Cx<Self>) {
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+    pub(super) fn press_key_spot(&mut self, spot: KeySpot, cx: &mut Cx<Self>) {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let settings = std::sync::Arc::clone(&sees.settings);
+        let settings = std::sync::Arc::clone(&inputs.settings);
         let keymap = &settings.keymap;
         let Some(open) = self.open.get_mut(&(), cx) else {
             return;
@@ -388,8 +391,8 @@ impl SettingsScreen {
         if !inside {
             keys.close_popup();
         }
-        let lines = keys.lines(keymap_info(&sees));
-        let act = |line: usize| lines.get(line).and_then(KeysRow::act);
+        let lines = keys.lines(keymap_info(&inputs));
+        let act = |line: usize| lines.get(line).and_then(KeyLine::act);
         let popup = keys.popup().copied();
         let step = match spot {
             KeySpot::ByPress => {
@@ -398,11 +401,11 @@ impl SettingsScreen {
             }
             KeySpot::Segment(segment) => {
                 keys.set_segment(segment);
-                open.sight = crate::widget::list::ListScroll::default();
+                open.list_scroll = crate::widget::list::ListScroll::default();
                 KeysOutcome::Nothing
             }
             KeySpot::ResetAll => {
-                let count = tab::changed(keymap);
+                let count = keys_page::changed_count(keymap);
                 match count > 0 || !settings.key_problems.is_empty() {
                     true => KeysOutcome::AskResetAll(count),
                     false => KeysOutcome::Nothing,
@@ -421,20 +424,22 @@ impl SettingsScreen {
             }
             KeySpot::Add(line) => {
                 if let Some(act) = act(line) {
-                    keys.open(act, None, Some(keymap.strokes(act).len()));
+                    keys.open(act, None, Some(keymap.shortcuts(act).len()));
                 }
                 KeysOutcome::Nothing
             }
             KeySpot::Remove(line, chip) => match act(line) {
-                Some(act) => {
-                    KeysOutcome::Store(tab::without(keymap, act, slot(keymap, act, chip)), None)
-                }
+                Some(act) => KeysOutcome::Store(
+                    keys_page::without(keymap, act, slot(keymap, act, chip)),
+                    None,
+                ),
                 None => KeysOutcome::Nothing,
             },
-            KeySpot::Reset(line) => match act(line).map(|act| (act, tab::reset(keymap, act))) {
+            KeySpot::Reset(line) => match act(line).map(|act| (act, keys_page::reset(keymap, act)))
+            {
                 Some((_, Ok(values))) => KeysOutcome::Store(values, None),
-                Some((act, Err(stroke))) => {
-                    keys.reset_collides(act, keymap.strokes(act).len(), stroke);
+                Some((act, Err(shortcut))) => {
+                    keys.reset_collides(act, keymap.shortcuts(act).len(), shortcut);
                     KeysOutcome::Nothing
                 }
                 None => KeysOutcome::Nothing,
@@ -445,14 +450,16 @@ impl SettingsScreen {
             }
             KeySpot::PopupAdd => {
                 if let Some(popup) = popup {
-                    keys.record_at(keymap.strokes(popup.act).len());
+                    keys.record_at(keymap.shortcuts(popup.act).len());
                 }
                 KeysOutcome::Nothing
             }
             KeySpot::PopupRemove(chip) => {
                 keys.close_popup();
                 match popup {
-                    Some(popup) => KeysOutcome::Store(tab::without(keymap, popup.act, chip), None),
+                    Some(popup) => {
+                        KeysOutcome::Store(keys_page::without(keymap, popup.act, chip), None)
+                    }
                     None => KeysOutcome::Nothing,
                 }
             }
@@ -466,7 +473,7 @@ impl SettingsScreen {
 }
 
 /// Основная кнопка окошка записи: записанное назначается (или запись начинается заново).
-fn confirm(keys: &mut tab::KeysTab<Field>, keymap: &Bindings) -> KeysOutcome {
+fn confirm(keys: &mut keys_page::KeysPage<Field>, keymap: &Bindings) -> KeysOutcome {
     match keys.confirm(keymap) {
         Some((values, notice)) => KeysOutcome::Store(values, notice),
         None => KeysOutcome::Nothing,
@@ -476,23 +483,26 @@ fn confirm(keys: &mut tab::KeysTab<Field>, keymap: &Bindings) -> KeysOutcome {
 /// Нажатие при открытом окошке записи, пока запись не идёт: стрелки - плашки, Enter - запись на
 /// выбранной, Delete - снять её сочетание, Esc - закрыть.
 fn popup_key(
-    keys: &mut tab::KeysTab<Field>,
-    stroke: Option<Shortcut>,
+    keys: &mut keys_page::KeysPage<Field>,
+    shortcut: Option<Shortcut>,
     keymap: &Bindings,
 ) -> KeysOutcome {
     let Some(popup) = keys.popup().copied() else {
         return KeysOutcome::Nothing;
     };
-    let count = keymap.strokes(popup.act).len();
-    match stroke {
+    let count = keymap.shortcuts(popup.act).len();
+    match shortcut {
         Some(ESC) => keys.close_popup(),
         Some(ENTER) => keys.record_focused(),
-        Some(stroke) if stroke.mods == Mods::NONE => match stroke.key {
+        Some(recorded) if recorded.mods == Mods::NONE => match recorded.key {
             KeyName::Left => keys.focus_step(-1, count),
             KeyName::Right => keys.focus_step(1, count),
             KeyName::Delete if popup.focus < count => {
                 keys.close_popup();
-                return KeysOutcome::Store(tab::without(keymap, popup.act, popup.focus), None);
+                return KeysOutcome::Store(
+                    keys_page::without(keymap, popup.act, popup.focus),
+                    None,
+                );
             }
             _ => {}
         },

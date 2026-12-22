@@ -8,14 +8,14 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
 use pepe_lib::{
     infra::util::size,
     lsp::registry::ServerEntry,
     viewers::{
         archive::{ArchiveContents, Format},
         pdf::Document,
-        preview::Preview,
+        preview::PreviewContent,
         preview_images::Images,
     },
 };
@@ -39,7 +39,7 @@ use crate::{
         PreparedReview, ProjectMatches, ProjectQuery, Replacement, Requirement, RescuedFile,
         ReviewTarget, ServerEvent, ServerStart, System, Trash, WatchEvent,
     },
-    viewers::view::{ViewerContent, ViewerContentView, view_area},
+    viewers::view::{ViewerContent, ViewerContentView, viewer_area},
 };
 
 fn viewed(h: &Harness, name: &str) -> Option<ViewerContentView> {
@@ -49,10 +49,10 @@ fn viewed(h: &Harness, name: &str) -> Option<ViewerContentView> {
 fn note(h: &Harness, name: &str) -> Option<(bool, String, String)> {
     match viewed(h, name)? {
         ViewerContentView::Note {
-            error,
+            is_error,
             title,
             detail,
-        } => Some((error, title, detail)),
+        } => Some((is_error, title, detail)),
         _ => None,
     }
 }
@@ -113,7 +113,7 @@ fn kind_of_the_tab_comes_from_the_name_of_the_file() {
 
 /// Середина подписи `text` вида файла `name`.
 fn spot(h: &Harness, name: &str, text: &str) -> Point {
-    h.label(&view_area(h.path(name)), text)
+    h.label(&viewer_area(h.path(name)), text)
 }
 
 /// Нажатия на кнопки кадра и проигрывателя под открытым меню достаются меню: оно закрывается,
@@ -126,7 +126,7 @@ fn player_under_a_menu_is_not_started() {
         let place = h
             .exec
             .views()
-            .place(&view_area(h.path("clip.mp4")))
+            .place(&viewer_area(h.path("clip.mp4")))
             .expect("место вида")
             .1
             .rect;
@@ -137,7 +137,7 @@ fn player_under_a_menu_is_not_started() {
         for (button, at) in [("посреди кадра", middle), ("в полосе", player)] {
             h.menu_at_caret("clip.mp4");
             assert!(h.popup(AreaId::Menu), "меню открыто");
-            h.press(at, Button::Left);
+            h.click_at(at, Button::Left);
             h.settle();
             assert!(!h.popup(AreaId::Menu), "{button}: нажатие закрыло меню");
             let played = h.played();
@@ -177,7 +177,7 @@ impl System for PanickingSystem {
     fn stamp(&self, _: &Path) -> io::Result<Option<FileStamp>> {
         panic_always()
     }
-    fn read(&self, _: &Path, _: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
+    fn read(&self, _: &Path, _: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         panic_always()
     }
     fn create(&self, _: &Path, _: &str) -> io::Result<()> {
@@ -317,7 +317,7 @@ impl System for PanickingSystem {
     fn open_window(&self, _: &Path, _: Option<&str>, _: Option<&str>) -> Result<(), String> {
         panic_always()
     }
-    fn preview(&self, _: &Path, _: &str, _: Images) -> (Preview, Images) {
+    fn preview(&self, _: &Path, _: &str, _: Images) -> (PreviewContent, Images) {
         panic_always()
     }
     fn pdf(&self, _: &Path) -> Result<(Document, Vec<(f32, f32)>), String> {

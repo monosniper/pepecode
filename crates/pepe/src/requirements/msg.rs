@@ -9,7 +9,7 @@ use crate::{
 
 /// О чём спрашивают.
 #[derive(Clone, Debug)]
-pub enum Question {
+pub enum RequirementQuestion {
     /// Есть ли программы; чат спрашивает о своей команде из настроек.
     Programs {
         programs: Vec<&'static str>,
@@ -32,7 +32,7 @@ pub enum RequirementAnswer {
 
 #[derive(Debug)]
 pub enum RequirementsMsg {
-    Ask(Question, Responder<super::Requirements>),
+    Ask(RequirementQuestion, Responder<super::Requirements>),
     /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Раздел окружения показан: итога проверки нет - проверка.
@@ -41,11 +41,11 @@ pub enum RequirementsMsg {
     Recheck,
     /// Строка нужного с этим номером - в буфер обмена: найденный путь или команда установки.
     Copy(usize),
-    /// Нажата строка раздела "Окружение" с этим номером среди `view::rows`.
+    /// Нажата строка раздела "Окружение" с этим номером среди `view::requirement_rows`.
     Row(usize),
     CheckResult(work::Answer<Vec<Requirement>>),
     /// Нажат вариант окошка.
-    Picked(Reply<PopupAnswer>),
+    DialogAnswered(Reply<PopupAnswer>),
     /// Установка с этим номером кончилась.
     Installed(u64, work::Answer<InstallResult>),
     Browsed(work::Answer<Result<(), String>>),

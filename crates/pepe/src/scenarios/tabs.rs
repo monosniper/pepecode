@@ -4,8 +4,8 @@
 use pepe_lib::editor::tabs::tab_row;
 use pepe_ui::{
     draw::{
-        Face, FontBase, Item,
-        pen::{Tone, tab_row_top, tab_width},
+        Face, FontDatabase, Item,
+        parts::{Tone, tab_row_top, tab_width},
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -15,9 +15,9 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        input::{Button, Cursor, InputSource},
+        input::{Button, CursorIcon, HitSpot},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tooltip},
+        view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip},
     },
     layout::{
         msg::LayoutMsg,
@@ -29,7 +29,7 @@ use crate::{
 
 const ABC: &[(&str, &str)] = &[("a.txt", "а\nб\n"), ("b.txt", "б"), ("c.txt", "в")];
 
-const DRAG_PREVIEW: AreaRef = AreaRef {
+const DRAG_PREVIEW: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
@@ -67,7 +67,7 @@ fn drag_tab(h: &mut Harness, name: &str, to: Point) {
     h.exec.move_pointer(to);
 }
 
-fn place(h: &Harness, area: &AreaRef) -> Rect {
+fn place(h: &Harness, area: &AreaKey) -> Rect {
     place_of(&h.exec, area).unwrap_or_default()
 }
 
@@ -85,7 +85,7 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
         opened(h, &["a.txt", "b.txt", "|c.txt"]);
         assert_eq!(h.tabs(), "a.txt *b.txt|!*c.txt");
         let at = h.tab("a.txt");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|*c.txt");
         assert_eq!(h.focus(), h.text_area("a.txt"));
         // Мимо вкладок - фокус у панели полосы.
@@ -94,16 +94,16 @@ fn press_shows_the_tab_and_its_cross_closes_it() {
             x: band.x + band.width - 3.0,
             y: band.y + 10.0,
         };
-        h.press(free, Button::Left);
+        h.click_at(free, Button::Left);
         assert_eq!(h.tabs(), "*a.txt b.txt|!*c.txt");
         // Крестик закрывает и не показанную.
         let at = cross(h, "b.txt");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt|*c.txt");
         // Правленая спрашивает.
         h.key("x");
         let at = cross(h, "a.txt");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert!(h.title().is_some());
         h.key("Esc");
         assert_eq!(h.tabs(), "!*a.txt|*c.txt");
@@ -133,7 +133,7 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
         let at = h.tab("a.txt");
         h.exec.move_pointer(at);
         assert_eq!(icons(h), 2);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert_eq!(
             h.see::<Tooltip>(&()),
             Some(&None),
@@ -150,11 +150,11 @@ fn tab_under_the_pointer_is_hovered_and_tells_its_path() {
         h.exec.move_pointer(at);
         h.wait(600);
         assert_eq!(h.see::<Tooltip>(&()), Some(&None));
-        let seen = h.exec.views();
-        let hot = seen.hovered_source(&tab_bar_area(false));
+        let views = h.exec.views();
+        let hovered = views.hovered_spot(&tab_bar_area(false));
         assert!(matches!(
-            hot,
-            Some(InputSource::Tab {
+            hovered,
+            Some(HitSpot::Tab {
                 index: 0,
                 cross: true,
                 ..
@@ -304,10 +304,10 @@ fn neighbours_make_room_and_the_dropped_tab_takes_it() {
         let near = Point { x: b.x + 4.0, ..b };
         drag_tab(h, "b.txt", near);
         assert!(!h.visible(&DRAG_PREVIEW));
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.exec.move_pointer(a);
         assert!(h.visible(&DRAG_PREVIEW));
-        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         assert_eq!(drawn(h, false), ["a.txt", "c.txt"], "b.txt - над окном");
         // "a.txt" плавно движется на место "b.txt" и доходит.
         let on_the_way = h.tab("a.txt").x;
@@ -422,13 +422,13 @@ fn cancelled_tab_goes_back_home() {
 fn tab_dropped_on_the_right_half_opens_a_panel() {
     in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
-        let sheet = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().sheet;
+        let sheet = h.see::<PaneRects>(&()).unwrap().0[0].unwrap().page;
         let left = sheet.left as f64;
         let at = |share: f64| Point {
             x: left + sheet.width as f64 * share,
             y: 250.0,
         };
-        let lit = |h: &Harness| {
+        let hovered = |h: &Harness| {
             let list = h.exec.drawn(&PANE_CORNERS).next().unwrap();
 
             list.items()
@@ -436,17 +436,17 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
                 .any(|it| matches!(it, Item::FillAlpha { .. }))
         };
         drag_tab(h, "b.txt", at(0.4));
-        assert!(!lit(h), "левая половина - не цель");
+        assert!(!hovered(h), "левая половина - не цель");
         h.exec.move_pointer(at(0.6));
-        assert!(lit(h));
+        assert!(hovered(h));
         h.exec.release(at(0.6), Button::Left);
-        assert!(!lit(h));
+        assert!(!hovered(h));
         assert_eq!(h.tabs(), "*a.txt|!*b.txt");
         h.wait(1000);
         // В другую полосу - перед вкладкой под указателем.
         let to = h.tab("b.txt");
         drag_tab(h, "a.txt", to);
-        assert!(!lit(h));
+        assert!(!hovered(h));
         h.exec.release(to, Button::Left);
         assert_eq!(h.tabs(), "!*a.txt b.txt|", "левая опустела и закрыта");
         h.wait(1000);
@@ -454,7 +454,7 @@ fn tab_dropped_on_the_right_half_opens_a_panel() {
         h.close("b.txt");
         h.settle();
         drag_tab(h, "a.txt", at(0.6));
-        assert!(!lit(h));
+        assert!(!hovered(h));
         h.exec.release(at(0.6), Button::Left);
         assert_eq!(h.tabs(), "!*a.txt|");
     });
@@ -478,7 +478,7 @@ fn drag_follows_the_renamed_file_and_ends_with_the_closed_one() {
         h.settle();
         assert!(!h.visible(&DRAG_PREVIEW));
         h.exec.move_pointer(Point { x: 600.0, y: 250.0 });
-        assert_ne!(h.exec.cursor(), Cursor::Grabbing, "нести нечего");
+        assert_ne!(h.exec.cursor_icon(), CursorIcon::Grabbing, "нести нечего");
         h.exec.release(Point { x: 600.0, y: 250.0 }, Button::Left);
         assert_eq!(h.tabs(), "!*d.txt|");
         h.wait(1000);
@@ -522,7 +522,7 @@ fn acts_close_the_tabs_of_their_panel() {
         in_both_orders(&files, |h| {
             opened(h, &["a.txt", "b.txt", "c.txt", "|d.txt"]);
             let b = h.tab("b.txt");
-            h.press(b, Button::Left);
+            h.click_at(b, Button::Left);
             h.bind(act);
             h.key("Ctrl+Alt+K");
             h.settle();
@@ -552,7 +552,7 @@ fn menu_of_a_tab_acts_on_that_tab() {
         in_both_orders(ABC, |h| {
             opened(h, &["a.txt", "b.txt", "c.txt"]);
             let at = h.tab("a.txt");
-            h.press(at, Button::Right);
+            h.click_at(at, Button::Right);
             assert_eq!(
                 h.tabs(),
                 "!a.txt b.txt *c.txt|",
@@ -587,18 +587,18 @@ fn second_press_closes_the_menu_and_another_tab_opens_its_own() {
         h.resize(1600.0, 400.0);
         opened(h, &["a.txt", "b.txt", "|c.txt"]);
         let (a, b, c) = (h.tab("a.txt"), h.tab("b.txt"), h.tab("c.txt"));
-        h.press(a, Button::Right);
+        h.click_at(a, Button::Right);
         assert_eq!(h.tabs(), "!a.txt *b.txt|*c.txt", "клавиши - панели вкладки");
         assert!(menu(h).is_some());
         // Меню встало под указателем: вкладка видна левее.
-        h.press(Point { x: a.x - 10.0, ..a }, Button::Right);
+        h.click_at(Point { x: a.x - 10.0, ..a }, Button::Right);
         assert!(menu(h).is_none());
-        h.press(a, Button::Right);
-        h.press(c, Button::Right);
+        h.click_at(a, Button::Right);
+        h.click_at(c, Button::Right);
         assert!(menu(h).is_some(), "такая же первая, но правой панели");
         assert_eq!(h.tabs(), "a.txt *b.txt|!*c.txt");
         // Вкладка под меню закрыта: выбирать не о чем.
-        h.press(b, Button::Right);
+        h.click_at(b, Button::Right);
         h.close("b.txt");
         h.settle();
         h.key("Enter");
@@ -612,7 +612,7 @@ fn delete_closes_a_menu_without_forget() {
     in_both_orders(ABC, |h| {
         opened(h, &["a.txt", "b.txt"]);
         let at = h.tab("a.txt");
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         h.key("Delete");
         assert!(menu(h).is_none());
         assert_eq!(h.tabs(), "!a.txt *b.txt|");
@@ -653,7 +653,7 @@ fn border_between_the_panels_is_dragged_within_its_limits() {
         };
         let at = gap(h);
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), Cursor::EwResize);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::EwResize);
         h.exec.press(at, Button::Left);
         let to = Point {
             x: at.x + 100.0,
@@ -688,19 +688,22 @@ fn hidden_panel_of_files_leaves_a_rail_and_comes_back_as_wide() {
         opened(h, &["a.txt"]);
         let rooms = |h: &Harness| *h.see::<WindowLayout>(&()).unwrap();
         let before = rooms(h);
-        assert_eq!((before.panel.width, before.rail.width), (272, 0));
-        h.exec.send(LayoutMsg::ShowPanel);
+        assert_eq!((before.panel.width, before.collapsed_panel.width), (272, 0));
+        h.exec.send(LayoutMsg::ExpandPanel);
         assert_eq!(rooms(h), before, "показанная показана");
         h.exec.send(LayoutMsg::TogglePanel);
         let hidden = rooms(h);
-        assert_eq!((hidden.panel.width, hidden.rail.width), (0, 30));
+        assert_eq!((hidden.panel.width, hidden.collapsed_panel.width), (0, 30));
         assert_eq!(hidden.dividers[0], None);
         assert_eq!(place(h, &EDITOR).x, 30.0);
-        h.exec.send(LayoutMsg::ShowPanel);
+        h.exec.send(LayoutMsg::ExpandPanel);
         assert_eq!(rooms(h), before);
         // Проекта нет - нет ни её, ни свёрнутой панели.
         h.exec.set_project("".into());
-        assert_eq!((rooms(h).panel.width, rooms(h).rail.width), (0, 0));
+        assert_eq!(
+            (rooms(h).panel.width, rooms(h).collapsed_panel.width),
+            (0, 0)
+        );
         let root = h.path("");
         h.exec.set_project(root);
     });
@@ -723,8 +726,8 @@ fn empty_editor_offers_the_searches() {
             y: rect.y + 5.0,
         };
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
-        h.press(at, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(at, Button::Left);
         let line = h.see::<crate::search::view::Prompt>(&());
         assert_eq!(
             line.map(|it| it.kind),
@@ -747,21 +750,21 @@ fn rows_are_laid_anew_when_the_fonts_of_the_system_come() {
         for name in &names {
             h.open(name, false);
         }
-        let mut fonts = FontBase::new();
+        let mut fonts = FontDatabase::new();
         for path in pepe_replay::FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
         h.exec.system_fonts(&fonts);
-        let seen = h.exec.views();
-        let island = h.see::<PaneRects>(&()).unwrap().0[0].unwrap();
+        let views = h.exec.views();
+        let pane = h.see::<PaneRects>(&()).unwrap().0[0].unwrap();
         let wide = |name: &String| {
-            let name = seen.fonts().width(Face::Body, name, seen.look().scale);
+            let name = views.fonts().width(Face::Body, name, views.style().scale);
 
             tab_width(name, 1.0)
         };
         let widths: Vec<f32> = names.iter().map(wide).collect();
-        let (rows, _) = tab_row(1.0, &widths, island.tabs.width, 0);
-        assert_eq!(island.tabs.height, tab_row_top(rows.min(3), 1.0));
+        let (rows, _) = tab_row(1.0, &widths, pane.tabs.width, 0);
+        assert_eq!(pane.tabs.height, tab_row_top(rows.min(3), 1.0));
     });
 }
 

@@ -1,4 +1,4 @@
-//! Помощники сценариев: настоящий исполнитель, подложная система, сырой ввод.
+//! Помощники сценариев: настоящий исполнитель, поддельная система, сырой ввод.
 
 use std::{
     collections::{BTreeMap, BTreeSet},
@@ -17,7 +17,7 @@ use lsp_types::{
     DocumentSymbolResponse, Position,
     request::{DocumentSymbolRequest, HoverRequest, InlayHintRequest, Request as _},
 };
-use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_lib::{
     config::settings::Settings,
     diag::Problem,
@@ -32,16 +32,16 @@ use pepe_lib::{
     viewers::{
         self,
         archive::{self, ArchiveContents, Format},
-        kind::ViewKind,
+        kind::ContentKind,
         pdf::Document,
-        preview::{self, Preview},
+        preview::{self, PreviewContent},
         preview_images::Images,
     },
 };
 use pepe_ui::{
     draw::{
         DrawList, Raster,
-        pen::{Focus, Tone, row_height},
+        parts::{Focus, Tone, row_height},
     },
     keys::{KeyAction, KeyName, Mods, Shortcut},
     picture::Picture,
@@ -64,7 +64,7 @@ use crate::{
         panic_injection::{self, InjectedPanic},
         place_of,
         view::{
-            Area, AreaId, AreaRef, EDITOR, FileQuestion, Origin, Place, PlaceId, Point, Project,
+            Area, AreaId, AreaKey, EDITOR, FileQuestion, OpenCause, Place, PlaceId, Point, Project,
             Rect, Stack, Window, WindowView,
         },
         work::{FinishedWork, PendingReply, RequestId, SubscriptionId, SubscriptionSender},
@@ -72,13 +72,14 @@ use crate::{
     file_ops::view::NameField,
     files::view::{ExpandedFolders, FileTree, TREE, TreeRowView},
     hints::view::{Hover, SignatureHint},
-    layout::view::{PROMPT, Split},
+    layout::view::Split,
     panes::view::{ShownFiles, Tabs, tab_bar_area, text_area},
     popup::{
         msg::{Anchor, PopupMsg},
         view::{Dialog, OpenMenu},
     },
     preview::view::PreviewPane,
+    search::view::INPUT_LINE,
     search::view::{Prompt, PromptView, SearchKind},
     servers::view::{Outline, Problems, ProblemsView},
     status::view::Notice,
@@ -95,16 +96,16 @@ use crate::{
     },
 };
 
-pub const LINE: f64 = 20.0;
+pub const ROW_HEIGHT: f64 = 20.0;
 /// Кругов работы до тишины больше этого не бывает.
-const ROUNDS: usize = 5000;
+const MAX_WORK_ROUNDS: usize = 5000;
 /// Высота середины заголовка: в ней его кнопки.
-pub const HEAD: f64 = 19.0;
+pub const TITLE_BUTTON_Y: f64 = 19.0;
 pub const WIDTH: f64 = 800.0;
 pub const HEIGHT: f64 = 400.0;
 
 /// Имя сервера из записей прогонов.
-const RECORDED: &str = "подложной сервер ";
+const RECORDED_SERVER_PREFIX: &str = "подложной сервер ";
 
 /// Начальное состояние записи: отвечает только оно.
 #[derive(Default)]
@@ -128,15 +129,15 @@ impl Server {
     }
 }
 
-/// Первый язык сервера с командой подложной системы.
+/// Первый язык сервера с командой поддельной системы.
 fn server_of(start: &ServerStart) -> Language {
     let name = lsp::server_name(&start.command).unwrap();
-    let module = match name.strip_prefix(RECORDED) {
+    let module = match name.strip_prefix(RECORDED_SERVER_PREFIX) {
         Some(module) => module.parse().ok(),
         None => Language::TABLE.iter().position(|(_, it)| *it == name),
     };
 
-    Language::TABLE[module.expect("команду дал подложный край")].0
+    Language::TABLE[module.expect("команду дал поддельная система")].0
 }
 
 /// Ответ сервера по параметрам вопроса.
@@ -174,8 +175,8 @@ struct FakeState {
     /// Языки, чей сервер упал при запуске: его не поднимает ничто.
     failed_servers: BTreeSet<Language>,
     /// Сколько слежек открыто за всё время.
-    watched: usize,
-    asked: usize,
+    watches_opened_total: usize,
+    hover_requests: usize,
     reads: usize,
     /// Записи отказывают.
     no_writes: bool,
@@ -343,7 +344,7 @@ impl System for FakeSystem {
         }
     }
 
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
+    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
         assert!(!path.ends_with("упадёт.txt"), "чтение упало");
         let mut state = self.state();
         state.reads += 1;
@@ -357,7 +358,7 @@ impl System for FakeSystem {
         drop(state);
         let stamp = stamp(&fs::metadata(path)?);
 
-        Ok((ViewKind::read(path, wanted)?, stamp))
+        Ok((ContentKind::read(path, wanted)?, stamp))
     }
 
     fn write_settings(
@@ -513,7 +514,7 @@ impl System for FakeSystem {
 
     fn watch(&self, root: PathBuf, feed: SubscriptionSender<WatchEvent>) {
         let mut state = self.state();
-        state.watched += 1;
+        state.watches_opened_total += 1;
         state.watches.insert(feed.id(), (root, feed));
     }
 
@@ -586,7 +587,7 @@ impl System for FakeSystem {
     ) {
         let known = self.known_bytes(server);
         let mut state = self.state();
-        state.asked += usize::from(method == HoverRequest::METHOD);
+        state.hover_requests += usize::from(method == HoverRequest::METHOD);
         state.requests.push((method.into(), params.clone()));
         let computed = state.computed.iter().find(|(on, _)| on == method);
         let scripted = state.replies.iter().find(|(on, _)| on == method);
@@ -616,7 +617,7 @@ impl System for FakeSystem {
                 "сервера в записи нет"
             );
 
-            return Ok(vec![format!("{RECORDED}{module}").into()]);
+            return Ok(vec![format!("{RECORDED_SERVER_PREFIX}{module}").into()]);
         }
         match &state.no_server {
             Some(error) => Err(error.clone()),
@@ -630,14 +631,14 @@ impl System for FakeSystem {
         state.surveys += 1;
         if let Some(recorded) = &state.recorded {
             let here = |name: &str| recorded.programs.iter().any(|it| it == name);
-            let look = |name: &str| here(name).then(|| Path::new("/usr/bin").join(name));
+            let ui_style = |name: &str| here(name).then(|| Path::new("/usr/bin").join(name));
             let has = |path: &Path| path.extension().is_some_and(|it| it == "so");
             let grammar = |name: &str| Some(Path::new("/d/grammars").join(format!("{name}.so")));
 
             return environment::check_environment(
                 claude,
                 servers,
-                look,
+                ui_style,
                 has,
                 grammar,
                 Path::new("/d"),
@@ -645,13 +646,13 @@ impl System for FakeSystem {
         }
         let absent = state.missing_programs.clone();
         let here = |name: &str| !absent.iter().any(|it| it == name);
-        let look = |name: &str| here(name).then(|| Path::new("/bin").join(name));
+        let style = |name: &str| here(name).then(|| Path::new("/bin").join(name));
         // Файлы каталога данных - поставленные серверы.
         let has = |path: &Path| here(&path.file_stem().unwrap().to_string_lossy());
         let grammar =
             |name: &str| here(name).then(|| Path::new("/data/grammars").join(format!("{name}.so")));
 
-        environment::check_environment(claude, servers, look, has, grammar, Path::new("/data"))
+        environment::check_environment(claude, servers, style, has, grammar, Path::new("/data"))
     }
 
     fn install(&self, missing: Installable) -> InstallResult {
@@ -673,7 +674,7 @@ impl System for FakeSystem {
         viewers::picture::open(path)
     }
 
-    /// Подложные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
+    /// Поддельные ffprobe и ffmpeg: кадр 2 на 1 и сведения; файл "битое" кадра не даёт.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String> {
         let absent = self.state().missing_programs.clone();
         if let Some(name) = ["ffprobe", "ffmpeg"]
@@ -765,7 +766,7 @@ impl System for FakeSystem {
         pepe_lib::diag::checks::inspect_job(job)
     }
 
-    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (Preview, Images) {
+    fn preview(&self, path: &Path, text: &str, mut images: Images) -> (PreviewContent, Images) {
         assert!(!text.contains("упадёт"), "разбор предпросмотра упал");
         let preview = preview::parse(path, text, &mut images);
 
@@ -776,7 +777,7 @@ impl System for FakeSystem {
         Document::open(path)
     }
 
-    /// Подложная страница: квадрат цвета по номеру.
+    /// Поддельная страница: квадрат цвета по номеру.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture> {
         let _ = document;
         self.state().pages.push((page, width));
@@ -805,13 +806,13 @@ impl System for FakeSystem {
     fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String> {
         let mut state = self.state();
         state.sessions += 1;
-        let script = home.join(format!("{}.md", state.sessions));
+        let transcript = home.join(format!("{}.md", state.sessions));
         fs::create_dir_all(home).unwrap();
-        if !script.exists() {
-            fs::write(&script, title).unwrap();
+        if !transcript.exists() {
+            fs::write(&transcript, title).unwrap();
         }
 
-        Ok(script)
+        Ok(transcript)
     }
 
     fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
@@ -859,13 +860,13 @@ fn scenario_settings(command: &str) -> Box<Settings> {
     settings.servers[Language::Python.module()].command = command.into();
     let on = [Language::Rust, Language::Python].map(Language::module);
     settings.languages = std::array::from_fn(|module| on.contains(&module));
-    // Подложной сервер ставит подсказку в начало каждого текста: она сдвигала бы точки сценариев.
+    // Поддельной сервер ставит подсказку в начало каждого текста: она сдвигала бы точки сценариев.
     settings.inlays = false;
 
     settings
 }
 
-/// Что подложной сервер умеет по умолчанию.
+/// Что поддельный сервер умеет по умолчанию.
 pub fn default_capabilities() -> Value {
     json!({"result": {"capabilities": {
         "textDocumentSync": 2,
@@ -967,14 +968,14 @@ pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
     let texts = list.texts().into_iter();
     // Номер строки рисуется тем же начертанием, что и код, но приглушённым или цветом курсора.
     let numbers = [
-        pepe_ui::draw::USUAL.theme.dim,
-        pepe_ui::draw::USUAL.theme.accent,
+        pepe_ui::draw::DEFAULT_STYLE.theme.dim,
+        pepe_ui::draw::DEFAULT_STYLE.theme.accent,
     ];
 
     texts
         .filter(|it| !numbers.contains(&it.color) || !it.text.chars().all(|it| it.is_ascii_digit()))
         .map(|it| {
-            let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), LINE);
+            let rect = Rect::new(it.left.into(), it.top.into(), it.width.into(), ROW_HEIGHT);
 
             (rect, it.text.to_owned())
         })
@@ -983,8 +984,9 @@ pub fn lines(list: &DrawList) -> Vec<(Rect, String)> {
 
 /// Компоненты редактора, без тестовых.
 pub fn owners() -> impl Iterator<Item = ComponentId> {
-    let probe =
-        |part: &ComponentId| [ComponentId::EchoProbe, ComponentId::ObserverProbe].contains(part);
+    let probe = |component: &ComponentId| {
+        [ComponentId::EchoProbe, ComponentId::ObserverProbe].contains(component)
+    };
 
     ComponentId::ALL
         .iter()
@@ -1023,14 +1025,14 @@ pub fn mods(names: &str) -> Mods {
 }
 
 /// Точка области: ряд и ячейка.
-pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
+pub fn spot(exec: &Exec, area: &AreaKey, row: usize, cell: usize) -> Point {
     let place = place_of(exec, area).unwrap();
     assert!(!place.is_empty(), "область {area:?} скрыта");
 
-    let seen = exec.views();
-    let width = f64::from(seen.fonts().cell(seen.look().scale));
+    let views = exec.views();
+    let width = f64::from(views.fonts().cell(views.style().scale));
     let left = match &area.area {
-        AreaId::Text(path) => seen
+        AreaId::Text(path) => views
             .read::<Viewport>(path)
             .map_or(0.0, |it| it.grid.gutter.into()),
         _ => 0.0,
@@ -1038,7 +1040,7 @@ pub fn spot(exec: &Exec, area: &AreaRef, row: usize, cell: usize) -> Point {
 
     Point {
         x: place.x + left + (cell as f64 + 0.25) * width,
-        y: place.y + (row as f64 + 0.5) * seen.look().line() as f64,
+        y: place.y + (row as f64 + 0.5) * views.style().line() as f64,
     }
 }
 
@@ -1134,8 +1136,8 @@ impl Harness {
             notices: Vec::new(),
             started: 0,
             failed_servers: BTreeSet::new(),
-            watched: 0,
-            asked: 0,
+            watches_opened_total: 0,
+            hover_requests: 0,
             reads: 0,
             no_writes: false,
             no_reads: false,
@@ -1206,39 +1208,48 @@ impl Harness {
         );
         self.settle();
 
-        let seen = self.exec.views();
-        let texts: BTreeSet<&PathBuf> = seen.ids::<Text>().collect();
+        let views = self.exec.views();
+        let texts: BTreeSet<&PathBuf> = views.ids::<Text>().collect();
         let tab = |id: &PlaceId| match &id.area.area {
             AreaId::Text(path) if id.parent == EDITOR => Some(path.clone()),
             _ => None,
         };
-        let tabs: BTreeSet<PathBuf> = seen.ids::<Place>().filter_map(tab).collect();
+        let tabs: BTreeSet<PathBuf> = views.ids::<Place>().filter_map(tab).collect();
         assert!(tabs.iter().eq(texts.iter().copied()), "{tabs:?} {texts:?}");
         for (path, opened) in self.exec.tabs() {
-            assert_eq!(seen.read::<Text>(&path).unwrap().opened, opened, "{path:?}");
+            assert_eq!(
+                views.read::<Text>(&path).unwrap().opened,
+                opened,
+                "{path:?}"
+            );
         }
         let peeked = |path: &PathBuf| {
-            let mut places = seen.ids::<Place>();
-            let over = |id: &&PlaceId| seen.read::<Place>(id).is_some_and(|it| it.on_top);
+            let mut places = views.ids::<Place>();
+            let over = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|it| it.on_top);
 
             places.any(|id| id.area == text_area(path.clone()) && over(&id))
         };
         for path in &texts {
-            let temporary = seen.read::<Text>(path).unwrap().temporary;
+            let temporary = views.read::<Text>(path).unwrap().temporary;
             assert!(
                 !temporary || peeked(path),
                 "временный без предпросмотра {path:?}"
             );
         }
-        let shown = seen.read::<ShownFiles>(&()).unwrap().shown.iter().flatten();
+        let shown = views
+            .read::<ShownFiles>(&())
+            .unwrap()
+            .shown
+            .iter()
+            .flatten();
         for path in shown {
             assert!(texts.contains(path), "показан закрытый {path:?}");
         }
-        for (_, path) in seen.ids::<FileQuestion>() {
+        for (_, path) in views.ids::<FileQuestion>() {
             assert!(texts.contains(path), "вопрос о закрытом {path:?}");
         }
         assert!(
-            seen.ids::<PendingWrite>().next().is_none(),
+            views.ids::<PendingWrite>().next().is_none(),
             "запись не кончилась"
         );
 
@@ -1255,14 +1266,14 @@ impl Harness {
             "подписки"
         );
         // Каталог `.git` репозитория слушает `Vcs`, когда узнал о нём.
-        let git = seen.read::<Project>(&()).map(|root| root.join(".git"));
+        let git = views.read::<Project>(&()).map(|root| root.join(".git"));
         let mut heard: Vec<&Path> = state.watches.values().map(|(dir, _)| &**dir).collect();
         heard.retain(|dir| Some(*dir) != git.as_deref());
         heard.sort();
         // Без проекта слушать нечего.
-        let root = seen.read::<Project>(&()).into_iter();
+        let root = views.read::<Project>(&()).into_iter();
         let root = root.filter(|root| !root.as_os_str().is_empty());
-        let shown = root.chain(seen.read::<ExpandedFolders>(&()).unwrap());
+        let shown = root.chain(views.read::<ExpandedFolders>(&()).unwrap());
         let shown = shown.map(PathBuf::as_path);
         let shown: BTreeSet<&Path> = shown
             .chain(texts.iter().filter_map(|it| it.parent()))
@@ -1277,11 +1288,11 @@ impl Harness {
         languages.dedup();
         assert_eq!(languages.len(), count, "серверов языка больше одного");
         for path in texts {
-            let language = seen.read::<Text>(path).and_then(|text| text.language);
+            let language = views.read::<Text>(path).and_then(|text| text.language);
             let Some(language) = language.filter(|_| state.no_server.is_none()) else {
                 continue;
             };
-            let custom = &seen.read::<ToolCommands>(&()).unwrap().servers;
+            let custom = &views.read::<ToolCommands>(&()).unwrap().servers;
             let Some(entry) = registry::entry(language.module(), custom) else {
                 continue;
             };
@@ -1300,7 +1311,7 @@ impl Harness {
     /// Настройки по умолчанию с правкой `change`.
     pub fn configure(&mut self, change: impl FnOnce(&mut Settings)) {
         let mut settings = Box::new(Settings::default());
-        // Подсказки в коде в сценариях выключены, как в `scene`.
+        // Подсказки в коде в сценариях выключены, как в `scenario_settings`.
         settings.inlays = false;
         change(&mut settings);
         self.exec.send(ConfigMsg::Settings(settings));
@@ -1309,8 +1320,8 @@ impl Harness {
 
     /// Сочетание Ctrl+Alt+K - действию `act`.
     pub fn bind(&mut self, act: KeyAction) {
-        let stroke = Shortcut::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
-        self.configure(|settings| settings.keymap.set(act, vec![stroke]).unwrap());
+        let shortcut = Shortcut::new(Mods::CTRL.with(Mods::ALT), KeyName::Letter(b'K'));
+        self.configure(|settings| settings.keymap.set(act, vec![shortcut]).unwrap());
     }
 
     /// Размер окна.
@@ -1337,7 +1348,7 @@ impl Harness {
             .zip(self.see::<ShownFiles>(&()))
             .unwrap();
         let row = |side: usize| {
-            let names = tabs.rows[side].iter().map(|path| {
+            let names = tabs.tabs[side].iter().map(|path| {
                 let star = if shown.shown[side].as_ref() == Some(path) {
                     "*"
                 } else {
@@ -1359,19 +1370,19 @@ impl Harness {
     }
 
     /// Строки, нарисованные в первом месте области: прямоугольник ряда и текст.
-    pub fn rows(&self, area: &AreaRef) -> Vec<(Rect, String)> {
+    pub fn rows(&self, area: &AreaKey) -> Vec<(Rect, String)> {
         self.exec.drawn(area).next().map(lines).unwrap_or_default()
     }
 
-    pub fn text_area(&self, name: &str) -> AreaRef {
+    pub fn text_area(&self, name: &str) -> AreaKey {
         text_area(self.path(name))
     }
 
     /// Работа очередей работ и пришедшее до тишины; ответы сервера держатся до `reply`. Тишины нет
-    /// за `ROUNDS` кругов - работа порождает сама себя.
+    /// за `MAX_WORK_ROUNDS` кругов - работа порождает сама себя.
     pub fn work(&mut self) {
         let mut last = Vec::new();
-        for _ in 0..ROUNDS {
+        for _ in 0..MAX_WORK_ROUNDS {
             let works = self.exec.take_works();
             let names: Vec<_> = works.iter().map(|it| (it.queue(), it.name())).collect();
             let finished: Vec<_> = works
@@ -1385,7 +1396,7 @@ impl Harness {
             }
             last = names;
         }
-        panic!("работа не стихает за {ROUNDS} кругов, последние: {last:?}");
+        panic!("работа не стихает за {MAX_WORK_ROUNDS} кругов, последние: {last:?}");
     }
 
     /// Сервер отдаёт все ответы, что держал, и они доставлены; `false` - держать было нечего.
@@ -1416,7 +1427,7 @@ impl Harness {
     }
 
     /// Работы очередей исполнены, итоги ещё не доставлены.
-    pub fn start(&mut self) -> Vec<FinishedWork> {
+    pub fn run_works(&mut self) -> Vec<FinishedWork> {
         self.exec
             .take_works()
             .into_iter()
@@ -1480,13 +1491,13 @@ impl Harness {
     /// Окошко поиска по проекту ищет `text`; найденное пришло, прочее начатое ждёт `work`.
     pub fn grep(&mut self, text: &str) {
         let open = self.prompt().is_some_and(|it| it.kind == SearchKind::Grep);
-        if !open || self.focus() != PROMPT {
+        if !open || self.focus() != INPUT_LINE {
             self.key("Ctrl+Shift+F");
         }
         self.key("Ctrl+A");
         self.type_in(text);
         self.wait(120);
-        let found = self.start();
+        let found = self.run_works();
         self.finish(found);
     }
 
@@ -1565,12 +1576,12 @@ impl Harness {
 
     /// Окошко веток словами строки ввода: вид и набранное; без git веток в нём нет.
     fn branches(&self) -> Option<String> {
-        let line = AreaRef {
+        let line = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::InputLine,
         };
-        let origin = self.see::<Area>(&line)?.origin.as_ref()?;
-        let label = match origin.action {
+        let cause = self.see::<Area>(&line)?.cause.as_ref()?;
+        let label = match cause.action {
             Action::Key(KeyAction::GitBranches) => UiText::AskBranch,
             _ => UiText::AskCheckout,
         };
@@ -1674,7 +1685,7 @@ impl Harness {
         let place = place_of(&self.exec, &TREE).expect("место дерева");
         let line = tree.lines.iter().position(|line| line.path == path);
         let line = line.unwrap_or_else(|| panic!("{name}: {:?}", self.tree()));
-        let row = row_height(self.exec.views().look().scale.ui) as f64;
+        let row = row_height(self.exec.views().style().scale.ui) as f64;
 
         Point {
             x: place.x + 100.0,
@@ -1684,7 +1695,7 @@ impl Harness {
 
     /// Щелчок по строке дерева; начатое им кончено.
     pub fn click_row(&mut self, name: &str) {
-        self.press(self.row(name), Button::Left);
+        self.click_at(self.row(name), Button::Left);
         self.settle();
     }
 
@@ -1727,12 +1738,12 @@ impl Harness {
     }
 
     /// Точка области: ряд и ячейка.
-    pub fn at(&self, area: &AreaRef, row: usize, cell: usize) -> Point {
+    pub fn at(&self, area: &AreaKey, row: usize, cell: usize) -> Point {
         spot(&self.exec, area, row, cell)
     }
 
     /// Середина подписи `text`, нарисованной в области.
-    pub fn label(&self, area: &AreaRef, text: &str) -> Point {
+    pub fn label(&self, area: &AreaKey, text: &str) -> Point {
         let rows = self.rows(area);
         let found = rows.iter().find(|(_, label)| label == text);
         let (
@@ -1752,14 +1763,14 @@ impl Harness {
     }
 
     /// Щелчок по подписи `text` области.
-    pub fn click_label(&mut self, area: &AreaRef, text: &str) {
+    pub fn click_label(&mut self, area: &AreaKey, text: &str) {
         let at = self.label(area, text);
-        self.press(at, Button::Left);
+        self.click_at(at, Button::Left);
     }
 
-    pub fn click(&mut self, area: &AreaRef, row: usize, cell: usize) {
+    pub fn click(&mut self, area: &AreaKey, row: usize, cell: usize) {
         let at = self.at(area, row, cell);
-        self.press(at, Button::Left);
+        self.click_at(at, Button::Left);
     }
 
     /// Фокус у текста `name` под строкой поиска, курсор - в его начале.
@@ -1771,7 +1782,7 @@ impl Harness {
     }
 
     /// Щелчок; повторный в той же точке - не двойной: между ними проходит время.
-    pub fn press(&mut self, at: Point, button: Button) {
+    pub fn click_at(&mut self, at: Point, button: Button) {
         if self.pressed == Some(at) {
             self.advance_and_wake(Duration::from_secs(1));
         }
@@ -1830,10 +1841,10 @@ impl Harness {
     }
 
     pub fn close_button(&mut self) {
-        self.press(
+        self.click_at(
             Point {
                 x: WIDTH - 16.0,
-                y: HEAD,
+                y: TITLE_BUTTON_Y,
             },
             Button::Left,
         );
@@ -1852,12 +1863,12 @@ impl Harness {
             .unwrap()
             .snapshot
             .line_count();
-        let seen = self.exec.views();
-        let look = seen.look();
+        let views = self.exec.views();
+        let style = views.style();
         let height = place.area().height;
         let top =
-            pepe_ui::draw::scrollbar::mark_at((line, rows), (height, look.line()), look.scale.ui);
-        let thick = look.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
+            pepe_ui::draw::scrollbar::mark_at((line, rows), (height, style.line()), style.scale.ui);
+        let thick = style.scale.size(pepe_ui::draw::scrollbar::MARK_THICK) as f64;
 
         Point {
             x: place.x + place.width - 1.0,
@@ -1868,13 +1879,13 @@ impl Harness {
     /// Меню из двух действий у курсора текста `name`: открыто не кнопкой меню.
     pub fn menu_at_caret(&mut self, name: &str) {
         let path = self.path(name);
-        let caret = self.see::<Caret>(&path).unwrap().cursor;
-        let origin = Origin {
+        let caret = self.see::<Caret>(&path).unwrap().position;
+        let cause = OpenCause {
             action: input::Action::Key(KeyAction::CodeFixes),
-            source: input::InputSource::Keyboard,
+            spot: input::HitSpot::Keyboard,
         };
         self.exec.send(PopupMsg::Menu {
-            origin,
+            cause,
             area: text_area(path.clone()),
             anchor: Anchor::Text(path, (caret.line, caret.column)),
             acts: vec![KeyAction::EditUndo, KeyAction::FindInFile],
@@ -1884,7 +1895,13 @@ impl Harness {
     }
 
     pub fn menu_button(&mut self) {
-        self.press(Point { x: 5.0, y: HEAD }, Button::Left);
+        self.click_at(
+            Point {
+                x: 5.0,
+                y: TITLE_BUTTON_Y,
+            },
+            Button::Left,
+        );
     }
 
     /// Часы системы ушли вперёд, исполнителя не будят.
@@ -2088,8 +2105,8 @@ impl Harness {
     }
 
     /// Сколько раз серверы спрошены о слове.
-    pub fn asked(&self) -> usize {
-        self.system.state().asked
+    pub fn hover_requests(&self) -> usize {
+        self.system.state().hover_requests
     }
 
     pub fn servers(&self) -> Vec<Language> {
@@ -2102,8 +2119,8 @@ impl Harness {
     }
 
     /// Сколько слежек открыто за всё время.
-    pub fn watches(&self) -> usize {
-        self.system.state().watched
+    pub fn watches_opened_total(&self) -> usize {
+        self.system.state().watches_opened_total
     }
 
     pub fn started(&self) -> usize {
@@ -2115,12 +2132,12 @@ impl Harness {
         let path = self.path(name);
         let revision = Some(self.see::<Text>(&path).unwrap().revision());
         let problems = lines.iter().map(|&line| {
-            let start = pepe_core::Cursor { line, column: 0 };
+            let start = pepe_core::TextPosition { line, column: 0 };
 
             Problem {
                 start,
                 end: start,
-                error: true,
+                is_error: true,
                 message: format!("замечание {line}"),
                 code: None,
             }
@@ -2155,7 +2172,7 @@ impl Harness {
     }
 
     /// Система отвечает по записи.
-    pub fn record(&self, recorded: RecordedMachine) {
+    pub fn answer_from_recording(&self, recorded: RecordedMachine) {
         self.system.state().recorded = Some(recorded);
     }
 
@@ -2236,40 +2253,43 @@ impl Harness {
             .collect()
     }
 
-    /// Что сказано чату стенограммы `script` и ответы на его запросы разрешений.
-    pub fn chat_messages(&self, script: &Path) -> (Vec<String>, Vec<(String, bool)>) {
+    /// Что сказано чату стенограммы `transcript` и ответы на его запросы разрешений.
+    pub fn chat_messages(&self, transcript: &Path) -> (Vec<String>, Vec<(String, bool)>) {
         let state = self.system.state();
         let chat = state
             .chats
             .values()
-            .find(|it| it.start.transcript == script);
+            .find(|it| it.start.transcript == transcript);
 
         chat.map_or_else(Default::default, |it| (it.said.clone(), it.permits.clone()))
     }
 
-    /// Процесс чата стенограммы `script` говорит; дописанное он, как настоящая
+    /// Процесс чата стенограммы `transcript` говорит; дописанное он, как настоящая
     /// система, сначала пишет в файл.
-    pub fn claude(&mut self, script: &Path, signal: ChatEvent) {
+    pub fn claude(&mut self, transcript: &Path, signal: ChatEvent) {
         if let ChatEvent::Update(ChatUpdate::Appended(text)) = &signal {
-            self.claude_wrote(script, text);
+            self.claude_wrote(transcript, text);
         }
-        self.claude_said(script, signal);
+        self.claude_said(transcript, signal);
     }
 
     /// Чат в системе дописал `text` в файл стенограммы; сказать об этом ещё не успел.
-    pub fn claude_wrote(&self, script: &Path, text: &str) {
-        let mut file = fs::OpenOptions::new().append(true).open(script).unwrap();
+    pub fn claude_wrote(&self, transcript: &Path, text: &str) {
+        let mut file = fs::OpenOptions::new()
+            .append(true)
+            .open(transcript)
+            .unwrap();
         std::io::Write::write_all(&mut file, text.as_bytes()).unwrap();
     }
 
-    /// Процесс чата стенограммы `script` говорит, сказанное доставлено.
-    pub fn claude_said(&mut self, script: &Path, signal: ChatEvent) {
+    /// Процесс чата стенограммы `transcript` говорит, сказанное доставлено.
+    pub fn claude_said(&mut self, transcript: &Path, signal: ChatEvent) {
         let feed = {
             let state = self.system.state();
             let chat = state
                 .chats
                 .values()
-                .find(|it| it.start.transcript == script);
+                .find(|it| it.start.transcript == transcript);
             chat.expect("чат идёт").feed.clone()
         };
         feed.send(signal);
@@ -2284,10 +2304,29 @@ impl Harness {
     }
 
     /// Значок работы в строке статуса.
-    pub fn sign(&self) -> String {
-        let lit = crate::status::view::current_indicator(&self.exec.views());
+    pub fn indicator(&self) -> String {
+        let current = crate::status::view::current_indicator(&self.exec.views());
 
-        lit.map_or(String::new(), |lit| format!("{:?}", lit.indicator))
+        current.map_or(String::new(), |shown| format!("{:?}", shown.indicator))
+    }
+
+    /// Значок работы словом принятых итогов.
+    pub fn indicator_word(&self) -> String {
+        let indicator = self.indicator();
+        let word = match indicator.as_str() {
+            "ChoosingFolder" => "Choosing",
+            "LoadingBranches" => "Branching",
+            "PreparingReview" => "Viewing",
+            "SwitchingBranch" => "Switching",
+            "QueryingServer" => "Defining",
+            "InstallingServer" => "Providing",
+            "ScanningProject" => "Indexing",
+            "IndexingUsages" => "Referencing",
+            "ReadingChats" => "Searching",
+            same => same,
+        };
+
+        word.to_owned()
     }
 
     /// Все серверы прислали уведомление `said`.
@@ -2348,7 +2387,7 @@ impl Harness {
     }
 
     /// Сообщение строки статуса.
-    /// Подложной git: команды по порядку и запущенные окна.
+    /// Поддельный git: команды по порядку и запущенные окна.
     pub fn git<R>(&self, read: impl FnOnce(&mut super::vcs::Git) -> R) -> R {
         read(&mut self.system.state().git)
     }
@@ -2373,21 +2412,21 @@ impl Harness {
         self.see::<Hover>(&()).map(|hover| hover.text.clone())
     }
 
-    pub fn focus(&self) -> AreaRef {
+    pub fn focus(&self) -> AreaKey {
         self.see::<Stack>(&()).unwrap().focused_area.clone()
     }
 
-    pub fn visible(&self, area: &AreaRef) -> bool {
+    pub fn visible(&self, area: &AreaKey) -> bool {
         self.see::<Stack>(&()).unwrap().order.contains(area)
     }
 
     pub fn popup(&self, area: AreaId) -> bool {
-        self.visible(&AreaRef::new(ComponentId::Popup, area))
+        self.visible(&AreaKey::new(ComponentId::Popup, area))
     }
 
     /// Окошко вопроса о диске у файла `name`.
-    pub fn question(&self, name: &str) -> AreaRef {
-        AreaRef::new(
+    pub fn question(&self, name: &str) -> AreaKey {
+        AreaKey::new(
             ComponentId::Popup,
             AreaId::FileQuestion((ComponentId::Disk, self.path(name))),
         )
@@ -2403,7 +2442,7 @@ impl Harness {
             .map(|dialog| dialog.title.clone())
     }
 
-    /// Меню, окошко и видимый вопрос о диске словами эталонов; чего нет - пусто.
+    /// Меню, окошко и видимый вопрос о диске словами принятых итогов; чего нет - пусто.
     pub fn popups(&self) -> [(&'static str, String); 3] {
         let menu = self.see::<OpenMenu>(&()).map(|menu| {
             let first = menu.items.first().map_or("", |item| &item.text);
@@ -2414,7 +2453,7 @@ impl Harness {
         // Список дополнения - тоже меню: набранное идёт в текст, а не в его фильтр.
         let completion = self.see::<CompletionList>(&()).map(|offer| {
             let first = offer.rows.first().map_or("", |row| &row.label);
-            let (count, at) = (offer.rows.len(), offer.picked);
+            let (count, at) = (offer.rows.len(), offer.selected);
 
             format!("{first:?} из {count} строк, выбрана {at}, фильтр \"\"")
         });
@@ -2446,7 +2485,7 @@ impl Harness {
         let size = (WIDTH as usize, HEIGHT as usize);
         let (mut pixels, mut raster) = (vec![0; size.0 * size.1], Raster::default());
         for list in self.exec.frame() {
-            let by = (&pepe_ui::draw::USUAL, self.exec.views().fonts());
+            let by = (&pepe_ui::draw::DEFAULT_STYLE, self.exec.views().fonts());
             raster.draw(list, by, &mut pixels, size);
         }
 
@@ -2454,9 +2493,9 @@ impl Harness {
     }
 
     /// Паника в первом же вызове `at` компонента перед `step`-м обращением; 0 - до его кода.
-    pub fn panic_at(&mut self, part: ComponentId, at: ComponentCall, step: usize) {
+    pub fn panic_at(&mut self, component: ComponentId, at: ComponentCall, step: usize) {
         panic_injection::inject(Some(InjectedPanic {
-            component: part,
+            component,
             method: at,
             call_number: 0,
             checkpoint: step,

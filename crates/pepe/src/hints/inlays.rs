@@ -7,8 +7,8 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Cursor, Inlay};
-use pepe_lib::{hints::inlays::inlay, lang::syntax::edit_tracking::place_after_edit};
+use pepe_core::{Inlay, TextPosition};
+use pepe_lib::{hints::inlays::inlay, lang::syntax::edit_tracking::position_after_edit};
 
 use super::{Hints, msg::HintsMsg, view::InlayHintsView};
 use crate::{
@@ -17,7 +17,7 @@ use crate::{
     panes::view::ShownFiles,
     servers::{
         Servers,
-        msg::{NoAnswerReason, Question, QuestionKind, ServerResponse},
+        msg::{NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
     },
     system::ServerAnswer,
     texts::view::{Journal, Text, Viewport},
@@ -88,7 +88,7 @@ impl Hints {
             }
             let page = lines.len().max(1);
             let lines = lines.start.saturating_sub(page)..(lines.end + page).min(count);
-            let question = Question {
+            let question = ServerQuestion {
                 path: path.clone(),
                 revision,
                 kind: QuestionKind::Inlays(lines.clone()),
@@ -176,22 +176,22 @@ impl Hints {
         if from == revision {
             return;
         }
-        let moves = cx
+        let edits = cx
             .read::<Journal>(path)
             .and_then(|journal| journal.changes_since(from));
         let Some(known) = self.inlay_hints.get_mut(path, cx) else {
             return;
         };
         known.revision = revision;
-        let Some(moves) = moves else {
+        let Some(edits) = edits else {
             known.list.clear();
 
             return;
         };
         known.list.retain_mut(|inlay| {
             let at = (inlay.at.line, inlay.at.column);
-            let ((line, column), kept) = place_after_edit(at, &moves, |spot| spot.chars);
-            inlay.at = Cursor { line, column };
+            let ((line, column), kept) = position_after_edit(at, &edits, |spot| spot.chars);
+            inlay.at = TextPosition { line, column };
 
             kept
         });

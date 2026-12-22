@@ -15,7 +15,7 @@ pub const GRAMMAR: f64 = 300.0;
 pub const FRAMES: usize = 300;
 
 /// Строка файлов замера кадра.
-pub const LINE: &str = "    let value = compute(index, &mut state); // комментарий к строке";
+pub const SAMPLE_LINE: &str = "    let value = compute(index, &mut state); // комментарий к строке";
 /// Набранное в строке дополнения, по 50 раз.
 pub const COMPLETED: [&str; 6] = ["pu", "pub", "publ", "pf", "prf", "re"];
 /// Набор по буквам в строке поиска файла; последние два - без совпадений и с опечаткой.
@@ -60,15 +60,15 @@ pub const LANGUAGES: [&str; 26] = [
 /// Файлы замера кадра: в 300 тыс. строк, строки шире окна и длинные строки с токенами.
 pub fn frame_files() -> [(&'static str, String); 3] {
     [
-        ("обычные строки", format!("{LINE}\n").repeat(300_000)),
+        ("обычные строки", format!("{SAMPLE_LINE}\n").repeat(300_000)),
         (
             "строки шире окна",
-            format!("{}\n", LINE.repeat(30)).repeat(10_000),
+            format!("{}\n", SAMPLE_LINE.repeat(30)).repeat(10_000),
         ),
         // Токены по всей длине: наложение не должно идти по всей строке.
         (
             "длинные строки с токенами",
-            format!("{}\n", LINE.repeat(3_000)).repeat(300),
+            format!("{}\n", SAMPLE_LINE.repeat(3_000)).repeat(300),
         ),
     ]
 }
@@ -233,7 +233,7 @@ pub struct Sample {
 impl Sample {
     /// Проект `name` с файлом `file` с текстом `text`; порог - `limit`.
     fn new(name: &str, file: &str, text: &str, limit: f64) -> Self {
-        let (root, state) = place(name, &[(file, text)]);
+        let (root, state) = create_project(name, &[(file, text)]);
         let file = root.join(file);
 
         Sample {
@@ -255,7 +255,7 @@ impl Sample {
 
 /// Каталог замера `name` во временном каталоге с файлами `files` (имя, текст): проект и
 /// каталог состояния.
-pub fn place(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
+pub fn create_project(name: &str, files: &[(&str, &str)]) -> (PathBuf, PathBuf) {
     let place = std::env::temp_dir().join(format!("pepe-measure-{}", std::process::id()));
     let (root, state) = (place.join(name), place.join(format!("{name}-state")));
     std::fs::create_dir_all(&root).expect("каталог замера");

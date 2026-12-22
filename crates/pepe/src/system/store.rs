@@ -5,7 +5,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_lib::{
     files::disk::save,
     infra::util::{MAX_STATE_FILE_SIZE, read_regular},
@@ -13,7 +13,7 @@ use pepe_lib::{
         projects::session_name,
         rescue_files::{self, RescuedFile},
     },
-    viewers::kind::ViewKind,
+    viewers::kind::ContentKind,
 };
 
 use super::FileStamp;
@@ -33,10 +33,10 @@ pub(super) fn stamp(path: &Path) -> io::Result<Option<FileStamp>> {
     }
 }
 
-pub(super) fn read(path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)> {
+pub(super) fn read(path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)> {
     let stamp = stamp(path)?.ok_or(io::ErrorKind::NotFound)?;
 
-    Ok((ViewKind::read(path, wanted)?, stamp))
+    Ok((ContentKind::read(path, wanted)?, stamp))
 }
 
 /// Имя каталога восстановления окна без проекта: у сеансов проектов имя начинается с `%`.
@@ -162,7 +162,7 @@ mod tests {
         fs::write(&path, "раз").unwrap();
         let mut editor = Editor::new(read(&path, None).unwrap().0);
         editor.apply(Command::Type("!".into()));
-        let written = save::write(&editor.snapshot()).unwrap();
+        let written = save::write(&editor.take_snapshot()).unwrap();
         assert_eq!(stamp(&path).unwrap(), Some(written));
     }
 }

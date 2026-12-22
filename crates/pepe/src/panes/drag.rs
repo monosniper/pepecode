@@ -82,7 +82,7 @@ pub(super) struct PressedTab {
     /// Где нажата.
     pub(super) pressed_at: Point,
     /// Левый верх вкладки от указателя.
-    grip: TabCorner,
+    grab_offset: TabCorner,
 }
 
 /// Вкладка над окном: под указателем или на пути к своему месту в ряду.
@@ -96,17 +96,17 @@ pub(super) struct DraggedTab {
 }
 
 /// Вкладка `path` в полосе по опубликованному.
-fn find_in_tab_bar(path: &PathBuf, seen: &mut TrackingReader) -> Option<(TabBarLayout, usize)> {
-    let tabs = seen.read::<Tabs>(&())?;
-    let at = |side: &usize| tabs.rows[*side].iter().position(|it| it == path);
+fn find_in_tab_bar(path: &PathBuf, views: &mut TrackingReader) -> Option<(TabBarLayout, usize)> {
+    let tabs = views.read::<Tabs>(&())?;
+    let at = |side: &usize| tabs.tabs[*side].iter().position(|it| it == path);
     let side = [0, 1].into_iter().find(|side| at(side).is_some())?;
-    let area = seen.read::<PaneRects>(&())?.0[side]?.tabs;
+    let area = views.read::<PaneRects>(&())?.0[side]?.tabs;
     let strip = TabBarLayout::new(
-        &tabs.rows[side],
+        &tabs.tabs[side],
         area,
         tabs.first_visible_rows[side],
-        seen.look(),
-        seen.fonts(),
+        views.style(),
+        views.fonts(),
     );
 
     Some((strip, at(&side)?))
@@ -119,8 +119,8 @@ impl ComputeView<Area> for DraggedTab {
 }
 
 impl ComputeView<Place> for DraggedTab {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let Some((strip, at)) = find_in_tab_bar(&self.path, seen) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let Some((strip, at)) = find_in_tab_bar(&self.path, views) else {
             return PlaceView::default();
         };
         let Some((width, home)) = strip.width(at).zip(strip.corner(at)) else {
@@ -146,12 +146,12 @@ impl ComputeView<Place> for DraggedTab {
 
 impl ComputeView<NewPanePreview> for DraggedTab {
     /// Правая половина текста: там встанет новая панель.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<Rect> {
-        let text = seen.read::<PaneRects>(&())?.0[0]?.text;
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<Rect> {
+        let text = views.read::<PaneRects>(&())?.0[0]?.text;
         let half = text.width / 2;
 
         (self.drop_target == Some(DropTarget::NewPane)).then(|| {
-            pepe_ui::draw::Area {
+            pepe_ui::draw::PixelRect {
                 left: text.left + half,
                 width: text.width - half,
                 ..text
@@ -163,15 +163,21 @@ impl ComputeView<NewPanePreview> for DraggedTab {
 
 impl Panes {
     /// Полосы панелей по своему порядку вкладок.
-    pub(super) fn tab_bar_layouts(&self, seen: &ViewReader) -> [Option<TabBarLayout>; 2] {
-        let islands = seen.read::<PaneRects>(&());
+    pub(super) fn tab_bar_layouts(&self, views: &ViewReader) -> [Option<TabBarLayout>; 2] {
+        let panes = views.read::<PaneRects>(&());
 
         [0, 1].map(|side| {
             let sides = self.state.get(&())?;
-            let area = islands?.0[side]?.tabs;
-            let (row, top) = (&sides.rows[side], sides.first_visible_rows[side]);
+            let area = panes?.0[side]?.tabs;
+            let (row, top) = (&sides.tabs[side], sides.first_visible_rows[side]);
 
-            Some(TabBarLayout::new(row, area, top, seen.look(), seen.fonts()))
+            Some(TabBarLayout::new(
+                row,
+                area,
+                top,
+                views.style(),
+                views.fonts(),
+            ))
         })
     }
 
@@ -186,16 +192,16 @@ impl Panes {
         self.pressed_tab = spot.map(|(left, top)| PressedTab {
             path,
             pressed_at: at,
-            grip: (left - at.x as f32, top - at.y as f32),
+            grab_offset: (left - at.x as f32, top - at.y as f32),
         });
     }
 
     /// Куда встанет вкладка `path`, если бросить её в точке `at`: в ряд полосы под ней, а при одной
     /// панели и на правую половину страницы - в новую панель.
-    fn drop_target(&self, path: &PathBuf, at: Point, seen: &ViewReader) -> Option<DropTarget> {
+    fn drop_target(&self, path: &PathBuf, at: Point, views: &ViewReader) -> Option<DropTarget> {
         let sides = self.state.get(&())?;
         let (from, index) = sides.find(path)?;
-        for (side, strip) in self.tab_bar_layouts(seen).iter().enumerate() {
+        for (side, strip) in self.tab_bar_layouts(views).iter().enumerate() {
             if let Some((strip, at)) = strip
                 .as_ref()
                 .and_then(|it| Some((it, it.local_point(at)?)))
@@ -208,19 +214,25 @@ impl Panes {
                 });
             }
         }
-        let sheet = Rect::from(seen.read::<PaneRects>(&())?.0[0]?.sheet);
+        let sheet = Rect::from(views.read::<PaneRects>(&())?.0[0]?.page);
         let half = at.x >= sheet.x + sheet.width / 2.0;
-        let room = sides.is_single() && sides.rows[0].len() > 1;
+        let room = sides.is_single() && sides.tabs[0].len() > 1;
 
         (room && sheet.contains(at) && half).then_some(DropTarget::NewPane)
     }
 
     /// Нажатую вкладку тянут в точку `at`.
     pub(super) fn drag_to(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let Some(PressedTab { path, grip, .. }) = &self.pressed_tab else {
+        let Some(PressedTab {
+            path, grab_offset, ..
+        }) = &self.pressed_tab
+        else {
             return;
         };
-        let (path, spot) = (path.clone(), (at.x as f32 + grip.0, at.y as f32 + grip.1));
+        let (path, spot) = (
+            path.clone(),
+            (at.x as f32 + grab_offset.0, at.y as f32 + grab_offset.1),
+        );
         let landing = self.drop_target(&path, at, &cx.views());
         let going = self
             .dragged_tab
@@ -255,7 +267,7 @@ impl Panes {
         });
         let mut moves: Vec<(PathBuf, TabCorner)> = Vec::new();
         for (side, strip) in strips.iter().enumerate() {
-            let row = &sides.rows[side];
+            let row = &sides.tabs[side];
             let spread = strip
                 .as_ref()
                 .zip(from)
@@ -356,9 +368,9 @@ impl Panes {
     }
 
     /// Когда отпущенная вкладка будет на месте.
-    pub(super) fn arrival_time(&self, seen: &ViewReader) -> Option<Instant> {
+    pub(super) fn arrival_time(&self, views: &ViewReader) -> Option<Instant> {
         let home = self.dragged_tab.get(&())?.released_at?;
-        let place = seen.read::<Place>(&PlaceId::self_placed(DRAGGED_TAB_AREA));
+        let place = views.read::<Place>(&PlaceId::self_placed(DRAGGED_TAB_AREA));
 
         Some(
             place

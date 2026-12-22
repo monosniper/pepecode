@@ -25,7 +25,7 @@ impl ComputeView<CompletionList> for OpenList {
             path: self.completing.file.clone(),
             at: (self.completing.line, self.completing.start),
             rows: items.map(|item| row(item, &self.typed)).collect(),
-            picked: self.list.selected(),
+            selected: self.list.selected(),
             top: self.list.top(),
             typed: self.typed.clone(),
             summary: self.summary.clone(),
@@ -52,9 +52,9 @@ impl ComputeView<Area> for OpenList {
 
 impl ComputeView<Place> for OpenList {
     /// У начала слова и сдвигается вместе с текстом.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let view = ComputeView::<CompletionList>::compute_view(self, &(), seen);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let view = ComputeView::<CompletionList>::compute_view(self, &(), views);
 
-        place_list(&self.anchor(), &view, seen)
+        place_list(&self.anchor(), &view, views)
     }
 }

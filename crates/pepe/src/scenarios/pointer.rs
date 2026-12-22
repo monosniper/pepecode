@@ -3,7 +3,7 @@
 
 use std::sync::Arc;
 
-use pepe_core::Cursor as At;
+use pepe_core::TextPosition;
 use pepe_ui::{
     draw::{MethodIcon, TextDecorations},
     text::UiText,
@@ -11,17 +11,17 @@ use pepe_ui::{
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
-    harness::{HEAD, HEIGHT, Harness, WIDTH, in_both_orders, window},
-    probes::{ObserverProbeMsg, ObserverRecord, TREE},
+    harness::{HEIGHT, Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, window},
+    probes::{ObserverLog, ObserverProbeMsg, TREE},
 };
 use crate::{
     exec::{
         ComponentCall, ComponentId, WindowOp,
-        input::{Button, Cursor, Input, InputSource, ResizeDirection, TooltipText},
+        input::{Button, CursorIcon, HitSpot, Input, ResizeDirection, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, EDITOR, Point, Rect, Tooltip, WindowView},
+        view::{AreaId, AreaKey, EDITOR, Point, Rect, Tooltip, WindowView},
     },
-    layout::view::{FRAME, PANE_CORNERS, Split},
+    layout::view::{PANE_CORNERS, Split, WINDOW_BACKGROUND},
     status::msg::StatusMsg,
     texts::view::{Caret, Text, Viewport},
 };
@@ -31,16 +31,16 @@ const FILES: &[(&str, &str)] = &[
     ("b.txt", "bbb\n"),
 ];
 
-fn at(line: usize, column: usize) -> At {
-    At { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
-fn selected(h: &Harness, name: &str) -> Option<(At, At)> {
+fn selected(h: &Harness, name: &str) -> Option<(TextPosition, TextPosition)> {
     h.see::<Caret>(&h.path(name)).unwrap().selection
 }
 
-fn caret(h: &Harness, name: &str) -> At {
-    h.see::<Caret>(&h.path(name)).unwrap().cursor
+fn caret(h: &Harness, name: &str) -> TextPosition {
+    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
 fn top(h: &Harness, name: &str) -> f64 {
@@ -70,12 +70,15 @@ fn selection_is_dragged_until_the_button_is_up() {
         h.exec.move_pointer(to);
         assert_eq!(selected(h, "a.txt"), Some((at(0, 2), at(1, 5))));
         // Захваченный указатель - у текста, где бы он ни был.
-        h.exec.move_pointer(Point { x: 300.0, y: HEAD });
+        h.exec.move_pointer(Point {
+            x: 300.0,
+            y: TITLE_BUTTON_Y,
+        });
         assert_eq!(selected(h, "a.txt"), Some((at(0, 0), at(0, 2))));
-        assert_eq!(h.exec.cursor(), Cursor::Text, "вид прежний");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text, "вид прежний");
         h.exec.move_pointer(to);
         h.exec.release(to, Button::Left);
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         let whole = selected(h, "a.txt");
         assert_eq!(whole, Some((at(0, 2), at(1, 5))));
         h.exec.move_pointer(from);
@@ -116,7 +119,7 @@ fn pointer_out_of_the_window_ends_the_drag() {
         h.exec.press(cell(h, "a.txt", 0, 2), Button::Left);
         h.exec.move_pointer(cell(h, "a.txt", 0, 5));
         h.exec.pointer_left();
-        assert_eq!(h.exec.cursor(), Cursor::Default);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         h.exec.move_pointer(cell(h, "a.txt", 1, 3));
         assert_eq!(selected(h, "a.txt"), Some((at(0, 2), at(0, 5))));
     });
@@ -137,7 +140,7 @@ fn press_after_a_lost_release_starts_anew() {
         h.exec.press(from, Button::Left);
         let drop = Input::Release {
             at: from,
-            source: InputSource::Scrollbar,
+            spot: HitSpot::Scrollbar,
             moved: false,
         };
         let inputs = &h.exec.counts.inputs;
@@ -248,7 +251,8 @@ fn text_rolls_sideways_under_the_bar_and_the_signs() {
             foldable: Arc::new(vec![(0, 5)]),
             ..TextDecorations::default()
         };
-        h.exec.send(ObserverProbeMsg::Decor(path, Box::new(decor)));
+        h.exec
+            .send(ObserverProbeMsg::Decorate(path, Box::new(decor)));
         let left = |h: &Harness| h.see::<Viewport>(&h.path("a.txt")).unwrap().left;
         h.exec.move_pointer(cell(h, "a.txt", 0, 2));
         h.exec.press(cell(h, "a.txt", 0, 2), Button::Left);
@@ -276,9 +280,9 @@ fn text_rolls_sideways_under_the_bar_and_the_signs() {
             y,
         };
         h.exec.move_pointer(bar);
-        assert_eq!(h.exec.cursor(), Cursor::Text);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text);
         h.exec.release(bar, Button::Left);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
     });
 }
 
@@ -362,17 +366,17 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
             x: 720.0 + x,
             ..from
         };
-        let source = InputSource::Row(0);
+        let spot = HitSpot::Row(0);
         let drag = |at| Input::Drag {
             at,
-            source,
+            spot,
             autoscroll_seconds: None,
         };
         h.exec.move_pointer(from);
         h.exec.press(from, Button::Left);
         h.exec.move_pointer(by(5.0));
         assert_eq!(steps(h), []);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.exec.move_pointer(by(6.0));
         h.exec.move_pointer(by(1.0));
         assert_eq!(
@@ -380,16 +384,16 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
             [drag(by(6.0)), drag(by(1.0))],
             "начавшись, идёт и назад"
         );
-        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         h.key("Esc");
         h.exec.move_pointer(by(20.0));
         h.exec.release(by(20.0), Button::Left);
-        assert_eq!(steps(h), [Input::Cancel(source)]);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(steps(h), [Input::Cancel(spot)]);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
 
         h.exec.press(from, Button::Left);
         h.exec.pointer_left();
-        assert_eq!(steps(h), [Input::Cancel(source)]);
+        assert_eq!(steps(h), [Input::Cancel(spot)]);
         h.exec.press(from, Button::Left);
         h.exec.release(from, Button::Left);
         let moved = false;
@@ -397,7 +401,7 @@ fn dragged_thing_starts_beyond_the_threshold_and_is_cancelled() {
             steps(h),
             [Input::Release {
                 at: from,
-                source,
+                spot,
                 moved
             }],
             "щелчок"
@@ -536,7 +540,7 @@ fn thumb_is_dragged_and_the_bar_stays_under_the_pointer() {
         let frames = |h: &Harness| h.exec.frame_count();
         let before = frames(h);
         h.exec.move_pointer(on(5.0));
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert!(frames(h) > before, "полоса показалась");
         let shown = frames(h);
         h.wait(5000);
@@ -572,7 +576,7 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
             ..TextDecorations::default()
         };
         h.exec
-            .send(ObserverProbeMsg::Decor(path.clone(), Box::new(decor)));
+            .send(ObserverProbeMsg::Decorate(path.clone(), Box::new(decor)));
         h.click_times(cell(h, "a.txt", 2, 1), Button::Left, 1);
         let area = h.text_area("a.txt");
         let sign = |h: &Harness, row: f64| {
@@ -584,15 +588,12 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
             }
         };
         h.exec.move_pointer(sign(h, 0.0));
-        assert_eq!(
-            h.exec.views().hovered_source(&area),
-            Some(InputSource::Fold(0))
-        );
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.views().hovered_spot(&area), Some(HitSpot::Fold(0)));
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.exec.move_pointer(sign(h, 1.0));
         assert_eq!(
-            h.exec.views().hovered_source(&area),
-            Some(InputSource::Text),
+            h.exec.views().hovered_spot(&area),
+            Some(HitSpot::Text),
             "знака нет"
         );
         let rows = |h: &Harness| h.see::<Viewport>(&path).unwrap().rows.len();
@@ -604,8 +605,8 @@ fn fold_sign_is_hovered_and_folds_by_a_press() {
         let plate = cell(h, "a.txt", 0, 4);
         h.exec.move_pointer(plate);
         assert_eq!(
-            h.exec.views().hovered_source(&area),
-            Some(InputSource::FoldedLines(0))
+            h.exec.views().hovered_spot(&area),
+            Some(HitSpot::FoldedLines(0))
         );
         h.click_times(plate, Button::Left, 1);
         assert_eq!(rows(h), before);
@@ -620,14 +621,14 @@ fn tip_of_a_sign_comes_after_a_pause() {
             line,
             to_parent: false,
             inherited: false,
-            tip: format!("к методу {line}").into(),
+            tooltip: format!("к методу {line}").into(),
         };
         let decor = TextDecorations {
-            method_signs: Arc::new(vec![sign(0), sign(1)]),
+            method_icons: Arc::new(vec![sign(0), sign(1)]),
             ..TextDecorations::default()
         };
         h.exec
-            .send(ObserverProbeMsg::Decor(h.path("a.txt"), Box::new(decor)));
+            .send(ObserverProbeMsg::Decorate(h.path("a.txt"), Box::new(decor)));
         let gutter = h.see::<Viewport>(&h.path("a.txt")).unwrap().grid.gutter;
         let spot = |h: &Harness, row| Point {
             x: place(h, "a.txt").x + f64::from(gutter) - 40.0,
@@ -641,7 +642,7 @@ fn tip_of_a_sign_comes_after_a_pause() {
                 TooltipText::Button { name, .. } => (*name).to_owned(),
             })
         };
-        let label = AreaRef::new(ComponentId::Layout, AreaId::Tooltip);
+        let label = AreaKey::new(ComponentId::Layout, AreaId::Tooltip);
         h.exec.move_pointer(spot(h, 0));
         assert_eq!(told(h), None);
         let due = h.exec.sleep_until().expect("подсказка назначена");
@@ -675,10 +676,10 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
             y: 200.0,
         };
         h.exec.move_pointer(grip);
-        assert_eq!(h.exec.cursor(), Cursor::EwResize);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::EwResize);
         assert_eq!(
-            h.exec.views().hovered_source(&PANE_CORNERS),
-            Some(InputSource::DragHandle)
+            h.exec.views().hovered_spot(&PANE_CORNERS),
+            Some(HitSpot::PanelDivider)
         );
         h.exec.press(grip, Button::Left);
         assert_eq!(panel(h), usual, "нажатие не двигает");
@@ -703,7 +704,10 @@ fn border_of_the_files_panel_is_dragged_within_its_limits() {
 #[test]
 fn title_moves_the_window_and_its_buttons_work() {
     in_both_orders(FILES, |h| {
-        let title = Point { x: 400.0, y: HEAD };
+        let title = Point {
+            x: 400.0,
+            y: TITLE_BUTTON_Y,
+        };
         h.click_times(title, Button::Left, 1);
         assert_eq!(h.exec.take_window_ops(), [WindowOp::DragMove]);
         h.click_times(title, Button::Left, 1);
@@ -717,19 +721,18 @@ fn title_moves_the_window_and_its_buttons_work() {
         h.exec.press(title, Button::Right);
         assert_eq!(h.exec.take_window_ops(), []);
         let buttons = [
-            (WIDTH - 88.0, InputSource::Minimize, WindowOp::Minimize),
-            (
-                WIDTH - 52.0,
-                InputSource::Maximize,
-                WindowOp::ToggleMaximize,
-            ),
+            (WIDTH - 88.0, HitSpot::Minimize, WindowOp::Minimize),
+            (WIDTH - 52.0, HitSpot::Maximize, WindowOp::ToggleMaximize),
         ];
-        for (x, source, op) in buttons {
-            let button = Point { x, y: HEAD };
+        for (x, spot, op) in buttons {
+            let button = Point {
+                x,
+                y: TITLE_BUTTON_Y,
+            };
             let before = h.exec.frame_count();
             h.exec.move_pointer(button);
             assert!(h.exec.frame_count() > before, "подсвечена");
-            assert_eq!(h.exec.views().hovered_source(&FRAME), Some(source));
+            assert_eq!(h.exec.views().hovered_spot(&WINDOW_BACKGROUND), Some(spot));
             h.click_times(button, Button::Left, 1);
             assert_eq!(h.exec.take_window_ops(), [op]);
         }
@@ -752,12 +755,12 @@ fn window_edges_resize_it_unless_it_is_maximized() {
             (0.0, bottom, SouthWest),
         ] {
             h.exec.move_pointer(Point { x, y });
-            assert_eq!(h.exec.cursor(), Cursor::from(side));
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::from(side));
             h.click_times(Point { x, y }, Button::Left, 1);
             assert_eq!(h.exec.take_window_ops(), [WindowOp::DragResize(side)]);
         }
         h.exec.move_pointer(Point { x: 5.0, y: 300.0 });
-        assert_eq!(h.exec.cursor(), Cursor::Default);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         h.exec.window(WindowView {
             maximized: true,
             ..window(WIDTH, HEIGHT)
@@ -771,7 +774,7 @@ fn window_edges_resize_it_unless_it_is_maximized() {
 fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
     in_both_orders(&[("a.txt", &long())], |h| {
         h.open("a.txt", false);
-        let size = |h: &Harness| (h.exec.views().look().scale.code * 13.0).round();
+        let size = |h: &Harness| (h.exec.views().style().scale.code * 13.0).round();
         let spot = cell(h, "a.txt", 1, 1);
         h.exec.move_pointer(spot);
         h.hold("Ctrl");
@@ -788,7 +791,10 @@ fn code_size_follows_the_wheel_with_ctrl_and_the_pinch() {
         h.key("Ctrl+0");
         assert_eq!(size(h), 13.0);
         // Над заголовком жест масштаба - тоже размер кода: всё, что само не листается.
-        h.exec.move_pointer(Point { x: 300.0, y: HEAD });
+        h.exec.move_pointer(Point {
+            x: 300.0,
+            y: TITLE_BUTTON_Y,
+        });
         h.exec.pinch(0.5, TouchPhase::Moved);
         assert_eq!(size(h), 19.0);
         for _ in 0..40 {
@@ -862,7 +868,7 @@ fn fold_sign_of_the_other_side_folds_by_the_first_press() {
             ..TextDecorations::default()
         };
         h.exec
-            .send(ObserverProbeMsg::Decor(path.clone(), Box::new(decor)));
+            .send(ObserverProbeMsg::Decorate(path.clone(), Box::new(decor)));
         h.key("Ctrl+2");
         assert_eq!(h.focus(), h.text_area("b.txt"));
         let (place, grid) = (place(h, "a.txt"), h.see::<Viewport>(&path).unwrap().grid);
@@ -872,8 +878,8 @@ fn fold_sign_of_the_other_side_folds_by_the_first_press() {
         };
         h.exec.move_pointer(sign);
         assert_eq!(
-            h.exec.views().hovered_source(&h.text_area("a.txt")),
-            Some(InputSource::Text)
+            h.exec.views().hovered_spot(&h.text_area("a.txt")),
+            Some(HitSpot::Text)
         );
         let rows = h.see::<Viewport>(&path).unwrap().rows.len();
         h.click_times(sign, Button::Left, 1);
@@ -897,7 +903,7 @@ fn back_and_forward_of_the_mouse_are_acts() {
             (Button::Back, KeyAction::NavBack),
             (Button::Forward, KeyAction::NavForward),
         ] {
-            let acted = (TREE, Input::Action(act, InputSource::Unnamed));
+            let acted = (TREE, Input::Action(act, HitSpot::Unnamed));
             h.exec.counts.inputs.clear();
             h.exec.press(spot, button);
             assert!(h.exec.counts.inputs.contains(&acted), "{act:?}");
@@ -934,7 +940,7 @@ fn other_buttons_leave_the_text_alone() {
 }
 
 fn refused(h: &Harness) -> Vec<UiText> {
-    h.see::<ObserverRecord>(&())
+    h.see::<ObserverLog>(&())
         .map_or(Vec::new(), |note| note.refused.clone())
 }
 
@@ -1007,10 +1013,10 @@ fn own_strokes_from_the_settings_replace_the_usual() {
 
     in_both_orders(FILES, |h| {
         h.configure(|settings| {
-            let stroke = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
+            let shortcut = Shortcut::new(Mods::ALT, KeyName::Letter(b'D'));
             settings
                 .keymap
-                .set(KeyAction::EditDuplicate, vec![stroke])
+                .set(KeyAction::EditDuplicate, vec![shortcut])
                 .unwrap();
         });
         h.open("b.txt", false);
@@ -1029,10 +1035,10 @@ fn stroke_that_opens_the_line_closes_it_before_the_field_takes_it() {
     in_both_orders(FILES, |h| {
         h.configure(|settings| {
             let keys = [KeyName::Letter(b'F'), KeyName::Backspace];
-            let strokes = keys.map(|key| Shortcut::new(Mods::CTRL, key));
+            let shortcuts = keys.map(|key| Shortcut::new(Mods::CTRL, key));
             settings
                 .keymap
-                .set(KeyAction::FindInFile, strokes.to_vec())
+                .set(KeyAction::FindInFile, shortcuts.to_vec())
                 .unwrap();
         });
         h.open("a.txt", false);
@@ -1053,7 +1059,7 @@ fn pointer_over_the_other_pane_follows_what_it_shows() {
     in_both_orders(&[("a.txt", "один\nдва\n"), ("b.txt", "б\n")], |h| {
         std::fs::write(h.path("c.dat"), [0xff, 0, 1, 2]).unwrap();
         h.open("a.txt", false);
-        for (name, cursor) in [("b.txt", Cursor::Text), ("c.dat", Cursor::Default)] {
+        for (name, cursor_icon) in [("b.txt", CursorIcon::Text), ("c.dat", CursorIcon::Default)] {
             h.open(name, true);
             h.key("Ctrl+1");
             let area = h.text_area(name);
@@ -1064,7 +1070,7 @@ fn pointer_over_the_other_pane_follows_what_it_shows() {
             };
             h.exec.move_pointer(middle);
             assert_ne!(h.focus(), area, "клавиши - в своей панели");
-            assert_eq!(h.exec.cursor(), cursor, "{name}");
+            assert_eq!(h.exec.cursor_icon(), cursor_icon, "{name}");
         }
     });
 }
@@ -1080,7 +1086,7 @@ fn window_edges_answer_under_a_window() {
         assert!(h.title().is_some(), "окошко");
         let edge = Point { x: 0.0, y: 300.0 };
         h.exec.move_pointer(edge);
-        assert_eq!(h.exec.cursor(), Cursor::from(West));
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::from(West));
         h.click_times(edge, Button::Left, 1);
         assert_eq!(h.exec.take_window_ops(), [WindowOp::DragResize(West)]);
         assert!(h.title().is_some(), "окошко на месте");
@@ -1100,7 +1106,7 @@ fn right_press_around_the_other_text_opens_its_menu() {
             x: place.x + place.width / 2.0,
             y: place.y - 2.0,
         };
-        h.press(above, Button::Right);
+        h.click_at(above, Button::Right);
         assert_eq!(h.focus(), h.text_area("b.txt"), "клавиши - другой панели");
         assert!(h.popup(AreaId::Menu), "меню её текста");
     });
@@ -1116,7 +1122,7 @@ fn right_press_keeps_the_selection() {
         h.click_times(word, Button::Left, 2);
         let chosen = selected(h, "a.txt");
         assert!(chosen.is_some());
-        h.press(h.at(&area, 2, 2), Button::Right);
+        h.click_at(h.at(&area, 2, 2), Button::Right);
         assert_eq!(selected(h, "a.txt"), chosen);
     });
 }

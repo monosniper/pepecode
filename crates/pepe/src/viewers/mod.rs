@@ -22,28 +22,28 @@ use pepe_lib::{
     infra::util::relative,
     viewers::{
         archive::{self, ArchiveContents, Format},
-        kind::ViewKind,
+        kind::ContentKind,
         zoom::PictureZoom,
     },
 };
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        pen::{ZoomState, archive_rows},
+        parts::{ZoomState, archive_rows},
     },
     keys::Context,
     picture::Picture,
     text::{Phrase, UiText, t},
 };
-use view::{ACTS, ViewerContent, ViewerContentView, view_area};
+use view::{ACTS, ViewerContent, ViewerContentView, viewer_area};
 
 use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
         ViewId, ViewReader, ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource},
+        input::{Button, HitInfo, HitSpot, Input},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, KeyHandling, PlaceId, Point, Project, Rect,
+            Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, PlaceId, Point, Project, Rect,
         },
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
@@ -55,8 +55,8 @@ use crate::{
 };
 
 const FRAME_DEADLINE: &str = "кадр анимации";
-const SCROLL_DEADLINE: &str = "доезд списка архива";
-const PAGES_DEADLINE: &str = "доезд страниц PDF";
+const SCROLL_DEADLINE: &str = "движение списка архива";
+const PAGES_DEADLINE: &str = "движение страниц PDF";
 
 /// Чтение вида файла: повторное отменяет прежнее.
 fn read_slot(path: &Path) -> RequestSlot {
@@ -77,7 +77,7 @@ struct ArchiveTab {
     format: Format,
     /// `None` - читается.
     listing: Option<Result<Arc<ArchiveContents>, String>>,
-    sight: ListScroll,
+    list_scroll: ListScroll,
     unpacking: bool,
     /// Имя места распаковки: считается в работе, без диска в доставке.
     target: Option<String>,
@@ -135,14 +135,14 @@ pub struct Viewers {
 views_from_state! { Viewers {
     tabs: ViewerTab[path: PathBuf] => {
         ViewerContent(path),
-        Area(AreaRef { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
+        Area(AreaKey { component: ComponentId::Viewers, area: AreaId::Viewer(path) }),
     }
 } }
 
 impl ComputeView<ViewerContent> for ViewerTab {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewerContentView {
-        let note = |error, title: UiText, detail: &str| ViewerContentView::Note {
-            error,
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> ViewerContentView {
+        let note = |is_error, title: UiText, detail: &str| ViewerContentView::Note {
+            is_error,
             title: t(title).into(),
             detail: detail.into(),
         };
@@ -172,9 +172,9 @@ impl ComputeView<ViewerContent> for ViewerTab {
             }
             TabContent::Picture(shot) => {
                 // Действующий масштаб - по месту под полосой.
-                seen.read::<crate::panes::view::PaneRects>(&());
-                seen.place(&view_area(path.clone()));
-                let room = content_rect(path, &seen.views());
+                views.read::<crate::panes::view::PaneRects>(&());
+                views.place(&viewer_area(path.clone()));
+                let room = content_rect(path, &views.views());
                 let room = room.map(|rect| (rect.width as usize, rect.height as usize));
                 let spot =
                     room.map(|room| PictureZoom::new(&shot.picture, shot.zoom, room, (0.0, 0.0)));
@@ -191,7 +191,7 @@ impl ComputeView<ViewerContent> for ViewerTab {
                     Ok(listing) => Ok(listing.count),
                     Err(error) => Err(error.clone()),
                 }),
-                top: packed.sight.top(),
+                top: packed.list_scroll.top(),
                 button: packed.button(),
                 unpacking: packed.unpacking,
             },
@@ -216,14 +216,14 @@ impl ComputeView<Area> for ViewerTab {
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
-fn content_rect(path: &Path, seen: &ViewReader) -> Option<Rect> {
-    paint::pane(path, seen)
+fn content_rect(path: &Path, views: &ViewReader) -> Option<Rect> {
+    paint::pane(path, views)
 }
 
 /// Заголовок отказа чтения вида файла `path`.
 fn unreadable(path: &Path) -> UiText {
-    match ViewKind::of(path) {
-        ViewKind::Pdf => UiText::PdfUnreadable,
+    match ContentKind::of(path) {
+        ContentKind::Pdf => UiText::PdfUnreadable,
         _ => UiText::PictureUnreadable,
     }
 }
@@ -285,8 +285,8 @@ impl Viewers {
         };
         packed.unpacking = true;
         let (owned, format) = (path.clone(), packed.format);
-        let query = Query::new(WorkQueue::FileOps, move |world| {
-            world.unpack(&owned, format)
+        let query = Query::new(WorkQueue::FileOps, move |system| {
+            system.unpack(&owned, format)
         });
         let query = query
             .in_slot(RequestSlot::for_file("unpack", path))
@@ -333,8 +333,8 @@ impl Viewers {
             return;
         }
         let (owned, path) = (path.to_owned(), path.to_owned());
-        let query = Query::new(WorkQueue::Programs, move |world| {
-            world.open_externally(&owned)
+        let query = Query::new(WorkQueue::Programs, move |system| {
+            system.open_externally(&owned)
         });
         cx.query(query, move |answer| ViewersMsg::Played {
             path: path.clone(),
@@ -346,10 +346,10 @@ impl Viewers {
 type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 /// Строк списка архива в месте его вида.
-fn archive_page(path: &Path, seen: &ViewReader) -> usize {
-    let rect = content_rect(path, seen).unwrap_or_default();
+fn archive_page(path: &Path, views: &ViewReader) -> usize {
+    let rect = content_rect(path, views).unwrap_or_default();
 
-    archive_rows(rect.area(), seen.look().scale.ui).max(1)
+    archive_rows(rect.area(), views.style().scale.ui).max(1)
 }
 
 impl Component for Viewers {
@@ -377,7 +377,7 @@ impl Component for Viewers {
                     cx.send(StatusMsg::Fail(error));
                 }
             }
-            ViewersMsg::Needed { path, retry, reply } => {
+            ViewersMsg::RequirementAnswered { path, retry, reply } => {
                 if let crate::exec::Reply::Answered(answer) = reply {
                     self.needed(&path, retry, answer, cx);
                 }
@@ -392,7 +392,7 @@ impl Component for Viewers {
             ViewId::Text(path) => self.follow(path, cx),
             ViewId::Place(PlaceId {
                 area:
-                    AreaRef {
+                    AreaKey {
                         component: ComponentId::Viewers,
                         area: AreaId::Viewer(path),
                     },
@@ -410,9 +410,9 @@ impl Component for Viewers {
     /// Шаг плавной прокрутки страниц PDF на экране.
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let seen = cx.views();
+        let views = cx.views();
         let due = |path: &PathBuf| {
-            content_rect(path, &seen).is_some()
+            content_rect(path, &views).is_some()
                 && matches!(&self.tabs.get(path).map(|sheet| &sheet.content),
                     Some(TabContent::Pdf(Some(book))) if book.due(now).is_some_and(|at| at <= now))
         };
@@ -431,7 +431,7 @@ impl Component for Viewers {
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source: InputSource::Viewer(spot),
+                spot: HitSpot::Viewer(spot),
                 ..
             } => self.press(path, (spot, at), cx),
             Input::Drag { at, .. } => self.pull(path, at, cx),
@@ -450,15 +450,15 @@ impl Component for Viewers {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
         let AreaId::Viewer(path) = area else {
             return None;
         };
         let sheet = self.tabs.get(path)?;
-        let place = seen.place(&view_area(path.clone()))?.1.rect;
+        let place = views.place(&viewer_area(path.clone()))?.1.rect;
 
-        Some(sheet.under(path, (place, at, now), seen))
+        Some(sheet.under(path, (place, at, now), views))
     }
 
     fn paint(
@@ -466,38 +466,40 @@ impl Component for Viewers {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         if let AreaId::Viewer(path) = area
             && let Some(sheet) = self.tabs.get(path)
         {
-            sheet.paint(path, (rect, now), (look, seen), out);
+            sheet.paint(path, (rect, now), (style, views), out);
         }
     }
 
     /// Смена кадра анимации - только у вида активной панели, плавная прокрутка списка
     /// архива и страниц PDF -
     /// у вида на экране.
-    fn next_deadline(&self, now: Instant, seen: &ViewReader) -> Option<Deadline> {
+    fn next_deadline(&self, now: Instant, views: &ViewReader) -> Option<Deadline> {
         let shown = self
             .tabs
             .iter()
-            .filter(|(path, _)| content_rect(path, seen).is_some());
+            .filter(|(path, _)| content_rect(path, views).is_some());
         let due = |(path, sheet): (&PathBuf, &ViewerTab)| match &sheet.content {
-            TabContent::Picture(shot) if paint::active(path, seen) => {
+            TabContent::Picture(shot) if paint::active(path, views) => {
                 shot.frame(now).map(|(_, at)| Deadline {
                     at,
                     redraw: RedrawNeed::AtDeadline,
                     name: FRAME_DEADLINE,
                 })
             }
-            TabContent::Archive(packed) => packed.sight.animation_end(now).map(|at| Deadline {
-                at,
-                redraw: RedrawNeed::UntilDeadline,
-                name: SCROLL_DEADLINE,
-            }),
+            TabContent::Archive(packed) => {
+                packed.list_scroll.animation_end(now).map(|at| Deadline {
+                    at,
+                    redraw: RedrawNeed::UntilDeadline,
+                    name: SCROLL_DEADLINE,
+                })
+            }
             TabContent::Pdf(Some(book)) => book.due(now).map(|at| Deadline {
                 at,
                 redraw: RedrawNeed::UntilDeadline,

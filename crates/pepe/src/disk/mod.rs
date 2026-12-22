@@ -127,14 +127,14 @@ fn choices(gone: bool, dirty: bool) -> &'static [(ConflictChoice, UiText)] {
 }
 
 impl ComputeView<FileQuestion> for DiskConflict {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> FileQuestionView {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> FileQuestionView {
         let name = path.file_name().unwrap_or_default().to_string_lossy();
         let gone = self.disk_stamp.is_none();
         let title = match gone {
             true => UiText::FileDeletedFromDisk,
             false => UiText::FileChangedOnDisk,
         };
-        let dirty = seen.read::<Text>(path).is_some_and(|text| text.dirty);
+        let dirty = views.read::<Text>(path).is_some_and(|text| text.dirty);
         let choices = choices(gone, dirty);
         let text = match (gone, dirty) {
             (false, true) => UiText::ChangedWithEdits,
@@ -160,8 +160,8 @@ struct FolderWatch(PathBuf);
 impl SubscriptionSource for FolderWatch {
     type Item = WatchEvent;
 
-    fn open(self, world: &dyn System, feed: SubscriptionSender<WatchEvent>) {
-        world.watch(self.0, feed);
+    fn open(self, system: &dyn System, feed: SubscriptionSender<WatchEvent>) {
+        system.watch(self.0, feed);
     }
 }
 
@@ -200,13 +200,13 @@ impl Disk {
         let before = before.filter(|it| text.is_some_and(|text| same_history(text)(it)));
         let known = text.and_then(|text| text.disk).filter(|_| !over);
         let file = path.clone();
-        let query = Query::new(WorkQueue::Writes, move |world| {
+        let query = Query::new(WorkQueue::Writes, move |system| {
             let ours = || {
-                let check = compare(world, &file, before.as_slice());
+                let check = compare(system, &file, before.as_slice());
 
                 matches!(check, DiskState::OurContent { .. } | DiskState::Gone)
             };
-            match known.map(|known| (known, world.stamp(&file))) {
+            match known.map(|known| (known, system.stamp(&file))) {
                 Some((_, Err(error))) => return WriteResult::Failed(error.to_string()),
                 Some((known, Ok(Some(now)))) if now != known && !ours() => {
                     return WriteResult::Refused;
@@ -216,7 +216,7 @@ impl Disk {
             if let Some(sign) = snapshot.unencodable() {
                 return WriteResult::Unencodable(sign);
             }
-            let written = world.write(&snapshot);
+            let written = system.write(&snapshot);
 
             written.map_or_else(|it| WriteResult::Failed(it.to_string()), WriteResult::Done)
         });
@@ -303,8 +303,8 @@ impl Disk {
             }
             *left += 1;
             let (file, swap) = (path.clone(), swap.clone());
-            let query = Query::new(WorkQueue::Writes, move |world| {
-                world.replace_in_file(&file, &swap)
+            let query = Query::new(WorkQueue::Writes, move |system| {
+                system.replace_in_file(&file, &swap)
             });
             cx.query(query.indicator(WorkIndicator::Replacing), move |answer| {
                 DiskMsg::FileReplaced {
@@ -388,8 +388,8 @@ impl Component for Disk {
             DiskMsg::Write {
                 snapshot,
                 state,
-                over,
-            } => self.write(snapshot, state, over, cx),
+                overwrite,
+            } => self.write(snapshot, state, overwrite, cx),
             DiskMsg::Written {
                 path,
                 revision,
@@ -407,7 +407,9 @@ impl Component for Disk {
                 answer,
             } => self.reloaded(path, revision, answer, cx),
             DiskMsg::Encoding { at } => self.encoding_menu(at, cx),
-            DiskMsg::Picked { path, pick, answer } => self.picked(path, pick, answer, cx),
+            DiskMsg::EncodingAnswered { path, pick, answer } => {
+                self.encoding_answered(path, pick, answer, cx)
+            }
             DiskMsg::Reread {
                 path,
                 revision,
@@ -420,11 +422,11 @@ impl Component for Disk {
             DiskMsg::ChatTranscript { path, live: false } => {
                 _ = self.active_transcripts.remove(&path)
             }
-            DiskMsg::Settings(SettingsWrite { file, values }, asker) => {
-                let write = move |world: &dyn System| world.write_settings(&file, &values);
+            DiskMsg::Settings(SettingsWrite { file, values }, responder) => {
+                let write = move |system: &dyn System| system.write_settings(&file, &values);
                 let query =
                     Query::new(WorkQueue::Writes, write).indicator(WorkIndicator::SavingSettings);
-                cx.answer_with_query(asker, query, |answer| match answer {
+                cx.answer_with_query(responder, query, |answer| match answer {
                     Answer::Fresh(written) => written,
                     Answer::Cached(_) | Answer::Failed => Err(NOTICE.into()),
                 });
@@ -434,7 +436,7 @@ impl Component for Disk {
     }
 
     /// Сброшенный `Texts` мог не получить итог: полная проверка. Стенограммы чатов сброшенного
-    /// `Talk` снова проверяются на диске.
+    /// `ClaudeChats` снова проверяются на диске.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::Exec(ExecEvent::ComponentPanicked(ComponentId::Texts)) => {
@@ -554,8 +556,8 @@ impl Service for Disk {
     type Question = SettingsWrite;
     type Reply = Result<String, String>;
 
-    fn question_msg(settings: SettingsWrite, asker: Responder<Disk>) -> DiskMsg {
-        DiskMsg::Settings(settings, asker)
+    fn question_msg(settings: SettingsWrite, responder: Responder<Disk>) -> DiskMsg {
+        DiskMsg::Settings(settings, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> DiskMsg {

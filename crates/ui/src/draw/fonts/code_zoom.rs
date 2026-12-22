@@ -4,11 +4,11 @@
 
 use std::sync::atomic::{AtomicU32, Ordering};
 
-const USUAL: u32 = 1.0_f32.to_bits();
+const DEFAULT_ZOOM_BITS: u32 = 1.0_f32.to_bits();
 
 #[cfg(not(any(test, feature = "drawn")))]
 fn with<R>(work: impl FnOnce(&AtomicU32) -> R) -> R {
-    static ZOOM: AtomicU32 = AtomicU32::new(USUAL);
+    static ZOOM: AtomicU32 = AtomicU32::new(DEFAULT_ZOOM_BITS);
 
     work(&ZOOM)
 }
@@ -16,7 +16,7 @@ fn with<R>(work: impl FnOnce(&AtomicU32) -> R) -> R {
 #[cfg(any(test, feature = "drawn"))]
 fn with<R>(work: impl FnOnce(&AtomicU32) -> R) -> R {
     thread_local! {
-        static ZOOM: AtomicU32 = const { AtomicU32::new(USUAL) };
+        static ZOOM: AtomicU32 = const { AtomicU32::new(DEFAULT_ZOOM_BITS) };
     }
 
     ZOOM.with(work)

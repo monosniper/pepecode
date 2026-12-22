@@ -2,9 +2,9 @@
 
 use super::{Editor, Motion};
 use crate::{
-    buffer::Cursor,
+    buffer::TextPosition,
     cells,
-    word::{CharKind, count, word},
+    word::{CharKind, count, word_step_len},
 };
 
 impl Editor {
@@ -27,10 +27,10 @@ impl Editor {
         std::mem::replace(&mut self.left, left) != left
     }
 
-    /// Выделяет слово, символы или пробелы, в которые входит символ справа от места `cursor`
+    /// Выделяет слово, символы или пробелы, в которые входит символ справа от места `caret_position`
     /// (в конце строки - слева).
-    pub(super) fn select_word(&mut self, cursor: Cursor) -> bool {
-        let Cursor { line, column } = self.clamp(cursor);
+    pub(super) fn select_word(&mut self, position: TextPosition) -> bool {
+        let TextPosition { line, column } = self.clamp(position);
         let content = self.buffer.content(line);
         let kind = content
             .chars_at(column)
@@ -42,41 +42,41 @@ impl Editor {
         let end = column + run(content.chars_at(column));
 
         self.select(
-            Cursor {
+            TextPosition {
                 line,
                 column: start,
             },
-            Cursor { line, column: end },
+            TextPosition { line, column: end },
         )
     }
 
     /// Выделяет текст от `start` до `end`, курсор в `end`. Возвращает, изменилось ли что-то.
-    pub(super) fn select(&mut self, start: Cursor, end: Cursor) -> bool {
+    pub(super) fn select(&mut self, start: TextPosition, end: TextPosition) -> bool {
         self.goal_column = end.column;
 
         (
-            std::mem::replace(&mut self.cursor, end),
+            std::mem::replace(&mut self.caret_position, end),
             std::mem::replace(&mut self.anchor, start),
         ) != (end, start)
     }
 
     /// Ставит курсор; без `select` якорь переезжает к нему. Возвращает, изменилось ли что-то.
-    pub(super) fn put(&mut self, cursor: Cursor, select: bool, keep_goal: bool) -> bool {
+    pub(super) fn put(&mut self, position: TextPosition, select: bool, keep_goal: bool) -> bool {
         if !keep_goal {
-            self.goal_column = cursor.column;
+            self.goal_column = position.column;
         }
-        let anchor = if select { self.anchor } else { cursor };
+        let anchor = if select { self.anchor } else { position };
 
         (
-            std::mem::replace(&mut self.cursor, cursor),
+            std::mem::replace(&mut self.caret_position, position),
             std::mem::replace(&mut self.anchor, anchor),
-        ) != (cursor, anchor)
+        ) != (position, anchor)
     }
 
     /// Место, в которое `motion` приводит курсор.
-    pub(super) fn target(&self, motion: Motion, select: bool) -> Cursor {
+    pub(super) fn target(&self, motion: Motion, select: bool) -> TextPosition {
         let last = self.buffer.line_count() - 1;
-        let Cursor { line, column } = self.cursor;
+        let TextPosition { line, column } = self.caret_position;
         let (line, column) = match (motion, self.selection()) {
             // Без Shift стрелка снимает выделение и встаёт на его край.
             (Motion::Left, Some((start, _))) if !select => return start,
@@ -98,7 +98,7 @@ impl Editor {
 
                 (
                     line,
-                    self.grapheme_boundary(line, column - word(before), false),
+                    self.grapheme_boundary(line, column - word_step_len(before), false),
                 )
             }
             (Motion::WordRight, _) => {
@@ -106,7 +106,7 @@ impl Editor {
 
                 (
                     line,
-                    self.grapheme_boundary(line, column + word(after), true),
+                    self.grapheme_boundary(line, column + word_step_len(after), true),
                 )
             }
             (Motion::Lines(lines), _) => {
@@ -114,29 +114,29 @@ impl Editor {
                 // проходит за один шаг, по рядам перенесённой строки идёт ряд за рядом.
                 let from = match lines > 0 && self.is_tall(line) {
                     true => self.row_of(line) + self.rows_of(line) - 1,
-                    false => self.row_at(self.cursor),
+                    false => self.row_at(self.caret_position),
                 };
                 let row = from.saturating_add_signed(lines).min(self.rows() - 1);
                 let line = self.line_at(row);
 
                 (
                     line,
-                    self.in_piece(line, row - self.row_of(line), self.goal_column),
+                    self.column_in_piece(line, row - self.row_of(line), self.goal_column),
                 )
             }
-            (Motion::LineStart, _) => (line, self.row_edge(self.cursor, false)),
-            (Motion::LineEnd, _) => (line, self.row_edge(self.cursor, true)),
+            (Motion::LineStart, _) => (line, self.row_edge(self.caret_position, false)),
+            (Motion::LineEnd, _) => (line, self.row_edge(self.caret_position, true)),
             (Motion::FileStart, _) => (0, 0),
             (Motion::FileEnd, _) => (last, self.len(last)),
         };
 
-        Cursor { line, column }
+        TextPosition { line, column }
     }
 
     /// Граница графем строки `line` у символа `column` (`cells::boundary`): сам он, если он на
     /// границе, иначе начало его графемы (`forward` - конец).
     pub(super) fn grapheme_boundary(&self, line: usize, column: usize, forward: bool) -> usize {
-        // ponytail: графемы ищутся в окне вокруг места; в цепочке флагов длиннее окна граница
+        // Ограничение: графемы ищутся в окне вокруг места; в цепочке флагов длиннее окна граница
         // может сдвинуться на символ.
         const WINDOW: usize = 64;
         let len = self.len(line);
@@ -147,11 +147,11 @@ impl Editor {
         from + cells::boundary(&text, column - from, forward)
     }
 
-    /// Место `cursor` внутри файла и не внутри графемы.
-    pub(super) fn clamp_cursor(&self, cursor: Cursor) -> Cursor {
-        let Cursor { line, column } = self.clamp(cursor);
+    /// Место `caret_position` внутри файла и не внутри графемы.
+    pub(super) fn clamp_position(&self, position: TextPosition) -> TextPosition {
+        let TextPosition { line, column } = self.clamp(position);
 
-        Cursor {
+        TextPosition {
             line,
             column: self.grapheme_boundary(line, column, false),
         }
@@ -191,7 +191,7 @@ mod tests {
     fn cursor_keeps_its_column_across_shorter_lines() {
         let mut editor = Editor::new(buffer("goal", "длинная строка\nкор\nещё длинная"));
         editor.apply(Command::SetCaret {
-            cursor: Cursor {
+            caret_position: TextPosition {
                 line: 0,
                 column: 10,
             },
@@ -208,7 +208,7 @@ mod tests {
     fn horizontal_move_resets_the_kept_column() {
         let mut editor = Editor::new(buffer("reset", "длинная строка\nкор\nещё длинная"));
         editor.apply(Command::SetCaret {
-            cursor: Cursor {
+            caret_position: TextPosition {
                 line: 0,
                 column: 10,
             },
@@ -279,7 +279,7 @@ mod tests {
     fn word_jump_stops_at_the_line_start_and_crosses_blank_runs() {
         let mut editor = Editor::new(buffer("jump", "первая\n  два2 \tтри\n   "));
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 4 },
+            caret_position: TextPosition { line: 1, column: 4 },
             select: false,
         });
 
@@ -300,7 +300,7 @@ mod tests {
     fn selection_follows_the_cursor_and_collapses_to_its_edge() {
         let mut editor = Editor::new(buffer("select", "раз два\nтри"));
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 0, column: 4 },
+            caret_position: TextPosition { line: 0, column: 4 },
             select: false,
         });
 
@@ -322,7 +322,7 @@ mod tests {
         selecting(&mut editor, Motion::WordLeft);
         assert_eq!(moved(&mut editor, Motion::Left), (0, 0));
         assert!(editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 1 },
+            caret_position: TextPosition { line: 1, column: 1 },
             select: true,
         }));
         assert_eq!(editor.selection().map(|(start, _)| start.column), Some(0));
@@ -338,12 +338,12 @@ mod tests {
         let mut editor = Editor::new(buffer("place", "раз\nдва"));
 
         assert!(editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 9, column: 9 },
+            caret_position: TextPosition { line: 9, column: 9 },
             select: false
         }));
-        assert_eq!(editor.cursor(), Cursor { line: 1, column: 3 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 1, column: 3 });
         assert!(!editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 3 },
+            caret_position: TextPosition { line: 1, column: 3 },
             select: false
         }));
     }
@@ -352,7 +352,7 @@ mod tests {
     fn word_and_whole_text_are_selected() {
         let mut editor = Editor::new(buffer("select-word", "foo(привет_мир)  бар\nвторая"));
         let mut word = |column| {
-            editor.apply(Command::SelectWord(Cursor { line: 0, column }));
+            editor.apply(Command::SelectWord(TextPosition { line: 0, column }));
 
             editor
                 .selection()
@@ -364,7 +364,7 @@ mod tests {
         assert_eq!(word(8), Some((4, 14)));
         assert_eq!(word(15), Some((15, 17)));
         assert_eq!(word(99), Some((17, 20)));
-        assert!(!editor.apply(Command::SelectWord(Cursor {
+        assert!(!editor.apply(Command::SelectWord(TextPosition {
             line: 0,
             column: 99
         })));
@@ -372,7 +372,10 @@ mod tests {
         assert!(!editor.apply(Command::SelectAll));
         assert_eq!(
             editor.selection(),
-            Some((Cursor { line: 0, column: 0 }, Cursor { line: 1, column: 6 }))
+            Some((
+                TextPosition { line: 0, column: 0 },
+                TextPosition { line: 1, column: 6 }
+            ))
         );
         assert!(editor.apply(Command::Delete(Motion::Left)));
         assert_eq!(text(&editor), "");
@@ -384,7 +387,7 @@ mod tests {
         let mut editor = Editor::new(buffer("empty-select", ""));
 
         assert!(!editor.apply(Command::SelectAll));
-        assert!(!editor.apply(Command::SelectWord(Cursor { line: 0, column: 0 })));
+        assert!(!editor.apply(Command::SelectWord(TextPosition { line: 0, column: 0 })));
         assert_eq!(editor.selection(), None);
     }
 
@@ -397,16 +400,16 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::Right), (0, 3));
         assert_eq!(moved(&mut editor, Motion::Right), (0, 4));
         assert_eq!(moved(&mut editor, Motion::Right), (0, 5));
-        assert_eq!(editor.cell_column(editor.cursor()), 6);
+        assert_eq!(editor.cell_column(editor.caret_position()), 6);
         assert_eq!(moved(&mut editor, Motion::Left), (0, 4));
         assert_eq!(moved(&mut editor, Motion::Left), (0, 3));
         assert_eq!(moved(&mut editor, Motion::Left), (0, 1));
         // Место внутри графемы - её начало.
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 0, column: 2 },
+            caret_position: TextPosition { line: 0, column: 2 },
             select: false,
         });
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 1 });
         editor.apply(Command::Move {
             motion: Motion::Right,
             select: false,
@@ -415,7 +418,7 @@ mod tests {
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (1, 3));
         assert_eq!(moved(&mut editor, Motion::Lines(1)), (2, 3));
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 2, column: 5 },
+            caret_position: TextPosition { line: 2, column: 5 },
             select: false,
         });
         // Ячейка 5 - вторая половина "漢": курсор встаёт перед ним.
@@ -426,15 +429,15 @@ mod tests {
     fn backspace_and_delete_remove_a_whole_grapheme() {
         let mut editor = Editor::new(buffer("erase", "a👍\u{1f3fd}b\ne\u{301}x"));
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 0, column: 3 },
+            caret_position: TextPosition { line: 0, column: 3 },
             select: false,
         });
 
         assert!(editor.apply(Command::Delete(Motion::Left)));
         assert_eq!(text(&editor), "ab\ne\u{301}x");
-        assert_eq!(editor.cursor(), Cursor { line: 0, column: 1 });
+        assert_eq!(editor.caret_position(), TextPosition { line: 0, column: 1 });
         editor.apply(Command::SetCaret {
-            cursor: Cursor { line: 1, column: 0 },
+            caret_position: TextPosition { line: 1, column: 0 },
             select: false,
         });
         assert!(editor.apply(Command::Delete(Motion::Right)));

@@ -2,11 +2,11 @@ use std::path::Path;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
 /// Строка сообщения Claude: на месте строки статуса.
-pub const MESSAGE_LINE: AreaRef = AreaRef {
+pub const MESSAGE_LINE: AreaKey = AreaKey {
     component: ComponentId::ClaudeChats,
     area: AreaId::InputLine,
 };
@@ -22,5 +22,5 @@ impl ViewType for PermissionRequest {
 
 /// Стенограмма ли это: её текст ведёт чат, с клавиатуры он не правится.
 pub fn is_transcript(path: &Path) -> bool {
-    pepe_lib::chat::home().is_some_and(|home| path.starts_with(home))
+    pepe_lib::chat::transcripts_dir().is_some_and(|home| path.starts_with(home))
 }

@@ -14,7 +14,7 @@ use pepe_lib::viewers::pdf::{
     visible,
 };
 use pepe_ui::{
-    draw::pen::{PdfPages, PdfStrip, Pen},
+    draw::parts::{Painter, PdfPages, PdfStrip},
     picture::Picture,
 };
 
@@ -67,13 +67,13 @@ pub(super) struct PdfTab {
 }
 
 /// Рамка PDF в месте `room`: строка - строка кода по виду, а не по общему размеру кода.
-pub(super) fn frame_in(room: Rect, seen: &ViewReader) -> PdfLayout {
-    let look = seen.look();
-    let cell = seen.fonts().cell(look.scale);
-    let frame = pdf_frame(room.area(), look.scale.ui, cell);
+pub(super) fn frame_in(room: Rect, views: &ViewReader) -> PdfLayout {
+    let style = views.style();
+    let cell = views.fonts().cell(style.scale);
+    let frame = pdf_frame(room.area(), style.scale.ui, cell);
 
     PdfLayout {
-        line: look.line().max(1),
+        line: style.line().max(1),
         ..frame
     }
 }
@@ -106,21 +106,21 @@ impl PdfTab {
     }
 
     /// Верх и высота страниц в рамке `frame`.
-    pub(super) fn placed(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
+    pub(super) fn page_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.width, frame.gap)
     }
 
     /// Верх и высота миниатюр в рамке `frame`.
-    pub(super) fn thumbs_placed(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
+    pub(super) fn thumbnail_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.thumb, frame.thumb_gap())
     }
 
     fn page_rows(&self, frame: PdfLayout) -> Rows<'static> {
-        rows(&self.placed(frame), frame, frame.gap)
+        rows(&self.page_spans(frame), frame, frame.gap)
     }
 
     fn strip_rows(&self, frame: PdfLayout) -> Rows<'static> {
-        rows(&self.thumbs_placed(frame), frame, frame.thumb_gap())
+        rows(&self.thumbnail_spans(frame), frame, frame.thumb_gap())
     }
 
     /// Срок следующего шага: кадр за кадром, пока страницы или полоса миниатюр плавно
@@ -167,7 +167,7 @@ impl PdfTab {
 
     /// Страницы встают на начало страницы `page`, без плавной прокрутки.
     pub(super) fn go_to(&mut self, page: usize, frame: PdfLayout, now: Instant) {
-        let placed = self.placed(frame);
+        let placed = self.page_spans(frame);
         let Some(&(top, _)) = placed.get(page) else {
             return;
         };
@@ -182,7 +182,7 @@ impl PdfTab {
     /// что из страниц и миниатюр нужно экрану.
     fn step(&mut self, frame: PdfLayout, now: Instant) -> BTreeSet<PageRequest> {
         let line = frame.line as f64;
-        let placed = self.placed(frame);
+        let placed = self.page_spans(frame);
         let top = self.pages_scroll.drawn_top(now) * line;
         let shown = visible(&placed, top, frame.view);
         let middle = top + frame.view as f64 / 2.0;
@@ -197,17 +197,17 @@ impl PdfTab {
             thumb: false,
         });
         let mut wanted: BTreeSet<PageRequest> = pages.collect();
-        let thumbs = self.thumbs_placed(frame);
+        let thumbs = self.thumbnail_spans(frame);
         let strip = rows(&thumbs, frame, frame.thumb_gap());
         if self.thumbnails_page != Some(self.current)
             && let Some(&(top, height)) = thumbs.get(self.current)
         {
             self.thumbnails_page = Some(self.current);
-            let seen = self.thumbnails_scroll.drawn_top(now) * line;
+            let visible_top = self.thumbnails_scroll.drawn_top(now) * line;
             let bottom = (top + height + frame.line) as f64;
-            let to = if (top as f64) < seen {
+            let to = if (top as f64) < visible_top {
                 Some(top.saturating_sub(frame.thumb_gap) as f64 / line)
-            } else if bottom > seen + frame.view as f64 {
+            } else if bottom > visible_top + frame.view as f64 {
                 Some((bottom + frame.thumb_gap as f64 - frame.view as f64) / line)
             } else {
                 None
@@ -223,14 +223,15 @@ impl PdfTab {
         if self.thumb_width != frame.thumb {
             (self.thumb_width, self.thumbs) = (frame.thumb, HashMap::new());
         }
-        let seen = visible(
+        let visible_pages = visible(
             &thumbs,
             self.thumbnails_scroll.drawn_top(now) * line,
             frame.view,
         );
-        let keep = seen.start.saturating_sub(THUMBS_AROUND)..seen.end + THUMBS_AROUND;
+        let keep =
+            visible_pages.start.saturating_sub(THUMBS_AROUND)..visible_pages.end + THUMBS_AROUND;
         self.thumbs.retain(|page, _| keep.contains(page));
-        wanted.extend(seen.map(|page| PageRequest {
+        wanted.extend(visible_pages.map(|page| PageRequest {
             page,
             width: frame.thumb,
             thumb: true,
@@ -289,8 +290,9 @@ impl PdfTab {
                 continue;
             }
             let (document, asked) = (self.document.clone(), self.document.clone());
-            let draw =
-                move |world: &dyn crate::system::System| world.page(&document, job.page, job.width);
+            let draw = move |system: &dyn crate::system::System| {
+                system.page(&document, job.page, job.width)
+            };
             let query = Query::new(WorkQueue::PdfPages, draw).in_slot(job.slot(path));
             let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::PageReady {
@@ -302,15 +304,15 @@ impl PdfTab {
         }
     }
 
-    /// Страницы и полоса миниатюр в месте `room` в `now`; под указателем - миниатюра `lit`.
+    /// Страницы и полоса миниатюр в месте `room` в `now`; под указателем - миниатюра `hovered`.
     pub(super) fn paint(
         &self,
         (room, frame): ((usize, usize), PdfLayout),
-        (now, lit): (Instant, Option<usize>),
-        pen: &mut Pen,
+        (now, hovered): (Instant, Option<usize>),
+        painter: &mut Painter,
     ) {
         let line = frame.line as f64;
-        let placed = self.placed(frame);
+        let placed = self.page_spans(frame);
         let pages = PdfPages {
             placed: &placed,
             drawn: &self.drawn,
@@ -318,9 +320,9 @@ impl PdfTab {
             width: frame.width,
             top: self.pages_scroll.drawn_top(now) * line,
         };
-        pen.pdf(room, pages);
-        let thumbs = self.thumbs_placed(frame);
-        pen.pdf_strip(room, self.strip_of(&thumbs, frame, now), lit);
+        painter.pdf(room, pages);
+        let thumbs = self.thumbnail_spans(frame);
+        painter.pdf_strip(room, self.strip_of(&thumbs, frame, now), hovered);
     }
 
     /// Полоса миниатюр с местами `thumbs` в `now`.
@@ -346,11 +348,11 @@ impl PdfTab {
         &self,
         (room, frame): ((usize, usize), PdfLayout),
         (at, now): ((f64, f64), Instant),
-        pen: &Pen,
+        painter: &Painter,
     ) -> Option<usize> {
-        let thumbs = self.thumbs_placed(frame);
+        let thumbs = self.thumbnail_spans(frame);
         let strip = self.strip_of(&thumbs, frame, now);
-        let places = pen.thumb_places(room, &strip);
+        let places = painter.thumbnail_rects(room, &strip);
 
         (places.into_iter())
             .find(|(_, place)| place.contains(at))

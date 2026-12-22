@@ -3,7 +3,7 @@
 use std::time::Duration;
 
 use pepe_lib::editor::{
-    blink::BLINK,
+    blink::BLINK_INTERVAL,
     scroll::{BAR_FADE, BAR_VISIBLE_TIME},
 };
 use pepe_ui::{
@@ -19,7 +19,7 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Cursor as Pointer},
+        input::{Button, CursorIcon},
         place_of,
         view::{Point, WindowView},
     },
@@ -99,19 +99,19 @@ fn caret_blinks_only_in_a_focused_window() {
             ..sized(1.0)
         });
         let start = h.exec.now();
-        assert_eq!(h.exec.sleep_until(), Some(start + BLINK));
+        assert_eq!(h.exec.sleep_until(), Some(start + BLINK_INTERVAL));
         assert!(frame(h) == shown);
         let frames = h.exec.frame_count();
-        h.advance_and_wake(BLINK);
+        h.advance_and_wake(BLINK_INTERVAL);
         assert!(frame(h) != shown, "погас");
-        h.advance_and_wake(BLINK);
+        h.advance_and_wake(BLINK_INTERVAL);
         assert!(frame(h) == shown, "виден");
         assert_eq!(h.exec.frame_count(), frames + 2, "по кадру на смену фазы");
         // Набор начинает мигание заново.
-        h.advance_and_wake(BLINK * 3 / 2);
+        h.advance_and_wake(BLINK_INTERVAL * 3 / 2);
         h.key("Right");
         let moved = frame(h);
-        h.advance_and_wake(BLINK - Duration::from_millis(1));
+        h.advance_and_wake(BLINK_INTERVAL - Duration::from_millis(1));
         assert!(frame(h) == moved);
         h.advance_and_wake(Duration::from_millis(1));
         assert!(frame(h) != moved);
@@ -125,7 +125,7 @@ fn caret_blinks_only_in_a_focused_window() {
             .unwrap()
             .end();
         let left = end - h.exec.now();
-        h.advance_and_wake(left + BLINK - Duration::from_millis(1));
+        h.advance_and_wake(left + BLINK_INTERVAL - Duration::from_millis(1));
         assert_eq!(carets(h, "a.txt"), [1]);
         h.advance_and_wake(Duration::from_millis(1));
         assert_eq!(carets(h, "a.txt"), [0]);
@@ -135,10 +135,10 @@ fn caret_blinks_only_in_a_focused_window() {
 /// Сколько курсоров в каждом нарисованном месте текста.
 fn carets(h: &Harness, name: &str) -> Vec<usize> {
     let caret = |item: &&Item| {
-        let cursor = Theme::DARK.cursor;
+        let position = Theme::DARK.cursor;
 
         matches!(item, Item::Fill { edges, color, .. }
-            if *color == cursor && edges.0 > 0.0 && edges.1 - edges.0 <= 2.0)
+            if *color == position && edges.0 > 0.0 && edges.1 - edges.0 <= 2.0)
     };
     let area = h.text_area(name);
     let lists = h.exec.drawn(&area);
@@ -198,7 +198,7 @@ fn published_decor_is_drawn() {
             ..TextDecorations::default()
         };
         h.exec
-            .send(ObserverProbeMsg::Decor(path.clone(), decor.into()));
+            .send(ObserverProbeMsg::Decorate(path.clone(), decor.into()));
         let filled = |h: &Harness| {
             let list = h.exec.drawn(&h.text_area("a.txt")).next().unwrap();
             let changed = Theme::DARK.changed;
@@ -208,7 +208,7 @@ fn published_decor_is_drawn() {
         };
         assert_eq!(filled(h), 1);
         assert!(frame(h) != plain);
-        h.exec.send(ObserverProbeMsg::Decor(
+        h.exec.send(ObserverProbeMsg::Decorate(
             path,
             TextDecorations::default().into(),
         ));
@@ -256,17 +256,17 @@ fn title_buttons_are_pressed_only_where_they_are_drawn() {
         let mut over = |x: f64, y: f64| {
             h.exec.move_pointer(Point { x, y });
 
-            h.exec.cursor()
+            h.exec.cursor_icon()
         };
         for (x, y) in [(773.0, 19.0), (794.0, 19.0), (759.0, 19.0), (5.0, 6.0)] {
-            assert_eq!(over(x, y), Pointer::Pointer, "{x} {y}");
+            assert_eq!(over(x, y), CursorIcon::Pointer, "{x} {y}");
         }
         for (x, y) in [(766.0, 19.0), (784.0, 6.0), (300.0, 19.0)] {
-            assert_eq!(over(x, y), Pointer::Default, "{x} {y}");
+            assert_eq!(over(x, y), CursorIcon::Default, "{x} {y}");
         }
         // Граница окна - поверх кнопок.
-        assert_eq!(over(795.0, 19.0), Pointer::EResize);
-        h.press(Point { x: 766.0, y: 19.0 }, Button::Left);
+        assert_eq!(over(795.0, 19.0), CursorIcon::EResize);
+        h.click_at(Point { x: 766.0, y: 19.0 }, Button::Left);
         assert!(!h.exec.should_close());
         h.close_button();
         h.settle();
@@ -303,12 +303,12 @@ fn caret_blinks_by_its_own_text() {
             focused: true,
             ..sized(1.0)
         });
-        h.advance_and_wake(BLINK / 2);
+        h.advance_and_wake(BLINK_INTERVAL / 2);
         let at = h.at(&h.text_area("a.txt"), 2, 2);
         h.wheel(at, 1.0);
-        h.advance_and_wake(BLINK / 2);
+        h.advance_and_wake(BLINK_INTERVAL / 2);
         assert_eq!(carets(h, "b.txt"), [0]);
-        h.advance_and_wake(BLINK);
+        h.advance_and_wake(BLINK_INTERVAL);
         assert_eq!(carets(h, "b.txt"), [1]);
     });
 }
@@ -386,7 +386,7 @@ fn wider_numbers_wrap_the_text_anew() {
         h.open("a.txt", false);
         let path = h.path("a.txt");
         let grid = |h: &Harness| h.see::<Viewport>(&path).unwrap().grid;
-        h.exec.send(TextsMsg::MoveCursor {
+        h.exec.send(TextsMsg::MoveCaret {
             path: path.clone(),
             at: (998, 0).into(),
             cause: JumpCause::NoHistory,

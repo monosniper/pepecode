@@ -6,9 +6,9 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
-    lsp::PlacesKind,
+    lsp::LocationKind,
     nav::{
         hierarchy::{HierarchyAnswer, HierarchyStep, Type},
         method_icons::{MethodLinks, shift},
@@ -22,7 +22,7 @@ use crate::{
     popup::msg::Anchor,
     servers::{
         Servers,
-        msg::{HierarchyRequest, NoAnswerReason, Question, QuestionKind, ServerResponse},
+        msg::{HierarchyRequest, NoAnswerReason, QuestionKind, ServerQuestion, ServerResponse},
         view::Outline,
     },
     system::ServerAnswer,
@@ -57,28 +57,35 @@ impl Nav {
             return;
         };
         let (revision, parsed) = (text.revision(), text.parsed_as().is_some());
-        let at = self.decor.get(path).and_then(|signs| signs.revision);
+        let at = self
+            .decor
+            .get(path)
+            .and_then(|method_icons| method_icons.revision);
         if at == Some(revision) && parsed {
             return;
         }
-        let moves = at.and_then(|at| cx.read::<Journal>(path)?.changes_since(at));
+        let edits = at.and_then(|at| cx.read::<Journal>(path)?.changes_since(at));
         if at == Some(revision) && self.decor.get(path).is_some_and(|it| it.marks.is_empty()) {
             return;
         }
-        let Some(signs) = self.decor.get_mut(path, cx) else {
-            let signs = MethodIcons {
+        let Some(method_icons) = self.decor.get_mut(path, cx) else {
+            let method_icons = MethodIcons {
                 revision: Some(revision),
                 ..MethodIcons::default()
             };
-            self.decor.insert(path.clone(), signs, cx);
+            self.decor.insert(path.clone(), method_icons, cx);
             return;
         };
-        match moves.filter(|_| parsed) {
-            Some(moves) => shift(&mut signs.marks, &mut signs.decor.method_signs, &moves),
-            None if signs.marks.is_empty() => {}
-            None => (signs.marks, signs.decor.method_signs) = Default::default(),
+        match edits.filter(|_| parsed) {
+            Some(edits) => shift(
+                &mut method_icons.marks,
+                &mut method_icons.decor.method_icons,
+                &edits,
+            ),
+            None if method_icons.marks.is_empty() => {}
+            None => (method_icons.marks, method_icons.decor.method_icons) = Default::default(),
         }
-        signs.revision = Some(revision);
+        method_icons.revision = Some(revision);
     }
 
     /// Структура текста `path` от сервера: старше текста - отброшена; иначе о родителях и
@@ -110,26 +117,27 @@ impl Nav {
             text.revision(),
             text.parsed_as().is_some() && text.supported,
         );
-        let root = super::places::root(cx);
-        let (mut marks, signs, steps) = self.hierarchy.signs(path, &root);
-        let mut signs = Arc::new(signs);
+        let root = super::locations::root(cx);
+        let (mut marks, method_icons, steps) = self.hierarchy.signs(path, &root);
+        let mut method_icons = Arc::new(method_icons);
         // Строки методов - из последней структуры файла: правки после неё их сдвигают.
         let since = self.outlined.get(path).filter(|&&it| it != revision);
-        let moves = since.and_then(|&it| cx.read::<Journal>(path)?.changes_since(it));
-        if let Some(moves) = moves {
-            shift(&mut marks, &mut signs, &moves);
+        let edits = since.and_then(|&it| cx.read::<Journal>(path)?.changes_since(it));
+        if let Some(edits) = edits {
+            shift(&mut marks, &mut method_icons, &edits);
         }
         let known = self.decor.get(path);
-        let same = known.is_some_and(|it| it.marks == marks && it.decor.method_signs == signs);
+        let same =
+            known.is_some_and(|it| it.marks == marks && it.decor.method_icons == method_icons);
         if !same {
             match self.decor.get_mut(path, cx) {
                 Some(known) => {
                     (known.marks, known.revision) = (marks, Some(revision));
-                    known.decor.method_signs = signs;
+                    known.decor.method_icons = method_icons;
                 }
                 None => {
                     let decor = TextDecorations {
-                        method_signs: signs,
+                        method_icons,
                         ..TextDecorations::default()
                     };
                     let at = Some(revision);
@@ -160,7 +168,7 @@ impl Nav {
                 (HierarchyStep::Subs(_), Some(item)) => HierarchyRequest::Subtypes(Box::new(item)),
                 _ => continue,
             };
-            let question = Question {
+            let question = ServerQuestion {
                 path: path.clone(),
                 revision,
                 kind: QuestionKind::TypeHierarchy(asked),
@@ -219,8 +227,9 @@ impl Nav {
     /// Нажат значок у строки `line` текста `path`: у метода одно место - переход, несколько -
     /// список; у интерфейса - его реализации.
     pub(super) fn open_method_targets(&mut self, path: &PathBuf, line: usize, cx: &mut Cx<Self>) {
-        let signs = self.decor.get(path);
-        let mark = signs.and_then(|signs| signs.marks.iter().find(|mark| mark.line == line));
+        let method_icons = self.decor.get(path);
+        let mark = method_icons
+            .and_then(|method_icons| method_icons.marks.iter().find(|mark| mark.line == line));
         if let Some(mark) = mark.cloned() {
             // Места целей - о тексте их последней структуры файла: правки после неё их сдвигают.
             let known = |file: &PathBuf| self.outlined.get(file).copied();
@@ -236,21 +245,21 @@ impl Nav {
                 return;
             }
             let method = match mark.up {
-                true => PlacesKind::Definition,
-                false => PlacesKind::Implementation,
+                true => LocationKind::Definition,
+                false => LocationKind::Implementation,
             };
             let anchor = Anchor::Text(path.clone(), (line, 0));
             return self.open_menu(places, (method, mark.name, None), anchor, cx);
         }
         let decor = cx.read::<Decorations>(&(ComponentId::Highlighting, path.clone()));
-        let contract =
+        let interface =
             decor.and_then(|decor| decor.interface_names.iter().find(|it| it.line == line));
-        if let Some(place) = contract {
-            let from = Cursor {
+        if let Some(place) = interface {
+            let from = TextPosition {
                 line,
                 column: place.column,
             };
-            self.define(PlacesKind::Implementation, Some(from), cx);
+            self.find_locations(LocationKind::Implementation, Some(from), cx);
         }
     }
 }

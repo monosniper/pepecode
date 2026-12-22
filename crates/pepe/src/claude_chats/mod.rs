@@ -1,5 +1,5 @@
 //! Чаты Claude: строка сообщения, процесс чата у стенограммы, запросы разрешений. Сочетаний и
-//! кнопок у чатов нет: вход - `TalkMsg::Ask`.
+//! кнопок у чатов нет: вход - `ClaudeChatsMsg::OpenMessageLine`.
 
 mod chats;
 mod line;
@@ -30,9 +30,9 @@ use crate::{
     exec::{
         Component, ComponentId, ComputeView, Cx, Deadline, Event, RedrawNeed, Reply, TrackedMap,
         TrackingReader, ViewId, ViewReader, ViewTypeId,
-        input::{Button, HitInfo, Input, InputSource, KeyAction, PointerCapture},
+        input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
         view::{
-            Activity, ActivityView, Area, AreaId, AreaRef, HeldModifiers, Place, PlaceId, Point,
+            Activity, ActivityView, Area, AreaId, AreaKey, HeldModifiers, Place, PlaceId, Point,
             Project, Rect, WorkIndicator,
         },
         views_from_state,
@@ -46,7 +46,7 @@ use crate::{
     panes::view::ShownFiles,
     requirements::{
         Requirements,
-        msg::{self as need, Purpose, Question},
+        msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
     status::msg::StatusMsg,
     system::{ChatEvent, ChatStart, ClipboardRead, System},
@@ -61,7 +61,7 @@ use list::SavedChats;
 use msg::ClaudeChatsMsg;
 use view::{MESSAGE_LINE, PermissionRequest};
 
-const SCROLL_DEADLINE: &str = "доезд списка чатов";
+const SCROLL_DEADLINE: &str = "движение списка чатов";
 
 pub struct ClaudeChats {
     chats: TrackedMap<RunningChats>,
@@ -103,7 +103,7 @@ struct Chat {
     pending_turns: usize,
 }
 
-/// Запрос разрешения от чата стенограммы `script`: номер, вопрос, входные данные вызова.
+/// Запрос разрешения от чата стенограммы `transcript`: номер, вопрос, входные данные вызова.
 struct PermissionAsk {
     transcript: PathBuf,
     id: String,
@@ -119,7 +119,7 @@ views_from_state! { ClaudeChats {
     }
     listed: SavedChats[id: ()] => {
         PanelList(ComponentId::ClaudeChats),
-        Area(AreaRef { component: ComponentId::ClaudeChats, area: AreaId::PanelList }),
+        Area(AreaKey { component: ComponentId::ClaudeChats, area: AreaId::PanelList }),
     }
 } }
 
@@ -145,7 +145,7 @@ impl RunningChats {
     fn transcript_by_number(&self, number: u64) -> Option<&PathBuf> {
         let mut chats = self.by_transcript.iter();
 
-        chats.find_map(|(script, chat)| (chat.number == number).then_some(script))
+        chats.find_map(|(transcript, chat)| (chat.number == number).then_some(transcript))
     }
 
     /// Значок работы показан, пока хоть один чат занят ходом.
@@ -167,8 +167,8 @@ struct ChatSubscription(ChatStart);
 impl SubscriptionSource for ChatSubscription {
     type Item = ChatEvent;
 
-    fn open(self, world: &dyn System, feed: SubscriptionSender<ChatEvent>) {
-        world.start_chat(self.0, feed);
+    fn open(self, system: &dyn System, feed: SubscriptionSender<ChatEvent>) {
+        system.start_chat(self.0, feed);
     }
 }
 
@@ -219,12 +219,12 @@ impl ClaudeChats {
 impl ClaudeChats {
     /// Сохранённые чаты читаются, свежие сверху; без проекта - ничего.
     fn list(&mut self, cx: &mut Cx<Self>) {
-        let (Some(home), Some(_)) = (chat::home(), cx.read::<Project>(&())) else {
+        let (Some(home), Some(_)) = (chat::transcripts_dir(), cx.read::<Project>(&())) else {
             return;
         };
-        let read = Query::new(WorkQueue::Reads, move |world| world.saved_chats(&home));
+        let read = Query::new(WorkQueue::Reads, move |system| system.saved_chats(&home));
         cx.query(
-            read.indicator(WorkIndicator::Searching),
+            read.indicator(WorkIndicator::ReadingChats),
             ClaudeChatsMsg::SavedChatsRead,
         );
     }
@@ -274,7 +274,7 @@ impl ClaudeChats {
 
     fn list_act(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let (area, now) = (list::area(&cx.views()), cx.now);
-        let look = cx.look();
+        let style = cx.style();
         match act {
             KeyAction::CommonCancel => _ = self.listed.remove(&(), cx),
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
@@ -284,7 +284,7 @@ impl ClaudeChats {
                 let Some(listed) = self.listed.get_mut(&(), cx) else {
                     return;
                 };
-                let rows = listed.shape(area, look);
+                let rows = listed.shape(area, style);
                 if let Some(row) = listed.list.step(act, rows, true, |_| false) {
                     listed.list.select(row, rows, now);
                 }
@@ -298,10 +298,10 @@ impl ClaudeChats {
         wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
         cx: &mut Cx<Self>,
     ) {
-        let (area, now, look) = (list::area(&cx.views()), cx.now, cx.look());
-        let line = look.line() as f64;
+        let (area, now, style) = (list::area(&cx.views()), cx.now, cx.style());
+        let line = style.line() as f64;
         if let Some(listed) = self.listed.get_mut(&(), cx) {
-            let rows = listed.shape(area, look);
+            let rows = listed.shape(area, style);
             listed.list.wheel(wheel, line, rows, now);
         }
     }
@@ -311,13 +311,13 @@ impl ClaudeChats {
             Input::Action(act, _) => self.list_act(act, cx),
             Input::Pointer {
                 button: Button::Left,
-                source: InputSource::Row(row),
+                spot: HitSpot::Row(row),
                 ..
             } => {
                 let held = cx.read::<HeldModifiers>(&());
                 let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
                 if let Some(listed) = self.listed.get_mut(&(), cx) {
-                    listed.list.select_in_place(row);
+                    listed.list.select_without_scroll(row);
                     self.open_selected(shift, cx);
                 }
             }
@@ -337,27 +337,27 @@ impl Component for ClaudeChats {
         match msg {
             ClaudeChatsMsg::Wheel(wheel) => self.list_wheel(wheel, cx),
             ClaudeChatsMsg::OpenMessageLine => {
-                let question = Question::Programs {
+                let question = RequirementQuestion::Programs {
                     programs: vec!["claude"],
                     purpose: Purpose::Chat,
                 };
                 cx.ask::<Requirements>(
                     question,
                     RequestSlot::new("claude"),
-                    ClaudeChatsMsg::ProgramChecked,
+                    ClaudeChatsMsg::RequirementAnswered,
                 );
             }
-            ClaudeChatsMsg::ProgramChecked(Reply::Answered(
-                need::RequirementAnswer::Present | need::RequirementAnswer::Installed,
+            ClaudeChatsMsg::RequirementAnswered(Reply::Answered(
+                RequirementAnswer::Present | RequirementAnswer::Installed,
             )) => {
                 self.open_line(cx);
             }
-            ClaudeChatsMsg::ProgramChecked(_) => {}
+            ClaudeChatsMsg::RequirementAnswered(_) => {}
             ClaudeChatsMsg::Pasted(number, pasted) => self.pasted(number, pasted, cx),
             ClaudeChatsMsg::TranscriptCreated { root, text, answer } => {
                 self.transcript_created((root, text), answer, cx)
             }
-            ClaudeChatsMsg::Signal(number, signal) => self.handle_signal(number, signal, cx),
+            ClaudeChatsMsg::ProcessEvent(number, signal) => self.handle_signal(number, signal, cx),
             ClaudeChatsMsg::PermissionAnswered(allowed) => self.answer_permission(allowed, cx),
             ClaudeChatsMsg::List => self.list(cx),
             ClaudeChatsMsg::SavedChatsRead(answer) => self.saved_chats_read(answer, cx),
@@ -391,15 +391,15 @@ impl Component for ClaudeChats {
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source: InputSource::Text,
+                spot: HitSpot::Text,
                 clicks,
             } => {
                 let held = cx.read::<HeldModifiers>(&());
                 let shift = held.is_some_and(|held| held.has(Mods::SHIFT));
-                let Some((spot, area)) = line::spot(&cx.views()) else {
+                let Some((spot, area)) = line::field_and_line(&cx.views()) else {
                     return;
                 };
-                let by = (cx.fonts(), cx.look().scale);
+                let by = (cx.fonts(), cx.style().scale);
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     let x = at.x - area.left as f64;
                     line.field.press((x, spot), (clicks, shift), by);
@@ -408,13 +408,13 @@ impl Component for ClaudeChats {
             }
             Input::Drag {
                 at,
-                source: InputSource::Text,
+                spot: HitSpot::Text,
                 ..
             } => {
-                let Some((spot, area)) = line::spot(&cx.views()) else {
+                let Some((spot, area)) = line::field_and_line(&cx.views()) else {
                     return;
                 };
-                let by = (cx.fonts(), cx.look().scale);
+                let by = (cx.fonts(), cx.style().scale);
                 if let Some(line) = self.line.get_mut(&(), cx) {
                     line.field
                         .drag_selection((at.x - area.left as f64, spot), by);
@@ -429,11 +429,11 @@ impl Component for ClaudeChats {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
         match area {
-            AreaId::PanelList => Some(self.listed.get(&())?.under(at, now, seen)),
-            _ => Some(self.line.get(&())?.under(at, seen)),
+            AreaId::PanelList => Some(self.listed.get(&())?.under(at, now, views)),
+            _ => Some(self.line.get(&())?.under(at, views)),
         }
     }
 
@@ -442,19 +442,19 @@ impl Component for ClaudeChats {
         area: &AreaId,
         _: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         match area {
             AreaId::PanelList => {
                 if let Some(listed) = self.listed.get(&()) {
-                    listed.paint(now, (look, seen), out);
+                    listed.paint(now, (style, views), out);
                 }
             }
             _ => {
                 if let Some(line) = self.line.get(&()) {
-                    line.paint((look, seen), out);
+                    line.paint((style, views), out);
                 }
             }
         }

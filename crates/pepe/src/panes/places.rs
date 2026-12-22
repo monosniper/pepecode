@@ -4,7 +4,7 @@ use std::path::PathBuf;
 
 use pepe_ui::{
     draw,
-    draw::{layout, layout::PaneAreas, pen::BREADCRUMBS_HEIGHT},
+    draw::{layout, layout::PaneParts, parts::BREADCRUMBS_HEIGHT},
 };
 
 use super::{
@@ -36,62 +36,62 @@ impl ComputeView<ShownFiles> for PanesState {
 impl ComputeView<Tabs> for PanesState {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> TabsView {
         TabsView {
-            rows: self.rows.clone(),
+            tabs: self.tabs.clone(),
             first_visible_rows: self.first_visible_rows,
         }
     }
 }
 
 impl ComputeView<PaneRects> for PanesState {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PaneRectsView {
-        let editor = seen.place(&EDITOR).map(|(_, place)| place.rect.area());
-        let Some((editor, rooms)) = editor.zip(seen.read::<WindowLayout>(&())) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PaneRectsView {
+        let editor = views.place(&EDITOR).map(|(_, place)| place.rect.area());
+        let Some((editor, rooms)) = editor.zip(views.read::<WindowLayout>(&())) else {
             return PaneRectsView::default();
         };
-        let (look, fonts) = (seen.look(), seen.fonts());
-        let island = |side: usize| {
+        let (style, fonts) = (views.style(), views.fonts());
+        let pane = |side: usize| {
             let column = rooms.columns[side];
-            let area = draw::Area {
+            let rect = draw::PixelRect {
                 left: column.left,
                 width: column.width,
                 ..editor
             };
-            let rows = row_count(&self.rows[side], column.width, look, fonts);
-            let mut island = PaneAreas::new(area, look.scale.ui, rows);
+            let rows = row_count(&self.tabs[side], column.width, style, fonts);
+            let mut pane = PaneParts::new(rect, style.scale.ui, rows);
             // Колонка авторов строк показанного - слева от текста.
             let authors = self.shown[side]
                 .as_ref()
-                .and_then(|it| seen.read::<BlameColumn>(it));
+                .and_then(|it| views.read::<BlameColumn>(it));
             if let Some(authors) = authors {
-                let width = blame_column_width(*authors, look.scale.ui, column.width);
-                island.text.left += width;
-                island.text.width -= width;
+                let width = blame_column_width(*authors, style.scale.ui, column.width);
+                pane.text.left += width;
+                pane.text.width -= width;
             }
 
-            (side == 0 || column.width > 0).then_some(island)
+            (side == 0 || column.width > 0).then_some(pane)
         };
-        let mut islands = [0, 1].map(island);
+        let mut panes = [0, 1].map(pane);
         // Предпросмотр справа от текста активной панели.
         let active = usize::from(self.right_active);
-        let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
-        let place = aside.zip(islands[active]).map(|(aside, island)| {
+        let aside = views.read::<PreviewPane>(&()).cloned().flatten();
+        let place = aside.zip(panes[active]).map(|(aside, pane)| {
             let (cut, place, gap) =
-                layout::with_preview(island, aside.share, aside.is_separate_pane, look.scale.ui);
-            islands[active] = Some(cut);
+                layout::with_preview(pane, aside.share, aside.is_separate_pane, style.scale.ui);
+            panes[active] = Some(cut);
             (place, gap)
         });
         // Полоса хлебных крошек показанного - внизу панели под текстом и колонкой авторов.
-        for (side, island) in islands.iter_mut().enumerate() {
+        for (side, pane) in panes.iter_mut().enumerate() {
             let crumbs = self.shown[side]
                 .as_ref()
-                .and_then(|it| seen.read::<Breadcrumbs>(it));
-            if let (Some(island), Some(_)) = (island, crumbs) {
-                let height = look.scale.size(BREADCRUMBS_HEIGHT).min(island.text.height);
-                island.text.height -= height;
+                .and_then(|it| views.read::<Breadcrumbs>(it));
+            if let (Some(pane), Some(_)) = (pane, crumbs) {
+                let height = style.scale.size(BREADCRUMBS_HEIGHT).min(pane.text.height);
+                pane.text.height -= height;
             }
         }
 
-        PaneRectsView(islands, place)
+        PaneRectsView(panes, place)
     }
 }
 
@@ -105,13 +105,14 @@ impl ComputeView<Area> for PanesState {
 }
 
 impl ComputeView<Place> for TabState {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
         let is = |it: &Option<PathBuf>| it.as_ref() == Some(path);
-        let side = (seen.read::<ShownFiles>(&())).and_then(|shown| shown.shown.iter().position(is));
-        let island = side
-            .zip(seen.read::<PaneRects>(&()))
-            .and_then(|(side, islands)| islands.0[side]);
-        let text = island.map(|island| Rect::from(island.text));
+        let side =
+            (views.read::<ShownFiles>(&())).and_then(|shown| shown.shown.iter().position(is));
+        let pane = side
+            .zip(views.read::<PaneRects>(&()))
+            .and_then(|(side, panes)| panes.0[side]);
+        let text = pane.map(|pane| Rect::from(pane.text));
 
         text.unwrap_or_default().into()
     }
@@ -124,10 +125,9 @@ impl ComputeView<Area> for TabBar {
 }
 
 impl ComputeView<Place> for TabBar {
-    fn compute_view(&self, right: &bool, seen: &mut TrackingReader) -> PlaceView {
-        let island =
-            (seen.read::<PaneRects>(&())).and_then(|islands| islands.0[usize::from(*right)]);
-        let tabs = island.map(|island| Rect::from(island.tabs));
+    fn compute_view(&self, right: &bool, views: &mut TrackingReader) -> PlaceView {
+        let pane = (views.read::<PaneRects>(&())).and_then(|panes| panes.0[usize::from(*right)]);
+        let tabs = pane.map(|pane| Rect::from(pane.tabs));
 
         tabs.unwrap_or_default().into()
     }

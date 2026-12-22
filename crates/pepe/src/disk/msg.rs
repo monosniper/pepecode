@@ -1,6 +1,6 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Encoding, Snapshot};
+use pepe_core::{Buffer, FileEncoding, Snapshot};
 use pepe_ui::text::Phrase;
 
 use crate::{
@@ -22,11 +22,11 @@ pub enum DiskMsg {
         revision: u64,
         answer: Answer<DiskState>,
     },
-    /// Записать; с `over` - и поверх изменений снаружи.
+    /// Записать; с `overwrite` - и поверх изменений снаружи.
     Write {
         snapshot: Snapshot,
         state: u64,
-        over: bool,
+        overwrite: bool,
     },
     Written {
         path: PathBuf,
@@ -61,7 +61,7 @@ pub enum DiskMsg {
         at: Point,
     },
     /// Ответ меню кодировки или окошка о ней о тексте `path`.
-    Picked {
+    EncodingAnswered {
         path: PathBuf,
         pick: EncodingQuestion,
         answer: Reply<PopupAnswer>,
@@ -99,9 +99,12 @@ pub enum EncodingQuestion {
     /// Перечитать или сохранить в другой.
     Menu,
     /// Кодировки `list` на выбор: текст перечитывается в выбранной (`reread`) или сохраняется.
-    Encodings { reread: bool, list: Vec<Encoding> },
+    Encodings {
+        reread: bool,
+        list: Vec<FileEncoding>,
+    },
     /// Перечитать текст с правками в `encoding`: правки пропадут.
-    Reread(Encoding),
+    Reread(FileEncoding),
     /// Символа нет в кодировке текста: сохранить ли в UTF-8.
     Unencodable,
 }

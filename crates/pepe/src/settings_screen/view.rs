@@ -1,10 +1,10 @@
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
 /// Экран настроек.
-pub const SCREEN: AreaRef = AreaRef {
+pub const SCREEN: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
     area: AreaId::Settings,
 };

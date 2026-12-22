@@ -2,7 +2,7 @@
 
 use std::sync::Arc;
 
-use pepe_core::{Cursor, Editor};
+use pepe_core::{Editor, TextPosition};
 use pepe_ui::draw::{
     DocBlock, Face, Fonts, Line, TextDecorations, UiStyle,
     code::{
@@ -22,14 +22,14 @@ use crate::{
 const WINDOW_STEP: usize = 64;
 
 impl Grid {
-    fn new(editor: &Editor, left: f64, look: &UiStyle, fonts: &Fonts) -> Self {
-        let cell = fonts.cell(look.scale);
+    fn new(editor: &Editor, left: f64, style: &UiStyle, fonts: &Fonts) -> Self {
+        let cell = fonts.cell(style.scale);
 
         Grid {
             cell,
-            gutter: gutter_width(digits(editor), look.scale.ui, cell),
+            gutter: gutter_width(digits(editor), style.scale.ui, cell),
             shift: (left as f32 * cell).round(),
-            line: look.line(),
+            line: style.line(),
         }
     }
 
@@ -45,7 +45,7 @@ pub(super) struct RowLayout<'a> {
     /// Верх в рядах.
     pub(super) top: f64,
     pub(super) grid: Grid,
-    pub(super) look: &'a UiStyle,
+    pub(super) style: &'a UiStyle,
     pub(super) fonts: &'a Fonts,
     pub(super) width: usize,
 }
@@ -54,14 +54,14 @@ impl<'a> RowLayout<'a> {
     pub(super) fn new(
         editor: &'a Editor,
         (left, top): (f64, f64),
-        (look, fonts): (&'a UiStyle, &'a Fonts),
+        (style, fonts): (&'a UiStyle, &'a Fonts),
         width: usize,
     ) -> Self {
         RowLayout {
-            grid: Grid::new(editor, left, look, fonts),
+            grid: Grid::new(editor, left, style, fonts),
             editor,
             top,
-            look,
+            style,
             fonts,
             width,
         }
@@ -100,16 +100,16 @@ impl<'a> RowLayout<'a> {
         if !self.is_line_end(row) || self.doc(decor, row.line).is_some() {
             return None;
         }
-        let (look, grid) = (self.look, self.grid);
+        let (style, grid) = (self.style, self.grid);
         let more = folded_lines_label(self.editor, row.line);
         let end = self.char_edge(row, usize::MAX);
-        let left = note_left(end, grid.cell, more.as_deref(), look.scale.ui);
-        let room = scrollbar::left_edge(width, look.scale) as f32 - left;
+        let left = note_left(end, grid.cell, more.as_deref(), style.scale.ui);
+        let room = scrollbar::left_edge(width, style.scale) as f32 - left;
         if room < NOTE_MIN * grid.cell {
             return None;
         }
-        let line = self.fonts.fit(Face::Caption, text, room, look.scale);
-        let top = look.scale.centered(Face::Caption, row.top, grid.line);
+        let line = self.fonts.fit(Face::Caption, text, room, style.scale);
+        let top = style.scale.centered(Face::Caption, row.top, grid.line);
 
         Some((line, (left, top)))
     }
@@ -159,7 +159,7 @@ impl<'a> RowLayout<'a> {
             false => self.window(line),
         };
         let text = buffer.line(line, from..to);
-        let laid = self.fonts.lay(Face::Code, &text, self.look.scale);
+        let laid = self.fonts.lay(Face::Code, &text, self.style.scale);
         let laid = match inlays_between(editor, line, from, to) {
             [] => laid,
             inlays => Arc::new(laid.spread(from, inlays, grid.cell)),
@@ -232,11 +232,11 @@ impl<'a> RowLayout<'a> {
 
     /// Ближайшая к точке граница между символами. Щелчок по подсказке - символ после неё; конец
     /// ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
-    pub(super) fn caret_position_at(&self, at: Point, place: Rect) -> Cursor {
+    pub(super) fn caret_position_at(&self, at: Point, place: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, place);
         let line = row.line;
         if let Some(column) = self.inlay(&row, x) {
-            return Cursor { line, column };
+            return TextPosition { line, column };
         }
         let stops = row.laid.stops();
         let right = stops.partition_point(|&stop| stop < x);
@@ -251,11 +251,11 @@ impl<'a> RowLayout<'a> {
             false => column.min(row.end.saturating_sub(1).max(row.start)),
         };
 
-        Cursor { line, column }
+        TextPosition { line, column }
     }
 
     /// Символ под точкой для выбора слова: подсказка в коде и место за концом ряда - как у курсора.
-    pub(super) fn char_for_word(&self, at: Point, place: Rect) -> Cursor {
+    pub(super) fn char_for_word(&self, at: Point, place: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, place);
         let past = row.laid.stops().last().is_none_or(|&end| x >= end);
 
@@ -266,14 +266,14 @@ impl<'a> RowLayout<'a> {
     }
 
     /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
-    pub(super) fn char_at(&self, at: Point, place: Rect) -> Cursor {
+    pub(super) fn char_at(&self, at: Point, place: Rect) -> TextPosition {
         let (row, x) = self.row_at_point(at, place);
         let stops = row.laid.stops();
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
         let last = self.editor.buffer().line_len(row.line).saturating_sub(1);
 
-        Cursor {
+        TextPosition {
             line: row.line,
             column: (row.from + grapheme_start(stops, column)).min(last),
         }

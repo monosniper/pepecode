@@ -28,14 +28,14 @@ use std::{
 };
 
 /// Читает файл и сравнивает с `contents`.
-pub(super) fn compare(world: &dyn System, path: &Path, contents: &[SavedContent]) -> DiskState {
-    let stamp = match world.stamp(path) {
+pub(super) fn compare(system: &dyn System, path: &Path, contents: &[SavedContent]) -> DiskState {
+    let stamp = match system.stamp(path) {
         Ok(Some(stamp)) => stamp,
         Ok(None) => return DiskState::Gone,
         Err(_) => return DiskState::Unknown,
     };
     let wanted = contents.first().map(|it| it.snapshot.encoding());
-    let (buffer, stamp) = match world.read(path, wanted) {
+    let (buffer, stamp) = match system.read(path, wanted) {
         Ok(read) => read,
         Err(error) if error.kind() == io::ErrorKind::NotFound => return DiskState::Gone,
         Err(error) => {
@@ -86,12 +86,12 @@ impl Disk {
         let (contents, revision) = (self.contents(path, text), text.revision());
         let (path, file) = (path.clone(), path.clone());
         let slot = RequestSlot::for_file(CHECK, &path);
-        let query = Query::new(WorkQueue::Reads, move |world| match world.stamp(&file) {
+        let query = Query::new(WorkQueue::Reads, move |system| match system.stamp(&file) {
             Ok(stamp) if stamp == known => DiskState::Same(stamp),
             Ok(Some(stamp)) if Some(stamp) == unread => {
                 DiskState::Unreadable { stamp, error: None }
             }
-            _ => compare(world, &file, &contents),
+            _ => compare(system, &file, &contents),
         });
         cx.query(query.in_slot(slot), move |answer| DiskMsg::Checked {
             path: path.clone(),
@@ -176,7 +176,7 @@ impl Disk {
         if self.pending_writes.get(&path).is_some() {
             return;
         }
-        let seen = match &check {
+        let views = match &check {
             DiskState::Unknown => return,
             DiskState::Same(stamp) => *stamp,
             DiskState::Gone => None,
@@ -184,26 +184,26 @@ impl Disk {
             | DiskState::ForeignContent { stamp, .. }
             | DiskState::Unreadable { stamp, .. } => Some(*stamp),
         };
-        if seen == text.disk {
+        if views == text.disk {
             self.conflicts.remove(&path, cx);
             return;
         }
         if let Some(asked) = self.conflicts.get_mut(&path, cx) {
-            asked.disk_stamp = seen;
+            asked.disk_stamp = views;
         }
         match check {
             // Текст с тех пор взял другую отметку.
             DiskState::Same(_) => self.check(&path, cx),
             DiskState::Unknown => {}
-            DiskState::Gone => self.open_conflict(path, seen, cx),
-            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, seen, cx),
+            DiskState::Gone => self.open_conflict(path, views, cx),
+            DiskState::ForeignContent { .. } if text.dirty => self.open_conflict(path, views, cx),
             DiskState::OurContent { .. } | DiskState::ForeignContent { .. } => {
                 self.apply_disk_state(path, revision, check, cx)
             }
             DiskState::Unreadable { stamp, error } => {
                 self.unreadable.insert(path.clone(), stamp);
                 if text.dirty {
-                    return self.open_conflict(path, seen, cx);
+                    return self.open_conflict(path, views, cx);
                 }
                 self.conflicts.remove(&path, cx);
                 if let Some(error) = error {
@@ -251,13 +251,13 @@ impl Disk {
     }
 
     /// Вопрос о файле есть.
-    fn open_conflict(&mut self, path: PathBuf, seen: Option<FileStamp>, cx: &mut Cx<Self>) {
+    fn open_conflict(&mut self, path: PathBuf, views: Option<FileStamp>, cx: &mut Cx<Self>) {
         if self.conflicts.get(&path).is_none() {
             let taking = None;
             self.conflicts.insert(
                 path,
                 DiskConflict {
-                    disk_stamp: seen,
+                    disk_stamp: views,
                     reload_revision: taking,
                 },
                 cx,
@@ -281,8 +281,8 @@ impl Disk {
         asked.reload_revision = Some(revision);
         let file = path.clone();
         let slot = RequestSlot::for_file(RELOAD, &path);
-        let query = Query::new(WorkQueue::Reads, move |world| {
-            compare(world, &file, &contents)
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            compare(system, &file, &contents)
         });
         cx.query(query.in_slot(slot), move |answer| DiskMsg::Reloaded {
             path: path.clone(),

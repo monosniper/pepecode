@@ -7,13 +7,10 @@ use std::{
     sync::Arc,
 };
 
-use pepe_core::{Cursor, is_outside_project};
+use pepe_core::{TextPosition, is_outside_project};
 use pepe_lib::{
-    lang::{
-        hints::{docblock::reference_at, docs::blocks},
-        syntax::Language,
-    },
-    lsp::PlacesKind,
+    lang::{docblock::reference_at, docs::blocks, syntax::Language},
+    lsp::LocationKind,
 };
 use pepe_ui::{
     draw::{DocBlock, TextDecorations},
@@ -101,7 +98,7 @@ impl Hints {
             };
             let revision = text.revision();
             let snapshot = text.snapshot.clone();
-            let scale = cx.look().scale;
+            let scale = cx.style().scale;
             let key = (
                 place.rect.area().width,
                 scale.ui.to_bits(),
@@ -135,12 +132,12 @@ impl Hints {
             let start = !std::mem::replace(&mut docs.started, true);
             docs.layout_key = Some(key);
             let blocks = Arc::clone(&docs.blocks);
-            let shape = DocblockChange::Render { start };
+            let change = DocblockChange::Render { start };
             cx.send(TextsMsg::Blocks {
                 path,
                 revision,
                 blocks,
-                shape,
+                change,
             });
         }
     }
@@ -160,12 +157,12 @@ impl Hints {
         // Высоты остальных блоков не пересчитаны.
         (docs.raw, docs.started, docs.layout_key) = (false, true, None);
         let blocks = Arc::clone(&docs.blocks);
-        let shape = DocblockChange::Toggle(line);
+        let change = DocblockChange::Toggle(line);
         cx.send(TextsMsg::Blocks {
             path,
             revision,
             blocks,
-            shape,
+            change,
         });
         self.lay_docs(cx);
     }
@@ -188,14 +185,14 @@ impl Hints {
             let lines = (line..=block.last).map(|at| text.snapshot.line(at));
             let (down, column) = reference_at(lines, &url)?;
 
-            Some(Cursor {
+            Some(TextPosition {
                 line: line + down,
                 column,
             })
         });
         match from {
-            Some(from) => cx.send(NavMsg::Define(PlacesKind::Definition, Some(from))),
-            None => cx.send(NavMsg::Tip(t(UiText::NothingFound).into())),
+            Some(from) => cx.send(NavMsg::FindLocations(LocationKind::Definition, Some(from))),
+            None => cx.send(NavMsg::ShowHint(t(UiText::NothingFound).into())),
         }
     }
 
@@ -216,12 +213,12 @@ impl Hints {
         }
         (docs.raw, docs.started, docs.layout_key) = (raw, false, None);
         let blocks = Arc::clone(&docs.blocks);
-        let shape = DocblockChange::Raw(raw);
+        let change = DocblockChange::Raw(raw);
         cx.send(TextsMsg::Blocks {
             path,
             revision,
             blocks,
-            shape,
+            change,
         });
         self.lay_docs(cx);
     }

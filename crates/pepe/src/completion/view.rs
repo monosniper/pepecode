@@ -3,7 +3,7 @@ use std::{path::PathBuf, sync::Arc};
 use pepe_ui::{
     draw::{
         UiStyle,
-        pen::{PopupKind, PopupRow, PopupView, RowIcon},
+        parts::{PopupKind, PopupRow, PopupView, RowIcon},
     },
     syntax::HighlightKind,
 };
@@ -31,7 +31,7 @@ pub struct CompletionListView {
     pub path: PathBuf,
     pub at: (usize, usize),
     pub rows: Arc<[Row]>,
-    pub picked: usize,
+    pub selected: usize,
     pub top: f64,
     pub typed: String,
     pub summary: String,
@@ -41,10 +41,10 @@ impl PopupContent for CompletionListView {
     fn with<R>(
         &self,
         (at, scrolled): ((f64, f64), f64),
-        look: &UiStyle,
+        style: &UiStyle,
         using: impl FnOnce(&PopupView) -> R,
     ) -> R {
-        let theme = &look.theme;
+        let theme = &style.theme;
         let rows: Vec<PopupRow> = (self.rows.iter())
             .map(|row| {
                 let color = row
@@ -56,7 +56,7 @@ impl PopupContent for CompletionListView {
                     sub: &row.hint,
                     key: "",
                     marks: (&row.marks, &[]),
-                    sign: RowIcon::Kind(row.letter, color),
+                    icon: RowIcon::Kind(row.letter, color),
                     code: None,
                     forget: false,
                     disabled: false,
@@ -68,8 +68,8 @@ impl PopupContent for CompletionListView {
             at,
             scrolled,
             rows: &rows,
-            picked: self.picked,
-            look: PopupKind::Completion {
+            selected: self.selected,
+            kind: PopupKind::Completion {
                 summary: &self.summary,
             },
         })

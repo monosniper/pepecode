@@ -1,30 +1,30 @@
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use crate::{
-    exec::{Reply, view::Origin, work::Answer},
+    exec::{Reply, view::OpenCause, work::Answer},
     highlighting::msg::FileLineColors,
     system::{ClipboardRead, ProjectMatches, Replacement},
 };
 
 /// Вхождение: строка, первый символ и символ за последним.
-pub type Place = (usize, usize, usize);
+pub type SearchMatch = (usize, usize, usize);
 
 #[derive(Debug)]
 pub enum SearchMsg {
     /// Строка поиска в тексте, `replace` - с полем замены; открытая открывается заново.
     Find {
-        origin: Origin,
+        cause: OpenCause,
         replace: bool,
     },
     /// Окошко поиска по проекту.
     Grep {
-        origin: Origin,
+        cause: OpenCause,
         replace: bool,
     },
     /// Окошко поиска файла; открытое закрывается.
-    File(Origin),
+    File(OpenCause),
     /// Закрыть открытую строку, у кого бы ни были клавиши.
     Cancel,
     /// К следующему или прошлому (`back`) вхождению.
@@ -35,7 +35,7 @@ pub enum SearchMsg {
     Found {
         revision: u64,
         then: AfterSearch,
-        answer: Answer<Vec<Place>>,
+        answer: Answer<Vec<SearchMatch>>,
     },
     /// Замена в тексте `revision` отдана ему; `all` - сколько мест, если заменялись все.
     Replaced {
@@ -51,7 +51,7 @@ pub enum SearchMsg {
     Ranked(Answer<Vec<String>>),
     ProjectMatches(Answer<ProjectMatches>),
     /// Цвета файла найденных строк.
-    Tinted {
+    ColorsReceived {
         path: PathBuf,
         reply: Reply<FileLineColors>,
     },
@@ -85,5 +85,5 @@ pub struct ReplacePlan {
 pub struct TextReplacements {
     pub path: PathBuf,
     pub revision: u64,
-    pub replacements: Vec<(Cursor, Cursor, String)>,
+    pub replacements: Vec<(TextPosition, TextPosition, String)>,
 }

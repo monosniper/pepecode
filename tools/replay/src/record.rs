@@ -14,7 +14,7 @@
 //! git                          каталог проекта - репозиторий с одним коммитом
 //! программы git rg             есть только эти программы
 //! буфер "текст"                буфер обмена
-//! сервер php                   подложной сервер языка: метод и его ответ
+//! сервер php                   поддельный сервер языка: метод и его ответ
 //!     initialize {"capabilities": {}}
 //! ```
 //!
@@ -105,7 +105,7 @@ pub type Point = (f64, f64);
 #[derive(Clone, Debug, PartialEq)]
 pub enum Step {
     Key {
-        stroke: String,
+        shortcut: String,
         russian: bool,
     },
     Type(String),
@@ -163,7 +163,7 @@ pub enum Step {
     Focus(bool),
     Close,
     ComponentPanics(String),
-    Window(String),
+    Question(String),
     Menu(String),
     Frame(String),
 }
@@ -292,7 +292,7 @@ fn parse_step(line: &Line) -> Result<Step, String> {
     let words: Vec<&str> = rest.split_whitespace().collect();
     let step = match word {
         "клавиша" | "клавиша-ru" if !rest.is_empty() => Step::Key {
-            stroke: rest.to_owned(),
+            shortcut: rest.to_owned(),
             russian: word == "клавиша-ru",
         },
         "набрать" => Step::Type(quoted(rest)?),
@@ -348,7 +348,7 @@ fn parse_step(line: &Line) -> Result<Step, String> {
         "фокус" if rest == "есть" => Step::Focus(true),
         "фокус" if rest == "нет" => Step::Focus(false),
         "закрыть" if rest.is_empty() => Step::Close,
-        "окошко" if !rest.is_empty() => Step::Window(rest.to_owned()),
+        "окошко" if !rest.is_empty() => Step::Question(rest.to_owned()),
         "меню" if !rest.is_empty() => Step::Menu(rest.to_owned()),
         "упал" if !rest.is_empty() => Step::ComponentPanics(rest.to_owned()),
         "кадр" if !rest.is_empty() && !rest.contains(['/', ' ', '.']) => {

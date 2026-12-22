@@ -189,7 +189,7 @@ impl Tree {
     }
 
     /// Выделенные строки по порядку дерева.
-    pub fn selected_nodes(&self) -> Vec<&Node> {
+    pub fn marked_nodes(&self) -> Vec<&Node> {
         let marked = self.nodes.iter();
 
         marked
@@ -443,7 +443,7 @@ mod tests {
     }
 
     fn marked(tree: &Tree) -> Vec<String> {
-        tree.selected_nodes()
+        tree.marked_nodes()
             .iter()
             .map(|node| node.name().into())
             .collect()

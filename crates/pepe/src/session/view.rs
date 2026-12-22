@@ -1,14 +1,14 @@
 use std::path::PathBuf;
 
-use pepe_lib::session::places::Placement;
+use pepe_lib::session::file_view_states::FileViewState;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
 /// Стартовый экран: на месте редактора, пока нет ни проекта, ни открытых файлов.
-pub const WELCOME: AreaRef = AreaRef {
+pub const WELCOME: AreaKey = AreaKey {
     component: ComponentId::Session,
     area: AreaId::Welcome,
 };
@@ -30,10 +30,10 @@ impl ViewType for RecentProjects {
 }
 
 /// Место закрытого файла: с ним файл и открывается.
-pub struct ClosedFilePlacement;
+pub struct ClosedFileState;
 
-impl ViewType for ClosedFilePlacement {
+impl ViewType for ClosedFileState {
     type Publisher = SinglePublisher<super::Session>;
     type Id = PathBuf;
-    type Value = Placement;
+    type Value = FileViewState;
 }

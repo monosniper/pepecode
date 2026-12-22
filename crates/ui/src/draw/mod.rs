@@ -1,38 +1,39 @@
-//! Кадр списком примитивов: владелец области кладёт в `Display`, что нарисовать, мерит текст
-//! через `Fonts` под вид `Look`, а `Raster` исполняет список в точки на холсте `Canvas`.
+//! Кадр списком примитивов: владелец области кладёт в `DrawList`, что нарисовать, мерит текст
+//! через `Fonts` в стиле `UiStyle`, а `Raster` исполняет список в точки на холсте `Canvas`.
 
+pub mod buttons;
 mod canvas;
 pub mod code;
 mod display;
 pub mod docblock;
 #[cfg(any(test, feature = "drawn"))]
 pub mod draw_log;
-mod floating;
 mod fonts;
 mod geom;
-pub mod hits;
 pub mod hover_card;
 mod icons;
 pub mod layout;
-pub mod pen;
+mod overlays;
+pub mod parts;
 mod raster;
 pub mod scrollbar;
 pub mod title;
 
 /// База шрифтов системы: приложение собирает её в фоне.
-pub use cosmic_text::fontdb::Database as FontBase;
+/// Набор шрифтов.
+pub type FontDatabase = cosmic_text::fontdb::Database;
 
 pub use canvas::blend;
 pub use code::decorations::{ProblemLine, TextDecorations};
 pub use code::gutter::MethodIcon;
 pub use display::{DrawList, DrawnText, Item, LineColors};
 pub use docblock::DocBlock;
-pub use floating::{Elevation, Signature, TooltipLabel, splitter};
 pub use fonts::face::{FONT_SIZE, Face, line_height};
 pub use fonts::{Fonts, Line};
-pub use geom::{Area, Rect, scaled};
-pub use icons::{Icon, Size, file as file_icon};
-pub use pen::{ChipState, FieldLayout, InputView, NameColors, name_color};
+pub use geom::{PixelRect, Rect, scaled};
+pub use icons::{Icon, Size, file_icon};
+pub use overlays::{FloatingShape, Signature, TooltipLabel, divider};
+pub use parts::{ChipState, FieldLayout, InputView, NameColors, name_color};
 pub use raster::Raster;
 
 use crate::{keys::ShortcutLabels, theme::Theme};
@@ -89,7 +90,7 @@ impl UiStyle {
     }
 
     /// Подложка на фоне окна: `text` долей `alpha` из 255.
-    pub fn on_frame(&self, alpha: u32) -> u32 {
+    pub fn on_chrome(&self, alpha: u32) -> u32 {
         blend(self.theme.chrome, self.theme.text, alpha)
     }
 
@@ -100,7 +101,7 @@ impl UiStyle {
 }
 
 /// Вид, пока настройки не опубликованы.
-pub static USUAL: UiStyle = UiStyle {
+pub static DEFAULT_STYLE: UiStyle = UiStyle {
     theme: Theme::DARK,
     scale: Scale::DEFAULT,
     keys: ShortcutLabels::NONE,

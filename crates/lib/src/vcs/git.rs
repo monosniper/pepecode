@@ -9,7 +9,7 @@ use crate::infra::process;
 pub use pepe_ui::blame::{Blame, Blames, date};
 
 /// Отключает хуки репозитория: служебные вызовы редактора их скриптов не запускают. Хуки
-/// работают только при переключении ветки пользователем (`App::checkout`).
+/// работают только при переключении ветки пользователем.
 const NO_HOOKS: [&str; 2] = ["-c", "core.hooksPath=/dev/null"];
 
 /// Аргументы `arguments` после отключения хуков.
@@ -106,7 +106,7 @@ pub struct MergeRequest {
 
 /// Разбирает ссылку на pull request GitHub (`https://github.com/owner/repo/pull/45`) или
 /// merge request GitLab (`https://узел/группа/проект/-/merge_requests/123`).
-pub fn review(link: &str) -> Option<MergeRequest> {
+pub fn parse_merge_request(link: &str) -> Option<MergeRequest> {
     let link = link.trim().split(['?', '#']).next()?;
     let address = link
         .strip_prefix("https://")
@@ -264,18 +264,18 @@ pub fn next_change(changed: &[usize], line: usize, step: isize) -> Option<usize>
     }
 }
 
-/// Изменённые строки `changes` и авторы строк `blame` после правок `moves`; `lines` - число
+/// Изменённые строки `changes` и авторы строк `blame` после правок `edits`; `lines` - число
 /// строк после них.
 pub fn shift(
     changes: &mut Arc<Vec<usize>>,
     blame: &mut Option<Arc<Blames>>,
-    moves: &[pepe_core::TextChange],
+    edits: &[pepe_core::TextChange],
     lines: usize,
 ) {
-    if moves.is_empty() {
+    if edits.is_empty() {
         return;
     }
-    let line = |line| crate::lang::syntax::edit_tracking::moved_line(line, moves);
+    let line = |line| crate::lang::syntax::edit_tracking::moved_line(line, edits);
     let mut moved_changes: Vec<usize> = (changes.iter()).filter_map(|&at| line(at)).collect();
     moved_changes.dedup();
     *changes = Arc::new(moved_changes);
@@ -370,7 +370,9 @@ mod tests {
 
     #[test]
     fn review_links_of_github_and_gitlab_are_parsed() {
-        let github = review("https://github.com/monosniper/pepecode/pull/45/files?w=1").unwrap();
+        let github =
+            parse_merge_request("https://github.com/monosniper/pepecode/pull/45/files?w=1")
+                .unwrap();
         assert_eq!(github.host, "github.com");
         assert_eq!(github.repository, "monosniper/pepecode");
         assert_eq!(
@@ -378,23 +380,36 @@ mod tests {
             (45, "refs/pull/45/head")
         );
 
-        let gitlab =
-            review(" https://git.example.ru/core/sub/backend/-/merge_requests/123/diffs#note_1\n")
-                .unwrap();
+        let gitlab = parse_merge_request(
+            " https://git.example.ru/core/sub/backend/-/merge_requests/123/diffs#note_1\n",
+        )
+        .unwrap();
         assert_eq!(gitlab.host, "git.example.ru");
         assert_eq!(gitlab.repository, "core/sub/backend");
         assert_eq!(gitlab.reference, "refs/merge-requests/123/head");
 
-        assert_eq!(review("https://github.com/owner/repo"), None);
-        assert_eq!(review("https://github.com/owner/repo/pull/abc"), None);
-        assert_eq!(review("github.com/owner/repo/pull/1"), None);
-        assert_eq!(review("https:///pull/1"), None);
+        assert_eq!(parse_merge_request("https://github.com/owner/repo"), None);
+        assert_eq!(
+            parse_merge_request("https://github.com/owner/repo/pull/abc"),
+            None
+        );
+        assert_eq!(parse_merge_request("github.com/owner/repo/pull/1"), None);
+        assert_eq!(parse_merge_request("https:///pull/1"), None);
         // Путь из ссылки не выводит из каталога кэша и не становится опцией git.
-        assert_eq!(review("https://github.com/a/../../../x/pull/1"), None);
-        assert_eq!(review("https://github.com/-o/repo/pull/1"), None);
-        assert_eq!(review("https://github.com/a b/repo/pull/1"), None);
-        assert_eq!(review("https://-host/a/b/pull/1"), None);
-        assert!(review("https://git.x.ru:8443/a/b/-/merge_requests/7").is_some());
+        assert_eq!(
+            parse_merge_request("https://github.com/a/../../../x/pull/1"),
+            None
+        );
+        assert_eq!(
+            parse_merge_request("https://github.com/-o/repo/pull/1"),
+            None
+        );
+        assert_eq!(
+            parse_merge_request("https://github.com/a b/repo/pull/1"),
+            None
+        );
+        assert_eq!(parse_merge_request("https://-host/a/b/pull/1"), None);
+        assert!(parse_merge_request("https://git.x.ru:8443/a/b/-/merge_requests/7").is_some());
     }
 
     #[test]

@@ -5,12 +5,12 @@ use pepe_ui::keys::KeyAction;
 use super::{
     Popup,
     modal::{self, DialogState},
-    msg::{PopupAnswer, Question},
+    msg::{PopupAnswer, PopupQuestion},
     view::{Dialog, window},
 };
 use crate::exec::{
     Cx, Reply,
-    input::{InputSource, PointerCapture},
+    input::{HitSpot, PointerCapture},
     view::{AreaId, Point},
 };
 
@@ -23,8 +23,8 @@ impl Popup {
                 if let Some(modal) = self.next(cx) {
                     let checks = modal.question.checks.iter().map(|(_, on)| *on);
                     let checks = checks.collect();
-                    let picked = PopupAnswer::Button { option, checks };
-                    cx.answer(modal.asker, Reply::Answered(picked));
+                    let selected = PopupAnswer::Button { option, checks };
+                    cx.answer(modal.responder, Reply::Answered(selected));
                 }
             }
             AreaId::FileQuestion(key) => {
@@ -56,7 +56,7 @@ impl Popup {
         };
         let step = match area {
             AreaId::Modal => self.modal.get_mut(&(), cx).map(|modal| {
-                let Question { cancel, checks, .. } = &mut modal.question;
+                let PopupQuestion { cancel, checks, .. } = &mut modal.question;
 
                 modal.state.act(act, (view, *cancel), checks)
             }),
@@ -72,30 +72,30 @@ impl Popup {
         }
     }
 
-    /// Нажато место `source` окошка `area`.
+    /// Нажато место `spot` окошка `area`.
     pub(super) fn press_in_dialog(
         &mut self,
         area: &AreaId,
-        (at, source, clicks): (Point, InputSource, usize),
+        (at, spot, clicks): (Point, HitSpot, usize),
         cx: &mut Cx<Self>,
     ) {
-        match source {
-            InputSource::DialogButton(option) => self.press(area, option, cx),
-            InputSource::DialogCheckbox(row) => {
+        match spot {
+            HitSpot::DialogButton(option) => self.press(area, option, cx),
+            HitSpot::DialogCheckbox(row) => {
                 if let Some(modal) = self.modal.get_mut(&(), cx) {
                     modal.question.checks[row].1 ^= true;
                 }
             }
-            InputSource::CloseButton => {
+            HitSpot::CloseButton => {
                 let cancel = self.modal.get(&()).and_then(|modal| modal.question.cancel);
                 if let Some(cancel) = cancel {
                     return self.press(area, cancel, cx);
                 }
                 if let Some(modal) = self.next(cx) {
-                    cx.answer(modal.asker, Reply::Withdrawn);
+                    cx.answer(modal.responder, Reply::Withdrawn);
                 }
             }
-            InputSource::DragHandle => {
+            HitSpot::DragHandle => {
                 if let Some(dialogue) = self.dialog_state(area, cx) {
                     dialogue.press_header(at, clicks);
                     cx.capture_pointer(PointerCapture::MoveDialog);
@@ -106,7 +106,7 @@ impl Popup {
     }
 
     pub(super) fn drag_dialog(&mut self, area: &AreaId, at: Point, cx: &mut Cx<Self>) {
-        let (view, by) = (cx.read::<Dialog>(area), (cx.look(), cx.fonts()));
+        let (view, by) = (cx.read::<Dialog>(area), (cx.style(), cx.fonts()));
         let window = window(&cx.views());
         if let Some((dialogue, view)) = self.dialog_state(area, cx).zip(view) {
             dialogue.drag_to(at, view, by, window);

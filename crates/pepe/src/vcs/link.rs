@@ -5,7 +5,7 @@ use pepe_lib::vcs::{branch_review::ReviewTarget, git};
 use pepe_ui::{
     draw::{
         FieldLayout, Fonts, Scale,
-        pen::{field_at, status_field},
+        parts::{char_at_x, status_field},
     },
     keys::Mods,
     text::{Phrase, UiText, t},
@@ -15,15 +15,15 @@ use super::{Vcs, msg::VcsMsg};
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Button, Context, Cursor, HitInfo, Input, KeyAction, PointerCapture},
+        input::{Button, Context, CursorIcon, HitInfo, Input, KeyAction, PointerCapture},
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, HeldModifiers, KeyHandling, Place,
+            Area, AreaId, AreaKey, AreaKind, AreaView, HeldModifiers, KeyHandling, Place,
             PlaceView, Point, Rect,
         },
     },
     status::{
         msg::StatusMsg,
-        view::{STATUS, StatusInput, StatusInputView},
+        view::{STATUS_AREA, StatusInput, StatusInputView},
     },
     system::ClipboardRead,
     widget::{
@@ -32,7 +32,7 @@ use crate::{
     },
 };
 
-pub(super) const REVIEW_LINK_AREA: AreaRef = AreaRef {
+pub(super) const REVIEW_LINK_AREA: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::Status,
 };
@@ -90,12 +90,12 @@ impl ComputeView<Area> for ReviewLinkLine {
 
 impl ComputeView<Place> for ReviewLinkLine {
     /// Поле - в строке статуса после подписи.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let Some((_, status)) = seen.place(&STATUS) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let Some((_, status)) = views.place(&STATUS_AREA) else {
             return PlaceView::default();
         };
         let status = status.rect;
-        let spot = spot(&seen.views(), status);
+        let spot = field_layout(&views.views(), status);
 
         Rect::new(
             status.x + f64::from(spot.rect.left),
@@ -108,8 +108,12 @@ impl ComputeView<Place> for ReviewLinkLine {
 }
 
 /// Поле в строке статуса на месте `status`, от его угла.
-fn spot(seen: &ViewReader, status: Rect) -> FieldLayout {
-    status_field((seen.look(), seen.fonts()), status.width as usize, &label())
+fn field_layout(views: &ViewReader, status: Rect) -> FieldLayout {
+    status_field(
+        (views.style(), views.fonts()),
+        status.width as usize,
+        &label(),
+    )
 }
 
 impl Vcs {
@@ -150,8 +154,8 @@ impl Vcs {
         let Some(link) = self.link.remove(&(), cx) else {
             return;
         };
-        match git::review(link.field.text()) {
-            Some(review) => self.view(ReviewTarget::Review(review), cx),
+        match git::parse_merge_request(link.field.text()) {
+            Some(review) => self.start_review(ReviewTarget::Review(review), cx),
             None => cx.send(StatusMsg::Show(t(UiText::NotReviewLink).into())),
         }
     }
@@ -175,12 +179,12 @@ impl Vcs {
         cx: &mut Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
-        let Some((_, status)) = cx.views().place(&STATUS) else {
+        let Some((_, status)) = cx.views().place(&STATUS_AREA) else {
             return;
         };
         let status = status.rect;
-        let spot = spot(&cx.views(), status);
-        let (fonts, scale) = (cx.fonts(), cx.look().scale);
+        let spot = field_layout(&cx.views(), status);
+        let (fonts, scale) = (cx.fonts(), cx.style().scale);
         if let Some(link) = self.link.get_mut(&(), cx) {
             give(&mut link.field, (at.x - status.x, spot), (fonts, scale));
         }
@@ -215,15 +219,15 @@ impl Vcs {
     }
 
     /// Нажатия подряд считаются в один символ поля.
-    pub(super) fn link_under(&self, at: Point, seen: &ViewReader) -> Option<HitInfo> {
+    pub(super) fn link_under(&self, at: Point, views: &ViewReader) -> Option<HitInfo> {
         let link = self.link.get(&())?;
-        let status = seen.place(&STATUS)?.1.rect;
-        let by = (seen.fonts(), seen.look().scale);
-        let spot = spot(seen, status);
+        let status = views.place(&STATUS_AREA)?.1.rect;
+        let by = (views.fonts(), views.style().scale);
+        let spot = field_layout(views, status);
 
         Some(HitInfo {
-            cursor: Cursor::Text,
-            click_group: (0, field_at(by, spot, link.field.input(), at.x - status.x)),
+            cursor_icon: CursorIcon::Text,
+            click_group: (0, char_at_x(by, spot, link.field.input(), at.x - status.x)),
             ..HitInfo::default()
         })
     }

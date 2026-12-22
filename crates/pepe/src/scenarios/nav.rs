@@ -1,11 +1,11 @@
 //! Переходы: определение, реализации, использования, список мест; ссылка под Ctrl; пространство
 //! имён PHP; иерархия типов и значки у методов.
 
-use crate::exec::input::Cursor as Pointer;
+use crate::exec::input::CursorIcon;
 use pepe_ui::draw::code::{FOLD, GIT, MARK, TEXT_PAD};
 use std::time::Duration;
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::lsp;
 use serde_json::{Value, json};
 
@@ -13,7 +13,7 @@ use super::harness::{Harness, default_capabilities, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        view::{Area, AreaId, AreaRef},
+        view::{Area, AreaId, AreaKey},
     },
     nav::msg::NavMsg,
     panes::view::ShownFiles,
@@ -47,7 +47,7 @@ const DEFINITION: &str = "textDocument/definition";
 const IMPLEMENTATION: &str = "textDocument/implementation";
 const REFERENCES: &str = "textDocument/references";
 
-const TIP: AreaRef = AreaRef {
+const TIP: AreaKey = AreaKey {
     component: ComponentId::Nav,
     area: AreaId::InfoPopup,
 };
@@ -67,16 +67,16 @@ fn caret(h: &mut Harness, name: &str, row: usize, cell: usize) {
 }
 
 /// Показанный текст и курсор в нём.
-fn shown(h: &Harness) -> (String, Cursor) {
+fn shown(h: &Harness) -> (String, TextPosition) {
     let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
-    let cursor = h.see::<Caret>(path).unwrap().cursor;
+    let position = h.see::<Caret>(path).unwrap().position;
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
 
-    (name, cursor)
+    (name, position)
 }
 
-fn at(line: usize, column: usize) -> Cursor {
-    Cursor { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
 fn menu(h: &Harness) -> Option<OpenMenuView> {
@@ -265,9 +265,9 @@ fn fresh_answer_replaces_the_rows_of_the_open_list() {
         let list = menu(h).unwrap();
         assert_eq!(rows(&list)[0], ("fn alpha() {}".into(), "b.rs:1".into()));
         assert_eq!(list.items.len(), 3);
-        let picked = &list.items[list.visible_items[list.selected].item];
+        let selected = &list.items[list.visible_items[list.selected].item];
         assert_eq!(
-            picked.detail, "b.rs:4",
+            selected.detail, "b.rs:4",
             "выбранное место остаётся выбранным"
         );
     });
@@ -304,20 +304,24 @@ fn pointer_over_a_link_is_a_hand() {
         h.answers(DEFINITION, Ok(json!([place(h, "b.rs", 2, 3)])));
         h.point("a.rs", 1, 6);
         h.settle();
-        assert_eq!(h.exec.cursor(), Pointer::Text, "без Ctrl");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text, "без Ctrl");
         h.hold("Ctrl");
         h.settle();
         assert_eq!(link(h, "a.rs"), Some((1, 4, 8)));
-        assert_eq!(h.exec.cursor(), Pointer::Pointer, "ссылка под указателем");
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::Pointer,
+            "ссылка под указателем"
+        );
         h.point("a.rs", 1, 12);
         h.settle();
-        assert_eq!(h.exec.cursor(), Pointer::Text, "мимо ссылки");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text, "мимо ссылки");
         h.point("a.rs", 1, 6);
         h.settle();
-        assert_eq!(h.exec.cursor(), Pointer::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.hold("");
         h.settle();
-        assert_eq!(h.exec.cursor(), Pointer::Text, "Ctrl отпущен");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Text, "Ctrl отпущен");
     });
 }
 
@@ -359,7 +363,7 @@ fn php_namespace_is_shown_in_the_tree_or_reported_missing() {
     });
 }
 
-/// Подложной сервер иерархии: `A` в `a.rs` наследует `B` из `b.rs`, у обоих метод `run`.
+/// Поддельной сервер иерархии: `A` в `a.rs` наследует `B` из `b.rs`, у обоих метод `run`.
 fn hierarchy(h: &mut Harness) {
     let mut able = default_capabilities();
     able["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
@@ -417,7 +421,7 @@ const TYPES: &[(&str, &str)] = &[
 fn signs(h: &Harness, name: &str) -> Vec<(usize, bool)> {
     let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
-        it.method_signs
+        it.method_icons
             .iter()
             .map(|sign| (sign.line, sign.to_parent))
             .collect()
@@ -473,7 +477,7 @@ fn press_on_the_sign_leads_to_the_parent_method() {
         let mut sign = h.at(&area, 2, 0);
         // Середина значка: левее места сворачивания и полосы git.
         sign.x -= f64::from(TEXT_PAD + FOLD + GIT + MARK / 2.0);
-        h.press(sign, crate::exec::input::Button::Left);
+        h.click_at(sign, crate::exec::input::Button::Left);
         h.settle();
         assert_eq!(shown(h), ("b.rs".into(), at(1, 7)));
     });
@@ -579,8 +583,8 @@ fn sign_of_an_interface_asks_for_its_implementations() {
     in_both_orders(FILES, |h| {
         h.open("t.rs", false);
         h.settle();
-        let contracts = h.see::<Decorations>(&(ComponentId::Highlighting, h.path("t.rs")));
-        let line = contracts.and_then(|it| it.interface_names.first().map(|place| place.line));
+        let interfaces = h.see::<Decorations>(&(ComponentId::Highlighting, h.path("t.rs")));
+        let line = interfaces.and_then(|it| it.interface_names.first().map(|place| place.line));
         let line = line.expect("знак интерфейса");
         h.answers(IMPLEMENTATION, Ok(json!([place(h, "b.rs", 2, 3)])));
         let path = h.path("t.rs");

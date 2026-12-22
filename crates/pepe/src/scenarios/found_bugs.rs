@@ -115,8 +115,8 @@ fn tab_of_the_session_is_ready_when_shown() {
 /// Клавиши под экраном настроек в строку замены не идут.
 #[test]
 fn key_over_the_settings_goes_to_the_open_prompt() {
-    let (seen, _) = played("клавиши-под-настройками");
-    assert!(seen["строка"].contains("-> \"\""), "{}", seen["строка"]);
+    let (views, _) = played("клавиши-под-настройками");
+    assert!(views["строка"].contains("-> \"\""), "{}", views["строка"]);
 }
 
 #[test]
@@ -259,9 +259,9 @@ fn branches_over_the_checkout_line_show_the_branches() {
 /// же файла, ещё стоящая в очереди, вытесняется следующей, и в очереди их две (design.md 4.1).
 #[test]
 fn disk_checks_after_outside_writes() {
-    let (seen, _) = played("сверка-после-записи-снаружи");
-    let checks = seen["работы"].matches("сверка с диском").count();
-    assert_eq!(checks, 2, "{}", seen["работы"]);
+    let (views, _) = played("сверка-после-записи-снаружи");
+    let checks = views["работы"].matches("сверка с диском").count();
+    assert_eq!(checks, 2, "{}", views["работы"]);
 }
 
 /// Окошко веток - над экраном настроек: указатель над ним, а не над экраном.
@@ -284,8 +284,7 @@ fn ctrl_wheel_under_the_disk_question_sizes_the_code() {
 }
 
 /// Нажатие у строки статуса - кнопка настроек под панелью файлов: экран настроек открыт над
-/// строкой замены, и набранное после перетаскивания в неё не идёт - поле пусто и в фокусе (решение
-/// мастера 4.5).
+/// строкой замены, и набранное после перетаскивания в неё не идёт - поле пусто и в фокусе.
 #[test]
 fn find_line_after_a_press_by_the_status() {
     let (seen, _) = played("строка-поиска-после-нажатия-у-строки-статуса");
@@ -414,10 +413,10 @@ fn wheel_after_an_outside_delete_keeps_the_text() {
 /// ввода пропускает.
 #[test]
 fn branch_selected_under_the_disk_question() {
-    let (seen, _) = played("двойное-нажатие-в-окошке-веток-под-вопросом");
-    assert_eq!(seen["строка"], "");
+    let (views, _) = played("двойное-нажатие-в-окошке-веток-под-вопросом");
+    assert_eq!(views["строка"], "");
     let told = "есть несохранённые файлы";
-    assert!(seen["статус"].starts_with(told), "{}", seen["статус"]);
+    assert!(views["статус"].starts_with(told), "{}", views["статус"]);
 }
 
 /// Переход назад ставит курсор на место перехода: строка статуса стоит.
@@ -501,6 +500,6 @@ fn tree_press_past_the_name_field() {
 /// Нажатие в текст строку ссылки не закрывает и фокуса у неё не отнимает: набранное - в её поле.
 #[test]
 fn typing_after_a_text_press_goes_to_the_link_line() {
-    let (seen, _) = played("набор-в-строку-ссылки-после-нажатия-в-текст");
-    assert!(seen["строка"].contains("\"x\""), "{}", seen["строка"]);
+    let (views, _) = played("набор-в-строку-ссылки-после-нажатия-в-текст");
+    assert!(views["строка"].contains("\"x\""), "{}", views["строка"]);
 }

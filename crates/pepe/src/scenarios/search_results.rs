@@ -5,23 +5,23 @@ use std::fs;
 
 use pepe_lib::files::disk::encodings::tests::{SAMPLE, encoded};
 use pepe_ui::{
-    draw::{Item, pen::Tone},
+    draw::{Item, parts::Tone},
     text::{Phrase, UiText, t},
 };
 
 use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{ComponentId, input::Button, view::Project},
-    layout::view::PROMPT,
+    search::view::INPUT_LINE,
     search::view::SearchKind,
     texts::view::{Caret, Decorations},
 };
 
 /// Курсор текста.
 fn caret(h: &Harness, name: &str) -> (usize, usize) {
-    let cursor = h.see::<Caret>(&h.path(name)).unwrap().cursor;
+    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
 
-    (cursor.line, cursor.column)
+    (position.line, position.column)
 }
 
 /// Подсвеченные вхождения.
@@ -33,7 +33,7 @@ fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
 
 /// Надписи строки или окошка поиска.
 fn words(h: &Harness) -> Vec<String> {
-    let drawn = h.exec.drawn(&PROMPT).next();
+    let drawn = h.exec.drawn(&INPUT_LINE).next();
     let texts = drawn.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
 
     texts.map_or(Vec::new(), Iterator::collect)
@@ -82,9 +82,9 @@ fn shift_press_in_the_file_list_opens_aside_and_closes_the_line() {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         h.work();
-        let at = h.label(&PROMPT, "b.txt");
+        let at = h.label(&INPUT_LINE, "b.txt");
         h.hold("Shift");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         h.hold("");
         h.work();
         assert!(h.prompt().is_none());
@@ -128,7 +128,7 @@ fn swap(h: &mut Harness, what: &str, with: &str) {
     h.wait(120);
     h.work();
     assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
-    h.click_label(&PROMPT, t(UiText::ReplaceAll));
+    h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
     h.settle();
 }
 
@@ -137,7 +137,7 @@ fn swap(h: &mut Harness, what: &str, with: &str) {
 #[test]
 fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
     in_both_orders(&[("a.txt", "булок\n")], |h| {
-        let cp1251 = pepe_core::Encoding::named("windows-1251").unwrap();
+        let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
         let encoded = |text: &str| encoded(text, cp1251);
         fs::write(h.path("z.txt"), encoded(SAMPLE)).unwrap();
         h.open("a.txt", false);
@@ -159,7 +159,7 @@ fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
 
 /// Цветна ли каждая нарисованная строка `text` окошка.
 fn tints(h: &Harness, text: &str) -> Vec<bool> {
-    let drawn = h.exec.drawn(&PROMPT).next().unwrap().items();
+    let drawn = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
     let tints = drawn.iter().filter_map(|item| match item {
         Item::Text {
             line,
@@ -256,7 +256,7 @@ fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
         h.work();
         h.key("Esc");
         h.key("Ctrl+Shift+N");
-        let late = h.start();
+        let late = h.run_works();
         let root = h.path("src");
         h.exec.set_project(root.clone());
         h.settle();

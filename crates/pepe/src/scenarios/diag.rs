@@ -1,7 +1,7 @@
 //! Замечания, проверки, исправления: замечания серверов и своих проверок у текста и у имён,
 //! подсказка замечания под указателем, отметки у полосы, очередь проверок, Alt+Enter.
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{config::settings::Check, diag::Problem, lsp};
 use pepe_ui::{
     draw::{Item, TextDecorations},
@@ -15,7 +15,7 @@ use crate::{
     diag::view::HoveredProblem,
     exec::{
         ComponentId,
-        view::{AreaId, AreaRef},
+        view::{AreaId, AreaKey},
     },
     files::view::{FileDecorations, FileDecorationsView, TREE},
     panes::view::tab_bar_area,
@@ -35,8 +35,8 @@ const FILES: &[(&str, &str)] = &[
 
 const ACTION: &str = "textDocument/codeAction";
 
-fn at(line: usize, column: usize) -> Cursor {
-    Cursor { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
 /// Оформление замечаний текста `name`.
@@ -66,7 +66,7 @@ fn flagged(h: &Harness) -> Vec<(String, bool)> {
 
 fn fault(h: &Harness) -> Option<(String, bool)> {
     h.see::<HoveredProblem>(&())
-        .map(|fault| (fault.text.clone(), fault.error))
+        .map(|fault| (fault.text.clone(), fault.is_error))
 }
 
 /// Ошибка сервера в строке `line` от `from` до `to` (в UTF-16).
@@ -74,7 +74,7 @@ fn problem(line: usize, (from, to): (usize, usize), message: &str) -> Problem {
     Problem {
         start: at(line, from),
         end: at(line, to),
-        error: true,
+        is_error: true,
         message: message.into(),
         code: None,
     }
@@ -106,7 +106,7 @@ fn checking(h: &mut Harness, whole: bool) {
 }
 
 /// Набор затих, проверка прошла.
-fn quiet(h: &mut Harness) {
+fn checks_off(h: &mut Harness) {
     h.wait(1000);
     h.settle();
 }
@@ -190,7 +190,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         checking(h, false);
         assert_eq!(h.inspected(), 1, "область проекта");
         h.open("a.rs", false);
-        quiet(h);
+        checks_off(h);
         assert!(underlined(h, "a.rs").is_empty());
         assert_eq!(h.inspected(), 2, "открытый файл проверен с диска");
         h.key("Ctrl+Home");
@@ -199,7 +199,7 @@ fn own_check_runs_when_typing_is_quiet_on_the_copy_of_the_text() {
         h.wait(500);
         h.settle();
         assert_eq!(h.inspected(), 2, "набор не затих");
-        quiet(h);
+        checks_off(h);
         assert_eq!(h.inspected(), 3);
         assert_eq!(underlined(h, "a.rs"), [(0, 0, usize::MAX, false)]);
         let starts = decorations(h, "a.rs").problem_lines;
@@ -219,7 +219,7 @@ fn checks_of_former_settings_are_dropped() {
         h.key("Ctrl+Home");
         h.type_in("// TODO");
         h.wait(1000);
-        let done = h.start();
+        let done = h.run_works();
         // Новые проверки файлов `.rs` не берут.
         h.configure(|settings| {
             settings.checks.push(Check {
@@ -243,7 +243,7 @@ fn own_problems_of_a_closed_file_stay_in_the_tree_and_the_server_ones_go() {
         h.open("b.rs", false);
         h.type_in(" ");
         h.key("Ctrl+S");
-        quiet(h);
+        checks_off(h);
         assert_eq!(flagged(h), [("b.rs".into(), false)]);
         h.key("Ctrl+W");
         h.settle();
@@ -281,7 +281,7 @@ fn lost_check_frees_the_queue() {
         checking(h, false);
         h.open("b.rs", false);
         h.open("упадёт.rs", false);
-        quiet(h);
+        checks_off(h);
         h.type_in("x");
         h.wait(100);
         h.open("b.rs", false);
@@ -322,7 +322,7 @@ fn tip_stands_under_the_start_of_the_pointed_word() {
         h.open("a.rs", false);
         say(h, "a.rs", &[problem(1, (0, 16), "не найдено beta")]);
         let card = |h: &Harness| {
-            let tip = AreaRef {
+            let tip = AreaKey {
                 component: ComponentId::Hints,
                 area: AreaId::InfoPopup,
             };
@@ -370,7 +370,7 @@ fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() 
     in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
-            error: false,
+            is_error: false,
             ..problem(60, (1, 2), "второе")
         };
         say(h, "a.rs", &[warning, problem(60, (3, 4), "первое")]);
@@ -378,9 +378,9 @@ fn mark_of_the_line_tells_its_problems_and_takes_the_caret_to_the_first_error() 
         h.exec.move_pointer(mark);
         h.settle();
         assert_eq!(fault(h), Some(("первое · второе".into(), true)));
-        h.press(mark, crate::exec::input::Button::Left);
+        h.click_at(mark, crate::exec::input::Button::Left);
         h.settle();
-        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
         assert_eq!(caret, at(60, 3));
     });
 }
@@ -498,7 +498,7 @@ fn alt_enter_without_a_language_asks_nobody() {
 
 /// Подсказка переходов у курсора: её строки.
 fn tip_at_the_caret(h: &Harness) -> Vec<String> {
-    let tip = AreaRef {
+    let tip = AreaKey {
         component: ComponentId::Nav,
         area: AreaId::InfoPopup,
     };
@@ -577,7 +577,7 @@ fn error_mark_is_over_the_warning_mark_next_to_it() {
     in_both_orders(&[("a.rs", &long)], |h| {
         h.open("a.rs", false);
         let warning = Problem {
-            error: false,
+            is_error: false,
             ..problem(60, (1, 2), "предупреждение")
         };
         say(h, "a.rs", &[warning, problem(61, (3, 4), "ошибка")]);
@@ -587,9 +587,9 @@ fn error_mark_is_over_the_warning_mark_next_to_it() {
             y: mark.y + 2.0,
             ..mark
         };
-        h.press(both, crate::exec::input::Button::Left);
+        h.click_at(both, crate::exec::input::Button::Left);
         h.settle();
-        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+        let caret = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
         assert_eq!(caret, at(61, 3));
     });
 }
@@ -599,7 +599,7 @@ fn check_waits_for_the_typing_and_not_for_other_changes_of_the_text() {
     in_both_orders(FILES, |h| {
         checking(h, false);
         h.open("a.rs", false);
-        quiet(h);
+        checks_off(h);
         let before = h.inspected();
         h.type_in("x");
         h.wait(500);
@@ -636,7 +636,7 @@ fn tip_stays_where_it_came_while_its_text_is_the_same_and_not_past_the_line() {
         checking(h, false);
         h.open("b.rs", false);
         h.type_in(" ");
-        quiet(h);
+        checks_off(h);
         h.point("b.rs", 0, 2);
         h.settle();
         let first = h.see::<HoveredProblem>(&()).map(|fault| fault.at);

@@ -10,7 +10,7 @@ use crate::{
     exec::{
         ComponentCall, ComponentId,
         input::{Button, KeyAction, Mods},
-        view::{AreaId, AreaRef, Place, PlaceId, Point},
+        view::{AreaId, AreaKey, Place, PlaceId, Point},
     },
     hints::view::{InlayHints, SignatureHint},
     popup::view::OpenMenu,
@@ -23,7 +23,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha beta\ngamma\n"), ("b.rs", "b\n")];
 
-const TIP: AreaRef = AreaRef {
+const TIP: AreaKey = AreaKey {
     component: ComponentId::Hints,
     area: AreaId::InfoPopup,
 };
@@ -55,13 +55,13 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
         h.exec.move_pointer(at);
         h.advance_and_wake(HOVER_DELAY - std::time::Duration::from_millis(1));
         h.settle();
-        assert_eq!((h.asked(), h.hint()), (0, None), "рано");
+        assert_eq!((h.hover_requests(), h.hint()), (0, None), "рано");
         // Указатель сдвинулся внутри слова: срок прежний.
         let inside = h.at(&h.text_area("a.rs"), 0, 2);
         h.exec.move_pointer(inside);
         h.wait(1);
         h.settle();
-        assert_eq!(h.asked(), 1);
+        assert_eq!(h.hover_requests(), 1);
         assert!(h.hint().unwrap().starts_with("alpha"));
     });
 }
@@ -148,7 +148,7 @@ fn php(h: &mut Harness, column: usize) {
     h.answers("textDocument/signatureHelp", Ok(help));
     h.open("a.php", false);
     let path = h.path("a.php");
-    h.exec.send(TextsMsg::MoveCursor {
+    h.exec.send(TextsMsg::MoveCaret {
         path,
         at: (0, column).into(),
         cause: JumpCause::NoHistory,
@@ -201,7 +201,7 @@ fn one_overload_leaves_the_arrows_to_the_text() {
         h.settle();
         assert_eq!(h.signed(), "f($a) ", "без счёта перегрузок");
         h.key("Down");
-        let caret = h.see::<Caret>(&h.path("a.php")).unwrap().cursor;
+        let caret = h.see::<Caret>(&h.path("a.php")).unwrap().position;
         assert_eq!(caret.line, 1, "стрелка - тексту");
     });
 }
@@ -235,7 +235,7 @@ fn inlays_on(h: &mut Harness) {
     });
 }
 
-/// Подложной сервер отвечает одной подсказкой в начале текста: сколько в нём байт.
+/// Поддельной сервер отвечает одной подсказкой в начале текста: сколько в нём байт.
 fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
     let list = h
         .see::<InlayHints>(&h.path(name))
@@ -322,12 +322,12 @@ fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
         assert!(rendered(h, "vendor/lib.php"), "после открытия");
         h.click(&h.text_area("vendor/lib.php"), 3, 6);
         assert!(!rendered(h, "vendor/lib.php"), "щелчок - текстом");
-        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
         let at = h.at(&h.text_area("vendor/lib.php"), 0, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         let raw = menu_has(h, KeyAction::DocsRaw).expect("пункт `текстом`");
         h.click_label(&menu, &raw);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
         let all = menu_has(h, KeyAction::DocsRendered).expect("пункт `оформленными`");
         h.click_label(&menu, &all);
@@ -343,7 +343,7 @@ fn project_files_keep_their_docblocks_as_text() {
         h.settle();
         assert!(!rendered(h, "own.php"));
         let at = h.at(&h.text_area("own.php"), 0, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
     });
 }
@@ -398,7 +398,7 @@ fn single_signature_leaves_the_arrows_to_the_text() {
         h.key("Left");
         let caret = h.see::<crate::texts::view::Caret>(&h.path("a.php"));
         assert_eq!(
-            caret.map(|it| it.cursor.column),
+            caret.map(|it| it.position.column),
             Some(6),
             "стрелка дошла до текста"
         );
@@ -440,8 +440,8 @@ fn block_rows(h: &Harness, name: &str) -> usize {
 #[test]
 fn docblock_height_follows_the_width_and_the_code_size() {
     let long = "Описание, которое при узкой области переносится на несколько строк. ".repeat(6);
-    let source = DOCBLOCK.replace("Описание.", long.trim());
-    in_both_orders(&[("vendor/lib.php", &source)], |h| {
+    let spot = DOCBLOCK.replace("Описание.", long.trim());
+    in_both_orders(&[("vendor/lib.php", &spot)], |h| {
         php_on(h);
         h.open("vendor/lib.php", false);
         h.settle();
@@ -471,7 +471,7 @@ fn link_of_the_card_opens_the_page() {
             x: rect.x + 14.0,
             y: rect.y + 14.0,
         };
-        h.press(link, Button::Left);
+        h.click_at(link, Button::Left);
         h.settle();
         assert_eq!(h.browsed(), ["https://x.y"]);
         assert!(h.hint().is_some(), "карточка на месте");
@@ -490,9 +490,9 @@ fn faults(h: &mut Harness) {
     let path = h.path("a.rs");
     let revision = h.see::<Text>(&path).map(|text| text.revision());
     let problem = |line: usize, end: usize, message: &str| pepe_lib::diag::Problem {
-        start: pepe_core::Cursor { line, column: 0 },
-        end: pepe_core::Cursor { line, column: end },
-        error: true,
+        start: pepe_core::TextPosition { line, column: 0 },
+        end: pepe_core::TextPosition { line, column: end },
+        is_error: true,
         message: message.into(),
         code: None,
     };

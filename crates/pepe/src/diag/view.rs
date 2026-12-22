@@ -22,7 +22,7 @@ pub struct HoveredProblemView {
     /// Тексты замечаний через " · ".
     pub text: String,
     /// Среди них есть ошибка: текст красный.
-    pub error: bool,
+    pub is_error: bool,
 }
 
 pub struct HoveredProblem;

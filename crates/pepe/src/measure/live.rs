@@ -98,8 +98,8 @@ fn scroll() -> Option<Measure> {
 fn typing() -> Option<Measure> {
     let sample = measure::scroll(true);
     let mut rig = open_sample(&sample)?;
-    for stroke in sample.setup_keys {
-        rig.key(stroke);
+    for shortcut in sample.setup_keys {
+        rig.key(shortcut);
     }
     rig.run_until_idle();
     let mut times = Vec::new();

@@ -1,4 +1,4 @@
-//! Исполнитель: стек доставки, публикация, ввод, работа, кадр, паники.
+//! Исполнитель: стек шагов, публикация, ввод, работа, кадр, паники.
 
 mod area_stack;
 mod ask;
@@ -35,9 +35,9 @@ pub use tracked::{ComputeView, TrackedMap, TrackedState, ViewSource};
 use crate::system::System;
 use area_stack::AreaStack;
 use component::{Components, Delivery, Effects, InterruptedDelivery, Step};
-use input::{Cursor, HitInfo, Input, Mods, PointerState};
-use pepe_ui::draw::{DrawList, FontBase, Fonts, Raster};
-use view::{AreaRef, Point, PointerTargetView, Rect, WindowView};
+use input::{CursorIcon, HitInfo, Input, Mods, PointerState};
+use pepe_ui::draw::{DrawList, FontDatabase, Fonts, Raster};
+use view::{AreaKey, Point, PointerTargetView, Rect, WindowView};
 use work::{BackgroundMessage, FinishedWork, RunnableWork, WorkOp, Works};
 
 /// Шагов стека за одно событие; больше - бесконечный цикл сообщений.
@@ -59,7 +59,7 @@ pub enum ComponentCall {
     HitTest,
     Paint,
     NextDeadline,
-    /// Подписка заказана, её значение ещё не в состоянии.
+    /// Подписка начата, её значение ещё не в состоянии.
     Subscribed,
 }
 
@@ -87,11 +87,11 @@ pub struct Counts {
     /// Доставки по компонентам.
     pub deliveries: BTreeMap<ComponentId, usize>,
     /// Ввод в области по порядку.
-    pub inputs: Vec<(AreaRef, Input)>,
+    pub inputs: Vec<(AreaKey, Input)>,
 }
 
 /// Владелец области запаниковал, отвечая на вопрос.
-struct ComponentPanicked;
+struct OwnerPanicked;
 
 pub struct Exec {
     system: Arc<dyn System>,
@@ -122,7 +122,7 @@ pub struct Exec {
     was_animating: bool,
     /// Когда нарисованное сменится само.
     next_frame_at: Option<Instant>,
-    frame: Vec<(AreaRef, DrawList)>,
+    frame: Vec<(AreaKey, DrawList)>,
     frame_count: usize,
     #[cfg(test)]
     pub counts: Counts,
@@ -198,8 +198,9 @@ impl Exec {
     /// Виды всех компонентов.
     fn all_view_ids(&self) -> Vec<ViewId> {
         let mut keys = Vec::new();
-        for &part in ComponentId::ALL {
-            self.components.view_ids(part, &mut |key| keys.push(key));
+        for &component in ComponentId::ALL {
+            self.components
+                .view_ids(component, &mut |key| keys.push(key));
         }
 
         keys
@@ -213,7 +214,7 @@ impl Exec {
     }
 
     /// Пришли шрифты системы: у символов, которых в своих нет, другая ширина.
-    pub fn system_fonts(&mut self, base: &FontBase) {
+    pub fn system_fonts(&mut self, base: &FontDatabase) {
         self.begin();
         self.fonts.system(base);
         self.painted_version = None;
@@ -268,13 +269,13 @@ impl Exec {
     pub fn wake(&mut self) {
         self.begin();
         self.autoscroll_step();
-        for part in self.delivery_order() {
+        for component in self.delivery_order() {
             if !self.crashed
                 && self
-                    .component_deadline(part)
+                    .component_deadline(component)
                     .is_some_and(|due| due.at <= self.now)
             {
-                self.deliver(part, Delivery::Deadline);
+                self.deliver(component, Delivery::Deadline);
                 self.run();
             }
         }
@@ -291,9 +292,11 @@ impl Exec {
         let now = self.now;
         loop {
             let pointing = self.pointer.next_deadline();
-            let parts = ComponentId::ALL.iter().filter(|&&part| Some(part) != but);
+            let parts = ComponentId::ALL
+                .iter()
+                .filter(|&&component| Some(component) != but);
             let due: Vec<Deadline> = parts
-                .filter_map(|&part| self.component_deadline(part))
+                .filter_map(|&component| self.component_deadline(component))
                 .collect();
             let next = due
                 .into_iter()
@@ -353,8 +356,8 @@ impl Exec {
     }
 
     /// Нарисованное области в каждом её месте, снизу вверх.
-    pub fn drawn(&self, area: &AreaRef) -> impl Iterator<Item = &DrawList> {
-        let of = move |(it, _): &&(AreaRef, DrawList)| it == area;
+    pub fn drawn(&self, area: &AreaKey) -> impl Iterator<Item = &DrawList> {
+        let of = move |(it, _): &&(AreaKey, DrawList)| it == area;
 
         self.frame.iter().filter(of).map(|(_, list)| list)
     }
@@ -389,17 +392,17 @@ impl Exec {
         {
             pixels.fill(0);
         }
-        let seen = ViewReader {
+        let views = ViewReader {
             published: &self.published,
             fonts: &self.fonts,
         };
         for (_, list) in &self.frame {
-            (self.raster).draw(list, (seen.look(), &self.fonts), pixels, size);
+            (self.raster).draw(list, (views.style(), &self.fonts), pixels, size);
         }
     }
 
-    pub fn cursor(&self) -> Cursor {
-        self.pointer.cursor
+    pub fn cursor_icon(&self) -> CursorIcon {
+        self.pointer.cursor_icon
     }
 
     /// Окно закрыто: просили выйти или было несколько паник подряд, и начатые записи кончились.
@@ -408,7 +411,7 @@ impl Exec {
     }
 
     /// Выход - из-за нескольких паник подряд.
-    pub fn crashed(&self) -> bool {
+    pub fn has_crashed(&self) -> bool {
         self.crashed
     }
 
@@ -429,15 +432,18 @@ impl Exec {
         loop {
             self.run();
             self.hover();
-            let signs = self.works.indicators();
+            let indicators = self.works.indicators();
             self.publish(
                 [],
-                vec![(ViewId::WorkIndicators(()), ViewValue::WorkIndicators(signs))],
+                vec![(
+                    ViewId::WorkIndicators(()),
+                    ViewValue::WorkIndicators(indicators),
+                )],
             );
             self.run();
             let dues: Vec<Deadline> = ComponentId::ALL
                 .iter()
-                .filter_map(|&part| self.component_deadline(part))
+                .filter_map(|&component| self.component_deadline(component))
                 .collect();
             let gliding = dues
                 .iter()
@@ -488,11 +494,7 @@ impl Exec {
     }
 
     /// Что под точкой области, `None` - точка мимо; паника - компонент сброшен, ввод отменён.
-    fn hit_test(
-        &mut self,
-        area: &AreaRef,
-        at: Point,
-    ) -> Result<Option<HitInfo>, ComponentPanicked> {
+    fn hit_test(&mut self, area: &AreaKey, at: Point) -> Result<Option<HitInfo>, OwnerPanicked> {
         let under = AssertUnwindSafe(|| {
             panic_injection::call(area.component, ComponentCall::HitTest, || {
                 self.components.hit_test(area, at, self.now, &self.views())
@@ -504,21 +506,22 @@ impl Exec {
                 self.reset_panicked(area.component, InterruptedDelivery::default());
                 self.run();
 
-                Err(ComponentPanicked)
+                Err(OwnerPanicked)
             }
         }
     }
 
-    fn component_deadline(&mut self, part: ComponentId) -> Option<Deadline> {
+    fn component_deadline(&mut self, component: ComponentId) -> Option<Deadline> {
         let due = AssertUnwindSafe(|| {
-            panic_injection::call(part, ComponentCall::NextDeadline, || {
-                self.components.next_deadline(part, self.now, &self.views())
+            panic_injection::call(component, ComponentCall::NextDeadline, || {
+                self.components
+                    .next_deadline(component, self.now, &self.views())
             })
         });
         match catch_unwind(due) {
             Ok(due) => due,
             Err(_) => {
-                self.reset_panicked(part, InterruptedDelivery::default());
+                self.reset_panicked(component, InterruptedDelivery::default());
 
                 None
             }
@@ -566,10 +569,10 @@ impl Exec {
             Step::Msg(msg) => self.deliver(msg.recipient(), Delivery::Msg(msg)),
             Step::Event(event) => self.broadcast(|| Delivery::Event(&event), |_| true),
             Step::Changed(keys) => {
-                let watched = |part| keys.iter().any(|key| component::watches(part, key));
+                let watched = |component| keys.iter().any(|key| component::watches(component, key));
                 self.broadcast(|| Delivery::Changed(&keys), watched);
             }
-            Step::ResendViews(part, keys) => self.deliver(part, Delivery::Changed(&keys)),
+            Step::ResendViews(component, keys) => self.deliver(component, Delivery::Changed(&keys)),
             Step::Input(area, input) => {
                 #[cfg(test)]
                 self.counts.inputs.push((area.clone(), input.clone()));
@@ -578,15 +581,15 @@ impl Exec {
             Step::Focus { area, pointer } => self.set_focus(&area, pointer),
             Step::FileQuestionAnswered { key, choice } => {
                 let area = view::AreaId::FileQuestion(key.clone());
-                let part = key.0;
+                let component = key.0;
                 self.deliver(
-                    part,
+                    component,
                     Delivery::Input(&area, Input::FileQuestionAnswered { key, choice }),
                 );
             }
             Step::Action(act, source, at) => self.route(act, source, at),
-            Step::CapturePointer(part, grab) => self.capture_pointer(part, grab),
-            Step::ReleasePointer(part) => self.pointer.release_component(part),
+            Step::CapturePointer(component, grab) => self.capture_pointer(component, grab),
+            Step::ReleasePointer(component) => self.pointer.release_component(component),
             Step::Window(op) => self.window_ops.push(op),
             Step::Copy(clip) => self.system.copy(clip),
             Step::Ask { id, msg } => {
@@ -617,16 +620,16 @@ impl Exec {
     }
 
     /// Доставка одному: после неё - работа, публикация, шаги.
-    fn deliver(&mut self, part: ComponentId, what: Delivery) {
+    fn deliver(&mut self, component: ComponentId, what: Delivery) {
         let mut out = Effects::new(self.last_number);
-        let keys = what.view_ids(part);
-        if self.call(part, what, &mut out) {
+        let keys = what.view_ids(component);
+        if self.call(component, what, &mut out) {
             return self.commit(out);
         }
         self.last_number = out.last_number;
         let opens = out.new_subscriptions();
         self.reset_panicked(
-            part,
+            component,
             InterruptedDelivery {
                 view_ids: keys,
                 new_subscriptions: opens,
@@ -637,14 +640,18 @@ impl Exec {
     /// Рассылка: все получатели читают опубликованное на её начало.
     fn broadcast<'e>(&mut self, what: impl Fn() -> Delivery<'e>, to: impl Fn(ComponentId) -> bool) {
         let (mut all, mut fallen) = (Effects::new(self.last_number), Vec::new());
-        for part in self.delivery_order().into_iter().filter(|&part| to(part)) {
+        for component in self
+            .delivery_order()
+            .into_iter()
+            .filter(|&component| to(component))
+        {
             let mut out = Effects::new(all.last_number);
-            let whole = self.call(part, what(), &mut out);
+            let whole = self.call(component, what(), &mut out);
             all.last_number = out.last_number;
             if !whole {
-                let (keys, opens) = (what().view_ids(part), out.new_subscriptions());
+                let (keys, opens) = (what().view_ids(component), out.new_subscriptions());
                 fallen.push((
-                    part,
+                    component,
                     InterruptedDelivery {
                         view_ids: keys,
                         new_subscriptions: opens,
@@ -657,25 +664,28 @@ impl Exec {
             all.steps.append(&mut out.steps);
         }
         self.commit(all);
-        for (part, torn) in fallen {
-            self.reset_panicked(part, torn);
+        for (component, torn) in fallen {
+            self.reset_panicked(component, torn);
         }
     }
 
     /// Вызов доставки; `false` - паника.
-    fn call(&mut self, part: ComponentId, what: Delivery, out: &mut Effects) -> bool {
+    fn call(&mut self, component: ComponentId, what: Delivery, out: &mut Effects) -> bool {
         let point = what.component_call();
         #[cfg(test)]
         {
-            *self.counts.deliveries.entry(part).or_default() += 1;
+            *self.counts.deliveries.entry(component).or_default() += 1;
         }
-        let seen = ViewReader {
+        let views = ViewReader {
             published: &self.published,
             fonts: &self.fonts,
         };
-        let deliver = || self.components.deliver(part, what, (self.now, seen), out);
+        let deliver = || {
+            self.components
+                .deliver(component, what, (self.now, views), out)
+        };
         let deliver = AssertUnwindSafe(|| match point {
-            Some(point) => panic_injection::call(part, point, deliver),
+            Some(point) => panic_injection::call(component, point, deliver),
             None => deliver(),
         });
 
@@ -705,20 +715,21 @@ impl Exec {
     /// Компонент запаниковал: сброс и публикация всего его, правки в каталог восстановления; затем
     /// его запросы и вопросы отменены, подписки открыты по живым `Subscription`, `changed` по
     /// живому и прерванному.
-    fn reset_panicked(&mut self, part: ComponentId, torn: InterruptedDelivery) {
+    fn reset_panicked(&mut self, component: ComponentId, torn: InterruptedDelivery) {
         if self.crashed {
             return;
         }
-        self.pointer.release_component(part);
+        self.pointer.release_component(component);
         let panics = self.count_panic();
         let mut out = Effects::new(self.last_number);
-        let mut whole = panics <= MAX_PANICS && self.call(part, Delivery::Reset, &mut out);
+        let mut whole = panics <= MAX_PANICS && self.call(component, Delivery::Reset, &mut out);
         self.last_number = out.last_number;
         let below = self.step_stack.len();
         if whole {
             self.components
-                .view_ids(part, &mut |key| _ = out.touched_views.insert(key));
-            out.touched_views.extend(self.published.published_by(part));
+                .view_ids(component, &mut |key| _ = out.touched_views.insert(key));
+            out.touched_views
+                .extend(self.published.published_by(component));
             self.publish(std::mem::take(&mut out.touched_views), Vec::new());
             whole = !self.crashed;
         }
@@ -728,27 +739,29 @@ impl Exec {
         }
         // Сменившееся при публикации наблюдатели получают раньше остального.
         let changed = self.step_stack.split_off(below);
-        self.push(Step::Event(Event::Exec(ExecEvent::ComponentPanicked(part))));
-        for step in self.works.cancel_all_of(part, &*self.system) {
+        self.push(Step::Event(Event::Exec(ExecEvent::ComponentPanicked(
+            component,
+        ))));
+        for step in self.works.cancel_all_of(component, &*self.system) {
             self.push(step);
         }
-        self.resend_views(part, torn.view_ids);
+        self.resend_views(component, torn.view_ids);
         let opens = torn.new_subscriptions.into_iter().map(WorkOp::Subscribe);
         self.submit_works(opens.chain(out.works), out.steps);
         self.step_stack.extend(changed);
     }
 
     /// `changed` компоненту по живым видам и по `torn`.
-    fn resend_views(&mut self, part: ComponentId, torn: Vec<ViewId>) {
+    fn resend_views(&mut self, component: ComponentId, torn: Vec<ViewId>) {
         let mut keys = torn;
-        for &family in ViewTypeId::ALL {
-            keys.extend(self.published.all(family));
+        for &view_type in ViewTypeId::ALL {
+            keys.extend(self.published.all(view_type));
         }
-        keys.retain(|key| component::watches(part, key));
+        keys.retain(|key| component::watches(component, key));
         keys.sort();
         keys.dedup();
         if !keys.is_empty() {
-            self.push(Step::ResendViews(part, keys));
+            self.push(Step::ResendViews(component, keys));
         }
     }
 
@@ -765,8 +778,8 @@ impl Exec {
             _ => Vec::new(),
         });
         let torn: Vec<ViewId> = keys.collect();
-        for part in self.delivery_order().into_iter().rev() {
-            self.resend_views(part, torn.clone());
+        for component in self.delivery_order().into_iter().rev() {
+            self.resend_views(component, torn.clone());
         }
     }
 
@@ -797,7 +810,7 @@ impl Exec {
 }
 
 /// Место области `area`.
-pub fn place_of(exec: &Exec, area: &AreaRef) -> Option<Rect> {
+pub fn place_of(exec: &Exec, area: &AreaKey) -> Option<Rect> {
     exec.views()
         .place(area)
         .map(|(_, place)| place.at(exec.now))
@@ -816,9 +829,9 @@ impl Exec {
     }
 
     /// Компонент запаниковал в покое.
-    pub fn panic_component(&mut self, part: ComponentId) {
+    pub fn panic_component(&mut self, component: ComponentId) {
         self.begin();
-        self.reset_panicked(part, InterruptedDelivery::default());
+        self.reset_panicked(component, InterruptedDelivery::default());
         self.finish();
     }
 
@@ -832,7 +845,7 @@ impl Exec {
         let pointing = self.pointer.next_deadline();
         let due: Vec<Deadline> = ComponentId::ALL
             .iter()
-            .filter_map(|&part| self.component_deadline(part))
+            .filter_map(|&component| self.component_deadline(component))
             .collect();
 
         due.into_iter().map(|due| due.at).chain(pointing).min()
@@ -843,8 +856,8 @@ impl Exec {
     pub fn resend_changes_nothing(&mut self, parts: &[ComponentId]) -> bool {
         let before = self.published.version();
         self.begin();
-        for &part in parts {
-            self.resend_views(part, Vec::new());
+        for &component in parts {
+            self.resend_views(component, Vec::new());
             self.run();
         }
 

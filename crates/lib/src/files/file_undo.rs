@@ -53,12 +53,12 @@ pub enum UndoStep {
     },
 }
 
-/// Итог отмены (`back`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
+/// Итог отмены (`is_undo`) или повтора: сделанное для дерева и вкладок, обратные шаги, несделанные
 /// шаги и отказ.
 #[derive(Debug)]
 pub struct UndoOutcome {
     pub what: String,
-    pub back: bool,
+    pub is_undo: bool,
     pub effects: Vec<FileOpResult>,
     pub inverse: Vec<UndoStep>,
     pub remaining: Vec<UndoStep>,
@@ -93,10 +93,10 @@ impl FileUndoHistory {
 }
 
 /// Делает шаги записи по порядку до первого отказа.
-pub fn run(record: UndoRecord, back: bool, bin: &dyn Trash) -> UndoOutcome {
+pub fn run(record: UndoRecord, is_undo: bool, bin: &dyn Trash) -> UndoOutcome {
     let mut ran = UndoOutcome {
         what: record.what,
-        back,
+        is_undo,
         effects: Vec::new(),
         inverse: Vec::new(),
         remaining: Vec::new(),

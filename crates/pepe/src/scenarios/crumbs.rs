@@ -1,7 +1,7 @@
 //! Хлебные крошки под текстом: путь к курсору по структуре файла; щелчок по части - курсор в её
 //! начало; полоса поднимает текст.
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use serde_json::{Value, json};
 
 use super::harness::{Harness, default_capabilities, in_both_orders};
@@ -10,7 +10,7 @@ use crate::{
         ComponentId,
         input::Button,
         place_of,
-        view::{AreaId, AreaRef, Point},
+        view::{AreaId, AreaKey, Point},
     },
     hints::view::Breadcrumbs,
     texts::view::Caret,
@@ -25,8 +25,8 @@ const FILES: &[(&str, &str)] = &[
     ("c.txt", "просто текст\n"),
 ];
 
-fn bar(h: &Harness, name: &str) -> AreaRef {
-    AreaRef {
+fn bar(h: &Harness, name: &str) -> AreaKey {
+    AreaKey {
         component: ComponentId::Hints,
         area: AreaId::Breadcrumbs(h.path(name)),
     }
@@ -47,8 +47,8 @@ fn outline(h: &mut Harness) {
     });
 }
 
-fn caret(h: &Harness, name: &str) -> Cursor {
-    h.see::<Caret>(&h.path(name)).unwrap().cursor
+fn caret(h: &Harness, name: &str) -> TextPosition {
+    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
 /// Части хлебных крошек у курсора, полоса - под текстом во всю его ширину; щелчок по внешней части
@@ -62,7 +62,7 @@ fn press_on_a_part_leads_to_its_start() {
         let area = h.text_area("a.rs");
         h.click(&area, 3, 9);
         h.settle();
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 3, column: 9 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 3, column: 9 });
         let parts = h.see::<Breadcrumbs>(&h.path("a.rs")).cloned();
         assert_eq!(parts, Some(vec!["A".into(), "run".into()]));
         let text = place_of(&h.exec, &area).unwrap();
@@ -71,9 +71,9 @@ fn press_on_a_part_leads_to_its_start() {
         assert_eq!(strip.height, 26.0);
         assert_eq!((strip.x, strip.width), (text.x, text.width));
         let outer = h.label(&bar(h, "a.rs"), "A");
-        h.press(outer, Button::Left);
+        h.click_at(outer, Button::Left);
         h.settle();
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 1, column: 0 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 1, column: 0 });
         assert_eq!(
             h.see::<Breadcrumbs>(&h.path("a.rs")).cloned(),
             Some(vec!["A".into()])
@@ -96,9 +96,9 @@ fn press_beside_the_parts_does_nothing() {
             x: strip.x + strip.width - 4.0,
             y: strip.y + strip.height / 2.0,
         };
-        h.press(far, Button::Left);
+        h.click_at(far, Button::Left);
         h.settle();
-        assert_eq!(caret(h, "a.rs"), Cursor { line: 3, column: 9 });
+        assert_eq!(caret(h, "a.rs"), TextPosition { line: 3, column: 9 });
     });
 }
 
@@ -166,7 +166,7 @@ fn strip_runs_under_the_authors_column() {
         h.work();
         h.key("Ctrl+Alt+A");
         h.work();
-        let column = AreaRef {
+        let column = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.rs")),
         };

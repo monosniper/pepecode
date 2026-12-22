@@ -17,13 +17,13 @@ pub trait TrackedState: Sized + 'static {
 
 /// Значение вида рода `K`: функция отслеживаемого состояния и прочитанного чужого.
 pub trait ComputeView<K: ViewType>: TrackedState {
-    fn compute_view(&self, id: &Self::Id, seen: &mut TrackingReader) -> K::Value;
+    fn compute_view(&self, id: &Self::Id, views: &mut TrackingReader) -> K::Value;
 }
 
 /// Значения видов компонента по `ViewId`; выводит `views_from_state!`.
 pub trait ViewSource {
     /// Значение вида `key`; `None` - такого отслеживаемого состояния нет.
-    fn compute_view(&self, key: &ViewId, seen: &mut TrackingReader) -> Option<ViewValue>;
+    fn compute_view(&self, key: &ViewId, views: &mut TrackingReader) -> Option<ViewValue>;
     /// Виды всех отслеживаемых состояний.
     fn view_ids(&self, out: &mut dyn FnMut(ViewId));
 }
@@ -39,8 +39,8 @@ impl<T: TrackedState> Default for TrackedMap<T> {
 impl<T: TrackedState> TrackedMap<T> {
     /// Отслеживаемые состояния, которые есть у компонента с начала: их виды публикует старт
     /// исполнителя.
-    pub fn with_initial(units: impl IntoIterator<Item = (T::Id, T)>) -> Self {
-        TrackedMap(units.into_iter().collect())
+    pub fn with_initial(entries: impl IntoIterator<Item = (T::Id, T)>) -> Self {
+        TrackedMap(entries.into_iter().collect())
     }
 
     pub fn get(&self, id: &T::Id) -> Option<&T> {
@@ -58,36 +58,36 @@ impl<T: TrackedState> TrackedMap<T> {
 
     pub fn get_mut(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
         panic_injection::checkpoint();
-        let unit = self.0.get_mut(id)?;
+        let state = self.0.get_mut(id)?;
         T::affected_views(id, &mut |key| cx.touch(key));
 
-        Some(unit)
+        Some(state)
     }
 
-    pub fn insert(&mut self, id: T::Id, unit: T, cx: &mut Cx<T::Owner>) -> Option<T> {
+    pub fn insert(&mut self, id: T::Id, state: T, cx: &mut Cx<T::Owner>) -> Option<T> {
         panic_injection::checkpoint();
         T::affected_views(&id, &mut |key| cx.touch(key));
 
-        self.0.insert(id, unit)
+        self.0.insert(id, state)
     }
 
     pub fn remove(&mut self, id: &T::Id, cx: &mut Cx<T::Owner>) -> Option<T> {
         panic_injection::checkpoint();
-        let unit = self.0.remove(id)?;
+        let state = self.0.remove(id)?;
         T::affected_views(id, &mut |key| cx.touch(key));
 
-        Some(unit)
+        Some(state)
     }
 
     /// То же состояние под id `new`; прежнее состояние `new` выброшено. `None` - состояния `old`
     /// нет.
     pub fn rename(&mut self, old: &T::Id, new: T::Id, cx: &mut Cx<T::Owner>) -> Option<&mut T> {
         panic_injection::checkpoint();
-        let unit = self.0.remove(old)?;
+        let state = self.0.remove(old)?;
         T::affected_views(old, &mut |key| cx.touch(key));
         T::affected_views(&new, &mut |key| cx.touch(key));
 
-        Some(self.0.entry(new).insert_entry(unit).into_mut())
+        Some(self.0.entry(new).insert_entry(state).into_mut())
     }
 }
 
@@ -97,10 +97,10 @@ macro_rules! views_from_state {
     (@value ($($shape:tt)+) $value:expr) => { $value };
     (@value ($($shape:tt)+)) => { $($shape)+ };
     ($owner:ident { $(
-        $field:ident: $unit:ident[$id:ident: $idty:ty] => { $($family:ident($($shape:tt)+) $(= $value:expr)?),+ $(,)? }
+        $field:ident: $state:ident[$id:ident: $idty:ty] => { $($view_type:ident($($shape:tt)+) $(= $value:expr)?),+ $(,)? }
     )* }) => {
         $(
-            impl $crate::exec::TrackedState for $unit {
+            impl $crate::exec::TrackedState for $state {
                 type Owner = $owner;
                 type Id = $idty;
 
@@ -108,7 +108,7 @@ macro_rules! views_from_state {
                     $({
                         let $id = id.clone();
                         let _ = &$id;
-                        out($crate::exec::ViewId::$family(
+                        out($crate::exec::ViewId::$view_type(
                             $crate::exec::views_from_state!(@value ($($shape)+) $($value)?)
                         ));
                     })+
@@ -121,7 +121,7 @@ macro_rules! views_from_state {
                     K::Publisher: $crate::exec::CanBePublishedBy<C>,
                 {
                 }
-                permitted::<$family, $owner>();
+                permitted::<$view_type, $owner>();
             };)+
         )*
 
@@ -129,9 +129,9 @@ macro_rules! views_from_state {
             fn compute_view(
                 &self,
                 key: &$crate::exec::ViewId,
-                seen: &mut $crate::exec::TrackingReader,
+                views: &mut $crate::exec::TrackingReader,
             ) -> Option<$crate::exec::ViewValue> {
-                let _ = &seen;
+                let _ = &views;
                 // Виду с id `()` образец его не даёт.
                 $(
                     let $id = &();
@@ -139,11 +139,11 @@ macro_rules! views_from_state {
                 )*
                 match key {
                     $($(
-                        $crate::exec::ViewId::$family($($shape)+) => {
-                            let unit = self.$field.get($id)?;
-                            let view = <$unit as $crate::exec::ComputeView<$family>>::compute_view(unit, $id, seen);
+                        $crate::exec::ViewId::$view_type($($shape)+) => {
+                            let state = self.$field.get($id)?;
+                            let view = <$state as $crate::exec::ComputeView<$view_type>>::compute_view(state, $id, views);
 
-                            Some($crate::exec::ViewValue::$family(view))
+                            Some($crate::exec::ViewValue::$view_type(view))
                         }
                     )+)*
                     _ => None,
@@ -153,7 +153,7 @@ macro_rules! views_from_state {
             fn view_ids(&self, out: &mut dyn FnMut($crate::exec::ViewId)) {
                 let _ = &out;
                 $(for (id, _) in self.$field.iter() {
-                    <$unit as $crate::exec::TrackedState>::affected_views(id, out);
+                    <$state as $crate::exec::TrackedState>::affected_views(id, out);
                 })*
             }
         }

@@ -2,14 +2,14 @@
 //! `textDocument/documentSymbol`.
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, Range};
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Snapshot, TextPosition};
 
 /// Часть структуры файла: имя и место от начала до конца (в символах).
 #[derive(Clone, Debug, PartialEq)]
 pub struct Symbol {
     pub name: String,
-    pub start: Cursor,
-    pub end: Cursor,
+    pub start: TextPosition,
+    pub end: TextPosition,
 }
 
 /// Структура файла из ответа `result` о тексте `text`: дерево `DocumentSymbol` или список
@@ -45,7 +45,7 @@ fn symbol(name: String, range: Range, text: &Snapshot) -> Symbol {
             false => units,
         };
 
-        Cursor { line, column }
+        TextPosition { line, column }
     };
 
     Symbol {
@@ -55,10 +55,10 @@ fn symbol(name: String, range: Range, text: &Snapshot) -> Symbol {
     }
 }
 
-/// Части структуры, в которых стоит `cursor`, от внешней к внутренней.
-pub fn path(symbols: &[Symbol], cursor: Cursor) -> Vec<&Symbol> {
+/// Части структуры, в которых стоит `position`, от внешней к внутренней.
+pub fn enclosing_symbols(symbols: &[Symbol], position: TextPosition) -> Vec<&Symbol> {
     let mut path: Vec<&Symbol> = (symbols.iter())
-        .filter(|symbol| symbol.start <= cursor && cursor <= symbol.end)
+        .filter(|symbol| symbol.start <= position && position <= symbol.end)
         .collect();
     path.sort_by(|a, b| a.start.cmp(&b.start).then(b.end.cmp(&a.end)));
 
@@ -104,25 +104,25 @@ mod tests {
         ]);
         for answer in [tree, flat] {
             let symbols = read(answer, &buffer);
-            let names = |at: Cursor| -> Vec<String> {
-                (path(&symbols, at).into_iter())
+            let names = |at: TextPosition| -> Vec<String> {
+                (enclosing_symbols(&symbols, at).into_iter())
                     .map(|symbol| symbol.name.clone())
                     .collect()
             };
             assert_eq!(
-                names(Cursor {
+                names(TextPosition {
                     line: 2,
                     column: 12
                 }),
                 ["A", "😀б"]
             );
-            assert_eq!(names(Cursor { line: 1, column: 3 }), ["A"]);
-            assert!(names(Cursor { line: 0, column: 0 }).is_empty());
+            assert_eq!(names(TextPosition { line: 1, column: 3 }), ["A"]);
+            assert!(names(TextPosition { line: 0, column: 0 }).is_empty());
             // Позиции UTF-16 переведены в символы: эмодзи - две единицы, один символ.
             let inner = symbols.iter().find(|symbol| symbol.name == "😀б").unwrap();
             assert_eq!(
                 inner.start,
-                Cursor {
+                TextPosition {
                     line: 2,
                     column: 11
                 }

@@ -2,12 +2,12 @@
 //! выделение, копирование и поиск их не видят; ширину ряда и перенос строк они занимают.
 
 use super::Editor;
-use crate::buffer::Cursor;
+use crate::buffer::TextPosition;
 
 /// Подсказка перед символом `at` с подписью `label`.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Inlay {
-    pub at: Cursor,
+    pub at: TextPosition,
     pub label: Box<str>,
 }
 
@@ -68,7 +68,7 @@ mod tests {
 
     fn inlay(line: usize, column: usize, label: &str) -> Inlay {
         Inlay {
-            at: Cursor { line, column },
+            at: TextPosition { line, column },
             label: label.into(),
         }
     }
@@ -122,7 +122,7 @@ mod tests {
                 select: false,
             });
 
-            editor.cursor().column
+            editor.caret_position().column
         };
         // Курсор перешагивает подсказку за один шаг по символу.
         assert_eq!(step(&mut editor, Motion::Right), 1);

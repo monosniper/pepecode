@@ -10,7 +10,7 @@ use std::{
 };
 
 use pepe_core::TextChange;
-use pepe_lib::lang::syntax::edit_tracking::{shift_colors, shift_contracts, shift_folds};
+use pepe_lib::lang::syntax::edit_tracking::{shift_colors, shift_folds, shift_interface_names};
 use pepe_ui::{
     draw::TextDecorations,
     text::{UiText, t},
@@ -69,7 +69,7 @@ impl ParsedText {
             decor: TextDecorations {
                 syntax_colors: Some(Arc::new(parsed.colors)),
                 foldable: Arc::new(parsed.folds),
-                interface_names: Arc::new(parsed.contracts),
+                interface_names: Arc::new(parsed.interface_names),
                 ..TextDecorations::default()
             },
         }
@@ -90,7 +90,7 @@ impl ParsedText {
             *tints = Arc::new(shifted);
         }
         decor.foldable = Arc::new(shift_folds(&decor.foldable, changes));
-        decor.interface_names = Arc::new(shift_contracts(&decor.interface_names, changes));
+        decor.interface_names = Arc::new(shift_interface_names(&decor.interface_names, changes));
     }
 }
 
@@ -100,12 +100,12 @@ fn request_slot(path: &Path) -> RequestSlot {
 
 /// Цвета файла на диске; `known` - прежние: файл тот же - они и есть.
 fn file_colors(
-    world: &dyn System,
+    system: &dyn System,
     path: &Path,
     (language, installed): (Language, u64),
     known: Option<FileColors>,
 ) -> FileColors {
-    let stamp = world.stamp(path).ok().flatten();
+    let stamp = system.stamp(path).ok().flatten();
     if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
         return known;
     }
@@ -113,9 +113,9 @@ fn file_colors(
         if stamp?.1 > language.limit() as u64 {
             return None;
         }
-        let text = world.read(path, None).ok()?.0.snapshot();
+        let text = system.read(path, None).ok()?.0.snapshot();
 
-        world
+        system
             .highlight(&HighlightRequest { language, text }, installed)
             .ok()
     };
@@ -178,8 +178,8 @@ impl Highlighting {
             language: asked.language,
             text: text.snapshot.clone(),
         };
-        let parse = Query::new(WorkQueue::Highlight, move |world| {
-            world.highlight(&request, installed)
+        let parse = Query::new(WorkQueue::Highlight, move |system| {
+            system.highlight(&request, installed)
         });
         let file = path.clone();
         cx.query(parse.in_slot(request_slot(path)), move |answer| {
@@ -272,7 +272,7 @@ impl Highlighting {
     fn color_file(
         &mut self,
         question: FileColorsRequest,
-        asker: Responder<Self>,
+        responder: Responder<Self>,
         cx: &mut Cx<Self>,
     ) {
         let FileColorsRequest { path, from_tabs } = question;
@@ -280,13 +280,13 @@ impl Highlighting {
             .read::<Languages>(&())
             .and_then(|on| on.language_of(&path));
         let Some(language) = language else {
-            return cx.answer(asker, Reply::Answered(None));
+            return cx.answer(responder, Reply::Answered(None));
         };
         let text = cx.read::<Text>(&path);
         let open = text.is_some_and(|text| from_tabs || !text.dirty);
         let known = self.parsed_texts.get(&path).filter(|_| open);
         if let Some(tints) = known.and_then(|known| known.decor.syntax_colors.clone()) {
-            return cx.answer(asker, Reply::Answered(Some(tints)));
+            return cx.answer(responder, Reply::Answered(Some(tints)));
         }
         let installed = self.grammar_generation;
         let question = format!("{language:?} {installed}");
@@ -294,9 +294,9 @@ impl Highlighting {
         let colors = Query::revalidating(
             WorkQueue::Highlight,
             (about, question),
-            move |world, known| file_colors(world, &path, (language, installed), known),
+            move |system, known| file_colors(system, &path, (language, installed), known),
         );
-        cx.answer_with_query(asker, colors, |answer| match answer {
+        cx.answer_with_query(responder, colors, |answer| match answer {
             Answer::Cached(file) | Answer::Fresh(file) => file.colors,
             Answer::Failed => None,
         });
@@ -310,9 +310,9 @@ impl Service for Highlighting {
 
     fn question_msg(
         question: FileColorsRequest,
-        asker: Responder<Highlighting>,
+        responder: Responder<Highlighting>,
     ) -> HighlightingMsg {
-        HighlightingMsg::Ask(question, asker)
+        HighlightingMsg::Ask(question, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> HighlightingMsg {
@@ -334,7 +334,7 @@ impl Component for Highlighting {
                 answer,
             } => self.parsed(path, revision, answer, cx),
             HighlightingMsg::Restart => self.restart(cx),
-            HighlightingMsg::Ask(question, asker) => self.color_file(question, asker, cx),
+            HighlightingMsg::Ask(question, responder) => self.color_file(question, responder, cx),
             // Ответ дан сразу или передан очереди работ: ждать нечего.
             HighlightingMsg::Withdrawn(_) => {}
         }

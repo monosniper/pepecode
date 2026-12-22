@@ -72,12 +72,12 @@ pub fn apt(package: &str) -> String {
 }
 
 /// Собирает, что нужно редактору и что из этого есть. `claude` - команда чата из настроек,
-/// `servers` - записи реестра языковых серверов, `look` ищет программу по имени, `has` - есть
+/// `servers` - записи реестра языковых серверов, `style` ищет программу по имени, `has` - есть
 /// ли файл, `data` - каталог данных редактора (серверы и грамматики).
 pub fn check_environment(
     claude: &str,
     servers: &[ServerEntry],
-    look: impl Fn(&str) -> Option<PathBuf>,
+    style: impl Fn(&str) -> Option<PathBuf>,
     has: impl Fn(&Path) -> bool,
     grammar: impl Fn(&str) -> Option<PathBuf>,
     data: &Path,
@@ -94,13 +94,13 @@ pub fn check_environment(
     let file = |path: PathBuf| Some(path).filter(|path| has(path));
     let mut needs: Vec<Requirement> = (PROGRAMS.iter())
         .map(|&(name, purpose, package)| {
-            need(name, t(purpose).into(), &[], look(name), &apt(package))
+            need(name, t(purpose).into(), &[], style(name), &apt(package))
         })
         .collect();
     let chat = claude.split_whitespace().next().unwrap_or("claude");
     let chat_found = match chat.contains('/') {
         true => file(PathBuf::from(chat)),
-        false => look(chat),
+        false => style(chat),
     };
     needs.push(need(
         chat,
@@ -121,7 +121,7 @@ pub fn check_environment(
                 name,
                 t(UiText::UseNode).into(),
                 &[],
-                look(name),
+                style(name),
                 &apt(NODE_PACKAGE),
             )
         });
@@ -130,13 +130,16 @@ pub fn check_environment(
     let place = data.join("servers");
     for entry in servers {
         let dir = entry.dir(&place);
-        let found = entry.located(&dir, &home, &look, &has).ok().map(|command| {
-            let inside = command
-                .iter()
-                .find(|word| Path::new(word).starts_with(&dir));
+        let found = entry
+            .located(&dir, &home, &style, &has)
+            .ok()
+            .map(|command| {
+                let inside = command
+                    .iter()
+                    .find(|word| Path::new(word).starts_with(&dir));
 
-            PathBuf::from(inside.unwrap_or(&command[0]))
-        });
+                PathBuf::from(inside.unwrap_or(&command[0]))
+            });
         needs.push(Requirement {
             name: entry.name.clone(),
             kind: Kind::Server,
@@ -166,7 +169,7 @@ mod tests {
 
     fn listed(present: &[&str]) -> Vec<Requirement> {
         let present: Vec<String> = present.iter().map(|name| (*name).to_owned()).collect();
-        let look = |name: &str| {
+        let style = |name: &str| {
             present
                 .contains(&name.to_owned())
                 .then(|| PathBuf::from("/usr/bin").join(name))
@@ -177,7 +180,7 @@ mod tests {
         let servers =
             crate::lsp::registry::entries(&crate::config::settings::Settings::default().servers);
 
-        check_environment("claude --x", &servers, look, has, grammar, Path::new("/d"))
+        check_environment("claude --x", &servers, style, has, grammar, Path::new("/d"))
     }
 
     #[test]

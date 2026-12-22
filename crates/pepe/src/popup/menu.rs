@@ -4,7 +4,7 @@ use std::{sync::Arc, time::Instant};
 
 use pepe_lib::{popup::menu_label, search::fuzzy::find};
 use pepe_ui::{
-    draw::{Icon, pen::POPUP_ROWS},
+    draw::{Icon, parts::POPUP_ROWS},
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -12,13 +12,13 @@ use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
     Popup,
-    msg::{Anchor, Item, MenuRequest, PlacesHeader, RowIcon},
-    view::{OpenMenuView, PlacesView, VisibleItem},
+    msg::{Anchor, Item, ItemIcon, LocationsHeader, MenuRequest},
+    view::{LocationsView, OpenMenuView, VisibleItem},
 };
 use crate::{
     exec::{
         Responder,
-        view::{AreaRef, Origin},
+        view::{AreaKey, OpenCause},
     },
     widget::list::{List, Rows},
 };
@@ -56,7 +56,7 @@ pub(super) enum MenuPurpose {
     /// Действие строки - области `at`.
     Acts {
         acts: Vec<KeyAction>,
-        area: AreaRef,
+        area: AreaKey,
     },
     Answer(Responder<Popup>),
 }
@@ -74,10 +74,10 @@ pub(super) enum MenuOutcome {
 #[derive(Debug)]
 pub(super) struct Menu {
     pub(super) purpose: MenuPurpose,
-    pub(super) origin: Option<Origin>,
+    pub(super) cause: Option<OpenCause>,
     pub(super) anchor: Anchor,
     two_line_rows: bool,
-    places: Option<PlacesHeader>,
+    places: Option<LocationsHeader>,
     items: Arc<[Item]>,
     typed: String,
     visible_items: Arc<[VisibleItem]>,
@@ -92,7 +92,7 @@ fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
 impl Menu {
     pub(super) fn acts(
         (acts, on): (Vec<KeyAction>, &[KeyAction]),
-        (origin, at): (Origin, AreaRef),
+        (cause, at): (OpenCause, AreaKey),
         anchor: Anchor,
     ) -> Self {
         let item = |&act: &KeyAction| {
@@ -105,11 +105,11 @@ impl Menu {
             }
         };
         let listing = MenuRequest {
-            origin: Some(origin),
+            cause: Some(cause),
             anchor,
             items: acts.iter().map(item).collect(),
             two_line_rows: false,
-            places: None,
+            locations_header: None,
         };
 
         Self::new(listing, MenuPurpose::Acts { acts, area: at })
@@ -117,18 +117,18 @@ impl Menu {
 
     pub(super) fn new(listing: MenuRequest, kind: MenuPurpose) -> Self {
         let MenuRequest {
-            origin,
+            cause,
             anchor,
             items,
             two_line_rows: tall,
-            places,
+            locations_header,
         } = listing;
         let mut menu = Menu {
             purpose: kind,
-            origin,
+            cause,
             anchor,
             two_line_rows: tall,
-            places,
+            places: locations_header,
             items: items.into(),
             typed: String::new(),
             visible_items: Arc::default(),
@@ -146,7 +146,7 @@ impl Menu {
 
     /// Открылось: выбрано нынешнее значение.
     pub(super) fn opened(&mut self, now: Instant) {
-        let checked = |shown: &VisibleItem| self.items[shown.item].icon == Some(RowIcon::Check);
+        let checked = |shown: &VisibleItem| self.items[shown.item].icon == Some(ItemIcon::Check);
         if let Some(row) = self.visible_items.iter().position(checked) {
             self.list.select(row, self.rows(), now);
         }
@@ -187,16 +187,16 @@ impl Menu {
     /// Строки `items` вместо прежних: выбор - на строке того же места в файле, иначе на том же
     /// номере.
     pub(super) fn replace_items(&mut self, items: Vec<Item>, now: Instant) {
-        let picked = self.list.selected();
-        let place =
-            (self.visible_items.get(picked)).and_then(|row| self.items[row.item].place.clone());
+        let selected = self.list.selected();
+        let place = (self.visible_items.get(selected))
+            .and_then(|row| self.items[row.item].location.clone());
         self.items = items.into();
         self.refilter();
-        let same = |shown: &VisibleItem| self.items[shown.item].place == place;
+        let same = |shown: &VisibleItem| self.items[shown.item].location == place;
         let kept = place
             .is_some()
             .then(|| self.visible_items.iter().position(same));
-        let row = kept.flatten().unwrap_or(picked);
+        let row = kept.flatten().unwrap_or(selected);
         self.list.select(row, self.rows(), now);
     }
 
@@ -231,16 +231,16 @@ impl Menu {
     /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
     pub(super) fn act(&mut self, act: KeyAction, shift: bool, now: Instant) -> MenuOutcome {
         let forgets = self.items.iter().any(|item| item.removable);
-        let picked = self
+        let selected = self
             .visible_items
             .get(self.list.selected())
             .map(|row| row.item);
         // Клавиша, подписанная у выбранной строки, выбирает её.
-        let own = picked.filter(|&item| self.items[item].key == Some(act));
+        let own = selected.filter(|&item| self.items[item].key == Some(act));
         match act {
             KeyAction::CommonCancel => MenuOutcome::Close,
             KeyAction::RecentForget if forgets => {
-                match picked.filter(|&item| self.items[item].removable) {
+                match selected.filter(|&item| self.items[item].removable) {
                     Some(item) => MenuOutcome::RemoveItem(item),
                     None => MenuOutcome::Nothing,
                 }
@@ -253,7 +253,7 @@ impl Menu {
                 MenuOutcome::Nothing
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
-                picked.map_or(MenuOutcome::Nothing, |item| {
+                selected.map_or(MenuOutcome::Nothing, |item| {
                     let aside = shift || act == KeyAction::ListOpenAside;
 
                     MenuOutcome::Choose { item, aside }
@@ -302,7 +302,7 @@ impl Menu {
     }
 
     /// Вид меню; серое - чего сейчас не сделать, по `off`.
-    pub(super) fn view(&self, mut off: impl FnMut(KeyAction, &AreaRef) -> bool) -> OpenMenuView {
+    pub(super) fn view(&self, mut off: impl FnMut(KeyAction, &AreaKey) -> bool) -> OpenMenuView {
         let off = match &self.purpose {
             MenuPurpose::Acts { acts, area: at } => self
                 .visible_items
@@ -323,12 +323,12 @@ impl Menu {
             places: self
                 .places
                 .as_ref()
-                .map(|places| self.places_header(places)),
+                .map(|places| self.locations_header(places)),
         }
     }
 
     /// Шапка списка мест: сколько их и сколько видно.
-    fn places_header(&self, places: &PlacesHeader) -> PlacesView {
+    fn locations_header(&self, places: &LocationsHeader) -> LocationsView {
         let (at, total) = (self.visible_items.len(), self.items.len());
         let bits = places.hidden.unwrap_or(0);
         let hidden = self
@@ -341,7 +341,7 @@ impl Menu {
             hidden => Phrase::OfTotalHidden { at, total, hidden }.to_string(),
         };
 
-        PlacesView {
+        LocationsView {
             title: format!("{} · {total}", t(places.title)),
             name: places.name.clone(),
             counter,

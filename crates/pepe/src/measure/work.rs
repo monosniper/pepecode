@@ -3,7 +3,7 @@
 
 use std::collections::BTreeSet;
 
-use pepe_core::{Command, Cursor};
+use pepe_core::{Command, TextPosition};
 use pepe_ui::keys::KeyAction;
 use pepe_ui::measure::{
     self, COMPLETED, GRAMMAR, LANGUAGES, Measure, NEW_LINE, Percentile, RANK, RANKED, time,
@@ -41,7 +41,7 @@ pub(super) fn completion() -> Vec<Measure> {
         .exec
         .read::<Text>(&path)
         .map_or(0, TextView::revision);
-    let cursor = Cursor {
+    let caret_position = TextPosition {
         line: lines / 2,
         column: 0,
     };
@@ -49,7 +49,10 @@ pub(super) fn completion() -> Vec<Measure> {
     rig.bench.exec.send(TextsMsg::Edit {
         path: path.clone(),
         revision,
-        command: Command::SetCaret { cursor, select },
+        command: Command::SetCaret {
+            caret_position,
+            select,
+        },
         reveal: true,
     });
     rig.run_until_idle();
@@ -58,8 +61,8 @@ pub(super) fn completion() -> Vec<Measure> {
         .iter()
         .flat_map(|typed| std::iter::repeat_n(typed, 50))
     {
-        for stroke in NEW_LINE {
-            rig.key(stroke);
+        for shortcut in NEW_LINE {
+            rig.key(shortcut);
         }
         rig.wait_for_quiet();
         for (index, letter) in typed.chars().enumerate() {
@@ -85,7 +88,7 @@ pub(super) fn ranking() -> Vec<Measure> {
     let root = std::path::Path::new(&root)
         .canonicalize()
         .expect("проект ранжирования");
-    let (_, state) = measure::place("ranking", &[]);
+    let (_, state) = measure::create_project("ranking", &[]);
     let mut rig = MeasuredWindow::new(&root, &state, SIZE);
     rig.run_until_idle();
     let names = rig.bench.system.list_project_files(&root, &|| true).0.len();
@@ -121,7 +124,7 @@ pub(super) fn grammars() -> Vec<Measure> {
     let files: Vec<(&str, &str)> = (LANGUAGES.iter())
         .map(|&name| (name, if name == "a.rs" { rust } else { "x" }))
         .collect();
-    let (root, state) = measure::place("grammars", &files);
+    let (root, state) = measure::create_project("grammars", &files);
     let mut rig = MeasuredWindow::new(&root, &state, SIZE);
     rig.run_until_idle();
     let (mut out, mut seen) = (Vec::new(), BTreeSet::new());

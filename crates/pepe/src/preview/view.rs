@@ -1,16 +1,16 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::pen::{MarkdownSpot, ZoomState};
+use pepe_ui::draw::parts::{MarkdownPosition, ZoomState};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
     input::KeyAction,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
 /// Область предпросмотра файла `path`.
-pub fn preview_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(ComponentId::Preview, AreaId::Preview(path))
+pub fn preview_area(path: PathBuf) -> AreaKey {
+    AreaKey::new(ComponentId::Preview, AreaId::Preview(path))
 }
 
 /// Действия предпросмотра Markdown, в котором щёлкнули: копия выделенного.
@@ -57,5 +57,5 @@ pub struct PreviewSelection;
 impl ViewType for PreviewSelection {
     type Publisher = SinglePublisher<super::Preview>;
     type Id = ();
-    type Value = Option<(PathBuf, MarkdownSpot, MarkdownSpot)>;
+    type Value = Option<(PathBuf, MarkdownPosition, MarkdownPosition)>;
 }

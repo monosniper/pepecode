@@ -3,12 +3,12 @@
 
 use std::{path::Path, sync::Arc};
 
-use pepe_lib::lang::syntax::colors;
+use pepe_lib::lang::syntax::parse;
 use pepe_ui::{draw::TextDecorations, syntax::FileHighlight};
 
 use super::{
     harness::{Harness, in_both_orders},
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
@@ -46,7 +46,7 @@ fn folds(h: &Harness, name: &str) -> Vec<(usize, usize)> {
 
 /// Цвета всего текста `text`, разобранного отдельно.
 fn fresh(language: Language, text: &str) -> FileHighlight {
-    let parsed = colors(&mut Default::default(), language, text.as_bytes());
+    let parsed = parse(&mut Default::default(), language, text.as_bytes());
 
     parsed.unwrap().colors
 }
@@ -149,7 +149,7 @@ fn names(count: usize) -> Vec<String> {
 fn steps(h: &mut Harness) -> Vec<Vec<String>> {
     let mut order = Vec::new();
     loop {
-        let done = h.start();
+        let done = h.run_works();
         if done.is_empty() && !h.exec.receive_background() {
             return order;
         }
@@ -206,7 +206,7 @@ fn text_with_the_keys_goes_before_the_neighbour() {
         for key in ["a.rs", "b.rs"] {
             h.click(&h.text_area(key), 0, 0);
             h.exec.send(HighlightingMsg::Restart);
-            assert_eq!(h.start().len(), 2);
+            assert_eq!(h.run_works().len(), 2);
             assert_eq!(h.parsed()[0], key);
             h.settle();
             h.parsed();
@@ -225,7 +225,7 @@ fn language_switched_off_takes_the_colours_away() {
         h.settle();
         assert!(h.parsed().is_empty() && decorations(h, "a.rs").is_none());
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
-        let done = h.start();
+        let done = h.run_works();
         // Выключен посреди разбора: ответа не ждут.
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.finish(done);
@@ -245,7 +245,7 @@ fn missing_grammar_leaves_the_text_plain_until_it_is_installed() {
         h.key("x");
         h.settle();
         assert!(decorations(h, "a.rs").is_none() && decorations(h, "b.rs").is_none());
-        let failures = || h.see::<ObserverRecord>(&()).unwrap().failures.clone();
+        let failures = || h.see::<ObserverLog>(&()).unwrap().failures.clone();
         assert_eq!(failures(), ["грамматики нет"], "сказано один раз");
         h.exec.send(HighlightingMsg::Restart);
         h.settle();
@@ -276,7 +276,7 @@ fn panicked_parse_is_reported_and_the_next_edit_is_parsed() {
         h.settle();
         h.key("Ctrl+S");
         h.settle();
-        let failures = h.see::<ObserverRecord>(&()).unwrap().failures.len();
+        let failures = h.see::<ObserverLog>(&()).unwrap().failures.len();
         assert_eq!(failures, 1, "запись его не повторяет");
         assert_eq!(folds(h, "a.rs"), [(0, 1), (3, 4)], "известное цело");
         h.key("Backspace");
@@ -422,15 +422,16 @@ fn folded_lines_hide_and_come_back() {
 
 fn tint(h: &mut Harness, name: &str, from_tabs: bool) {
     let path = h.path(name);
-    h.exec.send(ObserverProbeMsg::Tint(FileColorsRequest {
-        path,
-        from_tabs,
-    }));
+    h.exec
+        .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
+            path,
+            from_tabs,
+        }));
 }
 
 /// Ответы на вопросы о кусках: число строк с цветами; `None` - цветов нет.
 fn tinted(h: &Harness) -> Vec<Option<usize>> {
-    let answers = h.see::<ObserverRecord>(&()).unwrap().tints.iter();
+    let answers = h.see::<ObserverLog>(&()).unwrap().tints.iter();
     let lines = answers.map(|it| match it {
         Reply::Answered(colors) => colors.as_ref().map(|it| it.len()),
         other => panic!("{other:?}"),
@@ -501,7 +502,7 @@ fn pieces_do_not_outrun_the_shown_text() {
         for name in &names[1..] {
             tint(h, name, false);
         }
-        assert_eq!(h.start().len(), 4);
+        assert_eq!(h.run_works().len(), 4);
         // Показанный, затем последний спрошенный.
         assert_eq!(h.parsed()[..2], ["f00.rs", "f07.rs"]);
         h.settle();

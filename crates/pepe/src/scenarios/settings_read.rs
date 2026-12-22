@@ -5,8 +5,8 @@ use std::{fs, path::PathBuf};
 
 use pepe_ui::{
     draw::{
-        Icon, USUAL,
-        pen::{KeySpot, SettingsPart, SettingsSpot},
+        DEFAULT_STYLE, Icon,
+        parts::{KeySpot, SettingsPart, SettingsSpot},
     },
     keys::{Context, Group, KeyAction},
     text::{Phrase, UiText, t},
@@ -20,8 +20,8 @@ use crate::{
     disk::msg::DiskMsg,
     exec::{
         ComponentId,
-        input::{Button, InputSource},
-        view::{AreaId, AreaRef, Point, PointerTarget},
+        input::{Button, HitSpot},
+        view::{AreaId, AreaKey, Point, PointerTarget},
     },
     popup::view::OpenMenu,
     settings_screen::view::SCREEN,
@@ -67,7 +67,7 @@ fn applied(h: &mut Harness, text: &str) {
 
 /// Подпись сочетания действия `act` в опубликованном виде.
 fn label(h: &Harness, act: KeyAction) -> String {
-    h.exec.views().look().keys.get(act).to_owned()
+    h.exec.views().style().keys.get(act).to_owned()
 }
 
 /// Подпись действия `act` при настройках по умолчанию.
@@ -148,7 +148,7 @@ fn same_settings_text_is_applied_once() {
             if h.notice().map(|(text, _)| text.to_owned()) == told {
                 break;
             }
-            let done = h.start();
+            let done = h.run_works();
             h.finish(done);
             while h.exec.receive_background() {}
         }
@@ -175,8 +175,8 @@ impl Harness {
     }
 }
 
-fn menu_area() -> AreaRef {
-    AreaRef::new(ComponentId::Popup, AreaId::Menu)
+fn menu_area() -> AreaKey {
+    AreaKey::new(ComponentId::Popup, AreaId::Menu)
 }
 
 /// Строки меню текста подписаны сочетаниями из файла настроек, а не умолчаниями.
@@ -187,7 +187,7 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
         h.open("a.txt", false);
         h.key("Ctrl+A");
         let at = h.at(&h.text_area("a.txt"), 0, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         let copy = pepe_lib::popup::menu_label(KeyAction::EditCopy, false).0;
         let menu = h.see::<OpenMenu>(&()).expect("меню");
         let item = menu.items.iter().find(|item| item.text == copy);
@@ -207,7 +207,10 @@ fn rows_of_the_text_menu_take_keys_from_the_settings_file() {
         );
         assert!(find(&usual(KeyAction::EditCopy)).is_none(), "умолчания нет");
         let blame = pepe_lib::popup::menu_label(KeyAction::GitBlame, false).0;
-        assert_eq!(find(blame).map(|it| it.color), Some(USUAL.theme.text));
+        assert_eq!(
+            find(blame).map(|it| it.color),
+            Some(DEFAULT_STYLE.theme.text)
+        );
     });
 }
 
@@ -216,10 +219,10 @@ fn under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     h.exec.move_pointer(at);
     let over = h
         .see::<PointerTarget>(&())
-        .and_then(|hot| hot.hovered.clone());
+        .and_then(|hovered| hovered.hovered.clone());
 
     match over {
-        Some((_, InputSource::Settings(spot))) => Some(spot),
+        Some((_, HitSpot::Settings(spot))) => Some(spot),
         _ => None,
     }
 }
@@ -265,7 +268,7 @@ fn keys_tab_shows_groups_changed_names_and_taken_chips() {
         assert!(on_screen(h, Group::General.name()).is_some());
         assert!(on_screen(h, &Phrase::ChangedActs(2).to_string()).is_some());
         assert!(on_screen(h, t(UiText::ResetAll)).is_some());
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         let find = on_screen(h, KeyAction::FindFile.name()).expect("строка поиска файла");
         assert_eq!(find.color, theme.accent, "изменённое");
         let save = on_screen(h, KeyAction::FileSave.name()).expect("строка записи");
@@ -323,11 +326,11 @@ fn record_surface_shows_the_candidate_the_verdict_and_both_buttons() {
             ),
             "{spot:?}"
         );
-        h.press(middle(&chip), Button::Left);
+        h.click_at(middle(&chip), Button::Left);
         h.settle();
         h.key("Ctrl+W");
         h.work();
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         let candidate = on_screen(h, "Ctrl+W").expect("плашка записи");
         assert_eq!(candidate.color, theme.dim);
         let why = Phrase::WorksHere {

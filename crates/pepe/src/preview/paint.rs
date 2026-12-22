@@ -5,13 +5,13 @@ use std::{
     time::Instant,
 };
 
-use pepe_lib::viewers::{preview::Preview as Ready, zoom::zoom_in};
+use pepe_lib::viewers::{preview::PreviewContent, zoom::zoom_in};
 use pepe_ui::draw::{
     self, DrawList, UiStyle,
     layout::SPACE,
-    pen::{
-        Document, DocumentHit, ImageView, MarkdownSpot, Pen, PreviewSpot, TableText, ViewSpot,
-        zoom_off,
+    parts::{
+        Document, DocumentSpot, ImageView, MarkdownPosition, Painter, PreviewSpot, TableText,
+        ViewerSpot, is_zoom_disabled,
     },
 };
 
@@ -19,7 +19,7 @@ use super::{TextPreview, view::preview_area};
 use crate::{
     exec::{
         ViewReader,
-        input::{Cursor, HitInfo, InputSource, PassThrough},
+        input::{CursorIcon, HitInfo, HitSpot, PassThrough},
         view::{Point, Rect},
     },
     panes::view::{PaneRects, text_area},
@@ -29,30 +29,30 @@ use crate::{
 
 /// Место предпросмотра `path` без границы над текстом и зазор перед ним; нет места - не на
 /// экране.
-fn place(path: &Path, seen: &ViewReader) -> Option<(Rect, usize)> {
-    seen.place(&preview_area(path.to_owned()))?;
-    let (area, gap) = seen.read::<PaneRects>(&())?.1?;
+fn preview_rect(path: &Path, views: &ViewReader) -> Option<(Rect, usize)> {
+    views.place(&preview_area(path.to_owned()))?;
+    let (area, gap) = views.read::<PaneRects>(&())?.1?;
 
     Some((area.into(), gap))
 }
 
 /// Место картинки SVG `path`.
-pub(super) fn svg_area(path: &Path, seen: &ViewReader) -> Option<Rect> {
-    place(path, seen).map(|(rect, _)| rect)
+pub(super) fn svg_area(path: &Path, views: &ViewReader) -> Option<Rect> {
+    preview_rect(path, views).map(|(rect, _)| rect)
 }
 
 /// Левый край текста и правый край предпросмотра `path`: по ним тянут границу.
-pub(super) fn divider_range(path: &Path, seen: &ViewReader) -> Option<(f64, f64)> {
-    let (rect, _) = place(path, seen)?;
-    let text = seen.place(&text_area(path.to_owned()))?.1.rect;
+pub(super) fn divider_range(path: &Path, views: &ViewReader) -> Option<(f64, f64)> {
+    let (rect, _) = preview_rect(path, views)?;
+    let text = views.place(&text_area(path.to_owned()))?.1.rect;
 
     Some((text.x, rect.x + rect.width))
 }
 
 /// Доля прокрутки текста `path` в `now`: нарисованный верх (с плавной прокруткой) к последнему
 /// ряду.
-fn scroll_fraction(path: &PathBuf, seen: &ViewReader, now: Instant) -> f32 {
-    let Some(view) = seen.read::<Viewport>(path) else {
+fn scroll_fraction(path: &PathBuf, views: &ViewReader, now: Instant) -> f32 {
+    let Some(view) = views.read::<Viewport>(path) else {
         return 0.0;
     };
     let rows = (view.total.saturating_sub(1)).max(1) as f32;
@@ -75,17 +75,17 @@ pub(super) struct MarkdownLayout {
 pub(super) fn markdown_layout(
     path: &PathBuf,
     shot: &TextPreview,
-    (seen, now): (&ViewReader, Instant),
+    (views, now): (&ViewReader, Instant),
 ) -> Option<MarkdownLayout> {
-    let Some(Ready::Markdown(blocks)) = &shot.parsed else {
+    let Some(PreviewContent::Markdown(blocks)) = &shot.parsed else {
         return None;
     };
-    let (rect, _) = place(path, seen)?;
+    let (rect, _) = preview_rect(path, views)?;
     let area = rect.area();
-    let document = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
-        pen.markdown_layout(blocks, area.width)
+    let document = with_measuring_pen(views.style(), views.fonts(), |painter| {
+        painter.markdown_layout(blocks, area.width)
     });
-    let shift = document.shift(area.height, scroll_fraction(path, seen, now));
+    let shift = document.shift(area.height, scroll_fraction(path, views, now));
 
     Some(MarkdownLayout {
         document,
@@ -100,26 +100,26 @@ impl MarkdownLayout {
     }
 
     /// Место текста под точкой окна `at`.
-    pub(super) fn spot(&self, at: Point, seen: &ViewReader) -> Option<MarkdownSpot> {
+    pub(super) fn position_at(&self, at: Point, views: &ViewReader) -> Option<MarkdownPosition> {
         let local = self.local(at);
 
-        with_measuring_pen(seen.look(), seen.fonts(), |pen| {
-            self.document.spot(local, self.shift, pen)
+        with_measuring_pen(views.style(), views.fonts(), |painter| {
+            self.document.position_at(local, self.shift, painter)
         })
     }
 
-    fn pointed(&self, at: Point, seen: &ViewReader) -> DocumentHit {
+    fn pointed(&self, at: Point, views: &ViewReader) -> DocumentSpot {
         let local = self.local(at);
 
-        with_measuring_pen(seen.look(), seen.fonts(), |pen| {
-            self.document.hit_at(local, self.shift, pen)
+        with_measuring_pen(views.style(), views.fonts(), |painter| {
+            self.document.hit_at(local, self.shift, painter)
         })
     }
 
     /// Адрес ссылки под точкой окна `at`.
-    pub(super) fn link(&self, at: Point, seen: &ViewReader) -> Option<String> {
-        match self.pointed(at, seen) {
-            DocumentHit::Link(url) => Some(url),
+    pub(super) fn link(&self, at: Point, views: &ViewReader) -> Option<String> {
+        match self.pointed(at, views) {
+            DocumentSpot::Link(url) => Some(url),
             _ => None,
         }
     }
@@ -131,23 +131,23 @@ pub(super) fn under(
     path: &PathBuf,
     shot: &TextPreview,
     (at, now): (Point, Instant),
-    seen: &ViewReader,
+    views: &ViewReader,
 ) -> HitInfo {
-    let Some((rect, gap)) = place(path, seen) else {
+    let Some((rect, gap)) = preview_rect(path, views) else {
         return HitInfo::default();
     };
-    let at_spot = |source, cursor| HitInfo {
-        source: InputSource::Preview(source),
-        cursor,
+    let at_spot = |hit_spot, cursor_icon| HitInfo {
+        spot: HitSpot::Preview(hit_spot),
+        cursor_icon,
         ..HitInfo::default()
     };
     // Граница во всю высоту: зазор перед панелью таблицы или по половине зазора у текста.
     let grip = match gap {
-        0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
+        0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
         gap => gap as f64,
     };
     if at.x - rect.x < grip {
-        return at_spot(PreviewSpot::Grip, Cursor::EwResize);
+        return at_spot(PreviewSpot::Grip, CursorIcon::EwResize);
     }
     if !rect.contains(at) {
         let past = PassThrough {
@@ -162,37 +162,38 @@ pub(super) fn under(
         };
     }
     match &shot.parsed {
-        Some(Ready::Markdown(_)) => {
-            let Some(laid) = markdown_layout(path, shot, (seen, now)) else {
+        Some(PreviewContent::Markdown(_)) => {
+            let Some(laid) = markdown_layout(path, shot, (views, now)) else {
                 return HitInfo::default();
             };
-            let spot = laid
-                .spot(at, seen)
+            let click_group = laid
+                .position_at(at, views)
                 .map_or((0, 0), |it| (it.block, it.offset));
-            let (source, cursor) = match laid.pointed(at, seen) {
-                DocumentHit::Link(_) => (PreviewSpot::Link, Cursor::Pointer),
-                DocumentHit::Text => (PreviewSpot::Text, Cursor::Text),
-                DocumentHit::Nothing => (PreviewSpot::Text, Cursor::Default),
+            let (spot, cursor_icon) = match laid.pointed(at, views) {
+                DocumentSpot::Link(_) => (PreviewSpot::Link, CursorIcon::Pointer),
+                DocumentSpot::Text => (PreviewSpot::Text, CursorIcon::Text),
+                DocumentSpot::Nothing => (PreviewSpot::Text, CursorIcon::Default),
             };
 
             HitInfo {
-                click_group: spot,
-                ..at_spot(source, cursor)
+                click_group,
+                ..at_spot(spot, cursor_icon)
             }
         }
-        Some(Ready::Svg(svg)) => {
+        Some(PreviewContent::Svg(svg)) => {
             let Some(picture) = &svg.picture else {
                 return HitInfo::default();
             };
             let room = (rect.width as usize, rect.height as usize);
             let zoom = zoom_in(picture, shot.zoom, room).scale;
             let local = (at.x - rect.x, at.y - rect.y);
-            let (_, places) =
-                with_measuring_pen(seen.look(), seen.fonts(), |pen| pen.zoom_places(room));
+            let (_, places) = with_measuring_pen(views.style(), views.fonts(), |painter| {
+                painter.zoom_button_rects(room)
+            });
             match places.into_iter().find(|(_, place)| place.contains(local)) {
-                Some((button, _)) if zoom_off(button, zoom) => HitInfo::default(),
-                Some((button, _)) => at_spot(PreviewSpot::Zoom(button), Cursor::Pointer),
-                None => at_spot(PreviewSpot::Picture, Cursor::Grab),
+                Some((button, _)) if is_zoom_disabled(button, zoom) => HitInfo::default(),
+                Some((button, _)) => at_spot(PreviewSpot::Zoom(button), CursorIcon::Pointer),
+                None => at_spot(PreviewSpot::Picture, CursorIcon::Grab),
             }
         }
         _ => HitInfo::default(),
@@ -203,55 +204,53 @@ pub(super) fn under(
 /// разобранное - пусто, без мигания чужим содержимым.
 pub(super) fn paint(
     path: &PathBuf,
-    (shot, chosen): (&TextPreview, Option<(MarkdownSpot, MarkdownSpot)>),
+    (shot, chosen): (&TextPreview, Option<(MarkdownPosition, MarkdownPosition)>),
     now: Instant,
-    (look, seen): (&UiStyle, &ViewReader),
+    (style, views): (&UiStyle, &ViewReader),
     out: &mut DrawList,
 ) {
-    let Some((rect, gap)) = place(path, seen) else {
+    let Some((rect, gap)) = preview_rect(path, views) else {
         return;
     };
     let whole = rect.area();
-    let area = draw::Area {
+    let within = draw::PixelRect {
         left: whole.left + gap,
         width: whole.width.saturating_sub(gap),
         ..whole
     };
-    let room = (area.width, area.height);
-    let pen = &mut Pen {
+    let room = (within.width, within.height);
+    let painter = &mut Painter {
         out,
-        look,
-        fonts: seen.fonts(),
+        style,
+        fonts: views.fonts(),
     };
     match &shot.parsed {
-        Some(Ready::Table(shape)) => {
+        Some(PreviewContent::Table(shape)) => {
             let (Some(text), Some(view), Some(caret)) = (
-                seen.read::<Text>(path),
-                seen.read::<Viewport>(path),
-                seen.read::<Caret>(path),
+                views.read::<Text>(path),
+                views.read::<Viewport>(path),
+                views.read::<Caret>(path),
             ) else {
                 return;
             };
             let snapshot = &text.snapshot;
             let line = |index: usize| snapshot.line(index);
-            let origin = view.top.floor() as usize;
-            let first = |row: usize| first_line(&view.rows, origin, row);
+            let cause = view.top.floor() as usize;
+            let first = |row: usize| first_line(&view.rows, cause, row);
             let sheet = TableText {
                 shape,
                 lines: snapshot.line_count(),
                 line: &line,
                 rows: view.total,
                 first: &first,
-                cursor: (caret.cursor.line, caret.cursor.column),
+                position: (caret.position.line, caret.position.column),
                 top: view.top,
             };
-            pen.part(area, |pen| pen.table(room, &sheet));
+            painter.part(within, |painter| painter.table(room, &sheet));
         }
-        Some(Ready::Svg(svg)) => {
-            let lit = match seen.hovered_source(&preview_area(path.clone())) {
-                Some(InputSource::Preview(PreviewSpot::Zoom(button))) => {
-                    Some(ViewSpot::Zoom(button))
-                }
+        Some(PreviewContent::Svg(svg)) => {
+            let hovered = match views.hovered_spot(&preview_area(path.clone())) {
+                Some(HitSpot::Preview(PreviewSpot::Zoom(button))) => Some(ViewerSpot::Zoom(button)),
                 _ => None,
             };
             let shot_view = svg.picture.as_ref().map(|picture| ImageView {
@@ -261,13 +260,15 @@ pub(super) fn paint(
                 video: false,
             });
             let error = svg.error.as_deref();
-            pen.part(area, |pen| pen.svg(room, (shot_view, error), lit));
+            painter.part(within, |painter| {
+                painter.svg(room, (shot_view, error), hovered)
+            });
         }
         ready => {
-            let laid = markdown_layout(path, shot, (seen, now));
+            let laid = markdown_layout(path, shot, (views, now));
             let empty;
             let (document, shift) = match &laid {
-                Some(laid) if matches!(ready, Some(Ready::Markdown(_))) => {
+                Some(laid) if matches!(ready, Some(PreviewContent::Markdown(_))) => {
                     (&laid.document, laid.shift)
                 }
                 _ => {
@@ -275,17 +276,19 @@ pub(super) fn paint(
                     (&empty, 0.0)
                 }
             };
-            pen.part(area, |pen| pen.markdown(room, document, shift, chosen));
+            painter.part(within, |painter| {
+                painter.markdown(room, document, shift, chosen)
+            });
         }
     }
 }
 
-/// Строка, которая начинается в ряду `row`, по видимым рядам `rows` с ряда `origin`; ряды ниже
+/// Строка, которая начинается в ряду `row`, по видимым рядам `rows` с ряда `cause`; ряды ниже
 /// видимых - по строке на ряд.
-// ponytail: ряды ниже видимых текста считаются без переноса и свёрток; брать их у `Texts`, если
+// Ограничение: ряды ниже видимых текста считаются без переноса и свёрток; брать их у `Texts`, если
 // таблица крупным кодом станет выше текста.
-fn first_line(rows: &[crate::texts::view::Row], origin: usize, row: usize) -> Option<usize> {
-    let index = row.checked_sub(origin)?;
+fn first_line(rows: &[crate::texts::view::Row], cause: usize, row: usize) -> Option<usize> {
+    let index = row.checked_sub(cause)?;
     if let Some(it) = rows.get(index) {
         return (it.row_in_line == 0).then_some(it.line);
     }

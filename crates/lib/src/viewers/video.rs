@@ -7,7 +7,7 @@ use crate::text::{Phrase, UiText, t};
 use crate::{infra::process::output, viewers::picture::Picture};
 
 /// Сколько ждать ffprobe и ffmpeg: битый или сетевой файл не держит поток вечно.
-const LIMIT: Duration = Duration::from_secs(30);
+const VIDEO_TOOL_TIMEOUT: Duration = Duration::from_secs(30);
 
 /// Видео ли файл: по расширению.
 pub fn is_video(path: &Path) -> bool {
@@ -34,7 +34,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
         .chain([video])
         .collect();
     let probe = crate::platform::low_priority(&probe);
-    let probed = output(&probe[0], &probe[1..], None, LIMIT).map_err(|error| {
+    let probed = output(&probe[0], &probe[1..], None, VIDEO_TOOL_TIMEOUT).map_err(|error| {
         Phrase::NeedPackage {
             error: &error,
             package: "ffmpeg",
@@ -58,7 +58,7 @@ pub fn open(path: &Path) -> Result<(Picture, String), String> {
     let tail = ["-frames:v", "1", "-f", "image2pipe", "-vcodec", "png", "-"].map(OsStr::new);
     let grab: Vec<&OsStr> = grab.into_iter().chain([video]).chain(tail).collect();
     let grab = crate::platform::low_priority(&grab);
-    let frame = output(&grab[0], &grab[1..], None, LIMIT).map_err(|error| {
+    let frame = output(&grab[0], &grab[1..], None, VIDEO_TOOL_TIMEOUT).map_err(|error| {
         Phrase::NeedPackage {
             error: &error,
             package: "ffmpeg",

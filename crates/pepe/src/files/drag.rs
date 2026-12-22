@@ -7,17 +7,13 @@ use std::{
 };
 
 use pepe_lib::{
-    editor::cursor_tracking::drag_speed,
+    editor::caret_tracking::drag_speed,
     files::file_moves::{can_drop, drop_dir},
     infra::util::name,
     keymap::Gesture,
 };
 use pepe_ui::{
-    draw::{
-        DrawList, Face, TooltipLabel, UiStyle,
-        hits::{HitTarget, HitZone},
-        pen::row_height,
-    },
+    draw::{DrawList, Face, TooltipLabel, UiStyle, parts::row_height},
     text::Phrase,
 };
 
@@ -85,36 +81,42 @@ impl ComputeView<Area> for DragLabel {
 
 impl ComputeView<Place> for DragLabel {
     /// Левый верх; размер подписи - по её словам.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let shift = LABEL_OFFSET * f64::from(seen.look().scale.ui);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let shift = LABEL_OFFSET * f64::from(views.style().scale.ui);
 
         Rect::new(self.at.x + shift, self.at.y + shift, 1.0, 1.0).into()
     }
 }
 
 impl DragLabel {
-    pub(super) fn paint(&self, rect: Rect, look: &UiStyle, seen: &ViewReader, out: &mut DrawList) {
+    pub(super) fn paint(
+        &self,
+        rect: Rect,
+        style: &UiStyle,
+        views: &ViewReader,
+        out: &mut DrawList,
+    ) {
         let chip = TooltipLabel {
             face: Face::Body,
             text: &self.name,
             hint: &self.more,
         };
         let at = (rect.x as f32, (rect.y as f32).round() as i32);
-        chip.paint(out, look, seen.fonts(), at);
+        chip.paint(out, style, views.fonts(), at);
     }
 }
 
 /// Скорость прокрутки дерева, в строках в секунду, пока перетаскиваемое держат в точке `at`: у
 /// верхнего и нижнего края дерева, иначе ноль.
-pub(super) fn autoscroll_speed(at: Point, seen: &ViewReader) -> f64 {
-    let (Some((_, panel)), Some((_, tree))) = (seen.place(&PANEL), seen.place(&TREE)) else {
+pub(super) fn autoscroll_speed(at: Point, views: &ViewReader) -> f64 {
+    let (Some((_, panel)), Some((_, tree))) = (views.place(&PANEL), views.place(&TREE)) else {
         return 0.0;
     };
     let (panel, tree) = (panel.rect, tree.rect);
     if !(panel.x..panel.x + panel.width).contains(&at.x) {
         return 0.0;
     }
-    let row = row_height(seen.look().scale.ui) as f64;
+    let row = row_height(views.style().scale.ui) as f64;
 
     drag_speed(at.y - tree.y, row, tree.height - row, row)
 }
@@ -124,21 +126,15 @@ impl Files {
     /// панели - корень. `pull` - сколько секунд указатель стоит у края: автопрокрутка дерева.
     pub(super) fn drag_to(&mut self, at: Point, pull: Option<f64>, cx: &mut Cx<Self>) {
         let panel = cx.views().place(&PANEL);
-        let zone = match panel.is_some_and(|(_, place)| place.rect.contains(at)) {
-            true => HitZone::Panel,
-            false => HitZone::Pane,
-        };
+        let over_panel = panel.is_some_and(|(_, place)| place.rect.contains(at));
         // Строка - только под указателем над панелью: над текстом на той же высоте папки нет.
-        let row = (zone == HitZone::Panel)
-            .then(|| self.row_at(at, cx))
-            .flatten();
+        let row = over_panel.then(|| self.row_at(at, cx)).flatten();
         let copy = is_copy(cx);
         let (Some(shelf), Some(held)) = (self.tree.get_mut(&(), cx), &mut self.pressed_rows) else {
             return;
         };
-        let target = row.map_or(HitTarget::Nothing, HitTarget::Row);
         let listed = self.panel.get(&()).is_some_and(|it| !it.lists.is_empty());
-        let dir = drop_dir(&shelf.tree, target, zone).filter(|_| !listed);
+        let dir = drop_dir(&shelf.tree, row, over_panel).filter(|_| !listed);
         let dir = dir.filter(|dir| can_drop(&held.paths, dir, copy));
         let folded = row
             .and_then(|row| shelf.tree.nodes().get(row))
@@ -152,7 +148,7 @@ impl Files {
             let page = cx
                 .views()
                 .place(&TREE)
-                .map_or(0.0, |(_, place)| page(place.rect.height, cx.look()));
+                .map_or(0.0, |(_, place)| page(place.rect.height, cx.style()));
             let rows = shelf.rows(page);
             shelf
                 .scroll

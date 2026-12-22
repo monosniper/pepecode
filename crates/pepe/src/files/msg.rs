@@ -6,19 +6,19 @@ use crate::exec::work::Answer;
 
 #[derive(Debug)]
 pub enum FilesMsg {
-    /// Каталог прочитан; `loud` - его раскрыл пользователь: отказ - в строку статуса.
+    /// Каталог прочитан; `report_errors` - его раскрыл пользователь: отказ - в строку статуса.
     FolderContents {
         dir: PathBuf,
         report_errors: bool,
         answer: Answer<Result<Vec<DiskEntry>, String>>,
     },
     /// Клавиши - панели файлов; спрятанная показывается, а та, у которой они были, прячется.
-    TogglePanel,
+    TogglePanelFocus,
     /// Показать в дереве каталог или файл проекта.
     Reveal(PathBuf),
     /// Каталоги прошлого сеанса раскрываются, как только появятся в дереве.
     RestoreExpanded(Vec<PathBuf>),
-    /// На диске сделано: каталоги с путями `changed` перечитать, `chosen` выбрать, как только они
+    /// На диске сделано: каталоги с путями `changed` перечитать, `paths_to_select` выбрать, как только они
     /// появятся в дереве.
     Done {
         changed: Vec<PathBuf>,

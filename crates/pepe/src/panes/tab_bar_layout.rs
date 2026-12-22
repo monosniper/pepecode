@@ -7,18 +7,18 @@ use pepe_lib::{
     infra::util::name,
 };
 use pepe_ui::draw::{
-    Area, Face, Fonts, Rect, UiStyle,
-    pen::{TAB_ROWS, tab_places, tab_row_top, tab_slot, tab_spread, tab_width},
+    Face, Fonts, PixelRect, Rect, UiStyle,
+    parts::{TAB_ROWS, tab_rects, tab_row_top, tab_slot, tab_spread, tab_width},
 };
 
 use crate::exec::view::Point;
 
 /// Ширины вкладок файлов `row`.
-fn tab_widths(row: &[PathBuf], look: &UiStyle, fonts: &Fonts) -> Vec<f32> {
+fn tab_widths(row: &[PathBuf], style: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     let width = |path| {
         tab_width(
-            fonts.width(Face::Body, &name(path), look.scale),
-            look.scale.ui,
+            fonts.width(Face::Body, &name(path), style.scale),
+            style.scale.ui,
         )
     };
 
@@ -26,14 +26,14 @@ fn tab_widths(row: &[PathBuf], look: &UiStyle, fonts: &Fonts) -> Vec<f32> {
 }
 
 /// Сколько рядов занимают на экране вкладки `row` в полосе шириной `width`.
-pub(super) fn row_count(row: &[PathBuf], width: usize, look: &UiStyle, fonts: &Fonts) -> usize {
-    let (rows, _) = tab_row(look.scale.ui, &tab_widths(row, look, fonts), width, 0);
+pub(super) fn row_count(row: &[PathBuf], width: usize, style: &UiStyle, fonts: &Fonts) -> usize {
+    let (rows, _) = tab_row(style.scale.ui, &tab_widths(row, style, fonts), width, 0);
 
     rows.min(TAB_ROWS)
 }
 
 pub(super) struct TabBarLayout {
-    pub(super) area: Area,
+    pub(super) area: PixelRect,
     ui_scale: f32,
     widths: Vec<f32>,
     /// Ряд, левый и правый край каждой вкладки.
@@ -45,18 +45,18 @@ pub(super) struct TabBarLayout {
 impl TabBarLayout {
     pub(super) fn new(
         row: &[PathBuf],
-        area: Area,
+        rect: PixelRect,
         first_visible_row: usize,
-        look: &UiStyle,
+        style: &UiStyle,
         fonts: &Fonts,
     ) -> Self {
-        let ui_scale = look.scale.ui;
-        let widths = tab_widths(row, look, fonts);
+        let ui_scale = style.scale.ui;
+        let widths = tab_widths(row, style, fonts);
 
         TabBarLayout {
-            area,
+            area: rect,
             ui_scale,
-            places: tab_places(ui_scale, &widths, area.width),
+            places: tab_rects(ui_scale, &widths, rect.width),
             widths,
             first_visible_row,
         }
@@ -95,9 +95,9 @@ impl TabBarLayout {
         let (above, height) = (tab_row_top(0, self.ui_scale) as i32, self.height());
         let row = row as i32 - self.first_visible_row as i32;
         let top = above + row * height as i32 + shift.1.round() as i32;
-        let seen = top + height as i32 > above && top < self.area.height as i32;
+        let is_visible = top + height as i32 > above && top < self.area.height as i32;
 
-        seen.then_some(Rect {
+        is_visible.then_some(Rect {
             left: left + shift.0,
             top,
             width: (right + shift.0) - (left + shift.0),

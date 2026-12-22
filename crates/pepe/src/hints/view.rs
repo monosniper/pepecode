@@ -1,6 +1,6 @@
 use std::{ops::Range, path::PathBuf, sync::Arc};
 
-use pepe_core::{Cursor, Inlay};
+use pepe_core::{Inlay, TextPosition};
 use pepe_lib::hints::hover::InfoLine;
 
 use crate::exec::{SinglePublisher, ViewType};
@@ -34,7 +34,7 @@ impl ViewType for Hover {
 #[derive(Clone, Debug, PartialEq)]
 pub struct SignatureHintView {
     pub path: PathBuf,
-    pub at: Cursor,
+    pub at: TextPosition,
     pub label: String,
     pub active: Option<Range<usize>>,
     pub hint: String,

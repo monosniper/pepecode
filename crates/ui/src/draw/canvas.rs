@@ -1,6 +1,6 @@
 //! Холст кадра: область рисования, заливка, скругление, копирование, смешение цветов и волна.
 
-use crate::draw::Area;
+use crate::draw::PixelRect;
 
 /// Область кадра, в которую рисуют: координаты отсчитываются от её левого верхнего угла,
 /// за её края рисунок не выходит.
@@ -8,36 +8,36 @@ pub struct Canvas<'a> {
     pub(crate) pixels: &'a mut [u32],
     /// Ширина кадра.
     pub(crate) stride: usize,
-    pub(crate) area: Area,
+    pub(crate) rect: PixelRect,
 }
 
 impl<'a> Canvas<'a> {
-    /// `pixels` - кадр шириной `stride` в формате 0x00RRGGBB; `area` лежит внутри него.
-    pub fn new(pixels: &'a mut [u32], stride: usize, area: Area) -> Self {
-        debug_assert!(area.left + area.width <= stride);
-        debug_assert!((area.top + area.height) * stride <= pixels.len());
+    /// `pixels` - кадр шириной `stride` в формате 0x00RRGGBB; `rect` лежит внутри него.
+    pub fn new(pixels: &'a mut [u32], stride: usize, rect: PixelRect) -> Self {
+        debug_assert!(rect.left + rect.width <= stride);
+        debug_assert!((rect.top + rect.height) * stride <= pixels.len());
         Self {
             pixels,
             stride,
-            area,
+            rect,
         }
     }
 
     /// Часть области: прямоугольник от `left`, `top` размером `width` на `height` внутри неё.
     /// Рисунок в части не выходит за её края.
     pub fn sub_area(&mut self, left: usize, top: usize, width: usize, height: usize) -> Canvas<'_> {
-        let (left, top) = (left.min(self.area.width), top.min(self.area.height));
-        let area = Area {
-            left: self.area.left + left,
-            top: self.area.top + top,
-            width: width.min(self.area.width - left),
-            height: height.min(self.area.height - top),
+        let (left, top) = (left.min(self.rect.width), top.min(self.rect.height));
+        let rect = PixelRect {
+            left: self.rect.left + left,
+            top: self.rect.top + top,
+            width: width.min(self.rect.width - left),
+            height: height.min(self.rect.height - top),
         };
 
         Canvas {
             pixels: &mut *self.pixels,
             stride: self.stride,
-            area,
+            rect,
         }
     }
 
@@ -56,7 +56,7 @@ impl<'a> Canvas<'a> {
             use crate::draw::draw_log::{Kind, log_drawn};
             let place = (left, top as f32, right, top as f32 + height as f32);
             let kind = if picture { Kind::Picture } else { Kind::Rect };
-            log_drawn(kind, self.area, place, color);
+            log_drawn(kind, self.rect, place, color);
         }
     }
 
@@ -66,12 +66,12 @@ impl<'a> Canvas<'a> {
 
     /// Пиксели строки `y` области; ниже её края - пустой срез.
     pub(crate) fn row(&mut self, y: usize) -> &mut [u32] {
-        if y >= self.area.height {
+        if y >= self.rect.height {
             return &mut [];
         }
-        let start = (self.area.top + y) * self.stride + self.area.left;
+        let start = (self.rect.top + y) * self.stride + self.rect.left;
 
-        &mut self.pixels[start..start + self.area.width]
+        &mut self.pixels[start..start + self.rect.width]
     }
 
     /// Копирует первые `rows` строк картинки `pixels` шириной `width` так, что её левый верхний
@@ -85,7 +85,7 @@ impl<'a> Canvas<'a> {
     ) {
         let edges = (left as f32, (left + width) as f32);
         self.log_shape(true, edges, top as i32, rows, 0);
-        let columns = width.min(self.area.width.saturating_sub(left));
+        let columns = width.min(self.rect.width.saturating_sub(left));
         for (row, source) in pixels.chunks_exact(width).take(rows).enumerate() {
             let Ok(y) = usize::try_from(top + row as i64) else {
                 continue;
@@ -158,7 +158,7 @@ impl<'a> Canvas<'a> {
     /// Закрашивает колонки от `left` до `right` в полосе с верхом `top` и высотой `height`.
     pub(crate) fn fill(&mut self, left: f32, right: f32, top: i32, height: usize, color: u32) {
         self.note((left.round(), right.round()), top, height, color);
-        let column = |x: f32| (x.round().max(0.0) as usize).min(self.area.width);
+        let column = |x: f32| (x.round().max(0.0) as usize).min(self.rect.width);
         let columns = column(left)..column(right);
         for y in top.max(0)..top + height as i32 {
             if let Some(pixels) = self.row(y as usize).get_mut(columns.clone()) {
@@ -181,7 +181,7 @@ impl<'a> Canvas<'a> {
         let radius = radius.min((right - left) / 2.0).min(height as f32 / 2.0);
         let (first, last) = (
             left.floor().max(0.0) as usize,
-            (right.ceil() as usize).min(self.area.width),
+            (right.ceil() as usize).min(self.rect.width),
         );
         let bottom = top as f32 + height as f32;
         for y in top.max(0)..top + height as i32 {
@@ -233,7 +233,7 @@ impl<'a> Canvas<'a> {
         let (x0, x1) = (x.min(x + right * radius), x.max(x + right * radius));
         let (y0, y1) = (y.min(y + down * radius), y.max(y + down * radius));
         let first = x0.floor().max(0.0) as usize;
-        let last = (x1.ceil().max(0.0) as usize).min(self.area.width);
+        let last = (x1.ceil().max(0.0) as usize).min(self.rect.width);
         for row in y0.floor().max(0.0) as usize..y1.ceil().max(0.0) as usize {
             let Some(pixels) = self.row(row).get_mut(first..last.max(first)) else {
                 continue;
@@ -383,7 +383,7 @@ impl Canvas<'_> {
                 radius,
             )
         });
-        for y in 0..self.area.height {
+        for y in 0..self.rect.height {
             let middle = y as f32 + 0.5;
             let span = hole.and_then(|hole| Some((hole, hole.span(middle)?)));
             let row = self.row(y);
@@ -502,14 +502,14 @@ pub(super) mod tests {
     /// Область во весь кадр шириной `width`.
     pub(crate) fn whole(pixels: &mut [u32], width: usize) -> Canvas<'_> {
         let height = pixels.len() / width;
-        let area = Area {
+        let rect = PixelRect {
             left: 0,
             top: 0,
             width,
             height,
         };
 
-        Canvas::new(pixels, width, area)
+        Canvas::new(pixels, width, rect)
     }
 
     const BACKGROUND: u32 = crate::theme::Theme::DARK.background;
@@ -518,13 +518,13 @@ pub(super) mod tests {
     #[test]
     fn rounded_shape_fills_its_middle_and_leaves_its_corners() {
         let mut pixels = vec![0u32; 40 * 20];
-        let area = Area {
+        let rect = PixelRect {
             left: 0,
             top: 0,
             width: 40,
             height: 20,
         };
-        Canvas::new(&mut pixels, 40, area).round((4.0, 36.0), 2, 16, 8.0, 0xffffff);
+        Canvas::new(&mut pixels, 40, rect).round((4.0, 36.0), 2, 16, 8.0, 0xffffff);
         let at = |x: usize, y: usize| pixels[y * 40 + x];
 
         assert_eq!(
@@ -539,13 +539,13 @@ pub(super) mod tests {
     #[test]
     fn rounded_shape_past_the_right_edge_is_clipped() {
         let mut pixels = vec![0u32; 40 * 20];
-        let area = Area {
+        let rect = PixelRect {
             left: 0,
             top: 0,
             width: 40,
             height: 20,
         };
-        let mut canvas = Canvas::new(&mut pixels, 40, area);
+        let mut canvas = Canvas::new(&mut pixels, 40, rect);
         // Левый край у правого края холста, ровно на нём и за ним.
         for left in [37.3, 39.5, 40.0, 40.7] {
             canvas.round((left, left + 30.0), 2, 16, 4.0, 0xffffff);

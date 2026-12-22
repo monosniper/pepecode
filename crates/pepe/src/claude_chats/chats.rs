@@ -9,24 +9,24 @@ impl ClaudeChats {
     /// стенограмма создаётся и открывается вкладкой, и только когда она открыта, чат
     /// запускается - всё, что он напишет, дописывается к уже прочитанному тексту.
     pub(super) fn send_message(&mut self, text: String, cx: &mut Cx<Self>) {
-        let Some(home) = chat::home().filter(|_| !text.trim().is_empty()) else {
+        let Some(home) = chat::transcripts_dir().filter(|_| !text.trim().is_empty()) else {
             return;
         };
         let root = cx.read::<Project>(&()).cloned().unwrap_or_default();
         let shown = cx.read::<ShownFiles>(&()).and_then(|it| it.active());
-        if let Some(script) = shown.filter(|path| path.starts_with(&home)).cloned() {
-            let text_view = cx.read::<Text>(&script);
+        if let Some(transcript) = shown.filter(|path| path.starts_with(&home)).cloned() {
+            let text_view = cx.read::<Text>(&transcript);
             let first = text_view.map(|it| it.snapshot.line(0));
             let named = first.and_then(|first| {
                 let named = first.trim_end().strip_prefix(chat::TITLE)?;
 
                 Some(PathBuf::from(named))
             });
-            return self.send_to_transcript(script, named.unwrap_or(root), &text, cx);
+            return self.send_to_transcript(transcript, named.unwrap_or(root), &text, cx);
         }
         let title = format!("{}{}\n", chat::TITLE, root.display());
-        let made = Query::new(WorkQueue::FileOps, move |world| {
-            world.create_transcript(&home, &title)
+        let made = Query::new(WorkQueue::FileOps, move |system| {
+            system.create_transcript(&home, &title)
         });
         cx.query(made, move |answer| ClaudeChatsMsg::TranscriptCreated {
             root: root.clone(),
@@ -42,19 +42,19 @@ impl ClaudeChats {
         answer: Answer<Result<PathBuf, String>>,
         cx: &mut Cx<Self>,
     ) {
-        let script = match answer {
+        let transcript = match answer {
             Answer::Cached(made) | Answer::Fresh(made) => made,
             Answer::Failed => Err(NOTICE.into()),
         };
-        match script {
-            Ok(script) => {
-                self.pending_chats.insert(script.clone(), (root, text));
+        match transcript {
+            Ok(transcript) => {
+                self.pending_chats.insert(transcript.clone(), (root, text));
                 let how = OpenParams {
                     show: true,
                     ..OpenParams::default()
                 };
                 cx.send(TextsMsg::Open {
-                    path: script,
+                    path: transcript,
                     at: None,
                     how,
                 });
@@ -63,11 +63,11 @@ impl ClaudeChats {
         }
     }
 
-    /// Сообщение `text` чату стенограммы `script`; чата нет - он запускается командой из
+    /// Сообщение `text` чату стенограммы `transcript`; чата нет - он запускается командой из
     /// настроек в каталоге `root`.
     fn send_to_transcript(
         &mut self,
-        script: PathBuf,
+        transcript: PathBuf,
         root: PathBuf,
         text: &str,
         cx: &mut Cx<Self>,
@@ -77,23 +77,23 @@ impl ClaudeChats {
         let running = self
             .chats
             .get(&())
-            .and_then(|chats| chats.by_transcript.get(&script));
+            .and_then(|chats| chats.by_transcript.get(&transcript));
         let sub = match running {
             Some(_) => None,
             None => {
                 self.opened += 1;
                 let number = self.opened;
                 let command = cx.read::<ToolCommands>(&()).map(|it| it.claude.clone());
-                let session = (script.file_stem().unwrap_or_default())
+                let session = (transcript.file_stem().unwrap_or_default())
                     .to_string_lossy()
                     .into_owned();
                 let start = ChatStart {
                     command: command.unwrap_or_default(),
                     root,
                     session,
-                    transcript: script.clone(),
+                    transcript: transcript.clone(),
                 };
-                let said = move |signal| ClaudeChatsMsg::Signal(number, signal);
+                let said = move |signal| ClaudeChatsMsg::ProcessEvent(number, signal);
                 Some((number, cx.subscribe(ChatSubscription(start), said)))
             }
         };
@@ -106,18 +106,18 @@ impl ClaudeChats {
                 sub,
                 pending_turns: 0,
             };
-            chats.by_transcript.insert(script.clone(), chat);
+            chats.by_transcript.insert(transcript.clone(), chat);
             cx.send(DiskMsg::ChatTranscript {
-                path: script.clone(),
+                path: transcript.clone(),
                 live: true,
             });
         }
-        let Some(chat) = chats.by_transcript.get_mut(&script) else {
+        let Some(chat) = chats.by_transcript.get_mut(&transcript) else {
             return;
         };
         let id = chat.sub.id();
-        cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
-            world.send_to_chat(id, &text)
+        cx.notify(&chat.sub, Invalidation::Nothing, move |system| {
+            system.send_to_chat(id, &text)
         });
         chat.pending_turns += 1;
         chats.update_busy(now);
@@ -126,28 +126,31 @@ impl ClaudeChats {
     /// Процесс чата `number` сказал; чата нет - устаревшее, отброшено.
     pub(super) fn handle_signal(&mut self, number: u64, signal: ChatEvent, cx: &mut Cx<Self>) {
         let chats = self.chats.get(&());
-        let Some(script) = chats
+        let Some(transcript) = chats
             .and_then(|it| it.transcript_by_number(number))
             .cloned()
         else {
             return;
         };
         let update = match signal {
-            ChatEvent::Launched(Ok(())) => return log!("чат Claude: {}", script.display()),
+            ChatEvent::Launched(Ok(())) => return log!("чат Claude: {}", transcript.display()),
             ChatEvent::Launched(Err(error)) => {
                 cx.send(StatusMsg::Fail(error));
-                return self.stop(&script, cx);
+                return self.stop(&transcript, cx);
             }
             ChatEvent::Update(update) => update,
         };
         match update {
-            ChatUpdate::Appended(text) => cx.send(TextsMsg::Append { path: script, text }),
+            ChatUpdate::Appended(text) => cx.send(TextsMsg::Append {
+                path: transcript,
+                text,
+            }),
             ChatUpdate::FileEdited(path) => cx.send(DiskMsg::Recheck(path)),
             ChatUpdate::PermissionAsked(id, about, input) => {
                 log!("Claude просит разрешения: {about}");
                 if let Some(chats) = self.chats.get_mut(&(), cx) {
                     let ask = PermissionAsk {
-                        transcript: script,
+                        transcript,
                         id,
                         description: about,
                         input,
@@ -158,7 +161,7 @@ impl ClaudeChats {
             ChatUpdate::Done => {
                 let now = cx.now;
                 if let Some(chats) = self.chats.get_mut(&(), cx) {
-                    if let Some(chat) = chats.by_transcript.get_mut(&script) {
+                    if let Some(chat) = chats.by_transcript.get_mut(&transcript) {
                         chat.pending_turns = chat.pending_turns.saturating_sub(1);
                     }
                     chats.update_busy(now);
@@ -166,27 +169,29 @@ impl ClaudeChats {
             }
             ChatUpdate::Ended => {
                 cx.send(StatusMsg::Show(t(UiText::ChatEnded).into()));
-                self.stop(&script, cx);
+                self.stop(&transcript, cx);
             }
         }
     }
 
-    /// Чат стенограммы `script` останавливается вместе со своим процессом, его запросы разрешений
+    /// Чат стенограммы `transcript` останавливается вместе со своим процессом, его запросы разрешений
     /// отменяются, стенограмма снова проверяется на диске.
-    fn stop(&mut self, script: &Path, cx: &mut Cx<Self>) {
+    fn stop(&mut self, transcript: &Path, cx: &mut Cx<Self>) {
         let now = cx.now;
         let has = self
             .chats
             .get(&())
-            .is_some_and(|it| it.by_transcript.contains_key(script));
+            .is_some_and(|it| it.by_transcript.contains_key(transcript));
         let Some(chats) = self.chats.get_mut(&(), cx).filter(|_| has) else {
             return;
         };
-        chats.by_transcript.remove(script);
-        chats.permission_asks.retain(|ask| ask.transcript != script);
+        chats.by_transcript.remove(transcript);
+        chats
+            .permission_asks
+            .retain(|ask| ask.transcript != transcript);
         chats.update_busy(now);
         cx.send(DiskMsg::ChatTranscript {
-            path: script.to_owned(),
+            path: transcript.to_owned(),
             live: false,
         });
     }
@@ -207,8 +212,8 @@ impl ClaudeChats {
         if let Some(chat) = chats.by_transcript.get(&ask.transcript) {
             let (sub, id) = (chat.sub.id(), ask.id);
             let input = allowed.then_some(ask.input);
-            cx.notify(&chat.sub, Invalidation::Nothing, move |world| {
-                world.answer_permission(sub, &id, input);
+            cx.notify(&chat.sub, Invalidation::Nothing, move |system| {
+                system.answer_permission(sub, &id, input);
             });
         }
     }

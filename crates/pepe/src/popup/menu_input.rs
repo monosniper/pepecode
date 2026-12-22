@@ -6,26 +6,26 @@ use super::*;
 impl Popup {
     /// Что меню просит сделать после ввода.
     fn apply_menu_outcome(&mut self, step: Option<menu::MenuOutcome>, cx: &mut Cx<Self>) {
-        let asker = self.menu.get(&()).map(|menu| &menu.purpose);
+        let responder = self.menu.get(&()).map(|menu| &menu.purpose);
         match step {
             None | Some(menu::MenuOutcome::Nothing) => {}
             Some(menu::MenuOutcome::Close) => self.close(cx),
             Some(menu::MenuOutcome::Choose { item, aside }) => self.choose(item, aside, cx),
             Some(menu::MenuOutcome::RemoveItem(item)) => {
-                if let Some(MenuPurpose::Answer(asker)) = asker {
-                    cx.answer_partially(asker, PopupAnswer::RemoveItem(item));
+                if let Some(MenuPurpose::Answer(responder)) = responder {
+                    cx.answer_partially(responder, PopupAnswer::RemoveItem(item));
                 }
             }
             Some(menu::MenuOutcome::Filter(bit)) => {
-                if let Some(MenuPurpose::Answer(asker)) = asker {
-                    cx.answer_partially(asker, PopupAnswer::Filter(bit));
+                if let Some(MenuPurpose::Answer(responder)) = responder {
+                    cx.answer_partially(responder, PopupAnswer::Filter(bit));
                 }
             }
         }
     }
 
     /// Выбрана строка `item`: меню закрыто, действие - его области, с данными - ответ.
-    fn choose(&mut self, item: usize, aside: bool, cx: &mut Cx<Self>) {
+    fn choose(&mut self, item: usize, in_other_pane: bool, cx: &mut Cx<Self>) {
         let off = cx
             .read::<OpenMenu>(&())
             .is_some_and(|view| view.is_disabled(item));
@@ -34,11 +34,17 @@ impl Popup {
         };
         match menu.purpose {
             MenuPurpose::Acts { acts, area: at } => match !off {
-                true => cx.act(Action::Key(acts[item]), InputSource::Row(item), at),
+                true => cx.act(Action::Key(acts[item]), HitSpot::Row(item), at),
                 false => cx.refuse(UiText::NotNow),
             },
-            MenuPurpose::Answer(asker) => {
-                cx.answer(asker, Reply::Answered(PopupAnswer::Item { item, aside }));
+            MenuPurpose::Answer(responder) => {
+                cx.answer(
+                    responder,
+                    Reply::Answered(PopupAnswer::Item {
+                        item,
+                        in_other_pane,
+                    }),
+                );
             }
         }
     }
@@ -47,7 +53,7 @@ impl Popup {
         let shift = cx
             .read::<HeldModifiers>(&())
             .is_some_and(|mods| mods.has(Mods::SHIFT));
-        let (line, now) = (cx.look().line(), cx.now);
+        let (line, now) = (cx.style().line(), cx.now);
         let Some(menu) = self.menu.get_mut(&(), cx) else {
             return;
         };
@@ -63,18 +69,16 @@ impl Popup {
             }
             Input::Pointer {
                 button: Button::Left,
-                source,
+                spot,
                 ..
-            } => match source {
-                InputSource::Row(row) => {
-                    menu.item(row).map_or(menu::MenuOutcome::Nothing, |item| {
-                        menu::MenuOutcome::Choose { item, aside: shift }
-                    })
-                }
-                InputSource::RemoveRow(row) => menu
+            } => match spot {
+                HitSpot::Row(row) => menu.item(row).map_or(menu::MenuOutcome::Nothing, |item| {
+                    menu::MenuOutcome::Choose { item, aside: shift }
+                }),
+                HitSpot::RemoveRow(row) => menu
                     .item(row)
                     .map_or(menu::MenuOutcome::Nothing, menu::MenuOutcome::RemoveItem),
-                InputSource::UsageFilter(bit) => menu.filter(bit),
+                HitSpot::UsageFilter(bit) => menu.filter(bit),
                 _ => menu::MenuOutcome::Nothing,
             },
             _ => menu::MenuOutcome::Nothing,
@@ -86,15 +90,15 @@ impl Popup {
     pub(super) fn with_menu_layout<R>(
         &self,
         (rect, now): (Rect, Instant),
-        (look, seen): (&UiStyle, &ViewReader),
-        using: impl FnOnce(&pepe_ui::draw::pen::PopupView, PopupLayout, Field) -> R,
+        (style, views): (&UiStyle, &ViewReader),
+        using: impl FnOnce(&pepe_ui::draw::parts::PopupView, PopupLayout, PixelRect) -> R,
     ) -> Option<R> {
-        let (menu, view) = (self.menu.get(&())?, seen.read::<OpenMenu>(&())?);
+        let (menu, view) = (self.menu.get(&())?, views.read::<OpenMenu>(&())?);
 
         lay_list(
             (&menu.anchor, view),
             (rect, menu.drawn(now)),
-            (look, seen),
+            (style, views),
             using,
         )
     }

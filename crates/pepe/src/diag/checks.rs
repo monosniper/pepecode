@@ -132,7 +132,7 @@ impl Diag {
         self.queue.pending_jobs.extend(rest);
         self.queue.running = true;
         let generation = job.generation;
-        let query = Query::new(WorkQueue::Programs, move |world| world.run_checks(job));
+        let query = Query::new(WorkQueue::Programs, move |system| system.run_checks(job));
         cx.query(query.in_slot(CHECKS).must_finish(), move |answer| {
             DiagMsg::ChecksFinished { generation, answer }
         });
@@ -218,7 +218,7 @@ impl Diag {
         } = results;
         let mut found: HashMap<PathBuf, Vec<Problem>> = found.into_iter().collect();
         let fresh = |known: &HashMap<PathBuf, u64>, path: &PathBuf| {
-            known.get(path).is_none_or(|&seen| seen <= generation)
+            known.get(path).is_none_or(|&views| views <= generation)
         };
         let open: HashSet<PathBuf> = cx.ids::<Text>().cloned().collect();
         let open = |path: &PathBuf| open.contains(path);
@@ -233,8 +233,8 @@ impl Diag {
                 self.check_problems.remove(&path, cx);
             }
             // Выпавшие из области файлы забываются, кроме открытых и проверенных позже.
-            (self.queue.shown_generations).retain(|path, &mut seen| {
-                seen > generation || checked.contains(path) || open(path)
+            (self.queue.shown_generations).retain(|path, &mut views| {
+                views > generation || checked.contains(path) || open(path)
             });
         }
         for path in checked {

@@ -81,10 +81,10 @@ views_from_state! { Diag {
 } }
 
 impl ComputeView<Decorations> for ProblemDecorations {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextDecorations {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> TextDecorations {
         let (served, own) = (
-            seen.read::<Problems>(path),
-            seen.read::<CheckProblems>(path),
+            views.read::<Problems>(path),
+            views.read::<CheckProblems>(path),
         );
         if served.is_none() && own.is_none() {
             return TextDecorations::default();
@@ -92,7 +92,7 @@ impl ComputeView<Decorations> for ProblemDecorations {
         // Места сервера - к тексту, который он сдвинул: правка сводит отметки раз, после сдвига.
         let snapshot = match served.and_then(ProblemsView::text) {
             Some(snapshot) => snapshot,
-            None => match seen.read::<Text>(path) {
+            None => match views.read::<Text>(path) {
                 Some(text) => &text.snapshot,
                 None => return TextDecorations::default(),
             },
@@ -117,23 +117,23 @@ impl ComputeView<CheckProblems> for CheckProblemsState {
 
 impl ComputeView<FileDecorations> for FileNameProblems {
     /// Файлы с замечаниями серверов и своих проверок, открытые и нет.
-    fn compute_view(&self, _: &ComponentId, seen: &mut TrackingReader) -> FileDecorationsView {
-        let served: Vec<PathBuf> = seen.ids::<Problems>().cloned().collect();
-        let own: Vec<PathBuf> = seen.ids::<CheckProblems>().cloned().collect();
+    fn compute_view(&self, _: &ComponentId, views: &mut TrackingReader) -> FileDecorationsView {
+        let served: Vec<PathBuf> = views.ids::<Problems>().cloned().collect();
+        let own: Vec<PathBuf> = views.ids::<CheckProblems>().cloned().collect();
         let mut flagged: Vec<(PathBuf, bool)> = Vec::new();
         for path in served.into_iter().chain(own) {
-            let served = seen
+            let served = views
                 .read::<Problems>(&path)
                 .into_iter()
                 .flat_map(|it| it.iter());
             let mut error = served
-                .map(|(_, _, problem)| problem.error)
+                .map(|(_, _, problem)| problem.is_error)
                 .collect::<Vec<_>>();
-            let own = seen
+            let own = views
                 .read::<CheckProblems>(&path)
                 .into_iter()
                 .flat_map(|it| it.iter());
-            error.extend(own.map(|problem| problem.error));
+            error.extend(own.map(|problem| problem.is_error));
             if !error.is_empty() {
                 flagged.push((path, error.contains(&true)));
             }
@@ -188,8 +188,8 @@ impl Diag {
             return;
         };
         let revision = text.revision();
-        let seen = (revision, text.disk);
-        let fresh = self.scheduled_revisions.insert(path.clone(), seen) != Some(seen);
+        let views = (revision, text.disk);
+        let fresh = self.scheduled_revisions.insert(path.clone(), views) != Some(views);
         if self.decorations.get(path).is_none() {
             self.decorations
                 .insert(path.clone(), ProblemDecorations, cx);
@@ -216,12 +216,12 @@ impl Diag {
     /// концом строки; над отметкой строки - её замечания. Тот же текст подсказку не двигает.
     fn pointer_moved(&mut self, over: Option<&TextPointer>, cx: &mut Cx<Self>) {
         let tip = over.and_then(|over| {
-            let text = match (over.mark, over.spot) {
+            let text = match (over.problem_mark, over.hovered_char) {
                 (Some(line), _) => problems::mark_text(&over.path, line, &cx.views()),
                 (None, Some(spot)) => problems_at(&over.path, spot, &cx.views()),
                 (None, None) => None,
             };
-            let (text, error) = text?;
+            let (text, is_error) = text?;
             let at = crate::exec::view::Point {
                 y: over.at.y + 4.0,
                 ..over.at
@@ -232,7 +232,7 @@ impl Diag {
                 path,
                 at,
                 text,
-                error,
+                is_error,
             })
         });
         let same = |tip: &HoveredProblemView| {
@@ -264,7 +264,7 @@ impl Diag {
             utf16: false,
         };
         let (path, cause) = (path.clone(), JumpCause::Jump);
-        cx.send(TextsMsg::MoveCursor { path, at, cause });
+        cx.send(TextsMsg::MoveCaret { path, at, cause });
     }
 
     /// Файл или папка `old` переехали: свои замечания о файлах под ней забыты.
@@ -294,17 +294,17 @@ impl Diag {
 }
 
 impl CheckProblemsState {
-    /// Места - к тексту `revision` по правкам `moves`; замечание, чьё начало заменено, убрано.
+    /// Места - к тексту `revision` по правкам `edits`; замечание, чьё начало заменено, убрано.
     /// Журнал правок прежнего текста не помнит - места остаются.
-    fn shift_with_edits(&mut self, revision: u64, moves: Option<Vec<pepe_core::TextChange>>) {
+    fn shift_with_edits(&mut self, revision: u64, edits: Option<Vec<pepe_core::TextChange>>) {
         self.revision = Some(revision);
-        let Some(moves) = moves else {
+        let Some(edits) = edits else {
             return;
         };
         self.problems.retain_mut(|problem| {
             let span = (problem.start, problem.end);
             let span =
-                pepe_lib::lang::syntax::edit_tracking::moved_span(span, &moves, |spot| spot.chars);
+                pepe_lib::lang::syntax::edit_tracking::moved_span(span, &edits, |spot| spot.chars);
             if let Some((start, end)) = span {
                 (problem.start, problem.end) = (start, end);
             }

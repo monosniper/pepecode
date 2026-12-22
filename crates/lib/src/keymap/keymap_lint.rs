@@ -225,11 +225,11 @@ fn findings_skip_comments_and_tests_and_see_strings() {
 fn readme_rows() -> Vec<String> {
     let rows = crate::keymap::DEFAULTS
         .iter()
-        .filter(|row| !row.fixed && !row.strokes.is_empty());
+        .filter(|row| !row.fixed && !row.shortcuts.is_empty());
 
     rows.map(|row| {
-        let strokes: Vec<String> = row.strokes.iter().map(ToString::to_string).collect();
-        format!("| {} | {} |", strokes.join(", "), row.act.name())
+        let shortcuts: Vec<String> = row.shortcuts.iter().map(ToString::to_string).collect();
+        format!("| {} | {} |", shortcuts.join(", "), row.act.name())
     })
     .collect()
 }

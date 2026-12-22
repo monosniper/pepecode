@@ -2,7 +2,7 @@
 
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use pepe_lib::lang::syntax::{Grammars, colors};
+use pepe_lib::lang::syntax::{Grammars, parse};
 
 use super::{HighlightRequest, ParseResult};
 
@@ -42,7 +42,7 @@ impl GrammarPool {
             (ready.free.pop().unwrap_or_default(), ready.installed)
         };
         let text = request.text.text();
-        let parsed = colors(&mut grammars, request.language, text.as_bytes());
+        let parsed = parse(&mut grammars, request.language, text.as_bytes());
         let mut ready = self.lock_state();
         if ready.installed == installed {
             ready.free.push(grammars);

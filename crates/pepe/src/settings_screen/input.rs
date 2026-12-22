@@ -16,7 +16,7 @@ impl SettingsScreen {
                 self.close(cx);
                 return cx.act(
                     crate::exec::input::Action::Key(act),
-                    InputSource::Keyboard,
+                    HitSpot::Keyboard,
                     crate::exec::view::EDITOR,
                 );
             }
@@ -29,11 +29,11 @@ impl SettingsScreen {
             }
             _ => {}
         }
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let rows = self.rows(section, &sees, &EMPTY_INPUTS);
-        let shape = (rows.len(), self.page(&sees));
+        let rows = self.rows(section, &inputs, &EMPTY_INPUTS);
+        let shape = (rows.len(), self.page(&inputs));
         let skip = |at: usize| rows[at].action == RowAction::Nothing;
         match pepe_lib::editor::list::next_selected(Some(act), row, shape, true, skip) {
             Some(row) => {
@@ -62,14 +62,14 @@ impl SettingsScreen {
         if section == ENVIRONMENT {
             return cx.send(RequirementsMsg::Row(row));
         }
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let rows = self.rows(section, &sees, &EMPTY_INPUTS);
+        let rows = self.rows(section, &inputs, &EMPTY_INPUTS);
         let Some(act) = rows.get(row).map(|it| it.action) else {
             return;
         };
-        match row_effect(act, step, card, &sees.settings) {
+        match row_effect(act, step, card, &inputs.settings) {
             RowEffect::Store(key, value) => cx.send(ConfigMsg::Store(vec![(key, Some(value))])),
             RowEffect::OpenSettings | RowEffect::CheckCode(None) => cx.send(ConfigMsg::OpenFile),
             RowEffect::EditGitlab(text) => {
@@ -112,7 +112,7 @@ impl SettingsScreen {
             open.keys.close_popup();
         }
         match spot {
-            Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => self.press_keys_spot(spot, cx),
+            Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) => self.press_key_spot(spot, cx),
             Some(SettingsSpot::Spot(SettingsPart::Section(section))) => self.show(section, cx),
             Some(SettingsSpot::Spot(SettingsPart::Row(row, part))) => {
                 if let Some(open) = self.open.get_mut(&(), cx) {
@@ -146,7 +146,7 @@ impl SettingsScreen {
 
     /// Нажатие в поле: поиск вкладки "Клавиши" или поле узла GitLab (поле не правится - строка).
     fn field_press(&mut self, (index, at, clicks): (usize, Point, usize), cx: &mut Cx<Self>) {
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let Some(open) = self.open.get(&()) else {
@@ -159,10 +159,10 @@ impl SettingsScreen {
             }
             return self.apply_row((section, index), (1, None), cx);
         }
-        let Some(spot) = self.field_spot(open, &sees, index, cx.now) else {
+        let Some(spot) = self.field_layout(open, &inputs, index, cx.now) else {
             return;
         };
-        let by = (sees.seen.fonts(), sees.look.scale);
+        let by = (inputs.views.fonts(), inputs.style.scale);
         let extend = cx
             .read::<HeldModifiers>(&())
             .is_some_and(|mods| mods.has(pepe_ui::keys::Mods::SHIFT));
@@ -182,11 +182,11 @@ impl SettingsScreen {
 
     /// Перетаскивание: за шапку экран движется за указателем в пределах окна; поля - выделение.
     pub(super) fn drag(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let room = window(&sees.seen);
-        let by = (sees.seen.fonts(), sees.look.scale);
+        let room = window(&inputs.views);
+        let by = (inputs.views.fonts(), inputs.style.scale);
         let Some(open) = self.open.get_mut(&(), cx) else {
             return;
         };
@@ -204,7 +204,7 @@ impl SettingsScreen {
             self.dialog_offset.0 + (at.x - from.x) as f32,
             self.dialog_offset.1 + (at.y - from.y) as f32,
         );
-        self.dialog_offset = SettingsLayout::new(sees.look, room, shift).shift;
+        self.dialog_offset = SettingsLayout::new(inputs.style, room, shift).shift;
     }
 
     /// Колесо над колонкой раздела: сдвиг с плавной прокруткой до края.
@@ -213,14 +213,14 @@ impl SettingsScreen {
         wheel: (winit::event::MouseScrollDelta, winit::event::TouchPhase),
         cx: &mut Cx<Self>,
     ) {
-        let Some(sees) = self.screen_inputs(&cx.views()) else {
+        let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
         let Some(open) = self.open.get(&()) else {
             return;
         };
-        let (total, view, spans) = self.extent(open, &sees);
-        let line = f64::from(pepe_ui::draw::line_height(sees.look.scale.ui) as u32);
+        let (total, view, spans) = self.extent(open, &inputs);
+        let line = f64::from(pepe_ui::draw::line_height(inputs.style.scale.ui) as u32);
         let now = cx.now;
         if let Some(open) = self.open.get_mut(&(), cx) {
             let rows = Rows::Uneven {
@@ -229,13 +229,14 @@ impl SettingsScreen {
                 view,
                 max_top: (total - view).max(0.0),
             };
-            open.sight.wheel(wheel, line, rows, now);
+            open.list_scroll.wheel(wheel, line, rows, now);
         }
     }
 
     /// Зажатые модификаторы для подписи записи сочетания.
-    pub(super) fn held_modifiers(seen: &ViewReader) -> pepe_ui::keys::Mods {
-        seen.read::<HeldModifiers>(&())
+    pub(super) fn held_modifiers(views: &ViewReader) -> pepe_ui::keys::Mods {
+        views
+            .read::<HeldModifiers>(&())
             .copied()
             .unwrap_or(pepe_ui::keys::Mods::NONE)
     }

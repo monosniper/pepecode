@@ -19,7 +19,7 @@ use crate::{
 };
 
 /// Срок одной команды проверки.
-const LIMIT: Duration = Duration::from_secs(120);
+const CHECK_TIMEOUT: Duration = Duration::from_secs(120);
 
 /// Пауза после правки, после которой правленый файл проверяется.
 pub const EDIT_PAUSE: Duration = Duration::from_millis(800);
@@ -304,7 +304,7 @@ fn run_check(root: &Path, check: &Check, paths: &[&Path]) -> Vec<(PathBuf, usize
     };
     // Зависшая проверка убивается по сроку вместе с тем, что запустила.
     let command = crate::platform::low_priority(&["sh", "-c", &command]);
-    let Ok(ran) = process::run(&command[0], &command[1..], Some(root), None, LIMIT) else {
+    let Ok(ran) = process::run(&command[0], &command[1..], Some(root), None, CHECK_TIMEOUT) else {
         return Vec::new();
     };
 
@@ -411,7 +411,7 @@ mod tests {
         };
         // Правленый текст проверяется по копии, а замечание приходит к настоящему файлу.
         let mut editor = pepe_core::Editor::new(pepe_core::Buffer::open(&file).unwrap());
-        let text = Some(editor.snapshot());
+        let text = Some(editor.take_snapshot());
         // Файл не своего расширения не проверяется и не читается.
         let other = root.join("notes.txt");
         let targets = vec![

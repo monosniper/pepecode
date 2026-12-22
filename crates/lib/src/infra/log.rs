@@ -13,10 +13,10 @@ use std::{
 };
 
 /// Размер файла лога, после которого он начинается заново; прежний остаётся рядом как `.old`.
-const LIMIT: u64 = 1 << 20;
+const MAX_LOG_SIZE: u64 = 1 << 20;
 
 /// Предел строки лога, байт: от длинной остаётся начало и пометка с полной длиной.
-const LINE: usize = 16 << 10;
+const MAX_LOG_LINE: usize = 16 << 10;
 
 enum Message {
     Line(String),
@@ -43,7 +43,7 @@ pub fn start(state: Option<PathBuf>) {
                     // Лог, который не удалось дописать, работе редактора не мешает.
                     let _ = writeln!(log, "{line}");
                     *size += line.len() as u64 + 1;
-                    if *size > LIMIT {
+                    if *size > MAX_LOG_SIZE {
                         file = reopen();
                     }
                 }
@@ -89,13 +89,13 @@ macro_rules! log {
     };
 }
 
-/// Строка не длиннее `LINE` байт: длинная - начало и полная длина.
+/// Строка не длиннее `MAX_LOG_LINE` байт: длинная - начало и полная длина.
 fn cut(mut line: String) -> String {
-    if line.len() <= LINE {
+    if line.len() <= MAX_LOG_LINE {
         return line;
     }
     let full = line.len();
-    line.truncate(line.floor_char_boundary(LINE));
+    line.truncate(line.floor_char_boundary(MAX_LOG_LINE));
 
     format!("{line}… ({full} B)")
 }
@@ -103,7 +103,7 @@ fn cut(mut line: String) -> String {
 /// Открывает лог `path` на дописывание, отложив переполненный; второе - размер файла.
 fn open(path: &std::path::Path) -> Option<(File, u64)> {
     fs::create_dir_all(path.parent()?).ok()?;
-    if fs::metadata(path).is_ok_and(|file| file.len() > LIMIT) {
+    if fs::metadata(path).is_ok_and(|file| file.len() > MAX_LOG_SIZE) {
         // Не удалось отложить старый лог - новый допишется в его конец.
         let _ = fs::rename(path, path.with_extension("log.old"));
     }
@@ -115,7 +115,7 @@ fn open(path: &std::path::Path) -> Option<(File, u64)> {
         .ok()?;
     // Не отложенный переполненный лог считается заново: без попытки на каждую строку.
     let size = (file.metadata()).map_or(0, |metadata| metadata.len());
-    let size = if size > LIMIT { 0 } else { size };
+    let size = if size > MAX_LOG_SIZE { 0 } else { size };
 
     Some((file, size))
 }
@@ -148,21 +148,24 @@ mod tests {
     #[test]
     fn long_line_keeps_its_start_and_length() {
         assert_eq!(cut("короткая".into()), "короткая");
-        let long = cut("я".repeat(LINE));
-        assert!(long.len() < LINE + 32);
-        assert!(long.ends_with(&format!("… ({} B)", LINE * 2)), "{long}");
+        let long = cut("я".repeat(MAX_LOG_LINE));
+        assert!(long.len() < MAX_LOG_LINE + 32);
+        assert!(
+            long.ends_with(&format!("… ({} B)", MAX_LOG_LINE * 2)),
+            "{long}"
+        );
     }
 
     #[test]
     fn full_log_is_set_aside_on_open() {
         let dir = crate::infra::util::TempDir::new("log");
         let path = dir.join("pepe.log");
-        fs::write(&path, vec![b'x'; LIMIT as usize + 1]).unwrap();
+        fs::write(&path, vec![b'x'; MAX_LOG_SIZE as usize + 1]).unwrap();
         let (_, size) = open(&path).unwrap();
 
         assert_eq!(size, 0);
         assert_eq!(fs::metadata(&path).unwrap().len(), 0);
         let old = fs::metadata(path.with_extension("log.old")).unwrap().len();
-        assert_eq!(old, LIMIT + 1);
+        assert_eq!(old, MAX_LOG_SIZE + 1);
     }
 }

@@ -20,7 +20,7 @@ use structure::{LineStarts, folds, interface_names, parts};
 
 /// Файл крупнее этого не подсвечивается: дерево разбора занимает около 22 байт на байт текста,
 /// а разбор идёт заново после каждой правки.
-pub const LIMIT: usize = 1 << 20;
+pub const MAX_HIGHLIGHTED_SIZE: usize = 1 << 20;
 /// Порог для языков со своим разбором без дерева (Markdown, переводы gettext): байт классов
 /// на байт текста.
 const CUSTOM_PARSER_LIMIT: usize = 32 << 20;
@@ -213,7 +213,7 @@ impl Language {
     pub fn limit(self) -> usize {
         match self {
             Self::Markdown | Self::Po => CUSTOM_PARSER_LIMIT,
-            _ => LIMIT,
+            _ => MAX_HIGHLIGHTED_SIZE,
         }
     }
 
@@ -350,8 +350,8 @@ impl Grammar {
     ) -> Option<Tree> {
         self.parser.set_included_ranges(ranges).ok()?;
         let tree = self.parser.parse(text, None)?;
-        let mut cursor = QueryCursor::new();
-        let mut captures = cursor.captures(&self.query, tree.root_node(), text);
+        let mut position = QueryCursor::new();
+        let mut captures = position.captures(&self.query, tree.root_node(), text);
         let mut found = Vec::new();
         while let Some((matched, index)) = captures.next() {
             let capture = matched.captures()[*index];
@@ -375,18 +375,17 @@ impl Grammar {
 /// Грамматики языков: каждая готовится при первом тексте на своём языке.
 pub type Grammars = HashMap<Language, Result<Grammar, String>>;
 
-/// Место в тексте: строка и символ в ней.
 /// Итог разбора текста для окна.
 #[derive(Debug)]
 pub struct ParseResult {
     pub colors: FileHighlight,
     pub folds: Folds,
-    pub contracts: InterfaceNames,
+    pub interface_names: InterfaceNames,
 }
 
 /// Цвета строк текста на языке `language`. Внутри PHP разбирается HTML, а внутри HTML -
 /// JavaScript в `<script>` и CSS в `<style>`.
-pub fn colors(
+pub fn parse(
     grammars: &mut Grammars,
     language: Language,
     text: &[u8],
@@ -404,7 +403,7 @@ pub fn colors(
                 .map(|line| spans(&classes[line]).into())
                 .collect(),
             folds: Vec::new(),
-            contracts: Vec::new(),
+            interface_names: Vec::new(),
         });
     }
     let starts = LineStarts::new(text);
@@ -479,7 +478,7 @@ pub fn colors(
             .map(|line| spans(&classes[line]).into())
             .collect(),
         folds: found,
-        contracts: declared,
+        interface_names: declared,
     })
 }
 
@@ -524,7 +523,7 @@ pub fn snippet_colors(language: Language, text: &str) -> FileHighlight {
     let mut grammars = GRAMMARS.lock().unwrap_or_else(|poison| poison.into_inner());
     let grammars = grammars.get_or_insert_with(HashMap::new);
 
-    (colors(grammars, language, text.as_bytes()).ok())
+    (parse(grammars, language, text.as_bytes()).ok())
         .map(|parsed| parsed.colors)
         .unwrap_or_default()
 }
@@ -540,7 +539,7 @@ mod tests {
 
     /// Текст участков строки `line` с их классами.
     fn colored(language: Language, text: &str, line: usize) -> Vec<(String, HighlightKind)> {
-        let colors = colors(&mut HashMap::new(), language, text.as_bytes())
+        let colors = parse(&mut HashMap::new(), language, text.as_bytes())
             .unwrap()
             .colors;
         let source = text.split('\n').nth(line).unwrap();
@@ -702,14 +701,14 @@ mod tests {
     #[test]
     fn blocks_of_three_lines_and_more_can_be_folded() {
         let text = "fn a() {\n    let b = [\n        1,\n        2,\n    ];\n}\nfn c() {}\n";
-        let folds = colors(&mut HashMap::new(), Language::Rust, text.as_bytes())
+        let folds = parse(&mut HashMap::new(), Language::Rust, text.as_bytes())
             .unwrap()
             .folds;
 
         assert_eq!(folds, [(0, 4), (1, 3)]);
 
         let php = "<?php\nnamespace A;\n\nuse B\\C;\nuse D\\E;\nuse F;\n\nclass G {}\n";
-        let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+        let folds = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
             .folds;
         assert_eq!(folds, [(3, 5)]);
@@ -720,14 +719,14 @@ mod tests {
         // Класс и метод со скобкой на следующей строке: значок свёртки - на строке объявления.
         let php = "<?php\nclass A\n{\n    public function b(): void\n    {\n        $c = 1;\n        \
                    $d = 2;\n    }\n}\n";
-        let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+        let folds = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
             .folds;
         assert_eq!(folds, [(1, 7), (3, 6)]);
         // Скобка в той же строке: свёртка одна и так.
         let php = "<?php\nclass A {\n    public function b(): void {\n        $c = 1;\n        \
                    $d = 2;\n    }\n}\n";
-        let folds = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+        let folds = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
             .folds;
         assert_eq!(folds, [(1, 5), (2, 4)]);
@@ -736,25 +735,25 @@ mod tests {
     #[test]
     fn interfaces_and_their_methods_are_marked() {
         let php = "<?php\ninterface Имя\n{\n    public function go(): void;\n}\nclass A { function b() {} }\n";
-        let marks = colors(&mut HashMap::new(), Language::Php, php.as_bytes())
+        let marks = parse(&mut HashMap::new(), Language::Php, php.as_bytes())
             .unwrap()
-            .contracts;
+            .interface_names;
         let at = |line, column| CharPosition { line, column };
         assert_eq!(marks, [at(1, 10), at(3, 20)]);
 
         let rust = "trait T {\n    fn a(&self);\n}\nfn b() {}\n";
-        let marks = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes())
+        let marks = parse(&mut HashMap::new(), Language::Rust, rust.as_bytes())
             .unwrap()
-            .contracts;
+            .interface_names;
         assert_eq!(marks, [at(0, 6), at(1, 7)]);
     }
 
     #[test]
     fn lone_carriage_returns_split_lines_for_folds_and_marks() {
         let rust = "trait T {\r    fn a(&self);\r    fn b(&self);\r}\r";
-        let parsed = colors(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
+        let parsed = parse(&mut HashMap::new(), Language::Rust, rust.as_bytes()).unwrap();
         let at = |line, column| CharPosition { line, column };
-        assert_eq!(parsed.contracts, [at(0, 6), at(1, 7), at(2, 7)]);
+        assert_eq!(parsed.interface_names, [at(0, 6), at(1, 7), at(2, 7)]);
         assert_eq!(parsed.folds, [(0, 2)]);
     }
 
@@ -833,7 +832,7 @@ mod tests {
             has(&call, "len", HighlightKind::Function) && has(&call, "Vec", HighlightKind::Type)
         );
         // Пустая последняя строка тоже есть в ответе: число строк совпадает с ядром.
-        let colors = colors(&mut HashMap::new(), Language::Rust, text.as_bytes())
+        let colors = parse(&mut HashMap::new(), Language::Rust, text.as_bytes())
             .unwrap()
             .colors;
         assert_eq!(colors.len(), 6);

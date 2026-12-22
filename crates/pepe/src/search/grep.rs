@@ -8,7 +8,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Cursor, Encoding, SearchFlags};
+use pepe_core::{FileEncoding, SearchFlags, TextPosition};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use pepe_lib::{
@@ -30,7 +30,7 @@ use crate::{
         ComputeView, Cx, Reply, TrackingReader,
         input::KeyAction,
         view::{
-            Area, AreaKind, AreaRef, AreaView, Origin, Place, PlaceView, Project, Rect, Window,
+            Area, AreaKey, AreaKind, AreaView, OpenCause, Place, PlaceView, Project, Rect, Window,
         },
         work::{Answer, DependsOn, Query, RequestSlot, WorkQueue},
     },
@@ -82,7 +82,7 @@ pub(super) struct ProjectSearch {
     /// Чьи цвета спрошены.
     color_requests: Vec<PathBuf>,
     /// Область текста предпросмотра, если клавиши у неё.
-    pub(super) focused_preview: Option<AreaRef>,
+    pub(super) focused_preview: Option<AreaKey>,
     pub(super) version: u64,
 }
 
@@ -96,8 +96,8 @@ impl ComputeView<Area> for Backdrop {
 }
 
 impl ComputeView<Place> for Backdrop {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let window = seen.read::<Window>(&());
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let window = views.read::<Window>(&());
 
         window.map_or(PlaceView::default(), |it| {
             Rect::new(0.0, 0.0, it.width, it.height).into()
@@ -110,14 +110,14 @@ pub(super) struct PreviewedFile;
 
 impl ComputeView<Place> for PreviewedFile {
     /// В своей части окошка; список пуст - места нет, а предпросмотр остаётся.
-    fn compute_view(&self, _: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
-        seen.read::<crate::panes::view::PaneRects>(&());
-        seen.read::<crate::panes::view::ShownFiles>(&());
-        let prompt = seen.read::<Prompt>(&());
+    fn compute_view(&self, _: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        views.read::<crate::panes::view::PaneRects>(&());
+        views.read::<crate::panes::view::ShownFiles>(&());
+        let prompt = views.read::<Prompt>(&());
         let full = prompt.filter(|it| it.rows.is_some_and(|rows| rows.count > 0));
-        let look = seen.look();
+        let style = views.style();
         let rect =
-            full.map(|it| paint::preview_rect(it.replacement.is_some(), look, &seen.views()));
+            full.map(|it| paint::preview_rect(it.replacement.is_some(), style, &views.views()));
 
         PlaceView {
             on_top: true,
@@ -160,11 +160,11 @@ impl Search {
     }
 
     /// Окошко поиска по проекту: с выделенным, без него - с прежним искомым и его списком.
-    pub(super) fn open_grep(&mut self, origin: Origin, replace: bool, cx: &mut Cx<Self>) {
+    pub(super) fn open_grep(&mut self, cause: OpenCause, replace: bool, cx: &mut Cx<Self>) {
         if cx.read::<Project>(&()).is_none() {
             return;
         }
-        let picked = self.query_from_selection(cx);
+        let selected = self.query_from_selection(cx);
         let grep = match self.line.remove(&(), cx) {
             // Предпросмотр остаётся: то же окошко открыто заново.
             Some(SearchLine {
@@ -183,13 +183,13 @@ impl Search {
             }
             None => std::mem::take(&mut self.saved.grep),
         };
-        let text = picked.unwrap_or_else(|| grep.last.clone());
+        let text = selected.unwrap_or_else(|| grep.last.clone());
         let grep = ProjectSearch {
             focused_preview: None,
             ..grep
         };
         let with = replace.then(String::new);
-        self.open(origin, (text, with), SearchMode::Grep(Box::new(grep)), cx);
+        self.open(cause, (text, with), SearchMode::Grep(Box::new(grep)), cx);
         self.schedule_project_search(cx);
     }
 
@@ -242,7 +242,7 @@ impl Search {
         let open = cx.ids::<Text>().filter_map(|path| {
             let encoding = cx.read::<Text>(path)?.snapshot.encoding();
 
-            (encoding != Encoding::UTF8).then(|| (path.clone(), encoding))
+            (encoding != FileEncoding::UTF8).then(|| (path.clone(), encoding))
         });
         let question = format!("{} {:?} {text}", root.display(), line.flags);
         let grep = system::ProjectQuery {
@@ -251,8 +251,8 @@ impl Search {
             text,
             encodings: open.collect(),
         };
-        let query = Query::cancellable(WorkQueue::Search, move |world, wanted| {
-            world.search_project(&grep, &|| wanted.is_needed())
+        let query = Query::cancellable(WorkQueue::Search, move |system, wanted| {
+            system.search_project(&grep, &|| wanted.is_needed())
         });
         cx.query(
             query.cached_for(DependsOn::Project, question).in_slot(GREP),
@@ -287,7 +287,8 @@ impl Search {
         match again {
             true => {
                 let last = grep.lines.len().saturating_sub(1);
-                grep.list.select_in_place(grep.list.selected().min(last));
+                grep.list
+                    .select_without_scroll(grep.list.selected().min(last));
             }
             false => grep.list = List::default(),
         }
@@ -315,7 +316,7 @@ impl Search {
                 RequestSlot::for_file(TINT, path),
             );
             let path = path.clone();
-            cx.ask::<Highlighting>(question, slot, move |reply| SearchMsg::Tinted {
+            cx.ask::<Highlighting>(question, slot, move |reply| SearchMsg::ColorsReceived {
                 path: path.clone(),
                 reply,
             });
@@ -353,13 +354,13 @@ impl Search {
 
     /// Предпросмотр - на выбранной строке: её файл открыт ради неё, найденное в нём выделено.
     fn show_preview(&mut self, cx: &mut Cx<Self>) {
-        let picked = self.grep().and_then(|(_, grep)| {
+        let selected = self.grep().and_then(|(_, grep)| {
             let line = grep.lines.get(grep.list.selected())?;
             let end = line.column + line.found.1 - line.found.0;
 
             Some((line.path.clone(), (line.line, line.column), end))
         });
-        let Some((path, (line, column), end)) = picked else {
+        let Some((path, (line, column), end)) = selected else {
             return;
         };
         if self.previewed.get(&path).is_none() {
@@ -370,7 +371,7 @@ impl Search {
             self.previewed.insert(path.clone(), PreviewedFile, cx);
         }
         let at = Some(JumpTarget {
-            end: Some(Cursor { line, column: end }),
+            end: Some(TextPosition { line, column: end }),
             center: false,
             ..(line, column).into()
         });
@@ -402,7 +403,7 @@ impl Search {
     /// Колесо над окошком: список прокручивается.
     pub(super) fn wheel(&mut self, wheel: (MouseScrollDelta, TouchPhase), cx: &mut Cx<Self>) {
         let (files, page) = (self.file_rows(cx), self.grep_page(cx));
-        let (height, now) = (cx.look().line() as f64, cx.now);
+        let (height, now) = (cx.style().line() as f64, cx.now);
         let Some(line) = self.line.get_mut(&(), cx) else {
             return;
         };
@@ -418,7 +419,7 @@ impl Search {
     }
 
     fn grep_page(&self, cx: &Cx<Self>) -> usize {
-        paint::grep_page(cx.look(), &cx.views())
+        paint::grep_page(cx.style(), &cx.views())
     }
 
     /// Действие списка: шаг и страница по найденному; `false` - оно не списка.
@@ -442,7 +443,7 @@ impl Search {
         let (now, page) = (cx.now, self.grep_page(cx));
         if let Some(grep) = self.grep_mut(cx) {
             let count = grep.rows.len();
-            grep.list.select_in_place(index);
+            grep.list.select_without_scroll(index);
             let row = entry_of(&grep.rows, index);
             grep.list.show(row, Rows::Even { count, page }, now);
         }

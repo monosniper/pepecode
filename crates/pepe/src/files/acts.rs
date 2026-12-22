@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 
 use pepe_lib::editor::tabs::PathForm;
-use pepe_ui::{draw::pen::FilesHeaderSpot, text::Phrase};
+use pepe_ui::{draw::parts::FilesHeaderSpot, text::Phrase};
 
 use super::panel;
 use super::tree::TreeState;
@@ -12,8 +12,8 @@ use super::{Files, PATH_ACTIONS, ROW_MENU, has_project};
 use crate::{
     exec::{
         Cx,
-        input::{Action, InputSource, KeyAction},
-        view::{EDITOR, Origin, Point, Rect},
+        input::{Action, HitSpot, KeyAction},
+        view::{EDITOR, OpenCause, Point, Rect},
     },
     file_ops::{msg::FileOpsMsg, view::FileClipboard},
     layout::msg::LayoutMsg,
@@ -23,14 +23,11 @@ use crate::{
 
 /// Меню и действия над выбранным.
 impl Files {
-    /// Меню действий `acts` в точке `at`, открытое нажатием в `source`.
-    fn menu(acts: Vec<KeyAction>, at: Point, source: InputSource, cx: &mut Cx<Self>) {
+    /// Меню действий `acts` в точке `at`, открытое нажатием в `spot`.
+    fn menu(acts: Vec<KeyAction>, at: Point, spot: HitSpot, cx: &mut Cx<Self>) {
         let act = Action::Menu;
         cx.send(PopupMsg::Menu {
-            origin: Origin {
-                action: act,
-                source,
-            },
+            cause: OpenCause { action: act, spot },
             area: TREE,
             anchor: Anchor::Point(at),
             acts,
@@ -58,7 +55,7 @@ impl Files {
             .filter(on)
             .chain(PATH_ACTIONS)
             .collect();
-        Self::menu(acts, at, InputSource::Row(row), cx);
+        Self::menu(acts, at, HitSpot::Row(row), cx);
     }
 
     /// Кнопка шапки.
@@ -74,7 +71,7 @@ impl Files {
                     Point { x, y: y + height },
                     [KeyAction::TreeNewFile, KeyAction::TreeNewFolder],
                 );
-                Self::menu(acts.into(), at, InputSource::FilesPanelHeader(spot), cx);
+                Self::menu(acts.into(), at, HitSpot::FilesPanelHeader(spot), cx);
             }
             FilesHeaderSpot::Hide => cx.send(LayoutMsg::TogglePanel),
             FilesHeaderSpot::Segment(0) => self.close_list(cx),
@@ -82,7 +79,7 @@ impl Files {
                 let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
                 let act = panel::panel_tab(lists, &cx.views()).map(|it| it.act);
                 if let Some(act) = act {
-                    cx.act(Action::Key(act), InputSource::FilesPanelHeader(spot), PANEL);
+                    cx.act(Action::Key(act), HitSpot::FilesPanelHeader(spot), PANEL);
                 }
             }
         }
@@ -91,10 +88,10 @@ impl Files {
     /// Список на месте дерева закрывает его владелец.
     pub(super) fn close_list(&self, cx: &mut Cx<Self>) {
         if let Some(&part) = self.panel.get(&()).and_then(|it| it.lists.last()) {
-            let source = InputSource::FilesPanelHeader(FilesHeaderSpot::Segment(0));
+            let spot = HitSpot::FilesPanelHeader(FilesHeaderSpot::Segment(0));
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
-                source,
+                spot,
                 panel_list_area(part),
             );
         }
@@ -105,16 +102,16 @@ impl Files {
         if !is_covered_by_list(&cx.views()) {
             return;
         }
-        let seen = cx.views();
+        let views = cx.views();
         let lists = self.panel.get(&()).map_or(&[][..], |it| &it.lists[..]);
-        for &part in lists
+        for &component in lists
             .iter()
-            .filter(|part| seen.read::<PanelList>(part).is_some())
+            .filter(|component| views.read::<PanelList>(component).is_some())
         {
             cx.act(
                 Action::Key(KeyAction::CommonCancel),
-                InputSource::Unnamed,
-                panel_list_area(part),
+                HitSpot::Unnamed,
+                panel_list_area(component),
             );
         }
     }
@@ -164,7 +161,7 @@ impl Files {
             return;
         };
         let marked = || -> Vec<PathBuf> {
-            let marked = shelf.tree.selected_nodes();
+            let marked = shelf.tree.marked_nodes();
 
             marked.iter().map(|node| node.path.clone()).collect()
         };
@@ -191,9 +188,8 @@ impl Files {
                     });
                 }
             }
-            KeyAction::EditUndo | KeyAction::EditRedo => cx.send(FileOpsMsg::Undo {
-                undo: act == KeyAction::EditUndo,
-            }),
+            KeyAction::EditUndo => cx.send(FileOpsMsg::Undo),
+            KeyAction::EditRedo => cx.send(FileOpsMsg::Redo),
             KeyAction::EditCopy | KeyAction::EditCut => cx.send(FileOpsMsg::Clip {
                 paths: marked(),
                 cut: act == KeyAction::EditCut,

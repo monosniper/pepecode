@@ -3,7 +3,7 @@
 
 use std::{collections::HashMap, sync::Arc};
 
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Snapshot, TextPosition};
 use pepe_ui::draw::ProblemLine;
 
 use super::Problem;
@@ -17,7 +17,11 @@ pub type ProblemLines = Arc<Vec<ProblemLine>>;
 
 /// Место `at` (строка и позиция в единицах UTF-16) текста `snapshot` в символах; строки
 /// текста `lines` читаются по разу.
-pub fn chars(snapshot: &Snapshot, at: Cursor, lines: &mut HashMap<usize, String>) -> Cursor {
+pub fn chars(
+    snapshot: &Snapshot,
+    at: TextPosition,
+    lines: &mut HashMap<usize, String>,
+) -> TextPosition {
     if at.line >= snapshot.line_count() {
         return at;
     }
@@ -25,7 +29,7 @@ pub fn chars(snapshot: &Snapshot, at: Cursor, lines: &mut HashMap<usize, String>
         .entry(at.line)
         .or_insert_with(|| snapshot.line(at.line));
 
-    Cursor {
+    TextPosition {
         line: at.line,
         column: lsp::column(line, at.column),
     }
@@ -35,7 +39,7 @@ pub fn chars(snapshot: &Snapshot, at: Cursor, lines: &mut HashMap<usize, String>
 /// ошибка ли среди них есть и их тексты, ошибки первыми.
 pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
     let mut sorted: Vec<&Problem> = problems.iter().collect();
-    sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.error));
+    sorted.sort_by_key(|problem| (problem.start.line.min(last), !problem.is_error));
     let starts = sorted.chunk_by(|a, b| a.start.line.min(last) == b.start.line.min(last));
     let starts = starts.map(|line| {
         let texts: Vec<&str> = line
@@ -44,7 +48,7 @@ pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
             .collect();
         ProblemLine {
             line: line[0].start.line.min(last),
-            error: line[0].error,
+            is_error: line[0].is_error,
             text: texts.join(" · ").into(),
         }
     });
@@ -53,7 +57,7 @@ pub fn starts(problems: &[Problem], last: usize) -> ProblemLines {
 }
 
 /// Ячейка `at` под подчёркиванием места: то же правило, что в `underlines`.
-pub fn covers(problem: &Problem, at: Cursor) -> bool {
+pub fn covers(problem: &Problem, at: TextPosition) -> bool {
     let (start, end) = (problem.start, problem.end);
     let from = if at.line == start.line {
         start.column
@@ -81,7 +85,7 @@ pub fn underlines(problems: &[Problem], last: usize) -> Underlines {
                 usize::MAX
             };
             // Пустое место ошибки (пропущен символ) подчёркивается на ширину символа.
-            lines.push((line, from, to.max(from.saturating_add(1)), problem.error));
+            lines.push((line, from, to.max(from.saturating_add(1)), problem.is_error));
         }
     }
     lines.sort_by_key(|line| line.0);
@@ -95,9 +99,9 @@ mod tests {
 
     fn error(line: usize) -> Problem {
         Problem {
-            start: Cursor { line, column: 0 },
-            end: Cursor { line, column: 1 },
-            error: true,
+            start: TextPosition { line, column: 0 },
+            end: TextPosition { line, column: 1 },
+            is_error: true,
             message: String::new(),
             code: None,
         }
@@ -105,7 +109,7 @@ mod tests {
 
     #[test]
     fn tip_covers_only_the_underlined_cells() {
-        let at = |line, column| Cursor { line, column };
+        let at = |line, column| TextPosition { line, column };
         let problem = |start, end| Problem {
             start,
             end,
@@ -128,7 +132,7 @@ mod tests {
 
     #[test]
     fn problem_over_several_lines_is_underlined_on_each() {
-        let at = |line, column| Cursor { line, column };
+        let at = |line, column| TextPosition { line, column };
         let problem = Problem {
             start: at(1, 4),
             end: at(3, 2),
@@ -137,7 +141,7 @@ mod tests {
         let empty = Problem {
             start: at(5, 7),
             end: at(5, 7),
-            error: false,
+            is_error: false,
             ..error(0)
         };
         let problems = [empty, problem];
@@ -158,7 +162,7 @@ mod tests {
         assert_eq!(underlines(std::slice::from_ref(&far), 2).len(), 2);
         // Отметка у полосы - одна на строку, по началу замечаний; ошибки первыми.
         let warning = Problem {
-            error: false,
+            is_error: false,
             message: "вторая".into(),
             ..far.clone()
         };
@@ -168,7 +172,7 @@ mod tests {
         };
         let start = ProblemLine {
             line: 1,
-            error: true,
+            is_error: true,
             text: "первая · первая · вторая".into(),
         };
         assert_eq!(*starts(&[warning, far.clone(), far], 2), [start]);

@@ -1,4 +1,4 @@
-//! Тексты интерфейса: ключи и выбор языка. Сами фразы - в файле языка (`ru.rs`); второй язык -
+//! Тексты интерфейса: ключи и выбор языка. Сами фразы - в файле языка (`ru/mod.rs`); второй язык -
 //! второй такой файл с теми же `text` и `phrase`, выбирается строкой `use ... as lang`.
 
 mod phrase;
@@ -371,14 +371,14 @@ pub enum UiText {
     CloseFind,
     SectionKeys,
     FindAct,
-    PressStroke,
+    PressShortcut,
     Recording,
     SearchByPress,
     AllActs,
     ResetAll,
-    AddStroke,
-    ResetStroke,
-    FreeStroke,
+    AddShortcut,
+    ResetShortcut,
+    FreeShortcut,
     AlreadySet,
     Assign,
     RecordAgain,

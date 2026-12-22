@@ -10,7 +10,7 @@ use pepe_core::cells;
 
 use crate::{
     draw::{
-        Face, FontBase,
+        Face, FontDatabase,
         canvas::{Canvas, blend},
     },
     syntax::Span,
@@ -255,7 +255,7 @@ fn place_run(
 }
 
 /// Добавляет шрифты системы `system` запасными, кроме одноимённых встроенным.
-pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontBase) {
+pub(crate) fn add_system(fonts: &mut FontSystem, system: &FontDatabase) {
     let db = fonts.db_mut();
     for face in system.faces() {
         let own = (face.families.iter())
@@ -283,20 +283,20 @@ pub(crate) fn draw_glyphs(
             weight,
         };
         let place = (left, top as f32, left + laid.width, top as f32 + line);
-        crate::draw::draw_log::log_drawn(kind, canvas.area, place, color);
+        crate::draw::draw_log::log_drawn(kind, canvas.rect, place, color);
     }
     let mut span = 0;
     for glyph in &laid.glyphs {
         // Участок под глифом ищется с прошлого места: в тексте слева направо глифы идут
         // по порядку байтов.
-        let (color, slant) = tint.map_or((color, plain), |(spans, base, theme)| {
+        let (color, font_style) = tint.map_or((color, plain), |(spans, base, theme)| {
             let byte = (base + glyph.start) as u32;
             while spans.get(span).is_some_and(|&(_, end, _)| end <= byte) {
                 span += 1;
             }
             match spans.get(span) {
                 Some(&(start, _, class)) if start <= byte => {
-                    (theme.syntax[class.index()], theme.slant[class.index()])
+                    (theme.syntax[class.index()], theme.font_style[class.index()])
                 }
                 _ => (color, ROMAN),
             }
@@ -304,12 +304,12 @@ pub(crate) fn draw_glyphs(
         // Глифы за левым или правым краем кадра не ищутся в кэше растров; запас в ширину глифа
         // оставляет выступающие за свою ячейку части.
         if left + glyph.x + 2.0 * glyph.w < 0.0
-            || left + glyph.x - glyph.w >= canvas.area.width as f32
+            || left + glyph.x - glyph.w >= canvas.rect.width as f32
         {
             continue;
         }
         let mut physical = glyph.physical((left, top as f32 + laid.baseline), 1.0);
-        match slant {
+        match font_style {
             ITALIC => physical.cache_key.flags |= CacheKeyFlags::FAKE_ITALIC,
             BOLD => physical.cache_key.font_weight = fontdb::Weight::BOLD,
             _ => {}
@@ -328,7 +328,7 @@ pub(crate) fn draw_glyphs(
         let top = physical.y - image.placement.top;
         // Видимые колонки глифа.
         let from = (-left).clamp(0, width as i32) as usize;
-        let to = (canvas.area.width as i32 - left).clamp(0, width as i32) as usize;
+        let to = (canvas.rect.width as i32 - left).clamp(0, width as i32) as usize;
         if from == to || width == 0 {
             continue;
         }
@@ -339,7 +339,7 @@ pub(crate) fn draw_glyphs(
             let place = (x, y, x + width as f32, y + height);
             crate::draw::draw_log::log_drawn(
                 crate::draw::draw_log::Kind::ColorGlyph,
-                canvas.area,
+                canvas.rect,
                 place,
                 0,
             );

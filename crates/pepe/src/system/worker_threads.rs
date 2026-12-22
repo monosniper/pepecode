@@ -35,12 +35,12 @@ impl WorkerThreads {
     pub(super) fn start(&self, work: RunnableWork) {
         let name = format!("{:?}", work.queue());
         let work = Arc::new(Mutex::new(Some(work)));
-        let (world, done, wake) = (self.system.clone(), self.done.clone(), self.wake.clone());
+        let (system, done, wake) = (self.system.clone(), self.done.clone(), self.wake.clone());
         let run = move || {
             let taken = work.lock().unwrap_or_else(PoisonError::into_inner).take();
             if let Some(taken) = taken {
                 // Цикла нет: слушать некому.
-                let _ = done.send(taken.run(&*world));
+                let _ = done.send(taken.run(&*system));
                 wake();
             }
         };

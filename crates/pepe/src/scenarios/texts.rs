@@ -1,8 +1,8 @@
 //! Текст: буфер обмена, перенос строк, меню, переходы, кодировка, открытие.
 
-use pepe_core::{Cursor, Encoding};
+use pepe_core::{FileEncoding, TextPosition};
 use pepe_ui::{
-    draw::pen::Tone,
+    draw::parts::Tone,
     keys::KeyAction,
     text::{Phrase, UiText, t},
 };
@@ -26,11 +26,11 @@ const ONE: &[(&str, &str)] = &[("a.txt", "один\nдва\nтри\nчетыре
 
 /// Курсоры текста `name`: "строка:символ", выделение - от и до.
 fn carets(h: &Harness, name: &str) -> String {
-    let at = |it: Cursor| format!("{}:{}", it.line, it.column);
+    let at = |it: TextPosition| format!("{}:{}", it.line, it.column);
     let carets = &h.see::<Caret>(&h.path(name)).unwrap().carets;
-    let carets = carets.iter().map(|&(from, to)| match from == to {
-        true => at(from),
-        false => format!("{}-{}", at(from), at(to)),
+    let carets = carets.iter().map(|range| match range.has_selection() {
+        false => at(range.position),
+        true => format!("{}-{}", at(range.position), at(range.anchor)),
     });
 
     carets.collect::<Vec<_>>().join(" ")
@@ -42,7 +42,7 @@ fn notice(h: &Harness) -> Option<String> {
 
 fn go(h: &mut Harness, name: &str, at: impl Into<JumpTarget>) {
     let (path, at, cause) = (h.path(name), at.into(), JumpCause::NoHistory);
-    h.exec.send(TextsMsg::MoveCursor { path, at, cause });
+    h.exec.send(TextsMsg::MoveCaret { path, at, cause });
 }
 
 /// Файл удалён с диска при правках: стоит вопрос, текст не правится.
@@ -160,7 +160,7 @@ fn menu_keeps_several_carets() {
         let before = carets(h, "a.txt");
         assert!(before.contains(' '), "{before}");
         let at = h.at(&h.text_area("a.txt"), 3, 2);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_eq!(carets(h, "a.txt"), before);
     });
@@ -176,7 +176,7 @@ fn no_menu_under_a_disk_question() {
         h.change_on_disk("a.txt", "чужое\n");
         assert_eq!(h.questions(), 1);
         let at = h.at(&h.text_area("a.txt"), 0, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert!(!h.popup(AreaId::Menu));
     });
 }
@@ -205,7 +205,7 @@ fn lines_of_every_caret_are_cut_and_pasted_back_one_per_caret() {
         let area = h.text_area("a.txt");
         let at = h.at(&area, 2, 0);
         h.hold("Alt");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         h.hold("");
         assert_eq!(carets(h, "a.txt"), "0:0 2:0");
         h.key("Ctrl+X");
@@ -268,7 +268,7 @@ fn paste_after_the_place_changed_is_dropped() {
             h.copy_from_outside("P");
             h.key("Ctrl+V");
             // Чтение буфера не кончилось, а место другое.
-            let finished = h.start();
+            let finished = h.run_works();
             leave(h);
             h.finish(finished);
             h.work();
@@ -291,7 +291,7 @@ fn text_under_a_question_is_copied_but_not_cut_and_not_pasted_into() {
         h.copy_from_outside("P");
         h.key("x");
         h.key("Ctrl+V");
-        let finished = h.start();
+        let finished = h.run_works();
         question(h, "a.txt");
         h.finish(finished);
         assert_eq!(notice(h).as_deref(), Some(t(UiText::PasteDropped)));
@@ -350,7 +350,7 @@ fn input_line_copies_cuts_and_takes_only_its_own_paste() {
         );
 
         h.key("Ctrl+V");
-        let finished = h.start();
+        let finished = h.run_works();
         h.key("Esc");
         h.key("Ctrl+F");
         h.finish(finished);
@@ -446,7 +446,7 @@ fn menu_of_the_text_goes_by_its_state() {
     in_both_orders(ONE, |h| {
         h.open("a.txt", false);
         let at = h.at(&h.text_area("a.txt"), 2, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert_eq!(carets(h, "a.txt"), "2:1", "курсор под указателем");
         let usual = [
             (KeyAction::GitBlame, false),
@@ -457,11 +457,11 @@ fn menu_of_the_text_goes_by_its_state() {
         let all = |extra: &[(KeyAction, bool)]| [&usual[..], extra].concat();
         assert_eq!(items(h), labels(&all(&[(KeyAction::ViewWrap, false)])));
         // Нажатие в текст мимо меню закрывает его и другого не открывает.
-        h.press(h.at(&h.text_area("a.txt"), 0, 0), Button::Right);
+        h.click_at(h.at(&h.text_area("a.txt"), 0, 0), Button::Right);
         assert!(!h.popup(AreaId::Menu));
 
         h.key("Alt+Z");
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert_eq!(items(h), labels(&all(&[(KeyAction::ViewWrap, true)])));
         let wrap = items(h).pop().unwrap();
         h.click_label(&menu_area(), &wrap);
@@ -471,7 +471,7 @@ fn menu_of_the_text_goes_by_its_state() {
         h.key("Ctrl+Alt+Up");
         h.key("Shift+End");
         let before = carets(h, "a.txt");
-        h.press(
+        h.click_at(
             Point {
                 y: at.y + 20.0,
                 ..at
@@ -495,8 +495,8 @@ fn menu_of_the_text_goes_by_its_state() {
     });
 }
 
-fn menu_area() -> crate::exec::view::AreaRef {
-    crate::exec::view::AreaRef::new(ComponentId::Popup, AreaId::Menu)
+fn menu_area() -> crate::exec::view::AreaKey {
+    crate::exec::view::AreaKey::new(ComponentId::Popup, AreaId::Menu)
 }
 
 #[test]
@@ -506,7 +506,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
         h.open("b.bin", false);
         assert!(!h.see::<Text>(&h.path("b.bin")).unwrap().supported);
         let at = h.at(&h.text_area("b.bin"), 0, 1);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert!(!h.popup(AreaId::Menu));
         // Нетекст не правится, чем бы ни правили.
         h.copy_from_outside("P");
@@ -518,7 +518,7 @@ fn menu_is_not_offered_under_a_question_and_at_a_file_without_text() {
         h.open("a.txt", false);
         h.key("x");
         question(h, "a.txt");
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert!(!h.popup(AreaId::Menu));
     });
 }
@@ -537,10 +537,10 @@ fn right_press_at_a_fold_sign_opens_the_menu_and_folds_nothing() {
         });
         let over = |h: &mut Harness, at| {
             h.exec.move_pointer(at);
-            h.exec.cursor() == crate::exec::input::Cursor::Pointer
+            h.exec.cursor_icon() == crate::exec::input::CursorIcon::Pointer
         };
         let sign = sign.into_iter().find(|at| over(h, *at)).expect("знак");
-        h.press(sign, Button::Right);
+        h.click_at(sign, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_eq!(h.see::<Viewport>(&h.path("a.rs")).unwrap().rows.len(), 4);
     });
@@ -552,7 +552,7 @@ fn right_press_in_the_other_pane_brings_the_keys_and_the_menu_there() {
         h.open("a.txt", false);
         h.open("b.txt", true);
         let at = h.at(&h.text_area("a.txt"), 0, 2);
-        h.press(at, Button::Right);
+        h.click_at(at, Button::Right);
         assert_eq!(carets(h, "a.txt"), "0:2");
         h.key("Esc");
         assert_eq!(h.focus(), h.text_area("a.txt"));
@@ -606,7 +606,7 @@ fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
     in_both_orders(&[("a.txt", "раз\n🙂🙂два\n")], |h| {
         let path = h.path("a.txt");
         let aim = JumpTarget {
-            end: Some(Cursor { line: 1, column: 7 }),
+            end: Some(TextPosition { line: 1, column: 7 }),
             utf16: true,
             ..(1, 4).into()
         };
@@ -639,9 +639,9 @@ fn encoding_change_is_not_an_edit() {
         h.parsed();
         let path = h.path("a.rs");
         let before = h.see::<Text>(&path).unwrap().clone();
-        let encoding = Encoding::named("windows-1251").unwrap();
+        let encoding = FileEncoding::named("windows-1251").unwrap();
         let path = path.clone();
-        h.exec.send(TextsMsg::Encode { path, encoding });
+        h.exec.send(TextsMsg::SetEncoding { path, encoding });
         h.settle();
         assert_eq!(
             (h.take_notices(), h.parsed()),
@@ -656,8 +656,8 @@ fn encoding_change_is_not_an_edit() {
         assert!(!h.dirty("a.rs"));
 
         // Одна кодировка - тоже несохранённая правка.
-        let (path, encoding) = (h.path("a.rs"), Encoding::UTF8);
-        h.exec.send(TextsMsg::Encode { path, encoding });
+        let (path, encoding) = (h.path("a.rs"), FileEncoding::UTF8);
+        h.exec.send(TextsMsg::SetEncoding { path, encoding });
         assert!(h.dirty("a.rs"));
         h.key("Ctrl+S");
         h.settle();
@@ -669,7 +669,7 @@ fn encoding_change_is_not_an_edit() {
 fn file_changed_while_it_was_read_is_read_again() {
     in_both_orders(ONE, |h| {
         h.ask_open("a.txt", false);
-        let finished = h.start();
+        let finished = h.run_works();
         h.rewrite("a.txt", "другое длиннее прежнего текста\n");
         h.finish(finished);
         assert_eq!(h.text("a.txt"), ONE[0].1);

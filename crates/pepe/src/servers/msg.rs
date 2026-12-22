@@ -1,10 +1,10 @@
 use std::{ffi::OsString, ops::Range, path::PathBuf, sync::Arc};
 
 use lsp_types::{CodeAction, TypeHierarchyItem};
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
     diag::Problem,
-    lsp::{PlacesKind, Program, SignatureTrigger},
+    lsp::{LocationKind, Program, SignatureTrigger},
 };
 
 use crate::{
@@ -15,7 +15,7 @@ use crate::{
 
 /// Вопрос о тексте `revision` файла `path`; места в нём - в символах.
 #[derive(Clone, Debug)]
-pub struct Question {
+pub struct ServerQuestion {
     pub path: PathBuf,
     pub revision: u64,
     pub kind: QuestionKind,
@@ -26,17 +26,17 @@ pub struct Question {
 pub enum QuestionKind {
     /// Места определения, реализаций или использований. Поднимает сервер, который ждёт просьбы, и
     /// ждёт, пока сервер ставится, запускается и впервые читает проект.
-    Places(PlacesKind, Cursor),
+    Locations(LocationKind, TextPosition),
     /// Места определения слова под указателем: ответ - только от сервера, прочитавшего проект.
-    Target(Cursor),
+    Target(TextPosition),
     /// Подсказка о слове: так же.
-    Hover(Cursor),
+    Hover(TextPosition),
     /// Варианты дополнения.
-    Complete(Cursor),
+    Complete(TextPosition),
     /// Параметры вызова.
-    Signature(SignatureTrigger, Cursor),
+    Signature(SignatureTrigger, TextPosition),
     /// Исправления у места; с замечаниями сервера, которые его накрывают.
-    Fixes(Vec<Problem>, Cursor),
+    Fixes(Vec<Problem>, TextPosition),
     /// Правки исправления, которое пришло без них.
     Resolve(Box<CodeAction>),
     /// Подсказки в коде строк: вопрос ждёт, пока сервер узнает текст, и задаётся о тексте, который
@@ -52,12 +52,12 @@ pub enum HierarchyRequest {
     /// Структура любого файла проекта.
     Outline(PathBuf),
     /// Тип, чьё имя в этом месте файла; позиция - в единицах UTF-16, как её назвал сервер.
-    Prepare(PathBuf, Cursor),
+    Prepare(PathBuf, TextPosition),
     Supertypes(Box<TypeHierarchyItem>),
     Subtypes(Box<TypeHierarchyItem>),
 }
 
-/// Ответ. Отменённому вопросу не отвечают, сброс `Servers` - `Reply::Gone`.
+/// Ответ. Отменённому вопросу не отвечают, сброс `Servers` - `Reply::ServiceReset`.
 #[derive(Clone, Debug, PartialEq)]
 pub enum ServerResponse {
     /// Сохранённый ответ; свежий - следом, если он другой. Отказ следом значит, что свежего не
@@ -95,16 +95,16 @@ pub enum NoAnswerReason {
 
 #[derive(Debug)]
 pub enum ServersMsg {
-    Ask(Question, Responder<super::Servers>),
+    Ask(ServerQuestion, Responder<super::Servers>),
     /// Вопрос отменён спросившим.
     Withdrawn(QuestionId),
     /// Окно просмотра чужого кода: настройки серверов - для него.
     Review,
     /// Можно ли ставить сервер модуля.
-    Allowed(usize, Reply<requirements::msg::RequirementAnswer>),
+    RequirementAnswered(usize, Reply<requirements::msg::RequirementAnswer>),
     /// Команда сервера модуля готова или не нашлась.
-    Provided(usize, Answer<Result<Vec<OsString>, String>>),
-    Signal(Program, ServerEvent),
+    ProgramFound(usize, Answer<Result<Vec<OsString>, String>>),
+    ProcessEvent(Program, ServerEvent),
     /// Структура или токены текста `revision`.
     TextInfoReceived {
         path: PathBuf,

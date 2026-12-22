@@ -6,7 +6,7 @@ use pepe_lib::editor::{
     list::next_selected,
     scroll::{WheelInput, wheel_of},
 };
-use pepe_ui::{draw::pen::visible_rows, keys::KeyAction};
+use pepe_ui::{draw::parts::visible_rows, keys::KeyAction};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::scroll::{MoveAnimation, Scroll, ScrollRange};
@@ -47,7 +47,7 @@ impl Rows<'_> {
     }
 
     /// Верх и низ строки и высота окна.
-    fn place(&self, row: usize) -> ((f64, f64), f64) {
+    fn row_span(&self, row: usize) -> ((f64, f64), f64) {
         match *self {
             Rows::Even { page, .. } => ((row as f64, row as f64 + 1.0), page.max(1) as f64),
             Rows::PartialLast { page, .. } => ((row as f64, row as f64 + 1.0), page),
@@ -86,7 +86,7 @@ impl ListScroll {
 
     /// Строка `row` видна, плавная прокрутка прервана.
     pub fn show(&mut self, row: usize, rows: Rows, now: Instant) {
-        let (edges, view) = rows.place(row);
+        let (edges, view) = rows.row_span(row);
         self.position += self
             .scroll
             .scroll_into_view(edges, view, self.position, now);
@@ -96,7 +96,7 @@ impl ListScroll {
     /// То же, а невидимая встаёт на долю `lead` высоты от верха, а не у ближнего края.
     pub fn show_below(&mut self, row: usize, lead: f64, rows: Rows, now: Instant) {
         self.stop_animation(now);
-        let ((from, to), view) = rows.place(row);
+        let ((from, to), view) = rows.row_span(row);
         if from < self.position || to > self.position + view {
             self.scroll_by(from - (view * lead).floor() - self.position, rows, now);
         }
@@ -191,7 +191,7 @@ pub struct List {
 }
 
 impl List {
-    /// Список с начала, выбрана строка `picked`.
+    /// Список с начала, выбрана строка `selected`.
     pub fn new(selected: usize) -> Self {
         List {
             selected,
@@ -222,7 +222,7 @@ impl List {
 
     /// Выбрана строка `row`, список стоит: по ней щёлкнули, или её место среди нарисованных -
     /// другое (найденное под именем файла), и его показывает `show`.
-    pub fn select_in_place(&mut self, row: usize) {
+    pub fn select_without_scroll(&mut self, row: usize) {
         self.selected = row;
     }
 
@@ -367,12 +367,12 @@ mod tests {
             },
             ROWS,
         );
-        let picked = list
+        let selected = list
             .step(KeyAction::ListPageDown, found, false, |_| false)
             .unwrap();
-        list.select_in_place(picked);
+        list.select_without_scroll(selected);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 0.0));
-        list.show(picked + 3, drawn, now);
+        list.show(selected + 3, drawn, now);
         assert_eq!((list.selected(), list.drawn_top(now)), (10, 4.0));
     }
 
@@ -415,22 +415,25 @@ mod tests {
     /// Дерево файлов: видно нецелое число строк, показанная встаёт с запасом сверху.
     #[test]
     fn cut_rows_are_shown_below_the_top_and_rolled_to_the_last_one() {
-        let (now, mut sight) = (Instant::now(), ListScroll::default());
+        let (now, mut list_scroll) = (Instant::now(), ListScroll::default());
         let rows = Rows::PartialLast {
             count: 40,
             page: 9.5,
         };
-        sight.show_below(5, 1.0 / 3.0, rows, now);
-        assert_eq!(sight.top(), 0.0, "видна и так");
-        sight.show_below(20, 1.0 / 3.0, rows, now);
-        assert_eq!(sight.top(), 17.0);
-        sight.show(26, rows, now);
-        assert_eq!(sight.top(), 17.5, "целиком");
-        sight.scroll_by(100.0, rows, now);
-        assert_eq!(sight.top(), 30.5);
-        sight.wheel(click(-1.0), LINE, rows, now);
-        assert_eq!((sight.top(), sight.drawn_top(now)), (27.5, 30.5));
-        sight.scroll_by(
+        list_scroll.show_below(5, 1.0 / 3.0, rows, now);
+        assert_eq!(list_scroll.top(), 0.0, "видна и так");
+        list_scroll.show_below(20, 1.0 / 3.0, rows, now);
+        assert_eq!(list_scroll.top(), 17.0);
+        list_scroll.show(26, rows, now);
+        assert_eq!(list_scroll.top(), 17.5, "целиком");
+        list_scroll.scroll_by(100.0, rows, now);
+        assert_eq!(list_scroll.top(), 30.5);
+        list_scroll.wheel(click(-1.0), LINE, rows, now);
+        assert_eq!(
+            (list_scroll.top(), list_scroll.drawn_top(now)),
+            (27.5, 30.5)
+        );
+        list_scroll.scroll_by(
             0.0,
             Rows::PartialLast {
                 count: 20,
@@ -439,7 +442,7 @@ mod tests {
             now,
         );
         assert_eq!(
-            (sight.top(), sight.animation_end(now)),
+            (list_scroll.top(), list_scroll.animation_end(now)),
             (10.5, None),
             "строк меньше"
         );

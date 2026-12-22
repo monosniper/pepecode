@@ -133,7 +133,7 @@ pub fn lacking(
 }
 
 /// Срок установки пакета или сборки грамматик.
-pub const INSTALL: Duration = Duration::from_secs(30 * 60);
+pub const PACKAGE_INSTALL_TIMEOUT: Duration = Duration::from_secs(30 * 60);
 
 /// Чего недостаёт языковому серверу языка `language`: системного пакета, разрешения ставить
 /// (`allowed` - имена разрешённых) или инструментов установки.
@@ -231,7 +231,7 @@ pub fn install(missing: Installable) -> InstallResult {
     let Some((program, arguments)) = command.as_deref().and_then(<[OsString]>::split_first) else {
         return InstallResult::Terminal(terminal);
     };
-    match crate::infra::process::run(program, arguments, None, None, INSTALL) {
+    match crate::infra::process::run(program, arguments, None, None, PACKAGE_INSTALL_TIMEOUT) {
         Ok(ran) if ran.success => InstallResult::Done,
         Ok(ran) => {
             let said = ran.error_output.trim().lines().last().unwrap_or_default();

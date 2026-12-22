@@ -28,7 +28,7 @@ pub(crate) struct InfoColors {
 #[derive(Clone, Debug, PartialEq)]
 pub(crate) struct TextRun {
     pub(crate) text: String,
-    pub(crate) look: RunStyle,
+    pub(crate) style: RunStyle,
     pub(crate) face: Face,
     pub(crate) x: f32,
 }
@@ -70,7 +70,7 @@ impl LineWrapper {
 /// Ширина текста начертанием при масштабе.
 type Width<'a> = &'a mut dyn FnMut(Face, &str, f32) -> f32;
 
-/// Набор описаний по мерке текста.
+/// Набор описаний по измеренному тексту.
 pub(crate) struct TextSetter<'a>(pub(crate) Width<'a>);
 
 impl TextSetter<'_> {
@@ -155,7 +155,7 @@ impl TextSetter<'_> {
     }
 
     /// Строка кода `row`, перенесённая по пробелам и запятым на строки не шире `room`; у
-    /// продолжения отступ `HANG` пробелов сверх отступа строки. Цвета идут за кусками.
+    /// продолжения отступ `CONTINUATION_INDENT` пробелов сверх отступа строки. Цвета идут за кусками.
     pub(crate) fn wrap_code(&mut self, row: &InfoRow, room: f32, scale: f32) -> Vec<CodeLine> {
         let text = row.text;
         let cell = self.measure(Face::Mono, "x", scale).max(1.0);
@@ -229,9 +229,9 @@ impl TextSetter<'_> {
         prose: InfoStyle,
         scale: f32,
     ) {
-        for (text, look) in runs {
-            let face = prose.face(look);
-            let pad = match look {
+        for (text, style) in runs {
+            let face = prose.face(style);
+            let pad = match style {
                 RunStyle::Code => 2.0 * prose.pad * scale,
                 _ => 0.0,
             };
@@ -259,7 +259,7 @@ impl TextSetter<'_> {
                     let width = self.measure(face, &text, scale) + pad;
                     flow.line.push(TextRun {
                         text,
-                        look: look.clone(),
+                        style: style.clone(),
                         face,
                         x: flow.x,
                     });
@@ -275,7 +275,7 @@ impl TextSetter<'_> {
     /// Ширина кусков `runs` в одну строку.
     fn run_width(&mut self, runs: &[(String, RunStyle)], prose: InfoStyle, scale: f32) -> f32 {
         (runs.iter())
-            .map(|(text, look)| self.measure(prose.face(look), text, scale))
+            .map(|(text, style)| self.measure(prose.face(style), text, scale))
             .sum()
     }
 
@@ -298,11 +298,11 @@ impl TextSetter<'_> {
             let mut pieces = runs(block);
             // Блок кода в рамке (`prose.block`) - строками без подложки кусков.
             let boxed = block.kind == BlockKind::Code && prose.block > 0.0;
-            for (_, look) in &mut pieces {
+            for (_, style) in &mut pieces {
                 if boxed {
-                    *look = RunStyle::Block;
-                } else if matches!(block.kind, BlockKind::Heading(_)) && *look == RunStyle::Plain {
-                    *look = RunStyle::Strong;
+                    *style = RunStyle::Block;
+                } else if matches!(block.kind, BlockKind::Heading(_)) && *style == RunStyle::Plain {
+                    *style = RunStyle::Strong;
                 }
             }
             let BlockKind::Row(_) = block.kind else {
@@ -316,7 +316,7 @@ impl TextSetter<'_> {
                         let mut flow = LineWrapper::new((*depth as f32 + 1.0) * step, room);
                         flow.line.push(TextRun {
                             text: mark.clone(),
-                            look: RunStyle::Plain,
+                            style: RunStyle::Plain,
                             face: prose.body,
                             x: *depth as f32 * step,
                         });
@@ -395,7 +395,7 @@ impl TextSetter<'_> {
 /// Куски строки таблицы `runs` по ячейкам.
 fn cells(runs: &[(String, RunStyle)]) -> Vec<Vec<(String, RunStyle)>> {
     let mut cells = vec![Vec::new()];
-    for (text, look) in runs {
+    for (text, style) in runs {
         for (place, part) in text.split(crate::markdown::CELL).enumerate() {
             if place > 0 {
                 cells.push(Vec::new());
@@ -403,7 +403,7 @@ fn cells(runs: &[(String, RunStyle)]) -> Vec<Vec<(String, RunStyle)>> {
             if let Some(cell) = cells.last_mut()
                 && !part.is_empty()
             {
-                cell.push((part.to_owned(), look.clone()));
+                cell.push((part.to_owned(), style.clone()));
             }
         }
     }
@@ -415,7 +415,7 @@ fn cells(runs: &[(String, RunStyle)]) -> Vec<Vec<(String, RunStyle)>> {
 fn runs(block: &Block) -> Vec<(String, RunStyle)> {
     (block.runs.iter())
         .map(|run| {
-            let look = match (&run.url, run.style) {
+            let ui_style = match (&run.url, run.style) {
                 (Some(url), _) => RunStyle::Link(url.clone()),
                 (None, style) if style.code => RunStyle::Code,
                 (None, style) if style.strong => RunStyle::Strong,
@@ -428,7 +428,7 @@ fn runs(block: &Block) -> Vec<(String, RunStyle)> {
                 _ => run.text.clone(),
             };
 
-            (text, look)
+            (text, ui_style)
         })
         .collect()
 }

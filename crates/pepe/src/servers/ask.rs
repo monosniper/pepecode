@@ -16,10 +16,10 @@ use lsp_types::{
         TypeHierarchySubtypes, TypeHierarchySupertypes,
     },
 };
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{
     lang::{semantic_tokens::decode, syntax::HighlightKind},
-    lsp::{self, PlacesKind, SignatureTrigger, abilities::ServerFeatures, problems::fixes},
+    lsp::{self, LocationKind, SignatureTrigger, problems::fixes, server_features::ServerFeatures},
 };
 use serde_json::Value;
 
@@ -37,7 +37,7 @@ impl QuestionKind {
     pub(super) fn needs_indexed_project(&self) -> bool {
         matches!(
             self,
-            QuestionKind::Places(..)
+            QuestionKind::Locations(..)
                 | QuestionKind::Target(_)
                 | QuestionKind::Hover(_)
                 | QuestionKind::TypeHierarchy(_)
@@ -56,7 +56,7 @@ impl QuestionKind {
                 }
                 (signs, _) => signs.is_none(),
             },
-            QuestionKind::Places(..)
+            QuestionKind::Locations(..)
             | QuestionKind::Target(_)
             | QuestionKind::Hover(_)
             | QuestionKind::Complete(_) => false,
@@ -76,11 +76,11 @@ fn request<R: Request>(
     let server = sub.id();
     let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
     let question = format!("{} {params}", R::METHOD);
-    let query = Query::to_process(sub, move |world, answer| {
+    let query = Query::to_process(sub, move |system, answer| {
         let answer = answer.map(|said: Result<Value, String>| {
             ServerReply(said.map(|result| Arc::new(read(result))))
         });
-        world.ask_server(server, R::METHOD, params, answer);
+        system.ask_server(server, R::METHOD, params, answer);
     });
 
     match about {
@@ -94,7 +94,7 @@ fn document(text: &Snapshot) -> TextDocumentIdentifier {
 }
 
 /// Место текста в единицах UTF-16.
-fn place(text: &Snapshot, at: Cursor) -> TextDocumentPositionParams {
+fn position_params(text: &Snapshot, at: TextPosition) -> TextDocumentPositionParams {
     let line = match at.line < text.line_count() {
         true => text.line(at.line),
         false => String::new(),
@@ -152,12 +152,13 @@ pub(super) fn tokens(
     })
 }
 
-fn places(
+fn query_locations(
     sub: &Subscription,
-    (method, at): (PlacesKind, TextDocumentPositionParams),
+    (method, at): (LocationKind, TextDocumentPositionParams),
 ) -> Query<ServerReply> {
     let about = Some(DependsOn::Project);
-    let read = move |result| ServerAnswer::Places(lsp::locations(lsp::places(method, result)));
+    let read =
+        move |result| ServerAnswer::Locations(lsp::locations(lsp::parse_locations(method, result)));
     let goto = |at| GotoDefinitionParams {
         text_document_position_params: at,
         work_done_progress_params: work(),
@@ -165,9 +166,9 @@ fn places(
     };
 
     match method {
-        PlacesKind::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
-        PlacesKind::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
-        PlacesKind::References => {
+        LocationKind::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
+        LocationKind::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
+        LocationKind::References => {
             let params = ReferenceParams {
                 text_document_position: at,
                 work_done_progress_params: work(),
@@ -235,13 +236,16 @@ fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
 /// помнятся.
 pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> Query<ServerReply> {
     match kind {
-        QuestionKind::Places(method, at) => {
-            places(sub, (method, place(text, at))).indicator(WorkIndicator::Defining)
+        QuestionKind::Locations(method, at) => {
+            query_locations(sub, (method, position_params(text, at)))
+                .indicator(WorkIndicator::QueryingServer)
         }
-        QuestionKind::Target(at) => places(sub, (PlacesKind::Definition, place(text, at))),
+        QuestionKind::Target(at) => {
+            query_locations(sub, (LocationKind::Definition, position_params(text, at)))
+        }
         QuestionKind::Hover(at) => {
             let params = HoverParams {
-                text_document_position_params: place(text, at),
+                text_document_position_params: position_params(text, at),
                 work_done_progress_params: work(),
             };
 
@@ -251,7 +255,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> 
         }
         QuestionKind::Complete(at) => {
             let params = CompletionParams {
-                text_document_position: place(text, at),
+                text_document_position: position_params(text, at),
                 work_done_progress_params: work(),
                 partial_result_params: partial(),
                 context: Some(CompletionContext {
@@ -267,7 +271,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> 
         QuestionKind::Signature(call, at) => {
             let params = SignatureHelpParams {
                 context: Some(call.context()),
-                text_document_position_params: place(text, at),
+                text_document_position_params: position_params(text, at),
                 work_done_progress_params: work(),
             };
 
@@ -276,7 +280,7 @@ pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> 
             })
         }
         QuestionKind::Fixes(problems, at) => {
-            let params = fixes(place(text, at), &problems);
+            let params = fixes(position_params(text, at), &problems);
 
             request::<CodeActionRequest>(sub, &params, None, |result| {
                 let actions = lsp::parse::<CodeActionRequest>(result).flatten();

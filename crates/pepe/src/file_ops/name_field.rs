@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::Instant};
 use pepe_lib::files::file_ops::stem;
 use pepe_ui::draw::{
     FieldLayout, Fonts, Rect, Scale,
-    pen::{field_at, tree_field_at},
+    parts::{char_at_x, tree_field_layout},
 };
 
 use super::{
@@ -15,10 +15,10 @@ use super::{
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, Cursor, HitInfo, KeyAction},
+        input::{Context, CursorIcon, HitInfo, KeyAction},
         view::{self, Area, AreaKind, AreaView, KeyHandling, PlaceView, Point},
     },
-    files::view::NameFieldPlace,
+    files::view::NameFieldRect,
     widget::{
         concat_actions,
         field::{self, Field},
@@ -103,8 +103,8 @@ impl ComputeView<Area> for NameFieldState {
 
 impl ComputeView<view::Place> for NameFieldState {
     /// Строка поля - в дереве: где она, знает оно.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let place = seen.read::<NameFieldPlace>(&()).copied().flatten();
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let place = views.read::<NameFieldRect>(&()).copied().flatten();
 
         place.unwrap_or_default()
     }
@@ -118,31 +118,36 @@ impl FileOps {
         cx: &mut crate::exec::Cx<Self>,
         give: impl FnOnce(&mut Field, (f64, FieldLayout), (&Fonts, Scale)),
     ) {
-        let (by, seen) = ((cx.fonts(), cx.look().scale), cx.views());
-        let spot = field_spot(cx.now, &seen);
+        let (by, views) = ((cx.fonts(), cx.style().scale), cx.views());
+        let spot = field_layout(cx.now, &views);
         if let Some((name, spot)) = self.name_field.get_mut(&(), cx).zip(spot) {
             give(&mut name.field, (at.x, spot), by);
         }
     }
 
     /// Нажатия подряд считаются в одно место поля. Над шапкой и подвалом поля нет: дерево уехало.
-    pub(super) fn under_name(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
+    pub(super) fn under_name(
+        &self,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
         let name = self.name_field.get(&())?;
-        let (_, tree) = seen.place(&crate::files::view::TREE)?;
-        let spot = field_spot(now, seen).filter(|_| tree.rect.contains(at))?;
-        let by = (seen.fonts(), seen.look().scale);
+        let (_, tree) = views.place(&crate::files::view::TREE)?;
+        let spot = field_layout(now, views).filter(|_| tree.rect.contains(at))?;
+        let by = (views.fonts(), views.style().scale);
 
         Some(HitInfo {
-            cursor: Cursor::Text,
-            click_group: (0, field_at(by, spot, name.field.input(), at.x)),
+            cursor_icon: CursorIcon::Text,
+            click_group: (0, char_at_x(by, spot, name.field.input(), at.x)),
             ..HitInfo::default()
         })
     }
 }
 
 /// Место поля в окне.
-fn field_spot(now: Instant, seen: &ViewReader) -> Option<FieldLayout> {
-    let place = seen.place(&NAME)?.1.at(now);
+fn field_layout(now: Instant, views: &ViewReader) -> Option<FieldLayout> {
+    let place = views.place(&NAME)?.1.at(now);
     let rect = Rect {
         left: place.x as f32,
         top: place.y as i32,
@@ -150,5 +155,5 @@ fn field_spot(now: Instant, seen: &ViewReader) -> Option<FieldLayout> {
         height: place.height as usize,
     };
 
-    Some(tree_field_at(seen.look().scale, rect))
+    Some(tree_field_layout(views.style().scale, rect))
 }

@@ -1,7 +1,7 @@
 use std::{collections::HashMap, path::PathBuf, sync::Arc};
 
-use pepe_core::{Buffer, Command, Cursor, Encoding};
-use pepe_lib::session::places::Placement;
+use pepe_core::{Buffer, Command, FileEncoding, TextPosition};
+use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::DocBlock;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
@@ -15,9 +15,9 @@ pub type Loaded = Result<(Buffer, FileStamp), String>;
 /// Место перехода.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub struct JumpTarget {
-    pub at: Cursor,
+    pub at: TextPosition,
     /// Выделение от `at` до него, курсор - в нём.
-    pub end: Option<Cursor>,
+    pub end: Option<TextPosition>,
     /// Строка - в середину экрана; иначе - только если её не видно с запасом.
     pub center: bool,
     /// Колонки - в единицах сервера языка.
@@ -28,7 +28,7 @@ impl From<(usize, usize)> for JumpTarget {
     /// Курсор на (строка, символ), строка - в середину.
     fn from((line, column): (usize, usize)) -> Self {
         JumpTarget {
-            at: Cursor { line, column },
+            at: TextPosition { line, column },
             end: None,
             center: true,
             utf16: false,
@@ -78,7 +78,7 @@ pub enum TextsMsg {
         path: PathBuf,
         answer: Answer<Loaded>,
     },
-    /// Закрыть тексты; о правленых спрашивает `Guard`.
+    /// Закрыть тексты; о правленых спрашивает `UnsavedChanges`.
     Close { paths: Vec<PathBuf> },
     /// Закрыть вместе с правками.
     CloseDiscarding { paths: Vec<PathBuf> },
@@ -89,7 +89,7 @@ pub enum TextsMsg {
         buffer: Buffer,
         stamp: Option<FileStamp>,
     },
-    /// Записать; с `over` - и поверх изменений снаружи на диске.
+    /// Записать; с `overwrite` - и поверх изменений снаружи на диске.
     Save {
         paths: Vec<PathBuf>,
         overwrite: bool,
@@ -104,7 +104,7 @@ pub enum TextsMsg {
         stamp: Option<FileStamp>,
     },
     /// Курсор - на место.
-    MoveCursor {
+    MoveCaret {
         path: PathBuf,
         at: JumpTarget,
         cause: JumpCause,
@@ -124,7 +124,10 @@ pub enum TextsMsg {
         last: usize,
     },
     /// Писать файл в кодировке `encoding`: текст тот же, правка - до записи.
-    Encode { path: PathBuf, encoding: Encoding },
+    SetEncoding {
+        path: PathBuf,
+        encoding: FileEncoding,
+    },
     /// Перенос строк текста с клавишами - противоположный нынешнему.
     Wrap,
     /// Буфер обмена прочитан для первой из ждущих вставок.
@@ -134,7 +137,7 @@ pub enum TextsMsg {
         path: PathBuf,
         revision: u64,
         blocks: Arc<Vec<DocBlock>>,
-        shape: DocblockChange,
+        change: DocblockChange,
     },
     /// Спасённый после сбоя текст файла: открытому - вместо его текста, остальной открывается.
     Rescued { path: PathBuf, text: String },
@@ -160,7 +163,7 @@ pub enum DocblockChange {
     Render { start: bool },
     /// Блок с первой строкой: оформленный - текстом, текстовый - оформленным.
     Toggle(usize),
-    /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Lay` следом.
+    /// Все блоки исходным текстом; иначе - оформленными: их раскладывает `Render` следом.
     Raw(bool),
 }
 
@@ -173,7 +176,7 @@ pub struct SavedTabs {
     pub shown: Option<PathBuf>,
     pub shown_in_other: Option<PathBuf>,
     pub share: Option<f32>,
-    pub encodings: HashMap<PathBuf, Encoding>,
+    pub encodings: HashMap<PathBuf, FileEncoding>,
     pub wraps: Vec<(PathBuf, bool)>,
 }
 
@@ -205,14 +208,14 @@ pub struct TextPointer {
     /// Точка окна.
     pub at: Point,
     /// Символ под ней в свободной зоне текста; за концом ряда - граница, как у курсора.
-    pub spot: Option<Cursor>,
+    pub hovered_char: Option<TextPosition>,
     /// Строка отметки замечаний у полосы под ней.
-    pub mark: Option<usize>,
+    pub problem_mark: Option<usize>,
 }
 
 #[derive(Debug)]
 pub enum TextsEvent {
-    /// Команда тексту исполнена; отказанная - нет. `aimed` - курсор на месте перехода: строка
+    /// Команда тексту исполнена; отказанная - нет. `is_jump` - курсор на месте перехода: строка
     /// статуса стоит.
     CommandDone {
         path: PathBuf,
@@ -226,15 +229,15 @@ pub enum TextsEvent {
     /// Переход к файлу или к месту в нём; `from` - показанное до него место.
     Jumped {
         path: PathBuf,
-        from: Option<(PathBuf, Cursor)>,
+        from: Option<(PathBuf, TextPosition)>,
         /// Место, к которому просили.
-        to: Option<Cursor>,
+        to: Option<TextPosition>,
         cause: JumpCause,
     },
     /// Текст проекта `root` закрыт; место в нём, если его стоит помнить.
     Closed {
         path: PathBuf,
-        placement: Option<Placement>,
+        view_state: Option<FileViewState>,
         root: PathBuf,
     },
 }

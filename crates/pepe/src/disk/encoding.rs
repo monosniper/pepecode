@@ -3,7 +3,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Buffer, Encoding};
+use pepe_core::{Buffer, FileEncoding};
 use pepe_lib::infra::{panics::NOTICE, util::name};
 use pepe_ui::text::{Phrase, UiText, t};
 
@@ -14,16 +14,16 @@ use super::{
 use crate::{
     exec::{
         Cx, Reply,
-        input::{Action, InputSource},
-        view::{Origin, Point},
+        input::{Action, HitSpot},
+        view::{OpenCause, Point},
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
     panes::view::ShownFiles,
     popup::{
         Popup,
         msg::{
-            Anchor, DialogWidth, Item, MenuRequest, PopupAnswer, PopupRequest, Question,
-            QuestionOption, RowIcon,
+            Anchor, DialogWidth, Item, ItemIcon, MenuRequest, PopupAnswer, PopupQuestion,
+            PopupRequest, QuestionOption,
         },
     },
     status::msg::StatusMsg,
@@ -42,11 +42,11 @@ const CONFIRM_BUTTON: usize = 1;
 
 /// Файл `path`, прочитанный в кодировке `encoding`; байты не в ней - отказ.
 fn read_in(
-    world: &dyn System,
+    system: &dyn System,
     path: &Path,
-    encoding: Encoding,
+    encoding: FileEncoding,
 ) -> Result<(Buffer, FileStamp), String> {
-    let (buffer, stamp) = world
+    let (buffer, stamp) = system
         .read(path, Some(encoding))
         .map_err(|error| format!("{}: {error}", path.display()))?;
     if buffer.encoding().without_bom() != encoding {
@@ -66,7 +66,7 @@ fn question(
     go: UiText,
     size: DialogWidth,
 ) -> PopupRequest {
-    PopupRequest::Question(Question {
+    PopupRequest::Question(PopupQuestion {
         title,
         name: name(path),
         text: t(text).into(),
@@ -78,7 +78,7 @@ fn question(
         cancel: Some(CANCEL_BUTTON),
         warning: true,
         size,
-        ..Question::default()
+        ..PopupQuestion::default()
     })
 }
 
@@ -107,13 +107,13 @@ impl Disk {
             return;
         };
         let encoding = text.snapshot.encoding();
-        let (now, list): (Encoding, Vec<Encoding>) = match reread {
-            true => (encoding.without_bom(), Encoding::readable().collect()),
-            false => (encoding, Encoding::writable().collect()),
+        let (now, list): (FileEncoding, Vec<FileEncoding>) = match reread {
+            true => (encoding.without_bom(), FileEncoding::readable().collect()),
+            false => (encoding, FileEncoding::writable().collect()),
         };
-        let item = |encoding: &Encoding| Item {
+        let item = |encoding: &FileEncoding| Item {
             text: encoding.name(),
-            icon: (*encoding == now).then_some(RowIcon::Check),
+            icon: (*encoding == now).then_some(ItemIcon::Check),
             ..Item::default()
         };
         let items = list.iter().map(item).collect();
@@ -131,14 +131,14 @@ impl Disk {
             return;
         };
         let listing = MenuRequest {
-            origin: Some(Origin {
+            cause: Some(OpenCause {
                 action: Action::Menu,
-                source: InputSource::Encoding,
+                spot: HitSpot::Encoding,
             }),
             anchor: Anchor::Point(at),
             items,
             two_line_rows: false,
-            places: None,
+            locations_header: None,
         };
         self.ask_encoding(path, PopupRequest::Menu(listing), MENU, pick, cx);
     }
@@ -152,7 +152,7 @@ impl Disk {
         cx: &mut Cx<Self>,
     ) {
         let slot = RequestSlot::for_file(slot, &path);
-        cx.ask::<Popup>(ask, slot, move |answer| DiskMsg::Picked {
+        cx.ask::<Popup>(ask, slot, move |answer| DiskMsg::EncodingAnswered {
             path: path.clone(),
             pick: pick.clone(),
             answer,
@@ -160,7 +160,7 @@ impl Disk {
     }
 
     /// Ответ меню или окошка кодировки.
-    pub(super) fn picked(
+    pub(super) fn encoding_answered(
         &mut self,
         path: PathBuf,
         pick: EncodingQuestion,
@@ -188,7 +188,7 @@ impl Disk {
                     ..
                 },
             ) => {
-                save_in(path, Encoding::UTF8, cx);
+                save_in(path, FileEncoding::UTF8, cx);
             }
             (
                 EncodingQuestion::Reread(encoding),
@@ -204,7 +204,7 @@ impl Disk {
     }
 
     /// Перечитать текст `path` в `encoding`: с правками - после вопроса.
-    fn reread_in(&mut self, path: PathBuf, encoding: Encoding, cx: &mut Cx<Self>) {
+    fn reread_in(&mut self, path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
@@ -223,13 +223,13 @@ impl Disk {
     }
 
     /// Чтение файла `path` в `encoding` вместо нынешнего текста.
-    fn reread(&mut self, path: PathBuf, encoding: Encoding, cx: &mut Cx<Self>) {
+    fn reread(&mut self, path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         let (revision, file) = (text.revision(), path.clone());
-        let query = Query::new(WorkQueue::Reads, move |world| {
-            read_in(world, &file, encoding)
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            read_in(system, &file, encoding)
         });
         let slot = RequestSlot::for_file(REREAD, &path);
         cx.query(query.in_slot(slot), move |answer| DiskMsg::Reread {
@@ -300,9 +300,9 @@ impl Disk {
 }
 
 /// Текст `path` пишется в `encoding`: кодировка - правка текста, затем запись.
-fn save_in(path: PathBuf, encoding: Encoding, cx: &mut Cx<Disk>) {
+fn save_in(path: PathBuf, encoding: FileEncoding, cx: &mut Cx<Disk>) {
     let paths = vec![path.clone()];
-    cx.send(TextsMsg::Encode { path, encoding });
+    cx.send(TextsMsg::SetEncoding { path, encoding });
     cx.send(TextsMsg::Save {
         paths,
         overwrite: false,

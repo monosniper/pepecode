@@ -23,7 +23,7 @@ fn panicked_reading_opens_nothing() {
         let path = h.path("упадёт.txt").display().to_string();
         let (text, _) = h.notice().expect("поток чтения упал");
         assert!(text.contains(&path), "{text}");
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
         h.check();
         h.open("b.txt", false);
         assert_eq!(h.text("b.txt"), "б\nв\n");
@@ -42,7 +42,7 @@ fn check_of_a_closed_text_is_dropped() {
             h.rewrite("a.txt", "чужое");
             h.watched(&["a.txt"]);
             while h.exec.receive_background() {}
-            let check = h.start();
+            let check = h.run_works();
             assert!(!check.is_empty(), "сверка идёт");
             if edited {
                 let paths = vec![h.path("a.txt")];
@@ -78,7 +78,7 @@ fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
         h.key("Enter");
         h.assert_panicked();
         assert!(h.see::<NameField>(&()).is_none(), "поле закрыто");
-        assert!(h.start().is_empty(), "ничего не начато");
+        assert!(h.run_works().is_empty(), "ничего не начато");
         h.settle();
         assert!(h.path("a.txt").exists() && !h.path("z.txt").exists());
         assert_eq!(h.tree(), ["a.txt*", "b.txt"]);
@@ -96,8 +96,8 @@ fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
 fn reading_finished_after_texts_panicked_is_dropped() {
     in_both_orders(FILES, |h| {
         h.ask_open("b.txt", false);
-        let read = h.start();
-        assert_eq!(h.sign(), format!("{:?}", WorkIndicator::Opening));
+        let read = h.run_works();
+        assert_eq!(h.indicator(), format!("{:?}", WorkIndicator::Opening));
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
         h.assert_panicked();
@@ -108,7 +108,7 @@ fn reading_finished_after_texts_panicked_is_dropped() {
             ("<закрыт>".into(), "<закрыт>".into())
         );
         assert_eq!(h.tabs(), "!|");
-        assert_eq!(h.sign(), "");
+        assert_eq!(h.indicator(), "");
         h.check();
         h.open("b.txt", false);
         assert_eq!(h.text("b.txt"), "б\nв\n");
@@ -155,14 +155,17 @@ fn frame_of_a_closed_video_is_dropped() {
                 h.settle();
             }
             h.ask_open("clip.mp4", false);
-            let read = h.start();
+            let read = h.run_works();
             h.finish(read);
-            assert_eq!(h.sign(), format!("{:?}", WorkIndicator::ReadingVideoFrame));
-            let frame = h.start();
+            assert_eq!(
+                h.indicator(),
+                format!("{:?}", WorkIndicator::ReadingVideoFrame)
+            );
+            let frame = h.run_works();
             assert!(!frame.is_empty(), "кадр готовится");
             h.close("clip.mp4");
             h.settle();
-            assert_eq!(h.sign(), "", "без ffmpeg {absent}");
+            assert_eq!(h.indicator(), "", "без ffmpeg {absent}");
             h.finish(frame);
             h.settle();
             let path = h.path("clip.mp4");
@@ -173,7 +176,7 @@ fn frame_of_a_closed_video_is_dropped() {
             assert_eq!(h.text("clip.mp4"), "<закрыт>");
             assert_eq!(h.notice(), None, "без ffmpeg {absent}");
             assert_eq!(h.title(), None, "без ffmpeg {absent}");
-            assert_eq!(h.sign(), "");
+            assert_eq!(h.indicator(), "");
             assert_eq!(h.tabs(), "!*a.txt|");
         });
     }

@@ -27,7 +27,7 @@ use std::{
     time::{Duration, Instant},
 };
 
-use pepe_core::{Buffer, DiskEntry, Encoding, Snapshot};
+use pepe_core::{Buffer, DiskEntry, FileEncoding, Snapshot};
 pub use pepe_lib::chat::ChatUpdate;
 pub use pepe_lib::diag::{
     CheckResults,
@@ -44,7 +44,7 @@ pub use pepe_lib::vcs::branch_review::ReviewTarget;
 use pepe_lib::viewers::{
     archive::{ArchiveContents, Format},
     pdf::Document,
-    preview::Preview,
+    preview::PreviewContent,
     preview_images::Images,
 };
 pub use pepe_lib::{
@@ -133,7 +133,7 @@ pub trait System: Trash + Send + Sync {
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>>;
     /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
     /// чтения; файла нет - `NotFound`.
-    fn read(&self, path: &Path, wanted: Option<Encoding>) -> io::Result<(Buffer, FileStamp)>;
+    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
     /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
     /// Пишет файл, создавая его, если его нет; итог - отметка записанного.
@@ -255,7 +255,7 @@ pub trait System: Trash + Send + Sync {
     ) -> Result<(), String>;
     /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
     /// кэш `images`, он возвращается следующему разбору.
-    fn preview(&self, path: &Path, text: &str, images: Images) -> (Preview, Images);
+    fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
     /// Документ PDF и размеры его страниц в пунктах.
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
     /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.

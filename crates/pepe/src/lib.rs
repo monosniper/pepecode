@@ -11,13 +11,14 @@ pub mod disk;
 pub mod exec;
 pub mod file_ops;
 pub mod files;
+pub mod highlighting;
 pub mod hints;
 pub mod history;
 pub mod layout;
 mod registry;
 pub mod unsaved_changes;
 // Инструмент замеров: часы и ожидание настоящие.
-pub mod highlighting;
+pub mod claude_chats;
 #[cfg(feature = "measure")]
 #[expect(clippy::disallowed_methods)]
 pub mod measure;
@@ -27,7 +28,6 @@ pub mod popup;
 pub mod preview;
 pub mod requirements;
 // Система сценариев - настоящие файлы, часы и потоки.
-pub mod claude_chats;
 #[cfg(test)]
 #[allow(clippy::disallowed_methods, clippy::disallowed_types)]
 mod scenarios;

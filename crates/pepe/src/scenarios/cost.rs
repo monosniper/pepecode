@@ -88,7 +88,7 @@ fn key_press_touches_one_text_out_of_three_hundred() {
         ViewId::Viewport(path.clone()),
         ViewId::Caret(path.clone()),
         ViewId::Journal(path.clone()),
-        ViewId::TextPlacement(path.clone()),
+        ViewId::TextViewState(path.clone()),
         ViewId::Problems(path.clone()),
         area,
     ];
@@ -128,17 +128,17 @@ fn animation_wakes_the_watchers_once_and_moves_by_time() {
         let drawn = |h: &Harness| h.rows(&area)[0].0.y;
         let first = drawn(h);
         let version = |h: &Harness| h.exec.views().version::<Viewport>(&path);
-        let seen = version(h);
+        let views = version(h);
         assert!(h.exec.sleep_until().is_some());
         h.advance_and_wake(Duration::from_millis(30));
         assert_ne!(drawn(h), first, "кадр доезда");
-        assert_eq!(version(h), seen, "наблюдателей будят один раз");
+        assert_eq!(version(h), views, "наблюдателей будят один раз");
         // Щелчок попадает в нарисованное, а не в конечное.
         h.exec.press(at, crate::exec::input::Button::Left);
         let line = h
             .see::<crate::texts::view::Caret>(&path)
             .unwrap()
-            .cursor
+            .position
             .line;
         assert!(0 < line && line < 9, "{line}");
         // Нажатие остановило плавную прокрутку, полоса прокрутки исчезла - ждать нечего.
@@ -162,11 +162,11 @@ fn queue_works_run_on_threads() {
         works.iter().map(|work| work.queue()).collect::<Vec<_>>(),
         [WorkQueue::Reads]
     );
-    let world = h.system.clone();
+    let system = h.system.clone();
     let done = std::thread::spawn(move || {
         works
             .into_iter()
-            .map(|work| work.run(&*world))
+            .map(|work| work.run(&*system))
             .collect::<Vec<_>>()
     });
     h.finish(done.join().unwrap());
@@ -221,12 +221,12 @@ fn key_press_merges_problem_marks_once() {
         h.settle();
         let path = h.path("a.rs");
         let marks = ViewId::Decorations((ComponentId::Diag, path.clone()));
-        for stroke in ["x", "y", "Enter", "Backspace"] {
+        for shortcut in ["x", "y", "Enter", "Backspace"] {
             h.exec.counts = Default::default();
-            h.key(stroke);
+            h.key(shortcut);
             h.settle();
             let counts = &h.exec.counts.views;
-            assert_eq!(counts.get(&marks), Some(&1), "{stroke}: {counts:?}");
+            assert_eq!(counts.get(&marks), Some(&1), "{shortcut}: {counts:?}");
         }
         assert_eq!(h.problem_messages("a.rs").len(), 100);
     });

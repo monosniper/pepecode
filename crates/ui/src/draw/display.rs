@@ -2,15 +2,15 @@
 
 use std::sync::Arc;
 
-use super::{Area, Elevation, Icon, Line, Size};
-use crate::{draw::pen::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
+use super::{FloatingShape, Icon, Line, PixelRect, Size};
+use crate::{draw::parts::viewer::image::ZoomState, picture::Picture, syntax::Span, theme::ROMAN};
 
 /// Примитив. Места - в пикселях от левого верхнего угла области, в которой он лежит.
 #[derive(Clone, Debug)]
 pub enum Item {
-    /// Дальше, до своего `End`, - внутри области: её угол - начало отсчёта, за её края рисунок не
+    /// Дальше, до своего `EndClip`, - внутри области: её угол - начало отсчёта, за её края рисунок не
     /// выходит.
-    BeginClip(Area),
+    BeginClip(PixelRect),
     EndClip,
     Fill {
         edges: (f32, f32),
@@ -68,7 +68,7 @@ pub enum Item {
         at: (f32, i32),
         color: u32,
         /// Курсив или полужирный (`theme::{ROMAN, ITALIC, BOLD}`).
-        slant: u8,
+        font_style: u8,
         tint: Option<LineColors>,
     },
     Icon {
@@ -77,19 +77,19 @@ pub enum Item {
         at: (f32, i32),
         color: u32,
     },
-    /// Тень возвышения `lift` под окошком; само окошко рисуют поверх.
+    /// Тень возвышения `shape` под окошком; само окошко рисуют поверх.
     Shadow {
         edges: (f32, f32),
         top: i32,
         height: usize,
-        elevation: Elevation,
+        shape: FloatingShape,
     },
-    /// Затемнение всей области, кроме окошка возвышения `lift`.
+    /// Затемнение всей области, кроме окошка возвышения `shape`.
     Scrim {
         edges: (f32, f32),
         top: i32,
         height: usize,
-        lift: Elevation,
+        shape: FloatingShape,
     },
     /// Точки 0xAARRGGBB по строкам шириной `width`.
     Picture {
@@ -149,9 +149,9 @@ impl DrawList {
         self.items.push(item);
     }
 
-    /// Нарисованное `draw` - внутри `area` этой области.
-    pub fn part(&mut self, area: Area, draw: impl FnOnce(&mut DrawList)) {
-        self.push(Item::BeginClip(area));
+    /// Нарисованное `draw` - внутри `rect` этой области.
+    pub fn part(&mut self, rect: PixelRect, draw: impl FnOnce(&mut DrawList)) {
+        self.push(Item::BeginClip(rect));
         draw(self);
         self.push(Item::EndClip);
     }
@@ -192,7 +192,7 @@ impl DrawList {
             line: Arc::clone(line),
             at,
             color,
-            slant: ROMAN,
+            font_style: ROMAN,
             tint,
         });
     }

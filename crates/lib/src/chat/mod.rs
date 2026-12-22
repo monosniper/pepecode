@@ -50,9 +50,9 @@ const MAX_TOOL_SUMMARY: usize = 160;
 
 /// Предел строки вывода claude (одного события JSON), байт: длиннее - пропускается с пометкой
 /// в стенограмме.
-pub const LINE: u64 = 64 << 20;
+pub const MAX_OUTPUT_LINE: u64 = 64 << 20;
 
-/// Чат у `Talk`: ввод процесса и сам процесс, который завершается вместе с чатом.
+/// Чат у `ClaudeChats`: ввод процесса и сам процесс, который завершается вместе с чатом.
 pub struct Chat {
     /// Строки для ввода процесса: их пишет отдельный поток.
     input: Sender<String>,
@@ -247,7 +247,7 @@ fn session_file(root: &Path, session: &str) -> Option<PathBuf> {
 }
 
 /// Номер новой сессии: случайный UUID.
-pub fn session() -> Result<String, String> {
+pub fn new_session_id() -> Result<String, String> {
     #[cfg(feature = "tests")]
     if let Some(id) = bench::session() {
         return Ok(id);
@@ -258,7 +258,7 @@ pub fn session() -> Result<String, String> {
 
 /// Каталог стенограмм: `$XDG_STATE_HOME/pepe/chats`; считается один раз.
 #[cfg(not(feature = "tests"))]
-pub fn home() -> Option<PathBuf> {
+pub fn transcripts_dir() -> Option<PathBuf> {
     static HOME: std::sync::OnceLock<Option<PathBuf>> = std::sync::OnceLock::new();
 
     HOME.get_or_init(|| Some(crate::platform::state()?.join("chats")))
@@ -268,7 +268,7 @@ pub fn home() -> Option<PathBuf> {
 /// В тестах стенограммы - во временном каталоге потока теста, номера сессий - по порядку с 1;
 /// `fresh` (начальное состояние сценария) начинает их заново.
 #[cfg(feature = "tests")]
-pub use bench::{fresh, home};
+pub use bench::{fresh, transcripts_dir};
 
 #[cfg(feature = "tests")]
 mod bench {
@@ -278,7 +278,7 @@ mod bench {
         static SESSIONS: Cell<u64> = const { Cell::new(0) };
     }
 
-    pub fn home() -> Option<PathBuf> {
+    pub fn transcripts_dir() -> Option<PathBuf> {
         let thread = format!("{:?}", std::thread::current().id());
         let thread: String = thread.chars().filter(char::is_ascii_digit).collect();
 
@@ -294,18 +294,18 @@ mod bench {
     /// Стенограммы и номера сессий потока теста - заново.
     pub fn fresh() {
         SESSIONS.set(0);
-        if let Some(home) = home() {
+        if let Some(home) = transcripts_dir() {
             let _ = std::fs::remove_dir_all(home);
         }
     }
 }
 
 /// Предел начала стенограммы, где ищется первая реплика, байт.
-pub const HEAD: u64 = 64 << 10;
+pub const MAX_FIRST_LINE_SEARCH: u64 = 64 << 10;
 
-/// Первая реплика стенограммы `path`: строка `> ` в первых `HEAD` байтах.
+/// Первая реплика стенограммы `path`: строка `> ` в первых `MAX_FIRST_LINE_SEARCH` байтах.
 pub fn first_line(path: &Path) -> Option<String> {
-    let head = BufReader::new(fs::File::open(path).ok()?.take(HEAD));
+    let head = BufReader::new(fs::File::open(path).ok()?.take(MAX_FIRST_LINE_SEARCH));
 
     (head.lines().map_while(Result::ok)).find_map(|line| line.strip_prefix("> ").map(str::to_owned))
 }
@@ -454,7 +454,7 @@ mod tests {
     #[test]
     fn events_become_transcript_lines() {
         let mut open = false;
-        let mut script = String::new();
+        let mut transcript = String::new();
         let mut told = Vec::new();
         let events = [
             json!({"type": "system", "subtype": "init", "session_id": "s"}),
@@ -486,12 +486,12 @@ mod tests {
         ];
         for event in &events {
             let (text, event) = read(&mut open, event);
-            script += &text;
+            transcript += &text;
             told.extend(event);
         }
 
         assert_eq!(
-            script,
+            transcript,
             "\n> сделай\n> это\n\nПравлю файл.\n[Edit] /p/a.rs\n[нужно разрешение] Bash: ls\n\
              [хук PostToolUse:Edit, код 2] LINT: плохо\n[отказ] нельзя\n[ошибка] error_max_turns\n\n"
         );
@@ -518,12 +518,12 @@ mod tests {
     #[test]
     fn first_line_is_looked_for_only_near_the_start() {
         let place = crate::infra::util::TempDir::new("chathead");
-        let script = place.join("a.md");
-        fs::write(&script, "# Claude: a\n\n> привет\n").unwrap();
-        assert_eq!(first_line(&script).as_deref(), Some("привет"));
-        let far = format!("{}\n> поздно\n", "x".repeat(HEAD as usize));
-        fs::write(&script, far).unwrap();
-        assert_eq!(first_line(&script), None);
+        let transcript = place.join("a.md");
+        fs::write(&transcript, "# Claude: a\n\n> привет\n").unwrap();
+        assert_eq!(first_line(&transcript).as_deref(), Some("привет"));
+        let far = format!("{}\n> поздно\n", "x".repeat(MAX_FIRST_LINE_SEARCH as usize));
+        fs::write(&transcript, far).unwrap();
+        assert_eq!(first_line(&transcript), None);
     }
 
     #[test]

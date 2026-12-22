@@ -15,7 +15,7 @@ fn undo_all(h: &mut Harness) {
 
 /// Файл удалён и создан заново (ветка, форматтер), правок нет: текст перечитывается, вопрос уходит.
 #[test]
-fn s01_deleted_and_created_again_without_edits() {
+fn deleted_and_created_again_without_edits() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         std::fs::remove_file(h.path("a.rs")).unwrap();
@@ -32,7 +32,7 @@ fn s01_deleted_and_created_again_without_edits() {
 
 /// `touch` или форматтер без перемен: история отмены сохраняется.
 #[test]
-fn s02_same_content_keeps_the_undo() {
+fn same_content_keeps_the_undo() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
@@ -48,7 +48,7 @@ fn s02_same_content_keeps_the_undo() {
 
 /// Закрыли последнюю вкладку левой панели: остаётся одна панель, фокус у оставшегося.
 #[test]
-fn s03_last_tab_of_the_left_side_closed() {
+fn last_tab_of_the_left_side_closed() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", true);
@@ -68,13 +68,13 @@ fn s03_last_tab_of_the_left_side_closed() {
 
 /// "Взять с диска", сразу Ctrl+Q; текст перечитан, правок нет. "Сохранить" обязано закрыть окно.
 #[test]
-fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
+fn save_answer_about_the_text_taken_from_disk_closes_the_window() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         h.quit();
         h.finish(taken);
         h.settle();
@@ -87,7 +87,7 @@ fn s04_save_answer_about_the_text_taken_from_disk_closes_the_window() {
 
 /// Ctrl+W, "Сохранить", щелчок в другую вкладку до конца записи: вкладка закрывается.
 #[test]
-fn s05_saved_tab_closes_whatever_is_pressed_meanwhile() {
+fn saved_tab_closes_whatever_is_pressed_meanwhile() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", true);
@@ -95,7 +95,7 @@ fn s05_saved_tab_closes_whatever_is_pressed_meanwhile() {
         h.key("x");
         h.key("Ctrl+W");
         h.key("Enter");
-        let written = h.start();
+        let written = h.run_works();
         h.click(&h.text_area("b.rs"), 0, 0);
         h.finish(written);
         h.settle();
@@ -106,15 +106,15 @@ fn s05_saved_tab_closes_whatever_is_pressed_meanwhile() {
 
 /// Enter дважды по "Взять с диска"; после первого итога набрано.
 #[test]
-fn s06_taken_twice_keeps_the_typed() {
+fn taken_twice_keeps_the_typed() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let first = h.start();
+        let first = h.run_works();
         h.key("Enter");
-        let second = h.start();
+        let second = h.run_works();
         h.finish(first);
         h.key("y");
         let typed = h.text("a.rs");
@@ -126,18 +126,18 @@ fn s06_taken_twice_keeps_the_typed() {
 
 /// "Взять с диска", чтение идёт, передумал: "Записать мой".
 #[test]
-fn s07_changed_mind_writes_mine() {
+fn changed_mind_writes_mine() {
     for write_first in [true, false] {
         in_both_orders(FILES, |h| {
             h.open("a.rs", false);
             h.key("x");
             h.change_on_disk("a.rs", "с диска\n");
             h.key("Enter");
-            let taken = h.start();
+            let taken = h.run_works();
             h.key("Left");
             h.key("Enter");
             if write_first {
-                let written = h.start();
+                let written = h.run_works();
                 h.finish(written);
                 h.finish(taken);
             } else {
@@ -161,7 +161,7 @@ fn s07_changed_mind_writes_mine() {
 
 /// Сохранённый ответ показан, набрана буква - подсказка ушла; свежий её не возвращает.
 #[test]
-fn s08_fresh_answer_does_not_return_the_hint_over_the_typing() {
+fn fresh_answer_does_not_return_the_hint_over_the_typing() {
     for act in ["z", "PageDown"] {
         in_both_orders(&[("a.rs", &"alpha beta\n".repeat(60))], |h| {
             h.open("a.rs", false);
@@ -188,7 +188,7 @@ fn s08_fresh_answer_does_not_return_the_hint_over_the_typing() {
 
 /// Сервер кончился: запускается снова (жил дольше минуты), подсказка есть без правки текста.
 #[test]
-fn s09_server_comes_back_without_an_edit() {
+fn server_comes_back_without_an_edit() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.problems("a.rs", &[0]);
@@ -204,12 +204,12 @@ fn s09_server_comes_back_without_an_edit() {
 
 /// Итог записи дошёл до `Texts`, а он запаниковал: вопроса о диске нет.
 #[test]
-fn s10_texts_panic_on_the_written() {
+fn texts_panic_on_the_written() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let written = h.start();
+        let written = h.run_works();
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.finish(written);
         h.assert_panicked();
@@ -222,12 +222,12 @@ fn s10_texts_panic_on_the_written() {
 
 /// `Disk` запаниковал во время записи, Ctrl+S ещё раз: запись проходит.
 #[test]
-fn s11_save_again_after_disk_panicked_while_writing() {
+fn save_again_after_disk_panicked_while_writing() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let written = h.start();
+        let written = h.run_works();
         h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("y");
         h.assert_panicked();
@@ -240,7 +240,7 @@ fn s11_save_again_after_disk_panicked_while_writing() {
 
 /// Открыть в другой панели уже открытый файл: вкладка переносится.
 #[test]
-fn s12_open_aside_moves_the_open_tab() {
+fn open_aside_moves_the_open_tab() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.open("b.rs", false);
@@ -252,12 +252,12 @@ fn s12_open_aside_moves_the_open_tab() {
 
 /// Изменение снаружи посреди своей записи и после неё; вкладка чистая.
 #[test]
-fn s15_foreign_change_while_writing_is_not_lost() {
+fn foreign_change_while_writing_is_not_lost() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.key("Ctrl+S");
-        let written = h.start();
+        let written = h.run_works();
         h.rewrite("a.rs", "чужое поверх\n");
         h.watched(&["a.rs"]);
         while h.exec.receive_background() {}
@@ -272,7 +272,7 @@ fn s15_foreign_change_while_writing_is_not_lost() {
 
 /// Три правленых, окно закрыто с "Сохранить", одна запись отказана.
 #[test]
-fn s16_one_refused_of_three_keeps_the_window() {
+fn one_refused_of_three_keeps_the_window() {
     in_both_orders(FILES, |h| {
         for name in ["a.rs", "b.rs", "c.rs"] {
             h.open(name, false);
@@ -296,7 +296,7 @@ fn s16_one_refused_of_three_keeps_the_window() {
 
 /// Удалён при правках, "Сохранить снова": файл есть, вопроса нет, правки записаны.
 #[test]
-fn s17_deleted_is_saved_again() {
+fn deleted_is_saved_again() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
@@ -315,13 +315,13 @@ fn s17_deleted_is_saved_again() {
 
 /// Прочитанное "взять с диска" дошло до `Texts`, а он запаниковал: вопрос отменён, текст прежний.
 #[test]
-fn s18_texts_panic_on_the_taken() {
+fn texts_panic_on_the_taken() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.finish(taken);
         h.assert_panicked();
@@ -343,7 +343,7 @@ fn s18_texts_panic_on_the_taken() {
 
 /// Вопрос о слове без ответа, затем набор: подсказка не показывается.
 #[test]
-fn s19_answer_after_a_key_is_not_shown() {
+fn answer_after_a_key_is_not_shown() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.point("a.rs", 0, 0);
@@ -356,7 +356,7 @@ fn s19_answer_after_a_key_is_not_shown() {
 
 /// Три паники подряд: несохранённые правки обязаны где-то остаться.
 #[test]
-fn s20_three_panics_keep_the_edits() {
+fn three_panics_keep_the_edits() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.key("x");
@@ -373,7 +373,7 @@ fn s20_three_panics_keep_the_edits() {
 
 /// Переименован файл показанной вкладки: она на месте и показана.
 #[test]
-fn s21_renamed_file_keeps_its_tab() {
+fn renamed_file_keeps_its_tab() {
     in_both_orders(FILES, |h| {
         for name in ["b.rs", "a.rs", "c.rs"] {
             h.open(name, false);
@@ -392,7 +392,7 @@ fn s21_renamed_file_keeps_its_tab() {
 /// Предпросмотр открыл файл, которого не было во вкладках, и `Search` запаниковал: текст
 /// закрывается.
 #[test]
-fn s22_preview_of_the_panicked_search_leaves_no_tab() {
+fn preview_of_the_panicked_search_leaves_no_tab() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.peek("b.rs");

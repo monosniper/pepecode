@@ -1,4 +1,4 @@
-//! Нажатие без `KeyEvent` и его сочетание; модификаторы жестов мыши.
+//! Нажатие без `KeyEvent` и его сочетание.
 
 use pepe_ui::keys::{KeyName, Mods, Shortcut};
 use winit::{
@@ -185,7 +185,7 @@ impl KeyPress {
     /// стрелками), латинская буква - по символу (AZERTY, Dvorak), прочее - по месту на
     /// раскладке US (кириллица, цифры, символы, цифровой блок). Одни модификаторы и неопознанная
     /// клавиша - `None`.
-    pub fn stroke(&self) -> Option<Shortcut> {
+    pub fn shortcut(&self) -> Option<Shortcut> {
         let key = match &self.logical {
             Key::Named(named) => NAMED
                 .iter()
@@ -355,15 +355,15 @@ pub mod press {
         }
     }
 
-    /// Нажатие сочетания `stroke` на раскладке US (цифровой блок - с NumLock).
-    pub fn of(stroke: Shortcut) -> KeyPress {
-        let mods = stroke.mods;
+    /// Нажатие сочетания `shortcut` на раскладке US (цифровой блок - с NumLock).
+    pub fn of(shortcut: Shortcut) -> KeyPress {
+        let mods = shortcut.mods;
         let shift = mods.has(Mods::SHIFT);
         let case = |letter: u8| match shift {
             true => char::from(letter),
             false => char::from(letter.to_ascii_lowercase()),
         };
-        match stroke.key {
+        match shortcut.key {
             KeyName::Letter(letter) => {
                 typed(case(letter), LETTERS[usize::from(letter - b'A')], mods)
             }
@@ -437,17 +437,17 @@ pub mod press {
     }
 
     /// Нажатие по записи сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
-    pub fn pressed(stroke: &str) -> KeyPress {
-        let strokes =
-            crate::keymap::parse(stroke).unwrap_or_else(|piece| panic!("не сочетание: {piece}"));
+    pub fn pressed(shortcut: &str) -> KeyPress {
+        let shortcuts =
+            crate::keymap::parse(shortcut).unwrap_or_else(|piece| panic!("не сочетание: {piece}"));
 
-        of(strokes[0])
+        of(shortcuts[0])
     }
 
     /// Нажатие на русской раскладке: модификаторы по имени, последним - символ клавиши
     /// (`"Ctrl+С"`, `"Alt+О"`, `"Ctrl+Б"`). Регистр символа задаёт Shift в записи, а не он сам.
-    pub fn pressed_ru(stroke: &str) -> KeyPress {
-        let (head, sign) = stroke.rsplit_once('+').unwrap_or(("", stroke));
+    pub fn pressed_ru(shortcut: &str) -> KeyPress {
+        let (head, sign) = shortcut.rsplit_once('+').unwrap_or(("", shortcut));
         let mut mods = Mods::NONE;
         for part in head.split('+').filter(|part| !part.is_empty()) {
             let (named, _) = (Mods::NAMES.iter())
@@ -483,14 +483,17 @@ pub mod press {
         fn presses_give_their_strokes_on_both_layouts() {
             for key in KeyName::all() {
                 for mods in [Mods::NONE, Mods::CTRL.with(Mods::SHIFT), Mods::ALT] {
-                    let stroke = Shortcut::new(mods, key);
-                    assert_eq!(of(stroke).stroke(), Some(stroke), "{stroke}");
+                    let shortcut = Shortcut::new(mods, key);
+                    assert_eq!(of(shortcut).shortcut(), Some(shortcut), "{shortcut}");
                 }
             }
-            assert_eq!(pressed_ru("Ctrl+С").stroke(), pressed("Ctrl+C").stroke());
             assert_eq!(
-                pressed_ru("Ctrl+Б").stroke(),
-                pressed("Ctrl+Comma").stroke()
+                pressed_ru("Ctrl+С").shortcut(),
+                pressed("Ctrl+C").shortcut()
+            );
+            assert_eq!(
+                pressed_ru("Ctrl+Б").shortcut(),
+                pressed("Ctrl+Comma").shortcut()
             );
             assert_eq!(
                 pressed_ru("Alt+Shift+о").logical,
@@ -516,8 +519,8 @@ mod tests {
         }
     }
 
-    fn stroke(text: &str, code: KeyCode) -> Option<Shortcut> {
-        pressed(Key::Character(text.into()), code, Mods::CTRL).stroke()
+    fn shortcut(text: &str, code: KeyCode) -> Option<Shortcut> {
+        pressed(Key::Character(text.into()), code, Mods::CTRL).shortcut()
     }
 
     fn ctrl(key: KeyName) -> Option<Shortcut> {
@@ -526,56 +529,56 @@ mod tests {
 
     #[test]
     fn strokes_follow_latin_layouts_and_fall_back_to_the_key_place() {
-        assert_eq!(stroke("s", KeyCode::KeyS), ctrl(KeyName::Letter(b'S')));
-        assert_eq!(stroke("Z", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
+        assert_eq!(shortcut("s", KeyCode::KeyS), ctrl(KeyName::Letter(b'S')));
+        assert_eq!(shortcut("Z", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
         // AZERTY: буква Z на месте W, цифры под Shift.
-        assert_eq!(stroke("z", KeyCode::KeyW), ctrl(KeyName::Letter(b'Z')));
-        assert_eq!(stroke("&", KeyCode::Digit1), ctrl(KeyName::Digit(1)));
+        assert_eq!(shortcut("z", KeyCode::KeyW), ctrl(KeyName::Letter(b'Z')));
+        assert_eq!(shortcut("&", KeyCode::Digit1), ctrl(KeyName::Digit(1)));
         // Вся русская раскладка: каждая буква - по месту своей клавиши.
         let russian = "фисвуапршолдьтщзйкыегмцчня";
         for (at, sign) in russian.chars().enumerate() {
             assert_eq!(
-                stroke(&sign.to_string(), LETTERS[at]),
+                shortcut(&sign.to_string(), LETTERS[at]),
                 ctrl(KeyName::Letter(b'A' + at as u8)),
                 "{sign}"
             );
         }
         // Русская "б" на месте запятой - Ctrl+,; немецкая "ö" на месте ";" - Ctrl+;.
-        assert_eq!(stroke("б", KeyCode::Comma), ctrl(KeyName::Comma));
-        assert_eq!(stroke("ö", KeyCode::Semicolon), ctrl(KeyName::Semicolon));
+        assert_eq!(shortcut("б", KeyCode::Comma), ctrl(KeyName::Comma));
+        assert_eq!(shortcut("ö", KeyCode::Semicolon), ctrl(KeyName::Semicolon));
         // Dvorak: символы по месту QWERTY; клавиша с запятой стоит на месте W - это Ctrl+W.
-        assert_eq!(stroke(",", KeyCode::KeyW), ctrl(KeyName::Letter(b'W')));
-        assert_eq!(stroke(";", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
+        assert_eq!(shortcut(",", KeyCode::KeyW), ctrl(KeyName::Letter(b'W')));
+        assert_eq!(shortcut(";", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
         // Цифровой блок с NumLock - его клавиши, без NumLock - стрелки; Enter блока - Enter.
-        assert_eq!(stroke("1", KeyCode::Numpad1), ctrl(KeyName::Num(1)));
-        assert_eq!(stroke("+", KeyCode::NumpadAdd), ctrl(KeyName::NumAdd));
+        assert_eq!(shortcut("1", KeyCode::Numpad1), ctrl(KeyName::Num(1)));
+        assert_eq!(shortcut("+", KeyCode::NumpadAdd), ctrl(KeyName::NumAdd));
         let left = Key::Named(NamedKey::ArrowLeft);
         assert_eq!(
-            pressed(left, KeyCode::Numpad4, Mods::NONE).stroke(),
+            pressed(left, KeyCode::Numpad4, Mods::NONE).shortcut(),
             Some(Shortcut::new(Mods::NONE, KeyName::Left))
         );
         let enter = Key::Named(NamedKey::Enter);
         assert_eq!(
-            pressed(enter, KeyCode::NumpadEnter, Mods::CTRL).stroke(),
+            pressed(enter, KeyCode::NumpadEnter, Mods::CTRL).shortcut(),
             ctrl(KeyName::Enter)
         );
         let f12 = Key::Named(NamedKey::F12);
         assert_eq!(
-            pressed(f12, KeyCode::F12, Mods::SHIFT).stroke(),
+            pressed(f12, KeyCode::F12, Mods::SHIFT).shortcut(),
             Some(Shortcut::new(Mods::SHIFT, KeyName::F(12)))
         );
         // Одни модификаторы, неопознанная клавиша и клавиша вне таблицы - не сочетание.
         let shift = Key::Named(NamedKey::Shift);
         assert_eq!(
-            pressed(shift, KeyCode::ShiftLeft, Mods::SHIFT).stroke(),
+            pressed(shift, KeyCode::ShiftLeft, Mods::SHIFT).shortcut(),
             None
         );
         let unknown = Key::Unidentified(winit::keyboard::NativeKey::Unidentified);
-        assert_eq!(pressed(unknown, KeyCode::KeyA, Mods::CTRL).stroke(), None);
+        assert_eq!(pressed(unknown, KeyCode::KeyA, Mods::CTRL).shortcut(), None);
         assert_eq!(
-            stroke("x", KeyCode::IntlBackslash),
+            shortcut("x", KeyCode::IntlBackslash),
             ctrl(KeyName::Letter(b'X'))
         );
-        assert_eq!(stroke("<", KeyCode::IntlBackslash), None);
+        assert_eq!(shortcut("<", KeyCode::IntlBackslash), None);
     }
 }

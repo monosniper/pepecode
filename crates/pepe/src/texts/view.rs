@@ -2,8 +2,8 @@
 
 use std::{path::PathBuf, sync::Arc};
 
-use pepe_core::{Cursor, Snapshot, TextChange};
-use pepe_lib::session::places::Placement;
+use pepe_core::{CaretRange, Snapshot, TextChange, TextPosition};
+use pepe_lib::session::file_view_states::FileViewState;
 use pepe_ui::draw::{Line, TextDecorations};
 
 use super::journal::EditJournal;
@@ -11,7 +11,7 @@ use crate::{
     config::view::Language,
     exec::{
         AnyPublisher, ComponentId, SinglePublisher, TrackingReader, ViewReader, ViewType,
-        view::{AreaId, AreaRef, MoveAnimationXY, Place, PlaceId, Point},
+        view::{AreaId, AreaKey, MoveAnimationXY, Place, PlaceId, Point},
     },
     panes::view::{ShownFiles, text_area},
     system::FileStamp,
@@ -150,7 +150,7 @@ impl ViewportView {
 
 /// Где место показанного текста.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum TextPosition {
+pub enum PositionOnScreen {
     /// Видно: точка под ним и плавная прокрутка текста.
     Visible(Point, MoveAnimationXY),
     /// За верхним или нижним краем: точка под ближайшим к нему рядом за краем.
@@ -161,21 +161,21 @@ pub enum TextPosition {
 pub fn text_position(
     path: &PathBuf,
     at: (usize, usize),
-    seen: &mut TrackingReader,
-) -> Option<TextPosition> {
-    let (_, place) = seen.place(&text_area(path.clone()))?;
-    let view = seen.read::<Viewport>(path)?;
+    views: &mut TrackingReader,
+) -> Option<PositionOnScreen> {
+    let (_, place) = views.place(&text_area(path.clone()))?;
+    let view = views.read::<Viewport>(path)?;
     let first = view.rows.first()?;
     let (cell, line) = (f64::from(view.grid.cell), view.grid.line as f64);
     let Some(spot) = view.find(at) else {
         let above = at < (first.line, first.start);
-        let text = (seen.read::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
-        // ponytail: у продолжения перенесённой строки ячейка - от начала всей строки; край текста
+        let text = (views.read::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
+        // Ограничение: у продолжения перенесённой строки ячейка - от начала всей строки; край текста
         // её всё равно держит. Мешает - взять ряд у `Texts`.
         let before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
         let cells = pepe_core::cells::advance(&before, 0) as f64;
 
-        return Some(TextPosition::OutOfView(Point {
+        return Some(PositionOnScreen::OutOfView(Point {
             x: place.rect.x + f64::from(view.grid.gutter) + (cells - view.left) * cell,
             y: match above {
                 true => place.rect.y,
@@ -198,15 +198,15 @@ pub fn text_position(
             .map(|glide| glide.reversed_in_units(line)),
     };
 
-    Some(TextPosition::Visible(point, slide))
+    Some(PositionOnScreen::Visible(point, slide))
 }
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct CaretView {
-    pub cursor: Cursor,
-    pub selection: Option<(Cursor, Cursor)>,
-    /// Все курсоры: место и начало выделения; главный - последним.
-    pub carets: Vec<(Cursor, Cursor)>,
+    pub position: TextPosition,
+    pub selection: Option<(TextPosition, TextPosition)>,
+    /// Все курсоры, главный - последним.
+    pub carets: Vec<CaretRange>,
     /// Ячейка курсора от начала строки.
     pub cell: usize,
     /// Сколько символов выделено главным курсором.
@@ -231,7 +231,7 @@ impl JournalView {
     }
 }
 
-/// Оформление текста `PathBuf` от владельца `Part`: подсветка, замечания, найденное, значки,
+/// Оформление текста `PathBuf` от владельца `ComponentId`: подсветка, замечания, найденное, значки,
 /// подпись строки. `Texts` рисует опубликованное всеми и не знает, чьё оно.
 pub struct Decorations;
 
@@ -242,12 +242,12 @@ impl ViewType for Decorations {
 }
 
 /// Текст, показанный предпросмотром поверх вкладок.
-pub fn search_preview_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    let over = |id: &&PlaceId| seen.read::<Place>(id).is_some_and(|it| it.on_top);
-    let mut places = seen.ids::<Place>().filter(over);
+pub fn search_preview_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    let over = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|it| it.on_top);
+    let mut places = views.ids::<Place>().filter(over);
 
     places.find_map(|id| match &id.area {
-        AreaRef {
+        AreaKey {
             component: ComponentId::Texts,
             area: AreaId::Text(path),
         } => Some(path),
@@ -256,15 +256,15 @@ pub fn search_preview_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
 }
 
 /// Текст перед пользователем: предпросмотр, без него - вкладка активной панели.
-pub fn current_text<'a>(seen: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    search_preview_text(seen).or_else(|| seen.read::<ShownFiles>(&())?.active())
+pub fn current_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
+    search_preview_text(views).or_else(|| views.read::<ShownFiles>(&())?.active())
 }
 
 /// Всё оформление текста `path`.
-pub(crate) fn decorations(path: &PathBuf, seen: &ViewReader) -> TextDecorations {
-    let own = seen.ids::<Decorations>().filter(|(_, of)| of == path);
+pub(crate) fn decorations(path: &PathBuf, views: &ViewReader) -> TextDecorations {
+    let own = views.ids::<Decorations>().filter(|(_, of)| of == path);
 
-    own.filter_map(|id| seen.read::<Decorations>(id))
+    own.filter_map(|id| views.read::<Decorations>(id))
         .fold(TextDecorations::default(), TextDecorations::merged_with)
 }
 
@@ -275,12 +275,12 @@ pub struct HoveredChar;
 pub struct Caret;
 pub struct Journal;
 /// Место в тексте для сеанса: курсоры, прокрутка, свёртки; `None` - помнить нечего.
-pub struct TextPlacement;
+pub struct TextViewState;
 
-impl ViewType for TextPlacement {
+impl ViewType for TextViewState {
     type Publisher = SinglePublisher<super::Texts>;
     type Id = PathBuf;
-    type Value = Option<Placement>;
+    type Value = Option<FileViewState>;
 }
 
 impl ViewType for Text {

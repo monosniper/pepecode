@@ -3,10 +3,10 @@
 
 use std::path::PathBuf;
 
-use pepe_core::{Command, Cursor};
+use pepe_core::{Command, TextPosition};
 use pepe_ui::keys::KeyAction;
 use pepe_ui::{
-    draw::{DrawList, Elevation, Item, Raster, Rect, pen::Pen},
+    draw::{DrawList, FloatingShape, Item, Raster, Rect, parts::Painter},
     measure::{self, BUDGET, FRAMES, Measure, Percentile, WRAP, time},
 };
 
@@ -34,7 +34,7 @@ fn open_sample_file(
     text: &str,
     size: (usize, usize),
 ) -> Option<(MeasuredWindow, PathBuf)> {
-    let (root, state) = measure::place(name, &[(file, text)]);
+    let (root, state) = measure::create_project(name, &[(file, text)]);
     let path = root.join(file);
     let mut rig = MeasuredWindow::new(&root, &state, size);
     rig.open(&path);
@@ -81,7 +81,7 @@ pub(super) fn frames() -> Vec<Measure> {
             row(name, times, by);
         }
         // Прокрутка вбок туда и обратно в пределах длины строки.
-        let room = (measure::LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
+        let room = (measure::SAMPLE_LINE.chars().count() * line_repeats(index)) as f64 - 60.0;
         let mut step = 3.3;
         let times = (0..FRAMES)
             .map(|_| {
@@ -108,12 +108,18 @@ pub(super) fn frames() -> Vec<Measure> {
         let middle = (lines / 2.0) as usize;
         let top = rig.top(&path);
         rig.edit(&path, Command::Scroll(middle as f64 - top));
-        let cursor = Cursor {
+        let caret_position = TextPosition {
             line: middle + 5,
             column: 10,
         };
         let select = false;
-        rig.edit(&path, Command::SetCaret { cursor, select });
+        rig.edit(
+            &path,
+            Command::SetCaret {
+                caret_position,
+                select,
+            },
+        );
         for name in ["правка при сдвиге", "правка"] {
             let mut times = Vec::new();
             for _ in 0..FRAMES {
@@ -137,7 +143,7 @@ fn line_repeats(index: usize) -> usize {
 /// Окно поиска по проекту на кадре 1440x900: тень окна первая (маска строится) и из кэша по
 /// месту настоящего окна, затемнение вокруг него - нарисованным им самим.
 pub(super) fn dialog_frames() -> Vec<Measure> {
-    let (root, state) = measure::place("floats", &[("a.rs", "fn main() {}\n")]);
+    let (root, state) = measure::create_project("floats", &[("a.rs", "fn main() {}\n")]);
     let mut rig = MeasuredWindow::new(&root, &state, DIALOG_WINDOW_SIZE);
     rig.run_until_idle();
     rig.act(KeyAction::FindProject);
@@ -147,7 +153,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
             edges: (left, right),
             top,
             height,
-            elevation: lift @ Elevation::High,
+            shape: shape @ FloatingShape::Dialog,
         } => Some((
             Rect {
                 left,
@@ -155,7 +161,7 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
                 width: right - left,
                 height,
             },
-            lift,
+            shape,
         )),
         _ => None,
     });
@@ -164,23 +170,23 @@ pub(super) fn dialog_frames() -> Vec<Measure> {
         .exec
         .frame()
         .find(|list| (list.items().iter()).any(|item| matches!(item, Item::Scrim { .. })));
-    let (Some((rect, lift)), Some(scrim)) = (shadow, scrim.cloned()) else {
+    let (Some((rect, shape)), Some(scrim)) = (shadow, scrim.cloned()) else {
         println!("окно поиска по проекту: нет тени или затемнения");
         return Vec::new();
     };
-    let seen = rig.bench.exec.views();
-    let (look, fonts) = (seen.look(), seen.fonts());
+    let views = rig.bench.exec.views();
+    let (style, fonts) = (views.style(), views.fonts());
     let mut float = DrawList::default();
-    Pen {
+    Painter {
         out: &mut float,
-        look,
+        style,
         fonts,
     }
-    .float(rect, lift);
+    .float(rect, shape);
     let mut pixels = vec![0x202020_u32; DIALOG_WINDOW_SIZE.0 * DIALOG_WINDOW_SIZE.1];
     let mut raster = Raster::default();
     let mut draw =
-        |list: &DrawList| raster.draw(list, (look, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
+        |list: &DrawList| raster.draw(list, (style, fonts), &mut pixels, DIALOG_WINDOW_SIZE);
     let first = time(|| draw(&float));
     let cached = (0..100).map(|_| time(|| draw(&float))).collect();
     let shade = (0..100).map(|_| time(|| draw(&scrim))).collect();
@@ -236,12 +242,18 @@ pub(super) fn wrap() -> Vec<Measure> {
     let scroll = (0..100)
         .map(|_| rig.timed(|rig| rig.edit(&path, Command::Scroll(1.0))))
         .collect();
-    let cursor = Cursor {
+    let caret_position = TextPosition {
         line: 150_000,
         column: 4,
     };
     let select = false;
-    rig.edit(&path, Command::SetCaret { cursor, select });
+    rig.edit(
+        &path,
+        Command::SetCaret {
+            caret_position,
+            select,
+        },
+    );
     let mut typed = Vec::new();
     for _ in 0..100 {
         typed.push(rig.timed(|rig| rig.type_text("x")));

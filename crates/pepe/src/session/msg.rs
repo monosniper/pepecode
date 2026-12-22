@@ -1,12 +1,12 @@
 use std::{collections::HashMap, path::PathBuf};
 
-use pepe_core::Encoding;
-use pepe_lib::session::places::Placement;
+use pepe_core::FileEncoding;
+use pepe_lib::session::file_view_states::FileViewState;
 
 use crate::{
     exec::{
         Reply,
-        view::{Origin, Point},
+        view::{OpenCause, Point},
         work::Answer,
     },
     popup::msg::PopupAnswer,
@@ -17,16 +17,16 @@ use crate::{
 pub enum SessionMsg {
     /// Выход: окно и сеанс - в очередь записи, окно закрывается, когда они записаны.
     Exit,
-    /// Открыть проект `root` в этом окне; о правках прежнего спросит `Guard`.
+    /// Открыть проект `root` в этом окне; о правках прежнего спросит `UnsavedChanges`.
     Open(PathBuf),
-    /// Ответ `Guard`, можно ли сменить проект на `root`.
+    /// Ответ `UnsavedChanges`, можно ли сменить проект на `root`.
     SwitchAnswered { root: PathBuf, reply: Reply<bool> },
     /// Прочитан сеанс проекта `root`.
     Read {
         root: PathBuf,
         answer: Answer<Box<SavedSession>>,
     },
-    /// Прочитанный сеанс проекта `root` роздан: заказы раздачи не отброшены паникой.
+    /// Прочитанный сеанс проекта `root` восстановлен: отправленное компонентам не отброшено паникой.
     Restored(PathBuf),
     /// Прочитан список недавних проектов: каталог и его подпись.
     Recent(Answer<Vec<(PathBuf, String)>>),
@@ -39,7 +39,7 @@ pub enum SessionMsg {
     RescueAnswered(Reply<PopupAnswer>),
     /// Работа каталога состояния кончилась.
     StateWritten,
-    /// Запись окна и сеанса заказана или не нужна: заказ не отброшен паникой.
+    /// Запись окна и сеанса поставлена в очередь или не нужна: паника её не отбросила.
     SaveQueued,
     /// Выбрать папку в окошке системы.
     Choose,
@@ -48,7 +48,10 @@ pub enum SessionMsg {
     /// Второе окно кончилось.
     LaunchFinished(Answer<Result<(), String>>),
     /// Меню проекта: недавние проекты и выбор папки; `at` - точка нажатия кнопки.
-    Menu { origin: Origin, at: Option<Point> },
+    Menu {
+        origin: OpenCause,
+        at: Option<Point>,
+    },
     /// Ответ меню проекта.
     ProjectMenuAnswered(Reply<PopupAnswer>),
     /// Ответ меню недавнего проекта `root` стартового экрана.
@@ -74,10 +77,10 @@ pub struct SavedSession {
     /// Доля левой панели.
     pub share: Option<f32>,
     /// Панель файлов свёрнута.
-    pub hidden: bool,
-    pub encodings: HashMap<PathBuf, Encoding>,
+    pub panel_collapsed: bool,
+    pub encodings: HashMap<PathBuf, FileEncoding>,
     /// Перенос строк файлов, у которых его переключали.
     pub wraps: Vec<(PathBuf, bool)>,
     /// Места файлов, давние - первыми.
-    pub places: Vec<(PathBuf, Placement)>,
+    pub file_view_states: Vec<(PathBuf, FileViewState)>,
 }

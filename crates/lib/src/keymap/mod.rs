@@ -1,17 +1,18 @@
 //! Раскладка: умолчания и переопределения пользователя, поиск действия по сочетанию,
-//! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`pressed`); вкладка
-//! "Клавиши" экрана настроек (`tab`, её вид - `tab_view`).
+//! столкновения и перекрытия, запись сочетаний в файл настроек; нажатие окна (`key_press`); вкладка
+//! "Клавиши" экрана настроек (`keys_page`, её вид - `keys_page_view`).
 
 mod defaults;
 mod edit;
 pub mod key_press;
 #[cfg(test)]
 mod keymap_lint;
-pub mod tab;
-pub mod tab_view;
+pub mod keys_page;
+pub mod keys_page_view;
 
+use defaults::changeable;
 pub use defaults::{
-    ActiveBinding, BindError, Binding, Bindings, DEFAULTS, act, parent, parse, strokes_in, write,
+    ActiveBinding, BindError, Binding, Bindings, DEFAULTS, act, parent, parse, shortcuts_in, write,
 };
 pub use edit::{Gesture, edit};
 
@@ -29,11 +30,11 @@ mod tests {
     #[test]
     fn values_are_written_and_read_back() {
         for key in KeyName::all() {
-            let strokes = vec![
+            let shortcuts = vec![
                 Shortcut::new(Mods::CTRL.with(Mods::SUPER), key),
                 Shortcut::new(Mods::NONE, key),
             ];
-            assert_eq!(parse(&write(&strokes)), Ok(strokes), "{key:?}");
+            assert_eq!(parse(&write(&shortcuts)), Ok(shortcuts), "{key:?}");
         }
         assert_eq!(
             write(&[ctrl(b'D'), Shortcut::new(Mods::ALT, Comma)]),

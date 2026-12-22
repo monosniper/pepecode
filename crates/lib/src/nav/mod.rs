@@ -3,16 +3,16 @@
 
 use std::path::{Path, PathBuf};
 
-use crate::lsp::PlacesKind;
+use crate::lsp::LocationKind;
 use pepe_ui::text::{UiText, t};
 
 pub mod hierarchy;
 pub mod links;
+pub mod locations;
 pub mod method_icons;
-pub mod places;
 
 /// Ответ перехода, которому некуда вести.
-pub const NOTHING: &str = t(UiText::NothingFound);
+pub const NOTHING_FOUND: &str = t(UiText::NothingFound);
 /// Сколько держится подсказка о переходе.
 pub const HINT_DURATION: std::time::Duration = std::time::Duration::from_millis(1500);
 /// На сколько пикселей окна может сдвинуться указатель, не гася подсказку о переходе.
@@ -24,9 +24,9 @@ pub const HINT_POINTER_SLACK: f64 = 4.0;
 pub fn is_own_definition(
     places: &[(PathBuf, usize, usize)],
     (file, line): (&Path, usize),
-    method: PlacesKind,
+    method: LocationKind,
 ) -> bool {
-    method == PlacesKind::Definition
+    method == LocationKind::Definition
         && !places.is_empty()
         && (places.iter()).all(|(place, at, _)| place == file && *at == line)
 }
@@ -34,7 +34,7 @@ pub fn is_own_definition(
 /// Реализации, найденные из файла проекта `from`: места в файлах чужих библиотек
 /// (`pepe_core::is_outside_project`) отсеиваются, второе - сколько отсеяно. Из файла библиотеки
 /// остаётся всё.
-pub fn own_places(
+pub fn project_locations(
     places: Vec<(PathBuf, usize, usize)>,
     from: &Path,
     root: &Path,
@@ -158,10 +158,14 @@ mod tests {
         let file = Path::new("/a.php");
         let own = vec![(file.to_owned(), 3, 0)];
         let at = (file, 3);
-        assert!(is_own_definition(&own, at, PlacesKind::Definition));
-        assert!(!is_own_definition(&[], at, PlacesKind::Definition));
-        assert!(!is_own_definition(&own, at, PlacesKind::Implementation));
-        assert!(!is_own_definition(&own, (file, 4), PlacesKind::Definition));
+        assert!(is_own_definition(&own, at, LocationKind::Definition));
+        assert!(!is_own_definition(&[], at, LocationKind::Definition));
+        assert!(!is_own_definition(&own, at, LocationKind::Implementation));
+        assert!(!is_own_definition(
+            &own,
+            (file, 4),
+            LocationKind::Definition
+        ));
     }
 
     #[test]
@@ -176,12 +180,15 @@ mod tests {
         let project = Path::new("/w/src/Contract.php");
         let library = Path::new("/w/vendor/x/Contract.php");
         assert_eq!(
-            own_places(places.clone(), project, root),
+            project_locations(places.clone(), project, root),
             (vec![place("/w/src/A.php")], 2)
         );
-        assert_eq!(own_places(places.clone(), library, root), (places, 0));
+        assert_eq!(
+            project_locations(places.clone(), library, root),
+            (places, 0)
+        );
         let foreign = vec![place("/w/node_modules/y/D.php")];
-        assert_eq!(own_places(foreign, project, root), (vec![], 1));
+        assert_eq!(project_locations(foreign, project, root), (vec![], 1));
     }
 
     #[test]

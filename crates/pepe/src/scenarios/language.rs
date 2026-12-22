@@ -8,7 +8,7 @@ use std::{
     sync::{Arc, Mutex},
 };
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
     config::settings::{Check, Settings},
     diag::{Code, Problem},
@@ -30,7 +30,7 @@ use crate::{
         ComponentCall, ComponentId,
         input::Button,
         place_of,
-        view::{AreaId, AreaRef, Point},
+        view::{AreaId, AreaKey, Point},
         work::WorkQueue,
     },
     hints::view::InlayHints,
@@ -44,18 +44,18 @@ use crate::{
     },
 };
 
-fn at(line: usize, column: usize) -> Cursor {
-    Cursor { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
-fn caret(h: &Harness, name: &str) -> Cursor {
-    h.see::<Caret>(&h.path(name)).unwrap().cursor
+fn caret(h: &Harness, name: &str) -> TextPosition {
+    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
 /// Курсор в тексте `name` переходом на место `at`.
 fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
     let path = h.path(name);
-    h.exec.send(TextsMsg::MoveCursor {
+    h.exec.send(TextsMsg::MoveCaret {
         path,
         at: at.into(),
         cause: JumpCause::Jump,
@@ -63,12 +63,12 @@ fn go(h: &mut Harness, name: &str, at: (usize, usize)) {
 }
 
 /// Показанный текст и курсор в нём.
-fn shown(h: &Harness) -> (String, Cursor) {
+fn shown(h: &Harness) -> (String, TextPosition) {
     let path = h.see::<ShownFiles>(&()).and_then(|it| it.active()).unwrap();
-    let cursor = h.see::<Caret>(path).unwrap().cursor;
+    let position = h.see::<Caret>(path).unwrap().position;
     let name = path.file_name().unwrap().to_string_lossy().into_owned();
 
-    (name, cursor)
+    (name, position)
 }
 
 fn menu(h: &Harness) -> Option<OpenMenuView> {
@@ -194,14 +194,14 @@ fn fixes_are_asked_only_with_the_problems_the_cursor_is_in() {
         let warning = Problem {
             start: at(0, 62),
             end: at(0, 87),
-            error: false,
+            is_error: false,
             message: "m".into(),
             code: Some(Code::Text("c".into())),
         };
         let error = Problem {
             start: at(0, 30),
             end: at(0, 50),
-            error: true,
+            is_error: true,
             message: "x".into(),
             code: None,
         };
@@ -284,7 +284,7 @@ fn caret_stands_after_the_inserted_lines() {
 fn press_on_the_tree_past_the_completion_reaches_the_row() {
     in_both_orders(COMPLETED, |h| {
         completing(h, json!({"label": "alpha"}));
-        h.press(h.row("a.rs"), Button::Left);
+        h.click_at(h.row("a.rs"), Button::Left);
         assert!(
             h.see::<crate::completion::view::CompletionList>(&())
                 .is_none()
@@ -306,7 +306,7 @@ fn every_way_of_closing_the_list_withdraws_its_question() {
         }),
         ("правый щелчок", |h| {
             let at = h.at(&h.text_area("a.rs"), 0, 1);
-            h.press(at, Button::Right);
+            h.click_at(at, Button::Right);
         }),
     ];
     for (way, close) in ways {
@@ -371,7 +371,7 @@ fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
         h.wait(100);
         h.settle();
         assert!(!tall(h, name, (3, 7)), "остаётся раскрытым");
-        h.press(sign(h, name, 3), Button::Left);
+        h.click_at(sign(h, name, 3), Button::Left);
         h.settle();
         assert!(tall(h, name, (3, 7)), "знак снова оформляет");
         go(h, name, (3, 0));
@@ -384,7 +384,7 @@ fn jump_or_edit_inside_a_docblock_opens_it_and_it_stays_open() {
         h.key("Ctrl+Z");
         h.settle();
         assert!(!tall(h, name, (3, 7)), "после отмены - раскрыт");
-        h.press(sign(h, name, 3), Button::Left);
+        h.click_at(sign(h, name, 3), Button::Left);
         h.settle();
         assert!(tall(h, name, (3, 7)));
         go(h, name, (2, 0));
@@ -414,7 +414,7 @@ fn sign_of_a_docblock_shown_as_text_renders_only_it_again() {
         h.click(&h.text_area(name), 7, 6);
         h.settle();
         assert!(!tall(h, name, (7, 9)));
-        h.press(sign(h, name, 3), Button::Left);
+        h.click_at(sign(h, name, 3), Button::Left);
         h.settle();
         assert!(tall(h, name, (3, 5)), "знак - оформленным");
         assert!(!tall(h, name, (7, 9)), "другой блок не тронут");
@@ -437,15 +437,15 @@ fn drawn(h: &Harness, name: &str, part: &str) -> Point {
 /// тексте блока, когда сервер готов; курсор и блок остаются.
 #[test]
 fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
-    let source = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
+    let spot = "<?php\nclass A\n{\n    /**\n     * См. {@link https://x.y сайт}.\n     *\n     * @see Builder::make()\n     */\n    function a() {}\n}\n";
     let name = "vendor/links.php";
-    in_both_orders(&[(name, source)], |h| {
+    in_both_orders(&[(name, spot)], |h| {
         php(h, json!({}));
         h.set_initialize_result(None);
         h.open(name, false);
         h.settle();
         assert!(tall(h, name, (3, 7)));
-        h.press(drawn(h, name, "Builder"), Button::Left);
+        h.click_at(drawn(h, name, "Builder"), Button::Left);
         h.settle();
         assert!(
             h.take_requests("textDocument/definition").is_empty(),
@@ -458,7 +458,7 @@ fn links_of_a_docblock_open_the_page_or_ask_where_the_name_is_defined() {
         let asked = h.take_requests("textDocument/definition");
         assert_eq!(asked.len(), 1, "вопрос дождался сервера");
         assert_eq!(asked[0]["position"], json!({"line": 6, "character": 21}));
-        h.press(drawn(h, name, "сайт"), Button::Left);
+        h.click_at(drawn(h, name, "сайт"), Button::Left);
         h.settle();
         assert_eq!(h.browsed(), ["https://x.y"]);
         assert!(tall(h, name, (3, 7)));
@@ -580,7 +580,7 @@ fn arrived_inlays_replace_only_their_lines_and_stay_sorted() {
 
 // Иерархия типов.
 
-/// Тип подложного сервера: файл, имя, строка объявления, интерфейс ли, методы со строками,
+/// Тип поддельного сервера: файл, имя, строка объявления, интерфейс ли, методы со строками,
 /// родители и прямые наследники. Тип объявлен с символа 6 своей строки, метод - с символа 4.
 #[derive(Clone, Copy)]
 struct Type {
@@ -729,7 +729,7 @@ fn outline(root: &Path, types: &[Type], file: &Path) -> Value {
     Value::Array(symbols.collect())
 }
 
-/// Подложной сервер PHP отвечает о структуре файла и иерархии по типам `types`, сменить которые
+/// Поддельной сервер PHP отвечает о структуре файла и иерархии по типам `types`, сменить которые
 /// можно по ходу; `hierarchy` - говорит ли он, что умеет иерархию.
 fn typed(h: &mut Harness, types: &'static [Type], hierarchy: bool) -> Arc<Mutex<&'static [Type]>> {
     php(h, json!({"typeHierarchyProvider": hierarchy}));
@@ -780,13 +780,13 @@ fn typed(h: &mut Harness, types: &'static [Type], hierarchy: bool) -> Arc<Mutex<
 fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
     let decor = h.see::<Decorations>(&(ComponentId::Nav, h.path(name)));
     let signs = decor.map(|it| {
-        let all = it.method_signs.iter();
+        let all = it.method_icons.iter();
         all.map(|sign| {
             (
                 sign.line,
                 sign.to_parent,
                 sign.inherited,
-                sign.tip.to_string(),
+                sign.tooltip.to_string(),
             )
         })
         .collect()
@@ -798,15 +798,15 @@ fn signs(h: &Harness, name: &str) -> Vec<(usize, bool, bool, String)> {
 /// Места, к которым ведёт значок у строки `line` `C.php`: списком или переходом.
 fn targets(h: &mut Harness, line: usize) -> Vec<String> {
     h.open("C.php", false);
-    h.press(sign(h, "C.php", line), Button::Left);
+    h.click_at(sign(h, "C.php", line), Button::Left);
     h.settle();
     if let Some(list) = menu(h) {
         h.key("Esc");
         return subs(&list);
     }
-    let (name, cursor) = shown(h);
+    let (name, position) = shown(h);
 
-    vec![format!("{name}:{}:{}", cursor.line + 1, cursor.column)]
+    vec![format!("{name}:{}:{}", position.line + 1, position.column)]
 }
 
 /// Значки по иерархии сервера: вверх и вниз, унаследованность, подсказки; цели - родитель,
@@ -837,11 +837,11 @@ fn signs_come_from_the_type_hierarchy_of_the_server() {
 fn press_on_a_sign_goes_to_the_only_method_and_lists_several() {
     in_both_orders(&[], |h| {
         typed(h, TYPES, true);
-        h.press(sign(h, "C.php", 5), Button::Left);
+        h.click_at(sign(h, "C.php", 5), Button::Left);
         h.settle();
         assert_eq!(shown(h), ("D.php".into(), at(3, 4)));
         h.open("C.php", false);
-        h.press(sign(h, "C.php", 3), Button::Left);
+        h.click_at(sign(h, "C.php", 3), Button::Left);
         h.settle();
         let list = menu(h).expect("список мест");
         assert_eq!(list.items.len(), 4);
@@ -989,7 +989,7 @@ fn changed_parent_file_on_disk_is_asked_again() {
 
 // Переходы.
 
-const TIP: AreaRef = AreaRef {
+const TIP: AreaKey = AreaKey {
     component: ComponentId::Nav,
     area: AreaId::InfoPopup,
 };
@@ -1089,29 +1089,29 @@ fn tip_at_the_cursor_stays_while_the_pointer_only_jitters() {
 /// текстом, и в ответе о прежнем тексте.
 #[test]
 fn interface_signs_below_an_inserted_line_follow_their_text() {
-    let source = "<?php\ninterface A\n{\n    function a();\n}\n";
-    in_both_orders(&[("marks.php", source)], |h| {
+    let spot = "<?php\ninterface A\n{\n    function a();\n}\n";
+    in_both_orders(&[("marks.php", spot)], |h| {
         php_on(h);
         let decor = |h: &Harness| {
             let decor = h
                 .see::<Decorations>(&(ComponentId::Highlighting, h.path("marks.php")))
                 .unwrap();
-            let contracts: Vec<(usize, usize)> = (decor.interface_names.iter())
+            let interfaces: Vec<(usize, usize)> = (decor.interface_names.iter())
                 .map(|it| (it.line, it.column))
                 .collect();
 
-            (decor.foldable.to_vec(), contracts)
+            (decor.foldable.to_vec(), interfaces)
         };
         h.open("marks.php", false);
         h.settle();
-        let (folds, contracts) = decor(h);
-        assert_eq!(contracts, [(1, 10), (3, 13)]);
+        let (folds, interfaces) = decor(h);
+        assert_eq!(interfaces, [(1, 10), (3, 13)]);
         assert!(!folds.is_empty(), "свёртка интерфейса");
         let below = |by: usize| {
             let folds = folds.iter().map(|&(head, last)| (head + by, last + by));
-            let contracts = [(1 + by, 10), (3 + by, 13)];
+            let interfaces = [(1 + by, 10), (3 + by, 13)];
 
-            (folds.collect::<Vec<_>>(), contracts.to_vec())
+            (folds.collect::<Vec<_>>(), interfaces.to_vec())
         };
         h.key("Enter");
         assert_eq!(decor(h), below(1));
@@ -1248,7 +1248,8 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
         git(&h, &["commit", "-q", "-am", "ветка"]);
         h.begin();
         let label = Some("ветка".into());
-        h.exec.send(crate::vcs::msg::VcsMsg::Review { base, label });
+        h.exec
+            .send(crate::vcs::msg::VcsMsg::ReviewWindow { base, label });
         h.settle();
         h.open("a.txt", false);
         h.key("Ctrl+Alt+A");
@@ -1259,14 +1260,14 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
                 .map(|it| it.changed_lines.to_vec())
                 .unwrap_or_default()
         };
-        let column = AreaRef {
+        let column = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
         };
         // Строки текста, у которых в колонке есть подпись.
         let signed = |h: &Harness| {
             let top = place_of(&h.exec, &column).unwrap().y;
-            let line = h.exec.views().look().line() as f64;
+            let line = h.exec.views().style().line() as f64;
             let mut rows: Vec<usize> = (h.rows(&column).iter())
                 .map(|(rect, _)| ((rect.y - top) / line) as usize)
                 .collect();
@@ -1285,7 +1286,7 @@ fn changed_lines_and_authors_below_an_inserted_line_follow_their_text() {
     }
 }
 
-const BRANCH_LINE: AreaRef = AreaRef {
+const BRANCH_LINE: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::InputLine,
 };

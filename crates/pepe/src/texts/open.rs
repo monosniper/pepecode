@@ -2,13 +2,13 @@
 
 use std::{path::PathBuf, time::Instant};
 
-use pepe_core::{Buffer, Command, Cursor, Editor};
+use pepe_core::{Buffer, Command, Editor, TextPosition};
 use pepe_lib::{
     editor::scroll::{TOUCHPAD_SPEED, WHEEL_LINES, WheelInput, wheel_of},
     keymap::Gesture,
-    session::places::Placement,
+    session::file_view_states::FileViewState,
 };
-use pepe_ui::draw::code::cursor_column;
+use pepe_ui::draw::code::caret_column;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -16,7 +16,7 @@ use super::{
     grid::RowLayout,
     journal::EditJournal,
     view::{
-        Caret, CaretView, Journal, JournalView, Row, Text, TextPlacement, TextView, Viewport,
+        Caret, CaretView, Journal, JournalView, Row, Text, TextView, TextViewState, Viewport,
         ViewportView,
     },
 };
@@ -83,7 +83,7 @@ pub(super) enum ScrollMode {
 pub(super) struct PendingSave {
     /// Поверх изменения снаружи.
     pub(super) overwrite: bool,
-    /// Версия `Writing`, при которой просили: другая - другая запись.
+    /// Версия вида `PendingWrite`, при которой просили: другая - другая запись.
     pub(super) write_version: u64,
 }
 
@@ -147,8 +147,8 @@ impl OpenText {
         self.editor.apply(Command::Scroll(rows));
     }
 
-    pub(super) fn moving(&self, now: Instant) -> bool {
-        self.vertical.moving(now) || self.horizontal.moving(now)
+    pub(super) fn is_scrolling(&self, now: Instant) -> bool {
+        self.vertical.is_moving(now) || self.horizontal.is_moving(now)
     }
 
     /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
@@ -215,12 +215,12 @@ impl OpenText {
     }
 
     /// Нынешний текст - на диск.
-    pub(super) fn write(&mut self, over: bool, cx: &mut Cx<Texts>) {
-        let (state, snapshot) = (self.editor.state(), self.editor.snapshot());
+    pub(super) fn write(&mut self, overwrite: bool, cx: &mut Cx<Texts>) {
+        let (state, snapshot) = (self.editor.state(), self.editor.take_snapshot());
         cx.send(DiskMsg::Write {
             snapshot,
             state,
-            over,
+            overwrite,
         });
     }
 
@@ -242,8 +242,8 @@ impl OpenText {
     }
 
     /// Переносятся ли строки: своё переключение важнее настройки.
-    pub(super) fn wrapped(&self, seen: &ViewReader) -> bool {
-        let usual = || seen.read::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
+    pub(super) fn wrapped(&self, views: &ViewReader) -> bool {
+        let usual = || views.read::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
         self.wraps.unwrap_or_else(usual)
     }
@@ -253,9 +253,8 @@ impl OpenText {
         self.editor.carets().nth(1).is_some()
     }
 
-    /// Команда тексту; правка - в журнал.
     /// Курсоры, прокрутка и свёртки - как в месте `placement`.
-    pub(super) fn put(&mut self, placement: &Placement) {
+    pub(super) fn put(&mut self, placement: &FileViewState) {
         placement.apply_to(&mut self.editor);
     }
 
@@ -266,11 +265,15 @@ impl OpenText {
         }
         self.apply(Command::SelectAll);
         self.apply(Command::Insert(text.into()));
-        let cursor = Cursor { line: 0, column: 0 };
+        let caret_position = TextPosition { line: 0, column: 0 };
         let select = false;
-        self.apply(Command::SetCaret { cursor, select });
+        self.apply(Command::SetCaret {
+            caret_position,
+            select,
+        });
     }
 
+    /// Команда тексту; правка - в журнал.
     pub(super) fn apply(&mut self, command: Command) {
         let before = self.editor.buffer().revision();
         self.editor.apply(command);
@@ -295,20 +298,20 @@ impl OpenText {
             (ScrollMode::Page(_), None) => {}
             (ScrollMode::Reveal, Some(room)) => self.reveal(room, now),
             (ScrollMode::JumpTo { center }, Some(VisibleSize { columns, page, .. })) => {
-                let row = self.editor.row_at(self.editor.cursor());
+                let row = self.editor.row_at(self.editor.caret_position());
                 let rows =
                     (self.vertical).scroll_to_row((row, center), page, self.rows_span(), now);
                 let cells = self.reveal_cell(columns, now);
                 self.shift((cells, rows));
             }
             (ScrollMode::UpperThird, Some(VisibleSize { page, .. })) => {
-                let caret = self.editor.cursor();
+                let caret = self.editor.caret_position();
                 let start = self.editor.selection().map_or(caret, |(start, _)| start);
                 let row = self.editor.row_at(start) as f64 - (page / 3.0).floor();
                 self.shift((-self.editor.left(), row - self.editor.top()));
             }
             (ScrollMode::Page(lines), Some(VisibleSize { columns, page, .. })) => {
-                let row = self.editor.row_at(self.editor.cursor()) as f64;
+                let row = self.editor.row_at(self.editor.caret_position()) as f64;
                 let rows = self
                     .vertical
                     .page((row, page), lines, self.rows_span(), now);
@@ -319,7 +322,7 @@ impl OpenText {
     }
 
     fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
-        let row = self.editor.row_at(self.editor.cursor()) as f64;
+        let row = self.editor.row_at(self.editor.caret_position()) as f64;
         let rows = self
             .vertical
             .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
@@ -328,7 +331,7 @@ impl OpenText {
     }
 
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
-        let cell = cursor_column(&self.editor);
+        let cell = caret_column(&self.editor);
 
         (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
@@ -368,14 +371,14 @@ impl OpenText {
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
         place: Rect,
-        seen: &ViewReader,
+        views: &ViewReader,
         now: Instant,
     ) {
-        let grid = self.row_layout(place, now, seen).grid;
+        let grid = self.row_layout(place, now, views).grid;
         let columns = grid.columns(place.area().width);
         let delta = match delta {
             MouseScrollDelta::LineDelta(across, along)
-                if seen.modifiers_held(Gesture::Sideways.mods()) =>
+                if views.are_modifiers_held(Gesture::Sideways.mods()) =>
             {
                 MouseScrollDelta::LineDelta(across + along, 0.0)
             }
@@ -426,9 +429,9 @@ impl OpenText {
         at: Point,
         place: Rect,
         now: Instant,
-        seen: &ViewReader,
-    ) -> Cursor {
-        self.row_layout(place, now, seen)
+        views: &ViewReader,
+    ) -> TextPosition {
+        self.row_layout(place, now, views)
             .caret_position_at(at, place)
     }
 
@@ -438,9 +441,9 @@ impl OpenText {
         at: Point,
         place: Rect,
         now: Instant,
-        seen: &ViewReader,
-    ) -> Cursor {
-        self.row_layout(place, now, seen).char_at(at, place)
+        views: &ViewReader,
+    ) -> TextPosition {
+        self.row_layout(place, now, views).char_at(at, place)
     }
 
     /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
@@ -449,21 +452,21 @@ impl OpenText {
         at: Point,
         place: Rect,
         now: Instant,
-        seen: &ViewReader,
-    ) -> Cursor {
-        self.row_layout(place, now, seen).char_for_word(at, place)
+        views: &ViewReader,
+    ) -> TextPosition {
+        self.row_layout(place, now, views).char_for_word(at, place)
     }
 
     /// Сколько текста видно в области `place`.
-    pub(super) fn visible_size(&self, place: Rect, seen: &ViewReader) -> VisibleSize {
+    pub(super) fn visible_size(&self, place: Rect, views: &ViewReader) -> VisibleSize {
         let corner = (self.editor.left(), self.editor.top());
-        let sheet = RowLayout::new(&self.editor, corner, (seen.look(), seen.fonts()), 0);
+        let sheet = RowLayout::new(&self.editor, corner, (views.style(), views.fonts()), 0);
         let columns = sheet.grid.columns(place.area().width);
 
         VisibleSize {
             columns,
             page: (place.area().height / sheet.grid.line).max(1) as f64,
-            wrap: match self.wrapped(seen) {
+            wrap: match self.wrapped(views) {
                 // Ячейка справа остаётся курсору в конце ряда.
                 true => (columns as usize - 1).max(1),
                 false => 0,
@@ -479,12 +482,12 @@ impl OpenText {
         path: &PathBuf,
         rect: Rect,
         now: Instant,
-        seen: &ViewReader<'a>,
+        views: &ViewReader<'a>,
     ) -> Option<&'a [Row]> {
         let corner = (self.editor.left(), self.editor.top());
-        let (_, place) = seen.place(&text_area(path.clone()))?;
+        let (_, place) = views.place(&text_area(path.clone()))?;
         let (area, drawn) = (place.rect.area(), rect.area());
-        let view = seen.read::<Viewport>(path)?;
+        let view = views.read::<Viewport>(path)?;
         let same = (area.width, area.height) == (drawn.width, drawn.height)
             && self.drawn_origin(now) == corner
             && (view.left, view.top) == corner;
@@ -497,21 +500,21 @@ impl OpenText {
         &'a self,
         place: Rect,
         now: Instant,
-        seen: &ViewReader<'a>,
+        views: &ViewReader<'a>,
     ) -> RowLayout<'a> {
         let width = place.area().width;
 
         RowLayout::new(
             &self.editor,
             self.drawn_origin(now),
-            (seen.look(), seen.fonts()),
+            (views.style(), views.fonts()),
             width,
         )
     }
 }
 
 impl ComputeView<Text> for OpenText {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> TextView {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> TextView {
         let snapshot = self.editor.buffer().snapshot();
 
         TextView {
@@ -519,9 +522,9 @@ impl ComputeView<Text> for OpenText {
             loaded: self.loaded,
             state: self.editor.state(),
             temporary: self.temporary,
-            dirty: self.unsaved(seen.read::<PendingWrite>(path).copied()),
+            dirty: self.unsaved(views.read::<PendingWrite>(path).copied()),
             disk: self.disk,
-            language: seen
+            language: views
                 .read::<Languages>(&())
                 .and_then(|languages| languages.language_of(path)),
             supported: self.editor.buffer().is_supported(),
@@ -533,8 +536,8 @@ impl ComputeView<Text> for OpenText {
 }
 
 impl ComputeView<Viewport> for OpenText {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> ViewportView {
-        let place = seen.place(&text_area(path.clone()));
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> ViewportView {
+        let place = views.place(&text_area(path.clone()));
         let area = place
             .map_or(Rect::default(), |(_, place)| place.rect)
             .area();
@@ -542,7 +545,7 @@ impl ComputeView<Viewport> for OpenText {
         let sheet = RowLayout::new(
             &self.editor,
             corner,
-            (seen.look(), seen.fonts()),
+            (views.style(), views.fonts()),
             area.width,
         );
 
@@ -561,19 +564,19 @@ impl ComputeView<Viewport> for OpenText {
 impl ComputeView<Caret> for OpenText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> CaretView {
         CaretView {
-            cursor: self.editor.cursor(),
+            position: self.editor.caret_position(),
             selection: self.editor.selection(),
             carets: self.editor.carets().collect(),
-            cell: self.editor.cell_column(self.editor.cursor()),
+            cell: self.editor.cell_column(self.editor.caret_position()),
             selected: self.editor.selected_len(),
             indent: self.editor.indent_unit(),
         }
     }
 }
 
-impl ComputeView<TextPlacement> for OpenText {
-    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<Placement> {
-        Placement::of(&self.editor)
+impl ComputeView<TextViewState> for OpenText {
+    fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> Option<FileViewState> {
+        FileViewState::of(&self.editor)
     }
 }
 

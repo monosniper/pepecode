@@ -15,25 +15,25 @@ use pepe_ui::{
         self, DrawList, Item, UiStyle,
         code::FILL_SELECTED,
         layout::PaneSplit,
-        title::{Button, Heading},
+        title::{Heading, TitleButton},
     },
     picture::Picture,
 };
 use title::TitleBar;
 use view::{
-    FRAME, Favicon, FaviconView, LABEL, PANE_CORNERS, RESIZE_BORDER, Split, SplitView,
-    WindowLayout, WindowLayoutView,
+    Favicon, FaviconView, PANE_CORNERS, RESIZE_BORDER, Split, SplitView, TOOLTIP,
+    WINDOW_BACKGROUND, WindowLayout, WindowLayoutView,
 };
 
 use crate::exec::{
     Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewReader, ViewTypeId,
     WindowOp,
     input::{
-        Action, Button as Finger, Cursor, HitInfo, Input, InputSource, KeyAction, PointerCapture,
+        Action, Button, CursorIcon, HitInfo, HitSpot, Input, KeyAction, PointerCapture,
         ResizeDirection,
     },
     view::{
-        Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
+        Area, AreaId, AreaKey, AreaKind, AreaView, EDITOR, Place, PlaceId, PlaceView, Point,
         Project, ROOT, Rect, Tooltip, Window,
     },
     views_from_state,
@@ -42,11 +42,11 @@ use crate::{
     files::view::{COLLAPSED_PANEL, PANEL},
     panes::msg::PanesMsg,
     panes::view::{NewPanePreview, PaneRects, ShownFiles},
-    status::view::STATUS,
+    status::view::STATUS_AREA,
     vcs::view::BranchLabel,
 };
 use geometry::{
-    DIVIDERS, areas_around_panes, project_menu_point, project_name, resize_direction_at, sheets,
+    DIVIDERS, areas_around_panes, pages, project_menu_point, project_name, resize_direction_at,
     title_bar,
 };
 
@@ -77,7 +77,7 @@ struct AreaPlace;
 struct Sizes {
     /// Ширина панели файлов; у спрятанной - та, с которой она вернётся.
     panel: f32,
-    panel_hidden: bool,
+    panel_collapsed: bool,
     left_share: f32,
 }
 
@@ -85,7 +85,7 @@ impl Default for Sizes {
     fn default() -> Self {
         Sizes {
             panel: DEFAULT_PANEL_WIDTH,
-            panel_hidden: false,
+            panel_collapsed: false,
             left_share: DEFAULT_LEFT_SHARE,
         }
     }
@@ -101,8 +101,8 @@ pub struct Layout {
 views_from_state! { Layout {
     sizes: Sizes[id: ()] => { Split(id), WindowLayout(id) }
     favicon: Icon[id: ()] => { Favicon(id) }
-    areas: AreaState[id: AreaId] => { Area(AreaRef { component: ComponentId::Layout, area: id }) }
-    places: AreaPlace[id: AreaRef] => { Place(PlaceId { area: id, parent: ROOT }) }
+    areas: AreaState[id: AreaId] => { Area(AreaKey { component: ComponentId::Layout, area: id }) }
+    places: AreaPlace[id: AreaKey] => { Place(PlaceId { area: id, parent: ROOT }) }
 } }
 
 impl ComputeView<Favicon> for Icon {
@@ -117,8 +117,8 @@ fn has_project(root: Option<&PathBuf>) -> bool {
 }
 
 impl ComputeView<Split> for Sizes {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> SplitView {
-        let there = !self.panel_hidden && has_project(seen.read::<Project>(&()));
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> SplitView {
+        let there = !self.panel_collapsed && has_project(views.read::<Project>(&()));
 
         SplitView {
             panel: if there { self.panel } else { 0.0 },
@@ -128,27 +128,27 @@ impl ComputeView<Split> for Sizes {
 }
 
 impl ComputeView<WindowLayout> for Sizes {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> WindowLayoutView {
-        let window = seen.read::<Window>(&());
-        let Some((window, split)) = window.zip(seen.read::<Split>(&())) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> WindowLayoutView {
+        let window = views.read::<Window>(&());
+        let Some((window, split)) = window.zip(views.read::<Split>(&())) else {
             return WindowLayoutView::default();
         };
-        let shown = seen.read::<ShownFiles>(&());
+        let shown = views.read::<ShownFiles>(&());
         let (share, right) = (split.left_share, false);
         let halves = shown.is_some_and(|it| it.shown[1].is_some());
         let layout = pepe_ui::draw::layout::layout(
             window.width as usize,
             window.height as usize,
-            seen.look().scale.ui,
+            views.style().scale.ui,
             split.panel,
-            has_project(seen.read::<Project>(&())),
+            has_project(views.read::<Project>(&())),
             1,
             0.0,
             0.0,
             halves.then_some(PaneSplit { share, right }),
         );
         let gap = |gap: Option<(usize, usize)>| {
-            gap.map(|(left, width)| draw::Area {
+            gap.map(|(left, width)| draw::PixelRect {
                 left,
                 width,
                 ..layout.panel
@@ -157,8 +157,8 @@ impl ComputeView<WindowLayout> for Sizes {
 
         WindowLayoutView {
             panel: layout.panel,
-            rail: layout.rail,
-            columns: [layout.active_pane, layout.other_pane],
+            collapsed_panel: layout.collapsed_panel,
+            columns: [layout.pane, layout.other_pane],
             dividers: [
                 gap(pepe_ui::draw::layout::panel_gap(&layout)),
                 gap(pepe_ui::draw::layout::pane_gap(&layout)),
@@ -174,32 +174,33 @@ impl ComputeView<Area> for AreaState {
 }
 
 impl ComputeView<Place> for AreaPlace {
-    fn compute_view(&self, area: &AreaRef, seen: &mut TrackingReader) -> PlaceView {
-        let Some(window) = seen.read::<Window>(&()) else {
+    fn compute_view(&self, area: &AreaKey, views: &mut TrackingReader) -> PlaceView {
+        let Some(window) = views.read::<Window>(&()) else {
             return PlaceView::default();
         };
-        let scale = seen.look().scale;
+        let scale = views.style().scale;
         let (width, height) = (window.width, window.height);
         let head = pepe_ui::draw::title::title_height(scale.ui) as f64;
-        let rooms = seen.read::<WindowLayout>(&()).copied().unwrap_or_default();
+        let rooms = views.read::<WindowLayout>(&()).copied().unwrap_or_default();
         let [own, other] = rooms.columns;
         let right = if other.width > 0 { other } else { own };
         let (left, room) = (own.left as f64, (right.right() - own.left) as f64);
-        let status = (scale.size(pepe_ui::draw::pen::STATUS) as f64).min((height - head).max(0.0));
+        let status = (scale.size(pepe_ui::draw::parts::STATUS_BAR_HEIGHT) as f64)
+            .min((height - head).max(0.0));
         // Между заголовком и строкой статуса.
         let middle = (height - head - status).max(0.0);
         let rect = match area {
             area if *area == PANEL => rooms.panel.into(),
-            area if *area == COLLAPSED_PANEL => rooms.rail.into(),
+            area if *area == COLLAPSED_PANEL => rooms.collapsed_panel.into(),
             // Подсказка стоит где угодно в окне.
-            area if *area == LABEL && seen.read::<Tooltip>(&()).is_none_or(Option::is_none) => {
+            area if *area == TOOLTIP && views.read::<Tooltip>(&()).is_none_or(Option::is_none) => {
                 Rect::default()
             }
-            area if [ROOT, RESIZE_BORDER, LABEL].contains(area) => {
+            area if [ROOT, RESIZE_BORDER, TOOLTIP].contains(area) => {
                 Rect::new(0.0, 0.0, width, height)
             }
-            area if *area == FRAME => Rect::new(0.0, 0.0, width, head),
-            area if *area == STATUS => Rect::new(0.0, height - status, width, status),
+            area if *area == WINDOW_BACKGROUND => Rect::new(0.0, 0.0, width, head),
+            area if *area == STATUS_AREA => Rect::new(0.0, height - status, width, status),
             area if *area == PANE_CORNERS => Rect::new(0.0, head, width, middle),
             _ => Rect::new(left, head, room, middle),
         };
@@ -211,7 +212,7 @@ impl ComputeView<Place> for AreaPlace {
 impl Default for Layout {
     fn default() -> Self {
         let root = AreaView::without_keys(AreaKind::Pane);
-        let frame = AreaView::without_keys(AreaKind::Frame);
+        let frame = AreaView::without_keys(AreaKind::WindowBackground);
         let rim = AreaView::without_keys(AreaKind::ResizeBorder);
         let edges = AreaView::without_keys(AreaKind::PaneCorners);
         let label = AreaView::without_keys(AreaKind::Floating);
@@ -219,7 +220,7 @@ impl Default for Layout {
         Layout {
             areas: TrackedMap::with_initial([
                 (AreaId::Root, AreaState { view: root }),
-                (AreaId::Frame, AreaState { view: frame }),
+                (AreaId::WindowBackground, AreaState { view: frame }),
                 (AreaId::ResizeBorder, AreaState { view: rim }),
                 (AreaId::PaneCorners, AreaState { view: edges }),
                 (AreaId::Tooltip, AreaState { view: label }),
@@ -229,14 +230,14 @@ impl Default for Layout {
             places: TrackedMap::with_initial(
                 [
                     ROOT,
-                    FRAME,
+                    WINDOW_BACKGROUND,
                     RESIZE_BORDER,
                     PANEL,
                     COLLAPSED_PANEL,
                     EDITOR,
                     PANE_CORNERS,
-                    LABEL,
-                    STATUS,
+                    TOOLTIP,
+                    STATUS_AREA,
                 ]
                 .map(|area| (area, AreaPlace)),
             ),
@@ -256,10 +257,10 @@ impl Component for Layout {
                 self.favicon.insert((), Icon(picture.into()), cx);
             }
             LayoutMsg::TogglePanel => {
-                self.resize(cx, |sizes| sizes.panel_hidden = !sizes.panel_hidden)
+                self.resize(cx, |sizes| sizes.panel_collapsed = !sizes.panel_collapsed)
             }
-            LayoutMsg::ShowPanel => self.resize(cx, |sizes| sizes.panel_hidden = false),
-            LayoutMsg::HidePanel => self.resize(cx, |sizes| sizes.panel_hidden = true),
+            LayoutMsg::ExpandPanel => self.resize(cx, |sizes| sizes.panel_collapsed = false),
+            LayoutMsg::CollapsePanel => self.resize(cx, |sizes| sizes.panel_collapsed = true),
             LayoutMsg::SetLeftShare(share) => {
                 self.resize(cx, |sizes| {
                     sizes.left_share = share.clamp(MIN_LEFT_SHARE, 1.0 - MIN_LEFT_SHARE)
@@ -272,19 +273,19 @@ impl Component for Layout {
     fn input(&mut self, area: &AreaId, input: Input, cx: &mut Cx<Self>) {
         match input {
             Input::Pointer {
-                source,
+                spot,
                 clicks,
-                button: Finger::Left,
+                button: Button::Left,
                 ..
-            } => self.press((area, source), clicks, cx),
+            } => self.press((area, spot), clicks, cx),
             Input::Drag {
                 at,
-                source: InputSource::DragHandle,
+                spot: HitSpot::PanelDivider,
                 ..
             } => self.drag_panel_divider(at.x, cx),
             Input::Drag {
                 at,
-                source: InputSource::PaneDivider,
+                spot: HitSpot::PaneDivider,
                 ..
             } => self.drag_pane_divider(at.x, cx),
             _ => {}
@@ -292,8 +293,14 @@ impl Component for Layout {
     }
 
     /// Рамка, граница окна и границы панелей колесом не листаются: оно - тексту.
-    fn hit_test(&self, area: &AreaId, at: Point, _: Instant, seen: &ViewReader) -> Option<HitInfo> {
-        self.hit_test(area, at, seen)
+    fn hit_test(
+        &self,
+        area: &AreaId,
+        at: Point,
+        _: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        self.window_hit_test(area, at, views)
             .map(HitInfo::with_wheel_to_text)
     }
 
@@ -302,36 +309,36 @@ impl Component for Layout {
         area: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let theme = &look.theme;
+        let theme = &style.theme;
         match area {
             AreaId::Root => {
-                let draw::Area { width, height, .. } = rect.area();
-                let sheets = sheets(seen);
-                for (edges, top, height) in areas_around_panes(&sheets, (width, height)) {
+                let draw::PixelRect { width, height, .. } = rect.area();
+                let pages = pages(views);
+                for (edges, top, height) in areas_around_panes(&pages, (width, height)) {
                     out.fill(edges, top as i32, height, theme.chrome);
                 }
-                for sheet in sheets {
-                    let edges = (sheet.left as f32, sheet.right() as f32);
-                    out.fill(edges, sheet.top as i32, sheet.height, theme.background);
+                for page in pages {
+                    let edges = (page.left as f32, page.right() as f32);
+                    out.fill(edges, page.top as i32, page.height, theme.background);
                 }
             }
-            AreaId::Frame => {
-                let name = project_name(seen);
-                if let Some(head) = title_bar(&name, seen) {
+            AreaId::WindowBackground => {
+                let name = project_name(views);
+                if let Some(head) = title_bar(&name, views) {
                     let icon = self.favicon.get(&());
-                    let hot = seen.hovered_source(&FRAME);
-                    head.paint(icon.map(|icon| &*icon.0), hot, out);
+                    let hovered = views.hovered_spot(&WINDOW_BACKGROUND);
+                    head.paint(icon.map(|icon| &*icon.0), hovered, out);
                 }
             }
-            AreaId::Tooltip => paint_tooltip(look, seen, out),
+            AreaId::Tooltip => paint_tooltip(style, views, out),
             // Нижние углы страниц скругляет рисунок углов панелей; граница - над ними.
             AreaId::PaneCorners => {
-                if let Some(landing) = seen.read::<NewPanePreview>(&()).copied().flatten() {
-                    let draw::Area {
+                if let Some(landing) = views.read::<NewPanePreview>(&()).copied().flatten() {
+                    let draw::PixelRect {
                         left,
                         top,
                         width,
@@ -345,10 +352,10 @@ impl Component for Layout {
                         alpha: FILL_SELECTED,
                     });
                 }
-                let radius = pepe_ui::draw::layout::PAGE_RADIUS * look.scale.ui;
-                for sheet in sheets(seen) {
-                    let (left, right) = (sheet.left as f32, sheet.right() as f32);
-                    let bottom = (sheet.top + sheet.height) as f32 - radius;
+                let radius = pepe_ui::draw::layout::PAGE_RADIUS * style.scale.ui;
+                for page in pages(views) {
+                    let (left, right) = (page.left as f32, page.right() as f32);
+                    let bottom = (page.top + page.height) as f32 - radius;
                     for (x, across) in [(left + radius, -1.0), (right - radius, 1.0)] {
                         out.push(Item::Fillet {
                             center: (x, bottom),
@@ -358,7 +365,7 @@ impl Component for Layout {
                         });
                     }
                 }
-                paint_dividers(look, seen, out);
+                paint_dividers(style, views, out);
             }
             _ => {}
         }
@@ -376,24 +383,25 @@ impl Component for Layout {
 
 impl Layout {
     /// Что под точкой рамки, границы окна, границ панелей.
-    fn hit_test(&self, area: &AreaId, at: Point, seen: &ViewReader) -> Option<HitInfo> {
-        let hand = |act, source| HitInfo {
+    fn window_hit_test(&self, area: &AreaId, at: Point, views: &ViewReader) -> Option<HitInfo> {
+        let hand = |act, spot| HitInfo {
             action: act,
-            source,
-            cursor: Cursor::Pointer,
+            spot,
+            cursor_icon: CursorIcon::Pointer,
             ..HitInfo::default()
         };
         match area {
             AreaId::Root => Some(HitInfo::default()),
             // Границы - поверх панелей: зазор между ними - в области редактора.
             AreaId::PaneCorners => {
-                let rooms = seen.read::<WindowLayout>(&())?;
-                let on =
-                    |gap: &Option<draw::Area>| gap.is_some_and(|gap| Rect::from(gap).contains(at));
+                let rooms = views.read::<WindowLayout>(&())?;
+                let on = |gap: &Option<draw::PixelRect>| {
+                    gap.is_some_and(|gap| Rect::from(gap).contains(at))
+                };
                 if let Some(gap) = rooms.dividers.iter().position(on) {
                     return Some(HitInfo {
-                        source: DIVIDERS[gap],
-                        cursor: Cursor::EwResize,
+                        spot: DIVIDERS[gap],
+                        cursor_icon: CursorIcon::EwResize,
                         ..HitInfo::default()
                     });
                 }
@@ -403,33 +411,32 @@ impl Layout {
                     && (column.y..column.y + column.height).contains(&at.y);
 
                 beside.then(|| HitInfo {
-                    source: InputSource::EditorMargin,
+                    spot: HitSpot::EditorMargin,
                     ..HitInfo::default()
                 })
             }
-            AreaId::Frame => {
-                let name = project_name(seen);
-                let head = title_bar(&name, seen)?;
+            AreaId::WindowBackground => {
+                let name = project_name(views);
+                let head = title_bar(&name, views)?;
                 let button = head.button_at((at.x as f32, at.y as f32));
 
                 Some(match button {
-                    Some(Button::Project) => hand(Some(Action::MainMenu), InputSource::MenuButton),
-                    Some(Button::Branch) if head.heading.checkout => hand(
-                        Some(Action::Key(KeyAction::GitCheckout)),
-                        InputSource::Branch,
-                    ),
-                    Some(Button::Close) => hand(Some(Action::Quit), InputSource::CloseButton),
-                    Some(Button::Minimize) => hand(None, InputSource::Minimize),
-                    Some(Button::Maximize) => hand(None, InputSource::Maximize),
-                    Some(Button::Branch) | None => HitInfo::default(),
+                    Some(TitleButton::Project) => hand(Some(Action::MainMenu), HitSpot::MenuButton),
+                    Some(TitleButton::Branch) if head.heading.checkout => {
+                        hand(Some(Action::Key(KeyAction::GitCheckout)), HitSpot::Branch)
+                    }
+                    Some(TitleButton::Close) => hand(Some(Action::Quit), HitSpot::CloseButton),
+                    Some(TitleButton::Minimize) => hand(None, HitSpot::Minimize),
+                    Some(TitleButton::Maximize) => hand(None, HitSpot::Maximize),
+                    Some(TitleButton::Branch) | None => HitInfo::default(),
                 })
             }
             AreaId::ResizeBorder => {
-                let side = resize_direction_at(at, seen)?;
+                let side = resize_direction_at(at, views)?;
 
                 Some(HitInfo {
-                    source: InputSource::WindowEdge(side),
-                    cursor: side.into(),
+                    spot: HitSpot::WindowEdge(side),
+                    cursor_icon: side.into(),
                     ..HitInfo::default()
                 })
             }
@@ -441,25 +448,25 @@ impl Layout {
 impl Layout {
     /// Нажатие в заголовке, на границе окна или панели: второе подряд в заголовке разворачивает
     /// окно, на границе панели возвращает ширину по умолчанию.
-    fn press(&mut self, (area, source): (&AreaId, InputSource), clicks: usize, cx: &mut Cx<Self>) {
-        match (area, source) {
-            (_, InputSource::WindowEdge(side)) => cx.window(WindowOp::DragResize(side)),
-            (_, InputSource::Minimize) => cx.window(WindowOp::Minimize),
-            (_, InputSource::Maximize) => cx.window(WindowOp::ToggleMaximize),
-            (AreaId::Frame, InputSource::Unnamed) => cx.window(match clicks % 2 {
+    fn press(&mut self, (area, spot): (&AreaId, HitSpot), clicks: usize, cx: &mut Cx<Self>) {
+        match (area, spot) {
+            (_, HitSpot::WindowEdge(side)) => cx.window(WindowOp::DragResize(side)),
+            (_, HitSpot::Minimize) => cx.window(WindowOp::Minimize),
+            (_, HitSpot::Maximize) => cx.window(WindowOp::ToggleMaximize),
+            (AreaId::WindowBackground, HitSpot::Unnamed) => cx.window(match clicks % 2 {
                 0 => WindowOp::ToggleMaximize,
                 _ => WindowOp::DragMove,
             }),
-            (_, InputSource::DragHandle) if clicks > 1 => {
+            (_, HitSpot::PanelDivider) if clicks > 1 => {
                 self.resize(cx, |sizes| sizes.panel = DEFAULT_PANEL_WIDTH)
             }
-            (_, InputSource::PaneDivider) if clicks > 1 => {
+            (_, HitSpot::PaneDivider) if clicks > 1 => {
                 self.resize(cx, |sizes| sizes.left_share = DEFAULT_LEFT_SHARE)
             }
-            (_, InputSource::DragHandle | InputSource::PaneDivider) => {
+            (_, HitSpot::PanelDivider | HitSpot::PaneDivider) => {
                 cx.capture_pointer(PointerCapture::Drag)
             }
-            (AreaId::PaneCorners, InputSource::EditorMargin) => {
+            (AreaId::PaneCorners, HitSpot::EditorMargin) => {
                 cx.send(PanesMsg::FocusPane { right: true });
                 cx.focus(EDITOR);
             }
@@ -475,7 +482,7 @@ impl Layout {
 
     /// Границу панели файлов тянут к точке `x` окна: не дальше его середины.
     fn drag_panel_divider(&mut self, x: f64, cx: &mut Cx<Self>) {
-        let scale = cx.look().scale.ui;
+        let scale = cx.style().scale.ui;
         let half = cx.read::<Window>(&()).map_or(0.0, |it| it.width as f32) / scale / 2.0;
         let width = pepe_ui::draw::layout::panel_width(x, scale);
         self.resize(cx, |sizes| {

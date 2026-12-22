@@ -1,5 +1,5 @@
-//! Границы `crates/pepe`: видимость модулей компонентов, импорты, вид
-//! сброса, состояние без ячеек, разбор сообщений, владелец каждого действия. Граф сообщений и
+//! Границы `crates/pepe`: видимость модулей компонентов, импорты, сброс после
+//! паники, состояние без ячеек, разбор сообщений, владелец каждого действия. Граф сообщений и
 //! чтений печатается для ревью и ошибкой не бывает.
 
 use std::collections::{BTreeMap, BTreeSet};
@@ -22,7 +22,7 @@ pub const RULES: [&str; 6] = ["Н1", "Н2", "Н3", "Н4", "Н5", "Н6"];
 
 pub struct Report {
     pub errors: Vec<Finding>,
-    /// Кто кому шлёт, кто что читает, `keep`, `sign`, `Touch`.
+    /// Кто кому шлёт, кто что читает, `must_finish`, `indicator`, `Invalidation`.
     pub graph: String,
 }
 
@@ -65,7 +65,8 @@ pub fn check(root: &Path) -> Result<Report, String> {
         if components.contains_key(source.dir()) {
             visibility(source, &components, &mut errors);
             cells(source, &mut errors);
-            calls(source, &mut errors);
+            message_matches(source, &mut errors);
+            reset_shape(source, &mut errors);
         }
         imports(source, &components, &mut errors);
     }
@@ -199,7 +200,7 @@ fn is_visible_outside(visibility: &Visibility, top: bool) -> bool {
 }
 
 /// Правило 1: наружу - `msg.rs`, `view.rs`, тип компонента с конструктором; в `view.rs` нет
-/// `&mut`, кроме чтения `&mut Reader`.
+/// `&mut`, кроме чтения `&mut TrackingReader`.
 fn visibility(source: &Source, components: &Components, errors: &mut Vec<Finding>) {
     if source.name() == "view.rs" {
         let word = |at: usize| source.tokens.get(at).map_or("", |(it, _)| it);
@@ -338,8 +339,8 @@ fn cells(source: &Source, errors: &mut Vec<Finding>) {
     }
 }
 
-/// Правила 3 и 5: вид сброса и разбор сообщений - в `handle` и в помощниках.
-fn calls(source: &Source, errors: &mut Vec<Finding>) {
+/// Правило 5: сообщения разбираются поимённо, без `_`.
+fn message_matches(source: &Source, errors: &mut Vec<Finding>) {
     let mut unnamed = |sig: &syn::Signature, block: &syn::Block| {
         for line in WildcardFinder::find_lines(sig, block) {
             let text = format!("сообщения в {} разобраны не поимённо", sig.ident);
@@ -359,6 +360,11 @@ fn calls(source: &Source, errors: &mut Vec<Finding>) {
             _ => {}
         }
     }
+}
+
+/// Правило 3: сброс после паники пересобирает состояние целиком: `reset_after_panic` начинается
+/// с `*self = Self { .., ..Self::default() }`.
+fn reset_shape(source: &Source, errors: &mut Vec<Finding>) {
     for item in &source.syntax.items {
         let Item::Impl(item) = item else {
             continue;
@@ -539,7 +545,7 @@ impl<'ast> Visit<'ast> for WildcardFinder {
     }
 }
 
-/// Действия `Act::X`, у которых есть владелец.
+/// Действия `Action::X`, у которых есть владелец.
 #[derive(Default)]
 struct HandledActions(BTreeSet<String>);
 
@@ -567,7 +573,7 @@ impl HandledActions {
     }
 }
 
-/// Действия, перечисленные массивом, - `acts` областей.
+/// Действия, перечисленные массивом, - `actions` областей.
 impl<'ast> Visit<'ast> for HandledActions {
     fn visit_expr_array(&mut self, it: &'ast syn::ExprArray) {
         for element in &it.elems {
@@ -610,8 +616,8 @@ fn acts(sources: &[Source], components: &Components, errors: &mut Vec<Finding>) 
             let Item::Enum(it) = item else {
                 continue;
             };
-            let homeless = |it: &&syn::Variant| !owned.0.contains(&it.ident.to_string());
-            for variant in it.variants.iter().filter(homeless) {
+            let without_handler = |it: &&syn::Variant| !owned.0.contains(&it.ident.to_string());
+            for variant in it.variants.iter().filter(without_handler) {
                 if it.ident == "Action" {
                     let line = variant.ident.span().start().line;
                     let text = format!(

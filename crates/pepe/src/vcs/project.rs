@@ -6,7 +6,7 @@ use pepe_lib::{
     infra::process::LOCAL_TIMEOUT,
     vcs::{
         git,
-        status::{STATUS, of_letter, parse},
+        status::{STATUS_COMMAND, of_letter, parse},
     },
 };
 use pepe_ui::{git_status::GitStatuses, text::UiText};
@@ -31,7 +31,7 @@ use crate::{
     files::view::{FileDecorationsView, PanelTabView},
     requirements::{
         Requirements,
-        msg::{Purpose, Question, RequirementAnswer},
+        msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
     system::{GitOutput, System, WatchEvent},
 };
@@ -42,8 +42,8 @@ struct GitWatch(PathBuf);
 impl SubscriptionSource for GitWatch {
     type Item = WatchEvent;
 
-    fn open(self, world: &dyn System, feed: SubscriptionSender<WatchEvent>) {
-        world.watch(self.0, feed);
+    fn open(self, system: &dyn System, feed: SubscriptionSender<WatchEvent>) {
+        system.watch(self.0, feed);
     }
 }
 
@@ -80,7 +80,7 @@ impl Vcs {
             return;
         }
         let (root, base) = (self.root.clone(), base.clone());
-        let query = Query::new(WorkQueue::Git, move |world| {
+        let query = Query::new(WorkQueue::Git, move |system| {
             let range = [
                 "diff",
                 "--relative",
@@ -92,10 +92,10 @@ impl Vcs {
             ];
 
             GitOutput(Some(
-                world.git(&root, &range, LOCAL_TIMEOUT).unwrap_or_default(),
+                system.git(&root, &range, LOCAL_TIMEOUT).unwrap_or_default(),
             ))
         });
-        cx.query(query.in_slot(REVIEWED), VcsMsg::Reviewed);
+        cx.query(query.in_slot(REVIEWED), VcsMsg::ChangedFilesListed);
     }
 
     pub(super) fn reviewed(&mut self, answer: Answer<GitOutput>, cx: &mut Cx<Self>) {
@@ -166,8 +166,8 @@ impl Vcs {
             return;
         }
         let root = self.root.clone();
-        let query = Query::new(WorkQueue::Git, move |world| {
-            let head = world.git(
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let head = system.git(
                 &root,
                 &["symbolic-ref", "--short", "-q", "HEAD"],
                 LOCAL_TIMEOUT,
@@ -178,8 +178,12 @@ impl Vcs {
                 "--format=%(refname:short)",
                 "refs/heads",
             ];
-            let locals = world.git(&root, &locals, LOCAL_TIMEOUT).unwrap_or_default();
-            let repo = world.stamp(&root.join(".git")).is_ok_and(|it| it.is_some());
+            let locals = system
+                .git(&root, &locals, LOCAL_TIMEOUT)
+                .unwrap_or_default();
+            let repo = system
+                .stamp(&root.join(".git"))
+                .is_ok_and(|it| it.is_some());
 
             LocalBranches {
                 current_branch: head.unwrap_or_default().trim().to_owned(),
@@ -231,9 +235,10 @@ impl Vcs {
         self.status_asked += 1;
         let (asked, root) = (self.status_asked, self.root.clone());
         let question = format!("status {}", root.display());
-        let query = Query::new(WorkQueue::Git, move |world| {
-            let top = world.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT);
-            let listed = top.and_then(|top| Ok((top, world.git(&root, &STATUS, LOCAL_TIMEOUT)?)));
+        let query = Query::new(WorkQueue::Git, move |system| {
+            let top = system.git(&root, &["rev-parse", "--show-toplevel"], LOCAL_TIMEOUT);
+            let listed =
+                top.and_then(|top| Ok((top, system.git(&root, &STATUS_COMMAND, LOCAL_TIMEOUT)?)));
             let said = listed.map(|(top, listed)| format!("{}\0{listed}", top.trim_end()));
 
             GitOutput(Some(said.unwrap_or_default()))
@@ -279,11 +284,11 @@ impl Vcs {
         if std::mem::replace(&mut self.need_asked, true) {
             return;
         }
-        let question = Question::Programs {
+        let question = RequirementQuestion::Programs {
             programs: vec!["git"],
             purpose: Purpose::Git,
         };
-        cx.ask::<Requirements>(question, NEED, VcsMsg::Needed);
+        cx.ask::<Requirements>(question, NEED, VcsMsg::RequirementAnswered);
     }
 
     /// Git поставлен: вопрос снова возможен, ветки заново, файлы проверяются на диске.

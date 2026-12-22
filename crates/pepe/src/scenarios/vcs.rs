@@ -7,7 +7,7 @@ use std::{
 };
 
 use pepe_ui::{
-    draw::{Item, USUAL},
+    draw::{DEFAULT_STYLE, Item},
     text::{UiText, t},
 };
 
@@ -15,12 +15,12 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        input::{Button, Cursor, InputSource},
+        input::{Button, CursorIcon, HitSpot},
         place_of,
-        view::{AreaId, AreaRef, Point, PointerTarget},
+        view::{AreaId, AreaKey, Point, PointerTarget},
     },
     files::view::TREE,
-    layout::view::FRAME,
+    layout::view::WINDOW_BACKGROUND,
     panes::view::tab_bar_area,
     status::view::Notice,
     system::{PreparedReview, ReviewTarget},
@@ -28,7 +28,7 @@ use crate::{
     vcs::msg::VcsMsg,
 };
 
-/// Подложной git: настоящая программа в каталоге сценария, просмотр и окна - записью.
+/// Поддельной git: настоящая программа в каталоге сценария, просмотр и окна - записью.
 #[derive(Default)]
 pub struct Git {
     /// Команды по порядку.
@@ -118,7 +118,7 @@ pub(super) fn both_repo(files: &[(&str, &str)], scenario: impl Fn(&mut Harness))
 }
 
 /// Цвет первой надписи `text` в области `area`.
-fn color(h: &Harness, area: &AreaRef, text: &str) -> Option<u32> {
+fn color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let drawn = h.exec.drawn(area).next()?;
     let texts = drawn.texts();
 
@@ -126,7 +126,7 @@ fn color(h: &Harness, area: &AreaRef, text: &str) -> Option<u32> {
 }
 
 /// Надписи области.
-pub(super) fn words(h: &Harness, area: &AreaRef) -> Vec<String> {
+pub(super) fn words(h: &Harness, area: &AreaKey) -> Vec<String> {
     h.rows(area).into_iter().map(|(_, text)| text).collect()
 }
 
@@ -136,9 +136,9 @@ const FILES: &[(&str, &str)] = &[("a.txt", "один\nдва\n"), ("b.txt", "б\
 fn the_title_shows_the_branch_of_the_project() {
     both_repo(FILES, |h| {
         assert!(
-            words(h, &FRAME).contains(&"trunk".into()),
+            words(h, &WINDOW_BACKGROUND).contains(&"trunk".into()),
             "{:?}",
-            words(h, &FRAME)
+            words(h, &WINDOW_BACKGROUND)
         );
     });
 }
@@ -146,7 +146,7 @@ fn the_title_shows_the_branch_of_the_project() {
 #[test]
 fn without_git_the_title_has_no_branch() {
     in_both_orders(FILES, |h| {
-        let words = words(h, &FRAME);
+        let words = words(h, &WINDOW_BACKGROUND);
         assert!(!words.iter().any(|it| it == "trunk"), "{words:?}");
     });
 }
@@ -162,7 +162,7 @@ fn names_of_tabs_take_the_colour_of_their_state() {
         h.focus_window(true);
         h.wait(400);
         h.work();
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         let tabs = tab_bar_area(false);
         assert_eq!(color(h, &tabs, "b.txt"), Some(theme.modified));
         assert_eq!(color(h, &tabs, "c.txt"), Some(theme.untracked));
@@ -247,16 +247,16 @@ fn note_of_the_line_is_a_spot_of_its_own() {
                 x,
                 y: rect.y + rect.height / 2.0,
             });
-            let hot = h
+            let hovered = h
                 .see::<PointerTarget>(&())
-                .and_then(|hot| hot.hovered.clone());
+                .and_then(|hovered_spot| hovered_spot.hovered.clone());
 
-            (hot.map(|(_, source)| source), h.exec.cursor())
+            (hovered.map(|(_, spot)| spot), h.exec.cursor_icon())
         };
         let on = under(h, rect.x + rect.width / 2.0);
-        assert_eq!(on, (Some(InputSource::LineEndNote(0)), Cursor::Default));
+        assert_eq!(on, (Some(HitSpot::LineEndNote(0)), CursorIcon::Default));
         let past = under(h, rect.x + rect.width + 20.0);
-        assert_eq!(past, (Some(InputSource::Text), Cursor::Text));
+        assert_eq!(past, (Some(HitSpot::Text), CursorIcon::Text));
     });
 }
 
@@ -272,7 +272,7 @@ fn a_saved_text_asks_git_again() {
         h.settle();
         assert_eq!(note(h, "a.txt"), None, "строка не записана в git");
         let tabs = tab_bar_area(false);
-        assert_eq!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
+        assert_eq!(color(h, &tabs, "a.txt"), Some(DEFAULT_STYLE.theme.modified));
     });
 }
 
@@ -285,13 +285,13 @@ fn a_change_inside_git_asks_the_states_again() {
         h.wait(400);
         h.settle();
         let tabs = tab_bar_area(false);
-        assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        assert_eq!(color(h, &tabs, "b.txt"), Some(DEFAULT_STYLE.theme.modified));
         git(h, &["commit", "-q", "-am", "второй"]);
         h.watched(&[".git/index"]);
         h.settle();
         h.wait(400);
         h.settle();
-        assert_ne!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        assert_ne!(color(h, &tabs, "b.txt"), Some(DEFAULT_STYLE.theme.modified));
     });
 }
 
@@ -303,7 +303,7 @@ fn folders_with_changes_inside_are_painted_in_the_tree() {
         h.focus_window(true);
         h.wait(400);
         h.settle();
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         assert_eq!(color(h, &TREE, "src"), Some(theme.modified));
         assert_eq!(color(h, &TREE, "a.txt"), Some(theme.text));
         let settings = pepe_lib::config::settings::Settings {
@@ -339,7 +339,7 @@ fn reviewing(files: &[(&str, &str)], changed: &[(&str, &str)], reversed: bool) -
     git(&h, &["commit", "-q", "--allow-empty", "-am", "ветка"]);
     h.begin();
     let label = Some("ветка".into());
-    h.exec.send(VcsMsg::Review { base, label });
+    h.exec.send(VcsMsg::ReviewWindow { base, label });
     h.settle();
 
     h
@@ -357,26 +357,26 @@ fn both_reviewing(changed: &[(&str, &str)], scenario: impl Fn(&mut Harness)) {
 
 fn line(h: &Harness, name: &str) -> usize {
     h.see::<Caret>(&h.path(name))
-        .map_or(0, |caret| caret.cursor.line)
+        .map_or(0, |caret| caret.position.line)
 }
 
 #[test]
 fn the_review_window_shows_what_it_reviews_and_paints_changed_files() {
     both_reviewing(&[("b.txt", "в\n")], |h| {
         assert!(
-            words(h, &FRAME).contains(&"ветка".into()),
+            words(h, &WINDOW_BACKGROUND).contains(&"ветка".into()),
             "{:?}",
-            words(h, &FRAME)
+            words(h, &WINDOW_BACKGROUND)
         );
         h.open("a.txt", false);
         h.open("b.txt", false);
         h.work();
         let tabs = tab_bar_area(false);
-        assert_eq!(color(h, &tabs, "b.txt"), Some(USUAL.theme.modified));
-        assert_ne!(color(h, &tabs, "a.txt"), Some(USUAL.theme.modified));
-        h.click_label(&FRAME, "ветка");
+        assert_eq!(color(h, &tabs, "b.txt"), Some(DEFAULT_STYLE.theme.modified));
+        assert_ne!(color(h, &tabs, "a.txt"), Some(DEFAULT_STYLE.theme.modified));
+        h.click_label(&WINDOW_BACKGROUND, "ветка");
         h.work();
-        let line = AreaRef {
+        let line = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::InputLine,
         };
@@ -424,7 +424,7 @@ fn authors_of_an_earlier_revision_are_moved_to_the_text() {
     both_repo(FILES, |h| {
         h.ask_open("a.txt", false);
         // Прочитан и показан, вопрос об авторах ещё стоит.
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         h.key("Enter");
         h.work();
@@ -456,7 +456,7 @@ fn the_authors_column_moves_the_text_and_signs_committed_lines() {
         h.key("Ctrl+Alt+A");
         h.work();
         assert_eq!(left(h).unwrap() - before, 160.0, "текст подвинут колонкой");
-        let column = AreaRef {
+        let column = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.txt")),
         };
@@ -523,7 +523,7 @@ fn the_wheel_over_the_panel_head_and_foot_scrolls_the_list() {
         let h = &mut reviewing(&files, &changed, reversed);
         h.key("Ctrl+Shift+M");
         h.work();
-        let listed = AreaRef {
+        let listed = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
@@ -555,7 +555,7 @@ fn the_review_window_lists_its_changed_files_in_the_panel() {
     both_reviewing(&[("b.txt", "в\n")], |h| {
         h.key("Ctrl+Shift+M");
         h.work();
-        let listed = AreaRef {
+        let listed = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
@@ -590,7 +590,7 @@ fn the_changes_segment_with_its_count_is_always_in_the_review_panel() {
         let at = shown.iter().position(|it| it == t(UiText::Changes));
         let count = at.and_then(|at| shown.get(at + 1));
         assert_eq!(count.map(String::as_str), Some("1"), "{shown:?}");
-        let listed = AreaRef {
+        let listed = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
@@ -635,7 +635,7 @@ fn the_list_of_changes_goes_with_its_project() {
     both_reviewing(&[("b.txt", "в\n")], |h| {
         h.key("Ctrl+Shift+M");
         h.work();
-        let listed = AreaRef {
+        let listed = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::PanelList,
         };
@@ -655,7 +655,7 @@ fn the_list_of_changes_goes_with_its_project() {
 fn a_moved_cursor_stays_when_the_changes_come() {
     both_reviewing(&[("a.txt", "1\nдва\n3\n4\n5\n6\n")], |h| {
         h.ask_open("a.txt", false);
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         h.key("Down");
         h.key("Down");
@@ -677,7 +677,10 @@ fn a_found_repository_paints_states_at_once() {
         h.open("b.txt", false);
         h.work();
         let tabs = tab_bar_area(false);
-        assert_eq!(color(&h, &tabs, "b.txt"), Some(USUAL.theme.modified));
+        assert_eq!(
+            color(&h, &tabs, "b.txt"),
+            Some(DEFAULT_STYLE.theme.modified)
+        );
         h.check();
     }
 }

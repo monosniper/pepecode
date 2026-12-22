@@ -1,9 +1,12 @@
 //! Поиск в тексте: искомое из выделенного, ближайшее вхождение, замены строки.
 
-use pepe_core::{Cursor, Query, Snapshot};
+use pepe_core::{Query, Snapshot, TextPosition};
 
 /// Выделенный `selection` текст `snapshot`, если он в одну строку.
-pub fn selected_line(selection: Option<(Cursor, Cursor)>, snapshot: &Snapshot) -> Option<String> {
+pub fn selected_line(
+    selection: Option<(TextPosition, TextPosition)>,
+    snapshot: &Snapshot,
+) -> Option<String> {
     let (start, end) = selection?;
     let line = snapshot.line(start.line);
 
@@ -36,8 +39,8 @@ pub fn swaps_in_line(
     snapshot: &Snapshot,
     (query, with): (&Query, &str),
     line: usize,
-) -> Vec<(Cursor, Cursor, String)> {
-    let at = |column| Cursor { line, column };
+) -> Vec<(TextPosition, TextPosition, String)> {
+    let at = |column| TextPosition { line, column };
 
     (query.replacements(&snapshot.line(line), with).into_iter())
         .map(|(start, end, swap)| (at(start), at(end), swap))

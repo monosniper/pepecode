@@ -5,7 +5,7 @@ use std::{path::PathBuf, time::Instant};
 use pepe_ui::{
     draw::{
         DrawList, UiStyle,
-        pen::{Pen, row_height},
+        parts::{Painter, row_height},
     },
     text::{UiText, t},
 };
@@ -15,7 +15,7 @@ use super::Vcs;
 use crate::{
     exec::{
         ComponentId, ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Button, Context, Cursor, HitInfo, Input, InputSource, KeyAction},
+        input::{Button, Context, CursorIcon, HitInfo, HitSpot, Input, KeyAction},
         view::{Area, AreaKind, AreaView, KeyHandling, Point},
     },
     files::view::{PanelList, PanelListView, panel_list_area},
@@ -67,12 +67,12 @@ impl ComputeView<Area> for Changes {
 }
 
 /// Строк списка видно сразу.
-fn page(seen: &ViewReader) -> usize {
-    let height = seen
+fn page(views: &ViewReader) -> usize {
+    let height = views
         .place(&panel_list_area(ComponentId::Vcs))
         .map_or(0.0, |it| it.1.rect.height);
 
-    (height / row_height(seen.look().scale.ui) as f64)
+    (height / row_height(views.style().scale.ui) as f64)
         .floor()
         .max(1.0) as usize
 }
@@ -91,12 +91,12 @@ impl Vcs {
         self.changes.insert((), changes, cx);
     }
 
-    fn rows(&self, seen: &ViewReader) -> Rows<'static> {
+    fn rows(&self, views: &ViewReader) -> Rows<'static> {
         let count = self.changes.get(&()).map_or(0, |it| it.rows.len());
 
         Rows::Even {
             count,
-            page: page(seen),
+            page: page(views),
         }
     }
 
@@ -139,10 +139,10 @@ impl Vcs {
         }
     }
 
-    fn change_row(&self, at: Point, now: Instant, seen: &ViewReader) -> Option<usize> {
+    fn change_row(&self, at: Point, now: Instant, views: &ViewReader) -> Option<usize> {
         let changes = self.changes.get(&())?;
-        let place = seen.place(&panel_list_area(ComponentId::Vcs))?.1.rect;
-        let size = (row_height(seen.look().scale.ui), place.height as usize);
+        let place = views.place(&panel_list_area(ComponentId::Vcs))?.1.rect;
+        let size = (row_height(views.style().scale.ui), place.height as usize);
 
         changes
             .list
@@ -154,14 +154,14 @@ impl Vcs {
             Input::Action(act, _) => self.change_act(act, cx),
             Input::Pointer {
                 button: Button::Left,
-                source: InputSource::Row(row),
+                spot: HitSpot::Row(row),
                 ..
             } => {
                 let shift = cx
                     .views()
-                    .modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
+                    .are_modifiers_held(pepe_lib::keymap::Gesture::Aside.mods());
                 if let Some(changes) = self.changes.get_mut(&(), cx) {
-                    changes.list.select_in_place(row);
+                    changes.list.select_without_scroll(row);
                 }
                 self.open_change(shift, cx);
             }
@@ -176,17 +176,17 @@ impl Vcs {
         cx: &mut Cx<Self>,
     ) {
         let (rows, now) = (self.rows(&cx.views()), cx.now);
-        let line = cx.look().line() as f64;
+        let line = cx.style().line() as f64;
         if let Some(changes) = self.changes.get_mut(&(), cx) {
             changes.list.wheel(wheel, line, rows, now);
         }
     }
 
-    pub(super) fn change_under(&self, at: Point, now: Instant, seen: &ViewReader) -> HitInfo {
-        match self.change_row(at, now, seen) {
+    pub(super) fn change_under(&self, at: Point, now: Instant, views: &ViewReader) -> HitInfo {
+        match self.change_row(at, now, views) {
             Some(row) => HitInfo {
-                source: InputSource::Row(row),
-                cursor: Cursor::Pointer,
+                spot: HitSpot::Row(row),
+                cursor_icon: CursorIcon::Pointer,
                 click_group: (1, row),
                 ..HitInfo::default()
             },
@@ -197,32 +197,32 @@ impl Vcs {
     pub(super) fn change_paint(
         &self,
         now: Instant,
-        (look, seen): (&UiStyle, &ViewReader),
+        (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
         let (Some(changes), Some((_, place))) = (
             self.changes.get(&()),
-            seen.place(&panel_list_area(ComponentId::Vcs)),
+            views.place(&panel_list_area(ComponentId::Vcs)),
         ) else {
             return;
         };
-        let lit = match seen.hovered_source(&panel_list_area(ComponentId::Vcs)) {
-            Some(InputSource::Row(row)) => Some(row),
+        let hovered = match views.hovered_spot(&panel_list_area(ComponentId::Vcs)) {
+            Some(HitSpot::Row(row)) => Some(row),
             _ => None,
         };
         let rows = changes
             .rows
             .iter()
             .map(|(label, path)| (label.as_str(), path.as_path()));
-        let mut pen = Pen {
+        let mut painter = Painter {
             out,
-            look,
-            fonts: seen.fonts(),
+            style,
+            fonts: views.fonts(),
         };
         let area = place.rect.area();
         let top = changes.list.drawn_top(now);
-        pen.part(area, |pen| {
-            pen.files_list(area, rows, (changes.list.selected(), lit), top)
+        painter.part(area, |painter| {
+            painter.files_list(area, rows, (changes.list.selected(), hovered), top)
         });
     }
 

@@ -11,7 +11,7 @@ use crate::{
         input::Button,
         view::{AreaId, EDITOR, Point},
     },
-    layout::view::PROMPT,
+    search::view::INPUT_LINE,
     search::view::Prompt,
     texts::view::Caret,
 };
@@ -35,7 +35,7 @@ fn typing_goes_to_the_text_clicked_under_an_open_search_line() {
     in_both_orders(TWO, |h| {
         sides(h);
         h.key("Ctrl+F");
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         h.key("f");
         assert_eq!(h.see::<Prompt>(&()).unwrap().text, "f");
         h.focus_text_below("a.rs");
@@ -61,7 +61,7 @@ fn panel_selected_while_searching_keeps_the_keys_after_esc() {
         sides(h);
         h.key("Ctrl+Shift+N");
         h.key("Ctrl+2");
-        assert_eq!(h.focus(), PROMPT, "клавиши у строки");
+        assert_eq!(h.focus(), INPUT_LINE, "клавиши у строки");
         h.key("Esc");
         h.key("x");
         assert_eq!(
@@ -120,7 +120,7 @@ fn save_question_holds_the_keys_and_the_window_button_still_works() {
         assert!(h.see::<Prompt>(&()).is_none(), "Ctrl+O не действует");
         h.click(&h.text_area("a.rs"), 1, 0);
         assert_eq!(
-            h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.line,
+            h.see::<Caret>(&h.path("a.rs")).unwrap().position.line,
             0,
             "щелчок не проходит"
         );
@@ -191,7 +191,7 @@ fn disk_question_holds_the_keys_and_the_edits() {
         h.key("Ctrl+Shift+Z");
         assert_eq!(h.text("a.rs"), "xa\n");
         h.click(&h.text_area("a.rs"), 0, 1);
-        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.column, 1);
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().position.column, 1);
         h.key("Esc");
         assert!(
             h.visible(&h.question("a.rs")),
@@ -274,9 +274,9 @@ fn menu_closes_by_its_own_button_and_by_a_press_outside() {
 fn second_right_press_in_the_text_closes_its_menu_wherever_it_lands() {
     in_both_orders(TWO, |h| {
         h.open("a.rs", false);
-        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
+        h.click_at(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
         assert!(h.popup(AreaId::Menu));
-        h.press(h.at(&h.text_area("a.rs"), 1, 5), Button::Right);
+        h.click_at(h.at(&h.text_area("a.rs"), 1, 5), Button::Right);
         assert!(!h.popup(AreaId::Menu));
     });
 }
@@ -291,8 +291,8 @@ fn menu_row_does_the_same_as_its_key() {
                 .wraps
         };
         let at = h.at(&h.text_area("a.rs"), 0, 0);
-        h.press(at, Button::Right);
-        let menu = crate::exec::view::AreaRef::new(ComponentId::Popup, AreaId::Menu);
+        h.click_at(at, Button::Right);
+        let menu = crate::exec::view::AreaKey::new(ComponentId::Popup, AreaId::Menu);
         h.click_label(&menu, "Переносить строки");
         let once = wrapped(h);
         assert!(once.is_some(), "перенос переключён");
@@ -324,18 +324,18 @@ fn f3_goes_through_the_found_from_the_text_and_from_the_line() {
         h.key("b");
         h.work();
         let caret = |h: &Harness| {
-            let cursor = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor;
+            let position = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
 
-            (cursor.line, cursor.column)
+            (position.line, position.column)
         };
         assert_eq!(
             (caret(h), h.focus()),
-            ((0, 2), PROMPT),
+            ((0, 2), INPUT_LINE),
             "ближайшее выделено"
         );
         h.key("Shift+F3");
         h.key("F3");
-        assert_eq!((caret(h), h.focus()), ((0, 2), PROMPT));
+        assert_eq!((caret(h), h.focus()), ((0, 2), INPUT_LINE));
         h.focus_text_below("a.rs");
         h.key("Down");
         h.key("F3");
@@ -398,13 +398,13 @@ fn search_line_opened_from_the_tree_returns_the_keys_to_the_text_clicked_since()
         h.click(&TREE, 0, 0);
         assert_eq!(h.focus(), TREE);
         h.key("Ctrl+F");
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         h.key("Esc");
         assert_eq!(h.focus(), TREE, "вернулись туда, откуда взяты");
         h.key("Ctrl+F");
         h.focus_text_below("a.rs");
         h.key("Ctrl+F");
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         h.key("Esc");
         assert_eq!(h.focus(), h.text_area("a.rs"));
     });
@@ -462,17 +462,17 @@ fn menu_opened_at_the_text_acts_on_it_while_the_line_has_the_keys() {
         h.open("a.rs", false);
         h.copy_from_outside("P");
         h.key("Ctrl+F");
-        h.press(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
-        assert_eq!(h.focus(), PROMPT);
+        h.click_at(h.at(&h.text_area("a.rs"), 5, 20), Button::Right);
+        assert_eq!(h.focus(), INPUT_LINE);
         paste(h);
-        assert_eq!((h.text("a.rs"), h.focus()), ("a\nP".into(), PROMPT));
+        assert_eq!((h.text("a.rs"), h.focus()), ("a\nP".into(), INPUT_LINE));
         // Из меню у другой панели - её тексту.
         h.open("b.rs", true);
         h.key("Esc");
         h.click(&h.text_area("b.rs"), 0, 0);
         h.key("y");
         h.click(&h.text_area("a.rs"), 0, 0);
-        h.press(h.at(&h.text_area("b.rs"), 5, 5), Button::Right);
+        h.click_at(h.at(&h.text_area("b.rs"), 5, 5), Button::Right);
         paste(h);
         assert_eq!(h.text("b.rs"), "yb\nP");
     });
@@ -516,12 +516,12 @@ fn search_line_is_edited_as_a_field() {
         h.key("x");
         assert_eq!(typed(h).text, "x два");
         // Нажатие ставит курсор, выделение мышью и двойное нажатие - выделяют.
-        let left = h.rows(&PROMPT);
+        let left = h.rows(&INPUT_LINE);
         let left = left.iter().find(|(_, text)| text == "x два").unwrap().0.x;
         let cell = |h: &Harness, at: f64| {
-            let place = crate::exec::place_of(&h.exec, &PROMPT).unwrap();
-            let seen = h.exec.views();
-            let wide = f64::from(seen.fonts().width(Face::Mono, "0", Scale::DEFAULT));
+            let place = crate::exec::place_of(&h.exec, &INPUT_LINE).unwrap();
+            let views = h.exec.views();
+            let wide = f64::from(views.fonts().width(Face::Mono, "0", Scale::DEFAULT));
 
             Point {
                 x: left + at * wide + 1.0,

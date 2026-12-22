@@ -1,6 +1,6 @@
 //! Записи (`tools/replay`): исполняет `replay/*.txt` и `replay/ошибки/*.txt` и сверяет наблюдаемое
 //! после каждого шага и отмеченные кадры с принятыми итогами рядом с записями (`итоги/`).
-//! `PEPE_ACCEPT=1` - принять прогон итогом. Шаг, который исполнить нечем, - паника.
+//! `PEPE_ACCEPT=1` - принять итоги прогона. Шаг, который исполнить нечем, - паника.
 
 use std::{fs, path::Path, time::Duration};
 
@@ -11,7 +11,7 @@ use pepe_lib::{
     session::projects::session_name,
 };
 use pepe_replay::{DrawnEntry, FONTS, Frame, Outcome, RecordedButton, Recording, RunDir, Step};
-use pepe_ui::draw::{FONT_SIZE, FontBase, draw_log};
+use pepe_ui::draw::{FONT_SIZE, FontDatabase, draw_log};
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use super::{
@@ -76,7 +76,7 @@ pub fn session_work(name: &str) -> Option<&'static str> {
 fn job(taken: &RunnableWork) -> Option<&'static str> {
     match (taken.queue(), taken.name()) {
         // Страницы PDF рисует поток его чтения: в итоге это не работа.
-        (WorkQueue::Server(_) | WorkQueue::PdfPages, _) => None,
+        (WorkQueue::Process(_) | WorkQueue::PdfPages, _) => None,
         (WorkQueue::Programs, Some("server")) => Some("сервер языка"),
         // Окно просмотра - не работа, а просьба окну.
         (WorkQueue::Programs, Some("launch")) => None,
@@ -201,9 +201,9 @@ fn play(name: &str, record: &Recording, place: &Path, out: &Path) {
     let mut out = Outcome::new(out).expect("каталог итога");
     pepe_core::local_revisions(1);
     let mut player = Player::new(record, place);
-    let mut seen = player.seen();
-    seen.insert(0, ("шрифты".into(), pepe_replay::fonts()));
-    out.step("начало", seen);
+    let mut views = player.seen();
+    views.insert(0, ("шрифты".into(), pepe_replay::fonts()));
+    out.step("начало", views);
     for (number, (line, step)) in record.steps.iter().enumerate() {
         // Вывод виден только у упавшего теста.
         println!("{name}, шаг {}: {line}", number + 1);
@@ -261,7 +261,7 @@ impl Player {
 
             (module, replies.collect())
         });
-        harness.record(RecordedMachine {
+        harness.answer_from_recording(RecordedMachine {
             programs: record.programs.clone().unwrap_or_default(),
             servers: servers.collect(),
         });
@@ -286,7 +286,7 @@ impl Player {
             home: None,
             shown,
         });
-        let mut fonts = FontBase::new();
+        let mut fonts = FontDatabase::new();
         for path in FONTS {
             fonts.load_font_file(path).expect("шрифт прочитан");
         }
@@ -321,7 +321,7 @@ impl Player {
             // Уведомления и вопросы серверу языка уходят сразу, а не потоком.
             let (sent, jobs): (Vec<RunnableWork>, Vec<RunnableWork>) = (taken.into_iter())
                 .filter(|work| !idle(work))
-                .partition(|work| matches!(work.queue(), WorkQueue::Server(_)));
+                .partition(|work| matches!(work.queue(), WorkQueue::Process(_)));
             self.jobs.extend(jobs);
             if sent.is_empty() {
                 return;
@@ -400,9 +400,9 @@ impl Player {
     fn step(&mut self, step: &Step) {
         let h = &mut self.harness;
         match step {
-            Step::Key { stroke, russian } => self.key(match russian {
-                true => press::pressed_ru(stroke),
-                false => press::pressed(stroke),
+            Step::Key { shortcut, russian } => self.key(match russian {
+                true => press::pressed_ru(shortcut),
+                false => press::pressed(shortcut),
             }),
             Step::Type(text) => {
                 for sign in text.chars() {
@@ -510,19 +510,20 @@ impl Player {
                 self.harness.exec.window(WindowView { focused, ..window });
             }
             Step::Close => h.exec.close_requested(),
-            Step::Window(name) => {
+            Step::Question(name) => {
                 h.exec.panic_component(ComponentId::Popup);
                 let question = windows::window(name, &h.path(""));
-                h.exec
-                    .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Question(
-                        question,
-                    ))));
+                h.exec.send(ObserverProbeMsg::AskPopup(Box::new(
+                    PopupRequest::Question(question),
+                )));
             }
             Step::Menu(name) => {
                 h.exec.panic_component(ComponentId::Popup);
                 let listing = windows::listing(name, &h.path(""));
                 h.exec
-                    .send(ObserverProbeMsg::Pop(Box::new(PopupRequest::Menu(listing))));
+                    .send(ObserverProbeMsg::AskPopup(Box::new(PopupRequest::Menu(
+                        listing,
+                    ))));
             }
             Step::ComponentPanics(name) => h.exec.panic_component(component_id(name)),
             Step::DeliverReplies => _ = h.release(),
@@ -640,11 +641,13 @@ impl Player {
             let (name, text) = (short(path), &h.see::<Text>(path).expect("текст").snapshot);
             let lines: Vec<_> = (0..text.line_count()).map(|at| text.line(at)).collect();
             seen.push((format!("текст {name}"), format!("{:?}", lines.join("\n"))));
-            let at = |cursor: pepe_core::Cursor| format!("{}:{}", cursor.line, cursor.column);
+            let at = |position: pepe_core::TextPosition| {
+                format!("{}:{}", position.line, position.column)
+            };
             let carets = h.see::<Caret>(path).expect("курсоры").carets.iter();
-            let carets = carets.map(|&(from, to)| match from == to {
-                true => at(from),
-                false => format!("{}-{}", at(from), at(to)),
+            let carets = carets.map(|range| match range.has_selection() {
+                false => at(range.position),
+                true => format!("{}-{}", at(range.position), at(range.anchor)),
             });
             let carets = carets.collect::<Vec<_>>().join(" ");
             seen.push((format!("курсоры {name}"), carets));
@@ -664,7 +667,7 @@ impl Player {
         seen.push(("дерево".into(), h.tree_words()));
         seen.push(("панель".into(), h.panel_words()));
         seen.push(("подсказка".into(), h.signed()));
-        seen.push(("работа".into(), h.sign()));
+        seen.push(("работа".into(), h.indicator_word()));
         let copied = h.copied().unwrap_or_default();
         seen.push(("буфер".into(), format!("{copied:?}")));
         // Идёт ли распаковка показанного архива.
@@ -675,7 +678,7 @@ impl Player {
         });
         seen.push(("распаковка".into(), format!("{archive:?}")));
         seen.push(("выход".into(), h.exec.should_close().to_string()));
-        seen.push(("указатель".into(), h.exec.cursor().name().into()));
+        seen.push(("указатель".into(), h.exec.cursor_icon().name().into()));
         seen.push(("окно".into(), self.asked.join(", ")));
         let mut jobs: Vec<_> = self.jobs.iter().filter_map(job).collect();
         // Сколькими потоками читаются каталоги, снаружи не видно.
@@ -694,7 +697,7 @@ impl Player {
     }
 }
 
-/// Записи найденных ошибок: их исполняют и сценарии `seeded`.
+/// Записи найденных ошибок: их исполняют и сценарии `found_bugs`.
 const FOUND_BUGS: &str = "ошибки";
 
 /// Запись `replay/ошибки/<name>.txt` исполнена: наблюдаемое и кадр после последнего шага.

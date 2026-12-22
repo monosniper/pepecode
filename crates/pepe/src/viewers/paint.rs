@@ -6,26 +6,26 @@ use std::{path::Path, time::Instant};
 use pepe_lib::{
     infra::util::{folder, name, size},
     viewers::{
-        kind::{ViewKind, format_of},
+        kind::{ContentKind, format_of},
         zoom::zoom_in,
     },
 };
 use pepe_ui::{
     draw::{
         self, DrawList, Icon, UiStyle,
-        hits::BarButton,
-        pen::{ArchiveView, ImageView, Notice, Pen, ViewBar, ViewSpot, zoom_off},
+        buttons::BarButton,
+        parts::{ArchiveView, ImageView, Notice, Painter, ViewerBar, ViewerSpot, is_zoom_disabled},
     },
     text::{CountNoun, Phrase, UiText, t},
 };
 
 use super::{
-    ArchiveTab, PictureTab, TabContent, ViewerTab, pdf::frame_in, unreadable, view::view_area,
+    ArchiveTab, PictureTab, TabContent, ViewerTab, pdf::frame_in, unreadable, view::viewer_area,
 };
 use crate::{
     exec::{
         ViewReader,
-        input::{Cursor, HitInfo, InputSource},
+        input::{CursorIcon, HitInfo, HitSpot},
         view::{Point, Project, Rect},
     },
     panes::view::{PaneRects, ShownFiles},
@@ -35,31 +35,33 @@ use crate::{
 
 /// Полоса над видом и сам вид места текста `rect`: полоса встаёт на отступ страницы
 /// панели над текстом.
-pub(super) fn parts(rect: Rect, seen: &ViewReader) -> (draw::Area, draw::Area) {
+pub(super) fn parts(rect: Rect, views: &ViewReader) -> (draw::PixelRect, draw::PixelRect) {
     let area = rect.area();
-    let islands = seen.read::<PaneRects>(&());
-    let sheet = islands.and_then(|islands| {
-        islands.pages().find(|sheet| {
+    let panes = views.read::<PaneRects>(&());
+    let sheet = panes.and_then(|panes| {
+        panes.pages().find(|sheet| {
             let across = sheet.left <= area.left && area.left < sheet.left + sheet.width;
             across && sheet.top <= area.top && area.top <= sheet.top + sheet.height
         })
     });
     let top = sheet.map_or(area.top, |sheet| sheet.top);
-    let whole = draw::Area {
+    let whole = draw::PixelRect {
         top,
         height: area.top + area.height - top,
         ..area
     };
 
-    with_measuring_pen(seen.look(), seen.fonts(), |pen| pen.view_parts(whole))
+    with_measuring_pen(views.style(), views.fonts(), |painter| {
+        painter.viewer_parts(whole)
+    })
 }
 
 /// Место вида файла `path` под полосой; нет места - вид не на экране.
-pub(super) fn pane(path: &Path, seen: &ViewReader) -> Option<Rect> {
-    let place = seen.place(&view_area(path.to_owned()))?;
+pub(super) fn pane(path: &Path, views: &ViewReader) -> Option<Rect> {
+    let place = views.place(&viewer_area(path.to_owned()))?;
     let rect = Some(place.1.rect).filter(|rect| !rect.is_empty())?;
 
-    Some(Rect::from(parts(rect, seen).1)).filter(|rect| !rect.is_empty())
+    Some(Rect::from(parts(rect, views).1)).filter(|rect| !rect.is_empty())
 }
 
 /// Подписи полосы над видом.
@@ -72,8 +74,8 @@ struct ViewerHeader {
 
 impl ViewerHeader {
     /// Имя, папка, у PDF - число страниц, объём и текущая страница, у видео - кнопка плеера.
-    fn new(path: &Path, sheet: &ViewerTab, seen: &ViewReader) -> ViewerHeader {
-        let root = seen.read::<Project>(&()).cloned().unwrap_or_default();
+    fn new(path: &Path, sheet: &ViewerTab, views: &ViewReader) -> ViewerHeader {
+        let root = views.read::<Project>(&()).cloned().unwrap_or_default();
         let actions = match sheet.is_playable(path) {
             true => vec![(BarButton::Player, Icon::External, t(UiText::OpenInPlayer))],
             false => Vec::new(),
@@ -83,7 +85,7 @@ impl ViewerHeader {
         if let TabContent::Pdf(Some(book)) = &sheet.content {
             let count = book.pages.len();
             details.push(Phrase::Count(CountNoun::Pages, count).to_string());
-            details.extend(bytes(path, seen).map(size));
+            details.extend(bytes(path, views).map(size));
             aside = Phrase::PageOf {
                 page: book.current + 1,
                 pages: count,
@@ -99,30 +101,30 @@ impl ViewerHeader {
         }
     }
 
-    fn paint(&self, area: draw::Area, lit: bool, pen: &mut Pen) {
+    fn paint(&self, rect: draw::PixelRect, hovered: bool, painter: &mut Painter) {
         let details: Vec<&str> = self.details.iter().map(String::as_str).collect();
-        let bar = ViewBar {
+        let bar = ViewerBar {
             name: &self.name,
             details: &details,
             aside: &self.aside,
             actions: &self.actions,
         };
-        let lit = lit.then_some(0);
-        pen.part(area, |pen| {
-            pen.view_bar((area.width, area.height), &bar, lit)
+        let hovered_spot = hovered.then_some(0);
+        painter.part(rect, |painter| {
+            painter.view_bar((rect.width, rect.height), &bar, hovered_spot)
         });
     }
 
     /// Кнопка полосы под точкой `at` от угла полосы.
-    fn button_at(&self, width: usize, at: (f64, f64), pen: &Pen) -> Option<usize> {
+    fn button_at(&self, width: usize, at: (f64, f64), painter: &Painter) -> Option<usize> {
         let details: Vec<&str> = Vec::new();
-        let bar = ViewBar {
+        let bar = ViewerBar {
             name: &self.name,
             details: &details,
             aside: "",
             actions: &self.actions,
         };
-        let places = pen.bar_places(width, &bar);
+        let places = painter.bar_button_rects(width, &bar);
 
         places.iter().position(|place| place.contains(at))
     }
@@ -132,13 +134,14 @@ impl ViewerTab {
     /// Видео открывает программа системы.
     pub(super) fn is_playable(&self, path: &Path) -> bool {
         matches!(&self.content, TabContent::Picture(shot) if shot.video.is_some())
-            || ViewKind::of(path) == ViewKind::Video
+            || ContentKind::of(path) == ContentKind::Video
     }
 }
 
 /// Размер файла `path` по отметке диска.
-fn bytes(path: &Path, seen: &ViewReader) -> Option<u64> {
-    seen.read::<Text>(&path.to_owned())?
+fn bytes(path: &Path, views: &ViewReader) -> Option<u64> {
+    views
+        .read::<Text>(&path.to_owned())?
         .disk
         .map(|(_, bytes)| bytes)
 }
@@ -163,9 +166,9 @@ fn info_text(path: &Path, shot: &PictureTab, bytes: Option<u64>) -> String {
 
 /// Надпись посреди вида файла `path`: ход и отказы.
 fn note(path: &Path, shows: &TabContent) -> Option<Notice> {
-    let notice = |error, title: UiText, detail: &str| Notice {
-        sign: Icon::Film,
-        error,
+    let notice = |is_error, title: UiText, detail: &str| Notice {
+        icon: Icon::Film,
+        is_error,
         title: t(title).into(),
         detail: detail.into(),
     };
@@ -193,15 +196,15 @@ impl ArchiveTab {
 
     /// Надпись на месте таблицы: список читается или не прочитан.
     fn notice(&self) -> Option<Notice> {
-        let (error, title, detail) = match &self.listing {
+        let (is_error, title, detail) = match &self.listing {
             None => (false, t(UiText::ReadingContents), ""),
             Some(Err(error)) => (true, t(UiText::ArchiveUnreadable), error.as_str()),
             Some(Ok(_)) => return None,
         };
 
         Some(Notice {
-            sign: Icon::Archive,
-            error,
+            icon: Icon::Archive,
+            is_error,
             title: title.into(),
             detail: detail.into(),
         })
@@ -221,8 +224,8 @@ impl PictureTab {
 }
 
 /// Вид файла `path` показан в активной панели: только у него идёт анимация.
-pub(super) fn active(path: &Path, seen: &ViewReader) -> bool {
-    let shown = seen.read::<ShownFiles>(&());
+pub(super) fn active(path: &Path, views: &ViewReader) -> bool {
+    let shown = views.read::<ShownFiles>(&());
 
     shown
         .and_then(|shown| shown.active())
@@ -235,25 +238,30 @@ impl ViewerTab {
         &self,
         path: &Path,
         (rect, now): (Rect, Instant),
-        (look, seen): (&UiStyle, &ViewReader),
+        (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let (bar, area) = parts(rect, seen);
-        let active = active(path, seen);
-        let lit = match seen.hovered_source(&view_area(path.to_owned())) {
-            Some(InputSource::Viewer(spot)) if active => Some(spot),
+        let (bar, area) = parts(rect, views);
+        let active = active(path, views);
+        let hovered = match views.hovered_spot(&viewer_area(path.to_owned())) {
+            Some(HitSpot::Viewer(spot)) if active => Some(spot),
             _ => None,
         };
-        let pen = &mut Pen {
+        let painter = &mut Painter {
             out,
-            look,
-            fonts: seen.fonts(),
+            style,
+            fonts: views.fonts(),
         };
-        ViewerHeader::new(path, self, seen).paint(bar, lit == Some(ViewSpot::Player), pen);
-        let (room, bytes) = ((area.width, area.height), bytes(path, seen));
-        pen.part(area, |pen| {
-            let background = pen.look.theme.background;
-            pen.out
+        ViewerHeader::new(path, self, views).paint(
+            bar,
+            hovered == Some(ViewerSpot::Player),
+            painter,
+        );
+        let (room, bytes) = ((area.width, area.height), bytes(path, views));
+        painter.part(area, |painter| {
+            let background = painter.style.theme.background;
+            painter
+                .out
                 .fill((0.0, area.width as f32), 0, area.height, background);
             match &self.content {
                 TabContent::Picture(shot) => {
@@ -261,8 +269,8 @@ impl ViewerTab {
                         true => shot.frame(now).map_or(0, |(frame, _)| frame),
                         false => 0,
                     };
-                    pen.image(room, shot.view(room, frame), lit);
-                    pen.view_pill(&info_text(path, shot, bytes));
+                    painter.image(room, shot.view(room, frame), hovered);
+                    painter.view_pill(&info_text(path, shot, bytes));
                 }
                 TabContent::Archive(packed) => {
                     let name = name(path);
@@ -278,22 +286,22 @@ impl ViewerTab {
                         button: &button,
                         busy: packed.unpacking,
                         entries,
-                        top: packed.sight.drawn_top(now),
+                        top: packed.list_scroll.drawn_top(now),
                         notice: notice.as_ref(),
                     };
-                    pen.archive(room, sheet, lit == Some(ViewSpot::Unpack));
+                    painter.archive(room, sheet, hovered == Some(ViewerSpot::Unpack));
                 }
                 TabContent::Pdf(Some(book)) => {
-                    let thumb = match lit {
-                        Some(ViewSpot::Thumb(page)) => Some(page),
+                    let thumb = match hovered {
+                        Some(ViewerSpot::Thumb(page)) => Some(page),
                         _ => None,
                     };
-                    let frame = frame_in(area.into(), seen);
-                    book.paint((room, frame), (now, thumb), pen);
+                    let frame = frame_in(area.into(), views);
+                    book.paint((room, frame), (now, thumb), painter);
                 }
                 shows => {
                     if let Some(notice) = note(path, shows) {
-                        pen.notice(room, &notice);
+                        painter.notice(room, &notice);
                     }
                 }
             }
@@ -306,27 +314,27 @@ impl ViewerTab {
         &self,
         path: &Path,
         (rect, at, now): (Rect, Point, Instant),
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> HitInfo {
         // Кнопки другой панели не нажимаются и не подсвечиваются.
-        if !active(path, seen) {
+        if !active(path, views) {
             return HitInfo::default();
         }
-        let (bar, area) = parts(rect, seen);
-        let inside = |area: draw::Area| {
-            let (x, y) = (at.x - area.left as f64, at.y - area.top as f64);
-            Rect::from(area).contains(at).then_some((x, y))
+        let (bar, area) = parts(rect, views);
+        let inside = |within: draw::PixelRect| {
+            let (x, y) = (at.x - within.left as f64, at.y - within.top as f64);
+            Rect::from(within).contains(at).then_some((x, y))
         };
-        let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
+        let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
             if let Some(at) = inside(bar) {
-                let button = ViewerHeader::new(path, self, seen).button_at(bar.width, at, pen);
-                return button.map(|_| (ViewSpot::Player, false));
+                let button = ViewerHeader::new(path, self, views).button_at(bar.width, at, painter);
+                return button.map(|_| (ViewerSpot::Player, false));
             }
             let at = inside(area)?;
             let room = (area.width, area.height);
             match &self.content {
                 TabContent::Picture(shot) if shot.video.is_some() => {
-                    let ((x, y), radius) = pen.play_place(room);
+                    let ((x, y), radius) = painter.play_button_circle(room);
                     let play = pepe_ui::draw::Rect {
                         left: x - radius,
                         top: (y - radius) as i32,
@@ -334,44 +342,48 @@ impl ViewerTab {
                         height: (2.0 * radius) as usize,
                     };
                     Some(match play.contains(at) {
-                        true => (ViewSpot::Play, false),
-                        false => (ViewSpot::Picture, false),
+                        true => (ViewerSpot::Play, false),
+                        false => (ViewerSpot::Picture, false),
                     })
                 }
                 TabContent::Picture(shot) => {
                     let zoom = shot.view(room, 0).zoom.scale;
-                    let (_, places) = pen.zoom_places(room);
+                    let (_, places) = painter.zoom_button_rects(room);
                     let button = places.into_iter().find(|(_, place)| place.contains(at));
                     Some(match button {
-                        Some((button, _)) => (ViewSpot::Zoom(button), zoom_off(button, zoom)),
-                        None => (ViewSpot::Picture, false),
+                        Some((button, _)) => {
+                            (ViewerSpot::Zoom(button), is_zoom_disabled(button, zoom))
+                        }
+                        None => (ViewerSpot::Picture, false),
                     })
                 }
                 TabContent::Archive(packed) => {
-                    let place = pen.unpack_place(area.width, &packed.button());
+                    let place = painter.unpack_button_rect(area.width, &packed.button());
                     place
                         .contains(at)
-                        .then_some((ViewSpot::Unpack, packed.unpacking))
+                        .then_some((ViewerSpot::Unpack, packed.unpacking))
                 }
                 TabContent::Pdf(Some(book)) => {
-                    let frame = frame_in(area.into(), seen);
-                    let page = book.thumb_at((room, frame), (at, now), pen);
-                    page.map(|page| (ViewSpot::Thumb(page), false))
+                    let frame = frame_in(area.into(), views);
+                    let page = book.thumb_at((room, frame), (at, now), painter);
+                    page.map(|page| (ViewerSpot::Thumb(page), false))
                 }
                 _ => None,
             }
         });
-        let (source, cursor) = match spot {
-            None | Some((_, true)) => (InputSource::Unnamed, Cursor::Default),
-            Some((ViewSpot::Picture, _)) => (InputSource::Viewer(ViewSpot::Picture), Cursor::Grab),
-            Some((spot, _)) => (InputSource::Viewer(spot), Cursor::Pointer),
+        let (hit_spot, cursor_icon) = match spot {
+            None | Some((_, true)) => (HitSpot::Unnamed, CursorIcon::Default),
+            Some((ViewerSpot::Picture, _)) => {
+                (HitSpot::Viewer(ViewerSpot::Picture), CursorIcon::Grab)
+            }
+            Some((spot, _)) => (HitSpot::Viewer(spot), CursorIcon::Pointer),
         };
 
-        let deaf_under_menu = matches!(spot, Some((ViewSpot::Play | ViewSpot::Player, _)));
+        let deaf_under_menu = matches!(spot, Some((ViewerSpot::Play | ViewerSpot::Player, _)));
 
         HitInfo {
-            source,
-            cursor,
+            spot: hit_spot,
+            cursor_icon,
             click_only_closes_menu: deaf_under_menu,
             ..HitInfo::default()
         }

@@ -12,16 +12,20 @@ use crate::exec::{
 
 /// Захват и перетаскивание.
 impl Exec {
-    /// Нажатая область компонента `part` захватывает указатель до отпускания.
-    pub(in crate::exec) fn capture_pointer(&mut self, part: ComponentId, grab: PointerCapture) {
+    /// Нажатая область компонента `component` захватывает указатель до отпускания.
+    pub(in crate::exec) fn capture_pointer(
+        &mut self,
+        component: ComponentId,
+        grab: PointerCapture,
+    ) {
         let pressed = self
             .pointer
             .pressed
-            .take_if(|(area, ..)| area.component == part);
-        if let Some((area, source, from)) = pressed {
+            .take_if(|(area, ..)| area.component == component);
+        if let Some((area, spot, from)) = pressed {
             self.pointer.captured = Some(CapturedPointer {
                 area,
-                source,
+                spot,
                 capture: grab,
                 press_point: from,
                 moved: false,
@@ -57,7 +61,7 @@ impl Exec {
         let Some(held) = &mut self.pointer.captured else {
             return;
         };
-        let source = held.source;
+        let spot = held.spot;
         let pull = since.map(|since| (now - since).min(AUTOSCROLL_MAX_STEP).as_secs_f64());
         held.last_autoscroll = match since {
             Some(_) => beyond.then_some(now),
@@ -68,7 +72,7 @@ impl Exec {
                 area,
                 Input::Drag {
                     at,
-                    source,
+                    spot,
                     autoscroll_seconds: pull,
                 },
             ));
@@ -98,14 +102,14 @@ impl Exec {
         };
         let CapturedPointer {
             area,
-            source,
+            spot,
             moved,
             last_autoscroll: beyond,
             ..
         } = held;
         self.push(Step::Input(
             area.clone(),
-            Input::Release { at, source, moved },
+            Input::Release { at, spot, moved },
         ));
         if beyond.is_some() && self.is_on_screen(&area) {
             let pull = None;
@@ -113,7 +117,7 @@ impl Exec {
                 area,
                 Input::Drag {
                     at,
-                    source,
+                    spot,
                     autoscroll_seconds: pull,
                 },
             ));
@@ -137,8 +141,8 @@ impl Exec {
 
     pub(in crate::exec::input) fn cancel_drag(&mut self) {
         self.pointer.pressed = None;
-        if let Some(CapturedPointer { area, source, .. }) = self.pointer.captured.take() {
-            self.push(Step::Input(area, Input::Cancel(source)));
+        if let Some(CapturedPointer { area, spot, .. }) = self.pointer.captured.take() {
+            self.push(Step::Input(area, Input::Cancel(spot)));
         }
     }
 }

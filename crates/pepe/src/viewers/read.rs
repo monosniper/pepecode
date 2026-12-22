@@ -15,7 +15,7 @@ use crate::{
     },
     requirements::{
         Requirements,
-        msg::{Purpose, Question, RequirementAnswer},
+        msg::{Purpose, RequirementAnswer, RequirementQuestion},
     },
     status::msg::StatusMsg,
     system::FileStamp,
@@ -24,7 +24,7 @@ use crate::{
 };
 use pepe_lib::viewers::{
     archive::{self, ArchiveContents},
-    kind::ViewKind,
+    kind::ContentKind,
 };
 use pepe_ui::picture::Picture;
 use std::{
@@ -37,21 +37,24 @@ impl Viewers {
     /// Вид файла `path` текста `text` читается: картинка и архив - с нуля, у видео до кадра на
     /// месте надпись о ходе. Перечитываемая картинка стоит, пока не придёт новая.
     fn read(&mut self, path: &Path, (opened, disk): (u64, Option<FileStamp>), cx: &mut Cx<Self>) {
-        let kind = ViewKind::of(path);
+        let kind = ContentKind::of(path);
         let shows = match kind {
-            ViewKind::Picture => TabContent::Reading,
-            ViewKind::Video => TabContent::Frame(None),
-            ViewKind::Archive(format) => TabContent::Archive(ArchiveTab {
+            ContentKind::Picture => TabContent::Reading,
+            ContentKind::Video => TabContent::Frame(None),
+            ContentKind::Archive(format) => TabContent::Archive(ArchiveTab {
                 format,
                 listing: None,
-                sight: ListScroll::default(),
+                list_scroll: ListScroll::default(),
                 unpacking: false,
                 target: None,
             }),
-            ViewKind::Pdf => TabContent::Pdf(None),
-            ViewKind::Text => return,
+            ContentKind::Pdf => TabContent::Pdf(None),
+            ContentKind::Text => return,
         };
-        let keeps = matches!(kind, ViewKind::Picture | ViewKind::Video | ViewKind::Pdf);
+        let keeps = matches!(
+            kind,
+            ContentKind::Picture | ContentKind::Video | ContentKind::Pdf
+        );
         match self.tabs.get_mut(&path.to_owned(), cx) {
             Some(sheet) => {
                 sheet.disk = disk;
@@ -72,16 +75,17 @@ impl Viewers {
         }
         let (owned, slot) = (path.to_owned(), read_slot(path));
         match kind {
-            ViewKind::Picture => {
-                let query = Query::new(WorkQueue::Reads, move |world| world.picture(&owned));
+            ContentKind::Picture => {
+                let query = Query::new(WorkQueue::Reads, move |system| system.picture(&owned));
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::Decoded {
                     path: path.clone(),
                     answer,
                 });
             }
-            ViewKind::Video => {
-                let query = Query::new(WorkQueue::Reads, move |world| world.video_preview(&owned));
+            ContentKind::Video => {
+                let query =
+                    Query::new(WorkQueue::Reads, move |system| system.video_preview(&owned));
                 let query = query
                     .in_slot(slot)
                     .indicator(WorkIndicator::ReadingVideoFrame);
@@ -91,40 +95,41 @@ impl Viewers {
                     answer,
                 });
             }
-            ViewKind::Archive(format) => {
-                let query =
-                    Query::new(WorkQueue::Reads, move |world| world.archive(&owned, format));
+            ContentKind::Archive(format) => {
+                let query = Query::new(WorkQueue::Reads, move |system| {
+                    system.archive(&owned, format)
+                });
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::Listed {
                     path: path.clone(),
                     answer,
                 });
             }
-            ViewKind::Pdf => {
-                let query = Query::new(WorkQueue::Reads, move |world| world.pdf(&owned));
+            ContentKind::Pdf => {
+                let query = Query::new(WorkQueue::Reads, move |system| system.pdf(&owned));
                 let path = path.to_owned();
                 cx.query(query.in_slot(slot), move |answer| ViewersMsg::PdfParsed {
                     path: path.clone(),
                     answer,
                 });
             }
-            ViewKind::Text => {}
+            ContentKind::Text => {}
         }
     }
 
     /// Текст `path` сменился, появился или исчез: вид встаёт, перечитывается со сменой файла
     /// на диске, следует за переименованным, уходит с закрытым.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let seen = cx.views();
-        let text = seen.read::<Text>(path);
-        let viewed = text.filter(|_| ViewKind::of(path) != ViewKind::Text);
+        let views = cx.views();
+        let text = views.read::<Text>(path);
+        let viewed = text.filter(|_| ContentKind::of(path) != ContentKind::Text);
         let Some(text) = viewed else {
             // Тот же текст под другим именем - переедет туда, когда о нём скажут; если уже
             // переехал - его вид на месте.
             let moved = self
                 .tabs
                 .get(path)
-                .and_then(|sheet| renamed(sheet.opened, &seen));
+                .and_then(|sheet| renamed(sheet.opened, &views));
             if let Some(to) = moved {
                 return self.moved(path, to, cx);
             }
@@ -139,7 +144,7 @@ impl Viewers {
             return;
         }
         let from = self.tabs.iter().find(|(from, sheet)| {
-            sheet.opened == text.opened && seen.read::<Text>(*from).is_none()
+            sheet.opened == text.opened && views.read::<Text>(*from).is_none()
         });
         match from.map(|(from, _)| from.clone()) {
             Some(from) => self.moved(&from, path.clone(), cx),
@@ -151,7 +156,7 @@ impl Viewers {
     /// заново.
     fn moved(&mut self, from: &PathBuf, to: PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(&to).map(|text| (text.opened, text.disk));
-        if self.tabs.get(&to).is_some() || ViewKind::of(from) != ViewKind::of(&to) {
+        if self.tabs.get(&to).is_some() || ContentKind::of(from) != ContentKind::of(&to) {
             self.forget(from, cx);
             if let Some(stamp) = text.filter(|_| self.tabs.get(&to).is_none()) {
                 self.read(&to, stamp, cx);
@@ -343,13 +348,15 @@ impl Viewers {
         retry: AfterInstall,
         cx: &mut Cx<Self>,
     ) {
-        let question = Question::Programs { programs, purpose };
+        let question = RequirementQuestion::Programs { programs, purpose };
         let path = path.to_owned();
         let slot = RequestSlot::for_file("need", &path);
-        cx.ask::<Requirements>(question, slot, move |reply| ViewersMsg::Needed {
-            path: path.clone(),
-            retry,
-            reply,
+        cx.ask::<Requirements>(question, slot, move |reply| {
+            ViewersMsg::RequirementAnswered {
+                path: path.clone(),
+                retry,
+                reply,
+            }
         });
     }
 
@@ -381,12 +388,13 @@ impl Viewers {
 }
 
 /// Тот же текст `opened` под другим именем.
-fn renamed(opened: u64, seen: &ViewReader) -> Option<PathBuf> {
-    let mut texts = seen.ids::<Text>();
+fn renamed(opened: u64, views: &ViewReader) -> Option<PathBuf> {
+    let mut texts = views.ids::<Text>();
 
     texts
         .find(|path| {
-            seen.read::<Text>(path)
+            views
+                .read::<Text>(path)
                 .is_some_and(|text| text.opened == opened)
         })
         .cloned()

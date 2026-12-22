@@ -1,4 +1,4 @@
-//! Известное о тексте вслед за правками `pepe_core::Change`: строка и место (строка, столбец),
+//! Известное о тексте вслед за правками `pepe_core::TextChange`: строка и место (строка, столбец),
 //! цвета, токены сервера, свёртки, значки интерфейсов.
 
 use std::sync::Arc;
@@ -7,10 +7,10 @@ use pepe_ui::semantic::Token;
 
 use super::{CharPosition, FileHighlight, Folds, InterfaceNames};
 
-/// Строка `line` после правок `moves`: до начала правки - на месте, после её конца - вслед за
+/// Строка `line` после правок `changes`: до начала правки - на месте, после её конца - вслед за
 /// ним; `None` - начало строки заменено.
-pub fn moved_line(line: usize, moves: &[pepe_core::TextChange]) -> Option<usize> {
-    moves.iter().try_fold(line, |line, change| {
+pub fn moved_line(line: usize, changes: &[pepe_core::TextChange]) -> Option<usize> {
+    changes.iter().try_fold(line, |line, change| {
         let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
         if line < start.line || (line == start.line && start.chars > 0) {
             Some(line)
@@ -22,15 +22,15 @@ pub fn moved_line(line: usize, moves: &[pepe_core::TextChange]) -> Option<usize>
     })
 }
 
-/// Место `at` (строка и столбец в единицах `unit`) после правок `moves`: до начала правки - на
+/// Место `at` (строка и столбец в единицах `unit`) после правок `changes`: до начала правки - на
 /// месте, с её конца - вслед за ним, внутри неё - в конце вставленного. `false` - место было
 /// внутри заменённого текста.
-pub fn place_after_edit(
+pub fn position_after_edit(
     at: (usize, usize),
-    moves: &[pepe_core::TextChange],
+    changes: &[pepe_core::TextChange],
     unit: fn(&pepe_core::EditPoint) -> usize,
 ) -> ((usize, usize), bool) {
-    moves
+    changes
         .iter()
         .fold((at, true), |((line, column), kept), change| {
             let (start, old_end, new_end) = (change.start, change.old_end, change.new_end);
@@ -48,26 +48,26 @@ pub fn place_after_edit(
         })
 }
 
-/// Место от `start` до `end` после правок `moves` в единицах `unit`; `None` - начало было внутри
+/// Место от `start` до `end` после правок `changes` в единицах `unit`; `None` - начало было внутри
 /// заменённого текста.
 pub fn moved_span(
-    (start, end): (pepe_core::Cursor, pepe_core::Cursor),
-    moves: &[pepe_core::TextChange],
+    (start, end): (pepe_core::TextPosition, pepe_core::TextPosition),
+    changes: &[pepe_core::TextChange],
     unit: fn(&pepe_core::EditPoint) -> usize,
-) -> Option<(pepe_core::Cursor, pepe_core::Cursor)> {
-    let at = |at: pepe_core::Cursor| {
-        let ((line, column), kept) = place_after_edit((at.line, at.column), moves, unit);
+) -> Option<(pepe_core::TextPosition, pepe_core::TextPosition)> {
+    let at = |at: pepe_core::TextPosition| {
+        let ((line, column), kept) = position_after_edit((at.line, at.column), changes, unit);
 
-        (pepe_core::Cursor { line, column }, kept)
+        (pepe_core::TextPosition { line, column }, kept)
     };
     let ((start, kept), (end, _)) = (at(start), at(end));
 
     kept.then_some((start, end))
 }
 
-/// Свёртки после правок `moves`; свёртка, чьё начало или конец строки заменены, снята.
-pub fn shift_folds(folds: &Folds, moves: &[pepe_core::TextChange]) -> Folds {
-    let line = |line| moved_line(line, moves);
+/// Свёртки после правок `changes`; свёртка, чьё начало или конец строки заменены, снята.
+pub fn shift_folds(folds: &Folds, changes: &[pepe_core::TextChange]) -> Folds {
+    let line = |line| moved_line(line, changes);
     let folds = folds.iter().filter_map(|&(head, last)| {
         Some((line(head)?, line(last)?)).filter(|(head, last)| head < last)
     });
@@ -75,19 +75,19 @@ pub fn shift_folds(folds: &Folds, moves: &[pepe_core::TextChange]) -> Folds {
     folds.collect()
 }
 
-/// Имена интерфейсов и методов после правок `moves`; задетое правкой снято.
-pub fn shift_contracts(
-    contracts: &InterfaceNames,
-    moves: &[pepe_core::TextChange],
+/// Имена интерфейсов и методов после правок `changes`; задетое правкой снято.
+pub fn shift_interface_names(
+    interface_names: &InterfaceNames,
+    changes: &[pepe_core::TextChange],
 ) -> InterfaceNames {
     let place = |place: CharPosition| {
         let ((line, column), kept) =
-            place_after_edit((place.line, place.column), moves, |spot| spot.chars);
+            position_after_edit((place.line, place.column), changes, |spot| spot.chars);
 
         kept.then_some(CharPosition { line, column })
     };
 
-    contracts.iter().filter_map(|&at| place(at)).collect()
+    interface_names.iter().filter_map(|&at| place(at)).collect()
 }
 
 /// Цвета строк после правки `change`: участки до её начала и после её конца остаются на своём

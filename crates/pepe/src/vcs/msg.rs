@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use winit::event::{MouseScrollDelta, TouchPhase};
 
 use crate::{
-    exec::{Reply, view::Origin, work::Answer},
+    exec::{Reply, view::OpenCause, work::Answer},
     requirements::msg::RequirementAnswer,
     system::{ClipboardRead, GitOutput, PreparedReview, WatchEvent},
 };
@@ -11,14 +11,14 @@ use crate::{
 #[derive(Debug)]
 pub enum VcsMsg {
     /// Окно показывает изменения от ревизии `base`; `label` - что просматривается.
-    Review { base: String, label: Option<String> },
+    ReviewWindow { base: String, label: Option<String> },
     /// Колонка авторов строк.
     Blame,
     /// Строка ссылки на запрос в строке статуса; в окне просмотра - список изменённых файлов в
     /// панели.
-    Changes,
+    OpenReview,
     /// Файлы, изменённые от ревизии просмотра: `git diff --name-status`.
-    Reviewed(Answer<GitOutput>),
+    ChangedFilesListed(Answer<GitOutput>),
     /// Текущая ветка, локальные ветки, есть ли каталог `.git`.
     LocalBranches(Answer<LocalBranches>),
     /// Состояния файлов на вопрос с этим номером.
@@ -40,9 +40,9 @@ pub enum VcsMsg {
     /// Слежка за каталогом `.git`.
     GitDirChanged(WatchEvent),
     /// Ответ `Requirements` о программе git.
-    Needed(Reply<RequirementAnswer>),
+    RequirementAnswered(Reply<RequirementAnswer>),
     /// Окошко веток по действию `origin`: для перехода (`checkout`) или просмотра.
-    OpenBranches { origin: Origin, checkout: bool },
+    OpenBranches { origin: OpenCause, checkout: bool },
     /// Ветки origin, известные локально.
     KnownRemoteBranches(Answer<GitOutput>),
     /// Ветки origin с сервера.

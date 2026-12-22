@@ -33,8 +33,8 @@ impl Texts {
         else {
             return;
         };
-        let cursor = editor.cursor().line;
-        let outside = |block: &&DocBlock| !(block.head + 1..=block.last).contains(&cursor);
+        let position = editor.caret_position().line;
+        let outside = |block: &&DocBlock| !(block.head + 1..=block.last).contains(&position);
         match shape {
             DocblockChange::Render { start } => {
                 let tall: Vec<DocBlock> = (blocks.iter())
@@ -76,15 +76,15 @@ impl Texts {
 
     /// Блоки `tall` - оформленными: высота каждого - ряды его отрисовки по ширине области.
     fn show_rendered(&mut self, path: &PathBuf, tall: &[DocBlock], cx: &mut Cx<Self>) {
-        let Some(place) = Self::place(path, cx) else {
+        let Some(place) = Self::text_rect(path, cx) else {
             return;
         };
-        let (width, look, fonts) = (place.area().width, cx.look(), cx.fonts());
+        let (width, style, fonts) = (place.area().width, cx.style(), cx.fonts());
         let Some(open) = self.open.get_mut(path, cx) else {
             return;
         };
         for block in tall {
-            let rows = docblock::rows(open.editor(), block, width, (look.scale, fonts));
+            let rows = docblock::rows(open.editor(), block, width, (style.scale, fonts));
             let (head, last) = (block.head, block.last);
             open.apply(Command::FoldTall { head, last, rows });
         }

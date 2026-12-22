@@ -18,42 +18,42 @@ pub struct Comparison {
     pub same: bool,
 }
 
-/// Сравнивает каталоги итогов: `ours` - эталон, `theirs` - проверяемый.
-pub fn compare(ours: &Path, theirs: &Path) -> io::Result<Comparison> {
+/// Сравнивает каталоги итогов: `accepted` - принятые, `actual` - проверяемый.
+pub fn compare(accepted: &Path, actual: &Path) -> io::Result<Comparison> {
     let mut verdict = Comparison {
         lines: Vec::new(),
         same: true,
     };
     let mut frames = 0;
-    let records = names(ours, theirs)?;
+    let records = names(accepted, actual)?;
     for (record, sides) in &records {
         if let Some(side) = missing(*sides) {
             verdict.add_failure(format!("{record}: записи нет в {side}"));
             continue;
         }
-        let (ours, theirs) = (ours.join(record), theirs.join(record));
-        for (file, sides) in names(&ours, &theirs)? {
+        let (accepted, actual) = (accepted.join(record), actual.join(record));
+        for (file, sides) in names(&accepted, &actual)? {
             let name = file.strip_suffix(".points");
             if let Some(side) = missing(sides) {
                 verdict.add_failure(format!("{record}: {file} нет в {side}"));
             } else if let Some(name) = name {
                 frames += 1;
-                if same_bytes(&ours, &theirs, name)? {
+                if same_bytes(&accepted, &actual, name)? {
                     continue;
                 }
                 let read = |dir: &Path| -> io::Result<(String, Vec<DrawnEntry>)> {
-                    let print = fs::read_to_string(dir.join(format!("{name}.points")))?;
+                    let fingerprint = fs::read_to_string(dir.join(format!("{name}.points")))?;
 
-                    Ok((print, Frame::list(dir, name)?))
+                    Ok((fingerprint, Frame::list(dir, name)?))
                 };
                 verdict.frame(
                     &format!("{record}, кадр {name}"),
-                    &read(&ours)?,
-                    &read(&theirs)?,
+                    &read(&accepted)?,
+                    &read(&actual)?,
                 );
             } else if file.ends_with(".txt") {
                 let read = |dir: &Path| fs::read_to_string(dir.join(&file));
-                verdict.text(record, &read(&ours)?, &read(&theirs)?);
+                verdict.text(record, &read(&accepted)?, &read(&actual)?);
             }
         }
     }
@@ -72,25 +72,30 @@ pub fn compare(ours: &Path, theirs: &Path) -> io::Result<Comparison> {
 }
 
 /// Имена из двух каталогов и в каких они есть.
-fn names(ours: &Path, theirs: &Path) -> io::Result<Vec<(String, (bool, bool))>> {
+fn names(accepted: &Path, actual: &Path) -> io::Result<Vec<(String, (bool, bool))>> {
     let list = |dir: &Path| -> io::Result<BTreeSet<String>> {
         fs::read_dir(dir)?
             .map(|entry| Ok(entry?.file_name().to_string_lossy().into_owned()))
             .collect()
     };
-    let (ours, theirs) = (list(ours)?, list(theirs)?);
+    let (accepted, actual) = (list(accepted)?, list(actual)?);
 
-    Ok((ours.union(&theirs))
-        .map(|name| (name.clone(), (ours.contains(name), theirs.contains(name))))
+    Ok((accepted.union(&actual))
+        .map(|name| {
+            (
+                name.clone(),
+                (accepted.contains(name), actual.contains(name)),
+            )
+        })
         .collect())
 }
 
 /// Файлы кадра `name` одинаковы побайтно: разбирать их незачем.
-fn same_bytes(ours: &Path, theirs: &Path, name: &str) -> io::Result<bool> {
+fn same_bytes(accepted: &Path, actual: &Path, name: &str) -> io::Result<bool> {
     for end in ["points", "list"] {
         let file = format!("{name}.{end}");
-        if !theirs.join(&file).exists()
-            || fs::read(ours.join(&file))? != fs::read(theirs.join(&file))?
+        if !actual.join(&file).exists()
+            || fs::read(accepted.join(&file))? != fs::read(actual.join(&file))?
         {
             return Ok(false);
         }
@@ -117,67 +122,74 @@ impl Comparison {
     fn frame(
         &mut self,
         title: &str,
-        ours: &(String, Vec<DrawnEntry>),
-        theirs: &(String, Vec<DrawnEntry>),
+        accepted: &(String, Vec<DrawnEntry>),
+        actual: &(String, Vec<DrawnEntry>),
     ) {
-        let size = |print: &str| print.rsplit_once(' ').map(|(size, _)| size.to_owned());
-        let sizes = [&ours.0, &theirs.0].map(|print| size(print).unwrap_or_default());
+        let size = |fingerprint: &str| {
+            fingerprint
+                .rsplit_once(' ')
+                .map(|(size, _)| size.to_owned())
+        };
+        let sizes =
+            [&accepted.0, &actual.0].map(|fingerprint| size(fingerprint).unwrap_or_default());
         if sizes[0] != sizes[1] {
             return self.add_failure(format!("{title}: размер {} -> {}", sizes[0], sizes[1]));
         }
-        let changes = changes(&ours.1, &theirs.1);
+        let changes = changes(&accepted.1, &actual.1);
         let told: Vec<&str> = changes
             .iter()
             .map(|change| change.description.as_str())
             .collect();
-        if ours.0 != theirs.0 {
+        if accepted.0 != actual.0 {
             self.add_failure(format!("{title}: точки другие"));
             match told.is_empty() {
-                true => self.lines.push("    записи списка одинаковые".into()),
+                true => self.lines.push("    элементы списка одинаковые".into()),
                 false => self.lines.extend(first_lines(&told, "    ")),
             }
         } else if !told.is_empty() {
-            // Записи без следа в точках - закрашенное поверх: кадр от них не разошёлся.
+            // Элементы без следа в точках - закрашенное поверх: кадр от них не разошёлся.
             let count = told.len();
             self.lines.push(format!(
-                "{title}: список другой, точки те же, записей {count}"
+                "{title}: список другой, точки те же, элементов {count}"
             ));
             self.lines.extend(first_lines(&told, "    "));
-        } else if ours.1 != theirs.1 {
+        } else if accepted.1 != actual.1 {
             self.lines
                 .push(format!("{title}: порядок рисования другой, точки те же"));
         }
     }
 
-    fn text(&mut self, record: &str, ours: &str, theirs: &str) {
-        let (ours, theirs) = (states(ours), states(theirs));
+    fn text(&mut self, record: &str, accepted: &str, actual: &str) {
+        let (accepted, actual) = (states(accepted), states(actual));
         let none = BTreeMap::new();
         let mut before = (&none, &none);
-        for at in 0..ours.len().max(theirs.len()) {
-            let (Some((step, ours)), Some((other, theirs))) = (ours.get(at), theirs.get(at)) else {
+        for at in 0..accepted.len().max(actual.len()) {
+            let (Some((step, accepted)), Some((other, actual))) =
+                (accepted.get(at), actual.get(at))
+            else {
                 return self.add_failure(format!(
                     "{record}: шагов {} и {}",
-                    ours.len(),
-                    theirs.len()
+                    accepted.len(),
+                    actual.len()
                 ));
             };
             if step != other {
                 return self.add_failure(format!("{record}: другой шаг {at}: {step} -> {other}"));
             }
-            let names: BTreeSet<&str> = ours.keys().chain(theirs.keys()).copied().collect();
-            let of = |(ours, theirs): (&State, &State), name: &str| {
-                [ours, theirs].map(|fields| fields.get(name).cloned().unwrap_or("нет".into()))
+            let names: BTreeSet<&str> = accepted.keys().chain(actual.keys()).copied().collect();
+            let of = |(accepted, actual): (&State, &State), name: &str| {
+                [accepted, actual].map(|fields| fields.get(name).cloned().unwrap_or("нет".into()))
             };
             let told: Vec<String> = (names.into_iter())
-                .filter(|name| of((ours, theirs), name) != of(before, name))
-                .map(|name| (name, of((ours, theirs), name)))
-                .filter(|(_, [ours, theirs])| ours != theirs)
-                .map(|(name, [ours, theirs])| {
-                    let (ours, theirs) = difference_excerpts(&ours, &theirs);
-                    format!("{name}: {ours} -> {theirs}")
+                .filter(|name| of((accepted, actual), name) != of(before, name))
+                .map(|name| (name, of((accepted, actual), name)))
+                .filter(|(_, [accepted, actual])| accepted != actual)
+                .map(|(name, [accepted, actual])| {
+                    let (accepted, actual) = difference_excerpts(&accepted, &actual);
+                    format!("{name}: {accepted} -> {actual}")
                 })
                 .collect();
-            before = (ours, theirs);
+            before = (accepted, actual);
             if !told.is_empty() {
                 self.add_failure(format!("{record}, шаг {at} `{step}`:"));
                 let told: Vec<&str> = told.iter().map(String::as_str).collect();
@@ -254,9 +266,9 @@ fn first_lines(lines: &[&str], indent: &str) -> Vec<String> {
 }
 
 /// Два значения у места первого отличия: длинные тексты целиком не печатаются.
-fn difference_excerpts(ours: &str, theirs: &str) -> (String, String) {
-    let same = (ours.chars().zip(theirs.chars()))
-        .take_while(|(ours, theirs)| ours == theirs)
+fn difference_excerpts(accepted: &str, actual: &str) -> (String, String) {
+    let same = (accepted.chars().zip(actual.chars()))
+        .take_while(|(accepted, actual)| accepted == actual)
         .count();
     let from = if same > 30 { same - 20 } else { 0 };
     let cut = |text: &str| {
@@ -269,7 +281,7 @@ fn difference_excerpts(ours: &str, theirs: &str) -> (String, String) {
         format!("{before}{part}{after}")
     };
 
-    (cut(ours), cut(theirs))
+    (cut(accepted), cut(actual))
 }
 
 /// Отличие списков нарисованного словами.
@@ -277,20 +289,20 @@ struct Change {
     description: String,
 }
 
-fn changes(ours: &[DrawnEntry], theirs: &[DrawnEntry]) -> Vec<Change> {
+fn changes(accepted: &[DrawnEntry], actual: &[DrawnEntry]) -> Vec<Change> {
     let mut spare: HashMap<String, usize> = HashMap::new();
-    for entry in theirs {
+    for entry in actual {
         *spare.entry(entry.to_string()).or_default() += 1;
     }
     let mut lost = Vec::new();
-    for entry in ours {
+    for entry in accepted {
         match spare.get_mut(&entry.to_string()) {
             Some(count) if *count > 0 => *count -= 1,
             _ => lost.push(entry),
         }
     }
     let mut extra = Vec::new();
-    for entry in theirs.iter().rev() {
+    for entry in actual.iter().rev() {
         if let Some(count) = spare.get_mut(&entry.to_string())
             && *count > 0
         {
@@ -303,7 +315,7 @@ fn changes(ours: &[DrawnEntry], theirs: &[DrawnEntry]) -> Vec<Change> {
     for entry in lost {
         let away = |other: &DrawnEntry| -> f32 {
             (entry.place.iter().zip(other.place))
-                .map(|(ours, theirs)| (ours - theirs).abs())
+                .map(|(accepted, actual)| (accepted - actual).abs())
                 .sum()
         };
         let near = (extra.iter().enumerate())
@@ -322,29 +334,34 @@ fn changes(ours: &[DrawnEntry], theirs: &[DrawnEntry]) -> Vec<Change> {
     changes
 }
 
-/// Что стало с записью `ours`: пара `theirs` - та же запись в проверяемом.
-fn describe_difference(ours: &DrawnEntry, theirs: Option<&DrawnEntry>) -> String {
-    let Some(theirs) = theirs else {
-        return format!("пропало: {}", describe_entry(ours));
+/// Что стало с элементом `accepted`: пара `actual` - тот же элемент в проверяемом.
+fn describe_difference(accepted: &DrawnEntry, actual: Option<&DrawnEntry>) -> String {
+    let Some(actual) = actual else {
+        return format!("пропало: {}", describe_entry(accepted));
     };
-    let mut out = shorten(&ours.what);
-    if ours.place != theirs.place {
-        let by: [f32; 4] = std::array::from_fn(|side| theirs.place[side] - ours.place[side]);
+    let mut out = shorten(&accepted.what);
+    if accepted.place != actual.place {
+        let by: [f32; 4] = std::array::from_fn(|side| actual.place[side] - accepted.place[side]);
         out += &match by[0] == by[2] && by[1] == by[3] {
-            true => format!(" у {}: сдвиг на {} {}", describe_place(ours), by[0], by[1]),
+            true => format!(
+                " у {}: сдвиг на {} {}",
+                describe_place(accepted),
+                by[0],
+                by[1]
+            ),
             false => format!(
                 ": место {} -> {}",
-                describe_place(ours),
-                describe_place(theirs)
+                describe_place(accepted),
+                describe_place(actual)
             ),
         };
     }
-    if ours.color != theirs.color {
+    if accepted.color != actual.color {
         out += &format!(
             " у {}: цвет {:06x} -> {:06x}",
-            describe_place(ours),
-            ours.color,
-            theirs.color
+            describe_place(accepted),
+            accepted.color,
+            actual.color
         );
     }
 
@@ -360,7 +377,7 @@ fn describe_entry(entry: &DrawnEntry) -> String {
     )
 }
 
-/// Место записи: левый верхний угол и размер.
+/// Место элемента: левый верхний угол и размер.
 fn describe_place(entry: &DrawnEntry) -> String {
     let [left, top, right, bottom] = entry.place;
 
@@ -394,7 +411,7 @@ mod tests {
         ])
     }
 
-    /// Точки - по списку: каждая запись закрашивает своё место.
+    /// Точки - по списку: каждый элемент закрашивает своё место.
     fn painted(list: Vec<DrawnEntry>) -> Frame {
         let (width, height) = (64, 40);
         let mut points = vec![0; width * height];
@@ -414,10 +431,10 @@ mod tests {
     }
 
     /// Рассказ о паре кадров и принята ли она.
-    fn verdict(ours: &Frame, theirs: &Frame) -> (String, bool) {
+    fn verdict(accepted: &Frame, actual: &Frame) -> (String, bool) {
         let place = RunDir::lock("pepe-replay-compare");
-        let dirs = ["ours", "theirs"].map(|side| place.dir.join(side));
-        for (dir, frame) in dirs.iter().zip([ours, theirs]) {
+        let dirs = ["accepted", "actual"].map(|side| place.dir.join(side));
+        for (dir, frame) in dirs.iter().zip([accepted, actual]) {
             let _ = fs::remove_dir_all(dir);
             let mut out = Outcome::new(&dir.join("проба")).unwrap();
             out.step("начало", vec![("текст a.txt".into(), "\"a\"".into())]);
@@ -474,7 +491,9 @@ mod tests {
         // Значок поверх себя же: точки те же.
         let (told, same) = verdict(&frame(), &painted(list.clone()));
         assert!(same);
-        assert!(told.contains("список другой, точки те же, записей 1\n    лишнее: значок Folder"));
+        assert!(
+            told.contains("список другой, точки те же, элементов 1\n    лишнее: значок Folder")
+        );
         list[3].place = [4.0, 30.0, 12.0, 38.0];
         let (told, same) = verdict(&frame(), &painted(list));
         assert!(!same);
@@ -483,28 +502,28 @@ mod tests {
 
     #[test]
     fn point_without_an_entry_is_reported() {
-        let mut theirs = frame();
-        theirs.points[64 * 25 + 40] = 1;
-        let (told, same) = verdict(&frame(), &theirs);
+        let mut actual = frame();
+        actual.points[64 * 25 + 40] = 1;
+        let (told, same) = verdict(&frame(), &actual);
         assert!(!same);
-        assert!(told.contains("точки другие\n    записи списка одинаковые"));
+        assert!(told.contains("точки другие\n    элементы списка одинаковые"));
     }
 
-    fn compare_texts(ours: &str, theirs: &str) -> Comparison {
+    fn compare_texts(accepted: &str, actual: &str) -> Comparison {
         let mut verdict = Comparison {
             lines: Vec::new(),
             same: true,
         };
-        verdict.text("проба", ours, theirs);
+        verdict.text("проба", accepted, actual);
 
         verdict
     }
 
     #[test]
     fn seen_is_compared_by_steps() {
-        let ours = "== начало\n  текст a.txt: \"один\"\n  меню: м\n== работа\n  меню - нет\n";
-        let theirs = "== начало\n  текст a.txt: \"одно\"\n  меню: м\n== работа\n  статус: ой\n";
-        let verdict = compare_texts(ours, theirs);
+        let accepted = "== начало\n  текст a.txt: \"один\"\n  меню: м\n== работа\n  меню - нет\n";
+        let actual = "== начало\n  текст a.txt: \"одно\"\n  меню: м\n== работа\n  статус: ой\n";
+        let verdict = compare_texts(accepted, actual);
         let lines = [
             "проба, шаг 0 `начало`:",
             "    текст a.txt: \"один\" -> \"одно\"",
@@ -519,10 +538,10 @@ mod tests {
     /// Порядок работ не сравнивается, их состав - сравнивается.
     #[test]
     fn jobs_are_compared_without_order() {
-        let ours = "== начало\n  работы: чтение каталога, сверка с диском\n";
-        let theirs = "== начало\n  работы: сверка с диском, чтение каталога\n";
-        assert!(compare_texts(ours, theirs).same);
+        let accepted = "== начало\n  работы: чтение каталога, сверка с диском\n";
+        let actual = "== начало\n  работы: сверка с диском, чтение каталога\n";
+        assert!(compare_texts(accepted, actual).same);
         let fewer = "== начало\n  работы: сверка с диском\n";
-        assert!(!compare_texts(ours, fewer).same);
+        assert!(!compare_texts(accepted, fewer).same);
     }
 }

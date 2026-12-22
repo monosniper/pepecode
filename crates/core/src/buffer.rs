@@ -1,4 +1,4 @@
-//! Текст файла: чтение в его кодировке, строки, позиция в тексте (`Cursor`), замена, снимок
+//! Текст файла: чтение в его кодировке, строки, позиция в тексте (`TextPosition`), замена, снимок
 //! для записи.
 
 use std::{
@@ -13,7 +13,7 @@ use std::{
 
 use ropey::{Rope, RopeSlice};
 
-use crate::{encoding::Encoding, word::is_word};
+use crate::{encoding::FileEncoding, word::is_word};
 
 static REVISIONS: AtomicU64 = AtomicU64::new(1);
 
@@ -74,7 +74,7 @@ pub struct Buffer {
     /// Файл прочитан как текст; иначе текст пуст и не правится.
     pub(crate) supported: bool,
     /// Кодировка, в которой текст пишется на диск.
-    pub(crate) encoding: Encoding,
+    pub(crate) encoding: FileEncoding,
     /// Оценка сверху длины самой длинной строки, см. `longest_line`.
     longest: usize,
     /// Номер текста: свой у каждого прочитанного текста и у каждой его правки.
@@ -90,14 +90,14 @@ impl Buffer {
     }
 
     /// Читает файл в кодировке `wanted`, если байты в ней читаются, иначе - как `open`. Файл,
-    /// не похожий на текст, открывается без текста: см. `is_supported`. Больше `LARGEST` -
+    /// не похожий на текст, открывается без текста: см. `is_supported`. Больше `MAX_FILE_SIZE` -
     /// `FileTooLarge`.
-    pub fn open_in(path: &Path, wanted: Option<Encoding>) -> io::Result<Self> {
+    pub fn open_in(path: &Path, wanted: Option<FileEncoding>) -> io::Result<Self> {
         Self::read(path, wanted, MAX_FILE_SIZE)
     }
 
     /// Читает файл не больше `limit` байт: больше - `FileTooLarge`.
-    fn read(path: &Path, wanted: Option<Encoding>, limit: u64) -> io::Result<Self> {
+    fn read(path: &Path, wanted: Option<FileEncoding>, limit: u64) -> io::Result<Self> {
         let mut bytes = Vec::new();
         File::open(path)?
             .take(limit.saturating_add(1))
@@ -107,7 +107,7 @@ impl Buffer {
         }
         let decoded = crate::encoding::decode(&bytes, wanted);
         let supported = decoded.is_some();
-        let (text, encoding) = decoded.unwrap_or((String::new(), Encoding::UTF8));
+        let (text, encoding) = decoded.unwrap_or((String::new(), FileEncoding::UTF8));
         let text = Rope::from_str(&text);
         let first = text.line(0);
         let end = |back: usize| first.len_chars().checked_sub(back).map(|at| first.char(at));
@@ -136,7 +136,7 @@ impl Buffer {
             text: Rope::new(),
             line_break: "\n",
             supported: false,
-            encoding: Encoding::UTF8,
+            encoding: FileEncoding::UTF8,
             longest: 0,
             revision: next_revision(),
             changes: VecDeque::new(),
@@ -148,7 +148,7 @@ impl Buffer {
         self.encoding == snapshot.encoding && self.text == snapshot.text
     }
 
-    pub fn encoding(&self) -> Encoding {
+    pub fn encoding(&self) -> FileEncoding {
         self.encoding
     }
 
@@ -235,17 +235,17 @@ impl Buffer {
     }
 
     /// Номер символа от начала текста.
-    pub(crate) fn index(&self, cursor: Cursor) -> usize {
-        self.text.line_to_char(cursor.line) + cursor.column
+    pub(crate) fn index(&self, position: TextPosition) -> usize {
+        self.text.line_to_char(position.line) + position.column
     }
 
     /// Место символа с номером `index`. Номер между `\r` и `\n` одного перевода строки
     /// даёт конец строки перед ним.
-    pub(crate) fn cursor(&self, index: usize) -> Cursor {
+    pub(crate) fn position(&self, index: usize) -> TextPosition {
         let line = self.text.char_to_line(index);
         let column = index - self.text.line_to_char(line);
 
-        Cursor {
+        TextPosition {
             line,
             column: column.min(self.content(line).len_chars()),
         }
@@ -259,7 +259,7 @@ impl Buffer {
 
     /// Заменяет символы `range` на `text`.
     pub(crate) fn replace(&mut self, range: Range<usize>, text: &str) {
-        let (start, old_end) = (self.spot(range.start), self.spot(range.end));
+        let (start, old_end) = (self.edit_point(range.start), self.edit_point(range.end));
         self.text.remove(range.clone());
         self.text.insert(range.start, text);
         let end = range.start + text.chars().count();
@@ -267,7 +267,7 @@ impl Buffer {
         let last = self.text.char_to_line(end);
         let touched = self.text.lines_at(first).take(last - first + 1);
         self.longest = self.longest.max(longest(touched));
-        let new_end = self.spot(end);
+        let new_end = self.edit_point(end);
         let from = std::mem::replace(&mut self.revision, next_revision());
         if self.changes.len() == MAX_CHANGES {
             self.changes.pop_front();
@@ -280,7 +280,7 @@ impl Buffer {
         });
     }
 
-    fn spot(&self, index: usize) -> EditPoint {
+    fn edit_point(&self, index: usize) -> EditPoint {
         let line = self.text.char_to_line(index);
         let first = self.text.line_to_char(line);
 
@@ -310,7 +310,7 @@ impl Buffer {
     /// затронутого места до последнего. `None` - правок нет, буфер их не помнит или их больше
     /// `most`.
     pub fn combined_change_since(&self, revision: u64, most: usize) -> Option<TextChange> {
-        joined(self.changes_since(revision)?, most)
+        merge_changes(self.changes_since(revision)?, most)
     }
 
     /// Номер текста: меняется с каждой правкой, в том числе с каждой набранной буквой, и не
@@ -322,30 +322,30 @@ impl Buffer {
 
 /// Правки `changes` по порядку одной правкой: от первого затронутого места до последнего.
 /// `None` - правок нет или их больше `most`.
-pub fn joined<'a>(
+pub fn merge_changes<'a>(
     changes: impl IntoIterator<Item = &'a TextChange>,
     most: usize,
 ) -> Option<TextChange> {
     let mut changes = changes.into_iter();
-    let mut joined = *changes.next()?;
+    let mut merged = *changes.next()?;
     for (count, change) in (2..).zip(changes) {
         if count > most {
             return None;
         }
-        joined = join(joined, change);
+        merged = merge_two_changes(merged, change);
     }
 
-    Some(joined)
+    Some(merged)
 }
 
 /// Порядок мест в тексте.
-fn key(spot: EditPoint) -> (usize, usize) {
-    (spot.line, spot.chars)
+fn key(point: EditPoint) -> (usize, usize) {
+    (point.line, point.chars)
 }
 
 /// Место `at` не раньше `from` после сдвига, переносящего `from` в `to`: строки ниже -
 /// на разницу строк, остаток строки `from` - вслед за ним.
-fn shift_spot(at: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
+fn shift_edit_point(at: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
     match at.line == from.line {
         true => EditPoint {
             line: to.line,
@@ -360,26 +360,26 @@ fn shift_spot(at: EditPoint, from: EditPoint, to: EditPoint) -> EditPoint {
     }
 }
 
-/// Сведённая правка `joined` (от исходного текста до текста перед `next`) и следующая за ней
+/// Сведённая правка `merged` (от исходного текста до текста перед `next`) и следующая за ней
 /// `next` - одной правкой от исходного текста до текста после `next`.
-fn join(joined: TextChange, next: &TextChange) -> TextChange {
-    let start = match key(next.start) < key(joined.start) {
+fn merge_two_changes(merged: TextChange, next: &TextChange) -> TextChange {
+    let start = match key(next.start) < key(merged.start) {
         true => next.start,
-        false => joined.start,
+        false => merged.start,
     };
-    let (old_end, new_end) = match key(next.old_end) <= key(joined.new_end) {
+    let (old_end, new_end) = match key(next.old_end) <= key(merged.new_end) {
         true => (
-            joined.old_end,
-            shift_spot(joined.new_end, next.old_end, next.new_end),
+            merged.old_end,
+            shift_edit_point(merged.new_end, next.old_end, next.new_end),
         ),
         false => (
-            shift_spot(next.old_end, joined.new_end, joined.old_end),
+            shift_edit_point(next.old_end, merged.new_end, merged.old_end),
             next.new_end,
         ),
     };
 
     TextChange {
-        from: joined.from,
+        from: merged.from,
         start,
         old_end,
         new_end,
@@ -408,7 +408,7 @@ impl std::fmt::Debug for Buffer {
 pub struct Snapshot {
     pub(crate) path: PathBuf,
     pub(crate) text: Rope,
-    pub(crate) encoding: Encoding,
+    pub(crate) encoding: FileEncoding,
     revision: u64,
 }
 
@@ -444,7 +444,7 @@ impl Snapshot {
         self.encoding.unencodable(self.text.chunks())
     }
 
-    pub fn encoding(&self) -> Encoding {
+    pub fn encoding(&self) -> FileEncoding {
         self.encoding
     }
 
@@ -479,7 +479,7 @@ impl Snapshot {
 
     /// Текст от места `start` до места `end`.
     pub fn between(&self, start: EditPoint, end: EditPoint) -> String {
-        let at = |spot: EditPoint| self.text.line_to_char(spot.line) + spot.chars;
+        let at = |point: EditPoint| self.text.line_to_char(point.line) + point.chars;
 
         self.text.slice(at(start)..at(end)).to_string()
     }
@@ -514,7 +514,7 @@ fn word_in(line: RopeSlice<'_>, column: usize) -> Option<(usize, usize)> {
 }
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct Cursor {
+pub struct TextPosition {
     pub line: usize,
     /// Число символов строки слева от курсора.
     pub column: usize,
@@ -633,7 +633,7 @@ pub(crate) mod tests {
 
     #[test]
     fn edit_in_cp1251_is_written_in_cp1251_and_a_sign_outside_it_is_found() {
-        let cp1251 = Encoding::named("windows-1251").unwrap();
+        let cp1251 = FileEncoding::named("windows-1251").unwrap();
         let text = "Съешь же ещё этих мягких французских булок";
         let mut bytes = Vec::new();
         cp1251.write([text].into_iter(), &mut bytes).unwrap();
@@ -669,19 +669,19 @@ pub(crate) mod tests {
             for &(from, to, text) in &edits[..count] {
                 buffer.replace(from..to, text);
             }
-            let joined = buffer.combined_change_since(old.revision(), 100).unwrap();
+            let merged = buffer.combined_change_since(old.revision(), 100).unwrap();
             let new = buffer.snapshot();
-            let at = |spot: EditPoint| old.text.line_to_char(spot.line) + spot.chars;
+            let at = |point: EditPoint| old.text.line_to_char(point.line) + point.chars;
             let mut text = old.text.clone();
-            text.remove(at(joined.start)..at(joined.old_end));
-            text.insert(at(joined.start), &new.between(joined.start, joined.new_end));
+            text.remove(at(merged.start)..at(merged.old_end));
+            text.insert(at(merged.start), &new.between(merged.start, merged.new_end));
             assert_eq!(text.to_string(), new.text(), "{count}");
             let line = old
                 .text
-                .line(joined.old_end.line)
-                .slice(..joined.old_end.chars);
-            assert_eq!(joined.old_end.utf16, line.len_utf16_cu(), "{count}");
-            assert_eq!(joined.old_end.byte, line.len_bytes(), "{count}");
+                .line(merged.old_end.line)
+                .slice(..merged.old_end.chars);
+            assert_eq!(merged.old_end.utf16, line.len_utf16_cu(), "{count}");
+            assert_eq!(merged.old_end.byte, line.len_bytes(), "{count}");
         }
         let mut buffer = buffer("joined-most", "a");
         let revision = buffer.revision();

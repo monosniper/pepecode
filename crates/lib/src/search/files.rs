@@ -6,7 +6,7 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use crate::{infra::process::LOCAL_TIMEOUT, vcs::git};
 
@@ -17,7 +17,7 @@ const IGNORED_DIRS: [&str; 3] = ["target", "node_modules", "vendor"];
 pub const MAX_FILES: usize = 200_000;
 
 /// Собирает файлы каталога `dir` (путь от корня `root`) и его подкаталогов, кроме скрытых
-/// и каталогов из `SKIPPED`, но не больше `WALKED`, по порядку имён; `stale` - обход больше не
+/// и каталогов из `IGNORED_DIRS`, но не больше `MAX_FILES`, по порядку имён; `stale` - обход больше не
 /// нужен.
 pub fn walk(root: &Path, dir: &Path, files: &mut Vec<PathBuf>, stale: &dyn Fn() -> bool) {
     let Ok(entries) = fs::read_dir(root.join(dir)) else {
@@ -91,7 +91,7 @@ pub fn by_path_suffix<'a>(names: &'a [String], typed: &str) -> Vec<&'a String> {
 /// Набранное в поиске файла без хвоста места (`путь:строка`, `путь:строка:колонка`,
 /// `путь(строка)`, `путь#Lстрока`; строка и колонка с единицы) и место с нуля. Путь внутри
 /// проекта `root` и путь от его корня с `/` в начале - от корня.
-pub fn split_place<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<Cursor>) {
+pub fn split_position<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<TextPosition>) {
     let typed = typed.trim();
     let number = |text: &str| {
         let digits = text.bytes().all(|byte| byte.is_ascii_digit());
@@ -119,7 +119,7 @@ pub fn split_place<'a>(typed: &'a str, root: &Path) -> (&'a str, Option<Cursor>)
             }
         });
     let (path, place) = match split {
-        Some((path, line, column)) => (path, Some(Cursor { line, column })),
+        Some((path, line, column)) => (path, Some(TextPosition { line, column })),
         None => (typed, None),
     };
     let inside = (root.to_str())
@@ -138,8 +138,8 @@ mod tests {
     #[test]
     fn place_tail_is_split_off_the_typed_path() {
         let root = Path::new("/home/me/proj");
-        let at = |line, column| Some(Cursor { line, column });
-        let split = |typed| split_place(typed, root);
+        let at = |line, column| Some(TextPosition { line, column });
+        let split = |typed| split_position(typed, root);
         assert_eq!(split("app/x.php:158"), ("app/x.php", at(157, 0)));
         assert_eq!(split(" x.php:3:7 "), ("x.php", at(2, 6)));
         assert_eq!(split("x.php(12)"), ("x.php", at(11, 0)));

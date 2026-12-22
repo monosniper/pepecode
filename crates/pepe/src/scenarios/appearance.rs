@@ -6,7 +6,7 @@ use std::path::PathBuf;
 
 use pepe_lib::lsp;
 use pepe_ui::{
-    draw::{DrawList, Icon, Item, Scale, USUAL, blend},
+    draw::{DEFAULT_STYLE, DrawList, Icon, Item, Scale, blend},
     text::Phrase,
 };
 use serde_json::{Value, json};
@@ -18,9 +18,9 @@ use super::{
 use crate::{
     exec::{
         ComponentId,
-        input::{InputSource, TooltipText},
+        input::{HitSpot, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, Point, Rect, Tooltip},
+        view::{AreaId, AreaKey, Point, Rect, Tooltip},
     },
     files::view::TREE,
     layout::view::WindowLayout,
@@ -167,21 +167,21 @@ fn pieces(list: &DrawList, line: f64) -> Vec<Piece> {
 }
 
 /// Нарисованное области `area` во всех её местах.
-pub(super) fn drawn(h: &Harness, area: &AreaRef) -> Vec<Piece> {
-    let line = h.exec.views().look().line() as f64;
+pub(super) fn drawn(h: &Harness, area: &AreaKey) -> Vec<Piece> {
+    let line = h.exec.views().style().line() as f64;
 
     h.exec.drawn(area).flat_map(|it| pieces(it, line)).collect()
 }
 
 /// Нарисованное всего кадра.
 pub(super) fn frame(h: &Harness) -> Vec<Piece> {
-    let line = h.exec.views().look().line() as f64;
+    let line = h.exec.views().style().line() as f64;
 
     h.exec.frame().flat_map(|it| pieces(it, line)).collect()
 }
 
 /// Цвет первой надписи `text` области.
-pub(super) fn color(h: &Harness, area: &AreaRef, text: &str) -> Option<u32> {
+pub(super) fn color(h: &Harness, area: &AreaKey, text: &str) -> Option<u32> {
     let drawn = drawn(h, area);
     let found = drawn.iter().find(|it| it.text() == Some(text));
 
@@ -213,7 +213,7 @@ fn authors_column_signs_every_committed_row_and_leaves_the_cursor_row_plain() {
         h.key("Down");
         h.key("Ctrl+Alt+A");
         h.work();
-        let column = AreaRef {
+        let column = AreaKey {
             component: ComponentId::Vcs,
             area: AreaId::Blame(h.path("a.rs")),
         };
@@ -287,7 +287,7 @@ fn names_take_the_colour_of_their_git_state_in_tabs_and_tree() {
         h.focus_window(true);
         h.wait(400);
         h.settle();
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         let tabs = tab_bar_area(false);
         assert_eq!(color(&h, &tabs, "edited.rs"), Some(theme.modified));
         assert_eq!(color(&h, &tabs, "added.rs"), Some(theme.added));
@@ -358,8 +358,8 @@ const CRUMBED: &[(&str, &str)] = &[(
     "struct A;\nimpl A {\n    fn run() {\n        go();\n    }\n}\n",
 )];
 
-fn bar(h: &Harness, name: &str) -> AreaRef {
-    AreaRef {
+fn bar(h: &Harness, name: &str) -> AreaKey {
+    AreaKey {
         component: ComponentId::Hints,
         area: AreaId::Breadcrumbs(h.path(name)),
     }
@@ -384,7 +384,7 @@ fn crumb_parts_are_muted_but_the_last_and_a_chevron_stands_between() {
         let drawn = drawn(h, &bar(h, "a.rs"));
         let part = |name: &str| drawn.iter().find(|it| it.text() == Some(name)).cloned();
         let (outer, inner) = (part("A").expect("A"), part("run").expect("run"));
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         assert_eq!(inner.color, theme.text, "часть у курсора");
         assert_eq!(outer.color, theme.muted, "внешняя часть");
         assert!(outer.right() < inner.left);
@@ -410,7 +410,7 @@ const TYPES: &[(&str, &str)] = &[
     ("h/d.rs", "struct D;\n    fn own() {}\n"),
 ];
 
-/// Подложной сервер иерархии `TYPES`: у каждого файла один тип с методами.
+/// Поддельной сервер иерархии `TYPES`: у каждого файла один тип с методами.
 fn hierarchy(h: &mut Harness) {
     let mut able = default_capabilities();
     able["result"]["capabilities"]["typeHierarchyProvider"] = json!(true);
@@ -515,7 +515,7 @@ fn sign_tip(h: &mut Harness, name: &str, line: usize) -> String {
     let mut found = None;
     for at in spots {
         h.exec.move_pointer(at);
-        if h.exec.views().hovered_source(&area) == Some(InputSource::ImplementationIcon(line)) {
+        if h.exec.views().hovered_spot(&area) == Some(HitSpot::ImplementationIcon(line)) {
             found = Some(at);
             break;
         }
@@ -540,12 +540,12 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
         hierarchy(h);
         h.open("h/c.rs", false);
         h.settle();
-        let theme = &USUAL.theme;
+        let theme = &DEFAULT_STYLE.theme;
         let path = h.path("h/c.rs");
         let decor = h
             .see::<Decorations>(&(ComponentId::Nav, path))
             .expect("знаки");
-        let lines: Vec<usize> = decor.method_signs.iter().map(|it| it.line).collect();
+        let lines: Vec<usize> = decor.method_icons.iter().map(|it| it.line).collect();
         assert_eq!(lines, [2, 3, 4], "у строк класса знаков нет");
         assert_eq!(sign(h, "h/c.rs", 0), None);
         assert_eq!(sign(h, "h/c.rs", 1), None);
@@ -584,10 +584,10 @@ fn method_signs_are_blue_for_classes_and_green_for_interfaces_with_their_tips() 
 fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_backing() {
     let long = "A very long method description that does not fit into a single line of the block. "
         .repeat(6);
-    let source = format!(
+    let spot = format!(
         "<?php\nclass A\n{{\n    /**\n     * {long}\n     *\n     * @param int $a number\n     */\n    function a($a) {{}}\n}}\n"
     );
-    in_both_orders(&[("vendor/lib.php", &source)], |h| {
+    in_both_orders(&[("vendor/lib.php", &spot)], |h| {
         h.resize(2400.0, 800.0);
         let module = crate::config::view::Language::Php.module();
         h.configure(|settings| {
@@ -617,14 +617,14 @@ fn rendered_docblock_in_a_wide_window_is_capped_and_has_a_guide_and_no_darker_ba
         let first = prose.iter().map(|it| it.top).fold(f64::MAX, f64::min);
         let last = prose.iter().map(|it| it.bottom()).fold(f64::MIN, f64::max);
         assert!(right - left <= 680.0, "ширина текста {}", right - left);
-        let background = USUAL.theme.background;
+        let background = DEFAULT_STYLE.theme.background;
         let guide = drawn.iter().find(|it| {
             it.mark == Mark::Fill
                 && it.width <= 3.0
                 && it.right() <= left
                 && left - it.right() < 40.0
                 && it.top <= first
-                && it.bottom() >= last - f64::from(h.exec.views().look().line() as u32) / 2.0
+                && it.bottom() >= last - f64::from(h.exec.views().style().line() as u32) / 2.0
         });
         assert!(
             guide.is_some_and(|it| it.color != background),
@@ -682,8 +682,8 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         h.settle();
         let tabs = tab_bar_area(false);
         let plain = color(&h, &tabs, "own.rs").expect("own.rs");
-        assert_eq!(plain, USUAL.theme.muted);
-        let foreign = blend(plain, USUAL.theme.foreign, 170);
+        assert_eq!(plain, DEFAULT_STYLE.theme.muted);
+        let foreign = blend(plain, DEFAULT_STYLE.theme.foreign, 170);
         assert_ne!(foreign, plain);
         for name in ["lib.php", "m.js", "far.rs"] {
             assert_eq!(color(&h, &tabs, name), Some(foreign), "{name}");
@@ -709,7 +709,7 @@ fn tree_grip_lies_on_the_tree_border_also_with_the_right_pane_active() {
                 y: gap.top as f64 + gap.height as f64 / 2.0,
             };
             h.exec.move_pointer(at);
-            let strong = USUAL.theme.strong;
+            let strong = DEFAULT_STYLE.theme.strong;
             let frame = frame(h);
             let strips: Vec<&Piece> = (frame.iter())
                 .filter(|it| it.mark == Mark::Fill && it.color == strong)

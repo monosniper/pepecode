@@ -2,7 +2,7 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_core::{Command, Cursor, Editor};
+use pepe_core::{Command, Editor, TextPosition};
 use pepe_ui::text::{Phrase, UiText};
 
 use super::{Texts, caret_target, msg::TextsMsg, open::ScrollMode};
@@ -18,8 +18,8 @@ use crate::{
 pub(super) struct PasteTarget {
     path: PathBuf,
     state: u64,
-    caret: Cursor,
-    selection: Option<(Cursor, Cursor)>,
+    caret: TextPosition,
+    selection: Option<(TextPosition, TextPosition)>,
 }
 
 impl PasteTarget {
@@ -27,7 +27,7 @@ impl PasteTarget {
         PasteTarget {
             path: path.to_owned(),
             state: editor.state(),
-            caret: editor.cursor(),
+            caret: editor.caret_position(),
             selection: editor.selection(),
         }
     }
@@ -46,7 +46,7 @@ impl Texts {
         };
         let selected = editor.selected_text();
         let (lines, lone) = (selected.is_none(), editor.carets().nth(1).is_none());
-        let line = editor.cursor().line;
+        let line = editor.caret_position().line;
         let text = selected.unwrap_or_else(|| editor.line_text());
         cx.copy(ClipboardText {
             text,
@@ -96,7 +96,7 @@ impl Texts {
         };
         let path = &spot.path;
         let here = caret_target(&cx.views()).filter(|typed| typed.path == path);
-        let here = here.and_then(|_| self.spot(path));
+        let here = here.and_then(|_| self.paste_target(path));
         if here.as_ref() != Some(&spot) || Self::is_read_only(path, cx) {
             return cx.refuse(UiText::PasteDropped);
         }
@@ -106,13 +106,13 @@ impl Texts {
         };
         self.run_key_command(path, command, ScrollMode::Reveal, cx);
         // Просьбы, сделанные до этой вставки, - о месте после неё.
-        if let Some(after) = self.spot(path) {
+        if let Some(after) = self.paste_target(path) {
             let same = self.pasting.iter_mut().filter(|next| **next == spot);
             same.for_each(|next| *next = after.clone());
         }
     }
 
-    fn spot(&self, path: &PathBuf) -> Option<PasteTarget> {
+    fn paste_target(&self, path: &PathBuf) -> Option<PasteTarget> {
         let open = self.open.get(path)?;
 
         Some(PasteTarget::of(path, open.editor()))

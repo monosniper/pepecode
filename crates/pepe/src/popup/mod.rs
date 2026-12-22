@@ -12,11 +12,11 @@ use std::{collections::VecDeque, path::Path, time::Instant};
 
 use menu::{Menu, MenuPurpose, USAGE_KINDS};
 use modal::DialogState;
-use msg::{PopupAnswer, PopupMsg, PopupRequest, Question};
+use msg::{PopupAnswer, PopupMsg, PopupQuestion, PopupRequest};
 use pepe_ui::{
     draw::{
-        Area as Field, DrawList, UiStyle,
-        pen::{ModalSpot, Pen, PopupLayout, PopupSpot},
+        DrawList, PixelRect, UiStyle,
+        parts::{ModalSpot, Painter, PopupLayout, PopupSpot},
     },
     keys::{KeyAction, Mods},
     text::{UiText, t},
@@ -28,11 +28,11 @@ use crate::{
         Component, ComponentId, ComputeView, Cx, Deadline, QuestionId, RedrawNeed, Reply,
         Responder, Service, TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::{
-            Action, Button, Context, Cursor, HitInfo, Input, InputSource, TooltipContent,
+            Action, Button, Context, CursorIcon, HitInfo, HitSpot, Input, TooltipContent,
             TooltipText, has_handler,
         },
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, FileQuestion, FileQuestionId, HeldModifiers,
+            Area, AreaId, AreaKey, AreaKind, AreaView, FileQuestion, FileQuestionId, HeldModifiers,
             KeyHandling, Place, PlaceId, PlaceView, Point, PointerTarget, Project, Rect, Window,
         },
         views_from_state,
@@ -43,9 +43,9 @@ use crate::{
 
 /// Открытое или ждущее окошко вопроса.
 struct QuestionDialog {
-    question: Question,
+    question: PopupQuestion,
     state: DialogState,
-    asker: Responder<Popup>,
+    responder: Responder<Popup>,
 }
 
 #[derive(Default)]
@@ -58,7 +58,7 @@ pub struct Popup {
 }
 
 /// Срок плавной прокрутки меню.
-const SCROLL_DEADLINE: &str = "доезд меню";
+const SCROLL_DEADLINE: &str = "движение меню";
 
 /// Действия окошка.
 const ACTS: &[KeyAction] = &[
@@ -77,27 +77,27 @@ const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-fn popup_area(area: AreaId) -> AreaRef {
-    AreaRef::new(ComponentId::Popup, area)
+fn popup_area(area: AreaId) -> AreaKey {
+    AreaKey::new(ComponentId::Popup, area)
 }
 
 views_from_state! { Popup {
     modal: QuestionDialog[id: ()] => {
         Dialog(AreaId::Modal),
-        Area(AreaRef { component: ComponentId::Popup, area: AreaId::Modal }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Popup, area: AreaId::Modal }, .. })
+        Area(AreaKey { component: ComponentId::Popup, area: AreaId::Modal }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Popup, area: AreaId::Modal }, .. })
             = PlaceId::self_placed(popup_area(AreaId::Modal)),
     }
     menu: Menu[id: ()] => {
         OpenMenu(id),
-        Area(AreaRef { component: ComponentId::Popup, area: AreaId::Menu }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Popup, area: AreaId::Menu }, .. })
+        Area(AreaKey { component: ComponentId::Popup, area: AreaId::Menu }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Popup, area: AreaId::Menu }, .. })
             = PlaceId::self_placed(popup_area(AreaId::Menu)),
     }
     file_questions: DialogState[key: FileQuestionId] => {
         Dialog(AreaId::FileQuestion(key)),
-        Area(AreaRef { component: ComponentId::Popup, area: AreaId::FileQuestion(key) }),
-        Place(PlaceId { area: AreaRef { component: ComponentId::Popup, area: AreaId::FileQuestion(key) }, .. })
+        Area(AreaKey { component: ComponentId::Popup, area: AreaId::FileQuestion(key) }),
+        Place(PlaceId { area: AreaKey { component: ComponentId::Popup, area: AreaId::FileQuestion(key) }, .. })
             = PlaceId::self_placed(popup_area(AreaId::FileQuestion(key))),
     }
 } }
@@ -122,18 +122,20 @@ fn overlay(
 }
 
 /// Место окошка `view` в окне.
-fn centered_place(view: &DialogView, seen: &mut TrackingReader) -> PlaceView {
-    seen.read::<Window>(&());
-    let by = (seen.look(), seen.fonts());
+fn centered_place(view: &DialogView, views: &mut TrackingReader) -> PlaceView {
+    views.read::<Window>(&());
+    let by = (views.style(), views.fonts());
 
-    offset_rect(view.place(by, window(&seen.views())).rect, (0.0, 0.0)).into()
+    offset_rect(view.layout(by, window(&views.views())).rect, (0.0, 0.0)).into()
 }
 
 impl ComputeView<Dialog> for QuestionDialog {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> DialogView {
-        let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> DialogView {
+        let root = views
+            .read::<Project>(&())
+            .map_or(Path::new(""), |root| root);
 
-        modal::question_view(&self.question, &self.state, (root, seen.look()))
+        modal::question_view(&self.question, &self.state, (root, views.style()))
     }
 }
 
@@ -144,16 +146,16 @@ impl ComputeView<Area> for QuestionDialog {
 }
 
 impl ComputeView<Place> for QuestionDialog {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let view = ComputeView::<Dialog>::compute_view(self, &(), seen);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let view = ComputeView::<Dialog>::compute_view(self, &(), views);
 
-        centered_place(&view, seen)
+        centered_place(&view, views)
     }
 }
 
 impl ComputeView<Dialog> for DialogState {
-    fn compute_view(&self, key: &FileQuestionId, seen: &mut TrackingReader) -> DialogView {
-        let asked = seen.read::<FileQuestion>(key).cloned().unwrap_or_default();
+    fn compute_view(&self, key: &FileQuestionId, views: &mut TrackingReader) -> DialogView {
+        let asked = views.read::<FileQuestion>(key).cloned().unwrap_or_default();
 
         modal::file_question_view(&asked, self)
     }
@@ -167,40 +169,40 @@ impl ComputeView<Area> for DialogState {
 
 impl ComputeView<Place> for DialogState {
     /// Спрятано, пока файл вопроса не показан в активной панели.
-    fn compute_view(&self, key: &FileQuestionId, seen: &mut TrackingReader) -> PlaceView {
-        let asked = seen.read::<FileQuestion>(key);
-        let active = seen
+    fn compute_view(&self, key: &FileQuestionId, views: &mut TrackingReader) -> PlaceView {
+        let asked = views.read::<FileQuestion>(key);
+        let active = views
             .read::<ShownFiles>(&())
             .and_then(|shown| shown.active());
         if asked.is_none_or(|asked| active != Some(&asked.shown)) {
             return PlaceView::default();
         }
-        let view = ComputeView::<Dialog>::compute_view(self, key, seen);
+        let view = ComputeView::<Dialog>::compute_view(self, key, views);
 
-        centered_place(&view, seen)
+        centered_place(&view, views)
     }
 }
 
 impl ComputeView<OpenMenu> for Menu {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> OpenMenuView {
-        self.view(|act, at| !has_handler(seen, act, at))
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> OpenMenuView {
+        self.view(|act, at| !has_handler(views, act, at))
     }
 }
 
 impl ComputeView<Area> for Menu {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            origin: self.origin.clone(),
+            cause: self.cause.clone(),
             ..overlay(Context::Menu, menu::ACTS, (true, true))
         }
     }
 }
 
 impl ComputeView<Place> for Menu {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let view = ComputeView::<OpenMenu>::compute_view(self, &(), seen);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let view = ComputeView::<OpenMenu>::compute_view(self, &(), views);
 
-        place_list(&self.anchor, &view, seen)
+        place_list(&self.anchor, &view, views)
     }
 }
 
@@ -208,8 +210,8 @@ impl Service for Popup {
     type Question = PopupRequest;
     type Reply = PopupAnswer;
 
-    fn question_msg(ask: PopupRequest, asker: Responder<Popup>) -> PopupMsg {
-        PopupMsg::Ask(ask, asker)
+    fn question_msg(ask: PopupRequest, responder: Responder<Popup>) -> PopupMsg {
+        PopupMsg::Ask(ask, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> PopupMsg {
@@ -221,7 +223,7 @@ impl Service for Popup {
 impl Popup {
     /// Вопрос того же спрашивающего заменяет его открытый или ждущий, другого - ждёт.
     fn ask(&mut self, modal: QuestionDialog, cx: &mut Cx<Self>) {
-        let same = |it: &QuestionDialog| it.asker.asker() == modal.asker.asker();
+        let same = |it: &QuestionDialog| it.responder.component() == modal.responder.component();
         let replaced = match self.modal.get(&()) {
             Some(open) if !same(open) => match self.waiting.iter().position(same) {
                 Some(at) => Some(std::mem::replace(&mut self.waiting[at], modal)),
@@ -238,7 +240,7 @@ impl Popup {
             }
         };
         if let Some(modal) = replaced {
-            cx.answer(modal.asker, Reply::Withdrawn);
+            cx.answer(modal.responder, Reply::Withdrawn);
         }
     }
 
@@ -263,81 +265,87 @@ impl Popup {
     /// Меню закрыто без выбора.
     fn close(&mut self, cx: &mut Cx<Self>) {
         if let Some(menu) = self.menu.remove(&(), cx)
-            && let MenuPurpose::Answer(asker) = menu.purpose
+            && let MenuPurpose::Answer(responder) = menu.purpose
         {
-            cx.answer(asker, Reply::Withdrawn);
+            cx.answer(responder, Reply::Withdrawn);
         }
     }
 
     fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
-        self.waiting.retain(|modal| modal.asker.id() != id);
-        let asked =
-            |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(asker) if asker.id() == id);
+        self.waiting.retain(|modal| modal.responder.id() != id);
+        let asked = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.id() == id);
         if self.menu.get(&()).is_some_and(asked) {
             self.menu.remove(&(), cx);
         }
-        if (self.modal.get(&())).is_some_and(|modal| modal.asker.id() == id) {
+        if (self.modal.get(&())).is_some_and(|modal| modal.responder.id() == id) {
             self.next(cx);
         }
     }
 }
 
-fn modal_source(spot: ModalSpot) -> InputSource {
+fn modal_source(spot: ModalSpot) -> HitSpot {
     match spot {
-        ModalSpot::Button(option) => InputSource::DialogButton(option),
-        ModalSpot::Check(row) => InputSource::DialogCheckbox(row),
-        ModalSpot::Close => InputSource::CloseButton,
-        ModalSpot::Head => InputSource::DragHandle,
+        ModalSpot::Button(option) => HitSpot::DialogButton(option),
+        ModalSpot::Check(row) => HitSpot::DialogCheckbox(row),
+        ModalSpot::Close => HitSpot::CloseButton,
+        ModalSpot::Head => HitSpot::DragHandle,
     }
 }
 
-fn menu_source(spot: PopupSpot) -> InputSource {
+fn menu_source(spot: PopupSpot) -> HitSpot {
     match spot {
-        PopupSpot::Row(row) => InputSource::Row(row),
-        PopupSpot::Filter(bit) => InputSource::UsageFilter(bit),
-        PopupSpot::Forget(row) => InputSource::RemoveRow(row),
-        PopupSpot::Name => InputSource::TruncatedName,
+        PopupSpot::Row(row) => HitSpot::Row(row),
+        PopupSpot::Filter(bit) => HitSpot::UsageFilter(bit),
+        PopupSpot::Forget(row) => HitSpot::RemoveRow(row),
+        PopupSpot::Name => HitSpot::TruncatedName,
     }
 }
 
 /// Место области `area` под указателем.
-fn hovered(area: &AreaId, seen: &ViewReader) -> Option<InputSource> {
-    let (over, source) = seen.read::<PointerTarget>(&())?.hovered.as_ref()?;
+fn hovered(area: &AreaId, views: &ViewReader) -> Option<HitSpot> {
+    let (over, spot) = views.read::<PointerTarget>(&())?.hovered.as_ref()?;
 
-    (*over == popup_area(area.clone())).then_some(*source)
+    (*over == popup_area(area.clone())).then_some(*spot)
 }
 
 impl Popup {
     /// Что под точкой окошка и меню.
-    fn spot(&self, area: &AreaId, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
-        let (look, fonts) = (seen.look(), seen.fonts());
+    fn hit_info(
+        &self,
+        area: &AreaId,
+        at: Point,
+        now: Instant,
+        views: &ViewReader,
+    ) -> Option<HitInfo> {
+        let (style, fonts) = (views.style(), views.fonts());
         let point = (at.x, at.y);
         if *area != AreaId::Menu {
-            let view = seen.read::<Dialog>(area)?;
-            let place = view.place((look, fonts), window(seen));
+            let view = views.read::<Dialog>(area)?;
+            let place = view.layout((style, fonts), window(views));
             let spot = view.with(|dialog| {
-                with_measuring_pen(look, fonts, |pen| place.under(pen, dialog, point))
+                with_measuring_pen(style, fonts, |painter| place.under(painter, dialog, point))
             });
 
-            let cursor = match spot {
-                None => Cursor::Default,
-                Some(ModalSpot::Head) => Cursor::Grab,
-                Some(_) => Cursor::Pointer,
+            let cursor_icon = match spot {
+                None => CursorIcon::Default,
+                Some(ModalSpot::Head) => CursorIcon::Grab,
+                Some(_) => CursorIcon::Pointer,
             };
 
             return Some(HitInfo {
-                source: spot.map_or(InputSource::Unnamed, modal_source),
-                cursor,
+                spot: spot.map_or(HitSpot::Unnamed, modal_source),
+                cursor_icon,
                 // Нажатия подряд по шапке - свои, а не вместе с кнопками.
                 click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
                 ..HitInfo::default()
             });
         }
-        let rect = seen.place(&popup_area(AreaId::Menu))?.1.at(now);
-        let found = self.with_menu_layout((rect, now), (look, seen), |list, place, room| {
+        let rect = views.place(&popup_area(AreaId::Menu))?.1.at(now);
+        let found = self.with_menu_layout((rect, now), (style, views), |list, place, room| {
             let corner = (room.left as f64, room.top as f64);
             let point = (point.0 - corner.0, point.1 - corner.1);
-            let found = with_measuring_pen(look, fonts, |pen| place.under(pen, list, point));
+            let found =
+                with_measuring_pen(style, fonts, |painter| place.under(painter, list, point));
 
             found.map(|(found, at)| (found, offset_rect(at, corner)))
         });
@@ -345,7 +353,8 @@ impl Popup {
             return Some(HitInfo::default());
         };
         let name = || {
-            seen.read::<OpenMenu>(&())?
+            views
+                .read::<OpenMenu>(&())?
                 .places
                 .as_ref()
                 .map(|it| it.name.as_str().into())
@@ -364,10 +373,10 @@ impl Popup {
         };
 
         Some(HitInfo {
-            source: menu_source(found),
-            cursor: match found {
-                PopupSpot::Name => Cursor::Default,
-                _ => Cursor::Pointer,
+            spot: menu_source(found),
+            cursor_icon: match found {
+                PopupSpot::Name => CursorIcon::Default,
+                _ => CursorIcon::Pointer,
             },
             tooltip: text.map(|text| TooltipContent { text, anchor: spot }),
             ..HitInfo::default()
@@ -383,31 +392,31 @@ impl Component for Popup {
 
     fn handle(&mut self, msg: PopupMsg, cx: &mut Cx<Self>) {
         match msg {
-            PopupMsg::Ask(PopupRequest::Question(question), asker) => {
+            PopupMsg::Ask(PopupRequest::Question(question), responder) => {
                 let of = DialogState::new(None);
                 self.ask(
                     QuestionDialog {
                         question,
                         state: of,
-                        asker,
+                        responder,
                     },
                     cx,
                 );
             }
-            PopupMsg::Ask(PopupRequest::Menu(listing), asker) => {
-                self.open(Menu::new(listing, MenuPurpose::Answer(asker)), cx);
+            PopupMsg::Ask(PopupRequest::Menu(listing), responder) => {
+                self.open(Menu::new(listing, MenuPurpose::Answer(responder)), cx);
             }
             PopupMsg::Withdrawn(id) => self.withdrawn(id, cx),
             PopupMsg::Menu {
-                origin,
+                cause,
                 area: at,
                 anchor,
                 acts,
                 enabled: on,
-            } => self.open(Menu::acts((acts, &on), (origin, at), anchor), cx),
+            } => self.open(Menu::acts((acts, &on), (cause, at), anchor), cx),
             PopupMsg::ReplaceItems { owner, items } => {
                 let now = cx.now;
-                let asked = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(asker) if asker.asker() == owner);
+                let asked = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.component() == owner);
                 if self.menu.get(&()).is_some_and(asked)
                     && let Some(menu) = self.menu.get_mut(&(), cx)
                 {
@@ -440,9 +449,9 @@ impl Component for Popup {
             Input::Pointer {
                 at,
                 button: Button::Left,
-                source,
+                spot,
                 clicks,
-            } => self.press_in_dialog(area, (at, source, clicks), cx),
+            } => self.press_in_dialog(area, (at, spot, clicks), cx),
             Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
             Input::Release { .. } | Input::Cancel(_) => {
                 if let Some(dialogue) = self.dialog_state(area, cx) {
@@ -459,9 +468,9 @@ impl Component for Popup {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
-        let under = self.spot(area, at, now, seen)?;
+        let under = self.hit_info(area, at, now, views)?;
         let menu = (*area == AreaId::Menu)
             .then(|| self.menu.get(&()))
             .flatten();
@@ -477,34 +486,34 @@ impl Component for Popup {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let (fonts, lit) = (seen.fonts(), hovered(area, seen));
-        let mut pen = Pen { out, look, fonts };
+        let (fonts, hovered) = (views.fonts(), hovered(area, views));
+        let mut painter = Painter { out, style, fonts };
         if *area == AreaId::Menu {
-            self.with_menu_layout((rect, now), (look, seen), |list, place, room| {
+            self.with_menu_layout((rect, now), (style, views), |list, place, room| {
                 let rows = (0..list.rows.len()).map(PopupSpot::Row);
                 let forgets = (0..list.rows.len()).map(PopupSpot::Forget);
                 let mut spots = rows
                     .chain(forgets)
                     .chain((0..USAGE_KINDS.len()).map(PopupSpot::Filter));
-                let lit = spots.find(|&spot| Some(menu_source(spot)) == lit);
-                pen.part(room, |pen| place.paint(pen, list, lit));
+                let hovered_spot = spots.find(|&spot| Some(menu_source(spot)) == hovered);
+                painter.part(room, |painter| place.paint(painter, list, hovered_spot));
             });
             return;
         }
-        let Some(view) = seen.read::<Dialog>(area) else {
+        let Some(view) = views.read::<Dialog>(area) else {
             return;
         };
-        let place = view.place((look, fonts), window(seen));
+        let place = view.layout((style, fonts), window(views));
         view.with(|dialog| {
             let buttons = (0..dialog.buttons.len()).map(ModalSpot::Button);
             let checks = (0..dialog.checks.len()).map(ModalSpot::Check);
             let mut spots = buttons.chain(checks).chain([ModalSpot::Close]);
-            let lit = spots.find(|&spot| Some(modal_source(spot)) == lit);
-            place.paint(&mut pen, dialog, lit);
+            let hovered = spots.find(|&spot| Some(modal_source(spot)) == hovered);
+            place.paint(&mut painter, dialog, hovered);
         });
     }
 

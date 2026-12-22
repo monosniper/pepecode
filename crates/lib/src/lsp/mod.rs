@@ -1,12 +1,12 @@
 //! Протокол языкового сервера (LSP): кадры сообщений, адреса файлов, перевод колонок, места и ход
 //! работы из ответов; параметры запуска (`initialize`) и реестр серверов (`registry`).
 
-pub mod abilities;
-pub mod indexing;
 pub mod initialize;
 pub mod problems;
 mod questions;
 pub mod registry;
+pub mod server_features;
+pub mod server_progress;
 pub mod sync;
 
 use std::{
@@ -22,16 +22,16 @@ use lsp_types::{
     notification::Notification,
     request::{Request, WorkspaceConfiguration},
 };
-use pepe_core::{Buffer, Cursor};
+use pepe_core::{Buffer, TextPosition};
 use serde_json::Value;
 
-pub use questions::{PlacesKind, SignatureTrigger, places};
+pub use questions::{LocationKind, SignatureTrigger, parse_locations};
 
 /// Сообщение длиннее этого сервер прислать не может: поток чтения на нём останавливается.
-const LIMIT: usize = 64 << 20;
+const MAX_MESSAGE_SIZE: usize = 64 << 20;
 
 /// Строка заголовка длиннее этого - не сообщение: поток чтения на ней останавливается.
-const HEADER: u64 = 8 << 10;
+const MAX_HEADER_LINE: u64 = 8 << 10;
 
 /// Команда запуска языкового сервера: программа и аргументы. Пустая - у языка сервера нет.
 pub type Program = Vec<OsString>;
@@ -75,7 +75,7 @@ pub fn read(input: &mut impl BufRead) -> Option<Value> {
     let mut length = None;
     loop {
         let mut header = String::new();
-        let read = input.take(HEADER).read_line(&mut header).ok()?;
+        let read = input.take(MAX_HEADER_LINE).read_line(&mut header).ok()?;
         if read == 0 || !header.ends_with('\n') {
             return None;
         }
@@ -87,7 +87,7 @@ pub fn read(input: &mut impl BufRead) -> Option<Value> {
             length = value.trim().parse::<usize>().ok();
         }
     }
-    let mut body = vec![0; length.filter(|&length| length <= LIMIT)?];
+    let mut body = vec![0; length.filter(|&length| length <= MAX_MESSAGE_SIZE)?];
     input.read_exact(&mut body).ok()?;
 
     serde_json::from_slice(&body).ok()
@@ -165,21 +165,21 @@ pub fn column(line: &str, units: usize) -> usize {
 }
 
 /// Место протокола как есть: позиция в строке - в единицах сервера.
-pub fn point(position: lsp_types::Position) -> Cursor {
-    Cursor {
+pub fn utf16_position(position: lsp_types::Position) -> TextPosition {
+    TextPosition {
         line: position.line as usize,
         column: position.character as usize,
     }
 }
 
 /// Место `line`, `units` (в единицах UTF-16) в тексте `buffer` - в символах.
-pub fn cursor(buffer: &Buffer, line: usize, units: usize) -> Cursor {
+pub fn position_in_buffer(buffer: &Buffer, line: usize, units: usize) -> TextPosition {
     let column = match line < buffer.line_count() {
         true => column(&buffer.line(line, 0..buffer.line_len(line)), units),
         false => units,
     };
 
-    Cursor { line, column }
+    TextPosition { line, column }
 }
 
 /// Места из ответа сервера на вопрос об определении, реализации или использованиях: файл,
@@ -295,7 +295,7 @@ mod tests {
         // Вывод без перевода строки читается не дальше предела заголовка.
         let mut noise = std::io::Cursor::new(vec![b'x'; 1 << 20]);
         assert_eq!(read(&mut noise), None);
-        assert_eq!(noise.position(), HEADER);
+        assert_eq!(noise.position(), MAX_HEADER_LINE);
         assert_eq!(
             read(&mut BufReader::new(&b"Content-Length: 9\r\n\r\n{}"[..])),
             None

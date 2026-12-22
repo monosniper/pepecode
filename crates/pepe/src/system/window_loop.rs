@@ -12,7 +12,7 @@ use winit::event::{ElementState, MouseButton, WindowEvent};
 use super::{System, WakeFn, worker_threads::WorkerThreads};
 use crate::exec::{
     Exec, WindowOp,
-    input::{Button, Cursor, Mods},
+    input::{Button, CursorIcon, Mods},
     view::{Point, WindowView},
 };
 
@@ -30,7 +30,7 @@ pub(super) struct WindowRequests {
     pub(super) sleep_until: Option<Instant>,
     pub(super) redraw: bool,
     /// Сменившийся вид курсора.
-    pub(super) cursor: Option<Cursor>,
+    pub(super) cursor_icon: Option<CursorIcon>,
     /// Перенос, размер и кнопки окна.
     pub(super) window: Vec<WindowOp>,
     pub(super) exit: bool,
@@ -45,7 +45,7 @@ pub(super) struct WindowLoop {
     pointer: Point,
     mods: Mods,
     /// Вид курсора у окна.
-    cursor: Option<Cursor>,
+    cursor_icon: Option<CursorIcon>,
     /// Который кадр исполнителя показан.
     shown_frame: usize,
     /// Время последнего пробуждения исполнителя.
@@ -69,7 +69,7 @@ impl WindowLoop {
             view,
             pointer: OUTSIDE,
             mods: Mods::NONE,
-            cursor: None,
+            cursor_icon: None,
             shown_frame: 0,
             last_wake: None,
         }
@@ -191,13 +191,14 @@ impl WindowLoop {
         for work in self.exec.take_works() {
             self.workers.start(work);
         }
-        let cursor = Some(self.exec.cursor()).filter(|cursor| self.cursor != Some(*cursor));
-        self.cursor = cursor.or(self.cursor);
+        let cursor_icon =
+            Some(self.exec.cursor_icon()).filter(|position| self.cursor_icon != Some(*position));
+        self.cursor_icon = cursor_icon.or(self.cursor_icon);
 
         WindowRequests {
             sleep_until: until,
             redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
-            cursor,
+            cursor_icon,
             window: self.exec.take_window_ops(),
             exit: self.exec.should_close(),
         }

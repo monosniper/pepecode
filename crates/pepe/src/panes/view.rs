@@ -1,20 +1,20 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::layout::PaneAreas;
+use pepe_ui::draw::layout::PaneParts;
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{AreaId, AreaRef, Rect},
+    view::{AreaId, AreaKey, Rect},
 };
 
 /// Область текста файла `path`.
-pub fn text_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(ComponentId::Texts, AreaId::Text(path))
+pub fn text_area(path: PathBuf) -> AreaKey {
+    AreaKey::new(ComponentId::Texts, AreaId::Text(path))
 }
 
 /// Полоса вкладок левой или правой (`right`) панели.
-pub const fn tab_bar_area(right: bool) -> AreaRef {
-    AreaRef {
+pub const fn tab_bar_area(right: bool) -> AreaKey {
+    AreaKey {
         component: ComponentId::Panes,
         area: AreaId::TabBar { right },
     }
@@ -45,7 +45,7 @@ impl ViewType for ShownFiles {
 /// Вкладки панелей по порядку и верхний видимый ряд каждой полосы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct TabsView {
-    pub rows: [Vec<PathBuf>; 2],
+    pub tabs: [Vec<PathBuf>; 2],
     pub first_visible_rows: [usize; 2],
 }
 
@@ -62,27 +62,27 @@ impl ViewType for Tabs {
 /// перед ним в этом месте.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneRectsView(
-    pub [Option<PaneAreas>; 2],
-    pub Option<(pepe_ui::draw::Area, usize)>,
+    pub [Option<PaneParts>; 2],
+    pub Option<(pepe_ui::draw::PixelRect, usize)>,
 );
 
 impl PaneRectsView {
-    pub fn pages(&self) -> impl Iterator<Item = pepe_ui::draw::Area> {
-        self.0.into_iter().flatten().map(|island| island.sheet)
+    pub fn pages(&self) -> impl Iterator<Item = pepe_ui::draw::PixelRect> {
+        self.0.into_iter().flatten().map(|pane| pane.page)
     }
 }
 
 pub struct PaneRects;
 
 /// Место текста активной панели.
-pub fn active_text_area(seen: &ViewReader) -> pepe_ui::draw::Area {
-    let right = seen
+pub fn active_text_area(views: &ViewReader) -> pepe_ui::draw::PixelRect {
+    let right = views
         .read::<ShownFiles>(&())
         .is_some_and(|shown| shown.right_active);
-    let islands = seen.read::<PaneRects>(&());
-    let island = islands.and_then(|it| it.0[usize::from(right)]);
+    let panes = views.read::<PaneRects>(&());
+    let pane = panes.and_then(|it| it.0[usize::from(right)]);
 
-    island.map_or(Default::default(), |island| island.text)
+    pane.map_or(Default::default(), |pane| pane.text)
 }
 
 impl ViewType for PaneRects {

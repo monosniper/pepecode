@@ -16,7 +16,10 @@ impl Servers {
         let command = self.command(module)?;
         let process = self.processes.get(command)?;
 
-        process.abilities.is_some().then_some((command, process))
+        process
+            .known_features
+            .is_some()
+            .then_some((command, process))
     }
 
     pub(super) fn stage(&mut self, module: usize, stage: ServerStage, cx: &mut Cx<Self>) {
@@ -52,9 +55,9 @@ impl Servers {
             Some(entry) if entry.install == Install::Nothing => self.provide(module, cx),
             Some(_) => {
                 self.stage(module, ServerStage::AwaitingPermission, cx);
-                let question = need::Question::Server(language);
+                let question = RequirementQuestion::Server(language);
                 cx.ask::<Requirements>(question, slot(module), move |said| {
-                    ServersMsg::Allowed(module, said)
+                    ServersMsg::RequirementAnswered(module, said)
                 });
             }
             None => {
@@ -72,20 +75,20 @@ impl Servers {
             return;
         };
         self.stage(module, ServerStage::Providing, cx);
-        let find = Query::new(WorkQueue::Programs, move |world| {
-            world.find_or_install_server(&entry)
+        let find = Query::new(WorkQueue::Programs, move |system| {
+            system.find_or_install_server(&entry)
         });
         cx.query(
             find.in_slot(slot(module))
-                .indicator(WorkIndicator::Providing),
-            move |command| ServersMsg::Provided(module, command),
+                .indicator(WorkIndicator::InstallingServer),
+            move |command| ServersMsg::ProgramFound(module, command),
         );
     }
 
     pub(super) fn allowed(
         &mut self,
         module: usize,
-        said: Reply<need::RequirementAnswer>,
+        said: Reply<RequirementAnswer>,
         cx: &mut Cx<Self>,
     ) {
         if self
@@ -97,9 +100,7 @@ impl Servers {
         }
         self.stage(module, ServerStage::Idle, cx);
         match said {
-            Reply::Answered(
-                need::RequirementAnswer::Present | need::RequirementAnswer::Installed,
-            ) => {
+            Reply::Answered(RequirementAnswer::Present | RequirementAnswer::Installed) => {
                 self.provide(module, cx);
             }
             // `Requirements` сброшен: ответа нет, а сервер нужен.
@@ -155,16 +156,16 @@ impl Servers {
         };
         let name = command.clone();
         let sub = cx.subscribe(ServerSubscription(start), move |it| {
-            ServersMsg::Signal(name.clone(), it)
+            ServersMsg::ProcessEvent(name.clone(), it)
         });
         let process = RunningServer {
             sub,
             started: cx.now,
-            abilities: None,
-            indexing: Indexing::default(),
+            known_features: None,
+            indexing: ServerProgress::default(),
             busy: None,
             percent: None,
-            docs: BTreeMap::new(),
+            sent_texts: BTreeMap::new(),
         };
         self.processes.insert(command, process, cx);
     }
@@ -264,9 +265,9 @@ impl Servers {
         cx: &mut Cx<Self>,
     ) {
         match signal {
-            ServerEvent::Ready(abilities) => {
+            ServerEvent::Ready(known_features) => {
                 if let Some(process) = self.processes.get_mut(&command, cx) {
-                    process.abilities = Some(abilities);
+                    process.known_features = Some(known_features);
                 }
                 self.serve_open(&command, cx);
             }

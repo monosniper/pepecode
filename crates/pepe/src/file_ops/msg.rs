@@ -29,8 +29,10 @@ pub enum FileOpsMsg {
     Clip { paths: Vec<PathBuf>, cut: bool },
     /// Запомненное - в папку `dir`.
     Paste { dir: PathBuf },
-    /// Отменить (`back`) или повторить действие с файлами.
-    Undo { undo: bool },
+    /// Отменить последнее действие с файлами.
+    Undo,
+    /// Повторить отменённое.
+    Redo,
     /// Места переноса проверены; переноса нет - отказ словами.
     TransferPlan {
         name: Option<NameFieldNumber>,
@@ -41,18 +43,18 @@ pub enum FileOpsMsg {
         name: Option<NameFieldNumber>,
         answer: Answer<Result<FileOpResult, String>>,
     },
-    /// Отмена или повтор (`back`) кончились.
+    /// Отмена или повтор (`redo`) кончились.
     Undone {
-        undo: bool,
+        redo: bool,
         answer: Answer<FileOpResult>,
     },
     /// Ответ, убрать ли путь в корзину.
-    TrashAnswer {
+    TrashAnswered {
         path: PathBuf,
         answer: Reply<PopupAnswer>,
     },
     /// Ответ о занятом месте переноса с этим номером.
-    CollisionAnswer {
+    CollisionAnswered {
         number: u64,
         answer: Reply<PopupAnswer>,
     },

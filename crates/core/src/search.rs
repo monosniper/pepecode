@@ -3,7 +3,7 @@
 
 use regex::{Regex, RegexBuilder};
 
-use crate::buffer::{Cursor, Snapshot};
+use crate::buffer::{Snapshot, TextPosition};
 
 /// Переключатели поиска: учитывать регистр, только целое слово, регулярное выражение.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -15,14 +15,14 @@ pub struct SearchFlags {
 
 /// Ошибка в регулярном выражении: номер символа, у которого она, и что не так.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub struct BadPattern {
+pub struct PatternError {
     pub at: usize,
-    pub problem: PatternError,
+    pub problem: PatternErrorKind,
 }
 
 /// Что не так в регулярном выражении.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum PatternError {
+pub enum PatternErrorKind {
     /// Не закрыта скобка этого вида.
     Unclosed(char),
     /// Закрывающая скобка без открывающей.
@@ -42,7 +42,7 @@ pub struct Query {
 }
 
 impl Query {
-    pub fn new(text: &str, flags: SearchFlags) -> Result<Self, BadPattern> {
+    pub fn new(text: &str, flags: SearchFlags) -> Result<Self, PatternError> {
         let source = match flags.regex {
             true => {
                 check(text)?;
@@ -55,9 +55,9 @@ impl Query {
             .multi_line(true)
             .crlf(true)
             .build()
-            .map_err(|_| BadPattern {
+            .map_err(|_| PatternError {
                 at: 0,
-                problem: PatternError::Other,
+                problem: PatternErrorKind::Other,
             })?;
 
         Ok(Self { pattern, flags })
@@ -105,7 +105,7 @@ impl Query {
 
     /// Все вхождения в строку без перевода строки: столбцы начала и конца в символах.
     pub fn all(&self, line: &str) -> Vec<(usize, usize)> {
-        self.swapped(line, None)
+        self.replaced_matches(line, None)
             .into_iter()
             .map(|(start, end, _)| (start, end))
             .collect()
@@ -115,10 +115,10 @@ impl Query {
     /// символах. В регулярном выражении `$1`, `${1}`, `${имя}` - группы, `$$` - символ `$`;
     /// простой текст заменяется шаблоном как есть.
     pub fn replacements(&self, line: &str, with: &str) -> Vec<(usize, usize, String)> {
-        self.swapped(line, Some(with))
+        self.replaced_matches(line, Some(with))
     }
 
-    fn swapped(&self, line: &str, with: Option<&str>) -> Vec<(usize, usize, String)> {
+    fn replaced_matches(&self, line: &str, with: Option<&str>) -> Vec<(usize, usize, String)> {
         let (mut found, mut byte, mut column) = (Vec::new(), 0, 0);
         for (start, end) in self.spans(line) {
             column += line[byte..start].chars().count();
@@ -193,8 +193,8 @@ fn is_whole_word(line: &str, start: usize, end: usize) -> bool {
 }
 
 /// Разбор регулярного выражения `text`: ошибка - номером символа и видом.
-fn check(text: &str) -> Result<(), BadPattern> {
-    use regex_syntax::ast::ErrorKind as Ast;
+fn check(text: &str) -> Result<(), PatternError> {
+    use regex_syntax::ast::ErrorKind;
 
     let Err(error) = regex_syntax::Parser::new().parse(text) else {
         return Ok(());
@@ -202,22 +202,26 @@ fn check(text: &str) -> Result<(), BadPattern> {
     let (offset, problem) = match &error {
         regex_syntax::Error::Parse(error) => {
             let problem = match error.kind() {
-                Ast::GroupUnclosed => PatternError::Unclosed('('),
-                Ast::ClassUnclosed => PatternError::Unclosed('['),
-                Ast::RepetitionCountUnclosed => PatternError::Unclosed('{'),
-                Ast::GroupUnopened => PatternError::Unopened,
-                Ast::RepetitionMissing => PatternError::NothingToRepeat,
-                Ast::EscapeUnexpectedEof | Ast::EscapeUnrecognized => PatternError::Escape,
-                _ => PatternError::Other,
+                ErrorKind::GroupUnclosed => PatternErrorKind::Unclosed('('),
+                ErrorKind::ClassUnclosed => PatternErrorKind::Unclosed('['),
+                ErrorKind::RepetitionCountUnclosed => PatternErrorKind::Unclosed('{'),
+                ErrorKind::GroupUnopened => PatternErrorKind::Unopened,
+                ErrorKind::RepetitionMissing => PatternErrorKind::NothingToRepeat,
+                ErrorKind::EscapeUnexpectedEof | ErrorKind::EscapeUnrecognized => {
+                    PatternErrorKind::Escape
+                }
+                _ => PatternErrorKind::Other,
             };
             (error.span().start.offset, problem)
         }
-        regex_syntax::Error::Translate(error) => (error.span().start.offset, PatternError::Other),
-        _ => (0, PatternError::Other),
+        regex_syntax::Error::Translate(error) => {
+            (error.span().start.offset, PatternErrorKind::Other)
+        }
+        _ => (0, PatternErrorKind::Other),
     };
     let at = text.get(..offset).map_or(0, |head| head.chars().count());
 
-    Err(BadPattern { at, problem })
+    Err(PatternError { at, problem })
 }
 
 impl Snapshot {
@@ -259,21 +263,21 @@ impl Snapshot {
 
     /// Замены всех вхождений по шаблону `with` - места и тексты для `Command::Replace`, с конца
     /// текста к началу. Бросается с `None`, как только `wanted` перестаёт их ждать.
-    pub fn swaps(
+    pub fn replacements(
         &self,
         query: &Query,
         with: &str,
         wanted: impl Fn() -> bool,
-    ) -> Option<Vec<(Cursor, Cursor, String)>> {
-        let mut swaps = Vec::new();
+    ) -> Option<Vec<(TextPosition, TextPosition, String)>> {
+        let mut replacements = Vec::new();
         self.each_line(wanted, |line, text| {
-            let at = |column| Cursor { line, column };
+            let at = |column| TextPosition { line, column };
             let all = query.replacements(text, with).into_iter();
-            swaps.extend(all.map(|(start, end, swap)| (at(start), at(end), swap)));
+            replacements.extend(all.map(|(start, end, swap)| (at(start), at(end), swap)));
         })?;
-        swaps.reverse();
+        replacements.reverse();
 
-        Some(swaps)
+        Some(replacements)
     }
 }
 
@@ -351,12 +355,12 @@ mod tests {
             )
             .err()
         };
-        let at = |at, problem| Some(BadPattern { at, problem });
-        assert_eq!(bad("аб(в"), at(2, PatternError::Unclosed('(')));
-        assert_eq!(bad("а[б"), at(1, PatternError::Unclosed('[')));
-        assert_eq!(bad("а)"), at(1, PatternError::Unopened));
-        assert_eq!(bad("*а"), at(0, PatternError::NothingToRepeat));
-        assert_eq!(bad(r"а\"), at(1, PatternError::Escape));
+        let at = |at, problem| Some(PatternError { at, problem });
+        assert_eq!(bad("аб(в"), at(2, PatternErrorKind::Unclosed('(')));
+        assert_eq!(bad("а[б"), at(1, PatternErrorKind::Unclosed('[')));
+        assert_eq!(bad("а)"), at(1, PatternErrorKind::Unopened));
+        assert_eq!(bad("*а"), at(0, PatternErrorKind::NothingToRepeat));
+        assert_eq!(bad(r"а\"), at(1, PatternErrorKind::Escape));
         assert_eq!(bad("а(б)"), None);
         // Без переключателя регулярки это обычный текст.
         assert!(Query::new("аб(в", SearchFlags::default()).is_ok());
@@ -376,22 +380,25 @@ mod tests {
     fn snapshot_is_searched_line_by_line() {
         let mut editor = Editor::new(buffer("find", "let a = 1;\r\nпусто\nlet b = a;"));
         let a = query("a", true, false, false);
-        let found = editor.snapshot().find(&a, || true);
+        let found = editor.take_snapshot().find(&a, || true);
 
         assert_eq!(found.unwrap(), [(0, 4, 5), (2, 8, 9)]);
         let across = query("a;\nlet", true, false, false);
-        assert_eq!(editor.snapshot().find(&across, || true).unwrap(), []);
+        assert_eq!(editor.take_snapshot().find(&across, || true).unwrap(), []);
         // Поиск, которого больше не ждут, бросается.
-        assert_eq!(editor.snapshot().find(&a, || false), None);
+        assert_eq!(editor.take_snapshot().find(&a, || false), None);
     }
 
     #[test]
     fn all_swaps_of_a_snapshot_are_one_undo_step() {
         let mut editor = Editor::new(buffer("swap", "a1 a2\nb\na3\n"));
         let pattern = query(r"a(\d)", true, false, true);
-        let swaps = editor.snapshot().swaps(&pattern, "<$1>", || true).unwrap();
-        assert_eq!(swaps.len(), 3);
-        assert!(editor.apply(Command::Replace(swaps)));
+        let replacements = editor
+            .take_snapshot()
+            .replacements(&pattern, "<$1>", || true)
+            .unwrap();
+        assert_eq!(replacements.len(), 3);
+        assert!(editor.apply(Command::Replace(replacements)));
         assert_eq!(editor.buffer().snapshot().text(), "<1> <2>\nb\n<3>\n");
         assert!(editor.apply(Command::Undo));
         assert_eq!(editor.buffer().snapshot().text(), "a1 a2\nb\na3\n");

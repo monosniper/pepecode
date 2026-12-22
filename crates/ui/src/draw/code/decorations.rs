@@ -12,7 +12,7 @@ use crate::{
 #[derive(Clone, Debug, Default)]
 pub struct TextDecorations {
     pub syntax_colors: Option<Arc<FileHighlight>>,
-    /// Семантические токены сервера поверх `tints`: накладываются на рисуемые строки.
+    /// Семантические токены сервера поверх `syntax_colors`: накладываются на рисуемые строки.
     pub tokens: Option<Arc<[crate::semantic::Token]>>,
     /// Вхождения поиска: строка и столбцы начала и конца, по порядку.
     pub search_matches: Arc<Vec<(usize, usize, usize)>>,
@@ -21,7 +21,7 @@ pub struct TextDecorations {
     /// Имена интерфейсов и их методов: у строки такого имени стоит значок реализаций.
     pub interface_names: Arc<crate::syntax::InterfaceNames>,
     /// Значки у методов с родителем или наследниками, по порядку строк.
-    pub method_signs: Arc<Vec<MethodIcon>>,
+    pub method_icons: Arc<Vec<MethodIcon>>,
     /// Слово, с которого можно перейти к определению: строка и границы в символах.
     pub link: Option<(usize, usize, usize)>,
     /// Места замечаний: строка, начало и конец в символах, ошибка ли это.
@@ -53,7 +53,7 @@ impl TextDecorations {
             search_matches: list(self.search_matches, &other.search_matches),
             foldable: list(self.foldable, &other.foldable),
             interface_names: list(self.interface_names, &other.interface_names),
-            method_signs: list(self.method_signs, &other.method_signs),
+            method_icons: list(self.method_icons, &other.method_icons),
             link: self.link.or(other.link),
             problems: list(self.problems, &other.problems),
             problem_lines: list(self.problem_lines, &other.problem_lines),
@@ -79,7 +79,7 @@ impl PartialEq for TextDecorations {
             && Arc::ptr_eq(&self.search_matches, &other.search_matches)
             && Arc::ptr_eq(&self.foldable, &other.foldable)
             && Arc::ptr_eq(&self.interface_names, &other.interface_names)
-            && Arc::ptr_eq(&self.method_signs, &other.method_signs)
+            && Arc::ptr_eq(&self.method_icons, &other.method_icons)
             && Arc::ptr_eq(&self.problems, &other.problems)
             && Arc::ptr_eq(&self.problem_lines, &other.problem_lines)
             && Arc::ptr_eq(&self.changed_lines, &other.changed_lines)
@@ -92,7 +92,7 @@ impl PartialEq for TextDecorations {
 #[derive(Clone, Debug, PartialEq)]
 pub struct ProblemLine {
     pub line: usize,
-    pub error: bool,
+    pub is_error: bool,
     pub text: Arc<str>,
 }
 

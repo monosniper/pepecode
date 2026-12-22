@@ -11,7 +11,7 @@ use super::{
     input::Input,
     panic_injection,
     published::{Dependency, PutResult, StoredView, TrackingReader, ViewId, ViewTypeId, ViewValue},
-    view::{Area, AreaRef, Place, StackView},
+    view::{Area, AreaKey, Place, StackView},
 };
 
 /// Пересчётов одного вида за публикацию; больше - бесконечный цикл.
@@ -68,7 +68,7 @@ struct Publication {
     recomputes: BTreeMap<ViewId, usize>,
     stack_changed: bool,
     /// Строки ввода, вместо которых появилась другая.
-    replaced_inputs: Vec<AreaRef>,
+    replaced_inputs: Vec<AreaKey>,
 }
 
 impl Exec {
@@ -88,7 +88,7 @@ impl Exec {
         }
         loop {
             while let Some(key) = round.queue.pop_first() {
-                let Some(part) = key.publisher() else {
+                let Some(component) = key.publisher() else {
                     continue;
                 };
                 let times = round.recomputes.entry(key.clone()).or_default();
@@ -103,8 +103,8 @@ impl Exec {
                     dependencies: Vec::new(),
                 };
                 let view = catch_unwind(AssertUnwindSafe(|| {
-                    panic_injection::call(part, ComponentCall::ComputeView, || {
-                        self.components.compute_view(part, &key, &mut reader)
+                    panic_injection::call(component, ComponentCall::ComputeView, || {
+                        self.components.compute_view(component, &key, &mut reader)
                     })
                 }));
                 let reads = reader.dependencies;
@@ -114,7 +114,7 @@ impl Exec {
                         self.put(&key, view, &mut round);
                     }
                     // Прошлое опубликованное остаётся до пересчёта после сброса.
-                    Err(_) => _ = fallen.insert(part),
+                    Err(_) => _ = fallen.insert(component),
                 }
             }
             if !std::mem::take(&mut round.stack_changed) {
@@ -130,8 +130,8 @@ impl Exec {
         for line in round.replaced_inputs {
             self.push(Step::Input(line, Input::Close));
         }
-        for part in fallen {
-            self.reset_panicked(part, InterruptedDelivery::default());
+        for component in fallen {
+            self.reset_panicked(component, InterruptedDelivery::default());
         }
     }
 
@@ -141,14 +141,14 @@ impl Exec {
         self.publish([], vec![(ViewId::Stack(()), ViewValue::Stack(view))]);
     }
 
-    fn stack_view(&mut self) -> (StackView, Vec<AreaRef>) {
+    fn stack_view(&mut self) -> (StackView, Vec<AreaKey>) {
         let fonts = &self.fonts;
-        let seen = super::ViewReader {
+        let views = super::ViewReader {
             published: &self.published,
             fonts,
         };
 
-        self.area_stack.recompute(&seen)
+        self.area_stack.recompute(&views)
     }
 
     fn put(&mut self, key: &ViewId, value: Option<ViewValue>, round: &mut Publication) {
@@ -169,14 +169,14 @@ impl Exec {
                     .cloned(),
             );
         }
-        let family: ViewTypeId = key.view_type();
+        let view_type: ViewTypeId = key.view_type();
         if put == PutResult::AddedOrRemoved {
             round.queue.extend(
                 self.dependency_graph
-                    .dependents_of(&Dependency::ViewList(family))
+                    .dependents_of(&Dependency::ViewList(view_type))
                     .cloned(),
             );
         }
-        round.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&family);
+        round.stack_changed |= [Area::VIEW_TYPE, Place::VIEW_TYPE].contains(&view_type);
     }
 }

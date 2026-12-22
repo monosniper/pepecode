@@ -9,7 +9,7 @@ use std::{
 };
 
 use pepe_lib::{
-    chat::{self, Chat, ChatThreadInput, ChatUpdate, LINE, prepare, read, read_stderr},
+    chat::{self, Chat, ChatThreadInput, ChatUpdate, MAX_OUTPUT_LINE, prepare, read, read_stderr},
     infra::{panics, process, util},
 };
 use pepe_ui::text::Phrase;
@@ -84,7 +84,7 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
         command,
         root,
         session,
-        transcript: script,
+        transcript,
     } = start;
     let launch = prepare(command, root, session);
     let started = (launch.as_ref())
@@ -109,14 +109,14 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
     let mut file: Option<fs::File> = None;
     let mut told = |update: ChatUpdate| {
         if let ChatUpdate::Appended(text) = &update {
-            append(&mut file, script, text);
+            append(&mut file, transcript, text);
         }
         tell(ChatEvent::Update(update));
     };
     let mut open = false;
-    for (line, cut) in util::lines(BufReader::new(output), LINE) {
+    for (line, cut) in util::lines(BufReader::new(output), MAX_OUTPUT_LINE) {
         if cut {
-            let skipped = Phrase::LineSkipped(LINE >> 20);
+            let skipped = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20);
             told(ChatUpdate::Appended(format!("[pepe] {skipped}\n")));
             continue;
         }
@@ -136,9 +136,9 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
     }
 }
 
-fn append(file: &mut Option<fs::File>, script: &Path, text: &str) {
+fn append(file: &mut Option<fs::File>, transcript: &Path, text: &str) {
     if file.is_none() {
-        *file = OpenOptions::new().append(true).open(script).ok();
+        *file = OpenOptions::new().append(true).open(transcript).ok();
     }
     if let Some(file) = file {
         let _ = file.write_all(text.as_bytes());
@@ -147,12 +147,12 @@ fn append(file: &mut Option<fs::File>, script: &Path, text: &str) {
 
 /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка - `title`.
 pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, String> {
-    let script = home.join(format!("{}.md", chat::session()?));
+    let transcript = home.join(format!("{}.md", chat::new_session_id()?));
     let created = fs::create_dir_all(home).and_then(|()| {
         match OpenOptions::new()
             .write(true)
             .create_new(true)
-            .open(&script)
+            .open(&transcript)
         {
             Ok(mut file) => file.write_all(title.as_bytes()),
             Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
@@ -161,8 +161,8 @@ pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, Str
     });
 
     created
-        .map(|()| script.clone())
-        .map_err(|error| format!("{}: {error}", script.display()))
+        .map(|()| transcript.clone())
+        .map_err(|error| format!("{}: {error}", transcript.display()))
 }
 
 /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.

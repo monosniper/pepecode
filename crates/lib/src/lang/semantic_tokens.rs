@@ -9,7 +9,7 @@ pub use pepe_ui::semantic::Token;
 
 /// Вид подсветки токена из протокола LSP; переменные и параметры остаются за грамматикой:
 /// она различает `$this`, параметры и свойства не хуже.
-pub fn class(kind: &str) -> Option<HighlightKind> {
+pub fn highlight_kind(kind: &str) -> Option<HighlightKind> {
     HighlightKind::of(match kind {
         "namespace" => "namespace",
         "class" | "interface" | "enum" | "type" | "struct" => "type",

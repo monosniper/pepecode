@@ -40,14 +40,14 @@ pub fn incremental(capabilities: &ServerCapabilities) -> Option<PositionEncoding
         .filter(|_| change == TextDocumentSyncKind::INCREMENTAL)
 }
 
-fn position(spot: EditPoint, units: PositionEncoding) -> Position {
+fn position(point: EditPoint, units: PositionEncoding) -> Position {
     let character = match units {
-        PositionEncoding::Utf8 => spot.byte,
-        PositionEncoding::Utf16 => spot.utf16,
-        PositionEncoding::Utf32 => spot.chars,
+        PositionEncoding::Utf8 => point.byte,
+        PositionEncoding::Utf16 => point.utf16,
+        PositionEncoding::Utf32 => point.chars,
     };
 
-    Position::new(spot.line as u32, character as u32)
+    Position::new(point.line as u32, character as u32)
 }
 
 /// Правка для `didChange` от текста `known` до снимка `text` одним диапазоном в единицах
@@ -81,7 +81,7 @@ pub fn range_change(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use pepe_core::{Buffer, Command, Cursor, Editor};
+    use pepe_core::{Buffer, Command, Editor, TextPosition};
 
     /// Правки буфера `buffer`, если снимок `text` - его нынешний текст.
     fn of(
@@ -127,7 +127,7 @@ mod tests {
     #[test]
     fn sent_range_turns_the_old_text_into_the_new() {
         let old = "привет 😀 мир\r\nвторая 😀😀\r\nтретья\r\n";
-        let at = |line, column| Cursor { line, column };
+        let at = |line, column| TextPosition { line, column };
         let edits = [
             (at(0, 8), at(0, 8), "x"),
             (at(1, 7), at(1, 9), "ё\r\n😀"),

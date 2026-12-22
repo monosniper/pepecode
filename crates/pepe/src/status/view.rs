@@ -1,11 +1,11 @@
-use pepe_ui::draw::pen::Tone;
+use pepe_ui::draw::parts::Tone;
 
 use crate::exec::{
     AnyPublisher, ComponentId, SinglePublisher, ViewReader, ViewType,
-    view::{Activity, ActivityView, AreaId, AreaRef, WorkIndicators},
+    view::{Activity, ActivityView, AreaId, AreaKey, WorkIndicators},
 };
 
-pub const STATUS: AreaRef = AreaRef {
+pub const STATUS_AREA: AreaKey = AreaKey {
     component: ComponentId::Status,
     area: AreaId::Status,
 };
@@ -44,21 +44,22 @@ impl ViewType for StatusInput {
 }
 
 /// Открытая строка ввода на месте строки статуса.
-pub fn open_input_line<'a>(seen: &ViewReader<'a>) -> Option<&'a StatusInputView> {
-    seen.ids::<StatusInput>()
-        .find_map(|id| seen.read::<StatusInput>(id))
+pub fn open_input_line<'a>(views: &ViewReader<'a>) -> Option<&'a StatusInputView> {
+    views
+        .ids::<StatusInput>()
+        .find_map(|id| views.read::<StatusInput>(id))
 }
 
 /// Показанный значок работы: наша работа или чужой процесс, что началось раньше.
-pub(crate) fn current_indicator(seen: &ViewReader) -> Option<ActivityView> {
-    let ours = seen.read::<WorkIndicators>(&()).into_iter().flatten();
-    let ours = ours.map(|&(sign, since)| ActivityView {
-        indicator: sign,
+pub(crate) fn current_indicator(views: &ViewReader) -> Option<ActivityView> {
+    let works = views.read::<WorkIndicators>(&()).into_iter().flatten();
+    let works = works.map(|&(indicator, since)| ActivityView {
+        indicator,
         since,
         percent: None,
     });
-    let others = seen.ids::<Activity>();
-    let others = others.filter_map(|part| *seen.read::<Activity>(part)?);
+    let others = views.ids::<Activity>();
+    let others = others.filter_map(|part| *views.read::<Activity>(part)?);
 
-    ours.chain(others).min_by_key(|it| it.since)
+    works.chain(others).min_by_key(|it| it.since)
 }

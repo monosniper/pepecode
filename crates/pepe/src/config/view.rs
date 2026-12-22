@@ -77,9 +77,9 @@ impl ViewType for WrapSetting {
 }
 
 /// Папки с изменениями внутри - цветом изменённого.
-pub struct ChangedFolders;
+pub struct ChangedFoldersSetting;
 
-impl ViewType for ChangedFolders {
+impl ViewType for ChangedFoldersSetting {
     type Publisher = SinglePublisher<super::Config>;
     type Id = ();
     type Value = bool;

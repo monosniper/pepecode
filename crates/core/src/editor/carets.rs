@@ -4,43 +4,71 @@
 use std::collections::HashSet;
 
 use super::{Editor, Motion};
-use crate::{buffer::Cursor, word::is_word};
+use crate::{buffer::TextPosition, word::is_word};
 
-/// Начало и конец места в тексте.
-type TextRange = (Cursor, Cursor);
+/// Курсор и второй край его выделения; без выделения они совпадают.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub struct CaretRange {
+    pub anchor: TextPosition,
+    pub position: TextPosition,
+}
+
+impl CaretRange {
+    /// Есть ли выделение.
+    pub fn has_selection(&self) -> bool {
+        self.anchor != self.position
+    }
+
+    /// Начало и конец выделения.
+    pub fn bounds(&self) -> (TextPosition, TextPosition) {
+        (
+            self.position.min(self.anchor),
+            self.position.max(self.anchor),
+        )
+    }
+}
+
+/// Начало и конец куска текста.
+type TextRange = (TextPosition, TextPosition);
 
 /// Курсор: место, второй край выделения и колонка, к которой он стремится по строкам.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub(super) struct Caret {
-    pub(super) cursor: Cursor,
-    pub(super) anchor: Cursor,
+    pub(super) position: TextPosition,
+    pub(super) anchor: TextPosition,
     pub(super) goal: usize,
 }
 
 impl Caret {
-    fn at(cursor: Cursor) -> Self {
+    fn at(position: TextPosition) -> Self {
         Self {
-            cursor,
-            anchor: cursor,
-            goal: cursor.column,
+            position,
+            anchor: position,
+            goal: position.column,
         }
     }
 
-    fn start(&self) -> Cursor {
-        self.cursor.min(self.anchor)
+    fn start(&self) -> TextPosition {
+        self.position.min(self.anchor)
     }
 
-    fn end(&self) -> Cursor {
-        self.cursor.max(self.anchor)
+    fn end(&self) -> TextPosition {
+        self.position.max(self.anchor)
     }
 }
 
 impl Editor {
-    /// Курсоры в порядке добавления: место и второй край выделения, главный - последним.
-    pub fn carets(&self) -> impl Iterator<Item = (Cursor, Cursor)> + '_ {
+    /// Курсоры в порядке добавления, главный - последним.
+    pub fn carets(&self) -> impl Iterator<Item = CaretRange> + '_ {
+        let main = self.main_caret();
+
         (self.other_carets.iter())
-            .map(|caret| (caret.cursor, caret.anchor))
-            .chain([(self.cursor, self.anchor)])
+            .copied()
+            .chain([main])
+            .map(|caret| CaretRange {
+                anchor: caret.anchor,
+                position: caret.position,
+            })
     }
 
     pub fn caret_count(&self) -> usize {
@@ -49,14 +77,14 @@ impl Editor {
 
     /// Есть ли выделение хотя бы у одного курсора.
     pub fn has_selection(&self) -> bool {
-        self.carets().any(|(cursor, anchor)| cursor != anchor)
+        self.carets().any(|caret| caret.has_selection())
     }
 
     /// Первая и последняя строка, на которых стоят курсоры и края их выделений.
     pub(super) fn span(&self) -> (usize, usize) {
         let lines = self
             .carets()
-            .flat_map(|(cursor, anchor)| [cursor.line, anchor.line]);
+            .flat_map(|caret| [caret.position.line, caret.anchor.line]);
 
         lines.fold((usize::MAX, 0), |(low, high), line| {
             (low.min(line), high.max(line))
@@ -65,14 +93,15 @@ impl Editor {
 
     fn main_caret(&self) -> Caret {
         Caret {
-            cursor: self.cursor,
+            position: self.caret_position,
             anchor: self.anchor,
             goal: self.goal_column,
         }
     }
 
     fn set_main_caret(&mut self, caret: Caret) {
-        (self.cursor, self.anchor, self.goal_column) = (caret.cursor, caret.anchor, caret.goal);
+        (self.caret_position, self.anchor, self.goal_column) =
+            (caret.position, caret.anchor, caret.goal);
     }
 
     pub(super) fn all(&self) -> Vec<Caret> {
@@ -103,12 +132,12 @@ impl Editor {
             }
             let (start, end) = (last.start(), last.end().max(caret.end()));
             let newer = if order > *last_order { caret } else { *last };
-            let (anchor, cursor) = match newer.cursor >= newer.anchor {
+            let (anchor, position) = match newer.position >= newer.anchor {
                 true => (start, end),
                 false => (end, start),
             };
             *last = Caret {
-                cursor,
+                position,
                 anchor,
                 goal: newer.goal,
             };
@@ -155,8 +184,7 @@ impl Editor {
                 let removed = edit.removed.chars().count() as isize;
                 let inserted = edit.inserted.chars().count() as isize;
                 let at = edit.at as isize;
-                let lowest =
-                    (done.last()).map(|&(_, cursor, anchor, _)| cursor.min(anchor) + offset);
+                let lowest = (done.last()).map(|&(_, caret, anchor, _)| caret.min(anchor) + offset);
                 if lowest.is_none_or(|lowest| lowest >= at + removed) {
                     offset += inserted - removed;
                     continue;
@@ -168,33 +196,33 @@ impl Editor {
                         moved => moved,
                     }
                 };
-                for (_, cursor, anchor, _) in &mut done {
-                    shift(cursor);
+                for (_, caret, anchor, _) in &mut done {
+                    shift(caret);
                     shift(anchor);
                 }
                 offset = 0;
             }
-            let place = |cursor| self.buffer.index(cursor) as isize - offset;
+            let place = |caret| self.buffer.index(caret) as isize - offset;
             done.push((
                 index,
-                place(self.cursor),
+                place(self.caret_position),
                 place(self.anchor),
                 self.goal_column,
             ));
         }
         let edited = self.undo.len() > first;
         let mut placed = carets.clone();
-        for (index, cursor, anchor, goal) in done {
-            let cursor = self.buffer.cursor((cursor + offset) as usize);
+        for (index, caret, anchor, goal) in done {
+            let position = self.buffer.position((caret + offset) as usize);
             placed[index] = Caret {
-                cursor,
-                anchor: self.buffer.cursor((anchor + offset) as usize),
-                goal: if edited { cursor.column } else { goal },
+                position,
+                anchor: self.buffer.position((anchor + offset) as usize),
+                goal: if edited { position.column } else { goal },
             };
         }
         if let Some((head, rest)) = self.undo[first..].split_first_mut() {
             let main = carets[carets.len() - 1];
-            (head.cursor, head.anchor) = (main.cursor, main.anchor);
+            (head.position, head.anchor) = (main.position, main.anchor);
             head.others = carets[..carets.len() - 1].to_vec();
             rest.iter_mut()
                 .for_each(|edit| edit.undone_with_previous = true);
@@ -245,7 +273,7 @@ impl Editor {
     pub(super) fn one_per_line(&mut self) {
         let mut lines = HashSet::new();
         let mut carets: Vec<Caret> = (self.all().into_iter().rev())
-            .filter(|caret| lines.insert(caret.cursor.line))
+            .filter(|caret| lines.insert(caret.position.line))
             .collect();
         carets.reverse();
         self.set_carets(carets);
@@ -253,9 +281,9 @@ impl Editor {
 
     /// Alt+щелчок: курсор в месте `at` убирается, если он там есть и не единственный, иначе
     /// добавляется главным.
-    pub(super) fn toggle_caret(&mut self, at: Cursor) -> bool {
+    pub(super) fn toggle_caret(&mut self, at: TextPosition) -> bool {
         let mut carets = self.all();
-        match carets.iter().position(|caret| caret.cursor == at) {
+        match carets.iter().position(|caret| caret.position == at) {
             Some(_) if carets.len() == 1 => return false,
             Some(index) => {
                 carets.remove(index);
@@ -269,14 +297,14 @@ impl Editor {
 
     /// Новый главный курсор на строку выше (`step` -1) или ниже (1) главного, в его колонке.
     pub(super) fn caret_line(&mut self, step: isize) -> bool {
-        let cursor = self.target(Motion::Lines(step), false);
-        if self.row_at(cursor) == self.row_at(self.cursor) {
+        let position = self.target(Motion::Lines(step), false);
+        if self.row_at(position) == self.row_at(self.caret_position) {
             return false;
         }
         let mut carets = self.all();
         carets.push(Caret {
             goal: self.goal_column,
-            ..Caret::at(cursor)
+            ..Caret::at(position)
         });
         let count = carets.len();
         self.set_carets(carets);
@@ -302,15 +330,15 @@ impl Editor {
         many
     }
 
-    /// Курсоры на места `spots` (второй край и курсор), главный - последний.
-    pub(super) fn place_carets(&mut self, spots: Vec<(Cursor, Cursor)>) -> bool {
+    /// Ставит курсоры `ranges`, главный - последний.
+    pub(super) fn place_carets(&mut self, ranges: Vec<CaretRange>) -> bool {
         let before = self.all();
-        let carets: Vec<Caret> = (spots.into_iter())
-            .map(|(anchor, cursor)| {
-                let cursor = self.clamp(cursor);
+        let carets: Vec<Caret> = (ranges.into_iter())
+            .map(|CaretRange { anchor, position }| {
+                let position = self.clamp(position);
                 Caret {
                     anchor: self.clamp(anchor),
-                    ..Caret::at(cursor)
+                    ..Caret::at(position)
                 }
             })
             .collect();
@@ -329,21 +357,21 @@ impl Editor {
         let Some(((start, end), matches)) = self.occurrences() else {
             return false;
         };
-        if self.cursor == self.anchor {
+        if self.caret_position == self.anchor {
             return self.select(start, end);
         }
-        let taken: std::collections::BTreeSet<Cursor> =
+        let taken: std::collections::BTreeSet<TextPosition> =
             self.all().iter().map(Caret::start).collect();
         let from = matches.partition_point(|&(at, _)| at < end);
         let next =
             (matches[from..].iter().chain(&matches[..from])).find(|(at, _)| !taken.contains(at));
-        let Some(&(anchor, cursor)) = next else {
+        let Some(&(anchor, position)) = next else {
             return false;
         };
         let mut carets = self.all();
         carets.push(Caret {
             anchor,
-            ..Caret::at(cursor)
+            ..Caret::at(position)
         });
         self.set_carets(carets);
 
@@ -353,16 +381,20 @@ impl Editor {
     /// Ctrl+Alt+Shift+J: курсоры с выделением на все вхождения выделенного у главного курсора
     /// (без выделения - слова под ним); главный - на своём вхождении.
     pub(super) fn select_every(&mut self) -> bool {
-        let Some(((start, _), matches)) = self.occurrences() else {
+        let Some(((start, _), mut matches)) = self.occurrences() else {
             return false;
         };
-        let mut spots = matches;
-        if let Some(own) = spots.iter().position(|&(at, _)| at == start) {
-            let own = spots.remove(own);
-            spots.push(own);
+
+        if let Some(own) = matches.iter().position(|&(at, _)| at == start) {
+            let own = matches.remove(own);
+            matches.push(own);
         }
 
-        self.place_carets(spots)
+        let ranges = matches
+            .into_iter()
+            .map(|(anchor, position)| CaretRange { anchor, position });
+
+        self.place_carets(ranges.collect())
     }
 
     /// Искомое для Alt+J: выделение главного курсора, а без него - слово под ним; его начало,
@@ -370,7 +402,7 @@ impl Editor {
     fn occurrences(&self) -> Option<(TextRange, Vec<TextRange>)> {
         let (start, end) = match self.selection() {
             Some(range) => range,
-            None => self.word_at(self.cursor)?,
+            None => self.word_at(self.caret_position)?,
         };
         let rope = &self.buffer.text;
         let (from, to) = (self.buffer.index(start), self.buffer.index(end));
@@ -386,14 +418,14 @@ impl Editor {
             .map(|(byte, _)| rope.byte_to_char(byte))
             .map(|at| (at, at + (to - from)))
             .filter(|&(at, end)| !whole || bounded(at, end))
-            .map(|(at, end)| (self.buffer.cursor(at), self.buffer.cursor(end)))
+            .map(|(at, end)| (self.buffer.position(at), self.buffer.position(end)))
             .collect();
 
         Some(((start, end), matches))
     }
 
     /// Слово, внутри или у края которого стоит курсор `at`. `None` - рядом нет слова.
-    fn word_at(&self, at: Cursor) -> Option<(Cursor, Cursor)> {
+    fn word_at(&self, at: TextPosition) -> Option<(TextPosition, TextPosition)> {
         let content = self.buffer.content(at.line);
         let right = content
             .chars_at(at.column)
@@ -406,11 +438,11 @@ impl Editor {
 
         (left + right > 0).then(|| {
             (
-                Cursor {
+                TextPosition {
                     line,
                     column: column - left,
                 },
-                Cursor {
+                TextPosition {
                     line,
                     column: column + right,
                 },
@@ -426,13 +458,17 @@ mod tests {
     use super::*;
     use crate::buffer::tests::buffer;
 
-    fn at(line: usize, column: usize) -> Cursor {
-        Cursor { line, column }
+    fn at(line: usize, column: usize) -> TextPosition {
+        TextPosition { line, column }
+    }
+
+    fn range(anchor: TextPosition, position: TextPosition) -> CaretRange {
+        CaretRange { anchor, position }
     }
 
     fn carets(editor: &Editor) -> Vec<(usize, usize)> {
         let mut all: Vec<_> = (editor.carets())
-            .map(|(cursor, _)| (cursor.line, cursor.column))
+            .map(|caret| (caret.position.line, caret.position.column))
             .collect();
         all.sort();
 
@@ -457,7 +493,11 @@ mod tests {
         assert_eq!(carets(&editor), [(0, 1), (0, 3), (0, 5), (2, 1)]);
         editor.apply(Command::NewLine);
         assert_eq!(text(&editor), "x\nax\nbx\n\ncd\nx\nef");
-        assert_eq!(editor.cursor(), at(6, 0), "главный - последний добавленный");
+        assert_eq!(
+            editor.caret_position(),
+            at(6, 0),
+            "главный - последний добавленный"
+        );
         editor.apply(Command::Delete(Motion::Left));
         assert_eq!(text(&editor), "xaxbx\ncd\nxef");
         // Отмена снимает перевод строки сразу у всех курсоров.
@@ -479,7 +519,7 @@ mod tests {
         assert!(editor.apply(Command::Undo));
         assert_eq!(text(&editor), "раз\nдва\nтри");
         assert_eq!(carets(&editor), [(0, 3), (1, 3), (2, 3)]);
-        assert_eq!(editor.cursor(), at(2, 3));
+        assert_eq!(editor.caret_position(), at(2, 3));
         assert!(!editor.apply(Command::Undo));
         editor.apply(Command::Redo);
         assert_eq!(text(&editor), "разок!\nдваок!\nтриок!");
@@ -528,8 +568,8 @@ mod tests {
         let mut editor = Editor::new(buffer("carets-paste", "a = 1;\nb = 2;\r\nc"));
         editor.apply(Command::SelectWord(at(0, 0)));
         editor.apply(Command::SetCarets(vec![
-            (at(0, 0), at(0, 1)),
-            (at(1, 0), at(1, 1)),
+            range(at(0, 0), at(0, 1)),
+            range(at(1, 0), at(1, 1)),
         ]));
         assert_eq!(editor.selected_text().as_deref(), Some("a\nb"));
         editor.apply(Command::Insert("x\r\ny".into()));
@@ -545,9 +585,9 @@ mod tests {
     fn whole_lines_are_cut_and_pasted_one_per_caret() {
         let mut editor = Editor::new(buffer("carets-lines", "1\n2\n3\n4"));
         editor.apply(Command::SetCarets(vec![
-            (at(0, 0), at(0, 0)),
-            (at(0, 1), at(0, 1)),
-            (at(2, 1), at(2, 1)),
+            range(at(0, 0), at(0, 0)),
+            range(at(0, 1), at(0, 1)),
+            range(at(2, 1), at(2, 1)),
         ]));
         assert_eq!(editor.line_text(), "1\n3\n");
         editor.apply(Command::CutLine);
@@ -579,12 +619,12 @@ mod tests {
         assert_eq!(text(&editor), "foo bar\nfoobar z\nz");
         assert!(editor.apply(Command::SingleCaret));
         assert!(!editor.apply(Command::SingleCaret));
-        assert_eq!(editor.cursor(), at(2, 1));
+        assert_eq!(editor.caret_position(), at(2, 1));
         // Часть слова ищется и внутри слов; все вхождения - разом.
-        editor.apply(Command::SetCarets(vec![(at(0, 0), at(0, 2))]));
+        editor.apply(Command::SetCarets(vec![range(at(0, 0), at(0, 2))]));
         assert!(editor.apply(Command::SelectEvery));
         assert_eq!(carets(&editor), [(0, 2), (1, 2)]);
-        assert_eq!(editor.cursor(), at(0, 2));
+        assert_eq!(editor.caret_position(), at(0, 2));
         // Без слова под курсором искать нечего.
         place(&mut editor, 0, 3, false);
         editor.apply(Command::Type(" ".into()));

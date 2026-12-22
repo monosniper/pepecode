@@ -1,7 +1,7 @@
 //! Подсказки в коде из ответа сервера (`textDocument/inlayHint`).
 
 use lsp_types::{InlayHint, InlayHintLabel};
-use pepe_core::{Cursor, Inlay, Snapshot};
+use pepe_core::{Inlay, Snapshot, TextPosition};
 
 /// Подсказка из ответа сервера `hint` о тексте `text`: место в единицах UTF-16 становится
 /// местом в символах, подпись из частей - одной строкой.
@@ -20,7 +20,7 @@ pub fn inlay(text: &Snapshot, hint: InlayHint) -> Option<Inlay> {
     }
 
     Some(Inlay {
-        at: Cursor {
+        at: TextPosition {
             line,
             column: crate::lsp::column(&text.line(line), unit),
         },

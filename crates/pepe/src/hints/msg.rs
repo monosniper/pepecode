@@ -1,6 +1,6 @@
 use std::{ops::Range, path::PathBuf};
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{lang::syntax::Language, lsp::SignatureTrigger};
 
 use crate::{
@@ -25,7 +25,7 @@ pub struct HoveredWord {
 pub struct SignaturePosition {
     pub path: PathBuf,
     pub revision: u64,
-    pub at: Cursor,
+    pub at: TextPosition,
 }
 
 #[derive(Debug)]

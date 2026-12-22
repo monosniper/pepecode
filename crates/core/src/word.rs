@@ -40,7 +40,7 @@ pub(crate) fn count(chars: &mut Peekable<impl Iterator<Item = char>>, kind: Char
 
 /// Шаг по слову, как у `Motion::WordLeft`/`WordRight`: число символов в начале `chars`,
 /// занятых пробелами и следующим за ними словом - подряд идущими символами одного рода.
-pub fn word(chars: impl Iterator<Item = char>) -> usize {
+pub fn word_step_len(chars: impl Iterator<Item = char>) -> usize {
     let mut chars = chars.peekable();
     let spaces = count(&mut chars, CharKind::Space);
     let kind = chars.peek().map(|&ch| CharKind::of(ch));
@@ -54,8 +54,8 @@ mod tests {
 
     #[test]
     fn word_step_takes_spaces_then_one_kind() {
-        assert_eq!(word("foo(bar".chars()), 3);
-        assert_eq!(word("  (( x".chars()), 4);
-        assert_eq!(word("".chars()), 0);
+        assert_eq!(word_step_len("foo(bar".chars()), 3);
+        assert_eq!(word_step_len("  (( x".chars()), 4);
+        assert_eq!(word_step_len("".chars()), 0);
     }
 }

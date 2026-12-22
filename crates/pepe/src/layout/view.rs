@@ -1,15 +1,15 @@
 use std::sync::Arc;
 
-use pepe_ui::{draw::Area, picture::Picture};
+use pepe_ui::{draw::PixelRect, picture::Picture};
 
 use crate::exec::{
     ComponentId, SinglePublisher, ViewType,
-    view::{AreaId, AreaRef},
+    view::{AreaId, AreaKey},
 };
 
-pub const FRAME: AreaRef = AreaRef {
+pub const WINDOW_BACKGROUND: AreaKey = AreaKey {
     component: ComponentId::Layout,
-    area: AreaId::Frame,
+    area: AreaId::WindowBackground,
 };
 /// Значок приложения; сравнивается по адресу.
 #[derive(Clone, Debug)]
@@ -30,12 +30,12 @@ impl ViewType for Favicon {
 }
 
 /// Граница окна поверх всего.
-pub const RESIZE_BORDER: AreaRef = AreaRef {
+pub const RESIZE_BORDER: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::ResizeBorder,
 };
 /// Подсказка места под указателем.
-pub const LABEL: AreaRef = AreaRef {
+pub const TOOLTIP: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::Tooltip,
 };
@@ -60,13 +60,13 @@ impl ViewType for Split {
 /// Части окна между заголовком и строкой статуса; чего нет - нулевой ширины.
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct WindowLayoutView {
-    pub panel: Area,
+    pub panel: PixelRect,
     /// Свёрнутая панель файлов.
-    pub rail: Area,
+    pub collapsed_panel: PixelRect,
     /// Левая и правая панели редактора.
-    pub columns: [Area; 2],
+    pub columns: [PixelRect; 2],
     /// Зазор за панелью файлов и зазор между панелями редактора: за них тянут границы.
-    pub dividers: [Option<Area>; 2],
+    pub dividers: [Option<PixelRect>; 2],
 }
 
 pub struct WindowLayout;
@@ -78,17 +78,11 @@ impl ViewType for WindowLayout {
 }
 
 /// Углы панелей: скруглённые углы страниц поверх текста.
-pub const PANE_CORNERS: AreaRef = AreaRef {
+pub const PANE_CORNERS: AreaKey = AreaKey {
     component: ComponentId::Layout,
     area: AreaId::PaneCorners,
 };
-/// Строка ввода над редактором.
-pub const PROMPT: AreaRef = AreaRef {
-    component: ComponentId::Search,
-    area: AreaId::InputLine,
-};
-
 /// Точка окна под кнопкой проекта в заголовке: там встаёт меню проекта.
-pub fn project_menu_point(seen: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
-    super::project_menu_point(seen)
+pub fn project_menu_point(views: &crate::exec::ViewReader) -> Option<crate::exec::view::Point> {
+    super::project_menu_point(views)
 }

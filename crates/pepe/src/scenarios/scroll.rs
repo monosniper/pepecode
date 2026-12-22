@@ -1,6 +1,6 @@
 //! Прокрутка текста: колесо, пальцы, предел, показ курсора, полоса.
 
-use super::harness::{Harness, LINE, in_both_orders};
+use super::harness::{Harness, ROW_HEIGHT, in_both_orders};
 use crate::{
     exec::view::Point,
     texts::view::{Caret, Viewport},
@@ -19,12 +19,12 @@ fn drawn(h: &Harness, name: &str) -> f64 {
     let rows = h.rows(&h.text_area(name));
     let (place, text) = rows.first().expect("область не нарисована");
 
-    text.parse::<f64>().expect("номер ряда") + (h.top(name) - place.y) / LINE
+    text.parse::<f64>().expect("номер ряда") + (h.top(name) - place.y) / ROW_HEIGHT
 }
 
 /// С точностью до точки экрана.
 fn near(one: f64, other: f64) {
-    assert!((one - other).abs() < 1.0 / LINE, "{one} {other}");
+    assert!((one - other).abs() < 1.0 / ROW_HEIGHT, "{one} {other}");
 }
 
 fn over(h: &Harness, name: &str) -> Point {
@@ -58,7 +58,7 @@ fn clicks_add_up_and_the_way_fades() {
         near(drawn(h, "a.rs"), 15.0 - (first + 6.0) * left(20.0));
         h.wait(1000);
         near(drawn(h, "a.rs"), 15.0);
-        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.line, 0);
+        assert_eq!(h.see::<Caret>(&h.path("a.rs")).unwrap().position.line, 0);
     });
 }
 
@@ -211,13 +211,13 @@ fn caret_in_a_wrapped_line_is_shown_by_its_row() {
             h.key("Down");
         }
         let view = h.see::<Viewport>(&path).unwrap();
-        let cursor = h.see::<Caret>(&path).unwrap().cursor;
+        let position = h.see::<Caret>(&path).unwrap().position;
         let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
-        let page = (place.height / LINE).floor();
-        assert!(cursor.line == 0 && cursor.column > 0);
+        let page = (place.height / ROW_HEIGHT).floor();
+        assert!(position.line == 0 && position.column > 0);
         near(view.top, 41.0 - page);
-        let at = view.find((0, cursor.column)).expect("курсор виден");
-        assert_eq!(at.y, (page - 1.0) * LINE);
+        let at = view.find((0, position.column)).expect("курсор виден");
+        assert_eq!(at.y, (page - 1.0) * ROW_HEIGHT);
     });
 }
 
@@ -226,7 +226,7 @@ fn page_scrolls_with_the_caret() {
     in_both_orders(&[("a.rs", &lines())], |h| {
         h.open("a.rs", false);
         let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
-        let page = (place.height / LINE).floor();
+        let page = (place.height / ROW_HEIGHT).floor();
         h.key("PageDown");
         near(view(h, "a.rs").0, page);
         near(drawn(h, "a.rs"), 0.0);
@@ -237,7 +237,7 @@ fn page_scrolls_with_the_caret() {
         h.key("PageDown");
         near(drawn(h, "a.rs"), from);
         h.wait(1000);
-        let line = h.see::<Caret>(&h.path("a.rs")).unwrap().cursor.line as f64;
+        let line = h.see::<Caret>(&h.path("a.rs")).unwrap().position.line as f64;
         near(line, 2.0 * page);
         near(drawn(h, "a.rs"), (from + page).max(line + 1.0 - page));
     });
@@ -349,7 +349,7 @@ fn menu_at_the_text_rides_sideways() {
             h.key("Right");
         }
         h.menu_at_caret("a.rs");
-        let menu = crate::exec::view::AreaRef::new(
+        let menu = crate::exec::view::AreaKey::new(
             crate::exec::ComponentId::Popup,
             crate::exec::view::AreaId::Menu,
         );
@@ -377,7 +377,7 @@ fn menu_at_the_edge_waits_for_its_place_of_the_text() {
             h.key("Right");
         }
         h.menu_at_caret("a.rs");
-        let menu = crate::exec::view::AreaRef::new(
+        let menu = crate::exec::view::AreaKey::new(
             crate::exec::ComponentId::Popup,
             crate::exec::view::AreaId::Menu,
         );
@@ -460,7 +460,7 @@ fn page_of_a_wrapped_text_is_counted_in_rows() {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let place = crate::exec::place_of(&h.exec, &h.text_area("a.rs")).unwrap();
-        let page = (place.height / LINE).floor();
+        let page = (place.height / ROW_HEIGHT).floor();
         h.key("PageDown");
         h.key("PageDown");
         h.wait(1000);
@@ -480,8 +480,12 @@ fn every_caret_is_seen() {
             h.key("Alt+J");
         }
         let caret = h.see::<Caret>(&h.path("a.rs")).unwrap();
-        let columns: Vec<_> = caret.carets.iter().map(|(at, _)| at.column).collect();
+        let columns: Vec<_> = caret
+            .carets
+            .iter()
+            .map(|range| range.position.column)
+            .collect();
         assert_eq!(columns, [2, 5, 8]);
-        assert_eq!(caret.carets.last().unwrap().0, caret.cursor);
+        assert_eq!(caret.carets.last().unwrap().position, caret.position);
     });
 }

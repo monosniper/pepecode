@@ -1,7 +1,7 @@
 //! Строка сообщения Claude: поле на месте строки статуса, его вид и что под указателем.
 
 use pepe_ui::{
-    draw::{Area, DrawList, FieldLayout, UiStyle, pen::Pen},
+    draw::{DrawList, FieldLayout, PixelRect, UiStyle, parts::Painter},
     text::{UiText, t},
 };
 
@@ -9,10 +9,10 @@ use super::view::MESSAGE_LINE;
 use crate::{
     exec::{
         ComputeView, TrackingReader, ViewReader,
-        input::{Context, Cursor, HitInfo, InputSource, KeyAction},
-        view::{Area as AreaKey, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point},
+        input::{Context, CursorIcon, HitInfo, HitSpot, KeyAction},
+        view::{Area, AreaKind, AreaView, KeyHandling, Place, PlaceView, Point},
     },
-    status::view::STATUS,
+    status::view::STATUS_AREA,
     widget::{
         concat_actions,
         field::{self, Field},
@@ -41,7 +41,7 @@ pub(super) struct MessageLine {
     pub(super) field: Field,
 }
 
-impl ComputeView<AreaKey> for MessageLine {
+impl ComputeView<Area> for MessageLine {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
             key_handling: Some(KeyHandling {
@@ -63,26 +63,26 @@ impl ComputeView<AreaKey> for MessageLine {
 
 impl ComputeView<Place> for MessageLine {
     /// Строка статуса целиком.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let status = seen.place(&STATUS);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let status = views.place(&STATUS_AREA);
 
         status.map_or(PlaceView::default(), |(_, place)| place.rect.into())
     }
 }
 
 /// Место строки в окне.
-fn area(seen: &ViewReader) -> Option<Area> {
-    let rect = seen.place(&MESSAGE_LINE)?.1.rect;
+fn area(views: &ViewReader) -> Option<PixelRect> {
+    let rect = views.place(&MESSAGE_LINE)?.1.rect;
 
     Some(rect.area()).filter(|area| area.width > 0 && area.height > 0)
 }
 
 /// Поле в окне и угол строки.
-pub(super) fn spot(seen: &ViewReader) -> Option<(FieldLayout, Area)> {
-    let area = area(seen)?;
+pub(super) fn field_and_line(views: &ViewReader) -> Option<(FieldLayout, PixelRect)> {
+    let area = area(views)?;
     let label = t(UiText::ClaudeLabel);
-    let spot = with_measuring_pen(seen.look(), seen.fonts(), |pen| {
-        pen.status_field(area.width, label)
+    let spot = with_measuring_pen(views.style(), views.fonts(), |painter| {
+        painter.status_field(area.width, label)
     });
 
     Some((spot, area))
@@ -90,8 +90,8 @@ pub(super) fn spot(seen: &ViewReader) -> Option<(FieldLayout, Area)> {
 
 impl MessageLine {
     /// Над полем - курсор текста, нажатия считаются в символ; остальное нажатие клавиш не берёт.
-    pub(super) fn under(&self, at: Point, seen: &ViewReader) -> HitInfo {
-        let Some((spot, area)) = spot(seen) else {
+    pub(super) fn under(&self, at: Point, views: &ViewReader) -> HitInfo {
+        let Some((spot, area)) = field_and_line(views) else {
             return HitInfo::default();
         };
         let x = at.x - area.left as f64;
@@ -105,32 +105,32 @@ impl MessageLine {
                 ..HitInfo::default()
             };
         }
-        let by = (seen.fonts(), seen.look().scale);
+        let by = (views.fonts(), views.style().scale);
 
         HitInfo {
-            source: InputSource::Text,
-            cursor: Cursor::Text,
+            spot: HitSpot::Text,
+            cursor_icon: CursorIcon::Text,
             click_group: (
                 0,
-                pepe_ui::draw::pen::field_at(by, spot, self.field.input(), x),
+                pepe_ui::draw::parts::char_at_x(by, spot, self.field.input(), x),
             ),
             ..HitInfo::default()
         }
     }
 
-    pub(super) fn paint(&self, (look, seen): (&UiStyle, &ViewReader), out: &mut DrawList) {
-        let Some(area) = area(seen) else {
+    pub(super) fn paint(&self, (style, views): (&UiStyle, &ViewReader), out: &mut DrawList) {
+        let Some(area) = area(views) else {
             return;
         };
-        let lit = seen.hovered_source(&MESSAGE_LINE) == Some(InputSource::Text);
+        let hovered = views.hovered_spot(&MESSAGE_LINE) == Some(HitSpot::Text);
         let (label, input) = (t(UiText::ClaudeLabel), self.field.input());
         out.part(area, |out| {
-            let mut pen = Pen {
+            let mut painter = Painter {
                 out,
-                look,
-                fonts: seen.fonts(),
+                style,
+                fonts: views.fonts(),
             };
-            pen.status_prompt((area.width, area.height), label, input, lit);
+            painter.status_prompt((area.width, area.height), label, input, hovered);
         });
     }
 }

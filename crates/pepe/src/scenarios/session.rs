@@ -3,7 +3,7 @@
 use std::{fs, path::Path, time::Duration};
 
 use pepe_lib::session::{
-    places::places,
+    file_view_states::file_view_states,
     projects::{parse, session_name},
     rescue_files,
 };
@@ -87,7 +87,7 @@ fn window_that_changed_only_its_size_is_remembered_and_survives_a_crash() {
         for _ in 0..3 {
             h.exec.handle_internal_panic();
         }
-        assert!(h.exec.crashed());
+        assert!(h.exec.has_crashed());
         assert_eq!(state(h, "window").as_deref(), Some("600 300"));
     });
 }
@@ -155,7 +155,7 @@ fn project_does_not_change_without_the_answer_about_the_edits() {
 }
 
 #[test]
-fn panic_of_the_guard_keeps_the_project() {
+fn panic_of_unsaved_changes_keeps_the_project() {
     in_both_orders(FILES, |h| {
         let root = h.see::<Project>(&()).unwrap().clone();
         h.open("a.rs", false);
@@ -254,10 +254,10 @@ fn places_of_closed_files_are_remembered_in_the_session() {
         h.settle();
         due(h);
         let text = session(h).unwrap();
-        let kept = places(text.as_bytes());
+        let kept = file_view_states(text.as_bytes());
         assert_eq!(kept.len(), 1, "{text}");
         assert_eq!(kept[0].0, h.path("a.rs"));
-        assert_eq!(kept[0].1.carets[0].1.column, 5);
+        assert_eq!(kept[0].1.carets[0].position.column, 5);
     });
 }
 
@@ -287,10 +287,10 @@ fn session_of_the_previous_root_read_late_is_dropped() {
         let a = h.path("a.rs").display().to_string();
         fs::write(&file, format!("place 0.0-0.3;0.0;0;0; {a}\n")).unwrap();
         let other = other(h);
-        let places = places(&fs::read(&file).unwrap());
+        let file_view_states = file_view_states(&fs::read(&file).unwrap());
         let answer =
             crate::exec::work::Answer::Fresh(Box::new(crate::session::msg::SavedSession {
-                places,
+                file_view_states,
                 ..Default::default()
             }));
         // Сеанс нового корня ещё не прочитан, а прежний дочитан.
@@ -435,14 +435,16 @@ fn review_window_neither_reads_nor_writes_the_session() {
 #[test]
 fn project_menu_without_a_point_stands_at_the_left_edge() {
     in_both_orders(FILES, |h| {
-        let origin = crate::exec::view::Origin {
+        let cause = crate::exec::view::OpenCause {
             action: crate::exec::input::Action::MainMenu,
-            source: crate::exec::input::InputSource::Keyboard,
+            spot: crate::exec::input::HitSpot::Keyboard,
         };
-        h.exec
-            .send(crate::session::msg::SessionMsg::Menu { origin, at: None });
+        h.exec.send(crate::session::msg::SessionMsg::Menu {
+            origin: cause,
+            at: None,
+        });
         h.settle();
-        let menu = crate::exec::view::AreaRef {
+        let menu = crate::exec::view::AreaKey {
             component: ComponentId::Popup,
             area: crate::exec::view::AreaId::Menu,
         };
@@ -466,7 +468,7 @@ fn session_written_by_main_is_read() {
         let split = h.see::<crate::layout::view::Split>(&()).unwrap();
         assert_eq!((split.panel, split.left_share), (0.0, 0.3));
         let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
         assert_eq!((caret.line, caret.column), (2, 3));
         assert_eq!(
             h.see::<crate::texts::view::Text>(&c).unwrap().wraps,
@@ -533,7 +535,7 @@ fn written_session_is_read_back_the_same() {
         again.begin();
         assert_eq!(again.tabs(), h.tabs(), "{text}");
         let c = again.path("c.rs");
-        let caret = again.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        let caret = again.see::<crate::texts::view::Caret>(&c).unwrap().position;
         assert_eq!(caret.line, 1, "{text}");
         let wraps = again.see::<crate::texts::view::Text>(&c).unwrap().wraps;
         assert_eq!(wraps, h.see::<crate::texts::view::Text>(&c).unwrap().wraps);
@@ -554,7 +556,7 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         h.settle();
         h.open("c.rs", false);
         let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
         assert_eq!((caret.line, caret.column), (2, 8));
         // Цель перехода важнее места.
         h.close("c.rs");
@@ -567,7 +569,7 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         h.exec
             .send(crate::texts::msg::TextsMsg::Open { path, at, how });
         h.settle();
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
         assert_eq!((caret.line, caret.column), (1, 0));
     });
 }
@@ -597,7 +599,7 @@ fn recent(h: &Harness) -> (Vec<String>, usize) {
     (names.collect(), view.selected)
 }
 
-const WELCOME: crate::exec::view::AreaRef = crate::session::view::WELCOME;
+const WELCOME: crate::exec::view::AreaKey = crate::session::view::WELCOME;
 
 #[test]
 fn welcome_lists_the_recent_projects_that_are_there_and_takes_the_keys() {
@@ -650,14 +652,14 @@ fn welcome_rows_are_pressed_and_forgotten_by_the_pointer() {
     for reversed in [false, true] {
         let mut h = welcomed(reversed);
         let p1 = h.label(&WELCOME, "p1");
-        h.press(p1, crate::exec::input::Button::Right);
+        h.click_at(p1, crate::exec::input::Button::Right);
         h.settle();
         assert_eq!(recent(&h).1, 2, "правая кнопка выбирает строку");
         h.key("Enter");
         h.settle();
         assert_eq!(recent(&h).0, ["p2"], "пункт меню убирает проект");
         let p2 = h.label(&WELCOME, "p2");
-        h.press(p2, crate::exec::input::Button::Left);
+        h.click_at(p2, crate::exec::input::Button::Left);
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&h.path("p2")));
     }
@@ -689,25 +691,25 @@ fn second_folder_choice_waits_for_the_first() {
     for reversed in [false, true] {
         let mut h = welcomed(reversed);
         h.key("Ctrl+O");
-        let signs = |h: &Harness| {
+        let indicators = |h: &Harness| {
             let working = h.see::<crate::exec::view::WorkIndicators>(&()).unwrap();
-            let choosing = working
-                .iter()
-                .filter(|(sign, _)| *sign == crate::registry::WorkIndicator::Choosing);
+            let choosing = working.iter().filter(|(indicator, _)| {
+                *indicator == crate::registry::WorkIndicator::ChoosingFolder
+            });
 
             choosing.count()
         };
-        assert_eq!(signs(&h), 1);
-        let first = h.start();
+        assert_eq!(indicators(&h), 1);
+        let first = h.run_works();
         assert_eq!(first.len(), 1);
         h.key("Ctrl+O");
         assert!(
-            h.start().is_empty(),
+            h.run_works().is_empty(),
             "второго окошка, пока открыто первое, нет"
         );
         h.finish(first);
         h.settle();
-        assert_eq!(signs(&h), 0);
+        assert_eq!(indicators(&h), 0);
     }
 }
 
@@ -814,7 +816,7 @@ fn session_is_not_written_over_before_it_is_read() {
         h.advance_clock(Duration::from_secs(3));
         h.exec.wake();
         // Чтение ещё не исполнено, а срок записи пришёл: пишется только окно.
-        let works = h.start();
+        let works = h.run_works();
         h.finish(works);
         h.settle();
         assert!(fs::read_to_string(&file).unwrap().contains("tab "));
@@ -832,7 +834,7 @@ fn places_survive_a_panic_of_the_session() {
         h.settle();
         h.open("c.rs", false);
         let c = h.path("c.rs");
-        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().cursor;
+        let caret = h.see::<crate::texts::view::Caret>(&c).unwrap().position;
         assert_eq!(caret.line, 1);
     });
 }
@@ -847,7 +849,7 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
         h.settle();
         h.key("Ctrl+S");
         // Запись исполнена и доставлена; забывание аварийной копии ещё в очереди работ.
-        let works = h.start();
+        let works = h.run_works();
         h.finish(works);
         assert!(!h.dirty("a.rs"));
         assert_eq!(h.rescued("a.rs").as_deref(), Some("правка\n"));
@@ -856,7 +858,7 @@ fn rescue_after_a_save_outlives_the_forget_of_that_save() {
         for _ in 0..3 {
             h.exec.handle_internal_panic();
         }
-        assert!(h.exec.crashed());
+        assert!(h.exec.has_crashed());
         assert_eq!(h.rescued("a.rs").as_deref(), Some(text.as_str()), "спасено");
         h.settle();
         assert!(h.exec.should_close());
@@ -1014,7 +1016,7 @@ fn rescue_without_a_project_is_restored_and_forgotten_by_its_write() {
     }
 }
 
-/// Паника `Session` в любом месте раздачи прочитанного сеанса: вкладки прошлого сеанса либо
+/// Паника `Session` в любом месте восстановления прочитанного сеанса: вкладки прошлого сеанса либо
 /// открыты, либо остались в его файле - запись по сроку не затирает их пустым сеансом.
 #[test]
 fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
@@ -1056,7 +1058,7 @@ fn panic_while_the_session_is_handed_out_keeps_its_tabs() {
     }
 }
 
-/// Паника `Session` в любом месте раздачи прочитанного сеанса или до неё: сеанс читается снова,
+/// Паника `Session` в любом месте восстановления прочитанного сеанса или до неё: сеанс читается снова,
 /// его вкладки открыты.
 #[test]
 fn panic_while_the_session_is_handed_out_opens_its_tabs_after_all() {
@@ -1252,7 +1254,7 @@ fn rescue_stays_when_the_text_is_edited_during_its_write() {
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        let works = h.start();
+        let works = h.run_works();
         h.key("x");
         h.finish(works);
         h.settle();
@@ -1293,7 +1295,7 @@ fn rescue_of_the_edit_made_during_the_write_stays() {
         h.key("Enter");
         h.settle();
         h.key("Ctrl+S");
-        let works = h.start();
+        let works = h.run_works();
         h.key("x");
         let text = h.text("a.rs");
         h.exec.handle_internal_panic();

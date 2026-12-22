@@ -22,10 +22,10 @@ use std::{
 impl Files {
     /// Читает каталог `dir`; прежнее его чтение больше не ждут. `loud` - просьба пользователя:
     /// значок работы и отказ словами, иначе нечитаемый каталог пуст.
-    pub(super) fn list(&mut self, dir: PathBuf, loud: bool, cx: &mut Cx<Self>) {
+    pub(super) fn read_dir(&mut self, dir: PathBuf, loud: bool, cx: &mut Cx<Self>) {
         let of = dir.clone();
-        let query = Query::new(WorkQueue::Reads, move |world| {
-            let read = world.list_dir(&of);
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            let read = system.list_dir(&of);
 
             read.map_err(|error| format!("{}: {error}", of.display()))
         });
@@ -43,7 +43,7 @@ impl Files {
     }
 
     /// Корень и раскрытые каталоги - заново.
-    pub(super) fn list_all(&mut self, cx: &mut Cx<Self>) {
+    pub(super) fn reread_all(&mut self, cx: &mut Cx<Self>) {
         let Some(shelf) = self.tree.get(&()).filter(|it| has_project(it)) else {
             return;
         };
@@ -54,7 +54,7 @@ impl Files {
             .chain(open.map(|node| node.path.clone()))
             .collect();
         for dir in dirs {
-            self.list(dir, false, cx);
+            self.read_dir(dir, false, cx);
         }
     }
 
@@ -78,7 +78,7 @@ impl Files {
             }
         }
         for dir in dirs {
-            self.list(dir, false, cx);
+            self.read_dir(dir, false, cx);
         }
     }
 
@@ -109,7 +109,7 @@ impl Files {
         let rows = shelf.rows(page);
         shelf.scroll.scroll_by(0.0, rows, cx.now);
         for dir in unread {
-            self.list(dir, false, cx);
+            self.read_dir(dir, false, cx);
         }
         self.expand_pending(cx);
         self.apply_pending_selection(cx);
@@ -128,7 +128,7 @@ impl Files {
             let dir = (self.tree.get_mut(&(), cx))
                 .and_then(|shelf| shelf.tree.toggle(row).map(Path::to_owned));
             if let Some(dir) = dir {
-                self.list(dir, false, cx);
+                self.read_dir(dir, false, cx);
             }
         }
     }

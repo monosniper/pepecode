@@ -4,13 +4,13 @@ use std::{collections::BTreeSet, path::PathBuf, time::Instant};
 
 use pepe_core::Tree;
 use pepe_ui::draw::{
-    Area as Field, InputView, UiStyle,
-    pen::{TreeEdit, row_height, tree_field_spot, tree_node, tree_rows},
+    InputView, PixelRect, UiStyle,
+    parts::{TreeEdit, row_height, tree_node, tree_row_field_layout, tree_rows},
 };
 
 use super::{
     TREE_ACTS,
-    view::{ExpandedFolders, FileTree, FileTreeView, NameFieldPlace, TREE, TreeRowView},
+    view::{ExpandedFolders, FileTree, FileTreeView, NameFieldRect, TREE, TreeRowView},
 };
 use crate::{
     exec::{
@@ -61,12 +61,12 @@ impl TreeState {
     pub(super) fn under(
         &self,
         at: Point,
-        area: Field,
+        area: PixelRect,
         naming: Option<&NameFieldView>,
-        (look, now): (&UiStyle, Instant),
+        (style, now): (&UiStyle, Instant),
     ) -> Option<usize> {
         let edit = tree_edit(&self.tree, naming);
-        let size = (row_height(look.scale.ui), area.height);
+        let size = (row_height(style.scale.ui), area.height);
         let count = tree_rows(self.tree.nodes().len(), edit);
         let line = self.scroll.row_at(at.y, size, count, now)?;
 
@@ -75,8 +75,8 @@ impl TreeState {
 }
 
 /// Сколько строк помещается в дерево высотой `height`.
-pub(super) fn page(height: f64, look: &UiStyle) -> f64 {
-    height / row_height(look.scale.ui) as f64
+pub(super) fn page(height: f64, style: &UiStyle) -> f64 {
+    height / row_height(style.scale.ui) as f64
 }
 
 /// Поле имени среди строк дерева; строки, которую переименовывают, нет - `None`.
@@ -114,11 +114,11 @@ impl ComputeView<ExpandedFolders> for TreeState {
 }
 
 impl ComputeView<FileTree> for TreeState {
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> FileTreeView {
-        let height = seen
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> FileTreeView {
+        let height = views
             .place(&TREE)
             .map_or(0.0, |(_, place)| place.rect.height);
-        let page = page(height, seen.look());
+        let page = page(height, views.style());
         let nodes = self.tree.nodes().iter().enumerate();
         let shown = nodes.skip(self.scroll.top() as usize);
         let shown = shown.take(page.ceil() as usize + 1);
@@ -126,7 +126,7 @@ impl ComputeView<FileTree> for TreeState {
         FileTreeView {
             count: self.tree.nodes().len(),
             selected: self.tree.selected(),
-            marked: self.tree.selected_nodes().len(),
+            marked: self.tree.marked_nodes().len(),
             top: self.scroll.top(),
             lines: shown
                 .map(|(row, node)| TreeRowView::new(node, self.tree.is_marked(row)))
@@ -152,14 +152,14 @@ impl ComputeView<Area> for TreeState {
     }
 }
 
-impl ComputeView<NameFieldPlace> for TreeState {
+impl ComputeView<NameFieldRect> for TreeState {
     /// Едет вместе с деревом.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> Option<PlaceView> {
-        let edit = tree_edit(&self.tree, seen.read::<NameField>(&()))?;
-        let (_, place) = seen.place(&TREE)?;
-        let (area, scale) = (place.rect, seen.look().scale);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<PlaceView> {
+        let edit = tree_edit(&self.tree, views.read::<NameField>(&()))?;
+        let (_, place) = views.place(&TREE)?;
+        let (area, scale) = (place.rect, views.style().scale);
         let row = row_height(scale.ui) as f64;
-        let spot = tree_field_spot(scale, area.width as usize, (edit.depth, 0)).rect;
+        let spot = tree_row_field_layout(scale, area.width as usize, (edit.depth, 0)).rect;
         let y = (edit.at as f64 - self.scroll.top()) * row + f64::from(spot.top);
         let rect = Rect::new(
             area.x + f64::from(spot.left),

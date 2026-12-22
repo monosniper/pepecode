@@ -35,7 +35,7 @@ pub enum WorkQueue {
     /// Чтение буфера обмена: по порядку.
     Clipboard,
     /// Отправка уведомлений и вопросов процессу сервера языка: по порядку.
-    Server(ServerProcess),
+    Process(ProcessQueue),
     /// Команды git проекта.
     Git,
     /// Рисование страниц PDF: свежие просьбы первыми, чтения файлов не ждут.
@@ -44,7 +44,7 @@ pub enum WorkQueue {
 
 /// Процесс очереди работ; строит только `Subscription`.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
-pub struct ServerProcess(SubscriptionId);
+pub struct ProcessQueue(SubscriptionId);
 
 impl WorkQueue {
     /// Сколько работ очереди идёт сразу.
@@ -56,7 +56,7 @@ impl WorkQueue {
             // с полпути.
             // Ветки с сервера читаются минутами и авторов строк не держат.
             WorkQueue::Programs | WorkQueue::FileOps | WorkQueue::Search | WorkQueue::Git => 16,
-            WorkQueue::Writes | WorkQueue::Clipboard | WorkQueue::Server(_) => 1,
+            WorkQueue::Writes | WorkQueue::Clipboard | WorkQueue::Process(_) => 1,
         }
     }
 
@@ -192,32 +192,32 @@ pub struct Query<V> {
 }
 
 impl<V> Query<V> {
-    pub fn new(lane: WorkQueue, run: impl FnOnce(&dyn System) -> V + Send + 'static) -> Self {
-        Self::with(lane, QueryJob::Run(Box::new(run)))
+    pub fn new(queue: WorkQueue, run: impl FnOnce(&dyn System) -> V + Send + 'static) -> Self {
+        Self::with(queue, QueryJob::Run(Box::new(run)))
     }
 
     /// Долгая работа, которая бросается, когда её ответ больше не нужен.
     pub fn cancellable(
-        lane: WorkQueue,
+        queue: WorkQueue,
         run: impl FnOnce(&dyn System, &CancelToken) -> V + Send + 'static,
     ) -> Self {
         let needed = Arc::new(());
         let wanted = CancelToken(Arc::downgrade(&needed));
-        let job = QueryJob::Run(Box::new(move |world: &dyn System| run(world, &wanted)));
+        let job = QueryJob::Run(Box::new(move |system: &dyn System| run(system, &wanted)));
 
         Query {
             needed,
-            ..Self::with(lane, job)
+            ..Self::with(queue, job)
         }
     }
 
     /// Работа с ходом: номер каждого начатого шага она отдаёт в `step`, номера приходят владельцу
     /// сообщениями до ответа (`Cx::query_with_progress`); у отменённой работы - не приходят.
     pub fn with_progress(
-        lane: WorkQueue,
+        queue: WorkQueue,
         run: impl FnOnce(&dyn System, &dyn Fn(usize)) -> V + Send + 'static,
     ) -> Self {
-        Self::with(lane, QueryJob::WithProgress(Box::new(run)))
+        Self::with(queue, QueryJob::WithProgress(Box::new(run)))
     }
 
     /// Вопрос процессу подписки `sub`.
@@ -228,17 +228,17 @@ impl<V> Query<V> {
         Self::with(sub.queue(), QueryJob::AskProcess(Box::new(send)))
     }
 
-    /// Вопрос `question` о `about`, ответ на который помнит очередь работ `lane`; годится ли
+    /// Вопрос `question` о `about`, ответ на который помнит очередь работ `queue`; годится ли
     /// сохранённый, решает работа: она отдаёт его же или новый.
     pub fn revalidating(
-        lane: WorkQueue,
+        queue: WorkQueue,
         (about, question): (DependsOn, String),
         run: impl FnOnce(&dyn System, Option<V>) -> V + Send + 'static,
     ) -> Self
     where
         V: CacheableAnswer,
     {
-        Self::with(lane, QueryJob::Revalidate(Box::new(run))).cached_for(about, question)
+        Self::with(queue, QueryJob::Revalidate(Box::new(run))).cached_for(about, question)
     }
 
     fn with(queue: WorkQueue, job: QueryJob<V>) -> Self {
@@ -269,10 +269,10 @@ impl<V> Query<V> {
         }
     }
 
-    /// Пока работа не кончена и не отменена, показан значок `sign`.
-    pub fn indicator(self, sign: WorkIndicator) -> Self {
+    /// Пока работа не кончена и не отменена, показан значок `indicator`.
+    pub fn indicator(self, indicator: WorkIndicator) -> Self {
         Query {
-            indicator: Some(sign),
+            indicator: Some(indicator),
             ..self
         }
     }
@@ -282,8 +282,8 @@ impl<V> Query<V> {
     where
         V: CacheableAnswer,
     {
-        let recall: LookupCacheFn<V> = Box::new(move |caches, lane| {
-            let Some(memory) = V::answer_cache(caches, lane) else {
+        let recall: LookupCacheFn<V> = Box::new(move |caches, queue| {
+            let Some(memory) = V::answer_cache(caches, queue) else {
                 return ([None, None], Box::new(|_, fresh| Some(fresh)));
             };
             let version = memory.version(&about);
@@ -294,7 +294,7 @@ impl<V> Query<V> {
                 if !fresh.is_cacheable() {
                     return shown.is_none().then_some(fresh);
                 }
-                if let Some(memory) = V::answer_cache(caches, lane) {
+                if let Some(memory) = V::answer_cache(caches, queue) {
                     memory.cache.put(key, fresh.clone(), V::CACHE_LIMIT);
                 }
 
@@ -316,7 +316,7 @@ impl Query<ClipboardRead> {
     pub fn paste() -> Self {
         Self::with(
             WorkQueue::Clipboard,
-            QueryJob::StartThenWait(Box::new(|world| world.paste())),
+            QueryJob::StartThenWait(Box::new(|system| system.paste())),
         )
     }
 }
@@ -377,7 +377,7 @@ impl PreparedQuery {
             cache_lookup: recall,
         } = query;
         let lost = reply.clone();
-        let begin: BeginFn = Box::new(move |caches, id, sender, world| {
+        let begin: BeginFn = Box::new(move |caches, id, sender, system| {
             let ([shown, known], remember) = recall
                 .map(|recall| recall(caches, queue))
                 .map_or(([None, None], None), |(known, remember)| {
@@ -396,17 +396,17 @@ impl PreparedQuery {
             };
             let run: RunFn = match job {
                 QueryJob::Run(job) => {
-                    Box::new(move |world| WorkOutcome::Answer(finish(job(world))))
+                    Box::new(move |system| WorkOutcome::Answer(finish(job(system))))
                 }
                 QueryJob::Revalidate(job) => {
-                    Box::new(move |world| WorkOutcome::Answer(finish(job(world, known))))
+                    Box::new(move |system| WorkOutcome::Answer(finish(job(system, known))))
                 }
                 QueryJob::StartThenWait(ask) => {
-                    let wait = ask(world);
+                    let wait = ask(system);
 
                     Box::new(move |_| WorkOutcome::Answer(finish(wait())))
                 }
-                QueryJob::WithProgress(job) => Box::new(move |world| {
+                QueryJob::WithProgress(job) => Box::new(move |system| {
                     let step = |number| {
                         if let Some(step) = &step {
                             // Исполнителя нет: слушать некому.
@@ -414,15 +414,15 @@ impl PreparedQuery {
                         }
                     };
 
-                    WorkOutcome::Answer(finish(job(world, &step)))
+                    WorkOutcome::Answer(finish(job(system, &step)))
                 }),
-                QueryJob::AskProcess(send) => Box::new(move |world| {
+                QueryJob::AskProcess(send) => Box::new(move |system| {
                     let answer = move |value| {
                         // Исполнителя нет: слушать некому.
                         let _ = sender.send(BackgroundMessage::Reply(id, finish(value)));
                     };
                     send(
-                        world,
+                        system,
                         PendingReply {
                             id,
                             send: Box::new(answer),
@@ -467,7 +467,7 @@ pub(super) enum WorkOp {
         invalidation: Invalidation,
         run: WorkFn<()>,
     },
-    /// Ответы памяти очереди работ `lane` о том, что назвал `touch`, устарели.
+    /// Ответы в кэше очереди `queue` о том, что назвал `invalidation`, устарели.
     Invalidate {
         queue: WorkQueue,
         invalidation: Invalidation,

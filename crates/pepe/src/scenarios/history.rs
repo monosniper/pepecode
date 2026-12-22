@@ -15,16 +15,16 @@ const FILES: &[(&str, &str)] = &[
     ("c.txt", "c1\nc2\n"),
 ];
 
-fn go(h: &mut Harness, name: &str, line: usize) {
+fn jump(h: &mut Harness, name: &str, line: usize) {
     let (path, at, cause) = (h.path(name), (line, 0).into(), JumpCause::Jump);
-    h.exec.send(TextsMsg::MoveCursor { path, at, cause });
+    h.exec.send(TextsMsg::MoveCaret { path, at, cause });
 }
 
 /// Показанный файл и строка курсора.
 fn here(h: &Harness) -> (String, usize) {
     let shown = h.see::<crate::panes::view::ShownFiles>(&()).unwrap();
     let path = shown.active().unwrap();
-    let line = h.see::<Caret>(path).unwrap().cursor.line;
+    let line = h.see::<Caret>(path).unwrap().position.line;
 
     (
         path.file_name().unwrap().to_string_lossy().into_owned(),
@@ -55,7 +55,7 @@ fn at(name: &str, line: usize) -> (String, usize) {
 fn steps_lead_back_and_forward_through_files_and_places() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         h.open("b.txt", false);
         h.key("Down");
         h.key("Ctrl+Tab");
@@ -89,7 +89,7 @@ fn steps_lead_back_and_forward_through_files_and_places() {
 fn closed_file_of_the_history_is_read_again() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         h.open("b.txt", false);
         h.close("a.txt");
         h.settle();
@@ -110,12 +110,12 @@ fn every_choice_of_a_tab_or_a_panel_is_a_leaving() {
         ("клавиша", |h| h.key("Ctrl+Tab")),
         ("вкладка", |h| {
             let at = h.tab("b.txt");
-            h.press(at, Button::Left);
+            h.click_at(at, Button::Left);
         }),
         ("панель", |h| h.key("Ctrl+2")),
         ("вкладка другой панели", |h| {
             let at = h.tab("c.txt");
-            h.press(at, Button::Left);
+            h.click_at(at, Button::Left);
         }),
         ("текст другой панели", |h| {
             h.click(&h.text_area("c.txt"), 1, 0);
@@ -127,7 +127,7 @@ fn every_choice_of_a_tab_or_a_panel_is_a_leaving() {
             h.open("c.txt", true);
             h.key("Ctrl+1");
             h.open("a.txt", false);
-            go(h, "a.txt", 3);
+            jump(h, "a.txt", 3);
             choose(h);
             assert_ne!(here(h), at("a.txt", 3), "{name}");
             h.key("Alt+Left");
@@ -161,7 +161,7 @@ fn jumps_while_searching_leave_no_history() {
         ("файл в соседней панели", |h| {
             h.open("b.txt", true)
         }),
-        ("место", |h| go(h, "a.txt", 3)),
+        ("место", |h| jump(h, "a.txt", 3)),
         ("место в другом файле", |h| {
             let (path, at) = (h.path("c.txt"), Some((1, 0).into()));
             let how = OpenParams {
@@ -178,19 +178,19 @@ fn jumps_while_searching_leave_no_history() {
         }),
         ("щелчок по вкладке", |h| {
             let at = h.tab("c.txt");
-            h.press(at, Button::Left);
+            h.click_at(at, Button::Left);
         }),
     ];
-    for (name, jump) in sources {
+    for (name, make_jump) in sources {
         for searching in [false, true] {
             in_both_orders(FILES, |h| {
                 h.open("c.txt", false);
                 h.open("a.txt", false);
-                go(h, "a.txt", 1);
+                jump(h, "a.txt", 1);
                 if searching {
                     h.key("Ctrl+F");
                 }
-                jump(h);
+                make_jump(h);
                 if searching {
                     h.key("Esc");
                 }
@@ -211,7 +211,7 @@ fn jumps_while_searching_leave_no_history() {
 fn search_leaves_the_place_it_began_at() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 1);
+        jump(h, "a.txt", 1);
         h.key("Ctrl+F");
         h.type_in("foo");
         h.work();
@@ -235,7 +235,7 @@ fn search_leaves_the_place_it_began_at() {
 fn selected_in_the_preview_is_a_leaving_and_the_preview_is_not() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         h.peek("b.txt");
         h.settle();
         h.key("Esc");
@@ -257,7 +257,7 @@ fn selected_in_the_preview_is_a_leaving_and_the_preview_is_not() {
 fn places_follow_the_renamed_file() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         h.open("b.txt", false);
         h.close("a.txt");
         h.rename("a.txt", "d.txt");
@@ -272,7 +272,7 @@ fn places_follow_the_renamed_file() {
 fn another_project_has_its_own_history() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         let (root, other) = (h.path(""), h.path("другой"));
         std::fs::create_dir_all(&other).unwrap();
         h.exec.set_project(other);
@@ -291,7 +291,7 @@ fn another_project_has_its_own_history() {
 fn history_outlives_its_panic() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        go(h, "a.txt", 3);
+        jump(h, "a.txt", 3);
         h.panic_at(ComponentId::History, ComponentCall::Handle, 0);
         h.key("Alt+Left");
         h.assert_panicked();
@@ -307,7 +307,7 @@ fn history_remembers_a_hundred_places() {
     in_both_orders(&[("a.txt", &text)], |h| {
         h.open("a.txt", false);
         for line in 1..=120 {
-            go(h, "a.txt", line);
+            jump(h, "a.txt", line);
         }
         let way = way(h);
         assert_eq!(way.len(), 100);

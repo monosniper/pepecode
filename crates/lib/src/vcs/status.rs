@@ -7,7 +7,7 @@ use pepe_ui::git_status::GitStatus;
 
 /// Состояния файлов каталога; без блокировки индекса: вопрос не пишет в `.git` и не будит
 /// слежку за ним.
-pub const STATUS: [&str; 6] = [
+pub const STATUS_COMMAND: [&str; 6] = [
     "--no-optional-locks",
     "status",
     "--porcelain=v2",
@@ -132,7 +132,7 @@ mod tests {
         std::fs::write(root.join("skip/x"), "").unwrap();
         std::fs::write(root.join("new.rs"), "").unwrap();
         let top = run(&["rev-parse", "--show-toplevel"]);
-        let listed = run(&STATUS);
+        let listed = run(&STATUS_COMMAND);
         let mut parsed = parse(&format!("{}\0{listed}", top.trim_end()));
         parsed.sort_by(|a, b| a.0.cmp(&b.0));
         let top = PathBuf::from(top.trim_end());

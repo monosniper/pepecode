@@ -2,7 +2,7 @@
 
 use std::sync::{Arc, Weak, mpsc::Sender};
 
-use super::{FinishFn, RequestId, ServerProcess, WorkQueue};
+use super::{FinishFn, ProcessQueue, RequestId, WorkQueue};
 use crate::{exec::Msg, system::System};
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
@@ -12,7 +12,7 @@ pub struct SubscriptionId(u64);
 pub trait SubscriptionSource: Send + 'static {
     type Item: Send + 'static;
 
-    fn open(self, world: &dyn System, feed: SubscriptionSender<Self::Item>);
+    fn open(self, system: &dyn System, feed: SubscriptionSender<Self::Item>);
 }
 
 /// Конец подписки у `System`: каждое значение уходит владельцу сообщением.
@@ -72,7 +72,7 @@ impl Subscription {
 
     /// Очередь работ процесса.
     pub fn queue(&self) -> WorkQueue {
-        WorkQueue::Server(ServerProcess(self.id))
+        WorkQueue::Process(ProcessQueue(self.id))
     }
 
     pub(in crate::exec) fn open<S: SubscriptionSource>(
@@ -82,12 +82,12 @@ impl Subscription {
     ) -> (Subscription, NewSubscription) {
         let (id, alive) = (SubscriptionId(number), Arc::new(()));
         let weak = Arc::downgrade(&alive);
-        let open = move |world: &dyn System, sender: Sender<BackgroundMessage>| {
+        let open = move |system: &dyn System, sender: Sender<BackgroundMessage>| {
             let send = Arc::new(move |it| {
                 // Исполнителя нет: слушать некому.
                 let _ = sender.send(BackgroundMessage::Item(id, item(it)));
             });
-            stream.open(world, SubscriptionSender { id, send });
+            stream.open(system, SubscriptionSender { id, send });
         };
 
         (

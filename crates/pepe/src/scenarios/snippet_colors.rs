@@ -1,14 +1,14 @@
 //! Цвета кусков строк: строки найденного по проекту окрашены по разбору всего своего файла с
 //! места куска в строке.
 
-use pepe_lib::lang::syntax::colors;
+use pepe_lib::lang::syntax::parse;
 use pepe_ui::{
     draw::Item,
     syntax::{HighlightKind, SCOPES},
 };
 
 use super::harness::{Harness, in_both_orders};
-use crate::{config::view::Language, layout::view::PROMPT};
+use crate::{config::view::Language, search::view::INPUT_LINE};
 
 /// Вид подсветки класса: имя захвата.
 fn scope(class: HighlightKind) -> &'static str {
@@ -19,7 +19,7 @@ fn scope(class: HighlightKind) -> &'static str {
 
 /// Нарисованная строка найденного с текстом `text`: куски её текста одного цвета и их виды.
 fn painted(h: &Harness, text: &str) -> Option<Vec<(String, &'static str)>> {
-    let list = h.exec.drawn(&PROMPT).next()?;
+    let list = h.exec.drawn(&INPUT_LINE).next()?;
     let tint = list.items().iter().find_map(|item| match item {
         Item::Text {
             line,
@@ -50,15 +50,10 @@ fn found(h: &mut Harness, text: &str) {
     h.settle();
 }
 
-/// Цвета строки `line` всего текста `source`, разобранного отдельно, с байта `from` строки.
-fn whole(
-    language: Language,
-    source: &str,
-    line: usize,
-    from: usize,
-) -> Vec<(String, &'static str)> {
-    let parsed = colors(&mut Default::default(), language, source.as_bytes()).unwrap();
-    let text = source.lines().nth(line).unwrap();
+/// Цвета строки `line` всего текста `spot`, разобранного отдельно, с байта `from` строки.
+fn whole(language: Language, spot: &str, line: usize, from: usize) -> Vec<(String, &'static str)> {
+    let parsed = parse(&mut Default::default(), language, spot.as_bytes()).unwrap();
+    let text = spot.lines().nth(line).unwrap();
     let spans = parsed.colors[line]
         .iter()
         .filter_map(|&(start, end, class)| {

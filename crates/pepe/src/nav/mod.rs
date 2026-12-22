@@ -1,22 +1,23 @@
 //! Переходы: определение, реализации, использования со списком мест; ссылка под указателем с
 //! Ctrl; пространство имён PHP в дереве; иерархия типов и значки у методов; подсказка о переходе.
 
+mod locations;
 mod marks;
 pub mod msg;
-mod places;
 
 use std::{
     path::{Path, PathBuf},
     time::Instant,
 };
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_lib::{
     keymap::Gesture,
     lang::syntax::Language,
-    lsp::PlacesKind,
+    lsp::LocationKind,
     nav::{
-        HINT_DURATION, NOTHING, hierarchy::Hierarchy, links::link_at, namespace_at, namespace_dir,
+        HINT_DURATION, NOTHING_FOUND, hierarchy::Hierarchy, links::link_at, namespace_at,
+        namespace_dir,
     },
 };
 use pepe_ui::{
@@ -31,7 +32,7 @@ use crate::{
         TrackedMap, TrackingReader, ViewId, ViewReader, ViewTypeId,
         input::HitInfo,
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceId, PlaceView, Point,
+            Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceId, PlaceView, Point,
             PointerTarget, Project, Rect, Window,
         },
         views_from_state,
@@ -41,20 +42,22 @@ use crate::{
     panes::view::ShownFiles,
     servers::{
         Servers,
-        msg::{Question, QuestionKind, ServerResponse},
+        msg::{QuestionKind, ServerQuestion, ServerResponse},
     },
     status::msg::StatusMsg,
     system::ServerAnswer,
-    texts::view::{Caret, Decorations, HoveredChar, Text, TextPosition, Viewport, text_position},
+    texts::view::{
+        Caret, Decorations, HoveredChar, PositionOnScreen, Text, Viewport, text_position,
+    },
 };
+use locations::LocationsMenu;
 use marks::MethodIcons;
 use msg::{CtrlWord, NavMsg};
-use places::PlacesMenu;
 
 /// Место запроса о слове под указателем с Ctrl.
 const CTRL_WORD_REQUEST: RequestSlot = RequestSlot::new("ctrl word");
 
-const HINT_AREA: AreaRef = AreaRef {
+const HINT_AREA: AreaKey = AreaKey {
     component: ComponentId::Nav,
     area: AreaId::InfoPopup,
 };
@@ -87,7 +90,7 @@ pub struct Nav {
     root: Option<PathBuf>,
     /// Место текста под указателем.
     hovered_char: Option<(PathBuf, (usize, usize))>,
-    /// Последнее прочитанное `Pointed`: место под указателем, сдвинувшееся с прокруткой, не
+    /// Последнее прочитанное `HoveredChar`: место под указателем, сдвинувшееся с прокруткой, не
     /// возвращается, пока указатель не сдвинется.
     last_hovered_char: Option<(PathBuf, (usize, usize))>,
     /// Верх и сдвиг вбок текста под указателем, когда он встал на это место.
@@ -96,9 +99,9 @@ pub struct Nav {
     ctrl_word_key: Option<(PathBuf, u64, usize, usize)>,
     link: Option<HoveredLink>,
     /// Номер последнего вопроса о местах и пришёл ли на него ответ.
-    places_request: Option<(u64, bool)>,
+    locations_request: Option<(u64, bool)>,
     serial: u64,
-    places_menu: Option<PlacesMenu>,
+    locations_menu: Option<LocationsMenu>,
     list_id: u64,
     /// Файлы, о цветах которых спросили для списка.
     color_requests: Vec<PathBuf>,
@@ -126,11 +129,12 @@ impl ComputeView<Area> for NavigationHint {
 
 impl ComputeView<Place> for NavigationHint {
     /// Под курсором, пока он виден: место нижнего края его строки.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let Some(TextPosition::Visible(at, _)) = text_position(&self.path, self.at, seen) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let Some(PositionOnScreen::Visible(at, _)) = text_position(&self.path, self.at, views)
+        else {
             return PlaceView::default();
         };
-        let line = seen.look().line() as f64;
+        let line = views.style().line() as f64;
 
         Rect::new(at.x, at.y - line, 1.0, line).into()
     }
@@ -142,8 +146,8 @@ impl Nav {
         cx.read::<ShownFiles>(&())?.active().cloned()
     }
 
-    fn cursor(path: &PathBuf, cx: &Cx<Self>) -> Option<Cursor> {
-        Some(cx.read::<Caret>(path)?.cursor)
+    fn caret_position(path: &PathBuf, cx: &Cx<Self>) -> Option<TextPosition> {
+        Some(cx.read::<Caret>(path)?.position)
     }
 
     /// Подсказка о переходе `text` у курсора показанного текста.
@@ -151,7 +155,7 @@ impl Nav {
         let Some(path) = Self::shown(cx) else {
             return;
         };
-        let Some(at) = Self::cursor(&path, cx) else {
+        let Some(at) = Self::caret_position(&path, cx) else {
             return;
         };
         let told = NavigationHint {
@@ -170,12 +174,14 @@ impl Nav {
         let Some(path) = Self::shown(cx) else {
             return;
         };
-        let (Some(text), Some(cursor)) = (cx.read::<Text>(&path), Self::cursor(&path, cx)) else {
+        let (Some(text), Some(position)) =
+            (cx.read::<Text>(&path), Self::caret_position(&path, cx))
+        else {
             return;
         };
-        if let Some((_, address)) = link_at(&text.snapshot, cursor) {
+        if let Some((_, address)) = link_at(&text.snapshot, position) {
             cx.send(StatusMsg::Show(Phrase::Opening(&address).to_string()));
-            let browse = Query::new(WorkQueue::Programs, move |world| world.open_url(&address));
+            let browse = Query::new(WorkQueue::Programs, move |system| system.open_url(&address));
             return cx.query(browse, NavMsg::Browsed);
         }
         #[expect(
@@ -183,20 +189,20 @@ impl Nav {
             reason = "пространство имён PHP - по имени файла и при выключенном языке"
         )]
         let php = Language::of(&path) == Some(Language::Php);
-        let line = text.snapshot.line(cursor.line);
-        let Some(namespace) = php.then(|| namespace_at(&line, cursor.column)).flatten() else {
-            return self.define(PlacesKind::Definition, None, cx);
+        let line = text.snapshot.line(position.line);
+        let Some(namespace) = php.then(|| namespace_at(&line, position.column)).flatten() else {
+            return self.find_locations(LocationKind::Definition, None, cx);
         };
-        let root = places::root(cx);
-        let find = Query::new(WorkQueue::Reads, move |world| {
+        let root = locations::root(cx);
+        let find = Query::new(WorkQueue::Reads, move |system| {
             let read = |file: &Path| {
-                let (buffer, _) = world.read(file, None).ok()?;
+                let (buffer, _) = system.read(file, None).ok()?;
                 let text = buffer.snapshot();
                 let lines: Vec<String> = (0..text.line_count()).map(|at| text.line(at)).collect();
 
                 Some(lines.join("\n"))
             };
-            let is_dir = |dir: &Path| world.list_dir(dir).is_ok();
+            let is_dir = |dir: &Path| system.list_dir(dir).is_ok();
 
             namespace_dir((&root, &path, &namespace), read, is_dir)
         });
@@ -212,8 +218,8 @@ impl Nav {
     fn update_link(&mut self, cx: &mut Cx<Self>) {
         let free = cx
             .read::<PointerTarget>(&())
-            .is_none_or(|hot| hot.captured.is_none());
-        let held = free && cx.views().modifiers_held(Gesture::Jump.mods());
+            .is_none_or(|hovered| hovered.captured.is_none());
+        let held = free && cx.views().are_modifiers_held(Gesture::Jump.mods());
         let shown = Self::shown(cx);
         let pointed =
             (self.hovered_char.clone()).filter(|(path, _)| held && Some(path) == shown.as_ref());
@@ -222,11 +228,11 @@ impl Nav {
             .as_ref()
             .zip(text)
             .and_then(|((path, (line, column)), text)| {
-                let cursor = Cursor {
+                let position = TextPosition {
                     line: *line,
                     column: *column,
                 };
-                let ((start, end), address) = link_at(&text.snapshot, cursor)?;
+                let ((start, end), address) = link_at(&text.snapshot, position)?;
 
                 Some(HoveredLink {
                     path: path.clone(),
@@ -269,10 +275,10 @@ impl Nav {
         let Some((word, true)) = word else {
             return;
         };
-        let question = Question {
+        let question = ServerQuestion {
             path: word.path.clone(),
             revision: word.revision,
-            kind: QuestionKind::Target(Cursor {
+            kind: QuestionKind::Target(TextPosition {
                 line: word.line,
                 column: word.start,
             }),
@@ -294,7 +300,7 @@ impl Nav {
         else {
             return;
         };
-        let found = matches!(&*said.found, ServerAnswer::Places(places) if !places.is_empty());
+        let found = matches!(&*said.found, ServerAnswer::Locations(places) if !places.is_empty());
         let same = cx.read::<Text>(&word.path).map(|text| text.revision()) == Some(word.revision);
         let asked = (word.path.clone(), word.revision, word.line, word.start);
         let pointed = self.ctrl_word_key == Some(asked);
@@ -312,17 +318,17 @@ impl Nav {
             return;
         }
         if let Some(old) = self.link.take()
-            && let Some(signs) = self.decor.get_mut(&old.path, cx)
+            && let Some(method_icons) = self.decor.get_mut(&old.path, cx)
         {
-            signs.decor.link = None;
+            method_icons.decor.link = None;
         }
         if let Some(new) = &link {
             match self.decor.get_mut(&new.path, cx) {
-                Some(signs) => signs.decor.link = Some(new.word),
+                Some(method_icons) => method_icons.decor.link = Some(new.word),
                 None => {
-                    let mut signs = MethodIcons::default();
-                    signs.decor.link = Some(new.word);
-                    self.decor.insert(new.path.clone(), signs, cx);
+                    let mut method_icons = MethodIcons::default();
+                    method_icons.decor.link = Some(new.word);
+                    self.decor.insert(new.path.clone(), method_icons, cx);
                 }
             }
         }
@@ -384,18 +390,18 @@ impl Component for Nav {
 
     fn handle(&mut self, msg: NavMsg, cx: &mut Cx<Self>) {
         match msg {
-            NavMsg::Follow => self.follow_link(cx),
-            NavMsg::Tip(text) => self.show_hint(text, cx),
-            NavMsg::Define(method, from) => self.define(method, from, cx),
+            NavMsg::GoTo => self.follow_link(cx),
+            NavMsg::ShowHint(text) => self.show_hint(text, cx),
+            NavMsg::FindLocations(method, from) => self.find_locations(method, from, cx),
             NavMsg::MethodIconPressed { path, line } => self.open_method_targets(&path, line, cx),
-            NavMsg::PlacesFound(asked, reply) => self.places_answered(asked, reply, cx),
+            NavMsg::LocationsFound(asked, reply) => self.locations_answered(asked, reply, cx),
             NavMsg::CtrlWordAnswered(word, reply) => self.ctrl_word_answered(word, reply, cx),
             NavMsg::HierarchyAnswered(step, reply) => self.hierarchy_answered(step, reply, cx),
-            NavMsg::Picked(id, reply) => self.handle_pick(id, reply, cx),
-            NavMsg::Lines(id, answer) => self.show_lines(id, answer, cx),
-            NavMsg::ColorsReady { id, path, reply } => self.apply_colors((id, path), reply, cx),
+            NavMsg::LocationPicked(id, reply) => self.handle_pick(id, reply, cx),
+            NavMsg::LinesRead(id, answer) => self.show_lines(id, answer, cx),
+            NavMsg::ColorsReceived { id, path, reply } => self.apply_colors((id, path), reply, cx),
             NavMsg::Namespace(Answer::Fresh(Some(dir))) => cx.send(FilesMsg::Reveal(dir)),
-            NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(NOTHING.into(), cx),
+            NavMsg::Namespace(Answer::Fresh(None)) => self.show_hint(NOTHING_FOUND.into(), cx),
             NavMsg::Browsed(Answer::Fresh(Err(error))) => cx.send(StatusMsg::Fail(error)),
             NavMsg::Namespace(_) | NavMsg::Browsed(_) => {}
         }
@@ -456,11 +462,11 @@ impl Component for Nav {
         _: &AreaId,
         rect: Rect,
         _: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let (Some(told), Some(window)) = (self.hint.get(&()), seen.read::<Window>(&())) else {
+        let (Some(told), Some(window)) = (self.hint.get(&()), views.read::<Window>(&())) else {
             return;
         };
         let chip = TooltipLabel {
@@ -469,7 +475,7 @@ impl Component for Nav {
             hint: "",
         };
         let window = Rect::new(0.0, 0.0, window.width, window.height);
-        chip.draw_below(out, look, seen.fonts(), rect.area(), window.area());
+        chip.draw_below(out, style, views.fonts(), rect.area(), window.area());
     }
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
@@ -507,10 +513,10 @@ impl Component for Nav {
             if self
                 .decor
                 .get(&path)
-                .is_some_and(|signs| signs.decor.link.is_some())
-                && let Some(signs) = self.decor.get_mut(&path, cx)
+                .is_some_and(|method_icons| method_icons.decor.link.is_some())
+                && let Some(method_icons) = self.decor.get_mut(&path, cx)
             {
-                signs.decor.link = None;
+                method_icons.decor.link = None;
             }
         }
     }

@@ -5,24 +5,24 @@ use std::{fs, os::unix::fs::PermissionsExt};
 use super::{
     harness::{CLOSE, Harness, in_both_orders},
     panics::panic_at_every_point,
-    probes::{LINE_AREA, ObserverProbeMsg, ObserverRecord, SCREEN, TREE},
+    probes::{LINE_AREA, ObserverLog, ObserverProbeMsg, SCREEN, TREE},
 };
 use crate::{
     config::{msg::ConfigMsg, view::Language},
     disk::view::PendingWrite,
     exec::{
         ComponentCall, ComponentId, MAX_STEPS, Reply,
-        input::{Action, Button, InputSource, KeyAction},
+        input::{Action, Button, HitSpot, KeyAction},
         panic_injection::{self, InjectedPanic},
-        view::{AreaId, FileQuestion, Origin, Point},
+        view::{AreaId, FileQuestion, OpenCause, Point},
     },
     hints::view::Hover,
-    layout::view::PROMPT,
     panes::view::{ShownFiles, text_area},
     popup::{
         msg::{Anchor, PopupAnswer, PopupMsg},
         view::Dialog,
     },
+    search::view::INPUT_LINE,
     search::view::Prompt,
     servers::{msg::QuestionKind, view::Problems},
     texts::{
@@ -38,9 +38,9 @@ fn edited(h: &mut Harness) {
     h.key("x");
 }
 
-/// `part` паникует на нажатии, которое текста не меняет.
-fn panic_on_key(h: &mut Harness, part: ComponentId) {
-    h.panic_at(part, ComponentCall::OnEvent, 0);
+/// `component` паникует на нажатии, которое текста не меняет.
+fn panic_on_key(h: &mut Harness, component: ComponentId) {
+    h.panic_at(component, ComponentCall::OnEvent, 0);
     h.key("Esc");
     h.assert_panicked();
 }
@@ -50,14 +50,14 @@ fn drop_text(h: &mut Harness, name: &str) {
     h.exec.send(TextsMsg::CloseDiscarding { paths });
 }
 
-fn note(h: &Harness) -> super::probes::ObserverRecordView {
-    h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
+fn note(h: &Harness) -> super::probes::ObserverLogView {
+    h.see::<ObserverLog>(&()).cloned().unwrap_or_default()
 }
 
 fn caret(h: &Harness, name: &str) -> (usize, usize) {
-    let cursor = h.see::<Caret>(&h.path(name)).unwrap().cursor;
+    let position = h.see::<Caret>(&h.path(name)).unwrap().position;
 
-    (cursor.line, cursor.column)
+    (position.line, position.column)
 }
 
 /// Записано нынешнее, спросить не о чем.
@@ -135,17 +135,17 @@ fn own_write_of_the_closed_file_is_own() {
 /// Отложенное закрытие вкладки не переживает ни того, кто пишет, ни того, кто просит записать.
 #[test]
 fn tab_stays_when_its_write_was_lost() {
-    for part in [ComponentId::Disk, ComponentId::Texts] {
+    for component in [ComponentId::Disk, ComponentId::Texts] {
         in_both_orders(FILES, |h| {
             edited(h);
             h.key("Ctrl+W");
-            if part == ComponentId::Texts {
-                h.panic_at(part, ComponentCall::Handle, 0);
+            if component == ComponentId::Texts {
+                h.panic_at(component, ComponentCall::Handle, 0);
                 h.key("Enter");
                 h.assert_panicked();
             } else {
                 h.key("Enter");
-                panic_on_key(h, part);
+                panic_on_key(h, component);
             }
             h.key("Ctrl+S");
             h.settle();
@@ -157,11 +157,11 @@ fn tab_stays_when_its_write_was_lost() {
 
 #[test]
 fn window_stays_when_its_write_was_lost() {
-    for part in [ComponentId::Disk, ComponentId::Texts] {
+    for component in [ComponentId::Disk, ComponentId::Texts] {
         in_both_orders(FILES, |h| {
             edited(h);
             h.quit();
-            h.panic_at(part, ComponentCall::Handle, 0);
+            h.panic_at(component, ComponentCall::Handle, 0);
             h.key("Enter");
             h.assert_panicked();
             h.settle();
@@ -227,7 +227,7 @@ fn save_asked_again_remembers_over() {
         h.key("Enter");
         h.key("y");
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.rewrite("a.rs", "чужое после первой\n");
         h.finish(first);
         h.settle();
@@ -244,7 +244,7 @@ fn check_overtaken_by_the_answer_does_not_ask_again() {
         h.rewrite("a.rs", "чужое другое\n");
         h.watched(&["a.rs"]);
         while h.exec.receive_background() {}
-        let check = h.start();
+        let check = h.run_works();
         h.key("Left");
         h.key("Enter");
         h.finish(check);
@@ -275,7 +275,7 @@ fn write_whose_end_was_lost_is_recognized_by_its_content() {
         in_both_orders(FILES, |h| {
             edited(h);
             h.key("Ctrl+S");
-            let written_first = h.start();
+            let written_first = h.run_works();
             h.panic_at(ComponentId::Disk, ComponentCall::Handle, 0);
             h.finish(written_first);
             h.assert_panicked();
@@ -309,7 +309,7 @@ fn save_asked_again_outlives_the_reset_of_disk() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.key("y");
         h.key("Ctrl+S");
         panic_on_key(h, ComponentId::Disk);
@@ -351,7 +351,7 @@ fn typed_during_the_second_write_is_not_written() {
         h.key("Ctrl+S");
         h.key("y");
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.finish(first);
         h.key("z");
         h.settle();
@@ -369,7 +369,7 @@ fn end_of_the_write_before_the_reload_says_nothing_of_the_text() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         panic_on_key(h, ComponentId::Disk);
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.rewrite("a.rs", "чужое\n");
@@ -408,7 +408,7 @@ fn end_of_the_former_write_leaves_the_next_one() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         panic_on_key(h, ComponentId::Disk);
         h.key("y");
         h.key("Ctrl+S");
@@ -552,7 +552,7 @@ fn taking_is_forgotten_when_texts_panic() {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         panic_on_key(h, ComponentId::Texts);
         h.finish(taken);
         assert_eq!((h.text("a.rs"), h.questions()), ("xalpha\n".into(), 1));
@@ -572,11 +572,11 @@ fn taken_after_the_question_is_closed_is_dropped() {
         fs::rename(h.path("a.rs"), h.path("away")).unwrap();
         h.change_on_disk("a.rs", "чужое\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         fs::rename(h.path("away"), h.path("a.rs")).unwrap();
         h.watched(&["a.rs"]);
         while h.exec.receive_background() {}
-        let check = h.start();
+        let check = h.run_works();
         h.finish(check);
         assert_eq!(h.questions(), 0);
         h.finish(taken);
@@ -608,7 +608,7 @@ fn check_of_the_former_text_is_repeated() {
         h.rewrite("a.rs", "с диска\n");
         h.watched(&["a.rs"]);
         while h.exec.receive_background() {}
-        let check = h.start();
+        let check = h.run_works();
         h.key("x");
         h.key("Ctrl+Z");
         h.finish(check);
@@ -664,11 +664,11 @@ fn file_changed_again_while_taken_is_read_again() {
             edited(h);
             h.change_on_disk("a.rs", "раз\n");
             h.key("Enter");
-            let taken = h.start();
+            let taken = h.run_works();
             h.rewrite("a.rs", "два два\n");
             h.watched(&["a.rs"]);
             while h.exec.receive_background() {}
-            let check = h.start();
+            let check = h.run_works();
             let (first, second) = match checked_first {
                 true => (check, taken),
                 false => (taken, check),
@@ -696,11 +696,11 @@ fn own_write_returned_while_the_foreign_is_taken_is_read() {
             h.change_on_disk("a.rs", "чужое\n");
             assert_eq!(h.questions(), 1);
             h.key("Enter");
-            let taken = h.start();
+            let taken = h.run_works();
             h.rewrite("a.rs", "xalpha\n");
             h.watched(&["a.rs"]);
             while h.exec.receive_background() {}
-            let check = h.start();
+            let check = h.run_works();
             let (first, second) = match checked_first {
                 true => (check, taken),
                 false => (taken, check),
@@ -728,7 +728,7 @@ fn undone_while_written_is_written_again() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.key("Ctrl+Z");
         assert!(h.dirty("a.rs"), "пишется не то, что в тексте");
         h.key("Ctrl+S");
@@ -753,7 +753,7 @@ fn clean_text_is_not_written() {
         assert_eq!(h.text("a.rs"), "чужое\n");
         h.key("x");
         h.key("Ctrl+S");
-        let first = h.start();
+        let first = h.run_works();
         h.key("Ctrl+S");
         h.finish(first);
         assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
@@ -827,7 +827,7 @@ fn question_stands_while_a_taken_text_is_under_it() {
         edited(h);
         h.change_on_disk("a.rs", "с диска\n");
         h.key("Enter");
-        let taken = h.start();
+        let taken = h.run_works();
         h.open("b.rs", false);
         h.key("y");
         h.quit();
@@ -850,11 +850,11 @@ fn both_saved_tabs_close_and_the_edited_one_stays() {
         }
         h.key("Ctrl+W");
         h.key("Enter");
-        let first = h.start();
+        let first = h.run_works();
         h.key("Ctrl+Tab");
         h.key("Ctrl+W");
         h.key("Enter");
-        let second = h.start();
+        let second = h.run_works();
         h.key("y");
         h.finish(first);
         h.finish(second);
@@ -874,7 +874,7 @@ fn tab_edited_since_the_answer_stays() {
         edited(h);
         h.key("Ctrl+W");
         h.key("Enter");
-        let first = h.start();
+        let first = h.run_works();
         h.key("y");
         h.finish(first);
         h.settle();
@@ -903,7 +903,7 @@ fn tab_edited_since_the_write_is_asked_about() {
 fn window_of_another_asker_waits_for_its_turn() {
     in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
         h.exec.close_requested();
         assert_eq!(h.title().as_deref(), Some("проба"));
         h.key("Enter");
@@ -923,8 +923,8 @@ fn window_of_the_same_asker_replaces_the_former() {
             if waiting {
                 h.quit();
             }
-            h.exec.send(ObserverProbeMsg::Window);
-            h.exec.send(ObserverProbeMsg::OtherWindow);
+            h.exec.send(ObserverProbeMsg::AskQuestion);
+            h.exec.send(ObserverProbeMsg::AskOtherQuestion);
             assert_eq!(note(h).chosen, [Reply::Withdrawn]);
             if waiting {
                 h.key("Esc");
@@ -942,8 +942,8 @@ fn waiting_window_taken_off_is_never_shown() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.quit();
-        h.exec.send(ObserverProbeMsg::Window);
-        h.exec.send(ObserverProbeMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
+        h.exec.send(ObserverProbeMsg::CancelQuestion);
         h.key("Esc");
         assert_eq!(h.title(), None);
         assert_eq!(note(h).chosen, []);
@@ -958,7 +958,7 @@ fn press_past_the_menu_goes_to_what_is_there_after_it() {
         h.exec.send(ObserverProbeMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
-        h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
+        h.click_at(Point { x: 550.0, y: 110.0 }, Button::Left);
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(caret(h, "a.rs"), (1, 0));
     });
@@ -980,7 +980,7 @@ fn second_line_of_input_closes_the_first_whoever_owns_it() {
         h.exec.send(ObserverProbeMsg::Line);
         h.key("Ctrl+F");
         assert!(!h.visible(&LINE_AREA));
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         h.peek("b.rs");
         h.settle();
         assert_eq!(
@@ -1032,7 +1032,7 @@ fn question_waiting_for_the_pause_is_refused_when_the_file_is_closed() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.exec
-            .send(ObserverProbeMsg::Ask(QuestionKind::Inlays(0..1)));
+            .send(ObserverProbeMsg::AskOnEdit(QuestionKind::Inlays(0..1)));
         h.key("x");
         h.settle();
         assert_eq!(note(h).answers, []);
@@ -1267,7 +1267,7 @@ fn renamed_tab_still_closes_after_its_write() {
         edited(h);
         h.key("Ctrl+W");
         h.key("Enter");
-        let first = h.start();
+        let first = h.run_works();
         // Итог записи придёт о прежнем имени; нынешнее сверяет слежка.
         h.rename("a.rs", "d.rs");
         h.finish(first);
@@ -1289,7 +1289,11 @@ fn window_waits_for_the_renamed_text() {
             edited(h);
             h.quit();
             h.key("Enter");
-            let first = if written_first { h.start() } else { Vec::new() };
+            let first = if written_first {
+                h.run_works()
+            } else {
+                Vec::new()
+            };
             h.rename("a.rs", "d.rs");
             assert!(!h.exec.should_close(), "правки ещё не на диске");
             h.finish(first);
@@ -1378,7 +1382,7 @@ fn text_opened_for_the_preview_goes_with_it() {
             in_both_orders(FILES, |h| {
                 h.open("a.rs", false);
                 peek(h, "b.rs");
-                let read = h.start();
+                let read = h.run_works();
                 if read_first {
                     h.finish(read);
                     assert_eq!(h.text("b.rs"), "beta\n");
@@ -1430,7 +1434,7 @@ fn text_of_the_preview_stays_when_edited_or_selected() {
             let reads = h.reads();
             keep(h);
             h.settle();
-            assert!(!h.visible(&PROMPT), "{case}");
+            assert!(!h.visible(&INPUT_LINE), "{case}");
             assert_eq!(h.text("b.rs"), "beta\n", "{case}");
             if case == 1 {
                 assert_eq!(h.reads(), reads, "открытый не перечитан");
@@ -1453,7 +1457,7 @@ fn file_read_for_the_preview_and_asked_for_stays() {
                 h.ask_open("b.rs", false);
                 peek(h, "b.rs");
             }
-            let read = h.start();
+            let read = h.run_works();
             h.key("Esc");
             h.finish(read);
             h.settle();
@@ -1606,14 +1610,14 @@ fn circle_of_messages_is_cut_and_the_third_is_the_exit() {
     in_both_orders(FILES, |h| {
         edited(h);
         for _ in 0..2 {
-            h.exec.send(ObserverProbeMsg::Circle);
+            h.exec.send(ObserverProbeMsg::SendForever);
             assert!(!h.exec.should_close());
             h.key("y");
         }
         assert_eq!(h.text("a.rs"), "xyyalpha\n");
         assert!(h.rescued("a.rs").is_some());
         h.check();
-        h.exec.send(ObserverProbeMsg::Circle);
+        h.exec.send(ObserverProbeMsg::SendForever);
         assert!(h.exec.should_close());
         assert_eq!(h.rescued("a.rs").as_deref(), Some("xyyalpha\n"));
     });
@@ -1624,7 +1628,7 @@ fn circle_on_the_end_of_the_write_leaves_no_write_behind() {
     in_both_orders(FILES, |h| {
         edited(h);
         h.rewrite("a.rs", "чужое\n");
-        h.exec.send(ObserverProbeMsg::CircleOnWritten);
+        h.exec.send(ObserverProbeMsg::SendForeverOnWritten);
         h.key("Ctrl+S");
         h.settle();
         assert_eq!(h.see::<PendingWrite>(&h.path("a.rs")), None);
@@ -1655,18 +1659,15 @@ fn circle_cut_on_the_closing_tells_everyone() {
 fn slow_write_is_not_a_foreign_change() {
     in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
         h.key("Esc");
         h.key("Ctrl+S");
-        let written = h.start();
+        let written = h.run_works();
         h.wait(3_000);
         h.finish(written);
         h.watched(&["a.rs"]);
         h.settle();
-        assert_eq!(
-            h.see::<ObserverRecord>(&()).map(|note| note.changes),
-            Some(0)
-        );
+        assert_eq!(h.see::<ObserverLog>(&()).map(|note| note.changes), Some(0));
     });
 }
 
@@ -1729,17 +1730,14 @@ fn lost_watch_events_are_a_full_check() {
     in_both_orders(FILES, |h| {
         h.open("b.rs", false);
         edited(h);
-        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
         h.key("Esc");
         h.rewrite("a.rs", "чужое\n");
         h.rewrite("b.rs", "чужое\n");
         h.watch_lost();
         h.settle();
         assert_eq!((h.text("b.rs"), h.questions()), ("чужое\n".into(), 1));
-        assert_eq!(
-            h.see::<ObserverRecord>(&()).map(|note| note.changes),
-            Some(1)
-        );
+        assert_eq!(h.see::<ObserverLog>(&()).map(|note| note.changes), Some(1));
     });
 }
 
@@ -1748,13 +1746,13 @@ fn lost_watch_events_are_a_full_check() {
 fn waiting_window_closes_the_open_menu() {
     in_both_orders(FILES, |h| {
         edited(h);
-        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
         h.close("a.rs");
         // Фон окна под окошком не нажимается: меню действий - сообщением текста.
         h.exec.send(PopupMsg::Menu {
-            origin: Origin {
+            cause: OpenCause {
                 action: Action::Menu,
-                source: InputSource::Keyboard,
+                spot: HitSpot::Keyboard,
             },
             area: text_area(h.path("a.rs")),
             anchor: Anchor::Point(Point { x: 100.0, y: 60.0 }),
@@ -1762,7 +1760,7 @@ fn waiting_window_closes_the_open_menu() {
             enabled: Vec::new(),
         });
         assert!(h.popup(AreaId::Menu), "меню открыто и над окошком");
-        h.exec.send(ObserverProbeMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::CancelQuestion);
         assert!(h.title().is_some(), "вопрос о правках показан");
         assert!(!h.popup(AreaId::Menu));
     });
@@ -1778,7 +1776,7 @@ fn keys_go_to_what_is_under_the_press_after_the_menu_closes() {
         h.exec.send(ObserverProbeMsg::Drawer);
         h.menu_button();
         assert!(h.popup(AreaId::Menu));
-        h.press(Point { x: 550.0, y: 110.0 }, Button::Left);
+        h.click_at(Point { x: 550.0, y: 110.0 }, Button::Left);
         assert!(!h.popup(AreaId::Menu));
         assert_eq!(h.focus(), h.text_area("a.rs"));
     });

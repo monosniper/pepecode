@@ -6,7 +6,7 @@ use std::{
     collections::{HashMap, HashSet},
     io::BufReader,
     path::{Path, PathBuf},
-    process::{ChildStdout, Command as Process, Stdio},
+    process::{ChildStdout, Command, Stdio},
     sync::{
         atomic::{AtomicUsize, Ordering},
         mpsc::{self, RecvTimeoutError},
@@ -15,13 +15,13 @@ use std::{
     time::Duration,
 };
 
-use pepe_core::{Encoding, Query};
+use pepe_core::{FileEncoding, Query};
 
 use super::{CONTEXT_CHARS, FoundLine, LINES, MAX_SEARCHED_FILE_SIZE};
 use crate::search::files::project_files;
 
 /// Кодировки открытых файлов не в UTF-8: их текст ищется в ней.
-pub type Encodings = HashMap<PathBuf, Encoding>;
+pub type Encodings = HashMap<PathBuf, FileEncoding>;
 
 /// Строки проекта `root`, где есть искомое, и есть ли их больше показанных. Текст открытых
 /// файлов не в UTF-8 читается в кодировке вкладки (`encodings`).
@@ -104,7 +104,7 @@ pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
     }
     let head: String = text.chars().take(2).collect();
     let pattern = format!("\\b{head}[[:alnum:]_]*");
-    let mut command = Process::new("git");
+    let mut command = Command::new("git");
     command
         .arg("-C")
         .arg(root)
@@ -112,7 +112,7 @@ pub fn suggest_name(root: &Path, text: &str, stale: &(dyn Fn() -> bool + Sync)) 
     let limit = (length / 4).max(1);
     let mut words = HashSet::new();
     read_while_fresh(&mut command, stale, |output| {
-        for (word, _) in crate::infra::util::lines(BufReader::new(output), ROW) {
+        for (word, _) in crate::infra::util::lines(BufReader::new(output), MAX_GREP_LINE) {
             if stale() || words.len() >= WORDS {
                 break;
             }
@@ -146,7 +146,7 @@ const WORDS: usize = 100_000;
 
 /// Предел строки вывода `git grep`, байт: от длинной строки остаётся начало, найденное за ним
 /// показывается с начала строки.
-const ROW: u64 = 1 << 20;
+const MAX_GREP_LINE: u64 = 1 << 20;
 
 fn limit(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
     let more = lines.len() > LINES;
@@ -156,10 +156,10 @@ fn limit(mut lines: Vec<FoundLine>) -> (Vec<FoundLine>, bool) {
 }
 
 /// Запускает `command` в своей группе процессов и отдаёт его stdout в `read`. Пока `read`
-/// читает, раз в `WATCH` проверяется `stale`: устаревший поиск убивает группу, даже если
+/// читает, раз в `CANCEL_CHECK_INTERVAL` проверяется `stale`: устаревший поиск убивает группу, даже если
 /// программа ничего не печатает. По концу чтения группа завершается. `None` - не запустилась.
 pub(super) fn read_while_fresh(
-    command: &mut Process,
+    command: &mut Command,
     stale: &(dyn Fn() -> bool + Sync),
     read: impl FnOnce(ChildStdout),
 ) -> Option<()> {
@@ -193,7 +193,7 @@ pub(super) fn read_while_fresh(
 const CANCEL_CHECK_INTERVAL: Duration = Duration::from_millis(50);
 
 /// Найденная строка: текст без отступа и место найденного в нём. От длинной строки остаётся
-/// окно вокруг найденного: `AROUND` символов с каждой стороны, обрезанный край - многоточием.
+/// окно вокруг найденного: `CONTEXT_CHARS` символов с каждой стороны, обрезанный край - многоточием.
 pub fn found(
     path: PathBuf,
     name: String,
@@ -245,7 +245,7 @@ pub fn search_file(
     root: &Path,
     file: &Path,
     query: &Query,
-    encoding: Option<Encoding>,
+    encoding: Option<FileEncoding>,
 ) -> Vec<FoundLine> {
     let path = root.join(file);
     let Ok(bytes) = crate::infra::util::read_regular(&path, MAX_SEARCHED_FILE_SIZE) else {
@@ -306,7 +306,7 @@ mod tests {
     #[test]
     fn stale_search_ends_a_silent_program() {
         let started = Instant::now();
-        let mut command = Process::new("sh");
+        let mut command = Command::new("sh");
         command.args(["-c", "sleep 30"]);
         let mut read = Vec::new();
         assert!(
@@ -368,7 +368,7 @@ mod tests {
     #[test]
     fn file_not_in_utf8_is_searched_in_its_encoding() {
         let root = crate::infra::util::TempDir::new("cp1251");
-        let cp1251 = Encoding::named("windows-1251").unwrap();
+        let cp1251 = FileEncoding::named("windows-1251").unwrap();
         let sample = crate::files::disk::encodings::tests::SAMPLE;
         let bytes = crate::files::disk::encodings::tests::encoded(sample, cp1251);
         fs::write(root.join("a.txt"), bytes).unwrap();

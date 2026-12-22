@@ -1,9 +1,9 @@
 use std::path::PathBuf;
 
-use pepe_ui::draw::pen::ZoomState;
+use pepe_ui::draw::parts::ZoomState;
 
 use crate::exec::{
-    ComponentId, SinglePublisher, ViewType, input::KeyAction, view::AreaId, view::AreaRef,
+    ComponentId, SinglePublisher, ViewType, input::KeyAction, view::AreaId, view::AreaKey,
 };
 
 /// Действия вида: масштаб картинки, распаковка и листание архива, листание PDF. Берутся у любого
@@ -22,8 +22,8 @@ pub const ACTS: &[KeyAction] = &[
 ];
 
 /// Область вида файла `path`.
-pub fn view_area(path: PathBuf) -> AreaRef {
-    AreaRef::new(ComponentId::Viewers, AreaId::Viewer(path))
+pub fn viewer_area(path: PathBuf) -> AreaKey {
+    AreaKey::new(ComponentId::Viewers, AreaId::Viewer(path))
 }
 
 /// Что показывает вид вкладки.
@@ -33,7 +33,7 @@ pub enum ViewerContentView {
     Reading,
     /// Надпись посреди вкладки: ход или отказ.
     Note {
-        error: bool,
+        is_error: bool,
         title: String,
         detail: String,
     },

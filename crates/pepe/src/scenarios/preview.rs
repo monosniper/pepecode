@@ -2,7 +2,7 @@
 //! картинки, масштаб SVG, доля места.
 
 use pepe_ui::{
-    draw::{Item, USUAL, pen::ZoomState},
+    draw::{DEFAULT_STYLE, Item, parts::ZoomState},
     text::{Phrase, UiText, t},
 };
 
@@ -14,7 +14,7 @@ use crate::{
     exec::{
         ComponentCall, ComponentId,
         input::Button,
-        view::{AreaRef, EDITOR, Place, PlaceId, Point, Rect},
+        view::{AreaKey, EDITOR, Place, PlaceId, Point, Rect},
     },
     preview::view::{PreviewPane, PreviewPaneView, PreviewSelection, preview_area},
     texts::view::Viewport,
@@ -32,7 +32,7 @@ const FILES: &[(&str, &str)] = &[
     ("bad.svg", "<svg"),
 ];
 
-fn area(h: &Harness, name: &str) -> AreaRef {
+fn area(h: &Harness, name: &str) -> AreaKey {
     preview_area(h.path(name))
 }
 
@@ -40,10 +40,10 @@ fn aside(h: &Harness) -> Option<PreviewPaneView> {
     h.see::<PreviewPane>(&()).cloned().flatten()
 }
 
-fn place(h: &Harness, area: &AreaRef) -> Rect {
-    let seen = h.exec.views();
+fn place(h: &Harness, area: &AreaKey) -> Rect {
+    let views = h.exec.views();
 
-    seen.place(area).map_or(Rect::default(), |(_, it)| it.rect)
+    views.place(area).map_or(Rect::default(), |(_, it)| it.rect)
 }
 
 /// Подписи, нарисованные в предпросмотре.
@@ -135,7 +135,7 @@ fn parse_follows_the_text_typed_while_it_ran() {
     in_both_orders(&[("a.md", "текст\n")], |h| {
         h.open("a.md", false);
         h.key("а");
-        let ran = h.start();
+        let ran = h.run_works();
         h.key("б");
         h.finish(ran);
         h.settle();
@@ -160,7 +160,7 @@ fn parse_of_a_closed_text_is_dropped() {
         h.settle();
         h.open("a.md", false);
         h.key("х");
-        let ran = h.start();
+        let ran = h.run_works();
         h.key("Ctrl+Z");
         h.key("Ctrl+W");
         h.finish(ran);
@@ -212,7 +212,7 @@ fn drag_selects_and_ctrl_c_copies_the_shown_text() {
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
         // Одиночное нажатие - пустое выделение: копировать нечего.
-        h.press(word, Button::Left);
+        h.click_at(word, Button::Left);
         h.key("Ctrl+C");
         assert_eq!(h.copied().as_deref(), Some("Абзац со ссылкой и словом."));
     });
@@ -254,8 +254,8 @@ fn ctrl_c_copies_what_has_the_keys() {
 fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        let lit = |h: &Harness| {
-            let theme = h.exec.views().look().theme;
+        let hovered = |h: &Harness| {
+            let theme = h.exec.views().style().theme;
             let strip = crate::panes::view::tab_bar_area(false);
             let fills: Vec<u32> = h
                 .exec
@@ -268,13 +268,13 @@ fn tab_line_stays_highlighted_while_the_preview_has_the_keys() {
                 .collect();
             (fills.contains(&theme.accent), fills.contains(&theme.dim))
         };
-        assert_eq!(lit(h), (true, false), "клавиши у текста");
+        assert_eq!(hovered(h), (true, false), "клавиши у текста");
         let word = at(h, "a.md", " и словом.", 0.6);
         h.click_times(word, Button::Left, 2);
         assert_eq!(h.focus(), area(h, "a.md"));
-        assert_eq!(lit(h), (true, false), "клавиши у предпросмотра");
+        assert_eq!(hovered(h), (true, false), "клавиши у предпросмотра");
         h.key("Alt+1");
-        assert_eq!(lit(h), (false, true), "клавиши у дерева");
+        assert_eq!(hovered(h), (false, true), "клавиши у дерева");
     });
 }
 
@@ -374,7 +374,7 @@ fn scrolled(h: &Harness) -> f64 {
 
 /// Верх подложки выделения в предпросмотре.
 fn selected(h: &Harness, name: &str) -> Option<i32> {
-    let theme = USUAL.theme;
+    let theme = DEFAULT_STYLE.theme;
     items(h, name).iter().find_map(|item| match item {
         Item::Fill { top, color, .. } if *color == theme.selection => Some(*top),
         _ => None,
@@ -387,7 +387,7 @@ fn press_on_a_link_opens_it_only_without_a_drag() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
         let link = at(h, "a.md", "ссылкой", 0.5);
-        h.press(link, Button::Left);
+        h.click_at(link, Button::Left);
         h.settle();
         assert_eq!(h.browsed(), ["https://example.org"]);
         let said = Phrase::Opening(&"https://example.org").to_string();
@@ -416,7 +416,7 @@ fn press_into_an_empty_document_leaves_the_keys_to_the_text() {
             x: preview.x + preview.width / 2.0,
             y: preview.y + preview.height / 2.0,
         };
-        h.press(middle, Button::Left);
+        h.click_at(middle, Button::Left);
         assert_eq!(h.focus(), h.text_area("a.md"));
     });
 }
@@ -550,8 +550,8 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             h.advance_and_wake(std::time::Duration::from_secs(1));
             h.exec.move_pointer(at);
             assert_eq!(
-                h.exec.cursor(),
-                crate::exec::input::Cursor::EwResize,
+                h.exec.cursor_icon(),
+                crate::exec::input::CursorIcon::EwResize,
                 "{at:?}"
             );
             h.exec.press(at, Button::Left);
@@ -568,15 +568,15 @@ fn grip_pulls_the_share_and_double_press_keeps_it() {
             y: drawn.y - 10.0,
         };
         h.exec.move_pointer(above);
-        assert_eq!(h.exec.views().hovered_source(&area(h, "a.md")), None);
+        assert_eq!(h.exec.views().hovered_spot(&area(h, "a.md")), None);
     });
 }
 
 /// Нарисованное место предпросмотра: без границы над текстом и над вкладками.
 fn drawn(h: &Harness) -> Rect {
-    let islands = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
+    let panes = h.see::<crate::panes::view::PaneRects>(&()).unwrap();
 
-    islands.1.map_or(Rect::default(), |(area, _)| area.into())
+    panes.1.map_or(Rect::default(), |(area, _)| area.into())
 }
 
 /// Набор после щелчка в предпросмотр правит текст под ним.
@@ -584,7 +584,7 @@ fn drawn(h: &Harness) -> Rect {
 fn typing_after_a_press_in_the_preview_edits_the_text() {
     in_both_orders(FILES, |h| {
         h.open("a.md", false);
-        h.press(at(h, "a.md", "Заголовок", 0.5), Button::Left);
+        h.click_at(at(h, "a.md", "Заголовок", 0.5), Button::Left);
         assert_eq!(h.focus(), area(h, "a.md"));
         h.key("x");
         assert!(h.text("a.md").starts_with('x'));

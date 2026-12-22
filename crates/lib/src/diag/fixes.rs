@@ -5,7 +5,7 @@ use lsp_types::{
     CodeAction, CodeActionKind, CodeActionOrCommand, DocumentChangeOperation, DocumentChanges,
     OneOf, TextDocumentEdit, TextEdit, Uri, WorkspaceEdit,
 };
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use crate::lsp;
 
@@ -39,7 +39,7 @@ pub fn fixes(result: Vec<CodeActionOrCommand>) -> Vec<Fix> {
 
 /// Правки файла с адресом `uri` из `edit` (`changes`, `documentChanges` правками или
 /// операциями): места в единицах UTF-16 и текст, в порядке сервера.
-pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, String)> {
+pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(TextPosition, TextPosition, String)> {
     let changed = (edit.changes.as_ref()).and_then(|changes| changes.get(uri));
     let documents: Vec<&TextDocumentEdit> = match &edit.document_changes {
         Some(DocumentChanges::Edits(list)) => list.iter().collect(),
@@ -62,8 +62,8 @@ pub fn text_edits(edit: &WorkspaceEdit, uri: &Uri) -> Vec<(Cursor, Cursor, Strin
         let range = edit.range;
 
         (
-            lsp::point(range.start),
-            lsp::point(range.end),
+            lsp::utf16_position(range.start),
+            lsp::utf16_position(range.end),
             edit.new_text.clone(),
         )
     };

@@ -12,13 +12,13 @@ use pepe_ui::keys::{KeyAction, KeyName, Mods, Shortcut};
 
 use super::{
     harness::Harness,
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     config::view::Language,
     exec::{
         Reply,
-        input::{Action, Button, InputSource},
+        input::{Action, Button, HitSpot},
         view::{Area, EDITOR},
         work::{Answer, WorkQueue},
     },
@@ -40,7 +40,7 @@ use crate::{
 const TEXT: &str = "alpha beta\nfoo bar foo\n    baz(1, 2);\n";
 
 /// Состояния сцены языка: проект - один `a.php`.
-const SCENES: &[&str] = &["дополнение", "перегрузки"];
+const PHP_STATES: &[&str] = &["дополнение", "перегрузки"];
 
 type Fields = BTreeMap<String, String>;
 
@@ -109,8 +109,10 @@ const STATES: [State; 17] = [
     }),
     ("список найденного", |h| {
         editor(h);
-        h.exec
-            .send(ObserverProbeMsg::Hits(vec!["a.txt".into(), "b.txt".into()]));
+        h.exec.send(ObserverProbeMsg::ShowFileList(vec![
+            "a.txt".into(),
+            "b.txt".into(),
+        ]));
     }),
     ("дополнение", completion),
     ("картинка", |h| viewing(h, "pic.png", PNG)),
@@ -138,7 +140,7 @@ fn viewing(h: &mut Harness, name: &str, bytes: &[u8]) {
 fn text_menu(h: &mut Harness) {
     editor(h);
     let at = h.at(&h.text_area("a.txt"), 1, 4);
-    h.press(at, Button::Right);
+    h.click_at(at, Button::Right);
 }
 
 /// Сервер PHP в `a.php`: курсор - на (1, `column`).
@@ -154,7 +156,7 @@ fn php(h: &mut Harness, column: usize) {
     }}})));
     h.open("a.php", false);
     let (path, at) = (h.path("a.php"), (1, column).into());
-    h.exec.send(TextsMsg::MoveCursor {
+    h.exec.send(TextsMsg::MoveCaret {
         path,
         at,
         cause: JumpCause::NoHistory,
@@ -191,7 +193,7 @@ fn overloads(h: &mut Harness) {
 fn editor(h: &mut Harness) {
     h.open("a.txt", false);
     let (path, at) = (h.path("a.txt"), (1, 4).into());
-    h.exec.send(TextsMsg::MoveCursor {
+    h.exec.send(TextsMsg::MoveCaret {
         path,
         at,
         cause: JumpCause::NoHistory,
@@ -219,12 +221,15 @@ fn observed(h: &Harness, was: &str) -> Fields {
     });
     let text = active.and_then(|path| h.see::<Text>(path));
     let text = text.map(|text| format!("{:?}", text.snapshot.text()));
-    let at = |it: pepe_core::Cursor| format!("{}:{}", it.line, it.column);
+    let at = |it: pepe_core::TextPosition| format!("{}:{}", it.line, it.column);
     let carets = active.and_then(|path| h.see::<Caret>(path)).map(|caret| {
-        let carets = caret.carets.iter().map(|&(from, to)| match from == to {
-            true => at(from),
-            false => format!("{}-{}", at(from), at(to)),
-        });
+        let carets = caret
+            .carets
+            .iter()
+            .map(|range| match range.has_selection() {
+                false => at(range.position),
+                true => format!("{}-{}", at(range.position), at(range.anchor)),
+            });
 
         carets.collect::<Vec<_>>().join(" ")
     });
@@ -240,7 +245,7 @@ fn observed(h: &Harness, was: &str) -> Fields {
             h.notice()
                 .map_or(String::new(), |(text, _)| text.to_owned()),
         ),
-        ("работа".into(), h.sign()),
+        ("работа".into(), h.indicator_word()),
         (
             "настройки".into(),
             format!("{:?}", h.see::<SettingsState>(&()).map(|it| it.selected)),
@@ -266,23 +271,23 @@ fn unpacking(h: &Harness, active: Option<&std::path::PathBuf>) -> Option<bool> {
 
 /// Что сменило нажатие: поля и начатые работы, работа - своим полем.
 /// `highlight` - разбор текста считается потоком "подсветка".
-fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
+fn outcome(h: &mut Harness, shortcut: Shortcut, highlight: bool) -> Fields {
     let before = observed(h, "");
-    h.exec.key(&of(stroke));
-    let note = h.see::<ObserverRecord>(&());
+    h.exec.key(&of(shortcut));
+    let note = h.see::<ObserverLog>(&());
     if let Some(Reply::Answered(PopupAnswer::RemoveItem(row))) =
         note.and_then(|it| it.chosen.last())
     {
         let mut rest = h.see::<OpenMenu>(&()).expect("меню").items.to_vec();
         rest.remove(*row);
-        h.exec.send(ObserverProbeMsg::Reload(rest));
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(rest));
     }
     let after = observed(h, &before["список"]);
     let changed = after.into_iter().filter(|(name, now)| before[name] != *now);
     let mut changed: Fields = changed.collect();
     for work in h.exec.take_works() {
         let name = match (work.queue(), work.name()) {
-            (WorkQueue::Server(_), _) => continue,
+            (WorkQueue::Process(_), _) => continue,
             // Каталога состояния нет: сеанс и недавние не пишутся.
             (WorkQueue::Writes, Some("kept" | "recent-kept")) => {
                 h.exec.work_finished(work.run(&*h.system));
@@ -308,7 +313,7 @@ fn outcome(h: &mut Harness, stroke: Shortcut, highlight: bool) -> Fields {
             (WorkQueue::Git, Some("heads")) => Some("текущая ветка"),
             // Ветки с сервера - та же работа, что известные локально.
             (WorkQueue::Git, Some("served")) => None,
-            (lane, name) => panic!("{lane:?} {name:?}: работы нет в таблице"),
+            (queue, name) => panic!("{queue:?} {name:?}: работы нет в таблице"),
         };
         if let Some(name) = name {
             changed.insert(name.into(), String::new());
@@ -331,7 +336,7 @@ fn line(fields: &Fields) -> String {
 
 /// Сочетания состояния `name` - как в принятой таблице.
 fn check(name: &str) {
-    let scene = SCENES.contains(&name);
+    let scene = PHP_STATES.contains(&name);
     let files: &[(&str, &str)] = match scene {
         true => &[("a.php", TEXT)],
         false => &[("a.txt", TEXT), ("b.txt", "b\n")],
@@ -339,14 +344,14 @@ fn check(name: &str) {
     let state = STATES.iter().find(|(of, _)| *of == name);
     let (_, build) = state.expect("состояние");
     let mut now = String::new();
-    let strokes = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
-    for stroke in strokes.map(|(mods, key)| Shortcut::new(mods, key)) {
+    let shortcuts = KeyName::all().flat_map(|key| (0..16).map(move |it| (Mods(it), key)));
+    for shortcut in shortcuts.map(|(mods, key)| Shortcut::new(mods, key)) {
         let dirs: &[&str] = if scene { &[] } else { &["src"] };
         let mut h = Harness::with_dirs(files, dirs, false);
         build(&mut h);
-        let changed = outcome(&mut h, stroke, name != "дополнение");
+        let changed = outcome(&mut h, shortcut, name != "дополнение");
         if !changed.is_empty() {
-            now += &format!("{} | {}\n", stroke.file_name(), line(&changed));
+            now += &format!("{} | {}\n", shortcut.file_name(), line(&changed));
         }
     }
     let path = Path::new(env!("CARGO_MANIFEST_DIR")).join("src/scenarios/keys_table");
@@ -367,15 +372,16 @@ fn check(name: &str) {
         accepted.len() > 20,
         "{name}: таблицы нет, PEPE_ACCEPT=1 - принять"
     );
-    let strokes: std::collections::BTreeSet<&String> = now.keys().chain(accepted.keys()).collect();
+    let shortcuts: std::collections::BTreeSet<&String> =
+        now.keys().chain(accepted.keys()).collect();
     let none = String::from("ничего");
-    let differ: Vec<String> = (strokes.into_iter())
-        .filter(|stroke| now.get(*stroke) != accepted.get(*stroke))
-        .map(|stroke| {
-            let (now, was) = (now.get(stroke), accepted.get(stroke));
+    let differ: Vec<String> = (shortcuts.into_iter())
+        .filter(|shortcut| now.get(*shortcut) != accepted.get(*shortcut))
+        .map(|shortcut| {
+            let (now, was) = (now.get(shortcut), accepted.get(shortcut));
             let (now, was) = (now.unwrap_or(&none), was.unwrap_or(&none));
 
-            format!("{name} | {stroke} | {now}\n  принято: {was}")
+            format!("{name} | {shortcut} | {now}\n  принято: {was}")
         })
         .collect();
     assert!(
@@ -424,7 +430,7 @@ states! {
 
 /// У каждого действия раскладки есть владелец: обработчик по умолчанию или область.
 #[test]
-fn every_act_has_one_owner() {
+fn every_action_has_an_owner() {
     /// Действия, которые берут окошки, меню, список дополнения и подсказка параметров.
     const POPUP: &[KeyAction] = &[
         KeyAction::CompletionInsert,
@@ -454,7 +460,7 @@ fn every_act_has_one_owner() {
         .actions;
     let tree = h.see::<Area>(&TREE).expect("дерево").actions;
     for &act in KeyAction::ALL {
-        let home = default_handler(Action::Key(act), InputSource::Keyboard, EDITOR).is_some();
+        let home = default_handler(Action::Key(act), HitSpot::Keyboard, EDITOR).is_some();
         let finds = crate::search::ACTS.iter().any(|acts| acts.contains(&act))
             || crate::viewers::view::ACTS.contains(&act);
         let owned = [acts, tree, POPUP].iter().any(|of| of.contains(&act)) || home || finds;

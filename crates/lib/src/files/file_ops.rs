@@ -15,7 +15,7 @@ use crate::{
         file_moves::{CollisionPolicy, Transfer, TransferItem, transfer_one},
         file_undo::{FileOpResult, UndoStep, describe, fingerprint},
     },
-    infra::util::name as name_of,
+    infra::util::name,
     text::{Phrase, UiText, t},
 };
 
@@ -36,7 +36,7 @@ pub fn read(dir: &Path) -> io::Result<Vec<DiskEntry>> {
 
 /// Имя из строки ввода: без пустых частей, без `.` и `..`; косая черта внутри имени и в конце
 /// допустима, только если `nested`. `None` - имя не годится.
-pub fn name(typed: &str, nested: bool) -> Option<&str> {
+pub fn valid_name(typed: &str, nested: bool) -> Option<&str> {
     let name = typed.strip_suffix('/').filter(|_| nested).unwrap_or(typed);
     let parts = || name.split('/');
     let plain = parts().all(|part| !part.is_empty() && part != "." && part != "..");
@@ -69,7 +69,7 @@ pub fn refusal(path: &Path, error: &io::Error) -> String {
 pub fn act(act: UiText, path: &Path) -> String {
     Phrase::Act {
         act,
-        name: &name_of(path),
+        name: &name(path),
     }
     .to_string()
 }
@@ -164,16 +164,16 @@ mod tests {
 
     #[test]
     fn typed_name_stays_inside_its_directory() {
-        assert_eq!(name("a.rs", false), Some("a.rs"));
-        assert_eq!(name("dir/a.rs", true), Some("dir/a.rs"));
-        assert_eq!(name("dir/", true), Some("dir"));
-        assert_eq!(name("dir/a.rs", false), None);
-        assert_eq!(name("dir/", false), None);
-        assert_eq!(name("", true), None);
-        assert_eq!(name("/", true), None);
-        assert_eq!(name("../a", true), None);
-        assert_eq!(name("a//b", true), None);
-        assert_eq!(name("/etc/passwd", true), None);
-        assert_eq!(name(".", false), None);
+        assert_eq!(valid_name("a.rs", false), Some("a.rs"));
+        assert_eq!(valid_name("dir/a.rs", true), Some("dir/a.rs"));
+        assert_eq!(valid_name("dir/", true), Some("dir"));
+        assert_eq!(valid_name("dir/a.rs", false), None);
+        assert_eq!(valid_name("dir/", false), None);
+        assert_eq!(valid_name("", true), None);
+        assert_eq!(valid_name("/", true), None);
+        assert_eq!(valid_name("../a", true), None);
+        assert_eq!(valid_name("a//b", true), None);
+        assert_eq!(valid_name("/etc/passwd", true), None);
+        assert_eq!(valid_name(".", false), None);
     }
 }

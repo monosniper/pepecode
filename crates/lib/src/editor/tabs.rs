@@ -11,12 +11,12 @@ use pepe_ui::{
     text::{UiText, t},
 };
 
-use super::cursor_tracking::reveal;
+use super::caret_tracking::reveal;
 use crate::infra::util;
 
 /// Число рядов вкладок шириной `sizes` в полосе шириной `width` и ряд вкладки `shown` из них.
 pub fn tab_row(scale: f32, sizes: &[f32], width: usize, shown: usize) -> (usize, Option<usize>) {
-    let placed = pepe_ui::draw::pen::tab_places(scale, sizes, width);
+    let placed = pepe_ui::draw::parts::tab_rects(scale, sizes, width);
     let rows = (placed.iter()).map(|&(row, ..)| row + 1).max().unwrap_or(1);
 
     (rows, placed.get(shown).map(|&(row, ..)| row))
@@ -35,14 +35,14 @@ pub fn tab_top(top: usize, shift: isize, rows: usize, page: usize, show: Option<
 
 /// Какие вкладки панели закрывает пункт меню вкладки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum CloseAction {
+pub enum TabsToClose {
     This,
     Others,
     Right,
     All,
 }
 
-impl CloseAction {
+impl TabsToClose {
     /// Закрывает ли пункт меню вкладки `index` вкладку `other`.
     pub fn closes(self, index: usize, other: usize) -> bool {
         match self {
@@ -134,12 +134,12 @@ impl TabAction {
     }
 
     /// Какие вкладки закрывает действие; не закрывает - `None`.
-    pub fn close(self) -> Option<CloseAction> {
+    pub fn close(self) -> Option<TabsToClose> {
         match self {
-            Self::Close => Some(CloseAction::This),
-            Self::Others => Some(CloseAction::Others),
-            Self::Right => Some(CloseAction::Right),
-            Self::All => Some(CloseAction::All),
+            Self::Close => Some(TabsToClose::This),
+            Self::Others => Some(TabsToClose::Others),
+            Self::Right => Some(TabsToClose::Right),
+            Self::All => Some(TabsToClose::All),
             Self::MoveToOtherPane | Self::Path(_) => None,
         }
     }

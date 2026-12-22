@@ -2,12 +2,12 @@
 //! указателя, перетаскивание - сдвиг, кнопки; у картинки во вкладке - ещё клавиши `+`, `-`,
 //! `0`.
 
-use pepe_ui::{draw::pen::ZoomState, keys::KeyAction};
+use pepe_ui::{draw::parts::ZoomState, keys::KeyAction};
 
 use crate::viewers::picture::Picture;
 
 /// Шаг кнопки.
-pub const STEP: f32 = 1.25;
+pub const ZOOM_STEP: f32 = 1.25;
 /// Во сколько раз меняет масштаб одна строка прокрутки колеса или тачпада.
 pub const PER_LINE: f32 = 1.08;
 
@@ -36,15 +36,15 @@ pub enum ZoomOp {
 /// Масштаб картинки клавишей: `+` и `=` - крупнее, `-` - мельче, `0` - вписать или 100%.
 pub fn zoom_key(act: KeyAction) -> Option<ZoomOp> {
     match act {
-        KeyAction::ViewZoomIn => Some(ZoomOp::By(STEP, None)),
-        KeyAction::ViewZoomOut => Some(ZoomOp::By(1.0 / STEP, None)),
+        KeyAction::ViewZoomIn => Some(ZoomOp::By(ZOOM_STEP, None)),
+        KeyAction::ViewZoomOut => Some(ZoomOp::By(1.0 / ZOOM_STEP, None)),
         KeyAction::ViewZoomToggle => Some(ZoomOp::Toggle),
         _ => None,
     }
 }
 
 impl PictureZoom {
-    /// Картинка `picture` с заданным масштабом `set` в области `room` с углом `origin`.
+    /// Картинка `picture` с заданным масштабом `chosen_zoom` в области `room` с углом `origin`.
     pub fn new(
         picture: &Picture,
         chosen_zoom: Option<ZoomState>,
@@ -130,7 +130,7 @@ pub fn zoom_in(picture: &Picture, zoom: Option<ZoomState>, room: (usize, usize))
     let size = (picture.width, picture.height);
 
     zoom.unwrap_or(ZoomState {
-        scale: pepe_ui::draw::pen::fit_zoom(size, room).clamp(ZoomState::MIN, ZoomState::MAX),
+        scale: pepe_ui::draw::parts::fit_zoom(size, room).clamp(ZoomState::MIN, ZoomState::MAX),
         center: (size.0 as f64 / 2.0, size.1 as f64 / 2.0),
     })
 }

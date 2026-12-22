@@ -1,17 +1,18 @@
-//! Сценарии независимой проверки основания.
+//! Куда идёт ввод: захваченный указатель, нажатие мимо строки ввода, список дополнения, область
+//! под окошком.
 
 use pepe_lib::keymap::key_press::press;
 
 use super::{
-    harness::{HEAD, Harness, WIDTH, in_both_orders, pressed},
-    probes::{LIST, ObserverProbeMsg, ObserverRecord, ObserverRecordView},
+    harness::{Harness, TITLE_BUTTON_Y, WIDTH, in_both_orders, pressed},
+    probes::{LIST, ObserverLog, ObserverLogView, ObserverProbeMsg},
 };
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Action, Button, Cursor, Input, KeyAction, Shortcut},
+        input::{Action, Button, CursorIcon, Input, KeyAction, Shortcut},
         place_of,
-        view::{Area, AreaId, AreaRef, Point, PointerTarget},
+        view::{Area, AreaId, AreaKey, Point, PointerTarget},
     },
     highlighting::msg::FileColorsRequest,
     status::msg::StatusMsg,
@@ -24,7 +25,7 @@ const FILES: &[(&str, &str)] = &[
     ("c.txt", "c"),
 ];
 
-const DRAG_PREVIEW: AreaRef = AreaRef {
+const DRAG_PREVIEW: AreaKey = AreaKey {
     component: ComponentId::Panes,
     area: AreaId::DragPreview,
 };
@@ -47,7 +48,7 @@ fn drag_tab(h: &mut Harness, name: &str) -> Point {
 /// вкладок, которая держала указатель, нет. Отпускание вкладку кладёт, над окном ничего не
 /// остаётся.
 #[test]
-fn r01_dragged_tab_does_not_hang_when_its_strip_is_closed() {
+fn dragged_tab_does_not_hang_when_its_strip_is_closed() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("c.txt", true);
@@ -65,13 +66,13 @@ fn r01_dragged_tab_does_not_hang_when_its_strip_is_closed() {
 
 /// Владелец узнаёт, что захвата нет, вводом, а не догадкой.
 #[test]
-fn r02_owner_is_notified_when_the_grab_is_closed_with_its_area() {
+fn owner_is_notified_when_the_grab_is_closed_with_its_area() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.open("c.txt", true);
         drag_tab(h, "c.txt");
         h.key("Alt+Shift+Left");
-        let told = |(area, input): &(AreaRef, Input)| {
+        let told = |(area, input): &(AreaKey, Input)| {
             area.component == ComponentId::Panes
                 && matches!(input, Input::Cancel(_) | Input::Release { .. })
         };
@@ -81,18 +82,18 @@ fn r02_owner_is_notified_when_the_grab_is_closed_with_its_area() {
 
 /// Нажатие мимо строки файла её закрывает и срабатывает (`OUTSIDE`).
 #[test]
-fn r03_press_outside_closes_the_line_of_files() {
+fn press_outside_closes_the_line_of_files() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
-        assert!(h.visible(&crate::layout::view::PROMPT));
+        assert!(h.visible(&crate::search::view::INPUT_LINE));
         h.click(&h.text_area("a.txt"), 12, 2);
-        assert!(!h.visible(&crate::layout::view::PROMPT));
+        assert!(!h.visible(&crate::search::view::INPUT_LINE));
     });
 }
 
-fn note(h: &Harness) -> ObserverRecordView {
-    h.see::<ObserverRecord>(&()).cloned().unwrap_or_default()
+fn note(h: &Harness) -> ObserverLogView {
+    h.see::<ObserverLog>(&()).cloned().unwrap_or_default()
 }
 
 /// Нажат один модификатор.
@@ -102,10 +103,11 @@ fn lone(h: &mut Harness) {
 
 /// Список дополнения - окошко поверх с `passes_through`, набор идёт в текст.
 #[test]
-fn r04_letter_passes_the_list_of_completion_to_the_text() {
+fn letter_passes_the_list_of_completion_to_the_text() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(ObserverProbeMsg::List { strokes: false });
+        h.exec
+            .send(ObserverProbeMsg::ShowCompletionList { shortcuts: false });
         assert!(h.visible(&LIST));
         h.key("x");
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
@@ -115,7 +117,7 @@ fn r04_letter_passes_the_list_of_completion_to_the_text() {
 /// Сообщение убирает команда тексту, а не любая клавиша; одиночный Ctrl
 /// идёт тем же `Exec::key`.
 #[test]
-fn r05_key_without_an_act_leaves_the_message() {
+fn key_without_an_act_leaves_the_message() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.exec.send(StatusMsg::Show("сказано".into()));
@@ -124,19 +126,19 @@ fn r05_key_without_an_act_leaves_the_message() {
     });
 }
 
-/// Работу с `keep` отменить нельзя.
+/// Работу с `must_finish` отменить нельзя.
 #[test]
-fn r06_retained_work_is_not_taken_off_by_its_slot() {
+fn retained_work_is_not_taken_off_by_its_slot() {
     in_both_orders(FILES, |h| {
-        h.exec.send(ObserverProbeMsg::Keep);
-        h.exec.send(ObserverProbeMsg::Drop("хранит"));
-        assert_eq!(h.start().len(), 1);
+        h.exec.send(ObserverProbeMsg::RunMustFinishWork);
+        h.exec.send(ObserverProbeMsg::CancelWork("хранит"));
+        assert_eq!(h.run_works().len(), 1);
     });
 }
 
 /// Меню у места текста, которое ушло с экрана, стоит у верха текста и берёт фокус.
 #[test]
-fn r07_menu_of_a_place_off_the_screen_is_seen() {
+fn menu_of_a_place_off_the_screen_is_seen() {
     let long: String = (0..200).map(|line| format!("строка {line}\n")).collect();
     in_both_orders(&[("a.txt", &long)], |h| {
         h.open("a.txt", false);
@@ -144,7 +146,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
         h.wheel(over, 10.0);
         h.wait(3000);
         h.menu_at_caret("a.txt");
-        let menu = AreaRef {
+        let menu = AreaKey {
             component: ComponentId::Popup,
             area: AreaId::Menu,
         };
@@ -162,7 +164,7 @@ fn r07_menu_of_a_place_off_the_screen_is_seen() {
 
 /// Под окошком текст указателю не отвечает.
 #[test]
-fn r08_text_under_a_window_does_not_answer_the_pointer() {
+fn text_under_a_window_does_not_answer_the_pointer() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
@@ -176,8 +178,8 @@ fn r08_text_under_a_window_does_not_answer_the_pointer() {
             y: place.y + place.height - 5.0,
         };
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), Cursor::Default);
-        let text = |(area, _): &(AreaRef, Input)| area.component == ComponentId::Texts;
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
+        let text = |(area, _): &(AreaKey, Input)| area.component == ComponentId::Texts;
         assert!(!h.exec.counts.inputs.iter().any(text));
     });
 }
@@ -187,7 +189,8 @@ fn r08_text_under_a_window_does_not_answer_the_pointer() {
 fn list_is_notified_what_the_passing_press_does() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        h.exec.send(ObserverProbeMsg::List { strokes: false });
+        h.exec
+            .send(ObserverProbeMsg::ShowCompletionList { shortcuts: false });
         let mut told = |name: &str| {
             h.exec.counts.inputs.clear();
             h.key(name);
@@ -223,24 +226,25 @@ fn recording_takes_strokes_instead_of_acts() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
         h.key("x");
-        h.exec.send(ObserverProbeMsg::List { strokes: true });
+        h.exec
+            .send(ObserverProbeMsg::ShowCompletionList { shortcuts: true });
         h.exec.counts.inputs.clear();
         lone(h);
         h.key("Ctrl+Z");
         h.key("Esc");
         let heard = |name: &str| {
-            let stroke: Option<Shortcut> = pressed(name).stroke();
-            assert!(stroke.is_some());
+            let shortcut: Option<Shortcut> = pressed(name).shortcut();
+            assert!(shortcut.is_some());
 
-            (LIST, Input::Shortcut(stroke))
+            (LIST, Input::Shortcut(shortcut))
         };
         assert_eq!(h.exec.counts.inputs, [heard("Ctrl+Z"), heard("Esc")]);
         assert_eq!(h.text("a.txt"), "xalpha beta\nвторая\n");
-        h.exec.send(ObserverProbeMsg::Window);
+        h.exec.send(ObserverProbeMsg::AskQuestion);
         h.exec.counts.inputs.clear();
         h.key("Esc");
-        let strokes = |(_, input): &(AreaRef, Input)| matches!(input, Input::Shortcut(_));
-        assert!(!h.exec.counts.inputs.iter().any(strokes));
+        let shortcuts = |(_, input): &(AreaKey, Input)| matches!(input, Input::Shortcut(_));
+        assert!(!h.exec.counts.inputs.iter().any(shortcuts));
     });
 }
 
@@ -249,27 +253,27 @@ fn recording_takes_strokes_instead_of_acts() {
 fn line_is_closed_only_by_a_left_press_outside() {
     in_both_orders(FILES, |h| {
         h.open("a.txt", false);
-        let prompt = crate::layout::view::PROMPT;
+        let prompt = crate::search::view::INPUT_LINE;
         let text = h.text_area("a.txt");
         h.key("Ctrl+Shift+N");
-        h.press(h.at(&text, 12, 2), Button::Right);
+        h.click_at(h.at(&text, 12, 2), Button::Right);
         h.key("Esc");
         assert!(h.visible(&prompt), "правая кнопка");
-        h.press(h.at(&text, 12, 2), Button::Right);
-        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
+        h.click_at(h.at(&text, 12, 2), Button::Right);
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
         let place = place_of(&h.exec, &menu).unwrap();
         let row = Point {
             x: place.x + 20.0,
             y: place.y + 20.0,
         };
-        h.press(row, Button::Left);
+        h.click_at(row, Button::Left);
         assert!(h.visible(&prompt), "строка меню");
         let place = place_of(&h.exec, &prompt).unwrap();
         let own = Point {
             x: place.x + 30.0,
             y: place.y + 25.0,
         };
-        h.press(own, Button::Left);
+        h.click_at(own, Button::Left);
         assert!(h.visible(&prompt), "она сама");
         h.key("Esc");
         h.key("Ctrl+F");
@@ -309,12 +313,12 @@ fn message_outlives_keys_that_do_not_reach_the_text() {
         h.key("Shift+Right");
         h.exec.send(StatusMsg::Show("сказано".into()));
         lone(h);
-        h.press(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
+        h.click_at(h.at(&h.text_area("a.txt"), 1, 2), Button::Right);
         assert!(h.notice().is_some(), "меню открыто, команды тексту нет");
-        h.press(h.at(&h.text_area("a.txt"), 0, 1), Button::Left);
+        h.click_at(h.at(&h.text_area("a.txt"), 0, 1), Button::Left);
         assert!(h.notice().is_none(), "курсор поставлен");
         h.exec.send(StatusMsg::Show("сказано".into()));
-        h.press(h.at(&h.text_area("a.txt"), 1, 3), Button::Right);
+        h.click_at(h.at(&h.text_area("a.txt"), 1, 3), Button::Right);
         assert!(h.notice().is_none(), "одинокий курсор встал под меню");
         h.key("Esc");
         h.exec.send(StatusMsg::Show("сказано".into()));
@@ -392,7 +396,7 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
         h.wheel(over, -1000.0);
         h.wait(3000);
         h.menu_at_caret("a.txt");
-        let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
+        let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
         let (text, place) = (
             place_of(&h.exec, &h.text_area("a.txt")).unwrap(),
             place_of(&h.exec, &menu).unwrap(),
@@ -411,9 +415,9 @@ fn menu_of_a_place_below_the_screen_is_at_the_bottom() {
 #[test]
 fn retained_work_is_not_taken_off_by_another_in_its_slot() {
     in_both_orders(FILES, |h| {
-        h.exec.send(ObserverProbeMsg::Keep);
-        h.exec.send(ObserverProbeMsg::Keep);
-        assert_eq!(h.start().len(), 2);
+        h.exec.send(ObserverProbeMsg::RunMustFinishWork);
+        h.exec.send(ObserverProbeMsg::RunMustFinishWork);
+        assert_eq!(h.run_works().len(), 2);
     });
 }
 
@@ -424,10 +428,11 @@ fn memory_of_a_queue_is_outdated_without_a_process() {
         let path = h.path("a.rs");
         let ask = |h: &mut Harness| {
             let (path, from_tabs) = (path.clone(), false);
-            h.exec.send(ObserverProbeMsg::Tint(FileColorsRequest {
-                path,
-                from_tabs,
-            }));
+            h.exec
+                .send(ObserverProbeMsg::AskFileColors(FileColorsRequest {
+                    path,
+                    from_tabs,
+                }));
             let told = note(h).tints.len();
             h.settle();
 
@@ -453,17 +458,17 @@ fn menu_under_the_pointer_is_asked_of_the_owner() {
         }];
         for (at, part) in places {
             h.exec.counts.inputs.clear();
-            h.press(at, Button::Right);
-            let right = |(area, input): &(AreaRef, Input)| {
+            h.click_at(at, Button::Right);
+            let right = |(area, input): &(AreaKey, Input)| {
                 let button = Button::Right;
 
                 area.component == part
                     && matches!(input, Input::Pointer { button: it, .. } if *it == button)
             };
             assert!(h.exec.counts.inputs.iter().any(right));
-            let menu = AreaRef::new(ComponentId::Popup, AreaId::Menu);
-            let origin = h.see::<Area>(&menu).and_then(|it| it.origin.clone());
-            assert_eq!(origin.map(|it| it.action), Some(Action::Menu));
+            let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
+            let cause = h.see::<Area>(&menu).and_then(|it| it.cause.clone());
+            assert_eq!(cause.map(|it| it.action), Some(Action::Menu));
             h.key("Esc");
         }
     });
@@ -476,11 +481,11 @@ fn title_does_not_answer_the_pointer_under_a_window() {
         h.open("a.txt", false);
         h.key("x");
         h.key("Ctrl+W");
-        let (x, y) = (WIDTH - 88.0, HEAD);
+        let (x, y) = (WIDTH - 88.0, TITLE_BUTTON_Y);
         h.exec.move_pointer(Point { x, y });
-        let hot = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
-        assert_eq!(hot, None);
-        h.press(Point { x, y }, Button::Left);
+        let hovered = h.see::<PointerTarget>(&()).unwrap().hovered.clone();
+        assert_eq!(hovered, None);
+        h.click_at(Point { x, y }, Button::Left);
         assert!(h.title().is_some(), "окошко на месте");
     });
 }

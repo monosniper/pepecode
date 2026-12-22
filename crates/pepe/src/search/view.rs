@@ -1,9 +1,12 @@
-use crate::{
-    exec::{
-        SinglePublisher, ViewReader, ViewType,
-        view::{Stack, StackView},
-    },
-    layout::view::PROMPT,
+use crate::exec::{
+    ComponentId, SinglePublisher, ViewReader, ViewType,
+    view::{AreaId, AreaKey, Stack, StackView},
+};
+
+/// Строка ввода над редактором.
+pub const INPUT_LINE: AreaKey = AreaKey {
+    component: ComponentId::Search,
+    area: AreaId::InputLine,
 };
 
 /// Что ищет строка.
@@ -57,9 +60,9 @@ impl ViewType for Prompt {
 }
 
 /// Ищут ли в тексте: открыта строка поиска в файле или окошко поиска по проекту.
-pub fn is_searching(seen: &ViewReader) -> bool {
+pub fn is_searching(views: &ViewReader) -> bool {
     let finds = |line: &PromptView| line.kind != SearchKind::File;
-    let open = |stack: &StackView| stack.order.contains(&PROMPT);
+    let open = |stack: &StackView| stack.order.contains(&INPUT_LINE);
 
-    seen.read::<Prompt>(&()).is_some_and(finds) && seen.read::<Stack>(&()).is_some_and(open)
+    views.read::<Prompt>(&()).is_some_and(finds) && views.read::<Stack>(&()).is_some_and(open)
 }

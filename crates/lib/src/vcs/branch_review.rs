@@ -23,7 +23,7 @@ pub const STEPS: [&str; 5] = [
 ];
 
 /// Срок на команду git, идущую в сеть.
-pub const NETWORK: Duration = Duration::from_secs(120);
+pub const GIT_NETWORK_TIMEOUT: Duration = Duration::from_secs(120);
 /// Рабочий каталог просмотра, к которому не обращались дольше этого, удаляется.
 const STALE_VIEW: Duration = Duration::from_secs(14 * 24 * 3600);
 
@@ -79,7 +79,7 @@ pub fn prepare(
     let main = git::run(
         &repository,
         &["ls-remote", "--symref", "origin", "HEAD"],
-        NETWORK,
+        GIT_NETWORK_TIMEOUT,
     )?;
     let main = main
         .lines()
@@ -100,7 +100,7 @@ pub fn prepare(
     fetch.extend(main.map(|main| format!("+{main}:{base}")));
     step(2);
     let fetch: Vec<&str> = fetch.iter().map(String::as_str).collect();
-    git::run(&repository, &fetch, NETWORK)?;
+    git::run(&repository, &fetch, GIT_NETWORK_TIMEOUT)?;
     let revision =
         |name: &str| git::run(&repository, &["rev-parse", "--verify", name], LOCAL_TIMEOUT);
     let head = revision(&head)?.trim().to_owned();
@@ -111,7 +111,11 @@ pub fn prepare(
         .join(safe_name(&name));
     prune_stale_reviews(&repository, &place);
     if place.join(".git").exists() {
-        git::run(&place, &["checkout", "--detach", &head], NETWORK)?;
+        git::run(
+            &place,
+            &["checkout", "--detach", &head],
+            GIT_NETWORK_TIMEOUT,
+        )?;
     } else {
         let parent = place.parent().ok_or(t(UiText::CacheNoParent))?;
         fs::create_dir_all(parent).map_err(|error| error.to_string())?;
@@ -124,7 +128,7 @@ pub fn prepare(
                 &place.to_string_lossy(),
                 &head,
             ],
-            NETWORK,
+            GIT_NETWORK_TIMEOUT,
         )?;
     }
     // Клон в кэше зависимостей не ставил; у проекта они есть - языковому серверу нужны те же.
@@ -250,7 +254,7 @@ fn repository(root: Option<&Path>, review: &MergeRequest, cache: &Path) -> Resul
                 &place,
             ];
 
-            git::run(cache, &clone, NETWORK)
+            git::run(cache, &clone, GIT_NETWORK_TIMEOUT)
         };
         cloned(&ssh).or_else(|_| cloned(&https))?;
     }

@@ -2,15 +2,15 @@
 
 use std::path::{Path, PathBuf};
 
-use pepe_lib::editor::tabs::{CloseAction, PathForm, TabAction};
+use pepe_lib::editor::tabs::{PathForm, TabAction, TabsToClose};
 use pepe_ui::text::Phrase;
 
 use super::{Panes, msg::PanesMsg};
 use crate::{
     exec::{
         Cx,
-        input::{Action, InputSource},
-        view::{EDITOR, Origin, Point, Project},
+        input::{Action, HitSpot},
+        view::{EDITOR, OpenCause, Point, Project},
         work::RequestSlot,
     },
     layout::view::WindowLayout,
@@ -27,7 +27,7 @@ const MENU: RequestSlot = RequestSlot::new("tab menu");
 
 impl Panes {
     /// Закрывает вкладки по пункту `action` вкладки `path`.
-    pub(super) fn close(&self, path: &PathBuf, action: CloseAction, cx: &mut Cx<Self>) {
+    pub(super) fn close(&self, path: &PathBuf, action: TabsToClose, cx: &mut Cx<Self>) {
         let paths =
             (self.state.get(&())).map_or_else(Vec::new, |it| it.tabs_to_close(path, action));
         if !paths.is_empty() {
@@ -61,7 +61,7 @@ impl Panes {
         &self,
         path: &PathBuf,
         right: bool,
-        (at, source): (Point, InputSource),
+        (at, spot): (Point, HitSpot),
         cx: &mut Cx<Self>,
     ) {
         let Some(opened) = self.tabs.get(path).map(|tab| tab.opened) else {
@@ -78,22 +78,19 @@ impl Panes {
         };
         let act = Action::Menu;
         let listing = MenuRequest {
-            origin: Some(Origin {
-                action: act,
-                source,
-            }),
+            cause: Some(OpenCause { action: act, spot }),
             anchor: Anchor::Point(at),
             items: TabAction::ALL.iter().map(item).collect(),
             two_line_rows: false,
-            places: None,
+            locations_header: None,
         };
         cx.ask::<Popup>(PopupRequest::Menu(listing), MENU, move |answer| {
-            PanesMsg::Picked { opened, answer }
+            PanesMsg::MenuAnswered { opened, answer }
         });
     }
 
     /// Выбран пункт меню вкладки `opened`, если она ещё открыта.
-    pub(super) fn picked(&mut self, opened: u64, item: usize, cx: &mut Cx<Self>) {
+    pub(super) fn menu_answered(&mut self, opened: u64, item: usize, cx: &mut Cx<Self>) {
         let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
         let path = tab.map(|(path, _)| path.clone());
         let Some((path, action)) = path.zip(TabAction::ALL.get(item)) else {

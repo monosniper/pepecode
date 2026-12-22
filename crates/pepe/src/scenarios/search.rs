@@ -2,11 +2,11 @@
 
 use std::time::Duration;
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 use pepe_ui::{
     draw::{
         Item,
-        pen::{FinderSpot, Tone},
+        parts::{FinderSpot, Tone},
     },
     text::{Phrase, UiText, t},
 };
@@ -18,13 +18,13 @@ use super::{
 use crate::{
     exec::{
         ComponentCall, ComponentId,
-        input::{Button, Cursor as Pointer, InputSource, KeyAction, TooltipText},
+        input::{Button, CursorIcon, HitSpot, KeyAction, TooltipText},
         place_of,
-        view::{AreaId, AreaRef, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
+        view::{AreaId, AreaKey, Point, PointerTarget, Rect, Tooltip, WorkIndicators},
         work::WorkIndicator,
     },
-    layout::view::PROMPT,
     panes::view::{ShownFiles, text_area},
+    search::view::INPUT_LINE,
     search::view::SearchKind,
     texts::{
         msg::TextsMsg,
@@ -37,8 +37,8 @@ const FOO: &[(&str, &str)] = &[("a.txt", "x foo\nFoo foobar\n\nfoo\n"), ("b.txt"
 /// Главное выделение или курсор текста.
 fn caret(h: &Harness, name: &str) -> ((usize, usize), (usize, usize)) {
     let caret = h.see::<Caret>(&h.path(name)).unwrap();
-    let at = |at: Cursor| (at.line, at.column);
-    let (from, to) = caret.selection.unwrap_or((caret.cursor, caret.cursor));
+    let at = |at: TextPosition| (at.line, at.column);
+    let (from, to) = caret.selection.unwrap_or((caret.position, caret.position));
 
     (at(from), at(to))
 }
@@ -52,7 +52,7 @@ fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
 
 /// Надписи строки или окошка поиска.
 fn words(h: &Harness) -> Vec<String> {
-    let drawn = h.exec.drawn(&PROMPT).next();
+    let drawn = h.exec.drawn(&INPUT_LINE).next();
     let texts = drawn.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
 
     texts.map_or(Vec::new(), Iterator::collect)
@@ -63,11 +63,11 @@ fn says(h: &Harness, text: &str) -> bool {
 }
 
 fn searching(h: &Harness) -> bool {
-    let signs = h.see::<WorkIndicators>(&()).unwrap();
+    let indicators = h.see::<WorkIndicators>(&()).unwrap();
 
-    signs
+    indicators
         .iter()
-        .any(|(sign, _)| *sign == WorkIndicator::Searching)
+        .any(|(indicator, _)| *indicator == WorkIndicator::Searching)
 }
 
 fn peek(h: &Harness) -> Option<String> {
@@ -84,7 +84,7 @@ fn find(h: &mut Harness, text: &str) {
 
 /// Часть окошка с подсказкой `name`: кнопка-значок.
 fn button(h: &mut Harness, name: &str) -> Point {
-    let place = place_of(&h.exec, &PROMPT).unwrap();
+    let place = place_of(&h.exec, &INPUT_LINE).unwrap();
     let mut y = place.y + 8.0;
     while y < place.y + place.height {
         let mut x = place.x;
@@ -132,7 +132,7 @@ fn typed_selects_the_nearest_and_steps_go_in_a_circle() {
             h.key(key);
             assert_eq!(caret(h, "a.txt").0, at, "{key}");
         }
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         h.click(&h.text_area("a.txt"), 2, 0);
         assert!(says(h, "4"), "не выделено ни одно");
         h.key("Esc");
@@ -147,7 +147,7 @@ fn answer_to_the_former_search_is_not_shown() {
         h.key("Ctrl+F");
         h.key("x");
         assert!(searching(h));
-        let former = h.start();
+        let former = h.run_works();
         h.key("Backspace");
         assert!(!searching(h), "искать нечего");
         h.type_in("foob");
@@ -158,7 +158,7 @@ fn answer_to_the_former_search_is_not_shown() {
         assert_eq!(marks(h, "a.txt"), [(1, 4, 8)]);
         assert!(!searching(h));
         h.key("a");
-        let late = h.start();
+        let late = h.run_works();
         h.key("Esc");
         assert!(!searching(h), "закрыта - не ищет");
         h.finish(late);
@@ -237,7 +237,7 @@ fn switches_are_one_for_all_searches_and_a_bad_pattern_is_reported() {
         h.key("Ctrl+F");
         assert_eq!(h.prompt().unwrap().switches, [true, false, true]);
         let at = button(h, t(UiText::RegexSwitch));
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert_eq!(h.prompt().unwrap().switches, [true, false, false]);
     });
 }
@@ -278,11 +278,11 @@ fn replace_swaps_the_selected_and_goes_to_the_next() {
         h.work();
         assert_eq!(caret(h, "a.txt"), ((1, 0), (1, 3)));
         h.focus_text_below("a.txt");
-        let replace = h.label(&PROMPT, t(UiText::Replace));
-        h.press(replace, Button::Left);
+        let replace = h.label(&INPUT_LINE, t(UiText::Replace));
+        h.click_at(replace, Button::Left);
         assert_eq!(h.text("a.txt"), "x bar\nFoo foobar\n\nfoo\n", "не выделено");
         assert_eq!(caret(h, "a.txt"), ((1, 0), (1, 3)), "по кругу");
-        h.press(replace, Button::Left);
+        h.click_at(replace, Button::Left);
         h.work();
         assert_eq!(h.text("a.txt"), "x bar\nbar foobar\n\nfoo\n");
         assert_eq!(h.focus(), h.text_area("a.txt"), "кнопка клавиш не берёт");
@@ -299,7 +299,7 @@ fn replace_all_is_one_undo_step_and_says_how_many() {
         h.key("Alt+R");
         h.type_in("a(\\d)");
         h.work();
-        h.click_label(&PROMPT, t(UiText::ReplaceAll));
+        h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "<a1> <a2>\nb\n<a3>\n");
         h.work();
         let said = Phrase::Replaced { count: 3, files: 1 }.to_string();
@@ -323,10 +323,10 @@ fn replace_all_waits_for_the_search_of_the_edited_text() {
         h.work();
         h.focus_text_below("a.txt");
         h.type_in("foo ");
-        h.click_label(&PROMPT, t(UiText::ReplaceAll));
+        h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "foo foo\n");
         h.work();
-        h.click_label(&PROMPT, t(UiText::ReplaceAll));
+        h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
         assert_eq!(h.text("a.txt"), "bar bar\n");
     });
 }
@@ -348,7 +348,7 @@ fn refused_replace_says_nothing_and_moves_nothing() {
             .send(crate::search::msg::SearchMsg::Step { back: false });
         h.exec
             .send(crate::search::msg::SearchMsg::Step { back: true });
-        let all = h.label(&PROMPT, t(UiText::ReplaceAll));
+        let all = h.label(&INPUT_LINE, t(UiText::ReplaceAll));
         h.exec.press(all, Button::Left);
         h.work();
         assert_eq!((h.text("a.txt"), caret(h, "a.txt")), before);
@@ -365,7 +365,7 @@ fn alt_enter_puts_a_caret_on_every_match_and_closes_the_line() {
         h.key("Alt+Enter");
         assert!(h.prompt().is_none());
         let view = h.see::<Caret>(&h.path("a.txt")).unwrap();
-        assert_eq!((view.carets.len(), view.cursor.line), (4, 1));
+        assert_eq!((view.carets.len(), view.position.line), (4, 1));
         assert_eq!(caret(h, "a.txt").0, (1, 4), "главный - ближайший");
         h.key("z");
         assert_eq!(h.text("a.txt"), "x z\nz zbar\n\nz\n");
@@ -386,8 +386,8 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
             (KeyAction::FindPrev.name(), 1),
         ] {
             let at = button(h, name);
-            assert_eq!(h.exec.cursor(), Pointer::Pointer);
-            h.press(at, Button::Left);
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+            h.click_at(at, Button::Left);
             assert_eq!(
                 (caret(h, "a.txt").0.0, h.focus()),
                 (line, text.clone()),
@@ -395,21 +395,21 @@ fn buttons_of_the_line_leave_the_keys_and_the_wheel_goes_to_the_text() {
             );
         }
         let expand = button(h, t(UiText::ReplaceRow));
-        h.press(expand, Button::Left);
+        h.click_at(expand, Button::Left);
         assert_eq!(h.prompt().unwrap().replacement.as_deref(), Some(""));
         h.wheel(expand, 1.0);
         h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("a.txt")).unwrap().top, 3.0);
         // Поле берёт фокус, кнопка закрытия закрывает.
-        h.click_label(&PROMPT, "foo");
-        assert_eq!(h.focus(), PROMPT);
+        h.click_label(&INPUT_LINE, "foo");
+        assert_eq!(h.focus(), INPUT_LINE);
         h.type_in("!");
         h.work();
         let next = button(h, KeyAction::FindNext.name());
-        assert_eq!(h.exec.cursor(), Pointer::Default, "идти некуда");
-        h.press(next, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default, "идти некуда");
+        h.click_at(next, Button::Left);
         let close = button(h, t(UiText::CloseFind));
-        h.press(close, Button::Left);
+        h.click_at(close, Button::Left);
         assert!(h.prompt().is_none());
     });
 }
@@ -484,7 +484,7 @@ fn answers_about_files_come_only_to_the_open_line() {
         h.key("Ctrl+Shift+N");
         h.work();
         h.key("a");
-        let former = h.start();
+        let former = h.run_works();
         h.type_in(".rs");
         h.finish(former);
         assert_eq!(
@@ -492,7 +492,7 @@ fn answers_about_files_come_only_to_the_open_line() {
             4,
             "прежнего набора"
         );
-        let late = h.start();
+        let late = h.run_works();
         h.key("Ctrl+Shift+N");
         assert!(h.prompt().is_none(), "своё сочетание закрывает");
         h.finish(late);
@@ -516,12 +516,12 @@ fn files_changed_on_disk_are_listed_again_and_the_choice_stays() {
         h.key("Down");
         let label = |h: &Harness| h.prompt().unwrap().rows.unwrap();
         assert_eq!((label(h).count, label(h).selected), (3, 1));
-        let picked = words(h);
+        let selected = words(h);
         std::fs::write(h.path("rs"), "").unwrap();
         h.watched(&["rs"]);
         h.work();
         assert_eq!(label(h).count, 4);
-        assert_eq!(label(h).selected, 2, "{picked:?} {:?}", words(h));
+        assert_eq!(label(h).selected, 2, "{selected:?} {:?}", words(h));
         h.key("Esc");
         h.walks();
         h.watched(&["rs"]);
@@ -568,11 +568,15 @@ fn list_of_files_is_pressed_and_rolled_over_the_whole_pane() {
         assert_eq!(h.prompt().unwrap().rows.unwrap().top, 3.0);
         assert_eq!(h.see::<Viewport>(&h.path("имя-00.txt")).unwrap().top, 0.0);
         h.exec.move_pointer(beside);
-        assert_eq!(h.exec.cursor(), Pointer::Text, "текст под окошком живой");
-        let at = h.label(&PROMPT, "имя-04.txt");
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::Text,
+            "текст под окошком живой"
+        );
+        let at = h.label(&INPUT_LINE, "имя-04.txt");
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), Pointer::Pointer);
-        h.press(at, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(at, Button::Left);
         h.work();
         assert!(h.prompt().is_none());
         assert_eq!(h.tabs(), "!имя-00.txt *имя-04.txt|");
@@ -684,7 +688,7 @@ fn answer_to_the_former_project_search_is_dropped_and_its_work_too() {
         h.key("Ctrl+Shift+F");
         h.type_in("foo");
         h.wait(120);
-        let former = h.start();
+        let former = h.run_works();
         h.type_in(" two");
         h.finish(former);
         assert_eq!(selected_row(h).0, 0);
@@ -716,14 +720,14 @@ fn peek_is_the_text_itself() {
         h.work();
         let area = h.text_area("a.txt");
         let view = h.see::<Viewport>(&h.path("a.txt")).unwrap();
-        let page = place_of(&h.exec, &area).unwrap().height / harness::LINE;
+        let page = place_of(&h.exec, &area).unwrap().height / harness::ROW_HEIGHT;
         assert_eq!(
             view.top,
             50.0 - (page.floor() / 3.0).floor(),
             "в трети области"
         );
         // Строка статуса - о тексте перед пользователем.
-        let status = AreaRef::new(ComponentId::Status, AreaId::Status);
+        let status = AreaKey::new(ComponentId::Status, AreaId::Status);
         let path = |h: &Harness| h.rows(&status)[0].1.clone();
         assert_eq!(path(h), "a.txt");
         h.click(&area, 1, 0);
@@ -770,7 +774,7 @@ fn find_takes_the_selection_of_the_preview() {
         h.advance_and_wake(Duration::from_secs(1));
         h.click_times(h.at(&h.text_area("a.txt"), 1, 2), Button::Left, 2);
         h.key("Ctrl+Shift+F");
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
         assert_eq!(h.prompt().unwrap().text, "second", "и поиск по проекту");
     });
 }
@@ -783,7 +787,7 @@ fn ctrl_press_in_the_preview_opens_its_file_for_good() {
         h.work();
         let at = h.at(&h.text_area("a.txt"), 1, 3);
         h.hold("Ctrl");
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         h.hold("");
         assert!(h.prompt().is_none());
         assert_eq!(
@@ -800,19 +804,23 @@ fn rows_are_selected_by_one_press_and_opened_by_two() {
         h.open("c.txt", false);
         h.grep("foo");
         h.work();
-        let file = h.label(&PROMPT, "b.txt");
-        h.press(file, Button::Left);
+        let file = h.label(&INPUT_LINE, "b.txt");
+        h.click_at(file, Button::Left);
         h.work();
         assert_eq!((selected_row(h).1, peek(h).as_deref()), (2, Some("b.txt")));
         h.click(&h.text_area("b.txt"), 0, 0);
         assert_eq!(h.focus(), h.text_area("b.txt"));
-        h.click_label(&PROMPT, t(UiText::ProjectSearch));
-        assert_eq!(h.focus(), PROMPT, "окошко берёт клавиши у предпросмотра");
+        h.click_label(&INPUT_LINE, t(UiText::ProjectSearch));
+        assert_eq!(
+            h.focus(),
+            INPUT_LINE,
+            "окошко берёт клавиши у предпросмотра"
+        );
         h.click(&h.text_area("b.txt"), 0, 0);
-        h.press(h.label(&PROMPT, "third foo"), Button::Left);
+        h.click_at(h.label(&INPUT_LINE, "third foo"), Button::Left);
         assert_eq!(
             (selected_row(h).1, h.focus()),
-            (1, PROMPT),
+            (1, INPUT_LINE),
             "клавиши - строке"
         );
         h.work();
@@ -820,7 +828,7 @@ fn rows_are_selected_by_one_press_and_opened_by_two() {
         h.advance_and_wake(Duration::from_secs(1));
         // Имя файла и его первая найденная - одна и та же строка.
         h.click_times(file, Button::Left, 1);
-        h.click_times(h.label(&PROMPT, "foo two"), Button::Left, 1);
+        h.click_times(h.label(&INPUT_LINE, "foo two"), Button::Left, 1);
         h.hold("");
         h.work();
         assert!(h.prompt().is_none());
@@ -840,9 +848,9 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
         let pane = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
         let beside = Point {
             x: pane.x + pane.width / 2.0,
-            y: pane.y + 2.0 * harness::LINE,
+            y: pane.y + 2.0 * harness::ROW_HEIGHT,
         };
-        let window = place_of(&h.exec, &PROMPT).unwrap();
+        let window = place_of(&h.exec, &INPUT_LINE).unwrap();
         assert!(window.contains(beside));
         let edge = Point {
             x: pane.x + pane.width - 30.0,
@@ -850,14 +858,14 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
         };
         h.exec.move_pointer(edge);
         assert_eq!(
-            h.exec.cursor(),
-            Pointer::Default,
+            h.exec.cursor_icon(),
+            CursorIcon::Default,
             "под затемнением наведения нет"
         );
         h.wheel(edge, 1.0);
         h.advance_and_wake(Duration::from_secs(2));
         assert_eq!(h.see::<Viewport>(&h.path("c.txt")).unwrap().top, 0.0);
-        h.press(edge, Button::Right);
+        h.click_at(edge, Button::Right);
         assert!(h.popup(AreaId::Menu), "меню текста");
         h.key("Esc");
         assert!(h.prompt().is_some(), "правая кнопка");
@@ -866,7 +874,7 @@ fn press_past_the_window_closes_it_and_presses_nothing_below() {
             x: pane.x + 4.0,
             y: pane.y + pane.height - 6.0,
         };
-        h.press(corner, Button::Left);
+        h.click_at(corner, Button::Left);
         assert!(h.prompt().is_none());
         assert_eq!(
             (h.focus(), caret(h, "c.txt").0),
@@ -901,17 +909,21 @@ fn no_hover_below_the_window() {
         let pane = place_of(&h.exec, &h.text_area("c.txt")).unwrap();
         let low = Point {
             x: pane.x + 40.0,
-            y: pane.y + pane.height - 2.0 * harness::LINE,
+            y: pane.y + pane.height - 2.0 * harness::ROW_HEIGHT,
         };
         h.exec.move_pointer(low);
-        assert_ne!(h.exec.cursor(), Pointer::Default, "над текстом без окошка");
+        assert_ne!(
+            h.exec.cursor_icon(),
+            CursorIcon::Default,
+            "над текстом без окошка"
+        );
         h.grep("foo");
         h.work();
         h.exec.move_pointer(low);
-        assert_eq!(h.exec.cursor(), Pointer::Default);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         let over = h
             .see::<PointerTarget>(&())
-            .and_then(|hot| hot.hovered.clone());
+            .and_then(|hovered| hovered.hovered.clone());
         assert!(
             over.as_ref()
                 .is_none_or(|(area, _)| area.component != ComponentId::Texts),
@@ -944,7 +956,7 @@ fn near_name_is_searched_by_enter_but_not_by_its_holding() {
         h.wait(120);
         h.work();
         assert!(says(h, "needle"), "{:?}", words(h));
-        h.press(h.label(&PROMPT, "needle"), Button::Left);
+        h.click_at(h.label(&INPUT_LINE, "needle"), Button::Left);
         assert_eq!(h.prompt().unwrap().text, "needle", "и нажатием");
     });
 }
@@ -973,7 +985,7 @@ fn found_lines_take_the_colours_of_their_files() {
     in_both_orders(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         let tints = |h: &Harness| {
-            let drawn = h.exec.drawn(&PROMPT).next().unwrap().items();
+            let drawn = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
             let tints = drawn.iter().filter_map(|item| match item {
                 Item::Text {
                     line,
@@ -1021,7 +1033,7 @@ fn swapping(h: &mut Harness) {
 }
 
 fn swap(h: &mut Harness) {
-    h.click_label(&PROMPT, t(UiText::ReplaceAll));
+    h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
 }
 
 fn done(count: usize, files: usize) -> String {
@@ -1040,20 +1052,20 @@ fn project_replace_edits_open_texts_and_writes_closed_files() {
         swapping(h);
         assert!(says(h, "n1 id2") && says(h, "x n3"), "{:?}", words(h));
         // Флажок снимает файл с замены.
-        let mut at = h.label(&PROMPT, "skipped.txt");
+        let mut at = h.label(&INPUT_LINE, "skipped.txt");
         let check = |h: &Harness| {
             let over = h
                 .see::<PointerTarget>(&())
-                .and_then(|hot| hot.hovered.clone());
+                .and_then(|hovered| hovered.hovered.clone());
 
-            matches!(over, Some((_, InputSource::Finder(FinderSpot::Check(_)))))
+            matches!(over, Some((_, HitSpot::Finder(FinderSpot::Check(_)))))
         };
         while !check(h) {
             at.x -= 4.0;
             h.exec.move_pointer(at);
         }
-        assert_eq!(h.exec.cursor(), Pointer::Pointer);
-        h.press(at, Button::Left);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+        h.click_at(at, Button::Left);
         swap(h);
         h.settle();
         assert_eq!(
@@ -1092,7 +1104,7 @@ fn files_changed_meanwhile_are_not_overwritten() {
         h.rewrite("skipped.txt", "id9 своё\n");
         h.change_during_replace("closed.txt", "чужое id7\n");
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         // Текст правлен, пока замену готовили.
         h.exec.send(TextsMsg::Edit {
             path: h.path("a-open.txt"),
@@ -1121,7 +1133,7 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
     in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         h.open("closed.txt", false);
         h.click(&h.text_area("closed.txt"), 0, 0);
         h.key("y");
@@ -1143,7 +1155,7 @@ fn file_opened_and_edited_before_its_turn_is_left_alone() {
         h.wait(120);
         h.work();
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         h.finish(planned);
         h.settle();
         assert_eq!(h.text("closed.txt"), "x x\r\nx\n");
@@ -1158,7 +1170,7 @@ fn file_without_matches_edited_meanwhile_is_not_refused() {
     in_both_orders(&files, |h| {
         swapping(h);
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         h.open("other.txt", false);
         h.click(&h.text_area("other.txt"), 0, 0);
         h.key("y");
@@ -1175,7 +1187,7 @@ fn file_opened_before_its_turn_takes_the_replaced_text() {
     in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         h.open("closed.txt", false);
         h.finish(planned);
         h.settle();
@@ -1218,15 +1230,15 @@ fn every_refusal_of_a_write_is_reported_and_harms_nothing() {
 /// открытых отменяются, итог сказан.
 #[test]
 fn panics_amid_the_replace_leave_whole_files() {
-    for part in [ComponentId::Search, ComponentId::Disk, ComponentId::Texts] {
+    for component in [ComponentId::Search, ComponentId::Disk, ComponentId::Texts] {
         for turn in 0..3 {
             in_both_orders(SWAPS, |h| {
                 swapping(h);
                 swap(h);
                 for at in 0..6 {
-                    let works = h.start();
+                    let works = h.run_works();
                     if at == turn {
-                        h.exec.panic_component(part);
+                        h.exec.panic_component(component);
                     }
                     h.finish(works);
                 }
@@ -1242,9 +1254,9 @@ fn panics_amid_the_replace_leave_whole_files() {
                 assert_eq!(
                     h.see::<WorkIndicators>(&()).unwrap().len(),
                     0,
-                    "{part:?} {turn}"
+                    "{component:?} {turn}"
                 );
-                if part == ComponentId::Disk && turn > 0 {
+                if component == ComponentId::Disk && turn > 0 {
                     assert_eq!(closed, "x n3\r\nn4\n");
                     assert_eq!(h.notice().map(|it| it.1), Some(Tone::Done), "{turn}");
                 }
@@ -1275,10 +1287,10 @@ fn window_waits_for_the_files_being_replaced() {
     in_both_orders(SWAPS, |h| {
         swapping(h);
         swap(h);
-        let planned = h.start();
+        let planned = h.run_works();
         h.finish(planned);
         h.quit();
-        let modal = AreaRef::new(ComponentId::Popup, AreaId::Modal);
+        let modal = AreaKey::new(ComponentId::Popup, AreaId::Modal);
         h.click_label(&modal, t(UiText::DontSave));
         assert!(!h.exec.should_close());
         h.work();
@@ -1397,12 +1409,12 @@ fn text_below_the_window_stays_drawn() {
         assert_eq!(h.exec.drawn(&area).count(), 2);
         let shown = h.see::<ShownFiles>(&()).unwrap().active();
         assert_eq!(shown, Some(&h.path("a.txt")));
-        let window: Rect = place_of(&h.exec, &PROMPT).unwrap();
+        let window: Rect = place_of(&h.exec, &INPUT_LINE).unwrap();
         let inner = place_of(&h.exec, &area).unwrap();
         assert!(window.contains(Point {
             x: inner.x,
             y: inner.y
         }));
-        assert_eq!(h.focus(), PROMPT);
+        assert_eq!(h.focus(), INPUT_LINE);
     });
 }

@@ -3,18 +3,18 @@
 
 use std::path::PathBuf;
 
-use pepe_lib::hints::breadcrumbs::{Symbol, path as crumbs_path};
+use pepe_lib::hints::breadcrumbs::{Symbol, enclosing_symbols};
 use pepe_ui::draw::{
     DrawList, UiStyle,
-    pen::{BREADCRUMBS_HEIGHT, Pen, crumb_spots},
+    parts::{BREADCRUMBS_HEIGHT, Painter, crumb_rects},
 };
 
 use super::{Hints, view::Breadcrumbs};
 use crate::{
     exec::{
         ComputeView, Cx, TrackingReader, ViewReader,
-        input::{Cursor as Pointer, HitInfo, InputSource},
-        view::{Area, AreaId, AreaKind, AreaRef, AreaView, Place, PlaceView, Point, Rect},
+        input::{CursorIcon, HitInfo, HitSpot},
+        view::{Area, AreaId, AreaKey, AreaKind, AreaView, Place, PlaceView, Point, Rect},
     },
     panes::view::{ShownFiles, text_area},
     search::view::{Prompt, SearchKind},
@@ -28,8 +28,8 @@ use crate::{
 /// Полоса хлебных крошек показанного текста.
 pub(super) struct BreadcrumbsBar;
 
-pub(super) fn bar_area(path: PathBuf) -> AreaRef {
-    AreaRef {
+pub(super) fn bar_area(path: PathBuf) -> AreaKey {
+    AreaKey {
         component: crate::exec::ComponentId::Hints,
         area: AreaId::Breadcrumbs(path),
     }
@@ -43,18 +43,18 @@ fn breadcrumb_symbols(
         return Vec::new();
     };
 
-    crumbs_path(&outline.found, caret.cursor)
+    enclosing_symbols(&outline.found, caret.position)
         .into_iter()
         .cloned()
         .collect()
 }
 
 impl ComputeView<Breadcrumbs> for BreadcrumbsBar {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> Vec<String> {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> Vec<String> {
         let read = (
-            seen.read::<Text>(path),
-            seen.read::<Caret>(path),
-            seen.read::<Outline>(path),
+            views.read::<Text>(path),
+            views.read::<Caret>(path),
+            views.read::<Outline>(path),
         );
 
         breadcrumb_symbols(read)
@@ -72,18 +72,18 @@ impl ComputeView<Area> for BreadcrumbsBar {
 
 impl ComputeView<Place> for BreadcrumbsBar {
     /// Под текстом и колонкой авторов, которые `Panes` для неё поднял.
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
-        let Some((_, text)) = seen.place(&text_area(path.clone())) else {
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        let Some((_, text)) = views.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
         let text = text.rect;
-        let blame = AreaRef {
+        let blame = AreaKey {
             component: crate::exec::ComponentId::Vcs,
             area: AreaId::Blame(path.clone()),
         };
-        let blame = seen.place(&blame).map(|(_, place)| place.rect.x);
+        let blame = views.place(&blame).map(|(_, place)| place.rect.x);
         let left = blame.map_or(text.x, |left| left.min(text.x));
-        let height = seen.look().scale.size(BREADCRUMBS_HEIGHT) as f64;
+        let height = views.style().scale.size(BREADCRUMBS_HEIGHT) as f64;
 
         Rect::new(
             left,
@@ -97,14 +97,15 @@ impl ComputeView<Place> for BreadcrumbsBar {
 
 /// У текста `path` хлебные крошки: поддержан, язык включён и в пределе, готовый сервер языка
 /// отдаёт структуру файла.
-fn has_breadcrumbs(path: &PathBuf, seen: &ViewReader) -> bool {
-    let Some(text) = seen.read::<Text>(path).filter(|text| text.supported) else {
+fn has_breadcrumbs(path: &PathBuf, views: &ViewReader) -> bool {
+    let Some(text) = views.read::<Text>(path).filter(|text| text.supported) else {
         return false;
     };
     let module = text.parsed_as().map(|language| language.module());
 
     module.is_some_and(|module| {
-        seen.read::<LanguageServer>(&module)
+        views
+            .read::<LanguageServer>(&module)
             .is_some_and(|it| it.symbols)
     })
 }
@@ -113,17 +114,17 @@ impl Hints {
     /// Полосы показанных текстов с хлебными крошками; под окошком поиска по проекту у активной
     /// панели её нет.
     pub(super) fn update_bars(&mut self, cx: &mut Cx<Self>) {
-        let seen = cx.views();
-        let grepping = seen
+        let views = cx.views();
+        let grepping = views
             .read::<Prompt>(&())
             .is_some_and(|it| it.kind == SearchKind::Grep);
-        let wanted: Vec<PathBuf> = seen.read::<ShownFiles>(&()).map_or(Vec::new(), |shown| {
+        let wanted: Vec<PathBuf> = views.read::<ShownFiles>(&()).map_or(Vec::new(), |shown| {
             let active = usize::from(shown.right_active);
             let sides = shown.shown.iter().enumerate();
             let sides = sides.filter(|(side, _)| !(grepping && *side == active));
 
             (sides.filter_map(|(_, path)| path.clone()))
-                .filter(|path| has_breadcrumbs(path, &seen))
+                .filter(|path| has_breadcrumbs(path, &views))
                 .collect()
         });
         for path in self.breadcrumbs.ids() {
@@ -140,11 +141,11 @@ impl Hints {
 
     /// Нажата часть `index` хлебных крошек текста `path`: курсор - в её начало с записью в историю.
     pub(super) fn open_breadcrumb(path: &PathBuf, index: usize, cx: &mut Cx<Self>) {
-        let seen = cx.views();
+        let views = cx.views();
         let read = (
-            seen.read::<Text>(path),
-            seen.read::<Caret>(path),
-            seen.read::<Outline>(path),
+            views.read::<Text>(path),
+            views.read::<Caret>(path),
+            views.read::<Outline>(path),
         );
         let Some(start) = breadcrumb_symbols(read).get(index).map(|it| it.start) else {
             return;
@@ -156,18 +157,18 @@ impl Hints {
             utf16: false,
         };
         let (path, cause) = (path.clone(), JumpCause::Jump);
-        cx.send(TextsMsg::MoveCursor { path, at, cause });
+        cx.send(TextsMsg::MoveCaret { path, at, cause });
     }
 
     /// Над частью хлебных крошек - её номер.
-    pub(super) fn breadcrumb_under(path: &PathBuf, at: Point, seen: &ViewReader) -> HitInfo {
-        let Some((_, place)) = seen.place(&bar_area(path.clone())) else {
+    pub(super) fn breadcrumb_under(path: &PathBuf, at: Point, views: &ViewReader) -> HitInfo {
+        let Some((_, place)) = views.place(&bar_area(path.clone())) else {
             return HitInfo::default();
         };
         let rect = place.rect;
-        let parts = seen.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
-        let spots = crumb_spots(
-            (seen.look(), seen.fonts()),
+        let parts = views.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
+        let spots = crumb_rects(
+            (views.style(), views.fonts()),
             (rect.width as f32, rect.height as usize),
             &parts,
         );
@@ -179,8 +180,8 @@ impl Hints {
 
         match hit {
             Some(index) => HitInfo {
-                source: InputSource::Row(index),
-                cursor: Pointer::Pointer,
+                spot: HitSpot::Row(index),
+                cursor_icon: CursorIcon::Pointer,
                 ..HitInfo::default()
             },
             None => HitInfo::default(),
@@ -190,21 +191,21 @@ impl Hints {
     pub(super) fn paint_breadcrumbs(
         path: &PathBuf,
         rect: Rect,
-        (look, seen): (&UiStyle, &ViewReader),
+        (style, views): (&UiStyle, &ViewReader),
         out: &mut DrawList,
     ) {
-        let parts = seen.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
-        let lit = match seen.hovered_source(&bar_area(path.clone())) {
-            Some(InputSource::Row(index)) => Some(index),
+        let parts = views.read::<Breadcrumbs>(path).cloned().unwrap_or_default();
+        let hovered = match views.hovered_spot(&bar_area(path.clone())) {
+            Some(HitSpot::Row(index)) => Some(index),
             _ => None,
         };
-        let mut pen = Pen {
+        let mut painter = Painter {
             out,
-            look,
-            fonts: seen.fonts(),
+            style,
+            fonts: views.fonts(),
         };
         let area = rect.area();
         let size = (area.width as f32, area.height);
-        pen.part(area, |pen| pen.crumbs(size, &parts, lit));
+        painter.part(area, |painter| painter.crumbs(size, &parts, hovered));
     }
 }

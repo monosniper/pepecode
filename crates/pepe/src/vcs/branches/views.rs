@@ -5,7 +5,7 @@ use super::*;
 impl ComputeView<Area> for Branches {
     fn compute_view(&self, (): &(), _: &mut TrackingReader) -> AreaView {
         AreaView {
-            origin: Some(self.origin.clone()),
+            cause: Some(self.cause.clone()),
             key_handling: Some(KeyHandling {
                 context: Context::Prompt,
                 accepts_text: true,
@@ -24,16 +24,18 @@ impl ComputeView<Area> for Branches {
 
 impl ComputeView<Place> for Branches {
     /// Под кнопкой ветки в заголовке.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        seen.read::<Window>(&());
-        seen.read::<Project>(&());
-        seen.read::<BranchLabel>(&());
-        seen.place(&FRAME);
-        let look = seen.look();
-        let Some(board) = branches_anchor(&seen.views()) else {
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        views.read::<Window>(&());
+        views.read::<Project>(&());
+        views.read::<BranchLabel>(&());
+        views.place(&WINDOW_BACKGROUND);
+        let style = views.style();
+        let Some(board) = branches_anchor(&views.views()) else {
             return PlaceView::default();
         };
-        let rect = with_measuring_pen(look, seen.fonts(), |pen| self.place(pen, board).rect);
+        let rect = with_measuring_pen(style, views.fonts(), |painter| {
+            self.layout(painter, board).rect
+        });
 
         Rect::new(
             f64::from(rect.left),

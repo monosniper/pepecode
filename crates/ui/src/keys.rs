@@ -464,8 +464,8 @@ impl ShortcutLabels {
     /// Подписи из пар "действие - первое сочетание".
     pub fn new(firsts: impl IntoIterator<Item = (KeyAction, Shortcut)>) -> ShortcutLabels {
         let mut labels = vec![String::new(); KeyAction::ALL.len()];
-        for (act, stroke) in firsts {
-            labels[act as usize] = stroke.to_string();
+        for (act, shortcut) in firsts {
+            labels[act as usize] = shortcut.to_string();
         }
 
         ShortcutLabels(labels)

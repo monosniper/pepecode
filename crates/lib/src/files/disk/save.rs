@@ -130,7 +130,7 @@ mod tests {
         let mut editor = Editor::new(Buffer::open(path).unwrap());
         editor.apply(Command::Type("!".into()));
 
-        editor.snapshot()
+        editor.take_snapshot()
     }
 
     fn names(directory: &Path) -> Vec<String> {
@@ -155,7 +155,10 @@ mod tests {
         assert_eq!(fs::read_to_string(&path).unwrap(), written);
         let (read, problems) = settings::parse(&written);
         assert_eq!((read.theme_name.as_str(), problems), ("forest", Vec::new()));
-        assert!(read.keymap.changed(pepe_ui::keys::KeyAction::EditDuplicate));
+        assert!(
+            read.keymap
+                .is_changed(pepe_ui::keys::KeyAction::EditDuplicate)
+        );
         let reset = [("key.edit.duplicate".to_owned(), None)];
         let written = write_settings(&path, &reset).unwrap();
         assert!(!written.contains("key.edit.duplicate ="));

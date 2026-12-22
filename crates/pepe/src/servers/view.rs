@@ -3,7 +3,7 @@
 use std::{path::PathBuf, sync::Arc, time::Instant};
 
 use lsp_types::DocumentSymbolResponse;
-use pepe_core::{Cursor, Snapshot};
+use pepe_core::{Snapshot, TextPosition};
 use pepe_lib::{diag::Problem, hints::breadcrumbs::Symbol, lsp::Program};
 
 use crate::exec::{SinglePublisher, ViewType};
@@ -12,7 +12,7 @@ use crate::exec::{SinglePublisher, ViewType};
 #[derive(Clone, Debug)]
 pub struct ServerProblems {
     /// Начало, конец и номер замечания.
-    pub(super) ranges: Vec<(Cursor, Cursor, usize)>,
+    pub(super) ranges: Vec<(TextPosition, TextPosition, usize)>,
     pub(super) problems: Arc<[Problem]>,
 }
 
@@ -49,7 +49,7 @@ impl ProblemsView {
     }
 
     /// Начало, конец и замечание.
-    pub fn iter(&self) -> impl Iterator<Item = (Cursor, Cursor, &Problem)> {
+    pub fn iter(&self) -> impl Iterator<Item = (TextPosition, TextPosition, &Problem)> {
         self.server_problems.iter().flat_map(|noted| {
             let spots = noted.ranges.iter();
 

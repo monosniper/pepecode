@@ -3,7 +3,7 @@
 use super::*;
 
 impl Session {
-    /// Открыть проект `root` в этом окне: о правках прежнего спросит `Guard`.
+    /// Открыть проект `root` в этом окне: о правках прежнего спросит `UnsavedChanges`.
     pub(super) fn open(&mut self, root: PathBuf, cx: &mut Cx<Self>) {
         cx.ask::<UnsavedChanges>(CanSwitchProject, LEAVE, move |reply| {
             SessionMsg::SwitchAnswered {
@@ -18,13 +18,15 @@ impl Session {
         let working = cx.read::<WorkIndicators>(&()).into_iter().flatten();
         if working
             .into_iter()
-            .any(|(sign, _)| *sign == WorkIndicator::Choosing)
+            .any(|(indicator, _)| *indicator == WorkIndicator::ChoosingFolder)
         {
             return;
         }
-        let chosen = Query::new(WorkQueue::Programs, |world| world.choose_folder());
+        let chosen = Query::new(WorkQueue::Programs, |system| system.choose_folder());
         cx.query(
-            chosen.in_slot(CHOOSE).indicator(WorkIndicator::Choosing),
+            chosen
+                .in_slot(CHOOSE)
+                .indicator(WorkIndicator::ChoosingFolder),
             SessionMsg::FolderChosen,
         );
     }
@@ -63,7 +65,7 @@ impl Session {
                 let item = Item {
                     text: name.unwrap_or_else(|| label.clone()),
                     detail: label.clone(),
-                    icon: Some(RowIcon::Folder),
+                    icon: Some(ItemIcon::Folder),
                     removable: true,
                     ..Item::default()
                 };
@@ -75,7 +77,7 @@ impl Session {
             text: t(UiText::OpenFolderDots).into(),
             detail: t(UiText::InNewWindow).into(),
             key: Some(KeyAction::ProjectOpen),
-            icon: Some(RowIcon::FolderOpen),
+            icon: Some(ItemIcon::FolderOpen),
             ..Item::default()
         });
 
@@ -84,17 +86,17 @@ impl Session {
 
     /// Меню проекта под заголовком у точки нажатия, без неё - у левого края окна: недавние
     /// открываются в этом окне, выбранная папка - в новом.
-    pub(super) fn project_menu(&mut self, origin: Origin, at: Option<Point>, cx: &mut Cx<Self>) {
+    pub(super) fn project_menu(&mut self, cause: OpenCause, at: Option<Point>, cx: &mut Cx<Self>) {
         let (items, roots) = self.project_menu_rows();
         let mut under = project_menu_point(&cx.views()).unwrap_or_default();
         under.x = at.map_or(0.0, |at| at.x);
         let anchor = Anchor::Point(under);
         let listing = MenuRequest {
-            origin: Some(origin),
+            cause: Some(cause),
             anchor,
             items,
             two_line_rows: true,
-            places: None,
+            locations_header: None,
         };
         self.menu = Some(roots);
         cx.ask::<Popup>(
@@ -155,9 +157,9 @@ impl Session {
             });
         }
         let root = root.to_owned();
-        let forgotten = move |world: &dyn crate::system::System| {
-            let listed = world.read_state(Path::new(RECENT)).unwrap_or_default();
-            world.write_state(&[(PathBuf::from(RECENT), without(&root, &listed))]);
+        let forgotten = move |system: &dyn crate::system::System| {
+            let listed = system.read_state(Path::new(RECENT)).unwrap_or_default();
+            system.write_state(&[(PathBuf::from(RECENT), without(&root, &listed))]);
         };
         cx.query(
             Query::new(WorkQueue::Writes, forgotten).in_slot(SAVE_RECENT),
@@ -171,31 +173,31 @@ impl Session {
             return 0;
         };
         let mut out = DrawList::default();
-        let pen = Pen {
+        let painter = Painter {
             out: &mut out,
-            look: cx.look(),
+            style: cx.style(),
             fonts: cx.fonts(),
         };
 
-        WelcomeLayout::new(&pen, place.rect.area(), self.recent().len()).fit()
+        WelcomeLayout::new(&painter, place.rect.area(), self.recent().len()).fit()
     }
 
     /// Клавиша стартового экрана: стрелки двигают выбор по видимым строкам, Enter открывает
     /// выбранное, Delete убирает выбранный проект из недавних.
     pub(super) fn welcome_key(&mut self, act: KeyAction, cx: &mut Cx<Self>) {
         let last = self.recent().len().min(self.visible_count(cx));
-        let picked = self.selected().min(last);
+        let selected = self.selected().min(last);
         let shape = (last + 1, last + 1);
-        if let Some(picked) = next_selected(Some(act), picked, shape, true, |_| false) {
+        if let Some(selected) = next_selected(Some(act), selected, shape, true, |_| false) {
             if let Some(start) = self.recent_projects.get_mut(&(), cx) {
-                start.selected = picked;
+                start.selected = selected;
             }
             return;
         }
         match act {
-            KeyAction::ListAccept => self.accept(picked, cx),
+            KeyAction::ListAccept => self.accept(selected, cx),
             KeyAction::RecentForget => {
-                let root = picked.checked_sub(1).and_then(|at| self.recent().get(at));
+                let root = selected.checked_sub(1).and_then(|at| self.recent().get(at));
                 if let Some((root, _)) = root.cloned() {
                     self.forget_recent(&root, cx);
                 }
@@ -204,12 +206,12 @@ impl Session {
         }
     }
 
-    /// Строка `picked` стартового экрана: первая - выбор папки, остальные - недавние проекты.
-    pub(super) fn accept(&mut self, picked: usize, cx: &mut Cx<Self>) {
+    /// Строка `selected` стартового экрана: первая - выбор папки, остальные - недавние проекты.
+    pub(super) fn accept(&mut self, selected: usize, cx: &mut Cx<Self>) {
         if let Some(start) = self.recent_projects.get_mut(&(), cx) {
-            start.selected = picked;
+            start.selected = selected;
         }
-        match picked.checked_sub(1).and_then(|at| self.recent().get(at)) {
+        match selected.checked_sub(1).and_then(|at| self.recent().get(at)) {
             Some((root, _)) => self.open(root.clone(), cx),
             None => self.choose(cx),
         }
@@ -225,9 +227,9 @@ impl Session {
             start.selected = index + 1;
         }
         let listing = MenuRequest {
-            origin: Some(Origin {
+            cause: Some(OpenCause {
                 action: Action::Menu,
-                source: InputSource::Row(index),
+                spot: HitSpot::Row(index),
             }),
             anchor: Anchor::Point(at),
             items: vec![Item {
@@ -236,7 +238,7 @@ impl Session {
                 ..Item::default()
             }],
             two_line_rows: false,
-            places: None,
+            locations_header: None,
         };
         cx.ask::<Popup>(PopupRequest::Menu(listing), RECENT_MENU, move |reply| {
             let root = root.clone();
@@ -246,21 +248,23 @@ impl Session {
     }
 
     /// Что стартового экрана под источником указателя.
-    pub(super) fn spot(source: Option<InputSource>) -> Option<WelcomeSpot> {
-        match source? {
-            InputSource::EmptyEditorButton(KeyAction::ProjectOpen) => Some(WelcomeSpot::Open),
-            InputSource::Row(index) => Some(WelcomeSpot::Recent(index)),
-            InputSource::RemoveRow(index) => Some(WelcomeSpot::Forget(index)),
+    pub(super) fn welcome_spot(spot: Option<HitSpot>) -> Option<WelcomeSpot> {
+        match spot? {
+            HitSpot::EmptyEditorButton(KeyAction::ProjectOpen) => Some(WelcomeSpot::Open),
+            HitSpot::Row(index) => Some(WelcomeSpot::Recent(index)),
+            HitSpot::RemoveRow(index) => Some(WelcomeSpot::Forget(index)),
             _ => None,
         }
     }
 }
 
 /// Недавние проекты, которые есть на диске, с подписью от домашнего каталога.
-pub(super) fn recent(world: &dyn crate::system::System) -> Vec<(PathBuf, String)> {
-    let listed = world.read_state(Path::new(RECENT)).unwrap_or_default();
-    let home = world.home().unwrap_or_default();
-    let there = parse(&listed).into_iter().filter(|path| world.is_dir(path));
+pub(super) fn recent(system: &dyn crate::system::System) -> Vec<(PathBuf, String)> {
+    let listed = system.read_state(Path::new(RECENT)).unwrap_or_default();
+    let home = system.home().unwrap_or_default();
+    let there = parse(&listed)
+        .into_iter()
+        .filter(|path| system.is_dir(path));
 
     there
         .map(|path| {

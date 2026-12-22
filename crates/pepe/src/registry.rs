@@ -5,8 +5,8 @@ use std::path::PathBuf;
 
 use pepe_core::Snapshot;
 use pepe_lib::{
-    editor::tabs::{CloseAction, PathForm},
-    lsp::PlacesKind,
+    editor::tabs::{PathForm, TabsToClose},
+    lsp::LocationKind,
     lsp::SignatureTrigger,
 };
 
@@ -15,8 +15,8 @@ use crate::{
     config::msg::ConfigMsg,
     exec::{
         Msg, ViewReader,
-        input::{Action, InputSource, KeyAction},
-        view::{AreaRef, FileQuestionId, Origin, Point},
+        input::{Action, HitSpot, KeyAction},
+        view::{AreaKey, FileQuestionId, OpenCause, Point},
     },
     files::msg::FilesMsg,
     hints::msg::HintsMsg,
@@ -113,7 +113,7 @@ macro_rules! view_types {
             Keymap: keymap = crate::config::view::Keymap;
             Style: style = crate::config::view::Style;
             WrapSetting: wrap_setting = crate::config::view::WrapSetting;
-            ChangedFolders: changed_folders = crate::config::view::ChangedFolders;
+            ChangedFoldersSetting: changed_folders_setting = crate::config::view::ChangedFoldersSetting;
             InlaySetting: inlay_setting = crate::config::view::InlaySetting;
             CurrentSettings: current_settings = crate::config::view::CurrentSettings;
             Split: split = crate::layout::view::Split;
@@ -131,8 +131,8 @@ macro_rules! view_types {
             Caret: caret = crate::texts::view::Caret;
             Journal: journal = crate::texts::view::Journal;
             HoveredChar: hovered_char = crate::texts::view::HoveredChar;
-            TextPlacement: text_placement = crate::texts::view::TextPlacement;
-            ClosedFilePlacement: closed_file_placement = crate::session::view::ClosedFilePlacement;
+            TextViewState: text_view_state = crate::texts::view::TextViewState;
+            ClosedFileState: closed_file_state = crate::session::view::ClosedFileState;
             RecentProjects: recent_projects = crate::session::view::RecentProjects;
             Decorations: decorations = crate::texts::view::Decorations;
             PendingWrite: pending_write = crate::disk::view::PendingWrite;
@@ -144,7 +144,7 @@ macro_rules! view_types {
             PanelTab: panel_tab = crate::files::view::PanelTab;
             ExpandedFolders: expanded_folders = crate::files::view::ExpandedFolders;
             FileTree: file_tree = crate::files::view::FileTree;
-            NameFieldPlace: name_field_place = crate::files::view::NameFieldPlace;
+            NameFieldRect: name_field_rect = crate::files::view::NameFieldRect;
             FileDecorations: file_decorations = crate::files::view::FileDecorations;
             NameField: name_field = crate::file_ops::view::NameField;
             FileClipboard: file_clipboard = crate::file_ops::view::FileClipboard;
@@ -174,7 +174,7 @@ macro_rules! view_types {
             SettingsState: settings_state = crate::settings_screen::view::SettingsState;
             PermissionRequest: permission_request = crate::claude_chats::view::PermissionRequest;
             #[cfg(test)] ActionCount: action_count = crate::scenarios::probes::ActionCount;
-            #[cfg(test)] ObserverRecord: observer_record = crate::scenarios::probes::ObserverRecord;
+            #[cfg(test)] ObserverLog: observer_log = crate::scenarios::probes::ObserverLog;
             #[cfg(test)] TextPresence: text_presence = crate::scenarios::probes::TextPresence;
         }
     };
@@ -185,7 +185,7 @@ pub(crate) use view_types;
 #[derive(Clone, Debug, PartialEq, Eq, PartialOrd, Ord)]
 pub enum AreaId {
     Root,
-    Frame,
+    WindowBackground,
     /// Граница окна, за которую меняют его размер.
     ResizeBorder,
     /// Скруглённые углы панелей.
@@ -249,19 +249,20 @@ pub enum WorkIndicator {
     Opening,
     Listing,
     Saving,
-    Choosing,
+    ChoosingFolder,
     Searching,
+    ReadingChats,
     Replacing,
     SavingSettings,
     Chatting,
-    Branching,
-    Viewing,
-    Switching,
+    LoadingBranches,
+    PreparingReview,
+    SwitchingBranch,
     Connecting,
-    Defining,
-    Providing,
-    Indexing,
-    Referencing,
+    QueryingServer,
+    InstallingServer,
+    ScanningProject,
+    IndexingUsages,
     ReadingVideoFrame,
     Moving,
     Copying,
@@ -269,31 +270,31 @@ pub enum WorkIndicator {
     Installing,
 }
 
-/// Значки, которые показать некому: номер задачи плана, с которой появится владелец.
+/// Значки, которые ещё никто не показывает: номер задачи, с которой появится владелец.
 #[cfg(test)]
 pub(crate) const UNUSED_INDICATORS: &[(u8, &[WorkIndicator])] = &[];
 
 /// Тексты с несохранёнными правками.
-pub(crate) fn edited<'a>(seen: &ViewReader<'a>) -> impl Iterator<Item = &'a Snapshot> {
-    let seen = *seen;
-    let texts = seen
+pub(crate) fn edited<'a>(views: &ViewReader<'a>) -> impl Iterator<Item = &'a Snapshot> {
+    let views = *views;
+    let texts = views
         .ids::<Text>()
-        .filter_map(move |path| seen.read::<Text>(path));
+        .filter_map(move |path| views.read::<Text>(path));
 
     texts.filter(|text| text.dirty).map(|text| &text.snapshot)
 }
 
 /// Переход: у значка в тексте - его цели, иначе - по действию.
-fn navigation_msg(key: KeyAction, source: InputSource, at: AreaRef) -> Option<Msg> {
-    Some(match (key, source, at.area) {
-        (_, InputSource::ImplementationIcon(line), AreaId::Text(path)) => {
+fn navigation_msg(key: KeyAction, spot: HitSpot, at: AreaKey) -> Option<Msg> {
+    Some(match (key, spot, at.area) {
+        (_, HitSpot::ImplementationIcon(line), AreaId::Text(path)) => {
             NavMsg::MethodIconPressed { path, line }.into()
         }
         (KeyAction::CodeImplementation, ..) => {
-            NavMsg::Define(PlacesKind::Implementation, None).into()
+            NavMsg::FindLocations(LocationKind::Implementation, None).into()
         }
-        (KeyAction::CodeUsages, ..) => NavMsg::Define(PlacesKind::References, None).into(),
-        _ => NavMsg::Follow.into(),
+        (KeyAction::CodeUsages, ..) => NavMsg::FindLocations(LocationKind::References, None).into(),
+        _ => NavMsg::GoTo.into(),
     })
 }
 
@@ -301,41 +302,41 @@ fn navigation_msg(key: KeyAction, source: InputSource, at: AreaRef) -> Option<Ms
 /// только меню проекта, оно встаёт под заголовком у неё.
 pub(crate) fn default_handler_at(
     act: Action,
-    source: InputSource,
+    spot: HitSpot,
     point: Point,
-    at: AreaRef,
+    at: AreaKey,
 ) -> Option<Msg> {
     match act {
         Action::MainMenu => {
-            let origin = Origin {
-                action: act,
-                source,
-            };
+            let cause = OpenCause { action: act, spot };
             let at = Some(point);
 
-            Some(SessionMsg::Menu { origin, at }.into())
+            Some(SessionMsg::Menu { origin: cause, at }.into())
         }
-        act => default_handler(act, source, at),
+        act => default_handler(act, spot, at),
     }
 }
 
 /// Обработчик действия по умолчанию: сообщение его владельцу; `at` - область, от которой
 /// действие пришло. Обработчика по умолчанию нет у действий, которые берут только области.
-pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> Option<Msg> {
+pub(crate) fn default_handler(act: Action, spot: HitSpot, at: AreaKey) -> Option<Msg> {
     if let Action::Key(
         key @ (KeyAction::CodeDefinition | KeyAction::CodeImplementation | KeyAction::CodeUsages),
     ) = act
     {
-        return navigation_msg(key, source, at);
+        return navigation_msg(key, spot, at);
     }
-    let origin = Origin {
-        action: act,
-        source,
-    };
+    let cause = OpenCause { action: act, spot };
     let key = match act {
         Action::Quit => return Some(UnsavedChangesMsg::Quit.into()),
         Action::MainMenu => {
-            return Some(SessionMsg::Menu { origin, at: None }.into());
+            return Some(
+                SessionMsg::Menu {
+                    origin: cause,
+                    at: None,
+                }
+                .into(),
+            );
         }
         Action::Menu => return None,
         Action::Key(key) => key,
@@ -349,16 +350,16 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         KeyAction::DocsRaw => HintsMsg::Docs { raw: true }.into(),
         KeyAction::DocsRendered => HintsMsg::Docs { raw: false }.into(),
         KeyAction::ProjectOpen => SessionMsg::Choose.into(),
-        KeyAction::TabsClose => close(CloseAction::This),
-        KeyAction::TabsCloseOthers => close(CloseAction::Others),
-        KeyAction::TabsCloseRight => close(CloseAction::Right),
-        KeyAction::TabsClosePane => close(CloseAction::All),
+        KeyAction::TabsClose => close(TabsToClose::This),
+        KeyAction::TabsCloseOthers => close(TabsToClose::Others),
+        KeyAction::TabsCloseRight => close(TabsToClose::Right),
+        KeyAction::TabsClosePane => close(TabsToClose::All),
         KeyAction::TabsToLeftPane => PanesMsg::MoveTab { right: false }.into(),
         KeyAction::TabsToRightPane => PanesMsg::MoveTab { right: true }.into(),
         KeyAction::PathCopy => copy(PathForm::Full),
         KeyAction::PathCopyFromRoot => copy(PathForm::FromRoot),
         KeyAction::PathCopyName => copy(PathForm::Name),
-        KeyAction::PanelFiles => FilesMsg::TogglePanel.into(),
+        KeyAction::PanelFiles => FilesMsg::TogglePanelFocus.into(),
         KeyAction::NavBack => HistoryMsg::Step { back: true }.into(),
         KeyAction::NavForward => HistoryMsg::Step { back: false }.into(),
         KeyAction::CommonCancel => SearchMsg::Cancel.into(),
@@ -367,14 +368,14 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         KeyAction::FindInFile | KeyAction::ReplaceInFile => {
             let replace = key == KeyAction::ReplaceInFile;
 
-            SearchMsg::Find { origin, replace }.into()
+            SearchMsg::Find { cause, replace }.into()
         }
         KeyAction::FindProject | KeyAction::ReplaceProject => {
             let replace = key == KeyAction::ReplaceProject;
 
-            SearchMsg::Grep { origin, replace }.into()
+            SearchMsg::Grep { cause, replace }.into()
         }
-        KeyAction::FindFile => SearchMsg::File(origin).into(),
+        KeyAction::FindFile => SearchMsg::File(cause).into(),
         KeyAction::PaneLeft => PanesMsg::FocusPane { right: false }.into(),
         KeyAction::PaneRight => PanesMsg::FocusPane { right: true }.into(),
         KeyAction::TabsNext => PanesMsg::Cycle(1).into(),
@@ -382,11 +383,15 @@ pub(crate) fn default_handler(act: Action, source: InputSource, at: AreaRef) -> 
         KeyAction::ViewWrap => TextsMsg::Wrap.into(),
         KeyAction::CodeSizeReset => ConfigMsg::CodeSize { step: None }.into(),
         KeyAction::GitBlame => VcsMsg::Blame.into(),
-        KeyAction::GitReview => VcsMsg::Changes.into(),
+        KeyAction::GitReview => VcsMsg::OpenReview.into(),
         KeyAction::GitBranches | KeyAction::GitCheckout => {
             let checkout = key == KeyAction::GitCheckout;
 
-            VcsMsg::OpenBranches { origin, checkout }.into()
+            VcsMsg::OpenBranches {
+                origin: cause,
+                checkout,
+            }
+            .into()
         }
         KeyAction::CodeNextChange => VcsMsg::Jump(1).into(),
         KeyAction::CodePrevChange => VcsMsg::Jump(-1).into(),

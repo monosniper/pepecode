@@ -9,7 +9,7 @@ use pepe_lib::{
 use pepe_ui::{
     draw::{
         FONT_SIZE,
-        pen::{Card, Control, SettingRow, theme_cards},
+        parts::{Card, Control, SettingRow, theme_cards},
     },
     keys::KeyAction,
     text::{Phrase, UiText, t},
@@ -41,7 +41,7 @@ pub(super) const ENVIRONMENT: usize = 5;
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) enum RowAction {
     Theme,
-    Style,
+    SyntaxStyle,
     FontSize,
     CodeSize,
     OpenSettings,
@@ -57,7 +57,7 @@ pub(super) enum RowAction {
     /// Открыть код проверки с этим номером.
     CheckCode(usize),
     AddCheck,
-    /// Строка раздела "Окружение": её решает `Need`.
+    /// Строка раздела "Окружение": её решает `Requirements`.
     Requirement,
     /// Строка только сообщает.
     Nothing,
@@ -78,7 +78,7 @@ pub(super) const EMPTY_INPUTS: RowInputs = RowInputs {
     typed_gitlab: None,
 };
 
-/// Строки раздела `section` (кроме "Окружения": его строки - у `Need`).
+/// Строки раздела `section` (кроме "Окружения": его строки - у `Requirements`).
 pub(super) fn rows(
     section: usize,
     now: &Settings,
@@ -143,7 +143,7 @@ fn view(
             "",
             "",
             Control::Cards(palettes, style.unwrap_or(0)),
-            RowAction::Style,
+            RowAction::SyntaxStyle,
         ),
         group(t(UiText::Font), ""),
         row(
@@ -362,7 +362,7 @@ pub(super) fn row_effect(
     };
     let (key, value) = match act {
         RowAction::Theme => ("theme".to_owned(), next(&theme::NAMES, &now.theme_name)),
-        RowAction::Style => {
+        RowAction::SyntaxStyle => {
             let names: Vec<&str> = theme::STYLES.iter().map(|(name, _)| *name).collect();
 
             ("syntax".to_owned(), next(&names, &now.syntax_name))

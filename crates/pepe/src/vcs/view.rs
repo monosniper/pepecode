@@ -3,7 +3,7 @@ use std::path::PathBuf;
 use pepe_ui::draw::NameColors;
 
 use crate::{
-    config::view::ChangedFolders,
+    config::view::ChangedFoldersSetting,
     exec::{SinglePublisher, ViewReader, ViewType},
     files::view::{FileDecorations, FileDecorationsView},
 };
@@ -25,10 +25,10 @@ impl ViewType for BranchLabel {
 }
 
 /// Чем красить имена файлов; `None` - красить некому.
-pub fn names<'a>(seen: &ViewReader<'a>) -> Option<NameColors<'a>> {
-    let painted = seen
+pub fn names<'a>(views: &ViewReader<'a>) -> Option<NameColors<'a>> {
+    let painted = views
         .ids::<FileDecorations>()
-        .filter_map(|id| seen.read::<FileDecorations>(id));
+        .filter_map(|id| views.read::<FileDecorations>(id));
     let (root, statuses) = painted
         .filter_map(|paint| match paint {
             FileDecorationsView::Git { root, statuses } => Some((root, statuses)),
@@ -36,7 +36,10 @@ pub fn names<'a>(seen: &ViewReader<'a>) -> Option<NameColors<'a>> {
         })
         .next()?;
 
-    let folders = seen.read::<ChangedFolders>(&()).copied().unwrap_or(true);
+    let folders = views
+        .read::<ChangedFoldersSetting>(&())
+        .copied()
+        .unwrap_or(true);
 
     Some((root.as_path(), &**statuses, folders))
 }

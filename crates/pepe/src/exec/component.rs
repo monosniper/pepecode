@@ -8,11 +8,11 @@ use std::{collections::BTreeSet, fmt::Debug, marker::PhantomData, sync::Arc, tim
 use super::{
     ComponentCall,
     ask::{QuestionId, Reply, Responder, Service},
-    input::{Action, HitInfo, Input, InputSource, PointerCapture, ResizeDirection},
+    input::{Action, HitInfo, HitSpot, Input, PointerCapture, ResizeDirection},
     panic_injection,
     published::{StoredView, ViewId, ViewReader, ViewTypeId},
     tracked::ViewSource,
-    view::{AreaId, AreaRef, FileQuestionId, Point, Rect},
+    view::{AreaId, AreaKey, FileQuestionId, Point, Rect},
     work::{
         Answer, Invalidation, NewSubscription, OpenQuestion, PreparedQuery, ProgressReplyFn, Query,
         RequestId, RequestSlot, Subscription, SubscriptionSource, WorkOp, WorkQueue,
@@ -142,9 +142,9 @@ pub(super) enum Step {
     Changed(Vec<ViewId>),
     /// Живые виды и виды прерванной доставки - сброшенному.
     ResendViews(ComponentId, Vec<ViewId>),
-    Input(AreaRef, Input),
+    Input(AreaKey, Input),
     Focus {
-        area: AreaRef,
+        area: AreaKey,
         pointer: bool,
     },
     /// Выбор в окошке вопроса о файле - владельцу вопроса.
@@ -152,7 +152,7 @@ pub(super) enum Step {
         key: FileQuestionId,
         choice: usize,
     },
-    Action(Action, InputSource, AreaRef),
+    Action(Action, HitSpot, AreaKey),
     /// Нажатая область компонента захватывает указатель.
     CapturePointer(ComponentId, PointerCapture),
     /// Компоненту захваченный указатель не нужен.
@@ -189,7 +189,7 @@ pub(super) struct Effects {
     pub(super) touched_views: BTreeSet<ViewId>,
     pub(super) works: Vec<WorkOp>,
     pub(super) steps: Vec<Step>,
-    /// Следующий номер запроса, вопроса, подписки.
+    /// Последний выданный номер запроса, вопроса, подписки.
     pub(super) last_number: u64,
 }
 
@@ -203,7 +203,7 @@ impl Effects {
         }
     }
 
-    /// Заказанные подписки; остальное заказанное выброшено.
+    /// Начатые подписки; остальное, что просили, выброшено.
     pub(super) fn new_subscriptions(self) -> Vec<NewSubscription> {
         let opens = self.works.into_iter().filter_map(|op| match op {
             WorkOp::Subscribe(open) => Some(open),
@@ -267,20 +267,20 @@ macro_rules! declare {
         impl Components {
             pub(super) fn deliver(
                 &mut self,
-                part: ComponentId,
+                component: ComponentId,
                 what: Delivery,
-                (now, seen): (Instant, ViewReader),
+                (now, views): (Instant, ViewReader),
                 out: &mut Effects,
             ) {
-                match part {
+                match component {
                     $($(#[$on])? ComponentId::$name => {
-                        let (it, cx) = (&mut self.$field, &mut Cx::new(now, seen, out));
+                        let (it, cx) = (&mut self.$field, &mut Cx::new(now, views, out));
                         match what {
                             Delivery::Msg(Msg::$name(msg)) => it.handle(msg, cx),
-                            Delivery::Msg(msg) => unreachable!("{msg:?} не для {part:?}"),
+                            Delivery::Msg(msg) => unreachable!("{msg:?} не для {component:?}"),
                             Delivery::Event(event) => it.on(event, cx),
                             Delivery::Changed(keys) => {
-                                for key in keys.iter().filter(|key| watches(part, key)) {
+                                for key in keys.iter().filter(|key| watches(component, key)) {
                                     it.changed(key, cx);
                                 }
                             }
@@ -292,46 +292,46 @@ macro_rules! declare {
                 }
             }
 
-            pub(super) fn hit_test(&self, area: &AreaRef, at: Point, now: Instant, seen: &ViewReader) -> Option<HitInfo> {
+            pub(super) fn hit_test(&self, area: &AreaKey, at: Point, now: Instant, views: &ViewReader) -> Option<HitInfo> {
                 match area.component {
-                    $($(#[$on])? ComponentId::$name => self.$field.hit_test(&area.area, at, now, seen),)+
+                    $($(#[$on])? ComponentId::$name => self.$field.hit_test(&area.area, at, now, views),)+
                 }
             }
 
             pub(super) fn paint(
                 &self,
-                (area, rect): (&AreaRef, Rect),
+                (area, rect): (&AreaKey, Rect),
                 now: Instant,
-                seen: &ViewReader,
+                views: &ViewReader,
                 out: &mut DrawList,
             ) {
                 match area.component {
-                    $($(#[$on])? ComponentId::$name => self.$field.paint(&area.area, rect, now, seen.look(), seen, out),)+
+                    $($(#[$on])? ComponentId::$name => self.$field.paint(&area.area, rect, now, views.style(), views, out),)+
                 }
             }
 
-            pub(super) fn next_deadline(&self, part: ComponentId, now: Instant, seen: &ViewReader) -> Option<Deadline> {
-                match part { $($(#[$on])? ComponentId::$name => self.$field.next_deadline(now, seen),)+ }
+            pub(super) fn next_deadline(&self, component: ComponentId, now: Instant, views: &ViewReader) -> Option<Deadline> {
+                match component { $($(#[$on])? ComponentId::$name => self.$field.next_deadline(now, views),)+ }
             }
 
             pub(super) fn compute_view(
                 &self,
-                part: ComponentId,
+                component: ComponentId,
                 key: &ViewId,
-                seen: &mut super::published::TrackingReader,
+                views: &mut super::published::TrackingReader,
             ) -> Option<super::published::ViewValue> {
-                match part { $($(#[$on])? ComponentId::$name => self.$field.compute_view(key, seen),)+ }
+                match component { $($(#[$on])? ComponentId::$name => self.$field.compute_view(key, views),)+ }
             }
 
-            pub(super) fn view_ids(&self, part: ComponentId, out: &mut dyn FnMut(ViewId)) {
-                match part { $($(#[$on])? ComponentId::$name => self.$field.view_ids(out),)+ }
+            pub(super) fn view_ids(&self, component: ComponentId, out: &mut dyn FnMut(ViewId)) {
+                match component { $($(#[$on])? ComponentId::$name => self.$field.view_ids(out),)+ }
             }
         }
 
-        pub(super) fn watches(part: ComponentId, key: &ViewId) -> bool {
-            let families = match part { $($(#[$on])? ComponentId::$name => <$path as Component>::WATCHES,)+ };
+        pub(super) fn watches(component: ComponentId, key: &ViewId) -> bool {
+            let view_types = match component { $($(#[$on])? ComponentId::$name => <$path as Component>::WATCHES,)+ };
 
-            families.contains(&key.view_type())
+            view_types.contains(&key.view_type())
         }
     };
 }

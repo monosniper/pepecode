@@ -5,7 +5,7 @@
 use std::time::{Duration, Instant};
 
 use pepe_lib::editor::{
-    cursor_tracking::{follow_cursor, reveal},
+    caret_tracking::{follow_caret, reveal},
     jump::landing_top,
     scroll::{
         BAR_FADE, BAR_VISIBLE_TIME, INERTIA_DECAY, NOTCH_DECAY, SCROLL_END_THRESHOLD,
@@ -191,7 +191,7 @@ impl Scroll {
         at + self.animation.map_or(0.0, |glide| glide.offset(now))
     }
 
-    pub fn moving(&self, now: Instant) -> bool {
+    pub fn is_moving(&self, now: Instant) -> bool {
         self.animation.is_some_and(|glide| now < glide.end)
     }
 
@@ -244,7 +244,7 @@ impl Scroll {
         now: Instant,
     ) -> f64 {
         let drawn = self.drawn(span.position, now);
-        let path = follow_cursor(row, drawn, span.max, page, lines);
+        let path = follow_caret(row, drawn, span.max, page, lines);
 
         self.start(drawn, path, NOTCH_DECAY, span, now)
     }
@@ -280,8 +280,9 @@ impl Scroll {
         now: Instant,
     ) -> f64 {
         let stopped = at + self.stop(at, now);
-        let seen = stopped + follow_cursor(row as f64, stopped, last, page, 0.0);
-        let top = landing_top(row, last as usize + 1, page as usize, seen, center).unwrap_or(seen);
+        let views = stopped + follow_caret(row as f64, stopped, last, page, 0.0);
+        let top =
+            landing_top(row, last as usize + 1, page as usize, views, center).unwrap_or(views);
         if top != stopped {
             self.last_scroll = Some(now);
         }
@@ -485,7 +486,7 @@ mod tests {
         };
         assert_eq!(scroll.wheel(WheelInput::Fingers(5.0), span, now), 0.0);
         assert_eq!(scroll.wheel(WheelInput::Notch(5.0), span, now), 0.0);
-        assert!(!scroll.moving(now));
+        assert!(!scroll.is_moving(now));
         assert_eq!(scroll.wheel(WheelInput::Fingers(-5.0), span, now), -5.0);
     }
 
@@ -524,7 +525,7 @@ mod tests {
             now,
         );
         at += scroll.drag_bar(200.0, BAR, at, after(now, 16));
-        assert!(!scroll.moving(after(now, 16)));
+        assert!(!scroll.is_moving(after(now, 16)));
         near(BAR.thumb(at).unwrap().0, 200.0 - length / 2.0);
     }
 

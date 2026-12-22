@@ -9,7 +9,7 @@ use std::{
 
 /// Время, которое при выходе даётся потоку буфера обмена на завершение.
 const STOP: Duration = Duration::from_millis(500);
-/// Ответы библиотеки, означающие "вставлять нечего", а не поломку.
+/// Ответы библиотеки, означающие "вставлять нечего", а не ошибку.
 #[cfg(not(feature = "tests"))]
 const EMPTY_ANSWERS: [&str; 2] = ["selection is empty", "supported mime-type is not found"];
 /// Поток буфера кончился или дисплея ещё нет.
@@ -47,7 +47,7 @@ impl std::fmt::Debug for Clipboard {
 }
 
 impl Default for Clipboard {
-    /// Поток ждёт дисплея (`Link::attach`); до него вставлять нечего, запись теряется.
+    /// Поток ждёт дисплея (`ClipboardHandle::attach`); до него вставлять нечего, запись теряется.
     fn default() -> Self {
         let (requests, queue) = mpsc::channel();
         #[cfg(feature = "tests")]

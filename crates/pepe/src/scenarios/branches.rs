@@ -2,9 +2,9 @@
 
 use std::{path::PathBuf, process::Command};
 
-use pepe_lib::vcs::branch_review::STEPS as STEP_NAMES;
+use pepe_lib::vcs::branch_review::STEPS;
 use pepe_ui::{
-    draw::pen::Tone,
+    draw::parts::Tone,
     text::{Phrase, UiText, t},
 };
 
@@ -16,30 +16,30 @@ use crate::{
     exec::{
         ComponentId,
         input::Button,
-        view::{AreaId, AreaRef},
+        view::{AreaId, AreaKey},
     },
-    layout::view::FRAME,
-    status::view::{STATUS, StatusInput},
+    layout::view::WINDOW_BACKGROUND,
+    status::view::{STATUS_AREA, StatusInput},
     texts::view::Decorations,
     vcs::view::ReviewStep,
 };
 
-const LINE: AreaRef = AreaRef {
+const INPUT_AREA: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::InputLine,
 };
-const LINK: AreaRef = AreaRef {
+const LINK: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::Status,
 };
-const STEPS: AreaRef = AreaRef {
+const STEPS_AREA: AreaKey = AreaKey {
     component: ComponentId::Vcs,
     area: AreaId::InfoPopup,
 };
 const FILES: &[(&str, &str)] = &[("a.txt", "один\n")];
 
 fn open(h: &Harness) -> bool {
-    !words(h, &LINE).is_empty()
+    !words(h, &INPUT_AREA).is_empty()
 }
 
 fn calls(h: &Harness) -> Vec<String> {
@@ -52,7 +52,7 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         git(h, &["branch", "dev"]);
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &LINE);
+        let shown = words(h, &INPUT_AREA);
         for word in [t(UiText::Recent), "dev", "trunk", t(UiText::Current)] {
             assert!(shown.iter().any(|it| it == word), "{word}: {shown:?}");
         }
@@ -70,7 +70,7 @@ fn checkout_lists_local_branches_and_switches_the_project() {
         h.key("Enter");
         h.work();
         assert!(calls(h).contains(&"checkout dev false".into()));
-        assert!(words(h, &FRAME).contains(&"dev".into()));
+        assert!(words(h, &WINDOW_BACKGROUND).contains(&"dev".into()));
         let done = Phrase::BranchIs(&"dev").to_string();
         assert_eq!(h.notice(), Some((done.as_str(), Tone::Done)));
     });
@@ -103,9 +103,9 @@ fn open_texts_follow_the_switched_branch() {
         h.work();
         h.key("Ctrl+Shift+G");
         h.work();
-        h.click_label(&LINE, "dev");
+        h.click_label(&INPUT_AREA, "dev");
         while h.text("a.txt") != "два\n" {
-            let done = h.start();
+            let done = h.run_works();
             if done.is_empty() {
                 break;
             }
@@ -127,12 +127,12 @@ fn open_texts_follow_the_switched_branch() {
 #[test]
 fn the_branch_button_opens_and_closes_the_branches() {
     both_repo(FILES, |h| {
-        h.click_label(&FRAME, "trunk");
+        h.click_label(&WINDOW_BACKGROUND, "trunk");
         h.work();
         assert!(open(h), "кнопка открывает");
-        h.click_label(&FRAME, "trunk");
+        h.click_label(&WINDOW_BACKGROUND, "trunk");
         assert!(!open(h), "повторное нажатие закрывает");
-        h.click_label(&FRAME, "trunk");
+        h.click_label(&WINDOW_BACKGROUND, "trunk");
         h.work();
         h.key("Esc");
         assert!(!open(h));
@@ -180,15 +180,15 @@ fn branches_of_origin_come_from_the_server() {
         git(h, &["update-ref", "-d", "refs/remotes/origin/far"]);
         h.key("Ctrl+Shift+G");
         // В обратном прогоне ветки с сервера приходят раньше известных локально.
-        let read = h.start();
+        let read = h.run_works();
         h.finish(read);
         h.work();
-        let shown = words(h, &LINE);
+        let shown = words(h, &INPUT_AREA);
         assert!(shown.contains(&"origin · 1".into()), "{shown:?}");
         h.key("Esc");
         h.key("Ctrl+Shift+G");
         h.work();
-        let shown = words(h, &LINE);
+        let shown = words(h, &INPUT_AREA);
         assert!(
             shown.contains(&"origin · 1".into()),
             "с сервера, а не известные: {shown:?}"
@@ -208,7 +208,7 @@ fn a_review_link_is_asked_in_the_status_line() {
         h.key("Ctrl+Shift+M");
         h.type_in("не ссылка");
         let label = format!("{}: ", t(UiText::AskReview));
-        let status = words(h, &STATUS);
+        let status = words(h, &STATUS_AREA);
         assert!(status.contains(&label), "подпись: {status:?}");
         assert!(status.contains(&"не ссылка".to_owned()), "поле: {status:?}");
         assert!(
@@ -260,7 +260,7 @@ fn a_press_in_the_text_keeps_the_link_line() {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+M");
         let at = h.at(&h.text_area("a.txt"), 0, 1);
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert!(asking(h), "строка на месте строки статуса остаётся");
     });
 }
@@ -281,7 +281,7 @@ fn asking(h: &Harness) -> bool {
 
 /// Строка шага `index` окошка шагов.
 fn step(shown: &[String], index: usize) -> String {
-    let name = STEP_NAMES[index];
+    let name = STEPS[index];
     let row = shown
         .iter()
         .find(|it| it.ends_with(name) || it.ends_with(&format!("{name}…")));
@@ -298,35 +298,23 @@ fn steps_of_a_review_are_shown_while_it_is_prepared() {
         h.work();
         h.type_in("feature/x");
         h.key("Enter");
-        let steps = |h: &Harness| words(h, &STEPS);
+        let steps = |h: &Harness| words(h, &STEPS_AREA);
         let first = steps(h);
         assert_eq!(first.len(), 6, "пять шагов и секунды: {first:?}");
-        assert_eq!(
-            step(&first, 0),
-            format!("| {}…", STEP_NAMES[0]),
-            "{first:?}"
-        );
-        assert_eq!(step(&first, 1), format!("  {}", STEP_NAMES[1]), "{first:?}");
+        assert_eq!(step(&first, 0), format!("| {}…", STEPS[0]), "{first:?}");
+        assert_eq!(step(&first, 1), format!("  {}", STEPS[1]), "{first:?}");
         let seconds = Phrase::Seconds(&0).to_string();
         assert!(first.contains(&seconds), "{first:?}");
         // Мир отдал шаг 1, работа ещё не кончена.
-        let done = h.start();
+        let done = h.run_works();
         while h.exec.receive_background() {}
         let second = steps(h);
-        assert_eq!(
-            step(&second, 0),
-            format!("+ {}", STEP_NAMES[0]),
-            "{second:?}"
-        );
-        assert_eq!(
-            step(&second, 1),
-            format!("| {}…", STEP_NAMES[1]),
-            "{second:?}"
-        );
+        assert_eq!(step(&second, 0), format!("+ {}", STEPS[0]), "{second:?}");
+        assert_eq!(step(&second, 1), format!("| {}…", STEPS[1]), "{second:?}");
         h.wait(130);
         assert_eq!(
             step(&steps(h), 1),
-            format!("/ {}…", STEP_NAMES[1]),
+            format!("/ {}…", STEPS[1]),
             "знак вращается"
         );
         h.finish(done);
@@ -346,15 +334,11 @@ fn steps_of_a_replaced_review_do_not_come() {
             h.key("Enter");
         };
         view(h, "x");
-        let done = h.start();
+        let done = h.run_works();
         view(h, "y");
         while h.exec.receive_background() {}
-        let shown = words(h, &STEPS);
-        assert_eq!(
-            step(&shown, 0),
-            format!("| {}…", STEP_NAMES[0]),
-            "{shown:?}"
-        );
+        let shown = words(h, &STEPS_AREA);
+        assert_eq!(step(&shown, 0), format!("| {}…", STEPS[0]), "{shown:?}");
         h.finish(done);
         h.work();
     });

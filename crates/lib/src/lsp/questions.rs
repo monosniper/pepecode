@@ -8,7 +8,7 @@ use serde_json::Value;
 
 /// Какие места кода спрашиваются у сервера.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum PlacesKind {
+pub enum LocationKind {
     Definition,
     Implementation,
     References,
@@ -16,12 +16,12 @@ pub enum PlacesKind {
 
 /// Ответ `result` на вопрос о местах `method`: использования - список мест, определение и
 /// реализации - одно место, список мест или связей.
-pub fn places(method: PlacesKind, result: Value) -> Option<GotoDefinitionResponse> {
+pub fn parse_locations(method: LocationKind, result: Value) -> Option<GotoDefinitionResponse> {
     match method {
-        PlacesKind::References => {
+        LocationKind::References => {
             (super::parse::<References>(result).flatten()).map(GotoDefinitionResponse::Array)
         }
-        PlacesKind::Definition | PlacesKind::Implementation => {
+        LocationKind::Definition | LocationKind::Implementation => {
             super::parse::<GotoDefinition>(result).flatten()
         }
     }

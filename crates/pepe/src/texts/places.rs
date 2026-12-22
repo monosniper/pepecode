@@ -5,7 +5,7 @@ use std::path::{Path, PathBuf};
 use pepe_lib::{
     editor::scroll::wheel_of,
     keymap::Gesture,
-    viewers::{kind::ViewKind, preview},
+    viewers::{kind::ContentKind, preview},
 };
 use pepe_ui::draw::layout::SPACE;
 
@@ -15,7 +15,7 @@ use crate::{
         ComponentId, ComputeView, Cx, TrackingReader,
         input::Context,
         view::{
-            Area, AreaId, AreaKind, AreaRef, AreaView, EDITOR, KeyHandling, Place, PlaceView, Rect,
+            Area, AreaId, AreaKey, AreaKind, AreaView, EDITOR, KeyHandling, Place, PlaceView, Rect,
         },
     },
     panes::view::{PaneRects, text_area},
@@ -32,8 +32,8 @@ pub(super) struct OpeningLayer;
 pub(super) struct ViewerPlace;
 
 impl ComputeView<Place> for ViewerPlace {
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
-        let place = seen.place(&text_area(path.clone()));
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        let place = views.place(&text_area(path.clone()));
 
         place.map_or(PlaceView::default(), |(_, place)| place.rect.into())
     }
@@ -45,17 +45,17 @@ pub(super) struct PreviewPlace;
 impl ComputeView<Place> for PreviewPlace {
     /// Место предпросмотра с его границей: от заголовка окна до строки статуса, у Markdown - ещё
     /// половина зазора над текстом.
-    fn compute_view(&self, path: &PathBuf, seen: &mut TrackingReader) -> PlaceView {
-        let aside = seen.read::<PreviewPane>(&()).cloned().flatten();
-        let place = (seen.read::<PaneRects>(&()))
-            .and_then(|islands| islands.1)
+    fn compute_view(&self, path: &PathBuf, views: &mut TrackingReader) -> PlaceView {
+        let aside = views.read::<PreviewPane>(&()).cloned().flatten();
+        let place = (views.read::<PaneRects>(&()))
+            .and_then(|panes| panes.1)
             .filter(|_| aside.is_some_and(|aside| aside.path == *path));
-        let (Some((area, gap)), Some((_, editor))) = (place, seen.place(&EDITOR)) else {
+        let (Some((area, gap)), Some((_, editor))) = (place, views.place(&EDITOR)) else {
             return PlaceView::default();
         };
         let (rect, editor) = (Rect::from(area), editor.rect);
         let half = match gap {
-            0 => f64::from(SPACE * seen.look().scale.ui) / 2.0,
+            0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
             _ => 0.0,
         };
         let width = rect.width + half;
@@ -67,7 +67,7 @@ impl ComputeView<Place> for PreviewPlace {
 impl Texts {
     /// Вид вместо текста `path` - у не текста, место предпросмотра - у текста с ним.
     pub(super) fn add_places(&mut self, path: &Path, cx: &mut Cx<Self>) {
-        if !ViewKind::of(path).edits_text() {
+        if !ContentKind::of(path).edits_text() {
             self.viewer_places.insert(path.to_owned(), ViewerPlace, cx);
         } else if preview::has(path) {
             self.preview_places
@@ -96,11 +96,11 @@ impl Texts {
 
     /// Колесо над текстом `path` или его предпросмотром: прокрутка, с Ctrl - размер кода.
     pub(super) fn wheel(&mut self, path: &PathBuf, (delta, phase): WheelEvent, cx: &mut Cx<Self>) {
-        if cx.views().modifiers_held(Gesture::CodeSize.mods()) {
-            let line = cx.look().line() as f64;
+        if cx.views().are_modifiers_held(Gesture::CodeSize.mods()) {
+            let line = cx.style().line() as f64;
             return Self::zoom(self.zoom.wheel(wheel_of(delta, phase, line)), cx);
         }
-        let place = Self::place(path, cx);
+        let place = Self::text_rect(path, cx);
         let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
             return;
         };
@@ -117,7 +117,7 @@ impl ComputeView<HoveredChar> for HoveredCharState {
     }
 }
 
-pub(super) const OPENING: AreaRef = AreaRef {
+pub(super) const OPENING: AreaKey = AreaKey {
     component: ComponentId::Texts,
     area: AreaId::Opening,
 };
@@ -142,8 +142,8 @@ impl ComputeView<Area> for OpeningLayer {
 
 impl ComputeView<Place> for OpeningLayer {
     /// Над редактором; указателя не берёт.
-    fn compute_view(&self, (): &(), seen: &mut TrackingReader) -> PlaceView {
-        let editor = seen.place(&EDITOR);
+    fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
+        let editor = views.place(&EDITOR);
 
         editor.map_or(PlaceView::default(), |(_, place)| place.rect.into())
     }

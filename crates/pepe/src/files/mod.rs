@@ -22,19 +22,19 @@ use panel::{CollapsedPanel, ContentPlace, Panel};
 use pepe_lib::infra::util::path_after_move;
 use pepe_ui::draw::{
     self, DrawList, UiStyle,
-    pen::{Pen, TreeHover, TreeMarks},
+    parts::{Painter, TreeMarks, TreeSpot},
 };
 use tree::{TreeState, tree_edit};
-use view::{ExpandedFolders, FileTree, NameFieldPlace, PANEL, PanelList, TREE, panel_list_area};
+use view::{ExpandedFolders, FileTree, NameFieldRect, PANEL, PanelList, TREE, panel_list_area};
 
 use crate::{
     disk::msg::DiskEvent,
     exec::{
         Component, ComponentId, Cx, Deadline, Event, RedrawNeed, TrackedMap, ViewId, ViewReader,
         ViewTypeId,
-        input::{Action, Button, Cursor, HitInfo, Input, InputSource, KeyAction},
+        input::{Action, Button, CursorIcon, HitInfo, HitSpot, Input, KeyAction},
         view::{
-            Area, AreaId, AreaRef, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Window,
+            Area, AreaId, AreaKey, EDITOR, Place, PlaceId, Point, Project, Rect, Stack, Window,
         },
         views_from_state,
     },
@@ -80,11 +80,11 @@ const TREE_ACTS: &[KeyAction] = &[
 /// Доля высоты дерева над строкой, которую в нём показывают, если её не было видно.
 const SPACE_ABOVE_SHARE: f64 = 1.0 / 3.0;
 
-const EXPAND_DEADLINE: &str = "раскрытие папки под протяжкой";
-const SCROLL_DEADLINE: &str = "доезд дерева";
+const EXPAND_DEADLINE: &str = "раскрытие папки при перетаскивании";
+const SCROLL_DEADLINE: &str = "движение дерева";
 
 /// Подпись перетаскиваемых строк.
-const DRAG_LABEL: AreaRef = AreaRef {
+const DRAG_LABEL: AreaKey = AreaKey {
     component: ComponentId::Files,
     area: AreaId::DragPreview,
 };
@@ -110,14 +110,14 @@ views_from_state! { Files {
     tree: TreeState[id: ()] => {
         FileTree(id),
         ExpandedFolders(id),
-        NameFieldPlace(id),
-        Area(AreaRef { component: ComponentId::Files, area: AreaId::Tree }),
+        NameFieldRect(id),
+        Area(AreaKey { component: ComponentId::Files, area: AreaId::Tree }),
     }
-    panel: Panel[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::FilesPanel }) }
-    content_places: ContentPlace[area: AreaRef] => { Place(PlaceId { area, parent: PANEL }) }
-    collapsed_panel: CollapsedPanel[id: ()] => { Area(AreaRef { component: ComponentId::Files, area: AreaId::CollapsedPanel }) }
+    panel: Panel[id: ()] => { Area(AreaKey { component: ComponentId::Files, area: AreaId::FilesPanel }) }
+    content_places: ContentPlace[area: AreaKey] => { Place(PlaceId { area, parent: PANEL }) }
+    collapsed_panel: CollapsedPanel[id: ()] => { Area(AreaKey { component: ComponentId::Files, area: AreaId::CollapsedPanel }) }
     drag_label: DragLabel[id: ()] => {
-        Area(AreaRef { component: ComponentId::Files, area: AreaId::DragPreview }),
+        Area(AreaKey { component: ComponentId::Files, area: AreaId::DragPreview }),
         Place(PlaceId { area: DRAG_LABEL, parent: DRAG_LABEL }),
     }
 } }
@@ -172,7 +172,7 @@ impl Files {
         let keys = self.tree.get(&()).is_some_and(|shelf| shelf.has_focus);
         match (hidden, keys) {
             (true, _) => {
-                cx.send(LayoutMsg::ShowPanel);
+                cx.send(LayoutMsg::ExpandPanel);
                 cx.focus(PANEL);
             }
             (false, true) => cx.send(LayoutMsg::TogglePanel),
@@ -180,27 +180,27 @@ impl Files {
         }
     }
 
-    /// Список владельца `part` появился или исчез.
-    fn panel_list_changed(&mut self, part: ComponentId, cx: &mut Cx<Self>) {
-        let there = cx.read::<PanelList>(&part).is_some();
+    /// Список владельца `component` появился или исчез.
+    fn panel_list_changed(&mut self, component: ComponentId, cx: &mut Cx<Self>) {
+        let there = cx.read::<PanelList>(&component).is_some();
         let Some(panel) = self.panel.get(&()) else {
             return;
         };
-        if panel.lists.contains(&part) == there {
+        if panel.lists.contains(&component) == there {
             return;
         }
-        let area = panel_list_area(part);
+        let area = panel_list_area(component);
         if there {
             self.content_places.insert(area.clone(), ContentPlace, cx);
             if let Some(panel) = self.panel.get_mut(&(), cx) {
-                panel.lists.push(part);
+                panel.lists.push(component);
             }
-            cx.send(LayoutMsg::ShowPanel);
+            cx.send(LayoutMsg::ExpandPanel);
             return cx.focus(area);
         }
         self.content_places.remove(&area, cx);
         if let Some(panel) = self.panel.get_mut(&(), cx) {
-            panel.lists.retain(|it| *it != part);
+            panel.lists.retain(|it| *it != component);
         }
         if cx
             .read::<Stack>(&())
@@ -243,8 +243,8 @@ impl Files {
         self.pending_selection.clear();
         let shelf = TreeState::new(root.clone());
         if has_project(&shelf) {
-            cx.send(LayoutMsg::ShowPanel);
-            self.list(root, true, cx);
+            cx.send(LayoutMsg::ExpandPanel);
+            self.read_dir(root, true, cx);
         }
         self.tree.insert((), shelf, cx);
         self.update_focus(cx);
@@ -295,7 +295,7 @@ impl Component for Files {
                 report_errors: loud,
                 answer,
             } => self.apply_folder_contents(dir, loud, answer, cx),
-            FilesMsg::TogglePanel => self.toggle_panel(cx),
+            FilesMsg::TogglePanelFocus => self.toggle_panel(cx),
             FilesMsg::Reveal(path) => self.reveal(path, cx),
             FilesMsg::RestoreExpanded(dirs) => {
                 self.folders_to_expand.extend(dirs);
@@ -317,7 +317,7 @@ impl Component for Files {
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         match event {
             Event::FileOps(FileOpsEvent::Moved { old, new }) => self.apply_move(old, new, cx),
-            Event::Disk(DiskEvent::Changed { all: true, .. }) => self.list_all(cx),
+            Event::Disk(DiskEvent::Changed { all: true, .. }) => self.reread_all(cx),
             Event::Disk(DiskEvent::Changed { moved, .. }) => self.reread(moved, true, cx),
             _ => {}
         }
@@ -334,7 +334,7 @@ impl Component for Files {
             ViewId::Window(()) => {
                 let focused = cx.read::<Window>(&()).is_some_and(|window| window.focused);
                 if focused && !std::mem::replace(&mut self.focused, focused) {
-                    self.list_all(cx);
+                    self.reread_all(cx);
                 }
                 self.focused = focused;
             }
@@ -347,13 +347,13 @@ impl Component for Files {
         match input {
             Input::Action(act, _) => self.act(act, cx),
             Input::Pointer {
-                source: InputSource::FilesPanelHeader(spot),
+                spot: HitSpot::FilesPanelHeader(spot),
                 button: Button::Left,
                 ..
             } => self.press_header_button(spot, cx),
             Input::Pointer {
                 at,
-                source: InputSource::Row(row),
+                spot: HitSpot::Row(row),
                 button,
                 ..
             } => match button {
@@ -383,17 +383,17 @@ impl Component for Files {
         area: &AreaId,
         at: Point,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Option<HitInfo> {
         match area {
-            AreaId::FilesPanel => self.panel.get(&())?.under(at, seen),
-            AreaId::CollapsedPanel => CollapsedPanel::under(at, seen),
+            AreaId::FilesPanel => self.panel.get(&())?.under(at, views),
+            AreaId::CollapsedPanel => CollapsedPanel::under(at, views),
             AreaId::Tree => {
                 // Перетаскиваемое тянут и мимо дерева.
                 let beyond = self.pressed_rows.is_some()
-                    && seen.captured_source(&TREE).is_some()
-                    && drag::autoscroll_speed(at, seen) != 0.0;
-                let Some(row) = self.row_under(at, now, seen) else {
+                    && views.captured_source(&TREE).is_some()
+                    && drag::autoscroll_speed(at, views) != 0.0;
+                let Some(row) = self.row_under(at, now, views) else {
                     // Пустое место - панели: фокус дереву оно не отдаёт.
                     return beyond.then(|| HitInfo {
                         autoscrolls: beyond,
@@ -403,8 +403,8 @@ impl Component for Files {
 
                 Some(HitInfo {
                     menu_action: Some(Action::Menu),
-                    source: InputSource::Row(row),
-                    cursor: Cursor::Pointer,
+                    spot: HitSpot::Row(row),
+                    cursor_icon: CursorIcon::Pointer,
                     click_group: (row, 0),
                     autoscrolls: beyond,
                     ..HitInfo::default()
@@ -419,30 +419,30 @@ impl Component for Files {
         area: &AreaId,
         rect: Rect,
         now: Instant,
-        look: &UiStyle,
-        seen: &ViewReader,
+        style: &UiStyle,
+        views: &ViewReader,
         out: &mut DrawList,
     ) {
         if let (AreaId::DragPreview, Some(carried)) = (area, self.drag_label.get(&())) {
-            return carried.paint(rect, look, seen, out);
+            return carried.paint(rect, style, views, out);
         }
-        let fonts = seen.fonts();
-        let pen = &mut Pen { out, look, fonts };
+        let fonts = views.fonts();
+        let painter = &mut Painter { out, style, fonts };
         match area {
             AreaId::FilesPanel => {
                 if let Some(panel) = self.panel.get(&()) {
-                    panel.paint(rect.area(), seen, pen);
+                    panel.paint(rect.area(), views, painter);
                 }
             }
-            AreaId::CollapsedPanel => CollapsedPanel::paint(rect, seen, pen),
+            AreaId::CollapsedPanel => CollapsedPanel::paint(rect, views, painter),
             AreaId::Tree => {
                 let Some(shelf) = self.tree.get(&()) else {
                     return;
                 };
-                let edit = tree_edit(&shelf.tree, seen.read::<NameField>(&()));
-                let cut = seen.read::<FileClipboard>(&()).filter(|clip| clip.cut);
+                let edit = tree_edit(&shelf.tree, views.read::<NameField>(&()));
+                let cut = views.read::<FileClipboard>(&()).filter(|clip| clip.cut);
                 let marks = TreeMarks {
-                    shown: (seen.read::<ShownFiles>(&()))
+                    shown: (views.read::<ShownFiles>(&()))
                         .and_then(|shown| shown.active())
                         .map(PathBuf::as_path),
                     found: shelf.revealed_path.as_deref(),
@@ -450,20 +450,21 @@ impl Component for Files {
                     drop: (shelf.drop_target.as_ref()).and_then(|dir| shelf.row_of(dir)),
                     cut: cut.map_or(&[], |clip| &clip.paths),
                 };
-                let lit = match (seen.hovered_source(&TREE), seen.hovered_source(&NAME)) {
-                    (Some(InputSource::Row(row)), _) => Some(TreeHover::Row(row)),
-                    (_, Some(_)) => Some(TreeHover::Field),
+                let hovered = match (views.hovered_spot(&TREE), views.hovered_spot(&NAME)) {
+                    (Some(HitSpot::Row(row)), _) => Some(TreeSpot::Row(row)),
+                    (_, Some(_)) => Some(TreeSpot::Field),
                     _ => None,
                 };
-                let (area, top): (draw::Area, f64) = (rect.area(), shelf.scroll.drawn_top(now));
-                let names = names(seen);
-                pen.part(area, |pen| {
-                    pen.tree(
-                        area,
-                        (&shelf.tree, top, names, view::files_with_problems(seen)),
+                let (within, top): (draw::PixelRect, f64) =
+                    (rect.area(), shelf.scroll.drawn_top(now));
+                let names = names(views);
+                painter.part(within, |painter| {
+                    painter.tree(
+                        within,
+                        (&shelf.tree, top, names, view::files_with_problems(views)),
                         edit,
                         marks,
-                        lit,
+                        hovered,
                     )
                 });
             }

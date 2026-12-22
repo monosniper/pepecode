@@ -130,7 +130,7 @@ pub fn lines(mut input: impl BufRead, limit: u64) -> impl Iterator<Item = (Vec<u
     })
 }
 
-/// Текст обычного файла `path` не больше `WHOLE` в кодировке, найденной по его байтам; не
+/// Текст обычного файла `path` не больше `MAX_FILE_SIZE` в кодировке, найденной по его байтам; не
 /// похожий на текст - с заменой битых символов.
 pub fn read_text(path: &Path) -> io::Result<String> {
     let bytes = read_regular(path, MAX_FILE_SIZE)?;

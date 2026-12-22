@@ -6,14 +6,14 @@ use std::{
 };
 
 use pepe_core::is_outside_project;
-use pepe_lib::editor::tabs::CloseAction;
-use pepe_ui::draw::pen::{Tab, worst_problem_under};
+use pepe_lib::editor::tabs::TabsToClose;
+use pepe_ui::draw::parts::{Tab, worst_problem_under};
 
 use super::{Panes, tab_bar_layout::TabBarLayout};
 use crate::{
     exec::{
         Cx, ViewReader,
-        input::{Button, InputSource, PointerCapture},
+        input::{Button, HitSpot, PointerCapture},
         view::{EDITOR, Point, Project},
     },
     files::view::files_with_problems,
@@ -35,7 +35,7 @@ impl Panes {
                 continue;
             };
             let shown = sides.shown[side].as_ref();
-            let at = shown.and_then(|path| sides.rows[side].iter().position(|it| it == path));
+            let at = shown.and_then(|path| sides.tabs[side].iter().position(|it| it == path));
             let shift = if own { shift } else { 0 };
             tops[side] = strip.scrolled_top(shift, at.filter(|_| show || !own));
         }
@@ -50,7 +50,7 @@ impl Panes {
     fn tab(&self, right: bool, at: usize) -> Option<PathBuf> {
         let sides = self.state.get(&())?;
 
-        sides.rows[usize::from(right)].get(at).cloned()
+        sides.tabs[usize::from(right)].get(at).cloned()
     }
 
     /// Нажатие в полосе вкладок: фокус - её панели. Вкладка показывается, и её можно перетащить;
@@ -58,11 +58,11 @@ impl Panes {
     pub(super) fn press(
         &mut self,
         right: bool,
-        (at, source): (Point, InputSource),
+        (at, spot): (Point, HitSpot),
         button: Button,
         cx: &mut Cx<Self>,
     ) {
-        let InputSource::Tab { index, cross, .. } = source else {
+        let HitSpot::Tab { index, cross, .. } = spot else {
             self.switch_tab(cx, |sides| sides.select(right));
             return cx.focus(EDITOR);
         };
@@ -72,7 +72,7 @@ impl Panes {
         match button {
             Button::Left if cross => {
                 self.switch_tab(cx, |sides| sides.select(right));
-                self.close(&path, CloseAction::This, cx);
+                self.close(&path, TabsToClose::This, cx);
             }
             Button::Left => {
                 self.press_tab(path.clone(), at, cx);
@@ -81,7 +81,7 @@ impl Panes {
             }
             Button::Right => {
                 self.switch_tab(cx, |sides| sides.select(right));
-                self.menu(&path, right, (at, source), cx);
+                self.menu(&path, right, (at, spot), cx);
             }
             _ => return,
         }
@@ -93,16 +93,16 @@ impl Panes {
         &self,
         right: bool,
         now: Instant,
-        seen: &ViewReader,
+        views: &ViewReader,
     ) -> Vec<(usize, &PathBuf, pepe_ui::draw::Rect)> {
         let side = usize::from(right);
         let strip: Option<TabBarLayout> =
-            self.tab_bar_layouts(seen).into_iter().nth(side).flatten();
+            self.tab_bar_layouts(views).into_iter().nth(side).flatten();
         let Some((strip, sides)) = strip.zip(self.state.get(&())) else {
             return Vec::new();
         };
         let hidden = self.dragged_tab.get(&()).map(|ghost| &ghost.path);
-        let row = sides.rows[side].iter().enumerate();
+        let row = sides.tabs[side].iter().enumerate();
         let row = row.filter(|(_, path)| Some(*path) != hidden);
 
         row.filter_map(|(at, path)| {
@@ -118,19 +118,21 @@ impl Panes {
         path: &'a Path,
         name: &'a str,
         rect: pepe_ui::draw::Rect,
-        seen: &ViewReader<'a>,
+        views: &ViewReader<'a>,
     ) -> Tab<'a> {
-        let root = seen.read::<Project>(&()).map_or(Path::new(""), |root| root);
+        let root = views
+            .read::<Project>(&())
+            .map_or(Path::new(""), |root| root);
 
         Tab {
             name,
             rect,
-            dirty: (seen.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
+            dirty: (views.read::<Text>(&path.to_owned())).is_some_and(|text| text.dirty),
             outside: is_outside_project(path, root),
-            tint: names(seen).map(|names| (path, names)),
-            problem_is_error: worst_problem_under(files_with_problems(seen), path, false),
+            tint: names(views).map(|names| (path, names)),
+            problem_is_error: worst_problem_under(files_with_problems(views), path, false),
             shown: false,
-            lit: false,
+            hovered: false,
             close_hovered: false,
         }
     }

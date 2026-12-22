@@ -3,9 +3,9 @@
 use pepe_lib::search::fuzzy;
 use pepe_ui::{
     draw::{
-        Area as Board,
-        pen::{BranchesLayout, Pen},
-        title::{Heading, Title as Places},
+        PixelRect,
+        parts::{BranchesLayout, Painter},
+        title::{Heading, TitleBarLayout},
     },
     text::{Phrase, UiText, t},
 };
@@ -17,7 +17,7 @@ use crate::{
         view::{Project, Window},
         work::Answer,
     },
-    layout::view::FRAME,
+    layout::view::WINDOW_BACKGROUND,
     system::GitOutput,
     vcs::{
         Vcs,
@@ -34,27 +34,27 @@ const MAX_REMOTE_BRANCHES: usize = 200;
 #[derive(Clone, Copy)]
 pub(super) struct BranchesAnchor {
     pub(super) top: usize,
-    pub(super) area: Board,
+    pub(super) area: PixelRect,
     pub(super) left: f32,
 }
 
-pub(super) fn branches_anchor(seen: &ViewReader) -> Option<BranchesAnchor> {
-    let window = seen.read::<Window>(&())?;
-    let (_, frame) = seen.place(&FRAME)?;
+pub(super) fn branches_anchor(views: &ViewReader) -> Option<BranchesAnchor> {
+    let window = views.read::<Window>(&())?;
+    let (_, frame) = views.place(&WINDOW_BACKGROUND)?;
     let top = frame.rect.height as usize;
-    let project = seen.read::<Project>(&())?.file_name()?.to_string_lossy();
-    let branch = seen
+    let project = views.read::<Project>(&())?.file_name()?.to_string_lossy();
+    let branch = views
         .read::<BranchLabel>(&())
         .map_or("", |it: &BranchLabelView| it.branch.as_str());
-    let (look, fonts) = (seen.look(), seen.fonts());
+    let (style, fonts) = (views.style(), views.fonts());
     let heading = Heading {
         project: &project,
         branch,
         checkout: true,
     };
-    let measure = &mut |face, text: &str| fonts.width(face, text, look.scale);
-    let left = Places::places(measure, look.scale.ui, heading)[1].0;
-    let area = Board {
+    let measure = &mut |face, text: &str| fonts.width(face, text, style.scale);
+    let left = TitleBarLayout::button_edges(measure, style.scale.ui, heading)[1].0;
+    let area = PixelRect {
         left: 0,
         top: 0,
         width: window.width as usize,
@@ -65,8 +65,8 @@ pub(super) fn branches_anchor(seen: &ViewReader) -> Option<BranchesAnchor> {
 }
 
 impl Branches {
-    pub(super) fn place(&self, pen: &Pen, board: BranchesAnchor) -> BranchesLayout {
-        BranchesLayout::new(pen, board.area, (board.left, self.rows.len()))
+    pub(super) fn layout(&self, painter: &Painter, board: BranchesAnchor) -> BranchesLayout {
+        BranchesLayout::new(painter, board.area, (board.left, self.rows.len()))
     }
 
     pub(super) fn is_title(&self, row: usize) -> bool {

@@ -7,13 +7,13 @@ mod tooltip;
 
 use std::sync::Arc;
 
-use pepe_ui::draw::pen::FilesHeaderSpot;
-use pepe_ui::draw::pen::{FinderSpot, PreviewSpot, SettingsSpot, ViewSpot};
+use pepe_ui::draw::parts::FilesHeaderSpot;
+use pepe_ui::draw::parts::{FinderSpot, PreviewSpot, SettingsSpot, ViewerSpot};
 pub use pepe_ui::keys::{Context, KeyAction, Mods, Shortcut};
 use winit::event::{MouseScrollDelta, TouchPhase};
-pub use winit::window::{CursorIcon as Cursor, ResizeDirection};
+pub use winit::window::{CursorIcon, ResizeDirection};
 
-use super::view::{AreaRef, FileQuestionId, Point, Rect};
+use super::view::{AreaKey, FileQuestionId, Point, Rect};
 pub use keys::has_handler;
 pub(super) use pointer::PointerState;
 
@@ -22,7 +22,7 @@ pub(super) use pointer::PointerState;
 pub enum Action {
     /// Действие раскладки клавиш.
     Key(KeyAction),
-    /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `InputSource`, открывает его
+    /// Меню под точкой нажатия: чьё оно и о чём, говорит область и её `HitSpot`, открывает его
     /// владелец области.
     Menu,
     MainMenu,
@@ -31,7 +31,7 @@ pub enum Action {
 
 /// Откуда нажатие и что под указателем; гранулярность задаёт владелец области.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-pub enum InputSource {
+pub enum HitSpot {
     /// Клавиша.
     Keyboard,
     /// Место без своего источника.
@@ -63,7 +63,12 @@ pub enum InputSource {
     Minimize,
     Maximize,
     /// Граница панели файлов, шапка окошка.
+    /// Шапка окошка: за неё его двигают.
     DragHandle,
+    /// Правая граница панели файлов или списка на её месте.
+    PanelDivider,
+    /// Правая граница колонки авторов строк.
+    BlameDivider,
     /// Граница между панелями редактора.
     PaneDivider,
     /// Вкладка полосы левой или правой панели; `cross` - её значок закрытия.
@@ -103,7 +108,7 @@ pub enum InputSource {
     /// Кнопка свёрнутой панели файлов.
     CollapsedPanel,
     /// Место вида вкладки не текста.
-    Viewer(ViewSpot),
+    Viewer(ViewerSpot),
     /// Место предпросмотра справа.
     Preview(PreviewSpot),
     /// Место экрана настроек.
@@ -136,8 +141,8 @@ pub struct HitInfo {
     pub action: Option<Action>,
     /// Действие правой кнопки.
     pub menu_action: Option<Action>,
-    pub source: InputSource,
-    pub cursor: Cursor,
+    pub spot: HitSpot,
+    pub cursor_icon: CursorIcon,
     /// Место, в которое считаются нажатия подряд.
     pub click_group: (usize, usize),
     /// Автопрокрутка того, что тянут: указатель за краем, а владелец получает шаги перетаскивания
@@ -178,8 +183,8 @@ impl Default for HitInfo {
         HitInfo {
             action: None,
             menu_action: None,
-            source: InputSource::Unnamed,
-            cursor: Cursor::Default,
+            spot: HitSpot::Unnamed,
+            cursor_icon: CursorIcon::Default,
             click_group: (0, 0),
             autoscrolls: false,
             passes_through: PassThrough::default(),
@@ -241,7 +246,7 @@ pub enum PointerCapture {
 /// Ввод в область.
 #[derive(Clone, Debug, PartialEq)]
 pub enum Input {
-    Action(KeyAction, InputSource),
+    Action(KeyAction, HitSpot),
     Text(String),
     /// Нажатие, которого область не берёт: действие, которое оно сделает ниже, и набранное им.
     /// Приходит раньше самого действия.
@@ -251,31 +256,31 @@ pub enum Input {
     },
     /// Нажатие области, которая берёт сочетания; `None` - у клавиши сочетания нет.
     Shortcut(Option<Shortcut>),
-    /// Нажатие в место `source`, `clicks`-е подряд.
+    /// Нажатие в место `spot`, `clicks`-е подряд.
     Pointer {
         at: Point,
         button: Button,
-        source: InputSource,
+        spot: HitSpot,
         clicks: usize,
     },
     Moved {
         at: Point,
     },
-    /// Захваченный указатель, нажатый в `source`, тянут в точку `at`. `autoscroll_seconds` -
+    /// Захваченный указатель, нажатый в `spot`, тянут в точку `at`. `autoscroll_seconds` -
     /// автопрокрутка: указатель стоит за краем, столько секунд прошло с прошлого шага.
     Drag {
         at: Point,
-        source: InputSource,
+        spot: HitSpot,
         autoscroll_seconds: Option<f64>,
     },
     /// Захваченный указатель отпущен; `moved` - его тянули.
     Release {
         at: Point,
-        source: InputSource,
+        spot: HitSpot,
         moved: bool,
     },
     /// Перетаскивание отменено.
-    Cancel(InputSource),
+    Cancel(HitSpot),
     /// Колесо или тачпад, как их отдаёт окно.
     Wheel {
         at: Point,
@@ -288,13 +293,13 @@ pub enum Input {
         delta: f64,
         phase: TouchPhase,
     },
-    /// Указатель встал на место `Source` или ушёл с него.
-    Enter(InputSource),
-    Leave(InputSource),
+    /// Указатель встал на место `HitSpot` или ушёл с него.
+    Enter(HitSpot),
+    Leave(HitSpot),
     /// Область закрывается.
     Close,
     /// Фокус - ребёнку контейнера.
-    FocusChild(AreaRef),
+    FocusChild(AreaKey),
     /// Выбор в окошке вопроса о файле владельца.
     FileQuestionAnswered {
         key: FileQuestionId,

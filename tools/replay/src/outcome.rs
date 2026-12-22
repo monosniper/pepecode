@@ -19,7 +19,13 @@ pub struct DrawnEntry {
 }
 
 impl From<DrawnItem> for DrawnEntry {
-    fn from(DrawnItem { kind, place, color }: DrawnItem) -> Self {
+    fn from(
+        DrawnItem {
+            kind,
+            bounds,
+            color,
+        }: DrawnItem,
+    ) -> Self {
         let what = match kind {
             Kind::Rect => "прямоугольник".into(),
             Kind::Text {
@@ -31,7 +37,7 @@ impl From<DrawnItem> for DrawnEntry {
             Kind::Picture => "картинка".into(),
             Kind::ColorGlyph => "цветной знак".into(),
         };
-        let place = [place.left, place.top, place.right, place.bottom];
+        let place = [bounds.left, bounds.top, bounds.right, bounds.bottom];
 
         DrawnEntry { what, place, color }
     }
@@ -77,7 +83,7 @@ pub struct Frame {
 
 impl Frame {
     /// Размер и отпечаток точек: FNV-1a по байтам точек.
-    pub fn print(&self) -> String {
+    pub fn fingerprint(&self) -> String {
         let hash = (self.points.iter().flat_map(|point| point.to_le_bytes()))
             .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
                 (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
@@ -95,7 +101,7 @@ impl Frame {
     }
 
     pub fn write(&self, dir: &Path, name: &str) -> io::Result<()> {
-        fs::write(dir.join(format!("{name}.points")), self.print())?;
+        fs::write(dir.join(format!("{name}.points")), self.fingerprint())?;
         let list: String = self.list.iter().map(|entry| format!("{entry}\n")).collect();
 
         fs::write(dir.join(format!("{name}.list")), list)
@@ -124,22 +130,22 @@ impl Outcome {
         })
     }
 
-    /// После шага `step` видно `seen` (имя и значение в одну строку): пишется то, что сменилось
+    /// После шага `step` видно `observed` (имя и значение в одну строку): пишется то, что сменилось
     /// с прошлого шага; пропавшее - "нет".
-    pub fn step(&mut self, step: &str, seen: Vec<(String, String)>) {
+    pub fn step(&mut self, step: &str, observed: Vec<(String, String)>) {
         let _ = writeln!(self.text, "== {step}");
-        for (name, value) in seen
+        for (name, value) in observed
             .iter()
             .filter(|field| !self.last_observed.contains(field))
         {
             let _ = writeln!(self.text, "  {name}: {}", value.replace('\n', "\\n"));
         }
         for (name, _) in &self.last_observed {
-            if !seen.iter().any(|(now, _)| now == name) {
+            if !observed.iter().any(|(now, _)| now == name) {
                 let _ = writeln!(self.text, "  {name} - нет");
             }
         }
-        self.last_observed = seen;
+        self.last_observed = observed;
     }
 
     pub fn frame(&self, name: &str, frame: &Frame) -> io::Result<()> {

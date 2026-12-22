@@ -8,7 +8,7 @@ use std::{
 };
 
 use lsp_types::{DocumentSymbol, DocumentSymbolResponse, SymbolKind, TypeHierarchyItem};
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use crate::lsp;
 
@@ -16,7 +16,7 @@ use crate::lsp;
 pub const DEPTH: usize = 32;
 
 /// Тип в ответе сервера: файл и место имени (строка и позиция в единицах UTF-16).
-pub type TypeKey = (PathBuf, Cursor);
+pub type TypeKey = (PathBuf, TextPosition);
 
 /// Вопрос серверу об иерархии типов.
 #[derive(Clone, Debug, PartialEq)]
@@ -24,7 +24,7 @@ pub enum HierarchyStep {
     /// Типы файла с методами.
     Outline(PathBuf),
     /// Элемент иерархии класса вкладки по месту его имени.
-    Prepare(PathBuf, Cursor),
+    Prepare(PathBuf, TextPosition),
     /// Родители типа.
     Supers(TypeKey),
     /// Прямые наследники типа.
@@ -57,9 +57,9 @@ pub struct Hierarchy {
 pub struct Type {
     pub name: String,
     pub class: bool,
-    pub range: (Cursor, Cursor),
-    pub at: Cursor,
-    pub methods: Vec<(String, Cursor)>,
+    pub range: (TextPosition, TextPosition),
+    pub at: TextPosition,
+    pub methods: Vec<(String, TextPosition)>,
 }
 
 /// Виды частей структуры файла: типы с методами и методы.
@@ -83,7 +83,7 @@ impl Type {
     }
 
     /// Место имени метода `name`.
-    pub fn method(&self, name: &str) -> Option<Cursor> {
+    pub fn method(&self, name: &str) -> Option<TextPosition> {
         let (_, at) = self.methods.iter().find(|(known, _)| known == name)?;
 
         Some(*at)
@@ -99,17 +99,17 @@ fn collect(symbols: &[DocumentSymbol], found: &mut Vec<Type>) {
                 .map(|method| {
                     (
                         without_parameters(&method.name),
-                        crate::lsp::point(method.selection_range.start),
+                        crate::lsp::utf16_position(method.selection_range.start),
                     )
                 });
             found.push(Type {
                 name: symbol.name.clone(),
                 class: symbol.kind == SymbolKind::CLASS,
                 range: (
-                    crate::lsp::point(symbol.range.start),
-                    crate::lsp::point(symbol.range.end),
+                    crate::lsp::utf16_position(symbol.range.start),
+                    crate::lsp::utf16_position(symbol.range.end),
                 ),
-                at: crate::lsp::point(symbol.selection_range.start),
+                at: crate::lsp::utf16_position(symbol.selection_range.start),
                 methods: methods.collect(),
             });
         }
@@ -207,7 +207,7 @@ impl Hierarchy {
         let keys = items.into_iter().flatten().filter_map(|item| {
             let key = (
                 lsp::path(item.uri.as_str())?,
-                lsp::point(item.selection_range.start),
+                lsp::utf16_position(item.selection_range.start),
             );
             self.items.insert(key.clone(), Some(item));
 

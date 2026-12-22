@@ -1,8 +1,8 @@
-//! Записи ввода `replay/*.txt`, итоги их исполнения и сравнение итогов словами. От редактора не
+//! Записи ввода `replay/*.txt`, итоги их прогона и сравнение словами с принятыми итогами. От редактора не
 //! зависит, от `pepe-ui` берёт список нарисованного; у редактора - только в тестах.
 //!
 //! Принятые итоги лежат рядом с записями (`replay/итоги/`, `replay/ошибки/итоги/`), тест `replay`
-//! крейта `pepe` сверяет с ними прогон; `PEPE_ACCEPT=1` - принять нынешний прогон итогом.
+//! крейта `pepe` сверяет с ними прогон; `PEPE_ACCEPT=1` - принять итоги нынешнего прогона.
 
 mod compare;
 mod outcome;
@@ -56,7 +56,7 @@ pub struct RunDir {
 
 impl RunDir {
     /// `name` - каталог во временном каталоге системы; обычный - `RunDir::SHARED_DIR_NAME`, вместо
-    /// него - `PEPE_REPLAY_PLACE`, если задано: прогоны рядом не ждут друг друга.
+    /// него - `PEPE_REPLAY_DIR`, если задано: прогоны рядом не ждут друг друга.
     pub fn lock(name: &str) -> RunDir {
         let own = std::env::var(Self::DIR_VARIABLE)
             .ok()
@@ -73,7 +73,7 @@ impl RunDir {
     }
 
     pub const SHARED_DIR_NAME: &str = "pepe-replay";
-    pub const DIR_VARIABLE: &str = "PEPE_REPLAY_PLACE";
+    pub const DIR_VARIABLE: &str = "PEPE_REPLAY_DIR";
 }
 
 /// Запасные шрифты прогона с размерами файлов.
@@ -109,13 +109,13 @@ pub fn init_git(dir: &Path) {
 
 /// Файлы каталога `dir` с текстом, по порядку имён; внутренности git - мимо.
 pub fn files(dir: &Path) -> Vec<(String, String)> {
-    let mut seen = Vec::new();
-    walk(dir, dir, &mut seen);
+    let mut observed = Vec::new();
+    walk(dir, dir, &mut observed);
 
-    seen
+    observed
 }
 
-fn walk(root: &Path, dir: &Path, seen: &mut Vec<(String, String)>) {
+fn walk(root: &Path, dir: &Path, observed: &mut Vec<(String, String)>) {
     let mut paths: Vec<_> = (fs::read_dir(dir).expect("каталог проекта"))
         .map(|entry| entry.expect("файл проекта").path())
         .filter(|path| !path.ends_with(".git"))
@@ -124,12 +124,12 @@ fn walk(root: &Path, dir: &Path, seen: &mut Vec<(String, String)>) {
     for path in paths {
         let name = path.strip_prefix(root).expect("файл проекта").display();
         if path.is_dir() {
-            seen.push((format!("каталог {name}"), "есть".into()));
-            walk(root, &path, seen);
+            observed.push((format!("каталог {name}"), "есть".into()));
+            walk(root, &path, observed);
         } else {
             let text = fs::read(&path).expect("файл проекта");
             let text = format!("{:?}", String::from_utf8_lossy(&text));
-            seen.push((format!("файл {name}"), text));
+            observed.push((format!("файл {name}"), text));
         }
     }
 }

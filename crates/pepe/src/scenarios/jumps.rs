@@ -3,10 +3,10 @@
 
 use std::process::Command;
 
-use pepe_core::Cursor;
+use pepe_core::TextPosition;
 
 use super::{
-    harness::{Harness, LINE, in_both_orders},
+    harness::{Harness, ROW_HEIGHT, in_both_orders},
     vcs::git,
 };
 use crate::{
@@ -18,15 +18,15 @@ use crate::{
     vcs::msg::VcsMsg,
 };
 
-fn at(line: usize, column: usize) -> Cursor {
-    Cursor { line, column }
+fn at(line: usize, column: usize) -> TextPosition {
+    TextPosition { line, column }
 }
 
-fn caret(h: &Harness, name: &str) -> Cursor {
-    h.see::<Caret>(&h.path(name)).unwrap().cursor
+fn caret(h: &Harness, name: &str) -> TextPosition {
+    h.see::<Caret>(&h.path(name)).unwrap().position
 }
 
-fn selected(h: &Harness, name: &str) -> Option<(Cursor, Cursor)> {
+fn selected(h: &Harness, name: &str) -> Option<(TextPosition, TextPosition)> {
     h.see::<Caret>(&h.path(name)).unwrap().selection
 }
 
@@ -57,7 +57,7 @@ fn any_opening_forgets_the_unfinished_jump() {
         let path = h.path("far.txt");
         let at = Some((2, 0).into());
         h.exec.send(TextsMsg::Open { path, at, how });
-        let read = h.start();
+        let read = h.run_works();
         h.ask_open("far.txt", false);
         h.finish(read);
         h.settle();
@@ -83,7 +83,7 @@ fn reviewing(reversed: bool) -> Harness {
     git(&h, &["commit", "-q", "-am", "ветка"]);
     h.begin();
     let label = Some("ветка".into());
-    h.exec.send(VcsMsg::Review { base, label });
+    h.exec.send(VcsMsg::ReviewWindow { base, label });
     h.settle();
 
     h
@@ -136,7 +136,7 @@ fn drawn(h: &Harness, name: &str) -> f64 {
     let rows = h.rows(&h.text_area(name));
     let (place, text) = rows.first().expect("область не нарисована");
 
-    text.parse::<f64>().expect("номер ряда") + (h.top(name) - place.y) / LINE
+    text.parse::<f64>().expect("номер ряда") + (h.top(name) - place.y) / ROW_HEIGHT
 }
 
 /// Колесо над панелью без фокуса, сразу - над своей: плавная прокрутка другой стоит, где была,
@@ -156,8 +156,14 @@ fn wheel_over_the_other_pane_then_over_its_own_stops_the_other() {
         h.wheel(cell(h, "b.txt", 1, 1), 3.0);
         h.wait(1000);
         let stopped = drawn(h, "a.txt");
-        assert!((stopped - rolled).abs() < 1.0 / LINE, "{stopped} {rolled}");
-        assert!((top(h, "a.txt") - rolled).abs() < 1.0 / LINE, "{rolled}");
+        assert!(
+            (stopped - rolled).abs() < 1.0 / ROW_HEIGHT,
+            "{stopped} {rolled}"
+        );
+        assert!(
+            (top(h, "a.txt") - rolled).abs() < 1.0 / ROW_HEIGHT,
+            "{rolled}"
+        );
         assert!(drawn(h, "b.txt") > 8.0, "своя листается");
         assert_eq!(h.focus(), focus);
     });

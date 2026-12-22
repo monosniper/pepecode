@@ -4,7 +4,7 @@
 use std::fs;
 
 use pepe_ui::{
-    draw::pen::{Focus, Tone},
+    draw::parts::{Focus, Tone},
     text::{Phrase, UiText, t},
 };
 
@@ -12,7 +12,7 @@ use super::harness::{Harness, in_both_orders};
 use crate::{
     exec::{
         ComponentId,
-        input::{Button, Cursor},
+        input::{Button, CursorIcon},
         view::AreaId,
     },
     file_ops::view::NameField,
@@ -156,7 +156,7 @@ fn folder_is_not_dropped_into_itself_or_its_inner_folder() {
         let drop = |h: &Harness| h.see::<FileTree>(&()).unwrap().drop_target.clone();
         h.exec.press(h.row("src"), Button::Left);
         h.exec.move_pointer(h.row("src/in"));
-        assert_eq!(h.exec.cursor(), Cursor::Grabbing, "протяжка идёт");
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing, "протяжка идёт");
         assert_eq!(drop(h), None, "во вложенную");
         h.exec.move_pointer(h.row("src"));
         assert_eq!(drop(h), None, "в себя");

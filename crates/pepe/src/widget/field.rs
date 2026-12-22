@@ -3,7 +3,7 @@
 
 use pepe_lib::editor::input_field::{self, KeyOutcome};
 use pepe_ui::{
-    draw::{FieldLayout, Fonts, InputView, Scale, pen::field_at},
+    draw::{FieldLayout, Fonts, InputView, Scale, parts::char_at_x},
     keys::{KeyAction, Mods},
 };
 
@@ -162,13 +162,13 @@ impl Field {
         (clicks, extend): (usize, bool),
         by: (&Fonts, Scale),
     ) {
-        let at = field_at(by, spot, self.input(), x);
+        let at = char_at_x(by, spot, self.input(), x);
         self.0.press(at, clicks, extend);
     }
 
     /// Нажатый указатель тянут над колонкой `x`: выделение тянется за ним.
     pub fn drag_selection(&mut self, (x, spot): (f64, FieldLayout), by: (&Fonts, Scale)) {
-        let at = field_at(by, spot, self.input(), x);
+        let at = char_at_x(by, spot, self.input(), x);
         self.0.place(at, true);
     }
 }
@@ -183,7 +183,7 @@ mod tests {
 
     use super::*;
 
-    const SPOT: FieldLayout = FieldLayout {
+    const FIELD_LAYOUT: FieldLayout = FieldLayout {
         rect: Rect {
             left: 10.0,
             top: 0,
@@ -195,11 +195,11 @@ mod tests {
         frame: None,
     };
 
-    /// Нажатие `stroke` в строке ввода: действие по раскладке, иначе набранное.
-    fn key(field: &mut Field, stroke: &str) -> FieldOutcome {
-        let pressed = pressed(stroke);
-        let act = (pressed.stroke())
-            .and_then(|stroke| Bindings::default().find(stroke, &[Context::Prompt]));
+    /// Нажатие `shortcut` в строке ввода: действие по раскладке, иначе набранное.
+    fn key(field: &mut Field, shortcut: &str) -> FieldOutcome {
+        let pressed = pressed(shortcut);
+        let act = (pressed.shortcut())
+            .and_then(|recorded| Bindings::default().find(recorded, &[Context::Prompt]));
 
         field.act(act.unwrap())
     }
@@ -267,13 +267,13 @@ mod tests {
         let (fonts, scale) = (Fonts::new(), Scale::DEFAULT);
         let by = (&fonts, scale);
         let cell = f64::from(fonts.width(Face::Mono, "0", scale));
-        let at = |sign: f64| (20.0 + sign * cell, SPOT);
+        let at = |sign: f64| (20.0 + sign * cell, FIELD_LAYOUT);
         let mut field = Field::new("раз два");
         field.press(at(2.2), (1, false), by);
         assert_eq!(field.input().caret, Some(2));
         field.drag_selection(at(5.8), by);
         assert_eq!(field.input().selection, Some((2, 6)));
-        field.drag_selection((-500.0, SPOT), by);
+        field.drag_selection((-500.0, FIELD_LAYOUT), by);
         assert_eq!(field.input().selection, Some((0, 2)), "за краем поля");
         field.press(at(5.0), (1, true), by);
         assert_eq!(field.input().selection, Some((2, 5)), "с Shift");

@@ -12,7 +12,7 @@ pub trait Service: Component {
     type Question: Send;
     type Reply: 'static;
 
-    fn question_msg(question: Self::Question, asker: Responder<Self>) -> Self::Msg;
+    fn question_msg(question: Self::Question, responder: Responder<Self>) -> Self::Msg;
     /// Вопрос отменён: отвечать некому.
     fn withdrawn_msg(id: QuestionId) -> Self::Msg;
 }
@@ -32,16 +32,16 @@ pub(super) type ReplyFn<R> = Arc<dyn Fn(Reply<R>) -> Msg + Send + Sync>;
 /// Право ответить на вопрос; не копируется, последний ответ его поглощает.
 pub struct Responder<S: Service> {
     pub(super) id: QuestionId,
-    asker: ComponentId,
+    component: ComponentId,
     pub(super) reply: ReplyFn<S::Reply>,
     service: PhantomData<fn(S)>,
 }
 
 impl<S: Service> Responder<S> {
-    pub(super) fn new(id: QuestionId, asker: ComponentId, reply: ReplyFn<S::Reply>) -> Self {
+    pub(super) fn new(id: QuestionId, responder: ComponentId, reply: ReplyFn<S::Reply>) -> Self {
         Responder {
             id,
-            asker,
+            component: responder,
             reply,
             service: PhantomData,
         }
@@ -51,13 +51,13 @@ impl<S: Service> Responder<S> {
         self.id
     }
 
-    pub fn asker(&self) -> ComponentId {
-        self.asker
+    pub fn component(&self) -> ComponentId {
+        self.component
     }
 }
 
 impl<S: Service> Debug for Responder<S> {
     fn fmt(&self, f: &mut std::fmt::Formatter) -> std::fmt::Result {
-        write!(f, "Asker({:?}, {:?})", self.id, self.asker)
+        write!(f, "Responder({:?}, {:?})", self.id, self.component)
     }
 }

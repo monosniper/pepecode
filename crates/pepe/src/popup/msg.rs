@@ -4,12 +4,12 @@ use pepe_ui::{keys::KeyAction, syntax::Span, text::UiText};
 
 use crate::exec::{
     ComponentId, QuestionId, Responder,
-    view::{AreaRef, Origin, Point},
+    view::{AreaKey, OpenCause, Point},
 };
 
 /// Вопрос с вариантами. Ширину, значок и вид кнопок считает `Popup`.
 #[derive(Clone, Debug, Default)]
-pub struct Question {
+pub struct PopupQuestion {
     pub title: String,
     /// Имя подписью на фоне в начале пояснения: файл, команда; пустое - без подписи.
     pub name: String,
@@ -68,7 +68,7 @@ pub enum Anchor {
     /// Точка окна.
     Point(Point),
     /// Точка окна над областью: меню не выходит из её места, как меню текста.
-    Area(AreaRef, Point),
+    Area(AreaKey, Point),
     /// Место текста: меню в его области и сдвигается с ним.
     Text(PathBuf, (usize, usize)),
 }
@@ -77,18 +77,18 @@ pub enum Anchor {
 #[derive(Clone, Debug)]
 pub struct MenuRequest {
     /// Каким нажатием открыто: повторное нажатие туда же закрывает.
-    pub origin: Option<Origin>,
+    pub cause: Option<OpenCause>,
     pub anchor: Anchor,
     pub items: Vec<Item>,
     /// Пункты с подписью под текстом.
     pub two_line_rows: bool,
     /// Список мест в файлах.
-    pub places: Option<PlacesHeader>,
+    pub locations_header: Option<LocationsHeader>,
 }
 
 /// Шапка списка мест.
 #[derive(Clone, Debug, PartialEq)]
-pub struct PlacesHeader {
+pub struct LocationsHeader {
     pub title: UiText,
     /// Имя, о котором спросили.
     pub name: String,
@@ -104,13 +104,13 @@ pub struct Item {
     pub detail: String,
     /// Действие, сочетание которого подписано справа.
     pub key: Option<KeyAction>,
-    pub icon: Option<RowIcon>,
+    pub icon: Option<ItemIcon>,
     /// `text` - код.
     pub code: Option<CodeSnippet>,
     /// Виды использования битами.
     pub usage_kinds: u8,
     /// Место в файле: по нему выбор переживает замену строк, файл даёт строке значок.
-    pub place: Option<(PathBuf, usize)>,
+    pub location: Option<(PathBuf, usize)>,
     /// Строку можно убрать: крестик и Delete.
     pub removable: bool,
 }
@@ -124,7 +124,7 @@ pub struct CodeSnippet {
 
 /// Значок в начале строки.
 #[derive(Clone, Copy, Debug, PartialEq)]
-pub enum RowIcon {
+pub enum ItemIcon {
     Folder,
     FolderOpen,
     /// Нынешнее значение: при открытии выбрано оно.
@@ -135,7 +135,7 @@ pub enum RowIcon {
 /// О чём спрашивают `Popup`.
 #[derive(Clone, Debug)]
 pub enum PopupRequest {
-    Question(Question),
+    Question(PopupQuestion),
     Menu(MenuRequest),
 }
 
@@ -144,9 +144,9 @@ pub enum PopupRequest {
 pub enum PopupAnswer {
     /// Вариант окошка и флажки его строк.
     Button { option: usize, checks: Vec<bool> },
-    /// Строка меню по номеру среди всех; `aside` - в соседнюю панель.
-    Item { item: usize, aside: bool },
-    /// Строку убрать; меню открыто и ждёт `PopupMsg::Reload`.
+    /// Строка меню по номеру среди всех; `in_other_pane` - в соседнюю панель.
+    Item { item: usize, in_other_pane: bool },
+    /// Строку убрать; меню открыто и ждёт `PopupMsg::ReplaceItems`.
     RemoveItem(usize),
     /// Вид использований скрыт или возвращён; меню открыто.
     Filter(usize),
@@ -159,8 +159,8 @@ pub enum PopupMsg {
     Withdrawn(QuestionId),
     /// Меню действий у области `at`: там они и выполняются.
     Menu {
-        origin: Origin,
-        area: AreaRef,
+        cause: OpenCause,
+        area: AreaKey,
         anchor: Anchor,
         acts: Vec<KeyAction>,
         /// Включённые переключатели из `acts`: пункт - выключить.

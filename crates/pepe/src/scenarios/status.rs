@@ -4,7 +4,7 @@ use std::{fs, sync::Arc, time::Duration};
 
 use pepe_lib::infra::panics::NOTICE;
 use pepe_ui::{
-    draw::{TextDecorations, pen::Tone},
+    draw::{TextDecorations, parts::Tone},
     text::{UiText, t},
 };
 
@@ -16,12 +16,12 @@ use crate::{
     config::{msg::ConfigMsg, view::Language},
     exec::{
         ComponentCall, ComponentId,
-        input::Cursor,
+        input::CursorIcon,
         view::{ActivityView, Point, WorkIndicator, WorkIndicators},
     },
     panes::view::ShownFiles,
     registry::UNUSED_INDICATORS,
-    status::{msg::StatusMsg, view::STATUS},
+    status::{msg::StatusMsg, view::STATUS_AREA},
     texts::msg::{JumpCause, OpenParams, TextsMsg},
     unsaved_changes::view::ExitPending,
 };
@@ -31,7 +31,11 @@ const SPIN: Duration = Duration::from_millis(120);
 
 /// Нарисованные тексты строки слева направо.
 fn shown(h: &Harness) -> Vec<String> {
-    let list = h.exec.drawn(&STATUS).next().expect("строка нарисована");
+    let list = h
+        .exec
+        .drawn(&STATUS_AREA)
+        .next()
+        .expect("строка нарисована");
     let mut texts = list.texts();
     texts.sort_by(|one, other| one.left.total_cmp(&other.left));
 
@@ -44,7 +48,7 @@ fn shown(h: &Harness) -> Vec<String> {
 fn signs(h: &Harness) -> Vec<WorkIndicator> {
     let working = h.see::<WorkIndicators>(&()).unwrap().iter();
 
-    working.map(|(sign, _)| *sign).collect()
+    working.map(|(indicator, _)| *indicator).collect()
 }
 
 fn show(h: &mut Harness, text: &str) {
@@ -54,7 +58,7 @@ fn show(h: &mut Harness, text: &str) {
 
 /// Середина нарисованного текста `text`.
 fn middle(h: &Harness, text: &str) -> Point {
-    let list = h.exec.drawn(&STATUS).next().unwrap();
+    let list = h.exec.drawn(&STATUS_AREA).next().unwrap();
     let texts = list.texts();
     let found = texts.iter().find(|it| it.text == text).expect(text);
 
@@ -75,7 +79,7 @@ fn sign_goes_out_at_every_end_of_the_work() {
         assert!(!shown(h).contains(&"Открытие".into()));
 
         h.ask_open("b.txt", false);
-        let taken = h.start();
+        let taken = h.run_works();
         assert_eq!(signs(h), [WorkIndicator::Opening], "чтение идёт");
         h.close("b.txt");
         assert_eq!(signs(h), [], "отмена");
@@ -134,30 +138,36 @@ fn the_earliest_work_is_shown() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
         let of = |h: &Harness| shown(h)[1].clone();
-        h.exec
-            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "первая"));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Searching,
+            "первая",
+        ));
         h.wait(10);
         let busy = ActivityView {
-            indicator: WorkIndicator::Indexing,
+            indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: Some(42),
         };
-        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::ShowActivity(Some(busy)));
         h.wait(10);
-        h.exec
-            .send(ObserverProbeMsg::Work(WorkIndicator::Copying, "вторая"));
-        h.exec
-            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "третья"));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Copying,
+            "вторая",
+        ));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Searching,
+            "третья",
+        ));
         assert_eq!(signs(h), [WorkIndicator::Searching, WorkIndicator::Copying]);
         assert_eq!(of(h), "Поиск");
-        h.exec.send(ObserverProbeMsg::Drop("первая"));
+        h.exec.send(ObserverProbeMsg::CancelWork("первая"));
         assert_eq!(signs(h), [WorkIndicator::Copying, WorkIndicator::Searching]);
         assert_eq!(shown(h)[1..3], ["Индексация", "42%"]);
-        h.exec.send(ObserverProbeMsg::Busy(None));
+        h.exec.send(ObserverProbeMsg::ShowActivity(None));
         assert_eq!(of(h), "Копирование");
-        h.exec.send(ObserverProbeMsg::Drop("вторая"));
+        h.exec.send(ObserverProbeMsg::CancelWork("вторая"));
         assert_eq!(of(h), "Поиск");
-        h.exec.send(ObserverProbeMsg::Drop("третья"));
+        h.exec.send(ObserverProbeMsg::CancelWork("третья"));
         assert_eq!(of(h), "UTF-8");
     });
 }
@@ -166,11 +176,11 @@ fn the_earliest_work_is_shown() {
 fn activity_of_a_panicked_owner_is_cleared() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         let busy = ActivityView {
-            indicator: WorkIndicator::Indexing,
+            indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: None,
         };
-        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::ShowActivity(Some(busy)));
         assert_eq!(shown(h), ["Индексация"]);
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::OnEvent, 0);
         h.key("Down");
@@ -185,8 +195,10 @@ fn sign_turns_by_a_frame_at_a_time() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.wait(3000);
         assert_eq!(h.exec.sleep_until(), None);
-        h.exec
-            .send(ObserverProbeMsg::Work(WorkIndicator::Searching, "работа"));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Searching,
+            "работа",
+        ));
         let (start, frames) = (h.exec.now(), h.exec.frame_count());
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN));
         h.advance_and_wake(SPIN);
@@ -195,19 +207,21 @@ fn sign_turns_by_a_frame_at_a_time() {
         h.advance_and_wake(SPIN / 2);
         assert_eq!(h.exec.frame_count(), frames + 2);
         // Работа сменилась без перерыва - вращение то же.
-        h.exec
-            .send(ObserverProbeMsg::Work(WorkIndicator::Copying, "другая"));
-        h.exec.send(ObserverProbeMsg::Drop("работа"));
+        h.exec.send(ObserverProbeMsg::StartWork(
+            WorkIndicator::Copying,
+            "другая",
+        ));
+        h.exec.send(ObserverProbeMsg::CancelWork("работа"));
         assert_eq!(h.exec.sleep_until(), Some(start + SPIN * 3));
-        h.exec.send(ObserverProbeMsg::Drop("другая"));
+        h.exec.send(ObserverProbeMsg::CancelWork("другая"));
         assert_eq!(h.exec.sleep_until(), None);
 
         let mut busy = ActivityView {
-            indicator: WorkIndicator::Indexing,
+            indicator: WorkIndicator::ScanningProject,
             since: h.exec.now(),
             percent: None,
         };
-        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::ShowActivity(Some(busy)));
         let start = h.exec.now();
         assert_eq!(
             h.exec.sleep_until(),
@@ -215,7 +229,7 @@ fn sign_turns_by_a_frame_at_a_time() {
             "вращение - заново"
         );
         busy.percent = Some(0);
-        h.exec.send(ObserverProbeMsg::Busy(Some(busy)));
+        h.exec.send(ObserverProbeMsg::ShowActivity(Some(busy)));
         assert_eq!(h.exec.sleep_until(), None);
     });
 }
@@ -247,7 +261,7 @@ fn message_lives_until_the_next_act() {
     });
 }
 
-/// Переход ставит курсор на место, не командой: строка статуса стоит (`Texts::aim`).
+/// Переход ставит курсор на место, не командой: строка статуса стоит.
 #[test]
 fn jump_keeps_the_message() {
     in_both_orders(
@@ -256,7 +270,7 @@ fn jump_keeps_the_message() {
             h.open("a.txt", false);
             show(h, "сказано");
             let (path, at) = (h.path("a.txt"), (1, 0).into());
-            h.exec.send(TextsMsg::MoveCursor {
+            h.exec.send(TextsMsg::MoveCaret {
                 path,
                 at,
                 cause: JumpCause::NoHistory,
@@ -471,7 +485,7 @@ fn press_or_wheel_cancels_the_closing_that_waits() {
             let at = h.at(&h.text_area("a.txt"), 0, 1);
             match wheel {
                 true => h.wheel(at, 1.0),
-                false => h.press(at, crate::exec::input::Button::Left),
+                false => h.click_at(at, crate::exec::input::Button::Left),
             }
             h.settle();
             assert!(!h.exec.should_close(), "колесо: {wheel}");
@@ -502,11 +516,11 @@ fn failure_leads_to_the_journal() {
 
             let path = middle(h, "a.txt");
             h.exec.move_pointer(path);
-            assert_eq!(h.exec.cursor(), Cursor::Default);
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
             let at = middle(h, NOTICE);
             h.exec.move_pointer(at);
-            assert_eq!(h.exec.cursor(), Cursor::Pointer);
-            h.press(at, crate::exec::input::Button::Left);
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
+            h.click_at(at, crate::exec::input::Button::Left);
             h.settle();
             let shown = h.see::<ShownFiles>(&()).unwrap();
             assert_eq!(shown.active(), Some(&h.path("pepe.log")));
@@ -515,7 +529,7 @@ fn failure_leads_to_the_journal() {
             // Прочие сообщения не нажимаются.
             show(h, "сказано");
             h.exec.move_pointer(middle(h, "сказано"));
-            assert_eq!(h.exec.cursor(), Cursor::Default);
+            assert_eq!(h.exec.cursor_icon(), CursorIcon::Default);
         },
     );
 }
@@ -537,11 +551,11 @@ fn refusal_is_reported_in_the_line() {
 fn encoding_is_hovered_under_the_pointer() {
     in_both_orders(&[("a.txt", "раз\n")], |h| {
         h.open("a.txt", false);
-        let drawn = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS).next().unwrap());
+        let drawn = |h: &Harness| format!("{:?}", h.exec.drawn(&STATUS_AREA).next().unwrap());
         let rest = drawn(h);
         let at = middle(h, "UTF-8");
         h.exec.move_pointer(at);
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         assert_ne!(drawn(h), rest);
         h.exec.move_pointer(Point { x: at.x, y: 200.0 });
         assert_eq!(drawn(h), rest);
@@ -567,7 +581,7 @@ fn line_tells_about_the_shown_text() {
             ["CRLF · Таб", "1:6"],
             "таб - до своей ячейки"
         );
-        h.exec.send(TextsMsg::MoveCursor {
+        h.exec.send(TextsMsg::MoveCaret {
             path: h.path(name),
             at: (1, 5).into(),
             cause: JumpCause::NoHistory,
@@ -597,7 +611,8 @@ fn line_tells_about_the_shown_text() {
             ..TextDecorations::default()
         };
         let path = h.path(name);
-        h.exec.send(ObserverProbeMsg::Decor(path, Box::new(decor)));
+        h.exec
+            .send(ObserverProbeMsg::Decorate(path, Box::new(decor)));
         assert_eq!(shown(h)[1..4], ["1", "2", "Rust"]);
         h.open("b.txt", false);
         assert_eq!(shown(h), ["b.txt", "UTF-8", "LF · 4", "1:1"]);
@@ -633,7 +648,7 @@ fn line_of_a_file_without_text_is_its_path() {
 
 #[test]
 fn every_sign_is_shown_or_awaited() {
-    let lit = [
+    let hovered = [
         WorkIndicator::Opening,
         WorkIndicator::Listing,
         WorkIndicator::Moving,
@@ -642,27 +657,27 @@ fn every_sign_is_shown_or_awaited() {
         WorkIndicator::SavingSettings,
         WorkIndicator::Searching,
         WorkIndicator::Replacing,
-        WorkIndicator::Defining,
-        WorkIndicator::Providing,
-        WorkIndicator::Indexing,
-        WorkIndicator::Referencing,
+        WorkIndicator::QueryingServer,
+        WorkIndicator::InstallingServer,
+        WorkIndicator::ScanningProject,
+        WorkIndicator::IndexingUsages,
         WorkIndicator::CheckingEnvironment,
         WorkIndicator::Installing,
         WorkIndicator::ReadingVideoFrame,
-        WorkIndicator::Branching,
-        WorkIndicator::Viewing,
-        WorkIndicator::Switching,
-        WorkIndicator::Choosing,
+        WorkIndicator::LoadingBranches,
+        WorkIndicator::PreparingReview,
+        WorkIndicator::SwitchingBranch,
+        WorkIndicator::ChoosingFolder,
         WorkIndicator::Connecting,
         WorkIndicator::Chatting,
     ];
     let awaited = UNUSED_INDICATORS
         .iter()
-        .flat_map(|(_, signs)| signs.iter().copied());
-    let mut known: Vec<String> = lit
+        .flat_map(|(_, indicators)| indicators.iter().copied());
+    let mut known: Vec<String> = hovered
         .into_iter()
         .chain(awaited)
-        .map(|sign| format!("{sign:?}"))
+        .map(|indicator| format!("{indicator:?}"))
         .collect();
     known.sort();
     known.dedup();

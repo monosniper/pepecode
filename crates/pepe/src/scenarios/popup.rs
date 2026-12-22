@@ -2,37 +2,37 @@
 
 use pepe_lib::keymap::key_press::press;
 use pepe_ui::{
-    draw::pen::Focus,
+    draw::parts::Focus,
     keys::KeyAction,
     text::{UiText, t},
 };
 
 use super::{
     harness::{HEIGHT, Harness, WIDTH, in_both_orders},
-    probes::{ObserverProbeMsg, ObserverRecord},
+    probes::{ObserverLog, ObserverProbeMsg},
 };
 use crate::{
     exec::{
         ComponentId, Reply,
-        input::{Action, Button, Cursor, InputSource, TooltipText},
-        view::{AreaId, AreaRef, Origin, Point, Rect, Tooltip},
+        input::{Action, Button, CursorIcon, HitSpot, TooltipText},
+        view::{AreaId, AreaKey, OpenCause, Point, Rect, Tooltip},
     },
     panes::view::text_area,
     popup::{
         msg::{
-            Anchor, Item, MenuRequest, PlacesHeader, PopupAnswer, PopupMsg, PopupRequest, Question,
-            QuestionOption, RowIcon,
+            Anchor, Item, ItemIcon, LocationsHeader, MenuRequest, PopupAnswer, PopupMsg,
+            PopupQuestion, PopupRequest, QuestionOption,
         },
         view::{Dialog, DialogView, OpenMenu, OpenMenuView},
     },
     status::msg::StatusMsg,
 };
 
-const MODAL: AreaRef = AreaRef {
+const MODAL: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Modal,
 };
-const MENU: AreaRef = AreaRef {
+const MENU: AreaKey = AreaKey {
     component: ComponentId::Popup,
     area: AreaId::Menu,
 };
@@ -43,7 +43,7 @@ fn at(x: f64, y: f64) -> Point {
 }
 
 fn ask(h: &mut Harness, ask: PopupRequest) {
-    h.exec.send(ObserverProbeMsg::Pop(Box::new(ask)));
+    h.exec.send(ObserverProbeMsg::AskPopup(Box::new(ask)));
 }
 
 fn menu(h: &Harness) -> &OpenMenuView {
@@ -56,13 +56,13 @@ fn dialog(h: &Harness) -> &DialogView {
 
 /// Последний ответ тестовому компоненту.
 fn last(h: &Harness) -> Option<Reply<PopupAnswer>> {
-    let note = h.see::<ObserverRecord>(&())?;
+    let note = h.see::<ObserverLog>(&())?;
 
     note.chosen.last().cloned()
 }
 
 fn count(h: &Harness) -> usize {
-    h.see::<ObserverRecord>(&())
+    h.see::<ObserverLog>(&())
         .map_or(0, |note| note.chosen.len())
 }
 
@@ -72,13 +72,16 @@ fn option_answer(option: usize, checks: &[bool]) -> Option<Reply<PopupAnswer>> {
     Some(Reply::Answered(PopupAnswer::Button { option, checks }))
 }
 
-fn item_answer(item: usize, aside: bool) -> Option<Reply<PopupAnswer>> {
-    Some(Reply::Answered(PopupAnswer::Item { item, aside }))
+fn item_answer(item: usize, in_other_pane: bool) -> Option<Reply<PopupAnswer>> {
+    Some(Reply::Answered(PopupAnswer::Item {
+        item,
+        in_other_pane,
+    }))
 }
 
 /// Окошко с двумя строками и тремя кнопками.
-fn question() -> Question {
-    Question {
+fn question() -> PopupQuestion {
+    PopupQuestion {
         title: "Вопрос".into(),
         text: "пояснение".into(),
         checks: vec![("первая".into(), true), ("вторая".into(), false)],
@@ -89,7 +92,7 @@ fn question() -> Question {
         ],
         primary: 2,
         cancel: Some(1),
-        ..Question::default()
+        ..PopupQuestion::default()
     }
 }
 
@@ -102,11 +105,11 @@ fn item(text: &str) -> Item {
 
 fn listing(items: Vec<Item>) -> MenuRequest {
     MenuRequest {
-        origin: None,
+        cause: None,
         anchor: Anchor::Point(at(100.0, 60.0)),
         items,
         two_line_rows: false,
-        places: None,
+        locations_header: None,
     }
 }
 
@@ -114,7 +117,7 @@ fn listing(items: Vec<Item>) -> MenuRequest {
 fn projects() -> Vec<Item> {
     let root = |name: &str| Item {
         detail: "~/code".into(),
-        icon: Some(RowIcon::Folder),
+        icon: Some(ItemIcon::Folder),
         removable: true,
         ..item(name)
     };
@@ -126,14 +129,11 @@ fn ask_menu(h: &mut Harness, items: Vec<Item>) {
     ask(h, PopupRequest::Menu(listing(items)));
 }
 
-/// Меню действий у текста, открытое клавишей или кнопкой `source`.
-fn acts(h: &mut Harness, acts: &[KeyAction], source: InputSource) {
+/// Меню действий у текста, открытое клавишей или кнопкой `spot`.
+fn acts(h: &mut Harness, acts: &[KeyAction], spot: HitSpot) {
     let (act, area) = (Action::Menu, text_area(h.path("a.rs")));
     h.exec.send(PopupMsg::Menu {
-        origin: Origin {
-            action: act,
-            source,
-        },
+        cause: OpenCause { action: act, spot },
         area,
         anchor: Anchor::Point(at(100.0, 60.0)),
         acts: acts.to_vec(),
@@ -179,7 +179,7 @@ fn window_without_a_refusal_is_dropped_only_by_its_cross() {
         let cancel = None;
         ask(
             h,
-            PopupRequest::Question(Question {
+            PopupRequest::Question(PopupQuestion {
                 cancel,
                 ..question()
             }),
@@ -188,12 +188,12 @@ fn window_without_a_refusal_is_dropped_only_by_its_cross() {
         assert!(h.popup(AreaId::Modal));
         let place = crate::exec::place_of(&h.exec, &MODAL).unwrap();
         let cross = at(place.x + place.width - 32.0, place.y + 32.0);
-        h.press(cross, Button::Left);
+        h.click_at(cross, Button::Left);
         assert!(!h.popup(AreaId::Modal));
         assert_eq!(last(h), Some(Reply::Withdrawn));
         // С отказом крестик - он.
         ask(h, PopupRequest::Question(question()));
-        h.press(cross, Button::Left);
+        h.click_at(cross, Button::Left);
         assert_eq!(last(h), option_answer(1, &[true, false]));
     });
 }
@@ -203,13 +203,13 @@ fn window_is_pressed_where_it_is_drawn() {
     in_both_orders(ONE, |h| {
         ask(h, PopupRequest::Question(question()));
         h.exec.move_pointer(h.label(&MODAL, "вторая"));
-        assert_eq!(h.exec.cursor(), Cursor::Pointer);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Pointer);
         h.click_label(&MODAL, "вторая");
         assert!(dialog(h).checks[1].2);
         h.click_label(&MODAL, "первая");
         // Мимо кнопок и мимо окошка - ничего, и под ним ничего не нажато.
-        h.press(h.label(&MODAL, "пояснение"), Button::Left);
-        h.press(at(WIDTH - 5.0, HEIGHT - 5.0), Button::Left);
+        h.click_at(h.label(&MODAL, "пояснение"), Button::Left);
+        h.click_at(at(WIDTH - 5.0, HEIGHT - 5.0), Button::Left);
         assert!(h.popup(AreaId::Modal));
         h.click_label(&MODAL, "Нет");
         assert_eq!(last(h), option_answer(0, &[false, true]));
@@ -241,10 +241,10 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         // Щелчок по строке перед нажатием на шапку - не первый из двух.
         h.click_label(&MODAL, "вторая");
         h.exec.press(head, Button::Left);
-        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         h.exec.move_pointer(moved(20.0));
         assert_eq!(place(h).x, middle.x + 20.0);
-        assert_eq!(h.exec.cursor(), Cursor::Grabbing);
+        assert_eq!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         h.exec.move_pointer(moved(30.0));
         assert_eq!((place(h).x, place(h).y), (middle.x + 30.0, middle.y + 30.0));
         // За краем упирается и возвращается сразу, а не на тот же путь.
@@ -256,7 +256,7 @@ fn head_drag_moves_the_window_within_the_edges_until_it_closes() {
         let left = place(h);
         h.exec.move_pointer(moved(0.0));
         assert_eq!(place(h), left, "отпущено");
-        assert_ne!(h.exec.cursor(), Cursor::Grabbing);
+        assert_ne!(h.exec.cursor_icon(), CursorIcon::Grabbing);
         // Двойное нажатие возвращает посреди окна.
         h.advance_and_wake(std::time::Duration::from_secs(1));
         let head = at(left.x + 150.0, left.y + 8.0);
@@ -291,7 +291,7 @@ fn window_of_another_asker_waits_and_of_the_same_replaces() {
         let title = "Другой".to_owned();
         ask(
             h,
-            PopupRequest::Question(Question {
+            PopupRequest::Question(PopupQuestion {
                 title,
                 ..question()
             }),
@@ -304,7 +304,7 @@ fn window_of_another_asker_waits_and_of_the_same_replaces() {
         let title = "Третий".to_owned();
         ask(
             h,
-            PopupRequest::Question(Question {
+            PopupRequest::Question(PopupQuestion {
                 title,
                 ..question()
             }),
@@ -387,7 +387,7 @@ fn typing_narrows_the_menu_and_esc_closes_it() {
 fn menu_opens_at_the_checked_row_and_steps_stop_at_the_edges() {
     in_both_orders(ONE, |h| {
         let mut items: Vec<Item> = (0..40).map(|at| item(&format!("строка {at}"))).collect();
-        items[20].icon = Some(RowIcon::Check);
+        items[20].icon = Some(ItemIcon::Check);
         ask_menu(h, items);
         assert_eq!((menu(h).selected, menu(h).top), (20, 6.0), "видна");
         h.key("End");
@@ -452,7 +452,7 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         assert_eq!((last(h), menu(h).texts().len()), (forget(1), 3));
         let mut rest = projects();
         rest.remove(1);
-        h.exec.send(ObserverProbeMsg::Reload(rest));
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(rest));
         assert_eq!(menu(h).texts(), ["alpha", "Открыть папку"]);
         assert_eq!(menu(h).selected, 1);
         // Строку без крестика не убрать, и меню открыто.
@@ -467,14 +467,14 @@ fn forgotten_row_leaves_the_menu_open_for_the_rest() {
         let tip = h.see::<Tooltip>(&()).cloned().flatten().map(|tip| tip.text);
         let (name, act) = (t(UiText::ForgetRecent), Some(KeyAction::RecentForget));
         assert_eq!(tip, Some(TooltipText::Button { name, action: act }));
-        h.press(cross, Button::Left);
+        h.click_at(cross, Button::Left);
         assert_eq!((last(h), h.popup(AreaId::Menu)), (forget(0), true));
         // Чужие строки - не его.
         h.key("Esc");
-        h.exec.send(ObserverProbeMsg::Reload(projects()));
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(projects()));
         assert!(!h.popup(AreaId::Menu));
-        acts(h, &[KeyAction::EditUndo], InputSource::Text);
-        h.exec.send(ObserverProbeMsg::Reload(projects()));
+        acts(h, &[KeyAction::EditUndo], HitSpot::Text);
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(projects()));
         assert_eq!(menu(h).texts().len(), 1);
     });
 }
@@ -484,12 +484,12 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
     let place = |line: usize, kinds| Item {
         detail: format!("a.rs:{line}"),
         usage_kinds: kinds,
-        place: Some(("a.rs".into(), line)),
+        location: Some(("a.rs".into(), line)),
         ..item("место")
     };
     in_both_orders(ONE, |h| {
         let (this, read) = (1, 1 << 5);
-        let places = PlacesHeader {
+        let places = LocationsHeader {
             title: UiText::Usages,
             name: "имя".into(),
             hidden: Some(0),
@@ -498,7 +498,7 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         ask(
             h,
             PopupRequest::Menu(MenuRequest {
-                places: Some(places),
+                locations_header: Some(places),
                 ..listing(items.clone())
             }),
         );
@@ -517,9 +517,9 @@ fn places_are_filtered_by_kind_with_digits_and_buttons() {
         h.key("Down");
         let mut other = items;
         other.insert(0, place(9, 0));
-        h.exec.send(ObserverProbeMsg::Reload(other));
+        h.exec.send(ObserverProbeMsg::ReplaceMenuItems(other));
         let row = menu(h).visible_items[menu(h).selected].item;
-        assert_eq!(menu(h).items[row].place.as_ref().unwrap().1, 3);
+        assert_eq!(menu(h).items[row].location.as_ref().unwrap().1, 3);
         // Восьмого вида нет: цифра набирается.
         h.key("8");
         assert_eq!(menu(h).typed, "8");
@@ -532,13 +532,13 @@ fn menu_gives_way_to_a_window_and_to_another_menu() {
         h.open("a.rs", false);
         ask_menu(h, projects());
         h.key("x");
-        acts(h, &[KeyAction::EditUndo], InputSource::Text);
+        acts(h, &[KeyAction::EditUndo], HitSpot::Text);
         assert_eq!((last(h), count(h)), (Some(Reply::Withdrawn), 1));
         ask_menu(h, projects());
-        h.exec.send(ObserverProbeMsg::CloseWindow);
+        h.exec.send(ObserverProbeMsg::CancelQuestion);
         assert!(!h.popup(AreaId::Menu), "снял спросивший");
         assert_eq!(count(h), 1);
-        acts(h, &[KeyAction::EditUndo], InputSource::Text);
+        acts(h, &[KeyAction::EditUndo], HitSpot::Text);
         ask(h, PopupRequest::Question(question()));
         assert!(!h.popup(AreaId::Menu));
         h.key("Esc");
@@ -555,7 +555,7 @@ fn message_outlives_what_goes_to_a_menu_or_a_window() {
         // Окно сообщает о движении раньше нажатия.
         let click = |h: &mut Harness, at: Point| {
             h.exec.move_pointer(at);
-            h.press(at, Button::Left);
+            h.click_at(at, Button::Left);
         };
         ask_menu(h, projects());
         h.exec.send(StatusMsg::Show("сказано".into()));
@@ -587,11 +587,11 @@ fn menu_opened_by_keys_is_not_the_buttons() {
         h.open("a.rs", false);
         let area = text_area(h.path("a.rs"));
         let over = at(WIDTH - 100.0, HEIGHT - 60.0);
-        acts(h, &[KeyAction::EditUndo], InputSource::Keyboard);
-        h.press(over, Button::Right);
+        acts(h, &[KeyAction::EditUndo], HitSpot::Keyboard);
+        h.click_at(over, Button::Right);
         assert!(h.popup(AreaId::Menu));
         assert_ne!(menu(h).texts().len(), 1, "меню правой кнопки");
-        h.press(over, Button::Right);
+        h.click_at(over, Button::Right);
         assert!(!h.popup(AreaId::Menu), "своё - закрывает");
         assert_eq!(h.focus(), area);
     });
@@ -612,7 +612,7 @@ fn menu_at_the_edge_stands_above_and_stays_in_the_window() {
         } = place(h);
         assert_eq!(x + width, WIDTH);
         assert_eq!(y + height, HEIGHT - 5.0 - 20.0, "над строкой с точкой");
-        h.press(at(5.0, HEIGHT - 5.0), Button::Left);
+        h.click_at(at(5.0, HEIGHT - 5.0), Button::Left);
         assert!(!h.popup(AreaId::Menu), "мимо - закрыто");
     });
 }
@@ -711,15 +711,15 @@ fn press_past_a_question_does_not_reach_the_text() {
         let caret = |h: &Harness| {
             h.see::<crate::texts::view::Caret>(&h.path("a.rs"))
                 .unwrap()
-                .cursor
+                .position
         };
         let before = caret(h);
         let at = h.at(&h.text_area("a.rs"), 2, 2);
-        h.press(at, Button::Left);
+        h.click_at(at, Button::Left);
         assert_eq!(caret(h), before);
         assert!(h.visible(&area));
         let tab = h.tab("b.rs");
-        h.press(tab, Button::Left);
+        h.click_at(tab, Button::Left);
         assert!(
             h.visible(&area),
             "вкладка под вопросом не нажимается: {}",
@@ -739,6 +739,9 @@ fn window_edge_lies_over_a_menu_at_the_edge() {
         let place = crate::exec::place_of(&h.exec, &MENU).unwrap();
         let edge = at(WIDTH - 1.0, place.y + place.height / 2.0);
         h.exec.move_pointer(edge);
-        assert_eq!(h.exec.cursor(), Cursor::from(ResizeDirection::East));
+        assert_eq!(
+            h.exec.cursor_icon(),
+            CursorIcon::from(ResizeDirection::East)
+        );
     });
 }

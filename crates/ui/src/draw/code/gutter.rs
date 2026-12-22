@@ -21,15 +21,15 @@ pub struct MethodIcon {
     pub line: usize,
     pub to_parent: bool,
     pub inherited: bool,
-    pub tip: std::sync::Arc<str>,
+    pub tooltip: std::sync::Arc<str>,
 }
 
 impl TextDecorations {
     /// Значок у метода на строке `line`.
-    pub fn method_sign(&self, line: usize) -> Option<&MethodIcon> {
-        let at = (self.method_signs).binary_search_by_key(&line, |sign| sign.line);
+    pub fn method_icon(&self, line: usize) -> Option<&MethodIcon> {
+        let at = (self.method_icons).binary_search_by_key(&line, |sign| sign.line);
 
-        at.ok().map(|at| &self.method_signs[at])
+        at.ok().map(|at| &self.method_icons[at])
     }
 }
 

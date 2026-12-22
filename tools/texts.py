@@ -10,7 +10,7 @@ import sys
 
 CYR = re.compile('[А-Яа-яЁё]')
 # Журнал pepe.log и трасса: log!, имена потоков и мостов, сообщения паник.
-JOURNAL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn|spawn_lasting|worker|background|stream|legacy)\(')
+JOURNAL = re.compile(r'(log!|panic!|unreachable!|assert!|assert_eq!|assert_ne!|debug_assert!|expect|spawn)\(')
 # Имя потока или срока в постоянной `..._THREAD`, `..._DEADLINE` - тоже журнал.
 THREAD = re.compile(r'const \w*_(THREAD|DEADLINE): &str = "[^"]*";')
 # Код только для тестов; второе - у pepe-lib: его зовут и тесты pepe; третье - замеры окном без
