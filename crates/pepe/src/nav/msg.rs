@@ -24,26 +24,27 @@ pub struct CtrlWord {
     pub end: usize,
 }
 
-/// Вопрос о местах: номер, вид, место вопроса и текст, о котором спросили.
+/// Вопрос о местах: его номер, вид и место в тексте, о котором спросили.
 #[derive(Clone, Debug)]
 pub struct LocationsRequest {
     pub(super) serial: u64,
     pub(super) kind: LocationKind,
-    pub(super) from: TextPosition,
+    pub(super) position: TextPosition,
     pub(super) path: PathBuf,
     pub(super) revision: u64,
 }
 
 #[derive(Debug)]
 pub enum NavMsg {
-    /// Ctrl+B: ссылка под курсором - браузеру, пространство имён PHP - дереву, иначе определение.
+    /// Ctrl+B: перейти по тому, что под курсором, - ссылке, пространству имён PHP или имени.
     GoTo,
-    /// Подсказка у курсора показанного текста от другого владельца ("исправлять нечего").
+    /// Показать у курсора подсказку другого компонента, например "исправлять нечего".
     ShowHint(String),
-    /// Места вида в месте показанного текста, без него - у курсора.
+    /// Найти определения, реализации или использования имени в этом месте показанного текста; при
+    /// `None` - у курсора.
     FindLocations(LocationKind, Option<TextPosition>),
-    /// Нажат значок у строки текста: у метода - его родители или наследники, у интерфейса - его
-    /// реализации.
+    /// Нажат значок у строки: у метода он ведёт к родителям или наследникам, у интерфейса - к
+    /// реализациям.
     MethodIconPressed { path: PathBuf, line: usize },
     /// Ответ серверов о местах.
     LocationsFound(LocationsRequest, Reply<ServerResponse>),
@@ -61,8 +62,8 @@ pub enum NavMsg {
         path: PathBuf,
         reply: Reply<FileLineColors>,
     },
-    /// Каталог пространства имён PHP найден или его нет.
+    /// Каталог пространства имён PHP или `None`, если он не нашёлся.
     Namespace(Answer<Option<PathBuf>>),
-    /// Ссылку не открыть: почему.
+    /// Открылась ли ссылка в браузере.
     Browsed(Answer<Result<(), String>>),
 }

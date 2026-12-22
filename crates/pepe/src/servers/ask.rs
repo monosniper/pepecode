@@ -1,4 +1,5 @@
-//! Вопросы серверу языка: параметры по протоколу, о чём ответ и как он читается.
+//! Составляет запросы серверу языка: параметры протокола, от чего зависит ответ и как его
+//! прочитать.
 
 use std::sync::Arc;
 
@@ -33,7 +34,7 @@ use crate::{
 };
 
 impl QuestionKind {
-    /// Ответит только сервер, который прочёл проект: полсписка и "ничего нет" хуже отказа.
+    /// Нужен ли сервер, который прочёл проект: неполный список и "ничего нет" хуже отказа.
     pub(super) fn needs_indexed_project(&self) -> bool {
         matches!(
             self,
@@ -44,17 +45,19 @@ impl QuestionKind {
         )
     }
 
-    /// Почему сервер с возможностями `it` на такое не ответит.
-    pub(super) fn refusal(&self, it: &ServerFeatures) -> Option<NoAnswerReason> {
-        let unable = match self {
-            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !it.actions,
-            QuestionKind::Inlays(_) => !it.inlays,
-            QuestionKind::TypeHierarchy(_) => !it.hierarchy,
-            QuestionKind::Signature(call, _) => match (&it.signature, call) {
-                (Some(signs), SignatureTrigger::Typed(sign)) if !signs.contains(sign) => {
+    /// Почему сервер с возможностями `features` на этот вопрос не ответит.
+    pub(super) fn refusal(&self, features: &ServerFeatures) -> Option<NoAnswerReason> {
+        let is_unsupported = match self {
+            QuestionKind::Fixes(..) | QuestionKind::Resolve(_) => !features.actions,
+            QuestionKind::Inlays(_) => !features.inlays,
+            QuestionKind::TypeHierarchy(_) => !features.hierarchy,
+            QuestionKind::Signature(trigger, _) => match (&features.signature, trigger) {
+                (Some(trigger_characters), SignatureTrigger::Typed(character))
+                    if !trigger_characters.contains(character) =>
+                {
                     return Some(NoAnswerReason::NotTrigger);
                 }
-                (signs, _) => signs.is_none(),
+                (trigger_characters, _) => trigger_characters.is_none(),
             },
             QuestionKind::Locations(..)
             | QuestionKind::Target(_)
@@ -62,29 +65,30 @@ impl QuestionKind {
             | QuestionKind::Complete(_) => false,
         };
 
-        unable.then_some(NoAnswerReason::Unable)
+        is_unsupported.then_some(NoAnswerReason::Unable)
     }
 }
 
-/// Вопрос `R` серверу подписки `sub`; `about` - от чего зависит ответ, `None` - он не помнится.
+/// Запрос `R` серверу подписки `subscription`. Ответ хранится, пока не изменится `dependency`; при
+/// `None` он не хранится.
 fn request<R: Request>(
-    sub: &Subscription,
+    subscription: &Subscription,
     params: &R::Params,
-    about: Option<DependsOn>,
-    read: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
+    dependency: Option<DependsOn>,
+    parse_answer: impl FnOnce(Value) -> ServerAnswer + Send + 'static,
 ) -> Query<ServerReply> {
-    let server = sub.id();
-    let params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
-    let question = format!("{} {params}", R::METHOD);
-    let query = Query::to_process(sub, move |system, answer| {
-        let answer = answer.map(|said: Result<Value, String>| {
-            ServerReply(said.map(|result| Arc::new(read(result))))
+    let server = subscription.id();
+    let json_params = serde_json::to_value(params).expect("типы протокола записываются в JSON");
+    let cache_key = format!("{} {json_params}", R::METHOD);
+    let query = Query::to_process(subscription, move |system, reply_sender| {
+        let reply_sender = reply_sender.map(|reply: Result<Value, String>| {
+            ServerReply(reply.map(|result| Arc::new(parse_answer(result))))
         });
-        system.ask_server(server, R::METHOD, params, answer);
+        system.ask_server(server, R::METHOD, json_params, reply_sender);
     });
 
-    match about {
-        Some(about) => query.cached_for(about, question),
+    match dependency {
+        Some(dependency) => query.cached_for(dependency, cache_key),
         None => query,
     }
 }
@@ -93,58 +97,65 @@ fn document(text: &Snapshot) -> TextDocumentIdentifier {
     TextDocumentIdentifier::new(lsp::uri(text.path()))
 }
 
-/// Место текста в единицах UTF-16.
-fn position_params(text: &Snapshot, at: TextPosition) -> TextDocumentPositionParams {
-    let line = match at.line < text.line_count() {
-        true => text.line(at.line),
+/// Место `position` с позицией в строке в единицах UTF-16.
+fn position_params(text: &Snapshot, position: TextPosition) -> TextDocumentPositionParams {
+    let line = match position.line < text.line_count() {
+        true => text.line(position.line),
         false => String::new(),
     };
-    let units: usize = line.chars().take(at.column).map(char::len_utf16).sum();
+    let utf16_column: usize = line
+        .chars()
+        .take(position.column)
+        .map(char::len_utf16)
+        .sum();
 
-    TextDocumentPositionParams::new(document(text), Position::new(at.line as u32, units as u32))
+    TextDocumentPositionParams::new(
+        document(text),
+        Position::new(position.line as u32, utf16_column as u32),
+    )
 }
 
-fn work() -> WorkDoneProgressParams {
+fn work_done_params() -> WorkDoneProgressParams {
     WorkDoneProgressParams::default()
 }
 
-fn partial() -> PartialResultParams {
+fn partial_result_params() -> PartialResultParams {
     PartialResultParams::default()
 }
 
-/// Структура файла `file`.
-pub(super) fn symbols(sub: &Subscription, file: &std::path::Path) -> Query<ServerReply> {
+/// Запрос структуры файла `file`.
+pub(super) fn symbols(subscription: &Subscription, file: &std::path::Path) -> Query<ServerReply> {
     let params = DocumentSymbolParams {
         text_document: TextDocumentIdentifier::new(lsp::uri(file)),
-        work_done_progress_params: work(),
-        partial_result_params: partial(),
+        work_done_progress_params: work_done_params(),
+        partial_result_params: partial_result_params(),
     };
-    let about = Some(DependsOn::File(file.to_owned()));
+    let dependency = Some(DependsOn::File(file.to_owned()));
 
-    request::<DocumentSymbolRequest>(sub, &params, about, |result| {
+    request::<DocumentSymbolRequest>(subscription, &params, dependency, |result| {
         let symbols = lsp::parse::<DocumentSymbolRequest>(result).flatten();
 
         ServerAnswer::Symbols(symbols.map(Arc::new))
     })
 }
 
-/// Токены текста `text`; `legend` - цвета их видов.
+/// Запрос токенов текста `text`; `legend` - цвета типов токенов.
 pub(super) fn tokens(
-    sub: &Subscription,
+    subscription: &Subscription,
     text: &Snapshot,
     legend: Arc<[Option<HighlightKind>]>,
 ) -> Query<ServerReply> {
     let params = SemanticTokensParams {
-        work_done_progress_params: work(),
-        partial_result_params: partial(),
+        work_done_progress_params: work_done_params(),
+        partial_result_params: partial_result_params(),
         text_document: document(text),
     };
-    let about = Some(DependsOn::File(text.path().to_owned()));
+    let dependency = Some(DependsOn::File(text.path().to_owned()));
 
-    request::<SemanticTokensFullRequest>(sub, &params, about, move |result| {
+    request::<SemanticTokensFullRequest>(subscription, &params, dependency, move |result| {
         let data = match lsp::parse::<SemanticTokensFullRequest>(result).flatten() {
             Some(SemanticTokensResult::Tokens(tokens)) => tokens.data,
-            Some(SemanticTokensResult::Partial(part)) => part.data,
+            Some(SemanticTokensResult::Partial(partial_result)) => partial_result.data,
             None => Vec::new(),
         };
 
@@ -153,51 +164,64 @@ pub(super) fn tokens(
 }
 
 fn query_locations(
-    sub: &Subscription,
-    (method, at): (LocationKind, TextDocumentPositionParams),
+    subscription: &Subscription,
+    (kind, position): (LocationKind, TextDocumentPositionParams),
 ) -> Query<ServerReply> {
-    let about = Some(DependsOn::Project);
-    let read =
-        move |result| ServerAnswer::Locations(lsp::locations(lsp::parse_locations(method, result)));
-    let goto = |at| GotoDefinitionParams {
-        text_document_position_params: at,
-        work_done_progress_params: work(),
-        partial_result_params: partial(),
+    let dependency = Some(DependsOn::Project);
+    let parse_answer =
+        move |result| ServerAnswer::Locations(lsp::locations(lsp::parse_locations(kind, result)));
+    let goto_params = |position| GotoDefinitionParams {
+        text_document_position_params: position,
+        work_done_progress_params: work_done_params(),
+        partial_result_params: partial_result_params(),
     };
 
-    match method {
-        LocationKind::Definition => request::<GotoDefinition>(sub, &goto(at), about, read),
-        LocationKind::Implementation => request::<GotoImplementation>(sub, &goto(at), about, read),
+    match kind {
+        LocationKind::Definition => request::<GotoDefinition>(
+            subscription,
+            &goto_params(position),
+            dependency,
+            parse_answer,
+        ),
+        LocationKind::Implementation => request::<GotoImplementation>(
+            subscription,
+            &goto_params(position),
+            dependency,
+            parse_answer,
+        ),
         LocationKind::References => {
             let params = ReferenceParams {
-                text_document_position: at,
-                work_done_progress_params: work(),
-                partial_result_params: partial(),
+                text_document_position: position,
+                work_done_progress_params: work_done_params(),
+                partial_result_params: partial_result_params(),
                 // Само определение в использования не входит.
                 context: ReferenceContext {
                     include_declaration: false,
                 },
             };
 
-            request::<References>(sub, &params, about, read)
+            request::<References>(subscription, &params, dependency, parse_answer)
         }
     }
 }
 
-fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
-    let about = Some(DependsOn::Project);
-    match step {
-        HierarchyRequest::Outline(file) => symbols(sub, &file),
-        HierarchyRequest::Prepare(file, at) => {
+fn hierarchy_query(
+    subscription: &Subscription,
+    hierarchy_request: HierarchyRequest,
+) -> Query<ServerReply> {
+    let dependency = Some(DependsOn::Project);
+    match hierarchy_request {
+        HierarchyRequest::Outline(file) => symbols(subscription, &file),
+        HierarchyRequest::Prepare(file, position) => {
             let params = TypeHierarchyPrepareParams {
                 text_document_position_params: TextDocumentPositionParams::new(
                     TextDocumentIdentifier::new(lsp::uri(&file)),
-                    Position::new(at.line as u32, at.column as u32),
+                    Position::new(position.line as u32, position.column as u32),
                 ),
-                work_done_progress_params: work(),
+                work_done_progress_params: work_done_params(),
             };
 
-            request::<TypeHierarchyPrepare>(sub, &params, about, |result| {
+            request::<TypeHierarchyPrepare>(subscription, &params, dependency, |result| {
                 let items = lsp::parse::<TypeHierarchyPrepare>(result).flatten();
 
                 ServerAnswer::TypeHierarchy(items.unwrap_or_default())
@@ -206,11 +230,11 @@ fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
         HierarchyRequest::Supertypes(item) => {
             let params = TypeHierarchySupertypesParams {
                 item: *item,
-                work_done_progress_params: work(),
-                partial_result_params: partial(),
+                work_done_progress_params: work_done_params(),
+                partial_result_params: partial_result_params(),
             };
 
-            request::<TypeHierarchySupertypes>(sub, &params, about, |result| {
+            request::<TypeHierarchySupertypes>(subscription, &params, dependency, |result| {
                 let items = lsp::parse::<TypeHierarchySupertypes>(result).flatten();
 
                 ServerAnswer::TypeHierarchy(items.unwrap_or_default())
@@ -219,11 +243,11 @@ fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
         HierarchyRequest::Subtypes(item) => {
             let params = TypeHierarchySubtypesParams {
                 item: *item,
-                work_done_progress_params: work(),
-                partial_result_params: partial(),
+                work_done_progress_params: work_done_params(),
+                partial_result_params: partial_result_params(),
             };
 
-            request::<TypeHierarchySubtypes>(sub, &params, about, |result| {
+            request::<TypeHierarchySubtypes>(subscription, &params, dependency, |result| {
                 let items = lsp::parse::<TypeHierarchySubtypes>(result).flatten();
 
                 ServerAnswer::TypeHierarchy(items.unwrap_or_default())
@@ -232,84 +256,92 @@ fn types(sub: &Subscription, step: HierarchyRequest) -> Query<ServerReply> {
     }
 }
 
-/// Вопрос `kind` о тексте `text`. Набор и исправления спрашивают при правке текста: их ответы не
-/// помнятся.
-pub(super) fn query(sub: &Subscription, text: &Snapshot, kind: QuestionKind) -> Query<ServerReply> {
+/// Запрос о тексте `text` по вопросу `kind`. Дополнение, параметры вызова и исправления
+/// запрашивают при правке текста, поэтому их ответы не хранятся.
+pub(super) fn query(
+    subscription: &Subscription,
+    text: &Snapshot,
+    kind: QuestionKind,
+) -> Query<ServerReply> {
     match kind {
-        QuestionKind::Locations(method, at) => {
-            query_locations(sub, (method, position_params(text, at)))
-                .indicator(WorkIndicator::QueryingServer)
-        }
-        QuestionKind::Target(at) => {
-            query_locations(sub, (LocationKind::Definition, position_params(text, at)))
-        }
-        QuestionKind::Hover(at) => {
+        QuestionKind::Locations(location_kind, position) => query_locations(
+            subscription,
+            (location_kind, position_params(text, position)),
+        )
+        .indicator(WorkIndicator::QueryingServer),
+        QuestionKind::Target(position) => query_locations(
+            subscription,
+            (LocationKind::Definition, position_params(text, position)),
+        ),
+        QuestionKind::Hover(position) => {
             let params = HoverParams {
-                text_document_position_params: position_params(text, at),
-                work_done_progress_params: work(),
+                text_document_position_params: position_params(text, position),
+                work_done_progress_params: work_done_params(),
             };
 
-            request::<HoverRequest>(sub, &params, Some(DependsOn::Project), |result| {
+            request::<HoverRequest>(subscription, &params, Some(DependsOn::Project), |result| {
                 ServerAnswer::Hover(lsp::parse::<HoverRequest>(result).flatten())
             })
         }
-        QuestionKind::Complete(at) => {
+        QuestionKind::Complete(position) => {
             let params = CompletionParams {
-                text_document_position: position_params(text, at),
-                work_done_progress_params: work(),
-                partial_result_params: partial(),
+                text_document_position: position_params(text, position),
+                work_done_progress_params: work_done_params(),
+                partial_result_params: partial_result_params(),
                 context: Some(CompletionContext {
                     trigger_kind: CompletionTriggerKind::INVOKED,
                     trigger_character: None,
                 }),
             };
 
-            request::<Completion>(sub, &params, None, |result| {
+            request::<Completion>(subscription, &params, None, |result| {
                 ServerAnswer::Completions(lsp::parse::<Completion>(result).flatten())
             })
         }
-        QuestionKind::Signature(call, at) => {
+        QuestionKind::Signature(trigger, position) => {
             let params = SignatureHelpParams {
-                context: Some(call.context()),
-                text_document_position_params: position_params(text, at),
-                work_done_progress_params: work(),
+                context: Some(trigger.context()),
+                text_document_position_params: position_params(text, position),
+                work_done_progress_params: work_done_params(),
             };
 
-            request::<SignatureHelpRequest>(sub, &params, None, |result| {
+            request::<SignatureHelpRequest>(subscription, &params, None, |result| {
                 ServerAnswer::Signature(lsp::parse::<SignatureHelpRequest>(result).flatten())
             })
         }
-        QuestionKind::Fixes(problems, at) => {
-            let params = fixes(position_params(text, at), &problems);
+        QuestionKind::Fixes(problems, position) => {
+            let params = fixes(position_params(text, position), &problems);
 
-            request::<CodeActionRequest>(sub, &params, None, |result| {
+            request::<CodeActionRequest>(subscription, &params, None, |result| {
                 let actions = lsp::parse::<CodeActionRequest>(result).flatten();
 
                 ServerAnswer::Fixes(actions.unwrap_or_default())
             })
         }
         QuestionKind::Resolve(action) => {
-            request::<CodeActionResolveRequest>(sub, &action, None, |result| {
+            request::<CodeActionResolveRequest>(subscription, &action, None, |result| {
                 let action = lsp::parse::<CodeActionResolveRequest>(result);
 
                 ServerAnswer::ResolvedFix(action.map(Box::new))
             })
         }
         QuestionKind::Inlays(lines) => {
-            let edge = |line: usize| Position::new(line as u32, 0);
+            let line_start = |line: usize| Position::new(line as u32, 0);
             let params = InlayHintParams {
-                work_done_progress_params: work(),
+                work_done_progress_params: work_done_params(),
                 text_document: document(text),
-                range: Range::new(edge(lines.start), edge(lines.end)),
+                range: Range::new(line_start(lines.start), line_start(lines.end)),
             };
-            let about = Some(DependsOn::File(text.path().to_owned()));
+            let dependency = Some(DependsOn::File(text.path().to_owned()));
 
-            request::<InlayHintRequest>(sub, &params, about, |result| {
+            request::<InlayHintRequest>(subscription, &params, dependency, |result| {
                 let hints = lsp::parse::<InlayHintRequest>(result).flatten();
 
                 ServerAnswer::Inlays(Inlays(hints.unwrap_or_default()))
             })
         }
-        QuestionKind::TypeHierarchy(step) => types(sub, step),
+        QuestionKind::TypeHierarchy(hierarchy_request) => {
+            hierarchy_query(subscription, hierarchy_request)
+        }
     }
 }

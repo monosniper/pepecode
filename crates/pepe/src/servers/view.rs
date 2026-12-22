@@ -1,4 +1,4 @@
-//! Опубликованное серверов языка.
+//! Виды серверов языка: замечания, состояние серверов, структура файлов.
 
 use std::{
     path::PathBuf,
@@ -15,32 +15,33 @@ use crate::exec::{SinglePublisher, ViewType};
 /// Пауза набора, после которой правка уходит серверу.
 pub(crate) const TYPING_DELAY: Duration = Duration::from_millis(300);
 
-/// Замечания одного сервера: места нынешнего текста рядом с общими замечаниями.
+/// Замечания одного сервера и их места в нынешнем тексте. Сами замечания не меняются, поэтому у
+/// копий вида они общие.
 #[derive(Clone, Debug)]
 pub struct ServerProblems {
-    /// Начало, конец и номер замечания.
+    /// Начало, конец и номер замечания в `problems`.
     pub(super) ranges: Vec<(TextPosition, TextPosition, usize)>,
     pub(super) problems: Arc<[Problem]>,
 }
 
-/// Сами замечания сравниваются по куску, а не по содержимому.
+/// Списки замечаний сравниваются по указателю, а не по содержимому.
 impl PartialEq for ServerProblems {
     fn eq(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.problems, &other.problems) && self.ranges == other.ranges
     }
 }
 
-/// Замечания серверов к файлу, открытому или нет: у открытого места сдвигаются за правками.
-/// Позиции в строке - в единицах UTF-16; `start` и `end` самого замечания - места присланного
+/// Замечания серверов к файлу; у открытого файла их места сдвигаются за правками. Позиции в
+/// строке - в единицах UTF-16; `start` и `end` самого замечания остаются местами присланного
 /// текста.
 #[derive(Clone, Debug)]
 pub struct ProblemsView {
     pub(super) server_problems: Vec<ServerProblems>,
-    /// Открытый текст, к которому места; у закрытого файла - нет.
+    /// Открытый текст, к которому относятся места; у закрытого файла - `None`.
     pub(super) text: Option<Snapshot>,
 }
 
-/// Текст сравнивается по ревизии.
+/// Тексты сравниваются по ревизии.
 impl PartialEq for ProblemsView {
     fn eq(&self, other: &Self) -> bool {
         let revision = |view: &Self| view.text.as_ref().map(Snapshot::revision);
@@ -50,17 +51,17 @@ impl PartialEq for ProblemsView {
 }
 
 impl ProblemsView {
-    /// Открытый текст, к которому места замечаний.
+    /// Открытый текст, к которому относятся места замечаний.
     pub fn text(&self) -> Option<&Snapshot> {
         self.text.as_ref()
     }
 
     /// Начало, конец и замечание.
     pub fn iter(&self) -> impl Iterator<Item = (TextPosition, TextPosition, &Problem)> {
-        self.server_problems.iter().flat_map(|noted| {
-            let spots = noted.ranges.iter();
+        self.server_problems.iter().flat_map(|server| {
+            let ranges = server.ranges.iter();
 
-            spots.map(|&(start, end, at)| (start, end, &noted.problems[at]))
+            ranges.map(|&(start, end, index)| (start, end, &server.problems[index]))
         })
     }
 }
@@ -73,12 +74,12 @@ impl ViewType for Problems {
     type Value = ProblemsView;
 }
 
-/// Что с сервером модуля языка; вида нет - сервер поднимется с первым файлом.
+/// Состояние сервера модуля языка; если вида нет, сервер запустится с первым файлом.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum ServerState {
-    /// Поднимется с первым файлом или по просьбе.
+    /// Запустится с первым файлом или по просьбе.
     Waits,
-    /// Находится или ставится.
+    /// Команда сервера ищется или устанавливается.
     Preparing,
     /// Сервера нет: только подсветка.
     Absent,
@@ -111,13 +112,13 @@ impl ViewType for LanguageServer {
 pub struct ServerActivityView {
     pub ready: bool,
     pub symbols: bool,
-    /// С какого времени идут его работы и первая ли это - чтение проекта.
+    /// С какого времени сервер занят и читает ли он проект впервые.
     pub busy: Option<(Instant, bool)>,
     /// Доля сделанного в процентах, если сервер её назвал.
     pub percent: Option<u64>,
 }
 
-/// Процесс сервера по его команде: модули с одной командой делят один.
+/// Процесс сервера по его команде: у модулей с одной командой процесс общий.
 pub struct ServerActivity;
 
 impl ViewType for ServerActivity {
@@ -131,7 +132,7 @@ impl ViewType for ServerActivity {
 pub struct OutlineView {
     pub revision: u64,
     pub symbols: Arc<DocumentSymbolResponse>,
-    /// Оно же плоским списком, места - в символах текста, каким он был при ответе.
+    /// Та же структура плоским списком; места - в символах текста, каким он был при ответе.
     pub found: Arc<Vec<Symbol>>,
 }
 
@@ -141,8 +142,7 @@ impl PartialEq for OutlineView {
     }
 }
 
-/// Структура открытого файла: спрашивается о каждом тексте, который сервер узнал после паузы
-/// набора.
+/// Структура открытого файла; её запрашивают после каждой отправки текста серверу.
 pub struct Outline;
 
 impl ViewType for Outline {

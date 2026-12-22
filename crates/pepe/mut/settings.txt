@@ -39,12 +39,12 @@
 
 # settings.21.09 экран закрывается любым changed о проекте, а не сменой проекта
 @ settings_screen/mod.rs
--                    .is_some_and(|open| open.project != project)
+-                    .is_some_and(|screen| screen.project != project)
 +                    .is_some()
 
 # settings.21.10 показ другой вкладки не закрывает экран
 @ settings_screen/mod.rs
--                    && Some(&shown) != under.as_ref()
+-                    && Some(&shown_text) != text_below.as_ref()
 +                    && false
 
 # settings.21.11 Ctrl+Tab под экраном не закрывает его

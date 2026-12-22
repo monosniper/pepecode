@@ -5,13 +5,13 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
-/// Строка сообщения Claude: на месте строки статуса.
+/// Строка сообщения Claude; показывается на месте строки статуса.
 pub const MESSAGE_LINE: AreaKey = AreaKey {
     component: ComponentId::ClaudeChats,
     area: AreaId::InputLine,
 };
 
-/// Первый запрос разрешения словами для строки статуса; `None` - запросов нет.
+/// Текст первого запроса разрешения для строки статуса; `None` - запросов нет.
 pub struct PermissionRequest;
 
 impl ViewType for PermissionRequest {
@@ -20,7 +20,7 @@ impl ViewType for PermissionRequest {
     type Value = Option<String>;
 }
 
-/// Стенограмма ли это: её текст ведёт чат, с клавиатуры он не правится.
+/// Лежит ли `path` в каталоге стенограмм. Их текст пишет чат, с клавиатуры он не правится.
 pub fn is_transcript(path: &Path) -> bool {
     pepe_lib::chat::transcripts_dir().is_some_and(|dir| path.starts_with(dir))
 }

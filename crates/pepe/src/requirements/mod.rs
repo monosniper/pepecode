@@ -1,6 +1,5 @@
-//! Вопросы о программах, которых не хватает, когда они нужны, и проверка окружения: вопросы по
-//! одному в порядке прихода, установка, команда для терминала. Отменённое для того же действия
-//! до перезапуска не спрашивается.
+//! Проверяет, какие нужные программы есть в системе, и, когда какой-то не хватает, предлагает её
+//! установить. Окошки показываются по одному; об отменённом до перезапуска больше не спрашивает.
 
 pub mod msg;
 pub mod view;
@@ -43,7 +42,7 @@ use view::Environment;
 const ENVIRONMENT_CHECK: RequestSlot = RequestSlot::new("survey");
 const DIALOG_REQUEST: RequestSlot = RequestSlot::new("lack");
 
-/// Варианты окошка: отмена и установка, у Claude Code - ссылка.
+/// Кнопки окошка: первая отменяет, вторая устанавливает, а для Claude Code открывает ссылку.
 const CANCEL_BUTTON: usize = 0;
 const CONFIRM_BUTTON: usize = 1;
 
@@ -57,36 +56,35 @@ enum QuestionSubject {
     Terminal(MissingRequirement, String),
 }
 
-/// Вопрос и кому ответ; `None` - вопрос свой или спросивший его отменил.
 struct PendingQuestion {
     subject: QuestionSubject,
+    /// `None` - вопрос задал сам `Requirements` или спросивший его отменил.
     responder: Option<Responder<Requirements>>,
 }
 
 enum Availability {
-    /// Проверки ещё нет.
+    /// Проверка окружения ещё не закончилась.
     Unknown,
     Present,
-    Lack(MissingRequirement),
+    Missing(MissingRequirement),
 }
 
 struct EnvironmentReport(Option<Arc<[Requirement]>>);
 
 pub struct Requirements {
-    /// Отменённые до перезапуска.
+    /// От чего пользователь отказался: до перезапуска об этом не спрашивают.
     declined: HashSet<MissingRequirement>,
-    /// Серверы языков, которые разрешено ставить.
-    allowed: HashSet<&'static str>,
+    /// Серверы языков, которые пользователь разрешил установить.
+    allowed_servers: HashSet<&'static str>,
     report: TrackedMap<EnvironmentReport>,
-    check_running: bool,
-    /// Ждущие вопросы в порядке прихода.
-    pending: VecDeque<PendingQuestion>,
-    /// Открытое окошко.
+    is_check_running: bool,
+    /// Вопросы без ответа в порядке прихода.
+    pending_questions: VecDeque<PendingQuestion>,
     open_dialog: Option<(MissingRequirement, PendingQuestion)>,
     /// Идущие установки по номеру.
-    installing: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
+    installations: BTreeMap<u64, (MissingRequirement, PendingQuestion)>,
     install_number: u64,
-    /// Открытия текстов, грамматика которых уже проверена.
+    /// Номера открытий текстов, грамматика которых уже проверена.
     checked_texts: BTreeMap<PathBuf, u64>,
 }
 
@@ -104,12 +102,12 @@ impl Default for Requirements {
     fn default() -> Self {
         Requirements {
             declined: HashSet::new(),
-            allowed: HashSet::new(),
+            allowed_servers: HashSet::new(),
             report: TrackedMap::with_initial([((), EnvironmentReport(None))]),
-            check_running: false,
-            pending: VecDeque::new(),
+            is_check_running: false,
+            pending_questions: VecDeque::new(),
             open_dialog: None,
-            installing: BTreeMap::new(),
+            installations: BTreeMap::new(),
             install_number: 0,
             checked_texts: BTreeMap::new(),
         }
@@ -132,27 +130,35 @@ impl Service for Requirements {
     }
 }
 
-fn answer(wait: PendingQuestion, answer: RequirementAnswer, cx: &mut Cx<Requirements>) {
-    if let Some(responder) = wait.responder {
+fn answer_question(
+    question: PendingQuestion,
+    answer: RequirementAnswer,
+    cx: &mut Cx<Requirements>,
+) {
+    if let Some(responder) = question.responder {
         cx.answer(responder, Reply::Answered(answer));
     }
 }
 
-/// Окошко о недостающей программе; `terminal` - команда, которая уже скопирована для терминала.
-fn dialog(lack: MissingRequirement, terminal: Option<&str>) -> PopupQuestion {
-    let (name, text) = lack.dialog_text(terminal);
-    let options: &[UiText] = match (terminal, lack.missing) {
+/// Окошко о недостающей программе; `terminal_command` - команда установки, уже скопированная в
+/// буфер обмена.
+fn dialog(
+    missing_requirement: MissingRequirement,
+    terminal_command: Option<&str>,
+) -> PopupQuestion {
+    let (name, text) = missing_requirement.dialog_text(terminal_command);
+    let options: &[UiText] = match (terminal_command, missing_requirement.missing) {
         (Some(_), _) => &[UiText::Understood],
         (None, Installable::Claude) => &[UiText::Cancel, UiText::OpenLink],
         (None, _) => &[UiText::Cancel, UiText::Install],
     };
     PopupQuestion {
-        title: lack.title(),
+        title: missing_requirement.title(),
         name,
         text: text.into(),
         options: options
             .iter()
-            .map(|&it| QuestionOption::new(t(it)))
+            .map(|&label| QuestionOption::new(t(label)))
             .collect(),
         primary: options.len() - 1,
         cancel: Some(CANCEL_BUTTON),
@@ -165,21 +171,26 @@ impl Requirements {
         self.report.get(&())?.0.as_ref()
     }
 
-    fn check_availability(&self, ask: &QuestionSubject, cx: &Cx<Self>) -> Availability {
-        if let QuestionSubject::Terminal(lack, _) = ask {
-            return Availability::Lack(*lack);
+    fn check_availability(&self, subject: &QuestionSubject, cx: &Cx<Self>) -> Availability {
+        if let QuestionSubject::Terminal(missing_requirement, _) = subject {
+            return Availability::Missing(*missing_requirement);
         }
         let Some((requirements, tools)) = self.requirements().zip(cx.read::<ToolCommands>(&()))
         else {
             return Availability::Unknown;
         };
-        let lack = match ask {
+        let missing_requirement = match subject {
             QuestionSubject::ComponentQuestion(RequirementQuestion::Programs {
                 programs,
                 purpose,
             }) => lacking(requirements, programs, *purpose, &tools.claude),
             QuestionSubject::ComponentQuestion(RequirementQuestion::Server(language)) => {
-                lacking_server(requirements, *language, &tools.servers, &self.allowed)
+                lacking_server(
+                    requirements,
+                    *language,
+                    &tools.servers,
+                    &self.allowed_servers,
+                )
             }
             QuestionSubject::Grammar(language) => {
                 lacking_grammar(requirements, *language).map(|name| MissingRequirement {
@@ -190,131 +201,143 @@ impl Requirements {
             QuestionSubject::Terminal(..) => None,
         };
 
-        lack.map_or(Availability::Present, Availability::Lack)
+        missing_requirement.map_or(Availability::Present, Availability::Missing)
     }
 
-    /// Ждущие вопросы по порядку: отменённое - отказ, ничего не недостаёт - ответ, недостаёт -
-    /// окошко, одно за раз.
+    /// Разбирает вопросы по порядку: отвечает сразу, если программа есть или от неё уже отказались,
+    /// а для недостающей открывает окошко. Пока окошко открыто, остальные вопросы ждут.
     fn ask_next(&mut self, cx: &mut Cx<Self>) {
-        for wait in std::mem::take(&mut self.pending) {
-            match self.check_availability(&wait.subject, cx) {
-                Availability::Present => answer(wait, RequirementAnswer::Present, cx),
-                Availability::Lack(lack) if self.declined.contains(&lack) => {
-                    answer(wait, RequirementAnswer::Declined, cx);
+        for question in std::mem::take(&mut self.pending_questions) {
+            match self.check_availability(&question.subject, cx) {
+                Availability::Present => answer_question(question, RequirementAnswer::Present, cx),
+                Availability::Missing(missing_requirement)
+                    if self.declined.contains(&missing_requirement) =>
+                {
+                    answer_question(question, RequirementAnswer::Declined, cx);
                 }
-                Availability::Lack(lack) if self.open_dialog.is_none() => {
-                    let terminal = match &wait.subject {
+                Availability::Missing(missing_requirement) if self.open_dialog.is_none() => {
+                    let terminal_command = match &question.subject {
                         QuestionSubject::Terminal(_, command) => Some(command.as_str()),
                         _ => None,
                     };
-                    let window = PopupRequest::Question(dialog(lack, terminal));
-                    cx.ask::<Popup>(window, DIALOG_REQUEST, RequirementsMsg::DialogAnswered);
-                    self.open_dialog = Some((lack, wait));
+                    let request =
+                        PopupRequest::Question(dialog(missing_requirement, terminal_command));
+                    cx.ask::<Popup>(request, DIALOG_REQUEST, RequirementsMsg::DialogAnswered);
+                    self.open_dialog = Some((missing_requirement, question));
                 }
-                Availability::Unknown | Availability::Lack(_) => self.pending.push_back(wait),
+                Availability::Unknown | Availability::Missing(_) => {
+                    self.pending_questions.push_back(question)
+                }
             }
         }
     }
 
-    /// Ответ окошка: отмена и команда для терминала то же до перезапуска не спрашивают.
-    /// Отменённое не нами окошко встанет со следующим поводом.
-    fn dialog_answered(&mut self, said: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
-        let Some((lack, wait)) = self.open_dialog.take() else {
+    /// Выполняет выбранное в окошке. После отмены и после команды для терминала о том же до
+    /// перезапуска не спрашивают. Окошко, закрытое не пользователем, откроется снова позже.
+    fn dialog_answered(&mut self, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
+        let Some((missing_requirement, question)) = self.open_dialog.take() else {
             return;
         };
-        let Reply::Answered(PopupAnswer::Button { option, .. }) = said else {
-            return self.pending.push_front(wait);
+        let Reply::Answered(PopupAnswer::Button { option, .. }) = reply else {
+            return self.pending_questions.push_front(question);
         };
-        let terminal = matches!(wait.subject, QuestionSubject::Terminal(..));
-        match (option, terminal, lack.missing) {
+        let is_terminal = matches!(question.subject, QuestionSubject::Terminal(..));
+        match (option, is_terminal, missing_requirement.missing) {
             (CONFIRM_BUTTON, false, Installable::Claude) => {
-                let browse =
-                    Query::new(WorkQueue::Programs, |system| system.open_url(CLAUDE_SETUP));
-                cx.query(browse, RequirementsMsg::Browsed);
-                answer(wait, RequirementAnswer::Declined, cx);
+                let query = Query::new(WorkQueue::Programs, |system| system.open_url(CLAUDE_SETUP));
+                cx.query(query, RequirementsMsg::Browsed);
+                answer_question(question, RequirementAnswer::Declined, cx);
             }
             (CONFIRM_BUTTON, false, Installable::Server(name)) => {
-                self.allowed.insert(name);
-                self.pending.push_front(wait);
+                self.allowed_servers.insert(name);
+                self.pending_questions.push_front(question);
             }
             (CONFIRM_BUTTON, false, missing) => {
                 self.install_number += 1;
                 let number = self.install_number;
-                let install =
-                    Query::new(WorkQueue::Programs, move |system| system.install(missing));
-                cx.query(install.indicator(WorkIndicator::Installing), move |done| {
-                    RequirementsMsg::Installed(number, done)
+                let query = Query::new(WorkQueue::Programs, move |system| system.install(missing));
+                cx.query(query.indicator(WorkIndicator::Installing), move |answer| {
+                    RequirementsMsg::Installed(number, answer)
                 });
-                self.installing.insert(number, (lack, wait));
+                self.installations
+                    .insert(number, (missing_requirement, question));
             }
             _ => {
-                self.declined.insert(lack);
-                answer(wait, RequirementAnswer::Declined, cx);
+                self.declined.insert(missing_requirement);
+                answer_question(question, RequirementAnswer::Declined, cx);
             }
         }
         self.ask_next(cx);
     }
 
-    fn installed(&mut self, number: u64, done: work::Answer<InstallResult>, cx: &mut Cx<Self>) {
-        let Some((lack, wait)) = self.installing.remove(&number) else {
+    fn install_finished(
+        &mut self,
+        number: u64,
+        answer: work::Answer<InstallResult>,
+        cx: &mut Cx<Self>,
+    ) {
+        let Some((missing_requirement, question)) = self.installations.remove(&number) else {
             return;
         };
-        let done = match done {
-            work::Answer::Cached(done) | work::Answer::Fresh(done) => done,
+        let result = match answer {
+            work::Answer::Cached(result) | work::Answer::Fresh(result) => result,
             work::Answer::Failed => InstallResult::Failed(t(UiText::InstallerFailed).into()),
         };
-        match done {
+        match result {
             InstallResult::Done => {
                 if let Some(EnvironmentReport(Some(requirements))) = self.report.get_mut(&(), cx) {
-                    let mut now = requirements.to_vec();
-                    requirements::mark_installed(&mut now, lack.missing);
-                    *requirements = now.into();
+                    let mut updated = requirements.to_vec();
+                    requirements::mark_installed(&mut updated, missing_requirement.missing);
+                    *requirements = updated.into();
                 }
                 self.check(cx);
-                if let Installable::Grammar(_) = lack.missing {
+                if let Installable::Grammar(_) = missing_requirement.missing {
                     cx.send(HighlightingMsg::Restart);
                 }
-                answer(wait, RequirementAnswer::Installed, cx);
+                answer_question(question, RequirementAnswer::Installed, cx);
             }
             InstallResult::Failed(error) => {
-                let failed = Phrase::NotInstalledBecause(&error).to_string();
-                cx.send(StatusMsg::Fail(failed));
-                answer(wait, RequirementAnswer::Declined, cx);
+                let message = Phrase::NotInstalledBecause(&error).to_string();
+                cx.send(StatusMsg::Fail(message));
+                answer_question(question, RequirementAnswer::Declined, cx);
             }
             InstallResult::Terminal(command) => {
                 cx.copy(command.clone());
-                self.pending.push_front(PendingQuestion {
-                    subject: QuestionSubject::Terminal(lack, command),
-                    responder: wait.responder,
+                self.pending_questions.push_front(PendingQuestion {
+                    subject: QuestionSubject::Terminal(missing_requirement, command),
+                    responder: question.responder,
                 });
             }
         }
         self.ask_next(cx);
     }
 
-    /// Проверка окружения; уже идёт - второй нет.
+    /// Запускает проверку окружения, если она ещё не идёт.
     fn check(&mut self, cx: &mut Cx<Self>) {
-        let Some(tools) = cx.read::<ToolCommands>(&()).filter(|_| !self.check_running) else {
+        let Some(tools) = cx
+            .read::<ToolCommands>(&())
+            .filter(|_| !self.is_check_running)
+        else {
             return;
         };
-        self.check_running = true;
+        self.is_check_running = true;
         let (claude, servers) = (tools.claude.clone(), registry::entries(&tools.servers));
-        let survey = Query::new(WorkQueue::Programs, move |system| {
+        let query = Query::new(WorkQueue::Programs, move |system| {
             system.check_environment(&claude, &servers)
         });
-        let survey = survey
+        let query = query
             .in_slot(ENVIRONMENT_CHECK)
             .indicator(WorkIndicator::CheckingEnvironment);
-        cx.query(survey, RequirementsMsg::CheckResult);
+        cx.query(query, RequirementsMsg::CheckResult);
     }
 
-    /// Итог проверки: по нему спрашиваются ждущие и грамматики открытых текстов.
-    fn apply_report(&mut self, done: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
-        self.check_running = false;
-        if let work::Answer::Cached(requirements) | work::Answer::Fresh(requirements) = done
-            && let Some(survey) = self.report.get_mut(&(), cx)
+    /// Сохраняет итог проверки и по нему разбирает вопросы и грамматики открытых текстов.
+    fn apply_report(&mut self, answer: work::Answer<Vec<Requirement>>, cx: &mut Cx<Self>) {
+        self.is_check_running = false;
+        if let work::Answer::Cached(requirements) | work::Answer::Fresh(requirements) = answer
+            && let Some(report) = self.report.get_mut(&(), cx)
         {
-            survey.0 = Some(requirements.into());
+            report.0 = Some(requirements.into());
         }
         for path in cx.ids::<Text>() {
             self.queue_grammar(path, cx);
@@ -322,38 +345,50 @@ impl Requirements {
         self.ask_next(cx);
     }
 
-    /// Грамматика языка текста `path` - в очередь, если о ней ещё не спрошено.
+    /// Ставит в очередь вопрос о грамматике языка текста `path`, если его ещё нет.
     fn queue_grammar(&mut self, path: &PathBuf, cx: &Cx<Self>) {
         let Some(language) = cx.read::<Text>(path).and_then(|text| text.language) else {
             return;
         };
-        let asked = |wait: &PendingQuestion| matches!(wait.subject, QuestionSubject::Grammar(known) if known == language);
-        let shown = self.open_dialog.iter().chain(self.installing.values());
-        let mut waits = self.pending.iter().chain(shown.map(|(_, wait)| wait));
-        if !waits.any(asked) {
-            let ask = QuestionSubject::Grammar(language);
-            self.pending.push_back(PendingQuestion {
-                subject: ask,
+        let is_same_grammar = |question: &PendingQuestion| match question.subject {
+            QuestionSubject::Grammar(asked) => asked == language,
+            _ => false,
+        };
+        let active_questions = self.open_dialog.iter().chain(self.installations.values());
+        let mut questions = self
+            .pending_questions
+            .iter()
+            .chain(active_questions.map(|(_, question)| question));
+        if !questions.any(is_same_grammar) {
+            let subject = QuestionSubject::Grammar(language);
+            self.pending_questions.push_back(PendingQuestion {
+                subject,
                 responder: None,
             });
         }
     }
 
-    /// Спросивший отменил вопрос: ждущий забыт, его окошко закрыто; установка идёт, ответ её
-    /// некому.
-    fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
-        let its = |wait: &PendingQuestion| {
-            wait.responder
+    /// Спросивший отменил вопрос: убирает его из очереди и закрывает его окошко. Начатая установка
+    /// продолжается, но ответа никто не получит.
+    fn question_withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
+        let is_withdrawn = |question: &PendingQuestion| {
+            question
+                .responder
                 .as_ref()
                 .is_some_and(|responder| responder.id() == id)
         };
-        self.pending.retain(|wait| !its(wait));
-        for (_, wait) in self.installing.values_mut() {
-            if its(wait) {
-                wait.responder = None;
+        self.pending_questions
+            .retain(|question| !is_withdrawn(question));
+        for (_, question) in self.installations.values_mut() {
+            if is_withdrawn(question) {
+                question.responder = None;
             }
         }
-        if self.open_dialog.take_if(|(_, wait)| its(wait)).is_some() {
+        if self
+            .open_dialog
+            .take_if(|(_, question)| is_withdrawn(question))
+            .is_some()
+        {
             cx.cancel(DIALOG_REQUEST);
             self.ask_next(cx);
         }
@@ -373,13 +408,13 @@ impl Component for Requirements {
     fn handle(&mut self, msg: RequirementsMsg, cx: &mut Cx<Self>) {
         match msg {
             RequirementsMsg::Ask(question, responder) => {
-                self.pending.push_back(PendingQuestion {
+                self.pending_questions.push_back(PendingQuestion {
                     subject: QuestionSubject::ComponentQuestion(question),
                     responder: Some(responder),
                 });
                 self.ask_next(cx);
             }
-            RequirementsMsg::Withdrawn(id) => self.withdrawn(id, cx),
+            RequirementsMsg::Withdrawn(id) => self.question_withdrawn(id, cx),
             RequirementsMsg::ShowReport if self.requirements().is_some() => {}
             RequirementsMsg::ShowReport | RequirementsMsg::Recheck => self.check(cx),
             RequirementsMsg::Row(row) => {
@@ -408,9 +443,9 @@ impl Component for Requirements {
                 cx.send(StatusMsg::Done(Phrase::CopiedText(&text).to_string()));
                 cx.copy(text);
             }
-            RequirementsMsg::CheckResult(done) => self.apply_report(done, cx),
-            RequirementsMsg::DialogAnswered(said) => self.dialog_answered(said, cx),
-            RequirementsMsg::Installed(number, done) => self.installed(number, done, cx),
+            RequirementsMsg::CheckResult(answer) => self.apply_report(answer, cx),
+            RequirementsMsg::DialogAnswered(reply) => self.dialog_answered(reply, cx),
+            RequirementsMsg::Installed(number, answer) => self.install_finished(number, answer, cx),
             RequirementsMsg::Browsed(work::Answer::Fresh(Err(error))) => {
                 cx.send(StatusMsg::Fail(error))
             }
@@ -418,8 +453,8 @@ impl Component for Requirements {
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::Text(path) => {
                 let opened = cx.read::<Text>(path).map(|text| text.opened);
                 let Some(opened) = opened else {
@@ -434,20 +469,20 @@ impl Component for Requirements {
                 }
             }
             ViewId::Project(()) if self.requirements().is_none() => self.check(cx),
-            // Начатая проверка - о прежних командах.
-            ViewId::ToolCommands(()) if self.check_running => {
-                self.check_running = false;
+            // Идущая проверка относится к прежним командам: начинаем новую.
+            ViewId::ToolCommands(()) if self.is_check_running => {
+                self.is_check_running = false;
                 self.check(cx);
             }
             _ => {}
         }
     }
 
-    /// Итог проверки, отменённое и разрешённое остаются.
+    /// Итог проверки, отказы и разрешения сохраняются.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Requirements {
             declined: std::mem::take(&mut self.declined),
-            allowed: std::mem::take(&mut self.allowed),
+            allowed_servers: std::mem::take(&mut self.allowed_servers),
             report: std::mem::take(&mut self.report),
             ..Requirements::default()
         };

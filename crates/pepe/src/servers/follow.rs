@@ -1,12 +1,12 @@
-//! Тексты у серверов: открытие, правки, закрытие, перенос, ответы серверов о них.
+//! Сообщает серверам об открытии, правках и закрытии текстов и принимает от них токены и
+//! структуру этих текстов.
 
 use super::*;
 
-/// Тексты у серверов.
 impl Servers {
-    /// Открытые тексты, чей сервер - готовый `command` и которых он не знает, - ему.
-    pub(super) fn serve_open(&mut self, command: &Program, cx: &mut Cx<Self>) {
-        for (path, _, language) in texts(cx) {
+    /// Отправляет готовому серверу `command` открытые тексты его языков, которых он ещё не знает.
+    pub(super) fn send_open_texts(&mut self, command: &Program, cx: &mut Cx<Self>) {
+        for (path, _, language) in parsed_texts(cx) {
             let process = self.processes.get(command);
             if self.command(language.module()) == Some(command)
                 && process.is_some_and(|process| !process.sent_texts.contains_key(path))
@@ -14,18 +14,21 @@ impl Servers {
                 self.sync_text(path, cx);
             }
         }
-        self.retry(cx);
+        self.retry_waiting(cx);
     }
 
-    /// Готовый сервер узнаёт нынешний текст, и его спрашивают о токенах и структуре.
+    /// Отправляет готовому серверу нынешний текст и спрашивает о токенах и структуре.
     pub(super) fn sync_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        self.due.remove(path);
+        self.typing_deadlines.remove(path);
         let text = cx.read::<Text>(path);
         let Some((text, language)) = text.and_then(|text| Some((text, server_language(text)?)))
         else {
             return;
         };
-        let Some(command) = self.ready(language.module()).map(|(it, _)| it.clone()) else {
+        let Some(command) = self
+            .ready_process(language.module())
+            .map(|(command, _)| command.clone())
+        else {
             return;
         };
         let Some(process) = self.processes.get_mut(&command, cx) else {
@@ -35,18 +38,18 @@ impl Servers {
         let Some(known_features) = &process.known_features else {
             return;
         };
-        let mut asks = Vec::new();
+        let mut queries = Vec::new();
         if !known_features.legend.is_empty() {
             let legend = known_features.legend.clone();
-            let tokens = ask::tokens(&process.sub, &text.snapshot, legend);
-            asks.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
+            let tokens = ask::tokens(&process.subscription, &text.snapshot, legend);
+            queries.push(tokens.in_slot(RequestSlot::for_file("tokens", path)));
         }
         if known_features.features.symbols {
-            let outline = ask::symbols(&process.sub, path);
-            asks.push(outline.in_slot(RequestSlot::for_file("outline", path)));
+            let outline = ask::symbols(&process.subscription, path);
+            queries.push(outline.in_slot(RequestSlot::for_file("outline", path)));
         }
         let revision = text.revision();
-        for query in asks {
+        for query in queries {
             let file = path.clone();
             cx.query(query, move |answer| {
                 let path = file.clone();
@@ -60,34 +63,36 @@ impl Servers {
         }
     }
 
-    /// Процессы, кроме `but`, текста не держат.
-    fn close(&mut self, path: &PathBuf, but: Option<&Program>, cx: &mut Cx<Self>) {
-        let late = self.due.contains_key(path);
+    /// Закрывает текст у всех процессов, кроме `kept_server`.
+    fn close(&mut self, path: &PathBuf, kept_server: Option<&Program>, cx: &mut Cx<Self>) {
+        let has_pending_edit = self.typing_deadlines.contains_key(path);
         for command in self.processes.ids() {
-            let held = self.processes.get(&command);
-            if Some(&command) == but || held.is_none_or(|it| !it.sent_texts.contains_key(path)) {
+            let process = self.processes.get(&command);
+            if Some(&command) == kept_server
+                || process.is_none_or(|process| !process.sent_texts.contains_key(path))
+            {
                 continue;
             }
             let Some(process) = self.processes.get_mut(&command, cx) else {
                 continue;
             };
             if let Some(sent) = process.sent_texts.remove(path) {
-                let invalidation = match sent.unchanged && !late {
+                let invalidation = match sent.unchanged && !has_pending_edit {
                     true => Invalidation::Nothing,
                     false => Invalidation::File(path.clone()),
                 };
-                process.note(invalidation, DocumentNotice::Close(path.clone()), cx);
+                process.notify(invalidation, DocumentNotice::Close(path.clone()), cx);
             }
         }
     }
 
-    /// Текст сменился, появился или закрыт: новый для сервера уходит сразу, правка - после паузы
-    /// набора.
-    pub(super) fn changed_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
+    /// Текст сменился, появился или закрыт. Новый для сервера текст отправляется сразу, правка -
+    /// после паузы набора.
+    pub(super) fn text_changed(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path);
         let language = text.and_then(server_language);
-        let but = language.and_then(|it| self.command(it.module()).cloned());
-        self.close(path, but.as_ref(), cx);
+        let current_server = language.and_then(|language| self.command(language.module()).cloned());
+        self.close(path, current_server.as_ref(), cx);
         let Some((text, language)) = text.zip(language) else {
             return self.forget(path, text.is_some(), cx);
         };
@@ -95,20 +100,21 @@ impl Servers {
             self.prepare(language, cx);
         }
         self.follow(path, cx);
-        let Some((_, process)) = self.ready(language.module()) else {
+        let Some((_, process)) = self.ready_process(language.module()) else {
             return;
         };
         if !process.sent_texts.contains_key(path) {
             self.sync_text(path, cx);
-            self.retry(cx);
-        } else if !process.knows(path, text.revision()) {
-            self.due.insert(path.clone(), cx.now + TYPING_DELAY);
+            self.retry_waiting(cx);
+        } else if !process.knows_revision(path, text.revision()) {
+            self.typing_deadlines
+                .insert(path.clone(), cx.now + TYPING_DELAY);
         }
     }
 
-    /// Текст закрыт или у него нет языка.
-    fn forget(&mut self, path: &PathBuf, open: bool, cx: &mut Cx<Self>) {
-        self.due.remove(path);
+    /// Текст закрыт или у него нет языка: забывает всё о нём и отказывает ждущим вопросам.
+    fn forget(&mut self, path: &PathBuf, is_open: bool, cx: &mut Cx<Self>) {
+        self.typing_deadlines.remove(path);
         self.prepared_for.remove(path);
         for name in ["tokens", "outline"] {
             cx.cancel(RequestSlot::for_file(name, path));
@@ -116,14 +122,18 @@ impl Servers {
         self.problems.remove(path, cx);
         self.outlines.remove(path, cx);
         self.tokens.remove(path, cx);
-        let why = match open {
+        let reason = match is_open {
             true => NoAnswerReason::NoServer,
             false => NoAnswerReason::Stale,
         };
-        self.refuse_waiting(|wait| wait.question.path == *path, &why, cx);
+        self.refuse_waiting(
+            |waiting_question| waiting_question.question.path == *path,
+            &reason,
+            cx,
+        );
     }
 
-    /// Места замечаний и токенов - к нынешнему тексту.
+    /// Сдвигает места замечаний и токенов к нынешнему тексту.
     pub(super) fn follow(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let Some(text) = cx.read::<Text>(path) else {
             return;
@@ -132,24 +142,24 @@ impl Servers {
         if self
             .problems
             .get(path)
-            .is_some_and(|held| held.is_outdated(revision))
-            && let Some(held) = self.problems.get_mut(path, cx)
+            .is_some_and(|problems| problems.is_outdated(revision))
+            && let Some(problems) = self.problems.get_mut(path, cx)
         {
-            held.follow(text, journal);
+            problems.follow(text, journal);
         }
         if self
             .tokens
             .get(path)
-            .is_some_and(|it| it.revision != revision)
+            .is_some_and(|tokens| tokens.revision != revision)
         {
             let tokens = self.tokens.get_mut(path, cx);
-            if !tokens.is_some_and(|tokens| tokens.follow(text, journal)) {
+            if !tokens.is_some_and(|tokens| tokens.try_follow(text, journal)) {
                 self.tokens.remove(path, cx);
             }
         }
     }
 
-    /// Сервер рассказал о тексте `revision`.
+    /// Сохраняет токены или структуру текста `revision` из ответа сервера.
     pub(super) fn text_info_received(
         &mut self,
         path: PathBuf,
@@ -157,29 +167,29 @@ impl Servers {
         answer: Answer<ServerReply>,
         cx: &mut Cx<Self>,
     ) {
-        let (Answer::Cached(ServerReply(Ok(found))) | Answer::Fresh(ServerReply(Ok(found)))) =
-            answer
+        let (Answer::Cached(ServerReply(Ok(server_answer)))
+        | Answer::Fresh(ServerReply(Ok(server_answer)))) = answer
         else {
             return;
         };
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
-        match &*found {
-            ServerAnswer::Tokens(list) => {
-                let tokens = Tokens::new(revision, text, list.clone());
+        match &*server_answer {
+            ServerAnswer::Tokens(received_tokens) => {
+                let tokens = Tokens::new(revision, text, received_tokens.clone());
                 self.tokens.insert(path.clone(), tokens, cx);
                 self.follow(&path, cx);
             }
             ServerAnswer::Symbols(Some(symbols)) => {
-                let found = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
-                let (symbols, found) = (symbols.clone(), Arc::new(found));
-                let shape = OutlineState(OutlineView {
+                let flat_symbols = breadcrumbs::symbols(Some((**symbols).clone()), &text.snapshot);
+                let (symbols, flat_symbols) = (symbols.clone(), Arc::new(flat_symbols));
+                let outline = OutlineState(OutlineView {
                     revision,
                     symbols,
-                    found,
+                    found: flat_symbols,
                 });
-                self.outlines.insert(path, shape, cx);
+                self.outlines.insert(path, outline, cx);
             }
             _ => {}
         }

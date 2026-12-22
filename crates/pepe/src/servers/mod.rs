@@ -1,5 +1,5 @@
-//! Серверы языка: команды и процессы, тексты, которые они знают, вопросы к ним, их ответы.
-//! Говорит с серверами только этот компонент.
+//! Серверы языка: находит и запускает их, отправляет им тексты и вопросы, публикует их ответы.
+//! С серверами общается только этот компонент.
 
 mod ask;
 mod follow;
@@ -64,26 +64,26 @@ use view::{
     ServerActivityView, ServerState, TYPING_DELAY,
 };
 
-/// Сервер, проживший меньше, падает при запуске: сам он не поднимается.
+/// Сервер, проработавший меньше, считается упавшим при запуске: сам он не перезапускается.
 const SHORT_LIFE: Duration = Duration::from_secs(60);
 
 const TYPING_DEADLINE: &str = "пауза набора";
 
-/// Что делается, чтобы у модуля языка был сервер.
+/// Этап подготовки сервера модуля языка.
 #[derive(Clone, Copy, Debug, PartialEq)]
 enum ServerStage {
     Idle,
-    /// `Requirements` спрошен, можно ли ставить.
+    /// Ждём ответа `Requirements`, можно ли устанавливать.
     AwaitingPermission,
-    /// Команда находится или ставится.
+    /// Команда ищется или устанавливается.
     Providing,
-    /// Сервер не поставился, не начал работу или упал сразу: его поднимают просьба о местах,
-    /// другая команда в настройках и смена проекта.
+    /// Сервер не установился, не начал работу или сразу упал. Его запустят вопрос о местах, другая
+    /// команда в настройках или смена проекта.
     Deferred,
 }
 
 struct LanguageModule {
-    /// Запись настроек, по которой готовится команда.
+    /// Настройки, по которым готовится команда.
     config: ServerOverride,
     /// Готовая команда; пустая - сервера нет.
     command: Option<Program>,
@@ -92,12 +92,12 @@ struct LanguageModule {
 
 /// Процесс сервера и тексты, которые он знает.
 struct RunningServer {
-    sub: Subscription,
+    subscription: Subscription,
     started: Instant,
-    /// `None` - на приветствие не ответил.
+    /// `None` - сервер ещё не ответил на `initialize`.
     known_features: Option<Box<KnownServerFeatures>>,
     indexing: ServerProgress,
-    /// С какого времени он без перерыва занят.
+    /// С какого времени сервер занят без перерыва.
     busy: Option<Instant>,
     percent: Option<u64>,
     sent_texts: BTreeMap<PathBuf, SentText>,
@@ -106,11 +106,12 @@ struct RunningServer {
 /// Текст, отправленный серверу.
 struct SentText {
     revision: u64,
-    /// С открытия у сервера не правился и на диске не менялся: закрытие его ответов не трогает.
+    /// Текст с открытия у сервера не правился и на диске не менялся: при закрытии сохранённые
+    /// ответы о нём остаются верны.
     unchanged: bool,
 }
 
-/// Вопрос, который ждёт сервера или текста у него.
+/// Вопрос, который ждёт, пока сервер запустится или узнает текст.
 struct WaitingQuestion {
     question: ServerQuestion,
     responder: Responder<Servers>,
@@ -126,16 +127,16 @@ pub struct Servers {
     modules: TrackedMap<LanguageModule>,
     processes: TrackedMap<RunningServer>,
     waiting: TrackedMap<WaitingQuestions>,
-    /// Правленые тексты и конец паузы набора.
-    due: BTreeMap<PathBuf, Instant>,
-    /// Открытия текстов, ради которых серверы уже готовились.
+    /// Для каждого текста с неотправленной правкой - когда кончится пауза набора.
+    typing_deadlines: BTreeMap<PathBuf, Instant>,
+    /// Номера открытий текстов, для которых сервер уже готовили.
     prepared_for: BTreeMap<PathBuf, u64>,
     problems: TrackedMap<FileProblems>,
     outlines: TrackedMap<OutlineState>,
     tokens: TrackedMap<Tokens>,
     /// Корень проекта запущенных серверов.
     root: Option<PathBuf>,
-    /// Открыт чужой код.
+    /// Окно открыто для просмотра чужого кода.
     review: bool,
 }
 
@@ -151,20 +152,24 @@ views_from_state! { Servers {
 impl ComputeView<LanguageServer> for LanguageModule {
     fn compute_view(&self, _: &usize, views: &mut TrackingReader) -> LanguageServerView {
         let command = self.command.as_ref();
-        let running = command.and_then(|command| views.read::<ServerActivity>(command));
+        let activity = command.and_then(|command| views.read::<ServerActivity>(command));
         let state = match (self.stage, command) {
             (ServerStage::Providing, _) => ServerState::Preparing,
             (_, Some(command)) if command.is_empty() => ServerState::Absent,
-            _ if running.is_some() => ServerState::Running,
+            _ if activity.is_some() => ServerState::Running,
             _ => ServerState::Waits,
         };
-        let ready = running.filter(|it| it.ready);
+        let ready_activity = activity.filter(|activity| activity.ready);
 
         LanguageServerView {
             state,
-            name: ready.and_then(|_| lsp::server_name(command?)),
-            symbols: ready.is_some_and(|it| it.symbols),
-            project_indexed: ready.is_some_and(|it| it.busy.is_none_or(|(_, first)| !first)),
+            name: ready_activity.and_then(|_| lsp::server_name(command?)),
+            symbols: ready_activity.is_some_and(|activity| activity.symbols),
+            project_indexed: ready_activity.is_some_and(|activity| {
+                activity
+                    .busy
+                    .is_none_or(|(_, is_first_scan)| !is_first_scan)
+            }),
         }
     }
 }
@@ -184,18 +189,22 @@ impl ComputeView<ServerActivity> for RunningServer {
 }
 
 impl ComputeView<Activity> for WaitingQuestions {
-    /// Чтение проекта важнее вопроса о местах, а тот - дальнейшей индексации; значок работы
-    /// вопроса, который ушёл серверу, показан сам.
+    /// Первое чтение проекта важнее вопроса о местах, а вопрос важнее последующей индексации.
+    /// Вопрос, который уже ушёл серверу, показывает свой значок сам.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> Option<ActivityView> {
-        let all: Vec<_> = views.ids::<ServerActivity>().collect();
-        let all = all
+        let servers: Vec<_> = views.ids::<ServerActivity>().collect();
+        let activities = servers
             .into_iter()
-            .filter_map(|id| views.read::<ServerActivity>(id));
-        let busy: Vec<_> = all.filter_map(|it| Some((it.busy?, it.percent))).collect();
-        let work = |indicator, first| {
-            let mine = busy.iter().filter(|((_, scan), _)| *scan == first);
-            let found = mine.min_by_key(|((since, _), _)| *since)?;
-            let &((since, _), percent) = found;
+            .filter_map(|server| views.read::<ServerActivity>(server));
+        let busy_servers: Vec<_> = activities
+            .filter_map(|activity| Some((activity.busy?, activity.percent)))
+            .collect();
+        let busy_activity = |indicator, is_first_scan| {
+            let matching = busy_servers
+                .iter()
+                .filter(|((_, is_scan), _)| *is_scan == is_first_scan);
+            let earliest = matching.min_by_key(|((since, _), _)| *since)?;
+            let &((since, _), percent) = earliest;
 
             Some(ActivityView {
                 indicator,
@@ -203,26 +212,32 @@ impl ComputeView<Activity> for WaitingQuestions {
                 percent,
             })
         };
-        let mut started = |wait: &&WaitingQuestion| {
-            let served = views.read::<LanguageServer>(&wait.module);
+        let mut is_server_running = |waiting_question: &&WaitingQuestion| {
+            let server = views.read::<LanguageServer>(&waiting_question.module);
 
-            matches!(wait.question.kind, QuestionKind::Locations(..))
-                && served.is_some_and(|it| it.state == ServerState::Running)
+            matches!(waiting_question.question.kind, QuestionKind::Locations(..))
+                && server.is_some_and(|server| server.state == ServerState::Running)
         };
-        let wanted = self.0.iter().find(&mut started).map(|wait| ActivityView {
-            indicator: WorkIndicator::QueryingServer,
-            since: wait.since,
-            percent: None,
-        });
-        if let Some(hovered) = work(WorkIndicator::ScanningProject, true).or(wanted) {
-            return Some(hovered);
+        let location_query = self
+            .0
+            .iter()
+            .find(&mut is_server_running)
+            .map(|waiting_question| ActivityView {
+                indicator: WorkIndicator::QueryingServer,
+                since: waiting_question.since,
+                percent: None,
+            });
+        if let Some(activity) =
+            busy_activity(WorkIndicator::ScanningProject, true).or(location_query)
+        {
+            return Some(activity);
         }
-        let works = views.read::<WorkIndicators>(&()).into_iter().flatten();
-        let asked = works
+        let indicators = views.read::<WorkIndicators>(&()).into_iter().flatten();
+        let is_query_shown = indicators
             .into_iter()
             .any(|(indicator, _)| *indicator == WorkIndicator::QueryingServer);
 
-        work(WorkIndicator::IndexingUsages, false).filter(|_| !asked)
+        busy_activity(WorkIndicator::IndexingUsages, false).filter(|_| !is_query_shown)
     }
 }
 
@@ -232,7 +247,7 @@ impl Default for Servers {
             modules: TrackedMap::default(),
             processes: TrackedMap::default(),
             waiting: TrackedMap::with_initial([((), WaitingQuestions::default())]),
-            due: BTreeMap::new(),
+            typing_deadlines: BTreeMap::new(),
             prepared_for: BTreeMap::new(),
             problems: TrackedMap::default(),
             outlines: TrackedMap::default(),
@@ -254,19 +269,19 @@ impl SubscriptionSource for ServerSubscription {
 }
 
 impl RunningServer {
-    /// Вопросы обо всём проекте придержаны: первое чтение проекта не кончилось.
+    /// Идёт ли первое чтение проекта: до его конца вопросы обо всём проекте ждут.
     fn is_indexing(&self) -> bool {
         self.indexing.busy() && !self.indexing.project_indexed
     }
 
-    fn note(&self, invalidation: Invalidation, note: DocumentNotice, cx: &mut Cx<Servers>) {
-        let server = self.sub.id();
-        cx.notify(&self.sub, invalidation, move |system| {
-            system.notify_server(server, note)
+    fn notify(&self, invalidation: Invalidation, notice: DocumentNotice, cx: &mut Cx<Servers>) {
+        let server = self.subscription.id();
+        cx.notify(&self.subscription, invalidation, move |system| {
+            system.notify_server(server, notice)
         });
     }
 
-    /// Нынешний текст отправлен; `false` - сервер его уже знал.
+    /// Отправляет серверу нынешний текст, если он его ещё не знает.
     fn send(
         &mut self,
         path: &PathBuf,
@@ -277,46 +292,48 @@ impl RunningServer {
             return;
         };
         let (revision, snapshot) = (text.revision(), text.snapshot.clone());
-        let known = self.sent_texts.get(path).map(|sent| sent.revision);
-        if known == Some(revision) {
+        let sent_revision = self.sent_texts.get(path).map(|sent| sent.revision);
+        if sent_revision == Some(revision) {
             return;
         }
-        let (note, invalidation, same) = match known {
-            Some(known) => {
+        let (notice, invalidation, is_unchanged) = match sent_revision {
+            Some(sent_revision) => {
                 let journal = cx.read::<Journal>(path);
-                let part = range_change(
+                let change = range_change(
                     known_features.features.sync,
-                    known,
+                    sent_revision,
                     &snapshot,
-                    |known, most| merge_changes(&journal?.changes_since(known)?, most),
+                    |sent_revision, max_changes| {
+                        merge_changes(&journal?.changes_since(sent_revision)?, max_changes)
+                    },
                 );
-                let note = DocumentNotice::Change {
+                let notice = DocumentNotice::Change {
                     text: snapshot,
-                    part,
+                    part: change,
                 };
 
-                (note, Invalidation::File(path.clone()), false)
+                (notice, Invalidation::File(path.clone()), false)
             }
             None => {
-                let note = DocumentNotice::Open {
+                let notice = DocumentNotice::Open {
                     text: snapshot,
                     language: language.id(),
                 };
 
-                (note, Invalidation::Nothing, !text.dirty)
+                (notice, Invalidation::Nothing, !text.dirty)
             }
         };
-        self.note(invalidation, note, cx);
+        self.notify(invalidation, notice, cx);
         self.sent_texts.insert(
             path.clone(),
             SentText {
                 revision,
-                unchanged: same,
+                unchanged: is_unchanged,
             },
         );
     }
 
-    fn knows(&self, path: &Path, revision: u64) -> bool {
+    fn knows_revision(&self, path: &Path, revision: u64) -> bool {
         self.sent_texts
             .get(path)
             .is_some_and(|it| it.revision == revision)
@@ -336,16 +353,16 @@ impl Service for Servers {
     }
 }
 
-/// Место запроса работ и вопроса `Requirements` о сервере модуля.
-fn slot(module: usize) -> RequestSlot {
+/// Место, которое занимают и поиск сервера модуля, и вопрос `Requirements` о нём.
+fn request_slot(module: usize) -> RequestSlot {
     RequestSlot::for_file("server", Path::new(Language::MODULES[module]))
 }
 
-fn refuse(responder: Responder<Servers>, why: NoAnswerReason, cx: &mut Cx<Servers>) {
-    cx.answer(responder, Reply::Answered(ServerResponse::Refused(why)));
+fn refuse(responder: Responder<Servers>, reason: NoAnswerReason, cx: &mut Cx<Servers>) {
+    cx.answer(responder, Reply::Answered(ServerResponse::Refused(reason)));
 }
 
-/// Отказ сервера и каким сочетанием его поднять.
+/// Сообщение об отказе сервера с сочетанием клавиш, которое его запустит.
 fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
     let key = &cx.style().keys.get(KeyAction::CodeDefinition);
 
@@ -356,8 +373,8 @@ fn restart_hint(failure: &str, cx: &Cx<Servers>) -> String {
     .to_string()
 }
 
-/// Открытые тексты, которые разбирают, и их языки.
-fn texts<'a>(
+/// Открытые тексты, которые показывают серверам, и их языки.
+fn parsed_texts<'a>(
     cx: &Cx<'a, Servers>,
 ) -> impl Iterator<Item = (&'a PathBuf, &'a TextView, Language)> + use<'a> {
     let views = cx.views();
@@ -369,7 +386,7 @@ fn texts<'a>(
     })
 }
 
-/// Язык, сервер которого знает текст: нетекст и слишком большой текст ему не показывают.
+/// Язык, серверу которого показывают текст; `None` - текст слишком большой или это не текст.
 fn server_language(text: &TextView) -> Option<Language> {
     text.parsed_as().filter(|_| text.supported)
 }
@@ -387,16 +404,22 @@ impl Component for Servers {
 
     fn handle(&mut self, msg: ServersMsg, cx: &mut Cx<Self>) {
         match msg {
-            ServersMsg::Ask(question, responder) => self.asked(question, responder, cx),
+            ServersMsg::Ask(question, responder) => self.accept_question(question, responder, cx),
             ServersMsg::Withdrawn(id) => {
                 if let Some(waiting) = self.waiting.get_mut(&(), cx) {
-                    waiting.0.retain(|wait| wait.responder.id() != id);
+                    waiting
+                        .0
+                        .retain(|waiting_question| waiting_question.responder.id() != id);
                 }
             }
             ServersMsg::Review => self.review = true,
-            ServersMsg::RequirementAnswered(module, said) => self.allowed(module, said, cx),
-            ServersMsg::ProgramFound(module, command) => self.provided(module, command, cx),
-            ServersMsg::ProcessEvent(command, signal) => self.handle_signal(command, signal, cx),
+            ServersMsg::RequirementAnswered(module, reply) => {
+                self.requirement_answered(module, reply, cx)
+            }
+            ServersMsg::ProgramFound(module, command) => self.program_found(module, command, cx),
+            ServersMsg::ProcessEvent(command, event) => {
+                self.handle_server_event(command, event, cx)
+            }
             ServersMsg::TextInfoReceived {
                 path,
                 revision,
@@ -405,7 +428,7 @@ impl Component for Servers {
         }
     }
 
-    /// Изменение снаружи на диске: серверам ничего не уходит, их ответы о ней устарели.
+    /// Файлы изменены на диске снаружи: сохранённые ответы серверов о них устарели.
     fn on(&mut self, event: &Event, cx: &mut Cx<Self>) {
         let Event::Disk(DiskEvent::Changed { paths, all, .. }) = event else {
             return;
@@ -418,17 +441,20 @@ impl Component for Servers {
                 sent.unchanged &= !all && !paths.contains(path);
             }
             if *all {
-                cx.invalidate_answers(process.sub.queue(), Invalidation::All);
+                cx.invalidate_answers(process.subscription.queue(), Invalidation::All);
             }
             for path in paths {
-                cx.invalidate_answers(process.sub.queue(), Invalidation::File(path.clone()));
+                cx.invalidate_answers(
+                    process.subscription.queue(),
+                    Invalidation::File(path.clone()),
+                );
             }
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
-            ViewId::Text(path) => self.changed_text(path, cx),
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
+            ViewId::Text(path) => self.text_changed(path, cx),
             ViewId::Project(()) => {
                 let root = cx.read::<Project>(&());
                 if self.root.as_ref() == root {
@@ -439,12 +465,10 @@ impl Component for Servers {
                     self.remove_process(&command, cx);
                 }
                 for module in self.modules.ids() {
-                    if self
-                        .modules
-                        .get(&module)
-                        .is_some_and(|it| it.stage == ServerStage::Deferred)
-                    {
-                        self.stage(module, ServerStage::Idle, cx);
+                    if self.modules.get(&module).is_some_and(|language_module| {
+                        language_module.stage == ServerStage::Deferred
+                    }) {
+                        self.set_stage(module, ServerStage::Idle, cx);
                     }
                 }
                 self.prepare_all(cx);
@@ -455,7 +479,7 @@ impl Component for Servers {
 
     fn next_deadline(&self, _: Instant, _: &ViewReader) -> Option<Deadline> {
         Some(Deadline {
-            at: *self.due.values().min()?,
+            at: *self.typing_deadlines.values().min()?,
             redraw: RedrawNeed::Nothing,
             name: TYPING_DEADLINE,
         })
@@ -463,15 +487,18 @@ impl Component for Servers {
 
     fn deadline(&mut self, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let ripe = self.due.iter().filter(|(_, at)| **at <= now);
-        for path in ripe.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
+        let due_texts = self
+            .typing_deadlines
+            .iter()
+            .filter(|(_, deadline)| **deadline <= now);
+        for path in due_texts.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
             self.sync_text(&path, cx);
         }
-        self.retry(cx);
+        self.retry_waiting(cx);
     }
 
-    /// Процессы останавливаются вместе с состоянием; готовые команды и серверы, которые ждут
-    /// просьбы, остаются.
+    /// Сбрасывает состояние и останавливает процессы; найденные команды и отложенные серверы
+    /// остаются.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Servers {
             modules: std::mem::take(&mut self.modules),
@@ -480,14 +507,14 @@ impl Component for Servers {
             ..Servers::default()
         };
         for module in self.modules.ids() {
-            let asks = |it: &LanguageModule| {
+            let is_preparing = |language_module: &LanguageModule| {
                 matches!(
-                    it.stage,
+                    language_module.stage,
                     ServerStage::AwaitingPermission | ServerStage::Providing
                 )
             };
-            if self.modules.get(&module).is_some_and(asks) {
-                self.stage(module, ServerStage::Idle, cx);
+            if self.modules.get(&module).is_some_and(is_preparing) {
+                self.set_stage(module, ServerStage::Idle, cx);
             }
         }
     }

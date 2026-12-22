@@ -1,14 +1,16 @@
-//! Строки разделов и экран: рисунок, попадание, колонка раздела.
+//! Собирает строки разделов для показа, определяет место экрана под указателем и прокручивает
+//! колонку раздела.
 
 use super::*;
 
 impl SettingsScreen {
-    /// Строки раздела `section` с чужим `around` (у "Окружения" - строки `Requirements`).
+    /// Строки раздела `section`; у "Окружения" их даёт `Requirements`, `row_inputs` - только для
+    /// остальных.
     pub(super) fn rows(
         &self,
         section: usize,
         inputs: &ScreenInputs,
-        around: &RowInputs,
+        row_inputs: &RowInputs,
     ) -> Vec<SettingRow<RowAction>> {
         if section == ENVIRONMENT {
             let requirements = inputs
@@ -31,188 +33,201 @@ impl SettingsScreen {
         }
         let cards = self.cards.as_ref();
 
-        rows::rows(section, &inputs.settings, (cards, &self.report), around)
+        rows::rows(section, &inputs.settings, (cards, &self.report), row_inputs)
     }
 
-    /// Строки раздела, какими их видит пользователь: подписи клавиш, серверы, набранное.
+    /// Строки открытого раздела с подписями клавиш, состоянием серверов и набранным текстом.
     pub(super) fn shown_rows(
         &self,
-        open: &OpenScreen,
+        screen: &OpenScreen,
         inputs: &ScreenInputs,
     ) -> Vec<SettingRow<RowAction>> {
-        let label = |act: KeyAction| inputs.style.keys.get(act).to_owned();
-        let served = |module: usize| inputs.views.read::<LanguageServer>(&module).cloned();
-        let typed = open.gitlab.as_ref().map(Field::text);
-        let around = RowInputs {
-            keys: &label,
-            served: &served,
-            typed_gitlab: typed,
+        let key_label = |action: KeyAction| inputs.style.keys.get(action).to_owned();
+        let language_server = |module: usize| inputs.views.read::<LanguageServer>(&module).cloned();
+        let typed_gitlab = screen.gitlab.as_ref().map(Field::text);
+        let row_inputs = RowInputs {
+            key_label: &key_label,
+            language_server: &language_server,
+            typed_gitlab,
         };
 
-        self.rows(open.section, inputs, &around)
+        self.rows(screen.section, inputs, &row_inputs)
     }
 
-    /// Карточки стилей - под тему действующих настроек.
-    pub(super) fn update_cards(&mut self, now: &Settings) {
-        if (self.cards.as_ref()).is_none_or(|(theme, _)| *theme != now.theme_name) {
-            let cards = style_cards(Theme::named(&now.theme_name).unwrap_or(now.theme));
-            self.cards = Some((now.theme_name.clone(), cards));
+    /// Пересобирает карточки стилей, если в настройках другая тема.
+    pub(super) fn update_cards(&mut self, settings: &Settings) {
+        if (self.cards.as_ref()).is_none_or(|(theme, _)| *theme != settings.theme_name) {
+            let cards = style_cards(Theme::named(&settings.theme_name).unwrap_or(settings.theme));
+            self.cards = Some((settings.theme_name.clone(), cards));
         }
     }
 
-    /// Экран для рисунка и попадания.
-    pub(super) fn form<'a, R>(
+    /// Описание экрана, по которому он рисуется и ищется место под указателем.
+    pub(super) fn settings_view<'a, R>(
         &self,
-        open: &OpenScreen,
+        screen: &OpenScreen,
         (inputs, now): (&'a ScreenInputs, Instant),
         body: Body<'a, R>,
-        editing: Option<InputView<'a>>,
+        edited_input: Option<InputView<'a>>,
     ) -> SettingsView<'a, R> {
         SettingsView {
             sections: &SECTIONS,
-            section: open.section,
+            section: screen.section,
             body,
             pinned: 0,
-            selected: open.row,
-            scroll: open.list_scroll.drawn_top(now) as f32,
+            selected: screen.row,
+            scroll: screen.list_scroll.drawn_top(now) as f32,
             file: &inputs.file,
-            editing,
+            editing: edited_input,
             shift: self.offset(),
         }
     }
 
-    /// Нарисованный экран: что под точкой `at`.
+    /// Место экрана под точкой `point`.
     pub(super) fn spot_at(
         &self,
-        open: &OpenScreen,
+        screen: &OpenScreen,
         (inputs, now): (&ScreenInputs, Instant),
-        at: Point,
+        point: Point,
     ) -> Option<SettingsSpot> {
         let fonts = inputs.views.fonts();
-        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.offset());
+        let layout = SettingsLayout::new(inputs.style, window_rect(&inputs.views), self.offset());
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,
             style: inputs.style,
             fonts,
         };
-        let at = (at.x, at.y);
-        match open.section {
+        let point = (point.x, point.y);
+        match screen.section {
             KEYS => {
-                let view = keys::view(open, inputs);
-                let form = self.form(open, (inputs, now), Body::<()>::Keys(&view), None);
+                let view = keys::view(screen, inputs);
+                let settings_view =
+                    self.settings_view(screen, (inputs, now), Body::<()>::Keys(&view), None);
 
-                place.under(&painter, &form, at)
+                layout.under(&painter, &settings_view, point)
             }
             _ => {
-                let rows = self.shown_rows(open, inputs);
-                let form = self.form(open, (inputs, now), Body::Rows(&rows), None);
+                let rows = self.shown_rows(screen, inputs);
+                let settings_view =
+                    self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
 
-                place.under(&painter, &form, at)
+                layout.under(&painter, &settings_view, point)
             }
         }
     }
 
-    /// Поле строки `index` или поиска вкладки в точках окна.
+    /// Раскладка поля строки `index` или поиска вкладки "Клавиши".
     pub(super) fn field_layout(
         &self,
-        open: &OpenScreen,
+        screen: &OpenScreen,
         inputs: &ScreenInputs,
         index: usize,
         now: Instant,
     ) -> Option<FieldLayout> {
         let fonts = inputs.views.fonts();
-        let place = SettingsLayout::new(inputs.style, window(&inputs.views), self.offset());
+        let layout = SettingsLayout::new(inputs.style, window_rect(&inputs.views), self.offset());
         let mut out = DrawList::default();
         let painter = Painter {
             out: &mut out,
             style: inputs.style,
             fonts,
         };
-        match open.section {
+        match screen.section {
             KEYS => {
-                let view = keys::view(open, inputs);
-                let form = self.form(open, (inputs, now), Body::<()>::Keys(&view), None);
+                let view = keys::view(screen, inputs);
+                let settings_view =
+                    self.settings_view(screen, (inputs, now), Body::<()>::Keys(&view), None);
 
-                place.field(&painter, &form, index)
+                layout.field(&painter, &settings_view, index)
             }
             _ => {
-                let rows = self.shown_rows(open, inputs);
-                let form = self.form(open, (inputs, now), Body::Rows(&rows), None);
+                let rows = self.shown_rows(screen, inputs);
+                let settings_view =
+                    self.settings_view(screen, (inputs, now), Body::Rows(&rows), None);
 
-                place.field(&painter, &form, index)
+                layout.field(&painter, &settings_view, index)
             }
         }
     }
 
-    /// Колонка раздела: высота, видимая часть, места строк.
-    pub(super) fn extent(
+    /// Полная высота колонки раздела, высота её видимой части, верх и низ каждой строки.
+    pub(super) fn column_extent(
         &self,
-        open: &OpenScreen,
+        screen: &OpenScreen,
         inputs: &ScreenInputs,
     ) -> (f64, f64, Vec<(f64, f64)>) {
         let (area, ui) = (
             pepe_ui::draw::parts::settings_area(
                 {
-                    let room = window(&inputs.views);
-                    (room.width, room.height)
+                    let window = window_rect(&inputs.views);
+                    (window.width, window.height)
                 },
                 inputs.style.scale.ui,
             ),
             inputs.style.scale.ui,
         );
-        if open.section == KEYS {
-            let view = keys::view(open, inputs);
-            let (total, visible) = pepe_ui::draw::parts::keys_extent(ui, &view, area);
-            let spans = (0..view.lines.len())
+        if screen.section == KEYS {
+            let view = keys::view(screen, inputs);
+            let (total_height, visible_height) = pepe_ui::draw::parts::keys_extent(ui, &view, area);
+            let row_edges = (0..view.lines.len())
                 .map(|line| pepe_ui::draw::parts::keys_span(ui, &view, line).unwrap_or_default())
-                .map(|(from, to)| (f64::from(from), f64::from(to)))
+                .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
                 .collect();
 
-            return (f64::from(total), f64::from(visible), spans);
+            return (
+                f64::from(total_height),
+                f64::from(visible_height),
+                row_edges,
+            );
         }
-        let rows = self.rows(open.section, inputs, &EMPTY_INPUTS);
-        let (total, visible) = pepe_ui::draw::parts::form_extent(ui, (&rows, 0), area);
-        let spans = (0..rows.len())
+        let rows = self.rows(screen.section, inputs, &EMPTY_INPUTS);
+        let (total_height, visible_height) =
+            pepe_ui::draw::parts::form_extent(ui, (&rows, 0), area);
+        let row_edges = (0..rows.len())
             .map(|row| {
                 pepe_ui::draw::parts::form_span(ui, (&rows, 0, row), area).unwrap_or_default()
             })
-            .map(|(from, to)| (f64::from(from), f64::from(to)))
+            .map(|(top, bottom)| (f64::from(top), f64::from(bottom)))
             .collect();
 
-        (f64::from(total), f64::from(visible), spans)
+        (
+            f64::from(total_height),
+            f64::from(visible_height),
+            row_edges,
+        )
     }
 
-    /// Строка `row` раздела видна.
+    /// Прокручивает колонку к строке `row`.
     pub(super) fn reveal(&mut self, row: usize, cx: &mut Cx<Self>) {
         let Some(inputs) = self.screen_inputs(&cx.views()) else {
             return;
         };
-        let Some(open) = self.open.get(&()) else {
+        let Some(screen) = self.screen.get(&()) else {
             return;
         };
-        let (total, view, spans) = self.extent(open, &inputs);
+        let (total_height, visible_height, row_edges) = self.column_extent(screen, &inputs);
         let now = cx.now;
-        if let Some(open) = self.open.get_mut(&(), cx) {
+        if let Some(screen) = self.screen.get_mut(&(), cx) {
             let rows = Rows::Uneven {
-                edges: &spans,
+                edges: &row_edges,
                 page: 1,
-                view,
-                max_top: (total - view).max(0.0),
+                view: visible_height,
+                max_top: (total_height - visible_height).max(0.0),
             };
-            if row < spans.len() {
-                open.list_scroll.show(row, rows, now);
+            if row < row_edges.len() {
+                screen.list_scroll.show(row, rows, now);
             }
         }
     }
 
-    /// Строк 32 в видимой части колонки: страница PgUp и PgDn.
-    pub(super) fn page(&self, inputs: &ScreenInputs) -> usize {
-        let room = window(&inputs.views);
+    /// На сколько строк PgUp и PgDn сдвигают выбор в разделе.
+    pub(super) fn page_rows(&self, inputs: &ScreenInputs) -> usize {
+        let window = window_rect(&inputs.views);
         let ui = inputs.style.scale.ui;
-        let area = pepe_ui::draw::parts::settings_area((room.width, room.height), ui);
-        let (_, view) = pepe_ui::draw::parts::form_extent::<()>(ui, (&[], 0), area);
+        let area = pepe_ui::draw::parts::settings_area((window.width, window.height), ui);
+        let (_, visible_height) = pepe_ui::draw::parts::form_extent::<()>(ui, (&[], 0), area);
 
-        (view / (pepe_ui::draw::parts::SETTING_ROW_HEIGHT * ui)).max(1.0) as usize
+        (visible_height / (pepe_ui::draw::parts::SETTING_ROW_HEIGHT * ui)).max(1.0) as usize
     }
 }

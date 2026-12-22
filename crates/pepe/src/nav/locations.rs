@@ -1,5 +1,5 @@
-//! Места определения, реализаций, использований: вопрос серверам, переход к одному месту,
-//! список нескольких в меню `Popup` со строками кода и их цветами.
+//! Спрашивает серверы о местах определения, реализаций и использований. К единственному месту
+//! переходит сразу, несколько показывает списком `Popup` со строками кода.
 
 use std::{
     path::{Path, PathBuf},
@@ -49,131 +49,136 @@ use crate::{
     },
 };
 
-/// Место запроса о местах.
 const LOCATIONS_REQUEST: RequestSlot = RequestSlot::new("places");
-/// Место списка мест у `Popup`.
 const MENU_REQUEST: RequestSlot = RequestSlot::new("place list");
-/// Место чтения строк кода мест.
 const LINES_REQUEST: RequestSlot = RequestSlot::new("place lines");
-/// Место запроса о цветах строк файла.
 const COLORS_REQUEST: &str = "place tint";
 
-/// Список мест у `Popup`.
+/// Открытый список мест.
 pub(super) struct LocationsMenu {
     /// Номер вопроса `Popup`.
-    menu: u64,
-    /// Номер строк: по нему приходят строки и цвета.
-    id: u64,
-    /// Вопрос, свежий ответ на который его обновит.
-    question: Option<u64>,
-    /// Место и ревизия его открытого файла, о которой оно названо.
+    menu_id: u64,
+    /// Номер набора строк: с ним приходят прочитанные строки кода и их цвета.
+    lines_id: u64,
+    /// Номер вопроса серверам, свежий ответ на который обновит список.
+    request_serial: Option<u64>,
+    /// Файл, место в нём и ревизия открытого текста, к которой оно относится.
     locations: Vec<(PathBuf, TextPosition, Option<u64>)>,
     name: String,
     items: Vec<Item>,
-    /// Где строка кода в строке файла: по нему режутся цвета.
-    ranges: Vec<Option<(usize, snippets::SnippetRange)>>,
+    /// Для каждой строки списка - номер строки файла и показанная часть; по ней вырезаются цвета.
+    snippet_ranges: Vec<Option<(usize, snippets::SnippetRange)>>,
 }
 
-/// Корень проекта.
-pub(super) fn root<C: crate::exec::Component>(cx: &Cx<C>) -> PathBuf {
+pub(super) fn project_root<C: crate::exec::Component>(cx: &Cx<C>) -> PathBuf {
     cx.read::<Project>(&()).cloned().unwrap_or_default()
 }
 
-/// Строки списка: имя файла и путь от корня с номером строки.
-fn rows(locations: &[(PathBuf, TextPosition, Option<u64>)], root: &Path) -> Vec<Item> {
-    let row = |(file, place, _): &(PathBuf, TextPosition, Option<u64>)| Item {
+/// Строки списка: имя файла и его путь от корня с номером строки.
+fn menu_items(locations: &[(PathBuf, TextPosition, Option<u64>)], root: &Path) -> Vec<Item> {
+    let item = |(file, position, _): &(PathBuf, TextPosition, Option<u64>)| Item {
         text: util::name(file),
         detail: format!(
             "{}:{}",
             util::relative(file, root).display(),
-            place.line + 1
+            position.line + 1
         ),
-        location: Some((file.clone(), place.line)),
+        location: Some((file.clone(), position.line)),
         ..Item::default()
     };
 
-    locations.iter().map(row).collect()
+    locations.iter().map(item).collect()
 }
 
 impl Nav {
-    /// Места `kind` того, что стоит в месте `from` показанного текста (без него - у
-    /// курсора): вопрос серверам, прежний вопрос о местах отменён.
+    /// Спрашивает серверы о местах `kind` для имени в месте `position` показанного текста, а при
+    /// `None` - у курсора. Прежний вопрос о местах отменяется.
     pub(super) fn find_locations(
         &mut self,
         kind: LocationKind,
-        from: Option<TextPosition>,
+        position: Option<TextPosition>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(path) = Self::shown(cx) else {
+        let Some(path) = Self::shown_path(cx) else {
             return;
         };
-        let Some(from) = from.or_else(|| Self::caret_position(&path, cx)) else {
+        let Some(position) = position.or_else(|| Self::caret_position(&path, cx)) else {
             return;
         };
         let Some(text) = cx.read::<Text>(&path) else {
             return;
         };
         if text.parsed_as().is_none() || !text.supported {
-            let why = t(UiText::NoLanguageForFile);
-            return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&why).to_string()));
+            let reason = t(UiText::NoLanguageForFile);
+            return cx.send(StatusMsg::Show(Phrase::ServerNotAsked(&reason).to_string()));
         }
         self.serial += 1;
         self.locations_request = Some((self.serial, false));
-        let asked = LocationsRequest {
+        let request = LocationsRequest {
             serial: self.serial,
             kind,
-            from,
+            position,
             path: path.clone(),
             revision: text.revision(),
         };
         let question = ServerQuestion {
             path,
-            revision: asked.revision,
-            kind: QuestionKind::Locations(kind, from),
+            revision: request.revision,
+            kind: QuestionKind::Locations(kind, position),
         };
         cx.ask::<Servers>(question, LOCATIONS_REQUEST, move |reply| {
-            NavMsg::LocationsFound(asked.clone(), reply)
+            NavMsg::LocationsFound(request.clone(), reply)
         });
     }
 
-    /// Ответ серверов о местах: вопрос сменился или показан другой текст - отброшен; свежий после
-    /// сохранённого - новые строки открытого им списка.
+    /// Принимает ответ о местах, если вопрос ещё не сменился и показан тот же текст. Свежий ответ
+    /// после сохранённого обновляет уже открытый список.
     pub(super) fn locations_answered(
         &mut self,
-        asked: LocationsRequest,
+        request: LocationsRequest,
         reply: Reply<ServerResponse>,
         cx: &mut Cx<Self>,
     ) {
-        let Some((serial, answered)) = self.locations_request.filter(|it| it.0 == asked.serial)
+        let Some((serial, has_answer)) = self.locations_request.filter(|it| it.0 == request.serial)
         else {
             return;
         };
-        let said = match reply {
-            Reply::Answered(ServerResponse::Cached(said) | ServerResponse::Fresh(said)) => said,
-            Reply::Answered(ServerResponse::Refused(why)) if !answered => {
-                return self.refused(asked, why, cx);
+        let answer = match reply {
+            Reply::Answered(ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)) => {
+                answer
+            }
+            Reply::Answered(ServerResponse::Refused(reason)) if !has_answer => {
+                return self.handle_refusal(request, reason, cx);
             }
             _ => return,
         };
-        let shown = Self::shown(cx).is_some_and(|path| path == asked.path);
-        let same = cx.read::<Text>(&asked.path).map(|text| text.revision()) == Some(said.revision);
-        let ServerAnswer::Locations(locations) = &*said.found else {
+        let is_shown = Self::shown_path(cx).is_some_and(|path| path == request.path);
+        let is_same_text =
+            cx.read::<Text>(&request.path).map(|text| text.revision()) == Some(answer.revision);
+        let ServerAnswer::Locations(locations) = &*answer.found else {
             return;
         };
-        if !(shown && same) {
+        if !(is_shown && is_same_text) {
             return;
         }
         self.locations_request = Some((serial, true));
-        self.show_locations(asked, locations.clone(), answered, cx);
+        self.show_locations(request, locations.clone(), has_answer, cx);
     }
 
-    /// Отказ серверов: их слова - в строку статуса; текст сменился, пока сервер готовился, -
-    /// вопрос заново у курсора.
-    fn refused(&mut self, asked: LocationsRequest, why: NoAnswerReason, cx: &mut Cx<Self>) {
-        match why {
-            NoAnswerReason::Failed(words) => cx.send(StatusMsg::Fail(words)),
-            NoAnswerReason::Stale if Self::shown(cx).is_some_and(|path| path == asked.path) => {
-                self.find_locations(asked.kind, None, cx);
+    /// Показывает ошибку сервера в строке статуса, а если текст сменился, пока сервер готовился,
+    /// спрашивает заново у курсора.
+    fn handle_refusal(
+        &mut self,
+        request: LocationsRequest,
+        reason: NoAnswerReason,
+        cx: &mut Cx<Self>,
+    ) {
+        match reason {
+            NoAnswerReason::Failed(error) => cx.send(StatusMsg::Fail(error)),
+            NoAnswerReason::Stale
+                if Self::shown_path(cx).is_some_and(|path| path == request.path) =>
+            {
+                self.find_locations(request.kind, None, cx);
             }
             _ => {}
         }
@@ -181,50 +186,60 @@ impl Nav {
 
     fn show_locations(
         &mut self,
-        asked: LocationsRequest,
+        request: LocationsRequest,
         mut locations: Vec<(PathBuf, usize, usize)>,
-        fresh: bool,
+        is_update: bool,
         cx: &mut Cx<Self>,
     ) {
-        let Some(text) = cx.read::<Text>(&asked.path) else {
+        let Some(text) = cx.read::<Text>(&request.path) else {
             return;
         };
-        // Для имени после `new` сервер называет и класс, и его конструктор: переход - к классу,
-        // он в ответе первый.
-        let line = text.snapshot.line(asked.from.line);
-        let before: String = line.chars().take(asked.from.column).collect();
-        if is_after_new(&before) {
+        // Для имени после `new` сервер называет и класс, и конструктор. Нужен класс, он в ответе
+        // первый.
+        let line = text.snapshot.line(request.position.line);
+        let text_before: String = line.chars().take(request.position.column).collect();
+        if is_after_new(&text_before) {
             locations.truncate(1);
         }
-        let root = root(cx);
-        let (locations, hidden) = match asked.kind {
-            LocationKind::Implementation => project_locations(locations, &asked.path, &root),
+        let root = project_root(cx);
+        let (locations, hidden_count) = match request.kind {
+            LocationKind::Implementation => project_locations(locations, &request.path, &root),
             _ => (locations, 0),
         };
-        // Места ответа - о нынешнем тексте: правки между ответом и выбором закрывают список.
+        // Ревизия местам не нужна: правка между ответом и выбором закрывает список.
         let locations: Vec<_> = (locations.into_iter())
             .map(|(file, line, column)| (file, TextPosition { line, column }, None))
             .collect();
-        if fresh {
-            return self.refresh(asked.serial, locations, cx);
+        if is_update {
+            return self.update_menu(request.serial, locations, cx);
         }
-        if locations.is_empty() && hidden > 0 {
-            return self.show_hint(Phrase::OnlyInLibraries(hidden).to_string(), cx);
+        if locations.is_empty() && hidden_count > 0 {
+            return self.show_hint(Phrase::OnlyInLibraries(hidden_count).to_string(), cx);
         }
-        let own = (locations.iter()).map(|(file, at, _)| (file.clone(), at.line, at.column));
-        let own: Vec<_> = own.collect();
-        if is_own_definition(&own, (&asked.path, asked.from.line), asked.kind) {
-            return self.find_locations(LocationKind::References, Some(asked.from), cx);
+        let known_definitions = (locations.iter())
+            .map(|(file, position, _)| (file.clone(), position.line, position.column));
+        let known_definitions: Vec<_> = known_definitions.collect();
+        if is_own_definition(
+            &known_definitions,
+            (&request.path, request.position.line),
+            request.kind,
+        ) {
+            return self.find_locations(LocationKind::References, Some(request.position), cx);
         }
         match locations.as_slice() {
             [] => self.show_hint(NOTHING_FOUND.into(), cx),
-            [(file, at, known)] => Self::jump((file.clone(), *at, *known), false, cx),
+            [(file, position, revision)] => {
+                Self::jump((file.clone(), *position, *revision), false, cx)
+            }
             _ => {
-                let name = Self::word_at(&asked.path, asked.from, cx);
-                let anchor = Anchor::Text(asked.path.clone(), (asked.from.line, asked.from.column));
+                let name = Self::word_at(&request.path, request.position, cx);
+                let anchor = Anchor::Text(
+                    request.path.clone(),
+                    (request.position.line, request.position.column),
+                );
                 self.open_menu(
                     locations,
-                    (asked.kind, name, Some(asked.serial)),
+                    (request.kind, name, Some(request.serial)),
                     anchor,
                     cx,
                 );
@@ -232,153 +247,164 @@ impl Nav {
         }
     }
 
-    /// Слово в месте `at` текста `path`: имя, о местах которого спросили.
-    fn word_at(path: &PathBuf, at: TextPosition, cx: &Cx<Self>) -> String {
+    /// Слово в месте `position` текста `path` или сразу перед ним.
+    fn word_at(path: &PathBuf, position: TextPosition, cx: &Cx<Self>) -> String {
         let Some(text) = cx.read::<Text>(path) else {
             return String::new();
         };
         let text = &text.snapshot;
-        let word = (text.word_at(at.line, at.column))
-            .or_else(|| text.word_at(at.line, at.column.checked_sub(1)?));
+        let word = (text.word_at(position.line, position.column))
+            .or_else(|| text.word_at(position.line, position.column.checked_sub(1)?));
         match word {
-            Some((from, to)) => (text.line(at.line).chars())
-                .skip(from)
-                .take(to - from)
+            Some((start, end)) => (text.line(position.line).chars())
+                .skip(start)
+                .take(end - start)
                 .collect(),
             None => String::new(),
         }
     }
 
-    /// Переход к месту (колонка - в единицах сервера) файла; файл правили с тех пор, как место
-    /// назвали, - место сдвигается за правками. `in_other_pane` - в соседнюю панель.
+    /// Открывает место файла; колонка - в единицах UTF-16. Если файл правили после `revision`,
+    /// место сдвигается за правками. При `in_other_pane` файл открывается в соседней панели.
     pub(super) fn jump(
-        (path, at, known): (PathBuf, TextPosition, Option<u64>),
+        (path, position, revision): (PathBuf, TextPosition, Option<u64>),
         in_other_pane: bool,
         cx: &mut Cx<Self>,
     ) {
-        let edits = known.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
-        let at = match edits {
+        let edits =
+            revision.and_then(|revision| cx.read::<Journal>(&path)?.changes_since(revision));
+        let position = match edits {
             Some(edits) => {
-                let ((line, column), _) =
-                    edit_tracking::position_after_edit((at.line, at.column), &edits, |spot| {
-                        spot.utf16
-                    });
+                let ((line, column), _) = edit_tracking::position_after_edit(
+                    (position.line, position.column),
+                    &edits,
+                    |position| position.utf16,
+                );
                 TextPosition { line, column }
             }
-            None => at,
+            None => position,
         };
-        let how = OpenParams {
+        let params = OpenParams {
             in_other_pane,
             show: true,
             cause: JumpCause::Jump,
             ..OpenParams::default()
         };
-        let at = Some(JumpTarget {
-            at,
+        let target = Some(JumpTarget {
+            at: position,
             end: None,
             center: true,
             utf16: true,
         });
-        cx.send(TextsMsg::Open { path, at, how });
+        cx.send(TextsMsg::Open {
+            path,
+            at: target,
+            how: params,
+        });
     }
 
-    /// Список мест вида `method` об имени `name` у якоря `anchor`; `question` - вопрос, свежий
-    /// ответ на который его обновит.
+    /// Открывает список мест имени `name` у якоря `anchor`; свежий ответ на вопрос `request_serial`
+    /// его обновит.
     pub(super) fn open_menu(
         &mut self,
         locations: Vec<(PathBuf, TextPosition, Option<u64>)>,
-        (method, name, question): (LocationKind, String, Option<u64>),
+        (kind, name, request_serial): (LocationKind, String, Option<u64>),
         anchor: Anchor,
         cx: &mut Cx<Self>,
     ) {
-        let items = rows(&locations, &root(cx));
-        let title = match method {
+        let items = menu_items(&locations, &project_root(cx));
+        let title = match kind {
             LocationKind::Definition => UiText::Definitions,
             LocationKind::Implementation => UiText::Implementations,
             LocationKind::References => UiText::Usages,
         };
-        let hidden = (method == LocationKind::References).then_some(self.hidden_usages);
-        let head = LocationsHeader {
+        let hidden_kinds = (kind == LocationKind::References).then_some(self.hidden_usages);
+        let header = LocationsHeader {
             title,
             name: name.clone(),
-            hidden,
+            hidden: hidden_kinds,
         };
         self.list_id += 1;
         let id = self.list_id;
-        let listing = MenuRequest {
+        let menu_request = MenuRequest {
             cause: None,
             anchor,
             items: items.clone(),
             two_line_rows: false,
-            locations_header: Some(head),
+            locations_header: Some(header),
         };
-        cx.ask::<Popup>(PopupRequest::Menu(listing), MENU_REQUEST, move |reply| {
-            NavMsg::LocationPicked(id, reply)
-        });
-        let ranges = vec![None; locations.len()];
+        cx.ask::<Popup>(
+            PopupRequest::Menu(menu_request),
+            MENU_REQUEST,
+            move |reply| NavMsg::LocationPicked(id, reply),
+        );
+        let snippet_ranges = vec![None; locations.len()];
         self.locations_menu = Some(LocationsMenu {
-            menu: id,
-            id,
-            question,
+            menu_id: id,
+            lines_id: id,
+            request_serial,
             locations,
             name,
             items,
-            ranges,
+            snippet_ranges,
         });
         self.read_lines(cx);
     }
 
-    /// Строки кода мест открытого списка: открытые тексты - из опубликованного, прочие - с диска.
+    /// Запрашивает строки кода для мест списка: из открытых текстов берёт сразу, остальные читает с
+    /// диска.
     fn read_lines(&mut self, cx: &mut Cx<Self>) {
-        let Some(list) = &self.locations_menu else {
+        let Some(menu) = &self.locations_menu else {
             return;
         };
-        let id = list.id;
-        let known: Vec<Option<String>> = (list.locations.iter())
-            .map(|(file, at, _)| {
+        let id = menu.lines_id;
+        let known_lines: Vec<Option<String>> = (menu.locations.iter())
+            .map(|(file, position, _)| {
                 let text = &cx.read::<Text>(file)?.snapshot;
-                (at.line < text.line_count()).then(|| text.line(at.line))
+                (position.line < text.line_count()).then(|| text.line(position.line))
             })
             .collect();
-        let locations: Vec<(PathBuf, TextPosition)> = (list.locations.iter())
-            .map(|(file, at, _)| (file.clone(), *at))
+        let locations: Vec<(PathBuf, TextPosition)> = (menu.locations.iter())
+            .map(|(file, position, _)| (file.clone(), *position))
             .collect();
-        let name = list.name.chars().count();
-        let read = Query::new(WorkQueue::Reads, move |system| {
-            let text = |file: &Path| {
+        let name_length = menu.name.chars().count();
+        let query = Query::new(WorkQueue::Reads, move |system| {
+            let read_text = |file: &Path| {
                 let (buffer, _) = system.read(file, None).ok()?;
                 let text = buffer.snapshot();
-                let lines: Vec<String> = (0..text.line_count()).map(|at| text.line(at)).collect();
+                let lines: Vec<String> = (0..text.line_count())
+                    .map(|index| text.line(index))
+                    .collect();
 
                 Some(lines.join("\n"))
             };
 
-            read_lines(&locations, known, name, text)
+            read_lines(&locations, known_lines, name_length, read_text)
         });
-        cx.query(read.in_slot(LINES_REQUEST), move |answer| {
+        cx.query(query.in_slot(LINES_REQUEST), move |answer| {
             NavMsg::LinesRead(id, answer)
         });
     }
 
-    /// Свежий ответ на вопрос `question`: открытый им список получает новые места.
-    fn refresh(
+    /// Заменяет места списка, открытого вопросом `request_serial`.
+    fn update_menu(
         &mut self,
-        question: u64,
+        request_serial: u64,
         locations: Vec<(PathBuf, TextPosition, Option<u64>)>,
         cx: &mut Cx<Self>,
     ) {
-        let items = rows(&locations, &root(cx));
-        let Some(list) = self
+        let items = menu_items(&locations, &project_root(cx));
+        let Some(menu) = self
             .locations_menu
             .as_mut()
-            .filter(|it| it.question == Some(question))
+            .filter(|menu| menu.request_serial == Some(request_serial))
         else {
             return;
         };
         self.list_id += 1;
-        list.id = self.list_id;
-        list.ranges = vec![None; locations.len()];
-        (list.locations, list.items) = (locations, items.clone());
+        menu.lines_id = self.list_id;
+        menu.snippet_ranges = vec![None; locations.len()];
+        (menu.locations, menu.items) = (locations, items.clone());
         cx.send(PopupMsg::ReplaceItems {
             owner: crate::exec::ComponentId::Nav,
             items,
@@ -386,8 +412,8 @@ impl Nav {
         self.read_lines(cx);
     }
 
-    /// Строки кода мест списка `id` прочитаны: встают в его строки, цвета кусков - вопросом
-    /// `Parse` о каждом файле, снизу вверх.
+    /// Показывает прочитанные строки кода в списке, если набор строк `id` ещё нужен, и спрашивает
+    /// `Highlighting` о цветах каждого файла, начиная с последнего.
     pub(super) fn show_lines(
         &mut self,
         id: u64,
@@ -397,11 +423,15 @@ impl Nav {
         let (Answer::Fresh(lines) | Answer::Cached(lines)) = answer else {
             return;
         };
-        let Some(list) = self.locations_menu.as_mut().filter(|it| it.id == id) else {
+        let Some(menu) = self
+            .locations_menu
+            .as_mut()
+            .filter(|menu| menu.lines_id == id)
+        else {
             return;
         };
         for line in lines {
-            let Some(item) = list.items.get_mut(line.row) else {
+            let Some(item) = menu.items.get_mut(line.row) else {
                 continue;
             };
             item.text = line.text;
@@ -410,11 +440,11 @@ impl Nav {
                 found: line.found,
             });
             item.usage_kinds = line.kinds;
-            list.ranges[line.row] = Some((list.locations[line.row].1.line, line.range));
+            menu.snippet_ranges[line.row] = Some((menu.locations[line.row].1.line, line.range));
         }
-        let items = list.items.clone();
+        let items = menu.items.clone();
         let mut files: Vec<PathBuf> = Vec::new();
-        for (file, ..) in &list.locations {
+        for (file, ..) in &menu.locations {
             if !files.contains(file) {
                 files.push(file.clone());
             }
@@ -442,7 +472,7 @@ impl Nav {
         }
     }
 
-    /// Цвета строк файла `path` готовы: строки кода его мест в списке `id` перекрашены.
+    /// Раскрашивает в списке строки кода из файла `path`.
     pub(super) fn apply_colors(
         &mut self,
         (id, path): (u64, PathBuf),
@@ -452,34 +482,42 @@ impl Nav {
         let Reply::Answered(Some(colors)) = reply else {
             return;
         };
-        let Some(list) = self.locations_menu.as_mut().filter(|it| it.id == id) else {
+        let Some(menu) = self
+            .locations_menu
+            .as_mut()
+            .filter(|menu| menu.lines_id == id)
+        else {
             return;
         };
-        let rows = (list.items.iter_mut())
-            .zip(&list.locations)
-            .zip(&list.ranges);
-        for ((item, (file, ..)), spot) in rows {
-            let (Some(code), Some((line, spot))) = (item.code.as_mut(), spot) else {
+        let rows = (menu.items.iter_mut())
+            .zip(&menu.locations)
+            .zip(&menu.snippet_ranges);
+        for ((item, (file, ..)), snippet) in rows {
+            let (Some(code), Some((line, range))) = (item.code.as_mut(), snippet) else {
                 continue;
             };
             if *file == path {
                 let spans = colors
                     .get(*line)
-                    .map_or_else(Vec::new, |line| spot.cut(line));
+                    .map_or_else(Vec::new, |line_colors| range.cut(line_colors));
                 code.spans = spans.into();
             }
         }
-        let items = list.items.clone();
+        let items = menu.items.clone();
         cx.send(PopupMsg::ReplaceItems {
             owner: crate::exec::ComponentId::Nav,
             items,
         });
     }
 
-    /// Выбор в списке `id`: место - переход, вид использований - помнится для следующих списков;
-    /// закрытый список забыт.
+    /// Обрабатывает выбор в списке: место открывает, а включённые виды использований запоминает и
+    /// для следующих списков.
     pub(super) fn handle_pick(&mut self, id: u64, reply: Reply<PopupAnswer>, cx: &mut Cx<Self>) {
-        if self.locations_menu.as_ref().is_none_or(|it| it.menu != id) {
+        if self
+            .locations_menu
+            .as_ref()
+            .is_none_or(|menu| menu.menu_id != id)
+        {
             return;
         }
         match reply {
@@ -488,13 +526,13 @@ impl Nav {
                 item,
                 in_other_pane,
             }) => {
-                let place = self
+                let location = self
                     .locations_menu
                     .take()
-                    .and_then(|it| it.locations.into_iter().nth(item));
+                    .and_then(|menu| menu.locations.into_iter().nth(item));
                 self.forget_list(cx);
-                if let Some(place) = place {
-                    Self::jump(place, in_other_pane, cx);
+                if let Some(location) = location {
+                    Self::jump(location, in_other_pane, cx);
                 }
             }
             _ => {
@@ -504,7 +542,7 @@ impl Nav {
         }
     }
 
-    /// Строки и цвета закрытого списка не нужны.
+    /// Отменяет запросы строк и цветов закрытого списка.
     fn forget_list(&mut self, cx: &mut Cx<Self>) {
         cx.cancel(LINES_REQUEST);
         self.cancel_color_requests(cx);

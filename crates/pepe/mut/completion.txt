@@ -13,33 +13,33 @@
 
 # completion.10.03 поздний ответ о прежнем тексте показан
 @ completion/mod.rs
-             ServerResponse::Cached(said) | ServerResponse::Fresh(said)
--                if said.revision == text.revision() =>
+             ServerResponse::Cached(answer) | ServerResponse::Fresh(answer)
+-                if answer.revision == text.revision() =>
 +                 =>
              {
 
 # completion.10.04 вставка в правленый мимо списка текст по прежнему месту слова
 @ completion/mod.rs
--            .filter(|_| text.revision() == open.revision)
+-            .filter(|_| text.revision() == open_list.revision)
 
 # completion.10.06 слово не сужает, а снимает список
 @ completion/mod.rs
-                 if act != Some(KeyAction::EditBackspace)
+                 if action != Some(KeyAction::EditBackspace)
 -                    && !text.as_deref().is_some_and(is_typed_word)
                  {
 
 # completion.10.07 Backspace снимает список
 @ completion/mod.rs
--                if act != Some(KeyAction::EditBackspace)
+-                if action != Some(KeyAction::EditBackspace)
 -                    && !text.as_deref().is_some_and(is_typed_word)
 +                if  !text.as_deref().is_some_and(is_typed_word)
                  {
 
 # completion.10.08 прочая клавиша оставляет список
 @ completion/mod.rs
--                if act != Some(KeyAction::EditBackspace)
+-                if action != Some(KeyAction::EditBackspace)
 -                    && !text.as_deref().is_some_and(is_typed_word)
-+                if act == Some(KeyAction::CommonCancel)
++                if action == Some(KeyAction::CommonCancel)
                  {
 
 # completion.10.09 закрытый список не снимает вопрос: ответ открывает его снова
@@ -57,12 +57,17 @@
 
 # completion.10.11 пока ответа нет, список не сужается, а снят
 @ completion/mod.rs
--                .map(|open| std::mem::take(&mut open.completing.items))
+-                .map(|open_list| std::mem::take(&mut open_list.candidates.items))
 +                .map(|_| Vec::new())
 
 # completion.10.12 без языка список не из слов файла, а пуст
 @ completion/mod.rs
--            false => words::words(&text.snapshot, at.line, &prefix, &mut self.phrase_cache),
+-            false => words::words(
+-                &text.snapshot,
+-                position.line,
+-                &prefix,
+-                &mut self.phrase_cache,
+-            ),
 +            false => Vec::new(),
 
 # completion.10.13 Tab вставляет первую строку, а не выбранную
@@ -72,13 +77,13 @@
 
 # completion.10.14 курсор после вставки остаётся в начале слова
 @ completion/mod.rs
--        cx.send(place(from, false));
-+        let _ = from;
+-        cx.send(set_caret(caret, false));
++        let _ = caret;
 
 # completion.10.15 правка вставки не узнана: курсор не ставится
 @ completion/mod.rs
--        if first.is_none_or(|change| change.from != revision) {
-+        if first.is_some() {
+-        if first_change.is_none_or(|change| change.from != revision) {
++        if first_change.is_some() {
 
 # completion.10.16 список встаёт под окошком
 @ completion/mod.rs
@@ -92,7 +97,9 @@
 
 # completion.10.18 закрытый текст оставляет список
 @ completion/mod.rs
--            ViewId::Text(path) => *path == open.completing.file && cx.read::<Text>(path).is_none(),
+-            ViewId::Text(path) => {
+-                *path == open_list.candidates.file && cx.read::<Text>(path).is_none()
+-            }
 +            ViewId::Text(_) => false,
 
 # completion.10.19 нажатие мимо списка его не снимает
@@ -112,7 +119,7 @@
 
 # completion.10.22 Down не шагает по строкам
 @ completion/mod.rs
--                Some(row) => return open.list.select(row, open.rows(), now),
+-                Some(row) => return open_list.list.select(row, open_list.rows(), now),
 +                Some(_) => return,
 
 # completion.10.23 строка под указателем не рука
@@ -122,8 +129,8 @@
 
 # completion.10.24 правки сервера в других местах не вставляются
 @ completion/mod.rs
--            command: Command::Replace(all),
-+            command: Command::Replace(all.into_iter().take(1).collect()),
+-            command: Command::Replace(changes),
++            command: Command::Replace(changes.into_iter().take(1).collect()),
 
 # completion.10.25 сброс оставляет список
 @ completion/mod.rs

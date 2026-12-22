@@ -60,13 +60,13 @@
 
 # overlays.11 закрытие вкладки под экраном закрывает экран
 @ settings_screen/mod.rs
--                    match under.as_ref().is_none_or(open) {
+-                    match text_below.as_ref().is_none_or(is_tab_open) {
 +                    match true {
 
 # overlays.12 экран над соседней помнит закрытую вкладку
 @ settings_screen/mod.rs
--                                open.text_below = Some(shown);
-+                                open.text_below = open.text_below.clone();
+-                                screen.text_below = Some(shown_text);
++                                screen.text_below = screen.text_below.clone();
 
 # overlays.13 копия под экраном выделяет строку
 @ texts/clip.rs

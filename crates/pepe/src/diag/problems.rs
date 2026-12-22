@@ -1,4 +1,4 @@
-//! Замечания файла для показа: серверов и своих проверок вместе.
+//! Объединяет замечания серверов и своих проверок к файлу и находит их у строки, символа и курсора.
 
 use std::{collections::HashMap, path::PathBuf};
 
@@ -15,70 +15,76 @@ use crate::{
     texts::view::Text,
 };
 
-/// Замечания серверов `served` (места - в символах текста `snapshot`) и своих проверок `own`.
+/// Замечания серверов и своих проверок одним списком; места - в символах текста `snapshot`.
 pub(super) fn merge_problems(
-    served: Option<&ProblemsView>,
-    own: Option<&[Problem]>,
+    server_problems: Option<&ProblemsView>,
+    check_problems: Option<&[Problem]>,
     snapshot: &Snapshot,
 ) -> Vec<Problem> {
     let mut lines = HashMap::new();
-    let served = served.into_iter().flat_map(ProblemsView::iter);
-    let mut all: Vec<Problem> = served
+    let server_problems = server_problems.into_iter().flat_map(ProblemsView::iter);
+    let mut problems: Vec<Problem> = server_problems
         .map(|(start, end, problem)| Problem {
             start: chars(snapshot, start, &mut lines),
             end: chars(snapshot, end, &mut lines),
             ..problem.clone()
         })
         .collect();
-    all.extend(own.into_iter().flatten().cloned());
+    problems.extend(check_problems.into_iter().flatten().cloned());
 
-    all
+    problems
 }
 
-/// Подчёркивания и отметки у полосы замечаний `all` текста с последней строкой `last`.
-pub(super) fn marks(all: &[Problem], last: usize) -> (Underlines, ProblemLines) {
-    (underlines(all, last), starts(all, last))
+/// Подчёркивания замечаний `problems` и отметки строк у полосы прокрутки; `last_line` - последняя
+/// строка текста.
+pub(super) fn marks(problems: &[Problem], last_line: usize) -> (Underlines, ProblemLines) {
+    (underlines(problems, last_line), starts(problems, last_line))
 }
 
-/// Замечания открытого файла `path` для показа.
+/// Замечания открытого файла `path` и номер его последней строки.
 fn shown_problems(path: &PathBuf, views: &ViewReader) -> Option<(Vec<Problem>, usize)> {
     let text = views.read::<Text>(path)?;
-    let own = views.read::<CheckProblems>(path).map(|own| &**own);
-    let all = merge_problems(views.read::<Problems>(path), own, &text.snapshot);
+    let check_problems = views
+        .read::<CheckProblems>(path)
+        .map(|check_problems| &**check_problems);
+    let problems = merge_problems(views.read::<Problems>(path), check_problems, &text.snapshot);
 
-    Some((all, text.snapshot.line_count().saturating_sub(1)))
+    Some((problems, text.snapshot.line_count().saturating_sub(1)))
 }
 
-/// Тексты замечаний файла `path`, накрывающих символ `spot` не за концом строки (у пустой -
-/// одна ячейка: там рисуется волна замечания к ней), и есть ли среди них ошибка.
+/// Тексты замечаний, накрывающих символ `position`, и есть ли среди них ошибка. За концом строки
+/// замечаний нет, но у пустой строки одна ячейка считается: под ней рисуется волна.
 pub(super) fn problems_at(
     path: &PathBuf,
-    spot: TextPosition,
+    position: TextPosition,
     views: &ViewReader,
 ) -> Option<(String, bool)> {
     let text = views
         .read::<Text>(path)
-        .filter(|it| spot.line < it.snapshot.line_count())?;
-    let length = text.snapshot.line(spot.line).chars().count();
-    if spot.column >= length.max(1) {
+        .filter(|it| position.line < it.snapshot.line_count())?;
+    let length = text.snapshot.line(position.line).chars().count();
+    if position.column >= length.max(1) {
         return None;
     }
-    let (all, _) = shown_problems(path, views)?;
-    let found: Vec<&Problem> = all.iter().filter(|problem| covers(problem, spot)).collect();
-    let texts: Vec<&str> = found
+    let (problems, _) = shown_problems(path, views)?;
+    let covering_problems: Vec<&Problem> = problems
+        .iter()
+        .filter(|problem| covers(problem, position))
+        .collect();
+    let texts: Vec<&str> = covering_problems
         .iter()
         .map(|problem| problem.message.as_str())
         .collect();
-    // Цвет текста - как у подчёркивания: красный, если среди них есть ошибка.
-    let error = found.iter().any(|problem| problem.is_error);
+    // Подсказка красная, как и подчёркивание, если есть хоть одна ошибка.
+    let is_error = covering_problems.iter().any(|problem| problem.is_error);
 
-    (!found.is_empty()).then(|| (texts.join(" · "), error))
+    (!covering_problems.is_empty()).then(|| (texts.join(" · "), is_error))
 }
 
-/// Подсказка отметки строки `line` у полосы: тексты её замечаний, ошибки первыми.
+/// Тексты замечаний для отметки строки `line` (ошибки первыми) и есть ли среди них ошибка.
 pub(super) fn mark_text(path: &PathBuf, line: usize, views: &ViewReader) -> Option<(String, bool)> {
-    let (all, last) = shown_problems(path, views)?;
-    let starts = starts(&all, last);
+    let (problems, last_line) = shown_problems(path, views)?;
+    let starts = starts(&problems, last_line);
     let start = starts.iter().find(|start| start.line == line)?;
 
     Some((start.text.to_string(), start.is_error))
@@ -90,33 +96,34 @@ pub(super) fn first_problem(
     line: usize,
     views: &ViewReader,
 ) -> Option<TextPosition> {
-    let (all, last) = shown_problems(path, views)?;
+    let (problems, last_line) = shown_problems(path, views)?;
 
-    (all.iter())
-        .filter(|problem| problem.start.line.min(last) == line)
+    (problems.iter())
+        .filter(|problem| problem.start.line.min(last_line) == line)
         .min_by_key(|problem| (!problem.is_error, problem.start.column))
         .map(|problem| problem.start)
 }
 
-/// Замечания серверов, накрывающие курсор `at` текста `snapshot`, - в единицах UTF-16, как их
-/// прислал сервер: контекст вопроса об исправлениях у места.
+/// Замечания серверов, накрывающие курсор `caret`; места - в единицах UTF-16, как их прислал
+/// сервер. Они передаются серверу в вопросе об исправлениях.
 pub(super) fn server_problems_at(
     path: &PathBuf,
-    at: TextPosition,
+    caret: TextPosition,
     views: &ViewReader,
 ) -> Vec<Problem> {
-    let Some((served, text)) = views.read::<Problems>(path).zip(views.read::<Text>(path)) else {
+    let Some((server_problems, text)) = views.read::<Problems>(path).zip(views.read::<Text>(path))
+    else {
         return Vec::new();
     };
-    let line = match at.line < text.snapshot.line_count() {
-        true => text.snapshot.line(at.line),
+    let line = match caret.line < text.snapshot.line_count() {
+        true => text.snapshot.line(caret.line),
         false => String::new(),
     };
-    let column = line.chars().take(at.column).map(char::len_utf16).sum();
-    let at = TextPosition { column, ..at };
+    let column = line.chars().take(caret.column).map(char::len_utf16).sum();
+    let caret = TextPosition { column, ..caret };
 
-    (served.iter())
-        .filter(|(start, end, _)| *start <= at && at <= *end)
+    (server_problems.iter())
+        .filter(|(start, end, _)| *start <= caret && caret <= *end)
         .map(|(start, end, problem)| Problem {
             start,
             end,

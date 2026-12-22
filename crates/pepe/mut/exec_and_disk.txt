@@ -259,8 +259,8 @@
 
 # exec_and_disk.1.50 закрытие внутри паузы не двигает версию
 @ servers/follow.rs
--        let late = self.due.contains_key(path);
-+        let late = false;
+-        let has_pending_edit = self.typing_deadlines.contains_key(path);
++        let has_pending_edit = false;
 
 # exec_and_disk.1.54 закрытие неправленого двигает версию
 @ servers/follow.rs
@@ -494,8 +494,8 @@
 # exec_and_disk.2.20 закрытый текст не снимает вопрос о слове
 = указатель уходит с закрытого текста в той же обработке события и отменяет вопрос сам
 @ hints/mod.rs
--                if self.word.as_ref().is_some_and(stale) {
-+                if revision.is_some() && self.word.as_ref().is_some_and(stale) {
+-                if self.word.as_ref().is_some_and(is_outdated) {
++                if revision.is_some() && self.word.as_ref().is_some_and(is_outdated) {
 
 # exec_and_disk.3.01 проверка файлов на диске не обновляет увиденную отметку вопроса
 @ disk/check.rs
@@ -810,7 +810,7 @@
 
 # exec_and_disk.3.52 клавиша не снимает вопрос о слове
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear(cx),
+-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
 +            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => {},
 
 # exec_and_disk.3.53 прокрутка не снимает вопрос о слове
@@ -821,8 +821,8 @@
 # exec_and_disk.3.54 ответ не сверяется со словом под указателем
 = вопрос о прежнем слове отменён тем же местом запроса, его ответ не приходит
 @ hints/mod.rs
--        if self.word.as_ref() != Some(&word) || said.revision != word.revision {
-+        if  said.revision != word.revision {
+-        if self.word.as_ref() != Some(&word) || answer.revision != word.revision {
++        if  answer.revision != word.revision {
 
 # exec_and_disk.3.58 предпросмотр закрыт раньше, чем файл выбран
 @ search/grep.rs
@@ -1073,8 +1073,8 @@
 
 # exec_and_disk.5.14 подсказку снимает и щелчок
 @ hints/mod.rs
--            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear(cx),
-+            Event::Exec(ExecEvent::UserInput(UserInputKind::Key | UserInputKind::Press)) => self.clear(cx),
+-            Event::Exec(ExecEvent::UserInput(UserInputKind::Key)) => self.clear_hover(cx),
++            Event::Exec(ExecEvent::UserInput(UserInputKind::Key | UserInputKind::Press)) => self.clear_hover(cx),
 
 # exec_and_disk.5.15 ждавшее записи окно закрывается, не проверяя правок
 @ unsaved_changes/mod.rs

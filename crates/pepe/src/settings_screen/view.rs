@@ -3,14 +3,13 @@ use crate::exec::{
     view::{AreaId, AreaKey},
 };
 
-/// Экран настроек.
 pub const SCREEN: AreaKey = AreaKey {
     component: ComponentId::SettingsScreen,
     area: AreaId::Settings,
 };
 
-/// Экран настроек: раздел и выбранная строка, набранное в поле узла GitLab, пока его правят, и
-/// в поиске вкладки "Клавиши".
+/// Состояние экрана настроек: `selected` - раздел и строка, `gitlab` - набранное в поле узла, пока
+/// его правят, `keys_search` - поиск вкладки "Клавиши".
 #[derive(Clone, Debug, PartialEq)]
 pub struct SettingsStateView {
     pub selected: (usize, usize),
@@ -18,7 +17,7 @@ pub struct SettingsStateView {
     pub keys_search: String,
 }
 
-/// Сдвиг экрана настроек от места посреди окна; пока его не двигали, вида нет.
+/// Сдвиг экрана настроек от середины окна; пока его не двигали, вида нет.
 pub struct SettingsOffset;
 
 impl ViewType for SettingsOffset {

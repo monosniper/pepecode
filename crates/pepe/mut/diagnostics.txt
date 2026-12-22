@@ -7,21 +7,21 @@
 
 # diagnostics.15.02 закрытый файл теряет замечания своих проверок в дереве
 @ diag/mod.rs
--            if let Some(found) = self.check_problems.get_mut(path, cx) {
--                found.revision = None;
+-            if let Some(state) = self.check_problems.get_mut(path, cx) {
+-                state.revision = None;
 -            }
 +            self.check_problems.remove(path, cx);
 
 # diagnostics.15.03 исправления о прежнем тексте показаны списком
 @ diag/fixes.rs
--        if !Self::is_current(&asked, asked.revision, true, cx) {
-+        if !Self::is_current(&asked, asked.revision, false, cx) && false {
+-        if !Self::is_current(&request, request.revision, true, cx) {
++        if !Self::is_current(&request, request.revision, false, cx) && false {
 
 # diagnostics.15.04 свои замечания не едут за правками
 @ diag/mod.rs
-                 found.shift_with_edits(
+                 state.shift_with_edits(
                      revision,
--                    journal.and_then(|it| it.changes_since(found.revision?)),
+-                    journal.and_then(|journal| journal.changes_since(state.revision?)),
 +                    None,
                  );
 
@@ -32,8 +32,9 @@
 
 # diagnostics.15.06 любая перемена текста отодвигает проверку
 @ diag/mod.rs
--        let fresh = self.scheduled_revisions.insert(path.clone(), views) != Some(views);
-+        let fresh = self.scheduled_revisions.insert(path.clone(), views) != Some(views) || text.wraps.is_some();
+-        let is_new_version =
+-            self.scheduled_revisions.insert(path.clone(), text_version) != Some(text_version);
++        let is_new_version = self.scheduled_revisions.insert(path.clone(), text_version) != Some(text_version) || text.wraps.is_some();
 
 # diagnostics.15.07 сброс Diag теряет идущую проверку
 @ diag/checks.rs
@@ -52,18 +53,18 @@
 
 # diagnostics.15.10 контекст вопроса об исправлениях - курсор в символах
 @ diag/problems.rs
--    let column = line.chars().take(at.column).map(char::len_utf16).sum();
-+    let column = line.chars().take(at.column).count();
+-    let column = line.chars().take(caret.column).map(char::len_utf16).sum();
++    let column = line.chars().take(caret.column).count();
 
 # diagnostics.15.11 тот же текст подсказки едет за указателем
 @ diag/mod.rs
--            Some(tip) if same(&tip) => {}
-+            Some(tip) if same(&tip) && tip.at.x < 0.0 => {}
+-            Some(hovered_problem) if is_shown(&hovered_problem) => {}
++            Some(hovered_problem) if is_shown(&hovered_problem) && hovered_problem.at.x < 0.0 => {}
 
 # diagnostics.15.12 подсказка замечания за концом строки
 @ diag/problems.rs
--    if spot.column >= length.max(1) {
-+    if spot.column > length.max(1) {
+-    if position.column >= length.max(1) {
++    if position.column > length.max(1) {
 
 # diagnostics.15.13 нажатие по отметке - к первому замечанию строки, а не к первой ошибке
 @ diag/problems.rs
@@ -72,8 +73,8 @@
 
 # diagnostics.15.14 у имени файла - уровень первого замечания, а не худшего
 @ diag/mod.rs
--                flagged.push((path, error.contains(&true)));
-+                flagged.push((path, error[0]));
+-                flagged_files.push((path, error_flags.contains(&true)));
++                flagged_files.push((path, error_flags[0]));
 
 # diagnostics.15.15 клавиша не снимает подсказку замечания
 @ diag/mod.rs
@@ -85,18 +86,18 @@
 @ diag/fixes.rs
 -        if let Some(edit) = &action.edit {
 +        if let Some(edit) = action.edit.as_ref().filter(|_| false) {
-             return Self::apply_fix(&asked, asked.revision, edit, cx);
+             return Self::apply_fix(&request, request.revision, edit, cx);
          }
 
 # diagnostics.15.17 правки исправления - в порядке сервера с начала к концу
 @ diag/fixes.rs
--        edits.sort_by_key(|(order, (start, ..))| Reverse((*start, *order)));
-+        edits.sort_by_key(|(order, (start, ..))| (*start, *order));
+-        edits.sort_by_key(|(index, (start, ..))| Reverse((*start, *index)));
++        edits.sort_by_key(|(index, (start, ..))| (*start, *index));
 
 # diagnostics.15.18 изменение снаружи на диске не проверяется
 @ diag/mod.rs
--                if scope || !paths.is_empty() {
-+                if scope &&paths.is_empty() {
+-                if is_scope_changed || !paths.is_empty() {
++                if is_scope_changed &&paths.is_empty() {
 
 # diagnostics.15.19 запаниковавший прогон держит очередь
 @ diag/checks.rs
@@ -113,8 +114,8 @@
 
 # diagnostics.15.21 проверка не назначается после набора
 @ diag/mod.rs
--        if fresh && text.supported {
-+        if fresh && text.supported && text.dirty == text.temporary {
+-        if is_new_version && text.supported {
++        if is_new_version && text.supported && text.dirty == text.temporary {
 
 # diagnostics.15.22 отметка у полосы не показывает полосу
 @ texts/mod.rs
@@ -135,15 +136,15 @@
 
 # diagnostics.15.25 строки замечания нет в карточке подсказки
 @ hints/card.rs
--    let said = fault.map(|fault| (fault.text.as_str(), fault.is_error));
-+    let said = None;
+-    let problem_row = problem.map(|problem| (problem.text.as_str(), problem.is_error));
++    let problem_row = None;
 
 # diagnostics.15.26 замечание без подсказки о слове окошка не открывает
 @ hints/mod.rs
--        let said = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
-+        let said = self.hover.get(&()).is_some() ;
+-        let has_content = self.hover.get(&()).is_some() || cx.read::<HoveredProblem>(&()).is_some();
++        let has_content = self.hover.get(&()).is_some() ;
 
 # diagnostics.15.27 окошко подсказки стоит и над открытым меню
 @ hints/mod.rs
--        let shown = said && !menu;
-+        let shown = said ||menu;
+-        let is_visible = has_content && !is_menu_open;
++        let is_visible = has_content ||is_menu_open;

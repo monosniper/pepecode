@@ -1,4 +1,4 @@
-//! Окошко подсказки о слове и замечания: карточка, её место, ссылки.
+//! Окошко подсказки о слове и замечания: собирает карточку, выбирает ей место и находит её ссылки.
 
 use std::path::PathBuf;
 
@@ -22,41 +22,51 @@ use crate::{
     texts::view::{PositionOnScreen, text_position},
 };
 
-/// Карточка окошка в месте текста `room`: строки подсказки о слове `hover` и строка замечания
-/// `fault`; ошибка ли замечание.
+/// Карточка шириной не больше области текста `text_rect` со строками подсказки `hover` и замечания
+/// `problem`; второе значение - ошибка ли замечание.
 pub(super) fn card(
-    (hover, fault): (Option<&HoverView>, Option<&HoveredProblemView>),
-    room: Rect,
+    (hover, problem): (Option<&HoverView>, Option<&HoveredProblemView>),
+    text_rect: Rect,
     (style, fonts): (&UiStyle, &Fonts),
 ) -> Option<(HoverCard, bool)> {
-    let lines = hover.map(|hover| rows(&hover.lines)).unwrap_or_default();
-    let said = fault.map(|fault| (fault.text.as_str(), fault.is_error));
-    let card = HoverCard::lay(&lines, said, room.area().width, (style.scale, fonts))?;
+    let lines = hover
+        .map(|hover| card_rows(&hover.lines))
+        .unwrap_or_default();
+    let problem_row = problem.map(|problem| (problem.text.as_str(), problem.is_error));
+    let card = HoverCard::lay(
+        &lines,
+        problem_row,
+        text_rect.area().width,
+        (style.scale, fonts),
+    )?;
 
-    Some((card, fault.is_some_and(|fault| fault.is_error)))
+    Some((card, problem.is_some_and(|problem| problem.is_error)))
 }
 
-/// Текст, у которого стоит окошко: подсказки о слове, без неё - замечания.
+/// Файл, у текста которого стоит окошко.
 pub(super) fn card_path<'a>(
     hover: Option<&'a HoverView>,
-    fault: Option<&'a HoveredProblemView>,
+    problem: Option<&'a HoveredProblemView>,
 ) -> Option<&'a PathBuf> {
     hover
         .map(|hover| &hover.path)
-        .or(fault.map(|fault| &fault.path))
+        .or(problem.map(|problem| &problem.path))
 }
 
-/// Окошко в нарисованном кадре: карточка, место текста и ошибка ли замечание.
+/// Показанная карточка, область её текста и ошибка ли замечание.
 fn drawn_card(views: &ViewReader) -> Option<(HoverCard, Rect, bool)> {
-    let (hover, fault) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
-    let (_, room) = views.place(&text_area(card_path(hover, fault)?.clone()))?;
-    let (card, error) = card((hover, fault), room.rect, (views.style(), views.fonts()))?;
+    let (hover, problem) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
+    let (_, text_place) = views.place(&text_area(card_path(hover, problem)?.clone()))?;
+    let (card, is_error) = card(
+        (hover, problem),
+        text_place.rect,
+        (views.style(), views.fonts()),
+    )?;
 
-    Some((card, room.rect, error))
+    Some((card, text_place.rect, is_error))
 }
 
-/// Строки карточки.
-fn rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
+fn card_rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
     lines
         .iter()
         .map(|line| InfoRow {
@@ -67,7 +77,7 @@ fn rows(lines: &[InfoLine]) -> Vec<InfoRow<'_>> {
         .collect()
 }
 
-/// Прямоугольник в окне из места `rect` от угла `corner`.
+/// Прямоугольник `rect`, заданный от угла `corner`, в координатах окна.
 pub(super) fn window_rect(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect {
     let (x, y) = (f64::from(rect.left), f64::from(rect.top));
 
@@ -80,47 +90,53 @@ pub(super) fn window_rect(rect: pepe_ui::draw::Rect, corner: (f64, f64)) -> Rect
 }
 
 impl ComputeView<Place> for HoverCardAnchor {
-    /// Под словом, а не влезает - над ним. Прокрутка подсказку убирает: с текстом она не
-    /// сдвигается.
+    /// Карточка стоит под словом, а если не помещается - над ним. С текстом она не прокручивается:
+    /// прокрутка её убирает.
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> PlaceView {
-        let (hover, fault) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
-        let at = match (hover, fault) {
+        let (hover, problem) = (views.read::<Hover>(&()), views.read::<HoveredProblem>(&()));
+        let point = match (hover, problem) {
             (Some(hover), _) => match text_position(&hover.path, hover.at, views) {
-                Some(PositionOnScreen::Visible(at, _)) => at,
+                Some(PositionOnScreen::Visible(point, _)) => point,
                 _ => return PlaceView::default(),
             },
-            (None, Some(fault)) => {
-                let word = self.0.as_ref().filter(|(path, _)| *path == fault.path);
-                match word.and_then(|(path, at)| text_position(path, *at, views)) {
-                    Some(PositionOnScreen::Visible(start, _)) => start,
-                    _ => fault.at,
+            (None, Some(problem)) => {
+                let anchor = self.0.as_ref().filter(|(path, _)| *path == problem.path);
+                match anchor.and_then(|(path, word_start)| text_position(path, *word_start, views))
+                {
+                    Some(PositionOnScreen::Visible(word_point, _)) => word_point,
+                    _ => problem.at,
                 }
             }
             (None, None) => return PlaceView::default(),
         };
-        let Some(path) = card_path(hover, fault) else {
+        let Some(path) = card_path(hover, problem) else {
             return PlaceView::default();
         };
-        let Some((_, room)) = views.place(&text_area(path.clone())) else {
+        let Some((_, text_place)) = views.place(&text_area(path.clone())) else {
             return PlaceView::default();
         };
-        let room = room.rect;
-        let Some((card, _)) = card((hover, fault), room, (views.style(), views.fonts())) else {
+        let text_rect = text_place.rect;
+        let Some((card, _)) = card((hover, problem), text_rect, (views.style(), views.fonts()))
+        else {
             return PlaceView::default();
         };
-        let within = pepe_ui::draw::PixelRect {
+        let bounds = pepe_ui::draw::PixelRect {
             left: 0,
             top: 0,
-            ..room.area()
+            ..text_rect.area()
         };
-        let rect = card.rect((at.x - room.x, at.y - room.y), within, views.style());
+        let rect = card.rect(
+            (point.x - text_rect.x, point.y - text_rect.y),
+            bounds,
+            views.style(),
+        );
 
-        window_rect(rect, (room.x, room.y)).into()
+        window_rect(rect, (text_rect.x, text_rect.y)).into()
     }
 }
 
 impl Hints {
-    /// Ссылки карточки в окне и их адреса.
+    /// Прямоугольники ссылок карточки в окне и их адреса.
     pub(super) fn links(&self, views: &ViewReader) -> Vec<(pepe_ui::draw::Rect, String)> {
         let id = PlaceId {
             area: CARD_AREA,
