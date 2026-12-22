@@ -1,4 +1,5 @@
-//! Карточка темы (превью с панелью и полосами кода) или стиля подсветки (образец кода).
+//! Карточка на экране настроек: тема с уменьшенным окном редактора или стиль подсветки с образцом
+//! кода.
 
 use crate::{
     draw::{
@@ -11,30 +12,31 @@ use crate::{
     theme::{self, Theme},
 };
 
-/// Карточка `card` в месте `(x, y, width, height)`: выбрана, под указателем, в кольце фокуса.
-pub(super) fn card(
+/// Рисует карточку `card` в месте `(x, y, width, height)`. Состояние: выбрана ли, под указателем
+/// ли, в фокусе ли.
+pub(super) fn paint_card(
     painter: &mut Painter,
     card: &Card,
     (x, y, width, height): (f32, f32, f32, f32),
-    (chosen, hovered, focus): (bool, bool, bool),
+    (is_chosen, is_hovered, is_focused): (bool, bool, bool),
 ) {
     let theme = painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
     let radius = 10.0 * ui;
     let top = y.round() as i32;
-    let ring = ui.max(1.0);
-    let (edge, thick) = match (chosen, hovered) {
-        (true, _) => (theme.accent, 2.0 * ring),
-        (false, true) => (theme.dim, ring),
-        (false, false) => (blend(theme.background, theme.text, 0x26), ring),
+    let line_width = ui.max(1.0);
+    let (border_color, border) = match (is_chosen, is_hovered) {
+        (true, _) => (theme.accent, 2.0 * line_width),
+        (false, true) => (theme.dim, line_width),
+        (false, false) => (blend(theme.background, theme.text, 0x26), line_width),
     };
-    if focus {
-        let tall = if card.code { height } else { 96.0 * ui };
+    if is_focused {
+        let focus_height = if card.code { height } else { 96.0 * ui };
         let rect = Rect {
             left: x,
             top,
             width,
-            height: tall as usize,
+            height: focus_height as usize,
         };
         painter.focus_ring(rect, radius, theme.background);
     }
@@ -44,47 +46,47 @@ pub(super) fn card(
             painter.bordered_rect(
                 (x, x + width),
                 (top, height as usize),
-                (radius, thick),
-                (edge, theme.background),
+                (radius, border),
+                (border_color, theme.background),
             );
-            let code_height = (height - caption_height - thick) as usize;
-            let inner = (x + thick, x + width - thick);
+            let code_height = (height - caption_height - border) as usize;
+            let inner_edges = (x + border, x + width - border);
             painter.out.round(
-                inner,
-                (top + thick as i32, code_height),
-                radius - thick,
+                inner_edges,
+                (top + border as i32, code_height),
+                radius - border,
                 card.background,
             );
             painter.out.fill(
-                inner,
-                top + thick as i32 + (code_height / 2) as i32,
+                inner_edges,
+                top + border as i32 + (code_height / 2) as i32,
                 code_height - code_height / 2,
                 card.background,
             );
             let clip = PixelRect {
                 left: x as usize,
                 top: top.max(0) as usize,
-                width: (width - thick) as usize,
+                width: (width - border) as usize,
                 height: code_height,
             };
-            let line = sc.size(16.0);
+            let line_height = scale.size(16.0);
             painter.part(clip, |painter| {
-                for (number, pieces) in card.sample.iter().enumerate() {
-                    let mut at = 12.0 * ui;
-                    let row_top = (12.0 * ui) as i32 + (number * line) as i32;
-                    for (text, color) in pieces {
-                        at += painter.write(Face::Small, text, (at, row_top), *color);
+                for (line_index, words) in card.sample.iter().enumerate() {
+                    let mut word_left = 12.0 * ui;
+                    let row_top = (12.0 * ui) as i32 + (line_index * line_height) as i32;
+                    for (text, color) in words {
+                        word_left += painter.write(Face::Small, text, (word_left, row_top), *color);
                     }
                 }
             });
             let line_top = top + (height - caption_height) as i32;
             painter.out.fill(
-                inner,
+                inner_edges,
                 line_top,
-                sc.size(1.0),
+                scale.size(1.0),
                 blend(theme.background, theme.text, HAIRLINE_ALPHA),
             );
-            let text_top = sc.centered(Face::Caption, line_top, caption_height as usize);
+            let text_top = scale.centered(Face::Caption, line_top, caption_height as usize);
             painter.write(
                 Face::Caption,
                 &card.name,
@@ -100,59 +102,64 @@ pub(super) fn card(
             );
         }
         false => {
-            let preview = (96.0 * ui) as usize;
+            let preview_height = (96.0 * ui) as usize;
             painter.bordered_rect(
                 (x, x + width),
-                (top, preview),
-                (radius, thick),
-                (edge, card.background),
+                (top, preview_height),
+                (radius, border),
+                (border_color, card.background),
             );
-            let inner = (x + thick, x + width - thick);
-            let panel = width * 0.3;
+            let inner_edges = (x + border, x + width - border);
+            let panel_width = width * 0.3;
             painter.out.fill(
-                (inner.0 + 6.0 * ui, x + panel),
+                (inner_edges.0 + 6.0 * ui, x + panel_width),
                 top + (16.0 * ui) as i32,
-                preview - (16.0 * ui + thick) as usize,
+                preview_height - (16.0 * ui + border) as usize,
                 card.chrome,
             );
-            let bar = sc.size(3.0);
-            for line in 0..5 {
-                let y = top + (22.0 * ui) as i32 + (line * sc.size(8.0)) as i32;
-                let length = [0.6, 0.45, 0.7, 0.5, 0.4][line];
+            let bar_height = scale.size(3.0);
+            for line_index in 0..5 {
+                let y = top + (22.0 * ui) as i32 + (line_index * scale.size(8.0)) as i32;
+                let width_share = [0.6, 0.45, 0.7, 0.5, 0.4][line_index];
                 painter.out.fill(
-                    (x + 12.0 * ui, x + 12.0 * ui + (panel - 18.0 * ui) * length),
+                    (
+                        x + 12.0 * ui,
+                        x + 12.0 * ui + (panel_width - 18.0 * ui) * width_share,
+                    ),
                     y,
-                    bar,
+                    bar_height,
                     blend(card.chrome, card.text, 0x60),
                 );
             }
-            for (line, pieces) in card.sample.iter().enumerate() {
-                let y = top + (22.0 * ui) as i32 + (line * sc.size(8.0)) as i32;
-                let mut at = x + panel + 8.0 * ui;
-                for (text, color) in pieces {
-                    let length = text.chars().count() as f32 * 3.2 * ui;
-                    if at + length > x + width - 8.0 * ui {
+            for (line_index, words) in card.sample.iter().enumerate() {
+                let y = top + (22.0 * ui) as i32 + (line_index * scale.size(8.0)) as i32;
+                let mut word_left = x + panel_width + 8.0 * ui;
+                for (text, color) in words {
+                    let bar_width = text.chars().count() as f32 * 3.2 * ui;
+                    if word_left + bar_width > x + width - 8.0 * ui {
                         break;
                     }
-                    painter.out.fill((at, at + length), y, bar, *color);
-                    at += length + 3.0 * ui;
+                    painter
+                        .out
+                        .fill((word_left, word_left + bar_width), y, bar_height, *color);
+                    word_left += bar_width + 3.0 * ui;
                 }
             }
-            let caption_top = top + preview as i32 + (8.0 * ui) as i32;
-            let mut at = x + 2.0 * ui;
-            if chosen {
-                let sign_top = sc.icon_top(Size::S16, caption_top, sc.line(Face::Body));
+            let caption_top = top + preview_height as i32 + (8.0 * ui) as i32;
+            let mut name_left = x + 2.0 * ui;
+            if is_chosen {
+                let icon_top = scale.icon_top(Size::S16, caption_top, scale.line(Face::Body));
                 painter
                     .out
-                    .icon(Icon::Check, Size::S16, (at, sign_top), theme.accent);
-                at += sc.icon(Size::S16) + 4.0 * ui;
+                    .icon(Icon::Check, Size::S16, (name_left, icon_top), theme.accent);
+                name_left += scale.icon(Size::S16) + 4.0 * ui;
             }
-            let color = if hovered || chosen {
+            let color = if is_hovered || is_chosen {
                 theme.text
             } else {
                 theme.muted
             };
-            painter.write(Face::Body, &card.name, (at, caption_top), color);
+            painter.write(Face::Body, &card.name, (name_left, caption_top), color);
             let note = painter.width(Face::Caption, &card.note);
             let note_top = caption_top + ui as i32;
             painter.write(
@@ -165,7 +172,7 @@ pub(super) fn card(
     }
 }
 
-/// Подписи тем на карточках: имя и пояснение, по порядку `theme::NAMES`.
+/// Подписи тем на карточках - имя и пояснение - в порядке `theme::NAMES`.
 const THEMES: [(&str, &str); 5] = [
     (t(UiText::ThemeGraphite), t(UiText::ThemeDark)),
     (t(UiText::ThemePaper), t(UiText::ThemeLight)),
@@ -179,13 +186,13 @@ pub fn theme_cards() -> Vec<Card> {
     theme::NAMES
         .iter()
         .zip(THEMES)
-        .filter_map(|(name, (title, kind))| {
+        .filter_map(|(name, (title, note))| {
             let theme = Theme::named(name)?;
-            let color = |class: HighlightKind| theme.syntax[class.index()];
+            let color = |kind: HighlightKind| theme.syntax[kind.index()];
 
             Some(Card {
                 name: title.to_owned(),
-                note: kind.to_owned(),
+                note: note.to_owned(),
                 background: theme.background,
                 chrome: theme.chrome,
                 text: theme.text,
@@ -215,14 +222,14 @@ pub fn theme_cards() -> Vec<Card> {
         .collect()
 }
 
-/// Карточки стилей подсветки поверх темы `base`: фон темы и образец кода цветами стиля.
-pub fn style_cards(base: Theme) -> Vec<Card> {
+/// Карточки стилей подсветки поверх темы `theme`: на её фоне - образец кода в цветах стиля.
+pub fn style_cards(theme: Theme) -> Vec<Card> {
     let cards = theme::STYLES.iter().map(|(name, style)| {
-        let styled = base.styled(style);
+        let styled = theme.styled(style);
         let color = |scope| {
-            HighlightKind::of(scope).map_or(styled.text, |class| styled.syntax[class.index()])
+            HighlightKind::of(scope).map_or(styled.text, |kind| styled.syntax[kind.index()])
         };
-        let (keyword, function, punct, variable, comment, string) = (
+        let (keyword, function, punctuation, variable, comment, string) = (
             color("keyword"),
             color("function"),
             color("punctuation"),
@@ -235,21 +242,21 @@ pub fn style_cards(base: Theme) -> Vec<Card> {
                 ("public ", keyword),
                 ("function ", keyword),
                 ("logout", function),
-                ("(", punct),
+                ("(", punctuation),
                 ("$s", variable),
-                (")", punct),
+                (")", punctuation),
             ],
-            vec![("{", punct)],
+            vec![("{", punctuation)],
             vec![(t(UiText::SampleComment), comment)],
             vec![
                 ("    $ttl", variable),
-                (" = ", punct),
+                (" = ", punctuation),
                 ("config", function),
-                ("(", punct),
+                ("(", punctuation),
                 ("'session'", string),
-                (");", punct),
+                (");", punctuation),
             ],
-            vec![("}", punct)],
+            vec![("}", punctuation)],
         ];
         let note = match *name {
             "theme" => "PepeCode",
@@ -260,9 +267,9 @@ pub fn style_cards(base: Theme) -> Vec<Card> {
         Card {
             name: theme::label(style).to_owned(),
             note: note.to_owned(),
-            background: base.background,
-            chrome: base.chrome,
-            text: base.text,
+            background: theme.background,
+            chrome: theme.chrome,
+            text: theme.text,
             sample,
             code: true,
         }

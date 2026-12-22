@@ -1,7 +1,7 @@
-//! Раздел "Клавиши" экрана настроек: закреплённый верх (поле поиска с переключателем поиска по
-//! нажатию, сегменты, "Сбросить все"), под чертой - действия группами: имя, плашки сочетаний,
-//! кнопки "+" и "↺" у выбранной и наведённой строки; окошко записи у плашки
-//! (`popup`).
+//! Что показывает раздел "Клавиши" экрана настроек и где стоят его строки. Сверху закреплены поле
+//! поиска с переключателем поиска по нажатию, сегменты и "Сбросить все". Под чертой - действия
+//! группами: имя, плашки сочетаний, кнопки "+" и "↺" у выбранной строки и у той, что под
+//! указателем. Окошко записи описано в `popup`.
 
 use crate::draw::{
     ChipState, PixelRect,
@@ -12,7 +12,8 @@ use crate::draw::{
     },
 };
 
-/// Поле поиска и переключатель рядом, их промежуток; промежуток до сегментов; поля значка в поле.
+/// Высота поля поиска (она же - сторона переключателя рядом), промежуток между ними, промежуток до
+/// сегментов, поля внутри поля поиска.
 pub(crate) const SEARCH: f32 = 32.0;
 pub(crate) const SEARCH_GAP: f32 = 8.0;
 pub(crate) const SEGMENTS_GAP: f32 = 12.0;
@@ -24,7 +25,7 @@ pub(crate) const BUTTONS: f32 = 2.0 * BUTTON + 4.0;
 /// Верх надписи пустого списка.
 pub(crate) const EMPTY_TOP: f32 = 48.0;
 
-/// Вкладка "Клавиши" для отрисовки.
+/// Что показывает вкладка "Клавиши".
 pub struct KeysView {
     pub search: KeySearch,
     /// Включён поиск по нажатию.
@@ -32,7 +33,7 @@ pub struct KeysView {
     /// Подписи сегментов и номер включённого.
     pub segments: Vec<String>,
     pub segment: usize,
-    /// Есть изменённые действия: без них "Сбросить все" отключена.
+    /// Есть ли изменённые действия: если нет, "Сбросить все" отключена.
     pub changed: bool,
     pub lines: Vec<KeyLineView>,
     /// Выбранная строка - номер в `lines`.
@@ -42,15 +43,15 @@ pub struct KeysView {
     pub popup: Option<RecordPopup>,
 }
 
-/// Что в поле поиска.
+/// Что ищет поле поиска.
 pub enum KeySearch {
-    /// Набранное: текст, курсор (`None` - поле не в фокусе) и выделение, номера символов.
+    /// Набранный текст, курсор (`None` - поле не в фокусе) и выделение номерами символов.
     Text {
         text: String,
         caret: Option<usize>,
         selection: Option<(usize, usize)>,
     },
-    /// Поиск по нажатию: нажатое сочетание; `None` - ждёт нажатия.
+    /// Поиск по нажатию: нажатое сочетание; `None` - его ещё ждут.
     Press(Option<String>),
 }
 
@@ -69,22 +70,23 @@ pub struct KeyRow {
     pub name: String,
     /// Номера символов имени, совпавших с поиском.
     pub letters: Vec<usize>,
-    /// Изменено пользователем: имя цветом `accent`, кнопка "↺".
+    /// Изменено пользователем: имя цвета `accent`, есть кнопка "↺".
     pub changed: bool,
-    /// Ошибка строки файла настроек об этом действии.
+    /// Ошибка в строке файла настроек про это действие.
     pub problem: Option<String>,
     pub chips: Vec<KeyChipView>,
 }
 
-/// Плашка сочетания для отрисовки.
+/// Плашка сочетания.
 pub struct KeyChipView {
     pub label: String,
     pub state: ChipState,
-    /// Подсказка у перекрытой или занятой.
+    /// Подсказка у перекрытой или занятой плашки.
     pub tooltip: Option<String>,
 }
 
-/// Место во вкладке "Клавиши". Номера - строка списка (`KeysView::lines`) и плашка в ней.
+/// Что во вкладке "Клавиши" под указателем. Номера - строка списка (`KeysView::lines`) и плашка в
+/// ней.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum KeySpot {
     /// Переключатель поиска по нажатию.
@@ -92,7 +94,7 @@ pub enum KeySpot {
     Segment(usize),
     ResetAll,
     Row(usize),
-    /// Значок ошибки файла у строки.
+    /// Значок ошибки файла настроек у строки.
     Problem(usize),
     Chip(usize, usize),
     /// Крестик плашки.
@@ -109,52 +111,52 @@ pub enum KeySpot {
     Confirm,
 }
 
-/// Высота закреплённого верха вкладки с полем сверху и `PINNED_GAP` снизу.
-pub(crate) fn pinned(scale: f32) -> f32 {
+/// Высота закреплённого верха вкладки вместе с полем сверху и `PINNED_GAP` снизу.
+pub(crate) fn header_height(scale: f32) -> f32 {
     (BODY_TOP + SEARCH + SEGMENTS_GAP + CONTROL + PINNED_GAP) * scale
 }
 
-/// Верх и высота каждой строки списка от верха колонки и высота всей колонки с полем снизу.
-pub(crate) fn plan(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
-    let mut y = 0.0;
-    let places = view.lines.iter().map(|line| {
-        let (gap, tall) = match line {
+/// Верх и высота каждой строки списка от верха колонки и высота всей колонки вместе с полем снизу.
+pub(crate) fn line_rows(view: &KeysView, scale: f32) -> (Vec<(f32, f32)>, f32) {
+    let mut next_top = 0.0;
+    let rows = view.lines.iter().map(|line| {
+        let (gap, height) = match line {
             KeyLineView::Group { .. } => (GROUP_GAP, GROUP_HEAD),
             KeyLineView::Act(_) => (0.0, SETTING_ROW_HEIGHT),
         };
-        y += gap * scale;
-        let place = (y, tall * scale);
-        y += tall * scale;
-        place
+        next_top += gap * scale;
+        let row = (next_top, height * scale);
+        next_top += height * scale;
+        row
     });
-    let places: Vec<(f32, f32)> = places.collect();
-    let total = match places.is_empty() {
+    let rows: Vec<(f32, f32)> = rows.collect();
+    let total_height = match rows.is_empty() {
         true => (EMPTY_TOP + SETTING_ROW_HEIGHT) * scale,
-        false => y + BODY_TOP * scale,
+        false => next_top + BODY_TOP * scale,
     };
 
-    (places, total)
+    (rows, total_height)
 }
 
 /// Левый край и ширина колонки вкладки.
-pub(crate) fn column(frame: SettingsColumns, scale: f32) -> (f32, f32) {
+pub(crate) fn column_edges(frame: SettingsColumns, scale: f32) -> (f32, f32) {
     (frame.left, frame.column.min(COLUMN * scale))
 }
 
-/// Высота прокручиваемого списка вкладки `view` и видимая его часть на экране настроек `rect`.
+/// Высота прокручиваемого списка вкладки `view` и видимой его части на экране настроек `rect`.
 pub fn keys_extent(scale: f32, view: &KeysView, rect: PixelRect) -> (f32, f32) {
     let frame = crate::draw::parts::settings::layout::settings_columns(rect.width, scale);
 
     (
-        plan(view, scale).1,
-        rect.height as f32 - frame.body - pinned(scale),
+        line_rows(view, scale).1,
+        rect.height as f32 - frame.body - header_height(scale),
     )
 }
 
-/// Отрезок списка, видный целиком, когда видна строка `line` с полями 8.
+/// Какой отрезок списка должен быть виден, чтобы строка `line` была видна целиком, с полями 8.
 pub fn keys_span(scale: f32, view: &KeysView, line: usize) -> Option<(f32, f32)> {
-    let (places, _) = plan(view, scale);
-    let (top, tall) = *places.get(line)?;
+    let (rows, _) = line_rows(view, scale);
+    let (top, height) = *rows.get(line)?;
 
-    Some((top - 8.0 * scale, top + tall + 8.0 * scale))
+    Some((top - 8.0 * scale, top + height + 8.0 * scale))
 }

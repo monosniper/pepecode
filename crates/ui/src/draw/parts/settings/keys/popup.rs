@@ -1,4 +1,4 @@
-//! Окошко записи сочетания у плашки строки: место, итог, плашки, кнопки.
+//! Окошко записи сочетания у плашки строки: где оно стоит, что в нём под указателем и как рисуется.
 
 use super::key_row_layout;
 use crate::{
@@ -10,7 +10,8 @@ use crate::{
             anchor_by,
             settings::{
                 keys::view::{
-                    CHIP_GAP, KeyChipView, KeyLineView, KeySpot, KeysView, column, pinned, plan,
+                    CHIP_GAP, KeyChipView, KeyLineView, KeySpot, KeysView, column_edges,
+                    header_height, line_rows,
                 },
                 layout::SettingsColumns,
             },
@@ -20,7 +21,7 @@ use crate::{
     text::{UiText, t},
 };
 
-/// Точка экрана настроек, у которой встаёт окошко записи; `None` - её строки нет.
+/// Точка экрана настроек, у которой встаёт окошко записи; `None`, если его строки в списке нет.
 pub(super) fn anchor(
     painter: &Painter,
     frame: SettingsColumns,
@@ -29,60 +30,60 @@ pub(super) fn anchor(
 ) -> Option<(f64, f64)> {
     let popup = view.popup.as_ref()?;
     let ui = painter.style.scale.ui;
-    let (places, _) = plan(view, ui);
+    let (rows, _) = line_rows(view, ui);
     let KeyLineView::Act(row) = view.lines.get(popup.line)? else {
         return None;
     };
-    let (top, _) = *places.get(popup.line)?;
-    let place = key_row_layout(painter, row, column(frame, ui), top - scroll);
+    let (line_top, _) = *rows.get(popup.line)?;
+    let layout = key_row_layout(painter, row, column_edges(frame, ui), line_top - scroll);
     let gap = CHIP_GAP * ui;
-    let below = |x: f32| {
+    let below_chip = |x: f32| {
         (
             f64::from(x),
-            f64::from(place.chip_top) + f64::from(KEY_CHIP_HEIGHT * ui),
+            f64::from(layout.chip_top) + f64::from(KEY_CHIP_HEIGHT * ui),
         )
     };
-    let at = match popup.chip {
+    let anchor = match popup.chip {
         Some(chip) => {
-            let before: f32 = place
+            let chips_before: f32 = layout
                 .widths
                 .iter()
                 .take(chip)
                 .map(|width| width + gap)
                 .sum();
-            below(place.first + before)
+            below_chip(layout.chips_left + chips_before)
         }
-        None => below(place.buttons),
+        None => below_chip(layout.buttons_left),
     };
-    let list = body + pinned(ui) as usize;
+    let list_top = body + header_height(ui) as usize;
 
-    Some((at.0, at.1 + list as f64))
+    Some((anchor.0, anchor.1 + list_top as f64))
 }
 
-/// Строки итога по ширине окошка.
+/// Переносит текст итога на строки по ширине окошка.
 fn verdict_lines(painter: &Painter, text: &str, tone: CheckTone) -> Vec<String> {
     let ui = painter.style.scale.ui;
-    let icon = match tone {
+    let icon_width = match tone {
         CheckTone::Hint => 0.0,
-        _ => painter.style.scale.icon(Size::S16) + SIGN_GAP * ui,
+        _ => painter.style.scale.icon(Size::S16) + ICON_GAP * ui,
     };
-    let room = (WIDTH - 2.0 * PAD) * ui - icon;
+    let max_width = (WIDTH - 2.0 * PAD) * ui - icon_width;
     let mut lines = vec![String::new()];
-    let mut used = 0.0;
+    let mut line_width = 0.0;
     for word in text.split_inclusive(' ') {
-        let wide = painter.width(Face::Body, word);
-        if used + wide > room && !lines.last().is_some_and(String::is_empty) {
+        let word_width = painter.width(Face::Body, word);
+        if line_width + word_width > max_width && !lines.last().is_some_and(String::is_empty) {
             lines.push(String::new());
-            used = 0.0;
+            line_width = 0.0;
         }
         lines.last_mut().expect("строк хотя бы одна").push_str(word);
-        used += wide;
+        line_width += word_width;
     }
 
     lines
 }
 
-/// Место окошка записи на экране настроек `(width, height)` и строки итога.
+/// Место окошка записи на экране настроек размера `(width, height)` и строки итога в нём.
 fn popup_rect(
     painter: &Painter,
     popup: &RecordPopup,
@@ -93,21 +94,21 @@ fn popup_rect(
     let lines = (popup.verdict.as_ref()).map_or_else(Vec::new, |verdict| {
         verdict_lines(painter, &verdict.text, verdict.tone)
     });
-    let verdict = popup.verdict.as_ref().map_or(0.0, |verdict| {
-        let note = if verdict.note.is_empty() { 0.0 } else { NOTE };
-        VERDICT_GAP + VERDICT * lines.len() as f32 + note
+    let verdict_height = popup.verdict.as_ref().map_or(0.0, |verdict| {
+        let note_height = if verdict.note.is_empty() { 0.0 } else { NOTE };
+        VERDICT_GAP + VERDICT * lines.len() as f32 + note_height
     });
-    let buttons = if popup.buttons {
+    let buttons_height = if popup.buttons {
         BUTTONS_GAP + BUTTON
     } else {
         0.0
     };
-    let tall = painter
+    let popup_height = painter
         .style
         .scale
-        .size(2.0 * PAD + NAME + CHIPS + verdict + buttons);
-    let away = (4.0 * ui) as i32;
-    let whole = PixelRect {
+        .size(2.0 * PAD + NAME + CHIPS + verdict_height + buttons_height);
+    let offset = (4.0 * ui) as i32;
+    let screen = PixelRect {
         left: 0,
         top: 0,
         width: width as usize,
@@ -116,17 +117,17 @@ fn popup_rect(
     let rect = anchor_by(
         line_height(ui),
         at,
-        (WIDTH * ui, tall),
-        whole,
-        (away, 8.0 * ui),
+        (WIDTH * ui, popup_height),
+        screen,
+        (offset, 8.0 * ui),
     );
 
     (rect, lines)
 }
 
-/// Места частей окошка записи: плашки, "+", кнопки.
+/// Раскладка окошка записи: плашки, "+" и кнопки.
 struct RecordPopupLayout {
-    /// Плашка, её крестик и нажимается ли она.
+    /// Плашка, её крестик и можно ли её нажать.
     chips: Vec<(Rect, Option<Rect>, bool)>,
     add: Rect,
     confirm: Option<Rect>,
@@ -137,64 +138,64 @@ fn record_popup_layout(
     painter: &Painter,
     popup: &RecordPopup,
     rect: Rect,
-    lines: usize,
+    line_count: usize,
 ) -> RecordPopupLayout {
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
-    let pad = PAD * ui;
-    let left = rect.left + pad;
-    let mut y = rect.top + pad as i32;
-    y += sc.size(NAME) as i32;
-    let chip_top = y + (sc.size(CHIPS) as i32 - sc.size(KEY_CHIP_HEIGHT) as i32) / 2;
-    let mut x = left;
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
+    let padding = PAD * ui;
+    let left = rect.left + padding;
+    let mut next_top = rect.top + padding as i32;
+    next_top += scale.size(NAME) as i32;
+    let chip_top = next_top + (scale.size(CHIPS) as i32 - scale.size(KEY_CHIP_HEIGHT) as i32) / 2;
+    let mut chip_left = left;
     let mut chips = Vec::new();
-    for (at, chip) in popup.chips.iter().enumerate() {
-        let state = popup_look(popup, at, chip.state);
-        let removable = !matches!(state, ChipState::Recording | ChipState::Fixed);
-        let shown = KeyChip {
+    for (index, chip) in popup.chips.iter().enumerate() {
+        let state = chip_state(popup, index, chip.state);
+        let is_editable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let key_chip = KeyChip {
             label: &chip.label,
             state,
-            at: (x, chip_top),
+            at: (chip_left, chip_top),
             surface: 0,
             hovered: false,
             remove_hovered: false,
-            removable,
+            removable: is_editable,
         };
-        let width = shown.width(painter);
-        let whole = Rect {
-            left: x,
+        let width = key_chip.width(painter);
+        let chip_rect = Rect {
+            left: chip_left,
             top: chip_top,
             width,
-            height: sc.size(KEY_CHIP_HEIGHT),
+            height: scale.size(KEY_CHIP_HEIGHT),
         };
-        let pressed = !matches!(state, ChipState::Recording | ChipState::Fixed);
-        chips.push((whole, shown.remove_button(painter), pressed));
-        x += width + CHIP_GAP * ui;
+        let is_pressable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        chips.push((chip_rect, key_chip.remove_button(painter), is_pressable));
+        chip_left += width + CHIP_GAP * ui;
     }
     let add = Rect {
-        left: x,
+        left: chip_left,
         top: chip_top,
         width: ADD * ui,
-        height: sc.size(ADD),
+        height: scale.size(ADD),
     };
-    y += sc.size(CHIPS) as i32;
+    next_top += scale.size(CHIPS) as i32;
     if let Some(verdict) = &popup.verdict {
-        y += (VERDICT_GAP * ui) as i32;
-        y += (lines * sc.size(VERDICT)) as i32;
+        next_top += (VERDICT_GAP * ui) as i32;
+        next_top += (line_count * scale.size(VERDICT)) as i32;
         if !verdict.note.is_empty() {
-            y += sc.size(NOTE) as i32;
+            next_top += scale.size(NOTE) as i32;
         }
     }
     let (mut confirm, mut cancel) = (None, None);
     if popup.buttons {
-        y += (BUTTONS_GAP * ui) as i32;
-        let mut right = rect.right() - pad;
-        let height = sc.size(BUTTON);
+        next_top += (BUTTONS_GAP * ui) as i32;
+        let mut right = rect.right() - padding;
+        let height = scale.size(BUTTON);
         if let Some((label, _)) = &popup.confirm {
             let width = painter.solid_width(BUTTON, (None, label, Some(KeyAction::ListAccept)));
             right -= width;
             confirm = Some(Rect {
                 left: right,
-                top: y,
+                top: next_top,
                 width,
                 height,
             });
@@ -204,7 +205,7 @@ fn record_popup_layout(
         let width = painter.solid_width(BUTTON, (None, label, Some(KeyAction::CommonCancel)));
         cancel = Some(Rect {
             left: right - width,
-            top: y,
+            top: next_top,
             width,
             height,
         });
@@ -218,15 +219,15 @@ fn record_popup_layout(
     }
 }
 
-fn popup_look(popup: &RecordPopup, at: usize, style: ChipState) -> ChipState {
-    match popup.focus == Some(at) {
+fn chip_state(popup: &RecordPopup, index: usize, state: ChipState) -> ChipState {
+    match popup.focus == Some(index) {
         true => ChipState::Focus,
-        false => style,
+        false => state,
     }
 }
 
-/// Что под точкой экрана настроек `at` в окошке записи; `Some(None)` - пустое место окошка,
-/// нажатия оно не пропускает.
+/// Что в окошке записи под точкой `at` экрана настроек. `None` - точка мимо окошка, `Some(None)` -
+/// пустое место окошка: нажатия оно дальше не пропускает.
 pub(in super::super) fn popup_under(
     painter: &Painter,
     (frame, width, height): (SettingsColumns, f32, usize),
@@ -241,22 +242,22 @@ pub(in super::super) fn popup_under(
     if !rect.contains(at) {
         return None;
     }
-    let place = record_popup_layout(painter, popup, rect, lines.len());
-    if place.confirm.is_some_and(|it| it.contains(at)) {
+    let layout = record_popup_layout(painter, popup, rect, lines.len());
+    if layout.confirm.is_some_and(|rect| rect.contains(at)) {
         return Some(Some(KeySpot::Confirm));
     }
-    if place.cancel.is_some_and(|it| it.contains(at)) {
+    if layout.cancel.is_some_and(|rect| rect.contains(at)) {
         return Some(Some(KeySpot::Cancel));
     }
-    if place.add.contains(at) {
+    if layout.add.contains(at) {
         return Some(Some(KeySpot::PopupAdd));
     }
-    for (chip, (whole, cross, pressed)) in place.chips.iter().enumerate().rev() {
-        if cross.is_some_and(|it| it.contains(at)) {
-            return Some(Some(KeySpot::PopupRemove(chip)));
+    for (index, (chip_rect, remove_button, is_pressable)) in layout.chips.iter().enumerate().rev() {
+        if remove_button.is_some_and(|rect| rect.contains(at)) {
+            return Some(Some(KeySpot::PopupRemove(index)));
         }
-        if *pressed && whole.contains(at) {
-            return Some(Some(KeySpot::PopupChip(chip)));
+        if *is_pressable && chip_rect.contains(at) {
+            return Some(Some(KeySpot::PopupChip(index)));
         }
     }
 
@@ -271,38 +272,40 @@ pub(super) fn paint_popup(
     hovered: Option<KeySpot>,
 ) {
     let theme = painter.style.theme;
-    let (ui, sc) = (painter.style.scale.ui, painter.style.scale);
+    let (ui, scale) = (painter.style.scale.ui, painter.style.scale);
     let (rect, lines) = popup_rect(painter, popup, at, (width, height));
-    let place = record_popup_layout(painter, popup, rect, lines.len());
+    let layout = record_popup_layout(painter, popup, rect, lines.len());
     painter.float(rect, FloatingShape::Popup);
     let surface = theme.raised;
-    let pad = PAD * ui;
-    let left = rect.left + pad;
-    let mut y = rect.top + pad as i32;
-    let name_top = sc.centered(Face::Caption, y, sc.size(NAME));
-    let room = rect.width - 2.0 * pad;
-    let name = painter.fonts.fit(Face::Caption, &popup.name, room, sc);
+    let padding = PAD * ui;
+    let left = rect.left + padding;
+    let mut next_top = rect.top + padding as i32;
+    let name_top = scale.centered(Face::Caption, next_top, scale.size(NAME));
+    let max_width = rect.width - 2.0 * padding;
+    let name = painter
+        .fonts
+        .fit(Face::Caption, &popup.name, max_width, scale);
     painter.out.text(&name, (left, name_top), theme.dim);
-    y += sc.size(NAME) as i32;
-    for (at, (chip, (whole, ..))) in popup.chips.iter().zip(&place.chips).enumerate() {
-        let state = popup_look(popup, at, chip.state);
-        let removable = !matches!(state, ChipState::Recording | ChipState::Fixed);
-        let shown = KeyChip {
+    next_top += scale.size(NAME) as i32;
+    for (index, (chip, (chip_rect, ..))) in popup.chips.iter().zip(&layout.chips).enumerate() {
+        let state = chip_state(popup, index, chip.state);
+        let is_removable = !matches!(state, ChipState::Recording | ChipState::Fixed);
+        let key_chip = KeyChip {
             label: &chip.label,
             state,
-            at: (whole.left, whole.top),
+            at: (chip_rect.left, chip_rect.top),
             surface,
-            hovered: matches!(hovered, Some(KeySpot::PopupChip(it) | KeySpot::PopupRemove(it)) if it == at),
-            remove_hovered: hovered == Some(KeySpot::PopupRemove(at)),
-            removable,
+            hovered: matches!(hovered, Some(KeySpot::PopupChip(hovered_chip) | KeySpot::PopupRemove(hovered_chip)) if hovered_chip == index),
+            remove_hovered: hovered == Some(KeySpot::PopupRemove(index)),
+            removable: is_removable,
         };
-        shown.paint(painter);
+        key_chip.paint(painter);
     }
     if popup.focus == Some(popup.chips.len()) {
-        painter.focus_ring(place.add, 4.0 * ui, surface);
+        painter.focus_ring(layout.add, 4.0 * ui, surface);
     }
     let ghost = GhostButton {
-        rect: place.add,
+        rect: layout.add,
         radius: 4.0,
         surface,
         hovered: hovered == Some(KeySpot::PopupAdd),
@@ -310,53 +313,58 @@ pub(super) fn paint_popup(
         disabled: false,
     };
     painter.icon_button((Icon::Plus, theme.dim), ghost);
-    y += sc.size(CHIPS) as i32;
+    next_top += scale.size(CHIPS) as i32;
     if let Some(verdict) = &popup.verdict {
-        y += (VERDICT_GAP * ui) as i32;
-        let line = sc.size(VERDICT);
+        next_top += (VERDICT_GAP * ui) as i32;
+        let line_height = scale.size(VERDICT);
         let icon = match verdict.tone {
             CheckTone::Hint => None,
             CheckTone::Free => Some((Icon::Check, theme.success)),
             CheckTone::Warn => Some((Icon::Warning, theme.warning)),
             CheckTone::Error => Some((Icon::Error, theme.error)),
         };
-        let mut x = left;
-        if let Some((sign, color)) = icon {
-            painter.icon(sign, Size::S16, (x, y, line), color);
-            x += sc.icon(Size::S16) + SIGN_GAP * ui;
+        let mut text_left = left;
+        if let Some((icon, color)) = icon {
+            painter.icon(icon, Size::S16, (text_left, next_top, line_height), color);
+            text_left += scale.icon(Size::S16) + ICON_GAP * ui;
         }
         let color = match verdict.tone {
             CheckTone::Hint => theme.dim,
             CheckTone::Error => theme.error,
             CheckTone::Free | CheckTone::Warn => theme.text,
         };
-        let room = rect.right() - pad - x;
+        let max_width = rect.right() - padding - text_left;
         for text in &lines {
-            let at = (x, sc.centered(Face::Body, y, line));
+            let at = (text_left, scale.centered(Face::Body, next_top, line_height));
             painter.write(Face::Body, text, at, color);
-            y += line as i32;
+            next_top += line_height as i32;
         }
         if !verdict.note.is_empty() {
-            let tall = sc.size(NOTE);
-            let note = painter.fonts.fit(Face::Caption, &verdict.note, room, sc);
-            let at = (x, sc.centered(Face::Caption, y, tall));
+            let note_height = scale.size(NOTE);
+            let note = painter
+                .fonts
+                .fit(Face::Caption, &verdict.note, max_width, scale);
+            let at = (
+                text_left,
+                scale.centered(Face::Caption, next_top, note_height),
+            );
             painter.out.text(&note, at, theme.dim);
         }
     }
-    if let (Some((label, disabled)), Some(rect)) = (&popup.confirm, place.confirm) {
+    if let (Some((label, is_disabled)), Some(rect)) = (&popup.confirm, layout.confirm) {
         painter.solid(FilledButton {
             rect,
             kind: FilledButtonKind::Primary,
             surface,
-            hovered: hovered == Some(KeySpot::Confirm) && !disabled,
-            disabled: *disabled,
+            hovered: hovered == Some(KeySpot::Confirm) && !is_disabled,
+            disabled: *is_disabled,
             focus: false,
             icon: None,
             label,
             key: Some(KeyAction::ListAccept),
         });
     }
-    if let Some(rect) = place.cancel {
+    if let Some(rect) = layout.cancel {
         painter.solid(FilledButton {
             rect,
             kind: FilledButtonKind::Secondary,
@@ -371,7 +379,8 @@ pub(super) fn paint_popup(
     }
 }
 
-/// Ширина, поля, высота строки имени, ряда плашек, итога и пояснения, кнопок; промежутки.
+/// Размеры при масштабе 1: ширина, поля, высота имени, ряда плашек, строки итога, пояснения и
+/// кнопок, промежутки перед итогом и кнопками, сторона "+".
 pub(crate) const WIDTH: f32 = 360.0;
 pub(crate) const PAD: f32 = 12.0;
 pub(crate) const NAME: f32 = 20.0;
@@ -383,42 +392,42 @@ pub(crate) const VERDICT_GAP: f32 = 8.0;
 pub(crate) const BUTTONS_GAP: f32 = 12.0;
 pub(crate) const ADD: f32 = 24.0;
 /// Промежуток между значком итога и текстом.
-pub(crate) const SIGN_GAP: f32 = 8.0;
+pub(crate) const ICON_GAP: f32 = 8.0;
 
-/// Окошко записи сочетания.
+/// Что показывает окошко записи сочетания.
 pub struct RecordPopup {
-    /// Строка списка, у которой окошко, и плашка в ней; `None` - у "+" строки.
+    /// Строка списка и плашка в ней, у которых стоит окошко; `None` - оно стоит у "+" строки.
     pub line: usize,
     pub chip: Option<usize>,
     pub name: String,
-    /// Плашки действия; на месте записываемой - плашка записи (`ChipState::Recording`).
+    /// Плашки действия. На месте записываемой - плашка записи (`ChipState::Recording`).
     pub chips: Vec<KeyChipView>,
-    /// Выбранная клавишами плашка, `chips.len()` - "+"; `None` - идёт запись.
+    /// Плашка, выбранная клавишами; `chips.len()` - выбран "+", `None` - идёт запись.
     pub focus: Option<usize>,
     pub verdict: Option<ShortcutCheckView>,
-    /// Кнопки видны (идёт запись или назначение ждёт ответа).
+    /// Видны ли кнопки: они есть, пока идёт запись или назначение ждёт ответа.
     pub buttons: bool,
-    /// Основная кнопка: надпись и отключена ли; `None` - только "Отмена".
+    /// Основная кнопка: надпись и отключена ли; `None` - есть только "Отмена".
     pub confirm: Option<(String, bool)>,
 }
 
-/// Строка итога записи.
+/// Итог записи.
 pub struct ShortcutCheckView {
     pub tone: CheckTone,
     pub text: String,
-    /// Мелкая строка под итогом; пустая - её нет.
+    /// Мелкая строка под итогом. Если пустая, её нет.
     pub note: String,
 }
 
-/// Вид строки итога.
+/// Чем кончилась проверка сочетания: от этого зависят значок и цвет итога.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum CheckTone {
-    /// Подсказка без значка цветом `dim`.
+    /// Подсказка: без значка, цветом `dim`.
     Hint,
-    /// Свободно: `check` цветом `success`.
+    /// Сочетание свободно: `check` цветом `success`.
     Free,
-    /// Столкновение или перекрытие: `warning`.
+    /// Сочетание занято или перекрывает другое: `warning`.
     Warn,
-    /// Запрет: `error`, текст красный.
+    /// Такое сочетание назначить нельзя: `error`, текст красный.
     Error,
 }

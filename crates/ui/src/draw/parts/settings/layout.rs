@@ -1,4 +1,5 @@
-//! Раскладка строк раздела: части экрана, рамки строк, сетка плиток и карточек, высота содержимого.
+//! Раскладка экрана настроек: части экрана, места строк раздела и их рамки, сетка плиток и
+//! карточек, высота содержимого.
 
 use crate::draw::{
     PixelRect,
@@ -9,7 +10,7 @@ use crate::draw::{
     },
 };
 
-/// Место части экрана: где строка раздела и что в ней.
+/// Место строки раздела.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(crate) struct SettingRowLayout {
     /// Сдвиг от левого края содержимого.
@@ -17,7 +18,7 @@ pub(crate) struct SettingRowLayout {
     pub(crate) width: f32,
     pub(crate) top: f32,
     pub(crate) height: f32,
-    /// Строка в рамке: первая и последняя в своей рамке.
+    /// Для строки в рамке: первая ли она и последняя ли в своей рамке.
     pub(crate) framed: Option<(bool, bool)>,
 }
 
@@ -25,101 +26,108 @@ pub(crate) struct SettingRowLayout {
 #[derive(Clone, Copy)]
 pub(crate) struct SettingsColumns {
     pub(crate) nav: f32,
-    /// Левый край и ширина содержимого, верх содержимого (под шапкой).
+    /// Левый край и ширина содержимого и его верх, под шапкой.
     pub(crate) left: f32,
     pub(crate) column: f32,
     pub(crate) body: f32,
 }
 
-/// Место экрана настроек в окне размером `width` на `height`: посередине.
+/// Место экрана настроек посередине окна размером `width` на `height`.
 pub fn settings_area((width, height): (usize, usize), scale: f32) -> PixelRect {
-    let margin = 2.0 * MODAL_MARGIN * scale;
-    let fit = |most: f32, room: usize| (most * scale).min(room as f32 - margin).max(0.0) as usize;
-    let (inner_width, inner_height) = (fit(MODAL.0, width), fit(MODAL.1, height));
+    let margins = 2.0 * MODAL_MARGIN * scale;
+    let fit_size = |max_size: f32, window_size: usize| {
+        (max_size * scale)
+            .min(window_size as f32 - margins)
+            .max(0.0) as usize
+    };
+    let (area_width, area_height) = (fit_size(MODAL.0, width), fit_size(MODAL.1, height));
 
     PixelRect {
-        left: (width - inner_width) / 2,
-        top: (height - inner_height) / 2,
-        width: inner_width,
-        height: inner_height,
+        left: (width - area_width) / 2,
+        top: (height - area_height) / 2,
+        width: area_width,
+        height: area_height,
     }
 }
 
 pub(crate) fn settings_columns(width: usize, scale: f32) -> SettingsColumns {
-    let nav = (NAV * scale).min(width as f32 * 0.35);
-    let side = BODY_SIDE * scale;
-    let column = (width as f32 - nav - 2.0 * side).max(0.0);
+    let nav_width = (NAV * scale).min(width as f32 * 0.35);
+    let padding = BODY_SIDE * scale;
+    let column_width = (width as f32 - nav_width - 2.0 * padding).max(0.0);
 
     SettingsColumns {
-        nav,
-        left: nav + side,
-        column,
+        nav: nav_width,
+        left: nav_width + padding,
+        column: column_width,
         body: HEADER_HEIGHT * scale,
     }
 }
 
-pub(crate) fn framed(control: &Control) -> bool {
+pub(crate) fn has_frame(control: &Control) -> bool {
     !matches!(
         control,
         Control::Group | Control::Note | Control::Cards(..) | Control::Tile(_)
     )
 }
 
-/// Колонок сетки пунктов и ширина пункта в содержимом шириной `column`.
-pub(crate) fn tiles(column: f32, scale: f32) -> (usize, f32) {
-    let (least, most) = (TILE_WIDTH.0 * scale, TILE_WIDTH.1 * scale);
+/// Сколько плиток в ряду и какой ширины плитка в содержимом шириной `column`.
+pub(crate) fn tile_grid(column: f32, scale: f32) -> (usize, f32) {
+    let (min_width, max_width) = (TILE_WIDTH.0 * scale, TILE_WIDTH.1 * scale);
     let gap = TILE_GAP.0 * scale;
-    let per = (((column + gap) / (least + gap)).floor() as usize).clamp(1, TILES);
-    let width = ((column - (per - 1) as f32 * gap) / per as f32).clamp(0.0, most);
+    let per_row = (((column + gap) / (min_width + gap)).floor() as usize).clamp(1, TILES);
+    let width = ((column - (per_row - 1) as f32 * gap) / per_row as f32).clamp(0.0, max_width);
 
-    (per, width)
+    (per_row, width)
 }
 
-/// Карточек в ряду и размер карточки для колонки шириной `column`.
-pub(crate) fn grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
+/// Сколько карточек в ряду и какого размера карточка в содержимом шириной `column`.
+pub(crate) fn card_grid(cards: &[Card], column: f32, scale: f32) -> (usize, (f32, f32)) {
     let (width, height) = match cards.first().is_some_and(|card| card.code) {
         true => STYLE_CARD,
         false => THEME_CARD,
     };
     let (width, height, gap) = (width * scale, height * scale, CARD_GAP * scale);
-    let per = (((column + gap) / (width + gap)).floor() as usize).max(1);
+    let per_row = (((column + gap) / (width + gap)).floor() as usize).max(1);
 
-    (per, (width, height))
+    (per_row, (width, height))
 }
 
-/// Места строк `rows` в содержимом шириной `column` от его верха и высота всего содержимого.
+/// Места строк `rows` в содержимом шириной `column`, считая от его верха, и высота всего
+/// содержимого.
 pub(crate) fn setting_row_layouts<A>(
     rows: &[SettingRow<A>],
     column: f32,
     scale: f32,
 ) -> (Vec<SettingRowLayout>, f32) {
     let mut top = BODY_TOP * scale;
-    let mut placed = Vec::with_capacity(rows.len());
-    let (per, tile) = tiles(column, scale);
-    // Первый пункт идущей сетки и её верх.
-    let mut run = (0, 0.0);
+    let mut layouts = Vec::with_capacity(rows.len());
+    let (per_row, tile_width) = tile_grid(column, scale);
+    // Номер первой плитки в текущей сетке и верх этой сетки.
+    let mut tiles_start = (0, 0.0);
     for (index, row) in rows.iter().enumerate() {
         if let Control::Tile(_) = row.control {
-            let after_tile = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
-            if !after_tile {
-                run = (index, top);
+            let follows_tile = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
+            if !follows_tile {
+                tiles_start = (index, top);
             }
-            let at = index - run.0;
-            let line = (at / per) as f32;
-            let place = SettingRowLayout {
-                left: (at % per) as f32 * (tile + TILE_GAP.0 * scale),
-                width: tile,
-                top: run.1 + line * (TILE + TILE_GAP.1) * scale,
+            let tile_index = index - tiles_start.0;
+            let tile_row = (tile_index / per_row) as f32;
+            let layout = SettingRowLayout {
+                left: (tile_index % per_row) as f32 * (tile_width + TILE_GAP.0 * scale),
+                width: tile_width,
+                top: tiles_start.1 + tile_row * (TILE + TILE_GAP.1) * scale,
                 height: TILE * scale,
                 framed: None,
             };
-            top = place.top + place.height;
-            placed.push(place);
+            top = layout.top + layout.height;
+            layouts.push(layout);
             continue;
         }
-        let framed_here = framed(&row.control);
-        let before = index.checked_sub(1).map(|at| framed(&rows[at].control));
-        let after = rows.get(index + 1).map(|next| framed(&next.control));
+        let is_framed = has_frame(&row.control);
+        let was_framed = index
+            .checked_sub(1)
+            .map(|previous| has_frame(&rows[previous].control));
+        let is_next_framed = rows.get(index + 1).map(|next| has_frame(&next.control));
         if matches!(row.control, Control::Group) && index > 0 {
             top += GROUP_GAP * scale;
         }
@@ -127,32 +135,32 @@ pub(crate) fn setting_row_layouts<A>(
             Control::Group => GROUP_HEAD * scale,
             Control::Note => NOTE * scale,
             Control::Cards(cards, _) => {
-                let (per, (_, tall)) = grid(cards, column, scale);
-                let lines = cards.len().div_ceil(per).max(1);
-                lines as f32 * tall + (lines - 1) as f32 * CARD_GAP * scale
+                let (per_row, (_, card_height)) = card_grid(cards, column, scale);
+                let card_rows = cards.len().div_ceil(per_row).max(1);
+                card_rows as f32 * card_height + (card_rows - 1) as f32 * CARD_GAP * scale
             }
             _ => SETTING_ROW_HEIGHT * scale,
         };
-        // Пояснение под рамкой или сеткой отходит от неё.
-        let under = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
-        if matches!(row.control, Control::Note) && (before == Some(true) || under) {
+        // Пояснение, которое стоит под рамкой или сеткой плиток, отходит от неё.
+        let is_after_tile = index > 0 && matches!(rows[index - 1].control, Control::Tile(_));
+        if matches!(row.control, Control::Note) && (was_framed == Some(true) || is_after_tile) {
             top += 8.0 * scale;
         }
-        let width = match framed_here {
+        let width = match is_framed {
             true => column.min(COLUMN * scale),
             false => column,
         };
-        placed.push(SettingRowLayout {
+        layouts.push(SettingRowLayout {
             left: 0.0,
             width,
             top,
             height,
-            framed: framed_here.then_some((before != Some(true), after != Some(true))),
+            framed: is_framed.then_some((was_framed != Some(true), is_next_framed != Some(true))),
         });
         top += height;
     }
 
-    (placed, top + BODY_TOP * scale)
+    (layouts, top + BODY_TOP * scale)
 }
 
 #[cfg(test)]
@@ -170,12 +178,12 @@ mod tests {
             row(Control::Group),
             row(Control::Button("Открыть".into())),
         ];
-        let (placed, total) = setting_row_layouts(&rows, 760.0, 1.0);
-        assert_eq!(placed[1].framed, Some((true, false)));
-        assert_eq!(placed[2].framed, Some((false, true)));
-        assert_eq!(placed[5].framed, Some((true, true)));
-        assert_eq!(placed[2].top, placed[1].top + SETTING_ROW_HEIGHT);
-        assert_eq!(placed[4].top, placed[3].top + NOTE + GROUP_GAP);
-        assert_eq!(total, placed[5].top + SETTING_ROW_HEIGHT + BODY_TOP);
+        let (layouts, total_height) = setting_row_layouts(&rows, 760.0, 1.0);
+        assert_eq!(layouts[1].framed, Some((true, false)));
+        assert_eq!(layouts[2].framed, Some((false, true)));
+        assert_eq!(layouts[5].framed, Some((true, true)));
+        assert_eq!(layouts[2].top, layouts[1].top + SETTING_ROW_HEIGHT);
+        assert_eq!(layouts[4].top, layouts[3].top + NOTE + GROUP_GAP);
+        assert_eq!(total_height, layouts[5].top + SETTING_ROW_HEIGHT + BODY_TOP);
     }
 }
