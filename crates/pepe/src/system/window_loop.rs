@@ -1,4 +1,5 @@
-//! Цикл окна без окна: события - исполнителю, от него - просьбы к окну.
+//! Цикл окна, отделённый от самого окна: передаёт события исполнителю, запускает работы и собирает
+//! просьбы к окну.
 
 use std::{
     path::PathBuf,
@@ -16,20 +17,18 @@ use crate::exec::{
     view::{Point, WindowView},
 };
 
-/// Не чаще этого будит срок, который пробуждение не сняло, и плавное движение в окне, которому
-/// композитор кадров не даёт.
+/// Наименьшее время между пробуждениями, если срок не исчез и после пробуждения или идёт анимация,
+/// а композитор не просит кадров.
 pub(super) const MIN_WAKE_INTERVAL: Duration = Duration::from_millis(50);
 
-/// Точка вне окна.
 const OUTSIDE: Point = Point { x: -1.0, y: -1.0 };
 
-/// Просьбы к окну перед сном.
 #[derive(Debug, PartialEq)]
 pub(super) struct WindowRequests {
-    /// До какого срока спать; `None` - до события.
+    /// До какого времени спать; `None` - пока не придёт событие.
     pub(super) sleep_until: Option<Instant>,
     pub(super) redraw: bool,
-    /// Сменившийся вид курсора.
+    /// Вид курсора, если он сменился.
     pub(super) cursor_icon: Option<CursorIcon>,
     /// Перенос, размер и кнопки окна.
     pub(super) window: Vec<WindowOp>,
@@ -41,16 +40,15 @@ pub(super) struct WindowLoop {
     system: Arc<dyn System>,
     workers: WorkerThreads,
     view: WindowView,
-    /// Где указатель.
     pointer: Point,
-    /// Указатель сдвинут, исполнитель об этом ещё не знает: движения подряд идут одним, последним.
+    /// Исполнитель ещё не знает о последнем движении указателя: движения подряд передаются ему
+    /// одним, последним.
     pointer_moved: bool,
     mods: Mods,
-    /// Вид курсора у окна.
+    /// Вид курсора, который уже получило окно.
     cursor_icon: Option<CursorIcon>,
-    /// Который кадр исполнителя показан.
+    /// Номер показанного кадра.
     shown_frame: usize,
-    /// Время последнего пробуждения исполнителя.
     last_wake: Option<Instant>,
 }
 
@@ -78,7 +76,8 @@ impl WindowLoop {
         }
     }
 
-    /// Событие окна, кроме клавиш и перерисовки; `maximized` - развёрнуто ли окно.
+    /// Передаёт исполнителю событие окна, кроме клавиш и перерисовки; `maximized` - развёрнуто ли
+    /// окно.
     pub(super) fn event(&mut self, event: &WindowEvent, maximized: bool) {
         if let WindowEvent::CursorMoved { position, .. } = event {
             (self.pointer, self.pointer_moved) = (
@@ -146,7 +145,7 @@ impl WindowLoop {
         }
     }
 
-    /// Последнее движение указателя - исполнителю: перед прочим вводом, кадром и сном.
+    /// Передаёт исполнителю последнее движение указателя. Нужно перед другим вводом, кадром и сном.
     fn deliver_pointer_move(&mut self) {
         if std::mem::take(&mut self.pointer_moved) {
             self.exec.move_pointer(self.pointer);
@@ -157,20 +156,21 @@ impl WindowLoop {
         self.mods
     }
 
-    pub(super) fn key(&mut self, pressed: &KeyPress) {
+    pub(super) fn key(&mut self, key_press: &KeyPress) {
         self.deliver_pointer_move();
-        self.exec.key(pressed);
+        self.exec.key(key_press);
     }
 
-    /// Разбудили: итоги работ и пришедшее само - исполнителю.
+    /// Цикл разбудили: передаёт исполнителю готовые итоги работ, значения подписок и ответы
+    /// процессов.
     pub(super) fn receive_background(&mut self) {
-        while let Some(done) = self.workers.try_finished() {
-            self.exec.work_finished(done);
+        while let Some(finished) = self.workers.try_finished() {
+            self.exec.work_finished(finished);
         }
         while self.exec.receive_background() {}
     }
 
-    /// Композитор ждёт кадра: плавно движущееся - на своё место к этому времени.
+    /// Композитор просит кадр: если идёт анимация, исполнитель рисует его на текущий момент.
     pub(super) fn frame(&mut self) {
         self.deliver_pointer_move();
         if self.exec.is_animating() {
@@ -184,34 +184,35 @@ impl WindowLoop {
         self.last_wake = Some(self.exec.now());
     }
 
-    /// Когда будить: срок исполнителя, а уже разбуженный им и не снятый - через
-    /// `MIN_WAKE_INTERVAL`.
+    /// Когда будить исполнителя: его ближайший срок. Если его уже будили после этого срока, а срок
+    /// остался, - через `MIN_WAKE_INTERVAL`.
     fn next_wake(&mut self) -> Option<Instant> {
-        let at = self.exec.sleep_until()?;
+        let deadline = self.exec.sleep_until()?;
 
         Some(match self.last_wake {
-            Some(woken) if at <= woken => woken + MIN_WAKE_INTERVAL,
-            _ => at,
+            Some(last_wake) if deadline <= last_wake => last_wake + MIN_WAKE_INTERVAL,
+            _ => deadline,
         })
     }
 
-    /// Перед сном: наступившие сроки, взятые работы - очередям работ, просьбы - окну.
+    /// Готовит цикл ко сну: будит исполнителя, если срок наступил, запускает взятые работы и
+    /// возвращает просьбы к окну.
     pub(super) fn prepare_sleep(&mut self) -> WindowRequests {
         self.deliver_pointer_move();
-        let mut until = self.next_wake();
-        if until.is_some_and(|at| at <= self.system.now()) {
+        let mut wake_at = self.next_wake();
+        if wake_at.is_some_and(|at| at <= self.system.now()) {
             self.wake();
-            until = self.next_wake();
+            wake_at = self.next_wake();
         }
         for work in self.exec.take_works() {
             self.workers.start(work);
         }
         let cursor_icon =
-            Some(self.exec.cursor_icon()).filter(|position| self.cursor_icon != Some(*position));
+            Some(self.exec.cursor_icon()).filter(|icon| self.cursor_icon != Some(*icon));
         self.cursor_icon = cursor_icon.or(self.cursor_icon);
 
         WindowRequests {
-            sleep_until: until,
+            sleep_until: wake_at,
             redraw: self.exec.is_animating() || self.exec.frame_count() != self.shown_frame,
             cursor_icon,
             window: self.exec.take_window_ops(),
@@ -219,8 +220,8 @@ impl WindowLoop {
         }
     }
 
-    /// Цикл кончился: начатые записи доходят до конца. Выхода не просили - окно пропало само,
-    /// правки записаны в аварийные копии.
+    /// Цикл кончился: ждёт конца работ, которые должны его дождаться. Если выхода не просили, окно
+    /// пропало само, и правки пишутся в аварийные копии.
     pub(super) fn shut_down(&mut self) {
         if !self.exec.should_close() {
             self.exec.handle_window_lost();
@@ -232,10 +233,10 @@ impl WindowLoop {
             if self.exec.should_close() {
                 return;
             }
-            let Some(done) = self.workers.wait() else {
+            let Some(finished) = self.workers.wait() else {
                 return;
             };
-            self.exec.work_finished(done);
+            self.exec.work_finished(finished);
         }
     }
 }

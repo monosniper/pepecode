@@ -1,4 +1,4 @@
-//! Процессы чатов Claude: запуск, сообщения, стенограмма на диске, конец.
+//! Процессы чатов Claude: запуск, сообщения, стенограмма на диске и остановка.
 
 use std::{
     collections::BTreeMap,
@@ -35,20 +35,21 @@ impl ChatProcesses {
         self.chats.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
-    /// Поток чата: запуск, события до конца вывода, последним - `Ended`.
-    pub(super) fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>) {
+    /// Запускает чат в отдельном потоке и читает его события, пока он не закроет вывод. Последним
+    /// приходит `Ended`.
+    pub(super) fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>) {
         let (chat, pipes) = Chat::new();
-        self.chats().insert(feed.id(), chat);
+        self.chats().insert(sender.id(), chat);
         let wake = self.wake.clone();
         panics::spawn("чат", move || {
-            let tell = |signal| {
-                feed.send(signal);
+            let send_event = |event| {
+                sender.send(event);
                 wake();
             };
-            if panics::catch(|| run(&start, pipes, &tell)).is_none() {
+            if panics::catch(|| run(&start, pipes, &send_event)).is_none() {
                 log!("поток чата упал: {}", start.transcript.display());
             }
-            tell(ChatEvent::Update(ChatUpdate::Ended));
+            send_event(ChatEvent::Update(ChatUpdate::Ended));
         });
     }
 
@@ -64,22 +65,22 @@ impl ChatProcesses {
         }
     }
 
-    /// Процесс останавливается вместе с чатом.
+    /// Закрывает чат; его процесс останавливает `drop`.
     pub(super) fn stop(&self, chat: SubscriptionId) {
         let chat = self.chats().remove(&chat);
         drop(chat);
     }
 
-    /// Останавливает всё: чаты редактора не переживают.
+    /// Останавливает все чаты: редактор закрывается.
     pub(super) fn close(&self) {
         let chats = std::mem::take(&mut *self.chats());
         drop(chats);
     }
 }
 
-/// Запускает claude и читает его события до конца вывода. Чат, закрытый до запуска процесса,
-/// процесс сразу останавливает.
-fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
+/// Запускает claude и читает его события, пока он не закроет вывод. Если чат закрыли раньше, чем
+/// запустился процесс, сразу его останавливает.
+fn run(start: &ChatStart, pipes: ChatThreadInput, send_event: &dyn Fn(ChatEvent)) {
     let ChatStart {
         command,
         root,
@@ -87,12 +88,12 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
         transcript,
     } = start;
     let launch = prepare(command, root, session);
-    let started = (launch.as_ref())
+    let spawned = (launch.as_ref())
         .map_err(Clone::clone)
         .and_then(|launch| chat::spawn(launch, root, session));
-    let (child, input, output, errors) = match started {
-        Ok(started) => started,
-        Err(error) => return tell(ChatEvent::Launched(Err(error))),
+    let (child, input, output, stderr) = match spawned {
+        Ok(spawned) => spawned,
+        Err(error) => return send_event(ChatEvent::Launched(Err(error))),
     };
     {
         let mut process = pipes.process.lock().unwrap_or_else(PoisonError::into_inner);
@@ -101,38 +102,41 @@ fn run(start: &ChatStart, pipes: ChatThreadInput, tell: &dyn Fn(ChatEvent)) {
         }
         *process = chat::Process::Running(child);
     }
-    tell(ChatEvent::Launched(Ok(())));
+    send_event(ChatEvent::Launched(Ok(())));
     chat::write(input, pipes.lines);
-    let said = panics::spawn("ошибки чата", move || read_stderr(errors));
-    // Стенограмма на диске - копия для следующих запусков: вкладка получит текст и так. Файл
-    // открывается при первой удачной попытке и держится до конца потока.
+    let stderr_reader = panics::spawn("ошибки чата", move || read_stderr(stderr));
+    // Стенограмма на диске нужна следующим запускам: вкладка получает текст и без неё. Файл
+    // открывается при первой удачной попытке и остаётся открытым до конца потока.
     let mut file: Option<fs::File> = None;
-    let mut told = |update: ChatUpdate| {
+    let mut send_update = |update: ChatUpdate| {
         if let ChatUpdate::Appended(text) = &update {
             append(&mut file, transcript, text);
         }
-        tell(ChatEvent::Update(update));
+        send_event(ChatEvent::Update(update));
     };
-    let mut open = false;
-    for (line, cut) in util::lines(BufReader::new(output), MAX_OUTPUT_LINE) {
-        if cut {
-            let skipped = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20);
-            told(ChatUpdate::Appended(format!("[pepe] {skipped}\n")));
+    let mut is_message_open = false;
+    for (line, is_truncated) in util::lines(BufReader::new(output), MAX_OUTPUT_LINE) {
+        if is_truncated {
+            let notice = Phrase::LineSkipped(MAX_OUTPUT_LINE >> 20);
+            send_update(ChatUpdate::Appended(format!("[pepe] {notice}\n")));
             continue;
         }
         let Ok(event) = serde_json::from_slice::<Value>(&line) else {
             continue;
         };
-        let (text, update) = read(&mut open, &event);
+        let (text, update) = read(&mut is_message_open, &event);
         if !text.is_empty() {
-            told(ChatUpdate::Appended(text));
+            send_update(ChatUpdate::Appended(text));
         }
-        update.into_iter().for_each(&mut told);
+        update.into_iter().for_each(&mut send_update);
     }
-    // То, чем claude объясняет отказ запуска: без этого чат кончался бы молча.
-    let said = said.join().unwrap_or_default();
-    if !said.trim().is_empty() {
-        told(ChatUpdate::Appended(format!("[claude] {}\n", said.trim())));
+    // Здесь claude объясняет, почему не запустился: без этого чат закончился бы молча.
+    let stderr_text = stderr_reader.join().unwrap_or_default();
+    if !stderr_text.trim().is_empty() {
+        send_update(ChatUpdate::Appended(format!(
+            "[claude] {}\n",
+            stderr_text.trim()
+        )));
     }
 }
 
@@ -145,10 +149,11 @@ fn append(file: &mut Option<fs::File>, transcript: &Path, text: &str) {
     }
 }
 
-/// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка - `title`.
+/// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии, первая
+/// строка - `title`.
 pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, String> {
     let transcript = home.join(format!("{}.md", chat::new_session_id()?));
-    let created = fs::create_dir_all(home).and_then(|()| {
+    let result = fs::create_dir_all(home).and_then(|()| {
         match OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -160,12 +165,12 @@ pub(super) fn create_transcript(home: &Path, title: &str) -> Result<PathBuf, Str
         }
     });
 
-    created
+    result
         .map(|()| transcript.clone())
         .map_err(|error| format!("{}: {error}", transcript.display()))
 }
 
-/// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
+/// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
 pub(crate) fn saved_chats(home: &Path) -> Vec<(PathBuf, String)> {
     let files = fs::read_dir(home).into_iter().flatten().flatten();
     let mut chats: Vec<_> = files

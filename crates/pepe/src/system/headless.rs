@@ -1,5 +1,5 @@
-//! Окно без дисплея для инструмента замеров (`pepe --measure`): исполнитель над настоящей
-//! системой, взятые работы - потокам очередей работ, итога можно ждать со сроком.
+//! Окно без дисплея для замеров (`pepe --measure`): исполнитель, настоящая система и потоки работ.
+//! Итога работы можно ждать со сроком.
 
 use std::{path::PathBuf, sync::Arc, time::Duration};
 
@@ -10,12 +10,12 @@ pub struct HeadlessWindow {
     pub exec: Exec,
     pub system: Arc<RealSystem>,
     workers: WorkerThreads,
-    /// Работ отдано очередям работ и не вернулось.
+    /// Сколько работ начато и ещё не закончено.
     pending: usize,
 }
 
 impl HeadlessWindow {
-    /// Проект `root`, каталог состояния `state`, окно `view`.
+    /// `state` - каталог состояния.
     pub fn new(root: PathBuf, state: PathBuf, view: WindowView) -> Self {
         let wake: WakeFn = Arc::new(|| {});
         let system = Arc::new(RealSystem::new(Some(state), wake.clone()));
@@ -30,14 +30,14 @@ impl HeadlessWindow {
         }
     }
 
-    /// Работы, взятые исполнителем, - потокам очередей работ.
+    /// Запускает работы, которые исполнитель взял из очередей.
     pub fn start_works(&mut self) {
         let works = self.exec.take_works();
         self.pending += works.len();
         works.into_iter().for_each(|work| self.workers.start(work));
     }
 
-    /// Готовый итог - исполнителю; `false` - готового нет.
+    /// Отдаёт исполнителю готовый итог одной работы; `false` - готовых нет.
     pub fn deliver_finished(&mut self) -> bool {
         let Some(finished) = self.workers.try_finished() else {
             return false;
@@ -48,7 +48,7 @@ impl HeadlessWindow {
         true
     }
 
-    /// Ждёт итога не дольше `limit` и отдаёт его исполнителю; `false` - не дождались.
+    /// Ждёт итога одной работы не дольше `limit` и отдаёт его исполнителю; `false` - не дождался.
     pub fn wait(&mut self, limit: Duration) -> bool {
         let Some(finished) = self.workers.wait_for(limit) else {
             return false;
@@ -59,7 +59,6 @@ impl HeadlessWindow {
         true
     }
 
-    /// Сколько работ у очередей работ.
     pub fn pending(&self) -> usize {
         self.pending
     }

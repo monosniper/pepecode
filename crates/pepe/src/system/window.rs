@@ -1,4 +1,5 @@
-//! Окно: события `winit` - циклу, его просьбы - окну, кадр - в буфер `softbuffer`.
+//! Окно: передаёт события `winit` циклу, исполняет его просьбы и показывает кадр через
+//! `softbuffer`.
 
 use std::{
     error::Error,
@@ -34,30 +35,28 @@ use crate::exec::{
 
 type Failure = Box<dyn Error>;
 
-/// Что сделать исполнителю с собранным в фоне.
+/// Передаёт исполнителю то, что собрала фоновая работа запуска.
 pub type ApplyFn = Box<dyn FnOnce(&mut Exec) + Send>;
 
-/// Фоновая работа запуска при масштабе экрана.
+/// Фоновая работа запуска; получает масштаб экрана.
 pub type StartupTask = Box<dyn FnOnce(f64) -> ApplyFn + Send>;
 
-/// Окно и то, что в нём открыть.
 struct WindowApp<F> {
     root: PathBuf,
-    /// Начало работы; `None` - уже начата.
+    /// Что исполнить первым; `None` - уже исполнено.
     on_start: Option<F>,
     system: Arc<RealSystem>,
     wake: WakeFn,
     surface: Option<Surface<OwnedDisplayHandle, Window>>,
     window_loop: Option<WindowLoop>,
-    /// Фоновые работы запуска: их начинает открытие окна.
+    /// Фоновые работы запуска. Они начинаются, когда окно открыто.
     startup_tasks: Vec<StartupTask>,
     startup_results: (Sender<ApplyFn>, Receiver<ApplyFn>),
     error: Option<Failure>,
-    /// Проект, имя которого в заголовке окна.
+    /// Проект, имя которого показано в заголовке окна.
     title_project: Option<PathBuf>,
 }
 
-/// Заголовок окна проекта `root`.
 pub(crate) fn title(root: &Path) -> String {
     match root.file_name() {
         Some(name) => format!("{} - PepeCode", name.to_string_lossy()),
@@ -65,7 +64,7 @@ pub(crate) fn title(root: &Path) -> String {
     }
 }
 
-/// Просит окно; композитор, который так не умеет, - строка журнала.
+/// Просит о чём-то окно. Если композитор этого не умеет, пишет в журнал.
 fn apply_window_op(window: &Window, op: WindowOp) {
     match op {
         WindowOp::DragMove => {
@@ -73,8 +72,8 @@ fn apply_window_op(window: &Window, op: WindowOp) {
                 log!("перенос окна не начался: {error}");
             }
         }
-        WindowOp::DragResize(side) => {
-            if let Err(error) = window.drag_resize_window(side) {
+        WindowOp::DragResize(direction) => {
+            if let Err(error) = window.drag_resize_window(direction) {
                 log!("протяжка края окна не началась: {error}");
             }
         }
@@ -85,16 +84,16 @@ fn apply_window_op(window: &Window, op: WindowOp) {
 
 impl<F: FnOnce(&mut Exec)> WindowApp<F> {
     fn open(&mut self, event_loop: &ActiveEventLoop) -> Result<(), Failure> {
-        let Some(begin) = self.on_start.take() else {
+        let Some(on_start) = self.on_start.take() else {
             return Ok(());
         };
         let attributes = Window::default_attributes()
             .with_title(title(&self.root))
-            // Идентификатор окна совпадает с именем ярлыка.
+            // Идентификатор окна должен совпадать с именем ярлыка.
             .with_name("pepe", "pepe")
             // Рамку и заголовок окна рисует редактор сам.
             .with_decorations(false);
-        // Окно встаёт таким, каким его закрыли.
+        // Окно открывается таким, каким его закрыли.
         let attributes = match self.system.saved_window() {
             Some(SavedWindow::Maximized) => attributes.with_maximized(true),
             Some(SavedWindow::Size(width, height)) => {
@@ -117,18 +116,18 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
             return Err(t(UiText::WaylandOnly).into());
         };
         // SAFETY: соединение с дисплеем живёт до конца цикла событий, а поток буфера обмена
-        // останавливается раньше, в `exiting`; не остановился - процесс там же и кончается. При
-        // панике то же делает `drop` буфера.
+        // останавливается раньше, в `exiting`. Если он там не остановился, сразу завершается весь
+        // процесс. При панике поток останавливает `drop` буфера.
         unsafe { self.system.clipboard().attach(display.display.as_ptr()) };
         let (root, wake) = (std::mem::take(&mut self.root), self.wake.clone());
-        let mut cycle = WindowLoop::new(self.system.clone(), root, view, wake);
-        begin(&mut cycle.exec);
-        self.window_loop = Some(cycle);
-        for work in self.startup_tasks.drain(..) {
-            let (collected, wake) = (self.startup_results.0.clone(), self.wake.clone());
+        let mut window_loop = WindowLoop::new(self.system.clone(), root, view, wake);
+        on_start(&mut window_loop.exec);
+        self.window_loop = Some(window_loop);
+        for task in self.startup_tasks.drain(..) {
+            let (results, wake) = (self.startup_results.0.clone(), self.wake.clone());
             panics::spawn("запуск", move || {
-                // Цикла нет: собранное не нужно.
-                let _ = collected.send(work(view.scale));
+                // Ошибка значит, что цикла событий уже нет.
+                let _ = results.send(task(view.scale));
                 wake();
             });
         }
@@ -136,12 +135,12 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         Ok(())
     }
 
-    /// Кадр исполнителя - в окно.
+    /// Рисует кадр исполнителя в окно.
     fn draw(&mut self) -> Result<(), Failure> {
-        let (Some(surface), Some(cycle)) = (&mut self.surface, &mut self.window_loop) else {
+        let (Some(surface), Some(window_loop)) = (&mut self.surface, &mut self.window_loop) else {
             return Ok(());
         };
-        cycle.frame();
+        window_loop.frame();
         let size = surface.window().inner_size();
         let (Some(width), Some(height)) =
             (NonZeroU32::new(size.width), NonZeroU32::new(size.height))
@@ -149,18 +148,19 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
             return Ok(());
         };
         surface.resize(width, height)?;
-        // Запрос кадра уходит композитору вместе с показом; после `buffer_mut` окно недоступно.
+        // Запрос следующего кадра уходит композитору вместе с показом этого. Вызвать надо сейчас:
+        // пока жив `buffer`, окно недоступно.
         surface.window().pre_present_notify();
         let mut buffer = surface.buffer_mut()?;
         let size = (size.width as usize, size.height as usize);
-        cycle.exec.raster(&mut buffer, size);
+        window_loop.exec.raster(&mut buffer, size);
         buffer.present()?;
 
         Ok(())
     }
 
-    /// Событие `handle` за границей паник: запаниковавшее пропущено, несколько паник подряд -
-    /// выход; ошибка окна - выход с ней.
+    /// Исполняет `handle` и ловит паники: событие, на котором запаниковало, пропускается, а после
+    /// нескольких паник подряд редактор закрывается. Ошибка окна тоже его закрывает.
     fn with_panic_guard(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -173,7 +173,7 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
                 event_loop.exit();
             }
             None => match &mut self.window_loop {
-                Some(cycle) => cycle.exec.handle_internal_panic(),
+                Some(window_loop) => window_loop.exec.handle_internal_panic(),
                 None => {
                     self.error = Some(t(UiText::InternalError).into());
                     event_loop.exit();
@@ -182,48 +182,52 @@ impl<F: FnOnce(&mut Exec)> WindowApp<F> {
         }
     }
 
-    /// Просьбы цикла перед сном - окну.
+    /// Исполняет просьбы, с которыми цикл засыпает.
     fn apply_window_requests(&mut self, event_loop: &ActiveEventLoop) {
-        let (Some(surface), Some(cycle)) = (&self.surface, &mut self.window_loop) else {
+        let (Some(surface), Some(window_loop)) = (&self.surface, &mut self.window_loop) else {
             return;
         };
-        let asks = cycle.prepare_sleep();
-        if asks.exit {
+        let requests = window_loop.prepare_sleep();
+        if requests.exit {
             return event_loop.exit();
         }
-        // Заголовок - за корнем проекта; спросить его у окна нельзя: Wayland не отвечает.
-        let root = cycle.exec.read::<Project>(&()).cloned().unwrap_or_default();
+        // Запоминаем показанный проект сами: прежний заголовок Wayland не сообщает.
+        let root = window_loop
+            .exec
+            .read::<Project>(&())
+            .cloned()
+            .unwrap_or_default();
         if self.title_project.as_ref() != Some(&root) {
             surface.window().set_title(&title(&root));
             self.title_project = Some(root);
         }
-        if let Some(cursor_icon) = asks.cursor_icon {
+        if let Some(cursor_icon) = requests.cursor_icon {
             surface.window().set_cursor(cursor_icon);
         }
-        for op in asks.window {
+        for op in requests.window {
             apply_window_op(surface.window(), op);
         }
-        if asks.redraw {
+        if requests.redraw {
             surface.window().request_redraw();
         }
-        let until = asks.sleep_until;
-        event_loop.set_control_flow(until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
+        let sleep_until = requests.sleep_until;
+        event_loop.set_control_flow(sleep_until.map_or(ControlFlow::Wait, ControlFlow::WaitUntil));
     }
 }
 
 impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     fn resumed(&mut self, event_loop: &ActiveEventLoop) {
-        self.with_panic_guard(event_loop, |desk| desk.open(event_loop));
+        self.with_panic_guard(event_loop, |app| app.open(event_loop));
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, (): ()) {
-        self.with_panic_guard(event_loop, |desk| {
-            let Some(cycle) = &mut desk.window_loop else {
+        self.with_panic_guard(event_loop, |app| {
+            let Some(window_loop) = &mut app.window_loop else {
                 return Ok(());
             };
-            cycle.receive_background();
-            while let Ok(then) = desk.startup_results.1.try_recv() {
-                then(&mut cycle.exec);
+            window_loop.receive_background();
+            while let Ok(apply) = app.startup_results.1.try_recv() {
+                apply(&mut window_loop.exec);
             }
 
             Ok(())
@@ -231,20 +235,20 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     }
 
     fn window_event(&mut self, event_loop: &ActiveEventLoop, _: WindowId, event: WindowEvent) {
-        self.with_panic_guard(event_loop, |desk| {
-            let Some(cycle) = &mut desk.window_loop else {
+        self.with_panic_guard(event_loop, |app| {
+            let Some(window_loop) = &mut app.window_loop else {
                 return Ok(());
             };
             match event {
-                WindowEvent::RedrawRequested => return desk.draw(),
+                WindowEvent::RedrawRequested => return app.draw(),
                 WindowEvent::KeyboardInput { event, .. } => {
                     if event.state == ElementState::Pressed {
-                        cycle.key(&KeyPress::new(&event, cycle.mods()));
+                        window_loop.key(&KeyPress::new(&event, window_loop.mods()));
                     }
                 }
                 event => {
-                    let window = desk.surface.as_ref().map(Surface::window);
-                    cycle.event(&event, window.is_some_and(Window::is_maximized));
+                    let window = app.surface.as_ref().map(Surface::window);
+                    window_loop.event(&event, window.is_some_and(Window::is_maximized));
                 }
             }
 
@@ -253,8 +257,8 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     }
 
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
-        self.with_panic_guard(event_loop, |desk| {
-            desk.apply_window_requests(event_loop);
+        self.with_panic_guard(event_loop, |app| {
+            app.apply_window_requests(event_loop);
 
             Ok(())
         });
@@ -271,40 +275,40 @@ impl<F: FnOnce(&mut Exec)> ApplicationHandler<()> for WindowApp<F> {
     }
 }
 
-/// Открывает окно проекта `root` и работает, пока его не закроют; `begin` - первое, что делает
-/// исполнитель, `late` - что собирается в фоне. `state` - каталог состояния.
+/// Открывает окно проекта `root` и работает, пока его не закроют. `on_start` исполняется первым,
+/// `startup_tasks` - в фоне после открытия окна. `state` - каталог состояния.
 pub fn run(
     root: PathBuf,
     state: Option<PathBuf>,
-    late: Vec<StartupTask>,
-    begin: impl FnOnce(&mut Exec),
+    startup_tasks: Vec<StartupTask>,
+    on_start: impl FnOnce(&mut Exec),
 ) -> Result<(), Failure> {
     let event_loop = EventLoop::new()?;
     let proxy = event_loop.create_proxy();
     let wake: WakeFn = Arc::new(move || {
-        // Цикла нет: будить некого.
+        // Ошибка значит, что цикла событий уже нет.
         let _ = proxy.send_event(());
     });
-    let mut desk = WindowApp {
+    let mut app = WindowApp {
         root,
-        on_start: Some(begin),
+        on_start: Some(on_start),
         system: Arc::new(RealSystem::new(state, wake.clone())),
         wake,
         surface: None,
         window_loop: None,
-        startup_tasks: late,
+        startup_tasks,
         startup_results: mpsc::channel(),
         error: None,
         title_project: None,
     };
-    let ran = event_loop.run_app(&mut desk);
-    if let Some(error) = desk.error {
+    let result = event_loop.run_app(&mut app);
+    if let Some(error) = app.error {
         return Err(error);
     }
-    ran?;
-    match desk
+    result?;
+    match app
         .window_loop
-        .is_some_and(|cycle| cycle.exec.has_crashed())
+        .is_some_and(|window_loop| window_loop.exec.has_crashed())
     {
         true => Err(t(UiText::InternalError).into()),
         false => Ok(()),

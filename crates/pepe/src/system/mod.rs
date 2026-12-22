@@ -1,4 +1,5 @@
-//! Система: часы, файлы и слежка, процессы серверов языка.
+//! Всё, чем редактор обращается к машине: типаж `System`, его настоящая реализация, окно и потоки
+//! работ.
 
 mod chat_processes;
 mod clipboard;
@@ -78,34 +79,35 @@ pub use window::{ApplyFn, StartupTask, run};
 
 use crate::exec::work::{PendingReply, RequestId, SubscriptionId, SubscriptionSender};
 
-/// Вывод команды git; `None` - отказ, он не помнится.
+/// Вывод команды git; `None` - команда не удалась. Такой ответ не сохраняется.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GitOutput(pub Option<String>);
 
-/// Подготовленный просмотр: рабочий каталог, ревизия сравнения и подпись, или отказ словами.
+/// Подготовленный просмотр: рабочий каталог, ревизия, с которой сравнивают, и подпись; иначе -
+/// текст отказа.
 pub type PreparedReview = Result<(PathBuf, Option<String>, String), String>;
 
-/// Будит цикл окна; зовётся с любого потока после того, как ему есть что забрать.
+/// Будит цикл окна. Вызывать можно на любом потоке, когда циклу уже есть что забрать.
 pub type WakeFn = Arc<dyn Fn() + Send + Sync>;
 
-/// Цвета строк файла на диске и его отметка; `None` в цветах - их нет.
+/// Цвета строк файла на диске и его отметка при чтении; без цветов в `colors` `None`.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct FileColors {
     pub stamp: Option<FileStamp>,
     pub colors: Option<Arc<FileHighlight>>,
 }
 
-/// Что сказала слежка.
+/// О чём сообщила слежка за каталогами.
 #[derive(Clone, Debug)]
 pub enum WatchEvent {
     Paths(Vec<FileChange>),
-    /// Часть событий потеряна: какие пути сменились, не узнать. Говорится один раз, а не каждой
-    /// слежке: это обо всём.
+    /// Часть событий потеряна, и какие пути сменились, неизвестно. Касается всех каталогов сразу,
+    /// поэтому приходит только в одну подписку.
     EventsLost,
 }
 
-/// Запуск чата: команда из настроек, каталог, в котором он работает, сессия и стенограмма, в
-/// которую дописываются ответы.
+/// Как запустить чат: команда из настроек, рабочий каталог, номер сессии и файл стенограммы, в
+/// который дописываются ответы.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ChatStart {
     pub command: String,
@@ -114,160 +116,164 @@ pub struct ChatStart {
     pub transcript: PathBuf,
 }
 
-/// Что сказал процесс чата; последним - `Update(ChatUpdate::Ended)`.
+/// Что пришло от процесса чата. Последним приходит `Update(ChatUpdate::Ended)`.
 #[derive(Debug)]
 pub enum ChatEvent {
-    /// Процесс запущен или не смог.
+    /// Процесс запущен или не запустился.
     Launched(Result<(), String>),
     Update(ChatUpdate),
 }
 
-/// Система; корзина - её же (`Trash`).
+/// Операционная система. В ней же и корзина (`Trash`).
 pub trait System: Trash + Send + Sync {
     fn now(&self) -> Instant;
 
-    /// Содержимое каталога.
     fn list_dir(&self, dir: &Path) -> io::Result<Vec<DiskEntry>>;
 
-    /// Отметка файла; `None` - файла нет, отказ - не узнать, есть ли он.
+    /// Отметка файла; `None` - файла нет, ошибка - неизвестно, есть ли он.
     fn stamp(&self, path: &Path) -> io::Result<Option<FileStamp>>;
-    /// Текст файла в кодировке `wanted`, если байты в ней читаются, и его отметка, снятая до
-    /// чтения; файла нет - `NotFound`.
-    fn read(&self, path: &Path, wanted: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
-    /// Создаёт файл с текстом `text`, если его нет; существующий не трогает.
+    /// Текст файла и его отметка, снятая до чтения. Если задана кодировка `encoding` и байты в ней
+    /// читаются, текст читается в ней. Нет файла - ошибка `NotFound`.
+    fn read(&self, path: &Path, encoding: Option<FileEncoding>) -> io::Result<(Buffer, FileStamp)>;
+    /// Создаёт файл с текстом `text`. Файл, который уже есть, не трогает.
     fn create(&self, path: &Path, text: &str) -> io::Result<()>;
-    /// Пишет файл, создавая его, если его нет; файл только для чтения - лишь с
-    /// `overwrite_read_only`. Итог - отметка записанного.
+    /// Пишет файл или создаёт его. Файл только для чтения пишет, только если `overwrite_read_only`.
+    /// Возвращает отметку записанного.
     fn write(
         &self,
         snapshot: &Snapshot,
         overwrite_read_only: bool,
     ) -> Result<FileStamp, WriteError>;
-    /// Значения - в файл настроек `file` (`None` удаляет строки ключа); итог - новый текст файла
-    /// или отказ словами.
+    /// Записывает значения в файл настроек `file`; `None` удаляет строки ключа. Возвращает новый
+    /// текст файла или текст отказа.
     fn write_settings(
         &self,
         file: &Path,
         values: &[(String, Option<String>)],
     ) -> Result<String, String>;
-    /// Правленый текст - в каталог восстановления проекта `root`; отказ - в журнал.
+    /// Пишет правленый текст в каталог восстановления проекта `root`, об ошибке сообщает только
+    /// журналу.
     fn rescue(&self, root: &Path, text: &Snapshot);
     /// Аварийные копии проекта `root`.
     fn rescued(&self, root: &Path) -> Vec<RescuedFile>;
-    /// Аварийные копии проекта `root` файлов `files` больше не нужны - если они те же: записанные
-    /// позже остаются.
+    /// Удаляет аварийные копии `files` проекта `root`, если они не изменились: записанные позже
+    /// остаются.
     fn forget_rescued(&self, root: &Path, files: &[RescuedFile]);
-    /// Файл каталога состояния, путь от него; нет каталога или файла - `None`.
+    /// Читает файл каталога состояния; `name` - путь от него. `None` - нет каталога или файла.
     fn read_state(&self, name: &Path) -> Option<Vec<u8>>;
-    /// Файлы каталога состояния, пути от него, - заменой; отказ - в журнал.
+    /// Заменяет файлы каталога состояния, пути даны от него; об ошибке сообщает только журналу.
     fn write_state(&self, files: &[(PathBuf, Vec<u8>)]);
-    /// Есть ли каталог `path`.
     fn is_dir(&self, path: &Path) -> bool;
-    /// Домашний каталог пользователя.
     fn home(&self) -> Option<PathBuf>;
-    /// Каталог, выбранный пользователем в окошке системы; передумал - `None`.
+    /// Каталог, который пользователь выбрал в окошке системы; `None` - передумал.
     fn choose_folder(&self) -> Option<PathBuf>;
-    /// Разбор текста; грамматики готовятся заново, когда `installed` - номер их установки - больше
-    /// прежнего. Отказ, если грамматика языка не готовится; повторный - текст без цветов.
-    fn highlight(&self, request: &HighlightRequest, installed: u64) -> Result<ParseResult, String>;
-    /// Текст - в буфер обмена; просьбы к буферу исполняются по порядку, эта не ждёт.
-    fn copy(&self, clip: ClipboardText);
-    /// Просьба прочитать буфер обмена: встаёт на место сразу, ответа ждёт поток очереди работ.
+    /// Разбирает текст. Если `install_number` - номер установки грамматик - больше прежнего,
+    /// грамматики готовятся заново. Если грамматику языка не подготовить, первый разбор вернёт
+    /// ошибку, а следующие - текст без цветов.
+    fn highlight(
+        &self,
+        request: &HighlightRequest,
+        install_number: u64,
+    ) -> Result<ParseResult, String>;
+    /// Кладёт текст в буфер обмена и не ждёт конца. Просьбы к буферу исполняются по порядку.
+    fn copy(&self, text: ClipboardText);
+    /// Просит прочитать буфер обмена. Просьба встаёт в очередь сразу, а ответа ждёт возвращённая
+    /// функция - на потоке очереди работ.
     fn paste(&self) -> ClipboardReadFn;
-    /// Файлы проекта `root`, пути от него, и обрезан ли обход; `still` - нужны ли они ещё.
-    fn list_project_files(&self, root: &Path, still: &dyn Fn() -> bool) -> (Vec<PathBuf>, bool);
+    /// Файлы проекта `root`, пути от него, и не оборван ли обход на пределе. `is_needed` говорит,
+    /// нужен ли ещё ответ.
+    fn list_project_files(&self, root: &Path, is_needed: &dyn Fn() -> bool)
+    -> (Vec<PathBuf>, bool);
     fn search_project(
         &self,
-        grep: &ProjectQuery,
-        still: &(dyn Fn() -> bool + Sync),
+        query: &ProjectQuery,
+        is_needed: &(dyn Fn() -> bool + Sync),
     ) -> ProjectMatches;
     /// Есть ли в файле `path` что менять.
-    fn has_matches(&self, path: &Path, swap: &Replacement) -> bool;
-    /// Замена в файле `path`: сколько их сделано или отказ словами. Файл, сменившийся за время
-    /// замены, не пишется.
-    fn replace_in_file(&self, path: &Path, swap: &Replacement) -> Result<usize, String>;
-    /// Слежка за тем, что лежит прямо в каталоге `dir`.
-    fn watch(&self, dir: PathBuf, feed: SubscriptionSender<WatchEvent>);
+    fn has_matches(&self, path: &Path, replacement: &Replacement) -> bool;
+    /// Заменяет найденное в файле `path` и возвращает число замен или текст отказа. Если файл за
+    /// это время сменился, он не пишется.
+    fn replace_in_file(&self, path: &Path, replacement: &Replacement) -> Result<usize, String>;
+    /// Следит за тем, что лежит прямо в каталоге `dir`.
+    fn watch(&self, dir: PathBuf, sender: SubscriptionSender<WatchEvent>);
 
-    /// Процесс сервера языка.
-    fn start_server(&self, start: ServerStart, feed: SubscriptionSender<ServerEvent>);
-    fn notify_server(&self, server: SubscriptionId, note: DocumentNotice);
-    /// Отправляет серверу вопрос `method`; ответ или слова отказа - когда придут.
+    /// Запускает процесс сервера языка.
+    fn start_server(&self, start: ServerStart, sender: SubscriptionSender<ServerEvent>);
+    fn notify_server(&self, server: SubscriptionId, notice: DocumentNotice);
+    /// Отправляет серверу вопрос `method`. Ответ или текст отказа придёт в `reply`.
     fn ask_server(
         &self,
         server: SubscriptionId,
         method: &'static str,
         params: Value,
-        answer: PendingReply<Result<Value, String>>,
+        reply: PendingReply<Result<Value, String>>,
     );
-    /// Ответ на вопрос не нужен; вопрос мог быть уже отвечен.
+    /// Сообщает серверу, что ответ на вопрос не нужен. Он мог уже и прийти.
     fn cancel_request(&self, server: SubscriptionId, request: RequestId);
 
-    /// Стенограмма нового чата в каталоге `home`: имя - номер новой сессии, первая строка -
-    /// `title`.
+    /// Создаёт стенограмму нового чата в каталоге `home`: имя файла - номер новой сессии, первая
+    /// строка - `title`.
     fn create_transcript(&self, home: &Path, title: &str) -> Result<PathBuf, String>;
-    /// Процесс чата; его ответы дописываются и в файл стенограммы.
-    fn start_chat(&self, start: ChatStart, feed: SubscriptionSender<ChatEvent>);
-    /// Сообщение пользователя чату.
+    /// Запускает процесс чата. Его ответы дописываются и в файл стенограммы.
+    fn start_chat(&self, start: ChatStart, sender: SubscriptionSender<ChatEvent>);
     fn send_to_chat(&self, chat: SubscriptionId, text: &str);
-    /// Ответ на запрос разрешения `id`: при согласии - входные данные вызова.
+    /// Отвечает на запрос разрешения `id`; `input` - входные данные вызова, `None` - отказ.
     fn answer_permission(&self, chat: SubscriptionId, id: &str, input: Option<Value>);
-    /// Сохранённые чаты каталога `home`: стенограмма и первая реплика, свежие сверху.
+    /// Сохранённые чаты каталога `home`: путь стенограммы и первая реплика, новые сверху.
     fn saved_chats(&self, home: &Path) -> Vec<(PathBuf, String)>;
 
-    /// Команда сервера записи `entry`: найденного или поставленного.
+    /// Команда запуска сервера `entry`. Если его нет, сначала ставит его.
     fn find_or_install_server(&self, entry: &ServerEntry) -> Result<Vec<OsString>, String>;
-    /// Что из нужного редактору есть на машине; `claude` - команда чата.
+    /// Проверяет, что из нужного редактору есть на машине; `claude` - команда чата.
     fn check_environment(&self, claude: &str, servers: &[ServerEntry]) -> Vec<Requirement>;
     /// Ставит недостающее; может идти долго.
     fn install(&self, missing: Installable) -> InstallResult;
-    /// Открывает страницу в браузере.
     fn open_url(&self, address: &str) -> Result<(), String>;
-    /// Прогоняет свои проверки кода задания: команды из настроек по его файлам.
+    /// Запускает для файлов задания команды проверки кода из настроек.
     fn run_checks(&self, job: CheckJob) -> CheckResults;
 
-    /// Картинка файла.
     fn picture(&self, path: &Path) -> Result<Picture, String>;
-    /// Кадр-превью видео и строка сведений о нём ("2:35 · h264"); ffprobe и ffmpeg.
+    /// Кадр из видео и строка сведений о нём ("2:35 · h264"). Нужны ffprobe и ffmpeg.
     fn video_preview(&self, path: &Path) -> Result<(Picture, String), String>;
-    /// Содержимое архива и имя места, куда ляжет распаковка.
+    /// Содержимое архива и имя каталога, в который он распакуется.
     fn archive(&self, path: &Path, format: Format) -> (Result<ArchiveContents, String>, String);
-    /// Распаковка архива рядом с ним: место распакованного и имя места следующей распаковки.
+    /// Распаковывает архив рядом с ним. Возвращает путь распакованного и имя каталога для следующей
+    /// распаковки.
     fn unpack(&self, path: &Path, format: Format) -> (Result<PathBuf, String>, String);
-    /// Открывает файл программой системы.
+    /// Открывает файл программой, которую для него выбрала система.
     fn open_externally(&self, path: &Path) -> Result<(), String>;
-    /// Служебная команда git в каталоге `dir` без программ репозитория, со сроком `limit`: вывод
-    /// или отказ словами.
+    /// Выполняет служебную команду git в каталоге `dir` не дольше `limit`. Программы, которые
+    /// задаёт репозиторий, не запускаются. Возвращает вывод или текст отказа.
     fn git(&self, dir: &Path, arguments: &[&str], limit: Duration) -> Result<String, String>;
-    /// Проект `root` - на ветку `name`; ветка origin (`remote`) сначала забирается и заводится
-    /// локально. Хуки репозитория работают, как в терминале.
+    /// Переключает проект `root` на ветку `name`. Если `remote`, сначала забирает её с origin и
+    /// заводит локальную. Хуки репозитория работают, как в терминале.
     fn checkout(&self, root: &Path, name: &str, remote: bool) -> Result<(), String>;
-    /// Рабочий каталог просмотра `target` для проекта `root`: путь, ревизия сравнения, подпись;
-    /// `step` - номер начатого шага.
+    /// Готовит рабочий каталог для просмотра `target`; о номере каждого начатого шага сообщает
+    /// `report_step`.
     fn prepare_review(
         &self,
         root: Option<&Path>,
         target: &ReviewTarget,
-        step: &dyn Fn(usize),
+        report_step: &dyn Fn(usize),
     ) -> PreparedReview;
-    /// Ещё одно окно редактора с проектом `root`, просмотр от `base` с подписью `label`; ждёт
-    /// его конца, итог - отказ словами.
+    /// Открывает ещё одно окно редактора с проектом `root` и ждёт, пока его закроют. С `base` окно
+    /// показывает изменения от этой ревизии и подпись `label`.
     fn open_window(
         &self,
         root: &Path,
         base: Option<&str>,
         label: Option<&str>,
     ) -> Result<(), String>;
-    /// Разбор текста `text` файла `path` для предпросмотра; картинки Markdown - с диска через
-    /// кэш `images`, он возвращается следующему разбору.
+    /// Разбирает текст `text` файла `path` для предпросмотра. Картинки Markdown читает с диска
+    /// через кэш `images` и возвращает его для следующего разбора.
     fn preview(&self, path: &Path, text: &str, images: Images) -> (PreviewContent, Images);
     /// Документ PDF и размеры его страниц в пунктах.
     fn pdf(&self, path: &Path) -> Result<(Document, Vec<(f32, f32)>), String>;
-    /// Страница `page` документа шириной `width` пикселей; `None` - её не нарисовать.
+    /// Рисует страницу `page` шириной `width` пикселей; `None` - не удалось.
     fn page(&self, document: &Document, page: usize, width: usize) -> Option<Picture>;
-    /// Отчёт о подключениях: git, GitHub, GitLab узла `gitlab`, ключи SSH; `root` - проект.
+    /// Проверяет подключения проекта `root`: git, GitHub, GitLab на узле `gitlab`, ключи SSH.
     fn connections_report(&self, root: Option<&Path>, gitlab: &str) -> String;
 
-    /// Подписки больше нет: слежка остановлена, процесс остановлен.
+    /// Подписка закрыта: останавливает её слежку или процесс.
     fn stop_subscription(&self, id: SubscriptionId);
 }
