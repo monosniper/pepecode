@@ -48,7 +48,7 @@ fn open_settings_tab(h: &mut Harness) {
     h.exec.send(TextsMsg::Open {
         path: settings_file,
         at: None,
-        how: params,
+        params,
     });
     h.settle();
 }

@@ -663,7 +663,7 @@ fn jump_selects_to_the_end_and_counts_in_the_units_of_the_server() {
         h.exec.send(TextsMsg::Open {
             path,
             at: target_option,
-            how: params,
+            params,
         });
         h.settle();
         assert_eq!(carets_text(h, "a.txt"), "1:5-1:2");

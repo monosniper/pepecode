@@ -268,7 +268,7 @@ impl ClaudeChats {
         cx.send(TextsMsg::Open {
             path: path.clone(),
             at: None,
-            how: params,
+            params,
         });
     }
 

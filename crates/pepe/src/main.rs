@@ -111,7 +111,7 @@ fn main() -> ExitCode {
             exec.send(TextsMsg::Open {
                 path,
                 at: None,
-                how: params,
+                params,
             });
         }
     });

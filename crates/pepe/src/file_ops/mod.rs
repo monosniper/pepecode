@@ -419,11 +419,7 @@ impl FileOps {
                         show,
                         ..OpenParams::default()
                     };
-                    cx.send(TextsMsg::Open {
-                        path,
-                        at,
-                        how: params,
-                    });
+                    cx.send(TextsMsg::Open { path, at, params });
                 }
             }
             FileOpResult::Transferred {

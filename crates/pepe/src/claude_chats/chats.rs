@@ -58,7 +58,7 @@ impl ClaudeChats {
                 cx.send(TextsMsg::Open {
                     path: transcript,
                     at: None,
-                    how: params,
+                    params,
                 });
             }
             Err(error) => cx.send(StatusMsg::Fail(error)),

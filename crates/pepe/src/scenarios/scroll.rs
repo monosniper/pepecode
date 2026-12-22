@@ -468,7 +468,7 @@ fn place_asked_before_the_text_is_shown_is_seen_with_it() {
         h.exec.send(crate::texts::msg::TextsMsg::Open {
             path,
             at: position,
-            how: params,
+            params,
         });
         h.settle();
         let viewport = h.see::<Viewport>(&h.path("a.rs")).unwrap();

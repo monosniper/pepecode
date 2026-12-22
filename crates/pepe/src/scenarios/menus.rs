@@ -66,7 +66,7 @@ fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
         h.exec.send(TextsMsg::Open {
             path,
             at: None,
-            how: params,
+            params,
         });
         h.settle();
         let full_path = |path: std::path::PathBuf| Some(path.display().to_string());

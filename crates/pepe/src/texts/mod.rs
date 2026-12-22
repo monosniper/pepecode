@@ -164,7 +164,7 @@ impl Component for Texts {
             TextsMsg::Open {
                 path,
                 at: target,
-                how: params,
+                params,
             } => self.read(path, target, params, cx),
             TextsMsg::Loaded { path, answer } => self.loaded(path, answer, cx),
             TextsMsg::Close { paths } => self.close(paths, cx),

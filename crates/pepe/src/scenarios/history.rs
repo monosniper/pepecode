@@ -183,11 +183,7 @@ fn jumps_while_searching_leave_no_history() {
                 show: true,
                 ..OpenParams::default()
             };
-            h.exec.send(TextsMsg::Open {
-                path,
-                at,
-                how: params,
-            });
+            h.exec.send(TextsMsg::Open { path, at, params });
         }),
         // В поле поиска Ctrl+Tab ходит по частям строки, поэтому вкладки листаются из текста.
         ("следующая вкладка", |h| {

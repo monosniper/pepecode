@@ -240,6 +240,6 @@ fn open_file(path: PathBuf, aside: bool, cx: &mut Cx<Files>) {
     cx.send(TextsMsg::Open {
         path,
         at: None,
-        how: params,
+        params,
     });
 }

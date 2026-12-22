@@ -58,7 +58,7 @@ fn any_opening_forgets_the_unfinished_jump() {
         h.exec.send(TextsMsg::Open {
             path,
             at: Some((2, 0).into()),
-            how: params,
+            params,
         });
         let finished = h.run_works();
         h.ask_open("far.txt", false);

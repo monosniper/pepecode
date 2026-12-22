@@ -362,7 +362,7 @@ fn panicked_read_of_the_session_reads_an_empty_one() {
         h.exec.send(crate::texts::msg::TextsMsg::Open {
             path: h.path("a.rs"),
             at: None,
-            how: crate::texts::msg::OpenParams {
+            params: crate::texts::msg::OpenParams {
                 show: true,
                 ..Default::default()
             },
@@ -619,7 +619,7 @@ fn place_of_a_closed_file_comes_back_when_it_is_opened() {
         h.exec.send(crate::texts::msg::TextsMsg::Open {
             path,
             at: position,
-            how: params,
+            params,
         });
         h.settle();
         let caret = h
@@ -1030,7 +1030,7 @@ fn rescue_without_a_project_is_asked_about_again() {
             h.exec.send(crate::texts::msg::TextsMsg::Open {
                 path: h.path("a.rs"),
                 at: None,
-                how: crate::texts::msg::OpenParams {
+                params: crate::texts::msg::OpenParams {
                     show: true,
                     ..Default::default()
                 },

@@ -1518,12 +1518,12 @@ impl Harness {
     /// Просит открыть файл в активной панели, а с `in_other_pane` - в соседней.
     pub fn ask_open(&mut self, name: &str, in_other_pane: bool) {
         let (path, at) = (self.path(name), None);
-        let how = OpenParams {
+        let params = OpenParams {
             in_other_pane,
             show: true,
             ..OpenParams::default()
         };
-        self.exec.send(TextsMsg::Open { path, at, how });
+        self.exec.send(TextsMsg::Open { path, at, params });
     }
 
     /// Переименовывает файл или папку на диске и сообщает об этом событием.

@@ -1555,7 +1555,7 @@ fn selected_file_opens_with_the_caret_at_its_place() {
             h.exec.send(TextsMsg::Open {
                 path,
                 at: position,
-                how: params,
+                params,
             });
             h.settle();
             assert_eq!(

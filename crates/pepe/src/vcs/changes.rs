@@ -117,7 +117,7 @@ impl Vcs {
         cx.send(TextsMsg::Open {
             path,
             at: None,
-            how: params,
+            params,
         });
     }
 

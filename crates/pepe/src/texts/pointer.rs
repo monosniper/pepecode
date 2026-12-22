@@ -487,7 +487,7 @@ impl Texts {
                     cx.send(TextsMsg::Open {
                         path,
                         at: target,
-                        how: params,
+                        params,
                     });
                 }
                 // Ctrl+щелчок переходит по ссылке или к определению.

@@ -245,7 +245,7 @@ impl Component for Status {
             cx.send(TextsMsg::Open {
                 path,
                 at: None,
-                how: params,
+                params,
             });
         }
     }

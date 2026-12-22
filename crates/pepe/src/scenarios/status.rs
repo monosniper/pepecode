@@ -303,7 +303,7 @@ fn jump_keeps_the_message() {
             h.exec.send(TextsMsg::Open {
                 path,
                 at: Some((1, 0).into()),
-                how: params,
+                params,
             });
             assert!(h.notice().is_some());
         },

@@ -683,7 +683,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         ] {
             h.open(name, false);
         }
-        let how = OpenParams {
+        let params = OpenParams {
             show: true,
             ..OpenParams::default()
         };
@@ -691,7 +691,7 @@ fn tabs_of_foreign_files_are_signed_in_the_foreign_tint_and_own_in_the_plain_one
         h.exec.send(TextsMsg::Open {
             path,
             at: None,
-            how,
+            params,
         });
         h.settle();
         let tabs = tab_bar_area(false);

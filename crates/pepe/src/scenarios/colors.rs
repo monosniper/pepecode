@@ -140,7 +140,7 @@ fn open_files(h: &mut Harness, names: &[String], shown: &str) {
         h.exec.send(TextsMsg::Open {
             path: h.path(name),
             at: None,
-            how: OpenParams {
+            params: OpenParams {
                 show,
                 ..OpenParams::default()
             },

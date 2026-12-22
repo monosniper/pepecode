@@ -502,12 +502,12 @@ impl ObserverProbe {
             KeyAction::CommonCancel => _ = self.file_list.remove(&(), cx),
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
                 let (path, at) = (root.join(&rows[list.selected()]), None);
-                let how = OpenParams {
+                let params = OpenParams {
                     show: true,
                     in_other_pane: action == KeyAction::ListOpenAside,
                     ..OpenParams::default()
                 };
-                cx.send(TextsMsg::Open { path, at, how });
+                cx.send(TextsMsg::Open { path, at, params });
             }
             _ => {
                 let shape = Rows::PartialLast {

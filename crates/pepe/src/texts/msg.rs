@@ -75,7 +75,7 @@ pub enum TextsMsg {
     Open {
         path: PathBuf,
         at: Option<JumpTarget>,
-        how: OpenParams,
+        params: OpenParams,
     },
     Loaded {
         path: PathBuf,

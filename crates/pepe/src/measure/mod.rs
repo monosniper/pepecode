@@ -96,7 +96,7 @@ impl MeasuredWindow {
         self.headless.exec.send(TextsMsg::Open {
             path,
             at: None,
-            how: params,
+            params,
         });
     }
 

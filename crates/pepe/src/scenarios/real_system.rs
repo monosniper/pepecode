@@ -102,7 +102,7 @@ fn open_project(
         .window_loop
         .exec
         .send(ConfigMsg::Settings(settings(&project)));
-    let (path, how) = (
+    let (path, params) = (
         project.path(file),
         OpenParams {
             show: true,
@@ -112,7 +112,7 @@ fn open_project(
     project.window_loop.exec.send(TextsMsg::Open {
         path: path.clone(),
         at: None,
-        how,
+        params,
     });
     project.wait_until("файл открыт", |exec| {
         exec.read::<Text>(&path).is_some()
@@ -139,11 +139,14 @@ fn fake_system_project(h: &Harness, name: &str) -> LoopFixture {
         wake_receiver,
         temp_dir: TempDir::new("edge-faked"),
     };
-    let (path, how) = (h.path(name), OpenParams::default());
+    let (path, params) = (h.path(name), OpenParams::default());
     project.window_loop.exec.send(TextsMsg::Open {
         path: path.clone(),
         at: None,
-        how: OpenParams { show: true, ..how },
+        params: OpenParams {
+            show: true,
+            ..params
+        },
     });
     project.wait_until("файл открыт", |exec| {
         exec.read::<Text>(&path).is_some()

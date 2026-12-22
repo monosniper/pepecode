@@ -337,7 +337,7 @@ impl Config {
         cx.send(TextsMsg::Open {
             path,
             at: None,
-            how: params,
+            params,
         });
     }
 
@@ -357,7 +357,7 @@ impl Config {
         cx.send(TextsMsg::Open {
             path,
             at: None,
-            how: params,
+            params,
         });
     }
 
@@ -398,7 +398,7 @@ impl Config {
         cx.send(TextsMsg::Open {
             path: script,
             at: None,
-            how: params,
+            params,
         });
     }
 

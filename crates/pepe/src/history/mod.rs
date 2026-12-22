@@ -112,7 +112,7 @@ impl Component for History {
             cx.send(TextsMsg::Open {
                 path,
                 at: target,
-                how: params,
+                params,
             });
         }
     }

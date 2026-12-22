@@ -37,7 +37,7 @@ fn theme_name(h: &Harness) -> String {
 
 /// Открывает вкладку файла настроек.
 fn open_settings_tab(h: &mut Harness) {
-    let how = OpenParams {
+    let params = OpenParams {
         show: true,
         ..OpenParams::default()
     };
@@ -45,7 +45,7 @@ fn open_settings_tab(h: &mut Harness) {
     h.exec.send(TextsMsg::Open {
         path,
         at: None,
-        how,
+        params,
     });
     h.work();
 }

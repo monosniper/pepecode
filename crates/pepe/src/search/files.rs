@@ -273,7 +273,7 @@ impl Search {
         cx.send(TextsMsg::Open {
             path,
             at: target,
-            how: params,
+            params,
         });
     }
 
