@@ -384,9 +384,9 @@ impl Texts {
         let position = open_text.caret_position_at(at, rect, now, views);
         // Над ссылкой, которую подчеркнул переход, указатель - рука.
         let is_over_link = decorations.link.is_some_and(|(line, start, end)| {
-            let position = open_text.char_for_word(at, rect, now, views);
+            let pointed_char = open_text.char_for_word(at, rect, now, views);
 
-            position.line == line && (start..end).contains(&position.column)
+            pointed_char.line == line && (start..end).contains(&pointed_char.column)
         });
         let cursor_icon = match is_over_link {
             true => CursorIcon::Pointer,

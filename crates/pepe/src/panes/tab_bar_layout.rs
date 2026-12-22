@@ -14,7 +14,7 @@ use pepe_ui::draw::{
 
 use crate::exec::view::Point;
 
-/// Ширины вкладок файлов `row`.
+/// Ширины вкладок файлов `paths`.
 fn tab_widths(paths: &[PathBuf], style: &UiStyle, fonts: &Fonts) -> Vec<f32> {
     let width = |path| {
         tab_width(

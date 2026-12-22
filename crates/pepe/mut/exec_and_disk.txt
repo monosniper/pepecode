@@ -515,7 +515,7 @@
 -                None if open_text.editor().is_dirty() => {
 -                    open_text.write(pending_save.overwrite, cx)
 -                }
-+                None if pending_save.overwrite && false => open_text.write(pending_save.overwrite, cx),
++                None if pending_save.overwrite.read_only && false => open_text.write(pending_save.overwrite, cx),
 
 # exec_and_disk.3.05 содержимое сравнивается только у чистого
 @ disk/check.rs

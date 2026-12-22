@@ -160,8 +160,8 @@
 -        if let (Some(bit), Some(_)) = (
 -            kind_bit.filter(|&bit| bit < USAGE_KINDS.len()),
 -            self.hidden(),
-+        if let (Some(bit), true) = (kind_bit, false)
-         ) {
+-        ) {
++        if let (Some(bit), true) = (kind_bit, false) {
 
 # popups.6.25 набранное ищется только в тексте строки
 @ popup/menu.rs
