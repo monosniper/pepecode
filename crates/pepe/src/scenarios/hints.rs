@@ -1,4 +1,5 @@
-//! Подсказки: о слове после паузы указателя, карточка, параметры у курсора, подсказки в коде.
+//! Подсказка о слове после паузы указателя, подсказка параметров у курсора, подсказки в коде и
+//! оформленные докблоки.
 
 use pepe_lib::hints::hover::HOVER_DELAY;
 use serde_json::json;
@@ -24,23 +25,23 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha beta\ngamma\n"), ("b.rs", "b\n")];
 
-const TIP: AreaKey = AreaKey {
+const HINT_POPUP: AreaKey = AreaKey {
     component: ComponentId::Hints,
     area: AreaId::InfoPopup,
 };
 
-/// Место карточки подсказки о слове.
-fn card(h: &Harness) -> Option<crate::exec::view::Rect> {
+/// Прямоугольник карточки подсказки о слове.
+fn card_rect(h: &Harness) -> Option<crate::exec::view::Rect> {
     let id = PlaceId {
-        area: TIP,
-        parent: TIP,
+        area: HINT_POPUP,
+        parent: HINT_POPUP,
     };
 
     h.see::<Place>(&id).map(|place| place.rect)
 }
 
-/// Подсказка о слове показана.
-fn shown(h: &mut Harness) {
+/// Открывает `a.rs` и показывает подсказку о его первом слове.
+fn show_hint(h: &mut Harness) {
     h.open("a.rs", false);
     h.point("a.rs", 0, 0);
     h.settle();
@@ -52,14 +53,14 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
     in_both_orders(FILES, |h| {
         h.open("a.rs", false);
         h.settle();
-        let at = h.at(&h.text_area("a.rs"), 0, 0);
-        h.exec.move_pointer(at);
+        let word_start = h.at(&h.text_area("a.rs"), 0, 0);
+        h.exec.move_pointer(word_start);
         h.advance_and_wake(HOVER_DELAY - std::time::Duration::from_millis(1));
         h.settle();
         assert_eq!((h.hover_requests(), h.hint()), (0, None), "рано");
-        // Указатель сдвинулся внутри слова: срок прежний.
-        let inside = h.at(&h.text_area("a.rs"), 0, 2);
-        h.exec.move_pointer(inside);
+        // Движение внутри слова не продлевает паузу.
+        let word_middle = h.at(&h.text_area("a.rs"), 0, 2);
+        h.exec.move_pointer(word_middle);
         h.wait(1);
         h.settle();
         assert_eq!(h.hover_requests(), 1);
@@ -69,12 +70,12 @@ fn hint_is_asked_when_the_pointer_rests_on_the_word() {
 
 #[test]
 fn sideways_scroll_takes_the_hint_off() {
-    let long = format!("alpha {}\n", "x".repeat(400));
-    in_both_orders(&[("a.rs", &long)], |h| {
-        shown(h);
-        let at = h.at(&h.text_area("a.rs"), 0, 3);
+    let long_line = format!("alpha {}\n", "x".repeat(400));
+    in_both_orders(&[("a.rs", &long_line)], |h| {
+        show_hint(h);
+        let point = h.at(&h.text_area("a.rs"), 0, 3);
         h.exec.wheel(
-            at,
+            point,
             MouseScrollDelta::LineDelta(-3.0, 0.0),
             TouchPhase::Moved,
         );
@@ -85,11 +86,11 @@ fn sideways_scroll_takes_the_hint_off() {
     });
 }
 
-/// Сохранённый ответ показан, на нём `Hints` запаниковал: свежий всё же приходит.
+/// `Hints` запаниковал, показывая сохранённый ответ: свежий ответ всё равно приходит.
 #[test]
 fn fresh_answer_after_a_panic_is_asked_again() {
     in_both_orders(FILES, |h| {
-        shown(h);
+        show_hint(h);
         h.point("a.rs", 5, 0);
         h.mark("!");
         h.panic_at(ComponentId::Hints, ComponentCall::Handle, 0);
@@ -105,16 +106,16 @@ fn fresh_answer_after_a_panic_is_asked_again() {
 #[test]
 fn card_holds_the_hint_under_the_pointer() {
     in_both_orders(FILES, |h| {
-        shown(h);
-        let rect = card(h).expect("карточка");
-        let inside = Point {
+        show_hint(h);
+        let rect = card_rect(h).expect("карточка");
+        let card_center = Point {
             x: rect.x + rect.width / 2.0,
             y: rect.y + rect.height / 2.0,
         };
-        h.exec.move_pointer(inside);
+        h.exec.move_pointer(card_center);
         h.settle();
         assert!(h.hint().is_some(), "над карточкой");
-        // Мимо текста и карточки - убрана.
+        // Указатель вне текста и карточки убирает подсказку.
         h.exec.move_pointer(Point { x: 400.0, y: 5.0 });
         assert_eq!(h.hint(), None);
     });
@@ -123,7 +124,7 @@ fn card_holds_the_hint_under_the_pointer() {
 #[test]
 fn ctrl_takes_the_hint_off() {
     in_both_orders(FILES, |h| {
-        shown(h);
+        show_hint(h);
         h.exec.modifiers(Mods::CTRL);
         assert_eq!(h.hint(), None);
         h.exec.modifiers(Mods::default());
@@ -133,8 +134,9 @@ fn ctrl_takes_the_hint_off() {
     });
 }
 
-/// Сервер PHP с подсказкой параметров по "(", курсор - в `a.php` на (0, `column`).
-fn php(h: &mut Harness, column: usize) {
+/// Запускает сервер PHP, который подсказывает параметры по "(", и ставит курсор на столбец `column`
+/// первой строки `a.php`.
+fn open_php_at(h: &mut Harness, column: usize) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.servers[module].command = "intelephense --stdio".into();
@@ -157,12 +159,12 @@ fn php(h: &mut Harness, column: usize) {
     h.settle();
 }
 
-const PHP: &[(&str, &str)] = &[("a.php", "<?php f\n")];
+const PHP_FILES: &[(&str, &str)] = &[("a.php", "<?php f\n")];
 
 #[test]
 fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
-    in_both_orders(PHP, |h| {
-        php(h, 7);
+    in_both_orders(PHP_FILES, |h| {
+        open_php_at(h, 7);
         h.type_in("x");
         h.settle();
         assert!(
@@ -176,11 +178,11 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
         assert_eq!(h.signed(), "f($a) 1 из 2");
         h.key("Down");
         assert_eq!(h.signed(), "f($a, $b) 2 из 2");
-        let active = h.see::<SignatureHint>(&()).and_then(|it| it.active.clone());
-        assert_eq!(active, Some(6..8), "текущий параметр");
+        let active_parameter = h.see::<SignatureHint>(&()).and_then(|it| it.active.clone());
+        assert_eq!(active_parameter, Some(6..8), "текущий параметр");
         h.key("Up");
         assert_eq!(h.signed(), "f($a) 1 из 2");
-        // Курсор сдвинулся - спрошено заново.
+        // Курсор сдвинулся, и сервер спрошен заново.
         h.type_in("1");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
@@ -191,11 +193,11 @@ fn signature_comes_by_the_call_sign_and_turns_its_overloads() {
     });
 }
 
-/// Одна перегрузка: стрелки - курсору текста, подсказка их не берёт.
+/// Когда перегрузка одна, стрелки двигают курсор в тексте, а не листают подсказку.
 #[test]
 fn one_overload_leaves_the_arrows_to_the_text() {
     in_both_orders(&[("a.php", "<?php f\n\n")], |h| {
-        php(h, 7);
+        open_php_at(h, 7);
         let help = json!({"signatures": [{"label": "f($a)"}]});
         h.answers("textDocument/signatureHelp", Ok(help));
         h.key("Ctrl+P");
@@ -209,18 +211,18 @@ fn one_overload_leaves_the_arrows_to_the_text() {
 
 #[test]
 fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
-    in_both_orders(PHP, |h| {
-        php(h, 7);
+    in_both_orders(PHP_FILES, |h| {
+        open_php_at(h, 7);
         h.key("Ctrl+P");
         h.work();
-        // Ответ ещё у сервера, курсор ушёл.
+        // Курсор уходит, пока сервер ещё не ответил.
         h.key("Left");
         h.settle();
         assert_eq!(h.signed(), "", "ответ о прежнем месте");
         h.key("Ctrl+P");
         h.settle();
         assert_eq!(h.signed(), "f($a) 1 из 2");
-        // Вызова нет - исчезает.
+        // Вызова под курсором больше нет, и подсказка исчезает.
         h.answers("textDocument/signatureHelp", Ok(serde_json::Value::Null));
         h.key("Ctrl+P");
         h.settle();
@@ -228,7 +230,7 @@ fn signature_by_ctrl_p_and_its_answer_only_for_the_place_asked() {
     });
 }
 
-fn inlays_on(h: &mut Harness) {
+fn enable_inlays(h: &mut Harness) {
     let module = Language::Rust.module();
     h.configure(|settings| {
         settings.languages[module] = true;
@@ -236,57 +238,71 @@ fn inlays_on(h: &mut Harness) {
     });
 }
 
-/// Поддельной сервер отвечает одной подсказкой в начале текста: сколько в нём байт.
-fn inlays(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
-    let list = h
+/// Подсказки в коде текста `name`: строка, столбец и надпись. Поддельный сервер отвечает одной
+/// подсказкой в начале текста - сколько в нём байт.
+fn inlay_labels(h: &Harness, name: &str) -> Vec<(usize, usize, String)> {
+    let inlays = h
         .see::<InlayHints>(&h.path(name))
         .map(|it| it.list.to_vec());
-    let place = |it: pepe_core::Inlay| (it.at.line, it.at.column, it.label.into_string());
+    let describe =
+        |inlay: pepe_core::Inlay| (inlay.at.line, inlay.at.column, inlay.label.into_string());
 
-    list.unwrap_or_default().into_iter().map(place).collect()
+    inlays
+        .unwrap_or_default()
+        .into_iter()
+        .map(describe)
+        .collect()
 }
 
 #[test]
 fn inlays_follow_edits_until_the_answer_and_go_with_the_setting() {
     in_both_orders(FILES, |h| {
-        inlays_on(h);
+        enable_inlays(h);
         h.open("a.rs", false);
         h.settle();
-        assert_eq!(inlays(h, "a.rs"), [(0, 0, "17 байт".into())]);
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "17 байт".into())]);
         let area = h.text_area("a.rs");
-        let drawn: Vec<String> = (h.exec.drawn(&area).flat_map(harness::lines))
+        let drawn_texts: Vec<String> = (h.exec.drawn(&area).flat_map(harness::lines))
             .map(|(_, text)| text)
             .collect();
         assert!(
-            drawn.iter().any(|text| text.contains("17")),
-            "в тексте: {drawn:?}"
+            drawn_texts.iter().any(|text| text.contains("17")),
+            "в тексте: {drawn_texts:?}"
         );
         h.key("Right");
         h.type_in("xy");
-        assert_eq!(inlays(h, "a.rs"), [(0, 0, "17 байт".into())], "до правки");
+        assert_eq!(
+            inlay_labels(h, "a.rs"),
+            [(0, 0, "17 байт".into())],
+            "до правки"
+        );
         h.key("Home");
         h.type_in("z");
         assert_eq!(
-            inlays(h, "a.rs"),
+            inlay_labels(h, "a.rs"),
             [(0, 1, "17 байт".into())],
             "едет за правкой"
         );
         h.settle();
         h.advance_and_wake(TYPING_DELAY);
         h.settle();
-        assert_eq!(inlays(h, "a.rs"), [(0, 0, "20 байт".into())], "новый ответ");
+        assert_eq!(
+            inlay_labels(h, "a.rs"),
+            [(0, 0, "20 байт".into())],
+            "новый ответ"
+        );
         h.configure(|settings| {
             settings.languages[Language::Rust.module()] = true;
             settings.inlays = false;
         });
-        assert_eq!(inlays(h, "a.rs"), []);
+        assert_eq!(inlay_labels(h, "a.rs"), []);
     });
 }
 
 const DOCBLOCK: &str = "<?php\nclass A\n{\n    /**\n     * Описание.\n     *\n     * @param int $a первый\n     */\n    function a($a) {}\n}\n";
 
-/// Строки 4-7 докблока свёрнуты в высокую строку 3.
-fn rendered(h: &Harness, name: &str) -> bool {
+/// Оформлен ли докблок: его строки 4-7 свёрнуты в высокую строку 3.
+fn is_docblock_rendered(h: &Harness, name: &str) -> bool {
     let rows = &h.see::<Viewport>(&h.path(name)).expect("вид").rows;
     assert!(
         rows.iter().any(|row| row.line == 8),
@@ -296,7 +312,7 @@ fn rendered(h: &Harness, name: &str) -> bool {
     !rows.iter().any(|row| (4..=7).contains(&row.line))
 }
 
-fn php_on(h: &mut Harness) {
+fn enable_php(h: &mut Harness) {
     let module = Language::Php.module();
     h.configure(|settings| {
         settings.languages[module] = true;
@@ -304,8 +320,8 @@ fn php_on(h: &mut Harness) {
     });
 }
 
-fn menu_has(h: &Harness, act: KeyAction) -> Option<String> {
-    let label = pepe_lib::popup::menu_label(act, false).0.to_owned();
+fn menu_label(h: &Harness, action: KeyAction) -> Option<String> {
+    let label = pepe_lib::popup::menu_label(action, false).0.to_owned();
     let menu = h.see::<OpenMenu>(&())?;
 
     menu.items
@@ -317,44 +333,50 @@ fn menu_has(h: &Harness, act: KeyAction) -> Option<String> {
 #[test]
 fn library_docblocks_are_rendered_and_toggled_by_click_and_menu() {
     in_both_orders(&[("vendor/lib.php", DOCBLOCK)], |h| {
-        php_on(h);
+        enable_php(h);
         h.open("vendor/lib.php", false);
         h.settle();
-        assert!(rendered(h, "vendor/lib.php"), "после открытия");
+        assert!(is_docblock_rendered(h, "vendor/lib.php"), "после открытия");
         h.click(&h.text_area("vendor/lib.php"), 3, 6);
-        assert!(!rendered(h, "vendor/lib.php"), "щелчок - текстом");
+        assert!(
+            !is_docblock_rendered(h, "vendor/lib.php"),
+            "щелчок - текстом"
+        );
         let menu = AreaKey::new(ComponentId::Popup, AreaId::Menu);
-        let at = h.at(&h.text_area("vendor/lib.php"), 0, 1);
-        h.click_at(at, Button::Right);
-        let raw = menu_has(h, KeyAction::DocsRaw).expect("пункт `текстом`");
-        h.click_label(&menu, &raw);
-        h.click_at(at, Button::Right);
-        assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
-        let all = menu_has(h, KeyAction::DocsRendered).expect("пункт `оформленными`");
-        h.click_label(&menu, &all);
-        assert!(rendered(h, "vendor/lib.php"), "весь файл оформлен");
+        let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
+        h.click_at(point, Button::Right);
+        let raw_label = menu_label(h, KeyAction::DocsRaw).expect("пункт `текстом`");
+        h.click_label(&menu, &raw_label);
+        h.click_at(point, Button::Right);
+        assert_eq!(menu_label(h, KeyAction::DocsRaw), None);
+        let rendered_label = menu_label(h, KeyAction::DocsRendered).expect("пункт `оформленными`");
+        h.click_label(&menu, &rendered_label);
+        assert!(
+            is_docblock_rendered(h, "vendor/lib.php"),
+            "весь файл оформлен"
+        );
     });
 }
 
 #[test]
 fn project_files_keep_their_docblocks_as_text() {
     in_both_orders(&[("own.php", DOCBLOCK)], |h| {
-        php_on(h);
+        enable_php(h);
         h.open("own.php", false);
         h.settle();
-        assert!(!rendered(h, "own.php"));
-        let at = h.at(&h.text_area("own.php"), 0, 1);
-        h.click_at(at, Button::Right);
-        assert_eq!(menu_has(h, KeyAction::DocsRaw), None);
+        assert!(!is_docblock_rendered(h, "own.php"));
+        let point = h.at(&h.text_area("own.php"), 0, 1);
+        h.click_at(point, Button::Right);
+        assert_eq!(menu_label(h, KeyAction::DocsRaw), None);
     });
 }
 
-/// Сменился другой текст: подсказка о слове стоит.
+/// Изменение другого текста не убирает подсказку о слове.
 #[test]
 fn hint_stays_when_another_text_changes() {
     in_both_orders(FILES, |h| {
         h.open("b.rs", false);
-        shown(h);
+        show_hint(h);
         h.change_on_disk("b.rs", "bb\n");
         assert_eq!(h.text("b.rs"), "bb\n");
         assert!(h.hint().is_some());
@@ -363,8 +385,8 @@ fn hint_stays_when_another_text_changes() {
 
 #[test]
 fn moved_caret_asks_the_signature_again_and_a_refusal_takes_it_off() {
-    in_both_orders(PHP, |h| {
-        php(h, 7);
+    in_both_orders(PHP_FILES, |h| {
+        open_php_at(h, 7);
         h.key("Ctrl+P");
         h.settle();
         assert_eq!(h.take_requests("textDocument/signatureHelp").len(), 1);
@@ -385,8 +407,8 @@ fn moved_caret_asks_the_signature_again_and_a_refusal_takes_it_off() {
 
 #[test]
 fn single_signature_leaves_the_arrows_to_the_text() {
-    in_both_orders(PHP, |h| {
-        php(h, 7);
+    in_both_orders(PHP_FILES, |h| {
+        open_php_at(h, 7);
         h.answers(
             "textDocument/signatureHelp",
             Ok(json!({"signatures": [{"label": "f($a)"}]})),
@@ -406,11 +428,11 @@ fn single_signature_leaves_the_arrows_to_the_text() {
     });
 }
 
-/// Ответ о прежнем тексте не ставится: подсказки стоят, где их сдвинули правки.
+/// Ответ о прежнем тексте не показывается: подсказки остаются там, куда их сдвинули правки.
 #[test]
 fn inlays_of_the_former_text_are_not_shown() {
     in_both_orders(FILES, |h| {
-        inlays_on(h);
+        enable_inlays(h);
         h.open("a.rs", false);
         h.settle();
         h.type_in("x");
@@ -418,45 +440,46 @@ fn inlays_of_the_former_text_are_not_shown() {
         h.work();
         h.type_in("y");
         h.release();
-        assert_eq!(inlays(h, "a.rs"), [(0, 2, "17 байт".into())]);
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 2, "17 байт".into())]);
         h.settle();
         h.advance_and_wake(TYPING_DELAY);
         h.settle();
-        assert_eq!(inlays(h, "a.rs"), [(0, 0, "19 байт".into())]);
+        assert_eq!(inlay_labels(h, "a.rs"), [(0, 0, "19 байт".into())]);
     });
 }
 
-/// Ряды оформленного блока.
+/// Высота оформленного докблока в рядах текста.
 fn block_rows(h: &Harness, name: &str) -> usize {
-    let view = h.see::<Viewport>(&h.path(name)).expect("вид");
-    let rows = &view.rows;
-    let at = rows
+    let viewport = h.see::<Viewport>(&h.path(name)).expect("вид");
+    let rows = &viewport.rows;
+    let block_index = rows
         .iter()
         .position(|row| row.line == 3)
         .expect("строка блока");
 
-    (rows[at + 1].top - rows[at].top) as usize / view.grid.line
+    (rows[block_index + 1].top - rows[block_index].top) as usize / viewport.grid.line
 }
 
 #[test]
 fn docblock_height_follows_the_width_and_the_code_size() {
-    let long = "Описание, которое при узкой области переносится на несколько строк. ".repeat(6);
-    let spot = DOCBLOCK.replace("Описание.", long.trim());
-    in_both_orders(&[("vendor/lib.php", &spot)], |h| {
-        php_on(h);
+    let description =
+        "Описание, которое при узкой области переносится на несколько строк. ".repeat(6);
+    let docblock = DOCBLOCK.replace("Описание.", description.trim());
+    in_both_orders(&[("vendor/lib.php", &docblock)], |h| {
+        enable_php(h);
         h.open("vendor/lib.php", false);
         h.settle();
-        let wide = block_rows(h, "vendor/lib.php");
+        let wide_rows = block_rows(h, "vendor/lib.php");
         h.resize(600.0, 800.0);
         h.settle();
-        let narrow = block_rows(h, "vendor/lib.php");
-        assert!(narrow > wide, "{narrow} > {wide}");
+        let narrow_rows = block_rows(h, "vendor/lib.php");
+        assert!(narrow_rows > wide_rows, "{narrow_rows} > {wide_rows}");
         h.exec.modifiers(Mods::CTRL);
-        let at = h.at(&h.text_area("vendor/lib.php"), 0, 1);
-        h.wheel(at, 3.0);
+        let point = h.at(&h.text_area("vendor/lib.php"), 0, 1);
+        h.wheel(point, 3.0);
         h.exec.modifiers(Mods::default());
         h.settle();
-        assert_ne!(block_rows(h, "vendor/lib.php"), narrow, "кегль другой");
+        assert_ne!(block_rows(h, "vendor/lib.php"), narrow_rows, "кегль другой");
     });
 }
 
@@ -466,8 +489,8 @@ fn link_of_the_card_opens_the_page() {
         let hover =
             json!({"contents": {"kind": "markdown", "value": "[сайт](https://x.y) и текст"}});
         h.answers("textDocument/hover", Ok(hover));
-        shown(h);
-        let rect = card(h).expect("карточка");
+        show_hint(h);
+        let rect = card_rect(h).expect("карточка");
         let link = Point {
             x: rect.x + 14.0,
             y: rect.y + 14.0,
@@ -479,20 +502,23 @@ fn link_of_the_card_opens_the_page() {
     });
 }
 
-/// Строки, нарисованные окошком подсказки.
+/// Строки, нарисованные в окошке подсказки.
 fn card_lines(h: &Harness) -> Vec<String> {
-    let drawn = h.exec.drawn(&TIP).flat_map(harness::lines);
+    let lines = h.exec.drawn(&HINT_POPUP).flat_map(harness::lines);
 
-    drawn.map(|(_, text)| text).collect()
+    lines.map(|(_, text)| text).collect()
 }
 
-/// Замечания сервера о нынешнем тексте `a.rs`: ошибка на каждом слове строк 0 и 1.
-fn faults(h: &mut Harness) {
+/// Сервер присылает замечания о нынешнем тексте `a.rs`: по ошибке на первом слове строк 0 и 1.
+fn send_problems(h: &mut Harness) {
     let path = h.path("a.rs");
     let revision = h.see::<Text>(&path).map(|text| text.revision());
-    let problem = |line: usize, end: usize, message: &str| pepe_lib::diag::Problem {
+    let problem = |line: usize, end_column: usize, message: &str| pepe_lib::diag::Problem {
         start: pepe_core::TextPosition { line, column: 0 },
-        end: pepe_core::TextPosition { line, column: end },
+        end: pepe_core::TextPosition {
+            line,
+            column: end_column,
+        },
         is_error: true,
         message: message.into(),
         code: None,
@@ -506,24 +532,24 @@ fn faults(h: &mut Harness) {
     while h.exec.receive_background() {}
 }
 
-/// Замечание под указателем рисует окошко подсказки о слове, одно на обоих: без
-/// подсказки - одной своей строкой, с ней - первой строкой той же карточки; при открытом меню
-/// окошка нет.
+/// Замечание под указателем показывается в том же окошке, что и подсказка о слове: без подсказки -
+/// единственной строкой, с подсказкой - первой. При открытом меню окошка нет.
 #[test]
 fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
     in_both_orders(FILES, |h| {
         h.answers("textDocument/hover", Ok(json!(null)));
         h.open("a.rs", false);
-        faults(h);
+        send_problems(h);
         h.point("a.rs", 0, 1);
         h.settle();
         assert_eq!(h.hint(), None, "подсказки о слове нет");
         assert_eq!(card_lines(h), ["нет alpha"]);
-        assert!(card(h).is_some());
-        // Карточка у alpha лежит над gamma и держит указатель: сначала - слово без замечания.
+        assert!(card_rect(h).is_some());
+        // Карточка у alpha закрывает gamma и удерживает указатель, поэтому сначала указатель уходит
+        // на слово без замечания.
         h.point("a.rs", 0, 7);
         h.settle();
-        assert!(card(h).is_none(), "{:?}", card_lines(h));
+        assert!(card_rect(h).is_none(), "{:?}", card_lines(h));
         h.answers("textDocument/hover", Ok(json!({"contents": "про слово"})));
         h.point("a.rs", 1, 1);
         h.settle();
@@ -536,7 +562,7 @@ fn problem_under_the_pointer_is_a_line_of_the_hint_card() {
         );
         assert!(lines.iter().any(|line| line.contains("слово")), "{lines:?}");
         h.menu_at_caret("a.rs");
-        assert!(card(h).is_none(), "при меню окошка нет");
+        assert!(card_rect(h).is_none(), "при меню окошка нет");
         assert!(card_lines(h).is_empty());
     });
 }

@@ -1,5 +1,5 @@
-//! Меню и кнопки окна: пути из меню вкладки и строки дерева, цвет строк мест, кнопка настроек в
-//! подвале, раздел "Окружение" и действие, повторённое после установки программы.
+//! Меню и кнопки окна: копирование путей из меню вкладки и строки дерева, цвет строк в списке мест,
+//! кнопка настроек, раздел "Окружение" и повтор действия после установки программы.
 
 use pepe_ui::{
     draw::parts::Control,
@@ -21,8 +21,8 @@ use crate::{
     viewers::view::{ViewerContent, ViewerContentView},
 };
 
-/// Пункт `text` открытого меню выбран клавишами и нажат; всё начатое кончено.
-fn pick(h: &mut Harness, text: &str) {
+/// Выбирает в открытом меню пункт `text` и выполняет всё, что он начал.
+fn choose_item(h: &mut Harness, text: &str) {
     let items: Vec<String> = h
         .see::<OpenMenu>(&())
         .expect("меню")
@@ -42,70 +42,104 @@ fn pick(h: &mut Harness, text: &str) {
     assert!(h.see::<OpenMenu>(&()).is_none(), "меню закрыто");
 }
 
-/// Правая кнопка в точке `at`, затем пункт `text`: что скопировано.
-fn copied_by(h: &mut Harness, at: Point, text: &str) -> Option<String> {
-    h.click_at(at, Button::Right);
-    pick(h, text);
+/// Открывает меню в точке `target`, выбирает пункт `text` и возвращает скопированное.
+fn copy_by_menu(h: &mut Harness, target: Point, text: &str) -> Option<String> {
+    h.click_at(target, Button::Right);
+    choose_item(h, text);
 
     h.copied()
 }
 
-/// Меню вкладки и строки дерева копируют полный путь, путь от корня и имя; путь от корня файла
-/// вне проекта - полный; среди выделенных строк - пути всех.
+/// Меню вкладки и строки дерева копируют полный путь, путь от корня проекта и имя. Для файла вне
+/// проекта путь от корня - тоже полный, а при нескольких выделенных строках копируются пути всех.
 #[test]
 fn tab_and_tree_menus_copy_the_path_its_root_form_and_the_name() {
-    let outside = Harness::folder(&[("c.rs", "")]);
-    let outside = &outside;
+    let outside_dir = Harness::folder(&[("c.rs", "")]);
+    let outside_dir = &outside_dir;
     in_both_orders(&[("src/a.rs", ""), ("b.rs", "")], |h| {
         h.open("src/a.rs", false);
-        let path = outside.join("c.rs");
-        let how = OpenParams {
+        let path = outside_dir.join("c.rs");
+        let params = OpenParams {
             show: true,
             ..OpenParams::default()
         };
         h.exec.send(TextsMsg::Open {
             path,
             at: None,
-            how,
+            how: params,
         });
         h.settle();
-        let full = |path: std::path::PathBuf| Some(path.display().to_string());
-        let tab = [UiText::CopyPath, UiText::CopyPathFromRoot, UiText::CopyName].map(t);
-        let a = h.tab("a.rs");
-        assert_eq!(copied_by(h, a, tab[0]), full(h.path("src/a.rs")));
-        assert_eq!(copied_by(h, a, tab[1]).as_deref(), Some("src/a.rs"));
-        assert_eq!(copied_by(h, a, tab[2]).as_deref(), Some("a.rs"));
-        let c = h.tab("c.rs");
-        assert_eq!(copied_by(h, c, tab[1]), full(outside.join("c.rs")));
-        assert_eq!(copied_by(h, c, tab[2]).as_deref(), Some("c.rs"));
+        let full_path = |path: std::path::PathBuf| Some(path.display().to_string());
+        let copy_items = [UiText::CopyPath, UiText::CopyPathFromRoot, UiText::CopyName].map(t);
+        let inner_tab = h.tab("a.rs");
+        assert_eq!(
+            copy_by_menu(h, inner_tab, copy_items[0]),
+            full_path(h.path("src/a.rs"))
+        );
+        assert_eq!(
+            copy_by_menu(h, inner_tab, copy_items[1]).as_deref(),
+            Some("src/a.rs")
+        );
+        assert_eq!(
+            copy_by_menu(h, inner_tab, copy_items[2]).as_deref(),
+            Some("a.rs")
+        );
+        let outer_tab = h.tab("c.rs");
+        assert_eq!(
+            copy_by_menu(h, outer_tab, copy_items[1]),
+            full_path(outside_dir.join("c.rs"))
+        );
+        assert_eq!(
+            copy_by_menu(h, outer_tab, copy_items[2]).as_deref(),
+            Some("c.rs")
+        );
 
-        let src = h.row("src");
-        assert_eq!(copied_by(h, src, tab[0]), full(h.path("src")));
-        assert_eq!(copied_by(h, src, tab[1]).as_deref(), Some("src"));
-        assert_eq!(copied_by(h, src, tab[2]).as_deref(), Some("src"));
-        let b = h.row("b.rs");
-        assert_eq!(copied_by(h, b, tab[0]), full(h.path("b.rs")));
-        assert_eq!(copied_by(h, b, tab[1]).as_deref(), Some("b.rs"));
+        let folder_row = h.row("src");
+        assert_eq!(
+            copy_by_menu(h, folder_row, copy_items[0]),
+            full_path(h.path("src"))
+        );
+        assert_eq!(
+            copy_by_menu(h, folder_row, copy_items[1]).as_deref(),
+            Some("src")
+        );
+        assert_eq!(
+            copy_by_menu(h, folder_row, copy_items[2]).as_deref(),
+            Some("src")
+        );
+        let file_row = h.row("b.rs");
+        assert_eq!(
+            copy_by_menu(h, file_row, copy_items[0]),
+            full_path(h.path("b.rs"))
+        );
+        assert_eq!(
+            copy_by_menu(h, file_row, copy_items[1]).as_deref(),
+            Some("b.rs")
+        );
         h.choose("b.rs");
         h.key("Ctrl+A");
-        let b = h.row("b.rs");
-        assert_eq!(copied_by(h, b, tab[1]).as_deref(), Some("src\nb.rs"));
-        let said = Phrase::CopiedText(&"src, b.rs").to_string();
-        assert_eq!(h.notice().map(|it| it.0), Some(&*said));
+        let file_row = h.row("b.rs");
+        assert_eq!(
+            copy_by_menu(h, file_row, copy_items[1]).as_deref(),
+            Some("src\nb.rs")
+        );
+        let message = Phrase::CopiedText(&"src, b.rs").to_string();
+        assert_eq!(h.notice().map(|it| it.0), Some(&*message));
     });
-    let _ = std::fs::remove_dir_all(outside);
+    let _ = std::fs::remove_dir_all(outside_dir);
 }
 
 const DEFINITION: &str = "textDocument/definition";
 
-/// Место протокола в файле `name`.
-fn place(h: &Harness, name: &str, line: usize, character: usize) -> Value {
-    let at = json!({"line": line, "character": character});
+/// Место в файле `name`, каким его присылает сервер.
+fn protocol_location(h: &Harness, name: &str, line: usize, character: usize) -> Value {
+    let position = json!({"line": line, "character": character});
 
-    json!({"uri": pepe_lib::lsp::uri(&h.path(name)), "range": {"start": at, "end": at}})
+    json!({"uri": pepe_lib::lsp::uri(&h.path(name)), "range": {"start": position, "end": position}})
 }
 
-/// Строка места внутри блочного комментария окрашена как комментарий: по разбору всего файла.
+/// Строка из середины блочного комментария раскрашена как комментарий, потому что файл разбирается
+/// целиком.
 #[test]
 fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
     let files = [
@@ -115,60 +149,63 @@ fn place_line_inside_a_block_comment_is_colored_as_a_comment_of_its_file() {
     in_both_orders(&files, |h| {
         h.open("a.rs", false);
         h.click(&h.text_area("a.rs"), 1, 6);
-        let places = json!([place(h, "b.rs", 2, 1), place(h, "b.rs", 0, 3)]);
+        let places = json!([
+            protocol_location(h, "b.rs", 2, 1),
+            protocol_location(h, "b.rs", 0, 3)
+        ]);
         h.answers(DEFINITION, Ok(places));
         h.key("Ctrl+B");
         h.settle();
-        let list = h.see::<OpenMenu>(&()).expect("список мест");
-        let inside = list.items.iter().find(|it| {
+        let menu = h.see::<OpenMenu>(&()).expect("список мест");
+        let comment_item = menu.items.iter().find(|it| {
             it.location
                 .as_ref()
                 .is_some_and(|(path, line)| *path == h.path("b.rs") && *line == 2)
         });
-        let inside = inside.unwrap_or_else(|| panic!("{:?}", list.items));
-        let spans = &inside.code.as_ref().expect("код").spans;
-        assert!(!spans.is_empty(), "{inside:?}");
-        let comment = SCOPES
+        let comment_item = comment_item.unwrap_or_else(|| panic!("{:?}", menu.items));
+        let spans = &comment_item.code.as_ref().expect("код").spans;
+        assert!(!spans.is_empty(), "{comment_item:?}");
+        let comment_scope = SCOPES
             .iter()
             .position(|(name, _)| *name == "comment")
             .unwrap();
-        let base = |class: u8| SCOPES.get(usize::from(class)).map(|it| usize::from(it.1));
+        let base_scope = |class: u8| SCOPES.get(usize::from(class)).map(|it| usize::from(it.1));
         for (_, _, class) in spans.iter() {
-            assert_eq!(base(class.0), Some(comment), "{inside:?}");
+            assert_eq!(base_scope(class.0), Some(comment_scope), "{comment_item:?}");
         }
-        let (from, to) = (spans[0].0, spans[spans.len() - 1].1);
-        assert!(to > from, "{inside:?}");
-        let fn_line = list.items.iter().find(|it| {
+        let (start, end) = (spans[0].0, spans[spans.len() - 1].1);
+        assert!(end > start, "{comment_item:?}");
+        let fn_item = menu.items.iter().find(|it| {
             it.location
                 .as_ref()
                 .is_some_and(|(path, line)| *path == h.path("b.rs") && *line == 0)
         });
-        let fn_spans = &fn_line.expect("строка fn").code.as_ref().unwrap().spans;
-        let other = fn_spans
+        let fn_spans = &fn_item.expect("строка fn").code.as_ref().unwrap().spans;
+        let has_code_color = fn_spans
             .iter()
-            .any(|(.., class)| base(class.0) != Some(comment));
-        assert!(other, "строка кода - не комментарий: {fn_spans:?}");
+            .any(|(.., class)| base_scope(class.0) != Some(comment_scope));
+        assert!(has_code_color, "строка кода - не комментарий: {fn_spans:?}");
     });
 }
 
-fn screen(h: &Harness) -> Option<(usize, usize)> {
+fn selected_setting(h: &Harness) -> Option<(usize, usize)> {
     h.see::<SettingsState>(&()).map(|it| it.selected)
 }
 
-/// Точка окна над местом с источником нажатия `wanted`: ищется указателем по сетке.
-fn find(h: &mut Harness, wanted: HitSpot) -> Point {
+/// Перебирает точки окна указателем и возвращает первую, под которой `wanted`.
+fn find_spot(h: &mut Harness, wanted: HitSpot) -> Point {
     for y in (2..super::harness::HEIGHT as usize).step_by(4) {
         for x in (2..super::harness::WIDTH as usize).step_by(4) {
-            let at = Point {
+            let point = Point {
                 x: x as f64 + 0.5,
                 y: y as f64 + 0.5,
             };
-            h.exec.move_pointer(at);
-            let over = h
+            h.exec.move_pointer(point);
+            let target = h
                 .see::<PointerTarget>(&())
                 .and_then(|hovered| hovered.hovered.clone());
-            if over.is_some_and(|(_, spot)| spot == wanted) {
-                return at;
+            if target.is_some_and(|(_, spot)| spot == wanted) {
+                return point;
             }
         }
     }
@@ -176,32 +213,31 @@ fn find(h: &mut Harness, wanted: HitSpot) -> Point {
     panic!("{wanted:?} не нашлось")
 }
 
-/// Кнопка "Настройки" в подвале открывает экран; повторное нажатие на неё (на затемнение над
-/// ней) закрывает и забывает, кто открыл: третье открывает снова. Открытое клавишами
-/// закрывает нажатие на затемнение над кнопкой, нажатие по строке дерева потом действует как
-/// обычно.
+/// Кнопка "Настройки" под панелью файлов открывает экран. Повторное нажатие попадает в затемнение
+/// над кнопкой и закрывает его, а следующее снова открывает. Экран, открытый клавишами, закрывается
+/// так же, и дерево потом работает как обычно.
 #[test]
 fn settings_button_of_the_footer_opens_and_closes_the_screen() {
     in_both_orders(&[("a.txt", "один\n"), ("b.txt", "два\n")], |h| {
         h.open("a.txt", false);
-        let footer = find(h, HitSpot::SettingsButton);
-        h.click_at(footer, Button::Left);
+        let settings_button = find_spot(h, HitSpot::SettingsButton);
+        h.click_at(settings_button, Button::Left);
         h.settle();
-        assert!(screen(h).is_some(), "открыт кнопкой");
-        h.click_at(footer, Button::Left);
+        assert!(selected_setting(h).is_some(), "открыт кнопкой");
+        h.click_at(settings_button, Button::Left);
         h.settle();
-        assert_eq!(screen(h), None, "закрыт той же кнопкой");
-        h.click_at(footer, Button::Left);
+        assert_eq!(selected_setting(h), None, "закрыт той же кнопкой");
+        h.click_at(settings_button, Button::Left);
         h.settle();
-        assert!(screen(h).is_some(), "открыт снова");
+        assert!(selected_setting(h).is_some(), "открыт снова");
         h.key("Esc");
-        assert_eq!(screen(h), None);
+        assert_eq!(selected_setting(h), None);
 
         h.key("Ctrl+Comma");
-        assert!(screen(h).is_some());
-        h.click_at(footer, Button::Left);
+        assert!(selected_setting(h).is_some());
+        h.click_at(settings_button, Button::Left);
         h.settle();
-        assert_eq!(screen(h), None, "затемнение над кнопкой");
+        assert_eq!(selected_setting(h), None, "затемнение над кнопкой");
         assert_eq!(h.tabs(), "!*a.txt|");
         h.click_row("b.txt");
         assert_eq!(h.tabs(), "!a.txt *b.txt|");
@@ -209,14 +245,14 @@ fn settings_button_of_the_footer_opens_and_closes_the_screen() {
 }
 
 /// Надписи экрана настроек.
-fn drawn(h: &Harness) -> Vec<String> {
-    let drawn = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());
+fn screen_texts(h: &Harness) -> Vec<String> {
+    let texts = h.exec.drawn(&SCREEN).flat_map(|it| it.texts());
 
-    drawn.map(|it| it.text.to_owned()).collect()
+    texts.map(|it| it.text.to_owned()).collect()
 }
 
-/// Первая строка "Окружения": до проверки - "проверка", всё найдено - "всё на месте", иначе -
-/// сколько нет; строка ненайденного без отметки.
+/// Первая строка раздела "Окружение" говорит, что идёт проверка, что всё на месте или скольких
+/// программ нет. У ненайденной программы нет отметки.
 #[test]
 fn environment_section_sums_up_what_is_missing() {
     for reversed in [false, true] {
@@ -226,24 +262,32 @@ fn environment_section_sums_up_what_is_missing() {
         assert_eq!(h.see::<Environment>(&()), Some(&None), "проверки ещё нет");
         h.key("Ctrl+Comma");
         h.key("Shift+Tab");
-        assert_eq!(screen(&h).map(|(section, _)| section), Some(5));
-        let checking = t(UiText::WorkCheckingEnvironment).to_owned();
-        assert!(drawn(&h).contains(&checking), "{:?}", drawn(&h));
+        assert_eq!(selected_setting(&h).map(|(section, _)| section), Some(5));
+        let checking_text = t(UiText::WorkCheckingEnvironment).to_owned();
+        assert!(
+            screen_texts(&h).contains(&checking_text),
+            "{:?}",
+            screen_texts(&h)
+        );
         h.settle();
-        let all = t(UiText::AllInPlace).to_owned();
-        assert!(drawn(&h).contains(&all), "{:?}", drawn(&h));
+        let all_in_place_text = t(UiText::AllInPlace).to_owned();
+        assert!(
+            screen_texts(&h).contains(&all_in_place_text),
+            "{:?}",
+            screen_texts(&h)
+        );
         h.set_missing_programs(&["ffmpeg"]);
         h.exec.send(RequirementsMsg::Recheck);
         h.settle();
-        let missing = Phrase::Missing(1).to_string();
-        let words = drawn(&h);
+        let missing_text = Phrase::Missing(1).to_string();
+        let texts = screen_texts(&h);
         assert!(
-            words.contains(&missing) && !words.contains(&all),
-            "{words:?}"
+            texts.contains(&missing_text) && !texts.contains(&all_in_place_text),
+            "{texts:?}"
         );
         let requirements = h.see::<Environment>(&()).unwrap().clone();
         let rows = crate::requirements::view::requirement_rows(requirements.as_deref());
-        assert_eq!(rows[0].label, missing);
+        assert_eq!(rows[0].label, missing_text);
         let ffmpeg = rows
             .iter()
             .find(|row| row.label == "ffmpeg")
@@ -255,8 +299,8 @@ fn environment_section_sums_up_what_is_missing() {
     }
 }
 
-/// Распаковка 7z без программы спрашивает о ней; после установки распаковка начинается сама, а
-/// в "Окружении" 7z найден.
+/// Распаковка 7z без нужной программы предлагает её установить. После установки распаковка
+/// начинается сама, а в разделе "Окружение" программа отмечена найденной.
 #[test]
 fn unpacking_repeats_by_itself_after_install() {
     in_both_orders(&[("a.txt", "a\n"), ("a.7z", "7z")], |h| {
@@ -274,21 +318,24 @@ fn unpacking_repeats_by_itself_after_install() {
         );
         h.set_missing_programs(&[]);
         h.key("Enter");
-        let installed = h.run_works();
-        h.finish(installed);
+        let finished = h.run_works();
+        h.finish(finished);
         while h.exec.receive_background() {}
         assert_eq!(h.title(), None);
-        let unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
-            Some(ViewerContentView::Archive { unpacking, .. }) => *unpacking,
+        let is_unpacking = match h.see::<ViewerContent>(&h.path("a.7z")) {
+            Some(ViewerContentView::Archive {
+                unpacking: is_unpacking,
+                ..
+            }) => *is_unpacking,
             other => panic!("{other:?}"),
         };
-        assert!(unpacking, "распаковка началась без второго нажатия");
+        assert!(is_unpacking, "распаковка началась без второго нажатия");
         let requirements = h.see::<Environment>(&()).unwrap().clone().unwrap();
-        let seven = requirements
+        let requirement = requirements
             .iter()
             .find(|it| it.name == "7z")
             .expect("строка 7z");
-        assert!(seven.found.is_some());
+        assert!(requirement.found.is_some());
         let rows = crate::requirements::view::requirement_rows(Some(&requirements));
         let row = rows.iter().find(|row| row.label == "7z").unwrap();
         assert!(matches!(row.control, Control::StatusIcon(true)));

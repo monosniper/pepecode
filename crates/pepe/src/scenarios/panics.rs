@@ -1,4 +1,5 @@
-//! Паника в любом месте любого вызова кода компонента.
+//! Паника в каждой точке каждого вызова кода компонента: редактор после неё работает, а текст,
+//! вопросы и слежка за диском не теряются.
 
 use std::time::Duration;
 
@@ -33,45 +34,45 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.rs", "alpha\n"), ("b.rs", "beta\n"), ("c.rs", "gamma\n")];
 
-/// Опубликованное согласовано с текстом, правка и отмена работают.
-fn assert_consistent(h: &mut Harness, text: &str) {
+/// Опубликованные виды согласованы с текстом `expected_text`, правка и отмена работают.
+fn assert_consistent(h: &mut Harness, expected_text: &str) {
     let path = h.path("a.rs");
-    assert_eq!(h.text("a.rs"), text);
-    let line = h.see::<Caret>(&path).unwrap().position.line;
-    assert!(line < h.see::<Text>(&path).unwrap().snapshot.line_count());
+    assert_eq!(h.text("a.rs"), expected_text);
+    let caret_line = h.see::<Caret>(&path).unwrap().position.line;
+    assert!(caret_line < h.see::<Text>(&path).unwrap().snapshot.line_count());
     assert!(!h.see::<Viewport>(&path).unwrap().rows.is_empty());
     assert_eq!(h.focus(), h.text_area("a.rs"));
-    // Щелчок кончает набор: отмена снимает только следующую букву.
+    // Щелчок завершает набор, и отмена убирает только следующую букву.
     h.click(&h.text_area("a.rs"), 0, 0);
     h.key("z");
-    assert_ne!(h.text("a.rs"), text);
+    assert_ne!(h.text("a.rs"), expected_text);
     h.key("Ctrl+Z");
-    assert_eq!(h.text("a.rs"), text);
+    assert_eq!(h.text("a.rs"), expected_text);
     let area = h.text_area("a.rs");
-    assert_eq!(h.rows(&area)[0].1, text.lines().next().unwrap());
+    assert_eq!(h.rows(&area)[0].1, expected_text.lines().next().unwrap());
 }
 
-/// Что делает сценарий: сначала без подстроенной паники, затем с ней.
+/// Действия до подстроенной паники и действия, во время которых она случается.
 pub type PanicCase = (fn(&mut Harness), fn(&mut Harness));
 
-fn nothing(_: &mut Harness) {}
+fn do_nothing(_: &mut Harness) {}
 
-fn text(h: &mut Harness) {
+fn open_text(h: &mut Harness) {
     h.open("a.rs", false);
 }
 
-fn edited(h: &mut Harness) {
-    text(h);
+fn edit_text(h: &mut Harness) {
+    open_text(h);
     h.key("x");
 }
 
-fn letter(h: &mut Harness) {
+fn type_letter(h: &mut Harness) {
     h.key("x");
     h.settle();
 }
 
-/// Своя проверка файлов `.rs`, показан `a.rs`.
-fn checking(h: &mut Harness) {
+/// Включает свою проверку файлов `.rs` и открывает `a.rs`.
+fn open_with_check(h: &mut Harness) {
     h.configure(|settings| {
         settings.checks.push(Check {
             name: "lint".into(),
@@ -80,26 +81,26 @@ fn checking(h: &mut Harness) {
             enabled: true,
         });
     });
-    text(h);
+    open_text(h);
 }
 
-/// Набор затих.
-fn disable_checks(h: &mut Harness) {
-    letter(h);
+/// Набирает букву и ждёт паузы, после которой начинаются проверки.
+fn type_and_pause(h: &mut Harness) {
+    type_letter(h);
     h.advance_and_wake(EDIT_PAUSE);
 }
 
-fn fixing(h: &mut Harness) {
+fn ask_fixes(h: &mut Harness) {
     h.key("Alt+Enter");
     h.settle();
 }
 
-fn opening(h: &mut Harness) {
+fn open_file(h: &mut Harness) {
     h.ask_open("a.rs", false);
     h.settle();
 }
 
-fn frame(h: &mut Harness) {
+fn hover_title(h: &mut Harness) {
     for x in [5.0, 400.0] {
         h.exec.move_pointer(Point {
             x,
@@ -108,137 +109,137 @@ fn frame(h: &mut Harness) {
     }
 }
 
-fn resize(h: &mut Harness) {
+fn resize_window(h: &mut Harness) {
     h.resize(600.0, 300.0);
 }
 
-fn search(h: &mut Harness) {
+fn use_search(h: &mut Harness) {
     for key in ["Ctrl+F", "a", "Backspace", "F3", "Ctrl+Shift+N", "b"] {
         h.key(key);
         h.work();
     }
     h.key("Esc");
-    grep(h);
+    search_project(h);
     h.key("Esc");
 }
 
-fn grep(h: &mut Harness) {
+fn search_project(h: &mut Harness) {
     h.grep("beta");
     h.work();
 }
 
-fn line(h: &mut Harness) {
-    text(h);
+fn open_search_line(h: &mut Harness) {
+    open_text(h);
     h.key("Ctrl+F");
 }
 
-/// Указатель над строкой ввода под рамкой.
-fn over_line(h: &mut Harness) {
+/// Ставит указатель на строку поиска.
+fn hover_search_line(h: &mut Harness) {
     h.exec.move_pointer(Point { x: 400.0, y: 106.0 });
 }
 
-fn quitting(h: &mut Harness) {
+fn cancel_quit(h: &mut Harness) {
     for key in [CLOSE, "Right", "Left", "Esc"] {
         h.act(key);
     }
 }
 
-fn quitting_after_save(h: &mut Harness) {
+fn quit_during_save(h: &mut Harness) {
     for key in ["Ctrl+S", CLOSE, "Down"] {
         h.act(key);
     }
 }
 
-fn asked(h: &mut Harness) {
-    edited(h);
+fn ask_on_quit(h: &mut Harness) {
+    edit_text(h);
     h.quit();
 }
 
-/// Указатель над окошком посреди окна.
-fn over_window(h: &mut Harness) {
+/// Ставит указатель на окошко посередине окна.
+fn hover_modal(h: &mut Harness) {
     h.exec.move_pointer(Point { x: 400.0, y: 201.0 });
 }
 
-fn saving(h: &mut Harness) {
+fn save_file(h: &mut Harness) {
     h.key("Ctrl+S");
     h.settle();
 }
 
-fn foreign(h: &mut Harness) {
+fn change_file(h: &mut Harness) {
     h.change_on_disk("a.rs", "с диска\n");
 }
 
-fn held(h: &mut Harness) {
-    edited(h);
-    foreign(h);
+fn open_disk_question(h: &mut Harness) {
+    edit_text(h);
+    change_file(h);
 }
 
-fn enter(h: &mut Harness) {
+fn press_enter(h: &mut Harness) {
     h.key("Enter");
     h.settle();
 }
 
-fn pointing(h: &mut Harness) {
+fn hover_word(h: &mut Harness) {
     h.point("a.rs", 0, 0);
     h.settle();
 }
 
-/// Ctrl+B: определения нет - подсказка у курсора.
-fn reported(h: &mut Harness) {
+/// Нажимает Ctrl+B там, где определения нет: у курсора появляется подсказка.
+fn find_no_definition(h: &mut Harness) {
     h.key("Ctrl+B");
     h.settle();
 }
 
-/// Подсказка о переходе исчезла по сроку.
-fn reported_out(h: &mut Harness) {
-    reported(h);
+/// Ждёт, пока подсказка о переходе исчезнет по сроку.
+fn wait_out_nav_hint(h: &mut Harness) {
+    find_no_definition(h);
     h.wait(2000);
 }
 
-fn hinted(h: &mut Harness) {
-    text(h);
-    pointing(h);
+fn open_with_hint(h: &mut Harness) {
+    open_text(h);
+    hover_word(h);
 }
 
-/// Указатель ушёл со слова на подсказку под ним.
-fn over_tip(h: &mut Harness) {
-    let at = h.at(&h.text_area("a.rs"), 0, 0);
+/// Уводит указатель со слова на подсказку под ним.
+fn hover_hint(h: &mut Harness) {
+    let word_start = h.at(&h.text_area("a.rs"), 0, 0);
     h.exec.move_pointer(Point {
-        y: at.y + super::harness::ROW_HEIGHT,
-        ..at
+        y: word_start.y + super::harness::ROW_HEIGHT,
+        ..word_start
     });
     h.settle();
 }
 
-fn pause(h: &mut Harness) {
+fn wait_typing_pause(h: &mut Harness) {
     h.advance_and_wake(TYPING_DELAY);
     h.settle();
 }
 
-fn language(h: &mut Harness) {
+fn toggle_language_twice(h: &mut Harness) {
     for _ in 0..2 {
         h.exec.send(ConfigMsg::ToggleLanguage(Language::Rust));
         h.settle();
     }
 }
 
-/// `Disk` сброшен: проверка файлов на диске ждёт своего срока.
-fn panicked_disk(h: &mut Harness) {
-    text(h);
+/// Сбрасывает `Disk` паникой: проверка файлов на диске ждёт своего срока.
+fn reset_disk(h: &mut Harness) {
+    open_text(h);
     h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
     h.key("Down");
     h.assert_panicked();
 }
 
-fn other_project(h: &mut Harness) {
+fn switch_project(h: &mut Harness) {
     let root = h.path("другой");
     std::fs::create_dir_all(&root).unwrap();
     h.exec.set_project(root);
 }
 
-/// Проект стал репозиторием, редактор ещё не знает.
+/// Делает из проекта репозиторий git, о котором редактор ещё не знает.
 fn init_repository(h: &mut Harness) {
-    text(h);
+    open_text(h);
     for arguments in [
         &["init", "-q", "-b", "trunk"][..],
         &["add", "-A"],
@@ -248,70 +249,70 @@ fn init_repository(h: &mut Harness) {
     }
 }
 
-/// Окно получило фокус: git проекта найден.
-fn found(h: &mut Harness) {
+/// Отдаёт окну фокус: редактор находит репозиторий.
+fn focus_window(h: &mut Harness) {
     h.focus_window(true);
     h.settle();
 }
 
-fn repo(h: &mut Harness) {
+fn open_repository(h: &mut Harness) {
     init_repository(h);
-    found(h);
+    focus_window(h);
 }
 
-fn two_sides(h: &mut Harness) {
+fn open_two_panes(h: &mut Harness) {
     h.open("a.rs", false);
     h.open("b.rs", true);
 }
 
-fn other_side(h: &mut Harness) {
+fn focus_left_pane(h: &mut Harness) {
     h.click(&h.text_area("a.rs"), 0, 0);
 }
 
-fn hiding(h: &mut Harness) {
+fn toggle_panel(h: &mut Harness) {
     for msg in [LayoutMsg::TogglePanel, LayoutMsg::ExpandPanel] {
         h.exec.send(msg);
     }
 }
 
-fn back(h: &mut Harness) {
+fn go_back_and_forward(h: &mut Harness) {
     for key in ["Alt+Left", "Alt+Right"] {
         h.key(key);
     }
 }
 
-/// Вкладку правой панели перетаскивают в левую и отпускают.
-fn dragging(h: &mut Harness) {
-    other_side(h);
+/// Перетаскивает вкладку правой панели в левую.
+fn drag_tab(h: &mut Harness) {
+    focus_left_pane(h);
     let (from, to) = (h.tab("b.rs"), h.tab("a.rs"));
     h.exec.press(from, Button::Left);
     h.exec.move_pointer(to);
     h.exec.release(to, Button::Left);
 }
 
-fn dragged(h: &mut Harness) {
-    two_sides(h);
-    dragging(h);
+fn open_and_drag_tab(h: &mut Harness) {
+    open_two_panes(h);
+    drag_tab(h);
 }
 
-fn closing(h: &mut Harness) {
+fn close_saving(h: &mut Harness) {
     for key in ["Ctrl+W", "Enter"] {
         h.key(key);
         h.settle();
     }
 }
 
-/// Вкладка закрыта без сохранения.
-fn dropping(h: &mut Harness) {
+/// Закрывает вкладку без сохранения.
+fn close_discarding(h: &mut Harness) {
     for key in ["Ctrl+W", "Right", "Enter"] {
         h.key(key);
     }
     h.settle();
 }
 
-/// Отказ записи сказан, значок работы показан.
-fn failing(h: &mut Harness) {
-    edited(h);
+/// Запись отказала, и в строке статуса стоит другое сообщение.
+fn fail_write(h: &mut Harness) {
+    edit_text(h);
     h.no_writes(true);
     h.key("Ctrl+S");
     h.settle();
@@ -319,141 +320,144 @@ fn failing(h: &mut Harness) {
     h.exec.send(StatusMsg::Show("сказано".into()));
 }
 
-fn speaking(h: &mut Harness) {
+fn show_error(h: &mut Harness) {
     h.exec.send(StatusMsg::Fail("отказ".into()));
 }
 
-/// Указатель и нажатие в строке статуса.
-fn over_status(h: &mut Harness) {
-    let at = Point {
+/// Двигает указатель в строку статуса и нажимает в ней.
+fn click_status(h: &mut Harness) {
+    let point = Point {
         x: 20.0,
         y: super::harness::HEIGHT - 10.0,
     };
-    h.exec.move_pointer(at);
-    h.click_at(at, Button::Left);
+    h.exec.move_pointer(point);
+    h.click_at(point, Button::Left);
 }
 
-/// Окружение проверено снова: нет одной программы.
-fn recheck(h: &mut Harness) {
+/// Проверяет окружение заново, когда одной программы не хватает.
+fn recheck_environment(h: &mut Harness) {
     h.set_missing_programs(&["ffmpeg"]);
     h.exec.send(RequirementsMsg::Recheck);
     h.settle();
 }
 
-/// Фокус - у дерева и обратно.
-fn to_tree(h: &mut Harness) {
+/// Отдаёт фокус дереву и возвращает его тексту.
+fn visit_tree(h: &mut Harness) {
     for key in ["Alt+1", "Down", "Esc"] {
         h.key(key);
     }
     h.settle();
 }
 
-/// Открытый `b.rs` переименован полем в дереве.
-fn renaming(h: &mut Harness) {
+/// Переименовывает открытый `b.rs` в дереве.
+fn rename_in_tree(h: &mut Harness) {
     h.key("Alt+1");
-    let at = h.row("b.rs");
-    h.exec.move_pointer(at);
-    h.exec.press(at, Button::Right);
+    let row_point = h.row("b.rs");
+    h.exec.move_pointer(row_point);
+    h.exec.press(row_point, Button::Right);
     for key in ["Esc", "Shift+F6", "d", "Enter"] {
         h.key(key);
         h.settle();
     }
 }
 
-/// Поле имени открыто, указатель над ним.
-fn naming(h: &mut Harness) {
+/// Открывает поле имени и нажимает в нём.
+fn open_name_field(h: &mut Harness) {
     h.key("Alt+1");
-    let at = h.row("b.rs");
-    h.exec.move_pointer(at);
-    h.exec.press(at, Button::Right);
+    let row_point = h.row("b.rs");
+    h.exec.move_pointer(row_point);
+    h.exec.press(row_point, Button::Right);
     for key in ["Esc", "Shift+F6"] {
         h.key(key);
     }
-    h.click_at(at, Button::Left);
+    h.click_at(row_point, Button::Left);
 }
 
-fn folder(h: &mut Harness) {
-    text(h);
+fn create_folder(h: &mut Harness) {
+    open_text(h);
     std::fs::create_dir_all(h.path("папка")).unwrap();
     h.watched(&["папка"]);
     h.settle();
 }
 
-/// Файл держат над свёрнутой папкой, затем кладут в неё.
-fn carrying(h: &mut Harness) {
-    let to = h.row("папка");
+/// Держит файл над свёрнутой папкой, пока она не раскроется, и отпускает в неё.
+fn drag_into_folder(h: &mut Harness) {
+    let folder_point = h.row("папка");
     h.exec.press(h.row("c.rs"), Button::Left);
-    h.exec.move_pointer(to);
+    h.exec.move_pointer(folder_point);
     h.wait(700);
     h.settle();
-    h.exec.release(to, Button::Left);
+    h.exec.release(folder_point, Button::Left);
     h.settle();
 }
 
-/// Открыта картинка.
-fn picture(h: &mut Harness) {
+/// Открывает картинку.
+fn open_picture(h: &mut Harness) {
     std::fs::write(h.path("a.png"), super::viewers::PNG).unwrap();
     h.open("a.png", false);
     h.settle();
 }
 
-/// Открыто видео: кадр даёт поддельный ffmpeg.
-fn video(h: &mut Harness) {
+/// Открывает видео, кадр которого даёт поддельный ffmpeg.
+fn open_video(h: &mut Harness) {
     std::fs::write(h.path("clip.mp4"), "кадр").unwrap();
     h.open("clip.mp4", false);
     h.settle();
 }
 
-/// Открыт Markdown с разобранным предпросмотром.
-fn markdown(h: &mut Harness) {
+/// Открывает Markdown и ждёт разбора для предпросмотра.
+fn open_markdown(h: &mut Harness) {
     std::fs::write(h.path("a.md"), "# Заголовок\n\nтекст\n").unwrap();
     h.open("a.md", false);
     h.settle();
 }
 
-/// Нажатие в текст предпросмотра.
-fn into_preview(h: &mut Harness) {
+/// Нажимает в текст предпросмотра.
+fn click_preview(h: &mut Harness) {
     let area = crate::preview::view::preview_area(h.path("a.md"));
-    let at = h.label(&area, "Заголовок");
-    h.click_at(at, Button::Left);
+    let heading_point = h.label(&area, "Заголовок");
+    h.click_at(heading_point, Button::Left);
     h.settle();
 }
 
-/// Сценарий, который доводит до вызова, либо причина, по которой его не бывает.
-fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'static str> {
+/// Действия, которые доводят компонент до вызова `call`, либо причина, по которой такого вызова не
+/// бывает.
+fn panic_case(component: ComponentId, call: ComponentCall) -> Result<PanicCase, &'static str> {
     const NO_AREA: &str = "областей нет";
     const NO_DEADLINE: &str = "своего срока нет";
     const NO_WATCH: &str = "ни за чем не следит";
 
-    Ok(match (component, at) {
-        // Событие рассылается всем, срок спрашивают у всех.
-        (_, ComponentCall::OnEvent) => (edited, saving),
-        (_, ComponentCall::NextDeadline) => (text, letter),
+    Ok(match (component, call) {
+        // Событие получают все компоненты, и о сроке спрашивают каждого.
+        (_, ComponentCall::OnEvent) => (edit_text, save_file),
+        (_, ComponentCall::NextDeadline) => (open_text, type_letter),
 
-        (ComponentId::Layout, ComponentCall::Handle) => (text, hiding),
+        (ComponentId::Layout, ComponentCall::Handle) => (open_text, toggle_panel),
         (
             ComponentId::Files | ComponentId::FileOps,
             ComponentCall::Handle | ComponentCall::Input,
-        ) => (two_sides, renaming),
+        ) => (open_two_panes, rename_in_tree),
         (ComponentId::FileOps, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (two_sides, renaming)
+            (open_two_panes, rename_in_tree)
         }
-        (ComponentId::FileOps, ComponentCall::HitTest) => (text, naming),
-        (ComponentId::Files, ComponentCall::HitTest) => (two_sides, renaming),
+        (ComponentId::FileOps, ComponentCall::HitTest) => (open_text, open_name_field),
+        (ComponentId::Files, ComponentCall::HitTest) => (open_two_panes, rename_in_tree),
         (
             ComponentId::Files,
             ComponentCall::Changed | ComponentCall::ComputeView | ComponentCall::Paint,
-        ) => (text, to_tree),
-        (ComponentId::Files, ComponentCall::Deadline) => (folder, carrying),
-        (ComponentId::History, ComponentCall::Handle) => (two_sides, back),
-        (ComponentId::Config, ComponentCall::Handle) => (text, language),
-        (ComponentId::Panes | ComponentId::Texts, ComponentCall::Handle) => (nothing, opening),
-        (ComponentId::Disk, ComponentCall::Handle) => (edited, saving),
-        (ComponentId::Highlighting, ComponentCall::Handle) => (text, letter),
-        (ComponentId::Requirements, ComponentCall::Handle) => (nothing, recheck),
-        (ComponentId::Servers | ComponentId::Hints, ComponentCall::Handle) => (edited, pointing),
-        (ComponentId::Search, ComponentCall::Handle) => (text, search),
-        (ComponentId::Popup, ComponentCall::Handle) => (edited, quitting),
+        ) => (open_text, visit_tree),
+        (ComponentId::Files, ComponentCall::Deadline) => (create_folder, drag_into_folder),
+        (ComponentId::History, ComponentCall::Handle) => (open_two_panes, go_back_and_forward),
+        (ComponentId::Config, ComponentCall::Handle) => (open_text, toggle_language_twice),
+        (ComponentId::Panes | ComponentId::Texts, ComponentCall::Handle) => (do_nothing, open_file),
+        (ComponentId::Disk, ComponentCall::Handle) => (edit_text, save_file),
+        (ComponentId::Highlighting, ComponentCall::Handle) => (open_text, type_letter),
+        (ComponentId::Requirements, ComponentCall::Handle) => (do_nothing, recheck_environment),
+        (ComponentId::Servers | ComponentId::Hints, ComponentCall::Handle) => {
+            (edit_text, hover_word)
+        }
+        (ComponentId::Search, ComponentCall::Handle) => (open_text, use_search),
+        (ComponentId::Popup, ComponentCall::Handle) => (edit_text, cancel_quit),
         (
             ComponentId::Completion,
             ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Paint,
@@ -463,29 +467,29 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (ComponentId::Completion, ComponentCall::HitTest) => {
             (completion::offered, completion::over_list)
         }
-        (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edited, closing),
-        (ComponentId::Status, ComponentCall::Handle) => (failing, speaking),
+        (ComponentId::UnsavedChanges, ComponentCall::Handle) => (edit_text, close_saving),
+        (ComponentId::Status, ComponentCall::Handle) => (fail_write, show_error),
         (
             ComponentId::Viewers,
             ComponentCall::Handle | ComponentCall::Changed | ComponentCall::ComputeView,
-        ) => (nothing, video),
+        ) => (do_nothing, open_video),
         (ComponentId::Viewers, ComponentCall::Input | ComponentCall::Paint) => {
-            (picture, |h| h.key("Equal"))
+            (open_picture, |h| h.key("Equal"))
         }
-        (ComponentId::Viewers, ComponentCall::HitTest) => (picture, |h| {
+        (ComponentId::Viewers, ComponentCall::HitTest) => (open_picture, |h| {
             h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (ComponentId::Preview, ComponentCall::Handle) => (markdown, |h| h.key("Ctrl+Shift+V")),
+        (ComponentId::Preview, ComponentCall::Handle) => (open_markdown, |h| h.key("Ctrl+Shift+V")),
         (
             ComponentId::Preview,
             ComponentCall::Changed | ComponentCall::ComputeView | ComponentCall::Paint,
-        ) => (markdown, letter),
-        (ComponentId::Preview, ComponentCall::Input) => (markdown, into_preview),
-        (ComponentId::Preview, ComponentCall::HitTest) => (markdown, |h| {
+        ) => (open_markdown, type_letter),
+        (ComponentId::Preview, ComponentCall::Input) => (open_markdown, click_preview),
+        (ComponentId::Preview, ComponentCall::HitTest) => (open_markdown, |h| {
             let area = crate::preview::view::preview_area(h.path("a.md"));
-            let at = h.label(&area, "текст");
-            h.exec.move_pointer(at);
+            let point = h.label(&area, "текст");
+            h.exec.move_pointer(point);
             h.settle();
         }),
         (ComponentId::Viewers, ComponentCall::Deadline) => {
@@ -494,14 +498,14 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (
             ComponentId::Vcs,
             ComponentCall::Handle | ComponentCall::ComputeView | ComponentCall::Subscribed,
-        ) => (init_repository, found),
-        (ComponentId::Vcs, ComponentCall::Changed) => (nothing, opening),
-        (ComponentId::Vcs, ComponentCall::Deadline) => (repo, |h| {
+        ) => (init_repository, focus_window),
+        (ComponentId::Vcs, ComponentCall::Changed) => (do_nothing, open_file),
+        (ComponentId::Vcs, ComponentCall::Deadline) => (open_repository, |h| {
             h.focus_window(false);
             h.focus_window(true);
             h.advance_and_wake(STATUS_DELAY);
         }),
-        (ComponentId::Vcs, ComponentCall::Paint) => (repo, |h| {
+        (ComponentId::Vcs, ComponentCall::Paint) => (open_repository, |h| {
             h.open("a.rs", false);
             h.key("Ctrl+Alt+A");
             h.settle();
@@ -509,15 +513,17 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (ComponentId::Vcs, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("колонка авторов ввода не берёт");
         }
-        (ComponentId::Diag, ComponentCall::Handle) => (text, fixing),
-        (ComponentId::Nav, ComponentCall::Handle) => (text, reported),
-        (ComponentId::Nav, ComponentCall::Changed) => (nothing, opening),
+        (ComponentId::Diag, ComponentCall::Handle) => (open_text, ask_fixes),
+        (ComponentId::Nav, ComponentCall::Handle) => (open_text, find_no_definition),
+        (ComponentId::Nav, ComponentCall::Changed) => (do_nothing, open_file),
         (ComponentId::Nav, ComponentCall::Input | ComponentCall::HitTest) => {
             return Err("подсказка о переходе указателя не берёт");
         }
-        (ComponentId::Nav, ComponentCall::Deadline) => (text, reported_out),
-        (ComponentId::Nav, ComponentCall::ComputeView | ComponentCall::Paint) => (text, reported),
-        (ComponentId::ClaudeChats, ComponentCall::Handle) => (text, claude_chats::ask),
+        (ComponentId::Nav, ComponentCall::Deadline) => (open_text, wait_out_nav_hint),
+        (ComponentId::Nav, ComponentCall::ComputeView | ComponentCall::Paint) => {
+            (open_text, find_no_definition)
+        }
+        (ComponentId::ClaudeChats, ComponentCall::Handle) => (open_text, claude_chats::ask),
         (ComponentId::ClaudeChats, ComponentCall::Changed) => {
             (claude_chats::chatting, |h| h.key("Ctrl+W"))
         }
@@ -525,20 +531,20 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
             (open_message_line, |h| h.type_in("да"))
         }
         (ComponentId::ClaudeChats, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (text, claude_chats::ask)
+            (open_text, claude_chats::ask)
         }
         (ComponentId::ClaudeChats, ComponentCall::HitTest) => {
-            (open_message_line, over_message_line)
+            (open_message_line, hover_message_line)
         }
         (ComponentId::ClaudeChats, ComponentCall::Subscribed) => {
-            (text, |h| claude_chats::tell(h, "да"))
+            (open_text, |h| claude_chats::tell(h, "да"))
         }
 
         (ComponentId::Layout | ComponentId::FileOps, ComponentCall::Changed) => {
             return Err(NO_WATCH);
         }
-        (ComponentId::UnsavedChanges, ComponentCall::Changed) => (edited, closing),
-        (ComponentId::Search, ComponentCall::Changed) => (text, search),
+        (ComponentId::UnsavedChanges, ComponentCall::Changed) => (edit_text, close_saving),
+        (ComponentId::Search, ComponentCall::Changed) => (open_text, use_search),
         (
             ComponentId::Config
             | ComponentId::Panes
@@ -549,11 +555,11 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
             | ComponentId::Status
             | ComponentId::Diag,
             ComponentCall::Changed,
-        ) => (nothing, opening),
-        (ComponentId::Disk, ComponentCall::Changed) => (held, dropping),
-        (ComponentId::History, ComponentCall::Changed) => (two_sides, other_project),
-        (ComponentId::Hints, ComponentCall::Changed) => (hinted, letter),
-        (ComponentId::Popup, ComponentCall::Changed) => (edited, foreign),
+        ) => (do_nothing, open_file),
+        (ComponentId::Disk, ComponentCall::Changed) => (open_disk_question, close_discarding),
+        (ComponentId::History, ComponentCall::Changed) => (open_two_panes, switch_project),
+        (ComponentId::Hints, ComponentCall::Changed) => (open_with_hint, type_letter),
+        (ComponentId::Popup, ComponentCall::Changed) => (edit_text, change_file),
 
         (
             ComponentId::Config
@@ -567,29 +573,29 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         ) => {
             return Err(NO_AREA);
         }
-        (ComponentId::Layout, ComponentCall::Input) => (text, frame),
+        (ComponentId::Layout, ComponentCall::Input) => (open_text, hover_title),
         (ComponentId::Status, ComponentCall::Input | ComponentCall::HitTest) => {
-            (failing, over_status)
+            (fail_write, click_status)
         }
         (ComponentId::Status, ComponentCall::ComputeView | ComponentCall::Paint) => {
-            (failing, speaking)
+            (fail_write, show_error)
         }
-        (ComponentId::Panes, ComponentCall::Input) => (two_sides, dragging),
-        (ComponentId::Texts, ComponentCall::Input) => (text, letter),
-        (ComponentId::Disk, ComponentCall::Input) => (held, enter),
-        (ComponentId::Hints, ComponentCall::Input) => (hinted, over_tip),
-        (ComponentId::Search, ComponentCall::Input) => (text, search),
-        (ComponentId::Popup, ComponentCall::Input) => (edited, quitting),
+        (ComponentId::Panes, ComponentCall::Input) => (open_two_panes, drag_tab),
+        (ComponentId::Texts, ComponentCall::Input) => (open_text, type_letter),
+        (ComponentId::Disk, ComponentCall::Input) => (open_disk_question, press_enter),
+        (ComponentId::Hints, ComponentCall::Input) => (open_with_hint, hover_hint),
+        (ComponentId::Search, ComponentCall::Input) => (open_text, use_search),
+        (ComponentId::Popup, ComponentCall::Input) => (edit_text, cancel_quit),
 
-        (ComponentId::Disk, ComponentCall::Deadline) => (panicked_disk, pause),
-        (ComponentId::Session, ComponentCall::Deadline) => (text, |h| {
+        (ComponentId::Disk, ComponentCall::Deadline) => (reset_disk, wait_typing_pause),
+        (ComponentId::Session, ComponentCall::Deadline) => (open_text, |h| {
             h.key("x");
             h.advance_and_wake(SAVE_INTERVAL);
         }),
-        (ComponentId::Servers, ComponentCall::Deadline) => (edited, pause),
-        (ComponentId::Diag, ComponentCall::Deadline) => (checking, disable_checks),
-        (ComponentId::Search, ComponentCall::Deadline) => (text, grep),
-        (ComponentId::Panes, ComponentCall::Deadline) => (dragged, |h| h.wait(1000)),
+        (ComponentId::Servers, ComponentCall::Deadline) => (edit_text, wait_typing_pause),
+        (ComponentId::Diag, ComponentCall::Deadline) => (open_with_check, type_and_pause),
+        (ComponentId::Search, ComponentCall::Deadline) => (open_text, search_project),
+        (ComponentId::Panes, ComponentCall::Deadline) => (open_and_drag_tab, |h| h.wait(1000)),
         (ComponentId::Texts, ComponentCall::Deadline) => {
             return Err("срок доезда - только кадры: он всегда впереди, доставки у него нет");
         }
@@ -599,9 +605,9 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         (_, ComponentCall::Deadline) => return Err(NO_DEADLINE),
 
         (ComponentId::History, ComponentCall::ComputeView) => return Err("видов нет"),
-        (ComponentId::UnsavedChanges, ComponentCall::ComputeView) => (edited, quitting_after_save),
-        (ComponentId::Config, ComponentCall::ComputeView) => (text, language),
-        (ComponentId::Layout, ComponentCall::ComputeView) => (text, resize),
+        (ComponentId::UnsavedChanges, ComponentCall::ComputeView) => (edit_text, quit_during_save),
+        (ComponentId::Config, ComponentCall::ComputeView) => (open_text, toggle_language_twice),
+        (ComponentId::Layout, ComponentCall::ComputeView) => (open_text, resize_window),
         (
             ComponentId::Panes
             | ComponentId::Texts
@@ -609,12 +615,14 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
             | ComponentId::Highlighting
             | ComponentId::Diag,
             ComponentCall::ComputeView,
-        ) => (nothing, opening),
-        (ComponentId::Disk, ComponentCall::ComputeView) => (edited, foreign),
-        (ComponentId::Requirements, ComponentCall::ComputeView) => (nothing, recheck),
-        (ComponentId::Hints, ComponentCall::ComputeView) => (text, pointing),
-        (ComponentId::Search, ComponentCall::ComputeView) => (text, search),
-        (ComponentId::Popup, ComponentCall::ComputeView) => (edited, quitting),
+        ) => (do_nothing, open_file),
+        (ComponentId::Disk, ComponentCall::ComputeView) => (edit_text, change_file),
+        (ComponentId::Requirements, ComponentCall::ComputeView) => {
+            (do_nothing, recheck_environment)
+        }
+        (ComponentId::Hints, ComponentCall::ComputeView) => (open_text, hover_word),
+        (ComponentId::Search, ComponentCall::ComputeView) => (open_text, use_search),
+        (ComponentId::Popup, ComponentCall::ComputeView) => (edit_text, cancel_quit),
 
         (
             ComponentId::Config
@@ -629,60 +637,60 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
         ) => {
             return Err(NO_AREA);
         }
-        (ComponentId::Layout, ComponentCall::HitTest) => (text, frame),
-        (ComponentId::Panes, ComponentCall::HitTest) => (nothing, |h| {
+        (ComponentId::Layout, ComponentCall::HitTest) => (open_text, hover_title),
+        (ComponentId::Panes, ComponentCall::HitTest) => (do_nothing, |h| {
             h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (ComponentId::Texts, ComponentCall::HitTest) => (text, pointing),
-        (ComponentId::Hints, ComponentCall::HitTest) => (hinted, over_tip),
-        (ComponentId::Search, ComponentCall::HitTest) => (line, over_line),
-        (ComponentId::Popup, ComponentCall::HitTest) => (asked, over_window),
+        (ComponentId::Texts, ComponentCall::HitTest) => (open_text, hover_word),
+        (ComponentId::Hints, ComponentCall::HitTest) => (open_with_hint, hover_hint),
+        (ComponentId::Search, ComponentCall::HitTest) => (open_search_line, hover_search_line),
+        (ComponentId::Popup, ComponentCall::HitTest) => (ask_on_quit, hover_modal),
         (ComponentId::Layout | ComponentId::Panes | ComponentId::Texts, ComponentCall::Paint) => {
-            (text, letter)
+            (open_text, type_letter)
         }
-        (ComponentId::Hints, ComponentCall::Paint) => (text, pointing),
-        (ComponentId::Search, ComponentCall::Paint) => (text, search),
-        (ComponentId::Popup, ComponentCall::Paint) => (edited, quitting),
-        (ComponentId::Disk, ComponentCall::Subscribed) => (text, other_project),
-        (ComponentId::Servers, ComponentCall::Subscribed) => (nothing, opening),
+        (ComponentId::Hints, ComponentCall::Paint) => (open_text, hover_word),
+        (ComponentId::Search, ComponentCall::Paint) => (open_text, use_search),
+        (ComponentId::Popup, ComponentCall::Paint) => (edit_text, cancel_quit),
+        (ComponentId::Disk, ComponentCall::Subscribed) => (open_text, switch_project),
+        (ComponentId::Servers, ComponentCall::Subscribed) => (do_nothing, open_file),
         (_, ComponentCall::Subscribed) => return Err("подписок нет"),
-        (ComponentId::Session, ComponentCall::Handle) => (text, |h| {
+        (ComponentId::Session, ComponentCall::Handle) => (open_text, |h| {
             let root = h.path("другой");
             std::fs::create_dir_all(&root).unwrap();
             h.exec.send(crate::session::msg::SessionMsg::Open(root));
             h.settle();
         }),
-        (ComponentId::Session, ComponentCall::Changed) => (two_sides, other_project),
+        (ComponentId::Session, ComponentCall::Changed) => (open_two_panes, switch_project),
         (
             ComponentId::Session,
             ComponentCall::Input | ComponentCall::HitTest | ComponentCall::Paint,
         ) => {
             return Err("область - стартовый экран без проекта: его паники - в session.rs");
         }
-        (ComponentId::Session, ComponentCall::ComputeView) => (text, |h| {
+        (ComponentId::Session, ComponentCall::ComputeView) => (open_text, |h| {
             h.key("End");
             h.close("a.rs");
             h.settle();
         }),
-        (ComponentId::SettingsScreen, ComponentCall::Handle) => (text, settings),
-        (ComponentId::SettingsScreen, ComponentCall::Changed) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Handle) => (open_text, open_settings),
+        (ComponentId::SettingsScreen, ComponentCall::Changed) => (open_settings, |h| {
             h.resize(700.0, 380.0);
             h.settle();
         }),
-        (ComponentId::SettingsScreen, ComponentCall::Input) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Input) => (open_settings, |h| {
             h.key("Down");
             h.settle();
         }),
-        (ComponentId::SettingsScreen, ComponentCall::ComputeView) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::ComputeView) => (open_settings, |h| {
             h.key("Tab");
             h.settle();
         }),
-        (ComponentId::SettingsScreen, ComponentCall::HitTest) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::HitTest) => (open_settings, |h| {
             h.exec.move_pointer(Point { x: 300.0, y: 200.0 });
             h.settle();
         }),
-        (ComponentId::SettingsScreen, ComponentCall::Paint) => (settings, |h| {
+        (ComponentId::SettingsScreen, ComponentCall::Paint) => (open_settings, |h| {
             h.key("Down");
             h.settle();
         }),
@@ -690,19 +698,19 @@ fn panic_case(component: ComponentId, at: ComponentCall) -> Result<PanicCase, &'
     })
 }
 
-/// Экран настроек над текстом.
-fn settings(h: &mut Harness) {
-    text(h);
+/// Открывает экран настроек поверх текста.
+fn open_settings(h: &mut Harness) {
+    open_text(h);
     h.key("Ctrl+Comma");
     h.settle();
 }
 
 fn open_message_line(h: &mut Harness) {
-    text(h);
+    open_text(h);
     claude_chats::ask(h);
 }
 
-fn over_message_line(h: &mut Harness) {
+fn hover_message_line(h: &mut Harness) {
     h.exec.move_pointer(Point {
         x: 300.0,
         y: super::harness::HEIGHT - 10.0,
@@ -710,12 +718,12 @@ fn over_message_line(h: &mut Harness) {
     h.settle();
 }
 
-/// Редактор цел: правда одна у всех, файл открывается, клавиши доходят до текста.
-pub(super) fn check_editor_works(h: &mut Harness, name: &str) {
+/// Редактор работает: виды согласованы, файл открывается, клавиши доходят до текста.
+pub(super) fn check_editor_works(h: &mut Harness, case_name: &str) {
     h.settle();
     h.advance_and_wake(PANIC_WINDOW);
     h.check();
-    assert!(!h.exec.should_close(), "{name}");
+    assert!(!h.exec.should_close(), "{case_name}");
     for _ in 0..3 {
         h.key("Esc");
     }
@@ -723,92 +731,95 @@ pub(super) fn check_editor_works(h: &mut Harness, name: &str) {
         h.open("a.rs", false);
         h.key("Enter");
         h.settle();
-        assert_eq!(h.questions(), 0, "{name}");
+        assert_eq!(h.questions(), 0, "{case_name}");
     }
     h.open("a.rs", false);
     h.click(&h.text_area("a.rs"), 0, 0);
-    assert_eq!(h.focus(), h.text_area("a.rs"), "{name}");
-    let before = h.text("a.rs");
+    assert_eq!(h.focus(), h.text_area("a.rs"), "{case_name}");
+    let initial_text = h.text("a.rs");
     h.key("z");
-    assert_eq!(h.text("a.rs"), format!("z{before}"), "{name}");
+    assert_eq!(h.text("a.rs"), format!("z{initial_text}"), "{case_name}");
     h.key("Ctrl+Z");
-    assert_eq!(h.text("a.rs"), before, "{name}");
+    assert_eq!(h.text("a.rs"), initial_text, "{case_name}");
     h.check();
 }
 
-/// Паника в каждой точке каждого вызова `at`, до которого доводит `way`; сколько их случилось.
+/// Вызывает панику в каждой точке каждого вызова `call`, до которого доводит `panic_case`, и
+/// проверяет редактор `check`. Возвращает, сколько паник случилось.
 pub fn panic_at_every_point(
     component: ComponentId,
-    at: ComponentCall,
-    way: PanicCase,
-    after: impl Fn(&mut Harness, &str),
+    call: ComponentCall,
+    panic_case: PanicCase,
+    check: impl Fn(&mut Harness, &str),
 ) -> usize {
-    panic_at_every_point_in(FILES, (component, at), way, after)
+    panic_at_every_point_in(FILES, (component, call), panic_case, check)
 }
 
 /// То же в проекте из файлов `files`.
 pub fn panic_at_every_point_in(
     files: &[(&str, &str)],
-    (component, at): (ComponentId, ComponentCall),
+    (component, call): (ComponentId, ComponentCall),
     (setup, act): PanicCase,
-    after: impl Fn(&mut Harness, &str),
+    check: impl Fn(&mut Harness, &str),
 ) -> usize {
-    let mut fell = 0;
+    let mut panic_count = 0;
     for reversed in [false, true] {
-        for call in 0.. {
-            let mut step = 0;
+        for call_number in 0.. {
+            let mut checkpoint = 0;
             loop {
                 pepe_core::local_revisions(1);
                 let mut h = Harness::new(files, reversed);
                 setup(&mut h);
-                let times = 1;
                 panic_injection::inject(Some(InjectedPanic {
                     component,
-                    method: at,
-                    call_number: call,
-                    checkpoint: step,
-                    times,
+                    method: call,
+                    call_number,
+                    checkpoint,
+                    times: 1,
                 }));
                 act(&mut h);
                 if panic_injection::pending().is_some() {
                     panic_injection::inject(None);
                     break;
                 }
-                after(
+                check(
                     &mut h,
-                    &format!("{component:?}.{at:?} вызов {call} точка {step}"),
+                    &format!("{component:?}.{call:?} вызов {call_number} точка {checkpoint}"),
                 );
-                (fell, step) = (fell + 1, step + 1);
+                (panic_count, checkpoint) = (panic_count + 1, checkpoint + 1);
             }
-            if step == 0 {
+            if checkpoint == 0 {
                 break;
             }
         }
     }
 
-    fell
+    panic_count
 }
 
-fn every_owner_survives(at: ComponentCall) {
+fn every_owner_survives(call: ComponentCall) {
     for component in owners() {
-        match panic_case(component, at) {
-            Ok(way) => {
-                let fell = panic_at_every_point(component, at, way, check_editor_works);
-                println!("{component:?}.{at:?}: {fell}");
-                assert!(fell > 0, "{component:?}.{at:?}: паника не случилась");
+        match panic_case(component, call) {
+            Ok(case) => {
+                let panic_count = panic_at_every_point(component, call, case, check_editor_works);
+                println!("{component:?}.{call:?}: {panic_count}");
+                assert!(
+                    panic_count > 0,
+                    "{component:?}.{call:?}: паника не случилась"
+                );
             }
-            Err(why) => {
-                for other in owners() {
-                    let Ok((setup, act)) = panic_case(other, at) else {
+            Err(reason) => {
+                for other_component in owners() {
+                    let Ok((setup, act)) = panic_case(other_component, call) else {
                         continue;
                     };
                     let mut h = Harness::new(FILES, false);
                     setup(&mut h);
-                    h.panic_at(component, at, 0);
+                    h.panic_at(component, call, 0);
                     act(&mut h);
                     assert!(
                         panic_injection::pending().is_some(),
-                        "{component:?}.{at:?} бывает, а сказано: {why}"
+                        "{component:?}.{call:?} бывает, а сказано: {reason}"
                     );
                     panic_injection::inject(None);
                 }
@@ -846,62 +857,69 @@ every_call! {
 
 #[test]
 fn texts_keep_the_edit_made_before_the_panic() {
-    let fell = panic_at_every_point(
+    let panic_count = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::Input,
-        (text, letter),
-        |h, name| {
-            let text = h.text("a.rs");
-            assert!(["alpha\n", "xalpha\n"].contains(&&*text), "{name}");
-            assert_consistent(h, &text);
-            // Правка прерванной доставки - в истории.
+        (open_text, type_letter),
+        |h, case_name| {
+            let current_text = h.text("a.rs");
+            assert!(
+                ["alpha\n", "xalpha\n"].contains(&&*current_text),
+                "{case_name}"
+            );
+            assert_consistent(h, &current_text);
+            // Правка из прерванной доставки попала в историю отмены.
             h.key("Ctrl+Z");
             assert_eq!((h.text("a.rs"), h.dirty("a.rs")), ("alpha\n".into(), false));
         },
     );
-    assert!(fell > 4, "{fell}");
+    assert!(panic_count > 4, "{panic_count}");
 }
 
-/// Между паникой вида и сбросом опубликованное прежнее: вид соседа исчезновения не видел.
+/// Если паника случилась при построении вида, до сброса остаются прежние виды, и другие компоненты
+/// не замечают, что вид исчезал.
 #[test]
 fn panic_in_a_view_keeps_the_former_until_the_reset_and_then_agrees() {
-    fn watched(h: &mut Harness) {
-        text(h);
+    fn watch_presence(h: &mut Harness) {
+        open_text(h);
         h.key("Ctrl+F");
         h.focus_text_below("a.rs");
         h.exec
             .send(ObserverProbeMsg::WatchTextPresence(h.path("a.rs")));
-        VERSION.set(has(h));
+        PRESENCE_VERSION.set(presence_version(h));
     }
     thread_local! {
-        static VERSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
+        static PRESENCE_VERSION: std::cell::Cell<Option<u64>> = const { std::cell::Cell::new(None) };
     }
-    fn has(h: &Harness) -> Option<u64> {
+    fn presence_version(h: &Harness) -> Option<u64> {
         h.exec.views().version::<TextPresence>(&h.path("a.rs"))
     }
     let mut h = Harness::new(FILES, false);
-    watched(&mut h);
-    let before = h.exec.views().version::<Text>(&h.path("a.rs"));
+    watch_presence(&mut h);
+    let initial_version = h.exec.views().version::<Text>(&h.path("a.rs"));
     h.key("x");
-    assert_ne!(h.exec.views().version::<Text>(&h.path("a.rs")), before);
-    let fell = panic_at_every_point(
+    assert_ne!(
+        h.exec.views().version::<Text>(&h.path("a.rs")),
+        initial_version
+    );
+    let panic_count = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::ComputeView,
-        (watched, |h| h.key("x")),
-        |h, name| {
-            assert_eq!(has(h), VERSION.get(), "{name}");
+        (watch_presence, |h| h.key("x")),
+        |h, case_name| {
+            assert_eq!(presence_version(h), PRESENCE_VERSION.get(), "{case_name}");
             assert!(h.see::<Prompt>(&()).is_some(), "остальные целы");
             h.key("Esc");
             assert_consistent(h, "xalpha\n");
         },
     );
-    assert!(fell > 4, "{fell}");
+    assert!(panic_count > 4, "{panic_count}");
 }
 
 #[test]
 fn panic_in_hit_test_cancels_this_press_only() {
     in_both_orders(FILES, |h| {
-        text(h);
+        open_text(h);
         h.panic_at(ComponentId::Texts, ComponentCall::HitTest, 0);
         h.click(&h.text_area("a.rs"), 0, 3);
         h.assert_panicked();
@@ -915,7 +933,7 @@ fn panic_in_hit_test_cancels_this_press_only() {
 #[test]
 fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
     in_both_orders(FILES, |h| {
-        text(h);
+        open_text(h);
         h.panic_at(ComponentId::Texts, ComponentCall::Paint, 0);
         h.key("x");
         h.assert_panicked();
@@ -935,54 +953,58 @@ fn panic_in_paint_resets_the_owner_and_the_next_frame_is_whole() {
     });
 }
 
-/// Паника в рисовании, после которой опубликовано то же, что было: следующий кадр всё равно целый.
+/// Паника в рисовании не меняет опубликованного, но следующий кадр всё равно рисуется целиком.
 #[test]
 fn panic_in_paint_without_news_gives_a_whole_frame() {
     use crate::layout::view::{PANE_CORNERS, RESIZE_BORDER, TOOLTIP, WINDOW_BACKGROUND};
     in_both_orders(FILES, |h| {
-        text(h);
-        let count = |h: &Harness| {
+        open_text(h);
+        let draw_counts = |h: &Harness| {
             [WINDOW_BACKGROUND, RESIZE_BORDER, TOOLTIP, PANE_CORNERS]
                 .map(|area| h.exec.drawn(&area).count())
         };
-        let before = count(h);
-        assert_ne!(before, [0; 4]);
+        let initial_counts = draw_counts(h);
+        assert_ne!(initial_counts, [0; 4]);
         h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);
         h.key("Right");
         h.assert_panicked();
-        assert_eq!(count(h), before);
-        // О панике уже сказано, указатель клавишей не считается: паника нового не публикует.
+        assert_eq!(draw_counts(h), initial_counts);
+        // Сообщение о панике уже показано, а клавиша не двигает указатель, поэтому вторая паника не
+        // публикует ничего нового.
         h.panic_at(ComponentId::Layout, ComponentCall::Paint, 0);
         let tab = h.tab("a.rs");
         h.exec.move_pointer(tab);
         h.assert_panicked();
-        assert_eq!(count(h), before);
+        assert_eq!(draw_counts(h), initial_counts);
     });
 }
 
 #[test]
 fn panic_of_the_popup_is_a_refusal_for_the_asker() {
-    let fell = panic_at_every_point(
+    let panic_count = panic_at_every_point(
         ComponentId::Popup,
         ComponentCall::Handle,
-        (edited, |h| h.quit()),
-        |h, name| {
+        (edit_text, |h| h.quit()),
+        |h, case_name| {
             h.settle();
-            assert!(!h.popup(AreaId::Modal) && !h.exec.should_close(), "{name}");
+            assert!(
+                !h.popup(AreaId::Modal) && !h.exec.should_close(),
+                "{case_name}"
+            );
             assert_consistent(h, "xalpha\n");
             h.quit();
             assert!(h.popup(AreaId::Modal), "следующее окошко открывается");
         },
     );
-    assert!(fell > 0);
+    assert!(panic_count > 0);
 }
 
-/// Вопрос задан, но службе ещё не доставлен: спросивший запаниковал на виде, который
-/// сам же изменил.
+/// Компонент задал вопрос и запаниковал, пока строил вид после того же сообщения: вопрос ещё не
+/// доставлен и до окошка не доходит.
 #[test]
 fn question_of_the_panicked_asker_does_not_reach_the_service() {
     in_both_orders(FILES, |h| {
-        text(h);
+        open_text(h);
         h.panic_at(ComponentId::ObserverProbe, ComponentCall::ComputeView, 0);
         h.exec.send(ObserverProbeMsg::AskQuestion);
         h.assert_panicked();
@@ -996,7 +1018,7 @@ fn question_of_the_panicked_asker_does_not_reach_the_service() {
 #[test]
 fn reset_of_the_asker_takes_its_question_off() {
     in_both_orders(FILES, |h| {
-        asked(h);
+        ask_on_quit(h);
         h.panic_at(ComponentId::UnsavedChanges, ComponentCall::OnEvent, 0);
         h.key("Left");
         h.assert_panicked();
@@ -1026,29 +1048,28 @@ fn disk_questions_outlive_the_reset_of_disk_and_of_popup() {
         h.assert_panicked();
         assert_eq!(h.questions(), 3);
         assert!(h.visible(&h.question("a.rs")));
-        enter(h);
+        press_enter(h);
         assert_eq!((h.questions(), h.text("a.rs")), (2, "с диска 2".into()));
     });
 }
 
 #[test]
 fn watch_survives_the_reset_and_lost_changes_are_checked() {
-    let foreign: fn(&mut Harness) = |h| h.change_on_disk("a.rs", "один\n");
-    let fell = panic_at_every_point(
+    let change: fn(&mut Harness) = |h| h.change_on_disk("a.rs", "один\n");
+    let panic_count = panic_at_every_point(
         ComponentId::Disk,
         ComponentCall::Handle,
-        (text, foreign),
-        |h, name| {
-            // Доставка прервана паникой вместе с начатой проверкой файлов:
-            // полная проверка - по сроку.
+        (open_text, change),
+        |h, case_name| {
+            // Паника прервала и начатую проверку файлов, поэтому полная проверка идёт по сроку.
             h.wait(0);
             h.settle();
-            assert_eq!(h.text("a.rs"), "один\n", "{name}");
+            assert_eq!(h.text("a.rs"), "один\n", "{case_name}");
             h.change_on_disk("a.rs", "два\n");
-            assert_eq!(h.text("a.rs"), "два\n", "{name}");
+            assert_eq!(h.text("a.rs"), "два\n", "{case_name}");
         },
     );
-    assert!(fell > 0);
+    assert!(panic_count > 0);
 }
 
 #[test]
@@ -1068,7 +1089,8 @@ fn servers_reset_stops_the_process_and_opens_the_texts_anew() {
     });
 }
 
-/// Слежка начата, а её значение до поля не дошло: система о ней не знает.
+/// Паника случилась, когда слежка за каталогом начата, но ещё не записана в поле `Disk`: система о
+/// такой слежке не узнаёт.
 #[test]
 fn watch_ordered_and_not_retained_is_never_opened() {
     for reversed in [false, true] {
@@ -1082,14 +1104,15 @@ fn watch_ordered_and_not_retained_is_never_opened() {
     }
 }
 
-/// Слежка начата и записана в поле, а доставка прервана паникой до, между и после.
+/// Паника прерывает доставку, которая начинает слежку, до, во время и после записи в поле: слежка
+/// открывается ровно одна.
 #[test]
 fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
     for reversed in [false, true] {
-        let mut step = 0;
+        let mut checkpoint = 0;
         loop {
             let mut h = Harness::not_started(FILES, reversed);
-            h.panic_at(ComponentId::Disk, ComponentCall::Changed, step);
+            h.panic_at(ComponentId::Disk, ComponentCall::Changed, checkpoint);
             h.exec.start();
             if panic_injection::pending().is_some() {
                 panic_injection::inject(None);
@@ -1097,28 +1120,28 @@ fn watch_ordered_by_a_panicked_delivery_is_opened_once() {
             }
             h.settle();
             h.check();
-            text(&mut h);
+            open_text(&mut h);
             h.change_on_disk("a.rs", "один\n");
-            assert_eq!(h.text("a.rs"), "один\n", "точка {step}");
+            assert_eq!(h.text("a.rs"), "один\n", "точка {checkpoint}");
             assert_eq!(
                 h.watches_opened_total(),
                 1,
                 "край не знал о заказанной и брошенной"
             );
-            step += 1;
+            checkpoint += 1;
         }
-        assert!(step > 3, "{step}");
+        assert!(checkpoint > 3, "{checkpoint}");
     }
 }
 
-/// Полная проверка файлов на диске `check_editor_works` требует ровно одну слежку - за нынешним корнем.
+/// `check_editor_works` проверяет, что слежка ровно одна и идёт за нынешним корнем.
 #[test]
 fn changed_root_moves_the_watch_wherever_disk_panics() {
     assert!(
         panic_at_every_point(
             ComponentId::Disk,
             ComponentCall::Changed,
-            (text, other_project),
+            (open_text, switch_project),
             check_editor_works
         ) > 3
     );
@@ -1126,28 +1149,33 @@ fn changed_root_moves_the_watch_wherever_disk_panics() {
 
 #[test]
 fn tabs_follow_the_texts_wherever_panes_panics() {
-    for at in [ComponentCall::Handle, ComponentCall::Changed] {
+    for call in [ComponentCall::Handle, ComponentCall::Changed] {
         let close: fn(&mut Harness) = |h| {
             h.close("b.rs");
             h.settle();
         };
-        for way in [
-            (nothing as fn(&mut Harness), opening as fn(&mut Harness)),
-            (two_sides, close),
+        for panic_case in [
+            (
+                do_nothing as fn(&mut Harness),
+                open_file as fn(&mut Harness),
+            ),
+            (open_two_panes, close),
         ] {
-            let fell = panic_at_every_point(ComponentId::Panes, at, way, |h, name| {
-                h.check();
-                check_editor_works(h, name);
-            });
-            assert!(fell > 0 || at == ComponentCall::Handle);
+            let panic_count =
+                panic_at_every_point(ComponentId::Panes, call, panic_case, |h, case_name| {
+                    h.check();
+                    check_editor_works(h, case_name);
+                });
+            assert!(panic_count > 0 || call == ComponentCall::Handle);
         }
     }
 }
 
-/// Закрыты сразу два текста под вопросом: вторая половина доставки не потеряна.
+/// Закрыты сразу два текста, о файлах которых есть вопросы: паника на первом не теряет закрытие
+/// второго.
 #[test]
 fn question_of_a_closed_file_does_not_return_with_it() {
-    fn two_held(h: &mut Harness) {
+    fn open_two_questions(h: &mut Harness) {
         for name in ["b.rs", "a.rs"] {
             h.open(name, false);
             h.key("x");
@@ -1155,99 +1183,102 @@ fn question_of_a_closed_file_does_not_return_with_it() {
         }
         assert_eq!(h.questions(), 2);
     }
-    let close: fn(&mut Harness) = |h| {
+    let close_both: fn(&mut Harness) = |h| {
         let paths = ["a.rs", "b.rs"].map(|name| h.path(name)).into();
         h.exec.send(TextsMsg::CloseDiscarding { paths });
     };
-    let fell = panic_at_every_point(
+    let panic_count = panic_at_every_point(
         ComponentId::Disk,
         ComponentCall::Changed,
-        (two_held, close),
-        |h, name| {
+        (open_two_questions, close_both),
+        |h, case_name| {
             h.settle();
             h.wait(1000);
             h.settle();
-            for file in ["a.rs", "b.rs"] {
-                h.open(file, false);
-                assert_eq!((h.questions(), h.dirty(file)), (0, false), "{name}");
+            for name in ["a.rs", "b.rs"] {
+                h.open(name, false);
+                assert_eq!((h.questions(), h.dirty(name)), (0, false), "{case_name}");
             }
         },
     );
-    assert!(fell > 8, "{fell}");
+    assert!(panic_count > 8, "{panic_count}");
 }
 
-/// Вопрос отменён, а перечитывание пропало вместе с доставкой.
+/// На вопрос ответили, но паника прервала перечитывание: файл либо перечитан, либо вопрос задан
+/// снова.
 #[test]
 fn file_taken_from_disk_is_taken_or_asked_about_again() {
-    let fell = panic_at_every_point(
+    let panic_count = panic_at_every_point(
         ComponentId::Disk,
         ComponentCall::Handle,
-        (held, enter),
-        |h, name| {
+        (open_disk_question, press_enter),
+        |h, case_name| {
             h.settle();
             h.wait(0);
             h.settle();
-            let taken = h.text("a.rs") == "с диска\n";
-            assert_eq!(h.questions(), usize::from(!taken), "{name}");
+            let is_taken = h.text("a.rs") == "с диска\n";
+            assert_eq!(h.questions(), usize::from(!is_taken), "{case_name}");
         },
     );
-    assert!(fell > 2, "{fell}");
+    assert!(panic_count > 2, "{panic_count}");
 }
 
-/// Текст отправлен, вопрос передан, - и между ними.
+/// `Servers` паникует, когда отправляет текст, когда передаёт вопрос и между ними: спросивший
+/// получает один ответ, а процесс сервера остаётся один.
 #[test]
 fn question_to_the_panicked_servers_is_refused_and_the_process_is_one() {
-    fn asking(h: &mut Harness) {
-        text(h);
+    fn ask_on_edit(h: &mut Harness) {
+        open_text(h);
         h.exec.send(ObserverProbeMsg::AskOnEdit(QuestionKind::Hover(
             TextPosition { line: 0, column: 0 },
         )));
     }
-    let fell = panic_at_every_point(
+    let panic_count = panic_at_every_point(
         ComponentId::Servers,
         ComponentCall::Handle,
-        (asking, letter),
-        |h, name| {
+        (ask_on_edit, type_letter),
+        |h, case_name| {
             h.settle();
             assert_eq!(
                 h.see::<ObserverLog>(&()).unwrap().answers.len(),
                 1,
-                "{name}"
+                "{case_name}"
             );
-            assert_eq!(h.servers(), [Language::Rust], "{name}");
+            assert_eq!(h.servers(), [Language::Rust], "{case_name}");
             h.point("a.rs", 0, 0);
             h.settle();
-            assert!(h.hint().unwrap().starts_with("xalpha"), "{name}");
+            assert!(h.hint().unwrap().starts_with("xalpha"), "{case_name}");
         },
     );
-    assert!(fell > 3, "{fell}");
+    assert!(panic_count > 3, "{panic_count}");
 }
 
-/// "Читаю" записано, а чтение пропало.
+/// Паника случилась, когда текст уже отмечен читаемым, а чтение не началось: файл можно открыть
+/// снова.
 #[test]
 fn file_is_opened_again_after_the_panicked_opening() {
-    let ask: fn(&mut Harness) = |h| h.ask_open("a.rs", false);
-    let fell = panic_at_every_point(
+    let start_opening: fn(&mut Harness) = |h| h.ask_open("a.rs", false);
+    let panic_count = panic_at_every_point(
         ComponentId::Texts,
         ComponentCall::Handle,
-        (nothing, ask),
-        |h, name| {
+        (do_nothing, start_opening),
+        |h, case_name| {
             h.settle();
             h.ask_open("a.rs", false);
             h.settle();
-            assert_eq!(h.text("a.rs"), "alpha\n", "{name}");
+            assert_eq!(h.text("a.rs"), "alpha\n", "{case_name}");
         },
     );
-    assert!(fell > 1, "{fell}");
+    assert!(panic_count > 1, "{panic_count}");
 }
 
-/// Прерванную доставку возвращают сброшенному, и он снова паникует на ней.
+/// После сброса компонент получает прерванную доставку ещё раз и снова паникует на ней.
 #[test]
 fn second_panic_in_a_row_is_survived() {
     in_both_orders(FILES, |h| {
-        text(h);
+        open_text(h);
         h.ask_open("b.rs", false);
-        let read = h.run_works();
+        let finished = h.run_works();
         panic_injection::inject(Some(InjectedPanic {
             component: ComponentId::Panes,
             method: ComponentCall::Changed,
@@ -1255,35 +1286,35 @@ fn second_panic_in_a_row_is_survived() {
             checkpoint: 0,
             times: 2,
         }));
-        h.finish(read);
+        h.finish(finished);
         h.assert_panicked();
         h.settle();
         assert!(!h.exec.should_close());
-        let before = h.text("a.rs");
+        let initial_text = h.text("a.rs");
         h.key("z");
-        assert_eq!(h.text("a.rs"), before, "клавиши у b.rs");
+        assert_eq!(h.text("a.rs"), initial_text, "клавиши у b.rs");
     });
 }
 
-/// Счёт паник общий: `MAX_PANICS` за `PANIC_WINDOW` - выход, чьи бы они ни были.
+/// Паники всех компонентов считаются вместе: `MAX_PANICS` за `PANIC_WINDOW` закрывают редактор.
 #[test]
 fn third_panic_of_anyone_is_the_exit() {
-    for (pause, exits) in [(Duration::ZERO, true), (PANIC_WINDOW / 2, false)] {
+    for (interval, is_closed) in [(Duration::ZERO, true), (PANIC_WINDOW / 2, false)] {
         in_both_orders(FILES, |h| {
-            text(h);
+            open_text(h);
             for component in [
                 ComponentId::Search,
                 ComponentId::Hints,
                 ComponentId::Servers,
             ] {
                 assert!(!h.exec.should_close());
-                h.advance_and_wake(pause);
+                h.advance_and_wake(interval);
                 h.panic_at(component, ComponentCall::OnEvent, 0);
                 h.key("Left");
                 h.assert_panicked();
             }
             h.settle();
-            assert_eq!(h.exec.should_close(), exits);
+            assert_eq!(h.exec.should_close(), is_closed);
         });
     }
 }
@@ -1291,7 +1322,7 @@ fn third_panic_of_anyone_is_the_exit() {
 #[test]
 fn press_works_after_the_owner_of_the_window_panicked() {
     in_both_orders(FILES, |h| {
-        asked(h);
+        ask_on_quit(h);
         h.panic_at(ComponentId::Popup, ComponentCall::Paint, 0);
         h.key("Right");
         h.assert_panicked();
@@ -1301,17 +1332,17 @@ fn press_works_after_the_owner_of_the_window_panicked() {
     });
 }
 
-/// Сброс `Disk` выбросил итог записи, а файл ею уже сменён.
+/// Сброс `Disk` потерял итог записи, но файл уже записан: это не считается изменением снаружи.
 #[test]
 fn own_write_lost_with_the_reset_is_not_a_foreign_change() {
     in_both_orders(FILES, |h| {
-        edited(h);
+        edit_text(h);
         h.key("Ctrl+S");
-        let written = h.run_works();
+        let write_results = h.run_works();
         h.panic_at(ComponentId::Disk, ComponentCall::OnEvent, 0);
         h.key("Down");
         h.assert_panicked();
-        h.finish(written);
+        h.finish(write_results);
         h.wait(0);
         h.settle();
         assert_eq!(h.on_disk("a.rs"), "xalpha\n");

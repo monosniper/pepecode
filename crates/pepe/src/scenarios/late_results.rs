@@ -1,5 +1,5 @@
-//! Паники компонентов и потоков и поздние итоги работы: запаниковавшее и отброшенное ничего не
-//! открывает и не теряет.
+//! Поздние итоги работ: после паники компонента или потока и после закрытия файла пришедший итог
+//! ничего не открывает и ничего не портит.
 
 use super::harness::in_both_orders;
 use crate::{
@@ -12,7 +12,7 @@ use crate::{
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а"), ("b.txt", "б\nв\n")];
 
-/// Поток чтения запаниковал: файл не открыт, вкладки нет, сказано об этом с именем файла.
+/// Поток чтения запаниковал: файл не открывается, вкладки нет, а сообщение называет файл.
 #[test]
 fn panicked_reading_opens_nothing() {
     in_both_orders(FILES, |h| {
@@ -30,21 +30,21 @@ fn panicked_reading_opens_nothing() {
     });
 }
 
-/// Текст закрыт, пока шла его проверка на диске: её итог отброшен целиком.
+/// Текст закрыт, пока его файл проверялся на диске: итог проверки отбрасывается.
 #[test]
 fn check_of_a_closed_text_is_dropped() {
-    for edited in [false, true] {
+    for has_edits in [false, true] {
         in_both_orders(FILES, |h| {
             h.open("a.txt", false);
-            if edited {
+            if has_edits {
                 h.key("x");
             }
             h.rewrite("a.txt", "чужое");
             h.watched(&["a.txt"]);
             while h.exec.receive_background() {}
-            let check = h.run_works();
-            assert!(!check.is_empty(), "сверка идёт");
-            if edited {
+            let check_results = h.run_works();
+            assert!(!check_results.is_empty(), "сверка идёт");
+            if has_edits {
                 let paths = vec![h.path("a.txt")];
                 h.exec.send(TextsMsg::CloseDiscarding { paths });
             } else {
@@ -52,10 +52,10 @@ fn check_of_a_closed_text_is_dropped() {
             }
             h.settle();
             assert_eq!(h.text("a.txt"), "<закрыт>");
-            h.finish(check);
+            h.finish(check_results);
             h.settle();
-            assert_eq!(h.text("a.txt"), "<закрыт>", "правки {edited}");
-            assert_eq!((h.questions(), h.title()), (0, None), "правки {edited}");
+            assert_eq!(h.text("a.txt"), "<закрыт>", "правки {has_edits}");
+            assert_eq!((h.questions(), h.title()), (0, None), "правки {has_edits}");
             assert_eq!(h.tabs(), "!|");
             assert_eq!(h.notice(), None);
             h.check();
@@ -65,8 +65,8 @@ fn check_of_a_closed_text_is_dropped() {
     }
 }
 
-/// `FileOps` запаниковал на Enter в поле имени: поле закрыто, ничего не начато, файл на месте; поле
-/// открывается снова.
+/// `FileOps` запаниковал на Enter в поле имени: поле закрылось, работа не началась, файл на месте,
+/// и поле можно открыть снова.
 #[test]
 fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
     in_both_orders(FILES, |h| {
@@ -90,18 +90,18 @@ fn panic_on_the_typed_name_closes_the_field_and_starts_nothing() {
     });
 }
 
-/// Чтение шло, `Texts` запаниковал на другом открытии: дочитанное отброшено, значок работы скрыт,
-/// открывается файл снова как обычно.
+/// Пока файл читался, `Texts` запаниковал на открытии другого: прочитанное отбрасывается, значок
+/// работы исчезает, и файл открывается заново как обычно.
 #[test]
 fn reading_finished_after_texts_panicked_is_dropped() {
     in_both_orders(FILES, |h| {
         h.ask_open("b.txt", false);
-        let read = h.run_works();
+        let finished = h.run_works();
         assert_eq!(h.indicator(), format!("{:?}", WorkIndicator::Opening));
         h.panic_at(ComponentId::Texts, ComponentCall::Handle, 0);
         h.ask_open("a.txt", false);
         h.assert_panicked();
-        h.finish(read);
+        h.finish(finished);
         h.settle();
         assert_eq!(
             (h.text("a.txt"), h.text("b.txt")),
@@ -115,7 +115,7 @@ fn reading_finished_after_texts_panicked_is_dropped() {
     });
 }
 
-/// `Texts` запаниковал на закрытии: оба текста и их вкладки на месте, редактор работает.
+/// `Texts` запаниковал на закрытии вкладки: оба текста и их вкладки остаются, редактор работает.
 #[test]
 fn panic_on_closing_keeps_the_texts_and_their_tabs() {
     in_both_orders(FILES, |h| {
@@ -140,42 +140,42 @@ fn panic_on_closing_keeps_the_texts_and_their_tabs() {
     });
 }
 
-const VIDEO: &[(&str, &str)] = &[("a.txt", "a\n"), ("clip.mp4", "кадр")];
+const VIDEO_FILES: &[(&str, &str)] = &[("a.txt", "a\n"), ("clip.mp4", "кадр")];
 
-/// Видео закрыто, пока готовился его кадр: значок работы исчезает с вкладкой, пришедший потом кадр
-/// или отказ без ffmpeg не дают ни вида, ни сообщения, ни вопроса о программе.
+/// Видео закрыто, пока готовился его кадр: значок работы исчезает вместе с вкладкой. Готовый кадр
+/// или отказ без ffmpeg не показывают ни картинки, ни сообщения, ни вопроса о программе.
 #[test]
 fn frame_of_a_closed_video_is_dropped() {
-    for absent in [false, true] {
-        in_both_orders(VIDEO, |h| {
+    for is_ffmpeg_missing in [false, true] {
+        in_both_orders(VIDEO_FILES, |h| {
             h.open("a.txt", false);
-            if absent {
+            if is_ffmpeg_missing {
                 h.set_missing_programs(&["ffprobe", "ffmpeg"]);
                 h.exec.send(RequirementsMsg::Recheck);
                 h.settle();
             }
             h.ask_open("clip.mp4", false);
-            let read = h.run_works();
-            h.finish(read);
+            let read_results = h.run_works();
+            h.finish(read_results);
             assert_eq!(
                 h.indicator(),
                 format!("{:?}", WorkIndicator::ReadingVideoFrame)
             );
-            let frame = h.run_works();
-            assert!(!frame.is_empty(), "кадр готовится");
+            let frame_results = h.run_works();
+            assert!(!frame_results.is_empty(), "кадр готовится");
             h.close("clip.mp4");
             h.settle();
-            assert_eq!(h.indicator(), "", "без ffmpeg {absent}");
-            h.finish(frame);
+            assert_eq!(h.indicator(), "", "без ffmpeg {is_ffmpeg_missing}");
+            h.finish(frame_results);
             h.settle();
             let path = h.path("clip.mp4");
             assert!(
                 h.see::<ViewerContent>(&path).is_none(),
-                "без ffmpeg {absent}"
+                "без ffmpeg {is_ffmpeg_missing}"
             );
             assert_eq!(h.text("clip.mp4"), "<закрыт>");
-            assert_eq!(h.notice(), None, "без ffmpeg {absent}");
-            assert_eq!(h.title(), None, "без ffmpeg {absent}");
+            assert_eq!(h.notice(), None, "без ffmpeg {is_ffmpeg_missing}");
+            assert_eq!(h.title(), None, "без ffmpeg {is_ffmpeg_missing}");
             assert_eq!(h.indicator(), "");
             assert_eq!(h.tabs(), "!*a.txt|");
         });
