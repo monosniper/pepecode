@@ -1,4 +1,4 @@
-//! Нажатие без `KeyEvent` и его сочетание.
+//! Нажатие клавиши в виде, который не зависит от `KeyEvent`, и определение его сочетания.
 
 use pepe_ui::keys::{KeyName, Mods, Shortcut};
 use winit::{
@@ -6,19 +6,18 @@ use winit::{
     keyboard::{Key, KeyCode, ModifiersState, NamedKey, PhysicalKey, SmolStr},
 };
 
-/// Нажатие клавиши: всё, что о нём нужно раскладке и набору текста.
+/// Нажатие клавиши: всё, что нужно о нём знать раскладке и набору текста.
 #[derive(Clone, Debug, PartialEq)]
 pub struct KeyPress {
     pub(crate) logical: Key,
     pub(crate) physical: PhysicalKey,
     /// Набранный текст.
     pub text: Option<SmolStr>,
-    /// Автоповтор зажатой клавиши.
     pub repeat: bool,
     pub mods: Mods,
 }
 
-/// Модификаторы окна как модификаторы сочетания.
+/// Переводит модификаторы окна в модификаторы сочетания.
 pub fn mods(state: ModifiersState) -> Mods {
     let pairs = [
         (state.control_key(), Mods::CTRL),
@@ -29,8 +28,8 @@ pub fn mods(state: ModifiersState) -> Mods {
 
     pairs
         .into_iter()
-        .filter(|(held, _)| *held)
-        .fold(Mods::NONE, |all, (_, mods)| all.with(mods))
+        .filter(|(is_held, _)| *is_held)
+        .fold(Mods::NONE, |combined, (_, mods)| combined.with(mods))
 }
 
 /// Именованные клавиши, которые бывают в сочетаниях.
@@ -134,7 +133,7 @@ const PAD: [KeyCode; 10] = [
     KeyCode::Numpad9,
 ];
 
-/// Клавиши символов по месту на раскладке US.
+/// Клавиши символов по их месту на раскладке US.
 const SIGNS: [(KeyCode, KeyName); 16] = [
     (KeyCode::Comma, KeyName::Comma),
     (KeyCode::Period, KeyName::Period),
@@ -165,7 +164,7 @@ impl KeyPress {
         }
     }
 
-    /// Нажат только модификатор: сочетание ещё не набрано.
+    /// Нажат ли только модификатор: сочетание тогда ещё не набрано.
     pub fn is_modifier(&self) -> bool {
         matches!(
             self.logical,
@@ -181,19 +180,19 @@ impl KeyPress {
         )
     }
 
-    /// Сочетание нажатия: именованная клавиша - по имени (цифровой блок без NumLock остаётся
-    /// стрелками), латинская буква - по символу (AZERTY, Dvorak), прочее - по месту на
-    /// раскладке US (кириллица, цифры, символы, цифровой блок). Одни модификаторы и неопознанная
-    /// клавиша - `None`.
+    /// Сочетание нажатия. Именованная клавиша определяется по имени (цифровой блок без NumLock
+    /// остаётся стрелками), латинская буква - по символу (AZERTY, Dvorak), всё остальное - по месту
+    /// на раскладке US (кириллица, цифры, символы, цифровой блок). Для одних модификаторов и
+    /// неопознанной клавиши - `None`.
     pub fn shortcut(&self) -> Option<Shortcut> {
         let key = match &self.logical {
             Key::Named(named) => NAMED
                 .iter()
-                .find(|(known, _)| known == named)
+                .find(|(name, _)| name == named)
                 .map(|(_, key)| *key)
                 .or_else(|| {
-                    let at = FUNCTIONS.iter().position(|function| function == named)?;
-                    Some(KeyName::F(at as u8 + 1))
+                    let index = FUNCTIONS.iter().position(|f_key| f_key == named)?;
+                    Some(KeyName::F(index as u8 + 1))
                 })?,
             Key::Character(text) if text.len() == 1 && text.as_bytes()[0].is_ascii_alphabetic() => {
                 KeyName::Letter(text.as_bytes()[0].to_ascii_uppercase())
@@ -211,20 +210,20 @@ fn by_physical_position(physical: PhysicalKey) -> Option<KeyName> {
     let PhysicalKey::Code(code) = physical else {
         return None;
     };
-    let at = |places: &[KeyCode]| places.iter().position(|place| *place == code);
-    if let Some(at) = at(&LETTERS) {
-        return Some(KeyName::Letter(b'A' + at as u8));
+    let index_in = |codes: &[KeyCode]| codes.iter().position(|key_code| *key_code == code);
+    if let Some(index) = index_in(&LETTERS) {
+        return Some(KeyName::Letter(b'A' + index as u8));
     }
-    if let Some(at) = at(&DIGITS) {
-        return Some(KeyName::Digit(at as u8));
+    if let Some(index) = index_in(&DIGITS) {
+        return Some(KeyName::Digit(index as u8));
     }
-    if let Some(at) = at(&PAD) {
-        return Some(KeyName::Num(at as u8));
+    if let Some(index) = index_in(&PAD) {
+        return Some(KeyName::Num(index as u8));
     }
 
     SIGNS
         .iter()
-        .find(|(place, _)| *place == code)
+        .find(|(key_code, _)| *key_code == code)
         .map(|(_, key)| *key)
 }
 
@@ -248,7 +247,7 @@ pub mod press {
         }
     }
 
-    /// Клавиши F1-F24 по месту.
+    /// Коды клавиш F1-F24.
     const F_PLACES: [KeyCode; 24] = [
         KeyCode::F1,
         KeyCode::F2,
@@ -279,7 +278,7 @@ pub mod press {
     /// Цифры под Shift на раскладке US, от 0 до 9.
     const SHIFTED_DIGITS: &str = ")!@#$%^&*(";
 
-    /// Символы раскладки US: без Shift и с Shift.
+    /// Символы клавиш на раскладке US без Shift и с Shift.
     const SIGN_SYMBOLS: [(KeyName, char, char); 16] = [
         (KeyName::Comma, ',', '<'),
         (KeyName::Period, '.', '>'),
@@ -299,13 +298,13 @@ pub mod press {
         (KeyName::NumDecimal, '.', '.'),
     ];
 
-    /// Русская раскладка: буквы по местам A-Z.
+    /// Русские буквы на клавишах A-Z.
     const RUSSIAN_LETTERS: [char; 26] = [
         'ф', 'и', 'с', 'в', 'у', 'а', 'п', 'р', 'ш', 'о', 'л', 'д', 'ь', 'т', 'щ', 'з', 'й', 'к',
         'ы', 'е', 'г', 'м', 'ц', 'ч', 'н', 'я',
     ];
 
-    /// Русская раскладка: клавиши символов, на которых буквы и точка.
+    /// Клавиши символов, на которых в русской раскладке стоят буквы и точка.
     const RUSSIAN_SIGNS: [(char, KeyCode); 8] = [
         ('б', KeyCode::Comma),
         ('ю', KeyCode::Period),
@@ -317,7 +316,7 @@ pub mod press {
         ('ё', KeyCode::Backquote),
     ];
 
-    /// Именованные клавиши по месту и текст, который даёт нажатие.
+    /// Код именованной клавиши и текст, который даёт её нажатие.
     fn named(key: NamedKey) -> (KeyCode, Option<&'static str>) {
         match key {
             NamedKey::Enter => (KeyCode::Enter, Some("\r")),
@@ -339,8 +338,8 @@ pub mod press {
         }
     }
 
-    /// Нажатие символа `symbol` на месте `code`: Shift уже учтён в символе, с Ctrl буква даёт
-    /// управляющий символ, как в xkb.
+    /// Нажатие клавиши `code`, которая даёт символ `symbol`. Shift в символе уже учтён, а с Ctrl
+    /// буква даёт управляющий символ, как в xkb.
     fn typed(symbol: char, code: KeyCode, mods: Mods) -> KeyPress {
         let text = match symbol.is_ascii_alphabetic() && mods.has(Mods::CTRL) {
             true => char::from(symbol.to_ascii_uppercase() as u8 & 0x1f).to_string(),
@@ -359,14 +358,16 @@ pub mod press {
     pub fn of(shortcut: Shortcut) -> KeyPress {
         let mods = shortcut.mods;
         let shift = mods.has(Mods::SHIFT);
-        let case = |letter: u8| match shift {
+        let letter_char = |letter: u8| match shift {
             true => char::from(letter),
             false => char::from(letter.to_ascii_lowercase()),
         };
         match shortcut.key {
-            KeyName::Letter(letter) => {
-                typed(case(letter), LETTERS[usize::from(letter - b'A')], mods)
-            }
+            KeyName::Letter(letter) => typed(
+                letter_char(letter),
+                LETTERS[usize::from(letter - b'A')],
+                mods,
+            ),
             KeyName::Digit(digit) => {
                 let symbol = match shift {
                     true => SHIFTED_DIGITS.as_bytes()[usize::from(digit)].into(),
@@ -393,17 +394,25 @@ pub mod press {
                         mods,
                     };
                 }
-                let (_, plain, shifted) = SIGN_SYMBOLS
+                let (_, unshifted_symbol, shifted_symbol) = SIGN_SYMBOLS
                     .into_iter()
-                    .find(|(sign, _, _)| *sign == key)
+                    .find(|(key_name, _, _)| *key_name == key)
                     .expect("знак есть в таблице");
-                let (code, _) = SIGNS.iter().find(|(_, sign)| *sign == key).unwrap();
-                typed(if shift { shifted } else { plain }, *code, mods)
+                let (code, _) = SIGNS.iter().find(|(_, key_name)| *key_name == key).unwrap();
+                typed(
+                    if shift {
+                        shifted_symbol
+                    } else {
+                        unshifted_symbol
+                    },
+                    *code,
+                    mods,
+                )
             }
         }
     }
 
-    /// Набор строки `text` одним нажатием, как ввод методом ввода.
+    /// Набор строки `text` одним нажатием, как при вводе через метод ввода.
     pub fn text(text: &str) -> KeyPress {
         KeyPress {
             logical: Key::Character(text.into()),
@@ -414,7 +423,7 @@ pub mod press {
         }
     }
 
-    /// Неопознанная клавиша: сочетания у неё нет.
+    /// Нажатие неопознанной клавиши, у которой нет сочетания.
     pub fn unknown() -> KeyPress {
         KeyPress {
             logical: Key::Unidentified(winit::keyboard::NativeKey::Unidentified),
@@ -436,7 +445,7 @@ pub mod press {
         }
     }
 
-    /// Нажатие по записи сочетания на раскладке US: `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
+    /// Нажатие по записи сочетания на раскладке US, например `"Ctrl+D"`, `"Shift+Enter"`, `"F3"`.
     pub fn pressed(shortcut: &str) -> KeyPress {
         let shortcuts =
             crate::keymap::parse(shortcut).unwrap_or_else(|piece| panic!("не сочетание: {piece}"));
@@ -444,29 +453,30 @@ pub mod press {
         of(shortcuts[0])
     }
 
-    /// Нажатие на русской раскладке: модификаторы по имени, последним - символ клавиши
-    /// (`"Ctrl+С"`, `"Alt+О"`, `"Ctrl+Б"`). Регистр символа задаёт Shift в записи, а не он сам.
+    /// Нажатие на русской раскладке: имена модификаторов, а последним - символ клавиши (`"Ctrl+С"`,
+    /// `"Alt+О"`, `"Ctrl+Б"`). Регистр результата зависит от Shift в записи, а не от регистра
+    /// символа.
     pub fn pressed_ru(shortcut: &str) -> KeyPress {
-        let (head, sign) = shortcut.rsplit_once('+').unwrap_or(("", shortcut));
+        let (modifier_names, char) = shortcut.rsplit_once('+').unwrap_or(("", shortcut));
         let mut mods = Mods::NONE;
-        for part in head.split('+').filter(|part| !part.is_empty()) {
-            let (named, _) = (Mods::NAMES.iter())
+        for part in modifier_names.split('+').filter(|part| !part.is_empty()) {
+            let (modifier, _) = (Mods::NAMES.iter())
                 .find(|(_, name)| name.eq_ignore_ascii_case(part))
                 .unwrap_or_else(|| panic!("не модификатор: {part}"));
-            mods = mods.with(*named);
+            mods = mods.with(*modifier);
         }
-        let sign = sign.to_lowercase().chars().next().expect("символ клавиши");
-        let code = match RUSSIAN_LETTERS.iter().position(|letter| *letter == sign) {
-            Some(at) => LETTERS[at],
+        let char = char.to_lowercase().chars().next().expect("символ клавиши");
+        let code = match RUSSIAN_LETTERS.iter().position(|letter| *letter == char) {
+            Some(index) => LETTERS[index],
             None => RUSSIAN_SIGNS
                 .iter()
-                .find(|(letter, _)| *letter == sign)
+                .find(|(letter, _)| *letter == char)
                 .map(|(_, code)| *code)
-                .unwrap_or_else(|| panic!("нет на русской раскладке: {sign}")),
+                .unwrap_or_else(|| panic!("нет на русской раскладке: {char}")),
         };
         let symbol = match mods.has(Mods::SHIFT) {
-            true => sign.to_uppercase().next().unwrap(),
-            false => sign,
+            true => char.to_uppercase().next().unwrap(),
+            false => char,
         };
         let mut pressed = typed(symbol, code, mods);
         // Управляющий символ xkb даёт только латиница.
@@ -531,25 +541,28 @@ mod tests {
     fn strokes_follow_latin_layouts_and_fall_back_to_the_key_place() {
         assert_eq!(shortcut("s", KeyCode::KeyS), ctrl(KeyName::Letter(b'S')));
         assert_eq!(shortcut("Z", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
-        // AZERTY: буква Z на месте W, цифры под Shift.
+        // На AZERTY буква Z стоит на месте W, а цифры набираются с Shift.
         assert_eq!(shortcut("z", KeyCode::KeyW), ctrl(KeyName::Letter(b'Z')));
         assert_eq!(shortcut("&", KeyCode::Digit1), ctrl(KeyName::Digit(1)));
-        // Вся русская раскладка: каждая буква - по месту своей клавиши.
+        // Каждая русская буква даёт сочетание по месту своей клавиши.
         let russian = "фисвуапршолдьтщзйкыегмцчня";
-        for (at, sign) in russian.chars().enumerate() {
+        for (index, char) in russian.chars().enumerate() {
             assert_eq!(
-                shortcut(&sign.to_string(), LETTERS[at]),
-                ctrl(KeyName::Letter(b'A' + at as u8)),
-                "{sign}"
+                shortcut(&char.to_string(), LETTERS[index]),
+                ctrl(KeyName::Letter(b'A' + index as u8)),
+                "{char}"
             );
         }
-        // Русская "б" на месте запятой - Ctrl+,; немецкая "ö" на месте ";" - Ctrl+;.
+        // Русская "б" стоит на месте запятой и даёт Ctrl+,; немецкая "ö" - на месте ";" и даёт
+        // Ctrl+;.
         assert_eq!(shortcut("б", KeyCode::Comma), ctrl(KeyName::Comma));
         assert_eq!(shortcut("ö", KeyCode::Semicolon), ctrl(KeyName::Semicolon));
-        // Dvorak: символы по месту QWERTY; клавиша с запятой стоит на месте W - это Ctrl+W.
+        // На Dvorak символы определяются по месту QWERTY: клавиша с запятой стоит на месте W, и это
+        // Ctrl+W.
         assert_eq!(shortcut(",", KeyCode::KeyW), ctrl(KeyName::Letter(b'W')));
         assert_eq!(shortcut(";", KeyCode::KeyZ), ctrl(KeyName::Letter(b'Z')));
-        // Цифровой блок с NumLock - его клавиши, без NumLock - стрелки; Enter блока - Enter.
+        // Цифровой блок с NumLock даёт свои клавиши, без NumLock - стрелки; его Enter - обычный
+        // Enter.
         assert_eq!(shortcut("1", KeyCode::Numpad1), ctrl(KeyName::Num(1)));
         assert_eq!(shortcut("+", KeyCode::NumpadAdd), ctrl(KeyName::NumAdd));
         let left = Key::Named(NamedKey::ArrowLeft);
@@ -567,7 +580,7 @@ mod tests {
             pressed(f12, KeyCode::F12, Mods::SHIFT).shortcut(),
             Some(Shortcut::new(Mods::SHIFT, KeyName::F(12)))
         );
-        // Одни модификаторы, неопознанная клавиша и клавиша вне таблицы - не сочетание.
+        // У одних модификаторов, неопознанной клавиши и клавиши вне таблицы сочетания нет.
         let shift = Key::Named(NamedKey::Shift);
         assert_eq!(
             pressed(shift, KeyCode::ShiftLeft, Mods::SHIFT).shortcut(),

@@ -1,13 +1,13 @@
-//! Что делает с текстом действие раскладки и какие модификаторы у жестов мыши.
+//! Какую команду текста выполняет действие раскладки и какие модификаторы у жестов мыши.
 
 use pepe_ui::keys::Mods;
 
-/// Команда текста по действию; `None` - действие не о курсоре и правке.
-pub fn edit(act: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Command> {
+/// Команда текста для действия; `None` - действие не двигает курсор и не правит текст.
+pub fn edit(action: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Command> {
     use pepe_core::{Command, Motion};
     use pepe_ui::keys::KeyAction;
     let motion = |motion, select| Some(Command::Move { motion, select });
-    match act {
+    match action {
         KeyAction::CaretLeft => motion(Motion::Left, false),
         KeyAction::CaretRight => motion(Motion::Right, false),
         KeyAction::CaretUp => motion(Motion::Lines(-1), false),
@@ -38,7 +38,7 @@ pub fn edit(act: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Comm
         KeyAction::EditUndo => Some(Command::Undo),
         KeyAction::EditRedo => Some(Command::Redo),
         KeyAction::EditSelectAll => Some(Command::SelectAll),
-        // Alt+J с Ctrl без Shift - не курсоры.
+        // Если к Alt+J добавлен Ctrl без Shift, новый курсор не ставится.
         KeyAction::CaretSelectNext if ctrl => None,
         KeyAction::CaretSelectNext => Some(Command::SelectNext),
         KeyAction::CaretDropLast if !ctrl => Some(Command::DropLast),
@@ -50,28 +50,28 @@ pub fn edit(act: pepe_ui::keys::KeyAction, ctrl: bool) -> Option<pepe_core::Comm
     }
 }
 
-/// Жест мыши с модификатором; не перенастраивается.
+/// Жест мыши с модификатором. Жесты не перенастраиваются.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum Gesture {
-    /// Ctrl+щелчок по имени - переход.
+    /// Ctrl+щелчок по имени переходит к определению.
     Jump,
-    /// Alt+щелчок - ещё один курсор.
+    /// Alt+щелчок ставит ещё один курсор.
     AddCaret,
-    /// Shift+щелчок - выделение до места.
+    /// Shift+щелчок выделяет текст до места щелчка.
     Extend,
-    /// Ctrl+колесо - размер кода.
+    /// Ctrl+колесо меняет размер шрифта кода.
     CodeSize,
-    /// Shift+колесо - прокрутка вбок.
+    /// Shift+колесо прокручивает вбок.
     Sideways,
-    /// Ctrl+перетаскивание в дереве - копия.
+    /// Ctrl+перетаскивание в дереве копирует, а не переносит.
     TreeCopy,
-    /// Ctrl+щелчок в дереве - отметка строки.
+    /// Ctrl+щелчок в дереве отмечает строку.
     TreeMark,
-    /// Shift+щелчок в дереве - отметка диапазона.
+    /// Shift+щелчок в дереве отмечает диапазон строк.
     TreeRange,
-    /// Shift+выбор в списке - в соседней панели.
+    /// Выбор в списке с Shift открывает файл в соседней панели.
     Aside,
-    /// Зажатый Ctrl - имя под указателем ссылкой.
+    /// Пока зажат Ctrl, имя под указателем выглядит ссылкой.
     Link,
 }
 
