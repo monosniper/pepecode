@@ -127,7 +127,7 @@ impl PopupLayout {
     }
 
     /// Переводит место `rect`, заданное от угла списка, в место от угла области.
-    fn from_corner(&self, rect: Rect) -> Rect {
+    fn rect_in_area(&self, rect: Rect) -> Rect {
         Rect {
             left: self.rect.left + rect.left,
             top: self.rect.top + rect.top,
@@ -160,7 +160,7 @@ impl PopupLayout {
         let filters_left = self
             .filters
             .first()
-            .map(|&filters_left| self.from_corner(filters_left).left);
+            .map(|&filters_left| self.rect_in_area(filters_left).left);
         let right = filters_left.unwrap_or(self.rect.right()) - painter.scaled(GAP);
         let left = self.rect.left + painter.scaled(HEADER_PAD);
         let title = painter
@@ -178,7 +178,7 @@ impl PopupLayout {
         view: &PopupView,
         at: (f64, f64),
     ) -> Option<(PopupSpot, Rect)> {
-        let mut filters = self.filters.iter().map(|&filter| self.from_corner(filter));
+        let mut filters = self.filters.iter().map(|&filter| self.rect_in_area(filter));
         if let Some((index, filter)) = filters
             .by_ref()
             .enumerate()
@@ -303,7 +303,7 @@ impl PopupLayout {
         }
         for (index, (&(icon, _, is_on), &rect)) in filters.iter().zip(&self.filters).enumerate() {
             let ghost = GhostButton {
-                rect: self.from_corner(rect),
+                rect: self.rect_in_area(rect),
                 radius: 4.0,
                 surface: theme.raised,
                 hovered: hovered == Some(PopupSpot::Filter(index)),
