@@ -69,6 +69,13 @@ fn every_caret_comments_its_line_once() {
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.py"), "a\nb\nc\n");
         assert_eq!(carets_text(h, "a.py"), "0:0 1:0");
+        // Пока закомментированы не все строки, комментарий ставится на каждую.
+        h.key("Esc");
+        h.key("Ctrl+Slash");
+        assert_eq!(h.text("a.py"), "a\n# b\nc\n");
+        h.key("Ctrl+Alt+Up");
+        h.key("Ctrl+Slash");
+        assert_eq!(h.text("a.py"), "# a\n# # b\nc\n");
     });
 }
 
