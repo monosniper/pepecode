@@ -1,11 +1,13 @@
 //! Предпросмотр справа от показанного текста: Markdown, таблица CSV, SVG. Разбирается последняя
 //! ревизия показанного текста, и одновременно идёт только один разбор. Текст предпросмотра можно
-//! выделить мышью и скопировать, по ссылкам - перейти, у SVG - менять масштаб, а границу - двигать.
+//! выделить мышью и скопировать, по ссылкам - перейти, у SVG - менять масштаб, широкие блоки Markdown
+//! - прокручивать вбок, а границу - двигать.
 
 pub mod msg;
 mod paint;
 mod pointer;
 pub mod view;
+mod wide;
 
 use std::{path::PathBuf, time::Instant};
 
@@ -32,13 +34,14 @@ use view::{
     ACTS, DEFAULT_SHARE, MAX_SHARE, MIN_SHARE, PreviewPane, PreviewPaneView, PreviewSelection,
     PreviewState, PreviewStateView, preview_area,
 };
+use wide::WideScrolls;
 
 use crate::{
     exec::{
-        Component, ComponentId, ComputeView, Cx, TrackedMap, TrackingReader, ViewId, ViewReader,
-        ViewTypeId,
+        Component, ComponentId, ComputeView, Cx, Deadline, RedrawNeed, TrackedMap, TrackingReader,
+        ViewId, ViewReader, ViewTypeId,
         input::{Button, HitInfo, HitSpot, Input, KeyAction, PointerCapture},
-        view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, Point, Rect},
+        view::{Area, AreaId, AreaKey, AreaKind, AreaView, KeyHandling, PlaceId, Point, Rect},
         views_from_state,
         work::{Answer, Query, RequestSlot, WorkQueue},
     },
@@ -48,6 +51,8 @@ use crate::{
     system::ClipboardText,
     texts::{msg::TextsMsg, view::Text},
 };
+
+const SCROLL_DEADLINE: &str = "движение широкого блока";
 
 /// Выделение в предпросмотре.
 #[derive(Debug)]
@@ -93,6 +98,7 @@ struct TextPreview {
     requested_revision: Option<u64>,
     zoom: Option<ZoomState>,
     last_drag_point: Option<Point>,
+    wide_scrolls: WideScrolls,
 }
 
 pub struct Preview {
@@ -174,6 +180,7 @@ impl ComputeView<PreviewState> for TextPreview {
         PreviewStateView {
             revision: self.revision,
             zoom: self.zoom,
+            wide_block_shifts: self.wide_scrolls.positions(),
         }
     }
 }
@@ -280,8 +287,14 @@ impl Preview {
                 .text_previews
                 .get_mut(&path, cx)
                 .expect("предпросмотр есть");
+            if let (Some(PreviewContent::Markdown(old)), PreviewContent::Markdown(new)) =
+                (&text_preview.parsed, &content)
+            {
+                text_preview.wide_scrolls.follow_edit(old, new);
+            }
             text_preview.parsed = Some(keep_last(text_preview.parsed.as_ref(), content));
             text_preview.revision = Some(revision);
+            self.update_wide_scrolls(&path, cx);
         }
         self.request_parse(cx);
     }
@@ -423,8 +436,12 @@ type WheelEvent = (winit::event::MouseScrollDelta, winit::event::TouchPhase);
 
 impl Component for Preview {
     const ID: ComponentId = ComponentId::Preview;
-    const WATCHES: &'static [ViewTypeId] =
-        &[ViewTypeId::Text, ViewTypeId::ShownFiles, ViewTypeId::Area];
+    const WATCHES: &'static [ViewTypeId] = &[
+        ViewTypeId::Text,
+        ViewTypeId::ShownFiles,
+        ViewTypeId::Area,
+        ViewTypeId::Place,
+    ];
     type Msg = PreviewMsg;
     type Event = crate::exec::Never;
 
@@ -452,6 +469,12 @@ impl Component for Preview {
         match view_id {
             ViewId::Text(path) => self.update_text_preview(path, cx),
             ViewId::Area(_) => return self.clear_selection(cx),
+            ViewId::Place(PlaceId { area, .. }) => {
+                if let AreaId::Preview(path) = &area.area {
+                    self.update_wide_scrolls(path, cx);
+                }
+                return;
+            }
             _ => {}
         }
         self.request_parse(cx);
@@ -473,8 +496,19 @@ impl Component for Preview {
             Input::Release { .. } | Input::Cancel(_) => {
                 if let Some(text_preview) = self.text_previews.get_mut(path, cx) {
                     text_preview.last_drag_point = None;
+                    text_preview.wide_scrolls.release_bar();
                 }
                 self.release(cx);
+            }
+            Input::Enter(HitSpot::Preview(PreviewSpot::Scrollbar(block))) => {
+                if let Some(text_preview) = self.text_previews.get_mut(path, cx) {
+                    text_preview.wide_scrolls.enter_bar(block, cx.now);
+                }
+            }
+            Input::Leave(HitSpot::Preview(PreviewSpot::Scrollbar(_))) => {
+                if let Some(text_preview) = self.text_previews.get_mut(path, cx) {
+                    text_preview.wide_scrolls.leave_bar(cx.now);
+                }
             }
             Input::Wheel { at, delta, phase } => self.wheel(path, (at, (delta, phase)), cx),
             _ => {}
@@ -518,8 +552,25 @@ impl Component for Preview {
         paint::paint(path, (text_preview, selection), now, (style, views), out);
     }
 
-    /// Разбор, перетаскивание и выделение забываются, а готовое содержимое и масштаб остаются.
-    /// Показанный текст разбирается заново.
+    /// Ближайший кадр прокрутки широкого блока или угасания его полосы.
+    fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
+        let (at, is_animating) = (self.text_previews.iter())
+            .filter_map(|(_, text_preview)| text_preview.wide_scrolls.next_redraw(now))
+            .min_by_key(|&(at, is_animating)| (!is_animating, at))?;
+        let redraw = match is_animating {
+            true => RedrawNeed::UntilDeadline,
+            false => RedrawNeed::AtDeadline,
+        };
+
+        Some(Deadline {
+            at,
+            redraw,
+            name: SCROLL_DEADLINE,
+        })
+    }
+
+    /// Разбор, перетаскивание, выделение и движение широких блоков забываются, а готовое
+    /// содержимое, масштаб и сдвиги остаются. Показанный текст разбирается заново.
     fn reset_after_panic(&mut self, cx: &mut Cx<Self>) {
         *self = Self {
             state: std::mem::take(&mut self.state),
@@ -534,6 +585,7 @@ impl Component for Preview {
                     text_preview.requested_revision,
                     text_preview.last_drag_point,
                 ) = (None, None);
+                text_preview.wide_scrolls.hide(cx.now);
             }
         }
     }

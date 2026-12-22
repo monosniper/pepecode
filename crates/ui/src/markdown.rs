@@ -1,8 +1,11 @@
 //! Markdown: подсветка исходного текста и блоки для предпросмотра. Разбирает его pulldown-cmark:
 //! CommonMark с таблицами, зачёркиванием и списками задач.
 
+mod moved;
+
 use std::sync::Arc;
 
+pub use moved::moved_blocks;
 use pulldown_cmark::{Event, HeadingLevel, Options, Parser, Tag, TagEnd};
 
 use crate::{picture::Picture, syntax::HighlightKind};
@@ -116,6 +119,13 @@ pub struct Block {
     pub(crate) kind: BlockKind,
     pub(crate) quoted: usize,
     pub(crate) runs: Vec<Run>,
+}
+
+/// Сколько первых блоков из `blocks` - строки одной таблицы.
+pub(crate) fn table_len(blocks: &[Block]) -> usize {
+    (blocks.iter())
+        .take_while(|block| matches!(block.kind, BlockKind::Row(_)))
+        .count()
 }
 
 /// Блоки текста `source` без растров картинок: так показываются описания в подсказках.

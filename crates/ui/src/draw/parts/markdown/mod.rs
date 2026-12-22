@@ -1,10 +1,13 @@
 //! Предпросмотр Markdown справа от текста: рисует документ, разложенный по измеренной ширине слов.
-//! Раскладывает его `layout`, а выделение, ссылки и место под точкой определяет `select`.
+//! Раскладывает его `layout`, выделение, ссылки и место под точкой определяет `select`, а блоки шире
+//! колонки описывает `wide`.
 
 mod layout;
 pub(crate) mod select;
+mod wide;
 
 pub use select::DocumentSpot;
+pub use wide::WideBlock;
 
 use std::sync::Arc;
 
@@ -31,6 +34,8 @@ pub enum PreviewSpot {
     Zoom(crate::draw::buttons::ZoomButton),
     /// Картинка SVG: за неё можно тянуть.
     Picture,
+    /// Полоса прокрутки вбок у широкого блока, который начинается с блока с этим номером.
+    Scrollbar(usize),
 }
 
 /// Кусок строки одного начертания и стиля; `x` - левый край от начала строки.
@@ -87,6 +92,8 @@ pub struct Document {
     lines: Vec<Line>,
     /// Подложки: вид, левый и правый край, верх и высота от начала документа.
     decorations: Vec<(BlockDecoration, f32, f32, f32, f32)>,
+    /// Блоки шире колонки сверху вниз.
+    wide_blocks: Vec<WideBlock>,
     height: f32,
 }
 
@@ -174,69 +181,91 @@ impl Painter<'_> {
                     theme.hair,
                 );
             }
-            let selected = selection.and_then(|selection| line.selected_chars(selection));
-            let mut char_count = 0;
-            for run in &line.runs {
-                let laid_run = self.fonts.lay(run.face, &run.text, self.style.scale);
-                let line_height = self.line_of(run.face);
-                let y = top + ((line.height - line_height) / 2.0).round() as i32;
-                let mut x = line.left + run.x;
-                let style = run.style;
-                if run.face == Face::ProseCode {
-                    let padding = CODE_PAD * scale;
-                    let (code_top, code_height) = (
-                        y + (2.0 * scale) as i32,
-                        (line_height - 4.0 * scale) as usize,
+            match document.wide_block_of(line.block) {
+                Some(wide_block) => {
+                    let clip = wide_block.clip(height);
+                    let left = line.left - wide_block.shift - clip.left as f32;
+                    self.part(clip, |painter| {
+                        painter.markdown_line(line, (left, top), selection)
+                    });
+                }
+                None => self.markdown_line(line, (line.left, top), selection),
+            }
+        }
+    }
+
+    /// Рисует куски строки `line` от точки `(line_left, top)`.
+    fn markdown_line(
+        &mut self,
+        line: &Line,
+        (line_left, top): (f32, i32),
+        selection: Option<(MarkdownPosition, MarkdownPosition)>,
+    ) {
+        let theme = self.style.theme;
+        let scale = self.style.scale.ui;
+        let border = scale.max(1.0);
+        let selected = selection.and_then(|selection| line.selected_chars(selection));
+        let mut char_count = 0;
+        for run in &line.runs {
+            let laid_run = self.fonts.lay(run.face, &run.text, self.style.scale);
+            let line_height = self.line_of(run.face);
+            let y = top + ((line.height - line_height) / 2.0).round() as i32;
+            let mut x = line_left + run.x;
+            let style = run.style;
+            if run.face == Face::ProseCode {
+                let padding = CODE_PAD * scale;
+                let (code_top, code_height) = (
+                    y + (2.0 * scale) as i32,
+                    (line_height - 4.0 * scale) as usize,
+                );
+                let fill = self.style.on_chrome(0x0d);
+                let edges = (x, x + laid_run.width() + 2.0 * padding);
+                self.out
+                    .round(edges, (code_top, code_height), 4.0 * scale, fill);
+                x += padding;
+            }
+            if !run.is_list_marker {
+                let run_len = run.text.chars().count();
+                if let Some((start, end)) = selected
+                    && start < char_count + run_len
+                    && end > char_count
+                {
+                    let char_left = |index: usize| x + char_edge(laid_run.stops(), index);
+                    let (left, right) = (
+                        char_left(start.saturating_sub(char_count)),
+                        char_left(end - char_count),
                     );
-                    let fill = self.style.on_chrome(0x0d);
-                    let edges = (x, x + laid_run.width() + 2.0 * padding);
+                    let line_height_px = line.height.round() as usize;
                     self.out
-                        .round(edges, (code_top, code_height), 4.0 * scale, fill);
-                    x += padding;
+                        .fill((left, right), top, line_height_px, theme.selection);
                 }
-                if !run.is_list_marker {
-                    let run_len = run.text.chars().count();
-                    if let Some((start, end)) = selected
-                        && start < char_count + run_len
-                        && end > char_count
-                    {
-                        let char_left = |index: usize| x + char_edge(laid_run.stops(), index);
-                        let (left, right) = (
-                            char_left(start.saturating_sub(char_count)),
-                            char_left(end - char_count),
-                        );
-                        let line_height_px = line.height.round() as usize;
-                        self.out
-                            .fill((left, right), top, line_height_px, theme.selection);
-                    }
-                    char_count += run_len;
-                }
-                let color = match () {
-                    _ if style.link => theme.info,
-                    _ if style.strike => theme.dim,
-                    _ if run.face == Face::TableHead => theme.muted,
-                    _ => theme.text,
+                char_count += run_len;
+            }
+            let color = match () {
+                _ if style.link => theme.info,
+                _ if style.strike => theme.dim,
+                _ if run.face == Face::TableHead => theme.muted,
+                _ => theme.text,
+            };
+            let font_style = match () {
+                _ if style.emphasis => ITALIC,
+                _ if style.strong && run.face == Face::Body => BOLD,
+                _ => ROMAN,
+            };
+            self.out.push(Item::Text {
+                line: Arc::clone(&laid_run),
+                at: (x, y),
+                color,
+                font_style,
+                tint: None,
+            });
+            if style.link || style.strike {
+                let rule_top = match style.link {
+                    true => y + line_height as i32 - (4.0 * scale) as i32,
+                    false => y + line_height as i32 / 2,
                 };
-                let font_style = match () {
-                    _ if style.emphasis => ITALIC,
-                    _ if style.strong && run.face == Face::Body => BOLD,
-                    _ => ROMAN,
-                };
-                self.out.push(Item::Text {
-                    line: Arc::clone(&laid_run),
-                    at: (x, y),
-                    color,
-                    font_style,
-                    tint: None,
-                });
-                if style.link || style.strike {
-                    let rule_top = match style.link {
-                        true => y + line_height as i32 - (4.0 * scale) as i32,
-                        false => y + line_height as i32 / 2,
-                    };
-                    self.out
-                        .fill((x, x + laid_run.width()), rule_top, border as usize, color);
-                }
+                self.out
+                    .fill((x, x + laid_run.width()), rule_top, border as usize, color);
             }
         }
     }

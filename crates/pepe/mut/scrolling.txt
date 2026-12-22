@@ -132,12 +132,12 @@
 +},
 
 # scrolling.b.22 колесо вбок не листает
-@ texts/open.rs
+@ widget/scroll.rs
 -                Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
 +                Some(WheelInput::Notch(0.0 *f64::from(horizontal) * WHEEL_LINES))
 
 # scrolling.b.23 косой жест листает обе оси
-@ texts/open.rs
+@ widget/scroll.rs
 -            MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
 
 # scrolling.b.24 вбок листается без предела
@@ -207,7 +207,7 @@
 
 # scrolling.b.36 полоса гаснет в руке
 @ widget/scroll.rs
--        self.hovered || self.thumb_grab_offset.is_some()
+-        self.is_bar_hovered() || self.is_bar_held()
 +        self.hovered 
 
 # scrolling.b.37 меню у текста не едет вбок

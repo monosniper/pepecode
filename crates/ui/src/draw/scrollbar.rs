@@ -1,4 +1,5 @@
-//! Полоса прокрутки редактора: места ползунка, отметок строки курсора и замечаний.
+//! Полоса прокрутки: места ползунка, отметок строки курсора и замечаний. У полосы прокрутки вбок
+//! ширина и высота меняются местами: она лежит у нижнего края.
 
 use crate::draw::geom::scaled;
 
@@ -15,9 +16,14 @@ pub const CARET_MARK_INSET: f32 = 2.0;
 /// Наименьшая длина ползунка.
 const THUMB_MIN: f32 = 24.0;
 
+/// Ширина полосы прокрутки в пикселях.
+pub fn bar_width(scale: f32) -> usize {
+    (BAR_WIDTH * scale) as usize
+}
+
 /// Левый край полосы прокрутки в редакторе шириной `width`.
 pub fn bar_left(width: usize, scale: f32) -> usize {
-    width.saturating_sub((BAR_WIDTH * scale) as usize)
+    width.saturating_sub(bar_width(scale))
 }
 
 /// Левый и правый край ползунка в редакторе шириной `width`.

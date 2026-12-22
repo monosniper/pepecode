@@ -41,12 +41,14 @@ impl ViewType for PreviewPane {
     type Value = Option<PreviewPaneView>;
 }
 
-/// Что показывает предпросмотр текста: разобранная ревизия и масштаб SVG; `zoom` `None` - картинка
-/// вписана целиком.
+/// Что показывает предпросмотр текста: разобранная ревизия, масштаб SVG и прокрутка вбок широких
+/// блоков Markdown; `zoom` `None` - картинка вписана целиком.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewStateView {
     pub revision: Option<u64>,
     pub zoom: Option<ZoomState>,
+    /// Номер первого блока документа и на сколько пикселей содержимое сдвинуто влево.
+    pub wide_block_shifts: Vec<(usize, f64)>,
 }
 
 pub struct PreviewState;
