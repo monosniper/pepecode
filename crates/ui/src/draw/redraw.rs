@@ -180,8 +180,8 @@ impl PartPainter<'_, '_> {
             covers.filter(move |(index, _)| (from..range.end).contains(index))
         };
         if !under.is_empty() {
-            for rows in visible_rows(part, covers(range.start).map(|(_, cover)| *cover)) {
-                for y in rows {
+            for part in visible_parts(part, covers(range.start).map(|(_, cover)| *cover)) {
+                for y in part.top..part.bottom() {
                     let row = y * self.stride + part.left..y * self.stride + part.right();
                     pixels[row.clone()].copy_from_slice(&under[row]);
                 }
@@ -193,12 +193,7 @@ impl PartPainter<'_, '_> {
             if visible.is_empty() {
                 continue;
             }
-            for rows in visible_rows(visible, covers(index + 1).map(|(_, cover)| *cover)) {
-                let clip = PixelRect {
-                    top: rows.start,
-                    height: rows.len(),
-                    ..visible
-                };
+            for clip in visible_parts(visible, covers(index + 1).map(|(_, cover)| *cover)) {
                 let mut canvas = Canvas::new(pixels, self.stride, placed.area).clipped(clip);
                 let (style, fonts) = (self.look.0, &mut *self.look.1);
                 self.raster
@@ -218,25 +213,51 @@ fn covers(items: &[PlacedItem], window: PixelRect) -> Vec<(usize, PixelRect)> {
         .collect()
 }
 
-/// Строки прямоугольника `rect`, которые прямоугольники `covers` не закрывают по всей его ширине.
-fn visible_rows(rect: PixelRect, covers: impl Iterator<Item = PixelRect>) -> Vec<Range<usize>> {
-    let mut visible: Vec<_> = std::iter::once(rect.top..rect.bottom()).collect();
+/// Части прямоугольника `rect`, которых не закрывают прямоугольники `covers`.
+fn visible_parts(rect: PixelRect, covers: impl Iterator<Item = PixelRect>) -> Vec<PixelRect> {
+    let mut visible = vec![rect];
     for cover in covers {
-        if cover.left > rect.left || cover.right() < rect.right() {
+        if rect.intersection(cover).is_empty() {
             continue;
         }
         visible = (visible.into_iter())
-            .flat_map(|rows| {
-                [
-                    rows.start..rows.end.min(cover.top),
-                    rows.start.max(cover.bottom())..rows.end,
-                ]
-            })
-            .filter(|rows| !rows.is_empty())
+            .flat_map(|part| around(part, cover))
+            .filter(|part| !part.is_empty())
             .collect();
     }
 
     visible
+}
+
+/// Части прямоугольника `part` вокруг `cover`: выше, ниже, слева и справа.
+fn around(part: PixelRect, cover: PixelRect) -> [PixelRect; 4] {
+    let hidden = part.intersection(cover);
+    if hidden.is_empty() {
+        let nothing = PixelRect::default();
+
+        return [part, nothing, nothing, nothing];
+    }
+    let above = PixelRect {
+        height: hidden.top - part.top,
+        ..part
+    };
+    let below = PixelRect {
+        top: hidden.bottom(),
+        height: part.bottom() - hidden.bottom(),
+        ..part
+    };
+    let left = PixelRect {
+        left: part.left,
+        width: hidden.left - part.left,
+        ..hidden
+    };
+    let right = PixelRect {
+        left: hidden.right(),
+        width: part.right() - hidden.right(),
+        ..hidden
+    };
+
+    [above, below, left, right]
 }
 
 /// Места примитивов, которые появились, исчезли или сменили порядок.
@@ -583,29 +604,32 @@ mod tests {
         }
     }
 
-    /// Закрытое по всей ширине не рисуется, а закрытое частью ширины - рисуется целиком.
+    /// Закрытое не рисуется, а вокруг него каждая точка рисуется один раз.
     #[test]
-    fn covered_rows_are_skipped() {
-        let rect = |left, top, width, height| PixelRect {
-            left,
-            top,
-            width,
-            height,
+    fn covered_parts_are_skipped() {
+        let mut numbers = Numbers(3);
+        let mut rect = |limit: usize| PixelRect {
+            left: numbers.below(10),
+            top: numbers.below(10),
+            width: numbers.below(limit),
+            height: numbers.below(limit),
         };
-        let rows = |covers: &[PixelRect]| -> Vec<(usize, usize)> {
-            let rows = visible_rows(rect(10, 10, 20, 100), covers.iter().copied());
-
-            rows.into_iter()
-                .map(|rows| (rows.start, rows.end))
-                .collect()
+        let contains = |rect: &PixelRect, x: usize, y: usize| {
+            (rect.left..rect.right()).contains(&x) && (rect.top..rect.bottom()).contains(&y)
         };
-        assert_eq!(rows(&[]), [(10, 110)]);
-        assert_eq!(rows(&[rect(11, 0, 50, 200)]), [(10, 110)]);
-        assert_eq!(rows(&[rect(10, 30, 20, 10)]), [(10, 30), (40, 110)]);
-        assert_eq!(
-            rows(&[rect(0, 30, 90, 10), rect(0, 0, 90, 35)]),
-            [(40, 110)]
-        );
-        assert!(rows(&[rect(0, 0, 90, 200)]).is_empty());
+        for _ in 0..FRAMES {
+            let (whole, covers) = (rect(20), [rect(12), rect(12), rect(6)]);
+            let parts = visible_parts(whole, covers.into_iter());
+            for (x, y) in (0..40).flat_map(|x| (0..40).map(move |y| (x, y))) {
+                let is_covered = covers.iter().any(|cover| contains(cover, x, y));
+                let count = (parts.iter()).filter(|part| contains(part, x, y)).count();
+                let is_visible = contains(&whole, x, y) && !is_covered;
+                assert_eq!(
+                    count,
+                    usize::from(is_visible),
+                    "{whole:?} {covers:?} {x} {y}"
+                );
+            }
+        }
     }
 }

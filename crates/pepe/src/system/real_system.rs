@@ -58,6 +58,9 @@ pub struct RealSystem {
     servers: ServerProcesses,
     chats: ChatProcesses,
     system_clipboard: Mutex<SystemClipboard>,
+    /// На сколько замер перевёл часы вперёд.
+    #[cfg(feature = "measure")]
+    clock_shift: Mutex<std::time::Duration>,
 }
 
 impl RealSystem {
@@ -68,7 +71,18 @@ impl RealSystem {
             servers: ServerProcesses::new(wake.clone()),
             chats: ChatProcesses::new(wake),
             system_clipboard: Mutex::default(),
+            #[cfg(feature = "measure")]
+            clock_shift: Mutex::default(),
         }
+    }
+
+    /// Переводит часы вперёд: мигание и плавная прокрутка в замере идут без ожидания.
+    #[cfg(feature = "measure")]
+    pub fn advance_clock(&self, duration: std::time::Duration) {
+        *self
+            .clock_shift
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner) += duration;
     }
 
     /// Изображает потерю событий слежки ядром.
@@ -115,6 +129,13 @@ impl System for RealSystem {
     }
 
     fn now(&self) -> Instant {
+        #[cfg(feature = "measure")]
+        return Instant::now()
+            + *self
+                .clock_shift
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner);
+        #[cfg(not(feature = "measure"))]
         Instant::now()
     }
 

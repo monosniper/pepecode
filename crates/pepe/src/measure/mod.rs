@@ -1,11 +1,13 @@
 //! Замеры времени (`pepe --measure`, feature `measure`, в набор тестов не входят). Исполнитель,
 //! компоненты, система и потоки работ настоящие, а окно без дисплея рисует кадр в память. Печатает
 //! таблицу "замер - p50/p99 - порог - итог"; код выхода 1, если порог превышен. С
-//! `PEPE_MEASURE=frames,live` идут только эти группы.
+//! `PEPE_MEASURE=frames,live` идут только эти группы, с `PEPE_REDRAW_CHECK=1` каждый кадр по частям
+//! сверяется с целым; время при этом не показательно.
 
 mod drag;
 mod frames;
 mod live;
+mod redraw;
 mod work;
 
 use std::{
@@ -23,7 +25,10 @@ use pepe_ui::{
 
 use crate::{
     config::msg::ConfigMsg,
-    exec::view::{Point, WindowView},
+    exec::{
+        screen::Screen,
+        view::{Point, WindowView},
+    },
     panes::view::ShownFiles,
     system::{HeadlessWindow, System},
     texts::{
@@ -42,6 +47,7 @@ pub fn run() -> ExitCode {
         ("frames", frames::frames),
         ("floats", frames::dialog_frames),
         ("drag", drag::rows),
+        ("redraw", redraw::rows),
         ("wrap", frames::wrap),
         ("completion", work::completion),
         ("ranking", work::ranking),
@@ -54,7 +60,7 @@ pub fn run() -> ExitCode {
 struct MeasuredWindow {
     headless: HeadlessWindow,
     size: (usize, usize),
-    pixels: Vec<u32>,
+    screen: Screen,
 }
 
 impl MeasuredWindow {
@@ -83,7 +89,10 @@ impl MeasuredWindow {
         MeasuredWindow {
             headless,
             size,
-            pixels: vec![0; size.0 * size.1],
+            screen: match std::env::var_os("PEPE_REDRAW_CHECK") {
+                Some(_) => Screen::checked(),
+                None => Screen::default(),
+            },
         }
     }
 
@@ -183,9 +192,9 @@ impl MeasuredWindow {
         self.headless.exec.wake();
     }
 
-    /// Рисует кадр в память, как окно - в свой буфер.
+    /// Показывает кадр на экране в памяти, как окно - на своём.
     fn frame(&mut self) {
-        self.headless.exec.raster(&mut self.pixels, self.size);
+        self.screen.show(&mut self.headless.exec, self.size);
     }
 
     /// Нажимает сочетание, записанное как `"PageDown"`.

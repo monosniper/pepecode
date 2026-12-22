@@ -1,0 +1,94 @@
+## Кадр по частям: сравнение списков, места примитивов, возраст буферов, затемнённый кадр.
+
+# redraw.01 исчезнувший примитив остаётся на экране
+@ ../../ui/src/draw/redraw.rs
+-    ([appeared, gone, reordered].into_iter().flatten())
++    let _ = gone;
++    ([appeared, reordered].into_iter().flatten())
+
+# redraw.02 появившийся примитив не рисуется
+@ ../../ui/src/draw/redraw.rs
+-    ([appeared, gone, reordered].into_iter().flatten())
++    let _ = appeared;
++    ([gone, reordered].into_iter().flatten())
+
+# redraw.03 буфер позапрошлого кадра получает изменения одного
+@ ../../ui/src/draw/redraw.rs
+-            _ => joined(self.damage.range(..age).flatten().copied().collect()),
++            _ => joined(self.damage.range(..1).flatten().copied().collect()),
+
+# redraw.04 после смены размера окна прошлый кадр годится
+@ ../../ui/src/draw/redraw.rs
+-            last.size == size && last.theme == style.theme && last.scale == style.scale
++            last.theme == style.theme && last.scale == style.scale
+
+# redraw.05 после смены темы прошлый кадр годится
+@ ../../ui/src/draw/redraw.rs
+-            last.size == size && last.theme == style.theme && last.scale == style.scale
++            last.size == size && last.scale == style.scale
+
+# redraw.06 затемнённый кадр не обновляется
+@ ../../ui/src/draw/redraw.rs
+-                for &part in &dimmed_damage {
++                for &part in dimmed_damage.iter().filter(|part| part.width == size.0) {
+
+# redraw.07 изменение под затемнением не доходит до окна
+@ ../../ui/src/draw/redraw.rs
+-                let damage = joined([&dimmed_damage[..], &above_damage].concat());
++                let damage = joined(above_damage);
+
+# redraw.08 справа от закрытого не рисуется
+@ ../../ui/src/draw/redraw.rs
+-    [above, below, left, right]
++    [above, below, left, PixelRect { width: 0, ..right }]
+
+# redraw.09 примитив закрывает нарисованное после него
+@ ../../ui/src/draw/redraw.rs
+-            for clip in visible_parts(visible, covers(index + 1).map(|(_, cover)| *cover)) {
++            for clip in visible_parts(visible, covers(range.start).map(|(_, cover)| *cover).filter(|cover| *cover != placed.bounds)) {
+
+# redraw.10 скруглённые углы считаются закрашенными
+@ ../../ui/src/draw/placed.rs
+-                let inset = radius.ceil() as i32 + 1;
++                let inset = radius.ceil() as i32 * 0;
+
+# redraw.11 у тени место самого окошка
+@ ../../ui/src/draw/placed.rs
+-            let (offset, blur) = shape.shadow_reach(ui);
++            let (offset, blur) = (shape.shadow_reach(ui).0 * 0.0, 0.0);
+
+# redraw.12 хвосты букв выходят за место строки
+@ ../../ui/src/draw/fonts/glyphs.rs
+-const OWN_FONT_INK: (f32, f32) = (1.02, 0.305);
++const OWN_FONT_INK: (f32, f32) = (1.02, 0.0);
+
+# redraw.13 цвет строки не входит в отпечаток
+@ ../../ui/src/draw/placed.rs
+-                (Arc::as_ptr(line).addr(), at.1, color, font_style).hash(&mut out);
++                (Arc::as_ptr(line).addr(), at.1, font_style).hash(&mut out);
+
+# redraw.14 подсветка строки не входит в отпечаток
+@ ../../ui/src/draw/placed.rs
+-                        (start, end, kind.index()).hash(&mut out);
++                        (start, end, kind.index() * 0).hash(&mut out);
+
+# redraw.15 примитив не отличается от такого же в другой области
+@ ../../ui/src/draw/placed.rs
+-        (left, top, width, height).hash(&mut out);
++        (width, height).hash(&mut out);
+
+# redraw.16 под экраном настроек курсор мигает
+@ texts/visibility.rs
+-        if elapsed >= BLINK_INTERVAL && is_covered(views) {
++        if false && is_covered(views) {
+
+# redraw.17 композитору не названо исчезнувшее
+@ ../../ui/src/draw/redraw.rs
+-        self.damage.push_front(damage.clone());
++        self.damage.push_front(damage.clone());
++        let damage: Vec<PixelRect> = damage.into_iter().skip(1).collect();
+
+# redraw.18 каждый кадр рисуется целиком
+@ ../../ui/src/draw/redraw.rs
+-            0 => vec![window],
++            _ if age < 5 => vec![window],
