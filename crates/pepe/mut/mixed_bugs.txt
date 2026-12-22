@@ -2,13 +2,16 @@
 
 # mixed_bugs.01 клавиша, подписанная у выбранной строки меню, её не выбирает
 @ popup/menu.rs
--            _ if let Some(item) = own => MenuOutcome::Choose { item, aside: false },
-+            _ if let Some(item) = own.filter(|_| false) => MenuOutcome::Choose { item, aside: false },
+-            _ if let Some(item) = labeled_item => MenuOutcome::Choose {
++            _ if let Some(item) = labeled_item.filter(|_| false) => MenuOutcome::Choose {
 
 # mixed_bugs.02 кнопки проигрывателя не глухи к нажатию мимо меню
 @ viewers/paint.rs
--        let deaf_under_menu = matches!(spot, Some((ViewerSpot::Play | ViewerSpot::Player, _)));
-+        let deaf_under_menu = false;
+-        let click_only_closes_menu = matches!(
+-            viewer_spot,
+-            Some((ViewerSpot::Play | ViewerSpot::Player, _))
+-        );
++        let click_only_closes_menu = false;
 
 # mixed_bugs.03 глухая точка не держит нажатие мимо меню
 @ exec/input/pointer.rs
@@ -17,7 +20,7 @@
 
 # mixed_bugs.04 двоичный файл рисуется пустым текстом
 @ texts/mod.rs
--            if !open.editor().buffer().is_supported() {
+-            if !open_text.editor().buffer().is_supported() {
 +            if false {
 
 # mixed_bugs.05 надпись двоичного файла без размера
@@ -47,8 +50,8 @@
 
 # mixed_bugs.10 ссылка оформленного докблока не своё место
 @ texts/pointer.rs
--        if let Some((index, _, edges)) = self.link(decor, at, place) {
-+        if let Some((index, _, edges)) = self.link(decor, at, place).filter(|_| false) {
+-        if let Some((index, _, edges)) = self.link(decorations, at, rect) {
++        if let Some((index, _, edges)) = self.link(decorations, at, rect).filter(|_| false) {
 
 # mixed_bugs.11 адрес ссылки докблока - тоже имя кода
 @ hints/docs.rs

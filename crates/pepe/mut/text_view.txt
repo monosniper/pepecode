@@ -19,8 +19,8 @@
 @ texts/visibility.rs
          let start = self
              .blink_start
-             .max(open.scroll_end_time())
--            .filter(|_| focused)?;
+             .max(open_text.scroll_end_time())
+-            .filter(|_| is_focused)?;
 +            ?;
 
 # text_view.3a.05 кадр в срок не рисуется
@@ -33,32 +33,33 @@
 @ texts/visibility.rs
          let start = self
              .blink_start
--            .max(open.scroll_end_time())
-             .filter(|_| focused)?;
+-            .max(open_text.scroll_end_time())
+             .filter(|_| is_focused)?;
 
 # text_view.3a.07 движение курсора не начинает мигания заново
 @ texts/mod.rs
-                 if moved || matches!(key, ViewId::Caret(_)) {
+                 if is_visible_changed || matches!(view_id, ViewId::Caret(_)) {
 -                    self.blink_start = Some(cx.now);
 +                    self.blink_start = self.blink_start.or(Some(cx.now));
 
 # text_view.3a.08 полоса и отметки у предпросмотра
 @ texts/mod.rs
--                bar: (typed && !here.in_preview).then(|| open.bar(now)),
-+                bar: typed.then(|| open.bar(now)),
+-                scrollbar_alpha: (is_caret_target && !painted_target.in_preview)
+-                    .then(|| open_text.scrollbar_alpha(now)),
++                scrollbar_alpha: is_caret_target.then(|| open_text.scrollbar_alpha(now)),
 
 # text_view.3a.09 курсор у вкладки под предпросмотром
 @ texts/edit.rs
--        return typed.then_some(CaretTarget {
+-        return is_focused.then_some(CaretTarget {
 -            path,
 -            in_preview: true,
-+        return Some(CaretTarget { path, in_preview: typed,
++        return Some(CaretTarget { path, in_preview: is_focused,
          });
 
 # text_view.3a.10 колонка номеров шире, перенос прежний
 @ texts/edit.rs
--                open.apply(Command::Wrap(room.wrap));
-+                let _ = room.wrap;
+-                open_text.apply(Command::Wrap(visible_size.wrap_width));
++                let _ = visible_size.wrap_width;
 
 # text_view.3a.11 вид сменился, перенос прежний
 @ texts/mod.rs
@@ -67,8 +68,10 @@
 
 # text_view.3a.12 чужое оформление не рисуется
 @ texts/view.rs
--    let own = views.ids::<Decorations>().filter(|(_, of)| of == path);
-+    let own = views.ids::<Decorations>().filter(|(part, of)| of == path && *part == ComponentId::Texts);
+-    let ids = views
+-        .ids::<Decorations>()
+-        .filter(|(_, decorated_path)| decorated_path == path);
++    let ids = views.ids::<Decorations>().filter(|(part, decorated_path)| decorated_path == path && *part == ComponentId::Texts);
 
 # text_view.3a.16 фон окна берёт ввод
 @ layout/mod.rs
@@ -88,19 +91,20 @@
 
 # text_view.3a.19 окно строки начинается не с табуляции
 @ texts/grid.rs
--        let (from, before) = seek_line(self.editor, line, start / WINDOW_STEP * WINDOW_STEP);
-+        let (from, before) = seek_line(self.editor, line, start );
+-        let (from, cells_before) =
+-            seek_line(self.editor, line, start_cell / WINDOW_STEP * WINDOW_STEP);
++        let (from, cells_before) = seek_line(self.editor, line, start_cell );
 
 # text_view.3a.20 наведение берёт границу символов, а не символ
 @ texts/open.rs
--        self.row_layout(place, now, views).char_at(at, place)
-+        self.row_layout(place, now, views).caret_position_at(at, place)
+-        self.row_layout(rect, now, views).char_at(at, rect)
++        self.row_layout(rect, now, views).caret_position_at(at, rect)
 
 # text_view.3a.21 щелчок берёт символ, а не ближнюю границу
 @ texts/open.rs
-         self.row_layout(place, now, views)
--            .caret_position_at(at, place)
-+            .char_at(at, place)
+         self.row_layout(rect, now, views)
+-            .caret_position_at(at, rect)
++            .char_at(at, rect)
 
 # text_view.3a.22 место окошка округляется не туда, куда ряды
 @ exec/view.rs
@@ -109,8 +113,8 @@
 
 # text_view.3a.35 окошко у строки едет не точка в точку с ней
 @ texts/view.rs
--    let part = |exact: f64| exact.round() - exact;
-+    let part = |_: f64| 0.0;
+-    let rounding_shift = |exact: f64| exact.round() - exact;
++    let rounding_shift = |_: f64| 0.0;
 
 # text_view.3a.23 масштаб окна не входит в вид
 @ config/mod.rs
@@ -119,8 +123,8 @@
 
 # text_view.3a.24 конец ряда переноса - место в нём, а не в следующем
 @ texts/view.rs
--        let ends = |row: &Row| column < row.end || row.last && column == row.end;
-+        let ends = |row: &Row| column <= row.end;
+-        let is_before_end = |row: &Row| column < row.end || row.last && column == row.end;
++        let is_before_end = |row: &Row| column <= row.end;
 
 # text_view.3a.25 щелчок за концом ряда переноса уводит в следующий ряд
 @ texts/grid.rs
@@ -139,27 +143,27 @@
 
 # text_view.3a.28 подпись строки заходит на полосу прокрутки
 @ texts/grid.rs
--        let room = scrollbar::left_edge(width, style.scale) as f32 - left;
-+        let room = width as f32 - left;
+-        let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
++        let available_width = width as f32 - left;
 
 # text_view.3a.29 докблок рисуется и строкой, и оформленным
 = оформленный закрывает свой ряд
 @ texts/paint.rs
--                if self.doc(row.line).is_none() {
-+                if self.doc(row.line).is_none() || !self.decor.docs.is_empty() {
+-                if self.rendered_docblock(row.line).is_none() {
++                if self.rendered_docblock(row.line).is_none() || !self.decorations.docs.is_empty() {
 
 # text_view.3a.30 высокая строка нарисована по разу на ряд
 @ texts/grid.rs
--            if !rows.last().is_some_and(known) {
-+            let _ = known;
+-            if !rows.last().is_some_and(is_same_row) {
++            let _ = is_same_row;
 +if true {
 
 # text_view.3a.31 правая панель - во всю ширину
 @ panes/places.rs
 -                left: column.left,
 -                width: column.width,
-+                left: if side == 1 { editor.left } else { column.left },
-+width: if side == 1 { editor.width } else { column.width },
++                left: if side == 1 { editor_rect.left } else { column.left },
++width: if side == 1 { editor_rect.width } else { column.width },
 
 # text_view.3a.32 кнопка заголовка нажимается мимо своего круга
 @ layout/title.rs
@@ -168,7 +172,7 @@
 
 # text_view.3a.33 мигание начинает прокрутка любого текста
 @ texts/mod.rs
--                if !caret_target(&cx.views()).is_some_and(|typed| typed.path == path) {
+-                if !caret_target(&cx.views()).is_some_and(|target| target.path == path) {
 +                if !(caret_target(&cx.views()).is_some() || path.is_absolute()) {
 
 # text_view.3a.34 фокус окна мигания не начинает

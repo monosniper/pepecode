@@ -21,13 +21,13 @@
 
 # highlighting.5.04 известное не едет за правкой
 @ highlighting/mod.rs
--                known.shift(&changes.unwrap_or_default(), revision);
-+                known.shift(&[], revision);
+-                parsed_text.shift(&changes.unwrap_or_default(), revision);
++                parsed_text.shift(&[], revision);
 
 # highlighting.5.05 ответ о прежней ревизии показан без сдвига
 @ highlighting/mod.rs
--                    known.shift(&changes, text.revision());
-+                    known.shift(&[], text.revision());
+-                    parsed_text.shift(&changes, text.revision());
++                    parsed_text.shift(&[], text.revision());
 
 # highlighting.5.07 начатый разбор отменён новым вопросом
 @ exec/work/works.rs
@@ -57,8 +57,8 @@
 
 # highlighting.5.13 об отказе сказано на каждый разбор
 @ highlighting/mod.rs
--                if self.reported_failures.insert(asked.language) {
-+                if self.reported_failures.insert(asked.language) || true {
+-                if self.reported_failures.insert(request.language) {
++                if self.reported_failures.insert(request.language) || true {
 
 # highlighting.5.14 о запаниковавшем разборе не сказано
 @ highlighting/mod.rs
@@ -69,7 +69,7 @@
 
 # highlighting.5.15 вопрос, вставший в очередь второй раз, разбирается зря
 @ highlighting/mod.rs
-             // Тот же вопрос мог встать в очередь ещё раз, пока шёл этот разбор.
+             // Пока шёл этот разбор, тот же запрос мог встать в очередь ещё раз.
 -            cx.cancel(request_slot(&path));
 
 # highlighting.5.16 сброс теряет цвета
@@ -84,18 +84,18 @@
 
 # highlighting.5.18 куски с диска берут цвета правленого текста
 @ highlighting/mod.rs
--        let open = text.is_some_and(|text| from_tabs || !text.dirty);
-+        let open = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
+-        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
++        let is_same_content = text.is_some_and(|text| from_tabs || text.dirty || !text.dirty);
 
 # highlighting.5.19 куски из вкладки берут цвета с диска
 @ highlighting/mod.rs
--        let open = text.is_some_and(|text| from_tabs || !text.dirty);
-+        let open = text.is_some_and(|text| !text.dirty || from_tabs && false);
+-        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
++        let is_same_content = text.is_some_and(|text| !text.dirty || from_tabs && false);
 
 # highlighting.5.20 файл сменился, а цвета прежние
 @ highlighting/mod.rs
--    if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
-+    if let Some(known) = known.filter(|it| it.colors.is_some() ) {
+-    if let Some(previous) = previous.filter(|it| it.colors.is_some() && it.stamp == stamp) {
++    if let Some(previous) = previous.filter(|it| it.colors.is_some() ) {
 
 # highlighting.5.21 сохранённые цвета кусков работе не видны
 @ exec/work.rs
@@ -104,8 +104,8 @@
 
 # highlighting.5.22 цвета кусков без поставленных грамматик
 @ highlighting/mod.rs
--        let question = format!("{language:?} {installed}");
-+        let question = format!("{language:?}");
+-        let query_key = format!("{language:?} {grammar_generation}");
++        let query_key = format!("{language:?}");
 
 # highlighting.5.23 куски обгоняют показанный текст
 @ highlighting/mod.rs
@@ -115,8 +115,8 @@
 
 # highlighting.5.24 соседняя панель раньше активной
 @ highlighting/mod.rs
--        for path in [other, active]
-+        for path in [active, other]
+-        for path in [other_side, active_side]
++        for path in [active_side, other_side]
 
 # highlighting.5.25 набор грамматик прежней установки в ходу
 @ system/grammar_pool.rs

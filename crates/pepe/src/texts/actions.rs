@@ -1,4 +1,4 @@
-//! Область открытого текста: его действия и клавиши.
+//! Область открытого текста: какие действия и клавиши она принимает.
 
 use std::path::PathBuf;
 
@@ -15,7 +15,7 @@ use crate::{
     viewers::view::viewer_area,
 };
 
-/// Действия текста; первое - только при нескольких курсорах.
+/// Действия текста; первое доступно, только если курсоров несколько.
 const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
     KeyAction::FileSave,
@@ -68,12 +68,12 @@ const ACTS: &[KeyAction] = &[
 
 impl ComputeView<Area> for OpenText {
     fn compute_view(&self, path: &PathBuf, _: &mut TrackingReader) -> AreaView {
-        let active = match ContentKind::of(path).edits_text() {
+        let focused_child = match ContentKind::of(path).edits_text() {
             false => Some(viewer_area(path.clone())),
             true => self.preview_focused.then(|| preview_area(path.clone())),
         };
         AreaView {
-            focused_child: active,
+            focused_child,
             key_handling: Some(KeyHandling {
                 context: Context::Editor,
                 accepts_text: true,

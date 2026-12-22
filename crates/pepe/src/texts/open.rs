@@ -1,4 +1,4 @@
-//! Открытый текст: правки, прокрутка, место под точкой и его виды.
+//! Открытый текст: его редактор, прокрутка, раскладка рядов и опубликованные виды.
 
 use std::{path::PathBuf, time::Instant};
 
@@ -41,51 +41,53 @@ pub(super) struct OpenText {
     vertical: Scroll,
     /// Прокрутка вбок, в ячейках.
     horizontal: Scroll,
-    /// Как показать курсор, когда у текста появится место.
+    /// Как показать курсор, когда у текста появится место на экране.
     pending_scroll: Option<ScrollMode>,
-    /// Перенос строк, если его переключали у этого текста.
+    /// Переносятся ли строки, если перенос переключали у этого текста.
     pub(super) wraps: Option<bool>,
     disk: Option<FileStamp>,
     journal: EditJournal,
-    /// Первая ревизия: у прежних открытий файла все меньше.
+    /// Первая ревизия текста. У текстов, открытых для этого файла раньше, все ревизии меньше.
     opened: u64,
-    /// Ревизия, с которой идёт история правок.
+    /// Ревизия, с которой начинается история правок.
     loaded: u64,
     /// Открыт только ради предпросмотра.
     pub(super) temporary: bool,
     pub(super) pending_save: Option<PendingSave>,
-    /// Клавиши у предпросмотра справа, а не у самого текста.
+    /// Клавиши принимает предпросмотр справа, а не сам текст.
     pub(super) preview_focused: bool,
 }
 
-/// Видимых ячеек, целых рядов и ширина переноса (ноль - строки не переносятся).
+/// Сколько текста помещается на экране: ячеек по ширине, целых рядов по высоте и ширина переноса.
+/// Ширина переноса ноль - строки не переносятся.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct VisibleSize {
     pub(super) columns: f64,
-    pub(super) page: f64,
-    pub(super) wrap: usize,
+    pub(super) page_rows: f64,
+    pub(super) wrap_width: usize,
 }
 
-/// Что делать с областью просмотра после команды.
+/// Как прокрутить текст после команды.
 #[derive(Clone, Copy, Debug)]
 pub(super) enum ScrollMode {
-    /// Стоит.
+    /// Не прокручивать.
     Stay,
-    /// Курсор виден сразу.
+    /// Сразу прокрутить так, чтобы курсор был виден.
     Reveal,
-    /// Место перехода: ряд курсора в середине, без `center` - только виден с запасом.
+    /// Показать место перехода: с `center` ряд курсора встаёт в середину, без него прокрутка нужна,
+    /// только если ряд не виден с запасом.
     JumpTo { center: bool },
-    /// Начало выделенного - в трети области, колонки - с первой.
+    /// Поставить начало выделения на треть высоты и показать строки с первой колонки.
     UpperThird,
-    /// Проезжает столько рядов вместе с курсором.
+    /// Прокрутить на столько рядов вместе с курсором.
     Page(f64),
 }
 
-/// Просьба записать ещё раз, пока файл пишется.
+/// Просьба записать файл ещё раз: она пришла, пока он пишется.
 #[derive(Clone, Copy)]
 pub(super) struct PendingSave {
     pub(super) overwrite: Overwrite,
-    /// Версия вида `PendingWrite`, при которой просили: другая - другая запись.
+    /// Версия вида `PendingWrite` во время просьбы. Если она сменилась, идёт уже другая запись.
     pub(super) write_version: u64,
 }
 
@@ -109,7 +111,7 @@ impl OpenText {
         }
     }
 
-    /// Объём файла по отметке диска.
+    /// Размер файла в байтах.
     pub(super) fn bytes(&self) -> Option<u64> {
         self.disk.map(|(_, bytes)| bytes)
     }
@@ -118,105 +120,109 @@ impl OpenText {
         &self.editor
     }
 
-    /// Не сохранён: правлен после записанного или не то, что сейчас пишется (ревизия `writing`).
-    pub(super) fn unsaved(&self, writing: Option<u64>) -> bool {
+    /// Есть ли правки, которых нет на диске: текст правлен после записи или сейчас пишется не его
+    /// нынешняя ревизия, а `writing_revision`.
+    pub(super) fn is_unsaved(&self, writing_revision: Option<u64>) -> bool {
         let revision = self.editor.buffer().revision();
 
-        self.editor.is_dirty() || writing.is_some_and(|it| it != revision)
+        self.editor.is_dirty() || writing_revision.is_some_and(|it| it != revision)
     }
 
-    /// Ряды: верх и наибольший верх.
-    fn rows_span(&self) -> ScrollRange {
+    /// Верхний ряд и наибольшее его значение.
+    fn row_range(&self) -> ScrollRange {
         ScrollRange {
             position: self.editor.top(),
             max: self.editor.rows() as f64 - 1.0,
         }
     }
 
-    /// Ячейки: левый край и наибольший при `columns` видимых; переносимый текст вбок не ходит.
-    fn cells_span(&self, columns: f64) -> ScrollRange {
+    /// Левая ячейка и наибольшее её значение, если видно `columns` ячеек. Текст с переносом строк
+    /// вбок не прокручивается.
+    fn cell_range(&self, columns: f64) -> ScrollRange {
         let longest = self.editor.buffer().longest_line() as f64;
-        let wraps = self.editor.wrap_width() > 0;
+        let is_wrapped = self.editor.wrap_width() > 0;
 
         ScrollRange {
             position: self.editor.left(),
-            max: if wraps { 0.0 } else { longest - columns },
+            max: if is_wrapped { 0.0 } else { longest - columns },
         }
     }
 
-    fn shift(&mut self, (cells, rows): (f64, f64)) {
-        self.editor.apply(Command::ScrollSideways(cells));
-        self.editor.apply(Command::Scroll(rows));
+    fn shift(&mut self, (cell_shift, row_shift): (f64, f64)) {
+        self.editor.apply(Command::ScrollSideways(cell_shift));
+        self.editor.apply(Command::Scroll(row_shift));
     }
 
     pub(super) fn is_scrolling(&self, now: Instant) -> bool {
         self.vertical.is_moving(now) || self.horizontal.is_moving(now)
     }
 
-    /// Когда рисовать дальше; `true` - до этого времени нужен каждый кадр.
-    pub(super) fn due(&self, now: Instant) -> Option<(Instant, bool)> {
-        let dues = [
+    /// Когда рисовать следующий кадр; `true` - до этого времени нужен каждый кадр.
+    pub(super) fn next_redraw(&self, now: Instant) -> Option<(Instant, bool)> {
+        let redraws = [
             self.vertical.next_redraw(now),
             self.horizontal.next_redraw(now),
         ];
-        let frames = |&(at, frames): &(Instant, bool)| (!frames, at);
+        let priority = |&(at, every_frame): &(Instant, bool)| (!every_frame, at);
 
-        dues.into_iter().flatten().min_by_key(frames)
+        redraws.into_iter().flatten().min_by_key(priority)
     }
 
-    /// Нынешней ли истории правок принадлежит `revision`.
-    pub(super) fn owns(&self, revision: u64) -> bool {
+    /// Есть ли `revision` в нынешней истории правок.
+    pub(super) fn is_in_history(&self, revision: u64) -> bool {
         revision >= self.loaded
     }
 
-    /// Плавная прокрутка прервана на нарисованном в `now`.
+    /// Прерывает плавную прокрутку: текст остаётся там, где он нарисован в `now`.
     pub(super) fn stop_animations(&mut self, now: Instant) {
-        let cells = self.horizontal.stop(self.editor.left(), now);
-        let rows = self.vertical.stop(self.editor.top(), now);
-        self.shift((cells, rows));
+        let cell_shift = self.horizontal.stop(self.editor.left(), now);
+        let row_shift = self.vertical.stop(self.editor.top(), now);
+        self.shift((cell_shift, row_shift));
     }
 
-    /// Текста не видно.
+    /// Прерывает прокрутку и убирает полосу: текста больше не видно.
     pub(super) fn hide(&mut self, now: Instant) {
-        let cells = self.horizontal.hide(self.editor.left(), now);
-        let rows = self.vertical.hide(self.editor.top(), now);
-        self.shift((cells, rows));
+        let cell_shift = self.horizontal.hide(self.editor.left(), now);
+        let row_shift = self.vertical.hide(self.editor.top(), now);
+        self.shift((cell_shift, row_shift));
     }
 
-    /// Команда, которая плавной прокрутки не прерывает: она продолжается с нарисованного.
+    /// Выполняет команду, не прерывая плавную прокрутку: она продолжается с нарисованного места.
     fn run_keeping_scroll(&mut self, command: Command, now: Instant) {
-        let (shift, paused) = self.vertical.pause(self.editor.top(), now);
-        self.shift((0.0, shift));
+        let (pause_shift, paused_animation) = self.vertical.pause(self.editor.top(), now);
+        self.shift((0.0, pause_shift));
         self.apply(command);
-        let rows = self.vertical.resume(paused, self.rows_span(), now);
-        self.shift((0.0, rows));
+        let resume_shift = self
+            .vertical
+            .resume(paused_animation, self.row_range(), now);
+        self.shift((0.0, resume_shift));
     }
 
-    /// Текст `text` дописан в конец: область, в которой был виден конец, идёт за ним; плавная
-    /// прокрутка не прервана.
-    pub(super) fn append(&mut self, text: String, room: Option<VisibleSize>, now: Instant) {
-        let (last, top) = (self.rows_span().max, self.editor.top());
+    /// Дописывает `text` в конец. Если конец текста был виден, он остаётся на экране. Плавная
+    /// прокрутка не прерывается.
+    pub(super) fn append(&mut self, text: String, visible_size: Option<VisibleSize>, now: Instant) {
+        let (last_row, top) = (self.row_range().max, self.editor.top());
         self.run_keeping_scroll(Command::Append(text), now);
-        if let Some(VisibleSize { page, .. }) = room
-            && last < top + page
+        if let Some(VisibleSize { page_rows, .. }) = visible_size
+            && last_row < top + page_rows
         {
-            let grown = self.rows_span().max;
-            self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
+            let new_last_row = self.row_range().max;
+            self.shift((0.0, (new_last_row + 1.0 - page_rows - top).max(0.0)));
         }
     }
 
-    /// Место текста: перенос по ширине, отложенный показ курсора.
-    pub(super) fn update_layout(&mut self, room: VisibleSize, now: Instant) {
-        if self.editor.wrap_width() != room.wrap {
-            self.run_keeping_scroll(Command::Wrap(room.wrap), now);
+    /// Подгоняет перенос строк под размер места и показывает курсор, если показ был отложен.
+    pub(super) fn update_layout(&mut self, visible_size: VisibleSize, now: Instant) {
+        if self.editor.wrap_width() != visible_size.wrap_width {
+            self.run_keeping_scroll(Command::Wrap(visible_size.wrap_width), now);
         }
-        if let Some(follow) = self.pending_scroll.take() {
-            self.follow(follow, Some(room), now);
+        if let Some(scroll_mode) = self.pending_scroll.take() {
+            self.apply_scroll_mode(scroll_mode, Some(visible_size), now);
             self.hide(now);
         }
     }
 
-    /// Нынешний текст - на диск.
+    /// Отправляет текст на запись.
     pub(super) fn write(&mut self, overwrite: Overwrite, cx: &mut Cx<Texts>) {
         let (state, snapshot) = (self.editor.state(), self.editor.take_snapshot());
         cx.send(DiskMsg::Write {
@@ -226,7 +232,8 @@ impl OpenText {
         });
     }
 
-    /// Содержимое, которое при отметке `disk` совпадало с файлом.
+    /// Выполняет команду, после которой содержимое совпадает с файлом, и запоминает отметку файла
+    /// `disk`.
     pub(super) fn apply_disk_state(
         &mut self,
         command: Command,
@@ -237,30 +244,30 @@ impl OpenText {
         self.disk = disk;
     }
 
-    /// Прочитанное с диска вместо текста: история правок - заново.
+    /// Заменяет текст прочитанным с диска; история правок начинается заново.
     pub(super) fn reload(&mut self, buffer: Buffer, disk: Option<FileStamp>, now: Instant) {
         self.apply_disk_state(Command::Reload(buffer), disk, now);
         self.loaded = self.editor.buffer().revision();
     }
 
-    /// Переносятся ли строки: своё переключение важнее настройки.
-    pub(super) fn wrapped(&self, views: &ViewReader) -> bool {
-        let usual = || views.read::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
+    /// Переносятся ли строки: переключатель этого текста важнее настройки.
+    pub(super) fn is_wrapped(&self, views: &ViewReader) -> bool {
+        let is_wrapped_by_setting = || views.read::<WrapSetting>(&()).is_some_and(|wraps| *wraps);
 
-        self.wraps.unwrap_or_else(usual)
+        self.wraps.unwrap_or_else(is_wrapped_by_setting)
     }
 
-    /// Несколько ли курсоров.
     pub(super) fn has_multiple_carets(&self) -> bool {
         self.editor.carets().nth(1).is_some()
     }
 
-    /// Курсоры, прокрутка и свёртки - как в месте `placement`.
-    pub(super) fn put(&mut self, placement: &FileViewState) {
-        placement.apply_to(&mut self.editor);
+    /// Ставит курсоры, прокрутку и свёртки, как в `view_state`.
+    pub(super) fn apply_view_state(&mut self, view_state: &FileViewState) {
+        view_state.apply_to(&mut self.editor);
     }
 
-    /// Весь текст - другой, курсор - в начало; не текст не трогается.
+    /// Заменяет весь текст и ставит курсор в начало. Файл, который открыт не как текст, не
+    /// меняется.
     pub(super) fn replace(&mut self, text: &str) {
         if !self.editor.buffer().is_supported() {
             return;
@@ -275,61 +282,85 @@ impl OpenText {
         });
     }
 
-    /// Команда тексту; правка - в журнал.
+    /// Выполняет команду и записывает правки в журнал.
     pub(super) fn apply(&mut self, command: Command) {
-        let before = self.editor.buffer().revision();
+        let old_revision = self.editor.buffer().revision();
         self.editor.apply(command);
         let buffer = self.editor.buffer();
-        let after = buffer.revision();
-        if after == before {
+        let new_revision = buffer.revision();
+        if new_revision == old_revision {
             return;
         }
-        match buffer.changes_since(before) {
-            Some(changes) => self.journal.push(changes.copied(), after),
-            None => self.journal = EditJournal::new(after),
+        match buffer.changes_since(old_revision) {
+            Some(changes) => self.journal.push(changes.copied(), new_revision),
+            None => self.journal = EditJournal::new(new_revision),
         }
     }
 
-    /// Область следует за курсором: места нет - покажется с ним.
-    pub(super) fn follow(&mut self, follow: ScrollMode, room: Option<VisibleSize>, now: Instant) {
-        match (follow, room) {
+    /// Прокручивает текст после команды. Если места на экране ещё нет, показ курсора откладывается.
+    pub(super) fn apply_scroll_mode(
+        &mut self,
+        scroll_mode: ScrollMode,
+        visible_size: Option<VisibleSize>,
+        now: Instant,
+    ) {
+        match (scroll_mode, visible_size) {
             (ScrollMode::Stay, _) => {}
             (ScrollMode::Reveal | ScrollMode::JumpTo { .. } | ScrollMode::UpperThird, None) => {
-                self.pending_scroll = Some(follow)
+                self.pending_scroll = Some(scroll_mode)
             }
             (ScrollMode::Page(_), None) => {}
-            (ScrollMode::Reveal, Some(room)) => self.reveal(room, now),
-            (ScrollMode::JumpTo { center }, Some(VisibleSize { columns, page, .. })) => {
+            (ScrollMode::Reveal, Some(visible_size)) => self.reveal(visible_size, now),
+            (
+                ScrollMode::JumpTo { center },
+                Some(VisibleSize {
+                    columns, page_rows, ..
+                }),
+            ) => {
                 let row = self.editor.row_at(self.editor.caret_position());
-                let rows =
-                    (self.vertical).scroll_to_row((row, center), page, self.rows_span(), now);
-                let cells = self.reveal_cell(columns, now);
-                self.shift((cells, rows));
+                let row_shift =
+                    (self.vertical).scroll_to_row((row, center), page_rows, self.row_range(), now);
+                let cell_shift = self.reveal_cell(columns, now);
+                self.shift((cell_shift, row_shift));
             }
-            (ScrollMode::UpperThird, Some(VisibleSize { page, .. })) => {
+            (ScrollMode::UpperThird, Some(VisibleSize { page_rows, .. })) => {
                 let caret = self.editor.caret_position();
-                let start = self.editor.selection().map_or(caret, |(start, _)| start);
-                let row = self.editor.row_at(start) as f64 - (page / 3.0).floor();
+                let selection_start = self
+                    .editor
+                    .selection()
+                    .map_or(caret, |(selection_start, _)| selection_start);
+                let row = self.editor.row_at(selection_start) as f64 - (page_rows / 3.0).floor();
                 self.shift((-self.editor.left(), row - self.editor.top()));
             }
-            (ScrollMode::Page(lines), Some(VisibleSize { columns, page, .. })) => {
+            (
+                ScrollMode::Page(row_count),
+                Some(VisibleSize {
+                    columns, page_rows, ..
+                }),
+            ) => {
                 let row = self.editor.row_at(self.editor.caret_position()) as f64;
-                let rows = self
-                    .vertical
-                    .page((row, page), lines, self.rows_span(), now);
-                let cells = self.reveal_cell(columns, now);
-                self.shift((cells, rows));
+                let row_shift =
+                    self.vertical
+                        .page((row, page_rows), row_count, self.row_range(), now);
+                let cell_shift = self.reveal_cell(columns, now);
+                self.shift((cell_shift, row_shift));
             }
         }
     }
 
-    fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
+    fn reveal(
+        &mut self,
+        VisibleSize {
+            columns, page_rows, ..
+        }: VisibleSize,
+        now: Instant,
+    ) {
         let row = self.editor.row_at(self.editor.caret_position()) as f64;
-        let rows = self
-            .vertical
-            .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
-        let cells = self.reveal_cell(columns, now);
-        self.shift((cells, rows));
+        let row_shift =
+            self.vertical
+                .scroll_into_view((row, row + 1.0), page_rows, self.editor.top(), now);
+        let cell_shift = self.reveal_cell(columns, now);
+        self.shift((cell_shift, row_shift));
     }
 
     fn reveal_cell(&mut self, columns: f64, now: Instant) -> f64 {
@@ -338,24 +369,29 @@ impl OpenText {
         (self.horizontal).scroll_into_view((cell, cell + 1.0), columns, self.editor.left(), now)
     }
 
-    /// Область сдвинута на `across` ячеек и `down` рядов при `columns` видимых; плавная прокрутка
-    /// прервана.
-    pub(super) fn scroll_by(&mut self, (across, down): (f64, f64), columns: f64, now: Instant) {
-        let (cells, rows) = (self.cells_span(columns), self.rows_span());
+    /// Прокручивает на `cell_delta` ячеек и `row_delta` рядов, если видно `columns` ячеек. Плавная
+    /// прокрутка прерывается.
+    pub(super) fn scroll_by(
+        &mut self,
+        (cell_delta, row_delta): (f64, f64),
+        columns: f64,
+        now: Instant,
+    ) {
+        let (cell_range, row_range) = (self.cell_range(columns), self.row_range());
         let mut shift = (0.0, 0.0);
-        if across != 0.0 {
-            shift.0 = self.horizontal.scroll_by(across, cells, now);
+        if cell_delta != 0.0 {
+            shift.0 = self.horizontal.scroll_by(cell_delta, cell_range, now);
         }
-        if down != 0.0 {
-            shift.1 = self.vertical.scroll_by(down, rows, now);
+        if row_delta != 0.0 {
+            shift.1 = self.vertical.scroll_by(row_delta, row_range, now);
         }
         self.shift(shift);
     }
 
-    /// Ползунок полосы `bar` тянут на высоте `y` области.
-    pub(super) fn drag_bar(&mut self, y: f64, bar: ScrollbarGeometry, now: Instant) {
-        let rows = self.vertical.drag_bar(y, bar, self.editor.top(), now);
-        self.shift((0.0, rows));
+    /// Ползунок полосы `scrollbar` тянут на высоте `y` области.
+    pub(super) fn drag_bar(&mut self, y: f64, scrollbar: ScrollbarGeometry, now: Instant) {
+        let row_shift = self.vertical.drag_bar(y, scrollbar, self.editor.top(), now);
+        self.shift((0.0, row_shift));
     }
 
     pub(super) fn release_bar(&mut self) {
@@ -363,59 +399,64 @@ impl OpenText {
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.
-    pub(super) fn hover_bar(&mut self, hovered: bool, now: Instant) {
-        self.vertical.hover_bar(hovered, now);
+    pub(super) fn hover_bar(&mut self, is_hovered: bool, now: Instant) {
+        self.vertical.hover_bar(is_hovered, now);
     }
 
-    /// Колесо над текстом в области `place`; с Shift - вбок; пальцами - по той оси, по которой
-    /// они сдвинулись дальше.
+    /// Прокручивает колесом или тачпадом текст в области `rect`. Колесо с Shift прокручивает вбок,
+    /// а пальцы - по той оси, по которой они сдвинулись дальше.
     pub(super) fn wheel(
         &mut self,
         (delta, phase): (MouseScrollDelta, TouchPhase),
-        place: Rect,
+        rect: Rect,
         views: &ViewReader,
         now: Instant,
     ) {
-        let grid = self.row_layout(place, now, views).grid;
-        let columns = grid.columns(place.area().width);
+        let grid = self.row_layout(rect, now, views).grid;
+        let columns = grid.columns(rect.area().width);
         let delta = match delta {
-            MouseScrollDelta::LineDelta(across, along)
+            MouseScrollDelta::LineDelta(horizontal, vertical)
                 if views.are_modifiers_held(Gesture::Sideways.mods()) =>
             {
-                MouseScrollDelta::LineDelta(across + along, 0.0)
+                MouseScrollDelta::LineDelta(horizontal + vertical, 0.0)
             }
             delta => delta,
         };
-        let cells = match delta {
+        let horizontal_input = match delta {
             MouseScrollDelta::LineDelta(0.0, _) => None,
-            MouseScrollDelta::LineDelta(across, _) => {
-                Some(WheelInput::Notch(-f64::from(across) * WHEEL_LINES))
+            MouseScrollDelta::LineDelta(horizontal, _) => {
+                Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
             }
-            MouseScrollDelta::PixelDelta(by) => (phase != TouchPhase::Ended
-                && by.x.abs() > by.y.abs())
-            .then(|| WheelInput::Fingers(-by.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
+            MouseScrollDelta::PixelDelta(pixels) => (phase != TouchPhase::Ended
+                && pixels.x.abs() > pixels.y.abs())
+            .then(|| WheelInput::Fingers(-pixels.x * TOUCHPAD_SPEED / f64::from(grid.cell))),
         };
-        let rows = match delta {
+        let vertical_input = match delta {
             MouseScrollDelta::LineDelta(_, 0.0) => None,
-            MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
+            MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
             _ => Some(wheel_of(delta, phase, grid.line as f64)),
         };
-        let (cells_span, rows_span) = (self.cells_span(columns), self.rows_span());
-        let cells = cells.map_or(0.0, |it| self.horizontal.wheel(it, cells_span, now));
-        let rows = rows.map_or(0.0, |it| self.vertical.wheel(it, rows_span, now));
-        self.shift((cells, rows));
+        let (cell_range, row_range) = (self.cell_range(columns), self.row_range());
+        let cell_shift =
+            horizontal_input.map_or(0.0, |it| self.horizontal.wheel(it, cell_range, now));
+        let row_shift = vertical_input.map_or(0.0, |it| self.vertical.wheel(it, row_range, now));
+        self.shift((cell_shift, row_shift));
     }
 
-    /// Видимость полосы прокрутки.
-    pub(super) fn bar(&self, now: Instant) -> u32 {
+    /// Непрозрачность полосы прокрутки.
+    pub(super) fn scrollbar_alpha(&self, now: Instant) -> u32 {
         self.vertical.scrollbar_alpha(now)
     }
 
-    /// Когда текст стоит: после последней плавной прокрутки.
+    /// Когда кончается последняя плавная прокрутка.
     pub(super) fn scroll_end_time(&self) -> Option<Instant> {
-        let glides = [self.vertical.animation(), self.horizontal.animation()];
+        let animations = [self.vertical.animation(), self.horizontal.animation()];
 
-        glides.into_iter().flatten().map(|glide| glide.end()).max()
+        animations
+            .into_iter()
+            .flatten()
+            .map(|animation| animation.end())
+            .max()
     }
 
     /// Левая ячейка и верхний ряд, нарисованные в `now`.
@@ -425,60 +466,60 @@ impl OpenText {
         (cell, self.vertical.drawn(self.editor.top(), now))
     }
 
-    /// Граница символов под точкой `at` области `place` в `now`.
+    /// Граница символов под точкой `at` области `rect` в `now`.
     pub(super) fn caret_position_at(
         &self,
         at: Point,
-        place: Rect,
+        rect: Rect,
         now: Instant,
         views: &ViewReader,
     ) -> TextPosition {
-        self.row_layout(place, now, views)
-            .caret_position_at(at, place)
+        self.row_layout(rect, now, views)
+            .caret_position_at(at, rect)
     }
 
-    /// Символ под точкой `at` области `place` в `now`.
+    /// Символ под точкой `at` области `rect` в `now`.
     pub(super) fn char_at(
         &self,
         at: Point,
-        place: Rect,
+        rect: Rect,
         now: Instant,
         views: &ViewReader,
     ) -> TextPosition {
-        self.row_layout(place, now, views).char_at(at, place)
+        self.row_layout(rect, now, views).char_at(at, rect)
     }
 
-    /// Символ под точкой `at` области `place` в `now`; за концом ряда - граница, как у курсора.
+    /// Символ под точкой `at` области `rect` в `now`. За концом ряда это граница, как у курсора.
     pub(super) fn char_for_word(
         &self,
         at: Point,
-        place: Rect,
+        rect: Rect,
         now: Instant,
         views: &ViewReader,
     ) -> TextPosition {
-        self.row_layout(place, now, views).char_for_word(at, place)
+        self.row_layout(rect, now, views).char_for_word(at, rect)
     }
 
-    /// Сколько текста видно в области `place`.
-    pub(super) fn visible_size(&self, place: Rect, views: &ViewReader) -> VisibleSize {
-        let corner = (self.editor.left(), self.editor.top());
-        let sheet = RowLayout::new(&self.editor, corner, (views.style(), views.fonts()), 0);
-        let columns = sheet.grid.columns(place.area().width);
+    /// Сколько текста видно в области `rect`.
+    pub(super) fn visible_size(&self, rect: Rect, views: &ViewReader) -> VisibleSize {
+        let origin = (self.editor.left(), self.editor.top());
+        let layout = RowLayout::new(&self.editor, origin, (views.style(), views.fonts()), 0);
+        let columns = layout.grid.columns(rect.area().width);
 
         VisibleSize {
             columns,
-            page: (place.area().height / sheet.grid.line).max(1) as f64,
-            wrap: match self.wrapped(views) {
-                // Ячейка справа остаётся курсору в конце ряда.
+            page_rows: (rect.area().height / layout.grid.line).max(1) as f64,
+            wrap_width: match self.is_wrapped(views) {
+                // Последняя ячейка остаётся курсору в конце ряда.
                 true => (columns as usize - 1).max(1),
                 false => 0,
             },
         }
     }
 
-    /// Ряды, опубликованные видом `Viewport` текста `path`, если в `now` они те же, что
-    /// раскладка в области `rect`: место того же размера, текст не сдвигается, вид - о нынешнем
-    /// угле.
+    /// Ряды из опубликованного вида `Viewport` текста `path`, если они годятся для области `rect` в
+    /// `now`: размер области тот же, текст не прокручивается, и вид посчитан для нынешней
+    /// прокрутки.
     pub(super) fn published_rows<'a>(
         &self,
         path: &PathBuf,
@@ -486,25 +527,26 @@ impl OpenText {
         now: Instant,
         views: &ViewReader<'a>,
     ) -> Option<&'a [Row]> {
-        let corner = (self.editor.left(), self.editor.top());
+        let origin = (self.editor.left(), self.editor.top());
         let (_, place) = views.place(&text_area(path.clone()))?;
-        let (area, drawn) = (place.rect.area(), rect.area());
-        let view = views.read::<Viewport>(path)?;
-        let same = (area.width, area.height) == (drawn.width, drawn.height)
-            && self.drawn_origin(now) == corner
-            && (view.left, view.top) == corner;
+        let (published_area, painted_area) = (place.rect.area(), rect.area());
+        let viewport = views.read::<Viewport>(path)?;
+        let is_same_layout = (published_area.width, published_area.height)
+            == (painted_area.width, painted_area.height)
+            && self.drawn_origin(now) == origin
+            && (viewport.left, viewport.top) == origin;
 
-        same.then_some(&view.rows[..])
+        is_same_layout.then_some(&viewport.rows[..])
     }
 
-    /// Текст, нарисованный в `now`.
+    /// Раскладка рядов, нарисованных в `now`.
     pub(super) fn row_layout<'a>(
         &'a self,
-        place: Rect,
+        rect: Rect,
         now: Instant,
         views: &ViewReader<'a>,
     ) -> RowLayout<'a> {
-        let width = place.area().width;
+        let width = rect.area().width;
 
         RowLayout::new(
             &self.editor,
@@ -524,7 +566,7 @@ impl ComputeView<Text> for OpenText {
             loaded: self.loaded,
             state: self.editor.state(),
             temporary: self.temporary,
-            dirty: self.unsaved(views.read::<PendingWrite>(path).copied()),
+            dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
             disk: self.disk,
             language: views
                 .read::<Languages>(&())
@@ -543,10 +585,10 @@ impl ComputeView<Viewport> for OpenText {
         let area = place
             .map_or(Rect::default(), |(_, place)| place.rect)
             .area();
-        let corner = (self.editor.left(), self.editor.top());
-        let sheet = RowLayout::new(
+        let origin = (self.editor.left(), self.editor.top());
+        let layout = RowLayout::new(
             &self.editor,
-            corner,
+            origin,
             (views.style(), views.fonts()),
             area.width,
         );
@@ -556,8 +598,8 @@ impl ComputeView<Viewport> for OpenText {
             left: self.editor.left(),
             vertical_animation: self.vertical.animation(),
             horizontal_animation: self.horizontal.animation(),
-            rows: sheet.rows(area.height),
-            grid: sheet.grid,
+            rows: layout.rows(area.height),
+            grid: layout.grid,
             total: self.editor.rows(),
         }
     }

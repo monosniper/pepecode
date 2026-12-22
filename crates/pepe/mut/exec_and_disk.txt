@@ -171,7 +171,7 @@
 # exec_and_disk.1.31 читаемый файл читается снова
 @ texts/files.rs
          if let Some(opening) = self.opening.get_mut(&path) {
-             (opening.at, opening.how) = (at, how);
+             (opening.target, opening.params) = (target, params);
 -            return;
 +            if path.as_os_str().is_empty() {
 +return;
@@ -185,25 +185,27 @@
 -            return;
 -        };
 +        let opening = self.opening.remove(&path).unwrap_or(Opening {
-+            at: None,
-+            how: OpenParams::default(),
-+            rescued: None,
++            target: None,
++            params: OpenParams::default(),
++            rescued_text: None,
 +        });
 
 # exec_and_disk.1.33 взятое с диска кладётся в любой текст файла
 @ texts/mod.rs
--                let same = |open: &OpenText| open.editor().buffer().revision() == revision;
-+                let same = |open: &OpenText| open.owns(revision) || true;
+-                let is_same_revision =
+-                    |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
++                let is_same_revision = |open_text: &OpenText| open_text.is_in_history(revision) || true;
 
 # exec_and_disk.1.34 перечитанное кладётся поверх другой ревизии
 @ texts/mod.rs
--                let same = |open: &OpenText| open.editor().buffer().revision() == revision;
-+                let same = |open: &OpenText| open.owns(revision);
+-                let is_same_revision =
+-                    |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
++                let is_same_revision = |open_text: &OpenText| open_text.is_in_history(revision);
 
 # exec_and_disk.1.35 итог записи отмечает другое открытие
 @ texts/mod.rs
--                let own = |open: &OpenText| open.owns(revision);
-+                let own = |open: &OpenText| open.owns(revision) || true;
+-                let is_in_history = |open_text: &OpenText| open_text.is_in_history(revision);
++                let is_in_history = |open_text: &OpenText| open_text.is_in_history(revision) || true;
 
 # exec_and_disk.1.36 под вопросом о диске текст правится
 @ texts/edit.rs
@@ -222,8 +224,8 @@
 
 # exec_and_disk.1.41 вкладка не следует за закрытым текстом
 @ panes/mod.rs
--            .filter(|(path, now)| *now != Some(path))
-+            .filter(|(path, now)| now.is_some() && *now != Some(path))
+-            .filter(|(path, new_path)| *new_path != Some(path))
++            .filter(|(path, new_path)| new_path.is_some() && *new_path != Some(path))
 
 # exec_and_disk.1.42 вкладка заводится только у первого текста
 @ panes/mod.rs
@@ -251,8 +253,9 @@
 
 # exec_and_disk.1.46 вторая запись не ждёт первой
 @ texts/files.rs
--        let during = cx.views().version::<PendingWrite>(path);
-+        let during : Option<u64> = None;
+-        let writing_version = cx.views().version::<PendingWrite>(path);
++        let writing_version: Option<u64> = None;
+         let Some(open_text) = self.open_texts.get_mut(path, cx) else {
 
 # exec_and_disk.1.50 закрытие внутри паузы не двигает версию
 @ servers/follow.rs
@@ -350,8 +353,8 @@
 
 # exec_and_disk.1.68 вкладка убрана раньше места в ряду
 @ panes/mod.rs
-         for (path, now) in stale {
-+if now.is_none() {
+         for (path, new_path) in stale {
++if new_path.is_none() {
 +self.tabs.remove(&path, cx);
 +}
 
@@ -423,7 +426,8 @@
 
 # exec_and_disk.2.07 вторая просьба "поверх" за время записи теряет "поверх"
 @ texts/files.rs
--            overwrite: (open.pending_save).map_or(overwrite, |again| again.overwrite.or(overwrite)),
+-            overwrite: (open_text.pending_save)
+-                .map_or(overwrite, |pending| pending.overwrite.or(overwrite)),
 +            overwrite,
 
 # exec_and_disk.2.09 запросам в остановленную очередь работ нет отказа
@@ -443,18 +447,18 @@
 
 # exec_and_disk.2.12 ждущее окошко другого спросившего не открывается
 @ popup/mod.rs
--        if let Some(modal) = self.waiting.pop_front() {
-+        if let Some(modal) = self.waiting.pop_front().filter(|_| false) {
+-        if let Some(dialog) = self.waiting.pop_front() {
++        if let Some(dialog) = self.waiting.pop_front().filter(|_| false) {
 
 # exec_and_disk.2.13 заменённому вопросу не сказано, что он отменён
 @ popup/mod.rs
-         if let Some(modal) = replaced {
--            cx.answer(modal.responder, Reply::Withdrawn);
-+            drop(modal);
+         if let Some(dialog) = replaced {
+-            cx.answer(dialog.responder, Reply::Withdrawn);
++            drop(dialog);
 
 # exec_and_disk.2.14 отменённый ждущий вопрос остаётся в очереди Popup
 @ popup/mod.rs
--        self.waiting.retain(|modal| modal.responder.id() != id);
+-        self.waiting.retain(|dialog| dialog.responder.id() != id);
 
 # exec_and_disk.2.15 исчезнувшие при сбросе виды не снимаются
 @ exec/mod.rs
@@ -508,8 +512,10 @@
 
 # exec_and_disk.3.04 просьба записать ещё раз забыта
 @ texts/files.rs
--                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
-+                None if again.overwrite && false => open.write(again.overwrite, cx),
+-                None if open_text.editor().is_dirty() => {
+-                    open_text.write(pending_save.overwrite, cx)
+-                }
++                None if pending_save.overwrite && false => open_text.write(pending_save.overwrite, cx),
 
 # exec_and_disk.3.05 содержимое сравнивается только у чистого
 @ disk/check.rs
@@ -531,46 +537,49 @@
 @ panes/mod.rs
 -            .map(|(path, tab)| (path.clone(), texts.get(&tab.opened).copied()))
 +            .map(|(path, tab)| {
-+let now = texts.get(&tab.opened).copied();
-+(path.clone(), now.filter(|now| *now == path))
++let new_path = texts.get(&tab.opened).copied();
++(path.clone(), new_path.filter(|new_path| *new_path == path))
 +})
 
 # exec_and_disk.3.09 правка не снимает отметку временного
 @ texts/edit.rs
--            open.temporary &= open.editor().buffer().revision() == before;
-+            let _= before;
+-            open_text.temporary &= open_text.editor().buffer().revision() == old_revision;
++            let _= old_revision;
 
 # exec_and_disk.3.10 временный не закрывается никогда
 @ texts/files.rs
--        if cx.ids::<Place>().find(peeked).is_none() {
-+        if cx.ids::<Place>().find(peeked).is_none() && path.as_os_str().is_empty() {
+-        if cx.ids::<Place>().find(is_preview).is_none() {
++        if cx.ids::<Place>().find(is_preview).is_none() && path.as_os_str().is_empty() {
 
 # exec_and_disk.3.11 чтение для предпросмотра не отменяется
 @ texts/files.rs
--        let opening = self.opening.get(path).is_some_and(|it| it.how.for_preview);
-+        let opening = false;
+-        let is_opening = self
+-            .opening
+-            .get(path)
+-            .is_some_and(|it| it.params.for_preview);
++        let is_opening = false;
 
 # exec_and_disk.3.12 отметка временного ставится и открытому
 @ texts/files.rs
--        if how.for_preview && self.open.get(&path).is_some() {
-+        if how.for_preview && self.open.get(&path).is_some_and(|it| it.temporary) {
+-        if params.for_preview && self.open_texts.get(&path).is_some() {
++        if params.for_preview && self.open_texts.get(&path).is_some_and(|it| it.temporary) {
 @ texts/files.rs
--            open.temporary &= how.for_preview;
-+            open.temporary = how.for_preview;
+-            open_text.temporary &= params.for_preview;
++            open_text.temporary = params.for_preview;
 
 # exec_and_disk.3.13 обычное открытие не снимает отметку временного
 @ texts/files.rs
--            open.temporary &= how.for_preview;
-+            let _ = &open;
+-            open_text.temporary &= params.for_preview;
++            let _ = &open_text;
 
 # exec_and_disk.3.14 предпросмотр отменяет обычное открытие читаемого
 @ texts/files.rs
-         if how.for_preview
+         if params.for_preview
              && self
                  .opening
                  .get(&path)
--                .is_some_and(|it| !it.how.for_preview)
-+                .is_some_and(|it| it.how.in_other_pane)
+-                .is_some_and(|it| !it.params.for_preview)
++                .is_some_and(|it| it.params.in_other_pane)
          {
 
 # exec_and_disk.3.15 сжатое до точки место предпросмотра - не место предпросмотра
@@ -654,9 +663,9 @@
 
 # exec_and_disk.3.28 отказ записи просьбу записать ещё раз не снимает
 @ texts/mod.rs
-                 if let Some(open) = self.open.get_mut(path, cx) {
--                    open.pending_save = None;
-+                    let _ = &open;
+                 if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+-                    open_text.pending_save = None;
++                    let _ = &open_text;
 
 # exec_and_disk.3.29 итог прежней записи кончает следующую
 @ disk/mod.rs
@@ -816,8 +825,8 @@
 
 # exec_and_disk.3.60 переименованный пишется под прежним именем
 @ texts/files.rs
--                open.apply(Command::SetPath(to));
-+                let _ = (open, to);
+-                open_text.apply(Command::SetPath(to));
++                let _ = (open_text, to);
 
 # exec_and_disk.3.61 соседняя по имени папка переезжает тоже
 @ ../../lib/src/infra/util.rs
@@ -827,8 +836,8 @@
 
 # exec_and_disk.3.62 место просьбы "в соседней панели" забыто
 @ panes/mod.rs
--        if placed && aside && self.state.get(&()).is_some_and(here) {
-+        if placed && aside && self.state.get(&()).is_some_and(here) && false {
+-        if is_placed && in_other_pane && self.state.get(&()).is_some_and(is_in_active_pane) {
++        if is_placed && in_other_pane && self.state.get(&()).is_some_and(is_in_active_pane) && false {
 
 # exec_and_disk.3.63 вкладка ставится заново каждым открытием
 @ panes/mod.rs
@@ -842,20 +851,22 @@
 
 # exec_and_disk.3.65 курсор открытого файла не ставится на место
 @ texts/edit.rs
--        let to = aim.and_then(|aim| {
-+        let to = aim.filter(|_| peek).and_then(|aim| {
+-        let to = target.and_then(|target| {
++        let to = target.filter(|_| for_preview).and_then(|target| {
 
 # exec_and_disk.3.66 просьба записать ещё раз отменена до того, как следующая запись видна
 @ texts/files.rs
--                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
-+                None if open.editor().is_dirty() => {
-+open.pending_save = None;
-+open.write(again.overwrite, cx);
+-                None if open_text.editor().is_dirty() => {
+-                    open_text.write(pending_save.overwrite, cx)
+-                }
++                None if open_text.editor().is_dirty() => {
++open_text.pending_save = None;
++open_text.write(pending_save.overwrite, cx);
 +},
 
 # exec_and_disk.3.67 просьба записать ещё раз не снимается никогда
 @ texts/files.rs
--                _ => open.pending_save = None,
+-                _ => open_text.pending_save = None,
 +                _ => {},
 
 # exec_and_disk.3.68 подписка, чьё значение не дошло до поля, видна системе
@@ -870,8 +881,9 @@
 
 # exec_and_disk.3.73 окошко того же спросившего встаёт в очередь
 @ popup/mod.rs
--        let same = |it: &QuestionDialog| it.responder.component() == modal.responder.component();
-+        let same = |it: &QuestionDialog| it.responder.id() == modal.responder.id();
+-        let is_same_asker =
+-            |other: &QuestionDialog| other.responder.component() == dialog.responder.component();
++        let is_same_asker = |other: &QuestionDialog| other.responder.id() == dialog.responder.id();
 
 # exec_and_disk.4.01 перечитанный с диска снимает вопрос о закрытии
 @ unsaved_changes/mod.rs
@@ -886,19 +898,21 @@
 
 # exec_and_disk.4.03 чистый текст пишется
 @ texts/files.rs
--        if during.is_none() && open.editor().is_dirty() {
-+        if during.is_none()  {
+-        if writing_version.is_none() && open_text.editor().is_dirty() {
++        if writing_version.is_none()  {
 
 # exec_and_disk.4.04 чистый текст пишется ещё раз
 @ texts/files.rs
--                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
-+                None  => open.write(again.overwrite, cx),
+-                None if open_text.editor().is_dirty() => {
+-                    open_text.write(pending_save.overwrite, cx)
+-                }
++                None  => open_text.write(pending_save.overwrite, cx),
 
 # exec_and_disk.4.05 просьба о чистом тексте посреди записи забыта
 @ texts/files.rs
--        open.pending_save = during.map(|during| PendingSave {
-+        let dirty = open.editor().is_dirty();
-+open.pending_save = during.filter(|_| dirty).map(|during| PendingSave {
+-        open_text.pending_save = writing_version.map(|writing_version| PendingSave {
++        let dirty = open_text.editor().is_dirty();
++open_text.pending_save = writing_version.filter(|_| dirty).map(|writing_version| PendingSave {
 
 # exec_and_disk.4.06 отказ чтения оставляет ожидание взятого
 @ disk/check.rs
@@ -999,11 +1013,11 @@
 
 # exec_and_disk.5.04 отказ записи одного файла снимает просьбу другого
 @ texts/mod.rs
--                if let Some(open) = self.open.get_mut(path, cx) {
+-                if let Some(open_text) = self.open_texts.get_mut(path, cx) {
 +                let _ = path;
-+for it in self.open.ids() {
-+let Some(open) = self.open.get_mut(&it, cx) else { continue };
-                     open.pending_save = None;
++for it in self.open_texts.ids() {
++let Some(open_text) = self.open_texts.get_mut(&it, cx) else { continue };
+                     open_text.pending_save = None;
 
 # exec_and_disk.5.06 отказ записи не снимает закрытие окна
 @ unsaved_changes/mod.rs
@@ -1047,8 +1061,8 @@
 
 # exec_and_disk.5.13 снято открытое окошко - ждущее не показано
 @ popup/mod.rs
-         if (self.modal.get(&())).is_some_and(|modal| modal.responder.id() == id) {
--            self.next(cx);
+         if (self.modal.get(&())).is_some_and(|dialog| dialog.responder.id() == id) {
+-            self.open_next(cx);
 +            self.modal.remove(&(),cx);
 
 # exec_and_disk.5.14 подсказку снимает и щелчок
@@ -1066,8 +1080,8 @@
 
 # exec_and_disk.5.16 вкладки сводятся в порядке имён
 @ panes/mod.rs
--        stale.sort_by_key(|(_, now)| now.is_some());
-+        stale.sort_by_key(|(_, now)| now.is_none());
+-        stale.sort_by_key(|(_, new_path)| new_path.is_some());
++        stale.sort_by_key(|(_, new_path)| new_path.is_none());
 
 # exec_and_disk.5.18 аварийная копия бросает правки, если корень сменился в той же обработке события
 @ exec/mod.rs

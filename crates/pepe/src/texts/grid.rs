@@ -1,4 +1,5 @@
-//! Раскладка видимых рядов: колонки слева, окно строки, место символа и символ под точкой.
+//! Раскладка видимых рядов: колонки слева от текста, видимая часть строки и связь точек с
+//! символами.
 
 use std::sync::Arc;
 
@@ -18,8 +19,9 @@ use crate::{
     widget::scrollbar,
 };
 
-/// Окно непереносимой строки кончается и начинается на ячейке, кратной этому: табы считаются так
-/// же, как от начала строки, а сдвиг вбок в пределах шага не раскладывает строку заново.
+/// Границы видимой части длинной строки округляются до ячейки, кратной этому числу. Поэтому табы
+/// считаются так же, как от начала строки, а при небольшой прокрутке вбок строка не раскладывается
+/// заново.
 const WINDOW_STEP: usize = 64;
 
 impl Grid {
@@ -43,7 +45,7 @@ impl Grid {
 /// Область текста, в которой раскладываются ряды.
 pub(super) struct RowLayout<'a> {
     pub(super) editor: &'a Editor,
-    /// Верх в рядах.
+    /// Верх, нарисованный сейчас, в рядах.
     pub(super) top: f64,
     pub(super) grid: Grid,
     pub(super) style: &'a UiStyle,
@@ -70,72 +72,78 @@ impl<'a> RowLayout<'a> {
         }
     }
 
-    /// Граница символа `column` ряда от левого края области.
+    /// Место границы символа `column` ряда от левого края области.
     pub(super) fn char_edge(&self, row: &Row, column: usize) -> f32 {
         self.grid.gutter + row.continuation_indent - self.grid.shift + row.char_edge(column)
     }
 
-    /// Ряд - конец своей строки.
+    /// Кончается ли в ряду его строка.
     pub(super) fn is_line_end(&self, row: &Row) -> bool {
         row.last && self.editor.buffer().line_len(row.line) <= row.to
     }
 
-    /// Докблок, который рисуется оформленным на месте строки `line`.
-    pub(super) fn doc<'d>(&self, decor: &'d TextDecorations, line: usize) -> Option<&'d DocBlock> {
-        let docs = &decor.docs;
-        let at = docs.binary_search_by_key(&line, |block| block.head).ok()?;
+    /// Докблок, который рисуется оформленным вместо строки `line`.
+    pub(super) fn rendered_docblock<'d>(
+        &self,
+        decorations: &'d TextDecorations,
+        line: usize,
+    ) -> Option<&'d DocBlock> {
+        let docs = &decorations.docs;
+        let index = docs.binary_search_by_key(&line, |block| block.head).ok()?;
 
-        self.editor.is_tall(line).then(|| &docs[at])
+        self.editor.is_tall(line).then(|| &docs[index])
     }
 
-    /// Подпись после конца ряда `row`, укороченная до полосы прокрутки области шириной `width`, и
-    /// её место; при месте меньше `NOTE_MIN` символов её нет.
+    /// Подпись после конца ряда `row` и её место. Подпись укорочена до полосы прокрутки области
+    /// шириной `width`; если помещается меньше `NOTE_MIN` символов, её нет.
     pub(super) fn note(
         &self,
-        decor: &TextDecorations,
+        decorations: &TextDecorations,
         row: &Row,
         width: usize,
     ) -> Option<(Arc<Line>, (f32, i32))> {
-        let (_, text) = decor
+        let (_, text) = decorations
             .line_end_note
             .as_ref()
             .filter(|note| note.0 == row.line)?;
-        if !self.is_line_end(row) || self.doc(decor, row.line).is_some() {
+        if !self.is_line_end(row) || self.rendered_docblock(decorations, row.line).is_some() {
             return None;
         }
         let (style, grid) = (self.style, self.grid);
-        let more = folded_lines_label(self.editor, row.line);
-        let end = self.char_edge(row, usize::MAX);
-        let left = note_left(end, grid.cell, more.as_deref(), style.scale.ui);
-        let room = scrollbar::left_edge(width, style.scale) as f32 - left;
-        if room < NOTE_MIN * grid.cell {
+        let folded_label = folded_lines_label(self.editor, row.line);
+        let text_end = self.char_edge(row, usize::MAX);
+        let left = note_left(text_end, grid.cell, folded_label.as_deref(), style.scale.ui);
+        let available_width = scrollbar::left_edge(width, style.scale) as f32 - left;
+        if available_width < NOTE_MIN * grid.cell {
             return None;
         }
-        let line = self.fonts.fit(Face::Caption, text, room, style.scale);
+        let line = self
+            .fonts
+            .fit(Face::Caption, text, available_width, style.scale);
         let top = style.scale.centered(Face::Caption, row.top, grid.line);
 
         Some((line, (left, top)))
     }
 
-    /// Ряды области высотой `height`: свёрнутые строки пропущены, высокая
-    /// строка - один ряд.
+    /// Ряды, видимые в области высотой `height`. Свёрнутые строки пропущены, а высокая строка даёт
+    /// один ряд.
     pub(super) fn rows(&self, height: usize) -> Vec<Row> {
-        let (first, hidden) = self.origin();
-        let last = first + (height + hidden).div_ceil(self.grid.line);
+        let (first, hidden_height) = self.origin();
+        let last = first + (height + hidden_height).div_ceil(self.grid.line);
         let last = last.min(self.editor.rows());
         let mut rows: Vec<Row> = Vec::with_capacity(last.saturating_sub(first));
         for row in first..last {
-            let (line, piece) = self.locate_row(row);
-            let known = |it: &Row| (it.line, it.row_in_line) == (line, piece);
-            if !rows.last().is_some_and(known) {
-                rows.push(self.row(line, piece, (first, hidden)));
+            let (line, row_in_line) = self.locate_row(row);
+            let is_same_row = |it: &Row| (it.line, it.row_in_line) == (line, row_in_line);
+            if !rows.last().is_some_and(is_same_row) {
+                rows.push(self.row(line, row_in_line, (first, hidden_height)));
             }
         }
 
         rows
     }
 
-    /// Первый видимый ряд и его часть в точках, ушедшая за верхний край.
+    /// Первый видимый ряд и сколько точек его высоты ушло за верхний край.
     fn origin(&self) -> (usize, usize) {
         let offset = (self.top * self.grid.line as f64).round() as usize;
 
@@ -145,21 +153,21 @@ impl<'a> RowLayout<'a> {
     /// Строка ряда `row` и номер ряда в ней.
     fn locate_row(&self, row: usize) -> (usize, usize) {
         let line = self.editor.line_at(row);
-        let piece = row - self.editor.row_of(line);
+        let row_in_line = row - self.editor.row_of(line);
 
-        (line, piece.min(self.editor.breaks(line).len()))
+        (line, row_in_line.min(self.editor.breaks(line).len()))
     }
 
-    fn row(&self, line: usize, piece: usize, (first, hidden): (usize, usize)) -> Row {
+    fn row(&self, line: usize, row_in_line: usize, (first, hidden_height): (usize, usize)) -> Row {
         let (editor, grid) = (self.editor, self.grid);
         let buffer = editor.buffer();
         let breaks = editor.breaks(line);
-        let start = piece.checked_sub(1).map_or(0, |at| breaks[at]);
-        let end = breaks.get(piece).copied();
+        let start = row_in_line.checked_sub(1).map_or(0, |index| breaks[index]);
+        let end = breaks.get(row_in_line).copied();
         let end = end.unwrap_or_else(|| buffer.line_len(line));
         let (from, from_cell, to) = match editor.wrap_width() > 0 {
             true => (start, 0, end),
-            false => self.window(line),
+            false => self.visible_part(line),
         };
         let text = buffer.line(line, from..to);
         let laid = self.fonts.lay(Face::Code, &text, self.style.scale);
@@ -167,16 +175,16 @@ impl<'a> RowLayout<'a> {
             [] => laid,
             inlays => Arc::new(laid.spread(from, inlays, grid.cell)),
         };
-        let top = (editor.row_of(line) + piece) as i64 - first as i64;
+        let top = (editor.row_of(line) + row_in_line) as i64 - first as i64;
 
         Row {
             line,
-            row_in_line: piece,
+            row_in_line,
             start,
             end,
-            last: piece == breaks.len(),
-            top: (top * grid.line as i64 - hidden as i64) as i32,
-            continuation_indent: match piece {
+            last: row_in_line == breaks.len(),
+            top: (top * grid.line as i64 - hidden_height as i64) as i32,
+            continuation_indent: match row_in_line {
                 0 => 0.0,
                 _ => editor.continuation_indent(line) as f32 * grid.cell,
             },
@@ -187,41 +195,42 @@ impl<'a> RowLayout<'a> {
         }
     }
 
-    /// Видимое окно строки `line` без переноса: первый символ, его ячейка и конец.
-    fn window(&self, line: usize) -> (usize, usize, usize) {
+    /// Видимая часть строки `line` без переноса: первый символ, его ячейка и конец.
+    fn visible_part(&self, line: usize) -> (usize, usize, usize) {
         let Grid { cell, shift, .. } = self.grid;
-        let start = (shift / cell) as usize;
-        let end = ((shift + self.width as f32) / cell).ceil() as usize;
-        let (from, before) = seek_line(self.editor, line, start / WINDOW_STEP * WINDOW_STEP);
-        let limit = end.next_multiple_of(WINDOW_STEP) - before.min(end);
+        let start_cell = (shift / cell) as usize;
+        let end_cell = ((shift + self.width as f32) / cell).ceil() as usize;
+        let (from, cells_before) =
+            seek_line(self.editor, line, start_cell / WINDOW_STEP * WINDOW_STEP);
+        let length = end_cell.next_multiple_of(WINDOW_STEP) - cells_before.min(end_cell);
 
-        (from, before, from + limit)
+        (from, cells_before, from + length)
     }
 
-    /// Ряд под точкой `at` области `place` и место точки от начала его окна.
-    fn row_at_point(&self, at: Point, place: Rect) -> (Row, f32) {
-        let (first, hidden) = self.origin();
-        let down = (at.y - place.y).max(0.0) as usize + hidden;
-        let row = (first + down / self.grid.line).min(self.editor.rows() - 1);
-        let (line, piece) = self.locate_row(row);
-        let row = self.row(line, piece, (first, hidden));
+    /// Ряд под точкой `at` области `rect` и место точки от начала его разложенной части.
+    fn row_at_point(&self, at: Point, rect: Rect) -> (Row, f32) {
+        let (first, hidden_height) = self.origin();
+        let height = (at.y - rect.y).max(0.0) as usize + hidden_height;
+        let row = (first + height / self.grid.line).min(self.editor.rows() - 1);
+        let (line, row_in_line) = self.locate_row(row);
+        let row = self.row(line, row_in_line, (first, hidden_height));
         let Grid { gutter, shift, .. } = self.grid;
-        let x = ((at.x - place.x) as f32).max(gutter) - gutter - row.continuation_indent + shift
+        let x = ((at.x - rect.x) as f32).max(gutter) - gutter - row.continuation_indent + shift
             - row.first_char_x;
 
         (row, x)
     }
 
-    /// Ряд на высоте `down` от верха области; ниже текста рядов нет.
-    pub(super) fn row_at_height(&self, down: f64) -> Option<Row> {
-        let (first, hidden) = self.origin();
-        let row = first + (down.max(0.0) as usize + hidden) / self.grid.line;
-        let (line, piece) = (row < self.editor.rows()).then(|| self.locate_row(row))?;
+    /// Ряд на высоте `y` от верха области; `None` - там текста уже нет.
+    pub(super) fn row_at_height(&self, y: f64) -> Option<Row> {
+        let (first, hidden_height) = self.origin();
+        let row = first + (y.max(0.0) as usize + hidden_height) / self.grid.line;
+        let (line, row_in_line) = (row < self.editor.rows()).then(|| self.locate_row(row))?;
 
-        Some(self.row(line, piece, (first, hidden)))
+        Some(self.row(line, row_in_line, (first, hidden_height)))
     }
 
-    /// Подсказка окна `row` под местом `x`: символ, перед которым она стоит.
+    /// Символ, перед которым стоит подсказка в коде, если на ней место `x` ряда `row`.
     fn inlay(&self, row: &Row, x: f32) -> Option<usize> {
         let inlays = inlays_between(self.editor, row.line, row.from, row.to);
 
@@ -233,10 +242,10 @@ impl<'a> RowLayout<'a> {
         })
     }
 
-    /// Ближайшая к точке граница между символами. Щелчок по подсказке - символ после неё; конец
-    /// ряда, за которым идёт продолжение строки, - уже начало следующего ряда.
-    pub(super) fn caret_position_at(&self, at: Point, place: Rect) -> TextPosition {
-        let (row, x) = self.row_at_point(at, place);
+    /// Ближайшая к точке граница между символами. На подсказке в коде это граница после неё. Если
+    /// за рядом идёт продолжение строки, граница в его конце уже принадлежит следующему ряду.
+    pub(super) fn caret_position_at(&self, at: Point, rect: Rect) -> TextPosition {
+        let (row, x) = self.row_at_point(at, rect);
         let line = row.line;
         if let Some(column) = self.inlay(&row, x) {
             return TextPosition { line, column };
@@ -257,28 +266,29 @@ impl<'a> RowLayout<'a> {
         TextPosition { line, column }
     }
 
-    /// Символ под точкой для выбора слова: подсказка в коде и место за концом ряда - как у курсора.
-    pub(super) fn char_for_word(&self, at: Point, place: Rect) -> TextPosition {
-        let (row, x) = self.row_at_point(at, place);
-        let past = row.laid.stops().last().is_none_or(|&end| x >= end);
+    /// Символ под точкой, с которого выбирают слово. На подсказке в коде и за концом ряда это
+    /// граница, как у курсора.
+    pub(super) fn char_for_word(&self, at: Point, rect: Rect) -> TextPosition {
+        let (row, x) = self.row_at_point(at, rect);
+        let is_past_end = row.laid.stops().last().is_none_or(|&end| x >= end);
 
-        match past || self.inlay(&row, x).is_some() {
-            true => self.caret_position_at(at, place),
-            false => self.char_at(at, place),
+        match is_past_end || self.inlay(&row, x).is_some() {
+            true => self.caret_position_at(at, rect),
+            false => self.char_at(at, rect),
         }
     }
 
-    /// Символ, в ячейку которого попала точка; за концом строки - её последний символ.
-    pub(super) fn char_at(&self, at: Point, place: Rect) -> TextPosition {
-        let (row, x) = self.row_at_point(at, place);
+    /// Символ, в ячейку которого попала точка; за концом строки это её последний символ.
+    pub(super) fn char_at(&self, at: Point, rect: Rect) -> TextPosition {
+        let (row, x) = self.row_at_point(at, rect);
         let stops = row.laid.stops();
         let right = stops.partition_point(|&stop| stop <= x);
         let column = right.saturating_sub(1).min(stops.len().saturating_sub(2));
-        let last = self.editor.buffer().line_len(row.line).saturating_sub(1);
+        let last_column = self.editor.buffer().line_len(row.line).saturating_sub(1);
 
         TextPosition {
             line: row.line,
-            column: (row.from + grapheme_start(stops, column)).min(last),
+            column: (row.from + grapheme_start(stops, column)).min(last_column),
         }
     }
 }

@@ -20,7 +20,7 @@ pub const fn tab_bar_area(right: bool) -> AreaKey {
     }
 }
 
-/// Показанное в левой и правой панели.
+/// Какой файл показан в левой и в правой панели и какая панель активна.
 #[derive(Clone, Debug, PartialEq)]
 pub struct ShownFilesView {
     pub shown: [Option<PathBuf>; 2],
@@ -57,9 +57,9 @@ impl ViewType for Tabs {
     type Value = TabsView;
 }
 
-/// Панели левой и правой стороны: полоса вкладок, страница, текст; правой нет, пока в ней
-/// ничего не показано. Второе - место предпросмотра справа от текста активной панели и зазор
-/// перед ним в этом месте.
+/// Из каких частей состоят левая и правая панель: полоса вкладок, страница, текст. Правой нет, пока
+/// в ней ничего не показано. Второе поле - место предпросмотра справа от текста активной панели и
+/// зазор между ними.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PaneRectsView(
     pub [Option<PaneParts>; 2],
@@ -80,9 +80,9 @@ pub fn active_text_area(views: &ViewReader) -> pepe_ui::draw::PixelRect {
         .read::<ShownFiles>(&())
         .is_some_and(|shown| shown.right_active);
     let panes = views.read::<PaneRects>(&());
-    let pane = panes.and_then(|it| it.0[usize::from(right)]);
+    let active_pane = panes.and_then(|it| it.0[usize::from(right)]);
 
-    pane.map_or(Default::default(), |pane| pane.text)
+    active_pane.map_or(Default::default(), |active_pane| active_pane.text)
 }
 
 impl ViewType for PaneRects {
@@ -91,7 +91,7 @@ impl ViewType for PaneRects {
     type Value = PaneRectsView;
 }
 
-/// Место новой панели, если перетаскиваемую вкладку бросят сейчас.
+/// Место, которое займёт новая панель, если отпустить перетаскиваемую вкладку сейчас.
 pub struct NewPanePreview;
 
 impl ViewType for NewPanePreview {

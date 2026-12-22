@@ -1,67 +1,70 @@
-//! Видимое текста: мигание курсора, видимые строки, место и размер, раскладка, остановка анимаций.
+//! Какая часть текста видна на экране, и что от этого зависит: мигание курсора, раскладка и
+//! остановка анимаций.
 
 use super::*;
 
 impl Texts {
-    /// Виден ли в `now` мигающий курсор текста `open` и когда фаза сменится; в окне без фокуса не
-    /// мигает - `None`. Мигание начинает всё, что сменило курсор, видимое или показанный текст.
+    /// Виден ли в `now` мигающий курсор текста `open_text` и когда это сменится. В окне без фокуса
+    /// курсор не мигает - `None`. Мигание начинается заново, когда сменился курсор, видимые строки
+    /// или показанный текст.
     pub(super) fn blink(
         &self,
-        open: &OpenText,
+        open_text: &OpenText,
         now: Instant,
         views: &ViewReader,
     ) -> Option<(bool, Instant)> {
-        let focused = views.read::<Window>(&())?.focused;
+        let is_focused = views.read::<Window>(&())?.focused;
         let start = self
             .blink_start
-            .max(open.scroll_end_time())
-            .filter(|_| focused)?;
+            .max(open_text.scroll_end_time())
+            .filter(|_| is_focused)?;
         let elapsed = now.saturating_duration_since(start);
 
-        Some((is_caret_visible(focused, elapsed), start + turn(elapsed)))
+        Some((is_caret_visible(is_focused, elapsed), start + turn(elapsed)))
     }
 
-    /// Строки текста `path`, видимые целиком с его верха.
+    /// Строки текста `path`, видимые целиком.
     pub(super) fn visible_lines(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<Range<usize>> {
-        let editor = self.open.get(path)?.editor();
+        let editor = self.open_texts.get(path)?.editor();
         let height = Self::text_rect(path, cx)?.height as usize;
-        let line = cx.style().line().max(1);
-        let end = editor.rows().saturating_sub(1);
-        let first = (editor.top().max(0.0) as usize).min(end);
-        let last = (first + (height / line).max(1) - 1).min(end);
+        let line_height = cx.style().line().max(1);
+        let last_row = editor.rows().saturating_sub(1);
+        let first_visible = (editor.top().max(0.0) as usize).min(last_row);
+        let last_visible = (first_visible + (height / line_height).max(1) - 1).min(last_row);
 
-        Some(editor.line_at(first)..editor.line_at(last) + 1)
+        Some(editor.line_at(first_visible)..editor.line_at(last_visible) + 1)
     }
 
-    /// Видимое место текста, кто бы его ни дал; есть и до того, как текст открыт.
+    /// Место текста на экране, если оно не пустое; его могут дать панель и предпросмотр. Место
+    /// бывает и раньше, чем текст открыт.
     pub(super) fn text_rect(path: &Path, cx: &Cx<Self>) -> Option<Rect> {
         let (_, place) = cx.views().place(&text_area(path.to_owned()))?;
 
         Some(place.rect).filter(|rect| !rect.is_empty())
     }
 
-    /// Сколько текста `path` видно; места нет - `None`.
+    /// Сколько текста `path` помещается на экране; `None` - места у него нет.
     pub(super) fn visible_size(&self, path: &PathBuf, cx: &Cx<Self>) -> Option<VisibleSize> {
         Some(
-            self.open
+            self.open_texts
                 .get(path)?
                 .visible_size(Self::text_rect(path, cx)?, &cx.views()),
         )
     }
 
-    /// Текст по своему месту; места нет - стоит.
+    /// Подгоняет раскладку текста под его место; текст без места прячет.
     pub(super) fn update_layout(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let room = self.visible_size(path, cx);
-        if let Some(open) = self.open.get_mut(path, cx) {
-            match room {
-                Some(room) => open.update_layout(room, cx.now),
-                None => open.hide(cx.now),
+        let visible_size = self.visible_size(path, cx);
+        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            match visible_size {
+                Some(visible_size) => open_text.update_layout(visible_size, cx.now),
+                None => open_text.hide(cx.now),
             }
         }
     }
 
-    /// Текст не правится: он под вопросом о диске, вместо него во вкладке вид или это
-    /// текст чата.
+    /// Нельзя ли править текст: о нём открыт вопрос о диске, его вкладка показывает не текст или
+    /// это текст чата.
     pub(super) fn is_read_only(path: &Path, cx: &Cx<Self>) -> bool {
         (cx.read::<FileQuestion>(&(ComponentId::Disk, path.to_owned()))).is_some()
             || !ContentKind::of(path).edits_text()
@@ -69,22 +72,25 @@ impl Texts {
     }
 
     /// Указатель встал на полосу прокрутки или сошёл с неё.
-    pub(super) fn hover_bar(&mut self, path: &PathBuf, hovered: bool, cx: &mut Cx<Self>) {
-        if let Some(open) = self.open.get_mut(path, cx) {
-            open.hover_bar(hovered, cx.now);
+    pub(super) fn hover_bar(&mut self, path: &PathBuf, is_hovered: bool, cx: &mut Cx<Self>) {
+        if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+            open_text.hover_bar(is_hovered, cx.now);
         }
     }
 
-    /// Плавная прокрутка прервана; у `but` - нет.
-    pub(super) fn stop_animations(&mut self, but: Option<&PathBuf>, cx: &mut Cx<Self>) {
+    /// Прерывает плавную прокрутку всех текстов, кроме `excluded`.
+    pub(super) fn stop_animations(&mut self, excluded: Option<&PathBuf>, cx: &mut Cx<Self>) {
         let now = cx.now;
-        let others = self
-            .open
+        let scrolling_texts = self
+            .open_texts
             .iter()
-            .filter(|(path, open)| Some(*path) != but && open.is_scrolling(now));
-        for path in others.map(|(path, _)| path.clone()).collect::<Vec<_>>() {
-            if let Some(open) = self.open.get_mut(&path, cx) {
-                open.stop_animations(now);
+            .filter(|(path, open_text)| Some(*path) != excluded && open_text.is_scrolling(now));
+        for path in scrolling_texts
+            .map(|(path, _)| path.clone())
+            .collect::<Vec<_>>()
+        {
+            if let Some(open_text) = self.open_texts.get_mut(&path, cx) {
+                open_text.stop_animations(now);
             }
         }
     }

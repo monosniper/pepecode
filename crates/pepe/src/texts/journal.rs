@@ -1,11 +1,12 @@
-//! Журнал правок: полные куски общие с опубликованным, копируется только последний.
+//! Журнал последних правок текста. Полные куски журнала общие с опубликованной копией, поэтому при
+//! публикации копируется только последний, неполный.
 
 use std::{collections::VecDeque, sync::Arc};
 
 use pepe_core::TextChange;
 
 const CHUNK_SIZE: usize = 64;
-/// Кусков; вместе - столько же правок, сколько помнит буфер.
+/// Сколько кусков помнит журнал. Правок в них столько же, сколько помнит буфер.
 const MAX_CHUNKS: usize = 64;
 
 #[derive(Clone, Debug, Default)]
@@ -29,7 +30,7 @@ impl EditJournal {
         }
     }
 
-    /// Правки `changes` привели к тексту `revision`.
+    /// Добавляет правки `changes`, которые привели к тексту `revision`.
     pub(super) fn push(&mut self, changes: impl Iterator<Item = TextChange>, revision: u64) {
         for change in changes {
             self.last.push(change);
@@ -43,7 +44,6 @@ impl EditJournal {
         self.revision = revision;
     }
 
-    /// Сколько правок журнал помнит.
     #[cfg(test)]
     pub(super) fn remembered(&self) -> usize {
         self.full.len() * CHUNK_SIZE + self.last.len()
@@ -54,14 +54,14 @@ impl EditJournal {
         if revision == self.revision {
             return Some(Vec::new());
         }
-        let mut found: Vec<TextChange> = Vec::new();
+        let mut changes: Vec<TextChange> = Vec::new();
         let chunks = self.full.iter().map(|chunk| &**chunk).chain([&*self.last]);
         for change in chunks.rev().flat_map(|chunk| chunk.iter().rev()) {
-            found.push(*change);
+            changes.push(*change);
             if change.from == revision {
-                found.reverse();
+                changes.reverse();
 
-                return Some(found);
+                return Some(changes);
             }
         }
 
@@ -76,7 +76,7 @@ mod tests {
 
     #[test]
     fn journal_remembers_the_tail_and_forgets_the_oldest() {
-        let spot = EditPoint {
+        let point = EditPoint {
             line: 0,
             byte: 0,
             utf16: 0,
@@ -86,16 +86,16 @@ mod tests {
         for from in 0..10_000 {
             let change = TextChange {
                 from,
-                start: spot,
-                old_end: spot,
-                new_end: spot,
+                start: point,
+                old_end: point,
+                new_end: point,
             };
             journal.push([change].into_iter(), from + 1);
         }
         assert_eq!(journal.changes_since(10_000).map(|it| it.len()), Some(0));
-        let since = journal.changes_since(9_900).unwrap();
+        let changes = journal.changes_since(9_900).unwrap();
         assert_eq!(
-            (since.len(), since[0].from, since[99].from),
+            (changes.len(), changes[0].from, changes[99].from),
             (100, 9_900, 9_999)
         );
         assert!(journal.changes_since(10).is_none());

@@ -1,5 +1,5 @@
-//! Докблоки текста: оформленный блок - высокая строка свёртки в столько рядов, сколько занимает
-//! его отрисовка при ширине области текста; щелчок, пункт меню и правка внутри меняют вид.
+//! Докблоки текста. Оформленный блок - это свёртка, у которой одна высокая строка: она занимает
+//! столько рядов, сколько нужно его отрисовке при ширине области текста.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -10,50 +10,51 @@ use super::{Texts, msg::DocblockChange, open::ScrollMode};
 use crate::exec::Cx;
 
 /// Показан ли блок оформленным.
-pub(super) fn rendered(editor: &Editor, block: &DocBlock) -> bool {
+pub(super) fn is_rendered(editor: &Editor, block: &DocBlock) -> bool {
     (editor.folds())
         .iter()
         .any(|fold| (fold.head, fold.last) == (block.head, block.last) && fold.rows > 1)
 }
 
 impl Texts {
-    /// Докблоки `blocks` текста `revision`: разложить оформленные (после открытия - все, кроме
-    /// блока под курсором), переключить блок, все - исходным текстом или оформленными.
+    /// Меняет вид докблоков `blocks`, как просит `change`. Если текст уже не `revision`, ничего не
+    /// делает.
     pub(super) fn update_docblocks(
         &mut self,
         (path, revision): (PathBuf, u64),
         blocks: Arc<Vec<DocBlock>>,
-        shape: DocblockChange,
+        change: DocblockChange,
         cx: &mut Cx<Self>,
     ) {
-        let open = self.open.get(&path);
-        let Some(editor) = open
+        let open_text = self.open_texts.get(&path);
+        let Some(editor) = open_text
             .map(|it| it.editor())
             .filter(|it| it.buffer().revision() == revision)
         else {
             return;
         };
-        let position = editor.caret_position().line;
-        let outside = |block: &&DocBlock| !(block.head + 1..=block.last).contains(&position);
-        match shape {
+        let caret_line = editor.caret_position().line;
+        let is_outside_caret =
+            |block: &&DocBlock| !(block.head + 1..=block.last).contains(&caret_line);
+        match change {
             DocblockChange::Render { start } => {
-                let tall: Vec<DocBlock> = (blocks.iter())
-                    .filter(|block| start && outside(block) || rendered(editor, block))
+                let rendered_blocks: Vec<DocBlock> = (blocks.iter())
+                    .filter(|block| start && is_outside_caret(block) || is_rendered(editor, block))
                     .cloned()
                     .collect();
                 match blocks.is_empty() {
                     true => _ = self.raw_docblocks.remove(&path),
                     false => _ = self.raw_docblocks.entry(path.clone()).or_insert(false),
                 }
-                self.show_rendered(&path, &tall, cx);
+                self.show_rendered(&path, &rendered_blocks, cx);
             }
             DocblockChange::Toggle(head) => {
                 let Some(block) = blocks.iter().find(|block| block.head == head) else {
                     return;
                 };
-                let (shown, block) = (rendered(editor, block), block.clone());
+                let (was_rendered, block) = (is_rendered(editor, block), block.clone());
                 self.raw_docblocks.insert(path.clone(), false);
-                match shown {
+                match was_rendered {
                     true => {
                         let fold = Command::Fold(block.head, block.last);
                         self.run(&path, fold, ScrollMode::Stay, cx);
@@ -61,12 +62,12 @@ impl Texts {
                     false => self.show_rendered(&path, &[block], cx),
                 }
             }
-            DocblockChange::Raw(raw) => {
+            DocblockChange::Raw(is_raw) => {
                 let folds: Vec<Command> = (blocks.iter())
-                    .filter(|block| raw && rendered(editor, block))
+                    .filter(|block| is_raw && is_rendered(editor, block))
                     .map(|block| Command::Fold(block.head, block.last))
                     .collect();
-                self.raw_docblocks.insert(path.clone(), raw);
+                self.raw_docblocks.insert(path.clone(), is_raw);
                 for fold in folds {
                     self.run(&path, fold, ScrollMode::Stay, cx);
                 }
@@ -74,19 +75,19 @@ impl Texts {
         }
     }
 
-    /// Блоки `tall` - оформленными: высота каждого - ряды его отрисовки по ширине области.
-    fn show_rendered(&mut self, path: &PathBuf, tall: &[DocBlock], cx: &mut Cx<Self>) {
-        let Some(place) = Self::text_rect(path, cx) else {
+    /// Показывает блоки оформленными: каждый занимает столько рядов, сколько нужно его отрисовке.
+    fn show_rendered(&mut self, path: &PathBuf, blocks: &[DocBlock], cx: &mut Cx<Self>) {
+        let Some(rect) = Self::text_rect(path, cx) else {
             return;
         };
-        let (width, style, fonts) = (place.area().width, cx.style(), cx.fonts());
-        let Some(open) = self.open.get_mut(path, cx) else {
+        let (width, style, fonts) = (rect.area().width, cx.style(), cx.fonts());
+        let Some(open_text) = self.open_texts.get_mut(path, cx) else {
             return;
         };
-        for block in tall {
-            let rows = docblock::rows(open.editor(), block, width, (style.scale, fonts));
+        for block in blocks {
+            let rows = docblock::rows(open_text.editor(), block, width, (style.scale, fonts));
             let (head, last) = (block.head, block.last);
-            open.apply(Command::FoldTall { head, last, rows });
+            open_text.apply(Command::FoldTall { head, last, rows });
         }
     }
 

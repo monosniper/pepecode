@@ -1,5 +1,5 @@
-//! Окошки вопросов и меню: очередь, что под указателем, клавиши, рисование. Вид окошка - `modal`,
-//! строки меню - `menu`.
+//! Окошки вопросов и меню: очередь вопросов, ввод и рисование. Как выглядит окошко, решает `modal`,
+//! какие строки в меню - `menu`.
 
 mod dialog_input;
 mod menu;
@@ -41,7 +41,7 @@ use crate::{
     widget::with_measuring_pen,
 };
 
-/// Открытое или ждущее окошко вопроса.
+/// Окошко вопроса, открытое или ждущее своей очереди.
 struct QuestionDialog {
     question: PopupQuestion,
     state: DialogState,
@@ -53,14 +53,14 @@ pub struct Popup {
     modal: TrackedMap<QuestionDialog>,
     waiting: VecDeque<QuestionDialog>,
     menu: TrackedMap<Menu>,
-    /// Окошки вопросов о файлах: своего в них - выбранная кнопка и сдвиг.
+    /// Окошки вопросов о файлах. Сам вопрос публикует его владелец, а здесь хранятся выбранная
+    /// кнопка и сдвиг.
     file_questions: TrackedMap<DialogState>,
 }
 
-/// Срок плавной прокрутки меню.
 const SCROLL_DEADLINE: &str = "движение меню";
 
-/// Действия окошка.
+/// Действия окошка вопроса.
 const ACTS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
@@ -104,8 +104,8 @@ views_from_state! { Popup {
 
 fn overlay(
     context: Context,
-    acts: &'static [KeyAction],
-    (dismiss, passes): (bool, bool),
+    actions: &'static [KeyAction],
+    (closes_on_outside_click, click_through): (bool, bool),
 ) -> AreaView {
     AreaView {
         key_handling: Some(KeyHandling {
@@ -113,10 +113,10 @@ fn overlay(
             accepts_text: context == Context::Menu,
             sees_unhandled: context == Context::Menu,
         }),
-        actions: acts,
+        actions,
         ..AreaView::without_keys(AreaKind::Overlay {
-            closes_on_outside_click: dismiss,
-            click_through: passes,
+            closes_on_outside_click,
+            click_through,
         })
     }
 }
@@ -124,9 +124,13 @@ fn overlay(
 /// Место окошка `view` в окне.
 fn centered_place(view: &DialogView, views: &mut TrackingReader) -> PlaceView {
     views.read::<Window>(&());
-    let by = (views.style(), views.fonts());
+    let style_and_fonts = (views.style(), views.fonts());
 
-    offset_rect(view.layout(by, window(&views.views())).rect, (0.0, 0.0)).into()
+    offset_rect(
+        view.layout(style_and_fonts, window(&views.views())).rect,
+        (0.0, 0.0),
+    )
+    .into()
 }
 
 impl ComputeView<Dialog> for QuestionDialog {
@@ -154,10 +158,13 @@ impl ComputeView<Place> for QuestionDialog {
 }
 
 impl ComputeView<Dialog> for DialogState {
-    fn compute_view(&self, key: &FileQuestionId, views: &mut TrackingReader) -> DialogView {
-        let asked = views.read::<FileQuestion>(key).cloned().unwrap_or_default();
+    fn compute_view(&self, question_id: &FileQuestionId, views: &mut TrackingReader) -> DialogView {
+        let question = views
+            .read::<FileQuestion>(question_id)
+            .cloned()
+            .unwrap_or_default();
 
-        modal::file_question_view(&asked, self)
+        modal::file_question_view(&question, self)
     }
 }
 
@@ -168,16 +175,16 @@ impl ComputeView<Area> for DialogState {
 }
 
 impl ComputeView<Place> for DialogState {
-    /// Спрятано, пока файл вопроса не показан в активной панели.
-    fn compute_view(&self, key: &FileQuestionId, views: &mut TrackingReader) -> PlaceView {
-        let asked = views.read::<FileQuestion>(key);
+    /// Окошко спрятано, пока файл, о котором вопрос, не показан в активной панели.
+    fn compute_view(&self, question_id: &FileQuestionId, views: &mut TrackingReader) -> PlaceView {
+        let question = views.read::<FileQuestion>(question_id);
         let active = views
             .read::<ShownFiles>(&())
             .and_then(|shown| shown.active());
-        if asked.is_none_or(|asked| active != Some(&asked.shown)) {
+        if question.is_none_or(|question| active != Some(&question.shown)) {
             return PlaceView::default();
         }
-        let view = ComputeView::<Dialog>::compute_view(self, key, views);
+        let view = ComputeView::<Dialog>::compute_view(self, question_id, views);
 
         centered_place(&view, views)
     }
@@ -185,7 +192,7 @@ impl ComputeView<Place> for DialogState {
 
 impl ComputeView<OpenMenu> for Menu {
     fn compute_view(&self, (): &(), views: &mut TrackingReader) -> OpenMenuView {
-        self.view(|act, at| !has_handler(views, act, at))
+        self.view(|action, area| !has_handler(views, action, area))
     }
 }
 
@@ -210,8 +217,8 @@ impl Service for Popup {
     type Question = PopupRequest;
     type Reply = PopupAnswer;
 
-    fn question_msg(ask: PopupRequest, responder: Responder<Popup>) -> PopupMsg {
-        PopupMsg::Ask(ask, responder)
+    fn question_msg(request: PopupRequest, responder: Responder<Popup>) -> PopupMsg {
+        PopupMsg::Ask(request, responder)
     }
 
     fn withdrawn_msg(id: QuestionId) -> PopupMsg {
@@ -219,50 +226,54 @@ impl Service for Popup {
     }
 }
 
-/// Открытие и закрытие.
+/// Очередь вопросов, открытие и закрытие меню.
 impl Popup {
-    /// Вопрос того же спрашивающего заменяет его открытый или ждущий, другого - ждёт.
-    fn ask(&mut self, modal: QuestionDialog, cx: &mut Cx<Self>) {
-        let same = |it: &QuestionDialog| it.responder.component() == modal.responder.component();
+    /// Новый вопрос заменяет открытый или ждущий вопрос того же спрашивающего. Если открыт вопрос
+    /// другого, он встаёт в очередь.
+    fn ask(&mut self, dialog: QuestionDialog, cx: &mut Cx<Self>) {
+        let is_same_asker =
+            |other: &QuestionDialog| other.responder.component() == dialog.responder.component();
         let replaced = match self.modal.get(&()) {
-            Some(open) if !same(open) => match self.waiting.iter().position(same) {
-                Some(at) => Some(std::mem::replace(&mut self.waiting[at], modal)),
-                None => {
-                    self.waiting.push_back(modal);
+            Some(current) if !is_same_asker(current) => {
+                match self.waiting.iter().position(is_same_asker) {
+                    Some(index) => Some(std::mem::replace(&mut self.waiting[index], dialog)),
+                    None => {
+                        self.waiting.push_back(dialog);
 
-                    None
+                        None
+                    }
                 }
-            },
+            }
             _ => {
                 self.close(cx);
 
-                self.modal.insert((), modal, cx)
+                self.modal.insert((), dialog, cx)
             }
         };
-        if let Some(modal) = replaced {
-            cx.answer(modal.responder, Reply::Withdrawn);
+        if let Some(dialog) = replaced {
+            cx.answer(dialog.responder, Reply::Withdrawn);
         }
     }
 
-    /// Открытое окошко кончено: открыто следующее ждущее.
-    fn next(&mut self, cx: &mut Cx<Self>) -> Option<QuestionDialog> {
-        let done = self.modal.remove(&(), cx);
-        if let Some(modal) = self.waiting.pop_front() {
+    /// Закрывает окошко и открывает следующее из очереди; возвращает закрытое.
+    fn open_next(&mut self, cx: &mut Cx<Self>) -> Option<QuestionDialog> {
+        let closed = self.modal.remove(&(), cx);
+        if let Some(dialog) = self.waiting.pop_front() {
             self.close(cx);
-            self.modal.insert((), modal, cx);
+            self.modal.insert((), dialog, cx);
         }
 
-        done
+        closed
     }
 
-    /// Меню вместо открытого.
+    /// Открывает меню вместо прежнего.
     fn open(&mut self, mut menu: Menu, cx: &mut Cx<Self>) {
         self.close(cx);
-        menu.opened(cx.now);
+        menu.select_checked(cx.now);
         self.menu.insert((), menu, cx);
     }
 
-    /// Меню закрыто без выбора.
+    /// Закрывает меню без выбора.
     fn close(&mut self, cx: &mut Cx<Self>) {
         if let Some(menu) = self.menu.remove(&(), cx)
             && let MenuPurpose::Answer(responder) = menu.purpose
@@ -272,18 +283,18 @@ impl Popup {
     }
 
     fn withdrawn(&mut self, id: QuestionId, cx: &mut Cx<Self>) {
-        self.waiting.retain(|modal| modal.responder.id() != id);
-        let asked = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.id() == id);
-        if self.menu.get(&()).is_some_and(asked) {
+        self.waiting.retain(|dialog| dialog.responder.id() != id);
+        let asks_this = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.id() == id);
+        if self.menu.get(&()).is_some_and(asks_this) {
             self.menu.remove(&(), cx);
         }
-        if (self.modal.get(&())).is_some_and(|modal| modal.responder.id() == id) {
-            self.next(cx);
+        if (self.modal.get(&())).is_some_and(|dialog| dialog.responder.id() == id) {
+            self.open_next(cx);
         }
     }
 }
 
-fn modal_source(spot: ModalSpot) -> HitSpot {
+fn dialog_hit_spot(spot: ModalSpot) -> HitSpot {
     match spot {
         ModalSpot::Button(option) => HitSpot::DialogButton(option),
         ModalSpot::Check(row) => HitSpot::DialogCheckbox(row),
@@ -292,7 +303,7 @@ fn modal_source(spot: ModalSpot) -> HitSpot {
     }
 }
 
-fn menu_source(spot: PopupSpot) -> HitSpot {
+fn menu_hit_spot(spot: PopupSpot) -> HitSpot {
     match spot {
         PopupSpot::Row(row) => HitSpot::Row(row),
         PopupSpot::Filter(bit) => HitSpot::UsageFilter(bit),
@@ -301,15 +312,15 @@ fn menu_source(spot: PopupSpot) -> HitSpot {
     }
 }
 
-/// Место области `area` под указателем.
+/// Что в области `area` сейчас под указателем.
 fn hovered(area: &AreaId, views: &ViewReader) -> Option<HitSpot> {
-    let (over, spot) = views.read::<PointerTarget>(&())?.hovered.as_ref()?;
+    let (hovered_area, spot) = views.read::<PointerTarget>(&())?.hovered.as_ref()?;
 
-    (*over == popup_area(area.clone())).then_some(*spot)
+    (*hovered_area == popup_area(area.clone())).then_some(*spot)
 }
 
 impl Popup {
-    /// Что под точкой окошка и меню.
+    /// Что под точкой `at` окошка или меню.
     fn hit_info(
         &self,
         area: &AreaId,
@@ -321,35 +332,35 @@ impl Popup {
         let point = (at.x, at.y);
         if *area != AreaId::Menu {
             let view = views.read::<Dialog>(area)?;
-            let place = view.layout((style, fonts), window(views));
-            let spot = view.with(|dialog| {
-                with_measuring_pen(style, fonts, |painter| place.under(painter, dialog, point))
+            let layout = view.layout((style, fonts), window(views));
+            let dialog_spot = view.with(|dialog| {
+                with_measuring_pen(style, fonts, |painter| layout.under(painter, dialog, point))
             });
 
-            let cursor_icon = match spot {
+            let cursor_icon = match dialog_spot {
                 None => CursorIcon::Default,
                 Some(ModalSpot::Head) => CursorIcon::Grab,
                 Some(_) => CursorIcon::Pointer,
             };
 
             return Some(HitInfo {
-                spot: spot.map_or(HitSpot::Unnamed, modal_source),
+                spot: dialog_spot.map_or(HitSpot::Unnamed, dialog_hit_spot),
                 cursor_icon,
-                // Нажатия подряд по шапке - свои, а не вместе с кнопками.
-                click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
+                // Двойное нажатие по шапке не складывается из нажатий по ней и по кнопкам.
+                click_group: (usize::from(dialog_spot == Some(ModalSpot::Head)), 0),
                 ..HitInfo::default()
             });
         }
         let rect = views.place(&popup_area(AreaId::Menu))?.1.at(now);
-        let found = self.with_menu_layout((rect, now), (style, views), |list, place, room| {
-            let corner = (room.left as f64, room.top as f64);
-            let point = (point.0 - corner.0, point.1 - corner.1);
-            let found =
-                with_measuring_pen(style, fonts, |painter| place.under(painter, list, point));
+        let hit = self.with_menu_layout((rect, now), (style, views), |list, layout, available| {
+            let origin = (available.left as f64, available.top as f64);
+            let point = (point.0 - origin.0, point.1 - origin.1);
+            let hit =
+                with_measuring_pen(style, fonts, |painter| layout.under(painter, list, point));
 
-            found.map(|(found, at)| (found, offset_rect(at, corner)))
+            hit.map(|(popup_spot, rect)| (popup_spot, offset_rect(rect, origin)))
         });
-        let Some((found, spot)) = found? else {
+        let Some((popup_spot, spot_rect)) = hit? else {
             return Some(HitInfo::default());
         };
         let name = || {
@@ -359,7 +370,7 @@ impl Popup {
                 .as_ref()
                 .map(|it| it.name.as_str().into())
         };
-        let text = match found {
+        let text = match popup_spot {
             PopupSpot::Row(_) => None,
             PopupSpot::Name => name().map(TooltipText::Text),
             PopupSpot::Filter(bit) => Some(TooltipText::Button {
@@ -373,12 +384,15 @@ impl Popup {
         };
 
         Some(HitInfo {
-            spot: menu_source(found),
-            cursor_icon: match found {
+            spot: menu_hit_spot(popup_spot),
+            cursor_icon: match popup_spot {
                 PopupSpot::Name => CursorIcon::Default,
                 _ => CursorIcon::Pointer,
             },
-            tooltip: text.map(|text| TooltipContent { text, anchor: spot }),
+            tooltip: text.map(|text| TooltipContent {
+                text,
+                anchor: spot_rect,
+            }),
             ..HitInfo::default()
         })
     }
@@ -393,31 +407,34 @@ impl Component for Popup {
     fn handle(&mut self, msg: PopupMsg, cx: &mut Cx<Self>) {
         match msg {
             PopupMsg::Ask(PopupRequest::Question(question), responder) => {
-                let of = DialogState::new(None);
+                let state = DialogState::new(None);
                 self.ask(
                     QuestionDialog {
                         question,
-                        state: of,
+                        state,
                         responder,
                     },
                     cx,
                 );
             }
-            PopupMsg::Ask(PopupRequest::Menu(listing), responder) => {
-                self.open(Menu::new(listing, MenuPurpose::Answer(responder)), cx);
+            PopupMsg::Ask(PopupRequest::Menu(request), responder) => {
+                self.open(Menu::new(request, MenuPurpose::Answer(responder)), cx);
             }
             PopupMsg::Withdrawn(id) => self.withdrawn(id, cx),
             PopupMsg::Menu {
                 cause,
-                area: at,
+                area,
                 anchor,
-                acts,
-                enabled: on,
-            } => self.open(Menu::acts((acts, &on), (cause, at), anchor), cx),
+                acts: actions,
+                enabled,
+            } => self.open(
+                Menu::with_actions((actions, &enabled), (cause, area), anchor),
+                cx,
+            ),
             PopupMsg::ReplaceItems { owner, items } => {
                 let now = cx.now;
-                let asked = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.component() == owner);
-                if self.menu.get(&()).is_some_and(asked)
+                let is_asked_by_owner = |menu: &Menu| matches!(&menu.purpose, MenuPurpose::Answer(responder) if responder.component() == owner);
+                if self.menu.get(&()).is_some_and(is_asked_by_owner)
                     && let Some(menu) = self.menu.get_mut(&(), cx)
                 {
                     menu.replace_items(items, now);
@@ -426,15 +443,15 @@ impl Component for Popup {
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        let ViewId::FileQuestion(key) = key else {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        let ViewId::FileQuestion(question_id) = view_id else {
             return;
         };
-        match cx.read::<FileQuestion>(key) {
-            None => _ = self.file_questions.remove(key, cx),
-            Some(_) if self.file_questions.get(key).is_none() => {
+        match cx.read::<FileQuestion>(question_id) {
+            None => _ = self.file_questions.remove(question_id, cx),
+            Some(_) if self.file_questions.get(question_id).is_none() => {
                 self.file_questions
-                    .insert(key.clone(), DialogState::new(None), cx);
+                    .insert(question_id.clone(), DialogState::new(None), cx);
             }
             Some(_) => {}
         }
@@ -445,7 +462,7 @@ impl Component for Popup {
             return self.menu_input(input, cx);
         }
         match input {
-            Input::Action(act, _) => self.act(area, act, cx),
+            Input::Action(action, _) => self.act(area, action, cx),
             Input::Pointer {
                 at,
                 button: Button::Left,
@@ -454,15 +471,15 @@ impl Component for Popup {
             } => self.press_in_dialog(area, (at, spot, clicks), cx),
             Input::Drag { at, .. } => self.drag_dialog(area, at, cx),
             Input::Release { .. } | Input::Cancel(_) => {
-                if let Some(dialogue) = self.dialog_state(area, cx) {
-                    dialogue.release();
+                if let Some(state) = self.dialog_state(area, cx) {
+                    state.release();
                 }
             }
             _ => {}
         }
     }
 
-    /// Окошко и короткое меню колесом не листаются: оно - тексту.
+    /// Окошко и меню, которое помещается целиком, колесо не листает: оно достаётся тексту.
     fn hit_test(
         &self,
         area: &AreaId,
@@ -470,14 +487,14 @@ impl Component for Popup {
         now: Instant,
         views: &ViewReader,
     ) -> Option<HitInfo> {
-        let under = self.hit_info(area, at, now, views)?;
+        let hit = self.hit_info(area, at, now, views)?;
         let menu = (*area == AreaId::Menu)
             .then(|| self.menu.get(&()))
             .flatten();
 
         Some(match menu {
-            Some(menu) if menu.is_scrollable() => under,
-            _ => under.with_wheel_to_text(),
+            Some(menu) if menu.is_scrollable() => hit,
+            _ => hit.with_wheel_to_text(),
         })
     }
 
@@ -490,35 +507,35 @@ impl Component for Popup {
         views: &ViewReader,
         out: &mut DrawList,
     ) {
-        let (fonts, hovered) = (views.fonts(), hovered(area, views));
+        let (fonts, hovered_spot) = (views.fonts(), hovered(area, views));
         let mut painter = Painter { out, style, fonts };
         if *area == AreaId::Menu {
-            self.with_menu_layout((rect, now), (style, views), |list, place, room| {
-                let rows = (0..list.rows.len()).map(PopupSpot::Row);
-                let forgets = (0..list.rows.len()).map(PopupSpot::Forget);
-                let mut spots = rows
-                    .chain(forgets)
+            self.with_menu_layout((rect, now), (style, views), |list, layout, available| {
+                let row_spots = (0..list.rows.len()).map(PopupSpot::Row);
+                let remove_spots = (0..list.rows.len()).map(PopupSpot::Forget);
+                let mut spots = row_spots
+                    .chain(remove_spots)
                     .chain((0..USAGE_KINDS.len()).map(PopupSpot::Filter));
-                let hovered_spot = spots.find(|&spot| Some(menu_source(spot)) == hovered);
-                painter.part(room, |painter| place.paint(painter, list, hovered_spot));
+                let popup_spot = spots.find(|&spot| Some(menu_hit_spot(spot)) == hovered_spot);
+                painter.part(available, |painter| layout.paint(painter, list, popup_spot));
             });
             return;
         }
         let Some(view) = views.read::<Dialog>(area) else {
             return;
         };
-        let place = view.layout((style, fonts), window(views));
+        let layout = view.layout((style, fonts), window(views));
         view.with(|dialog| {
             let buttons = (0..dialog.buttons.len()).map(ModalSpot::Button);
             let checks = (0..dialog.checks.len()).map(ModalSpot::Check);
             let mut spots = buttons.chain(checks).chain([ModalSpot::Close]);
-            let hovered = spots.find(|&spot| Some(modal_source(spot)) == hovered);
-            place.paint(&mut painter, dialog, hovered);
+            let dialog_spot = spots.find(|&spot| Some(dialog_hit_spot(spot)) == hovered_spot);
+            layout.paint(&mut painter, dialog, dialog_spot);
         });
     }
 
     fn next_deadline(&self, now: Instant, _: &ViewReader) -> Option<Deadline> {
-        let at = self.menu.get(&())?.due(now)?;
+        let at = self.menu.get(&())?.animation_end(now)?;
 
         Some(Deadline {
             at,
@@ -527,7 +544,7 @@ impl Component for Popup {
         })
     }
 
-    /// Окошки вопросов о файлах выводятся из опубликованного заново.
+    /// Окошки вопросов о файлах потом появятся снова: вопросы о них остались опубликованы.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Popup::default();
     }

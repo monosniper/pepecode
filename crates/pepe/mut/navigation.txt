@@ -164,7 +164,7 @@
 
 # navigation.17.29 Ctrl+щелчок только ставит курсор
 @ texts/pointer.rs
--                if jump && !add {
+-                if is_jump && !adds_caret {
 +                if false {
 
 # navigation.17.30 над ссылкой указатель текстовый

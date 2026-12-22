@@ -6,15 +6,16 @@ use crate::exec::work::Answer;
 
 #[derive(Debug)]
 pub enum PreviewMsg {
-    /// Предпросмотр справа включён или выключен.
+    /// Включить или выключить предпросмотр справа.
     Toggle,
-    /// Текст номер `revision` файла `path` разобран; картинки разбора идут следующему.
+    /// Разобран текст файла `path` ревизии `revision`. Картинки, прочитанные при разборе,
+    /// пригодятся следующему.
     Parsed {
         path: PathBuf,
         revision: u64,
         answer: Answer<(PreviewContent, Images)>,
     },
-    /// Ссылка открыта браузером или нет.
+    /// Браузер открыл ссылку `url` или не смог.
     Browsed {
         url: String,
         answer: Answer<Result<(), String>>,

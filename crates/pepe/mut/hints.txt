@@ -73,8 +73,9 @@
 
 # hints.16.15 щелчок по оформленному блоку его не переключает
 @ texts/pointer.rs
--        let block = tall.then_some((HitSpot::Docblock(line), (gutter, f32::INFINITY)));
-+        let block = tall.then_some((HitSpot::Text, (gutter, f32::INFINITY)));
+-        let rendered_block =
+-            is_rendered.then_some((HitSpot::Docblock(line), (gutter, f32::INFINITY)));
++        let rendered_block = is_rendered.then_some((HitSpot::Text, (gutter, f32::INFINITY)));
 
 # hints.16.16 возврат к оформленным докблокам их не раскладывает
 @ hints/docs.rs
@@ -83,7 +84,7 @@
 
 # hints.16.17 подсказки в коде не доходят до текста
 @ texts/mod.rs
--            ViewId::InlayHints(path) => self.inlays(path, cx),
+-            ViewId::InlayHints(path) => self.update_inlays(path, cx),
 +            ViewId::InlayHints(_) => {},
 
 # hints.16.18 выключенные подсказки в коде остаются

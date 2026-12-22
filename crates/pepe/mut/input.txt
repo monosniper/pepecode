@@ -181,28 +181,28 @@
 
 # input.4.33 двойное нажатие берёт букву у ближней границы
 @ texts/pointer.rs
--                let word = Command::SelectWord(sheet.char_for_word(at, place));
-+                let word = Command::SelectWord(sheet.caret_position_at(at, place));
+-                let word = Command::SelectWord(layout.char_for_word(at, rect));
++                let word = Command::SelectWord(layout.caret_position_at(at, rect));
 
 # input.4.34 нажатие с Alt тянет выделение
 @ texts/pointer.rs
--                if !add && !jump {
-+                if !jump {
+-                if !adds_caret && !is_jump {
++                if !is_jump {
 
 # input.4.35 автопрокрутка не знает полосы прокрутки
 @ texts/pointer.rs
--        if !(0.0..=place.height).contains(&y) || x > bar {
-+        if !(0.0..=place.height).contains(&y) || x > bar + 1000.0 {
+-        if !(0.0..=rect.height).contains(&y) || x > scrollbar_left {
++        if !(0.0..=rect.height).contains(&y) || x > scrollbar_left + 1000.0 {
 
 # input.4.36 левее номеров не едет
 @ texts/pointer.rs
--        x < 0.0 || locate(at) == locate(Point { x: place.x, ..at })
+-        x < 0.0 || position_at(at) == position_at(Point { x: rect.x, ..at })
 +        x < 0.0 
 
 # input.4.37 значки слушаются в тексте без фокуса
 @ texts/pointer.rs
--        if !here {
-+        if !here && false {
+-        if !is_caret_target {
++        if !is_caret_target && false {
 
 # input.4.38 у границы панели нет наименьшего
 @ layout/mod.rs
@@ -255,7 +255,7 @@
 # input.4.47 полоса прокрутки под указателем останавливает выделение мышью
 @ texts/pointer.rs
 -        if views.captured_source(&area) == Some(HitSpot::Text) {
-+        if views.captured_source(&area) == Some(HitSpot::Text) && !open.is_outside_text(at, place, now, views) {
++        if views.captured_source(&area) == Some(HitSpot::Text) && !open_text.is_outside_text(at, rect, now, views) {
 
 # input.4.48 после отпускания вид указателя - ещё захваченного
 @ exec/input/pointer/hover.rs

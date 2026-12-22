@@ -22,11 +22,11 @@ use crate::{
     texts::msg::TextsMsg,
 };
 
-/// Место вопроса меню вкладки.
+/// Слот вопроса, который задаёт меню вкладки.
 const MENU: RequestSlot = RequestSlot::new("tab menu");
 
 impl Panes {
-    /// Закрывает вкладки по пункту `action` вкладки `path`.
+    /// Закрывает вкладки, которые выбирает пункт `action` в меню вкладки `path`.
     pub(super) fn close(&self, path: &PathBuf, action: TabsToClose, cx: &mut Cx<Self>) {
         let paths =
             (self.state.get(&())).map_or_else(Vec::new, |it| it.tabs_to_close(path, action));
@@ -35,7 +35,7 @@ impl Panes {
         }
     }
 
-    /// Путь вкладки `path` в виде `form` - в буфер обмена.
+    /// Копирует путь вкладки `path` в виде `form`.
     pub(super) fn copy_path(path: &Path, form: PathForm, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).map_or(Path::new(""), |root| root);
         let text = form.format(path, root);
@@ -43,14 +43,15 @@ impl Panes {
         cx.copy(text);
     }
 
-    /// Правая кнопка на поле редактора в точке `at`: клавиши - панели под ней, меню - её текста.
+    /// Правая кнопка нажата на поле редактора в точке `at`. Фокус получает панель под этой точкой,
+    /// и открывается меню её текста.
     pub(super) fn margin_menu(&mut self, at: Point, cx: &mut Cx<Self>) {
-        let right = cx.read::<WindowLayout>(&()).is_some_and(|rooms| {
-            let column = rooms.columns[1];
+        let right = cx.read::<WindowLayout>(&()).is_some_and(|window_layout| {
+            let column = window_layout.columns[1];
 
             column.width > 0 && at.x >= column.left as f64
         });
-        self.switch_tab(cx, |sides| sides.select(right));
+        self.switch_tab(cx, |state| state.select(right));
         cx.focus(EDITOR);
         if let Some(path) = self.shown() {
             cx.send(TextsMsg::Menu { path, at });
@@ -76,20 +77,22 @@ impl Panes {
                 ..Item::default()
             }
         };
-        let act = Action::Menu;
-        let listing = MenuRequest {
-            cause: Some(OpenCause { action: act, spot }),
+        let menu_request = MenuRequest {
+            cause: Some(OpenCause {
+                action: Action::Menu,
+                spot,
+            }),
             anchor: Anchor::Point(at),
             items: TabAction::ALL.iter().map(item).collect(),
             two_line_rows: false,
             locations_header: None,
         };
-        cx.ask::<Popup>(PopupRequest::Menu(listing), MENU, move |answer| {
+        cx.ask::<Popup>(PopupRequest::Menu(menu_request), MENU, move |answer| {
             PanesMsg::MenuAnswered { opened, answer }
         });
     }
 
-    /// Выбран пункт меню вкладки `opened`, если она ещё открыта.
+    /// Выполняет выбранный пункт меню вкладки `opened`, если она ещё открыта.
     pub(super) fn menu_answered(&mut self, opened: u64, item: usize, cx: &mut Cx<Self>) {
         let tab = self.tabs.iter().find(|(_, tab)| tab.opened == opened);
         let path = tab.map(|(path, _)| path.clone());

@@ -13,20 +13,20 @@ pub fn preview_area(path: PathBuf) -> AreaKey {
     AreaKey::new(ComponentId::Preview, AreaId::Preview(path))
 }
 
-/// Действия предпросмотра Markdown, в котором щёлкнули: копия выделенного.
+/// Действия предпросмотра Markdown, когда клавиши принимает он: копирование выделенного.
 pub const ACTS: &[KeyAction] = &[KeyAction::EditCopy];
 
 /// Предпросмотр справа от показанного текста активной панели.
 #[derive(Clone, Debug, PartialEq)]
 pub struct PreviewPaneView {
     pub path: PathBuf,
-    /// Доля места текста под предпросмотром.
+    /// Какую долю места текста занимает предпросмотр.
     pub share: f32,
-    /// Отдельной панелью: таблица.
+    /// Предпросмотр выглядит отдельной панелью: так показана таблица.
     pub is_separate_pane: bool,
 }
 
-/// Предпросмотр справа; `None` - его нет: выключен, у показанного файла его не бывает или
+/// Предпросмотр справа от текста. `None` - его нет: он выключен, показанный файл его не имеет или
 /// открыто окошко поиска по проекту.
 pub struct PreviewPane;
 
@@ -36,7 +36,8 @@ impl ViewType for PreviewPane {
     type Value = Option<PreviewPaneView>;
 }
 
-/// Готовое в предпросмотре текста: ревизия разобранного и масштаб SVG (`None` - вписана).
+/// Что показывает предпросмотр текста: разобранная ревизия и масштаб SVG; `zoom` `None` - картинка
+/// вписана целиком.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct PreviewStateView {
     pub revision: Option<u64>,
@@ -51,7 +52,7 @@ impl ViewType for PreviewState {
     type Value = PreviewStateView;
 }
 
-/// Выделенное в предпросмотре: файл, начало и конец.
+/// Выделение в предпросмотре: файл, начало и конец.
 pub struct PreviewSelection;
 
 impl ViewType for PreviewSelection {

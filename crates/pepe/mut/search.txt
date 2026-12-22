@@ -166,7 +166,7 @@
 @ texts/edit.rs
 -                true => ScrollMode::UpperThird,
 -                false => ScrollMode::JumpTo { center },
-+                _ => ScrollMode::JumpTo { center: center || peek },
++                _ => ScrollMode::JumpTo { center: center || for_preview },
 
 # search.14.29 Ctrl+щелчок в предпросмотре окошка не закрывает
 @ search/mod.rs

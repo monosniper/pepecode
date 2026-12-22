@@ -2,7 +2,7 @@
 
 # status_bar.7.01 чтение файла без значка работы
 @ texts/files.rs
-         let read = read
+         let query = query
              .in_slot(opening_slot(&path))
 -            .indicator(WorkIndicator::Opening);
 +            ;
@@ -143,8 +143,8 @@
 
 # status_bar.7.28 упавшее чтение файла молчит
 @ texts/files.rs
--                return cx.send(StatusMsg::Fail(failed));
-+                let _ = failed;
+-                return cx.send(StatusMsg::Fail(message));
++                let _ = message;
 +                return;
 
 # status_bar.7.29 нечитаемый файл назван при каждой проверке файлов на диске

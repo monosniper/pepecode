@@ -3,9 +3,9 @@
 # focus_and_preview.01 нажатие в предпросмотр фокус ему не отдаёт: текст не держит выбор ребёнка
 @ texts/mod.rs
              Input::FocusChild(child) if child == preview_area(path.clone()) => {
-                 if let Some(open) = self.open.get_mut(path, cx) {
--                    open.preview_focused = true;
-+                    open.preview_focused = false;
+                 if let Some(open_text) = self.open_texts.get_mut(path, cx) {
+-                    open_text.preview_focused = true;
++                    open_text.preview_focused = false;
 
 # focus_and_preview.02 нажатие в текст фокус у предпросмотра не забирает
 @ texts/mod.rs
@@ -21,12 +21,12 @@
 
 # focus_and_preview.04 место предпросмотра у каждого текста с ним, а не у показанного
 @ texts/places.rs
--            .filter(|_| aside.is_some_and(|aside| aside.path == *path));
-+            .filter(|_| aside.is_some());
+-            .filter(|_| preview_pane.is_some_and(|preview_pane| preview_pane.path == *path));
++            .filter(|_| preview_pane.is_some());
 
 # focus_and_preview.05 нажатие мимо текста документа фокус тексту не возвращает
 @ preview/mod.rs
-             board.selection = None;
+             state.selection = None;
 -            return cx.send(TextsMsg::Focus(path.clone()));
 +            return ;
 
@@ -39,13 +39,16 @@
 
 # focus_and_preview.07 текст, не тот, что пишется, в опубликованном - сохранён
 @ texts/open.rs
--            dirty: self.unsaved(views.read::<PendingWrite>(path).copied()),
-+            dirty: self.unsaved(None),
+-            dirty: self.is_unsaved(views.read::<PendingWrite>(path).copied()),
++            dirty: self.is_unsaved(None),
 
 # focus_and_preview.08 закрытие вкладки во время записи смотрит только на правки после записанного
 @ texts/files.rs
--        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| unsaved(path, it, cx));
-+        let dirty = |path: &PathBuf| self.open.get(path).is_some_and(|it| it.unsaved(None));
+         let is_dirty = |path: &PathBuf| {
+             self.open_texts
+                 .get(path)
+-                .is_some_and(|it| is_unsaved(path, it, cx))
++                .is_some_and(|it| it.is_unsaved(None))
 
 # focus_and_preview.09 выделение предпросмотра снимается с любой сменой областей
 @ preview/mod.rs
@@ -59,8 +62,8 @@
 
 # focus_and_preview.11 граница предпросмотра - только ниже полосы вкладок
 @ texts/places.rs
--        Rect::new(rect.x - half, editor.y, width, editor.height).into()
-+        Rect::new(rect.x - half, rect.y, width, rect.height.min(editor.height)).into()
+-        Rect::new(rect.x - half_gap, editor.y, width, editor.height).into()
++        Rect::new(rect.x - half_gap, rect.y, width, rect.height.min(editor.height)).into()
 
 # focus_and_preview.12 место границы над вкладками берёт и то, что не граница
 @ preview/paint.rs

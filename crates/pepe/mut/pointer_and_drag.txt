@@ -12,13 +12,13 @@
 
 # pointer_and_drag.03 у подписи авторов нет своего места
 @ texts/pointer.rs
--        if let Some(tip) = sheet.note_tip_at(&decor, at, place) {
-+        if let Some(tip) = sheet.note_tip_at(&decor, at, place).filter(|_| false) {
+-        if let Some(tooltip) = layout.note_tooltip_at(&decorations, at, rect) {
++        if let Some(tooltip) = layout.note_tooltip_at(&decorations, at, rect).filter(|_| false) {
 
 # pointer_and_drag.04 место подписи - во всю ширину после конца строки
 @ texts/pointer.rs
--        spot.contains(at).then(|| TooltipContent {
-+        (at.x >= spot.x && spot.y <= at.y && at.y < spot.y + spot.height).then(|| TooltipContent {
+-        note_rect.contains(at).then(|| TooltipContent {
++        (at.x >= note_rect.x && note_rect.y <= at.y && at.y < note_rect.y + note_rect.height).then(|| TooltipContent {
 
 # pointer_and_drag.05 колесо рамки, статуса, окошек - тому, что под точкой
 @ exec/input/pointer.rs
@@ -28,13 +28,13 @@
 
 # pointer_and_drag.06 короткое меню колесо берёт себе
 @ popup/mod.rs
-+            _ if *area == AreaId::Menu => under,
-             _ => under.with_wheel_to_text(),
++            _ if *area == AreaId::Menu => hit,
+             _ => hit.with_wheel_to_text(),
 
 # pointer_and_drag.07 длинное меню колесо отдаёт тексту
 @ popup/mod.rs
--            Some(menu) if menu.is_scrollable() => under,
-+            Some(menu) if menu.is_scrollable() && false => under,
+-            Some(menu) if menu.is_scrollable() => hit,
++            Some(menu) if menu.is_scrollable() && false => hit,
 
 # pointer_and_drag.08 короткий список дополнения колесо берёт себе
 @ completion/mod.rs
@@ -52,13 +52,13 @@
 
 # pointer_and_drag.10 мигание начинает всякая перемена вида
 @ texts/mod.rs
--                if moved || matches!(key, ViewId::Caret(_)) {
-+                if moved || true {
+-                if is_visible_changed || matches!(view_id, ViewId::Caret(_)) {
++                if is_visible_changed || true {
 
 # pointer_and_drag.11 мигание не начинает и смена курсора
 @ texts/mod.rs
--                if moved || matches!(key, ViewId::Caret(_)) {
-+                if moved  {
+-                if is_visible_changed || matches!(view_id, ViewId::Caret(_)) {
++                if is_visible_changed  {
 
 # pointer_and_drag.12 рамка над затемнением и окошками поверх
 @ exec/area_stack.rs
@@ -116,8 +116,8 @@
 
 # pointer_and_drag.21 правая кнопка на поле ставит курсор
 @ texts/pointer.rs
--        if !selected && !open.has_multiple_carets() && spot != HitSpot::EditorMargin {
-+        if !selected && !open.has_multiple_carets()  {
+-        if !has_selection && !open_text.has_multiple_carets() && spot != HitSpot::EditorMargin {
++        if !has_selection && !open_text.has_multiple_carets()  {
 
 # pointer_and_drag.22 правая кнопка на поле другой панели - меню текста с фокусом
 @ panes/menu.rs
@@ -158,23 +158,27 @@
 
 # pointer_and_drag.29 фокус - тексту, только когда файл прочтён
 @ texts/files.rs
--        if how.show && !how.keep_focus && !how.for_preview {
-+        if how.show && !how.keep_focus && !how.for_preview && false {
+-        if params.show && !params.keep_focus && !params.for_preview {
++        if params.show && !params.keep_focus && !params.for_preview && false {
 
 # pointer_and_drag.30 фокус уходит тексту и при открытии из списка в панели
 @ texts/files.rs
--        if how.show && !how.keep_focus && !how.for_preview {
-+        if how.show && !how.for_preview {
+-        if params.show && !params.keep_focus && !params.for_preview {
++        if params.show && !params.for_preview {
 
 # pointer_and_drag.31 закрытая вкладка полёта отпущенной не обрывает
 @ panes/drag.rs
--        let gone = |ghost: &DraggedTab| ghost.path == *path || ghost.released_at.is_some();
-+        let gone = |ghost: &DraggedTab| ghost.path == *path ;
+-        let is_finished = |dragged_tab: &DraggedTab| {
+-            dragged_tab.path == *path || dragged_tab.released_at.is_some()
+-        };
++        let is_finished = |dragged_tab: &DraggedTab| dragged_tab.path == *path;
 
 # pointer_and_drag.32 закрытая вкладка обрывает и перетаскивание другой
 @ panes/drag.rs
--        let gone = |ghost: &DraggedTab| ghost.path == *path || ghost.released_at.is_some();
-+        let gone = |_: &DraggedTab| true;
+-        let is_finished = |dragged_tab: &DraggedTab| {
+-            dragged_tab.path == *path || dragged_tab.released_at.is_some()
+-        };
++        let is_finished = |_: &DraggedTab| true;
 
 # pointer_and_drag.33 выделение мышью в поле держит вид указателя
 @ exec/input/pointer/hover.rs

@@ -37,13 +37,13 @@
 
 # session.23.07 сеанс открывает файлы по порядку, а не показанный первым (П5)
 @ texts/files.rs
--        for path in first.clone().into_iter().chain(rest) {
-+        let _ = first;
-+        for path in rest.chain(order.shown.clone()).chain(order.other.clone()) {
+-        for path in shown_tabs.clone().into_iter().chain(other_tabs) {
++        let _ = shown_tabs;
++        for path in other_tabs.chain(order.shown.clone()).chain(order.other.clone()) {
 
 # session.23.08 тексты прежнего проекта остаются открытыми
 @ texts/mod.rs
--                if self.root.as_ref().is_some_and(|was| *was != root) {
+-                if self.root.as_ref().is_some_and(|old_root| *old_root != root) {
 +                if false {
 
 # session.23.09 места текстов прежнего проекта - в новом
@@ -79,26 +79,26 @@
 
 # session.23.15 вкладки прошлого сеанса - не по его порядку
 @ panes/mod.rs
--            sides.restore_order(order, &added);
--            regrouped = true;
-+            let _ = (order, &added, sides);
+-            state.restore_order(order, &added);
+-            is_order_restored = true;
++            let _ = (order, &added, state);
 
 # session.23.16 сеанс раскладывает окно с открытыми текстами
 @ texts/files.rs
--        let empty = self.open.iter().next().is_none() && self.opening.is_empty();
-+        let empty = true;
+-        let is_empty = self.open_texts.iter().next().is_none() && self.opening.is_empty();
++        let is_empty = true;
 
 # session.23.17 кодировка из сеанса не читается
 @ texts/files.rs
-         let (file, wanted, template) = (
+         let (file_path, encoding, template) = (
              path.clone(),
 -            self.encodings.get(&path).copied(),
 +            None,
 
 # session.23.18 место закрытого файла не встаёт
 @ texts/files.rs
--            open.put(placement);
-+            let _ = placement;
+-            open_text.apply_view_state(view_state);
++            let _ = view_state;
 
 # session.23.20 второе окошко выбора папки
 @ session/choose.rs

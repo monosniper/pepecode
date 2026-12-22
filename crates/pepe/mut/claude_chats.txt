@@ -45,8 +45,8 @@
 
 # claude_chats.22.08 показанная стенограмма не идёт за дописанным концом
 @ texts/open.rs
--            self.shift((0.0, (grown + 1.0 - page - top).max(0.0)));
-+            drop(grown);
+-            self.shift((0.0, (new_last_row + 1.0 - page_rows - top).max(0.0)));
++            drop(new_last_row);
 
 # claude_chats.22.09 сообщение в показанную стенограмму начинает новый чат
 @ claude_chats/chats.rs

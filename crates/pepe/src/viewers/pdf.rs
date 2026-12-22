@@ -1,6 +1,7 @@
-//! PDF во вкладке: страницы друг под другом, справа полоса миниатюр. Что видно - просится в
-//! очереди работ `WorkQueue::PdfPages`, далёкое забывается; страница посередине и плавная
-//! прокрутка полосы миниатюр к ней меняются сроком, пока страницы плавно прокручиваются.
+//! PDF во вкладке: страницы друг под другом и полоса миниатюр справа. Видимые страницы рисует
+//! очередь `WorkQueue::PdfPages`, а картинки далёких забываются. Пока страницы плавно
+//! прокручиваются, `step` вызывается по сроку: он находит страницу в середине и прокручивает к ней
+//! миниатюры.
 
 use std::{
     collections::{BTreeSet, HashMap},
@@ -28,12 +29,11 @@ use crate::{
     widget::list::{ListScroll, Rows},
 };
 
-/// Шаг плавной прокрутки: страница посередине, прокрутка полосы миниатюр и просьбы видимого - кадр
-/// за кадром.
+/// Как часто во время плавной прокрутки заново считается, что видно.
 pub(super) const SCROLL_UPDATE_INTERVAL: Duration = Duration::from_millis(16);
 
 impl PageRequest {
-    /// Место запроса: у страницы и у миниатюры свои, ширина места не меняет.
+    /// Слот запроса. У страницы и её миниатюры слоты разные, а от ширины слот не зависит.
     fn slot(self, path: &Path) -> RequestSlot {
         let name = match self.thumb {
             true => "pdf thumb",
@@ -44,33 +44,34 @@ impl PageRequest {
     }
 }
 
-/// Открытый документ: размеры страниц в пунктах, прокрутка страниц и полосы миниатюр в
-/// строках, нарисованное и спрошенное.
+/// Открытый документ: размеры страниц в пунктах, прокрутка страниц и миниатюр в строках и
+/// нарисованные картинки.
 #[derive(Debug)]
 pub(super) struct PdfTab {
     document: Document,
     pub(super) pages: Vec<(f32, f32)>,
     pub(super) pages_scroll: ListScroll,
     pub(super) thumbnails_scroll: ListScroll,
-    /// Нарисованные страницы: ширина и картинка.
-    pub(super) drawn: HashMap<usize, (usize, Arc<Picture>)>,
-    pub(super) thumbs: HashMap<usize, Arc<Picture>>,
-    thumb_width: usize,
-    /// Просьбы, ответа на которые ещё ждут или которые не нарисовать.
+    /// Нарисованные страницы: ширина и картинка для каждого номера.
+    pub(super) page_pictures: HashMap<usize, (usize, Arc<Picture>)>,
+    pub(super) thumbnail_pictures: HashMap<usize, Arc<Picture>>,
+    thumbnail_width: usize,
+    /// Просьбы без ответа. Просьба о странице, которую нельзя нарисовать, остаётся здесь, чтобы не
+    /// повторяться.
     pending_requests: BTreeSet<PageRequest>,
-    /// Страница посередине видимого.
+    /// Страница в середине видимой части.
     pub(super) current: usize,
-    /// Страница, к которой полоса миниатюр последней прокрутилась.
+    /// Страница, к которой последний раз прокрутились миниатюры.
     thumbnails_page: Option<usize>,
-    /// Когда посчитаны страница посередине и видимое.
+    /// Когда последний раз выполнялся `step`.
     updated_at: Option<Instant>,
 }
 
-/// Рамка PDF в месте `room`: строка - строка кода по виду, а не по общему размеру кода.
-pub(super) fn frame_in(room: Rect, views: &ViewReader) -> PdfLayout {
+/// Раскладка PDF в месте `rect`. Высота строки берётся из нынешнего стиля.
+pub(super) fn frame_in(rect: Rect, views: &ViewReader) -> PdfLayout {
     let style = views.style();
     let cell = views.fonts().cell(style.scale);
-    let frame = pdf_frame(room.area(), style.scale.ui, cell);
+    let frame = pdf_frame(rect.area(), style.scale.ui, cell);
 
     PdfLayout {
         line: style.line().max(1),
@@ -78,9 +79,9 @@ pub(super) fn frame_in(room: Rect, views: &ViewReader) -> PdfLayout {
     }
 }
 
-/// Строки страниц и видимых в рамке `frame`.
-fn rows(placed: &[(usize, usize)], frame: PdfLayout, gap: usize) -> Rows<'static> {
-    let bottom = placed.last().map_or(0, |(top, height)| top + height + gap);
+/// Сколько строк во всех страницах `spans` и сколько помещается на экране.
+fn rows(spans: &[(usize, usize)], frame: PdfLayout, gap: usize) -> Rows<'static> {
+    let bottom = spans.last().map_or(0, |(top, height)| top + height + gap);
 
     Rows::Even {
         count: bottom.div_ceil(frame.line),
@@ -95,9 +96,9 @@ impl PdfTab {
             pages,
             pages_scroll: ListScroll::default(),
             thumbnails_scroll: ListScroll::default(),
-            drawn: HashMap::new(),
-            thumbs: HashMap::new(),
-            thumb_width: 0,
+            page_pictures: HashMap::new(),
+            thumbnail_pictures: HashMap::new(),
+            thumbnail_width: 0,
             pending_requests: BTreeSet::new(),
             current: 0,
             thumbnails_page: None,
@@ -105,12 +106,12 @@ impl PdfTab {
         }
     }
 
-    /// Верх и высота страниц в рамке `frame`.
+    /// Верх и высота каждой страницы.
     pub(super) fn page_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.width, frame.gap)
     }
 
-    /// Верх и высота миниатюр в рамке `frame`.
+    /// Верх и высота каждой миниатюры.
     pub(super) fn thumbnail_spans(&self, frame: PdfLayout) -> Vec<(usize, usize)> {
         layout(&self.pages, frame.thumb, frame.thumb_gap())
     }
@@ -119,28 +120,28 @@ impl PdfTab {
         rows(&self.page_spans(frame), frame, frame.gap)
     }
 
-    fn strip_rows(&self, frame: PdfLayout) -> Rows<'static> {
+    fn thumbnail_rows(&self, frame: PdfLayout) -> Rows<'static> {
         rows(&self.thumbnail_spans(frame), frame, frame.thumb_gap())
     }
 
-    /// Срок следующего шага: кадр за кадром, пока страницы или полоса миниатюр плавно
-    /// прокручиваются, и один в конце прокрутки, когда бы он ни пришёл.
-    pub(super) fn due(&self, now: Instant) -> Option<Instant> {
-        let glides = [
+    /// Когда выполнить следующий шаг. Пока идёт плавная прокрутка, шаги повторяются через
+    /// `SCROLL_UPDATE_INTERVAL`, и ещё один нужен в её конце, даже если он опоздал.
+    pub(super) fn next_step_at(&self, now: Instant) -> Option<Instant> {
+        let animations = [
             self.pages_scroll.animation(),
             self.thumbnails_scroll.animation(),
         ];
-        let end = glides
+        let end = animations
             .into_iter()
             .flatten()
-            .map(|glide| glide.end())
+            .map(|animation| animation.end())
             .max()?;
-        let stepped = self.updated_at.unwrap_or(now);
+        let updated_at = self.updated_at.unwrap_or(now);
 
-        (stepped < end).then(|| (stepped + SCROLL_UPDATE_INTERVAL).min(end))
+        (updated_at < end).then(|| (updated_at + SCROLL_UPDATE_INTERVAL).min(end))
     }
 
-    /// Колесо над частью под точкой `x` от левого края места.
+    /// Колесо прокручивает страницы или миниатюры - то, что под точкой `x` от левого края места.
     pub(super) fn wheel(
         &mut self,
         (x, wheel): (f64, super::WheelEvent),
@@ -149,7 +150,7 @@ impl PdfTab {
     ) {
         match part_at(x, frame) {
             PdfPart::Strip => {
-                let rows = self.strip_rows(frame);
+                let rows = self.thumbnail_rows(frame);
                 self.thumbnails_scroll.wheel(wheel, line, rows, now);
             }
             PdfPart::Pages => {
@@ -159,137 +160,145 @@ impl PdfTab {
         }
     }
 
-    /// Шаг клавишей на `lines` строк с плавной прокруткой.
-    pub(super) fn push(&mut self, lines: f64, frame: PdfLayout, now: Instant) {
+    /// Плавно прокручивает страницы на `lines` строк.
+    pub(super) fn scroll_smoothly(&mut self, lines: f64, frame: PdfLayout, now: Instant) {
         let rows = self.page_rows(frame);
         self.pages_scroll.scroll_smoothly(lines, rows, now);
     }
 
-    /// Страницы встают на начало страницы `page`, без плавной прокрутки.
+    /// Сразу прокручивает к началу страницы `page`.
     pub(super) fn go_to(&mut self, page: usize, frame: PdfLayout, now: Instant) {
-        let placed = self.page_spans(frame);
-        let Some(&(top, _)) = placed.get(page) else {
+        let spans = self.page_spans(frame);
+        let Some(&(top, _)) = spans.get(page) else {
             return;
         };
-        let to = top.saturating_sub(frame.gap) as f64 / frame.line as f64;
-        let rows = rows(&placed, frame, frame.gap);
+        let target_top = top.saturating_sub(frame.gap) as f64 / frame.line as f64;
+        let rows = rows(&spans, frame, frame.gap);
         self.pages_scroll
-            .scroll_by(to - self.pages_scroll.drawn_top(now), rows, now);
+            .scroll_by(target_top - self.pages_scroll.drawn_top(now), rows, now);
     }
 
-    /// Страница посередине нарисованного в `now`, прокрутка полосы миниатюр к ней, забывание
-    /// далёкого;
-    /// что из страниц и миниатюр нужно экрану.
+    /// Находит страницу в середине видимой части, прокручивает к ней миниатюры и забывает далёкие
+    /// картинки. Возвращает страницы и миниатюры, которые должны быть нарисованы.
     fn step(&mut self, frame: PdfLayout, now: Instant) -> BTreeSet<PageRequest> {
         let line = frame.line as f64;
-        let placed = self.page_spans(frame);
+        let page_spans = self.page_spans(frame);
         let top = self.pages_scroll.drawn_top(now) * line;
-        let shown = visible(&placed, top, frame.view);
+        let visible_pages = visible(&page_spans, top, frame.view);
         let middle = top + frame.view as f64 / 2.0;
-        self.current = (placed.iter())
-            .rposition(|&(at, _)| at as f64 <= middle)
+        self.current = (page_spans.iter())
+            .rposition(|&(page_top, _)| page_top as f64 <= middle)
             .unwrap_or(0);
-        let keep = shown.start.saturating_sub(KEPT_PAGES_AROUND)..shown.end + KEPT_PAGES_AROUND;
-        self.drawn.retain(|page, _| keep.contains(page));
-        let pages = shown.map(|page| PageRequest {
+        let kept_pages = visible_pages.start.saturating_sub(KEPT_PAGES_AROUND)
+            ..visible_pages.end + KEPT_PAGES_AROUND;
+        self.page_pictures
+            .retain(|page, _| kept_pages.contains(page));
+        let pages = visible_pages.map(|page| PageRequest {
             page,
             width: frame.width,
             thumb: false,
         });
-        let mut wanted: BTreeSet<PageRequest> = pages.collect();
-        let thumbs = self.thumbnail_spans(frame);
-        let strip = rows(&thumbs, frame, frame.thumb_gap());
+        let mut needed_requests: BTreeSet<PageRequest> = pages.collect();
+        let thumbnail_spans = self.thumbnail_spans(frame);
+        let thumbnail_rows = rows(&thumbnail_spans, frame, frame.thumb_gap());
         if self.thumbnails_page != Some(self.current)
-            && let Some(&(top, height)) = thumbs.get(self.current)
+            && let Some(&(thumbnail_top, height)) = thumbnail_spans.get(self.current)
         {
             self.thumbnails_page = Some(self.current);
             let visible_top = self.thumbnails_scroll.drawn_top(now) * line;
-            let bottom = (top + height + frame.line) as f64;
-            let to = if (top as f64) < visible_top {
-                Some(top.saturating_sub(frame.thumb_gap) as f64 / line)
+            let bottom = (thumbnail_top + height + frame.line) as f64;
+            let target_top = if (thumbnail_top as f64) < visible_top {
+                Some(thumbnail_top.saturating_sub(frame.thumb_gap) as f64 / line)
             } else if bottom > visible_top + frame.view as f64 {
                 Some((bottom + frame.thumb_gap as f64 - frame.view as f64) / line)
             } else {
                 None
             };
-            if let Some(to) = to {
+            if let Some(target_top) = target_top {
                 self.thumbnails_scroll.scroll_by(
-                    to - self.thumbnails_scroll.drawn_top(now),
-                    strip,
+                    target_top - self.thumbnails_scroll.drawn_top(now),
+                    thumbnail_rows,
                     now,
                 );
             }
         }
-        if self.thumb_width != frame.thumb {
-            (self.thumb_width, self.thumbs) = (frame.thumb, HashMap::new());
+        if self.thumbnail_width != frame.thumb {
+            (self.thumbnail_width, self.thumbnail_pictures) = (frame.thumb, HashMap::new());
         }
-        let visible_pages = visible(
-            &thumbs,
+        let visible_thumbnails = visible(
+            &thumbnail_spans,
             self.thumbnails_scroll.drawn_top(now) * line,
             frame.view,
         );
-        let keep =
-            visible_pages.start.saturating_sub(THUMBS_AROUND)..visible_pages.end + THUMBS_AROUND;
-        self.thumbs.retain(|page, _| keep.contains(page));
-        wanted.extend(visible_pages.map(|page| PageRequest {
+        let kept_pages = visible_thumbnails.start.saturating_sub(THUMBS_AROUND)
+            ..visible_thumbnails.end + THUMBS_AROUND;
+        self.thumbnail_pictures
+            .retain(|page, _| kept_pages.contains(page));
+        needed_requests.extend(visible_thumbnails.map(|page| PageRequest {
             page,
             width: frame.thumb,
             thumb: true,
         }));
         self.updated_at = Some(now);
 
-        wanted
+        needed_requests
     }
 
-    /// Просьба уже исполнена: картинка нужной ширины есть.
-    fn ready(&self, job: PageRequest) -> bool {
+    /// Есть ли уже картинка нужной ширины.
+    fn is_drawn(&self, job: PageRequest) -> bool {
         match job.thumb {
-            true => self.thumbs.contains_key(&job.page),
-            false => (self.drawn.get(&job.page)).is_some_and(|(drawn, _)| *drawn == job.width),
+            true => self.thumbnail_pictures.contains_key(&job.page),
+            false => (self.page_pictures.get(&job.page))
+                .is_some_and(|(drawn_width, _)| *drawn_width == job.width),
         }
     }
 
-    /// Нарисованная страница документа `document` пришла; страница перечитанного документа и
-    /// миниатюра прежней ширины не нужны.
-    pub(super) fn paged(&mut self, document: &Document, job: PageRequest, picture: Picture) {
+    /// Запоминает нарисованную страницу. Картинка отбрасывается, если документ с тех пор перечитан
+    /// или у миниатюр уже другая ширина.
+    pub(super) fn page_ready(&mut self, document: &Document, job: PageRequest, picture: Picture) {
         if *document != self.document {
             return;
         }
         let picture = Arc::new(picture);
         match job.thumb {
-            true if job.width == self.thumb_width => _ = self.thumbs.insert(job.page, picture),
+            true if job.width == self.thumbnail_width => {
+                _ = self.thumbnail_pictures.insert(job.page, picture)
+            }
             true => {}
-            false => _ = self.drawn.insert(job.page, (job.width, picture)),
+            false => _ = self.page_pictures.insert(job.page, (job.width, picture)),
         }
     }
 
-    /// Ответы под прежним именем `from` не придут: спрошенное отменено, миниатюры просятся заново.
+    /// Отменяет запросы: файл переименован, и ответы под прежним именем `from` не дойдут. Миниатюры
+    /// будут запрошены заново.
     pub(super) fn forget_requests(&mut self, from: &Path, cx: &mut Cx<super::Viewers>) {
         for job in std::mem::take(&mut self.pending_requests) {
             cx.cancel(job.slot(from));
         }
-        self.thumbs.clear();
+        self.thumbnail_pictures.clear();
     }
 
-    /// Шаг в `now` и просьбы нарисовать видимое: ненужное отменяется, недостающее просится.
+    /// Выполняет шаг и приводит запросы к видимому: отменяет ненужные и просит нарисовать
+    /// недостающее.
     pub(super) fn settle(&mut self, path: &Path, frame: PdfLayout, cx: &mut Cx<super::Viewers>) {
-        let wanted = self.step(frame, cx.now);
-        let dropped: Vec<PageRequest> = (self.pending_requests.iter())
-            .filter(|job| !wanted.contains(job))
+        let needed_requests = self.step(frame, cx.now);
+        let stale_jobs: Vec<PageRequest> = (self.pending_requests.iter())
+            .filter(|job| !needed_requests.contains(job))
             .copied()
             .collect();
-        self.pending_requests.retain(|job| wanted.contains(job));
-        for job in dropped {
-            let same = |other: &PageRequest| other.slot(path) == job.slot(path);
-            if !wanted.iter().any(same) {
+        self.pending_requests
+            .retain(|job| needed_requests.contains(job));
+        for job in stale_jobs {
+            let has_same_slot = |other: &PageRequest| other.slot(path) == job.slot(path);
+            if !needed_requests.iter().any(has_same_slot) {
                 cx.cancel(job.slot(path));
             }
         }
-        for job in wanted {
-            if self.ready(job) || !self.pending_requests.insert(job) {
+        for job in needed_requests {
+            if self.is_drawn(job) || !self.pending_requests.insert(job) {
                 continue;
             }
-            let (document, asked) = (self.document.clone(), self.document.clone());
+            let (document, requested_document) = (self.document.clone(), self.document.clone());
             let draw = move |system: &dyn crate::system::System| {
                 system.page(&document, job.page, job.width)
             };
@@ -297,44 +306,44 @@ impl PdfTab {
             let path = path.to_owned();
             cx.query(query, move |answer| ViewersMsg::PageReady {
                 path: path.clone(),
-                document: asked.clone(),
+                document: requested_document.clone(),
                 job,
                 answer,
             });
         }
     }
 
-    /// Страницы и полоса миниатюр в месте `room` в `now`; под указателем - миниатюра `hovered`.
+    /// Рисует страницы и полосу миниатюр; `hovered` - миниатюра под указателем.
     pub(super) fn paint(
         &self,
-        (room, frame): ((usize, usize), PdfLayout),
+        (size, frame): ((usize, usize), PdfLayout),
         (now, hovered): (Instant, Option<usize>),
         painter: &mut Painter,
     ) {
         let line = frame.line as f64;
-        let placed = self.page_spans(frame);
+        let page_spans = self.page_spans(frame);
         let pages = PdfPages {
-            placed: &placed,
-            drawn: &self.drawn,
+            placed: &page_spans,
+            drawn: &self.page_pictures,
             left: frame.left,
             width: frame.width,
             top: self.pages_scroll.drawn_top(now) * line,
         };
-        painter.pdf(room, pages);
-        let thumbs = self.thumbnail_spans(frame);
-        painter.pdf_strip(room, self.strip_of(&thumbs, frame, now), hovered);
+        painter.pdf(size, pages);
+        let thumbnail_spans = self.thumbnail_spans(frame);
+        painter.pdf_strip(size, self.strip_of(&thumbnail_spans, frame, now), hovered);
     }
 
-    /// Полоса миниатюр с местами `thumbs` в `now`.
+    /// Полоса миниатюр с местами `spans`, какой она нарисована в `now`.
     pub(super) fn strip_of<'a>(
         &'a self,
-        thumbs: &'a [(usize, usize)],
+        spans: &'a [(usize, usize)],
         frame: PdfLayout,
         now: Instant,
     ) -> PdfStrip<'a> {
         PdfStrip {
-            placed: thumbs,
-            thumbs: &self.thumbs,
+            placed: spans,
+            thumbs: &self.thumbnail_pictures,
             left: frame.strip,
             width: frame.thumb,
             pad: frame.pad,
@@ -343,37 +352,37 @@ impl PdfTab {
         }
     }
 
-    /// Миниатюра под точкой `at` от угла места `room`.
+    /// Номер миниатюры под точкой `point` от угла места.
     pub(super) fn thumb_at(
         &self,
-        (room, frame): ((usize, usize), PdfLayout),
-        (at, now): ((f64, f64), Instant),
+        (size, frame): ((usize, usize), PdfLayout),
+        (point, now): ((f64, f64), Instant),
         painter: &Painter,
     ) -> Option<usize> {
-        let thumbs = self.thumbnail_spans(frame);
-        let strip = self.strip_of(&thumbs, frame, now);
-        let places = painter.thumbnail_rects(room, &strip);
+        let thumbnail_spans = self.thumbnail_spans(frame);
+        let strip = self.strip_of(&thumbnail_spans, frame, now);
+        let thumbnail_rects = painter.thumbnail_rects(size, &strip);
 
-        (places.into_iter())
-            .find(|(_, place)| place.contains(at))
+        (thumbnail_rects.into_iter())
+            .find(|(_, rect)| rect.contains(point))
             .map(|(page, _)| page)
     }
 
-    /// Нарисованные страницы (номер и ширина) и миниатюры по порядку.
+    /// Нарисованные страницы (номер и ширина) и номера нарисованных миниатюр по порядку.
     pub(super) fn pictures(&self) -> (Vec<(usize, usize)>, Vec<usize>) {
-        let mut drawn: Vec<_> = (self.drawn.iter())
+        let mut pages: Vec<_> = (self.page_pictures.iter())
             .map(|(page, (width, _))| (*page, *width))
             .collect();
-        let mut thumbs: Vec<_> = self.thumbs.keys().copied().collect();
-        drawn.sort_unstable();
-        thumbs.sort_unstable();
+        let mut thumbnails: Vec<_> = self.thumbnail_pictures.keys().copied().collect();
+        pages.sort_unstable();
+        thumbnails.sort_unstable();
 
-        (drawn, thumbs)
+        (pages, thumbnails)
     }
 }
 
-/// Итог разбора: запаниковавшая работа - "не прочитан".
-pub(super) fn opened(path: &Path, answer: Answer<ParsedPdf>) -> Result<PdfTab, String> {
+/// Вкладка из итога разбора. Если разбор запаниковал, это ошибка "не прочитан".
+pub(super) fn parse_result(path: &Path, answer: Answer<ParsedPdf>) -> Result<PdfTab, String> {
     let (document, pages) = super::read_result(path, answer)?;
 
     Ok(PdfTab::new(document, pages))

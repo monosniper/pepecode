@@ -1,5 +1,5 @@
-//! История переходов: места, к которым можно вернуться. Писать ли уход с места, решает `record_leave`, кто
-//! бы ни просил перехода.
+//! История переходов: места, к которым можно вернуться. Кто бы ни просил о переходе, запомнить ли
+//! место, с которого ушли, решает `record_leave`.
 
 pub mod msg;
 
@@ -33,23 +33,24 @@ type Location = (PathBuf, TextPosition);
 pub struct History {
     back: Vec<Location>,
     forward: Vec<Location>,
-    /// Проект, о котором она.
+    /// Проект, в котором ходили по этим местам.
     root: Option<PathBuf>,
 }
 
 views_from_state! { History {} }
 
 impl History {
-    /// С места `from` ушли: оно встаёт в "назад", путь "вперёд" забыт. Шаги поиска и всё, чем
-    /// ходят, пока ищут, истории не засоряют: в ней остаётся место, с которого искать начали.
+    /// Пользователь ушёл с места `from`. Оно попадает в путь "назад", а путь "вперёд" забывается.
+    /// Шаги поиска и переходы, пока он идёт, в историю не попадают: в ней остаётся место, с
+    /// которого начали искать.
     fn record_leave(&mut self, from: &Location, cause: JumpCause, views: &ViewReader) {
-        let written = match cause {
+        let is_recorded = match cause {
             JumpCause::Jump => !is_searching(views),
             JumpCause::SearchStep { first } => first,
             JumpCause::SearchResult => true,
             JumpCause::NoHistory => false,
         };
-        if !written || self.back.last() == Some(from) {
+        if !is_recorded || self.back.last() == Some(from) {
             return;
         }
         self.back.push(from.clone());
@@ -59,33 +60,34 @@ impl History {
         }
     }
 
-    /// Место показанного.
+    /// Файл активной вкладки и курсор в нём.
     fn current_location(views: &ViewReader) -> Option<Location> {
         let path = views.read::<ShownFiles>(&())?.active()?;
 
         Some((path.clone(), views.read::<Caret>(path)?.position))
     }
 
-    /// Место шага от места `here`; оно само встаёт в обратный путь.
-    fn step(&mut self, back: bool, here: Option<Location>) -> Option<Location> {
-        let (from, to) = match back {
+    /// Шаг назад или вперёд от места `current`: возвращает место, на которое перейти, а `current`
+    /// кладёт в обратный путь.
+    fn step(&mut self, back: bool, current: Option<Location>) -> Option<Location> {
+        let (source, opposite) = match back {
             true => (&mut self.back, &mut self.forward),
             false => (&mut self.forward, &mut self.back),
         };
-        // Место, на котором и так стоит курсор, пропускается.
-        while from
+        // Место, на котором курсор уже стоит, пропускается.
+        while source
             .last()
-            .is_some_and(|place| Some(place) == here.as_ref())
+            .is_some_and(|location| Some(location) == current.as_ref())
         {
-            from.pop();
+            source.pop();
         }
-        let place = from.pop()?;
-        to.extend(here);
+        let location = source.pop()?;
+        opposite.extend(current);
 
-        Some(place)
+        Some(location)
     }
 
-    /// Файл или папка `old` переехали в `new`: места в них ведут по новому пути.
+    /// Файл или папка `old` переехали в `new`: места в них получают новый путь.
     fn move_locations(&mut self, old: &Path, new: &Path) {
         for (path, _) in self.back.iter_mut().chain(&mut self.forward) {
             if let Some(to) = path_after_move(path, old, new) {
@@ -102,15 +104,19 @@ impl Component for History {
     type Event = crate::exec::Never;
 
     fn handle(&mut self, HistoryMsg::Step { back }: HistoryMsg, cx: &mut Cx<Self>) {
-        let here = Self::current_location(&cx.views());
-        if let Some((path, position)) = self.step(back, here) {
-            let how = OpenParams {
+        let current = Self::current_location(&cx.views());
+        if let Some((path, position)) = self.step(back, current) {
+            let params = OpenParams {
                 show: true,
                 cause: JumpCause::NoHistory,
                 ..OpenParams::default()
             };
-            let at = Some((position.line, position.column).into());
-            cx.send(TextsMsg::Open { path, at, how });
+            let target = Some((position.line, position.column).into());
+            cx.send(TextsMsg::Open {
+                path,
+                at: target,
+                how: params,
+            });
         }
     }
 
@@ -133,7 +139,7 @@ impl Component for History {
         }
     }
 
-    /// Проект другой: история пуста.
+    /// Когда меняется проект, история начинается заново.
     fn changed(&mut self, _: &ViewId, cx: &mut Cx<Self>) {
         let root = cx.read::<Project>(&()).cloned();
         if root != self.root {

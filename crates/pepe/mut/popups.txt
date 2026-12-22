@@ -2,28 +2,30 @@
 
 # popups.6.01 вторая просьба того же спрашивающего встаёт в очередь
 @ popup/mod.rs
-             Some(open) if !same(open) => match self.waiting.iter().position(same) {
--                Some(at) => Some(std::mem::replace(&mut self.waiting[at], modal)),
--                None => {
+             Some(current) if !is_same_asker(current) => {
+                 match self.waiting.iter().position(is_same_asker) {
+-                    Some(index) => Some(std::mem::replace(&mut self.waiting[index], dialog)),
+-                    None => {
 +                _ => {
-                     self.waiting.push_back(modal);
+                         self.waiting.push_back(dialog);
+-
 
 # popups.6.02 окошко другого спрашивающего вытесняет первое
 @ popup/mod.rs
--            Some(open) if !same(open) => match self.waiting.iter().position(same) {
-+            Some(open) if !same(open) && false => match self.waiting.iter().position(same) {
+-            Some(current) if !is_same_asker(current) => {
++            Some(current) if !is_same_asker(current) && false => {
 
 # popups.6.03 Delete в меню без крестиков молчит
 @ popup/menu.rs
--            KeyAction::RecentForget if forgets => {
+-            KeyAction::RecentForget if has_removable => {
 -                match selected.filter(|&item| self.items[item].removable) {
 +            KeyAction::RecentForget => {
-+                match selected.filter(|&item| forgets && self.items[item].removable) {
++                match selected.filter(|&item| has_removable && self.items[item].removable) {
 
 # popups.6.04 серый пункт выбирается: меню закрыто, причины нет
 @ popup/menu_input.rs
 -                false => cx.refuse(UiText::NotNow),
-+                false => cx.act(Action::Key(acts[item]), HitSpot::Row(item), at),
++                false => cx.act(Action::Key(actions[item]), HitSpot::Row(item), area),
 
 # popups.6.05 сдвиг окошка переживает закрытие
 @ popup/modal.rs
@@ -35,19 +37,19 @@
 -    waiting: VecDeque<QuestionDialog>,
 +kept: (f32, f32),waiting: VecDeque<QuestionDialog>,
 @ popup/mod.rs
-         let done = self.modal.remove(&(), cx);
-+if let Some(done) = &done {
-+            self.kept = done.state.shift;
+         let closed = self.modal.remove(&(), cx);
++if let Some(closed) = &closed {
++            self.kept = closed.state.shift;
 +        }
 @ popup/mod.rs
--                let of = DialogState::new(None);
-+                let mut of = DialogState::new(None);
-+                of.shift = self.kept;
+-                let state = DialogState::new(None);
++                let mut state = DialogState::new(None);
++                state.shift = self.kept;
 
 # popups.6.06 за краем окна сдвиг копится
 @ popup/modal.rs
--        self.shift = moved.layout((style, fonts), window).shift;
-+        let _ = (moved, style, fonts, window);
+-        self.shift = moved_view.layout((style, fonts), window).shift;
++        let _ = (moved_view, style, fonts, window);
 +        self.shift =shift;
 
 # popups.6.07 двойное нажатие на шапку не возвращает окошко
@@ -70,7 +72,7 @@
              _ => {
 -                self.close(cx);
 -
-                 self.modal.insert((), modal, cx)
+                 self.modal.insert((), dialog, cx)
 
 # popups.6.10 закрытое меню спросившему не отвечает
 @ popup/mod.rs
@@ -79,12 +81,12 @@
 
 # popups.6.11 отменённый спросившим вопрос оставляет меню
 @ popup/mod.rs
--        if self.menu.get(&()).is_some_and(asked) {
-+        if self.menu.get(&()).is_some_and(asked) && false {
+-        if self.menu.get(&()).is_some_and(asks_this) {
++        if self.menu.get(&()).is_some_and(asks_this) && false {
 
 # popups.6.12 Enter на строке с флажком нажимает основную кнопку
 @ popup/modal.rs
-+            ModalAction::Stay if act == KeyAction::ListAccept => return DialogOutcome::Press(view.buttons.len() - 1),
++            ModalAction::Stay if action == KeyAction::ListAccept => return DialogOutcome::Press(view.buttons.len() - 1),
              ModalAction::Stay => {}
 
 # popups.6.13 флажки ответа - какими были при открытии
@@ -99,15 +101,15 @@
 
 # popups.6.15 выбранный сначала отказ нарисован основной кнопкой
 @ popup/modal.rs
--        true if only || question.cancel != Some(at) => ButtonKind::Primary,
+-        true if is_single || question.cancel != Some(index) => ButtonKind::Primary,
 +        true  => ButtonKind::Primary,
 
 # popups.6.16 единственная кнопка - не основная, если она отказ
 @ popup/modal.rs
--        true if only || question.cancel != Some(at) => ButtonKind::Primary,
-+        true if  question.cancel != Some(at) => ButtonKind::Primary,
+-        true if is_single || question.cancel != Some(index) => ButtonKind::Primary,
++        true if  question.cancel != Some(index) => ButtonKind::Primary,
 @ popup/modal.rs
--    let only = question.options.len() == 1;
+-    let is_single = question.options.len() == 1;
 
 # popups.6.17 после ответа на вопрос о файле выбранной остаётся нажатая кнопка
 @ popup/modal.rs
@@ -126,7 +128,9 @@
 
 # popups.6.19 щелчок выбирает строку по номеру среди видимых
 @ popup/menu.rs
--        self.visible_items.get(row).map(|shown| shown.item)
+-        self.visible_items
+-            .get(row)
+-            .map(|visible_item| visible_item.item)
 +        self.visible_items.get(row).map(|_| row)
 
 # popups.6.20 пустое после набора меню закрывает любая клавиша
@@ -136,31 +140,33 @@
 
 # popups.6.21 меню открыто не на нынешнем значении
 @ popup/menu.rs
--        if let Some(row) = self.visible_items.iter().position(checked) {
-+        if let Some(row) = self.visible_items.iter().position(checked).filter(|_| false) {
+-        if let Some(row) = self.visible_items.iter().position(is_checked) {
++        if let Some(row) = self.visible_items.iter().position(is_checked).filter(|_| false) {
 
 # popups.6.22 строк стало меньше: выбор сброшен на первую
 @ popup/menu.rs
--        let row = kept.flatten().unwrap_or(selected);
+-        let row = same_row.flatten().unwrap_or(selected);
 +        let _ = selected;
-+        let row = kept.flatten().unwrap_or(0);
++        let row = same_row.flatten().unwrap_or(0);
 
 # popups.6.23 замена строк забывает место в файле
 @ popup/menu.rs
--        let row = kept.flatten().unwrap_or(selected);
-+        let _ = kept;
+-        let row = same_row.flatten().unwrap_or(selected);
++        let _ = same_row;
 +        let row = selected;
 
 # popups.6.24 цифра в списке использований набирается
 @ popup/menu.rs
--        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGE_KINDS.len()), self.hidden())
-+        if let (Some(bit), true) = (digit, false)
-         {
+-        if let (Some(bit), Some(_)) = (
+-            kind_bit.filter(|&bit| bit < USAGE_KINDS.len()),
+-            self.hidden(),
++        if let (Some(bit), true) = (kind_bit, false)
+         ) {
 
 # popups.6.25 набранное ищется только в тексте строки
 @ popup/menu.rs
--                None => text().or_else(sub),
-+                None => text(),
+-                None => in_text().or_else(in_detail),
++                None => in_text(),
 
 # popups.6.26 Shift соседнюю панель не выбирает
 @ popup/menu_input.rs
@@ -171,8 +177,8 @@
 
 # popups.6.27 чужие строки встают в открытое меню
 @ popup/mod.rs
--                if self.menu.get(&()).is_some_and(asked)
-+                let _ = asked;
+-                if self.menu.get(&()).is_some_and(is_asked_by_owner)
++                let _ = is_asked_by_owner;
 +                if self.menu.get(&()).is_some()
 
 # popups.6.29 нажатие, которого в меню нет, меню не закрывает
@@ -199,23 +205,23 @@
 
 # popups.6.33 меню теряет долю точки своего места
 @ popup/view.rs
--    rect.y += at.1.fract();
+-    rect.y += point.1.fract();
 +    rect.y += 0.0;
 
 # popups.6.34 меню рисуется без плавного движения
 @ popup/menu_input.rs
--            (rect, menu.drawn(now)),
+-            (rect, menu.drawn_top(now)),
 +            (rect, view.top),
 
 # popups.6.35 меню не просит кадров плавного движения
 @ popup/mod.rs
--        let at = self.menu.get(&())?.due(now)?;
-+        let at = self.menu.get(&())?.due(now).filter(|_| false)?;
+-        let at = self.menu.get(&())?.animation_end(now)?;
++        let at = self.menu.get(&())?.animation_end(now).filter(|_| false)?;
 
 # popups.6.36 кнопка под указателем не подсвечена
 @ popup/mod.rs
--    (*over == popup_area(area.clone())).then_some(*spot)
-+    (*over == popup_area(area.clone())).then_some(*spot).filter(|_| false)
+-    (*hovered_area == popup_area(area.clone())).then_some(*spot)
++    (*hovered_area == popup_area(area.clone())).then_some(*spot).filter(|_| false)
 
 # popups.6.37 флажок снят - файл всё равно пишется
 @ unsaved_changes/mod.rs
@@ -265,7 +271,7 @@
 
 # popups.6.46 шапка отвечает на второй щелчок по кнопке рядом
 @ popup/mod.rs
--                click_group: (usize::from(spot == Some(ModalSpot::Head)), 0),
+-                click_group: (usize::from(dialog_spot == Some(ModalSpot::Head)), 0),
 
 # popups.6.47 пока шапку тянут, указатель - прежний
 @ exec/input/pointer/hover.rs

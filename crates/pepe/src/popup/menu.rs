@@ -1,4 +1,4 @@
-//! Меню: строки, набранное и виды использований прячут лишние, клавиши.
+//! Меню: какие строки остались после набора и фильтров и что делают клавиши.
 
 use std::{sync::Arc, time::Instant};
 
@@ -23,8 +23,8 @@ use crate::{
     widget::list::{List, Rows},
 };
 
-/// Виды использований в шапке списка мест по порядку, цифра - номер и единица: значок и
-/// подсказка.
+/// Виды использований в шапке списка мест: значок и подсказка. Вид с номером `n` скрывает бит `n`
+/// или цифра `n + 1`.
 pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
     (Icon::Object, t(UiText::ViaThis)),
     (Icon::Class, t(UiText::ViaSelf)),
@@ -35,7 +35,7 @@ pub(super) const USAGE_KINDS: [(Icon, &str); 7] = [
     (Icon::Pencil, t(UiText::Writing)),
 ];
 
-/// Действия меню; прочие его закрывают.
+/// Действия, которые меню выполняет само; остальные его закрывают.
 pub(super) const ACTS: &[KeyAction] = &[
     KeyAction::ListUp,
     KeyAction::ListDown,
@@ -50,23 +50,23 @@ pub(super) const ACTS: &[KeyAction] = &[
     KeyAction::CommonCancel,
 ];
 
-/// К чему ведёт выбор строки.
+/// Что происходит при выборе строки.
 #[derive(Debug)]
 pub(super) enum MenuPurpose {
-    /// Действие строки - области `at`.
-    Acts {
-        acts: Vec<KeyAction>,
+    /// Область `area` выполняет действие строки.
+    Actions {
+        actions: Vec<KeyAction>,
         area: AreaKey,
     },
     Answer(Responder<Popup>),
 }
 
-/// Что от меню осталось сделать его владельцу; строки - по номеру среди всех.
+/// Что должен сделать владелец меню после ввода. Строки названы номерами среди всех, а не видимых.
 #[derive(Debug, PartialEq)]
 pub(super) enum MenuOutcome {
     Nothing,
     Close,
-    Choose { item: usize, aside: bool },
+    Choose { item: usize, in_other_pane: bool },
     RemoveItem(usize),
     Filter(usize),
 }
@@ -77,26 +77,26 @@ pub(super) struct Menu {
     pub(super) cause: Option<OpenCause>,
     pub(super) anchor: Anchor,
     two_line_rows: bool,
-    places: Option<LocationsHeader>,
+    locations_header: Option<LocationsHeader>,
     items: Arc<[Item]>,
     typed: String,
     visible_items: Arc<[VisibleItem]>,
     list: List,
 }
 
-/// Номера букв `text`, совпавших с набранным `typed`.
+/// Номера букв `text`, которые совпали с набранным `typed`; `None` - не совпало.
 fn matched_letters(text: &str, typed: &str) -> Option<Vec<usize>> {
     find(typed, text).map(|found| found.letters())
 }
 
 impl Menu {
-    pub(super) fn acts(
-        (acts, on): (Vec<KeyAction>, &[KeyAction]),
-        (cause, at): (OpenCause, AreaKey),
+    pub(super) fn with_actions(
+        (actions, enabled): (Vec<KeyAction>, &[KeyAction]),
+        (cause, area): (OpenCause, AreaKey),
         anchor: Anchor,
     ) -> Self {
-        let item = |&act: &KeyAction| {
-            let (text, key) = menu_label(act, on.contains(&act));
+        let item = |&action: &KeyAction| {
+            let (text, key) = menu_label(action, enabled.contains(&action));
 
             Item {
                 text: text.into(),
@@ -104,31 +104,31 @@ impl Menu {
                 ..Item::default()
             }
         };
-        let listing = MenuRequest {
+        let request = MenuRequest {
             cause: Some(cause),
             anchor,
-            items: acts.iter().map(item).collect(),
+            items: actions.iter().map(item).collect(),
             two_line_rows: false,
             locations_header: None,
         };
 
-        Self::new(listing, MenuPurpose::Acts { acts, area: at })
+        Self::new(request, MenuPurpose::Actions { actions, area })
     }
 
-    pub(super) fn new(listing: MenuRequest, kind: MenuPurpose) -> Self {
+    pub(super) fn new(request: MenuRequest, purpose: MenuPurpose) -> Self {
         let MenuRequest {
             cause,
             anchor,
             items,
-            two_line_rows: tall,
+            two_line_rows,
             locations_header,
-        } = listing;
+        } = request;
         let mut menu = Menu {
-            purpose: kind,
+            purpose,
             cause,
             anchor,
-            two_line_rows: tall,
-            places: locations_header,
+            two_line_rows,
+            locations_header,
             items: items.into(),
             typed: String::new(),
             visible_items: Arc::default(),
@@ -139,15 +139,17 @@ impl Menu {
         menu
     }
 
-    /// Строк больше, чем видно: колесо его листает.
+    /// Листает ли меню колесо: строк больше, чем помещается.
     pub(super) fn is_scrollable(&self) -> bool {
         self.items.len() > POPUP_ROWS
     }
 
-    /// Открылось: выбрано нынешнее значение.
-    pub(super) fn opened(&mut self, now: Instant) {
-        let checked = |shown: &VisibleItem| self.items[shown.item].icon == Some(ItemIcon::Check);
-        if let Some(row) = self.visible_items.iter().position(checked) {
+    /// Выбирает строку нынешнего значения, если такая есть.
+    pub(super) fn select_checked(&mut self, now: Instant) {
+        let is_checked = |visible_item: &VisibleItem| {
+            self.items[visible_item.item].icon == Some(ItemIcon::Check)
+        };
+        if let Some(row) = self.visible_items.iter().position(is_checked) {
             self.list.select(row, self.rows(), now);
         }
     }
@@ -160,49 +162,55 @@ impl Menu {
     }
 
     fn hidden(&self) -> Option<u8> {
-        self.places.as_ref().and_then(|places| places.hidden)
+        self.locations_header
+            .as_ref()
+            .and_then(|header| header.hidden)
     }
 
-    /// Остаются строки, где набранное нашлось в тексте, а нет - во второй части; у строки кода
-    /// имя у всех одно, и ищется только вторая. Выбор - на первой.
+    /// Оставляет строки, в тексте которых нашлось набранное, а если его там нет - то в подписи. У
+    /// строк кода текст одинаков, поэтому ищут только в подписи. Выбирается первая строка.
     fn refilter(&mut self) {
         let hidden = self.hidden().unwrap_or(0);
-        let marks = |item: &Item| {
-            let sub = || Some((Vec::new(), matched_letters(&item.detail, &self.typed)?));
-            let text = || Some((matched_letters(&item.text, &self.typed)?, Vec::new()));
+        let find_marks = |item: &Item| {
+            let in_detail = || Some((Vec::new(), matched_letters(&item.detail, &self.typed)?));
+            let in_text = || Some((matched_letters(&item.text, &self.typed)?, Vec::new()));
 
             match item.code {
-                Some(_) => sub(),
-                None => text().or_else(sub),
+                Some(_) => in_detail(),
+                None => in_text().or_else(in_detail),
             }
         };
         let rows = self.items.iter().enumerate();
         self.visible_items = rows
             .filter(|(_, item)| item.usage_kinds & hidden == 0)
-            .filter_map(|(item, row)| marks(row).map(|marks| VisibleItem { item, marks }))
+            .filter_map(|(item, row)| find_marks(row).map(|marks| VisibleItem { item, marks }))
             .collect();
         self.list = List::default();
     }
 
-    /// Строки `items` вместо прежних: выбор - на строке того же места в файле, иначе на том же
-    /// номере.
+    /// Заменяет строки меню. Выбранной остаётся строка с тем же местом в файле, а если её больше
+    /// нет - строка с тем же номером.
     pub(super) fn replace_items(&mut self, items: Vec<Item>, now: Instant) {
         let selected = self.list.selected();
-        let place = (self.visible_items.get(selected))
+        let location = (self.visible_items.get(selected))
             .and_then(|row| self.items[row.item].location.clone());
         self.items = items.into();
         self.refilter();
-        let same = |shown: &VisibleItem| self.items[shown.item].location == place;
-        let kept = place
+        let is_same_location =
+            |visible_item: &VisibleItem| self.items[visible_item.item].location == location;
+        let same_row = location
             .is_some()
-            .then(|| self.visible_items.iter().position(same));
-        let row = kept.flatten().unwrap_or(selected);
+            .then(|| self.visible_items.iter().position(is_same_location));
+        let row = same_row.flatten().unwrap_or(selected);
         self.list.select(row, self.rows(), now);
     }
 
-    /// Вид использований `bit` скрыт или возвращён.
+    /// Скрывает использования вида `bit` или показывает их снова.
     pub(super) fn filter(&mut self, bit: usize) -> MenuOutcome {
-        let hidden = self.places.as_mut().and_then(|it| it.hidden.as_mut());
+        let hidden = self
+            .locations_header
+            .as_mut()
+            .and_then(|header| header.hidden.as_mut());
         let Some(hidden) = hidden.filter(|_| bit < USAGE_KINDS.len()) else {
             return MenuOutcome::Nothing;
         };
@@ -212,14 +220,16 @@ impl Menu {
         MenuOutcome::Filter(bit)
     }
 
-    pub(super) fn typed(&mut self, text: &str) -> MenuOutcome {
-        // Цифра в списке использований - вид мест, а не набранное.
-        let digit = text
+    pub(super) fn type_text(&mut self, text: &str) -> MenuOutcome {
+        // В списке использований цифра переключает их вид, а не набирается.
+        let kind_bit = text
             .parse::<usize>()
             .ok()
             .and_then(|digit| digit.checked_sub(1));
-        if let (Some(bit), Some(_)) = (digit.filter(|&bit| bit < USAGE_KINDS.len()), self.hidden())
-        {
+        if let (Some(bit), Some(_)) = (
+            kind_bit.filter(|&bit| bit < USAGE_KINDS.len()),
+            self.hidden(),
+        ) {
             return self.filter(bit);
         }
         self.typed.push_str(text);
@@ -228,24 +238,32 @@ impl Menu {
         MenuOutcome::Nothing
     }
 
-    /// Действие клавиши; `shift` - с Shift: выбор уходит в соседнюю панель.
-    pub(super) fn act(&mut self, act: KeyAction, shift: bool, now: Instant) -> MenuOutcome {
-        let forgets = self.items.iter().any(|item| item.removable);
+    /// Выполняет действие клавиши. С Shift выбранное открывается в соседней панели.
+    pub(super) fn act(
+        &mut self,
+        action: KeyAction,
+        is_shift_held: bool,
+        now: Instant,
+    ) -> MenuOutcome {
+        let has_removable = self.items.iter().any(|item| item.removable);
         let selected = self
             .visible_items
             .get(self.list.selected())
             .map(|row| row.item);
-        // Клавиша, подписанная у выбранной строки, выбирает её.
-        let own = selected.filter(|&item| self.items[item].key == Some(act));
-        match act {
+        // Действие, чьё сочетание подписано у выбранной строки, выбирает её.
+        let labeled_item = selected.filter(|&item| self.items[item].key == Some(action));
+        match action {
             KeyAction::CommonCancel => MenuOutcome::Close,
-            KeyAction::RecentForget if forgets => {
+            KeyAction::RecentForget if has_removable => {
                 match selected.filter(|&item| self.items[item].removable) {
                     Some(item) => MenuOutcome::RemoveItem(item),
                     None => MenuOutcome::Nothing,
                 }
             }
-            _ if let Some(item) = own => MenuOutcome::Choose { item, aside: false },
+            _ if let Some(item) = labeled_item => MenuOutcome::Choose {
+                item,
+                in_other_pane: false,
+            },
             KeyAction::EditBackspace if !self.typed.is_empty() => {
                 self.typed.pop();
                 self.refilter();
@@ -254,12 +272,15 @@ impl Menu {
             }
             KeyAction::ListAccept | KeyAction::ListOpenAside => {
                 selected.map_or(MenuOutcome::Nothing, |item| {
-                    let aside = shift || act == KeyAction::ListOpenAside;
+                    let in_other_pane = is_shift_held || action == KeyAction::ListOpenAside;
 
-                    MenuOutcome::Choose { item, aside }
+                    MenuOutcome::Choose {
+                        item,
+                        in_other_pane,
+                    }
                 })
             }
-            _ => match self.list.step(act, self.rows(), true, |_| false) {
+            _ => match self.list.step(action, self.rows(), true, |_| false) {
                 Some(row) => {
                     self.list.select(row, self.rows(), now);
 
@@ -270,7 +291,8 @@ impl Menu {
         }
     }
 
-    /// Нажатие, которого в меню нет: закрывает его, а пустое после набора ждёт правки набранного.
+    /// Клавиша, которой у меню нет, закрывает его. Меню, в котором после набора не осталось строк,
+    /// ждёт, пока набранное исправят.
     pub(super) fn unhandled_key(&self) -> MenuOutcome {
         match self.visible_items.is_empty() {
             true => MenuOutcome::Nothing,
@@ -280,34 +302,39 @@ impl Menu {
 
     /// Номер видимой строки `row` среди всех.
     pub(super) fn item(&self, row: usize) -> Option<usize> {
-        self.visible_items.get(row).map(|shown| shown.item)
+        self.visible_items
+            .get(row)
+            .map(|visible_item| visible_item.item)
     }
 
     pub(super) fn wheel(
         &mut self,
         wheel: (MouseScrollDelta, TouchPhase),
-        line: usize,
+        line_height: usize,
         now: Instant,
     ) {
-        self.list.wheel(wheel, line as f64, self.rows(), now);
+        self.list.wheel(wheel, line_height as f64, self.rows(), now);
     }
 
-    /// Верх видимого, нарисованный в `now`.
-    pub(super) fn drawn(&self, now: Instant) -> f64 {
+    /// Верх видимой части, нарисованный в `now`.
+    pub(super) fn drawn_top(&self, now: Instant) -> f64 {
         self.list.drawn_top(now)
     }
 
-    pub(super) fn due(&self, now: Instant) -> Option<Instant> {
+    pub(super) fn animation_end(&self, now: Instant) -> Option<Instant> {
         self.list.animation_end(now)
     }
 
-    /// Вид меню; серое - чего сейчас не сделать, по `off`.
-    pub(super) fn view(&self, mut off: impl FnMut(KeyAction, &AreaKey) -> bool) -> OpenMenuView {
-        let off = match &self.purpose {
-            MenuPurpose::Acts { acts, area: at } => self
+    /// Вид меню. Серыми становятся строки, для которых `is_disabled` вернула `true`.
+    pub(super) fn view(
+        &self,
+        mut is_disabled: impl FnMut(KeyAction, &AreaKey) -> bool,
+    ) -> OpenMenuView {
+        let disabled = match &self.purpose {
+            MenuPurpose::Actions { actions, area } => self
                 .visible_items
                 .iter()
-                .map(|row| off(acts[row.item], at))
+                .map(|row| is_disabled(actions[row.item], area))
                 .collect(),
             MenuPurpose::Answer(_) => Vec::new(),
         };
@@ -315,37 +342,46 @@ impl Menu {
         OpenMenuView {
             items: Arc::clone(&self.items),
             visible_items: Arc::clone(&self.visible_items),
-            disabled: off,
+            disabled,
             selected: self.list.selected(),
             top: self.list.top(),
             two_line_rows: self.two_line_rows,
             typed: self.typed.clone(),
             places: self
-                .places
+                .locations_header
                 .as_ref()
-                .map(|places| self.locations_header(places)),
+                .map(|header| self.locations_header(header)),
         }
     }
 
-    /// Шапка списка мест: сколько их и сколько видно.
-    fn locations_header(&self, places: &LocationsHeader) -> LocationsView {
-        let (at, total) = (self.visible_items.len(), self.items.len());
-        let bits = places.hidden.unwrap_or(0);
-        let hidden = self
+    /// Шапка списка мест: сколько их всего, сколько видно и сколько скрыто.
+    fn locations_header(&self, header: &LocationsHeader) -> LocationsView {
+        let (visible_count, total) = (self.visible_items.len(), self.items.len());
+        let hidden_kinds = header.hidden.unwrap_or(0);
+        let hidden_items = self
             .items
             .iter()
-            .filter(|item| item.usage_kinds & bits != 0);
-        let counter = match hidden.count() {
-            _ if at == total => total.to_string(),
-            0 => Phrase::OfTotal { at, total }.to_string(),
-            hidden => Phrase::OfTotalHidden { at, total, hidden }.to_string(),
+            .filter(|item| item.usage_kinds & hidden_kinds != 0);
+        let counter = match hidden_items.count() {
+            _ if visible_count == total => total.to_string(),
+            0 => Phrase::OfTotal {
+                at: visible_count,
+                total,
+            }
+            .to_string(),
+            hidden_count => Phrase::OfTotalHidden {
+                at: visible_count,
+                total,
+                hidden: hidden_count,
+            }
+            .to_string(),
         };
 
         LocationsView {
-            title: format!("{} · {total}", t(places.title)),
-            name: places.name.clone(),
+            title: format!("{} · {total}", t(header.title)),
+            name: header.name.clone(),
             counter,
-            hidden: places.hidden,
+            hidden: header.hidden,
         }
     }
 }

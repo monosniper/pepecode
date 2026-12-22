@@ -2,21 +2,21 @@
 
 # scrolling.b.01 колесо по скрытому тексту: щелчок листает все открытые
 @ texts/places.rs
-         let Some((open, place)) = self.open.get_mut(path, cx).zip(place) else {
+         let Some((open_text, rect)) = self.open_texts.get_mut(path, cx).zip(rect) else {
              return;
          };
-         open.wheel((delta, phase), place, &cx.views(), cx.now);
+         open_text.wheel((delta, phase), rect, &cx.views(), cx.now);
 -        self.stop_animations(Some(path), cx);
-+        let others: Vec<_> = self.open.iter().map(|(it, _)| it.clone()).collect();
++        let others: Vec<_> = self.open_texts.iter().map(|(it, _)| it.clone()).collect();
 +                for other in others.iter().filter(|it| *it != path) {
-+                    if let Some(open) = self.open.get_mut(other, cx) {
-+                        open.wheel((delta, phase), place, &cx.views(), cx.now);
++                    if let Some(open_text) = self.open_texts.get_mut(other, cx) {
++                        open_text.wheel((delta, phase), rect, &cx.views(), cx.now);
 +                    }
 +                }
 
 # scrolling.b.02 скрытый текст продолжает плавную прокрутку
 @ texts/visibility.rs
--                None => open.hide(cx.now),
+-                None => open_text.hide(cx.now),
 +                None => {},
 
 # scrolling.b.03 скрытый текст стоит, но его полоса ждёт угасания
@@ -26,9 +26,9 @@
 
 # scrolling.b.04 плавная прокрутка не прерывается набором
 @ texts/edit.rs
-             let before = open.editor().buffer().revision();
--            open.stop_animations(cx.now);
-             open.apply(command);
+             let old_revision = open_text.editor().buffer().revision();
+-            open_text.stop_animations(cx.now);
+             open_text.apply(command);
 
 # scrolling.b.05 прерванная плавная прокрутка прыгает в конец
 @ widget/scroll.rs
@@ -94,7 +94,8 @@
 
 # scrolling.b.17 "показать ряд" считает строки, а не ряды
 @ texts/open.rs
-     fn reveal(&mut self, VisibleSize { columns, page, .. }: VisibleSize, now: Instant) {
+     now: Instant,
+     ) {
 -        let row = self.editor.row_at(self.editor.caret_position()) as f64;
 +        let row = self.editor.caret_position().line as f64;
 
@@ -102,14 +103,14 @@
 @ texts/open.rs
 -                let row = self.editor.row_at(self.editor.caret_position()) as f64;
 +                let row = self.editor.caret_position().line as f64;
-                 let rows = self
-                     .vertical
-                     .page((row, page), lines, self.rows_span(), now);
+                 let row_shift =
+                     self.vertical
+                         .page((row, page_rows), row_count, self.row_range(), now);
 
 # scrolling.b.19 курсор показывается в ряду под нижним краем
 @ texts/open.rs
--            .scroll_into_view((row, row + 1.0), page, self.editor.top(), now);
-+            .scroll_into_view((row, row ), page, self.editor.top(), now);
+-            .scroll_into_view((row, row + 1.0), page_rows, self.editor.top(), now);
++            .scroll_into_view((row, row ), page_rows, self.editor.top(), now);
 
 # scrolling.b.20 курсор справа от края не показывается
 @ texts/open.rs
@@ -118,7 +119,7 @@
 
 # scrolling.b.21 страница встаёт сразу
 @ texts/edit.rs
--        KeyAction::CaretPageDown => turn(page, false),
+-        KeyAction::CaretPageDown => turn_page(page, false),
 +        KeyAction::CaretPageDown => {
 +let motion = Motion::Lines(page as isize);
 +Some((Command::Move { motion, select: false }, ScrollMode::Reveal))
@@ -126,28 +127,30 @@
 
 # scrolling.b.22 колесо вбок не листает
 @ texts/open.rs
--                Some(WheelInput::Notch(-f64::from(across) * WHEEL_LINES))
-+                Some(WheelInput::Notch(0.0 *f64::from(across) * WHEEL_LINES))
+-                Some(WheelInput::Notch(-f64::from(horizontal) * WHEEL_LINES))
++                Some(WheelInput::Notch(0.0 *f64::from(horizontal) * WHEEL_LINES))
 
 # scrolling.b.23 косой жест листает обе оси
 @ texts/open.rs
--            MouseScrollDelta::PixelDelta(_) if cells.is_some() => None,
+-            MouseScrollDelta::PixelDelta(_) if horizontal_input.is_some() => None,
 
 # scrolling.b.24 вбок листается без предела
 @ texts/open.rs
--            max: if wraps { 0.0 } else { longest - columns },
-+            max: if wraps { 0.0 } else { longest + columns },
+-            max: if is_wrapped { 0.0 } else { longest - columns },
++            max: if is_wrapped { 0.0 } else { longest + columns },
 
 # scrolling.b.25 переносимый текст прокручивается вбок
 @ texts/open.rs
--            max: if wraps { 0.0 } else { longest - columns },
-+            max: if wraps { 50.0 } else { longest - columns },
+-            max: if is_wrapped { 0.0 } else { longest - columns },
++            max: if is_wrapped { 50.0 } else { longest - columns },
 
 # scrolling.b.26 перечитывание обрывает плавную прокрутку
 @ texts/open.rs
--        let rows = self.vertical.resume(paused, self.rows_span(), now);
-+        let _ = paused;
-+        let rows = 0.0;
+-        let resume_shift = self
+-            .vertical
+-            .resume(paused_animation, self.row_range(), now);
++        let _ = paused_animation;
++        let resume_shift = 0.0;
 
 # scrolling.b.27 перечитывание прыгает в конец плавной прокрутки
 @ widget/scroll.rs
@@ -157,13 +160,13 @@
 
 # scrolling.b.28 перенос по новой ширине прыгает к курсору
 @ texts/open.rs
--        if let Some(follow) = self.pending_scroll.take() {
-+        let follow = self.pending_scroll.take().unwrap_or(ScrollMode::Reveal); {
+-        if let Some(scroll_mode) = self.pending_scroll.take() {
++        let scroll_mode = self.pending_scroll.take().unwrap_or(ScrollMode::Reveal); {
 
 # scrolling.b.29 курсор текста, открытого без места, не показан
 @ texts/open.rs
--                self.pending_scroll = Some(follow)
-+                self.pending_scroll = Some(follow).filter(|_| false)
+-                self.pending_scroll = Some(scroll_mode)
++                self.pending_scroll = Some(scroll_mode).filter(|_| false)
 
 # scrolling.b.30 полоса не гаснет
 @ widget/scroll.rs
@@ -203,19 +206,19 @@
 
 # scrolling.b.37 меню у текста не едет вбок
 @ texts/view.rs
-         x: view
+         x: viewport
              .horizontal_animation
--            .map(|glide| glide.reversed_in_units(cell)),
-+            .map(|glide| glide.reversed_in_units(0.0)),
+-            .map(|animation| animation.reversed_in_units(cell_width)),
++            .map(|animation| animation.reversed_in_units(0.0)),
 
 # scrolling.b.38 место на стыке рядов - в конце прежнего
 @ texts/view.rs
--        let ends = |row: &Row| column < row.end || row.last && column == row.end;
-+        let ends = |row: &Row| column <= row.end;
+-        let is_before_end = |row: &Row| column < row.end || row.last && column == row.end;
++        let is_before_end = |row: &Row| column <= row.end;
 
 # scrolling.b.39 колесо над другим текстом не останавливает прежний
 @ texts/places.rs
-         open.wheel((delta, phase), place, &cx.views(), cx.now);
+         open_text.wheel((delta, phase), rect, &cx.views(), cx.now);
 -        self.stop_animations(Some(path), cx);
 
 # scrolling.b.40 опубликован один курсор из нескольких

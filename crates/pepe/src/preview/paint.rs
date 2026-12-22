@@ -1,4 +1,4 @@
-//! Место, раскладка и рисование предпросмотра; что под точкой.
+//! Предпросмотр на экране: место, раскладка, рисование и то, что под точкой.
 
 use std::{
     path::{Path, PathBuf},
@@ -27,8 +27,8 @@ use crate::{
     widget::with_measuring_pen,
 };
 
-/// Место предпросмотра `path` без границы над текстом и зазор перед ним; нет места - не на
-/// экране.
+/// Место предпросмотра `path` вместе с зазором перед ним и ширина этого зазора; `None` -
+/// предпросмотра на экране нет.
 fn preview_rect(path: &Path, views: &ViewReader) -> Option<(Rect, usize)> {
     views.place(&preview_area(path.to_owned()))?;
     let (area, gap) = views.read::<PaneRects>(&())?.1?;
@@ -41,7 +41,7 @@ pub(super) fn svg_area(path: &Path, views: &ViewReader) -> Option<Rect> {
     preview_rect(path, views).map(|(rect, _)| rect)
 }
 
-/// Левый край текста и правый край предпросмотра `path`: по ним тянут границу.
+/// Левый край текста и правый край предпросмотра `path`: между ними двигается граница.
 pub(super) fn divider_range(path: &Path, views: &ViewReader) -> Option<(f64, f64)> {
     let (rect, _) = preview_rect(path, views)?;
     let text = views.place(&text_area(path.to_owned()))?.1.rect;
@@ -49,35 +49,34 @@ pub(super) fn divider_range(path: &Path, views: &ViewReader) -> Option<(f64, f64
     Some((text.x, rect.x + rect.width))
 }
 
-/// Доля прокрутки текста `path` в `now`: нарисованный верх (с плавной прокруткой) к последнему
-/// ряду.
+/// Какая доля текста `path` прокручена в `now`: отношение нарисованного верха к последнему ряду.
 fn scroll_fraction(path: &PathBuf, views: &ViewReader, now: Instant) -> f32 {
-    let Some(view) = views.read::<Viewport>(path) else {
+    let Some(viewport) = views.read::<Viewport>(path) else {
         return 0.0;
     };
-    let rows = (view.total.saturating_sub(1)).max(1) as f32;
-    let top = view.top
-        + view
+    let last_row = (viewport.total.saturating_sub(1)).max(1) as f32;
+    let top = viewport.top
+        + viewport
             .vertical_animation
-            .map_or(0.0, |glide| glide.offset(now));
+            .map_or(0.0, |animation| animation.offset(now));
 
-    (top as f32 / rows).clamp(0.0, 1.0)
+    (top as f32 / last_row).clamp(0.0, 1.0)
 }
 
-/// Markdown, разложенный по месту предпросмотра.
+/// Markdown, разложенный по ширине предпросмотра.
 pub(super) struct MarkdownLayout {
     pub(super) document: Document,
     rect: Rect,
     shift: f32,
 }
 
-/// Раскладка Markdown текста `path` по его месту; не Markdown или нет места - `None`.
+/// Раскладывает Markdown текста `path`; `None` - это не Markdown или предпросмотра нет на экране.
 pub(super) fn markdown_layout(
     path: &PathBuf,
-    shot: &TextPreview,
+    text_preview: &TextPreview,
     (views, now): (&ViewReader, Instant),
 ) -> Option<MarkdownLayout> {
-    let Some(PreviewContent::Markdown(blocks)) = &shot.parsed else {
+    let Some(PreviewContent::Markdown(blocks)) = &text_preview.parsed else {
         return None;
     };
     let (rect, _) = preview_rect(path, views)?;
@@ -99,7 +98,7 @@ impl MarkdownLayout {
         ((at.x - self.rect.x) as f32, (at.y - self.rect.y) as f32)
     }
 
-    /// Место текста под точкой окна `at`.
+    /// Место в документе под точкой окна `at`.
     pub(super) fn position_at(&self, at: Point, views: &ViewReader) -> Option<MarkdownPosition> {
         let local = self.local(at);
 
@@ -108,7 +107,7 @@ impl MarkdownLayout {
         })
     }
 
-    fn pointed(&self, at: Point, views: &ViewReader) -> DocumentSpot {
+    fn spot_at(&self, at: Point, views: &ViewReader) -> DocumentSpot {
         let local = self.local(at);
 
         with_measuring_pen(views.style(), views.fonts(), |painter| {
@@ -118,58 +117,59 @@ impl MarkdownLayout {
 
     /// Адрес ссылки под точкой окна `at`.
     pub(super) fn link(&self, at: Point, views: &ViewReader) -> Option<String> {
-        match self.pointed(at, views) {
+        match self.spot_at(at, views) {
             DocumentSpot::Link(url) => Some(url),
             _ => None,
         }
     }
 }
 
-/// Что под точкой `at` предпросмотра `path`: граница, ссылка, текст, кнопки масштаба и картинка
-/// SVG. Колесо над Markdown и таблицей идёт мимо.
-pub(super) fn under(
+/// Что под точкой `at` предпросмотра `path`: граница, ссылка, текст, кнопка масштаба или картинка
+/// SVG.
+pub(super) fn hit_info(
     path: &PathBuf,
-    shot: &TextPreview,
+    text_preview: &TextPreview,
     (at, now): (Point, Instant),
     views: &ViewReader,
 ) -> HitInfo {
     let Some((rect, gap)) = preview_rect(path, views) else {
         return HitInfo::default();
     };
-    let at_spot = |hit_spot, cursor_icon| HitInfo {
-        spot: HitSpot::Preview(hit_spot),
+    let preview_hit = |spot, cursor_icon| HitInfo {
+        spot: HitSpot::Preview(spot),
         cursor_icon,
         ..HitInfo::default()
     };
-    // Граница во всю высоту: зазор перед панелью таблицы или по половине зазора у текста.
+    // Границу можно взять на всей её высоте: это зазор перед панелью таблицы, а у остальных -
+    // полоса в половину зазора.
     let grab_width = match gap {
         0 => f64::from(SPACE * views.style().scale.ui) / 2.0,
         gap => gap as f64,
     };
     if at.x - rect.x < grab_width {
-        return at_spot(PreviewSpot::Grip, CursorIcon::EwResize);
+        return preview_hit(PreviewSpot::Grip, CursorIcon::EwResize);
     }
     if !rect.contains(at) {
-        let past = PassThrough {
+        let pass_through = PassThrough {
             press: true,
             hover: true,
             wheel: true,
             ..PassThrough::default()
         };
         return HitInfo {
-            passes_through: past,
+            passes_through: pass_through,
             ..HitInfo::default()
         };
     }
-    match &shot.parsed {
+    match &text_preview.parsed {
         Some(PreviewContent::Markdown(_)) => {
-            let Some(laid) = markdown_layout(path, shot, (views, now)) else {
+            let Some(layout) = markdown_layout(path, text_preview, (views, now)) else {
                 return HitInfo::default();
             };
-            let click_group = laid
+            let click_group = layout
                 .position_at(at, views)
                 .map_or((0, 0), |it| (it.block, it.offset));
-            let (spot, cursor_icon) = match laid.pointed(at, views) {
+            let (spot, cursor_icon) = match layout.spot_at(at, views) {
                 DocumentSpot::Link(_) => (PreviewSpot::Link, CursorIcon::Pointer),
                 DocumentSpot::Text => (PreviewSpot::Text, CursorIcon::Text),
                 DocumentSpot::Nothing => (PreviewSpot::Text, CursorIcon::Default),
@@ -177,34 +177,37 @@ pub(super) fn under(
 
             HitInfo {
                 click_group,
-                ..at_spot(spot, cursor_icon)
+                ..preview_hit(spot, cursor_icon)
             }
         }
         Some(PreviewContent::Svg(svg)) => {
             let Some(picture) = &svg.picture else {
                 return HitInfo::default();
             };
-            let room = (rect.width as usize, rect.height as usize);
-            let zoom = zoom_in(picture, shot.zoom, room).scale;
-            let local = (at.x - rect.x, at.y - rect.y);
-            let (_, places) = with_measuring_pen(views.style(), views.fonts(), |painter| {
-                painter.zoom_button_rects(room)
+            let size = (rect.width as usize, rect.height as usize);
+            let zoom = zoom_in(picture, text_preview.zoom, size).scale;
+            let point = (at.x - rect.x, at.y - rect.y);
+            let (_, button_rects) = with_measuring_pen(views.style(), views.fonts(), |painter| {
+                painter.zoom_button_rects(size)
             });
-            match places.into_iter().find(|(_, place)| place.contains(local)) {
+            match button_rects
+                .into_iter()
+                .find(|(_, rect)| rect.contains(point))
+            {
                 Some((button, _)) if is_zoom_disabled(button, zoom) => HitInfo::default(),
-                Some((button, _)) => at_spot(PreviewSpot::Zoom(button), CursorIcon::Pointer),
-                None => at_spot(PreviewSpot::Picture, CursorIcon::Grab),
+                Some((button, _)) => preview_hit(PreviewSpot::Zoom(button), CursorIcon::Pointer),
+                None => preview_hit(PreviewSpot::Picture, CursorIcon::Grab),
             }
         }
         _ => HitInfo::default(),
     }
 }
 
-/// Предпросмотр `path` в месте `rect`: таблица, Markdown с выделенным `chosen` или SVG; не
-/// разобранное - пусто, без мигания чужим содержимым.
+/// Рисует предпросмотр `path`: таблицу, SVG или Markdown с выделением `selection`. Пока содержимое
+/// не разобрано, предпросмотр пуст.
 pub(super) fn paint(
     path: &PathBuf,
-    (shot, chosen): (&TextPreview, Option<(MarkdownPosition, MarkdownPosition)>),
+    (text_preview, selection): (&TextPreview, Option<(MarkdownPosition, MarkdownPosition)>),
     now: Instant,
     (style, views): (&UiStyle, &ViewReader),
     out: &mut DrawList,
@@ -212,21 +215,21 @@ pub(super) fn paint(
     let Some((rect, gap)) = preview_rect(path, views) else {
         return;
     };
-    let whole = rect.area();
-    let within = draw::PixelRect {
-        left: whole.left + gap,
-        width: whole.width.saturating_sub(gap),
-        ..whole
+    let rect_with_gap = rect.area();
+    let content_rect = draw::PixelRect {
+        left: rect_with_gap.left + gap,
+        width: rect_with_gap.width.saturating_sub(gap),
+        ..rect_with_gap
     };
-    let room = (within.width, within.height);
+    let size = (content_rect.width, content_rect.height);
     let painter = &mut Painter {
         out,
         style,
         fonts: views.fonts(),
     };
-    match &shot.parsed {
+    match &text_preview.parsed {
         Some(PreviewContent::Table(shape)) => {
-            let (Some(text), Some(view), Some(caret)) = (
+            let (Some(text), Some(viewport), Some(caret)) = (
                 views.read::<Text>(path),
                 views.read::<Viewport>(path),
                 views.read::<Caret>(path),
@@ -235,64 +238,68 @@ pub(super) fn paint(
             };
             let snapshot = &text.snapshot;
             let line = |index: usize| snapshot.line(index);
-            let cause = view.top.floor() as usize;
-            let first = |row: usize| first_line(&view.rows, cause, row);
-            let sheet = TableText {
+            let first_visible_row = viewport.top.floor() as usize;
+            let line_of_row = |row: usize| first_line(&viewport.rows, first_visible_row, row);
+            let table = TableText {
                 shape,
                 lines: snapshot.line_count(),
                 line: &line,
-                rows: view.total,
-                first: &first,
+                rows: viewport.total,
+                first: &line_of_row,
                 position: (caret.position.line, caret.position.column),
-                top: view.top,
+                top: viewport.top,
             };
-            painter.part(within, |painter| painter.table(room, &sheet));
+            painter.part(content_rect, |painter| painter.table(size, &table));
         }
         Some(PreviewContent::Svg(svg)) => {
             let hovered = match views.hovered_spot(&preview_area(path.clone())) {
                 Some(HitSpot::Preview(PreviewSpot::Zoom(button))) => Some(ViewerSpot::Zoom(button)),
                 _ => None,
             };
-            let shot_view = svg.picture.as_ref().map(|picture| ImageView {
+            let image = svg.picture.as_ref().map(|picture| ImageView {
                 picture,
-                zoom: zoom_in(picture, shot.zoom, room),
+                zoom: zoom_in(picture, text_preview.zoom, size),
                 frame: 0,
                 video: false,
             });
             let error = svg.error.as_deref();
-            painter.part(within, |painter| {
-                painter.svg(room, (shot_view, error), hovered)
+            painter.part(content_rect, |painter| {
+                painter.svg(size, (image, error), hovered)
             });
         }
-        ready => {
-            let laid = markdown_layout(path, shot, (views, now));
-            let empty;
-            let (document, shift) = match &laid {
-                Some(laid) if matches!(ready, Some(PreviewContent::Markdown(_))) => {
-                    (&laid.document, laid.shift)
+        content => {
+            let layout = markdown_layout(path, text_preview, (views, now));
+            let empty_document;
+            let (document, shift) = match &layout {
+                Some(layout) if matches!(content, Some(PreviewContent::Markdown(_))) => {
+                    (&layout.document, layout.shift)
                 }
                 _ => {
-                    empty = Document::default();
-                    (&empty, 0.0)
+                    empty_document = Document::default();
+                    (&empty_document, 0.0)
                 }
             };
-            painter.part(within, |painter| {
-                painter.markdown(room, document, shift, chosen)
+            painter.part(content_rect, |painter| {
+                painter.markdown(size, document, shift, selection)
             });
         }
     }
 }
 
-/// Строка, которая начинается в ряду `row`, по видимым рядам `rows` с ряда `cause`; ряды ниже
-/// видимых - по строке на ряд.
-// Ограничение: ряды ниже видимых текста считаются без переноса и свёрток; брать их у `Texts`, если
-// таблица крупным кодом станет выше текста.
-fn first_line(rows: &[crate::texts::view::Row], cause: usize, row: usize) -> Option<usize> {
-    let index = row.checked_sub(cause)?;
-    if let Some(it) = rows.get(index) {
-        return (it.row_in_line == 0).then_some(it.line);
+/// Какая строка текста начинается в ряду `row`. Считается по видимым рядам `rows`, первый из
+/// которых - `first_visible_row`. Ограничение: ниже видимых рядов считается, что строка занимает
+/// один ряд, без переноса и свёрток. Если таблица с крупным кодом станет выше текста, ряды нужно
+/// брать у `Texts`.
+fn first_line(
+    rows: &[crate::texts::view::Row],
+    first_visible_row: usize,
+    row: usize,
+) -> Option<usize> {
+    let index = row.checked_sub(first_visible_row)?;
+    if let Some(visible_row) = rows.get(index) {
+        return (visible_row.row_in_line == 0).then_some(visible_row.line);
     }
-    let last = rows.last()?;
+    let last_row = rows.last()?;
 
-    Some(last.line + (index - (rows.len() - 1)))
+    Some(last_row.line + (index - (rows.len() - 1)))
 }

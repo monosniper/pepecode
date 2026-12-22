@@ -1,5 +1,5 @@
-//! Разбор текстов: цвета, места свёртки, значки реализаций; сдвигаются за правками до свежего
-//! разбора.
+//! Разбор текстов: подсветка, места свёртки и значки реализаций. После правки они сдвигаются вместе
+//! с текстом и стоят так, пока не готов свежий разбор.
 
 pub mod msg;
 
@@ -33,19 +33,19 @@ use msg::{FileColorsRequest, FileLineColors, HighlightingEvent, HighlightingMsg}
 pub struct Highlighting {
     parsed_texts: TrackedMap<ParsedText>,
     requests: BTreeMap<PathBuf, ParseRequest>,
-    /// Номер установки грамматик.
+    /// Сколько раз устанавливали грамматики: разбор с прежними не годится.
     grammar_generation: u64,
-    /// Языки, об отказе которых сказано.
+    /// Языки, об ошибке которых уже сказано в строке статуса.
     reported_failures: BTreeSet<Language>,
 }
 
-/// Известное о тексте `revision` из разбора.
+/// Что известно о тексте ревизии `revision`: итог разбора, сдвинутый за правками.
 struct ParsedText {
     revision: u64,
-    decor: TextDecorations,
+    decorations: TextDecorations,
 }
 
-/// Последняя ревизия, о которой спрошено.
+/// Последний запрос разбора текста.
 struct ParseRequest {
     revision: u64,
     language: Language,
@@ -58,39 +58,42 @@ views_from_state! { Highlighting {
 
 impl ComputeView<Decorations> for ParsedText {
     fn compute_view(&self, _: &PathBuf, _: &mut TrackingReader) -> TextDecorations {
-        self.decor.clone()
+        self.decorations.clone()
     }
 }
 
 impl ParsedText {
-    fn new(revision: u64, parsed: ParseResult) -> Self {
+    fn new(revision: u64, result: ParseResult) -> Self {
         ParsedText {
             revision,
-            decor: TextDecorations {
-                syntax_colors: Some(Arc::new(parsed.colors)),
-                foldable: Arc::new(parsed.folds),
-                interface_names: Arc::new(parsed.interface_names),
+            decorations: TextDecorations {
+                syntax_colors: Some(Arc::new(result.colors)),
+                foldable: Arc::new(result.folds),
+                interface_names: Arc::new(result.interface_names),
                 ..TextDecorations::default()
             },
         }
     }
 
-    /// Правки `changes` привели к тексту `revision`: строки ниже правки сдвигаются с ней, текст по
-    /// краям - с ним, у вставленного цветов и значков нет.
+    /// Сдвигает известное вслед за правками `changes`, которые привели к тексту `revision`. У
+    /// вставленного текста цветов и значков нет.
     fn shift(&mut self, changes: &[TextChange], revision: u64) {
         self.revision = revision;
         if changes.is_empty() {
             return;
         }
-        let decor = &mut self.decor;
-        if let Some(tints) = &mut decor.syntax_colors {
-            let shifted = changes.iter().fold(Vec::clone(tints), |colors, change| {
-                shift_colors(&colors, change)
-            });
-            *tints = Arc::new(shifted);
+        let decorations = &mut self.decorations;
+        if let Some(line_colors) = &mut decorations.syntax_colors {
+            let shifted_colors = changes
+                .iter()
+                .fold(Vec::clone(line_colors), |colors, change| {
+                    shift_colors(&colors, change)
+                });
+            *line_colors = Arc::new(shifted_colors);
         }
-        decor.foldable = Arc::new(shift_folds(&decor.foldable, changes));
-        decor.interface_names = Arc::new(shift_interface_names(&decor.interface_names, changes));
+        decorations.foldable = Arc::new(shift_folds(&decorations.foldable, changes));
+        decorations.interface_names =
+            Arc::new(shift_interface_names(&decorations.interface_names, changes));
     }
 }
 
@@ -98,16 +101,16 @@ fn request_slot(path: &Path) -> RequestSlot {
     RequestSlot::for_file("colors", path)
 }
 
-/// Цвета файла на диске; `known` - прежние: файл тот же - они и есть.
+/// Цвета файла на диске. Если файл не изменился с тех пор, как посчитаны `previous`, вернутся они.
 fn file_colors(
     system: &dyn System,
     path: &Path,
-    (language, installed): (Language, u64),
-    known: Option<FileColors>,
+    (language, grammar_generation): (Language, u64),
+    previous: Option<FileColors>,
 ) -> FileColors {
     let stamp = system.stamp(path).ok().flatten();
-    if let Some(known) = known.filter(|it| it.colors.is_some() && it.stamp == stamp) {
-        return known;
+    if let Some(previous) = previous.filter(|it| it.colors.is_some() && it.stamp == stamp) {
+        return previous;
     }
     let read = || {
         if stamp?.1 > language.limit() as u64 {
@@ -116,7 +119,7 @@ fn file_colors(
         let text = system.read(path, None).ok()?.0.snapshot();
 
         system
-            .highlight(&HighlightRequest { language, text }, installed)
+            .highlight(&HighlightRequest { language, text }, grammar_generation)
             .ok()
     };
     let colors = read().map(|parsed| Arc::new(parsed.colors));
@@ -125,21 +128,25 @@ fn file_colors(
 }
 
 impl Highlighting {
-    /// Текст сменился, появился или закрыт: известное сдвигается за правками, разбор - заново.
+    /// Текст появился, сменился или закрыт: известное о нём сдвигается за правками, и запрашивается
+    /// новый разбор.
     fn sync_with_text(&mut self, path: &PathBuf, cx: &mut Cx<Self>) {
         let text = cx.read::<Text>(path);
         let Some((text, language)) = text.and_then(|text| Some((text, text.parsed_as()?))) else {
             return self.forget(path, cx);
         };
         let revision = text.revision();
-        if let Some(at) = self.parsed_texts.get(path).map(|known| known.revision)
-            && at != revision
+        if let Some(parsed_revision) = self
+            .parsed_texts
+            .get(path)
+            .map(|parsed_text| parsed_text.revision)
+            && parsed_revision != revision
         {
-            // Журнал той ревизии не помнит: известное стоит как есть до свежего разбора.
+            // Если журнал не помнит эту ревизию, известное остаётся на месте до свежего разбора.
             let journal = cx.read::<Journal>(path);
-            let changes = journal.and_then(|journal| journal.changes_since(at));
-            if let Some(known) = self.parsed_texts.get_mut(path, cx) {
-                known.shift(&changes.unwrap_or_default(), revision);
+            let changes = journal.and_then(|journal| journal.changes_since(parsed_revision));
+            if let Some(parsed_text) = self.parsed_texts.get_mut(path, cx) {
+                parsed_text.shift(&changes.unwrap_or_default(), revision);
             }
         }
         if self
@@ -147,12 +154,12 @@ impl Highlighting {
             .get(path)
             .is_none_or(|it| it.revision != revision)
         {
-            let asked = ParseRequest {
+            let request = ParseRequest {
                 revision,
                 language,
                 is_pending: true,
             };
-            self.requests.insert(path.clone(), asked);
+            self.requests.insert(path.clone(), request);
             let shown = cx.read::<ShownFiles>(&());
             if !shown.is_some_and(|it| it.shown.iter().flatten().any(|it| it == path)) {
                 self.request_parse(path, cx);
@@ -168,22 +175,22 @@ impl Highlighting {
         self.parsed_texts.remove(path, cx);
     }
 
-    /// Нынешний текст - разбору, раньше всех спрошенных прежде.
+    /// Отдаёт на разбор нынешний текст; он будет разобран раньше запрошенных прежде.
     fn request_parse(&self, path: &PathBuf, cx: &mut Cx<Self>) {
-        let Some((asked, text)) = self.requests.get(path).zip(cx.read::<Text>(path)) else {
+        let Some((parse_request, text)) = self.requests.get(path).zip(cx.read::<Text>(path)) else {
             return;
         };
-        let (revision, installed) = (asked.revision, self.grammar_generation);
+        let (revision, grammar_generation) = (parse_request.revision, self.grammar_generation);
         let request = HighlightRequest {
-            language: asked.language,
+            language: parse_request.language,
             text: text.snapshot.clone(),
         };
-        let parse = Query::new(WorkQueue::Highlight, move |system| {
-            system.highlight(&request, installed)
+        let query = Query::new(WorkQueue::Highlight, move |system| {
+            system.highlight(&request, grammar_generation)
         });
-        let file = path.clone();
-        cx.query(parse.in_slot(request_slot(path)), move |answer| {
-            let path = file.clone();
+        let requested_path = path.clone();
+        cx.query(query.in_slot(request_slot(path)), move |answer| {
+            let path = requested_path.clone();
 
             HighlightingMsg::Parsed {
                 path,
@@ -193,23 +200,24 @@ impl Highlighting {
         });
     }
 
-    /// Показанные тексты, которые ждут разбора, - первыми, текст с фокусом - раньше соседнего.
+    /// Запрашивает разбор показанных текстов, которые его ждут. Активный разбирается первым,
+    /// поэтому запрашивается последним.
     fn prioritize_visible(&self, cx: &mut Cx<Self>) {
-        let Some(shown) = cx.read::<ShownFiles>(&()) else {
+        let Some(shown_files) = cx.read::<ShownFiles>(&()) else {
             return;
         };
-        let (active, other) = (
-            usize::from(shown.right_active),
-            usize::from(!shown.right_active),
+        let (active_side, other_side) = (
+            usize::from(shown_files.right_active),
+            usize::from(!shown_files.right_active),
         );
-        for path in [other, active]
+        for path in [other_side, active_side]
             .iter()
-            .filter_map(|&side| shown.shown[side].as_ref())
+            .filter_map(|&side| shown_files.shown[side].as_ref())
         {
             if self
                 .requests
                 .get(path)
-                .is_some_and(|asked| asked.is_pending)
+                .is_some_and(|request| request.is_pending)
             {
                 self.request_parse(path, cx);
             }
@@ -223,41 +231,41 @@ impl Highlighting {
         answer: Answer<Result<ParseResult, String>>,
         cx: &mut Cx<Self>,
     ) {
-        let Some(asked) = self.requests.get_mut(&path) else {
+        let Some(request) = self.requests.get_mut(&path) else {
             return;
         };
-        if asked.revision == revision {
-            asked.is_pending = false;
-            // Тот же вопрос мог встать в очередь ещё раз, пока шёл этот разбор.
+        if request.revision == revision {
+            request.is_pending = false;
+            // Пока шёл этот разбор, тот же запрос мог встать в очередь ещё раз.
             cx.cancel(request_slot(&path));
         }
-        let parsed = match answer {
-            Answer::Cached(parsed) | Answer::Fresh(parsed) => parsed,
+        let result = match answer {
+            Answer::Cached(result) | Answer::Fresh(result) => result,
             Answer::Failed => {
                 return cx.emit(HighlightingEvent::Failed(
                     t(UiText::HighlightStopped).into(),
                 ));
             }
         };
-        match parsed {
-            Ok(parsed) => {
+        match result {
+            Ok(result) => {
                 let journal = cx.read::<Journal>(&path);
                 let changes = journal.and_then(|journal| journal.changes_since(revision));
                 if let Some((changes, text)) = changes.zip(cx.read::<Text>(&path)) {
-                    let mut known = ParsedText::new(revision, parsed);
-                    known.shift(&changes, text.revision());
-                    self.parsed_texts.insert(path, known, cx);
+                    let mut parsed_text = ParsedText::new(revision, result);
+                    parsed_text.shift(&changes, text.revision());
+                    self.parsed_texts.insert(path, parsed_text, cx);
                 }
             }
             Err(error) => {
-                if self.reported_failures.insert(asked.language) {
+                if self.reported_failures.insert(request.language) {
                     cx.emit(HighlightingEvent::Failed(error));
                 }
             }
         }
     }
 
-    /// Поставлены грамматики: разобранное без них не в счёт.
+    /// Грамматики установлены: все тексты разбираются заново.
     fn restart(&mut self, cx: &mut Cx<Self>) {
         self.grammar_generation += 1;
         self.reported_failures.clear();
@@ -267,8 +275,9 @@ impl Highlighting {
         }
     }
 
-    /// Цвета кускам файла: из разбора открытого текста, если куски из него или на диске то же;
-    /// иначе - с диска.
+    /// Отвечает цветами файла, куски которого показаны вне его вкладки. Если куски взяты из
+    /// открытого текста или текст совпадает с диском, цвета берутся из его разбора, иначе читаются
+    /// с диска.
     fn color_file(
         &mut self,
         question: FileColorsRequest,
@@ -278,26 +287,30 @@ impl Highlighting {
         let FileColorsRequest { path, from_tabs } = question;
         let language = cx
             .read::<Languages>(&())
-            .and_then(|on| on.language_of(&path));
+            .and_then(|languages| languages.language_of(&path));
         let Some(language) = language else {
             return cx.answer(responder, Reply::Answered(None));
         };
         let text = cx.read::<Text>(&path);
-        let open = text.is_some_and(|text| from_tabs || !text.dirty);
-        let known = self.parsed_texts.get(&path).filter(|_| open);
-        if let Some(tints) = known.and_then(|known| known.decor.syntax_colors.clone()) {
-            return cx.answer(responder, Reply::Answered(Some(tints)));
+        let is_same_content = text.is_some_and(|text| from_tabs || !text.dirty);
+        let parsed_text = self.parsed_texts.get(&path).filter(|_| is_same_content);
+        if let Some(line_colors) =
+            parsed_text.and_then(|parsed_text| parsed_text.decorations.syntax_colors.clone())
+        {
+            return cx.answer(responder, Reply::Answered(Some(line_colors)));
         }
-        let installed = self.grammar_generation;
-        let question = format!("{language:?} {installed}");
-        let about = DependsOn::File(path.clone());
+        let grammar_generation = self.grammar_generation;
+        let query_key = format!("{language:?} {grammar_generation}");
+        let dependency = DependsOn::File(path.clone());
         let colors = Query::revalidating(
             WorkQueue::Highlight,
-            (about, question),
-            move |system, known| file_colors(system, &path, (language, installed), known),
+            (dependency, query_key),
+            move |system, previous| {
+                file_colors(system, &path, (language, grammar_generation), previous)
+            },
         );
         cx.answer_with_query(responder, colors, |answer| match answer {
-            Answer::Cached(file) | Answer::Fresh(file) => file.colors,
+            Answer::Cached(file_colors) | Answer::Fresh(file_colors) => file_colors.colors,
             Answer::Failed => None,
         });
         self.prioritize_visible(cx);
@@ -335,20 +348,20 @@ impl Component for Highlighting {
             } => self.parsed(path, revision, answer, cx),
             HighlightingMsg::Restart => self.restart(cx),
             HighlightingMsg::Ask(question, responder) => self.color_file(question, responder, cx),
-            // Ответ дан сразу или передан очереди работ: ждать нечего.
+            // Ответ уже дан или его даст очередь работ, поэтому отменять нечего.
             HighlightingMsg::Withdrawn(_) => {}
         }
     }
 
-    fn changed(&mut self, key: &ViewId, cx: &mut Cx<Self>) {
-        match key {
+    fn changed(&mut self, view_id: &ViewId, cx: &mut Cx<Self>) {
+        match view_id {
             ViewId::Text(path) => self.sync_with_text(path, cx),
             ViewId::ShownFiles(()) => self.prioritize_visible(cx),
             _ => {}
         }
     }
 
-    /// Известное остаётся, тексты разбираются заново.
+    /// Известное остаётся, а тексты разбираются заново.
     fn reset_after_panic(&mut self, _: &mut Cx<Self>) {
         *self = Highlighting {
             parsed_texts: std::mem::take(&mut self.parsed_texts),

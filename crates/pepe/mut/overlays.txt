@@ -70,8 +70,8 @@
 
 # overlays.13 копия под экраном выделяет строку
 @ texts/clip.rs
--            (false, true) if lone && cx.read::<SettingsState>(&()).is_none() => {
-+            (false, true) if lone  => {
+-            (false, true) if is_single_caret && cx.read::<SettingsState>(&()).is_none() => {
++            (false, true) if is_single_caret  => {
 
 # overlays.15 меню текста - во всём окне
 @ popup/view.rs
@@ -121,5 +121,5 @@
 
 # overlays.23 перечитанный текст мигание не начинает
 @ texts/mod.rs
-                     // Перечитанный текст мигание начинает заново.
+                     // После перечитывания мигание начинается заново.
 -                    self.blink_start = Some(cx.now);

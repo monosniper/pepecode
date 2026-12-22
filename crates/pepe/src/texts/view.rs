@@ -1,4 +1,5 @@
-//! Опубликованное о тексте: снимок, видимое, курсор, журнал правок.
+//! Что тексты публикуют о себе: содержимое, видимые ряды, курсоры, журнал правок и место для
+//! сеанса.
 
 use std::{path::PathBuf, sync::Arc};
 
@@ -21,9 +22,10 @@ use crate::{
 #[derive(Clone, Debug)]
 pub struct TextView {
     pub snapshot: Snapshot,
-    /// Номер открытия: первая ревизия. Не меняется до закрытия, как бы файл ни звался.
+    /// Номер открытия: первая ревизия текста. Она не меняется до закрытия, даже если файл
+    /// переименуют.
     pub opened: u64,
-    /// Первая ревизия истории правок: перечитанный с диска начинает её заново.
+    /// Первая ревизия истории правок. Если файл перечитан с диска, история начинается заново.
     pub loaded: u64,
     /// Состояние текста в его истории правок.
     pub state: u64,
@@ -46,7 +48,7 @@ impl TextView {
         self.snapshot.revision()
     }
 
-    /// Язык, которым текст разбирают: язык файла, если текст не больше его порога.
+    /// Язык, по которому текст разбирают. Файл больше порога своего языка не разбирается.
     pub fn parsed_as(&self) -> Option<Language> {
         self.language
             .filter(|language| self.snapshot.len_bytes() <= language.limit())
@@ -57,7 +59,7 @@ impl TextView {
 impl PartialEq for TextView {
     fn eq(&self, other: &Self) -> bool {
         let content = |it: &Self| (it.revision(), it.state, it.snapshot.encoding());
-        let rest = |it: &Self| {
+        let other_fields = |it: &Self| {
             (
                 it.opened,
                 it.loaded,
@@ -69,7 +71,7 @@ impl PartialEq for TextView {
             )
         };
 
-        content(self) == content(other) && rest(self) == rest(other)
+        content(self) == content(other) && other_fields(self) == other_fields(other)
     }
 }
 
@@ -99,9 +101,9 @@ impl Row {
     /// Граница символа `column` от начала ряда; для символа вне окна - ближайший край окна.
     pub fn char_edge(&self, column: usize) -> f32 {
         let stops = self.laid.stops();
-        let within = column.saturating_sub(self.from).min(stops.len() - 1);
+        let index = column.saturating_sub(self.from).min(stops.len() - 1);
 
-        self.first_char_x + stops[within]
+        self.first_char_x + stops[index]
     }
 }
 
@@ -120,25 +122,25 @@ pub struct Grid {
 
 #[derive(Clone, Debug, PartialEq)]
 pub struct ViewportView {
-    /// Верх в рядах; нарисован - с добавкой плавной прокрутки.
+    /// Верх в рядах. Пока идёт плавная прокрутка, текст нарисован со сдвигом от него.
     pub top: f64,
     pub left: f64,
     pub grid: Grid,
     pub vertical_animation: Option<MoveAnimation>,
-    /// То же у `left`, в ячейках.
+    /// Плавная прокрутка вбок: сдвиг от `left` в ячейках.
     pub horizontal_animation: Option<MoveAnimation>,
-    /// Видимые ряды с `top`; у скрытого текста - пусто.
+    /// Видимые ряды, начиная с `top`; у скрытого текста их нет.
     pub rows: Vec<Row>,
     /// Рядов во всём тексте.
     pub total: usize,
 }
 
 impl ViewportView {
-    /// Левый верхний угол символа от угла области текста; `None` - его не видно.
+    /// Левый верхний угол символа от угла области текста; `None` - символа не видно.
     pub fn find(&self, (line, column): (usize, usize)) -> Option<Point> {
-        let ends = |row: &Row| column < row.end || row.last && column == row.end;
-        let has = |row: &&Row| row.line == line && row.start <= column && ends(row);
-        let row = self.rows.iter().find(has)?;
+        let is_before_end = |row: &Row| column < row.end || row.last && column == row.end;
+        let contains = |row: &&Row| row.line == line && row.start <= column && is_before_end(row);
+        let row = self.rows.iter().find(contains)?;
         let Grid { gutter, shift, .. } = self.grid;
 
         Some(Point {
@@ -148,57 +150,64 @@ impl ViewportView {
     }
 }
 
-/// Где место показанного текста.
+/// Где на экране место показанного текста.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum PositionOnScreen {
-    /// Видно: точка под ним и плавная прокрутка текста.
+    /// Место видно: точка под ним и плавная прокрутка текста.
     Visible(Point, MoveAnimationXY),
-    /// За верхним или нижним краем: точка под ближайшим к нему рядом за краем.
+    /// Место за верхним или нижним краем: точка у этого края, под рядом с этим местом.
     OutOfView(Point),
 }
 
-/// Где место `at` текста `path`; `None` - текста на экране нет.
+/// Где на экране место `at` текста `path`; `None` - текста на экране нет.
 pub fn text_position(
     path: &PathBuf,
     at: (usize, usize),
     views: &mut TrackingReader,
 ) -> Option<PositionOnScreen> {
     let (_, place) = views.place(&text_area(path.clone()))?;
-    let view = views.read::<Viewport>(path)?;
-    let first = view.rows.first()?;
-    let (cell, line) = (f64::from(view.grid.cell), view.grid.line as f64);
-    let Some(spot) = view.find(at) else {
-        let above = at < (first.line, first.start);
+    let viewport = views.read::<Viewport>(path)?;
+    let first_row = viewport.rows.first()?;
+    let (cell_width, line_height) = (f64::from(viewport.grid.cell), viewport.grid.line as f64);
+    let Some(point_in_area) = viewport.find(at) else {
+        let is_above = at < (first_row.line, first_row.start);
         let text = (views.read::<Text>(path)).filter(|it| at.0 < it.snapshot.line_count())?;
-        // Ограничение: у продолжения перенесённой строки ячейка - от начала всей строки; край текста
-        // её всё равно держит. Мешает - взять ряд у `Texts`.
-        let before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
-        let cells = pepe_core::cells::advance(&before, 0) as f64;
+        // Ограничение: в продолжении перенесённой строки ячейка считается от начала всей строки,
+        // поэтому точка уходит вправо и остаётся у края текста. Если это станет мешать, ряд нужно
+        // взять у `Texts`.
+        let text_before: String = (text.snapshot.line(at.0).chars()).take(at.1).collect();
+        let cells = pepe_core::cells::advance(&text_before, 0) as f64;
 
         return Some(PositionOnScreen::OutOfView(Point {
-            x: place.rect.x + f64::from(view.grid.gutter) + (cells - view.left) * cell,
-            y: match above {
+            x: place.rect.x
+                + f64::from(viewport.grid.gutter)
+                + (cells - viewport.left) * cell_width,
+            y: match is_above {
                 true => place.rect.y,
-                false => place.rect.y + place.rect.height + line,
+                false => place.rect.y + place.rect.height + line_height,
             },
         }));
     };
-    // Ряды нарисованы по округлённому верху: место - по точному, и движется с рядами точка в точку.
-    let part = |exact: f64| exact.round() - exact;
+    // Ряды рисуются по округлённому верху, а точка считается по точному. Поправка на округление
+    // удерживает её на месте относительно рядов, когда они движутся.
+    let rounding_shift = |exact: f64| exact.round() - exact;
     let point = Point {
-        x: place.rect.x + spot.x + part(view.left * cell),
-        y: place.rect.y + spot.y + line + part(view.top * line),
+        x: place.rect.x + point_in_area.x + rounding_shift(viewport.left * cell_width),
+        y: place.rect.y
+            + point_in_area.y
+            + line_height
+            + rounding_shift(viewport.top * line_height),
     };
-    let slide = MoveAnimationXY {
-        x: view
+    let animation = MoveAnimationXY {
+        x: viewport
             .horizontal_animation
-            .map(|glide| glide.reversed_in_units(cell)),
-        y: view
+            .map(|animation| animation.reversed_in_units(cell_width)),
+        y: viewport
             .vertical_animation
-            .map(|glide| glide.reversed_in_units(line)),
+            .map(|animation| animation.reversed_in_units(line_height)),
     };
 
-    Some(PositionOnScreen::Visible(point, slide))
+    Some(PositionOnScreen::Visible(point, animation))
 }
 
 #[derive(Clone, Debug, PartialEq)]
@@ -231,8 +240,8 @@ impl JournalView {
     }
 }
 
-/// Оформление текста `PathBuf` от владельца `ComponentId`: подсветка, замечания, найденное, значки,
-/// подпись строки. `Texts` рисует опубликованное всеми и не знает, чьё оно.
+/// Оформление, которое владелец `ComponentId` публикует для текста `PathBuf`: подсветка, замечания,
+/// найденное, значки, подпись строки. `Texts` рисует опубликованное всеми и не знает, чьё оно.
 pub struct Decorations;
 
 impl ViewType for Decorations {
@@ -241,12 +250,12 @@ impl ViewType for Decorations {
     type Value = TextDecorations;
 }
 
-/// Текст, показанный предпросмотром поверх вкладок.
+/// Текст, который показывает предпросмотр поверх вкладок.
 pub fn search_preview_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
-    let over = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|it| it.on_top);
-    let mut places = views.ids::<Place>().filter(over);
+    let is_on_top = |id: &&PlaceId| views.read::<Place>(id).is_some_and(|place| place.on_top);
+    let mut preview_places = views.ids::<Place>().filter(is_on_top);
 
-    places.find_map(|id| match &id.area {
+    preview_places.find_map(|id| match &id.area {
         AreaKey {
             component: ComponentId::Texts,
             area: AreaId::Text(path),
@@ -255,26 +264,28 @@ pub fn search_preview_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
     })
 }
 
-/// Текст перед пользователем: предпросмотр, без него - вкладка активной панели.
+/// Текст перед пользователем: предпросмотр, а без него вкладка активной панели.
 pub fn current_text<'a>(views: &ViewReader<'a>) -> Option<&'a PathBuf> {
     search_preview_text(views).or_else(|| views.read::<ShownFiles>(&())?.active())
 }
 
-/// Всё оформление текста `path`.
+/// Оформление текста `path` от всех владельцев вместе.
 pub(crate) fn decorations(path: &PathBuf, views: &ViewReader) -> TextDecorations {
-    let own = views.ids::<Decorations>().filter(|(_, of)| of == path);
+    let ids = views
+        .ids::<Decorations>()
+        .filter(|(_, decorated_path)| decorated_path == path);
 
-    own.filter_map(|id| views.read::<Decorations>(id))
+    ids.filter_map(|id| views.read::<Decorations>(id))
         .fold(TextDecorations::default(), TextDecorations::merged_with)
 }
 
 pub struct Text;
 pub struct Viewport;
-/// Место текста под свободным указателем: файл, строка, символ.
+/// Символ под указателем, если кнопки мыши не нажаты: файл, строка и столбец.
 pub struct HoveredChar;
 pub struct Caret;
 pub struct Journal;
-/// Место в тексте для сеанса: курсоры, прокрутка, свёртки; `None` - помнить нечего.
+/// Место в тексте, которое помнит сеанс: курсоры, прокрутка, свёртки; `None` - помнить нечего.
 pub struct TextViewState;
 
 impl ViewType for TextViewState {

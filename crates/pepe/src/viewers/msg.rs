@@ -5,10 +5,10 @@ use pepe_ui::picture::Picture;
 
 use crate::{exec::Reply, exec::work::Answer, requirements::msg::RequirementAnswer};
 
-/// Что сделать, когда недостающая программа есть или поставлена.
+/// Что сделать, когда недостающая программа найдётся или её установят.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub enum AfterInstall {
-    /// Прочитать вид заново: только после установки.
+    /// Прочитать файл заново. Если программа уже была, это не поможет, поэтому нужна установка.
     Reread,
     Unpack,
 }
@@ -25,27 +25,27 @@ pub enum ViewersMsg {
         path: PathBuf,
         answer: Answer<Result<(Picture, String), String>>,
     },
-    /// Содержимое архива и имя места распаковки.
+    /// Содержимое архива и имя, под которым он распакуется.
     Listed {
         path: PathBuf,
         answer: Answer<(Result<ArchiveContents, String>, String)>,
     },
-    /// Распаковка кончилась: место распакованного и имя места следующей.
+    /// Распаковка кончилась: куда распаковано и под каким именем распакуется следующий раз.
     Unpacked {
         path: PathBuf,
         answer: Answer<(Result<PathBuf, String>, String)>,
     },
-    /// Файл открыт программой системы или нет.
+    /// Программа системы открыла файл или не смогла.
     Played {
         path: PathBuf,
         answer: Answer<Result<(), String>>,
     },
-    /// PDF разобран: документ и размеры страниц в пунктах.
+    /// PDF разобран.
     PdfParsed {
         path: PathBuf,
         answer: Answer<ParsedPdf>,
     },
-    /// Страница или миниатюра PDF `document` нарисована; `None` - не нарисовать.
+    /// Нарисована страница или миниатюра PDF `document`; `None` - её нарисовать нельзя.
     PageReady {
         path: PathBuf,
         document: Document,
@@ -60,10 +60,10 @@ pub enum ViewersMsg {
     },
 }
 
-/// Разобранный PDF и размеры его страниц в пунктах либо отказ словами.
+/// Разобранный PDF и размеры его страниц в пунктах или текст ошибки.
 pub type ParsedPdf = Result<(Document, Vec<(f32, f32)>), String>;
 
-/// Просьба нарисовать страницу `page` шириной `width` пикселей: для документа или для полосы
+/// Просьба нарисовать страницу `page` шириной `width` пикселей: для самого документа или для полосы
 /// миниатюр (`thumb`).
 #[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord, Hash)]
 pub struct PageRequest {

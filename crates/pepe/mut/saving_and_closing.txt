@@ -143,8 +143,10 @@
 
 # saving_and_closing.13.r04 просьба записать ещё раз не пишет
 @ texts/files.rs
--                None if open.editor().is_dirty() => open.write(again.overwrite, cx),
-+                None if false => open.write(again.overwrite, cx),
+-                None if open_text.editor().is_dirty() => {
+-                    open_text.write(pending_save.overwrite, cx)
+-                }
++                None if false => open_text.write(pending_save.overwrite, cx),
 
 # saving_and_closing.13.r05 на диске то же, что в правленом тексте, - вопрос
 @ disk/check.rs
@@ -184,8 +186,9 @@
 
 # saving_and_closing.13.r11 прочитанное кладётся поверх набранного (Texts)
 @ texts/mod.rs
--                let same = |open: &OpenText| open.editor().buffer().revision() == revision;
-+                let same = |_: &OpenText| true;
+-                let is_same_revision =
+-                    |open_text: &OpenText| open_text.editor().buffer().revision() == revision;
++                let is_same_revision = |_: &OpenText| true;
 
 # saving_and_closing.13.r12 нечитаемый файл - удалён
 @ disk/check.rs
