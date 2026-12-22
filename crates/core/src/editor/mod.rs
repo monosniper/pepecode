@@ -197,6 +197,10 @@ pub struct Editor {
     other_carets: Vec<Caret>,
     undo: Vec<Edit>,
     redo: Vec<Edit>,
+    /// Байт текста в правках `undo` и `redo`.
+    history_size: usize,
+    /// Состояние под самой старой правкой `undo`: исходное или после последней выброшенной.
+    oldest_state: u64,
     /// Состояние, записанное на диск.
     saved: u64,
     /// Текст на диске; `None` - неизвестен, тогда правки есть при любом другом состоянии.
@@ -246,6 +250,8 @@ impl Editor {
             other_carets: Vec::new(),
             undo: Vec::new(),
             redo: Vec::new(),
+            history_size: 0,
+            oldest_state: 0,
             saved: 0,
             disk_text: Some(buffer.text.clone()),
             disk_encoding: buffer.encoding,
@@ -267,6 +273,7 @@ impl Editor {
         self.buffer = buffer;
         self.buffer.renumber();
         (self.undo, self.redo, self.saved, self.typing) = (Vec::new(), Vec::new(), 0, false);
+        (self.history_size, self.oldest_state) = (0, 0);
         (self.disk_text, self.last_snapshot) = (Some(self.buffer.text.clone()), None);
         self.disk_encoding = self.buffer.encoding;
         self.dirty_cache.set(None);
@@ -519,6 +526,7 @@ impl Editor {
         let changed = changed || self.other_carets.len() != many;
         // После парного символа набор начинается заново: он правил не в конце прошлой правки.
         self.typing = typed && changed && !paired;
+        self.trim_history();
         if self.state() != state {
             // Правка двигает свёрнутое ниже себя и разворачивает то, что задела; шаг отмены может
             // править где угодно, поэтому разворачивает всё.

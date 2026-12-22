@@ -3,6 +3,10 @@
 use super::{Editor, carets::Caret};
 use crate::buffer::TextPosition;
 
+/// Предел текста в истории правок одного файла, байт. Набранное руками за день - сотни килобайт;
+/// предела достигают только десятки замен или вставок по мегабайту и больше.
+const MAX_HISTORY_SIZE: usize = 64 << 20;
+
 /// Правка текста и то, что нужно для её отмены.
 pub(super) struct Edit {
     pub(super) id: u64,
@@ -17,6 +21,12 @@ pub(super) struct Edit {
     pub(super) others: Vec<Caret>,
     /// Отменяется и возвращается вместе с правкой под ней в стопке.
     pub(super) undone_with_previous: bool,
+}
+
+impl Edit {
+    fn size(&self) -> usize {
+        self.removed.len() + self.inserted.len()
+    }
 }
 
 impl Editor {
@@ -41,7 +51,34 @@ impl Editor {
 
     /// Состояние текста: меняется с каждой правкой и возвращается к прежнему при её отмене.
     pub fn state(&self) -> u64 {
-        self.undo.last().map_or(0, |edit| edit.id)
+        self.undo.last().map_or(self.oldest_state, |edit| edit.id)
+    }
+
+    /// Выбрасывает самые старые шаги отмены, пока текста в истории больше предела. Последний шаг
+    /// остаётся, какой бы он ни был. Повтору свой предел не нужен: его правки пришли из отмены, а
+    /// новая правка его очищает.
+    pub(super) fn trim_history(&mut self) {
+        let last_step = (self.undo.iter())
+            .rposition(|edit| !edit.undone_with_previous)
+            .unwrap_or(0);
+        let mut dropped = 0;
+        while self.history_size > MAX_HISTORY_SIZE && dropped < last_step {
+            let step = self.undo[dropped + 1..]
+                .iter()
+                .take_while(|edit| edit.undone_with_previous);
+            let end = dropped + 1 + step.count();
+            let size: usize = self.undo[dropped..end].iter().map(Edit::size).sum();
+            self.history_size -= size;
+            dropped = end;
+        }
+        if let Some(edit) = self.undo.drain(..dropped).next_back() {
+            self.oldest_state = edit.id;
+        }
+    }
+
+    pub(super) fn forget_redo(&mut self) {
+        let size: usize = self.redo.drain(..).map(|edit| edit.size()).sum();
+        self.history_size -= size;
     }
 
     pub(super) fn undo(&mut self) -> bool {
@@ -95,9 +132,11 @@ impl Editor {
         (std::mem::replace(&mut self.saved, state) != state) | recoded
     }
 
-    /// Было ли у этого текста состояние `state`: исходное или после одной из правок в стопках.
+    /// Было ли у этого текста состояние `state`: после одной из правок в стопках, под ними или
+    /// выброшенное - номера состояний растут.
     pub(super) fn has_state(&self, state: u64) -> bool {
-        state == 0 || (self.undo.iter().chain(&self.redo)).any(|edit| edit.id == state)
+        state <= self.oldest_state
+            || (self.undo.iter().chain(&self.redo)).any(|edit| edit.id == state)
     }
 }
 
@@ -108,6 +147,114 @@ mod tests {
     use super::super::tests::{place, text};
     use super::*;
     use crate::buffer::tests::buffer;
+
+    /// Правка заменяет весь текст буквой `sign`, повторённой в четверть предела истории раз: в
+    /// предел входят два таких шага.
+    fn replace_all(editor: &mut Editor, sign: &str) -> u64 {
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert(sign.repeat(MAX_HISTORY_SIZE / 4)));
+
+        editor.state()
+    }
+
+    fn undo_all(editor: &mut Editor) -> usize {
+        std::iter::from_fn(|| editor.apply(Command::Undo).then_some(())).count()
+    }
+
+    #[test]
+    fn oldest_steps_are_dropped_over_the_size_limit() {
+        let mut editor = Editor::new(buffer("history-limit", ""));
+        for sign in ["a", "b"] {
+            replace_all(&mut editor, sign);
+        }
+        assert_eq!(editor.undo.len(), 2, "предел не превышен");
+        replace_all(&mut editor, "c");
+        assert!(editor.history_size <= MAX_HISTORY_SIZE);
+        assert_eq!(undo_all(&mut editor), 2);
+        assert!(
+            text(&editor).starts_with('a'),
+            "к пустому тексту не вернуться"
+        );
+        while editor.apply(Command::Redo) {}
+        assert!(text(&editor).starts_with('c'));
+        assert!(editor.history_size <= MAX_HISTORY_SIZE);
+        undo_all(&mut editor);
+        editor.apply(Command::Type("x".into()));
+        assert_eq!(
+            (editor.history_size, editor.undo.len(), editor.redo.len()),
+            (MAX_HISTORY_SIZE / 4 + 1, 1, 0),
+            "новая правка забывает повтор вместе с его объёмом"
+        );
+    }
+
+    #[test]
+    fn last_step_is_kept_whatever_its_size() {
+        let mut editor = Editor::new(buffer("history-big", "x"));
+        editor.apply(Command::Type("y".into()));
+        editor.apply(Command::Insert("z".repeat(MAX_HISTORY_SIZE + 1)));
+        assert_eq!(undo_all(&mut editor), 1);
+        assert_eq!(text(&editor), "yx");
+    }
+
+    #[test]
+    fn step_of_several_edits_is_dropped_whole() {
+        let mut editor = Editor::new(buffer("history-group", "a\na"));
+        let start = |line| TextPosition { line, column: 0 };
+        let end = |line| TextPosition { line, column: 1 };
+        let big = "b".repeat(MAX_HISTORY_SIZE / 2);
+        editor.apply(Command::Replace(vec![
+            (start(1), end(1), "b".into()),
+            (start(0), end(0), big),
+        ]));
+        editor.apply(Command::Insert("c".repeat(MAX_HISTORY_SIZE / 2)));
+        assert_eq!((editor.undo.len(), undo_all(&mut editor)), (1, 1));
+        assert!(text(&editor).ends_with("b\nb"));
+    }
+
+    #[test]
+    fn saved_state_dropped_from_the_history_is_never_reached_again() {
+        let mut editor = Editor::new(buffer("history-saved", ""));
+        let first = replace_all(&mut editor, "a");
+        editor.apply(Command::Saved(first));
+        assert!(!editor.is_dirty());
+        let kept = replace_all(&mut editor, "b");
+        replace_all(&mut editor, "c");
+        undo_all(&mut editor);
+        assert!(!editor.is_dirty(), "записанное - под самой старой правкой");
+        while editor.apply(Command::Redo) {}
+        replace_all(&mut editor, "d");
+        undo_all(&mut editor);
+        assert_eq!(editor.state(), kept);
+        assert!(
+            editor.is_dirty(),
+            "на диске текст, которого в истории уже нет"
+        );
+        while editor.apply(Command::Redo) {
+            assert!(editor.is_dirty());
+        }
+        // Исходное состояние выброшено: низ истории - уже не оно.
+        editor.apply(Command::Saved(0));
+        undo_all(&mut editor);
+        assert!(editor.is_dirty());
+    }
+
+    #[test]
+    fn write_finished_after_its_state_was_dropped_is_counted() {
+        let mut editor = Editor::new(buffer("history-late", ""));
+        let written = replace_all(&mut editor, "a");
+        editor.take_snapshot();
+        for sign in ["b", "c", "d"] {
+            replace_all(&mut editor, sign);
+        }
+        assert!(editor.apply(Command::Saved(written)));
+        assert!(editor.is_dirty());
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Insert("a".repeat(MAX_HISTORY_SIZE / 4)));
+        assert!(!editor.is_dirty(), "текст снова тот, что записан");
+        editor.apply(Command::SelectAll);
+        editor.apply(Command::Delete(Motion::Left));
+        assert!(editor.is_dirty(), "исходный пустой текст на диске заменён");
+    }
 
     #[test]
     fn cursor_move_starts_a_new_undo_step() {

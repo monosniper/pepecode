@@ -270,6 +270,7 @@ impl Editor {
         }
         let removed = self.buffer.text.slice(range.clone()).to_string();
         self.buffer.replace(range.clone(), text);
+        self.history_size += removed.len() + text.len();
         let id = EDITS.fetch_add(1, Ordering::Relaxed) + 1;
         match self.undo.last_mut() {
             // Набор продолжается с места, где закончилась прошлая правка: между ними не было
@@ -290,7 +291,7 @@ impl Editor {
                 undone_with_previous: false,
             }),
         }
-        self.redo.clear();
+        self.forget_redo();
         self.collapse_to(range.start + text.chars().count());
 
         true
