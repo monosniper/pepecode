@@ -1,5 +1,5 @@
-//! Снимок окна для README: кадр тем же путём, что в окно, в `docs/screenshot.png`. Запуск руками:
-//! `cargo test -p pepe -- --ignored screenshot`.
+//! Снимок окна для README: рисует кадр так же, как в окно, и пишет его в `docs/screenshot.png`.
+//! Запускается вручную: `cargo test -p pepe -- --ignored screenshot`.
 
 use std::{fs, path::Path};
 
@@ -15,8 +15,8 @@ const FILES: [&str; 4] = [
     "README.md",
 ];
 
-/// Ещё файлы проекта: корень и модули редактора - для дерева.
-const MORE: [&str; 6] = [
+/// Остальные файлы проекта, кроме модулей редактора: они видны в дереве.
+const TREE_FILES: [&str; 6] = [
     "Cargo.toml",
     "install.sh",
     "LICENSE-MIT",
@@ -25,35 +25,35 @@ const MORE: [&str; 6] = [
     "crates/ui/Cargo.toml",
 ];
 
-/// Раскрытые каталоги дерева.
-const OPEN: [&str; 3] = ["crates", "crates/pepe", "crates/pepe/src"];
+/// Каталоги, раскрытые в дереве.
+const OPEN_DIRS: [&str; 3] = ["crates", "crates/pepe", "crates/pepe/src"];
 
-fn save(points: &[u32], out: &Path) {
-    let file = std::io::BufWriter::new(fs::File::create(out).unwrap());
+fn save_png(pixels: &[u32], path: &Path) {
+    let file = std::io::BufWriter::new(fs::File::create(path).unwrap());
     let mut encoder = png::Encoder::new(file, SIZE.0 as u32, SIZE.1 as u32);
     encoder.set_color(png::ColorType::Rgb);
     encoder.set_depth(png::BitDepth::Eight);
-    let data: Vec<u8> = (points.iter())
-        .flat_map(|point| [(point >> 16) as u8, (point >> 8) as u8, *point as u8])
+    let rgb_bytes: Vec<u8> = (pixels.iter())
+        .flat_map(|pixel| [(pixel >> 16) as u8, (pixel >> 8) as u8, *pixel as u8])
         .collect();
     let mut writer = encoder.write_header().unwrap();
-    writer.write_image_data(&data).unwrap();
+    writer.write_image_data(&rgb_bytes).unwrap();
 }
 
 #[test]
 #[ignore = "снимок для README, запуск руками"]
 fn screenshot() {
     let root = Path::new(env!("CARGO_MANIFEST_DIR")).join("../..");
-    let modules = fs::read_dir(root.join("crates/pepe/src")).unwrap();
-    let modules = modules.map(|entry| entry.unwrap().path().join("mod.rs"));
-    let modules: Vec<String> = (modules.filter(|path| path.exists()))
+    let src_entries = fs::read_dir(root.join("crates/pepe/src")).unwrap();
+    let module_paths = src_entries.map(|entry| entry.unwrap().path().join("mod.rs"));
+    let modules: Vec<String> = (module_paths.filter(|path| path.exists()))
         .map(|path| path.strip_prefix(&root).unwrap().display().to_string())
         .collect();
-    let names = FILES.iter().chain(&MORE).copied();
+    let names = FILES.iter().chain(&TREE_FILES).copied();
     let texts: Vec<(&str, String)> = (names.chain(modules.iter().map(String::as_str)))
         .map(|name| (name, fs::read_to_string(root.join(name)).unwrap()))
         .collect();
-    // Каталог проекта назван как репозиторий: имя видно в заголовке.
+    // Каталог проекта назван как репозиторий, потому что его имя видно в заголовке.
     let dir = std::env::temp_dir().join("pepe-screenshot/pepecode");
     let _ = fs::remove_dir_all(&dir);
     for (name, text) in &texts {
@@ -68,23 +68,23 @@ fn screenshot() {
     }
     h.open(FILES[3], true);
     h.open(FILES[0], false);
-    for dir in OPEN {
+    for dir in OPEN_DIRS {
         h.click_row(dir);
     }
     h.work();
     h.settle();
     assert!(h.tree().len() > 30, "{:?}", h.tree());
-    let mut points = vec![0; SIZE.0 * SIZE.1];
-    h.exec.raster(&mut points, SIZE);
-    let out = root.join("docs/screenshot.png");
-    save(&points, &out);
-    let mut colors = points;
+    let mut pixels = vec![0; SIZE.0 * SIZE.1];
+    h.exec.raster(&mut pixels, SIZE);
+    let png_path = root.join("docs/screenshot.png");
+    save_png(&pixels, &png_path);
+    let mut colors = pixels;
     colors.sort_unstable();
     colors.dedup();
-    let size = fs::metadata(&out).unwrap().len();
+    let file_size = fs::metadata(&png_path).unwrap().len();
     assert!(
-        size > 50_000 && colors.len() > 100,
-        "{size} байт, цветов {}",
+        file_size > 50_000 && colors.len() > 100,
+        "{file_size} байт, цветов {}",
         colors.len()
     );
 }

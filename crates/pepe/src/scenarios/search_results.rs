@@ -1,5 +1,5 @@
-//! Найденное: место в пути поиска файла, Shift-нажатие, regex, замена в кодировке, цвета,
-//! сводка, отмена в поле, смена проекта.
+//! Сценарии найденного: место в пути файла, нажатие с Shift, regex, замена в кодировке файла, цвета
+//! и сводка списка, отмена в поле поиска, смена проекта.
 
 use std::fs;
 
@@ -19,34 +19,35 @@ use crate::{
     texts::view::{Caret, Decorations},
 };
 
-/// Курсор текста.
-fn caret(h: &Harness, name: &str) -> (usize, usize) {
+fn caret_position(h: &Harness, name: &str) -> (usize, usize) {
     let position = h.see::<Caret>(&h.path(name)).unwrap().position;
 
     (position.line, position.column)
 }
 
-/// Подсвеченные вхождения.
-fn marks(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
-    let decor = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
+/// Подсвеченные вхождения: строка, начало и конец.
+fn highlighted_matches(h: &Harness, name: &str) -> Vec<(usize, usize, usize)> {
+    let decorations = h.see::<Decorations>(&(ComponentId::Search, h.path(name)));
 
-    decor.map_or(Vec::new(), |decor| decor.search_matches.to_vec())
+    decorations.map_or(Vec::new(), |decorations| {
+        decorations.search_matches.to_vec()
+    })
 }
 
-/// Надписи строки или окошка поиска.
-fn words(h: &Harness) -> Vec<String> {
-    let drawn = h.exec.drawn(&INPUT_LINE).next();
-    let texts = drawn.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
+/// Тексты, нарисованные в строке или окошке поиска.
+fn panel_texts(h: &Harness) -> Vec<String> {
+    let draw_list = h.exec.drawn(&INPUT_LINE).next();
+    let texts = draw_list.map(|list| list.texts().into_iter().map(|it| it.text.to_owned()));
 
     texts.map_or(Vec::new(), Iterator::collect)
 }
 
-fn says(h: &Harness, text: &str) -> bool {
-    words(h).iter().any(|it| it == text)
+fn shows_text(h: &Harness, text: &str) -> bool {
+    panel_texts(h).iter().any(|it| it == text)
 }
 
-/// Поиск файла с набранным `typed`, Enter.
-fn jump(h: &mut Harness, typed: &str) {
+/// Набирает `typed` в поиске файла и открывает найденный по Enter.
+fn open_found(h: &mut Harness, typed: &str) {
     h.key("Ctrl+Shift+N");
     h.type_in(typed);
     h.work();
@@ -54,7 +55,8 @@ fn jump(h: &mut Harness, typed: &str) {
     h.work();
 }
 
-/// Место в открытом файле - в истории переходов; колонка и строка за концом - у края.
+/// Переход к месту открытого файла попадает в историю переходов. Если строки или столбца за концом
+/// текста нет, курсор стоит у края.
 #[test]
 fn place_in_the_open_file_is_in_the_history_and_stops_at_the_edge() {
     in_both_orders(&[("a.txt", "one\ntwo\nthree\n")], |h| {
@@ -62,31 +64,32 @@ fn place_in_the_open_file_is_in_the_history_and_stops_at_the_edge() {
         h.key("Ctrl+Shift+N");
         h.type_in("a.txt:2:3");
         h.work();
-        assert!(says(h, ":2:3"), "{:?}", words(h));
+        assert!(shows_text(h, ":2:3"), "{:?}", panel_texts(h));
         h.key("Enter");
         h.work();
         assert!(h.prompt().is_none());
-        assert_eq!(caret(h, "a.txt"), (1, 2));
+        assert_eq!(caret_position(h, "a.txt"), (1, 2));
         h.key("Alt+Left");
         h.settle();
-        assert_eq!(caret(h, "a.txt"), (0, 0));
-        jump(h, "a.txt:1:99");
-        assert_eq!(caret(h, "a.txt"), (0, 3));
-        jump(h, "a.txt:99");
-        assert_eq!(caret(h, "a.txt").0, 3);
+        assert_eq!(caret_position(h, "a.txt"), (0, 0));
+        open_found(h, "a.txt:1:99");
+        assert_eq!(caret_position(h, "a.txt"), (0, 3));
+        open_found(h, "a.txt:99");
+        assert_eq!(caret_position(h, "a.txt").0, 3);
     });
 }
 
-/// Нажатие с Shift по строке списка поиска файла открывает его рядом и закрывает строку.
+/// Нажатие с Shift по строке списка файлов открывает файл в другой панели и закрывает строку
+/// поиска.
 #[test]
 fn shift_press_in_the_file_list_opens_aside_and_closes_the_line() {
     in_both_orders(&[("a.txt", "a"), ("b.txt", "b")], |h| {
         h.open("a.txt", false);
         h.key("Ctrl+Shift+N");
         h.work();
-        let at = h.label(&INPUT_LINE, "b.txt");
+        let row_point = h.label(&INPUT_LINE, "b.txt");
         h.hold("Shift");
-        h.click_at(at, Button::Left);
+        h.click_at(row_point, Button::Left);
         h.hold("");
         h.work();
         assert!(h.prompt().is_none());
@@ -94,7 +97,7 @@ fn shift_press_in_the_file_list_opens_aside_and_closes_the_line() {
     });
 }
 
-/// Выключенный regex снимает ошибку шаблона и ищет тот же текст как есть.
+/// Выключенный regex убирает ошибку шаблона, и тот же текст ищется буквально.
 #[test]
 fn regex_switched_off_drops_the_error_and_finds_the_text_as_is() {
     in_both_orders(&[("a.txt", "a(b\n")], |h| {
@@ -103,66 +106,79 @@ fn regex_switched_off_drops_the_error_and_finds_the_text_as_is() {
         h.key("Alt+R");
         h.type_in("a(b");
         h.work();
-        let bad = h
+        let pattern_error = h
             .prompt()
             .unwrap()
             .pattern_error
             .clone()
             .expect("ошибка шаблона");
-        assert!(says(h, &bad), "{bad} {:?}", words(h));
-        assert_eq!(marks(h, "a.txt"), []);
+        assert!(
+            shows_text(h, &pattern_error),
+            "{pattern_error} {:?}",
+            panel_texts(h)
+        );
+        assert_eq!(highlighted_matches(h, "a.txt"), []);
         h.key("Alt+R");
         h.work();
         assert_eq!(h.prompt().unwrap().pattern_error, None);
-        assert!(!says(h, &bad));
-        assert_eq!(marks(h, "a.txt"), [(0, 0, 3)]);
+        assert!(!shows_text(h, &pattern_error));
+        assert_eq!(highlighted_matches(h, "a.txt"), [(0, 0, 3)]);
     });
 }
 
-/// Замена по проекту `with` вместо `what`, заменить все.
-fn swap(h: &mut Harness, what: &str, with: &str) {
+/// Заменяет `pattern` на `replacement` во всём проекте.
+fn replace_in_project(h: &mut Harness, pattern: &str, replacement: &str) {
     h.key("Ctrl+Shift+R");
     h.key("Ctrl+A");
-    h.type_in(with);
+    h.type_in(replacement);
     h.key("Tab");
     h.key("Ctrl+A");
-    h.type_in(what);
+    h.type_in(pattern);
     h.advance_and_wake(TYPING_DELAY);
     h.work();
-    assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
+    assert_eq!(
+        h.prompt().unwrap().rows.unwrap().count,
+        2,
+        "{:?}",
+        panel_texts(h)
+    );
     h.click_label(&INPUT_LINE, t(UiText::ReplaceAll));
     h.settle();
 }
 
-/// Закрытый файл не в UTF-8 пишется в своей кодировке; символ, которого в ней нет, файл не
-/// трогает, и отказ сказан. Первым в списке - открытый файл: предпросмотр стоит на нём.
+/// Закрытый файл не в UTF-8 записывается в своей кодировке. Если символа замены в ней нет, файл не
+/// меняется, и об отказе сказано. Предпросмотр показывает первый файл списка, а он уже открыт.
 #[test]
 fn closed_file_not_in_utf8_is_written_in_its_encoding_or_left_alone() {
     in_both_orders(&[("a.txt", "булок\n")], |h| {
         let cp1251 = pepe_core::FileEncoding::named("windows-1251").unwrap();
-        let encoded = |text: &str| encoded(text, cp1251);
-        fs::write(h.path("z.txt"), encoded(SAMPLE)).unwrap();
+        let to_cp1251 = |text: &str| encoded(text, cp1251);
+        fs::write(h.path("z.txt"), to_cp1251(SAMPLE)).unwrap();
         h.open("a.txt", false);
-        swap(h, "булок", "中");
-        assert_eq!(fs::read(h.path("z.txt")).unwrap(), encoded(SAMPLE));
+        replace_in_project(h, "булок", "中");
+        assert_eq!(fs::read(h.path("z.txt")).unwrap(), to_cp1251(SAMPLE));
         assert_eq!(h.text("z.txt"), "<закрыт>");
         let notice = h.notice();
-        let refused = |(said, tone): (&str, Tone)| said.contains("z.txt") && tone == Tone::Error;
-        assert!(notice.is_some_and(refused), "{notice:?}");
+        let is_refusal =
+            |(message, tone): (&str, Tone)| message.contains("z.txt") && tone == Tone::Error;
+        assert!(notice.is_some_and(is_refusal), "{notice:?}");
         h.key("Esc");
         h.open("a.txt", false);
         h.key("Ctrl+Z");
         assert_eq!(h.text("a.txt"), "булок\n");
-        swap(h, "булок", "пирожков");
-        let swapped = SAMPLE.replace("булок", "пирожков");
-        assert_eq!(fs::read(h.path("z.txt")).unwrap(), encoded(&swapped));
+        replace_in_project(h, "булок", "пирожков");
+        let replaced_text = SAMPLE.replace("булок", "пирожков");
+        assert_eq!(
+            fs::read(h.path("z.txt")).unwrap(),
+            to_cp1251(&replaced_text)
+        );
     });
 }
 
-/// Цветна ли каждая нарисованная строка `text` окошка.
-fn tints(h: &Harness, text: &str) -> Vec<bool> {
-    let drawn = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
-    let tints = drawn.iter().filter_map(|item| match item {
+/// Для каждой нарисованной в окошке строки `text` - раскрашена ли она.
+fn line_colored(h: &Harness, text: &str) -> Vec<bool> {
+    let items = h.exec.drawn(&INPUT_LINE).next().unwrap().items();
+    let is_colored = items.iter().filter_map(|item| match item {
         Item::Text {
             line,
             tint: Some(tint),
@@ -171,17 +187,18 @@ fn tints(h: &Harness, text: &str) -> Vec<bool> {
         _ => None,
     });
 
-    tints.collect()
+    is_colored.collect()
 }
 
-/// Строка чистой вкладки красится её цветами сразу; правленой - цветами файла с диска.
+/// Найденная строка вкладки без правок сразу раскрашена её цветами, а у вкладки с правками цвета
+/// берутся из файла на диске.
 #[test]
 fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_disk() {
     in_both_orders(&[("a.rs", "fn foo() {}\n"), ("c.txt", "shown\n")], |h| {
         h.open("a.rs", false);
         h.open("c.txt", false);
         h.grep("foo");
-        assert_eq!(tints(h, "fn foo() {}"), [true], "цвета вкладки");
+        assert_eq!(line_colored(h, "fn foo() {}"), [true], "цвета вкладки");
         h.key("Esc");
         h.work();
         h.open("a.rs", false);
@@ -192,40 +209,39 @@ fn found_line_of_a_clean_tab_is_coloured_at_once_and_of_an_edited_one_from_the_d
         h.parsed();
         h.grep("fn");
         assert_eq!(
-            tints(h, "fn foo() {}"),
+            line_colored(h, "fn foo() {}"),
             [false],
             "строки вкладки не те, что на диске"
         );
         h.work();
-        assert_eq!(tints(h, "fn foo() {}"), [true]);
+        assert_eq!(line_colored(h, "fn foo() {}"), [true]);
         assert!(h.parsed().contains(&"a.rs".to_owned()));
     });
 }
 
-/// Список, обрезанный по пределу, - с "+" в сводке; пока поиск идёт - "поиск…".
+/// Если список обрезан по пределу, в сводке после числа стоит "+", а пока поиск идёт, там "поиск…".
 #[test]
 fn cut_list_is_reported_with_a_plus_and_the_search_in_progress_too() {
-    let many = "x\n".repeat(LINES + 1);
-    in_both_orders(&[("a.txt", &many), ("c.txt", "shown\n")], |h| {
+    let long_text = "x\n".repeat(LINES + 1);
+    in_both_orders(&[("a.txt", &long_text), ("c.txt", "shown\n")], |h| {
         h.open("c.txt", false);
         h.key("Ctrl+Shift+F");
         h.type_in("x");
         h.advance_and_wake(TYPING_DELAY);
-        assert!(says(h, t(UiText::Searching)), "{:?}", words(h));
+        assert!(shows_text(h, t(UiText::Searching)), "{:?}", panel_texts(h));
         h.work();
         let rows = h.prompt().unwrap().rows.unwrap();
-        let status = Phrase::MatchesInFiles {
+        let summary = Phrase::MatchesInFiles {
             matches: rows.count,
             more: true,
             files: 1,
         };
         assert_eq!(rows.count, LINES);
-        assert!(says(h, &status.to_string()), "{:?}", words(h));
+        assert!(shows_text(h, &summary.to_string()), "{:?}", panel_texts(h));
     });
 }
 
-/// Отмена в строке поиска отменяет набор в поле и не уходит в правки вкладки; повтор - тоже в
-/// поле.
+/// Отмена и повтор в строке поиска относятся к набранному в ней, а правок вкладки не трогают.
 #[test]
 fn undo_in_the_search_line_leaves_the_edited_tab_alone() {
     in_both_orders(&[("a.rs", "a\n")], |h| {
@@ -248,8 +264,8 @@ fn undo_in_the_search_line_leaves_the_edited_tab_alone() {
     });
 }
 
-/// Смена проекта закрывает строку поиска; список файлов прежнего проекта, дочитанный после
-/// смены, отброшен, список нового - его файлы.
+/// Смена проекта закрывает строку поиска. Список файлов прежнего проекта, прочитанный уже после
+/// смены, отброшен, и в новом списке только файлы нового.
 #[test]
 fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
     let files = [("a.txt", "foo"), ("src/c.txt", "foo"), ("src/d.txt", "d")];
@@ -258,20 +274,25 @@ fn project_switch_drops_the_search_and_the_late_files_of_the_former_project() {
         h.work();
         h.key("Esc");
         h.key("Ctrl+Shift+N");
-        let late = h.run_works();
+        let late_works = h.run_works();
         let root = h.path("src");
         h.exec.set_project(root.clone());
         h.settle();
         assert_eq!(h.see::<Project>(&()), Some(&root));
         assert!(h.prompt().is_none());
-        h.finish(late);
+        h.finish(late_works);
         h.settle();
         assert!(h.prompt().is_none());
         h.key("Ctrl+Shift+N");
         h.work();
         assert_eq!(h.prompt().unwrap().kind, SearchKind::File);
-        assert_eq!(h.prompt().unwrap().rows.unwrap().count, 2, "{:?}", words(h));
-        assert!(!says(h, "a.txt"), "{:?}", words(h));
+        assert_eq!(
+            h.prompt().unwrap().rows.unwrap().count,
+            2,
+            "{:?}",
+            panel_texts(h)
+        );
+        assert!(!shows_text(h, "a.txt"), "{:?}", panel_texts(h));
         h.key("Esc");
         h.key("Ctrl+Shift+F");
         assert_eq!(

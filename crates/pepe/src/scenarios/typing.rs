@@ -1,4 +1,4 @@
-//! Набор, публикация, чтение соседом.
+//! Сценарии набора: что публикуется после ввода, что пересчитывается и что видят другие компоненты.
 
 use super::{
     harness::{Harness, in_both_orders},
@@ -18,11 +18,11 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
         h.open("b.rs", true);
         h.problems("a.rs", &[1]);
         h.settle();
-        let (a, b) = (h.path("a.rs"), h.path("b.rs"));
+        let (edited_path, other_path) = (h.path("a.rs"), h.path("b.rs"));
         h.click(&h.text_area("a.rs"), 0, 0);
         h.exec.counts.views.clear();
-        let before = h.see::<Text>(&a).unwrap().revision();
-        // Один сырой ввод, без работы очередей после него.
+        let initial_revision = h.see::<Text>(&edited_path).unwrap().revision();
+        // Обработан только сам ввод, очереди работ ещё не исполнялись.
         h.key("Enter");
 
         assert_eq!(h.text("a.rs"), "\nfn a() {}\nlet b;\n");
@@ -31,16 +31,16 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
             [(2, "замечание 1".into())],
             "замечание сдвинуто тем же тактом"
         );
-        assert_eq!(h.see::<Caret>(&a).unwrap().position.line, 1);
+        assert_eq!(h.see::<Caret>(&edited_path).unwrap().position.line, 1);
         assert_eq!(
-            h.see::<Journal>(&a)
+            h.see::<Journal>(&edited_path)
                 .unwrap()
-                .changes_since(before)
+                .changes_since(initial_revision)
                 .unwrap()
                 .len(),
             1
         );
-        let texts = [
+        let view_types = [
             ViewTypeId::Text,
             ViewTypeId::Viewport,
             ViewTypeId::Caret,
@@ -48,18 +48,18 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
             ViewTypeId::Area,
             ViewTypeId::Problems,
         ];
-        for view_type in texts {
+        for view_type in view_types {
             let recomputed: Vec<_> = h
                 .exec
                 .counts
                 .views
                 .iter()
-                .filter(|(key, _)| key.view_type() == view_type)
+                .filter(|(view_id, _)| view_id.view_type() == view_type)
                 .collect();
             assert_eq!(recomputed.len(), 1, "{recomputed:?}");
             assert_eq!(*recomputed[0].1, 1, "{recomputed:?}");
         }
-        assert!(!h.exec.counts.views.contains_key(&ViewId::Text(b)));
+        assert!(!h.exec.counts.views.contains_key(&ViewId::Text(other_path)));
     });
 }
 
@@ -67,7 +67,7 @@ fn neighbour_sees_the_edit_in_the_same_tick_and_only_this_text_is_recomputed() {
 fn undo_returns_the_text_and_the_journal_goes_on() {
     in_both_orders(&[("a.rs", "ab")], |h| {
         h.open("a.rs", false);
-        let opened = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
+        let initial_revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
         h.key("x");
         assert!(h.dirty("a.rs"));
         h.key("Ctrl+Z");
@@ -75,7 +75,7 @@ fn undo_returns_the_text_and_the_journal_goes_on() {
         assert_eq!(
             h.see::<Journal>(&h.path("a.rs"))
                 .unwrap()
-                .changes_since(opened)
+                .changes_since(initial_revision)
                 .unwrap()
                 .len(),
             2
@@ -118,12 +118,12 @@ fn saving_clears_the_mark_and_keeps_the_content_name() {
         h.open("a.rs", false);
         h.key("x");
         let revision = h.see::<Text>(&h.path("a.rs")).unwrap().revision();
-        let opened = h.see::<Text>(&h.path("a.rs")).unwrap().disk;
+        let initial_stamp = h.see::<Text>(&h.path("a.rs")).unwrap().disk;
         h.key("Ctrl+S");
         h.settle();
         let text = h.see::<Text>(&h.path("a.rs")).unwrap();
         assert_eq!((text.dirty, text.revision()), (false, revision));
-        assert_ne!(text.disk, opened);
+        assert_ne!(text.disk, initial_stamp);
         assert_eq!(h.on_disk("a.rs"), "xa");
         h.watched(&["a.rs"]);
         h.settle();
@@ -131,7 +131,7 @@ fn saving_clears_the_mark_and_keeps_the_content_name() {
     });
 }
 
-/// Получатели события читают опубликованное на начало рассылки.
+/// Все получатели события видят то, что было опубликовано до начала его рассылки.
 #[test]
 fn receivers_of_one_event_read_the_same_whatever_their_order() {
     in_both_orders(&[], |h| {
@@ -155,11 +155,15 @@ fn journal_of_two_hundred_carets_stays_within_its_limit() {
     }
     let path = h.path("a.txt");
     assert_eq!(h.text("a.txt").matches('x').count(), 20_000);
-    let len = h.see::<Journal>(&path).unwrap().remembered();
-    assert!(len <= (MAX_CHUNKS + 1) * CHUNK_SIZE, "{len}");
+    let chunk_total = h.see::<Journal>(&path).unwrap().remembered();
+    assert!(
+        chunk_total <= (MAX_CHUNKS + 1) * CHUNK_SIZE,
+        "{chunk_total}"
+    );
 }
 
-/// Кадр просит и исчезновение вида: `Writing` пропал, ничего не появилось.
+/// Кадр рисуется и тогда, когда вид только исчез: `PendingWrite` пропал, а нового ничего не
+/// появилось.
 #[test]
 fn vanished_instance_asks_for_a_frame() {
     in_both_orders(&[("a.txt", "a")], |h| {
@@ -167,28 +171,29 @@ fn vanished_instance_asks_for_a_frame() {
         h.key("x");
         h.rewrite("a.txt", "чужое");
         h.key("Ctrl+S");
-        let refused = h.run_works();
-        let frames = h.exec.frame_count();
-        h.finish(refused);
+        let finished_writes = h.run_works();
+        let initial_count = h.exec.frame_count();
+        h.finish(finished_writes);
         assert!(h.see::<PendingWrite>(&h.path("a.txt")).is_none());
-        assert_eq!(h.exec.frame_count(), frames + 1);
+        assert_eq!(h.exec.frame_count(), initial_count + 1);
     });
 }
 
-/// Щелчок ставит курсор на ближнюю границу, наведение спрашивает о символе под указателем.
+/// Нажатие ставит курсор у ближайшей границы символа, а подсказка спрашивает о символе под
+/// указателем.
 #[test]
 fn click_takes_the_near_edge_and_hover_takes_the_sign() {
     in_both_orders(&[("a.rs", "a+b\n")], |h| {
         h.open("a.rs", false);
-        let area = h.text_area("a.rs");
-        let cell = h.at(&area, 0, 2).x - h.at(&area, 0, 1).x;
-        let mut at = h.at(&area, 0, 0);
-        at.x += cell / 2.0;
-        h.exec.move_pointer(at);
+        let text_area = h.text_area("a.rs");
+        let cell_width = h.at(&text_area, 0, 2).x - h.at(&text_area, 0, 1).x;
+        let mut point = h.at(&text_area, 0, 0);
+        point.x += cell_width / 2.0;
+        h.exec.move_pointer(point);
         h.advance_and_wake(pepe_lib::hints::hover::HOVER_DELAY);
         h.settle();
         assert!(h.hint().unwrap().starts_with('a'));
-        h.click_at(at, Button::Left);
+        h.click_at(point, Button::Left);
         let position = h.see::<Caret>(&h.path("a.rs")).unwrap().position;
         assert_eq!(position.column, 1);
     });
@@ -200,24 +205,24 @@ fn long_line_is_wrapped_by_the_place_and_the_caret_stays_on_the_screen() {
         h.configure(|settings| settings.wrap = true);
         h.open("a.rs", false);
         let path = h.path("a.rs");
-        let rows = |h: &Harness| {
+        let row_count = |h: &Harness| {
             h.see::<crate::texts::view::Viewport>(&path)
                 .unwrap()
                 .rows
                 .len()
         };
-        let wide = rows(h);
+        let full_width_rows = row_count(h);
         assert!(
-            wide > 1,
+            full_width_rows > 1,
             "перенос и у текста, место которого опубликовано раньше него"
         );
         h.open("b.rs", true);
-        assert!(rows(h) > wide, "панель уже - рядов больше");
+        assert!(row_count(h) > full_width_rows, "панель уже - рядов больше");
         h.click(&h.text_area("a.rs"), 0, 0);
-        for _ in 0..rows(h) {
+        for _ in 0..row_count(h) {
             h.key("Down");
         }
-        let line = h.see::<Caret>(&path).unwrap().position;
-        assert!(line.column > 0, "вниз - по рядам переноса");
+        let position = h.see::<Caret>(&path).unwrap().position;
+        assert!(position.column > 0, "вниз - по рядам переноса");
     });
 }
