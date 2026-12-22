@@ -33,7 +33,7 @@ const NEEDLE: &str = "needle";
 const WINDOWS: [(&str, (usize, usize), f64); 2] =
     [("1080p", (1920, 1080), 1.0), ("4K", (3840, 2160), 2.0)];
 
-/// Что происходит в замере и пороги p99 в окнах `WINDOWS`, мс.
+/// Что происходит в замере и пороги в окнах `WINDOWS`, мс: p99 с запасом 10%.
 struct Scene {
     name: &'static str,
     limits: [f64; 2],
@@ -43,52 +43,52 @@ struct Scene {
 const SCENES: [Scene; 10] = [
     Scene {
         name: "набор буквы",
-        limits: [9.0, 9.0],
+        limits: [4.56, 2.92],
         run: typing,
     },
     Scene {
         name: "мигание курсора",
-        limits: [9.0, 9.0],
+        limits: [1.09, 0.6],
         run: blinking,
     },
     Scene {
         name: "стрелка вниз и вверх",
-        limits: [9.0, 9.0],
+        limits: [1.41, 2.11],
         run: arrows,
     },
     Scene {
         name: "колесо, плавная прокрутка",
-        limits: [9.0, 9.0],
+        limits: [3.39, 10.98],
         run: wheel,
     },
     Scene {
         name: "наведение на вкладку",
-        limits: [9.0, 9.0],
+        limits: [0.63, 0.71],
         run: hovered_tabs,
     },
     Scene {
         name: "наведение на кнопку окна",
-        limits: [9.0, 9.0],
+        limits: [0.5, 0.6],
         run: hovered_window_buttons,
     },
     Scene {
         name: "значок работы",
-        limits: [9.0, 9.0],
+        limits: [0.71, 0.56],
         run: spinner,
     },
     Scene {
         name: "поиск в файле, буква",
-        limits: [9.0, 9.0],
+        limits: [4.32, 8.14],
         run: search_in_file,
     },
     Scene {
         name: "поиск по проекту, стрелка",
-        limits: [9.0, 9.0],
+        limits: [6.63, 9.84],
         run: search_in_project,
     },
     Scene {
         name: "перетаскивание настроек",
-        limits: [90.0, 90.0],
+        limits: [7.44, 15.34],
         run: settings_drag,
     },
 ];
