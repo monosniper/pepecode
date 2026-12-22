@@ -1,6 +1,5 @@
-//! Вкладка "Клавиши" экрана настроек сырым вводом: вердикты записи и её прерывание, "+" как
-//! переключатель окошка записи, поиск по нажатию, сброс строки и снятие сочетания, клавиши поля
-//! поиска, вставка в него.
+//! Вкладка "Клавиши" экрана настроек: запись сочетания и её прерывание, кнопка "+", поиск по
+//! нажатию, сброс и снятие сочетаний, поле поиска и вставка в него.
 
 use std::fs;
 
@@ -28,101 +27,103 @@ use crate::{
     settings_screen::view::{SCREEN, SettingsState},
 };
 
-/// Два изменённых сочетания записи.
-const KEYED: &str = "key.edit.duplicate = Alt+D\nkey.find.file = Ctrl+P\n";
+/// Настройки, в которых изменены два сочетания.
+const CHANGED_SHORTCUTS: &str = "key.edit.duplicate = Alt+D\nkey.find.file = Ctrl+P\n";
 
 const FILES: &[(&str, &str)] = &[("a.txt", "а\n")];
 
-/// Высота поля поиска и отрезков вкладки: около неё переключатель и "Сбросить все".
+/// Точка на высоте поля поиска: рядом с ней переключатель поиска по нажатию и "Сбросить все".
 const HEADER_POINT: Point = Point { x: 0.0, y: 110.0 };
 
-/// Файл настроек `KEYED`, он же - действующие настройки.
-fn keyed(h: &mut Harness) {
+/// Записывает `CHANGED_SHORTCUTS` в файл настроек и применяет их.
+fn apply_changed_shortcuts(h: &mut Harness) {
     let file = h.settings_file();
     fs::create_dir_all(file.parent().unwrap()).unwrap();
-    fs::write(&file, KEYED).unwrap();
-    h.configure(|now| {
-        *now = settings::parse(KEYED).0;
-        now.inlays = false;
+    fs::write(&file, CHANGED_SHORTCUTS).unwrap();
+    h.configure(|current| {
+        *current = settings::parse(CHANGED_SHORTCUTS).0;
+        current.inlays = false;
     });
 }
 
-/// Показан текст, открыта вкладка "Клавиши".
-fn keys_tab(h: &mut Harness) {
+/// Открывает текст, а поверх него - вкладку "Клавиши".
+fn open_keys_tab(h: &mut Harness) {
     h.open("a.txt", false);
     h.key("Ctrl+Comma");
     h.key("Tab");
-    assert_eq!(section(h), Some(1));
+    assert_eq!(selected_section(h), Some(1));
 }
 
-fn section(h: &Harness) -> Option<usize> {
+fn selected_section(h: &Harness) -> Option<usize> {
     h.see::<SettingsState>(&()).map(|it| it.selected.0)
 }
 
-fn shortcuts(h: &Harness, act: KeyAction) -> Vec<String> {
+fn shortcuts(h: &Harness, action: KeyAction) -> Vec<String> {
     let keymap = h.see::<Keymap>(&()).unwrap();
 
     keymap
-        .shortcuts(act)
+        .shortcuts(action)
         .iter()
         .map(ToString::to_string)
         .collect()
 }
 
-fn on_file(h: &Harness) -> String {
+fn settings_text(h: &Harness) -> String {
     fs::read_to_string(h.settings_file()).unwrap_or_default()
 }
 
-/// Надписи экрана: соседние куски одной строки слиты, с верхом.
-fn words(h: &Harness) -> Vec<(String, i32, f32)> {
-    let mut words: Vec<(String, i32, f32)> = Vec::new();
-    for drawn in h.exec.drawn(&SCREEN) {
-        let mut end = f32::MIN;
-        for it in drawn.texts() {
-            match words.last_mut() {
-                Some((text, top, _)) if *top == it.top && (it.left - end).abs() < 1.0 => {
-                    text.push_str(it.text);
+/// Надписи экрана с верхом и левым краем; соседние куски одной строки слиты в одну надпись.
+fn screen_texts(h: &Harness) -> Vec<(String, i32, f32)> {
+    let mut texts: Vec<(String, i32, f32)> = Vec::new();
+    for draw_list in h.exec.drawn(&SCREEN) {
+        let mut last_right = f32::MIN;
+        for item in draw_list.texts() {
+            match texts.last_mut() {
+                Some((text, top, _))
+                    if *top == item.top && (item.left - last_right).abs() < 1.0 =>
+                {
+                    text.push_str(item.text);
                 }
-                _ => words.push((it.text.to_owned(), it.top, it.left)),
+                _ => texts.push((item.text.to_owned(), item.top, item.left)),
             }
-            end = it.left + it.width;
+            last_right = item.left + item.width;
         }
     }
 
-    words
+    texts
 }
 
-fn drawn(h: &Harness, text: &str) -> bool {
-    words(h).iter().any(|(it, ..)| it == text)
+fn is_drawn(h: &Harness, text: &str) -> bool {
+    screen_texts(h).iter().any(|(it, ..)| it == text)
 }
 
-/// Действия, чьи имена видны в списке: правее разделов, ниже поля и отрезков.
-fn acts(h: &Harness) -> Vec<KeyAction> {
-    let words = words(h);
-    let words: Vec<&String> = (words.iter())
+/// Действия, чьи имена видны в списке: он правее разделов и ниже поля поиска.
+fn visible_actions(h: &Harness) -> Vec<KeyAction> {
+    let texts = screen_texts(h);
+    let names: Vec<&String> = (texts.iter())
         .filter(|(_, top, left)| *left > 300.0 && *top > 140)
         .map(|(it, ..)| it)
         .collect();
-    let shown = |act: &&KeyAction| words.iter().any(|it| *it == act.name());
+    let is_visible = |action: &&KeyAction| names.iter().any(|it| *it == action.name());
 
-    KeyAction::ALL.iter().filter(shown).copied().collect()
+    KeyAction::ALL.iter().filter(is_visible).copied().collect()
 }
 
-/// Место экрана под точкой.
-fn under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
+/// Что на экране настроек под точкой.
+fn spot_under(h: &mut Harness, at: Point) -> Option<SettingsSpot> {
     h.exec.move_pointer(at);
-    let over = h
+    let hovered = h
         .see::<PointerTarget>(&())
-        .and_then(|hovered| hovered.hovered.clone());
+        .and_then(|target| target.hovered.clone());
 
-    match over {
+    match hovered {
         Some((_, HitSpot::Settings(spot))) => Some(spot),
         _ => None,
     }
 }
 
-/// Точка окна не дальше 120 точек по высоте от `near`, под которой место `wanted`.
-fn found(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
+/// Ищет точку, под которой стоит `wanted`, не дальше 120 точек по высоте от `near`.
+fn find_spot(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
     let wanted = SettingsSpot::Spot(SettingsPart::Keys(wanted));
     let rows = (near.y - 120.0).max(2.0) as usize..(near.y + 120.0).min(HEIGHT) as usize;
     for y in rows.step_by(5) {
@@ -131,7 +132,7 @@ fn found(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
                 x: x as f64 + 0.5,
                 y: y as f64 + 0.5,
             };
-            if under(h, at) == Some(wanted) {
+            if spot_under(h, at) == Some(wanted) {
                 return Some(at);
             }
         }
@@ -140,28 +141,32 @@ fn found(h: &mut Harness, wanted: KeySpot, near: Point) -> Option<Point> {
     None
 }
 
-/// Место вкладки на строке действия `act`, какое отбирает `pick`, и его точка.
-fn on_row(h: &mut Harness, act: KeyAction, pick: fn(KeySpot) -> bool) -> (KeySpot, Point) {
-    let words = words(h);
-    let (_, top, _) = words
+/// Ищет в строке действия `action` место, которое подходит `is_wanted`, и возвращает его точку.
+fn spot_in_row(
+    h: &mut Harness,
+    action: KeyAction,
+    is_wanted: fn(KeySpot) -> bool,
+) -> (KeySpot, Point) {
+    let texts = screen_texts(h);
+    let (_, top, _) = texts
         .iter()
-        .find(|(it, ..)| it == act.name())
-        .unwrap_or_else(|| panic!("строки {act:?} нет: {words:?}"));
+        .find(|(it, ..)| it == action.name())
+        .unwrap_or_else(|| panic!("строки {action:?} нет: {texts:?}"));
     for dy in [4.0, 8.0, 12.0] {
         for x in (2..WIDTH as usize).step_by(2) {
             let at = Point {
                 x: x as f64 + 0.5,
                 y: f64::from(*top) + dy,
             };
-            if let Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) = under(h, at)
-                && pick(spot)
+            if let Some(SettingsSpot::Spot(SettingsPart::Keys(spot))) = spot_under(h, at)
+                && is_wanted(spot)
             {
                 return (spot, at);
             }
         }
     }
 
-    panic!("места на строке {act:?} нет")
+    panic!("места на строке {action:?} нет")
 }
 
 fn click(h: &mut Harness, at: Point) {
@@ -170,116 +175,134 @@ fn click(h: &mut Harness, at: Point) {
 }
 
 fn click_spot(h: &mut Harness, wanted: KeySpot, near: Point) {
-    let at = found(h, wanted, near).unwrap_or_else(|| panic!("{wanted:?} не нашлось"));
+    let at = find_spot(h, wanted, near).unwrap_or_else(|| panic!("{wanted:?} не нашлось"));
     click(h, at);
 }
 
-/// Столкновение: "Уже у ..." и "Заменить"; Esc останавливает запись, ещё Esc закрывает
-/// окошко записи; своё же сочетание - "Уже назначено" без главной кнопки; потеря фокуса окна
-/// прерывает запись; "+" закрывает открытое им окошко записи; "Подтвердить" пишет обе строки.
+/// Сочетание другого действия: показано, чьё оно, и предложена замена, которая пишет обе строки
+/// файла. Своё же сочетание: "Уже назначено". Запись прерывают Esc и потеря фокуса окном, а окошко
+/// записи закрывают второй Esc и повторное нажатие "+".
 #[test]
 fn collision_offers_replace_and_writes_both_lines() {
     in_both_orders(FILES, |h| {
-        keyed(h);
+        apply_changed_shortcuts(h);
         h.focus_window(true);
-        keys_tab(h);
+        open_keys_tab(h);
         h.type_in(KeyAction::CodeSignature.name());
-        let (_, add) = on_row(h, KeyAction::CodeSignature, |it| {
+        let (_, add_button) = spot_in_row(h, KeyAction::CodeSignature, |it| {
             matches!(it, KeySpot::Add(_))
         });
-        click(h, add);
+        click(h, add_button);
         h.key("Ctrl+B");
-        let taken = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
-        assert!(drawn(h, &taken), "{:?}", words(h));
-        assert!(drawn(h, t(UiText::Replace)));
+        let taken_message = Phrase::ShortcutTakenBy(&KeyAction::CodeDefinition.name()).to_string();
+        assert!(is_drawn(h, &taken_message), "{:?}", screen_texts(h));
+        assert!(is_drawn(h, t(UiText::Replace)));
         h.key("Esc");
-        assert!(!drawn(h, &taken), "запись не остановлена");
-        let plus = found(h, KeySpot::PopupAdd, add).expect("поверхность закрыта");
-        let open = |h: &mut Harness| {
-            under(h, plus) == Some(SettingsSpot::Spot(SettingsPart::Keys(KeySpot::PopupAdd)))
+        assert!(!is_drawn(h, &taken_message), "запись не остановлена");
+        let popup_button =
+            find_spot(h, KeySpot::PopupAdd, add_button).expect("поверхность закрыта");
+        let is_popup_open = |h: &mut Harness| {
+            spot_under(h, popup_button)
+                == Some(SettingsSpot::Spot(SettingsPart::Keys(KeySpot::PopupAdd)))
         };
         h.key("Esc");
-        assert!(!open(h), "поверхность осталась");
-        assert_eq!(section(h), Some(1));
-        click(h, add);
+        assert!(!is_popup_open(h), "поверхность осталась");
+        assert_eq!(selected_section(h), Some(1));
+        click(h, add_button);
         h.key("Ctrl+P");
-        assert!(drawn(h, t(UiText::AlreadySet)), "{:?}", words(h));
-        assert!(!drawn(h, t(UiText::Replace)) && !drawn(h, t(UiText::Assign)));
+        assert!(is_drawn(h, t(UiText::AlreadySet)), "{:?}", screen_texts(h));
+        assert!(!is_drawn(h, t(UiText::Replace)) && !is_drawn(h, t(UiText::Assign)));
         h.focus_window(false);
         h.settle();
-        assert!(!drawn(h, t(UiText::AlreadySet)), "запись не прервана");
-        assert!(open(h));
+        assert!(!is_drawn(h, t(UiText::AlreadySet)), "запись не прервана");
+        assert!(is_popup_open(h));
         h.focus_window(true);
         h.settle();
-        click(h, add);
-        assert!(!open(h), "\"+\" не закрыл поверхность");
-        click(h, add);
+        click(h, add_button);
+        assert!(!is_popup_open(h), "\"+\" не закрыл поверхность");
+        click(h, add_button);
         h.key("Ctrl+B");
-        click_spot(h, KeySpot::Confirm, add);
+        click_spot(h, KeySpot::Confirm, add_button);
         h.work();
         assert!(shortcuts(h, KeyAction::CodeDefinition).is_empty());
         assert_eq!(shortcuts(h, KeyAction::CodeSignature), ["Ctrl+P", "Ctrl+B"]);
-        let stored = settings::parse(&on_file(h)).0.keymap;
-        assert!(stored.shortcuts(KeyAction::CodeDefinition).is_empty());
-        let stored: Vec<String> = (stored.shortcuts(KeyAction::CodeSignature).iter())
+        let stored_keymap = settings::parse(&settings_text(h)).0.keymap;
+        assert!(
+            stored_keymap
+                .shortcuts(KeyAction::CodeDefinition)
+                .is_empty()
+        );
+        let stored: Vec<String> = (stored_keymap.shortcuts(KeyAction::CodeSignature).iter())
             .map(ToString::to_string)
             .collect();
         assert_eq!(stored, ["Ctrl+P", "Ctrl+B"]);
     });
 }
 
-/// Поиск по нажатию: пойманное нажатие не исполнено, список - действия последнего; повторный
-/// щелчок и Esc выключают поиск, вкладка остаётся.
+/// Поиск по нажатию показывает действия последнего нажатого сочетания, но самих действий не
+/// исполняет. Выключают его повторный щелчок и Esc, а вкладка остаётся открытой.
 #[test]
 fn search_by_press_finds_the_last_stroke_and_toggles_off() {
     in_both_orders(FILES, |h| {
-        keyed(h);
-        keys_tab(h);
+        apply_changed_shortcuts(h);
+        open_keys_tab(h);
         let tabs = h.tabs();
-        let all = acts(h);
-        assert!(all.len() > 1);
+        let all_actions = visible_actions(h);
+        assert!(all_actions.len() > 1);
         click_spot(h, KeySpot::ByPress, HEADER_POINT);
         h.key("Ctrl+W");
         h.key("Alt+D");
-        assert_eq!(acts(h), [KeyAction::EditDuplicate]);
+        assert_eq!(visible_actions(h), [KeyAction::EditDuplicate]);
         assert_eq!(h.tabs(), tabs, "Ctrl+W исполнено");
         click_spot(h, KeySpot::ByPress, HEADER_POINT);
-        assert_eq!(acts(h), all, "поиск по нажатию не выключен");
+        assert_eq!(
+            visible_actions(h),
+            all_actions,
+            "поиск по нажатию не выключен"
+        );
         click_spot(h, KeySpot::ByPress, HEADER_POINT);
         h.key("Esc");
         h.key("Alt+D");
-        assert_eq!(acts(h), all, "Esc не выключил поиск по нажатию");
-        assert_eq!(section(h), Some(1));
+        assert_eq!(
+            visible_actions(h),
+            all_actions,
+            "Esc не выключил поиск по нажатию"
+        );
+        assert_eq!(selected_section(h), Some(1));
         assert_eq!(h.tabs(), tabs);
     });
 }
 
-/// "Сбросить" у строки пишет сразу, без окошка; "Сбросить все" - после окошка; крестик второй
-/// плашки сочетания снимает её сочетание.
+/// "Сбросить" у строки пишет файл сразу, "Сбросить все" - после вопроса. Крестик у второго
+/// сочетания снимает только его.
 #[test]
 fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
     in_both_orders(FILES, |h| {
-        keyed(h);
-        keys_tab(h);
+        apply_changed_shortcuts(h);
+        open_keys_tab(h);
         h.type_in(KeyAction::EditDuplicate.name());
-        let (_, reset) = on_row(h, KeyAction::EditDuplicate, |it| {
+        let (_, reset_button) = spot_in_row(h, KeyAction::EditDuplicate, |it| {
             matches!(it, KeySpot::Reset(_))
         });
-        click(h, reset);
+        click(h, reset_button);
         assert_eq!(h.title(), None, "окошко у сброса строки");
-        let usual = Bindings::default();
-        let usual = |act: KeyAction| -> Vec<String> {
-            usual
-                .shortcuts(act)
+        let defaults = Bindings::default();
+        let default_shortcuts = |action: KeyAction| -> Vec<String> {
+            defaults
+                .shortcuts(action)
                 .iter()
                 .map(ToString::to_string)
                 .collect()
         };
         assert_eq!(
             shortcuts(h, KeyAction::EditDuplicate),
-            usual(KeyAction::EditDuplicate)
+            default_shortcuts(KeyAction::EditDuplicate)
         );
-        assert!(!on_file(h).contains("key.edit.duplicate"), "{}", on_file(h));
+        assert!(
+            !settings_text(h).contains("key.edit.duplicate"),
+            "{}",
+            settings_text(h)
+        );
         assert!(
             h.see::<Keymap>(&())
                 .unwrap()
@@ -295,29 +318,37 @@ fn reset_of_a_line_and_the_chip_cross_are_stored_at_once() {
                 .unwrap()
                 .is_changed(KeyAction::FindFile)
         );
-        assert!(!on_file(h).contains("key.find.file"), "{}", on_file(h));
+        assert!(
+            !settings_text(h).contains("key.find.file"),
+            "{}",
+            settings_text(h)
+        );
         h.key("Ctrl+A");
         h.type_in(KeyAction::EditRedo.name());
-        let (_, cross) = on_row(h, KeyAction::EditRedo, |it| {
+        let (_, remove_button) = spot_in_row(h, KeyAction::EditRedo, |it| {
             matches!(it, KeySpot::Remove(_, 1))
         });
-        click(h, cross);
+        click(h, remove_button);
         assert_eq!(shortcuts(h, KeyAction::EditRedo), ["Ctrl+Shift+Z"]);
-        assert!(on_file(h).contains("key.edit.redo"), "{}", on_file(h));
+        assert!(
+            settings_text(h).contains("key.edit.redo"),
+            "{}",
+            settings_text(h)
+        );
     });
 }
 
-/// На вкладке "Клавиши": Tab и Shift+Tab - разделы, стрелка вниз - следующая строка (её и
-/// получает записанное сочетание), Ctrl+, закрывает экран.
+/// Tab и Shift+Tab переключают разделы, стрелка вниз выбирает следующую строку, и записанное
+/// сочетание достаётся ей. Ctrl+, закрывает экран.
 #[test]
 fn tab_switches_sections_and_down_picks_the_next_line() {
     in_both_orders(FILES, |h| {
-        keyed(h);
-        keys_tab(h);
+        apply_changed_shortcuts(h);
+        open_keys_tab(h);
         h.key("Tab");
-        assert_eq!(section(h), Some(2));
+        assert_eq!(selected_section(h), Some(2));
         h.key("Shift+Tab");
-        assert_eq!(section(h), Some(1));
+        assert_eq!(selected_section(h), Some(1));
         let keymap = h.see::<Keymap>(&()).unwrap().clone();
         let problems = h
             .see::<CurrentSettings>(&())
@@ -325,63 +356,62 @@ fn tab_switches_sections_and_down_picks_the_next_line() {
             .settings
             .key_problems
             .clone();
-        let facts = KeymapInfo {
+        let info = KeymapInfo {
             keymap: &keymap,
             problems: &problems,
         };
-        let lines = KeysPage::<Field>::default().lines(facts);
-        let order: Vec<KeyAction> = lines.iter().filter_map(|it| it.act()).collect();
+        let lines = KeysPage::<Field>::default().lines(info);
+        let actions: Vec<KeyAction> = lines.iter().filter_map(|it| it.act()).collect();
         h.key("Down");
         h.key("Enter");
         h.key("Enter");
         h.key("Alt+Shift+D");
         h.key("Enter");
         h.work();
-        assert!(shortcuts(h, order[1]).contains(&"Alt+Shift+D".to_owned()));
-        assert!(!shortcuts(h, order[0]).contains(&"Alt+Shift+D".to_owned()));
-        assert_eq!(section(h), Some(1));
+        assert!(shortcuts(h, actions[1]).contains(&"Alt+Shift+D".to_owned()));
+        assert!(!shortcuts(h, actions[0]).contains(&"Alt+Shift+D".to_owned()));
+        assert_eq!(selected_section(h), Some(1));
         h.key("Ctrl+Comma");
-        assert_eq!(section(h), None);
+        assert_eq!(selected_section(h), None);
     });
 }
 
-/// Поле поиска вкладки берёт буквы, Ctrl+A и Backspace; Alt+1 - не его: вкладка та же, поле
-/// пусто, буквы - по-прежнему в поле.
+/// Поле поиска берёт буквы, Ctrl+A и Backspace. Alt+1 оно не берёт, но и вкладка не меняется.
 #[test]
 fn search_field_takes_its_keys_and_alt_1_keeps_the_tab() {
     in_both_orders(FILES, |h| {
-        keyed(h);
-        keys_tab(h);
-        let all = acts(h);
+        apply_changed_shortcuts(h);
+        open_keys_tab(h);
+        let all_actions = visible_actions(h);
         h.key("A");
-        assert!(drawn(h, "A"), "{:?}", words(h));
-        assert_ne!(acts(h), all);
+        assert!(is_drawn(h, "A"), "{:?}", screen_texts(h));
+        assert_ne!(visible_actions(h), all_actions);
         h.key("Ctrl+A");
         h.key("Backspace");
-        assert!(!drawn(h, "A"));
-        assert_eq!(acts(h), all);
+        assert!(!is_drawn(h, "A"));
+        assert_eq!(visible_actions(h), all_actions);
         h.key("Alt+1");
-        assert_eq!(section(h), Some(1));
-        assert_eq!(acts(h), all);
+        assert_eq!(selected_section(h), Some(1));
+        assert_eq!(visible_actions(h), all_actions);
         assert_eq!(h.text("a.txt"), "а\n");
         h.key("B");
-        assert!(drawn(h, "B"), "{:?}", words(h));
+        assert!(is_drawn(h, "B"), "{:?}", screen_texts(h));
     });
 }
 
-/// Ctrl+V на вкладке: текст буфера - в поле поиска, список по нему.
+/// Ctrl+V вставляет текст в поле поиска, и список показывает найденное.
 #[test]
 fn paste_goes_into_the_search_field() {
     in_both_orders(FILES, |h| {
-        keyed(h);
+        apply_changed_shortcuts(h);
         h.copy_from_outside("дубл");
-        keys_tab(h);
+        open_keys_tab(h);
         h.key("Ctrl+V");
         h.work();
-        assert!(drawn(h, "дубл"), "{:?}", words(h));
-        let shown = acts(h);
-        assert!(shown.contains(&KeyAction::EditDuplicate), "{shown:?}");
-        assert!(!shown.contains(&KeyAction::CodeDefinition), "{shown:?}");
+        assert!(is_drawn(h, "дубл"), "{:?}", screen_texts(h));
+        let actions = visible_actions(h);
+        assert!(actions.contains(&KeyAction::EditDuplicate), "{actions:?}");
+        assert!(!actions.contains(&KeyAction::CodeDefinition), "{actions:?}");
         assert_eq!(h.text("a.txt"), "а\n");
     });
 }

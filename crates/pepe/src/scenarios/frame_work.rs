@@ -1,5 +1,6 @@
-//! Объём работы на горячих путях: сколько видов, раскладок, строк текста и рисования стоит одно
-//! событие ввода. От машины он не зависит, поэтому проверяется верхней границей.
+//! Сколько работы делает одно событие ввода: сколько видов, раскладок, строк текста и элементов
+//! рисования оно пересчитывает. От скорости машины это не зависит, поэтому проверяется верхняя
+//! граница.
 
 use std::{collections::BTreeMap, time::Duration};
 
@@ -28,28 +29,28 @@ struct Limits {
     layouts: &'static [(CountedLayout, usize)],
 }
 
-/// Набор буквы: заново раскладывается не больше видимых строк.
+/// Набор буквы заново раскладывает не больше видимых строк.
 const TYPING: Limits = Limits {
     views: 18,
     laid_lines: VISIBLE_ROWS,
     drawn_items: 140,
     layouts: &[(CountedLayout::TabBar, 2), (CountedLayout::CodeRows, 5)],
 };
-/// Щелчок колеса: заново раскладываются строки, которые он показал, и их номера.
+/// Щелчок колеса заново раскладывает только строки, которые он показал, и их номера.
 const WHEEL: Limits = Limits {
     views: 14,
     laid_lines: 2 * WHEEL_ROWS + 2,
     drawn_items: 140,
     layouts: &[(CountedLayout::TabBar, 2), (CountedLayout::CodeRows, 7)],
 };
-/// Кадр плавной прокрутки: виды не меняются.
+/// Кадр плавной прокрутки видов не меняет.
 const WHEEL_FRAME: Limits = Limits {
     views: 0,
     laid_lines: 2 * WHEEL_ROWS,
     drawn_items: 140,
     layouts: &[(CountedLayout::TabBar, 2), (CountedLayout::CodeRows, 4)],
 };
-/// Движение экрана настроек за шапку: текст не раскладывается совсем.
+/// Перетаскивание экрана настроек за шапку не раскладывает текст совсем.
 const SETTINGS_DRAG: Limits = Limits {
     views: 5,
     laid_lines: 0,
@@ -61,7 +62,7 @@ const SETTINGS_DRAG: Limits = Limits {
         (CountedLayout::CodeRows, 2),
     ],
 };
-/// Движение окошка вопроса за шапку.
+/// Перетаскивание окошка вопроса за шапку.
 const DIALOG_DRAG: Limits = Limits {
     views: 4,
     laid_lines: 0,
@@ -72,8 +73,8 @@ const DIALOG_DRAG: Limits = Limits {
         (CountedLayout::CodeRows, 2),
     ],
 };
-/// Движение границы панели файлов: заново раскладываются надписи, укороченные под её ширину, а
-/// строки текста - нет.
+/// Перетаскивание границы панели файлов заново раскладывает надписи, которые укорочены под её
+/// ширину, но не строки текста.
 const DIVIDER_DRAG: Limits = Limits {
     views: 30,
     laid_lines: 3,
@@ -94,19 +95,19 @@ struct Work {
     views: BTreeMap<ViewId, usize>,
     layouts: BTreeMap<CountedLayout, usize>,
     laid_lines: usize,
-    /// Элементов в списках рисования последнего кадра.
+    /// Сколько элементов в списках рисования последнего кадра.
     drawn_items: usize,
 }
 
 fn work_of(h: &mut Harness, event: impl FnOnce(&mut Harness)) -> Work {
-    let frames = h.exec.frame_count();
+    let frames_before = h.exec.frame_count();
     h.exec.counts = Default::default();
     take_work_counts();
     event(h);
     let counts = take_work_counts();
 
     Work {
-        frames: h.exec.frame_count() - frames,
+        frames: h.exec.frame_count() - frames_before,
         views: std::mem::take(&mut h.exec.counts.views),
         layouts: counts.layouts,
         laid_lines: counts.laid_lines,
@@ -115,11 +116,11 @@ fn work_of(h: &mut Harness, event: impl FnOnce(&mut Harness)) -> Work {
 }
 
 /// Событие нарисовало один кадр, и работы в нём не больше `limits`.
-fn assert_within(work: &Work, limits: &Limits) {
+fn assert_within_limits(work: &Work, limits: &Limits) {
     assert_eq!(work.frames, 1, "кадров: {work:?}");
     let probes = [ComponentId::EchoProbe, ComponentId::ObserverProbe];
     let views = (work.views.iter())
-        .filter(|(view, _)| (view.publisher()).is_none_or(|by| !probes.contains(&by)))
+        .filter(|(view, _)| (view.publisher()).is_none_or(|publisher| !probes.contains(&publisher)))
         .map(|(_, count)| count);
     assert!(views.sum::<usize>() <= limits.views, "виды: {work:?}");
     assert!(work.laid_lines <= limits.laid_lines, "строки: {work:?}");
@@ -128,7 +129,7 @@ fn assert_within(work: &Work, limits: &Limits) {
         "рисование: {work:?}"
     );
     for (layout, count) in &work.layouts {
-        let limit = limits.layouts.iter().find(|(known, _)| known == layout);
+        let limit = limits.layouts.iter().find(|(kind, _)| kind == layout);
         let limit = limit.map_or(0, |(_, limit)| *limit);
         assert!(*count <= limit, "раскладка {layout:?}: {work:?}");
     }
@@ -143,20 +144,20 @@ fn open_big_file(h: &mut Harness) {
     assert_eq!(rows, VISIBLE_ROWS);
 }
 
-/// Тянет левой кнопкой от `from` и проверяет работу каждого движения.
-fn drag(h: &mut Harness, from: Point, limits: &Limits) {
-    h.exec.move_pointer(from);
-    h.exec.press(from, Button::Left);
-    for by in [3.0, 7.0, 40.0] {
-        let to = Point {
-            x: from.x + by,
-            y: from.y + by,
+/// Тянет левой кнопкой от `from` и сравнивает работу каждого движения с `limits`.
+fn drag(h: &mut Harness, start: Point, limits: &Limits) {
+    h.exec.move_pointer(start);
+    h.exec.press(start, Button::Left);
+    for offset in [3.0, 7.0, 40.0] {
+        let point = Point {
+            x: start.x + offset,
+            y: start.y + offset,
         };
-        let work = work_of(h, |h| h.exec.move_pointer(to));
-        assert_within(&work, limits);
+        let work = work_of(h, |h| h.exec.move_pointer(point));
+        assert_within_limits(&work, limits);
     }
-    h.exec.release(from, Button::Left);
-    // Следующее нажатие - не второе подряд.
+    h.exec.release(start, Button::Left);
+    // Пауза, чтобы следующее нажатие не стало двойным.
     h.advance_and_wake(Duration::from_secs(1));
 }
 
@@ -166,7 +167,7 @@ fn letter_in_a_big_file_lays_out_no_more_than_the_visible_lines() {
         open_big_file(h);
         for letter in ["x", "y", "z"] {
             let work = work_of(h, |h| h.key(letter));
-            assert_within(&work, &TYPING);
+            assert_within_limits(&work, &TYPING);
         }
     });
 }
@@ -179,9 +180,9 @@ fn wheel_lays_out_only_the_lines_it_shows() {
         h.exec.move_pointer(at);
         for _ in 0..3 {
             let work = work_of(h, |h| h.wheel(at, 1.0));
-            assert_within(&work, &WHEEL);
+            assert_within_limits(&work, &WHEEL);
             let work = work_of(h, |h| h.advance_and_wake(Duration::from_millis(16)));
-            assert_within(&work, &WHEEL_FRAME);
+            assert_within_limits(&work, &WHEEL_FRAME);
         }
     });
 }
@@ -193,18 +194,18 @@ fn settings_drag_lays_out_no_text_and_does_not_multiply_key_tables() {
         h.open("a.txt", false);
         h.key("Ctrl+Comma");
         let area = settings_area((1400, 900), 1.0);
-        let head = Point {
+        let header = Point {
             x: area.left as f64 + 100.0,
             y: area.top as f64 + 10.0,
         };
-        // Раздел "Вид", затем "Клавиши".
+        // Сначала открыт раздел "Вид", затем "Клавиши".
         for _ in 0..2 {
-            drag(h, head, &SETTINGS_DRAG);
-            // Второе нажатие подряд возвращает экран посреди окна.
+            drag(h, header, &SETTINGS_DRAG);
+            // Двойное нажатие возвращает экран в середину окна.
             h.click_times(
                 Point {
-                    x: head.x + 40.0,
-                    y: head.y + 40.0,
+                    x: header.x + 40.0,
+                    y: header.y + 40.0,
                 },
                 Button::Left,
                 2,
@@ -223,11 +224,11 @@ fn dialog_drag_lays_out_no_text() {
         h.key("Ctrl+W");
         let dialog = AreaKey::new(ComponentId::Popup, AreaId::Modal);
         let place = place_of(&h.exec, &dialog).unwrap();
-        let head = Point {
+        let header = Point {
             x: place.x + 150.0,
             y: place.y + 8.0,
         };
-        drag(h, head, &DIALOG_DRAG);
+        drag(h, header, &DIALOG_DRAG);
     });
 }
 
