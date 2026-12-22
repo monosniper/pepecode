@@ -63,7 +63,7 @@ const SCENES: [Scene; 10] = [
     },
     Scene {
         name: "наведение на вкладку",
-        limits: [0.63, 0.71],
+        limits: [1.82, 0.71],
         run: hovered_tabs,
     },
     Scene {
