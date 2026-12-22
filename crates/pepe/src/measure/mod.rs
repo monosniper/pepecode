@@ -5,6 +5,7 @@
 //! сценарием, что у окна без дисплея рабочего редактора. Таблица "замер - p50/p99 - порог -
 //! итог"; код выхода 1 при превышении порога. `PEPE_MEASURE=frames,live` - только эти группы.
 
+mod drag;
 mod frames;
 mod live;
 mod work;
@@ -42,6 +43,7 @@ pub fn run() -> ExitCode {
     measure::run(&[
         ("frames", frames::frames),
         ("floats", frames::dialog_frames),
+        ("drag", drag::rows),
         ("wrap", frames::wrap),
         ("completion", work::completion),
         ("ranking", work::ranking),
@@ -60,10 +62,15 @@ struct MeasuredWindow {
 impl MeasuredWindow {
     /// Проект `root`, каталог состояния `state`, окно `size`.
     fn new(root: &Path, state: &Path, size: (usize, usize)) -> Self {
+        Self::with_scale(root, state, size, 1.0)
+    }
+
+    /// То же при масштабе экрана `scale`.
+    fn with_scale(root: &Path, state: &Path, size: (usize, usize), scale: f64) -> Self {
         let view = WindowView {
             width: size.0 as f64,
             height: size.1 as f64,
-            scale: 1.0,
+            scale,
             maximized: false,
             focused: true,
         };
@@ -170,6 +177,15 @@ impl MeasuredWindow {
         if !self.run_until(|_| false) && self.bench.pending() > 0 {
             println!("работы полос не кончились за {MAX_WAIT:?}");
         }
+    }
+
+    /// Сон до ближайшего срока исполнителя и пробуждение.
+    fn wait_for_deadline(&mut self) {
+        let left = self.bench.exec.sleep_until().map_or(MAX_WAIT, |at| {
+            at.saturating_duration_since(self.bench.system.now())
+        });
+        std::thread::sleep(left.min(MAX_WAIT));
+        self.bench.exec.wake();
     }
 
     /// Кадр - в точки, как у окна.

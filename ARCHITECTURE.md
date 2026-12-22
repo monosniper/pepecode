@@ -118,7 +118,7 @@ python3 tools/texts.py .
 
 Мутации (мутационное тестирование; `crates/pepe/mut/*.txt`, формат - в шапке `crates/pepe/mut.sh`): `crates/pepe/mut.sh <список>` вносит каждую в копию дерева, тесты обязаны покраснеть; `--check` - только накладываются ли они на код.
 
-Замеры времени (запуск, кадр, прокрутка, набор, дополнение, перенос) - вне тестов: `cargo run --profile measure -p pepe --features measure -- --measure` печатает таблицу "замер - p50/p99 - порог - итог", при превышении порога код выхода 1. Пороги - постоянные рядом с замерами (`crates/ui/src/measure.rs`, `crates/pepe/src/measure/`).
+Замеры времени (запуск, кадр, прокрутка, набор, дополнение, перенос, перетаскивание) - вне тестов: `cargo run --profile measure -p pepe --features measure -- --measure` печатает таблицу "замер - p50/p99 - порог - итог", при превышении порога код выхода 1. Пороги - постоянные рядом с замерами (`crates/ui/src/measure.rs`, `crates/pepe/src/measure/`).
 
 Снимок окна для README: `cargo test -p pepe -- --ignored screenshot` пишет `docs/screenshot.png`.
 
