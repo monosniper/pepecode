@@ -176,6 +176,10 @@ pub enum Phrase<'a> {
         program: &'a dyn Display,
         error: &'a dyn Display,
     },
+    ExitUnknown {
+        program: &'a dyn Display,
+        error: &'a dyn Display,
+    },
     NoAnswerIn(&'a dyn Display),
     GitSettingRefused(&'a dyn Display),
     NoProgram(&'a dyn Display),
@@ -211,6 +215,23 @@ pub enum Phrase<'a> {
         why: &'a dyn Display,
     },
     ServerNeeds(&'a dyn Display),
+    DownloadFailed(&'a dyn Display),
+    BadServerFolder(&'a dyn Display),
+    InstallPackage(&'a dyn Display),
+    InstallArchive {
+        place: &'a dyn Display,
+        url: &'a dyn Display,
+        sum: &'a dyn Display,
+    },
+    InstallNpm {
+        place: &'a dyn Display,
+        packages: &'a dyn Display,
+    },
+    InstallCargo {
+        place: &'a dyn Display,
+        name: &'a dyn Display,
+    },
+    InstallRustup(&'a dyn Display),
     BadServerInstall(&'a dyn Display),
     WalkLimit(usize),
     OfFiles {
